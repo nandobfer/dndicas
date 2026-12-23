@@ -1,6 +1,8 @@
 import type { CampaignRatio } from "@/lib/ai/providers"
 import type { JournalEntryKind, JournalEntryStatus, JournalVisibilityMode } from "../journal/constants"
-import type { WikiContent } from "./wiki"
+import type { SingleField } from "./contribution"
+import type { PlanReviewContent } from "./plan-review"
+import type { WikiContent, WikiDetails } from "./wiki"
 import type { EvidenceOrigin } from "./origins"
 import type { AnalysisAlert, AnalysisFailure, AnalysisStatus, ItemStatus, Nature } from "./constants"
 
@@ -34,16 +36,29 @@ export type AnalysisItem = {
     scene?: { description: string; references: string[]; ratio: CampaignRatio; model?: string }
     /** Proposta para o diário. Só para o mestre. */
     proposal?: WikiProposal
+    /** O que a sessão fez com um item do roteiro. `suggestions`: entradas desta revisão que contam o mesmo. Só para o mestre. */
+    plan?: Pick<PlanReviewContent, "nodeId" | "kind" | "outcome" | "marked"> & { suggestions: { entryId: string; title: string }[]; entryId: string | null }
+    /** Campo da situação atual: o que o grupo lê hoje. `late`: uma sessão posterior já o mudou. Só para o mestre. */
+    state?: { current: string; draft: string; late: boolean }
+    /** Fora da história: a proposta criada por "Isto aconteceu". */
+    became?: string
     /** Só para o mestre. */
     review?: { status: ItemStatus; revision: number; alerts: AnalysisAlert[]; visibility: { mode: JournalVisibilityMode; memberIds: string[] }; machine: AnalysisContent | null }
 }
+/** Aprovação em conjunto: o que entrou e o que ficou, com o motivo. */
+export type BatchResult = { applied: string[]; left: { id: string; reason: string }[] }
 /** Proposta diante do diário de agora: `current` é a entrada como está, e `options`, os registros possíveis. */
 export type WikiProposal = Omit<WikiContent, "relations" | "options" | "base"> & {
     /** `known`: já existe uma entrada com esse nome para receber a relação. */
     relations: { name: string; label: string; known: boolean }[]
     options: { id: string; title: string; kind: JournalEntryKind; entry: boolean }[]
-    current: { entryId: string; revision: number; kind: JournalEntryKind; title: string; body: string; status: JournalEntryStatus | null; pending: boolean; visibility: JournalVisibilityMode } | null
-    applied: { entryId: string } | null
+    current: { entryId: string; revision: number; kind: JournalEntryKind; title: string; body: string; status: JournalEntryStatus | null; details: WikiDetails | null; pending: boolean; visibility: JournalVisibilityMode } | null
+    /** `intact`: o trecho aprovado continua no diário como entrou. */
+    applied: { entryId: string; intact: boolean; created: boolean } | null
+    /** Nomes citados que ainda não têm entrada: a ligação entra quando a proposta deles for aprovada. */
+    waiting: string[]
+    /** Campos que uma sessão posterior já mudou: esta não os troca. */
+    locked: SingleField[]
 }
 /** Visão da campanha: só o publicado e visível a quem lê. `drafts` só para o mestre. */
 export type SessionsOverview = {
@@ -91,5 +106,7 @@ export type SessionAnalysis = {
     play?: { id: string; title: string; chapter: string; planned: boolean; open: boolean; endedAt: number | null } | null
     recordings?: { id: string; startedAt: number; endedAt: number }[]
     /** Análises que outras gravações desta partida já tinham antes do vínculo. */
+    /** Revisão da situação atual, para aprovar os campos dela. */
+    stateRevision?: number
     others?: { recordingId: string; startedAt: number }[]
 }

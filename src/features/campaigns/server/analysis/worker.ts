@@ -15,7 +15,7 @@ import { advanceImages, isImageStage, pickImages, referenceOptions } from "./ima
 import { hashOf, saveItems } from "./items"
 import { notifyAnalysis } from "./realtime"
 import { analysisIdOf, fixAnalysisId, loadSource, materialOf, USABLE_TRANSCRIPT, type AnalysisSource } from "./source"
-import { analysisStage, digestStage, featsStage, highlightsStage, pointsStage, recapStage, sessionWindows, writtenStage, writtenWindows, type AiStage, type DigestEvent, type InsightOutput, type RecapOutput, type StageInput } from "./stages"
+import { analysisStage, digestStage, featsStage, highlightsStage, outsideDrafts, pointsStage, recapStage, sessionWindows, writtenStage, writtenWindows, type AiStage, type DigestEvent, type InsightOutput, type RecapOutput, type StageInput } from "./stages"
 import { markedDrafts, planDrafts, planStage, planTargets } from "./plan-stage"
 import { stateStage } from "./state-stage"
 import { wikiGroupOfKey, wikiStage } from "./wiki"
@@ -302,6 +302,7 @@ async function aiStep(analysis: AnalysisDoc, source: AnalysisSource, claim: stri
     if (!isDigest && digests.length && !digests.some((s) => s.state === "done")) throw new StageFailure("dependency", true)
     const facts = all.find((s) => s.key === "facts")!.output as SessionFacts
     const read = isDigest ? [] : digests.flatMap((s) => (s.state === "done" ? ((s.output as DigestEvent[] | null) ?? []) : []))
+    if (stage.key === "recap") await commit(analysis._id, claim, (session) => saveItems(analysis, "outside", "outside", outsideDrafts(read), session))
     // O que veio só de anotação segue à parte: nenhuma etapa que gera texto publicável o recebe (DND-132).
     const events = read.filter((event) => !event.private)
     const notes = read.filter((event) => event.private)

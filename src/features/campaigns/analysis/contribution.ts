@@ -1,0 +1,173 @@
+import { mergeAliases, nameKey, type JournalAlias } from "../journal/aliases"
+import { JOURNAL_LIMITS as L, type JournalEntryKind, type JournalEntryStatus } from "../journal/constants"
+import { detailsOf, emptyDetails, type JournalDetails } from "../journal/details"
+import { capSources, sourceKey } from "../journal/sources"
+import type { JournalSource } from "../models/journal"
+import { appendText, mergeSteps, type WikiDetails } from "./wiki"
+
+/**
+ * O que uma proposta aprovada acrescentou à entrada (DND-132). Guardar a contribuição permite corrigir ou retirar exatamente aquele
+ * trecho, sem acrescentar o texto de novo e sem desfazer o que o mestre ou outra sessão mudou depois. Módulo puro.
+ */
+export interface EntryFields {
+    kind: JournalEntryKind
+    title: string
+    body: string
+    status: JournalEntryStatus | null
+    aliases: JournalAlias[]
+    relations: { entryId: string; label: string }[]
+    attachments: string[]
+    sources: JournalSource[]
+    timeline: { order: number; label: string } | null
+    details: JournalDetails | null
+    happened: boolean
+}
+
+/** A proposta com os nomes já resolvidos para entradas. */
+export interface Addition {
+    /** `null`: a entrada mantém o título. */
+    title: string | null
+    mode: "append" | "replace"
+    text: string
+    status: JournalEntryStatus | null
+    aliases: JournalAlias[]
+    relations: { entryId: string; label: string }[]
+    attachments: string[]
+    sources: JournalSource[]
+    timeline: { order: number; label: string } | null
+    details: WikiDetails | null
+    happened: boolean
+}
+
+/** Campos de um valor só: uma sessão antiga não troca o que uma posterior já mudou. */
+export const SINGLE_FIELDS = ["status", "holder", "location", "bond"] as const
+export type SingleField = (typeof SINGLE_FIELDS)[number]
+type Swap<T> = { before: T; after: T }
+export interface Contribution {
+    /** Trecho exato no corpo; vazio quando o texto já estava lá. */
+    text: string
+    /** O corpo que a substituição tirou. */
+    replaced?: string
+    title?: Swap<string>
+    status?: Swap<JournalEntryStatus | null>
+    holder?: Swap<string | null>
+    location?: Swap<string | null>
+    bond?: Swap<string>
+    steps?: { added: string[]; done: string[] }
+    aliases: string[]
+    relations: string[]
+    attachments: string[]
+    sources: string[]
+    timeline?: { order: number; label: string }
+    /** A marca "Já aconteceu" veio desta proposta. */
+    happened?: true
+}
+
+export function contribute(entry: EntryFields, add: Addition, locked: ReadonlySet<SingleField> = new Set()): { entry: EntryFields; contribution: Contribution } {
+    const next = { ...entry }
+    const made: Contribution = { text: "", aliases: [], relations: [], attachments: [], sources: [] }
+    if (add.title && add.title !== entry.title) {
+        next.title = add.title
+        made.title = { before: entry.title, after: add.title }
+    }
+    if (add.mode === "replace") {
+        next.body = add.text
+        made.text = add.text
+        made.replaced = entry.body
+    } else if (add.text && !nameKey(entry.body).includes(nameKey(add.text))) {
+        next.body = appendText(entry.body, add.text)
+        made.text = add.text
+    }
+    if (add.status && add.status !== entry.status && !locked.has("status")) {
+        next.status = add.status
+        made.status = { before: entry.status, after: add.status }
+    }
+    next.aliases = mergeAliases(entry.aliases, add.aliases, next.title).slice(0, L.aliases)
+    made.aliases = next.aliases.slice(entry.aliases.length).map((alias) => alias.name)
+    const related = new Set(entry.relations.map((relation) => relation.entryId))
+    const relations = add.relations.filter(({ entryId }) => !related.has(entryId) && !!related.add(entryId)).slice(0, Math.max(0, L.relations - entry.relations.length))
+    next.relations = [...entry.relations, ...relations]
+    made.relations = relations.map((relation) => relation.entryId)
+    next.attachments = [...new Set([...entry.attachments, ...add.attachments])].slice(0, L.attachments)
+    made.attachments = next.attachments.filter((id) => !entry.attachments.includes(id))
+    const cited = new Set(entry.sources.map(sourceKey))
+    next.sources = capSources([...entry.sources, ...add.sources])
+    made.sources = next.sources.map(sourceKey).filter((key) => !cited.has(key))
+    if (add.timeline && !entry.timeline) next.timeline = made.timeline = { ...add.timeline }
+    if (add.details) {
+        const details = { ...(entry.details ?? emptyDetails()) }
+        const before = { ...details }
+        const { holder, location, bond, steps } = add.details
+        if (holder && holder !== before.holder && !locked.has("holder")) made.holder = { before: before.holder, after: (details.holder = holder) }
+        if (location && location !== before.location && !locked.has("location")) made.location = { before: before.location, after: (details.location = location) }
+        if (bond && bond !== before.bond && !locked.has("bond")) made.bond = { before: before.bond, after: (details.bond = bond) }
+        if (steps.length) {
+            details.steps = mergeSteps(before.steps, steps)
+            const known = new Map(before.steps.map((step) => [nameKey(step.text), step.done]))
+            const keys = details.steps.map((step) => ({ key: nameKey(step.text), done: step.done }))
+            const changed = { added: keys.flatMap(({ key }) => (known.has(key) ? [] : [key])), done: keys.flatMap(({ key, done }) => (known.get(key) === false && done ? [key] : [])) }
+            if (changed.added.length || changed.done.length) made.steps = changed
+        }
+        next.details = detailsOf(entry.kind, details)
+    }
+    if (add.happened && !entry.happened) {
+        next.happened = true
+        made.happened = true
+    }
+    return { entry: next, contribution: made }
+}
+
+/** Junta o que foi completado depois da aprovação. */
+export function joinContributions(first: Contribution, added: Contribution): Contribution {
+    const all = (field: "aliases" | "relations" | "attachments" | "sources") => [...new Set([...first[field], ...added[field]])]
+    return { ...added, ...first, holder: first.holder ?? added.holder, location: first.location ?? added.location, aliases: all("aliases"), relations: all("relations"), attachments: all("attachments"), sources: all("sources") }
+}
+
+/** O trecho continua na entrada como a aprovação o deixou. */
+export const isIntact = (body: string, made: Pick<Contribution, "text">) => !made.text || body.includes(made.text)
+
+function cut(body: string, { text, replaced }: Contribution) {
+    const at = text ? body.lastIndexOf(text) : -1
+    if (at < 0) return body
+    const [head, tail] = [body.slice(0, at), body.slice(at + text.length)]
+    return replaced ? head + replaced + tail : [head.trimEnd(), tail.trimStart()].filter(Boolean).join("\n\n")
+}
+
+/** Retira só o que a proposta acrescentou. O que foi mudado depois fica como está. */
+export function withdraw(entry: EntryFields, made: Contribution): EntryFields {
+    const back = <T>(now: T, swap: Swap<T> | undefined) => (swap && now === swap.after ? swap.before : now)
+    const steps = made.steps
+    const details = entry.details && {
+        ...entry.details,
+        holder: back(entry.details.holder, made.holder),
+        location: back(entry.details.location, made.location),
+        bond: back(entry.details.bond, made.bond),
+        steps: steps ? entry.details.steps.filter((step) => !steps.added.includes(nameKey(step.text))).map((step) => (steps.done.includes(nameKey(step.text)) ? { ...step, done: false } : step)) : entry.details.steps,
+    }
+    const names = new Set(made.aliases.map(nameKey))
+    return {
+        ...entry,
+        title: back(entry.title, made.title),
+        body: cut(entry.body, made),
+        status: back(entry.status, made.status),
+        aliases: entry.aliases.filter((alias) => !names.has(nameKey(alias.name))),
+        relations: entry.relations.filter((relation) => !made.relations.includes(relation.entryId)),
+        attachments: entry.attachments.filter((id) => !made.attachments.includes(id)),
+        sources: entry.sources.filter((source) => !made.sources.includes(sourceKey(source))),
+        timeline: made.timeline && entry.timeline && made.timeline.order === entry.timeline.order && made.timeline.label === entry.timeline.label ? null : entry.timeline,
+        details: details && detailsOf(entry.kind, details),
+        happened: entry.happened && !made.happened,
+    }
+}
+
+/** Troca uma contribuição pela corrigida, com o texto no mesmo lugar. */
+export function revise(entry: EntryFields, made: Contribution, add: Addition, locked: ReadonlySet<SingleField> = new Set()): { entry: EntryFields; contribution: Contribution } {
+    const bare = withdraw(entry, made)
+    // Um valor que já não é o da proposta foi mudado depois: a correção não passa por cima dele.
+    const moved = SINGLE_FIELDS.filter((field) => made[field] && (field === "status" ? entry.status : entry.details?.[field]) !== made[field]!.after)
+    const held = new Set([...locked, ...moved])
+    const at = made.text && made.replaced === undefined && add.mode === "append" && add.text ? entry.body.lastIndexOf(made.text) : -1
+    if (at < 0) return contribute(bare, add, held)
+    const { entry: next, contribution } = contribute(bare, { ...add, text: "" }, held)
+    return { entry: { ...next, body: entry.body.slice(0, at) + add.text + entry.body.slice(at + made.text.length) }, contribution: { ...contribution, text: add.text } }
+}

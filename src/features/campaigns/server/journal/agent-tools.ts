@@ -96,14 +96,15 @@ const getTool = defineTool({
         const links = linkTargets(entry.body)
         links.entries.forEach((target) => note(context, "entries", target))
         links.notes.forEach((target) => note(context, "notes", target))
-        entry.sources.forEach((source) => note(context, "recordings", source.recordingId))
+        const recorded = entry.sources.flatMap((source) => (source.kind === "recording" ? [source] : []))
+        recorded.forEach((source) => note(context, "recordings", source.recordingId))
         return {
             ...entrySummary(entry),
             texto: entry.body,
             tags: entry.tags,
             relacoes: entry.relations.map((relation) => ({ titulo: relation.title, tipo: JOURNAL_ENTRY_KIND_LABELS[relation.kind], rotulo: relation.label, link: entryLink(relation.kind, relation.entryId) })),
             vinculo: entry.subject ? { tipo: entry.subject.kind === "npc" ? "NPC" : "Personagem", nome: entry.subject.name } : null,
-            fontes: entry.sources.map((source) => ({ sessaoGravada: source.recordingId, link: source.link })),
+            fontes: recorded.map((source) => ({ sessaoGravada: source.recordingId, link: source.link })),
             cronologia: entry.timeline,
             jogadoresLeemDesde: entry.publishedAt,
         }

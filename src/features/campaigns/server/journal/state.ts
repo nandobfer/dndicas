@@ -1,3 +1,4 @@
+import type { ClientSession } from "mongoose"
 import { recordAudit } from "@/lib/db"
 import { JournalStates, type JournalStateDoc, type JournalStateFields } from "../../models/journal"
 import type { JournalStateInput } from "../../journal/schema"
@@ -32,6 +33,27 @@ export async function readState(viewer: JournalViewer) {
     return stateDto(viewer, await JournalStates.findOne({ campaignId: viewer.campaignId }).lean<JournalStateDoc>())
 }
 
+export const stateRevision = async (campaignId: string, session: ClientSession) => (await JournalStates.findOne({ campaignId }).select({ revision: 1 }).session(session).lean<Pick<JournalStateDoc, "revision">>())?.revision ?? 0
+type FieldValue = { draft: string; published: string | null }
+/** Muda um campo no rascunho e no que o grupo lê, dentro de uma transação já aberta (DND-132). O rascunho dos demais não é publicado junto. */
+export async function setStateField(viewer: Pick<JournalViewer, "campaignId" | "userId">, session: ClientSession, field: keyof JournalStateFields, next: (now: FieldValue) => { draft: string; published: string }): Promise<FieldValue> {
+    const { campaignId, userId } = viewer
+    const doc = await JournalStates.findOne({ campaignId }).session(session).lean<JournalStateDoc>()
+    const now: FieldValue = { draft: fields(doc?.draft)[field], published: doc?.publication ? fields(doc.publication)[field] : null }
+    const value = next(now)
+    const draft = { ...fields(doc?.draft), [field]: value.draft }
+    const publication = { ...fields(doc?.publication), [field]: value.published }
+    const change = { draft, publication: { ...publication, publishedAt: new Date() }, dirty: KEYS.some((key) => draft[key] !== publication[key]), updatedBy: userId }
+    if (!doc) await JournalStates.create([{ campaignId, ...change, revision: 1 }], { session })
+    else await JournalStates.updateOne({ campaignId, revision: doc.revision }, { $set: change, $inc: { revision: 1 } }, { session })
+    return now
+}
+/** Auditoria e aviso, depois do commit. */
+export async function stateChanged(viewer: JournalViewer) {
+    await recordAudit({ userId: viewer.userId, entidade: "EstadoDiarioCampanha", entidadeId: viewer.campaignId, acao: "PUBLICAR", depois: { action: "publicar" } })
+    await notifyJournal(viewer.campaignId, viewer.ownerId, { kind: "visibility", before: null, after: { mode: "party", memberIds: [] } })
+}
+
 export async function saveStateDraft(campaignId: string, userId: string, revision: number, input: JournalStateInput) {
     const viewer = await ownerTransaction(campaignId, userId, async (viewer, session) => {
         const doc = await JournalStates.findOne({ campaignId: viewer.campaignId }).session(session)
@@ -52,7 +74,6 @@ export async function publishState(campaignId: string, userId: string, revision:
         await JournalStates.updateOne({ campaignId: viewer.campaignId, revision }, { $set: { publication: { ...fields(doc.draft), publishedAt: new Date() }, dirty: false, updatedBy: userId }, $inc: { revision: 1 } }, { session })
         return viewer
     })
-    await recordAudit({ userId, entidade: "EstadoDiarioCampanha", entidadeId: viewer.campaignId, acao: "PUBLICAR", depois: { action: "publicar" } })
-    await notifyJournal(viewer.campaignId, viewer.ownerId, { kind: "visibility", before: null, after: { mode: "party", memberIds: [] } })
+    await stateChanged(viewer)
     return readState(viewer)
 }

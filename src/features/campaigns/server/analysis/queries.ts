@@ -3,11 +3,13 @@ import { analysisAvailability, loadSessionAnalysis } from "@/features/ai/server/
 import { ANALYSIS_PLAYER_MESSAGE, STAGE_ORDER, stageKindOf } from "../../analysis/constants"
 import type { AnalysisContent, AnalysisItem, AnalysisVersion, ItemCount, SessionAnalysis, SessionsOverview } from "../../analysis/types"
 import { MemberModel } from "../../models"
+import { JournalStates, type JournalStateDoc } from "../../models/journal"
 import { analyses, items, stages, versions, type AnalysisVersionDoc } from "../../models/session-analysis"
 import { missing, requireCampaignMember, requireReadingOwner } from "../access"
 import { withoutJournalLinks } from "../journal/markdown"
 import { contentOf, masterEvidence, masterItem, publicEvidence } from "./dto"
 import { loadExcerpts } from "./excerpts"
+import { laterThan } from "./later"
 import { sensitiveNames } from "./proposals"
 import { loadRecords } from "./records"
 import { canonicalId, loadSource, sharedRecordings, sourceHeads } from "./source"
@@ -72,7 +74,12 @@ export async function readAnalysis(id: string, user: string, target: string, pub
         base.published ? playersOf(viewer.campaignId, user) : [],
         recordings.length > 1 ? analyses().find({ campaignId: viewer.campaignId, _id: { $in: recordings.map((r) => r._id).filter((other) => other !== rid) } }, { projection: { _id: 1 } }).toArray() : [],
     ])
-    const [records, excerpts] = rows.length ? await Promise.all([loadRecords(viewer.campaignId, rid), loadExcerpts(source, rows)]) : [[], undefined]
+    const [records, excerpts, later, state] = await Promise.all([
+        rows.length ? loadRecords(viewer.campaignId, rid) : [],
+        rows.length ? loadExcerpts(source, rows) : undefined,
+        laterThan(source),
+        JournalStates.findOne({ campaignId: viewer.campaignId }).lean<JournalStateDoc>(),
+    ])
     const names = sensitiveNames(records)
     const order = (key: string) => STAGE_ORDER.indexOf(stageKindOf(key))
     return {
@@ -85,6 +92,7 @@ export async function readAnalysis(id: string, user: string, target: string, pub
         play: play && { id: play._id, title: play.title, chapter: play.chapter, planned: play.sessionId !== null, open: play.status === "open", endedAt: play.endedAt },
         recordings: recordings.map(({ _id, startedAt, endedAt }) => ({ id: _id, startedAt, endedAt })),
         others: recordings.flatMap((r) => (others.some((other) => other._id === r._id) ? [{ recordingId: r._id, startedAt: r.startedAt }] : [])),
+        stateRevision: state?.revision ?? 0,
         versions: history.map((version) => versionDto(version, base.published, players)),
         stages: steps
             .sort((a, b) => order(a.key) - order(b.key) || a.key.localeCompare(b.key, "en", { numeric: true }))
@@ -99,7 +107,7 @@ export async function readAnalysis(id: string, user: string, target: string, pub
                 ...(s.usage ? { usage: s.usage } : {}),
                 ...(s.code === "quota" ? { next: s.next } : {}),
             })),
-        items: rows.map((item) => masterItem(item, records, names, excerpts)),
+        items: rows.map((item) => masterItem(item, records, names, excerpts, { rows, later, state })),
     }
 }
 
@@ -185,14 +193,14 @@ export async function readSessions(id: string, user: string): Promise<SessionsOv
 /** Análises que ainda pedem algo do mestre. */
 async function drafts(campaignId: string): Promise<NonNullable<SessionsOverview["drafts"]>> {
     const instance = deployment("livekit").instance
-    const all = await analyses().find({ instance, campaignId, status: { $ne: "disabled" } }).toArray()
+    const all = await analyses().find({ instance, campaignId }).toArray()
     const ids = all.map((a) => a._id)
     const [counts, heads] = await Promise.all([
-        items().aggregate<{ _id: string; pending: number }>([{ $match: { session: { $in: ids }, status: "pending" } }, { $group: { _id: "$session", pending: { $sum: 1 } } }]).toArray(),
+        items().aggregate<{ _id: string; pending: number }>([{ $match: { session: { $in: ids }, status: "pending", group: { $ne: "outside" } } }, { $group: { _id: "$session", pending: { $sum: 1 } } }]).toArray(),
         sourceHeads(campaignId, ids),
     ])
     const pending = new Map(counts.map((c) => [c._id, c.pending]))
     return all
-        .flatMap((a) => (heads.has(a._id) && (pending.get(a._id) || a.status !== "review") ? [{ recordingId: a._id, startedAt: heads.get(a._id)!.startedAt, status: a.status, pending: pending.get(a._id) ?? 0 }] : []))
+        .flatMap((a) => (heads.has(a._id) && (pending.get(a._id) || !["review", "disabled"].includes(a.status)) ? [{ recordingId: a._id, startedAt: heads.get(a._id)!.startedAt, status: a.status, pending: pending.get(a._id) ?? 0 }] : []))
         .sort((a, b) => b.startedAt - a.startedAt)
 }

@@ -9,12 +9,10 @@ import type { JournalCatalogKind, JournalEntryKind, JournalEntryStatus, JournalV
  * `journalVisibilityFilter`.
  */
 
-export interface JournalSource {
-    kind: "recording"
-    recordingId: string
-    at: number | null
-    lineId: string | null
-}
+export type JournalSource =
+    | { kind: "recording"; recordingId: string; at: number | null; lineId: string | null }
+    /** Sessão jogada sem gravação naquele trecho (DND-132). Só o mestre a vê. */
+    | { kind: "play"; playId: string; at: number | null; lineId: null }
 
 export interface JournalEntryContent {
     status: JournalEntryStatus | null
@@ -90,7 +88,7 @@ const content = {
     relations: { type: [{ _id: false, entryId: String, label: String }], default: [] },
     attachments: { type: [String], default: [] },
     subject: { type: { _id: false, kind: String, id: String, name: String, portraitKey: String, portraitSource: String }, default: null },
-    sources: { type: [{ _id: false, kind: String, recordingId: String, at: Number, lineId: String }], default: [] },
+    sources: { type: [{ _id: false, kind: String, recordingId: String, playId: String, at: Number, lineId: String }], default: [] },
     timeline: { type: { _id: false, order: Number, label: String }, default: null },
     details: { type: Schema.Types.Mixed, default: null },
     // Sem valor padrão: a migração `journal-entry-refs` preenche o que falta.

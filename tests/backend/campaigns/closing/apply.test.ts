@@ -1,0 +1,331 @@
+import { beforeEach, describe, expect, it, vi } from "vitest"
+import type { NextRequest } from "next/server"
+import type { AnalysisItem, BatchResult, SessionAnalysis } from "@/features/campaigns/analysis/types"
+import { JournalEntries, JournalStates } from "@/features/campaigns/models/journal"
+import { CampaignPlans } from "@/features/campaigns/models/plan"
+import { plays } from "@/features/campaigns/models/plays"
+import { analyses, items } from "@/features/campaigns/models/session-analysis"
+import type { ClosingDto } from "@/features/campaigns/play/dto"
+import { readAnalysis } from "@/features/campaigns/server/analysis/queries"
+import { holdAnalysisWorker } from "@/features/campaigns/server/analysis/worker"
+import { getEntry } from "@/features/campaigns/server/journal/entries"
+import { readState } from "@/features/campaigns/server/journal/state"
+import { loadViewer } from "@/features/campaigns/server/journal/visibility"
+import { playsRoute } from "@/features/campaigns/server/plays/route"
+import { add, P, plan } from "../plan/build"
+import { caller, op, read, setupWorld, world, type Handler } from "../world/fixture"
+import { U } from "../world/mocks"
+import { answer, codeOf, drain, generateCount, resetAnalysis, type Answers } from "./ai"
+
+vi.mock("@/lib/db", async () => (await import("../world/mocks")).db)
+vi.mock("@/core/database/db", async () => (await import("../world/mocks")).coreDb)
+vi.mock("@/lib/pusher/channels", async () => (await import("../world/mocks")).pusher)
+vi.mock("@/lib/storage/s3", async () => (await import("../world/mocks")).storage)
+vi.mock("@/features/auth/server/actor", async () => (await import("../world/mocks")).actor)
+// A rota exige o cookie da sessão, fora do que se testa aqui: dono e vínculo continuam conferidos pelo serviço.
+vi.mock("@/features/campaigns/server/call/authorization", async () => ({ authorizeCall: async () => ({ user: (await import("../world/mocks")).state.user }) }))
+vi.mock("@/features/livekit/server/events", () => ({ scheduleReview: vi.fn() }))
+vi.mock("@/features/campaigns/server/table-realtime", async (original) => ({ ...(await original<object>()), authorizedUsers: async () => Object.values(U) }))
+vi.mock("@/features/campaigns/server/dto", async (original) => ({ ...(await original<object>()), userLabels: async () => new Map() }))
+vi.mock("@/lib/ai/stream", async () => (await import("./mocks")).stream)
+vi.mock("@/features/ai/server/session-analysis", async () => (await import("./mocks")).analysisServer)
+
+setupWorld()
+const S = P("Descida")
+const SCENE = P("Portão")
+beforeEach(async () => {
+    holdAnalysisWorker(true)
+    await resetAnalysis()
+    await JournalEntries.deleteMany({})
+    await JournalStates.deleteMany({})
+    await CampaignPlans.create({ campaignId: world.id, ...plan(add("A cripta", "chapter"), add("Descida", "session", "A cripta"), add("Portão", "scene", "Descida"), add("Altar", "scene", "Descida")), revision: 1, editedAt: new Date(), updatedBy: U.gm })
+    answer(story)
+})
+
+const T = 1_700_000_000_000
+const DAY = 86_400_000
+const playApi = caller("plays", playsRoute as unknown as Handler)
+const SUMMARY = "O grupo salvou Mirella.\n\nToren encontrou o Cetro Solar.\n\nO grupo aceitou resgatar o irmão de Mirella.\n\nO portão foi aberto.\n\nGarrick quer atacar o duque amanhã."
+const FACTS = ["Mirella foi salva pelo grupo", "Toren achou o Cetro Solar", "O grupo aceitou o resgate", "O portão se abriu"]
+const SOURCES = ["salvou Mirella", "Cetro Solar", "aceitou resgatar", "portão foi aberto"]
+/** Uma leitura do resumo do mestre, com o cenário da tarefa: aliado, item e missão confirmados, e um plano que não aconteceu. */
+const story: Answers = {
+    digest: (prompt) => ({
+        events: [
+            ...FACTS.map((text, i) => ({ type: "event", nature: "ocorreu", text, about: [], refs: [codeOf(prompt, SOURCES[i]!)] })),
+            { type: "decision", nature: "intencao", text: "Garrick quer atacar o duque", about: ["Garrick"], refs: [codeOf(prompt, "atacar o duque")] },
+        ].filter((event) => event.refs[0] !== "X0"),
+    }),
+    recap: (prompt) => ({ title: "Resgate", summary: [{ text: "Mirella foi salva.", refs: [codeOf(prompt, FACTS[0]!)] }] }),
+    wiki: (prompt) => {
+        const head = prompt.split("\n")[0]!
+        const row = (fact: number, over: object) => ({ target: "new", refs: [codeOf(prompt, FACTS[fact]!)], ...over })
+        if (head.includes("personagens e NPCs")) return { entries: [row(0, { kind: "npc", name: "Mirella", text: "Aliada salva pelo grupo.", bond: "Aliada" })] }
+        if (head.includes("locais, facções")) return { entries: [row(1, { kind: "item", name: "Cetro Solar", text: "Encontrado por Toren.", holder: "Mirella" })] }
+        if (head.includes("missões")) return { entries: [row(2, { kind: "quest", name: "Resgatar o irmão", text: "O grupo aceitou o resgate.", relations: [{ name: "Mirella", label: "pediu" }], steps: [{ text: "Achar o cativeiro", done: false }] })] }
+        if (head.includes("acontecimentos")) return { entries: [row(3, { kind: "event", name: "O portão aberto", text: "O portão se abriu.", timeline: "" })] }
+        return { entries: [] }
+    },
+    plan: (prompt) => ({ items: [{ target: codeOf(prompt, "Portão"), text: "O portão foi aberto.", refs: [codeOf(prompt, FACTS[3]!)] }] }),
+    state: (prompt) => ({ items: [{ field: "situation", text: "Mirella está a salvo.", refs: [codeOf(prompt, FACTS[0]!)] }] }),
+}
+
+let route: (req: NextRequest, ctx: { params: Promise<{ id: string; path?: string[] }> }) => Promise<Response>
+beforeEach(async () => void (route ??= (await import("@/app/api/campaigns/[id]/analysis/[[...path]]/route")).POST as typeof route))
+const api = caller("analysis", ((...args: Parameters<typeof route>) => route(...args)) as unknown as Handler)
+
+async function play(over: Record<string, unknown> = {}) {
+    const dto = (await read(playApi("manual", "POST", { sessionId: S, title: "", startedAt: T, endedAt: T + 3_600_000, summary: SUMMARY, finished: true, ...over }), 201)) as ClosingDto
+    await drain()
+    return dto.play.id
+}
+const view = (id: string) => readAnalysis(world.id, U.gm, id)
+type View = SessionAnalysis
+const find = (v: View, title: string, group = "wiki") => v.items.find((item) => item.group === group && (item.proposal?.title ?? item.content.title) === title)!
+const refOf = (item: AnalysisItem) => ({ item: item.id, revision: item.review!.revision })
+const post = (id: string, body: object, status = 200, as = U.gm) => read(api(`${id}/review`, "POST", { operation: op(), ...body }, { as }), status) as Promise<{ code?: string; error?: string }>
+const batch = (id: string, list: AnalysisItem[], operation = op()) => read(api(`${id}/batch`, "POST", { operation, items: list.map((item) => ({ id: item.id, revision: item.review!.revision, entry: item.proposal?.current?.revision ?? null })) })) as Promise<BatchResult>
+const apply = async (id: string, title: string, over: object = {}, status = 200) => {
+    const item = find(await view(id), title)
+    return post(id, { kind: "apply", ...refOf(item), entry: item.proposal!.current?.revision ?? null, ...over }, status)
+}
+const entry = (title: string) => JournalEntries.findOne({ campaignId: world.id, "draft.title": title, deletedAt: null }).lean()
+const node = async (id: string) => (await CampaignPlans.findOne({ campaignId: world.id }).lean())!.nodes.find((row) => row.id === id)!
+const contentOf = ({ proposal: p }: AnalysisItem, over: object = {}) => ({ title: p!.title, kind: p!.kind, text: p!.text, status: p!.status, aliases: p!.aliases, relations: p!.relations.map(({ name, label }) => ({ name, label })), timeline: p!.timeline, attachments: p!.attachments, mode: p!.mode, target: p!.target, ...over })
+
+describe("aprovar em conjunto", () => {
+    it("aliado, item e missão entram ligados; a intenção fica fora; repetir não duplica", async () => {
+        const id = await play()
+        const before = await view(id)
+        const outside = before.items.filter((item) => item.group === "outside")
+        expect(outside.map((item) => [item.nature, item.content.text])).toEqual([["intencao", "Garrick quer atacar o duque"]])
+        const list = before.items.filter((item) => item.group === "wiki" || item.group === "plan")
+        const operation = op()
+        const result = await batch(id, list, operation)
+        expect(result.left).toEqual([])
+        expect(result.applied).toHaveLength(list.length)
+        const [mirella, cetro, quest, event] = await Promise.all([entry("Mirella"), entry("Cetro Solar"), entry("Resgatar o irmão"), entry("O portão aberto")])
+        expect(mirella).toMatchObject({ kind: "npc", visibility: { mode: "master" }, draft: { details: { bond: "Aliada" } } })
+        expect(cetro!.draft.details!.holder).toBe(String(mirella!._id))
+        expect(quest!.draft.relations.map((r) => [String(r.entryId), r.label])).toEqual([[String(mirella!._id), "pediu"]])
+        expect(quest!.draft.details!.steps).toEqual([{ text: "Achar o cativeiro", done: false }])
+        expect(cetro!.draft.sources).toMatchObject([{ kind: "play", playId: id }])
+        // O roteiro usa o acontecimento que o diário acabou de receber, e a sessão, o capítulo dela.
+        expect(event).toMatchObject({ happened: true })
+        expect((await node(SCENE)).entryId).toBe(String(event!._id))
+        expect((await node(S)).entryId).toBe(String((await entry("Resgate"))!._id))
+        expect((await plays().findOne({ _id: id }))!.scenes[SCENE]!.mark).toBe("done")
+        const count = await JournalEntries.countDocuments({})
+        expect((await batch(id, list, operation)).left).toEqual([])
+        expect(await JournalEntries.countDocuments({})).toBe(count)
+        expect(JSON.stringify(await JournalEntries.find({}).lean())).not.toContain("duque")
+        // Reprocessar também não: o que foi aprovado é reconhecido.
+        const { revision } = await view(id)
+        await read(api(`${id}/reprocess`, "POST", { operation: op(), revision }))
+        await drain()
+        expect((await view(id)).items.filter((item) => item.group === "wiki" && item.review!.status === "pending")).toEqual([])
+        expect(await JournalEntries.countDocuments({})).toBe(count)
+    })
+
+    it("a ligação com quem ainda não foi aprovado é completada depois", async () => {
+        const id = await play()
+        await apply(id, "Resgatar o irmão")
+        await apply(id, "Cetro Solar")
+        expect((await entry("Resgatar o irmão"))!.draft.relations).toEqual([])
+        expect(find(await view(id), "Cetro Solar").proposal!.waiting).toEqual(["Mirella"])
+        await apply(id, "Mirella")
+        const mirella = String((await entry("Mirella"))!._id)
+        expect((await entry("Resgatar o irmão"))!.draft.relations.map((r) => String(r.entryId))).toEqual([mirella])
+        expect((await entry("Cetro Solar"))!.draft.details!.holder).toBe(mirella)
+        expect(find(await view(id), "Cetro Solar").proposal!.waiting).toEqual([])
+    })
+
+    it("o que mudou no meio fica de fora com o motivo, e o resto entra", async () => {
+        const id = await play()
+        const before = await view(id)
+        const list = [find(before, "Mirella"), find(before, "Cetro Solar")]
+        await post(id, { kind: "edit-proposal", ...refOf(list[0]!), content: contentOf(list[0]!, { title: "Mirella de Varn" }) })
+        const result = await batch(id, [...list, before.items.find((item) => item.group === "state")!, before.items.find((item) => item.group === "outside")!])
+        expect(result.applied).toEqual([list[1]!.id])
+        expect(result.left).toHaveLength(3)
+        expect(result.left.every((row) => row.reason.length > 10)).toBe(true)
+        expect(await entry("Cetro Solar")).toBeTruthy()
+        expect(await entry("Mirella")).toBeNull()
+    })
+
+    it("jogador não aprova, não registra fato e não corrige", async () => {
+        const id = await play()
+        const item = find(await view(id), "Mirella")
+        for (const [path, body] of [["batch", { items: [{ id: item.id, revision: 1 }] }], ["fact", { title: "x", text: "y" }], ["review", { kind: "withdraw", ...refOf(item) }]] as const)
+            expect((await api(`${id}/${path}`, "POST", { operation: op(), ...body }, { as: U.A })).status).toBeGreaterThanOrEqual(403)
+        expect(await JournalEntries.countDocuments({})).toBe(0)
+    })
+})
+
+describe("corrigir e retirar", () => {
+    const edit = async (id: string, title: string, over: object) => {
+        await post(id, { kind: "reopen", items: [{ id: find(await view(id), title).id, revision: find(await view(id), title).review!.revision }] })
+        const item = find(await view(id), title)
+        await post(id, { kind: "edit-proposal", ...refOf(item), content: contentOf(item, over) })
+    }
+
+    it("troca só o trecho da sessão, sem repetir o que já estava lá", async () => {
+        const id = await play()
+        await apply(id, "Mirella")
+        const saved = (await entry("Mirella"))!
+        await JournalEntries.updateOne({ _id: saved._id }, { $set: { "draft.body": `${saved.draft.body}\n\nNota do mestre.` }, $inc: { revision: 1 } })
+        await edit(id, "Mirella", { text: "Aliada que o grupo salvou da cripta." })
+        await apply(id, "Mirella")
+        expect((await entry("Mirella"))!.draft.body).toBe("Aliada que o grupo salvou da cripta.\n\nNota do mestre.")
+        expect(await JournalEntries.countDocuments({})).toBe(1)
+    })
+
+    it("se o mestre já mexeu no trecho, pergunta antes", async () => {
+        const id = await play()
+        await apply(id, "Mirella")
+        await JournalEntries.updateOne({ campaignId: world.id }, { $set: { "draft.body": "Reescrito." }, $inc: { revision: 1 } })
+        await edit(id, "Mirella", { text: "Outra versão." })
+        expect((await apply(id, "Mirella", {}, 409)).code).toBe("TEXT_CHANGED")
+        await apply(id, "Mirella", { changed: "append" })
+        expect((await entry("Mirella"))!.draft.body).toBe("Reescrito.\n\nOutra versão.")
+    })
+
+    it("“Isto não aconteceu” exclui a que nasceu dali; numa entrada mudada, tira só o que pôs", async () => {
+        const id = await play()
+        await apply(id, "Mirella")
+        await apply(id, "Cetro Solar")
+        const cetro = (await entry("Cetro Solar"))!
+        await JournalEntries.updateOne({ _id: cetro._id }, { $set: { "draft.body": `${cetro.draft.body}\n\nBrilha à noite.` }, $inc: { revision: 1 } })
+        for (const title of ["Mirella", "Cetro Solar"]) await post(id, { kind: "withdraw", ...refOf(find(await view(id), title)) })
+        expect(await entry("Mirella")).toBeNull()
+        expect((await JournalEntries.findOne({ "draft.title": "Mirella" }).lean())!.deletedAt).toBeTruthy()
+        const left = (await entry("Cetro Solar"))!
+        expect(left.draft.body).toBe("Brilha à noite.")
+        expect(left.draft.sources).toEqual([])
+        expect(find(await view(id), "Mirella").review!.status).toBe("rejected")
+        // Rejeitado continua rejeitado depois de refazer a análise.
+        const { revision } = await view(id)
+        await read(api(`${id}/reprocess`, "POST", { operation: op(), revision }))
+        await drain()
+        expect((await view(id)).items.filter((item) => item.proposal?.title === "Mirella").map((item) => item.review!.status)).toEqual(["rejected"])
+    })
+})
+
+describe("roteiro", () => {
+    it("retirar devolve o plano e a marca da cena ao que eram, com a versão de antes guardada", async () => {
+        const id = await play()
+        const portao = find(await view(id), "Portão", "plan")
+        expect(portao.plan).toMatchObject({ nodeId: SCENE, outcome: "happened", suggestions: [] })
+        await post(id, { kind: "apply-plan", ...refOf(portao), entry: "new" })
+        const saved = (await entry("Portão"))!
+        expect(saved).toMatchObject({ kind: "event", happened: true, draft: { body: "O portão foi aberto." } })
+        expect((await node(SCENE)).entryId).toBe(String(saved._id))
+        const doc = (await CampaignPlans.findOne({ campaignId: world.id }).lean())!
+        expect(doc.lastVersion).toBe(1)
+        await post(id, { kind: "withdraw", ...refOf(find(await view(id), "Portão", "plan")) })
+        expect((await node(SCENE)).entryId).toBeNull()
+        expect((await plays().findOne({ _id: id }))!.scenes[SCENE]!.mark).toBeNull()
+        expect(await entry("Portão")).toBeNull()
+    })
+
+    it("adiada fica só na partida; sem registro não vira “não aconteceu”", async () => {
+        const id = await play()
+        const altar = find(await view(id), "Altar", "plan")
+        expect(altar.plan!.outcome).not.toBe("happened")
+        await post(id, { kind: "edit-plan", ...refOf(altar), content: { title: "Altar", text: "Ficou para depois.", outcome: "postponed" } })
+        await post(id, { kind: "apply-plan", ...refOf(find(await view(id), "Altar", "plan")), entry: "none" })
+        expect((await plays().findOne({ _id: id }))!.scenes[P("Altar")]!.mark).toBe("postponed")
+        expect((await node(P("Altar"))).entryId).toBeNull()
+        expect(await JournalEntries.countDocuments({})).toBe(0)
+    })
+
+    it("a sessão que continua outra noite não é dada como vivida; ao terminar, aparece sem refazer o resto", async () => {
+        const id = await play({ finished: false })
+        expect(find(await view(id), "Descida", "plan")).toBeUndefined()
+        const { closing } = (await read(playApi(`${id}/closing`))) as ClosingDto
+        const calls = generateCount()
+        const { summary, notes, without, shared } = closing
+        await read(playApi(`${id}/closing`, "POST", { summary, notes, without, shared, finished: true }, { rev: closing.revision }))
+        await drain()
+        expect(find(await view(id), "Descida", "plan").plan).toMatchObject({ kind: "session", outcome: "happened" })
+        expect(generateCount() - calls).toBeLessThanOrEqual(1)
+    })
+})
+
+describe("situação atual e sessões posteriores", () => {
+    it("vale na hora para o grupo, confere o que o mestre viu e volta ao ser retirada", async () => {
+        const id = await play()
+        const before = await view(id)
+        const item = before.items.find((row) => row.group === "state")!
+        expect(item.state).toMatchObject({ current: "", late: false })
+        const items = [{ id: item.id, revision: item.review!.revision }]
+        await post(id, { kind: "apply-state", items, state: before.stateRevision! + 1 }, 409)
+        await post(id, { kind: "apply-state", items, state: before.stateRevision })
+        const player = await loadViewer(world.id, U.A)
+        expect(JSON.stringify(await readState(player))).toContain("Mirella está a salvo.")
+        await post(id, { kind: "withdraw", ...refOf((await view(id)).items.find((row) => row.group === "state")!) })
+        expect(JSON.stringify(await readState(player))).not.toContain("Mirella está a salvo.")
+    })
+
+    it("uma sessão antiga não desfaz a posse que a posterior mudou, nem a situação atual", async () => {
+        const last = await play({ startedAt: T + 7 * DAY, endedAt: T + 7 * DAY + 1000, sessionId: null, title: "Depois" })
+        await apply(last, "Mirella")
+        await apply(last, "Cetro Solar")
+        const v = await view(last)
+        await post(last, { kind: "apply-state", items: v.items.filter((row) => row.group === "state").map((row) => ({ id: row.id, revision: row.review!.revision })), state: v.stateRevision })
+        const mirella = String((await entry("Mirella"))!._id)
+        answer({ ...story, wiki: (prompt) => (prompt.split("\n")[0]!.includes("locais, facções") ? { entries: [{ target: codeOf(prompt, "Cetro Solar"), kind: "item", name: "Cetro Solar", text: "Visto na cripta.", holder: "Bram", refs: [codeOf(prompt, FACTS[1]!)] }] } : { entries: [] }) })
+        const first = await play({ sessionId: null, title: "Antes" })
+        const old = await view(first)
+        expect(old.items.find((row) => row.group === "state")!.state!.late).toBe(true)
+        expect((await post(first, { kind: "apply-state", items: old.items.filter((row) => row.group === "state").map((row) => ({ id: row.id, revision: row.review!.revision })), state: old.stateRevision }, 409)).code).toBe("LATER_SESSION")
+        const cetro = find(old, "Cetro Solar")
+        await post(first, { kind: "apply", ...refOf(cetro), entry: cetro.proposal!.current?.revision ?? null })
+        const saved = (await entry("Cetro Solar"))!
+        expect(saved.draft.details!.holder).toBe(mirella)
+        expect(saved.draft.body).toContain("Visto na cripta.")
+        expect(await JournalEntries.countDocuments({ "draft.title": "Cetro Solar" })).toBe(1)
+    })
+})
+
+describe("fora da história e fatos à mão", () => {
+    it("“Isto aconteceu” vira proposta sem IA, uma vez só, e fica depois de refazer", async () => {
+        const id = await play()
+        const item = (await view(id)).items.find((row) => row.group === "outside")!
+        await post(id, { kind: "approve", items: [{ id: item.id, revision: item.review!.revision }] }, 409)
+        const calls = generateCount()
+        await post(id, { kind: "happened", ...refOf(item), title: "Ataque ao duque" })
+        expect(generateCount()).toBe(calls)
+        const after = await view(id)
+        expect(find(after, "Ataque ao duque").proposal).toMatchObject({ kind: "event", text: "Garrick quer atacar o duque" })
+        await post(id, { kind: "happened", ...refOf(after.items.find((row) => row.id === item.id)!), title: "De novo" }, 409)
+        await read(api(`${id}/reprocess`, "POST", { operation: op(), revision: after.revision }))
+        await drain()
+        expect(find(await view(id), "Ataque ao duque")).toBeTruthy()
+    })
+
+    it("sem IA, o mestre registra o fato e o aprova; repetir o pedido devolve o mesmo", async () => {
+        const { ai } = await import("./mocks")
+        const { settings } = await import("./ai")
+        ai.settings = settings({}, false)
+        const id = await play()
+        const operation = op()
+        const send = () => read(api(`${id}/fact`, "POST", { operation, title: "A queda da ponte", text: "A ponte caiu.", kind: "event" })) as Promise<{ item: string }>
+        const { item } = await send()
+        expect((await send()).item).toBe(item)
+        expect(await items().countDocuments({ manual: true })).toBe(1)
+        await apply(id, "A queda da ponte")
+        expect(await entry("A queda da ponte")).toMatchObject({ happened: true, draft: { sources: [{ kind: "play", playId: id }] } })
+        expect(await analyses().countDocuments({ _id: id })).toBe(1)
+    })
+
+    it("o jogador que vê a entrada recebe o texto na hora, sem a origem nem a partida", async () => {
+        const id = await play()
+        const item = find(await view(id), "Mirella")
+        await post(id, { kind: "visibility", items: [{ id: item.id, revision: item.review!.revision }], visibility: { mode: "party", memberIds: [] } })
+        await apply(id, "Mirella")
+        const dto = JSON.stringify(await getEntry(await loadViewer(world.id, U.A), String((await entry("Mirella"))!._id)))
+        expect(dto).toContain("Aliada salva pelo grupo.")
+        expect(dto).not.toContain(id)
+    })
+})

@@ -58,3 +58,4 @@ export async function addRecording(startedAt: number, spoken: [member: string, t
 export async function addPeople(recording: string, rows: { member: string; user: string; name: string; owner?: boolean }[]) {
     await people().insertMany(rows.map(({ member, user, name, owner }) => ({ _id: randomUUID(), session: recording, member, user, name, color: "#fff", role: owner ? ("owner" as const) : ("player" as const), periods: [] })))
 }
+export const generateCount = () => generate.mock.calls.length

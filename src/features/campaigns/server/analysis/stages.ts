@@ -28,6 +28,10 @@ export type AiStage = {
     drafts: (output: unknown) => { group: ItemDoc["group"]; list: Draft[] } | null
 }
 
+/** O que se falou e não aconteceu na história: planos, hipóteses e conversa de fora do jogo. Só o mestre vê, e nada daqui é publicado. */
+export const outsideDrafts = (events: DigestEvent[]): Draft[] =>
+    events.flatMap(({ nature, text, evidence, private: hidden }): Draft[] => (nature === "ocorreu" || !evidence.length ? [] : [{ section: nature, nature, machine: { text }, evidence, alerts: hidden ? ["private"] : [] }]))
+
 export const sessionWindows = async ({ recordings }: Pick<AnalysisSource, "recordings">) => {
     const all = await lines().find({ session: { $in: recordings.map((r) => r._id) } }).sort({ at: 1, _id: 1 }).toArray()
     // O corte vem antes do filtro de falas úteis: uma correção não muda a divisão das janelas.

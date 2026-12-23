@@ -4,7 +4,7 @@ import { vi } from "vitest"
 export const U = { gm: "a00000000000000000000001", A: "a00000000000000000000002", B: "a00000000000000000000003", admin: "a00000000000000000000009" }
 export const state = { user: U.gm, realUserId: undefined as string | undefined, permissions: ["campaigns.play"] }
 export const publish = vi.fn()
-export const audit = vi.fn()
+export const audit = vi.fn().mockResolvedValue(undefined)
 export const db = { dbConnect: vi.fn(), recordAudit: audit }
 export const coreDb = { default: vi.fn() }
 export const pusher = { publishToChannels: publish }

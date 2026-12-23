@@ -1,4 +1,5 @@
 import { randomUUID } from "node:crypto"
+import type { ClientSession } from "mongoose"
 import { DomainError } from "@/lib/api/route"
 import { JournalNotes, type JournalNoteDoc } from "../../models/journal"
 import { MemberModel } from "../../models"
@@ -75,14 +76,17 @@ async function journalNotes(viewer: Awaited<ReturnType<typeof loadViewer>>, chos
 }
 
 const read = ({ summary, notes, without, shared }: ClosingInput) => JSON.stringify([summary, [...notes].sort(), [...without].sort(), [...shared].sort()])
-export const saveClosing = (master: Master, id: string, input: ClosingInput, revision: number, operation: string) =>
-    change(master, id, operation, { action: "preencher-encerramento" }, async (play, viewer, session) => {
+export async function saveClosing(master: Master, id: string, input: ClosingInput, revision: number, operation: string) {
+    await change(master, id, operation, { action: "preencher-encerramento" }, async (play, viewer, session) => {
         const before = play.closing ?? emptyClosing()
         if (before.revision !== revision) throw playConflict()
         const closing = await closingOf(viewer, play, input, session)
-        // Dizer se a sessão terminou não muda o que a análise lê.
+        // Dizer se a sessão terminou não muda o que a análise lê, só a comparação com o roteiro.
+        if (play.status === "closed" && before.finished !== closing.finished) await redoPlan(play, session)
         return { closing, ...(play.status === "closed" && read(before) !== read(closing) ? { analyze: randomUUID() } : {}) }
     })
+    await announcePlan(master.campaignId, id)
+}
 
 /** Sessão jogada sem o Escudo, ou em outro dia. Nasce encerrada, com o roteiro de agora quando ela estava no plano. */
 export async function registerPlay(master: Master, input: ManualPlayInput, operation: string): Promise<string> {
@@ -137,11 +141,19 @@ export async function linkPlan(master: Master, id: string, sessionId: string | n
         if (play.versions.length >= L.versions) throw new DomainError(400, "Esta partida já trocou de roteiro vezes demais.", "PLAY_LIMIT")
         const planned = sessionId === null ? null : await keepScript(viewer, sessionId, session)
         const version = { version: planned ? await planned.save() : null, at: Date.now(), summary: planned?.node.summary ?? "" }
-        const redo = play.analysisId ? await stages().updateOne({ _id: `${play.analysisId}:plan` }, { $set: { state: "pending", attempts: 0, next: 0, updatedAt: Date.now() }, $unset: { code: 1 } }, { session }) : null
-        if (redo?.matchedCount) await analyses().updateOne({ _id: play.analysisId! }, { $set: { status: "queued", next: 0, updatedAt: Date.now() }, $inc: { revision: 1 } }, { session })
+        await redoPlan(play, session)
         return { sessionId, title: planned?.node.title ?? play.title, chapter: planned?.chapter ?? "", versions: [...play.versions, version] }
     })
-    const { analysisId } = await loadPlay(master.campaignId, id)
+    await announcePlan(master.campaignId, id)
+}
+
+async function redoPlan({ analysisId }: Pick<PlayDoc, "analysisId">, session: ClientSession) {
+    if (!analysisId) return
+    const redo = await stages().updateOne({ _id: `${analysisId}:plan` }, { $set: { state: "pending", attempts: 0, next: 0, updatedAt: Date.now() }, $unset: { code: 1 } }, { session })
+    if (redo.matchedCount) await analyses().updateOne({ _id: analysisId }, { $set: { status: "queued", next: 0, updatedAt: Date.now() }, $inc: { revision: 1 } }, { session })
+}
+async function announcePlan(campaignId: string, id: string) {
+    const { analysisId } = await loadPlay(campaignId, id)
     const analysis = analysisId ? await analyses().findOne({ _id: analysisId, status: "queued" }) : null
     if (!analysis) return
     await notifyAnalysis(analysis)

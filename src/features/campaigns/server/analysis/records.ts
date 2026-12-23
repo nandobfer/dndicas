@@ -1,5 +1,6 @@
 import type { ClientSession } from "mongoose"
 import type { WikiRecord } from "../../analysis/matching"
+import { wikiDetailsOf } from "../../analysis/wiki"
 import { nameKey } from "../../journal/aliases"
 import { JournalEntries, type JournalEntryDoc } from "../../models/journal"
 import { subjectRef } from "../journal/subjects"
@@ -24,6 +25,7 @@ export async function loadRecords(campaignId: string, recording: string | null, 
     ])
     const people = [...cast.characters.map((c) => ({ kind: "character" as const, id: c.id, label: c.label })), ...cast.npcs.map((n) => ({ kind: "npc" as const, id: n.id, label: n.label }))]
     const linked = new Set<string>()
+    const titles = new Map(docs.map((doc) => [String(doc._id), doc.draft.title]))
     const entries = docs.map((doc): WikiRecord => {
         const { draft } = doc
         const subject = draft.subject ? subjectRef(draft.subject) : null
@@ -44,6 +46,7 @@ export async function loadRecords(campaignId: string, recording: string | null, 
                 aliases,
                 attachments: [...draft.attachments],
                 timeline: !!draft.timeline,
+                details: draft.details ? wikiDetailsOf(doc.kind, { ...draft.details, holder: titles.get(draft.details.holder ?? "") ?? null, location: titles.get(draft.details.location ?? "") ?? null }) : null,
                 pending: isPending(doc),
                 visibility: { mode: doc.visibility.mode, memberIds: [...doc.visibility.memberIds] },
             },

@@ -1,10 +1,13 @@
 import type { AnalysisContent, AnalysisEvidence, AnalysisItem } from "../../analysis/types"
 import type { WikiRecord } from "../../analysis/matching"
+import type { PlanReviewContent } from "../../analysis/plan-review"
+import type { JournalStateDoc, JournalStateFields } from "../../models/journal"
 import type { Evidence, ItemDoc } from "../../models/session-analysis"
 import { recordingLink } from "../journal/dto"
 import type { Excerpts } from "./excerpts"
+import type { Later } from "./later"
 import { evidenceKey, recordingOf } from "./source"
-import { nameAlerts, proposalDto, type SensitiveNames } from "./proposals"
+import { nameAlerts, planSuggestions, proposalDto, type SensitiveNames } from "./proposals"
 
 /** DTOs da análise (DND-103), sempre campo a campo: conteúdo novo só chega à tela se entrar aqui. */
 const string = (value: unknown) => (typeof value === "string" && value ? value : undefined)
@@ -42,10 +45,25 @@ export const masterEvidence = (campaignId: string, analysisId: string, evidence:
 /** Conteúdo em vigor: a correção do mestre sobre o texto da máquina. */
 export const effective = (item: Pick<ItemDoc, "machine" | "edit">) => ({ ...item.machine, ...item.edit })
 
-export function masterItem(item: ItemDoc, records: WikiRecord[], names: SensitiveNames, excerpts?: Excerpts): AnalysisItem {
+/** O que cerca cada item na revisão: as outras propostas, as sessões posteriores e a situação atual. */
+export interface ReviewScope {
+    rows: ItemDoc[]
+    later: Later
+    state: Pick<JournalStateDoc, "draft" | "publication"> | null
+}
+function planOf(item: ItemDoc, records: WikiRecord[], rows: ItemDoc[]): AnalysisItem["plan"] {
+    const { nodeId, kind, outcome, marked } = effective(item) as unknown as PlanReviewContent
+    return { nodeId, kind, outcome, marked, suggestions: planSuggestions(item, rows, records), entryId: item.applied?.entryId ?? null }
+}
+function stateOf({ section }: ItemDoc, { later, state }: ReviewScope): AnalysisItem["state"] {
+    const field = section as keyof JournalStateFields
+    return { current: state?.publication?.[field] ?? "", draft: state?.draft?.[field] ?? "", late: later.states.has(section) }
+}
+
+export function masterItem(item: ItemDoc, records: WikiRecord[], names: SensitiveNames, excerpts: Excerpts | undefined, scope: ReviewScope): AnalysisItem {
     const content = contentOf(effective(item))
-    const wiki = item.group === "wiki" ? proposalDto(item, records) : null
-    const cited = wiki ? [] : nameAlerts([content.title, content.text, content.about, content.reason], names)
+    const wiki = item.group === "wiki" ? proposalDto(item, records, scope.later) : null
+    const cited = wiki || item.group === "plan" || item.group === "outside" ? [] : nameAlerts([content.title, content.text, content.about, content.reason], names)
     return {
         id: item._id,
         group: item.group,
@@ -56,6 +74,9 @@ export function masterItem(item: ItemDoc, records: WikiRecord[], names: Sensitiv
         ...(item.image?.assetId ? { image: { assetId: item.image.assetId } } : {}),
         ...(item.image ? { scene: { description: item.image.description, references: item.image.references, ratio: item.image.ratio, ...(item.image.model ? { model: item.image.model } : {}) } } : {}),
         ...(wiki ? { proposal: wiki.proposal } : {}),
+        ...(item.group === "plan" ? { plan: planOf(item, records, scope.rows) } : {}),
+        ...(item.group === "state" ? { state: stateOf(item, scope) } : {}),
+        ...(item.became ? { became: item.became } : {}),
         review: {
             status: item.status,
             revision: item.revision,

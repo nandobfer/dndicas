@@ -108,7 +108,7 @@ async function publishSession() {
     }
     const command = async () => ({ operation: op(), revision: (await analyses().findOne({ _id: "s1" }))!.revision })
     const review = async (input: object) => {
-        const rows = (await readAnalysis(world.campaignId, "a", "s1", false)).items.filter((item) => item.group !== "wiki")
+        const rows = (await readAnalysis(world.campaignId, "a", "s1", false)).items.filter((item) => !["wiki", "plan", "state", "outside"].includes(item.group))
         const items = rows.map((item) => ({ id: item.id, revision: item.review!.revision }))
         await reviewItems(world.campaignId, "a", "s1", reviewCommand.parse({ operation: op(), items, ...input }))
     }

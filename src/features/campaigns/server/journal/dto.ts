@@ -11,7 +11,8 @@ import { bodyImages, withoutHiddenBlocks } from "../../journal/blocks"
 import type { JournalEntryKind } from "../../journal/constants"
 import { detailEntries, detailsOf, detailTexts, type JournalDetails } from "../../journal/details"
 import { entryLink, noteLink } from "../../journal/links"
-import type { JournalAttachmentDto, JournalDetailsDto, JournalEntryDraftDto, JournalEntryDto, JournalMentionDto, JournalParticipantDto } from "../../journal/types"
+import { sourceOf } from "../../journal/sources"
+import type { JournalAttachmentDto, JournalDetailsDto, JournalEntryDraftDto, JournalEntryDto, JournalMentionDto, JournalParticipantDto, JournalSourceDto } from "../../journal/types"
 import { catalogImages, catalogNames } from "./catalog"
 import { journalLinkTargets, rewriteJournalLinks, withoutJournalLinks } from "./markdown"
 import { subjectKey, subjectRef } from "./subjects"
@@ -183,7 +184,7 @@ export async function entryDtos(viewer: JournalViewer, docs: JournalEntryDoc[], 
         // O apelido pode ter virado secreto depois da publicação: o rótulo é conferido em toda leitura.
         viewer.owner ? undefined : targetSecrets(viewer.campaignId, rows.map(({ body }) => body)),
         loadAssets(viewer, rows.flatMap(({ content, body }) => assetsOf({ attachments: content.attachments, body }))),
-        visibleRecordings(viewer, rows.flatMap(({ content }) => content.sources.map((source) => source.recordingId))),
+        visibleRecordings(viewer, rows.flatMap(({ content }) => content.sources.flatMap((source) => (source.kind === "recording" ? [source.recordingId] : [])))),
         catalogNames(rows.flatMap(({ content }) => monstersOf(content.details).map((id) => ({ kind: "monster" as const, id })))),
         mapIds.length ? Maps.find({ campaignId: viewer.campaignId, status: "active", _id: { $in: mapIds } }).select({ name: 1 }).lean() : [],
         catalogImages(rows.map(({ body }) => body)),
@@ -242,9 +243,11 @@ export async function entryDtos(viewer: JournalViewer, docs: JournalEntryDoc[], 
             details: detailsDto(content.details),
             subject: content.subject && sheet ? { ...subjectRef(content.subject), name: sheet.name } : null,
             portraitUrl: mentionDto(viewer, doc, subjects).portraitUrl,
-            sources: content.sources.flatMap((source) =>
-                recordings.has(source.recordingId) ? [{ kind: "recording" as const, recordingId: source.recordingId, at: source.at ?? null, lineId: source.lineId ?? null, link: recordingLink(viewer.campaignId, source.recordingId, source.at ?? null) }] : [],
-            ),
+            sources: content.sources.flatMap((source): JournalSourceDto[] => {
+                // A sessão sem gravação leva à revisão, que é do mestre.
+                if (source.kind === "play") return viewer.owner ? [{ ...sourceOf(source), link: campaignRoutes.analysis(viewer.campaignId, source.playId) }] : []
+                return recordings.has(source.recordingId) ? [{ ...sourceOf(source), link: recordingLink(viewer.campaignId, source.recordingId, source.at ?? null) }] : []
+            }),
             timeline: content.timeline ? { order: content.timeline.order, label: content.timeline.label } : null,
             publishedAt: publicOf(doc)?.publishedAt ? new Date(publicOf(doc)!.publishedAt).toISOString() : null,
         }
@@ -286,7 +289,7 @@ export async function entryDraftDto(viewer: JournalViewer, doc: JournalEntryDoc)
         attachments: [...d.attachments],
         subject: d.subject ? subjectRef(d.subject) : null,
         catalog: d.catalog ? { kind: d.catalog.kind, id: d.catalog.id, name: names.get(`${d.catalog.kind}:${d.catalog.id}`)?.name ?? null } : null,
-        sources: d.sources.map((source) => ({ kind: "recording", recordingId: source.recordingId, at: source.at ?? null, lineId: source.lineId ?? null })),
+        sources: d.sources.map(sourceOf),
         timeline: d.timeline ? { order: d.timeline.order, label: d.timeline.label ?? "" } : null,
         details,
         mapName: map?.name ?? null,

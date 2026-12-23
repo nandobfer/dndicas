@@ -18,4 +18,6 @@ export type PlanReviewContent = {
 }
 
 const OUTCOME_OF_MARK: Record<SceneMark, PlanOutcome> = { done: "happened", postponed: "postponed", skipped: "skipped" }
+/** Só estes resultados têm uma marca no Escudo. */
+export const MARK_OF_OUTCOME: Partial<Record<PlanOutcome, SceneMark>> = { happened: "done", postponed: "postponed", skipped: "skipped" }
 export const outcomeOfMark = (mark: SceneMark) => OUTCOME_OF_MARK[mark]

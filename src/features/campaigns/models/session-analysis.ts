@@ -1,6 +1,8 @@
 import mongoose from "mongoose"
 import type { AnalysisAlert, AnalysisFailure, AnalysisStatus, ItemStatus, Nature } from "../analysis/constants"
+import type { Contribution } from "../analysis/contribution"
 import type { EvidenceOrigin } from "../analysis/origins"
+import type { SceneMark } from "../play/constants"
 import type { JournalVisibilityMode } from "../journal/constants"
 import type { CampaignRatio } from "@/lib/ai/providers"
 
@@ -66,6 +68,21 @@ export type ItemImage = {
     assetId?: string
     model?: string
 }
+/** A entrada do diário que a aprovação criou ou atualizou. Antes da DND-132, só `entryId` e `at`. */
+export type Applied = {
+    entryId: string
+    at: number
+    /** O que a proposta acrescentou, para corrigir ou retirar só isso. */
+    made?: Contribution
+    /** Título com que foi aprovada: a correção só muda o da entrada se o mestre mudou este. */
+    title?: string
+    /** A entrada nasceu desta aprovação. */
+    created?: boolean
+    /** Revisão em que a aprovação a deixou: igual à de agora, ninguém mexeu depois. */
+    revision?: number
+}
+/** Nome citado que ainda não tem entrada: a ligação é completada quando a proposta dele for aprovada. */
+export type Waiting = { field: "relation" | "holder" | "location"; name: string; label: string }
 export type ItemVisibility = { mode: JournalVisibilityMode; memberIds: string[] }
 export type ItemDoc = {
     _id: string
@@ -88,8 +105,19 @@ export type ItemDoc = {
     alerts: AnalysisAlert[]
     /** Só nos destaques. */
     image?: ItemImage
-    /** Só nas propostas: a entrada do diário que a aprovação criou ou atualizou. */
-    applied?: { entryId: string; at: number }
+    /** Nas propostas para o diário e no resultado do roteiro que criou um acontecimento. */
+    applied?: Applied
+    waiting?: Waiting[]
+    /** Item do plano ligado a uma entrada pela aprovação. */
+    linked?: { nodeId: string; entryId: string; before: string | null }
+    /** Marca da cena na partida antes da aprovação. */
+    marked?: { before: SceneMark | null; after: SceneMark }
+    /** Situação atual: o que o campo dizia antes da aprovação. */
+    stated?: { before: string; after: string; published: string | null }
+    /** Escrito pelo mestre: nenhuma etapa o troca nem o apaga. */
+    manual?: true
+    /** "Isto aconteceu": a proposta que nasceu deste item. */
+    became?: string
     visibility: ItemVisibility
     revision: number
     updatedAt: number
@@ -121,6 +149,7 @@ export async function analysisIndexes() {
         items().createIndex({ session: 1, group: 1, fingerprint: 1 }, { unique: true }),
         items().createIndex({ session: 1, status: 1 }),
         items().createIndex({ campaignId: 1, "image.assetId": 1 }, { sparse: true }),
+        items().createIndex({ campaignId: 1, "applied.entryId": 1 }, { sparse: true }),
         stages().createIndex({ instance: 1, state: 1, next: 1 }, { partialFilterExpression: { instance: { $exists: true } } }),
         versions().createIndex({ session: 1, version: -1 }, { unique: true }),
         versions().createIndex({ campaignId: 1, publishedAt: -1 }),

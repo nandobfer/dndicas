@@ -1,7 +1,7 @@
 import { outcomeOfMark, type PlanReviewContent } from "../../analysis/plan-review"
 import { parsePlan } from "../../analysis/schema"
 import { CampaignPlans, type CampaignPlanDoc } from "../../models/plan"
-import type { Evidence } from "../../models/session-analysis"
+import { items, type Evidence } from "../../models/session-analysis"
 import type { PlanKind } from "../../plan/constants"
 import type { SceneMark } from "../../play/constants"
 import { withoutJournalLinks } from "../journal/markdown"
@@ -29,15 +29,20 @@ interface Target {
     expected: boolean
 }
 
-export async function planTargets({ campaignId, play }: Pick<AnalysisSource, "campaignId" | "play">): Promise<Target[]> {
+export async function planTargets({ id: analysisId, campaignId, play }: Pick<AnalysisSource, "id" | "campaignId" | "play">): Promise<Target[]> {
     if (!play) return []
-    const [script, doc] = await Promise.all([usedScript(play), CampaignPlans.findOne({ campaignId }).lean<CampaignPlanDoc>()])
+    const [script, doc, reviewed] = await Promise.all([usedScript(play), CampaignPlans.findOne({ campaignId }).lean<CampaignPlanDoc>(), items().find({ session: analysisId, stage: "plan", marked: { $exists: true } }).toArray()])
+    // A marca que veio desta revisão não é do Escudo: o item que a pôs continua respondendo por ela.
+    const own = new Map(reviewed.map((item) => [String(item.machine.nodeId), item.marked!.after]))
     const content = contentOf(doc)
     const lived = await livedEntries(campaignId, content)
     const milestones = content.nodes.filter((node) => node.kind === "milestone" && !(node.entryId && lived.has(node.entryId)))
     const expected = (parentId: string | null) => play.sessionId !== null && parentId === play.sessionId
+    const planned = content.nodes.find((node) => node.id === play.sessionId)
     return [
-        ...script.scenes.map(({ id, title, summary }): Target => ({ id, kind: "scene", title, summary, mark: play.scenes[id]?.mark ?? null, expected: true })),
+        // Só o mestre diz que a sessão terminou; a que continua outra noite não é dada como vivida.
+        ...(planned && play.closing?.finished && !(planned.entryId && lived.has(planned.entryId)) ? [{ id: planned.id, kind: planned.kind, title: planned.title, summary: "", mark: "done" as const, expected: true }] : []),
+        ...script.scenes.map(({ id, title, summary }): Target => ({ id, kind: "scene", title, summary, mark: own.get(id) === play.scenes[id]?.mark ? null : (play.scenes[id]?.mark ?? null), expected: true })),
         ...milestones
             .sort((a, b) => Number(expected(b.parentId)) - Number(expected(a.parentId)))
             .slice(0, MILESTONES)
@@ -73,7 +78,8 @@ export function planDrafts(targets: Target[], output: Output): Draft[] {
     return [...found, ...improvised]
 }
 
-export function planStage({ facts, events }: StageInput, targets: Target[]): AiStage | null {
+export function planStage({ facts, events }: StageInput, all: Target[]): AiStage | null {
+    const targets = all.filter((target) => target.kind !== "session")
     const { list, known } = coded(events.filter((event) => event.nature === "ocorreu"))
     if (!list.length) return null
     return {
@@ -92,6 +98,6 @@ export function planStage({ facts, events }: StageInput, targets: Target[]): AiS
                 if (!evidence.length || (!node && target !== "none")) return []
                 return [{ target: node?.id ?? null, title: title ?? text.slice(0, 140), text, evidence }]
             }) ?? null,
-        drafts: (output) => ({ group: "plan", list: planDrafts(targets, output as Output) }),
+        drafts: (output) => ({ group: "plan", list: planDrafts(all, output as Output) }),
     }
 }

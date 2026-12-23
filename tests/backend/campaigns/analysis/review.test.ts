@@ -451,7 +451,7 @@ describe("agente do diário", () => {
         await run()
         const chapter = await proposal("A ponte e o portão")
         await review({ kind: "apply", ...refOf(chapter), entry: null })
-        const open = async () => (await read()).items.filter((item) => item.group !== "wiki")
+        const open = async () => (await read()).items.filter((item) => !["wiki", "plan", "state", "outside"].includes(item.group))
         await review({ kind: "visibility", items: listOf(await open()), visibility: { mode: "party", memberIds: [] } })
         await review({ kind: "approve", items: listOf(await open()) })
         await publishAnalysis(world.campaignId, "a", "s1", await command())

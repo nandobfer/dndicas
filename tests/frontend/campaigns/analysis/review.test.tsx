@@ -36,8 +36,10 @@ const proposal = (over: Partial<WikiProposal> = {}): WikiProposal => ({
     target: `entry:${"a".repeat(24)}`,
     options: [{ id: `entry:${"a".repeat(24)}`, title: "Duque Varn", kind: "npc", entry: true }],
     conflict: "O duque morreu.",
-    current: { entryId: "a".repeat(24), revision: 5, kind: "npc", title: "Duque Varn", body: "O duque morreu.", status: "dead", pending: false, visibility: "party" },
+    current: { entryId: "a".repeat(24), revision: 5, kind: "npc", title: "Duque Varn", body: "O duque morreu.", status: "dead", details: null, pending: false, visibility: "party" },
     applied: null,
+    waiting: [],
+    locked: [],
     ...over,
 })
 const recap = (id: string, over: Partial<AnalysisItem> = {}): AnalysisItem => ({ id, group: "recap", section: "decision", nature: "ocorreu", content: { text: `Decisão ${id}` }, evidence: [], review: review(), ...over })

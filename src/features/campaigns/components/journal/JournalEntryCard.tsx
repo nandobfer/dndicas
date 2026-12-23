@@ -1,12 +1,13 @@
 "use client"
 
 import Link from "next/link"
-import { CalendarClock, History, Link2, Mic, Pencil, SquareArrowOutUpRight, Trash2 } from "lucide-react"
+import { CalendarClock, History, Link2, Mic, NotebookPen, Pencil, SquareArrowOutUpRight, Trash2 } from "lucide-react"
 import { Button } from "@/components/ui/opex/button"
 import { StaticMemberAvatar } from "@/features/campaign-shared/components/visuals"
 import { JournalItemCard } from "@/features/campaign-shared/journal/JournalLists"
 import { JOURNAL_ENTRY_KIND_LABELS } from "../../journal/constants"
 import { journalAnchor } from "../../journal/links"
+import { sourceKey } from "../../journal/sources"
 import type { JournalEntryDto } from "../../journal/types"
 import { isWorldKind } from "../../world/constants"
 import { preparationHref } from "../../world/links"
@@ -83,9 +84,10 @@ export function JournalEntryCard({ entry, campaignId, color, highlighted, showKi
             {entry.sources.length > 0 && (
                 <ul className="flex flex-wrap gap-1.5 text-xs" aria-label="Fontes">
                     {entry.sources.map((source) => (
-                        <li key={`${source.recordingId}:${source.at ?? ""}:${source.lineId ?? ""}`}>
+                        <li key={sourceKey(source)}>
                             <Link href={source.link} className="inline-flex items-center gap-1 rounded-full border border-white/10 px-2 py-0.5 text-white/70 hover:text-white">
-                                <Mic className="h-3 w-3" aria-hidden /> Sessão gravada{source.at !== null ? ` · ${formatSourceAt(source.at)}` : ""}
+                                {source.kind === "play" ? <NotebookPen className="h-3 w-3" aria-hidden /> : <Mic className="h-3 w-3" aria-hidden />} {source.kind === "play" ? "Sessão registrada" : "Sessão gravada"}
+                                {source.at !== null ? ` · ${formatSourceAt(source.at)}` : ""}
                             </Link>
                         </li>
                     ))}

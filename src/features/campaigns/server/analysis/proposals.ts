@@ -3,18 +3,19 @@ import { DomainError } from "@/lib/api/route"
 import type { AnalysisAlert } from "../../analysis/constants"
 import { nameScore, type WikiRecord } from "../../analysis/matching"
 import type { WikiProposal } from "../../analysis/types"
-import { contradicts, nextBody, wikiGroupOf, type WikiContent } from "../../analysis/wiki"
-import { mentions, mergeAliases, nameKey } from "../../journal/aliases"
-import { isStoryFact, JOURNAL_LIMITS as L } from "../../journal/constants"
-import { journalEntryInputSchema, type JournalEntryInput } from "../../journal/schema"
-import { JournalEntries, type JournalEntryDoc, type JournalSource } from "../../models/journal"
-import type { ItemDoc } from "../../models/session-analysis"
+import { contribute, isIntact, revise, type Addition, type Contribution } from "../../analysis/contribution"
+import { contradicts, wikiDetailsOf, wikiGroupOf, type WikiContent } from "../../analysis/wiki"
+import { mentions, nameKey } from "../../journal/aliases"
+import { isStoryFact, type JournalEntryKind } from "../../journal/constants"
+import { DETAIL_TARGET_KINDS } from "../../journal/details"
+import type { Applied, ItemDoc, Waiting } from "../../models/session-analysis"
 import { missing } from "../access"
-import { subjectRef } from "../journal/subjects"
-import { createEntryIn, updateEntryIn } from "../journal/entries"
 import type { JournalViewer } from "../journal/visibility"
 import { effective } from "./dto"
-import { recordOf } from "./records"
+import { createFrom, entrySources, fieldsOf, liveEntry, nextOrder, saveFields, type Done } from "./entry-fields"
+import { laterThan, type Later } from "./later"
+import { loadRecords, recordOf } from "./records"
+import { evidenceKey, loadSource, type AnalysisSource } from "./source"
 
 /** Propostas para o diário (DND-103): como estão diante do diário de agora, e a aplicação na entrada. */
 export const wikiOf = (item: Pick<ItemDoc, "machine" | "edit">) => effective(item) as unknown as WikiContent
@@ -36,12 +37,12 @@ export function settleProposal(item: Pick<ItemDoc, "machine" | "edit" | "applied
     return { content, record: undefined, target: twins.length ? null : "new", options: [...options, ...twins] }
 }
 
-export function proposalDto(item: ItemDoc, records: WikiRecord[]): { proposal: WikiProposal; alerts: AnalysisAlert[] } {
+export function proposalDto(item: ItemDoc, records: WikiRecord[], later?: Later): { proposal: WikiProposal; alerts: AnalysisAlert[] } {
     const { content, record, target, options } = settleProposal(item, records)
     const entry = record?.entry ?? null
     const open = item.status === "pending"
     const alerts: AnalysisAlert[] = [
-        ...item.alerts.filter((alert) => alert === "evidence"),
+        ...item.alerts.filter((alert) => alert === "evidence" || alert === "private"),
         ...(open && !target ? (["ambiguous"] as const) : []),
         ...(open && entry && (content.conflict || contradicts(entry.status, content.status)) ? (["divergent"] as const) : []),
         ...(open && entry && !item.applied && content.base !== null && content.base !== entry.revision ? (["changed"] as const) : []),
@@ -55,6 +56,7 @@ export function proposalDto(item: ItemDoc, records: WikiRecord[]): { proposal: W
             aliases: content.aliases.map(({ name, secret }) => ({ name, secret })),
             relations: content.relations.map(({ name, label }) => ({ name, label, known: !!entryNamed(records, name) })),
             timeline: content.timeline ? { order: content.timeline.order, label: content.timeline.label } : null,
+            details: content.details ?? null,
             attachments: [...content.attachments],
             mode: content.mode,
             target,
@@ -63,8 +65,10 @@ export function proposalDto(item: ItemDoc, records: WikiRecord[]): { proposal: W
                 return option ? [{ id, title: option.title, kind: option.kind, entry: !!option.entry }] : []
             }),
             conflict: content.conflict,
-            current: entry && record ? { entryId: entry.id, revision: entry.revision, kind: record.kind, title: record.title, body: entry.body, status: entry.status, pending: entry.pending, visibility: entry.visibility.mode } : null,
-            applied: item.applied ? { entryId: item.applied.entryId } : null,
+            current: entry && record ? { entryId: entry.id, revision: entry.revision, kind: record.kind, title: record.title, body: entry.body, status: entry.status, details: entry.details ?? null, pending: entry.pending, visibility: entry.visibility.mode } : null,
+            applied: item.applied ? { entryId: item.applied.entryId, intact: !entry || isIntact(entry.body, madeOf(item)), created: !!item.applied.created } : null,
+            waiting: (item.waiting ?? []).map((link) => link.name),
+            locked: entry ? [...(later?.fields.get(entry.id) ?? [])] : [],
         },
         alerts,
     }
@@ -74,6 +78,22 @@ export function proposalDto(item: ItemDoc, records: WikiRecord[]): { proposal: W
 function entryNamed(records: WikiRecord[], name: string) {
     const found = records.filter((record) => record.entry && nameScore(name, record) === 1)
     return found.length === 1 ? found[0]! : undefined
+}
+
+/** Entradas aprovadas nesta revisão que contam o mesmo que um item do roteiro: as que citam as mesmas fontes, da mais parecida à menos. */
+export function planSuggestions(item: Pick<ItemDoc, "machine" | "edit" | "evidence">, rows: ItemDoc[], records: WikiRecord[]): { entryId: string; title: string }[] {
+    const session = effective(item).kind === "session"
+    const cited = new Set(item.evidence.map(evidenceKey))
+    return rows
+        .flatMap((row) => {
+            if (row.group !== "wiki" || row.status !== "approved" || !row.applied) return []
+            const record = records.find((r) => r.entry?.id === row.applied!.entryId)
+            if (!record || record.kind !== (session ? "chapter" : "event")) return []
+            const shared = row.evidence.filter((e) => cited.has(evidenceKey(e))).length
+            return shared || session ? [{ entryId: row.applied.entryId, title: record.title, shared }] : []
+        })
+        .sort((a, b) => b.shared - a.shared)
+        .map(({ entryId, title }) => ({ entryId, title }))
 }
 
 export type SensitiveNames = { unpublished: { name: string; key: string }[]; secret: { name: string; key: string }[] }
@@ -95,61 +115,96 @@ export function nameAlerts(texts: (string | undefined)[], names: SensitiveNames)
     return [...(cited(names.unpublished) ? (["unpublished"] as const) : []), ...(cited(names.secret) ? (["secret"] as const) : [])]
 }
 
-const uniqueSources = (sources: JournalSource[]) => sources.filter((source, i) => sources.findIndex((other) => other.recordingId === source.recordingId && other.at === source.at && other.lineId === source.lineId) === i).slice(0, L.sources)
-const stale = () => new DomainError(409, "O diário mudou desde que você abriu a proposta. Confira a comparação e aprove de novo.", "REVISION_CONFLICT")
+const refuse = (message: string, code?: string) => new DomainError(409, message, code)
+const stale = () => refuse("O diário mudou desde que você abriu a proposta. Confira a comparação e aprove de novo.", "REVISION_CONFLICT")
+/** O mestre mexeu no trecho depois de aprovar: só ele decide o que fazer com o texto que está lá. */
+export const textChanged = () => refuse("O trecho desta proposta foi alterado no diário. Confira a comparação e escolha o que fazer com ele.", "TEXT_CHANGED")
 
-/** Leva a proposta à entrada, na transação da revisão. `seen` é a revisão da entrada que o mestre comparou; `revision`, a que resultou. */
-export async function applyProposal(viewer: JournalViewer, session: ClientSession, item: ItemDoc, records: WikiRecord[], seen: number | null) {
-    const { content, record, target } = settleProposal(item, records)
-    if (!target) throw new DomainError(409, "Escolha a que registro a proposta se refere antes de aprovar.", "AMBIGUOUS")
-    if ((record?.entry?.revision ?? null) !== seen) throw stale()
-    const before = record?.entry ? await JournalEntries.findOne({ campaignId: viewer.campaignId, _id: record.entry.id, deletedAt: null }).session(session).lean<JournalEntryDoc>() : null
-    if (record?.entry && !before) throw missing()
-    const draft = before?.draft
-    const body = draft?.body ?? ""
-    const title = !draft || item.edit?.title ? content.title : draft.title
-    const kind = before?.kind ?? content.kind
-    const relations = content.relations.flatMap(({ name, label }) => {
-        const id = entryNamed(records, name)?.entry?.id
-        return id && id !== record?.entry?.id ? [{ entryId: id, label }] : []
-    })
-    const merged = [...(draft?.relations ?? []).map((r) => ({ entryId: r.entryId, label: r.label ?? "" })), ...relations]
-    const timeline = draft?.timeline ? { order: draft.timeline.order, label: draft.timeline.label ?? "" } : content.timeline ? { order: content.timeline.order ?? (await nextOrder(viewer.campaignId, session)), label: content.timeline.label } : null
-    const parsed = journalEntryInputSchema.safeParse({
-        kind,
-        title,
-        // Aprovada, reaberta e aprovada de novo: o texto que já está lá não entra duas vezes.
-        body: content.mode === "append" && content.text && nameKey(body).includes(nameKey(content.text)) ? body : nextBody(body, content),
-        status: content.status ?? draft?.status ?? null,
-        tags: [...(draft?.tags ?? [])],
-        aliases: mergeAliases((draft?.aliases ?? []).map(({ name, secret }) => ({ name, secret })), content.aliases, title).slice(0, L.aliases),
-        relations: merged.filter((relation, i) => merged.findIndex((other) => other.entryId === relation.entryId) === i).slice(0, L.relations),
-        attachments: [...new Set([...(draft?.attachments ?? []), ...content.attachments])].slice(0, L.attachments),
-        subject: draft ? (draft.subject ? subjectRef(draft.subject) : null) : (record?.subject ?? null),
-        catalog: draft?.catalog ? { kind: draft.catalog.kind, id: draft.catalog.id } : null,
-        sources: uniqueSources([
-            ...(draft?.sources ?? []).map((s) => ({ kind: "recording" as const, recordingId: s.recordingId, at: s.at ?? null, lineId: s.lineId ?? null })),
-            ...item.evidence.map(({ at, lineId }) => ({ kind: "recording" as const, recordingId: item.session, at, lineId })),
-        ]),
-        timeline,
-        details: draft?.details ?? null,
-        // A entrada que já existe mantém quem a vê; a nova segue a escolha feita na revisão.
-        visibility: before ? { mode: before.visibility.mode, memberIds: [...before.visibility.memberIds] } : { mode: item.visibility.mode, memberIds: item.visibility.memberIds },
-        // Veio do que foi jogado; o que não é acontecimento mantém a marca que tinha.
-        happened: isStoryFact(kind, timeline) || (before?.happened ?? false),
-    })
-    if (!parsed.success) throw new DomainError(400, parsed.error.issues[0]?.message ?? "Proposta inválida.")
-    const input: JournalEntryInput = parsed.data
-    if (before) return { entryId: String(before._id), revision: before.revision + 1, change: await updateEntryIn(viewer, session, String(before._id), before.revision, input) }
-    const { id } = await createEntryIn(viewer, session, `analysis:${item._id}:${item.revision}`, input)
-    return { entryId: id, revision: 1, change: null }
+/** `keep`: o texto do diário fica como está; `append`: o da proposta entra assim mesmo. */
+export type OnChanged = "keep" | "append"
+export interface ApplyContext {
+    source: AnalysisSource
+    records: WikiRecord[]
+    later: Later
+}
+export const applyContext = async (viewer: Pick<JournalViewer, "campaignId">, session: ClientSession, id: string): Promise<ApplyContext> => {
+    const source = await loadSource(viewer.campaignId, id, session)
+    if (!source) throw missing()
+    return { source, records: await loadRecords(viewer.campaignId, id, session), later: await laterThan(source, session) }
 }
 
-async function nextOrder(campaignId: string, session: ClientSession) {
-    const last = await JournalEntries.findOne({ campaignId, deletedAt: null, "draft.timeline": { $ne: null } })
-        .sort({ "draft.timeline.order": -1 })
-        .select({ "draft.timeline": 1 })
-        .session(session)
-        .lean<Pick<JournalEntryDoc, "draft">>()
-    return Math.min(1_000_000, (last?.draft.timeline?.order ?? 0) + 1)
+/** Os nomes citados, trocados pelas entradas. O que ainda não tem entrada fica à espera de uma proposta desta revisão. */
+function resolveNames(records: WikiRecord[], { relations, details = null }: Pick<WikiContent, "relations" | "details">, self: string | undefined) {
+    const waiting: Waiting[] = []
+    const linked = relations.flatMap(({ name, label }) => {
+        const id = entryNamed(records, name)?.entry?.id
+        if (!id) waiting.push({ field: "relation", name, label })
+        return id && id !== self ? [{ entryId: id, label }] : []
+    })
+    const target = (field: "holder" | "location") => {
+        const name = details?.[field]
+        if (!name) return null
+        const record = entryNamed(records, name)
+        if (!record) waiting.push({ field, name, label: "" })
+        return record && acceptsKind(field, record.kind) && record.entry!.id !== self ? record.entry!.id : null
+    }
+    return { relations: linked, details: details && { ...details, holder: target("holder"), location: target("location") }, waiting }
+}
+export const acceptsKind = (field: "holder" | "location", kind: JournalEntryKind) => (DETAIL_TARGET_KINDS[field] as readonly JournalEntryKind[]).includes(kind)
+
+/** Trecho de antes da DND-132, quando a aprovação ainda não guardava o que acrescentou. */
+export const madeOf = (item: Pick<ItemDoc, "machine" | "edit" | "applied">): Contribution => item.applied?.made ?? { text: wikiOf(item).mode === "replace" ? "" : wikiOf(item).text, aliases: [], relations: [], attachments: [], sources: [] }
+
+/** Só troca o título da entrada quando o mestre escreveu outro na proposta. */
+function titleFor(item: ItemDoc, current: string): string | null {
+    const wanted = typeof item.edit?.title === "string" && item.edit.title ? item.edit.title : null
+    if (!item.applied || item.applied.made?.title?.after === current) return wanted
+    return wanted === item.applied.title ? null : wanted
+}
+
+/**
+ * Leva a proposta à entrada, na transação da revisão. `seen` é a revisão da entrada que o mestre comparou. A que já tinha sido aplicada
+ * troca o que acrescentou, no mesmo lugar, em vez de acrescentar de novo.
+ */
+export async function applyProposal(viewer: JournalViewer, session: ClientSession, item: ItemDoc, { source, records, later }: ApplyContext, seen: number | null, changed?: OnChanged): Promise<{ applied: Applied; waiting: Waiting[]; done: Done; names: string[]; kind: JournalEntryKind }> {
+    const { content, record, target } = settleProposal(item, records)
+    if (!target) throw refuse("Escolha a que registro a proposta se refere antes de aprovar.", "AMBIGUOUS")
+    if ((record?.entry?.revision ?? null) !== seen) throw stale()
+    const before = record?.entry ? await liveEntry(viewer.campaignId, record.entry.id, session) : null
+    if (record?.entry && !before) throw missing()
+    const { relations, details, waiting } = resolveNames(records, content, record?.entry?.id)
+    const kind = before?.kind ?? content.kind
+    const timed = content.timeline && !before?.draft.timeline ? { order: content.timeline.order ?? (await nextOrder(viewer.campaignId, later, session)), label: content.timeline.label } : null
+    const add: Addition = {
+        title: before ? titleFor(item, before.draft.title) : null,
+        mode: content.mode,
+        text: content.text,
+        status: content.status,
+        aliases: content.aliases,
+        relations,
+        attachments: content.attachments,
+        sources: entrySources(source, item.evidence),
+        timeline: timed,
+        details: details && wikiDetailsOf(kind, details),
+        // Veio do que foi jogado; o que não é acontecimento mantém a marca que tinha.
+        happened: isStoryFact(kind, before?.draft.timeline ?? timed),
+    }
+    const names = [content.title, ...content.aliases.map((alias) => alias.name), ...(record?.names ?? [])]
+    if (!before) {
+        const created = await createFrom(viewer, session, item, kind, content.title, add, record?.subject ?? null)
+        return { ...created, waiting, names, kind }
+    }
+    const fields = fieldsOf(before)
+    const held = later.fields.get(String(before._id)) ?? new Set()
+    const again = item.applied?.entryId === String(before._id) ? item.applied : undefined
+    if (again?.made && !isIntact(fields.body, again.made)) {
+        if (!changed) throw textChanged()
+        if (changed === "keep") Object.assign(add, { text: "", mode: "append" })
+    }
+    // A cronologia que veio desta proposta sai junto com ela e volta no mesmo lugar.
+    if (again?.made?.timeline && fields.timeline) Object.assign(add, { timeline: { order: fields.timeline.order, label: content.timeline?.label || fields.timeline.label }, happened: true })
+    const { entry, contribution } = again?.made ? revise(fields, again.made, add, held) : contribute(fields, add, held)
+    const done = await saveFields(viewer, session, before, entry)
+    const revision = before.revision + 1
+    return { applied: { entryId: String(before._id), at: Date.now(), made: contribution, title: entry.title, ...(again?.created ? { created: true, ...(again.revision === before.revision ? { revision } : {}) } : { revision }) }, waiting, done, names, kind }
 }

@@ -1,3 +1,4 @@
+import type { JournalSource } from "../models/journal"
 import type { JournalSearchGroup } from "@/features/campaign-shared/journal/SearchResults"
 import type { JournalAlias } from "./aliases"
 import type { JournalDetailField, JournalDetails } from "./details"
@@ -60,13 +61,7 @@ export interface JournalSubjectDto {
     name: string
 }
 
-export interface JournalSourceDto {
-    kind: "recording"
-    recordingId: string
-    at: number | null
-    lineId: string | null
-    link: string
-}
+export type JournalSourceDto = JournalSource & { link: string }
 
 /** Só para o mestre: quem vê e o que falta chegar aos jogadores. */
 export interface JournalEntryMasterDto {
@@ -127,7 +122,7 @@ export interface JournalEntryDraftDto {
     subject: { kind: "character" | "npc"; id: string } | null
     /** Origem no catálogo (só o mestre); `name` é nulo quando o item saiu do catálogo. */
     catalog: { kind: JournalCatalogKind; id: string; name: string | null } | null
-    sources: { kind: "recording"; recordingId: string; at: number | null; lineId: string | null }[]
+    sources: JournalSource[]
     timeline: { order: number; label: string } | null
     details: JournalDetails | null
     /** Nome do mapa escolhido nos detalhes; nulo quando não há mapa ou ele foi arquivado. */
