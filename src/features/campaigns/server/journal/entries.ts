@@ -209,14 +209,17 @@ async function keepVersion(viewer: JournalViewer, before: JournalEntryDoc, next:
 }
 
 export interface UpdateOptions {
-    /** O mestre aprovou uma proposta sem abrir a entrada: vale na hora, sem liberar o que já estava pendente nem mudar o retrato. */
-    review?: boolean
+    /**
+     * O mestre aprovou uma proposta sem abrir a entrada: vale na hora, sem liberar o que já estava pendente nem mudar o retrato. É a
+     * mesma proposta montada sobre `readersInput`, com o compartilhamento que já vale para os jogadores.
+     */
+    review?: JournalEntryInput
     /** `false` na segunda passada de uma ficha recém-criada: o texto vazio não vira versão. */
     history?: boolean
 }
 
 /** Atualiza dentro de uma transação do mestre já aberta; a revisão tem de ser a que ele viu. */
-export async function updateEntryIn(viewer: JournalViewer, session: ClientSession, entryId: string, revision: number, input: JournalEntryInput, { review = false, history = true }: UpdateOptions = {}) {
+export async function updateEntryIn(viewer: JournalViewer, session: ClientSession, entryId: string, revision: number, input: JournalEntryInput, { review, history = true }: UpdateOptions = {}) {
     const before = await JournalEntries.findOne({ campaignId: viewer.campaignId, _id: entryId, deletedAt: null }).session(session).lean<JournalEntryDoc>()
     if (!before) throw missing()
     if (before.revision !== revision) throw conflict()
@@ -224,7 +227,9 @@ export async function updateEntryIn(viewer: JournalViewer, session: ClientSessio
     const { content, removed } = await contentFrom(viewer, input, before, session)
     const visibility = visibilityOf(input)
     const next = { kind: input.kind, draft: content, visibility }
-    const { publication, dirty, audience, dropped } = await nextPublication(viewer.campaignId, before, next, session, { review })
+    // O texto só difere do gravado quando uma motivação longa ainda não pode ficar aberta para os jogadores.
+    const approved = review ? { ...content, body: review.body === input.body ? content.body : (await contentFrom(viewer, review, before, session)).content.body, details: detailsOf(review.kind, review.details) } : null
+    const { publication, dirty, audience, dropped } = await nextPublication(viewer.campaignId, before, next, session, { review: approved })
     if (history) await keepVersion(viewer, before, next, session)
     const updated = await JournalEntries.updateOne(
         { _id: entryId, revision },

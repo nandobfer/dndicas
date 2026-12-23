@@ -1,6 +1,6 @@
 import { Schema, model, models, type Model } from "mongoose"
 import type { JournalAlias } from "../journal/aliases"
-import type { JournalDetails } from "../journal/details"
+import type { JournalDetailField, JournalDetails } from "../journal/details"
 import type { JournalCatalogKind, JournalEntryKind, JournalEntryStatus, JournalVisibilityMode } from "../journal/constants"
 
 /**
@@ -56,6 +56,8 @@ export interface JournalPublication extends JournalEntryContent {
     /** Última mudança no que os jogadores leem. */
     publishedAt: Date
     sealed?: JournalSealed | null
+    /** Só do mestre: detalhes compartilhados nesta cópia, mesmo os vazios. Ausente nas cópias de antes da DND-153. */
+    sharedFields?: JournalDetailField[]
 }
 
 export interface JournalEntryDoc {
@@ -102,7 +104,7 @@ const entry = new Schema<JournalEntryDoc>(
         campaignId: { type: String, required: true },
         kind: { type: String, required: true },
         draft: { type: new Schema({ ...content, catalog: { type: { _id: false, kind: String, id: String }, default: null } }, { _id: false }), required: true },
-        publication: { type: new Schema({ ...content, kind: String, version: Number, publishedAt: Date, sealed: { type: Schema.Types.Mixed, default: null } }, { _id: false }), default: null },
+        publication: { type: new Schema({ ...content, kind: String, version: Number, publishedAt: Date, sealed: { type: Schema.Types.Mixed, default: null }, sharedFields: { type: [String], default: undefined } }, { _id: false }), default: null },
         visibility: { type: new Schema({ mode: { type: String, required: true }, memberIds: { type: [String], default: [] } }, { _id: false }), required: true },
         revision: { type: Number, default: 1 },
         // Sem valor padrão: a migração `journal-live-entries` preenche o que falta.

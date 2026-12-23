@@ -7,8 +7,10 @@ import { journalEntryInputSchema, type JournalEntryInput } from "../../journal/s
 import type { JournalEntryDoc } from "../../models/journal"
 import type { Segment, StructureContent } from "../../structure/types"
 import type { recordOf } from "../analysis/records"
+import { sharedInCopy } from "../journal/approval"
 import { journalLinkTargets, rewriteJournalLinks, withoutJournalLinks } from "../journal/markdown"
 import { subjectRef } from "../journal/subjects"
+import { isPending } from "../journal/visibility"
 import type { StoredItem } from "./items"
 
 /** Uma ficha proposta como entrada do diário, comum à estruturação (DND-128) e à preparação de capítulos (DND-129). */
@@ -45,6 +47,15 @@ export const inputOf = (doc: JournalEntryDoc): JournalEntryInput => {
         details: draft.details ?? null,
         visibility: { mode: doc.visibility.mode, memberIds: [...doc.visibility.memberIds] },
     }
+}
+
+/** A entrada com o compartilhamento que já vale para os jogadores: o que o mestre marcou sem salvar não conta numa aprovação. */
+export function readersInput(doc: JournalEntryDoc): JournalEntryInput {
+    const input = inputOf(doc)
+    const copy = isPending(doc) ? doc.publication : null
+    if (!copy || !input.details) return input
+    const shared = sharedInCopy(copy)
+    return { ...input, details: { ...input.details, shared: input.details.shared.filter((field) => shared.includes(field)) } }
 }
 
 /** Ficha nova, só com o nome: textos, links e relações esperam todas as do conjunto existirem. */

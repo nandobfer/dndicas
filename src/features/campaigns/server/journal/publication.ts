@@ -4,12 +4,12 @@ import { DomainError } from "@/lib/api/route"
 import { logger } from "@/lib/logger"
 import { copyFile } from "@/lib/storage/s3"
 import { hideAliases, mentions } from "../../journal/aliases"
-import { mapDetailTexts, sharedDetails } from "../../journal/details"
+import { canShareDetail, mapDetailTexts, sharedDetails } from "../../journal/details"
 import type { JournalEntryKind } from "../../journal/constants"
 import { JournalEntries, type JournalEntryContent, type JournalEntryDoc, type JournalPublication } from "../../models/journal"
 import { Characters, Npcs } from "../../models/preparation"
 import { cleanup } from "../covers"
-import { approvedDraft } from "./approval"
+import { approvedDraft, sharedInCopy } from "./approval"
 import { maskLabels, publicAttachments, publicText, sealedOf, secretNames } from "./blocks"
 import { bodyIndex, targetSecrets } from "./dto"
 import { withoutJournalLinks } from "./markdown"
@@ -113,24 +113,24 @@ const unlessRefused = (error: unknown): null => {
 const sameReaders = (a: Before["visibility"], b: Before["visibility"]) => a.mode === b.mode && [...a.memberIds].sort().join() === [...b.memberIds].sort().join()
 
 /**
- * A cópia dos jogadores para o que vai ser gravado. `review`: o mestre aprovou uma proposta sem abrir a entrada. Vale na hora, mas o
+ * A cópia dos jogadores para o que vai ser gravado. `review`: o texto que o mestre aprovou numa proposta, sem abrir a entrada. Vale na hora, mas o
  * retrato que eles veem não muda. Numa entrada que já estava pendente, só o que a proposta mudou chega a eles, e ela continua pendente:
  * a aprovação não libera alterações antigas que ele ainda não salvou. `keepSubject`: o retrato que eles veem não muda nesta gravação.
  */
-export async function nextPublication(campaignId: string, before: Before | null, next: Pick<JournalEntryDoc, "kind" | "draft" | "visibility">, session: ClientSession, { review = false, keepSubject = false }: { review?: boolean; keepSubject?: boolean } = {}): Promise<PublicCopy> {
+export async function nextPublication(campaignId: string, before: Before | null, next: Pick<JournalEntryDoc, "kind" | "draft" | "visibility">, session: ClientSession, { review = null, keepSubject = false }: { review?: JournalEntryContent | null; keepSubject?: boolean } = {}): Promise<PublicCopy> {
     const old = before?.publication ?? null
     const was = before && publicOf(before)
     const droppedBy = (kept: JournalPublication | null) => (old?.subject?.portraitKey && old.subject.portraitKey !== kept?.subject?.portraitKey ? old.subject.portraitKey : null)
     if (next.visibility.mode === "master") return { publication: null, dirty: false, audience: was ? { kind: "visibility", before: before!.visibility, after: null } : { kind: "owner" }, dropped: droppedBy(null) }
 
-    const pending = Boolean(review && was && before!.dirty)
+    const pending = review !== null && Boolean(was && before!.dirty)
     const held: PublicCopy = { publication: was, dirty: true, audience: { kind: "owner" }, dropped: null }
-    const source = pending ? await approvedDraft(campaignId, was!, before!.draft, next.draft, session).catch(unlessRefused) : next.draft
+    const source = pending ? await approvedDraft(campaignId, was!, before!.draft, review, session).catch(unlessRefused) : next.draft
     if (!source) return held
     const content = pending ? await publicContent(campaignId, source, session).catch(unlessRefused) : await publicContent(campaignId, source, session)
     if (!content) return held
     const subject = was && review ? knownSubject(was.subject, next.draft) : was && keepSubject ? was.subject : await subjectCopy(campaignId, next.draft, was?.subject, session)
-    const built: JournalPublication = { ...content, kind: pending ? was!.kind : next.kind, subject, sealed: sealedOf(source), version: (old?.version ?? 0) + 1, publishedAt: new Date() }
+    const built: JournalPublication = { ...content, kind: pending ? was!.kind : next.kind, subject, sealed: sealedOf(source), sharedFields: pending ? sharedInCopy(was!) : (next.draft.details?.shared ?? []).filter(canShareDetail), version: (old?.version ?? 0) + 1, publishedAt: new Date() }
     // Cópias de antes da DND-153 não dizem de que imagem vieram: o retrato delas não conta como mudança.
     const portrait = !was?.subject?.portraitKey || Boolean(was.subject.portraitSource)
     const changed = !was || readKey(was, portrait) !== readKey(built, portrait)

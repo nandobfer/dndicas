@@ -613,8 +613,72 @@ describe("aprovação", () => {
         await JournalEntries.updateOne({ _id: made.id }, { $set: { "draft.title": "A guia", "draft.aliases": [{ name: "Mira", secret: true }], dirty: true } })
         const doc = (await entry(made.id))!
         const input = { ...inputOf(doc), body: "A guia.\n\nMira chegou." }
-        await ownerTransaction(world.id, U.gm, (viewer, session) => updateEntryIn(viewer, session, made.id, doc.revision, input, { review: true }))
+        await ownerTransaction(world.id, U.gm, (viewer, session) => updateEntryIn(viewer, session, made.id, doc.revision, input, { review: input }))
         expect(await entry(made.id)).toMatchObject({ dirty: true, draft: { body: "A guia.\n\nMira chegou." }, publication: { title: "Mira", body: "A guia." } })
+    })
+
+    it.each([
+        ["longa", `Quer trair o conde. ${"Trama. ".repeat(200)}`.trim()],
+        ["curta", "Quer trair o conde."],
+    ])("motivação %s marcada para compartilhar, mas ainda não salva: os jogadores recebem o resto da aprovação, sem ela", async (_, motivation) => {
+        const made = await addEntry({ title: "Mira", body: "A guia.", details: { bond: "Aliada", shared: ["bond"] }, visibility: party })
+        // Como a migração deixa: publicada sem a motivação, marcada depois só no rascunho, e a cópia sem a lista de campos.
+        await JournalEntries.updateOne({ _id: made.id }, { $set: { "draft.details.shared": ["bond", "motivation"], dirty: true }, $unset: { "publication.sharedFields": 1 } })
+        const { book, note } = await library()
+        const base = story.cast!
+        ai.answers.cast = (prompt) => {
+            const answer = base(prompt) as { sheets: { motivation: unknown }[] }
+            answer.sheets[1]!.motivation = part(motivation, [], true)
+            return answer
+        }
+        await run({ materials: [book, note] })
+        await approve(["Mira"])
+        const readAsPlayer = async () => JSON.stringify(await read(journal(`entries/${made.id}`, "GET", undefined, { as: U.A })))
+        const seen = await readAsPlayer()
+        expect(seen).toContain("Sobrinha")
+        expect(seen).toContain("Aliada")
+        expect(seen).not.toContain("trair")
+        expect(seen).not.toContain("sharedFields")
+        const doc = (await entry(made.id))!
+        expect(doc).toMatchObject({ dirty: true, publication: { sharedFields: ["bond"] } })
+        expect(JSON.stringify(doc.draft)).toContain("trair")
+        await editEntry(made.id, doc.revision, { title: "Mira", body: doc.draft.body, details: { bond: "Aliada", motivation: doc.draft.details!.motivation, shared: ["bond", "motivation"] }, visibility: party })
+        expect((await readAsPlayer()).includes("trair")).toBe(true)
+    })
+
+    describe("parágrafo repetido numa entrada pendente", () => {
+        const OPEN = "A ponte está aberta."
+        const CLOSED = "A ponte está fechada."
+        const change = async (shown: string[], draft: string[], next: string[]) => {
+            const made = await addEntry({ title: "Avisos", body: shown.join("\n\n"), visibility: party })
+            await JournalEntries.updateOne({ _id: made.id }, { $set: { "draft.body": draft.join("\n\n"), dirty: true } })
+            const doc = (await entry(made.id))!
+            const input = { ...inputOf(doc), body: next.join("\n\n") }
+            await ownerTransaction(world.id, U.gm, (viewer, session) => updateEntryIn(viewer, session, made.id, doc.revision, input, { review: input }))
+            const after = (await entry(made.id))!
+            expect(after).toMatchObject({ dirty: true, draft: { body: input.body } })
+            return after.publication!.body.split("\n\n")
+        }
+
+        it("troca a ocorrência da seção certa", async () => {
+            const text = (last: string, ...extra: string[]) => ["## Vigias", OPEN, "## Mercadores", last, ...extra]
+            expect(await change(text(OPEN), text(OPEN, "Ainda não contei."), text(CLOSED, "Ainda não contei."))).toEqual(text(CLOSED))
+        })
+        it("vale também quando o próprio título se repete, se o texto em volta é o mesmo", async () => {
+            const text = (last: string, ...extra: string[]) => ["## Aviso", OPEN, "## Aviso", last, "Fim.", ...extra]
+            expect(await change(text(OPEN), text(OPEN, "Ainda não contei."), text(CLOSED, "Ainda não contei."))).toEqual(text(CLOSED))
+        })
+        it("sem a seção no texto dos jogadores, não mexe na outra", async () => {
+            expect(await change(["## Vigias", OPEN, "## Mercadores"], ["## Vigias", OPEN, "## Mercadores", OPEN], ["## Vigias", OPEN, "## Mercadores", CLOSED])).toEqual(["## Vigias", OPEN, "## Mercadores", CLOSED])
+        })
+        it("sem como saber qual é, os jogadores continuam com o texto anterior", async () => {
+            const shown = [OPEN, "Um boato.", OPEN]
+            expect(await change(shown, [OPEN, "Outro boato.", OPEN], [OPEN, "Outro boato.", CLOSED])).toEqual(shown)
+        })
+        it("texto novo entra depois do parágrafo certo", async () => {
+            const text = (...extra: string[]) => ["## Vigias", OPEN, "## Mercadores", OPEN, ...extra, "Fim."]
+            expect(await change(text(), text("Ainda não contei."), text("Novo aviso.", "Ainda não contei."))).toEqual(text("Novo aviso."))
+        })
     })
 
     it.each([
