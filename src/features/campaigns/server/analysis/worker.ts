@@ -16,6 +16,8 @@ import { hashOf, saveItems } from "./items"
 import { notifyAnalysis } from "./realtime"
 import { analysisIdOf, fixAnalysisId, loadSource, materialOf, USABLE_TRANSCRIPT, type AnalysisSource } from "./source"
 import { analysisStage, digestStage, featsStage, highlightsStage, pointsStage, recapStage, sessionWindows, writtenStage, writtenWindows, type AiStage, type DigestEvent, type InsightOutput, type RecapOutput, type StageInput } from "./stages"
+import { markedDrafts, planDrafts, planStage, planTargets } from "./plan-stage"
+import { stateStage } from "./state-stage"
 import { wikiGroupOfKey, wikiStage } from "./wiki"
 
 /**
@@ -266,7 +268,8 @@ async function factsStep(analysis: AnalysisDoc, source: AnalysisSource, claim: s
     const spoken = await sessionWindows(source)
     const written = await writtenWindows(source)
     const reads = [...spoken.map((_, n) => `digest:${n}`), ...written.w.map((_, n) => `digest:w${n}`), ...written.n.map((_, n) => `digest:n${n}`)]
-    const next = reads.length ? [...reads, "recap", "points", "analysis", "feats", "highlights", ...WIKI_GROUPS.map((group) => `wiki:${group}`)] : []
+    // Sem nada para ler, as marcas do Escudo ainda dizem o que houve com o roteiro.
+    const next = [...(reads.length ? [...reads, "recap", "points", "analysis", "feats", "highlights", ...WIKI_GROUPS.map((group) => `wiki:${group}`), "state"] : []), ...(source.play ? ["plan"] : [])]
     await commit(id, claim, async (session) => {
         await stages().updateOne({ _id: stageId(id, "facts") }, { $set: { state: "done", output: facts, updatedAt: Date.now() }, $unset: { code: 1 } }, { session })
         await stages().deleteMany({ session: id, key: { $nin: ["facts", ...next], $not: isImageStage } }, { session })
@@ -275,7 +278,8 @@ async function factsStep(analysis: AnalysisDoc, source: AnalysisSource, claim: s
     })
 }
 
-function build(key: string, input: StageInput): Promise<AiStage | null> | AiStage | null {
+type PlanTargets = Awaited<ReturnType<typeof planTargets>>
+function build(key: string, input: StageInput, targets: PlanTargets): Promise<AiStage | null> | AiStage | null {
     const [kind, n] = key.split(":")
     if (kind === "digest") return /^\d/.test(n!) ? digestStage(input, Number(n)) : writtenStage(input, n!)
     if (kind === "recap") return recapStage(input)
@@ -284,27 +288,32 @@ function build(key: string, input: StageInput): Promise<AiStage | null> | AiStag
     if (kind === "feats") return featsStage(input)
     if (kind === "highlights") return highlightsStage(input)
     if (kind === "wiki") return wikiStage(input, wikiGroupOfKey(key))
+    if (kind === "state") return stateStage(input)
+    if (kind === "plan") return planStage(input, targets)
     throw new StageFailure("internal", true)
 }
 
 async function aiStep(analysis: AnalysisDoc, source: AnalysisSource, claim: string, stage: StageDoc, all: StageDoc[], settings: SessionAnalysisSettings, signal: AbortSignal) {
     const digests = digestsOf(all)
     const isDigest = stageKindOf(stage.key) === "digest"
-    if (!isDigest && !digests.some((s) => s.state === "done")) throw new StageFailure("dependency", true)
+    const targets = stage.key === "plan" ? await planTargets(source) : []
+    // Antes da IA: o que o mestre marcou não depende dela.
+    if (stage.key === "plan") await commit(analysis._id, claim, (session) => saveItems(analysis, "plan:marks", "plan", markedDrafts(targets), session))
+    if (!isDigest && digests.length && !digests.some((s) => s.state === "done")) throw new StageFailure("dependency", true)
     const facts = all.find((s) => s.key === "facts")!.output as SessionFacts
     const read = isDigest ? [] : digests.flatMap((s) => (s.state === "done" ? ((s.output as DigestEvent[] | null) ?? []) : []))
     // O que veio só de anotação segue à parte: nenhuma etapa que gera texto publicável o recebe (DND-132).
     const events = read.filter((event) => !event.private)
     const notes = read.filter((event) => event.private)
     const outputOf = (key: string) => all.find((s) => s.key === key && s.state === "done")?.output ?? null
-    const input = await build(stage.key, { source, facts, events, notes, recap: outputOf("recap") as RecapOutput | null, insights: (outputOf("analysis") as InsightOutput | null) ?? [] })
+    const input = await build(stage.key, { source, facts, events, notes, recap: outputOf("recap") as RecapOutput | null, insights: (outputOf("analysis") as InsightOutput | null) ?? [] }, targets)
     let result: Pick<StageDoc, "output" | "inputHash" | "provider" | "model" | "usage"> = { output: null, inputHash: hashOf(null) }
     if (input) {
         const agent = settings.analysis
         const inputHash = hashOf(input.prompt, input.ids, agent.provider, agent.model, agent.agent, agent.variant, agent.temperature, agent.instructions)
         result = stage.inputHash === inputHash && stage.output ? { output: stage.output, inputHash } : { ...(await generate(analysis, stage, input, settings, signal)), inputHash }
     }
-    const drafts = input && result.output ? input.drafts(result.output) : null
+    const drafts = input && result.output ? input.drafts(result.output) : stage.key === "plan" ? { group: "plan" as const, list: planDrafts(targets, []) } : null
     const references = stage.key === "highlights" ? await referenceOptions(analysis.campaignId, analysis._id) : null
     await commit(analysis._id, claim, async (session) => {
         await stages().updateOne({ _id: stage._id }, { $set: { ...result, state: "done", updatedAt: Date.now() }, $unset: { code: 1 } }, { session })

@@ -159,17 +159,55 @@ export const featsPrompt = (facts: SessionFacts, players: Coded[], events: Coded
         `${JSON_RULE} Formato: {"feats":[{"player":"P1","title":"…","reason":"…","refs":["E1"]}]}.`,
     ].join("\n")
 
+/** A única etapa que lê o roteiro: a resposta fica com o mestre e nunca vira texto publicado. */
+export const planPrompt = (facts: SessionFacts, targets: Coded[], events: Coded[]) =>
+    [
+        "Compare o que ocorreu na sessão com o roteiro do mestre: diga quais cenas e marcos aconteceram.",
+        'Em "target", o código N da cena ou do marco que os acontecimentos citados realizam. Tema parecido não basta: o que o item descreve precisa ter ocorrido.',
+        'O acontecimento importante que não corresponde a nenhum item é um improviso: use "none" e dê um título curto em "title". Ignore o que não tem consequência para a história.',
+        "O roteiro é o que o mestre planejou, não o que ocorreu: nunca o use como prova. Não liste o item que não tem acontecimento.",
+        'Em "text", uma ou duas frases com o que ocorreu, só com o que está nos acontecimentos.',
+        EVENT_RULES,
+        DATA_RULE,
+        "",
+        block(cast(facts), rows("Roteiro (código | tipo: título: resumo):", targets), rows("Acontecimentos (código | tipo e natureza | texto):", events)),
+        "",
+        `${JSON_RULE} Formato: {"items":[{"target":"N1|none","title":null,"text":"…","refs":["E1"]}]}. Use {"items":[]} se nada corresponder.`,
+    ].join("\n")
+
+export const statePrompt = (facts: SessionFacts, events: Coded[]) =>
+    [
+        "Descreva como a campanha ficou no fim desta sessão, em até quatro itens, um por campo.",
+        'Campos: "scene" (a cena em que a sessão parou), "location" (onde o grupo está), "situation" (o que está em jogo agora) e "pendingDecision" (o que o grupo ainda precisa decidir).',
+        'Só "pendingDecision" pode citar planos ou hipóteses; os demais citam apenas o que ocorreu. Vale o fim da sessão, não o começo. Omita o campo que os dados não respondem.',
+        "Uma ou duas frases por campo.",
+        EVENT_RULES,
+        DATA_RULE,
+        "",
+        block(cast(facts), rows("Acontecimentos, em ordem (código | tipo e natureza | texto):", events)),
+        "",
+        `${JSON_RULE} Formato: {"items":[{"field":"scene|location|situation|pendingDecision","text":"…","refs":["E1"]}]}.`,
+    ].join("\n")
+
 /** Registros que a campanha já tem, com o texto atual do diário: o modelo escolhe um deles ou `new`. */
 const known = (records: WikiRecord[]) => [
     "Registros da campanha (código | tipo | nomes | situação | texto atual):",
     ...records.map((record, i) => [`C${i + 1}`, record.kind, oneLine(record.names.join(", "), 400), record.entry?.status ?? "-", oneLine(record.entry?.body ?? "", 1500) || "-"].join(" | ")),
 ]
+/** Campos da ficha pedidos a cada grupo (DND-132): a regra e o trecho do formato. */
+const WIKI_DETAILS: Partial<Record<WikiGroup, { rule: string; format: string }>> = {
+    people: { rule: 'Em "location", o nome do lugar onde a pessoa terminou a sessão; em "bond", a relação dela com o grupo, em uma frase. Use null no que a sessão não mudou.', format: '"location":null,"bond":null,' },
+    places: { rule: 'Em "holder", só para itens, o nome de quem terminou a sessão com ele. Use null se isso não foi dito.', format: '"holder":null,' },
+    quests: { rule: 'Em "steps", as etapas da missão que a sessão revelou ou concluiu, com "done" verdadeiro só quando a conclusão ocorreu.', format: '"steps":[{"text":"…","done":false}],' },
+}
+
 export const wikiPrompt = (facts: SessionFacts, group: WikiGroup, records: WikiRecord[], events: Coded[]) =>
     [
         `Proponha o que registrar no diário da campanha sobre ${wikiGroups[group].label} depois desta sessão. O mestre revisa cada proposta.`,
         'Em "target", o código C do registro quando for claramente a mesma pessoa, lugar ou assunto; na dúvida, ou se não existir, "new". Nunca crie um código.',
         'Em "text", só o que é novo nesta sessão, em um ou dois parágrafos, sem repetir o texto atual. Em "name", o nome próprio usado nos dados, sem inventar um.',
         'Em "aliases", outros nomes usados para a mesma entidade. Em "relations", os nomes das entidades ligadas e o tipo da ligação.',
+        ...(WIKI_DETAILS[group] ? [WIKI_DETAILS[group].rule] : []),
         'Em "conflict", explique em uma frase o que a sessão contradiz no texto atual ou na situação; senão, null.',
         ...wikiGroups[group].kinds.flatMap((kind) => (statusesOf(kind).length ? [`Situações de "${kind}": ${statusesOf(kind).join(", ")}. Use null se a sessão não mudou a situação.`] : [])),
         "Só vale o que ocorreu, e só o que merece uma entrada: ignore figurantes e detalhes sem consequência.",
@@ -178,5 +216,5 @@ export const wikiPrompt = (facts: SessionFacts, group: WikiGroup, records: WikiR
         "",
         block(cast(facts), known(records), rows("Acontecimentos (código | tipo e natureza | texto):", events)),
         "",
-        `${JSON_RULE} Formato: {"entries":[{"target":"C1|new","kind":"${wikiGroups[group].kinds.join("|")}","name":"…","aliases":["…"],"text":"…","status":null,"relations":[{"name":"…","label":"…"}],"timeline":"quando ocorreu, se for dito","conflict":null,"refs":["E1"]}]}. Use {"entries":[]} se não houver nada a registrar.`,
+        `${JSON_RULE} Formato: {"entries":[{"target":"C1|new","kind":"${wikiGroups[group].kinds.join("|")}","name":"…","aliases":["…"],"text":"…","status":null,"relations":[{"name":"…","label":"…"}],${WIKI_DETAILS[group]?.format ?? ""}"timeline":"quando ocorreu, se for dito","conflict":null,"refs":["E1"]}]}. Use {"entries":[]} se não houver nada a registrar.`,
     ].join("\n")

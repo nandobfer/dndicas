@@ -15,7 +15,7 @@ import { ai, generate } from "./mocks"
 /** IA simulada da revisão da partida (DND-132): cada teste diz o que cada etapa responde, a partir do prompt que recebeu. */
 export const settings = (over: Partial<typeof defaults> = {}, enabled = true) => ({ ...defaults, attempts: 2, automaticImages: 0, ...over, analysis: { ...defaults.analysis, enabled, provider: "openai" as const, model: "m" } })
 
-const STARTS = { digest: "Extraia", recap: "Escreva a recap", points: "Liste os pontos", analysis: "Analise", feats: "Sugira feitos", highlights: "Escolha até", wiki: "Proponha o que registrar", plan: "Compare o que aconteceu", state: "Diga como o grupo ficou" }
+const STARTS = { digest: "Extraia", recap: "Escreva a recap", points: "Liste os pontos", analysis: "Analise", feats: "Sugira feitos", highlights: "Escolha até", wiki: "Proponha o que registrar", plan: "Compare o que ocorreu", state: "Descreva como a campanha" }
 export type Stage = keyof typeof STARTS
 export const stageOf = (prompt: string) => (Object.keys(STARTS) as Stage[]).find((stage) => prompt.startsWith(STARTS[stage]))
 export const prompts = (stage?: Stage) => generate.mock.calls.map(([request]) => request.prompt as string).filter((prompt) => !stage || stageOf(prompt) === stage)
