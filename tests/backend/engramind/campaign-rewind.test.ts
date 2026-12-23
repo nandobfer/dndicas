@@ -23,8 +23,6 @@ const opexChars = await import("@/features/engramind/server/opex-characters")
 const { PendingWrite } = await import("@/features/engramind/server/pending-writes")
 const { MaddoxCampaignModel, MaddoxCampaignMemberModel } = await import("@/features/maddox/models")
 
-vi.setConfig({ testTimeout: 20_000 })
-
 let mongo: MongoMemoryServer | undefined
 let fake: FakeEngramind
 let id: string

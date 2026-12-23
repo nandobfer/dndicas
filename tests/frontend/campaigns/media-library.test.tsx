@@ -75,7 +75,7 @@ it("abre com skeleton, distingue vazio de sem resultado e oferece nova tentativa
     await act(async () => first.resolve(reply({ items: [], more: false })))
     expect(await screen.findByText("Biblioteca vazia.")).toBeInTheDocument()
     fireEvent.change(screen.getByPlaceholderText("Buscar por nome"), { target: { value: "dragão" } })
-    fireEvent.click(await screen.findByRole("button", { name: "Limpar filtros" }, { timeout: 2000 }))
+    fireEvent.click(await screen.findByRole("button", { name: "Limpar filtros" }))
     await waitFor(() => expect(screen.getByText("Biblioteca vazia.")).toBeInTheDocument())
     expect(screen.getByPlaceholderText("Buscar por nome")).toHaveValue("")
     mode = "fail"

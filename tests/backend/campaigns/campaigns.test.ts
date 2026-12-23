@@ -63,7 +63,7 @@ beforeAll(async () => {
 afterAll(async () => {
     await mongoose.disconnect()
     await repl?.stop()
-}, 30000)
+})
 beforeEach(() => {
     vi.clearAllMocks()
     actor = { id: owner, permissions: ["campaigns.play"] }

@@ -16,8 +16,6 @@ const { notifyJournalChanged } = await import("@/features/engramind/server/campa
 const { notifyCampaignChanged } = await import("@/features/maddox/server/campaign-realtime")
 const { MaddoxCampaignMemberModel } = await import("@/features/maddox/models")
 
-vi.setConfig({ testTimeout: 20_000 })
-
 let mongo: MongoMemoryServer | undefined
 beforeAll(async () => {
     mongo = await startDb("engramind_journal_realtime_test")

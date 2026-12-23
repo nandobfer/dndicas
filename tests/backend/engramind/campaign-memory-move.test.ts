@@ -18,8 +18,6 @@ const { MaddoxCampaignModel } = await import("@/features/maddox/models")
 const { EngramindState } = await import("@/features/engramind/server/models")
 const { MemoryBackup } = await import("@/features/engramind/server/migration-models")
 
-vi.setConfig({ testTimeout: 20_000 })
-
 let mongo: MongoMemoryServer | undefined
 let fake: FakeEngramind
 let campaignId: mongoose.Types.ObjectId

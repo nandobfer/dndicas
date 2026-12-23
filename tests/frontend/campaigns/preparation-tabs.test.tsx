@@ -156,7 +156,7 @@ it("preserva a busca de NPCs ao trocar de aba e voltar", async () => {
     render(<CampaignPreparation campaign={campaign} />)
     fireEvent.click(tab("NPCs"))
     fireEvent.change(screen.getByLabelText("Buscar NPCs"), { target: { value: "orc" } })
-    await screen.findByText("Nenhum NPC encontrado.", undefined, { timeout: 2000 })
+    await screen.findByText("Nenhum NPC encontrado.")
     fireEvent.click(tab("Mapas"))
     expect(screen.getByText("Lista de mapas visível")).toBeInTheDocument()
     fireEvent.click(tab("NPCs"))

@@ -72,8 +72,6 @@ const { combatEventDto, finishCombatTurn } = await import("@/features/maddox/ser
 const { knownOpexNpcIds, waitForOpexNpcWork } = await import("@/features/maddox/server/opex-npcs")
 const { freshEconomy } = await import("@/features/maddox/combat-rules")
 
-vi.setConfig({ testTimeout: 20_000 })
-
 let mongo: MongoMemoryServer
 
 const opexMark = (active: boolean) => ({ active, promotedAt: new Date(), promotedBy: "system:maddox", retiredAt: null, retiredReason: null, engramind: null })
@@ -165,7 +163,7 @@ beforeAll(async () => {
 afterAll(async () => {
     await mongoose.disconnect()
     await mongo?.stop()
-}, 30_000)
+})
 
 beforeEach(async () => {
     await Promise.all([MaddoxCampaignModel.deleteMany({}), MaddoxCombatModel.deleteMany({}), MaddoxNpcModel.deleteMany({})])

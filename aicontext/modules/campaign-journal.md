@@ -137,7 +137,8 @@ se compartilhada). `useCampaignRealtime` invalida `["campaigns", userId, campaig
   editor não carregar ou o texto não couber no esquema, fica o campo de texto simples ("Editar como texto").
 - **`@`** (`MentionSuggestion`): Campanha e depois Catálogo, cada um com a própria falha. Homônimos se distinguem por tipo,
   situação e, no empate, pelo fim do id. "Criar" pede só o tipo e o registro nasce privado. Enquanto a busca não alcança o
-  termo digitado, as opções do termo anterior ficam desativadas (`stale`), no clique e no teclado.
+  termo digitado, as opções do termo anterior ficam desativadas (`stale`), no clique e no teclado. O foco que volta
+  ao texto com a lista já aberta não a fecha.
 - **Badge, tooltip e menu** (`entity/`): `JournalMentionBadge` sobre o `EntityPopover` das regras. Detalhes, ficha e edição
   abrem em janelas empilhadas no `JournalMasterProvider`, que também atende o jogador, sem as ações do mestre. O editor de baixo
   continua montado, com texto e seleção. No editor, com a menção selecionada: seta para baixo abre a prévia, Enter os detalhes e

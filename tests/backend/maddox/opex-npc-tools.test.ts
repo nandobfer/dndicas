@@ -95,8 +95,6 @@ const { waitForOpexIdle } = await import("@/features/maddox/server/opex-runtime"
 const { buildMaddoxAiTools, findMaddoxTool, runMaddoxTool } = await import("@/features/maddox/server/master-tools")
 const { campaignMemoriesStore } = await import("../../helpers/campaign-memories-mock")
 
-vi.setConfig({ testTimeout: 20_000 })
-
 let mongo: MongoMemoryServer
 const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms))
 
@@ -163,7 +161,7 @@ beforeAll(async () => {
 afterAll(async () => {
     await mongoose.disconnect()
     await mongo?.stop()
-}, 30_000)
+})
 
 beforeEach(async () => {
     await Promise.all([mongoose.connection.collection("users").deleteMany({}), MaddoxCampaignModel.deleteMany({}), MaddoxCampaignMemberModel.deleteMany({}), MaddoxCharacterModel.deleteMany({}), MaddoxCampaignMessageModel.deleteMany({}), MaddoxNpcModel.deleteMany({})])

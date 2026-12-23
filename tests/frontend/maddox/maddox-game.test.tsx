@@ -547,7 +547,7 @@ describe("mesa Maddox — participantes e presença", () => {
         post.mockResolvedValue(ok(gameState({ turn: { number: 2, phase: "players", startedAt: null, generating: false, failed: false, awaitingChecks: false, pendingChecks: [] } })))
         presenceIds = ["u-owner"]
         emit("pusher:member_removed")
-        await waitFor(() => expect(post).toHaveBeenCalledWith("/maddox/campaigns/c1/game/check"), { timeout: 3000 })
+        await waitFor(() => expect(post).toHaveBeenCalledWith("/maddox/campaigns/c1/game/check"))
         await waitFor(() => expect(screen.getByText("Turno 2")).toBeInTheDocument())
     })
 
@@ -1098,7 +1098,7 @@ describe("mesa Maddox — testes pedidos pelo Maddox (Maddox 5)", () => {
         fireEvent.click(screen.getByTestId("journal-search-open"))
         const dialog = await screen.findByRole("dialog")
         fireEvent.change(within(dialog).getByRole("searchbox", { name: "Buscar no diário" }), { target: { value: "bart" } })
-        const hits = await within(dialog).findAllByTestId("journal-search-hit", {}, { timeout: 2000 })
+        const hits = await within(dialog).findAllByTestId("journal-search-hit")
         expect(hits.map((hit) => hit.getAttribute("href"))).toEqual(["/campanhas-maddox/c1/diario?aba=npcs#npc-n1"])
         expect(get).toHaveBeenCalledWith("/maddox/campaigns/c1/journal/search", { params: { q: "bart" } })
         expect(within(dialog).queryByTestId("search-group-messages")).toBeNull()

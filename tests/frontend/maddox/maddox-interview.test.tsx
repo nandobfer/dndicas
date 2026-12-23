@@ -279,9 +279,9 @@ describe("entrevista de cenário", () => {
         const box = await screen.findByRole("textbox", { name: "Sua resposta" })
         expect(box).toBeDisabled()
         generating = false
-        await waitFor(() => expect(screen.getByRole("textbox", { name: "Sua resposta" })).not.toBeDisabled(), { timeout: 6000 })
+        await waitFor(() => expect(screen.getByRole("textbox", { name: "Sua resposta" })).not.toBeDisabled())
         expect(screen.getByText("Resposta gravada no servidor.")).toBeInTheDocument()
-    }, 10_000)
+    })
 
     it("jogador não faz a entrevista de cenário", async () => {
         mockGets(campaign({ myRole: "player" }), null)

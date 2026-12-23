@@ -144,7 +144,7 @@ it("distingue vazio, arquivados vazios, busca sem resultado e erro", async () =>
     m.get.mockRejectedValueOnce(new Error("offline")).mockResolvedValue(ok({ items: [map], total: 1, page: 1 }))
     mount()
     fireEvent.click(screen.getByText("Mapas"))
-    fireEvent.click(await screen.findByRole("button", { name: /Tentar novamente/ }, { timeout: 5000 }))
+    fireEvent.click(await screen.findByRole("button", { name: /Tentar novamente/ }))
     expect(await screen.findByRole("article", { name: "Praia" })).toBeInTheDocument()
 })
 it("mantém os cards anteriores enquanto a nova busca carrega", async () => {

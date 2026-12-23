@@ -112,7 +112,7 @@ it("distingue vazio de NPCs para mestre e jogador, busca sem resultado e erro", 
     mock.rows = [npc]
     view.rerender(<CampaignNpcs campaign={campaign} />)
     fireEvent.change(screen.getByLabelText("Buscar NPCs"), { target: { value: "orc" } })
-    fireEvent.click(await screen.findByRole("button", { name: "Limpar busca" }, { timeout: 2000 }))
+    fireEvent.click(await screen.findByRole("button", { name: "Limpar busca" }))
     await waitFor(() => expect(screen.getByText("Goblin")).toBeInTheDocument())
     expect(screen.getByLabelText("Buscar NPCs")).toHaveValue("")
     mock.rows = []

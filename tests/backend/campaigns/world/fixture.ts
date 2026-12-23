@@ -26,7 +26,7 @@ export function setupWorld() {
     afterAll(async () => {
         await mongoose.disconnect()
         await repl?.stop()
-    }, 30000)
+    })
     beforeEach(async () => {
         vi.clearAllMocks()
         Object.assign(state, { user: U.gm, realUserId: undefined, permissions: ["campaigns.play"] })

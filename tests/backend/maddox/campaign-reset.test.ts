@@ -99,8 +99,6 @@ const live = await import("@/features/maddox/server/game-live")
 const { waitForOpexIdle } = await import("@/features/maddox/server/opex-runtime")
 const { MADDOX_CAMPAIGN_CHANGED_EVENT, MADDOX_RESET_TEXTS } = await import("@/features/maddox/constants")
 
-vi.setConfig({ testTimeout: 30_000 })
-
 let mongo: MongoMemoryServer
 
 async function seedUser(username: string) {
@@ -178,7 +176,7 @@ afterAll(async () => {
     await reset.waitForCampaignResets()
     await mongoose.disconnect()
     await mongo?.stop()
-}, 30_000)
+})
 
 beforeEach(async () => {
     const db = mongoose.connection.db!

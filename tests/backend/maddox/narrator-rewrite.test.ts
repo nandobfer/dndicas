@@ -128,7 +128,7 @@ beforeAll(async () => {
 afterAll(async () => {
     await mongoose.disconnect()
     await mongo?.stop()
-}, 30_000)
+})
 
 beforeEach(async () => {
     campaignMemoriesStore.reset()
@@ -236,7 +236,7 @@ describe("DND-52 — narração reescrita depois das ferramentas", () => {
         const stored = await narrations(id)
         expect(stored).toHaveLength(10)
         for (const content of stored) expect(repeats(content), content).toBe(false)
-    }, 30_000)
+    })
 
     it("ao vivo, um parágrafo em escrita igual ao começo de um anterior não apaga nada; falas curtas repetidas ficam (F1)", async () => {
         const { id, owner } = await table()

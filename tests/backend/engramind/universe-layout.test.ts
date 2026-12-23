@@ -27,8 +27,6 @@ const { engramindBus } = await import("@/features/engramind/server/live")
 const { ENGRAMIND_STATE_ID, EngramindState } = await import("@/features/engramind/server/models")
 const route = await import("@/app/api/engramind/universe-layout/route")
 
-vi.setConfig({ testTimeout: 20_000 })
-
 /** JSON como a aba Visualização do Opex exporta (`formatUniverseLayoutJson`: `$schema`, `version` e todos os campos). */
 const OPEX_EXPORT = `{
   "$schema": "engramind-universe-layout",

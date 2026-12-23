@@ -69,7 +69,7 @@ it("recupera o áudio após falha na associação, sem alteração de IDs ou rei
     await screen.findByText("Conectado")
     act(() => update({ ...snapshot, peers: [snapshot.peers[0], { ...snapshot.peers[1], audio }] } as unknown as Snapshot))
     expect(screen.queryByText("Bia")).toBeNull()
-    await screen.findByText("Bia", {}, { timeout: 3500 })
+    await screen.findByText("Bia")
     expect(mock.get).toHaveBeenCalledTimes(2)
     expect(mock.connect).toHaveBeenCalledTimes(1)
     await waitFor(() => expect(audio.attach).toHaveBeenCalledTimes(1))
