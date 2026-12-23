@@ -118,6 +118,26 @@ it.each(["antes", "depois"])("aplicar recusado mantém o que foi mexido na esper
     await act(async () => fireEvent.click(apply))
     expect(save).toHaveBeenLastCalledWith({ ...ambient, shared: false })
 })
+it.each([0, 1])("depois da recusa, editar outro campo não perde o que foi mexido na espera (novas recusas antes da atualização: %i)", async (refusals) => {
+    const { panel, save, update } = lighting()
+    let refuse = (_: Error) => {}
+    save.mockImplementationOnce(() => new Promise<void>((_, reject) => (refuse = reject)))
+    const shared = panel.getByRole("switch", { name: "Visão compartilhada" }),
+        apply = panel.getByRole("button", { name: "Aplicar" })
+    fireEvent.click(shared)
+    fireEvent.click(apply)
+    fireEvent.click(shared)
+    await act(async () => refuse(new Error()))
+    fireEvent.click(panel.getByRole("switch", { name: "Névoa manual" }))
+    for (let i = 0; i < refusals; i++) {
+        save.mockRejectedValueOnce(new Error())
+        await act(async () => fireEvent.click(apply))
+    }
+    update({ shared: true })
+    expect(shared).not.toBeChecked()
+    await act(async () => fireEvent.click(apply))
+    expect(save).toHaveBeenLastCalledWith({ ...ambient, shared: false, manualFog: true })
+})
 it("aplicar recusado porque a outra aba já fez a mesma mudança não deixa rascunho", async () => {
     const { panel, save, update } = lighting()
     let refuse = (_: Error) => {}

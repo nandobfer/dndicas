@@ -18,13 +18,11 @@ const tones = [
     ["#8b7bd8", "Mágica"],
 ] as const
 
-/** Deixa no rascunho só o que difere do salvo: o que a pessoa desfez volta a acompanhar as mudanças dos outros. */
-const pending = (draft: Partial<Ambient>, saved: Ambient) =>
-    Object.fromEntries(Object.entries(draft).filter(([key, v]) => (v ?? false) !== (saved[key as keyof Ambient] ?? false))) as Partial<Ambient>
-
-/** O que mudou depois do envio: não depende do resultado dele. */
-const since = (draft: Partial<Ambient>, sent: Partial<Ambient>) =>
-    Object.fromEntries(Object.entries(draft).filter(([key, v]) => v !== sent[key as keyof Ambient])) as Partial<Ambient>
+const keep = (draft: Partial<Ambient>, test: (key: keyof Ambient) => boolean) =>
+    Object.fromEntries(Object.entries(draft).filter(([key]) => test(key as keyof Ambient))) as Partial<Ambient>
+const differs = (draft: Partial<Ambient>, saved: Ambient, key: keyof Ambient) => (draft[key] ?? false) !== (saved[key] ?? false)
+/** Só o que difere do salvo. */
+const pending = (draft: Partial<Ambient>, saved: Ambient) => keep(draft, (key) => differs(draft, saved, key))
 
 export function VisionTools({
     board,
@@ -121,8 +119,9 @@ function VisionPanel({
     const dirty = Object.keys(pending(draft, saved)).length > 0
     const set = (patch: Partial<Ambient>) => {
         fail("")
-        // Durante o envio, voltar ao valor salvo é uma mudança sobre o que está sendo aplicado: ela fica no rascunho.
-        update((now) => (busy ? { ...now, ...patch } : pending({ ...now, ...patch }, saved)))
+        // Campo que volta ao valor salvo sai do rascunho e acompanha as mudanças dos outros. Durante o envio ele fica:
+        // é uma mudança sobre o que está sendo aplicado. Os demais campos não são tocados, para não perder essas mudanças.
+        update((now) => (busy ? { ...now, ...patch } : { ...keep(now, (key) => !(key in patch)), ...pending(patch, saved) }))
     }
     async function apply() {
         const sent = draft
@@ -131,11 +130,14 @@ function VisionPanel({
         try {
             await save({ ...saved, ...sent })
             // Mudanças feitas durante o envio continuam no rascunho.
-            update((now) => since(now, sent))
+            update((now) => keep(now, (key) => now[key] !== sent[key]))
         } catch {
             fail("Não foi possível aplicar. Tente novamente.")
-            // Elas também sobrevivem à recusa, mesmo iguais ao salvo: a mudança que a causou pode ainda não ter chegado aqui.
-            update((now) => ({ ...pending(now, latest.current), ...since(now, sent) }))
+            // Na recusa, só sai o que foi enviado como mudança e outra pessoa já aplicou igual. O que já estava igual ao salvo
+            // no envio, ou mudou depois dele, fica: a mudança que causou a recusa pode ainda não ter chegado aqui.
+            update((now) =>
+                keep(now, (key) => now[key] !== sent[key] || differs(now, latest.current, key) || !differs(sent, saved, key)),
+            )
         } finally {
             wait(false)
         }

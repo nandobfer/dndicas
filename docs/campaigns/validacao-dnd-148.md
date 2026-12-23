@@ -88,7 +88,7 @@ No `--sound`, o acervo foi trocado por tons sintéticos com a duração do catá
 - A janela do token recuperou a cor de erro e o rótulo sem clique originais.
 - O indicador de Carregar anteriores para de girar com movimento reduzido.
 - No celular, o botão **Opções** fecha o painel da ferramenta com transição, sem trocar de ferramenta nem perder o que foi digitado.
-- Quando Aplicar a iluminação é recusado, o que mudou durante o envio continua no rascunho.
+- Quando Aplicar a iluminação é recusado, o que mudou durante o envio continua no rascunho, mesmo que outro campo seja editado ou o envio seja recusado de novo antes de a atualização chegar.
 
 A saída animada e os dois estados do movimento reduzido são verificados em `tests/frontend/campaigns/table-panels-motion.test.tsx`; a captura é estática e não os mostra.
 
