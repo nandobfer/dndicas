@@ -104,7 +104,17 @@ export async function runHarnessTask(campaignId: string, spec: HarnessTaskSpec):
     // (reinício do processo ou falha depois do envio): a retomada usa o mesmo resultado, sem pedir de novo ao terminal.
     const reused = await reuseAcceptedResult(campaign._id, spec)
     if (reused !== null) return reused
+    // Quem espera é registrado antes de a tarefa existir no banco: uma leitura do terminal entre a gravação e o registro a
+    // trataria como órfã (sem job vivo) e a expiraria, deixando a mesa parada.
+    const _id = new Types.ObjectId()
+    const id = String(_id)
+    const result = new Promise<string>((resolve, reject) => {
+        waiters.set(id, { campaignId, resolve, reject, validate: spec.validate })
+    })
+    // A tarefa pode ser encerrada antes de a espera começar: a rejeição é tratada no `Promise.race` abaixo.
+    result.catch(() => undefined)
     const doc = await MaddoxHarnessTaskModel.create({
+        _id,
         campaignId: campaign._id,
         assigneeUserId: campaign.masterSeat?.userId ?? campaign.ownerId,
         kind: spec.kind,
@@ -118,12 +128,11 @@ export async function runHarnessTask(campaignId: string, spec: HarnessTaskSpec):
         slot: spec.slot ?? null,
         tools: { flags: spec.flags ?? {}, catalogRunId: spec.catalogRunId ?? null, narrator: Boolean(spec.flags) },
         status: "pending",
+    }).catch((error: unknown) => {
+        waiters.delete(id)
+        throw error
     })
-    const id = String(doc._id)
     log.info({ campaignId, kind: spec.kind, task: id, turnNumber: spec.turnNumber }, "[maddox] tarefa do mestre entregue ao terminal")
-    const result = new Promise<string>((resolve, reject) => {
-        waiters.set(id, { campaignId, resolve, reject, validate: spec.validate })
-    })
     void publish(campaignId)
     let timer: ReturnType<typeof setInterval> | null = null
     let onAbort: (() => void) | null = null
@@ -158,7 +167,9 @@ export async function runHarnessTask(campaignId: string, spec: HarnessTaskSpec):
                 void settle(id, "expired")
                 reject(new HarnessAbortedError())
             }
-            spec.signal.addEventListener("abort", onAbort, { once: true })
+            // Interrompido durante a gravação: o evento já passou.
+            if (spec.signal.aborted) onAbort()
+            else spec.signal.addEventListener("abort", onAbort, { once: true })
         }
     })
     try {
