@@ -29,10 +29,7 @@ import { initialOptions } from "@/features/campaigns/tools/measurements"
 import { admit } from "@/features/campaigns/server/realtime/room"
 import {presentations} from '@/features/campaigns/server/media/realtime'
 vi.mock('@/features/campaigns/models/media',()=>({Shares:{exists:async({recipients}:{recipients:string})=>recipients==='p'}}))
-import { QueryClient } from "@tanstack/react-query"
-import { TableSession } from "@/features/campaigns/table/realtime/session"
-import type { Campaign } from "@/features/campaigns/types"
-import { projectScene, type Perspective } from "@/features/campaigns/server/vision-projection"
+import { projectScene } from "@/features/campaigns/server/vision-projection"
 import { daylight } from "@/features/campaigns/vision/schema"
 import { initialGrid } from "@/features/campaigns/maps/schema"
 import { emptyGraph } from "@/features/campaigns/barriers/schema"

@@ -176,6 +176,6 @@ export function useTokenInteraction(control: Control | null, actions: Actions, f
             layers.forEach((off) => off())
             pool.destroy()
         }
-    }, [control, room])
+    }, [control, room, vision])
     return positions
 }

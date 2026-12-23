@@ -25,7 +25,7 @@
 - [Pedidos de teste](modules/campaign-checks.md): o mestre pede perícia, atributo ou salvaguarda aos jogadores na mesa.
 - [Ferramentas da mesa de campanhas humanas](modules/campaign-tools.md): gestos, medições, desenhos e foco da câmera.
 - [Paredes e portas por cena](modules/campaign-barriers.md): edição privada e publicada, colisão contínua, trajetória de grupos e sigilo.
-- [Iluminação e visão](modules/campaign-vision.md): percepção, fontes privadas, máscara de luz e entrega por conexão.
+- [Iluminação e visão](modules/campaign-vision.md): percepção, luz calculada no navegador, percepção durante o arraste e entrega por conexão.
 - [Andares e passagens](modules/campaign-floors.md): lugares com vários andares, travessia de tokens, pedidos ao mestre e salas por andar (DND-107).
 - [Névoa e exploração](modules/campaign-exploration.md): memória por perspectiva, ferramentas do mestre e fragmentos protegidos.
 
