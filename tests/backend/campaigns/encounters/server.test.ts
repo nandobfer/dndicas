@@ -227,6 +227,8 @@ describe("plano", () => {
 describe("iniciar", () => {
     it("põe só os três do começo e o grupo, monta o combate e rola uma iniciativa para os iguais", async () => {
         await stage()
+        // Bônus maior que o dado: sem ele na soma, o total nunca chega a 51.
+        await Npcs.updateMany({ campaignId: world.id }, { $set: { "statBlock.initiative": 50 } })
         const { result, encounter } = await start()
         expect(result).toEqual({ created: 5, published: 0, reused: 0, combatants: 5 })
         expect((await goblins()).map((token) => [token.name, token.hidden, token.position])).toEqual([["Goblin 1", false, cell(10, 10)], ["Goblin 2", false, cell(11, 10)], ["Goblin 3", true, cell(12, 10)]])
@@ -235,7 +237,8 @@ describe("iniciar", () => {
         const rolled = now.slots.filter((slot) => slot.key.startsWith("npc:")).map((slot) => slot.total)
         expect(rolled).toHaveLength(3)
         expect(new Set(rolled).size).toBe(1)
-        expect(rolled[0]).toBeGreaterThanOrEqual(3)
+        expect(rolled[0]).toBeGreaterThanOrEqual(51)
+        expect(rolled[0]).toBeLessThanOrEqual(70)
         // Quem joga rola a própria iniciativa.
         expect(now.slots.filter((slot) => slot.key.startsWith("character:")).map((slot) => slot.total)).toEqual([null, null])
         expect(encounter).toMatchObject({ combat: { status: "preparing", mine: true }, outcome: null })

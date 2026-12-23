@@ -99,7 +99,8 @@ async function rollInitiative(fight: Fight, added: readonly Unit[], state: Encou
         if (total === undefined) {
             const roll = compose({ operation: randomUUID(), key, revision: 1, mode: "normal", roll: "initiative" }, { monster: sheets.get(unit.npcId!)! })
             if (!roll) continue
-            total = Math.max(-999, Math.min(999, rollDice(roll.formula).total))
+            const modifier = roll.formula.modifierParts.reduce((sum, part) => sum + part.value, 0)
+            total = Math.max(-999, Math.min(999, rollDice({ ...roll.formula, modifier }).total))
             totals.set(unit.kin, total)
         }
         step(fight, { action: "initiative", key, total }, dex, "")
