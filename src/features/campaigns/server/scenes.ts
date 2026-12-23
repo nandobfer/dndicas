@@ -1,6 +1,7 @@
 import mongoose, { type ClientSession } from "mongoose"
 import { createHash, randomUUID } from "node:crypto"
 import { MemberModel } from "../models"
+import { MapPlaybacks } from "../models/map-playback"
 import { sceneBarriers } from "./barrier-scenes"
 import { z } from "zod"
 import { requirePermissionActor } from "@/features/auth/server/actor"
@@ -14,7 +15,7 @@ import { Barriers } from "../models/barriers"
 import { Maps, MapVersions, MapAssets } from "../models/maps"
 import { objectId, sceneInput, type Scene } from "../scenes/schema"
 import { missing, requireCampaignOwner, requireReadingOwner } from "./access"
-import { snapshot } from "./maps"
+import { snapshot, videoOf } from "./maps"
 import { privateHeaders } from "./table"
 import { notifyScenes } from "./table-realtime"
 import { clearTokenGestures } from "./token-realtime"
@@ -77,6 +78,7 @@ async function library(campaignId: string, actor: string, target?: string) {
                     height: asset.height,
                     image: base + "/image",
                     thumbnail: base + "/thumbnail",
+                    ...videoOf(asset, base + "/video"),
                 }
             })
             const publishedMap = a && maps.find((m) => String(m._id) === a.mapId)
@@ -221,6 +223,7 @@ export const sceneRoute = withRoute<{ id: string }>(async ({ req, params }) => {
         if (action === "delete" && target) await retire({ campaignId, sceneId: target }, session, true)
         if (action === "activate" && prior) await retire({ campaignId, sceneId: prior.sceneId, version }, session)
         if (action === "delete") await (await import("./exploration")).forget({ campaignId, sceneId: id }, session)
+        if (action === "delete") await MapPlaybacks.deleteMany({ campaignId, sceneId: id }, { session })
         if (action === "delete") await scene.deleteOne({ session })
         else {
             const newLink = !!input && (source?.mapVersionId !== mapVersionId || source.mapId !== mapId)

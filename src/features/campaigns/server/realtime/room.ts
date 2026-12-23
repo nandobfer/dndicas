@@ -30,6 +30,8 @@ import { resolveActing } from "../acting"
 import { listeners } from "../combat-refresh"
 import { presentations } from '../media/realtime'
 import { commitSound, readSound } from "../sound/state"
+import { commitPlayback, playbackListeners, readPlayback, type PlaybackNotice } from "../map-playback"
+import type { MapPlaybackView, PlaybackEvent } from "../../maps/playback"
 import { soundListeners, type SoundNotice } from "../sound/realtime"
 import { roomProjection } from "../combat-dto"
 import { commitCombat } from "../combat"
@@ -214,7 +216,7 @@ async function open(s: Scope, first: Identity, remove: () => void) {
      */
     let soundChain = Promise.resolve()
     const audible = (id: string, q: Peer) => !closed && peers.get(id) === q && q.actor.expires > Date.now()
-    const sendSound = (id: string, event: SoundEvent) => link.send(id, event)
+    const sendSound = (id: string, event: SoundEvent | PlaybackEvent) => link.send(id, event)
     function queueSound(run: () => Promise<void>) {
         soundChain = soundChain.then(run).catch((err: unknown) => log.warn({ err }, "campaign.sound.failed"))
     }
@@ -226,7 +228,44 @@ async function open(s: Scope, first: Identity, remove: () => void) {
             p.hearing = true
             const view = await readSound(s.id)
             if (audible(id, p)) sendSound(id, { type: "sound-state", state: view(p.owner) })
+            const { campaign } = await requireCampaignMember(s.id, p.actor.id)
+            const state = await readPlayback(campaign, s.sceneId)
+            if (state && audible(id, p)) sendSound(id, { type: "playback-state", state })
         })
+    }
+    /** O vídeo do mapa usa a fila do som: o estado não leva nada além da reprodução deste andar. */
+    const play = ({ campaignId, state }: PlaybackNotice) => {
+        if (closed || campaignId !== s.id || state.sceneId !== s.sceneId) return
+        queueSound(async () => {
+            await Promise.all(
+                [...peers].map(async ([id, q]) => {
+                    if (!q.hearing || !audible(id, q)) return
+                    try {
+                        await verify(q)
+                    } catch {
+                        return
+                    }
+                    if (audible(id, q)) sendSound(id, { type: "playback-state", state })
+                }),
+            )
+        })
+    }
+    async function commandPlayback(id: string, { type: _, ...input }: Extract<ReturnType<typeof packet.parse>, { type: "playback" }>) {
+        const p = peers.get(id)
+        if (!p || !audible(id, p)) return
+        const { operation } = input
+        try {
+            await verify(p)
+            if (input.sceneId !== s.sceneId) throw missing()
+            const { state } = await commitPlayback(s.id, { userId: p.actor.id, realUserId: p.actor.realUserId }, input)
+            if (audible(id, p)) sendSound(id, { type: "playback-ack", operation, state })
+        } catch (error) {
+            if (!audible(id, p)) return
+            if (!(error instanceof DomainError)) log.warn({ err: error }, "campaign.playback.command-failed")
+            const { message, details } = error instanceof DomainError ? error : {}
+            const state = (details as { state?: MapPlaybackView } | undefined)?.state
+            sendSound(id, { type: "playback-refused", operation, error: message, state })
+        }
     }
     const hear = ({ campaignId, view, effect }: SoundNotice) => {
         if (closed || campaignId !== s.id) return
@@ -312,6 +351,11 @@ async function open(s: Scope, first: Identity, remove: () => void) {
                     queueSound(() => commandSound(event.id, request))
                     return
                 }
+                if (message.type === "playback") {
+                    const request = message
+                    queueSound(() => commandPlayback(event.id, request))
+                    return
+                }
                 if (message.type === "cancel" && !committing.has(message.session)) {
                     void handle(event, message).catch(() => link.close())
                     return
@@ -376,6 +420,7 @@ async function open(s: Scope, first: Identity, remove: () => void) {
             listeners.delete(refresh)
             presentations.delete(present)
             soundListeners.delete(hear)
+            playbackListeners.delete(play)
             clearInterval(lifetime.timer)
             tiles.dispose()
             remove()
@@ -893,7 +938,7 @@ async function open(s: Scope, first: Identity, remove: () => void) {
             }
             return
         }
-        if (!m || m.type === "sound" || !valid(p)) return discard?.()
+        if (!m || m.type === "sound" || m.type === "playback" || !valid(p)) return discard?.()
         if (m.type === "observe") {
             if (!p.owner) return drop(id)
             p.active = false
@@ -1214,6 +1259,7 @@ async function open(s: Scope, first: Identity, remove: () => void) {
     listeners.add(refresh)
     presentations.add(present)
     soundListeners.add(hear)
+    playbackListeners.add(play)
     lifetime.timer = setInterval(() => {
         if (peers.size) idle = Date.now()
         if (Date.now() - idle > 35000) link.close()

@@ -1,10 +1,10 @@
 import { z } from "zod"
-import type { Grid, Dimensions } from "../maps/schema"
+import type { Grid, Dimensions, MapVideo } from "../maps/schema"
 
 export const objectId = z.string().regex(/^[a-f0-9]{24}$/)
 export const sceneInput = z.strictObject({ name: z.string().trim().min(1).max(120), mapId: objectId, mapVersionId: objectId })
 export type SceneInput = z.infer<typeof sceneInput>
-export type Preview = Dimensions & { image: string; grid: Grid }
+export type Preview = Dimensions & { image: string; grid: Grid; video?: MapVideo }
 export type Scene = SceneInput & Preview & { id: string; revision: number; mapName: string; mapVersion: number; thumbnail: string }
 export type Library = {
     items: Scene[]

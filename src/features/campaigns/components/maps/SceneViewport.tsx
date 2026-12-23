@@ -13,12 +13,15 @@ export function SceneViewport({
     dice,
     onReady,
     veiled,
+    extra,
 }: {
     map: Preview
     onControl?: (control: Control | null) => void
     retained?: RefObject<Camera | null>
     dice?: React.ReactNode
     veiled?: boolean
+    /** Botões do mapa, abaixo do zoom. */
+    extra?: React.ReactNode
     /** Resultado da leitura da imagem (falso quando a decodificação falha). Passe uma função estável. */
     onReady?: (loaded: boolean) => void
 }) {
@@ -56,6 +59,7 @@ export function SceneViewport({
                 <Button size="sm" variant="ghost" aria-label="Ajustar à tela" onClick={() => control.current?.fit()}>
                     <Scan />
                 </Button>
+                {extra}
             </div>
         </div>
     )

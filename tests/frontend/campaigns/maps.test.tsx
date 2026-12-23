@@ -111,7 +111,7 @@ it("põe o menu ⋯ sobre a miniatura e deixa só Editar no rodapé", async () =
     expect(screen.queryByLabelText("Colunas")).toBeNull()
     fireEvent.keyDown(document.activeElement!, { key: "Escape" })
     fireEvent.keyDown(trigger, { key: "Enter" })
-    expect(await screen.findByRole("menuitem", { name: "Substituir imagem" })).toBeInTheDocument()
+    expect(await screen.findByRole("menuitem", { name: "Substituir arquivo" })).toBeInTheDocument()
     expect(screen.queryByLabelText("Colunas")).toBeNull()
 })
 it("mostra Visualizar e Restaurar no card arquivado", async () => {

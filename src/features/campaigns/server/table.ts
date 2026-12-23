@@ -5,7 +5,7 @@ import { withBasePath } from "@/lib/base-path"
 import { CAMPAIGNS_PLAY_PERMISSION } from "../constants"
 import { gridSchema } from "../maps/schema"
 import { missing, requireActiveCampaign, requireCampaignMember } from "./access"
-import { snapshot } from "./maps"
+import { snapshot, videoOf } from "./maps"
 import { readAsset } from "./map-assets"
 import { z } from "zod"
 import { loadBarriers } from "./barrier-scenes"
@@ -89,6 +89,7 @@ export const tableRoute = withRoute<{ id: string }>(async ({ params }) => {
                 height: asset.height,
                 imageRevision: scene.imageRevision,
                 image: withBasePath(`/api/campaigns/${id}/table/image/${version}`),
+                ...videoOf(asset, withBasePath(`/api/campaigns/${id}/table/video/${version}`)),
             },
         },
         { headers: privateHeaders },
@@ -104,20 +105,25 @@ const mapHeaders = (assetId: string) => ({
     "X-Content-Type-Options": "nosniff",
     Vary: "Cookie",
 })
-export const imageRoute = withRoute<{ id: string; version: string }>(async ({ params, req }) => {
+type MapFile = { params: { id: string; version: string }; req: Request }
+async function serveMap({ params, req }: MapFile, kind: "image" | "video") {
     const { id, actor, scene, version, real, member, access } = await current(params.id)
     if (!scene || params.version !== String(version)) throw missing()
     const { asset } = await snapshot(id, scene.mapId, scene.mapVersionId)
-    const headers = mapHeaders(String(asset._id))
+    const file = kind === "video" ? asset.video && { key: asset.video.key, type: asset.video.type } : { key: asset.storageKey, type: asset.mimeType }
+    if (!file) throw missing()
+    const headers = mapHeaders(`${asset._id}${kind === "video" ? "-v" : ""}`)
     if (req.headers.get("if-none-match") === headers.ETag) return new Response(null, { status: 304, headers })
-    const body = await readAsset(asset.storageKey)
+    const body = await readAsset(file.key)
     try {
         const latest = await current(id)
         if (latest.access !== access || latest.member !== member || latest.real !== real || latest.actor !== actor || latest.version !== version)
             throw missing()
-        return new Response(body, { headers: { ...headers, "Content-Type": asset.mimeType } })
+        return new Response(body, { headers: { ...headers, "Content-Type": file.type } })
     } catch (error) {
         await body.cancel().catch(() => undefined)
         throw error
     }
-})
+}
+export const imageRoute = withRoute<{ id: string; version: string }>((context) => serveMap(context, "image"))
+export const videoRoute = withRoute<{ id: string; version: string }>((context) => serveMap(context, "video"))

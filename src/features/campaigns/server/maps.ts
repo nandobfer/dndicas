@@ -9,10 +9,11 @@ import { logger } from "@/lib/logger"
 import { publishToChannels } from "@/lib/pusher/channels"
 import { campaignsUserChannel } from "@/lib/pusher/channel-names"
 import { CAMPAIGNS_PLAY_PERMISSION, CAMPAIGN_EVENTS } from "../constants"
-import { gridSchema, initialGrid, type MapItem } from "../maps/schema"
-import { Maps, MapAssets, MapVersions, type Resource } from "../models/maps"
+import { gridSchema, initialGrid, VIDEO_LIMITS, type MapItem, type MapVideo } from "../maps/schema"
+import { Maps, MapAssets, MapVersions, type Asset, type Resource } from "../models/maps"
 import { requireReadingOwner, requireCampaignOwner, missing } from "./access"
 import { stageAsset, discardAsset, readAsset } from "./map-assets"
+import { reserveVideo, stageVideo } from "./map-video"
 
 const invalid = () => new DomainError(400, "Confira os dados do mapa.")
 const conflict = () => new DomainError(409, "O mapa mudou. Guarde as alterações e reabra o editor.")
@@ -37,6 +38,9 @@ export async function snapshot(campaignId: string, mapId: string, versionId: str
     if (!asset) throw missing()
     return { v, asset }
 }
+/** O vídeo só aparece depois de conferido. A imagem estática segue nos campos de sempre. */
+export const videoOf = ({ video }: Pick<Asset, "video">, url: string): { video?: MapVideo } =>
+    video?.durationMs && video.size ? { video: { url, type: video.type, durationMs: video.durationMs, size: video.size } } : {}
 async function dto(map: Resource & { _id: unknown }, versionId = map.currentVersionId): Promise<MapItem> {
     const id = String(map._id),
         { v, asset } = await snapshot(map.campaignId, id, versionId)
@@ -55,6 +59,7 @@ async function dto(map: Resource & { _id: unknown }, versionId = map.currentVers
         height: asset.height,
         image: url + "/image",
         thumbnail: url + "/thumbnail",
+        ...videoOf(asset, url + "/video"),
     }
 }
 async function list(req: Request, campaignId: string) {
@@ -78,17 +83,23 @@ async function read(req: Request, campaignId: string, path: string[], actor: str
         const versions = await MapVersions.find({ campaignId, mapId }).sort({ version: -1 }).select("_id")
         return ok(await Promise.all(versions.map((v) => dto(map, String(v._id)))), { headers })
     }
-    if (!id.safeParse(versionId).success || !["image", "thumbnail"].includes(kind)) throw missing()
+    if (!id.safeParse(versionId).success || !["image", "thumbnail", "video"].includes(kind)) throw missing()
     const { asset } = await snapshot(campaignId, mapId, versionId),
-        thumb = kind === "thumbnail"
-    const body = await readAsset(thumb ? asset.thumbnailKey : asset.storageKey)
+        file =
+            kind === "video"
+                ? asset.video && { key: asset.video.key, type: asset.video.type }
+                : kind === "thumbnail"
+                  ? { key: asset.thumbnailKey, type: "image/webp" }
+                  : { key: asset.storageKey, type: asset.mimeType }
+    if (!file) throw missing()
+    const body = await readAsset(file.key)
     try {
         await requireReadingOwner(campaignId, actor)
     } catch (error) {
         await body.cancel().catch(() => undefined)
         throw error
     }
-    return new Response(body, { headers: { ...headers, "Content-Type": thumb ? "image/webp" : asset.mimeType } })
+    return new Response(body, { headers: { ...headers, "Content-Type": file.type } })
 }
 function check(map: Resource, action: string, revision: number) {
     if (map.revision !== revision || (action === "restore") !== (map.status === "archived")) throw conflict()
@@ -135,7 +146,15 @@ async function write(req: Request, campaignId: string, path: string[], actor: st
                   .safeParse(await req.json().catch(() => null)).data
             : undefined
     if (action === "edit" && !edit) throw invalid()
-    const staged = uploading ? await stageAsset(req, campaignId, actor, operation) : undefined
+    // O vídeo já está no armazenamento: aqui chegam só a reserva dele e o instante da imagem estática.
+    const upload = uploading ? req.headers.get("X-Map-Video") : null,
+        poster = z.coerce.number().min(0).max(VIDEO_LIMITS.ms).safeParse(req.headers.get("X-Map-Poster") ?? 0).data
+    if (upload && (!id.safeParse(upload).success || poster === undefined)) throw invalid()
+    const staged = !uploading
+        ? undefined
+        : upload
+          ? await stageVideo(campaignId, actor, upload, poster!)
+          : await stageAsset(req, campaignId, actor, operation)
     const creating = action === "create" || action === "duplicate"
     let committed = false
     try {
@@ -221,6 +240,10 @@ async function write(req: Request, campaignId: string, path: string[], actor: st
 export const mapRoute = withRoute<{ id: string }>(async ({ req, params }) => {
     const { id: actor, realUserId } = await requirePermissionActor(CAMPAIGNS_PLAY_PERMISSION)
     const path = (params as { path?: string[] }).path ?? []
+    if (req.method === "POST" && path.length === 1 && path[0] === "videos") {
+        const { _id } = await requireCampaignOwner(params.id, actor)
+        return ok(await reserveVideo(String(_id), actor, await req.json().catch(() => null)), { status: 201, headers })
+    }
     if (path.length > 4 || (path.length && !id.safeParse(path[0]).success)) throw missing()
     const reading = req.method === "GET",
         campaign = await (reading ? requireReadingOwner : requireCampaignOwner)(params.id, actor)

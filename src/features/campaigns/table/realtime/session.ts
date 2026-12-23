@@ -12,6 +12,7 @@ import type { Point } from "../../maps/geometry"
 import type { HocuspocusProvider } from "@hocuspocus/provider"
 import type { IncomingVisual } from "../../hooks/useToolRealtime"
 import type { DiceEvent } from "../../dice/schema"
+import type { PlaybackEvent, PlaybackRequest, MapPlaybackView } from "../../maps/playback"
 import type { SoundEvent, SoundRequest } from "../../sound/schema"
 import { Assembly, mergeMemory, type Fragment } from "../../vision/reconciliation"
 import { TerrainFrame } from "../../vision/terrain-frame"
@@ -318,13 +319,38 @@ export class TableSession {
             this.send({ type: "sound", ...request })
         })
     }
+    /** Reprodução do mapa em vídeo deste andar. O último estado fica guardado para quem monta depois. */
+    playback?: (state: MapPlaybackView) => void
+    playbackState?: { state: MapPlaybackView; at: number }
+    private playbackPending = new Map<string, (reply?: Extract<PlaybackEvent, { operation: string }>) => void>()
+    /** Sem resposta (`undefined`), quem chamou repete o mesmo UUID por HTTP. */
+    playbackCommand(request: PlaybackRequest) {
+        return new Promise<Extract<PlaybackEvent, { operation: string }> | undefined>((resolve) => {
+            if (!this.ready) return resolve(undefined)
+            const timer = setTimeout(() => finish(), 5000)
+            const finish = (reply?: Extract<PlaybackEvent, { operation: string }>) => {
+                clearTimeout(timer)
+                this.playbackPending.delete(request.operation)
+                resolve(reply)
+            }
+            this.playbackPending.set(request.operation, finish)
+            this.send({ type: "playback", ...request })
+        })
+    }
     media?: (event:import('../../media/schema').Presentation)=>void
-    receive(m: Message | DiceEvent | SoundEvent | import('../../media/schema').Presentation | { type: "roster"; members: Message["members"]; diceSince: number }) {
+    receive(m: Message | DiceEvent | SoundEvent | PlaybackEvent | import('../../media/schema').Presentation | { type: "roster"; members: Message["members"]; diceSince: number }) {
         if(m.type==='media-present'){if(this.ready&&!this.observing&&'presentationId' in m)this.media?.(m);return}
         if (m.type.startsWith("sound-")) {
             const event = m as SoundEvent
             if (event.type === "sound-state" || event.type === "sound-effect") this.sound?.(event)
             else this.soundPending.get(event.operation)?.(event)
+            return
+        }
+        if (m.type.startsWith("playback-")) {
+            const event = m as PlaybackEvent
+            if (event.type !== "playback-state") return this.playbackPending.get(event.operation)?.(event)
+            this.playbackState = { state: event.state, at: Date.now() }
+            this.playback?.(event.state)
             return
         }
         if (m.type.startsWith("combat-")) {
@@ -710,7 +736,8 @@ export class TableSession {
         this.visual?.()
         this.paint?.()
         for (const fn of this.pending.values()) fn(undefined)
-        for (const fn of [...this.soundPending.values()]) fn()
+        for (const fn of [...this.soundPending.values(), ...this.playbackPending.values()]) fn()
+        this.playbackState = undefined
     }
     /** Página oculta: o gesto termina sem gravar, o cursor sai da tela dos outros e nada antigo fica para a volta. */
     private suspend() {

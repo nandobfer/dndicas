@@ -34,6 +34,8 @@ import { hitTestToken, touchToken } from "../../tokens/geometry"
 import { TOUCH_REACH } from "../../table/touch"
 import { TokenToolbar, type Panel } from "./TokenToolbar"
 import { useTableLayout } from "../../hooks/useTableLayout"
+import { useLocalPlayback, useMapPlayback } from "../../hooks/useMapPlayback"
+import { MapVideoControls } from "../maps/MapVideoControls"
 import { useQuality } from "../../table/quality"
 import { closeDock, isWindow, useDock } from "../../table/dock"
 import { TableModeBar } from "../table/TableModeBar"
@@ -151,6 +153,8 @@ function Session({
         selected = items.filter((t) => tools.selection.some((r) => r.type === "token" && r.id === t.id)),
         targets = references(selected),
         t = selected[0]
+    const tablePlayback = useMapPlayback({ campaignId: campaign.id, sceneId: map.id, video: draft ? undefined : map.video, control, room, paused }),
+        playback = useLocalPlayback(control, map.video, draft ? undefined : tablePlayback)
     const preparation = usePendingPreparation(campaign, map.id, owner && !draft && editingWalls)
     // A autoria das ações segue o token selecionado; cada pedido congela o valor do seu início.
     useActingToken(room, tools.selection, tools.mode)
@@ -545,6 +549,7 @@ function Session({
                 veiled={!owner && !draft}
                 onControl={attach}
                 retained={camera}
+                extra={map.video && <MapVideoControls playback={playback} commands={draft || owner} />}
                 dice={
                     !draft && (
                         <>

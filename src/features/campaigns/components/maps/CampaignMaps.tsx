@@ -219,6 +219,7 @@ export function CampaignMaps({ campaign, paused, visible }: { campaign: Campaign
                                             <PreparationThumbnail src={map.thumbnail} alt={map.name}>
                                                 <span className="absolute left-2 top-2 rounded-full border border-white/20 bg-black/60 px-2 py-0.5 text-xs font-semibold text-white backdrop-blur-md">
                                                     v{map.version}
+                                                    {map.video && " · Vídeo"}
                                                 </span>
                                                 {active && (
                                                     <DropdownMenu>
@@ -245,7 +246,7 @@ export function CampaignMaps({ campaign, paused, visible }: { campaign: Campaign
                                                                     <DropdownMenuItem onSelect={() => open({ map, view: true })}>
                                                                         Visualizar
                                                                     </DropdownMenuItem>
-                                                                    <DropdownMenuItem onSelect={() => send({ map })}>Substituir imagem</DropdownMenuItem>
+                                                                    <DropdownMenuItem onSelect={() => send({ map })}>Substituir arquivo</DropdownMenuItem>
                                                                 </>
                                                             )}
                                                             {(editable ? (["duplicate", "archive"] as const) : (["restore"] as const)).map(
