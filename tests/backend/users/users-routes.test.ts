@@ -12,6 +12,7 @@ vi.mock("@/features/users/models/user", () => ({ User: { find: mocks.find, count
 import { GET, POST } from "@/app/api/users/route"
 import { PUT, DELETE } from "@/app/api/users/[id]/route"
 const id = "a".repeat(24), roleId = "b".repeat(24)
+const noParams = { params: Promise.resolve({}) }
 beforeEach(() => {
     mocks.requireAccess.mockReset().mockResolvedValue({ userId: id, realUserId: id, roles: [], effective: new Set(["*"]) })
     mocks.roleRows.mockResolvedValue([{ id: roleId, slug: "user", nome: "Usuário", descricao: "", cor: "azul", permissoes: [], ativo: true, posicao: 1, version: 0 }])
@@ -19,14 +20,14 @@ beforeEach(() => {
 })
 describe("APIs de usuários com perfis Perfix", () => {
     it("valida paginação antes de consultar usuários", async () => {
-        const response = await GET(makeRequest("http://localhost/api/users?page=0"))
+        const response = await GET(makeRequest("http://localhost/api/users?page=0"), noParams)
         expect(response.status).toBe(400)
     })
     it("lista perfis sem expor role legado ou senha", async () => {
         const user = { _id: id, username: "hero", name: "Hero", email: "hero@example.com", roles: [roleId], status: "active", deleted: false, accessVersion: 2, createdAt: new Date(), updatedAt: new Date() }
         mocks.find.mockReturnValue({ sort: () => ({ skip: () => ({ limit: async () => [user] }) }) })
         mocks.count.mockResolvedValue(1)
-        const response = await GET(makeRequest(`http://localhost/api/users?roleId=${roleId}`))
+        const response = await GET(makeRequest(`http://localhost/api/users?roleId=${roleId}`), noParams)
         const body = await readJson<{ data: { items: Record<string, unknown>[]; total: number } }>(response)
         expect(response.status).toBe(200)
         expect(body.data.items[0]).toMatchObject({ roleIds: [roleId], version: 2, roles: [expect.objectContaining({ id: roleId })] })
@@ -35,7 +36,7 @@ describe("APIs de usuários com perfis Perfix", () => {
     })
     it("retorna 403 sem users.create", async () => {
         mocks.requireAccess.mockRejectedValue(new DomainError(403, "Acesso negado"))
-        expect((await POST(makeJsonRequest("http://localhost/api/users", { method: "POST", body: "{}" }))).status).toBe(403)
+        expect((await POST(makeJsonRequest("http://localhost/api/users", { method: "POST", body: "{}" }), noParams)).status).toBe(403)
     })
     it("bloqueia alterações de perfis do próprio usuário", async () => {
         const user = { _id: id, roles: [roleId], accessVersion: 0, createdAt: new Date(), updatedAt: new Date() }

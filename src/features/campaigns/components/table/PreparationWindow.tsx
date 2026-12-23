@@ -2,13 +2,13 @@ import { createContext, useContext, useEffect, useRef, useState, type ReactNode,
 import { createPortal } from "react-dom"
 import { useIsPresent } from "framer-motion"
 import { GlassWindow } from "@/components/ui/glass-window"
+import { WINDOW_OPEN_TOP } from "@/components/ui/glass-window-bounds"
 import { Button } from "@/components/ui/opex/button"
 import { useCompactWindows } from "../../hooks/useTableShell"
 import { useOpenerFocus } from "../window/TableWindow"
 import { reveal, soundFront, useCoverable, useCovered, useWindowLayer } from "./window-layer"
 
-// Constantes de módulo: o `GlassWindow` reposiciona a janela quando a referência da posição muda.
-const positions = { editor: { x: 72, y: 0 }, preparation: { x: 8, y: 0 } }
+const positions = { editor: { x: 72, y: WINDOW_OPEN_TOP }, preparation: { x: 8, y: WINDOW_OPEN_TOP } }
 const sizes = {
     wide: { width: "min(1440px,94vw)", min: 360 },
     editor: { width: "min(820px,88vw)", min: 360 },

@@ -4,7 +4,7 @@ import * as React from "react"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import { GlassHeader } from "@/components/ui/glass-header"
 import { CATEGORY_CLOSE_DELAY_MS, PANEL_ID, PANEL_VIEWPORT_MARGIN, anchorPanelLeft } from "@/components/ui/header-category-menu"
-import { WINDOWS_LAYER_Z } from "@/components/ui/glass-window-bounds"
+import { APP_HEADER_EVENT, WINDOWS_LAYER_Z } from "@/components/ui/glass-window-bounds"
 
 let pathname = "/"
 let signedIn = true
@@ -77,6 +77,16 @@ describe("GlassHeader (desktop)", () => {
         expect(header.className).toContain(`has-[#${PANEL_ID}]:z-[49]`)
         expect(49).toBeGreaterThan(WINDOWS_LAYER_Z)
         expect(49).toBeLessThan(50)
+    })
+
+    it("avisa as janelas glass quando entra e quando já saiu da tela (DND-150)", () => {
+        const seen: boolean[] = []
+        const listener = () => seen.push(document.querySelector("[data-app-header]") !== null)
+        window.addEventListener(APP_HEADER_EVENT, listener)
+        const { unmount } = render(<GlassHeader />)
+        unmount()
+        window.removeEventListener(APP_HEADER_EVENT, listener)
+        expect(seen).toEqual([true, false])
     })
 
     it("esconde Campanhas e Administração de quem não tem permissão", () => {

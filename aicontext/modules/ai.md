@@ -93,6 +93,8 @@ sessão: não abre sessão no `opencode serve` do host e não tem agente.
   (`POST /chat/completions` em SSE e `GET /models`). A versão da lib fica fixa (`3.0.81`) para usar o mesmo
   `@ai-sdk/provider` da SDK `ai`; com outro, o `LanguageModel` não fecha no tipo. Só o endpoint OpenAI-compatível é usado
   (os endpoints Anthropic/Google do Go estão fora de escopo), e o provedor não gera imagem.
+- **Exigência do Command Code** (biblioteca v0.29.4): header `CommandCode-Session-Id` em toda geração (sem ele, `400
+  session_id_required`); a biblioteca o preenche com a mesma `sessionKey` ou, sem ela, com um id novo por geração.
 - **Exigências do Go:** header `x-opencode-session` em toda geração (sem ele o Go recusa) e `User-Agent: dndicas/<versão>`
   (o `fetch` próprio troca o nome genérico da SDK). O id da sessão vem de `sessionKey` (campo opcional de
   `AiStreamRequest`/`prepareModel`) como `dndicas-<sha256 truncado>`: é estável por conversa (roteamento e cache de prompt)

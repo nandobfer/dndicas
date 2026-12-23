@@ -7,7 +7,7 @@ O [Hocuspocus](hocuspocus.md) tem armazenamento por ambiente em `scopedPersisten
 [LiveKit](livekit.md) e Hocuspocus compartilham `deployment` e `scopedService` em `src/lib/integrations/` para separar configurações, saúde e logs. O LiveKit usa o editor padrão e o cofre para os dois campos privados, sem revelação ou atualização pelo Agente Opex. Apenas o teste interno pode ser agendado. O diagnóstico extra aceita ações explícitas do navegador.
 
 Central administrativa das integrações do DnDicas. Desde a **DND-79**, ela é a biblioteca
-**`@nandobfer/integracoes` v0.29.3** (`github:nandobfer/integracoes#v0.29.3`), a mesma do Opex e do Zaturno CRM: o
+**`@nandobfer/integracoes` v0.29.4** (`github:nandobfer/integracoes#v0.29.4`), a mesma do Opex e do Zaturno CRM: o
 núcleo (catálogo, resolvedor, cofre, store, debug, logs, teste de conexão em NDJSON, explorador OpenAPI, agendador,
 health-check e a UI da lista e do detalhe) vem da biblioteca; o app só compõe o registro, injeta os serviços e
 mantém as fachadas de sempre. Toda configuração que antes vivia no `.env` é lida e gravada no MongoDB.

@@ -230,7 +230,7 @@ function Tabs({ tab, navigation: { location, go }, recent, focused }: { tab: Cha
                         {tab === "sessoes" && <SessionsTab recent={recent} />}
                         {tab === "impactos" && <ImpactsTab />}
                     </div>
-                    {part && <PartPanel key={part.id} part={part} focus={focused === part.id} onClose={close} className={wide ? "sticky top-2 max-h-[80dvh]" : ""} />}
+                    {part && <PartPanel key={part.id} part={part} focus={focused === part.id} onClose={close} className={wide ? "sticky top-[calc(var(--site-header-bottom,0px)_+_0.5rem)] max-h-[80dvh]" : ""} />}
                 </div>
             </div>
         </div>

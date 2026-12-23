@@ -249,7 +249,7 @@ function Review({ campaign, navigation: { location, go }, focused, onUpdate }: {
                         {section === "elenco" && <CastTab selected={selected} />}
                         {section === "decisoes" && <DecisionsTab onUpdate={onUpdate} />}
                     </div>
-                    {item && <ProposalPanel key={item.id} item={item} focus={focused === item.id} onClose={close} className={wide ? "sticky top-2 max-h-[80dvh]" : ""} />}
+                    {item && <ProposalPanel key={item.id} item={item} focus={focused === item.id} onClose={close} className={wide ? "sticky top-[calc(var(--site-header-bottom,0px)_+_0.5rem)] max-h-[80dvh]" : ""} />}
                 </div>
             </div>
         </div>

@@ -5,7 +5,7 @@ import { requireAccess, type AccessContext } from "./access"
 import { logger } from "@/lib/logger"
 
 export function protectedRoute<P extends Record<string, string> = Record<string, never>>(keys: string[], handler: (req: NextRequest, params: P, access: AccessContext) => Promise<unknown>, realOnly = false) {
-    return async (req: NextRequest, context?: { params: Promise<P> }) => {
+    return async (req: NextRequest, context: { params: Promise<P> }) => {
         try {
             if (!["GET", "HEAD", "OPTIONS"].includes(req.method)) {
                 const origin = req.headers.get("origin")
@@ -15,7 +15,7 @@ export function protectedRoute<P extends Record<string, string> = Record<string,
             if (!access) throw new DomainError(401, "Faça login para continuar.", "UNAUTHORIZED")
             const { requirePermissions } = await import("./access")
             requirePermissions(access, ...keys)
-            const data = await handler(req, context ? await context.params : {} as P, access)
+            const data = await handler(req, await context.params, access)
             return NextResponse.json({ success: true, data }, { headers: { "Cache-Control": "no-store" } })
         } catch (error) {
             if (error instanceof ZodError) return NextResponse.json({ success: false, error: error.issues[0]?.message ?? "Dados inválidos", code: "VALIDATION_ERROR" }, { status: 400 })

@@ -72,13 +72,8 @@ describe("DashboardLayout", () => {
     })
 
     it.each([
-        ["/campanhas/c1", ""],
         ["/campanhas/c1", "mesa=1"],
-        ["/campanhas-maddox/c1", ""],
         ["/campanhas-maddox/c1/mesa/", ""],
-        ["/campanhas-maddox/c1/diario", ""],
-        ["/campanhas-maddox/c1/entrevista/personagem", ""],
-        ["/campanhas-maddox/c1/entrevista/opex/m1", ""],
     ])("em %s %s libera o espaço da navegação global e preserva conteúdo e avisos", (pathname, search) => {
         nav.pathname = pathname
         nav.search = search
@@ -91,7 +86,7 @@ describe("DashboardLayout", () => {
         expect(screen.getByText("Campanha").closest("main")!.parentElement!.className).not.toContain("pt-16")
     })
 
-    it.each(["/campanhas", "/campanhas-maddox/", "/campanhas/convite/tok", "/campanhas-maddox/convite/tok", "/x/campanhas-maddox/c1/mesa"])("restaura a navegação global ao sair da campanha para %s", (pathname) => {
+    it.each(["/campanhas", "/campanhas/c1", "/campanhas/c1/preparacao", "/campanhas/c1/diario", "/campanhas/c1/sessoes/r1", "/campanhas-maddox/c1", "/campanhas-maddox/c1/diario", "/campanhas-maddox/c1/entrevista/personagem", "/campanhas-maddox/c1/entrevista/opex/m1", "/campanhas-maddox/", "/campanhas/convite/tok", "/campanhas-maddox/convite/tok", "/x/campanhas-maddox/c1/mesa"])("restaura a navegação global ao sair da mesa para %s", (pathname) => {
         nav.pathname = "/campanhas-maddox/c1/mesa"
         const { rerender } = render(<DashboardLayout><p>Mesa</p></DashboardLayout>)
         expect(screen.queryByTestId("glass-header")).not.toBeInTheDocument()
@@ -100,6 +95,18 @@ describe("DashboardLayout", () => {
         expect(screen.getByTestId("glass-header")).toBeInTheDocument()
         expect(screen.getByTestId("glass-footer")).toBeInTheDocument()
         expect(screen.getByText("Conteúdo").closest("main")!.parentElement!.className).toContain("pt-16")
+    })
+
+    it("ao voltar da mesa com mestre humano para o lobby, a navegação do site reaparece", () => {
+        nav.pathname = "/campanhas/c1"
+        nav.search = "mesa=1"
+        const { rerender } = render(<DashboardLayout><p>Mesa</p></DashboardLayout>)
+        expect(screen.queryByTestId("glass-header")).not.toBeInTheDocument()
+        expect(screen.getByText("Mesa").closest("main")!.parentElement!.className).not.toContain("--site-header-height")
+        nav.search = ""
+        rerender(<DashboardLayout><p>Lobby</p></DashboardLayout>)
+        expect(screen.getByTestId("glass-header")).toBeInTheDocument()
+        expect(screen.getByText("Lobby").closest("main")!.parentElement!.className).toContain("[--site-header-height:4rem]")
     })
 
     describe("espaço do topo igual ao lateral", () => {

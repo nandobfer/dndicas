@@ -55,7 +55,7 @@ O cabeçalho do mestre tem **Preparação** ([central](campaign-preparation.md),
 
 As janelas e os painéis da mesa usam as [peças comuns](../use-componentes-ui.md) de `components/window/` (DND-148). O tamanho vem de `size` em `PreparationWindow`; perda de acesso ou reconexão tira a janela da tela sem transição. Veja a [validação](../../docs/campaigns/validacao-dnd-148.md).
 
-Se as revisões divergirem, `active` traz nome da cena, nome e versão do mapa e miniatura da publicação em separado dos itens em preparação. O editor registra a confirmação de descarte na janela pai durante toda a montagem, inclusive minimizado. Mantenha estáveis as referências de `initialPosition` para preservar a posição após arraste.
+Se as revisões divergirem, `active` traz nome da cena, nome e versão do mapa e miniatura da publicação em separado dos itens em preparação. O editor registra a confirmação de descarte na janela pai durante toda a montagem, inclusive minimizado. As janelas abrem em `WINDOW_OPEN_TOP`, abaixo do cabeçalho da mesa, e podem ser movidas até o topo da tela, porque a mesa não tem o header do site. `initialPosition` só reposiciona a janela se os valores mudarem (veja [Janelas glass](../use-componentes-ui.md)).
 
 `GET /api/campaigns/[id]/scenes` devolve a biblioteca privada, versão da mesa e referência da ativa. `GET /scenes/:sceneId` detalha a preparação. POST na coleção e PATCH no item recebem `{name,mapId,mapVersionId}`. Uma associação nova exige a versão vigente de mapa ativo, calibrado e com arquivo pronto. `POST /:sceneId/duplicate` preserva a versão fixada, inclusive de recurso arquivado. `POST /:sceneId/activate` publica a revisão selecionada. DELETE no item também limpa a publicação se ativa.
 

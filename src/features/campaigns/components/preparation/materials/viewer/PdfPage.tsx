@@ -5,6 +5,7 @@ import type { PDFDocumentProxy } from "pdfjs-dist"
 import { ErrorState } from "@/components/ui/error-state"
 import { Skeleton } from "@/core/ui/skeleton"
 import { findMatches } from "../../../../materials/text"
+import { loadPdfjs } from "../../../media/pdfjs"
 
 /** O PDF é aberto pelo endereço, por trechos (`Range`): um livro de 200 MB não é baixado inteiro para ver uma página. */
 export function usePdf(url: string | null) {
@@ -17,8 +18,7 @@ export function usePdf(url: string | null) {
         let stopped = false
         let dispose = () => {}
         void (async () => {
-            const lib = await import("pdfjs-dist")
-            lib.GlobalWorkerOptions.workerSrc = new URL("pdfjs-dist/build/pdf.worker.min.mjs", import.meta.url).toString()
+            const lib = await loadPdfjs()
             if (stopped) return
             const task = lib.getDocument({ url, isEvalSupported: false, enableXfa: false, maxImageSize: 16000000, disableAutoFetch: true, disableStream: true })
             dispose = () => void task.destroy()

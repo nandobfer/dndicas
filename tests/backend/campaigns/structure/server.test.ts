@@ -8,6 +8,8 @@ import { identifications, structureItems, structures, structureStages } from "@/
 import { versions } from "@/features/campaigns/models/materials"
 import { joinMaterial } from "@/features/campaigns/server/materials/commands"
 import { planRoute } from "@/features/campaigns/server/plan/route"
+import { stageId } from "@/features/campaigns/server/structure/ai"
+import { castInstructionsBefore, redoSheetInstructionsBefore } from "@/features/campaigns/server/structure/prompts"
 import { recoverStructures } from "@/features/campaigns/server/structure/recovery"
 import { structureRoute } from "@/features/campaigns/server/structure/route"
 import { holdStructureWorker } from "@/features/campaigns/server/structure/wake"
@@ -16,6 +18,7 @@ import type { IdentificationDto, StructureDto, StructureEstimateDto } from "@/fe
 import { previewApproval } from "@/features/campaigns/structure/preview"
 import type { StructureItem } from "@/features/campaigns/structure/types"
 import { AiConsumption } from "@/lib/db/models/AiConsumption"
+import { logger } from "@/lib/logger"
 import { audit, publish, state, U } from "../world/mocks"
 import { addEntry, addNpc, caller, editEntry, journal, publishEntry, read, setupWorld, world, type Handler } from "../world/fixture"
 import { addMaterial, addVersion, ai, BOOK, calls, claimsOf, code, NOTE, part, promptsOf, resetStructurer, story } from "./mocks"
@@ -313,6 +316,105 @@ describe("da fonte à proposta", () => {
         const waiting = await addMaterial(world.id, "Mapa", "", { state: "pending" })
         const dto = await run({ materials: [book, note, waiting] })
         expect(dto.run).toMatchObject({ state: "ready", gaps: [{ materialId: waiting, title: "Mapa", parts: 1 }] })
+    })
+})
+
+describe("missão com etapas e recompensa em trechos", () => {
+    const QUEST = "Reerguer a ponte"
+    /** A base ganha uma missão e, para passar de um grupo de fichas, `extra` lugares antes dela. */
+    const withQuest = (extra = 0) => {
+        const [foundation, cast] = [story.foundation!, story.cast!]
+        ai.answers.foundation = (prompt) => {
+            const answer = foundation(prompt) as { cast: unknown[] }
+            const facts = [code(prompt, "A ponte de Ravena caiu")]
+            const added = [...Array.from({ length: extra }, (_, i) => ({ kind: "location", name: `Vila ${i + 1}` })), { kind: "quest", name: QUEST }]
+            return { ...answer, cast: [...answer.cast, ...added.map((row) => ({ ...row, is: null, aliases: [], role: "Parte da história", facts }))] }
+        }
+        ai.answers.cast = (prompt) => {
+            const [quest, fact] = [code(prompt, QUEST), code(prompt, "A ponte de Ravena caiu")]
+            if (!hasQuest(prompt)) return cast(prompt)
+            return { sheets: [{ code: quest, text: [part("A ponte precisa voltar.", [fact])], steps: [part("Achar o pedreiro", [fact]), part("Domar o dragão", [], true)], reward: [part("200 PO", [fact]), part("Um castelo", [], true)] }] }
+        }
+    }
+    const hasQuest = (prompt: string) => new RegExp(`<pedidos>[^<]*\\b${code(prompt, QUEST)}\\b`).test(prompt)
+
+    it("viram texto simples, também ao refazer a ficha", async () => {
+        const { book, note } = await library()
+        withQuest()
+        const dto = await run({ materials: [book, note] })
+        expect(item(dto, QUEST).content).toMatchObject({ steps: ["Achar o pedreiro", "Domar o dragão"], reward: "200 PO; Um castelo" })
+        ai.answers.redo = () => ({ title: QUEST, aliases: [], text: [part("Outra versão.", [], true)], steps: [part("Cortar a pedra")], reward: part("300 PO") })
+        await post(`items/${item(dto, QUEST).id}/redo`, dto.run!.revision, { guidance: "" }, 202)
+        await work()
+        expect(item(await load(), QUEST).content).toMatchObject({ steps: ["Cortar a pedra"], reward: "300 PO" })
+    })
+
+    it("no modo Fiel, o inventado sai e nada disso vira conferência a mais", async () => {
+        const { book, note } = await library()
+        withQuest()
+        const dto = await run({ materials: [book, note], freedom: "faithful" })
+        expect(item(dto, QUEST).content).toMatchObject({ steps: ["Achar o pedreiro"], reward: "200 PO" })
+        const checked = promptsOf("check").join("\n")
+        expect(checked).toContain("A ponte precisa voltar.")
+        for (const text of ["pedreiro", "dragão", "200 PO", "castelo"]) expect(checked).not.toContain(text)
+    })
+
+    /** A resposta como foi gravada antes da DND-151: a chave tem as instruções daquela época. */
+    const age = async (prompt: string, before: typeof castInstructionsBefore) => {
+        const own = ai.settings.structurer.instructions
+        const call = ai.generate.mock.calls.map(([call]) => call).find((call) => call.prompt === prompt)!
+        const row = (await structureStages().findOne({ _id: stageId(world.id, "cast", { instructions: call.instructions, prompt }) }))!
+        await structureStages().deleteOne({ _id: row._id })
+        await structureStages().insertOne({ ...row, _id: stageId(world.id, "cast", { instructions: before(own, "balanced"), prompt }) })
+    }
+
+    it("tentar de novo aproveita o elenco pago com o pedido antigo e só refaz o grupo recusado", async () => {
+        const { book, note } = await library()
+        withQuest(8)
+        const good = ai.answers.cast!
+        ai.answers.cast = (prompt) => (hasQuest(prompt) ? { sheets: [{ code: "Q1", text: [], steps: [], reward: { valor: "SEGREDO-DA-IA" } }] } : good(prompt))
+        const warn = vi.spyOn(logger, "warn")
+        await post("start", 0, input({ materials: [book, note] }))
+        await work()
+        await work()
+        const failed = await load()
+        expect(failed.run).toMatchObject({ state: "failed", failure: expect.stringContaining("não dá para usar") })
+        // O aviso diz onde, e nunca o que a IA escreveu.
+        expect(warn).toHaveBeenCalledWith({ module: "campaign-structure", stage: "cast", fields: ["sheets.0.reward"] }, expect.any(String))
+        expect(JSON.stringify(warn.mock.calls)).not.toContain("SEGREDO-DA-IA")
+        warn.mockRestore()
+        const paid = promptsOf("cast").filter((prompt) => !hasQuest(prompt))
+        expect(paid).toHaveLength(1)
+        await age(paid[0]!, castInstructionsBefore)
+
+        ai.answers.cast = good
+        ai.generate.mockClear()
+        await post("retry", failed.run!.revision)
+        await work()
+        const dto = await load()
+        expect(dto.run!.state).toBe("ready")
+        expect(calls()).toEqual(["cast", "outline", "milestones"])
+        expect(hasQuest(promptsOf("cast")[0]!)).toBe(true)
+        expect(item(dto, "Duque Varn").content.segments[0]!.text).toContain("Morreu na queda")
+        expect(item(dto, QUEST).content.steps).toEqual(["Achar o pedreiro", "Domar o dragão"])
+    })
+
+    it("refazer uma ficha também aproveita o que foi pago com o pedido antigo", async () => {
+        const { book, note } = await library()
+        const dto = await run({ materials: [book, note] })
+        ai.answers.redo = () => ({ title: "Mira", aliases: [], text: [part("Mira é uma espiã.", [], true)] })
+        const redo = async () => {
+            await post(`items/${item(dto, "Mira").id}/redo`, (await load()).run!.revision, { guidance: "Uma espiã." }, 202)
+            await work()
+            return item(await load(), "Mira").content.segments[0]!.text
+        }
+        await redo()
+        await age(promptsOf("redo")[0]!, redoSheetInstructionsBefore)
+        // O pedido leva o texto atual: volta-se ao de antes para repetir o mesmo.
+        await structureItems().updateOne({ _id: item(dto, "Mira").id }, { $set: { machine: item(dto, "Mira").content } } as never)
+        ai.generate.mockClear()
+        expect(await redo()).toBe("Mira é uma espiã.")
+        expect(ai.generate).not.toHaveBeenCalled()
     })
 })
 

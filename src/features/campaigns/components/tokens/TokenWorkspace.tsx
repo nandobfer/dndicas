@@ -19,6 +19,7 @@ import type { Camera, Point } from "../../maps/geometry"
 import { createPortal } from "react-dom"
 import { toast } from "sonner"
 import { GlassWindow } from "@/components/ui/glass-window"
+import { WINDOW_OPEN_TOP } from "@/components/ui/glass-window-bounds"
 import { Button } from "@/components/ui/opex/button"
 import { ConfirmDialog } from "@/components/ui/opex/confirm-dialog"
 import { SceneViewport } from "../maps/SceneViewport"
@@ -59,7 +60,7 @@ import type { CampaignFloors } from "../../hooks/useCampaignFloors"
 function clearPlacement(ref: RefObject<Point | undefined>) {
     ref.current = undefined
 }
-const position = { x: 42, y: 0 }
+const position = { x: 42, y: WINDOW_OPEN_TOP }
 export function TokenWorkspace(props: Omit<Parameters<typeof Session>[0], "camera">) {
     const camera = useRef<Camera | null>(null)
     const session = (

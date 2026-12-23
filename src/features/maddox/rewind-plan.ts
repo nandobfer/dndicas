@@ -1,4 +1,4 @@
-import { turnOfTags, writtenAtOfTags } from "@/features/engramind/campaign-memory-format"
+import { turnOfTags, writtenAtOfTags } from "@/features/engramind/campaign-memory-tags"
 
 /**
  * Regras puras da volta a um turno (DND-44) — sem banco nem rede: turnos disponíveis, alvo do "Desfazer turno", trecho

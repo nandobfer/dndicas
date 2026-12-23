@@ -66,6 +66,12 @@ Aprofundar cada capítulo e dividi-lo em sessões é a [preparação de capítul
   as fichas de uma aprovação interrompida.
 - O material entra delimitado como dado, sem ferramentas, e a resposta passa por Zod. O agente é o "Estruturador de campanhas"
   (Integrações › Agentes), que não aceita o OpenCode.
+- Todo texto da IA é uma lista de trechos, **menos `steps` e `reward` das missões**, que são texto simples. O pedido diz isso com exemplo
+  (`QUEST_TEXTS`, comum aos capítulos), mas a leitura aceita também trecho ou lista (`sheetShape`): `sheetContent` junta os pedaços, corta
+  nos limites e, no modo Fiel, tira o que vier marcado como inventado. Esses campos não têm origem nem passam pela etapa `check`.
+- **Mudar o texto de um pedido muda a chave das respostas guardadas** (`stageId`) e faria pagar tudo de novo. Guarde as instruções
+  anteriores, letra por letra, em `StageRequest.earlier` (como `castInstructionsBefore`), com o hash fixo no teste. Um texto comum como
+  `SEGMENTS` afeta todas as etapas: prefira mudar só o da etapa. Se a forma da resposta mudar, o esquema novo precisa ler a antiga.
 
 ## Homônimos
 

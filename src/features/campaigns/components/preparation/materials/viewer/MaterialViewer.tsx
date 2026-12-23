@@ -360,7 +360,7 @@ function Side({ campaignId, material, opened: { version, marks, parts }, number,
     const list = tab === "parts" ? parts : tab === "outline" ? outline : found
     const openHit = (ref: MaterialRef) => move({ part: ref.part, start: ref.start, end: ref.end, at: ref.at })
     return (
-        <aside aria-label="Navegar no material" className="min-w-0 space-y-3 rounded-xl border border-white/10 bg-white/[0.03] p-3 lg:sticky lg:top-4">
+        <aside aria-label="Navegar no material" className="min-w-0 space-y-3 rounded-xl border border-white/10 bg-white/[0.03] p-3 lg:sticky lg:top-[calc(var(--site-header-bottom,0px)_+_1rem)]">
             <SearchInput value={location.term} maxLength={MATERIAL_LIMITS.queryMax} onChange={(term) => go({ term })} isLoading={searching && search.isFetching} placeholder="Pesquisar neste material..." aria-label="Pesquisar neste material" />
             {searching ? (
                 <div className="max-h-[50vh] space-y-1 overflow-y-auto lg:max-h-[65vh]" aria-label="Ocorrências" role="group">

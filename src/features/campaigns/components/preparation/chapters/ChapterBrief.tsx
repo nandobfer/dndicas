@@ -73,7 +73,7 @@ export function ChapterBrief({ node, brief, known, onChange }: ChapterBriefProps
                         <Section key={section} title={PLAN_SECTION_LABELS[section]}>
                             <ul className="space-y-2">
                                 {blocks.map((block) => (
-                                    <li key={block.id} id={`plan-block-${block.id}`} tabIndex={-1} className="scroll-mt-4 rounded-lg border border-white/10 p-2 outline-none focus-visible:ring-2 focus-visible:ring-primary/60">
+                                    <li key={block.id} id={`plan-block-${block.id}`} tabIndex={-1} className="scroll-mt-[calc(var(--site-header-bottom,0px)_+_1rem)] rounded-lg border border-white/10 p-2 outline-none focus-visible:ring-2 focus-visible:ring-primary/60">
                                         {editable && editing === block.id ? (
                                             <BlockFields block={block} known={known} onChange={put} onRemove={() => onChange(brief.filter((row) => row.id !== block.id))} onClose={() => setEditing(null)} />
                                         ) : (
