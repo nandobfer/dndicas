@@ -80,8 +80,9 @@ mão ou pede à IA; nada é gerado ao abrir a janela.
   (`holdOpen`): arquivar ou marcar como jogada ao mesmo tempo colide, e quem perde é refeito. Nenhum dos três muda, nem a `revision` da campanha.
 - O texto ainda não salvo fica no `localStorage` (`scene-prep/description-drafts.ts`), por usuário, campanha, cena e **aba**, até o servidor confirmar
   aquele texto ou o mestre o descartar. Reabrir o traz de volta sobre a revisão em que foi escrito. A identidade da aba fica no `sessionStorage` e é
-  segurada por Web Locks: uma aba duplicada ganha outra, e o texto de uma aba que já fechou passa para a próxima que abrir a cena. Sem Web Locks
-  (página sem HTTPS), cada aba só recupera o próprio texto.
+  segurada por Web Locks: uma aba duplicada ganha outra, e o texto de uma aba que já fechou passa para a próxima que abrir a cena. A transferência
+  segura a trava da origem; se a aba dona reabriu, o texto fica com ela. Sem Web Locks (página sem HTTPS), o texto fica no `sessionStorage`: sobrevive à
+  recarga, cada aba só recupera o próprio e fechar a aba o descarta.
 - A tela (`usePlaceDescription`) salva sozinha e antes de pedir a planta ou de fechar. Se outra janela mudou o texto, mostra os dois e o mestre
   escolhe. Cena já jogada ou campanha arquivada: só consulta.
 

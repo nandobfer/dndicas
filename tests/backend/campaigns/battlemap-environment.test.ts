@@ -154,6 +154,22 @@ describe("estrada de 15 × 5", () => {
             expect([Math.floor((x * width - left) / size), Math.floor((y * height - top) / size)]).toEqual(Object.values(along(i)))
         }
     })
+    it.each([
+        [120, 2],
+        [2, 120],
+    ])("grade de %i × %i: elementos fracionários em lados opostos de uma divisa não caem no mesmo ponto", (columns, rows) => {
+        const wide = columns > rows,
+            { width, height } = dimensions("3:2"),
+            { left, top, size } = frame(columns, rows, { width, height })
+        // Centros a 0,05 célula de cada lado da divisa: pouco mais de um pixel entre os dois.
+        const marks = Array.from({ length: 90 }, (_, i) => i + 1).flatMap((edge) => [edge - 0.05, edge + 0.05].map((center, side) => ({ name: `marco ${edge}${"ab"[side]}`, center, cell: edge - 1 + side })))
+        const board = draft("outdoor", columns, rows, { features: marks.map(({ name, center }) => ({ name, kind: "object", ...(wide ? { x: center - 0.04, y: 0.4 } : { x: 0.4, y: center - 0.04 }), w: 0.08, h: 0.08 })) })
+        const prompt = imagePrompt(board, "3:2")
+        for (const { name, cell: own } of marks) {
+            const [x, y] = placed(prompt, name)
+            expect(Math.floor(wide ? (x * width - left) / size : (y * height - top) / size), name).toBe(own)
+        }
+    })
     it("recorta o que sai do mapa em vez de perder a planta", () => {
         const cut = draft("outdoor", 15, 5, { solids: [{ name: "celeiro", kind: "celeiro", x: 13.4, y: -2, w: 9, h: 4 }, { name: "longe", kind: "building", x: 40, y: 0, w: 2, h: 2 }], lights: [{ x: 90, y: 1, range: 3, description: "farol" }, { x: 1 }] })
         expect(cut.current.plan?.solids).toEqual([{ name: "celeiro", kind: "building", x: 13, y: 0, w: 2, h: 2 }])
@@ -220,7 +236,7 @@ describe("pedidos à IA", () => {
     it("exterior proíbe salas e paredes de contorno e situa cada elemento", () => {
         const prompt = imagePrompt(draft("outdoor", 14, 10, square), "3:2")
         expect(prompt).toContain("não desenhe salas, interiores, porões")
-        expect(prompt).toContain("quadro de avisos (50% da largura, 35.1% da altura)")
+        expect(prompt).toContain("quadro de avisos (50% da largura, 35.06% da altura)")
     })
     it("interior e subterrâneo continuam pedindo salas conectadas", () => {
         const d = draft("outdoor", 14, 10, square)

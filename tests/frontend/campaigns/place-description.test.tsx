@@ -187,8 +187,10 @@ describe("descrição vinda da cena", () => {
         confirm("Sair sem salvar")
         expect(close).toHaveBeenCalled()
         // Descarte explícito: nada fica guardado.
-        expect(localStorage).toHaveLength(0)
+        expect([localStorage.length, sessionStorage.length]).toEqual([0, 0])
     })
+    /** Os textos não salvos que ficaram no navegador, em qualquer dos dois armazenamentos. */
+    const unsaved = () => [localStorage, sessionStorage].flatMap((storage) => Object.values({ ...storage })).filter((value) => String(value).includes('"request"'))
     /** Escreve, falha ao salvar e perde a tela, como numa recarga. */
     const lose = async () => {
         const { ui } = await open()
@@ -205,7 +207,7 @@ describe("descrição vinda da cena", () => {
         await open()
         await waitFor(() => expect(text()).toHaveValue("Meu texto."))
         await waitFor(() => expect(server.dto.request.description).toBe("Meu texto."))
-        await waitFor(() => expect(localStorage).toHaveLength(0))
+        await waitFor(() => expect(unsaved()).toHaveLength(0))
     })
     it("se a cena mudou enquanto isso, o texto recuperado não passa por cima: o mestre escolhe", async () => {
         await lose()
@@ -216,13 +218,13 @@ describe("descrição vinda da cena", () => {
         expect(server.dto.request.description).toBe("Da outra janela.")
         click("Usar o texto salvo")
         expect(text()).toHaveValue("Da outra janela.")
-        expect(localStorage).toHaveLength(0)
+        expect(unsaved()).toHaveLength(0)
     })
     it("se só a resposta do salvamento se perdeu, reabrir não acusa conflito", async () => {
         await lose()
         set({ revision: 1, request: { ...blank, description: "Meu texto." } })
         await open()
-        await waitFor(() => expect(localStorage).toHaveLength(0))
+        await waitFor(() => expect(unsaved()).toHaveLength(0))
         expect(text()).toHaveValue("Meu texto.")
         expect(calls("save")).toHaveLength(2)
         expect(screen.queryByRole("button", { name: "Manter o meu texto" })).toBeNull()
@@ -236,14 +238,25 @@ describe("descrição vinda da cena", () => {
             sessionStorage.clear()
             for (const [key, value] of Object.entries(session)) sessionStorage.setItem(key, value)
         }
+        const beforeTake: { run?: () => Promise<void> } = {}
+        type Options = { signal?: AbortSignal; ifAvailable?: boolean }
         beforeEach(async () => {
             held.clear()
-            const request = async (name: string, { signal }: { signal: AbortSignal }, run: () => Promise<never>) => {
-                if (held.has(name)) await new Promise((_, reject) => signal.addEventListener("abort", () => reject(signal.reason)))
+            beforeTake.run = undefined
+            const request = async (name: string, { signal, ifAvailable }: Options, run: (lock: object | null) => unknown) => {
+                if (ifAvailable) await beforeTake.run?.()
+                if (held.has(name)) {
+                    if (ifAvailable) return run(null)
+                    await new Promise((_, reject) => signal!.addEventListener("abort", () => reject(signal!.reason)))
+                }
                 held.add(name)
-                return run()
+                try {
+                    return await run({ name })
+                } finally {
+                    held.delete(name)
+                }
             }
-            Object.defineProperty(navigator, "locks", { configurable: true, value: { request, query: async () => ({ held: [...held].map((name) => ({ name })) }) } })
+            Object.defineProperty(navigator, "locks", { configurable: true, value: { request } })
             await page()
         })
         afterEach(() => {
@@ -259,7 +272,7 @@ describe("descrição vinda da cena", () => {
             expect(text()).toHaveValue("")
             write("Texto de B.")
             await waitFor(() => expect(server.dto.request.description).toBe("Texto de B."))
-            await waitFor(() => expect(localStorage).toHaveLength(1))
+            await waitFor(() => expect(unsaved()).toHaveLength(1))
             ui.unmount()
             return a
         }
@@ -276,7 +289,7 @@ describe("descrição vinda da cena", () => {
             expect(server.dto.request.description).toBe("Texto de B.")
             click("Manter o meu texto")
             await waitFor(() => expect(server.dto.request.description).toBe("Meu texto."))
-            await waitFor(() => expect(localStorage).toHaveLength(0))
+            await waitFor(() => expect(unsaved()).toHaveLength(0))
         })
         it("fechada a aba A, outra aba recupera o texto dela e o esquece ao descartar", async () => {
             await rival(() => ({}))
@@ -285,10 +298,64 @@ describe("descrição vinda da cena", () => {
             await open()
             await screen.findByRole("button", { name: "Usar o texto salvo" })
             expect(text()).toHaveValue("Meu texto.")
-            expect(localStorage).toHaveLength(1)
+            expect(unsaved()).toHaveLength(1)
             click("Usar o texto salvo")
             expect(text()).toHaveValue("Texto de B.")
-            expect(localStorage).toHaveLength(0)
+            expect(unsaved()).toHaveLength(0)
+        })
+        it("se a aba A reabre enquanto B busca textos sem dono, o texto continua com A", async () => {
+            await lose()
+            const a = { ...sessionStorage }
+            held.clear()
+            await page()
+            const reopened = vi.fn()
+            // B já escolheu a origem e ainda não a segurou: A reabre, recupera a trava e volta a editar.
+            beforeTake.run = async () => {
+                beforeTake.run = undefined
+                const b = { ...sessionStorage }
+                const openB = tab.open
+                await page(a)
+                const drafts = await tab.open!("campaigns:place-description:u:c:estrada")
+                expect(drafts.kept?.request.description).toBe("Meu texto.")
+                drafts.write({ request: { ...blank, description: "Edição de A." }, base: 0 })
+                tab.open = openB
+                sessionStorage.clear()
+                for (const [key, value] of Object.entries(b)) sessionStorage.setItem(key, value)
+                reopened()
+            }
+            const { ui } = await open()
+            expect(reopened).toHaveBeenCalledTimes(1)
+            expect(text()).toHaveValue("")
+            write("Texto de B.")
+            await waitFor(() => expect(server.dto.request.description).toBe("Texto de B."))
+            ui.unmount()
+            held.clear()
+            await page(a)
+            await open()
+            await screen.findByRole("button", { name: "Manter o meu texto" })
+            expect(text()).toHaveValue("Edição de A.")
+        })
+        it("sem Web Locks, salvar na aba duplicada não apaga o texto recusado da aba A", async () => {
+            Reflect.deleteProperty(navigator, "locks")
+            expect(navigator.locks).toBeFalsy()
+            await lose()
+            const a = { ...sessionStorage }
+            await page(a)
+            const { ui } = await open()
+            // A cópia nasce com o texto de A; o mestre escreve outro por cima e salva.
+            await waitFor(() => expect(text()).toHaveValue("Meu texto."))
+            write("Texto de B.")
+            await waitFor(() => expect(server.dto.request.description).toBe("Texto de B."))
+            await waitFor(() => expect(unsaved()).toHaveLength(0))
+            ui.unmount()
+            await page(a)
+            await open()
+            await screen.findByRole("button", { name: "Manter o meu texto" })
+            expect(text()).toHaveValue("Meu texto.")
+            expect(server.dto.request.description).toBe("Texto de B.")
+            click("Manter o meu texto")
+            await waitFor(() => expect(server.dto.request.description).toBe("Meu texto."))
+            await waitFor(() => expect(unsaved()).toHaveLength(0))
         })
     })
     it.each([

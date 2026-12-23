@@ -34,13 +34,14 @@ export const planFailure = (d: Draft) =>
 
 /**
  * Onde fica a faixa que será recortada e cada forma da referência, em porcentagem da imagem inteira que a IA recebe e devolve. Com
- * uma casa decimal: na maior grade, uma célula ocupa menos de 1% da imagem.
+ * duas casas decimais, o passo é menor que um pixel: o que a referência mostra separado, como dois elementos fracionários junto à
+ * mesma divisa, continua separado no texto.
  */
 function places(d: Draft, ratio: CampaignRatio) {
     const plan = d.current.plan,
         image = dimensions(ratio),
         box = frame(d.settings.columns, d.settings.rows, image),
-        percent = (value: number, total: number) => Math.round((value / total) * 1000) / 10,
+        percent = (value: number, total: number) => Math.round((value / total) * 10000) / 100,
         across = (x: number) => percent(box.left + x * box.size, image.width),
         down = (y: number) => percent(box.top + y * box.size, image.height)
     const at = ({ name, x, y, w, h }: Pick<Feature, "name" | "x" | "y" | "w" | "h">) => `${name} (${across(x + w / 2)}% da largura, ${down(y + h / 2)}% da altura)`
