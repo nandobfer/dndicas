@@ -76,7 +76,10 @@ async function open(initial = "", entryBlocks = false) {
         </JournalMasterProvider>,
     )
     await screen.findByRole("textbox", { name: "Texto" })
-    return editorOf("campo")
+    const editor = editorOf("campo")
+    // `focus()` do Tiptap só age no quadro seguinte: atrasado, chegaria com a lista do `@` aberta e a fecharia.
+    act(() => editor.view.focus())
+    return editor
 }
 const type = (editor: Editor, value: string) => act(() => void editor.chain().focus().insertContent(value).run())
 const press = (editor: Editor, key: string) => fireEvent.keyDown(editor.view.dom, { key })
