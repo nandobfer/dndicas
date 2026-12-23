@@ -37,6 +37,7 @@ Cenário: uma partida conduzida pelo Escudo, sem gravação, com resumo do mestr
 - Épocas fechadas ao restringir uma entrada.
 - Item aprovado antes da DND-132 cujo texto o mestre já tinha escrito: corrigir ou retirar pergunta antes e mantém o texto, mesmo que ele tenha salvado o
   texto com a mesma fonte segundos antes de aprovar.
+- Trecho aprovado que o mestre repetiu no meio de outra frase da mesma entrada: corrigir ou retirar pergunta antes e não corta nenhum dos dois.
 - Primeiro resultado da análise chegando com o formulário "Registrar um fato" aberto: o texto digitado continua lá.
 
 ## Falta conferir

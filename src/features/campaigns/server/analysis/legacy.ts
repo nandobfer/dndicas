@@ -7,7 +7,7 @@ import { events } from "../../models/recordings"
 import type { ItemDoc } from "../../models/session-analysis"
 import { wikiOf } from "./proposals"
 
-/** O que a aprovação pôs na entrada. `unknown`: o texto está lá, mas nada comprova que foi ela que o acrescentou. `gone`: ele não está mais lá. */
+/** O que a aprovação pôs na entrada. `unknown`: o texto está lá, mas nada comprova que foi ela que o acrescentou, ou qual das repetições é a dela. `gone`: ele não está mais lá. */
 export interface Approval {
     made: Contribution
     unknown?: true

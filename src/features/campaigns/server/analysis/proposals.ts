@@ -44,6 +44,7 @@ export function proposalDto(item: ItemDoc, records: WikiRecord[], later?: Later,
     const entry = record?.entry ?? null
     const open = item.status === "pending"
     const { made, unknown } = (item.applied && entry && approval) || {}
+    const intact = !unknown && (!entry || !made || isIntact(entry.body, made))
     const alerts: AnalysisAlert[] = [
         ...item.alerts.filter((alert) => alert === "evidence" || alert === "private"),
         ...(open && !target ? (["ambiguous"] as const) : []),
@@ -69,7 +70,7 @@ export function proposalDto(item: ItemDoc, records: WikiRecord[], later?: Later,
             }),
             conflict: content.conflict,
             current: entry && record ? { entryId: entry.id, revision: entry.revision, kind: record.kind, title: record.title, body: entry.body, status: entry.status, details: entry.details ?? null, pending: entry.pending, visibility: entry.visibility.mode } : null,
-            applied: item.applied ? { entryId: item.applied.entryId, intact: !unknown && (!entry || !made || isIntact(entry.body, made)), ...(unknown ? { unknown } : {}), created: !!item.applied.created, ...(open && entry && made ? { next: correctedBody(entry.body, made, unknown ? { ...content, mode: "append" } : content) } : {}) } : null,
+            applied: item.applied ? { entryId: item.applied.entryId, intact, ...(unknown ? { unknown } : {}), created: !!item.applied.created, ...(open && entry && made ? { next: correctedBody(entry.body, made, intact ? content : { ...content, mode: "append" }) } : {}) } : null,
             waiting: (item.waiting ?? []).map((link) => link.name),
             locked: entry ? [...(later?.fields.get(entry.id) ?? [])] : [],
         },
@@ -121,9 +122,9 @@ export function nameAlerts(texts: (string | undefined)[], names: SensitiveNames)
 const refuse = (message: string, code?: string) => new DomainError(409, message, code)
 const stale = () => refuse("O diário mudou desde que você abriu a proposta. Confira a comparação e aprove de novo.", "REVISION_CONFLICT")
 /** O mestre mexeu no trecho depois de aprovar: só ele decide o que fazer com o texto que está lá. */
-export const textChanged = () => refuse("O trecho desta proposta foi alterado no diário. Confira a comparação e escolha o que fazer com ele.", "TEXT_CHANGED")
+export const textChanged = () => refuse("O trecho desta proposta foi alterado ou repetido no diário. Confira a comparação e escolha o que fazer com ele.", "TEXT_CHANGED")
 /** Aprovação antiga, sem registro do que acrescentou: o texto pode ser do mestre, e nada sai sem ele escolher. */
-export const textUnknown = () => refuse("Este texto está no diário, mas não há registro de que a aprovação o acrescentou. Escolha o que fazer com ele.", "TEXT_UNKNOWN")
+export const textUnknown = () => refuse("Este texto está no diário, mas não dá para saber se foi a aprovação que o acrescentou. Escolha o que fazer com ele.", "TEXT_UNKNOWN")
 
 /** `keep`: o texto do diário fica como está; `append`: o da proposta entra assim mesmo. */
 export type OnChanged = "keep" | "append"

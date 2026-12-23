@@ -270,6 +270,25 @@ describe("o que a correção e a retirada não podem apagar", () => {
         expect((await JournalMoments.findOne({ campaignId: world.id, entryId: String((await entry("Mirella"))!._id) }).lean())!.now.draft.body).not.toContain("salva pelo grupo")
     })
 
+    it.each([
+        ["repetido pelo mestre", (text: string) => `${text}\n\nO vigia repetiu: ${text}`],
+        ["só dentro de uma frase do mestre", (text: string) => `O vigia repetiu: ${text}`],
+    ])("trecho %s: retirar e corrigir perguntam antes e não cortam a frase dele", async (_, bodyOf) => {
+        const id = await play()
+        await apply(id, "Mirella")
+        const text = bodyOf((await entry("Mirella"))!.draft.body)
+        await change("Mirella", { "draft.body": text })
+        const item = find(await view(id), "Mirella")
+        expect(item.proposal!.applied).toMatchObject({ intact: false })
+        expect((await post(id, { kind: "withdraw", ...refOf(item) }, 409)).code).toBe("TEXT_CHANGED")
+        await correct(id, "Mirella", { text: "Fugiu da cripta." })
+        expect((await apply(id, "Mirella", {}, 409)).code).toBe("TEXT_CHANGED")
+        await apply(id, "Mirella", { changed: "append" })
+        expect((await entry("Mirella"))!.draft.body).toBe(`${text}\n\nFugiu da cripta.`)
+        await drop(id, "Mirella")
+        expect((await entry("Mirella"))!.draft.body).toBe(text)
+    })
+
     describe("aprovação antiga, sem registro do que acrescentou", () => {
         const TEXT = "Aliada salva pelo grupo."
         /** Aprova numa entrada que o mestre já tinha e deixa os dados como a DND-103 gravava: sem a contribuição e com a gravação como fonte. */
@@ -338,6 +357,37 @@ describe("o que a correção e a retirada não podem apagar", () => {
             expect(find(await view(id), "Mirella").proposal!.applied).toMatchObject({ intact: true })
             await save(`Vive em Varn.\n\n${TEXT}\n\nCanta bem.`)
             expect(find(await view(id), "Mirella").proposal!.applied).toMatchObject({ intact: true })
+        })
+
+        it("com a fonte já citada e o texto repetido depois pelo mestre, nenhuma das ocorrências sai", async () => {
+            const { id, target } = await approveOld("Vive em Varn.", (session) => save("Vive em Varn.", [{ kind: "play", playId: session, at: null, lineId: null }]))
+            const versions = await JournalVersions.find({ entryId: String((await entry("Mirella"))!._id) }).sort({ version: 1 }).lean()
+            // A aprovação não trouxe fonte nova: só o histórico do texto mostra que o trecho é dela.
+            expect(versions.at(-1)!.snapshot).toMatchObject({ body: "Vive em Varn.", sources: [{ recordingId: id }] })
+            expect(find(await view(id), "Mirella").proposal!.applied).toMatchObject({ intact: true })
+            const repeated = `Vive em Varn.\n\n${TEXT}\n\nO vigia repetiu: ${TEXT}`
+            await save(repeated)
+            await asksAndKeeps(id, repeated)
+            await correct(id, "Mirella", { target, text: "Fugiu da cripta." })
+            expect((await apply(id, "Mirella", {}, 409)).code).toBe("TEXT_UNKNOWN")
+            expect(await body()).toBe(repeated)
+            await post(id, { kind: "withdraw", ...refOf(find(await view(id), "Mirella")), changed: "keep" })
+            expect(await body()).toBe(repeated)
+        })
+
+        it("desfeita a repetição, volta a sair só o trecho dela", async () => {
+            const { id } = await approveOld("Vive em Varn.")
+            await save(`Vive em Varn.\n\n${TEXT}\n\nO vigia repetiu: ${TEXT}`)
+            await save(`Vive em Varn.\n\n${TEXT}\n\nO vigia foi embora.`)
+            await drop(id, "Mirella")
+            expect(await body()).toBe("Vive em Varn.\n\nO vigia foi embora.")
+        })
+
+        it("se só restou a frase do mestre que cita o texto, ela não é cortada", async () => {
+            const { id } = await approveOld("Vive em Varn.")
+            const quoted = `Vive em Varn.\n\nO vigia repetiu: ${TEXT}`
+            await save(quoted)
+            await asksAndKeeps(id, quoted)
         })
 
         it("o texto que o mestre já tinha escrito não sai ao retirar", async () => {

@@ -124,6 +124,8 @@ e contexto nunca entram em texto que pode ser publicado. Evidência leva `from` 
 - Trecho que o mestre mudou no diário: 409, e a tela pergunta se mantém o texto dele ou acrescenta a correção.
 - Aprovar uma sessão antiga depois de uma nova não desfaz situação, posse, local, relação nem cronologia que a nova deixou (`later.ts`).
 - Proposta que cita alguém ainda sem entrada guarda a ligação em `waiting`; `links.ts` a completa quando a entrada nasce.
+- O trecho só é reconhecido se aparece uma única vez e num parágrafo inteiro, como a aprovação o grava (`placeOf`). Repetido, ou só no meio
+  de uma frase do mestre, nada é cortado: 409 `TEXT_CHANGED` (`TEXT_UNKNOWN` nas aprovações antigas) e o mestre decide.
 - Itens aprovados antes da DND-132 não têm a contribuição registrada, e a aprovação antiga não mudava o corpo quando o texto já estava lá.
   `legacy.ts` só atribui o trecho ao item quando a entrada nasceu dele ou quando ele faltava na revisão imediatamente anterior à que a
   aprovação gravou (`entry.revision` no evento). Proximidade no tempo e fonte em comum não bastam. Sem essa prova, o texto pode ser do mestre: 409 `TEXT_UNKNOWN`, e só sai do diário se ele mesmo apagar.

@@ -71,7 +71,7 @@ export function ProposalCompare({ proposal: p, status }: { proposal: WikiProposa
                     A sessão contradiz este trecho do diário: “{p.conflict}”
                 </div>
             )}
-            {p.applied && !p.applied.intact && p.current && <p className="text-xs text-amber-300">{p.applied.unknown ? "Este texto está no diário, mas não há registro de que a aprovação o acrescentou." : "Você mudou este trecho no diário depois de aprovar."}</p>}
+            {p.applied && !p.applied.intact && p.current && <p className="text-xs text-amber-300">{p.applied.unknown ? "Este texto está no diário, mas não dá para saber se foi a aprovação que o acrescentou." : "Você mudou ou repetiu este trecho no diário depois de aprovar."}</p>}
             {open && p.current ? (
                 <div className="grid gap-3 md:grid-cols-2">
                     <Side title="Hoje no diário" lines={lines.filter((l) => l.type !== "added")} />

@@ -146,7 +146,7 @@ function ChangedDialog({ review }: { review: Review }) {
     const [choice, setChoice] = useState<OnChanged>("keep")
     const withdrawing = review.conflict?.command.kind === "withdraw"
     const unknown = review.conflict?.unknown
-    const reason = unknown ? "Esta aprovação é antiga e não guardou se o texto veio dela ou se você já o tinha escrito." : "Você alterou o texto depois de aprovar."
+    const reason = unknown ? "Esta aprovação é antiga e não guardou qual trecho do diário veio dela." : "Você alterou ou repetiu o texto depois de aprovar."
     return (
         <ConfirmDialog
             open

@@ -64,11 +64,21 @@ export interface Contribution {
 }
 
 /**
+ * Onde está o trecho aprovado, ou -1. A aprovação o grava uma vez e num parágrafo próprio: repetido, não dá para saber qual é o dela; no
+ * meio de outra frase, já é texto do mestre.
+ */
+function placeOf(body: string, text: string): number {
+    const at = text ? body.indexOf(text) : -1
+    if (at < 0 || at !== body.lastIndexOf(text)) return -1
+    return /(^|\n[ \t]*\n)\s*$/.test(body.slice(0, at)) && /^\s*($|\n[ \t]*\n)/.test(body.slice(at + text.length)) ? at : -1
+}
+
+/**
  * O trecho aprovado num texto que não guardou a contribuição (aprovação de antes da DND-132, ou época em que o item não consta). Só o
  * texto: o que havia antes dele é de outro momento.
  */
 export const textIn = (body: string, { text, replaced }: Pick<Contribution, "text" | "replaced">): Contribution | undefined =>
-    text && body.includes(text) ? { text, ...(replaced === undefined ? {} : { replaced: "" }), aliases: [], relations: [], attachments: [], sources: [] } : undefined
+    placeOf(body, text) >= 0 ? { text, ...(replaced === undefined ? {} : { replaced: "" }), aliases: [], relations: [], attachments: [], sources: [] } : undefined
 
 export function contribute(entry: EntryFields, add: Addition, locked: ReadonlySet<SingleField> = new Set()): { entry: EntryFields; contribution: Contribution } {
     const next = { ...entry }
@@ -130,11 +140,11 @@ export function joinContributions(first: Contribution, added: Contribution): Con
     return { ...added, ...first, holder: first.holder ?? added.holder, location: first.location ?? added.location, aliases: all("aliases"), relations: all("relations"), attachments: all("attachments"), sources: all("sources") }
 }
 
-/** O trecho continua na entrada como a aprovação o deixou. */
-export const isIntact = (body: string, made: Pick<Contribution, "text">) => !made.text || body.includes(made.text)
+/** O trecho continua na entrada como a aprovação o deixou, e não há dúvida de qual é. */
+export const isIntact = (body: string, made: Pick<Contribution, "text">) => !made.text || placeOf(body, made.text) >= 0
 
 function cut(body: string, { text, replaced }: Contribution) {
-    const at = text ? body.lastIndexOf(text) : -1
+    const at = placeOf(body, text)
     if (at < 0) return body
     const [head, tail] = [body.slice(0, at), body.slice(at + text.length)]
     return replaced ? head + replaced + tail : [head.trimEnd(), tail.trimStart()].filter(Boolean).join("\n\n")
@@ -174,7 +184,7 @@ export function revise(entry: EntryFields, made: Contribution, add: Addition, lo
     const moved = SINGLE_FIELDS.filter((field) => made[field] && (field === "status" ? entry.status : entry.details?.[field]) !== made[field]!.after)
     const held = new Set([...locked, ...moved])
     const same = (made.replaced === undefined) === (add.mode === "append")
-    const at = made.text && add.text && same ? entry.body.lastIndexOf(made.text) : -1
+    const at = add.text && same ? placeOf(entry.body, made.text) : -1
     if (at < 0) return contribute(bare, add, held)
     const { entry: next, contribution } = contribute(bare, { ...add, mode: "append", text: "" }, held)
     return { entry: { ...next, body: entry.body.slice(0, at) + add.text + entry.body.slice(at + made.text.length) }, contribution: { ...contribution, text: add.text, ...(made.replaced === undefined ? {} : { replaced: made.replaced }) } }
