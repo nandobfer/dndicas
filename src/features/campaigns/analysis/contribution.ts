@@ -1,4 +1,5 @@
 import { mergeAliases, nameKey, type JournalAlias } from "../journal/aliases"
+import { parseMarkdown } from "../journal/blocks"
 import { JOURNAL_LIMITS as L, type JournalEntryKind, type JournalEntryStatus } from "../journal/constants"
 import { detailsOf, emptyDetails, type JournalDetails } from "../journal/details"
 import { capSources, sourceKey } from "../journal/sources"
@@ -75,10 +76,34 @@ function placeOf(body: string, text: string): number {
 
 const blocksOf = (text: string) => text.split(/\n[ \t]*\n/).map((block) => block.trim()).filter(Boolean)
 
-const titlesOf = (blocks: string[]) => blocks.flatMap((block) => block.split("\n")).map((line) => line.trim()).filter((line) => /^#{1,6}\s/.test(line))
-const levelOf = (title: string) => title.search(/[^#]/)
-/** Os títulos que contêm o texto depois destes blocos, do mais alto ao da própria seção. */
-const sectionsOf = (blocks: string[]) => titlesOf(blocks).reduce<string[]>((path, title) => [...path.filter((above) => levelOf(above) < levelOf(title)), title], [])
+type Title = { start: number; depth: number; title: string }
+/** Títulos dos últimos textos lidos: a revisão relê as mesmas versões a cada consulta, e ler a árvore de todas custa caro. */
+const READ_LIMIT = 200
+const read = new Map<string, Title[]>()
+
+/** Os títulos que abrem seção no texto. Um `#` dentro de código ou citação não abre. */
+function titlesIn(body: string): Title[] {
+    const known = read.get(body)
+    if (known) return known
+    // Sem uma linha que comece por `#`, `=` ou `-`, não há título.
+    const nodes = /^ {0,3}[#=-]/m.test(body) ? (parseMarkdown(body).children ?? []) : []
+    const titles = nodes.flatMap(({ type, depth = 0, position }) => {
+        const [start = 0, end = 0] = [position?.start.offset, position?.end.offset]
+        return type === "heading" ? [{ start, depth, title: body.slice(start, end) }] : []
+    })
+    if (read.size >= READ_LIMIT) read.delete(read.keys().next().value!)
+    read.set(body, titles)
+    return titles
+}
+
+/** Os títulos em volta do trecho que está em `at`, e os que o contêm, do mais alto ao da própria seção. */
+function titlesAround(body: string, at: number) {
+    const titles = titlesIn(body)
+    const above = titles.filter(({ start }) => start < at)
+    const sections = above.filter(({ depth }, i) => above.slice(i + 1).every((next) => next.depth > depth))
+    const namesOf = (list: Title[]) => list.map(({ title }) => title)
+    return { before: namesOf(above), after: namesOf(titles.slice(above.length)), sections: namesOf(sections) }
+}
 
 /** Um texto salvo. `own`: quem o gravou foi a própria revisão, que só mexe no que os itens dela acrescentaram. */
 export type Saved = { body: string; own?: boolean }
@@ -88,7 +113,7 @@ export type Saved = { body: string; own?: boolean }
  * parágrafo e sem um bloco que trocou de lado. Fora disso, o que restou pode ser uma cópia que ele escreveu.
  */
 export function keptPlace(saved: Saved[], text: string): boolean {
-    let last: { before: string[]; after: string[]; all: string } | undefined
+    let last: { before: string[]; after: string[]; all: string; body: string; at: number } | undefined
     for (const { body, own } of saved) {
         const at = placeOf(body, text)
         if (at < 0) return false
@@ -99,8 +124,6 @@ export function keptPlace(saved: Saved[], text: string): boolean {
             const above = before.at(-1)
             const count = (blocks: string[], wanted?: string) => blocks.filter((block) => block === wanted).length
             const single = (blocks: string[]) => count(blocks, above) === 1
-            const sections = sectionsOf(before)
-            const same = (now: string[], other: string[]) => sections.every((title) => count(titlesOf(now), title) === count(titlesOf(other), title))
             // Repetir abaixo um bloco que continua acima não é troca: só pesa se o mestre pôs, tirou ou mudou de ordem o que está acima do trecho.
             const kept = (blocks: string[], other: string[]) => blocks.filter((block) => other.includes(block)).join("\n\n")
             const reordered = kept(before, over) !== kept(over, before)
@@ -108,12 +131,14 @@ export function keptPlace(saved: Saved[], text: string): boolean {
             if (above !== over.at(-1)) return false
             // Sem nada acima, o trecho abre o texto antes e depois.
             if (above !== undefined && (!single([...before, ...after]) || !single([...over, ...under]))) return false
+            if (crossed(before, under) || crossed(after, over)) return false
             // Outra seção em volta dele, mesmo com o parágrafo de cima levado junto, pode ser um relato novo do mestre.
             // Um título dela que apareceu ou sumiu abaixo também: pode ser o que sobrou da seção original.
-            if (sections.join("\n") !== sectionsOf(over).join("\n") || !same(before, over) || !same(after, under)) return false
-            if (crossed(before, under) || crossed(after, over)) return false
+            const [now, then] = [titlesAround(body, at), titlesAround(last.body, last.at)]
+            const same = (side: "before" | "after") => now.sections.every((title) => count(now[side], title) === count(then[side], title))
+            if (now.sections.join("\n") !== then.sections.join("\n") || !same("before") || !same("after")) return false
         }
-        last = { before, after, all }
+        last = { before, after, all, body, at }
     }
     return true
 }

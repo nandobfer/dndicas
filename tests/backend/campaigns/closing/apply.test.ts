@@ -301,6 +301,7 @@ describe("o que a correção e a retirada não podem apagar", () => {
         ["título de outra seção", CONTEXT, (text) => `${CONTEXT}${text}\n\n## Contexto\n\nA chuva parou.`],
         ["parágrafo de outra seção", CONTEXT, (text) => `${CONTEXT}${text}\n\n## Mais tarde\n\nChovia.`],
         ["outro título-pai", NESTED, (text) => `${NESTED}${text}\n\n# Norte\n\nA torre caiu.`],
+        ["título da seção, mas dentro de código,", CONTEXT, (text) => `${CONTEXT}${text}\n\n~~~\n## Registro\n~~~\n\nA chuva parou.`],
         ["separador, só abaixo,", "## Registro da sessão\n\n---\n\nRelato do vigia.", (text) => `## Registro da sessão\n\n---\n\nRelato do vigia.${text}\n\n---\n\n## Cenas adiadas\n\nA torre.`],
         ["separador, com edição acima,", "## Registro da sessão\n\nChove.\n\n---\n\nRelato do vigia.", (text) => `## Registro da sessão\n\nChove muito.\n\n---\n\nRelato do vigia.${text}\n\n---\n\nA torre.`],
     ]
@@ -309,6 +310,7 @@ describe("o que a correção e a retirada não podem apagar", () => {
         (text) => [`## Registro\n\nRelato do vigia.\n\n${text}\n\n${below}`, `## Registro\n\n${inserted}\n\nRelato do vigia.\n\n${text}\n\n${below}`],
         "## Registro\n\nRelato do vigia.",
     ]
+    const CODE = "~~~\n# Exemplo\n~~~"
     const VIGIA = "## Relato do vigia\n\nO vigia chegou."
     /** Como o mestre chega a um texto em que o único trecho igual ao aprovado é dele. */
     const COPIED: [string, (text: string) => string[], string?][] = [
@@ -323,6 +325,8 @@ describe("o que a correção e a retirada não podem apagar", () => {
         ["recontou sob outro título-pai", (text) => [`# Sul\n\n# Norte\n\nA torre.\n\n## Registro\n\nRelato do vigia.\n\n${text}\n\n# Sul\n\nNotas da revisão.`], NESTED],
         ["recontou acima e deixou o título-pai da original", (text) => [`${NESTED}\n\n${text}\n\n# Sul\n\nNotas da revisão.`], NESTED],
         ["recontou sob outro título em negrito", (text) => [`**Sul**\n\n**Norte**\n\nA torre.\n\nRelato do vigia.\n\n${text}\n\n**Sul**\n\nNotas da revisão.`], "**Norte**\n\nA torre.\n\n**Sul**\n\nRelato do vigia."],
+        ["recontou em outra seção, com um título só aparente em código", (text) => [`# Norte\n\nA torre.\n\n${CODE}\n\nRelato do vigia.\n\n${text}`], `# Norte\n\nA torre.\n\n# Sul\n\n${CODE}\n\nRelato do vigia.`],
+        ["recontou em outra seção, com os títulos sublinhados", (text) => [`Norte\n=====\n\nA torre.\n\nRelato do vigia.\n\n${text}`], "Norte\n=====\n\nA torre.\n\nSul\n===\n\nRelato do vigia."],
         ["passou para baixo um parágrafo que estava acima", (text) => [`Teme o duque.\n\nVive em Varn.\n\n${text}\n\nCanta bem.`], "Canta bem.\n\nTeme o duque.\n\nVive em Varn."],
         ["apagou o de cima, onde podia estar o original", (text) => [text]],
         ["copiou para outro título e apagou o original", (text) => [`Vive em Varn.\n\n${text}\n\n## Relato do vigia\n\n${text}`, `Vive em Varn.\n\n## Relato do vigia\n\n${text}`]],
