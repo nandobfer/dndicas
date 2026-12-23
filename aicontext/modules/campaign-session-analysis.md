@@ -125,8 +125,8 @@ e contexto nunca entram em texto que pode ser publicado. Evidência leva `from` 
 - Aprovar uma sessão antiga depois de uma nova não desfaz situação, posse, local, relação nem cronologia que a nova deixou (`later.ts`).
 - Proposta que cita alguém ainda sem entrada guarda a ligação em `waiting`; `links.ts` a completa quando a entrada nasce.
 - Itens aprovados antes da DND-132 não têm a contribuição registrada, e a aprovação antiga não mudava o corpo quando o texto já estava lá.
-  `legacy.ts` só atribui o trecho ao item quando a entrada nasceu dele ou quando o histórico mostra que o texto entrou na mesma gravação que
-  trouxe as fontes do item. Sem essa prova, o texto pode ser do mestre: 409 `TEXT_UNKNOWN`, e só sai do diário se ele mesmo apagar.
+  `legacy.ts` só atribui o trecho ao item quando a entrada nasceu dele ou quando ele faltava na revisão imediatamente anterior à que a
+  aprovação gravou (`entry.revision` no evento). Proximidade no tempo e fonte em comum não bastam. Sem essa prova, o texto pode ser do mestre: 409 `TEXT_UNKNOWN`, e só sai do diário se ele mesmo apagar.
 - Toda gravação da revisão passa por `saveFields`, que também atualiza a [época da entrada](campaign-journal.md#na-época--hoje-dnd-132).
   Só a aprovação da proposta comparada com a entrada (`release`) mostra aos jogadores o que estava pendente nela. Ligações completadas,
   roteiro e retirada seguem a DND-153: levam só a própria mudança, e a entrada continua pendente.

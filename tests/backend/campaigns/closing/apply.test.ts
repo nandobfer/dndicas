@@ -14,7 +14,7 @@ import { readState } from "@/features/campaigns/server/journal/state"
 import { loadViewer } from "@/features/campaigns/server/journal/visibility"
 import { playsRoute } from "@/features/campaigns/server/plays/route"
 import { add, P, plan } from "../plan/build"
-import { addEntry, caller, op, party, read, setupWorld, world, type Handler } from "../world/fixture"
+import { addEntry, caller, editEntry, op, party, read, setupWorld, world, type Handler } from "../world/fixture"
 import { U } from "../world/mocks"
 import { answer, codeOf, drain, generateCount, resetAnalysis, type Answers } from "./ai"
 
@@ -273,19 +273,72 @@ describe("o que a correção e a retirada não podem apagar", () => {
     describe("aprovação antiga, sem registro do que acrescentou", () => {
         const TEXT = "Aliada salva pelo grupo."
         /** Aprova numa entrada que o mestre já tinha e deixa os dados como a DND-103 gravava: sem a contribuição e com a gravação como fonte. */
-        const approveOld = async (body: string) => {
+        const approveOld = async (body: string, meanwhile?: (id: string) => Promise<void>) => {
             await addEntry({ title: "Mirella", body })
             const id = await play()
+            await meanwhile?.(id)
             const target = find(await view(id), "Mirella").proposal!.options.find((option) => option.title === "Mirella")!.id
             await correct(id, "Mirella", { target, mode: "append" })
             await apply(id, "Mirella")
             await items().updateMany({}, { $unset: { "applied.made": 1, "applied.created": 1, "applied.revision": 1 } })
             const sources = [{ kind: "recording", recordingId: id, at: null, lineId: null }]
-            await JournalEntries.updateMany({ "draft.sources.0": { $exists: true } }, { $set: { "draft.sources": sources } })
-            await JournalVersions.updateMany({ "snapshot.sources.0": { $exists: true } }, { $set: { "snapshot.sources": sources } })
+            // Sem mexer nas datas, que dizem em que ordem cada texto entrou.
+            await JournalEntries.updateMany({ "draft.sources.0": { $exists: true } }, { $set: { "draft.sources": sources } }, { timestamps: false })
+            await JournalVersions.updateMany({ "snapshot.sources.0": { $exists: true } }, { $set: { "snapshot.sources": sources } }, { timestamps: false })
             return { id, target }
         }
         const body = async () => (await entry("Mirella"))!.draft.body
+        /** O mestre salva pelo diário, que guarda a versão anterior. */
+        const save = async (text: string, sources: object[] = [], over: object = {}) => {
+            const { _id, revision, draft } = (await entry("Mirella"))!
+            await editEntry(String(_id), revision, { title: "Mirella", body: text, sources, details: draft.details ?? null, ...over })
+        }
+        const asksAndKeeps = async (id: string, text: string) => {
+            const item = find(await view(id), "Mirella")
+            expect(item.proposal!.applied).toMatchObject({ intact: false, unknown: true })
+            expect((await post(id, { kind: "withdraw", ...refOf(item) }, 409)).code).toBe("TEXT_UNKNOWN")
+            expect(await body()).toBe(text)
+        }
+
+        it.each([
+            ["a aprovação ainda mudou a entrada", {}],
+            ["a aprovação não mudou nada", { status: "same" }],
+        ])("o mestre salva o texto com a mesma fonte logo antes de aprovar, e ele não sai: %s", async (_, { status }: { status?: string }) => {
+            const { id } = await approveOld("Vive em Varn.", async (session) => {
+                const item = find(await view(session), "Mirella")
+                await save(`Vive em Varn.\n\n${TEXT}`, [{ kind: "play", playId: session, at: null, lineId: null }], status ? { status: item.proposal!.status, details: { bond: "Aliada" } } : {})
+            })
+            const saved = (await entry("Mirella"))!
+            const versions = await JournalVersions.find({ entryId: String(saved._id) }).sort({ version: 1 }).lean()
+            // Sem mudança, a aprovação não guarda versão: o histórico sozinho parece dizer que foi ela que trouxe o texto.
+            expect([saved.revision, versions.length]).toEqual([3, status ? 1 : 2])
+            expect(versions[0]!.snapshot.body).toBe("Vive em Varn.")
+            await asksAndKeeps(id, `Vive em Varn.\n\n${TEXT}`)
+            await save(`Vive em Varn.\n\n${TEXT}\n\nTeme o duque.`)
+            await asksAndKeeps(id, `Vive em Varn.\n\n${TEXT}\n\nTeme o duque.`)
+        })
+
+        it("reaberto com um texto que o mestre escreveu depois da aprovação, também não é dela", async () => {
+            const { id, target } = await approveOld("Vive em Varn.", async (session) => {
+                const item = find(await view(session), "Mirella")
+                await save(`Vive em Varn.\n\n${TEXT}`, [{ kind: "play", playId: session, at: null, lineId: null }], { status: item.proposal!.status, details: { bond: "Aliada" } })
+            })
+            const later = `Vive em Varn.\n\n${TEXT}\n\nTeme o duque de Varn.`
+            await save(later)
+            await save(`${later}\n\nCanta bem.`)
+            await correct(id, "Mirella", { target, text: "Teme o duque de Varn." })
+            expect(find(await view(id), "Mirella").proposal!.applied).toMatchObject({ intact: false, unknown: true })
+            expect((await apply(id, "Mirella", {}, 409)).code).toBe("TEXT_UNKNOWN")
+            expect(await body()).toBe(`${later}\n\nCanta bem.`)
+        })
+
+        it("reaberto antes da DND-132, o trecho que ela acrescentou continua sendo dela", async () => {
+            const { id } = await approveOld("Vive em Varn.")
+            await items().updateMany({ applied: { $exists: true } }, { $set: { status: "pending" } })
+            expect(find(await view(id), "Mirella").proposal!.applied).toMatchObject({ intact: true })
+            await save(`Vive em Varn.\n\n${TEXT}\n\nCanta bem.`)
+            expect(find(await view(id), "Mirella").proposal!.applied).toMatchObject({ intact: true })
+        })
 
         it("o texto que o mestre já tinha escrito não sai ao retirar", async () => {
             const { id } = await approveOld(TEXT)

@@ -35,7 +35,8 @@ Cenário: uma partida conduzida pelo Escudo, sem gravação, com resumo do mestr
 - Anotação privada fora de resumo, feitos e ilustrações.
 - Sessão antiga aprovada depois de uma nova, trecho mudado pelo mestre e item que mudou no meio da aprovação em conjunto.
 - Épocas fechadas ao restringir uma entrada.
-- Item aprovado antes da DND-132 cujo texto o mestre já tinha escrito: corrigir ou retirar pergunta antes e mantém o texto.
+- Item aprovado antes da DND-132 cujo texto o mestre já tinha escrito: corrigir ou retirar pergunta antes e mantém o texto, mesmo que ele tenha salvado o
+  texto com a mesma fonte segundos antes de aprovar.
 - Primeiro resultado da análise chegando com o formulário "Registrar um fato" aberto: o texto digitado continua lá.
 
 ## Falta conferir
