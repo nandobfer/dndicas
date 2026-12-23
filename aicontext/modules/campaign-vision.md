@@ -82,10 +82,11 @@ Antes de calcular a percepção, a sala compara por membro o ambiente, a grade, 
 - **`glimpse`:** tokens e desenhos revelados pelo arraste, no máximo um cálculo a cada `GLIMPSE_INTERVAL` (100 ms) por sala, sempre com um cálculo final. Só é enviado quando algo entra, sai ou muda. O lote `perspective` também o leva, para uma porta aberta no meio do arraste não apagar o que já aparecia.
 - **Quadro de movimento:** `gone` lista os tokens que saíram da visão do destinatário, e `sources` move as luzes que ele não acompanha como token.
 - **Imagem do token:** `server/realtime/glimpses.ts` libera a rota de imagem enquanto o token estiver revelado, com validade curta.
-- **Fim:** soltar, cancelar, expirar, desconectar, trocar de aba ou entrar em **Ver como** retira o arraste e volta à percepção confirmada.
+- **Fim:** soltar, cancelar, expirar, desconectar, trocar de aba ou entrar em **Ver como** retira o arraste e volta à percepção confirmada. `ended`, no lote, lista os arrastes que terminam nele: o cliente descarta a prévia deles, inclusive a que só tem `sources`, e mantém a dos que continuam.
+- **Paredes que mudam:** a sala guarda o caminho aceito de cada arraste de jogador (`route`) e o confere de novo antes de montar qualquer perspectiva. O arraste que não passa mais sai na hora. Num movimento recusado, a percepção e a tela dos demais voltam ao último ponto aceito.
 - **Portas e passagens** ficam na posição confirmada até a soltura.
 
-No cliente, `TableSession.motion` suaviza por `GLIDE` (65 ms) os quadros de outra pessoa. Token e luz usam o mesmo relógio e a mesma posição em cada quadro. Na soltura, a posição autorizada permanece até o lote novo ser aplicado; nada volta à origem.
+No cliente, `TableSession.motion` suaviza por `GLIDE` (65 ms) os quadros de outra pessoa. Token e luz usam o mesmo relógio e a mesma posição em cada quadro, também quando o token sai da visão e passa a andar só como luz. Se a reta entre dois quadros cruza uma parede, o item vai direto ao destino, sem suavizar. Na soltura, a posição autorizada permanece até o lote novo ser aplicado; nada volta à origem.
 
 No arraste de um grupo (DND-122), os membros ocultos ficam em `perspective.carried`, que só existe no servidor. Uma luz oculta com condutor visível segue por `lead`; sem condutor visível, vai em `sources`. Fonte apagada, sem intensidade ou de ficha ausente não existe para o jogador e não gera mensagem (`litLamp`).
 
