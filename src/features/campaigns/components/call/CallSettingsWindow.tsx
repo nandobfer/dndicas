@@ -1,90 +1,104 @@
-import { createPortal } from "react-dom"
-import { GlassWindow } from "@/components/ui/glass-window"
+import { LayoutGrid, Radio, SlidersHorizontal, Users } from "lucide-react"
+import { StaticMemberAvatar } from "@/features/campaign-shared/components/visuals"
 import { Button } from "@/components/ui/opex/button"
+import { Label } from "@/core/ui/label"
 import { Select, SelectTrigger, SelectValue, SelectContent, SelectItem } from "@/core/ui/select"
-import { Checkbox } from "@/core/ui/checkbox"
-import { useCompactWindows } from "../../hooks/useTableShell"
 import { labels } from "../../hooks/useCallDevices"
+import { SwitchRow, TableWindow, WindowError, WindowSection } from "../window"
 import { useCall } from "./CampaignCallProvider"
 import { ParticipantMenu } from "./CallParticipant"
-const initial = { x: 28, y: 0 }
+
 export function CallSettingsWindow({ close, table }: { close: () => void; table: boolean }) {
     const c = useCall(),
         d = c.devices,
         disabled = c.busy || d.pending || c.snapshot?.reconnecting
-    const docked = useCompactWindows()
-    return createPortal(
-        <div data-touch-targets className={`pointer-events-none fixed inset-0 z-[48] ${docked ? "safe-window-layer" : ""}`}>
-            <GlassWindow
-                docked={docked}
-                id="call-settings"
-                title="Configurações da chamada"
-                onClose={close}
-                onMinimize={close}
-                onFocus={() => {}}
-                zIndex={1}
-                initialPosition={initial}
-                initialSize={{ width: "min(410px,94vw)", height: "min(580px,80dvh)" }}
-                minSize={{ width: 300, height: 260 }}
-            >
-                <div
-                    role="dialog"
-                    aria-label="Configurações da chamada"
-                    className="space-y-4 overflow-auto rounded-xl bg-background/85 p-4 text-sm"
-                >
-                    {(["audioinput", "videoinput", "audiooutput"] as const).map((kind) => {
-                        const options = d.devices.filter((x) => x.kind === kind)
-                        if (kind === "audiooutput" && !d.outputSelection)
-                            return <p key={kind}>Este navegador usa a saída de áudio do sistema.</p>
+    return (
+        <TableWindow title="Configurações da chamada" size="call" close={close}>
+            <WindowError>{c.error}</WindowError>
+            <WindowSection title="Dispositivos" Icon={SlidersHorizontal}>
+                {(["audioinput", "videoinput", "audiooutput"] as const).map((kind) => {
+                    const options = d.devices.filter((x) => x.kind === kind)
+                    if (kind === "audiooutput" && !d.outputSelection)
                         return (
-                            <div className="space-y-1" key={kind}>
-                                {labels[kind]}
-                                <Select
-                                    disabled={disabled || !options.length}
-                                    value={d.selected(kind) || ""}
-                                    onValueChange={(id) => void d.select(kind, id)}
-                                >
-                                    <SelectTrigger aria-label={labels[kind]}>
-                                        <SelectValue placeholder={options.length ? "Padrão do sistema" : "Sem dispositivo autorizado"} />
-                                    </SelectTrigger>
-                                    <SelectContent>
-                                        {options.map((o, i) => (
-                                            <SelectItem key={o.deviceId} value={o.deviceId}>
-                                                {o.label || `${labels[kind]} ${i + 1}`}
-                                            </SelectItem>
-                                        ))}
-                                    </SelectContent>
-                                </Select>
-                            </div>
+                            <p key={kind} className="text-xs text-muted-foreground">
+                                Este navegador usa a saída de áudio do sistema.
+                            </p>
                         )
-                    })}
-                    <label className="flex items-center gap-2">
-                        <Checkbox disabled={disabled} checked={c.only} onCheckedChange={() => void c.changeOnly()} />
-                        Somente áudio
-                    </label>
-                    <label className="flex items-center gap-2">
-                        <Checkbox disabled={disabled} checked={c.ptt} onCheckedChange={c.changePtt} />
-                        Push-to-talk · segure M para falar
-                    </label>
-                    {table && (
-                        <Button
-                            size="sm"
-                            variant="outline"
-                            onClick={() => c.set({ ...c.prefs, order: [], positions: {}, hidden: false, small: {} })}
-                        >
-                            Reorganizar vídeos
-                        </Button>
-                    )}
-                    {c.people.map((person) => (
-                        <div className="flex items-center justify-between gap-2" key={person.member.id}>
-                            <span className="truncate">{person.member.name}</span>
-                            {(table || !person.peer.local) && <ParticipantMenu person={person} table={table} />}
+                    return (
+                        <div className="min-w-0 space-y-1" key={kind}>
+                            <Label aria-hidden className="text-xs font-semibold">
+                                {labels[kind]}
+                            </Label>
+                            <Select
+                                disabled={disabled || !options.length}
+                                value={d.selected(kind) || ""}
+                                onValueChange={(device) => void d.select(kind, device)}
+                            >
+                                <SelectTrigger aria-label={labels[kind]}>
+                                    <SelectValue placeholder={options.length ? "Padrão do sistema" : "Sem dispositivo autorizado"} />
+                                </SelectTrigger>
+                                <SelectContent>
+                                    {options.map((o, i) => (
+                                        <SelectItem key={o.deviceId} value={o.deviceId}>
+                                            {o.label || `${labels[kind]} ${i + 1}`}
+                                        </SelectItem>
+                                    ))}
+                                </SelectContent>
+                            </Select>
                         </div>
-                    ))}
-                    {c.error && <p role="alert">{c.error}</p>}
-                </div>
-            </GlassWindow>
-        </div>,
-        document.body,
+                    )
+                })}
+            </WindowSection>
+            <WindowSection title="Como participar" Icon={Radio}>
+                <SwitchRow label="Somente áudio" value={c.only} disabled={disabled} set={() => void c.changeOnly()} />
+                <SwitchRow
+                    label="Push-to-talk"
+                    hint="Segure M para falar."
+                    value={c.ptt}
+                    disabled={disabled}
+                    set={c.changePtt}
+                />
+            </WindowSection>
+            {!!c.people.length && (
+                <WindowSection
+                    title="Participantes"
+                    Icon={Users}
+                    aside={
+                        table && (
+                            <Button
+                                type="button"
+                                size="sm"
+                                variant="ghost"
+                                onClick={() => c.set({ ...c.prefs, order: [], positions: {}, hidden: false, small: {} })}
+                            >
+                                <LayoutGrid aria-hidden />
+                                Reorganizar vídeos
+                            </Button>
+                        )
+                    }
+                >
+                    <ul className="space-y-1">
+                        {c.people.map((person) => {
+                            const { member, peer } = person
+                            return (
+                                <li className="flex min-w-0 items-center gap-2" key={member.id}>
+                                    <StaticMemberAvatar
+                                        name={member.name}
+                                        color={member.primaryColor}
+                                        imageUrl={member.avatarUrl}
+                                        className="size-7 shrink-0"
+                                    />
+                                    <span className="mr-auto min-w-0 truncate" title={member.name}>
+                                        {member.name}
+                                        {peer.local && " · Você"}
+                                    </span>
+                                    {(table || !peer.local) && <ParticipantMenu person={person} table={table} />}
+                                </li>
+                            )
+                        })}
+                    </ul>
+                </WindowSection>
+            )}
+        </TableWindow>
     )
 }

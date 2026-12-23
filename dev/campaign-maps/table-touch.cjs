@@ -250,6 +250,24 @@ exports.run = async ({ pages, route, base, out, command, scene }) => {
     await rui.getByText("Trajetória", { exact: true }).or(rui.getByLabel("Trajetória")).first().tap()
     await rest(500)
     await shot(rui, "celular-opcoes")
+    // Fechar pelo próprio botão: o painel some aos poucos e a ferramenta continua ativa.
+    const fading = rui.evaluate(async () => {
+        const panel = document.querySelector("[data-table-panel-of=options]"),
+            seen = []
+        const hidden = () => getComputedStyle(panel).display === "none"
+        for (let i = 0; i < 300 && !hidden(); i++) {
+            seen.push(Number(getComputedStyle(panel).opacity))
+            await new Promise(requestAnimationFrame)
+        }
+        return { seen, hidden: hidden(), kept: panel.isConnected }
+    })
+    await button(rui, "Opções").tap()
+    const faded = await fading
+    results.fecharOpcoes = { quadros: faded.seen.filter((v) => v > 0 && v < 1).length, sumiu: faded.hidden, montado: faded.kept }
+    assert(results.fecharOpcoes.quadros > 0 && faded.hidden && faded.kept, "Opções fecha com transição")
+    await rui.getByRole("toolbar", { name: "Modo da mesa" }).getByText("Medir · Trajetória").waitFor()
+    await button(rui, "Opções").tap()
+    await rest(300)
     await finger.tap({ x: 200, y: 300 })
     const first = { x: 120, y: 400 },
         corner = { x: 200, y: 470 },

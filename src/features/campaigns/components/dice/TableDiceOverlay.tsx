@@ -1,6 +1,7 @@
 import { useContext, useLayoutEffect, useRef, useState } from "react"
 import { mountSharedSurface } from "@/features/dice-roller/visual/shared-surface"
-import { AnimatePresence, MotionConfig, useReducedMotion } from "framer-motion"
+import { AnimatePresence, useReducedMotion } from "framer-motion"
+import { WindowMotion } from "@/components/motion/window-motion"
 import { createPortal } from "react-dom"
 import { HistoryButton, TableDiceHistory } from "./TableDiceHistory"
 import { TableDiceResults } from "./TableDiceResults"
@@ -22,9 +23,9 @@ export function TableDiceOverlay() {
     const d = useContext(DiceContext)
     return (
         d && (
-            <MotionConfig reducedMotion="user">
+            <WindowMotion>
                 <Stage d={d} />
-            </MotionConfig>
+            </WindowMotion>
         )
     )
 }

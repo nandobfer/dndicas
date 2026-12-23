@@ -25,7 +25,8 @@ exports.run = async ({ pages: [gm, p], route, base, out, command, scene, mapId, 
     assert.equal((await (await gm.request.get(`${base}/scenes/${other.id}/barriers`)).json()).data.graph.walls.length, 0)
     const start = await board(p)
     assert.equal(start.items[0].canMove, true)
-    assert.equal(start.barriers.doors.length, 2)
+    // A outra porta comum fica atrás da primeira parede, fora da visão de Lia.
+    assert.equal(start.barriers.doors.length, 1)
     assert.ok(!JSON.stringify(start).includes(doors[1].id))
     const shot = (page, name) => page.screenshot({ path: `${out}/${name}.jpg`, quality: 85 })
     // Retenha a atualização de geometria só para o jogador. O comando ainda

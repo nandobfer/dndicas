@@ -14,14 +14,16 @@ const combat=process.argv.includes('--combat')
 const checks=process.argv.includes('--checks')
 const vision=process.argv.includes('--vision')
 const battlemaps = process.argv.includes('--battlemaps') && require('./table-battlemaps.cjs')
-const barriers = process.argv.includes("--barriers")||vision||!!battlemaps
-const media = process.argv.includes("--media")
+// --windows: cada janela e painel da mesa, como mestre e jogador, com medidas de layout.
+const windows = process.argv.includes("--windows") && require("./table-windows.cjs")
+const barriers = process.argv.includes("--barriers")||vision||!!battlemaps||!!windows
+const media = process.argv.includes("--media")||!!windows
 const sound = process.argv.includes("--sound") && require("./table-sound.cjs")
 // --touch: mestre no desktop, jogador no celular e jogadora no tablet, com toques reais do Chromium.
-const touch = process.argv.includes("--touch") && require("./table-touch.cjs")
+const touch = windows || (process.argv.includes("--touch") && require("./table-touch.cjs"))
 const editor = touch || sound || media || process.argv.includes("--editor") || dice || combat || checks || barriers
 const live = editor || process.argv.includes("--realtime") ? require("./realtime.cjs") : null
-const out = touch?'docs/campaigns/dnd-106':sound?'docs/campaigns/dnd-105':checks?'docs/campaigns/dnd-104':battlemaps?'docs/campaigns/dnd-99':vision?'docs/campaigns/dnd-96':barriers ? 'docs/campaigns/dnd-95' : combat ? 'docs/campaigns/dnd-92' : dice ? process.env.DICE_OUT || 'docs/campaigns/dnd-91/revisao-visual' : editor
+const out = windows?'docs/campaigns/dnd-148':touch?'docs/campaigns/dnd-106':sound?'docs/campaigns/dnd-105':checks?'docs/campaigns/dnd-104':battlemaps?'docs/campaigns/dnd-99':vision?'docs/campaigns/dnd-96':barriers ? 'docs/campaigns/dnd-95' : combat ? 'docs/campaigns/dnd-92' : dice ? process.env.DICE_OUT || 'docs/campaigns/dnd-91/revisao-visual' : editor
     ? "docs/campaigns/dnd-109"
     : live
       ? "docs/campaigns/dnd-110"
@@ -74,7 +76,7 @@ const lab = {
         if (live) {
             await live.seed(app, id)
             if (sound) await sound.seed(app)
-            if (media) await app.Characters.updateOne({campaignId:id}, {$set:{'sheet.slug':'lia','sheet.userId':'p'}})
+            if (media && !windows) await app.Characters.updateOne({campaignId:id}, {$set:{'sheet.slug':'lia','sheet.userId':'p'}})
             if (vision) await (await import("./table-vision.cjs")).seed(app, id)
             for (const m of members) m.id = String((await app.MemberModel.findOne({ campaignId: id, userId: m.userId }))._id)
         }
@@ -152,6 +154,7 @@ const lab = {
             res.end()
             return true
         }
+        if (windows && section === "recordings") return (windows.recordings({ req, res, url, user }), true)
         const sceneId = section === "scenes" && ["tokens", "barriers"].includes(parts[1]) ? parts[0] : undefined
         const handler =
             battlemaps && section==='battlemaps'?app.battlemapRoute:
@@ -258,11 +261,12 @@ async function main() {
     if (!media) fixtures['../../hooks/useCampaigns'] = fixtures['../hooks/useCampaigns']
     fixtures['@/features/rules/components/entity-renderers']+=';export const ENTITY_RENDERERS={}'
     if(combat || media){delete fixtures['./CampaignCharacters'];delete fixtures['./CampaignNpcs']}
+    // O botão global de dados mora no layout do app; `LabDice` usa a mesma ligação para abrir a barra da mesa.
     const js = await build({
         stdin: {
             loader: "tsx",
             resolveDir: process.cwd(),
-            contents: `import {WindowProvider} from '@/core/context/window-context';import {GlassTooltipProvider} from '@/components/ui/glass-tooltip';import {createRoot} from 'react-dom/client';import {QueryClient,QueryClientProvider} from '@tanstack/react-query';import {CampaignPage} from '@/features/campaigns/components/CampaignPage';createRoot(document.querySelector('main')).render(<QueryClientProvider client={new QueryClient()}><WindowProvider><GlassTooltipProvider><CampaignPage campaignId={campaign.id} table={location.search==='?mesa=1'}/></GlassTooltipProvider></WindowProvider></QueryClientProvider>)`,
+            contents: `import {WindowProvider} from '@/core/context/window-context';import {GlassTooltipProvider} from '@/components/ui/glass-tooltip';import {createRoot} from 'react-dom/client';import {QueryClient,QueryClientProvider} from '@tanstack/react-query';import {CampaignPage} from '@/features/campaigns/components/CampaignPage';import {useEffect as onMount,useRef as keep} from 'react';import {useTableDice} from '@/features/dice-roller/components/table-dice-fab';function LabDice(){const dice=useTableDice(),button=keep(null),used=keep(false);onMount(()=>{if(!dice||used.current||!${dice || checks})return;used.current=true;dice.expand(button.current)},[dice]);return <button ref={button} aria-label='Abrir dados da mesa' hidden={!dice} style={{position:'fixed',right:16,bottom:16,width:44,height:44,zIndex:45}} onClick={()=>dice.expand(button.current)}>d20</button>}createRoot(document.querySelector('main')).render(<QueryClientProvider client={new QueryClient()}><WindowProvider><GlassTooltipProvider><CampaignPage campaignId={campaign.id} table={location.search==='?mesa=1'}/>${live ? '<LabDice/>' : ''}</GlassTooltipProvider></WindowProvider></QueryClientProvider>)`,
         },
         bundle: true,
         jsx: "automatic",

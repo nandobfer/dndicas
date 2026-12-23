@@ -6,7 +6,8 @@ exports.run = async ({ pages, base, out }) => {
     const get = async (path) => (await (await gm.request.get(`${base}/table/${path}`)).json()).data
     const wait = async (check) => {
         for (let i = 0; i < 80; i++) {
-            if (await check()) return
+            // Uma leitura pode falhar no meio de uma gravação: a próxima tentativa decide.
+            if (await Promise.resolve(check()).catch(() => false)) return
             await gm.waitForTimeout(100)
         }
         throw Error(String(check))
@@ -105,8 +106,8 @@ exports.run = async ({ pages, base, out }) => {
         await shot("medicoes")
         await shot("zoom", player)
         for (const [mx, my] of [
-            [102, 175],
-            [1230, 175],
+            [102, 180],
+            [1230, 180],
             [1280, 732],
             [85, 732],
         ]) {

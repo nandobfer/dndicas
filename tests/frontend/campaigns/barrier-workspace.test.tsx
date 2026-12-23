@@ -99,7 +99,7 @@ it("oferece descarte confirmado da troca de mapa mesmo sem conflito ao vivo", as
 it("oferece propriedades ao mestre e permite mudar a largura", () => {
     const { click, send } = setup(true)
     click(15)
-    fireEvent.change(screen.getByLabelText("Largura (%)"), { target: { value: "25" } })
+    fireEvent.change(screen.getByLabelText("Largura do vão"), { target: { value: "25" } })
     fireEvent.click(screen.getByText("Aplicar vão"))
     const d = send.mock.calls[0][0].graph.doors[0]
     expect(d.end - d.start).toBeCloseTo(0.25)

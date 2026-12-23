@@ -28,7 +28,7 @@ No toque, arrastar só move o token já selecionado. Tokens pequenos têm área 
 
 ### Janela de propriedades (DND-121)
 
-`TokenInspector` reúne tudo num só rascunho, com grupos `InspectorSection`: Geral, Imagem, Tamanho e rotação, Camada e ordem, Visibilidade e trava, Luz, Visão e Ações.
+`TokenInspector` reúne tudo num só rascunho, com grupos `WindowSection` (`components/window/`, compartilhados com as [outras janelas da mesa](../use-componentes-ui.md)): Geral, Imagem, Tamanho e rotação, Camada e ordem, Visibilidade e trava, Luz, Visão e Ações.
 
 - **Aplicar e Descartar:** o rodapé fixo envia um único `edit` só com os campos alterados, portanto uma entrada no desfazer. `tokens/inspector-draft.ts` calcula as diferenças com a mesma igualdade do servidor e valida pelo schema do comando; campo inválido bloqueia **Aplicar** e mostra o erro.
 - **Ações imediatas:** ordem, duplicar, trocar imagem e enquadramento gravam na hora e ficam desabilitadas, com o motivo escrito, enquanto houver rascunho. **Remover** fica sempre disponível.
@@ -37,6 +37,10 @@ No toque, arrastar só move o token já selecionado. Tokens pequenos têm área 
 - **Contorno:** o alcance do rascunho aparece tracejado no mapa enquanto a janela está aberta, já com a rotação ainda não aplicada.
 - **Seleção múltipla:** só camada, visibilidade, trava, espelhar e ações. Valores diferentes ficam avisados e só mudam se forem tocados.
 - **Jogador:** vê apenas o enquadramento do próprio token.
+
+### Camadas e biblioteca (DND-148)
+
+`TokenLayers` agrupa os tokens por camada, com a quantidade e os estados Oculto, Bloqueado e Sem vínculo em ícone e texto. A camada Mestre só existe para o dono. `TokenLibrary` tem quatro abas: Personagens, NPCs e monstros, Imagem e Pseudo-token.
 
 ## Persistência e acesso
 

@@ -127,3 +127,14 @@ it("o contorno no mapa segue a rotação e a direção ainda não aplicadas", ()
     click("Aplicar")
     expect(patch()).toMatchObject({ rotation: 90, light: { direction: 30 } })
 })
+it("mantém a aparência do erro e o rótulo sem clique da janela do token", () => {
+    open(npc())
+    const hidden = screen.getByRole<HTMLInputElement>("switch", { name: "Oculto dos jogadores" }),
+        before = hidden.checked
+    fireEvent.click(screen.getByText("Oculto dos jogadores"))
+    expect(hidden.checked).toBe(before)
+    flip("Emitir luz")
+    type("Luz plena", "")
+    expect(screen.getByLabelText("Luz plena")).toHaveClass("border-destructive")
+    expect(screen.getByText("Informe um número.")).toHaveClass("text-destructive")
+})

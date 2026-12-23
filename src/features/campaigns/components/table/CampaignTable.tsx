@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react"
 import Link from "next/link"
+import { AnimatePresence } from "framer-motion"
 import { ArrowLeft, Compass, Ellipsis, Eye, EyeOff, Layers, Map as MapIcon, MousePointer2, MousePointer2Off } from "lucide-react"
 import { Button } from "@/components/ui/opex/button"
 import { campaignHeight } from "@/features/campaign-shared/layout"
@@ -194,10 +195,20 @@ export default function CampaignTable({
                     ) : null}
                 </div>
             )}
-            {owner && panel && !table.lost && (
-                <PreparationWindow title={`Preparação · Na mesa: ${scene?.name ?? "—"}`} attention={attention} close={() => open(undefined)}>
-                    <CampaignPreparation campaign={campaign} paused={disconnected} start={panel === "central" ? undefined : panel} presence={presence} navigation={navigation} />
-                </PreparationWindow>
+            {/* Perder o acesso desmonta tudo de uma vez: a saída animada fica do lado de dentro da condição. */}
+            {owner && !table.lost && (
+                <AnimatePresence>
+                    {panel && (
+                        <PreparationWindow
+                            key="preparation"
+                            title={`Preparação · Na mesa: ${scene?.name ?? "—"}`}
+                            attention={attention}
+                            close={() => open(undefined)}
+                        >
+                            <CampaignPreparation campaign={campaign} paused={disconnected} start={panel === "central" ? undefined : panel} presence={presence} navigation={navigation} />
+                        </PreparationWindow>
+                    )}
+                </AnimatePresence>
             )}
             {compact && <TableDock side={side} />}
         </section>

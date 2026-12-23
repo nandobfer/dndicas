@@ -1,11 +1,12 @@
 import { useEffect, useState } from "react"
-import { Headphones, Music2, Pause, Play, Repeat, RotateCw, Square, Trees } from "lucide-react"
+import { Headphones, Music2, Pause, Play, Repeat, RotateCw, Square, Trees, Volume2 } from "lucide-react"
 import { Button } from "@/components/ui/opex/button"
 import { Slider } from "@/components/ui/opex/slider"
 import { clock, positionAt, settle } from "../../sound/playback"
 import { kindLabels, type Channel, type ChannelView } from "../../sound/schema"
 import type { Hearing } from "../../sound/engine"
 import type { CampaignSoundState } from "../../hooks/useCampaignSound"
+import { WindowSkeleton } from "../window"
 
 const icons = { musica: Music2, ambiente: Trees }
 const statusLabels = { tocando: "Tocando", pausado: "Pausado", parado: "Parado" }
@@ -31,18 +32,21 @@ export function ChannelControls({ name, sound, owner }: { name: Channel; sound: 
         Icon = icons[name],
         saved = sound.channels?.[name],
         hearing = sound.heard.channels[name]
-    if (!saved) return <p className="p-3 text-sm text-muted-foreground">Carregando {label.toLowerCase()}…</p>
+    if (!saved) return <WindowSkeleton label={`Carregando ${label.toLowerCase()}…`} rows={1} className="h-16" />
     const view: ChannelView = settle(saved, Math.max(now, saved.startedAt ?? 0)),
         playing = view.status === "tocando",
         command = sound.command
     const title = !view.trackId ? "Nenhuma faixa" : (view.title ?? (owner ? "Faixa da campanha" : "Faixa escolhida pelo mestre"))
     const local = view.status === "parado" || sound.heard.elsewhere ? undefined : hearingLabels[hearing]
     return (
-        <section aria-label={`Canal ${label}`} className="grid gap-2 rounded-xl border border-white/10 bg-black/20 px-3 py-2">
+        <section
+            aria-label={`Canal ${label}`}
+            className={`grid gap-2 rounded-xl border px-3 py-2 transition-colors ${playing ? "border-primary/60 bg-primary/10" : "border-white/10 bg-white/5"}`}
+        >
             <div className="flex items-start gap-2">
                 <Icon className="mt-0.5 size-4 shrink-0 text-primary" aria-hidden />
                 <div className="min-w-0 flex-1">
-                    <p className="text-xs font-bold text-muted-foreground">{label}</p>
+                    <p className="text-xs font-semibold text-muted-foreground">{label}</p>
                     <p className="truncate font-semibold" title={title}>
                         {title}
                     </p>
@@ -109,6 +113,7 @@ export function ChannelControls({ name, sound, owner }: { name: Channel; sound: 
             )}
             {owner && (
                 <div className="flex items-center gap-3">
+                    <Volume2 className="size-4 shrink-0 text-muted-foreground" aria-hidden />
                     <Slider
                         value={view.volume}
                         min={0}

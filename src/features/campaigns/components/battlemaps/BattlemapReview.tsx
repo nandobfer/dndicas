@@ -273,7 +273,7 @@ export function BattlemapReview({
                         ) : (
                             <Skeleton className="pointer-events-none absolute inset-0 rounded-xl" data-testid="battlemap-preview-loading" />
                         ))}
-                    {ctrl && editing && (
+                    {ctrl && (
                         <BarrierTools
                             geometryOnly
                             control={ctrl}
@@ -284,8 +284,8 @@ export function BattlemapReview({
                                 graph: g,
                             }}
                             grid={d.grid}
-                            active
-                            available
+                            active={editing}
+                            available={editing}
                             disabled={w.busy}
                             exit={() => tool(false)}
                             items={[]}

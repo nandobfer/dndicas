@@ -434,7 +434,7 @@ it.each([false, true])("sincroniza mapa, grade e porta ao descartar a troca sem 
         act(() => {
             for (const type of ["pointerdown", "pointerup"]) tools.dispatch(new PointerEvent(type), { x: 105, y: 15 })
         })
-        expect(screen.getByLabelText("Largura (%)")).toBeTruthy()
+        expect(screen.getByLabelText("Largura do vão")).toBeTruthy()
         expect(screen.queryByText("Descartar rascunho")).toBeNull()
     } finally {
         vi.unstubAllGlobals()
@@ -554,7 +554,7 @@ it("guarda o GIF enviado com a preparação minimizada até o mestre pedir para 
     await waitFor(() => expect(screen.getByLabelText("Adicionar token")).toHaveProperty("disabled", false))
     fireEvent.click(screen.getByLabelText("Adicionar token"))
     fireEvent.click(screen.getByText("Imagem"))
-    const input = screen.getByLabelText(/PNG, JPEG/)
+    const input = screen.getByLabelText("Enviar imagem")
     Object.defineProperty(input, "files", { value: [new File(["gif"], "lobo.gif", { type: "image/gif" })] })
     fireEvent.change(input)
     expect(screen.getByText("Enviando…")).toBeTruthy()
