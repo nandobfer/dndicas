@@ -81,7 +81,7 @@ beforeAll(async () => {
 afterAll(async () => {
     await mongoose.disconnect()
     await db.stop()
-}, 30000)
+})
 
 beforeEach(async () => {
     vi.clearAllMocks()
@@ -142,7 +142,7 @@ const settled = (sessionId: string, count: number) =>
         expect((await OpexSession.findById(sessionId).lean())!.status).not.toBe("running")
         // Cada turno grava duas mensagens (pergunta e resposta).
         expect(turnDone.mock.calls.filter(([done]) => done === sessionId)).toHaveLength(count / 2)
-    }, 8000)
+    })
 
 /** Uma conexão de stream aberta, com tudo o que já chegou nela. */
 async function listen(session: string, signal: AbortSignal) {
@@ -186,7 +186,7 @@ describe("revogação de fonte na conversa", () => {
         expect(JSON.stringify((m.streamText.mock.lastCall![0] as TurnOptions).messages)).not.toMatch(/poço/i)
         // O turno novo não depende da fonte perdida: continua legível.
         expect((await data(call(`sessions/${session}`))).messages.at(-1).text).toContain("Não encontrei isso")
-    }, 30000)
+    })
 
     it("fonte revogada com a geração em andamento: stream e retrato param de entregar e o turno é interrompido", async () => {
         const session: string = (await data(call("sessions", "POST", {}))).session.id
@@ -211,7 +211,7 @@ describe("revogação de fonte na conversa", () => {
         const detail = await data(call(`sessions/${session}`))
         expect(detail.messages[1]).toMatchObject({ status: "interrupted", text: JOURNAL_REDACTED_TEXT })
         expect(JSON.stringify(detail)).not.toMatch(/poço/i)
-    }, 30000)
+    })
 
     it.each([
         ["simples", (target: string) => `O grupo achou [a pista](${target}).`],
@@ -237,7 +237,7 @@ describe("revogação de fonte na conversa", () => {
         const sent = JSON.stringify((m.streamText.mock.lastCall![0] as TurnOptions).messages)
         expect(sent).toContain(JOURNAL_REDACTED_TEXT)
         expect(sent).not.toContain(clue)
-    }, 30000)
+    })
 
     it("entrada citada só no texto gerado, sem ferramenta: vira fonte da resposta e some depois da revogação", async () => {
         const link = `[a pista](#diario:reference:${clue})`
@@ -259,7 +259,7 @@ describe("revogação de fonte na conversa", () => {
         const sent = JSON.stringify((m.streamText.mock.lastCall![0] as TurnOptions).messages)
         expect(sent).toContain(JOURNAL_REDACTED_TEXT)
         expect(sent).not.toContain(clue)
-    }, 30000)
+    })
 
     it("contagem que dependia de entrada revogada não segue na conexão já aberta", async () => {
         const session: string = (await data(call("sessions", "POST", {}))).session.id
@@ -279,7 +279,7 @@ describe("revogação de fonte na conversa", () => {
         abort.abort()
         await stream.done
         expect((await data(call(`sessions/${session}`))).messages[1].text).toBe(JOURNAL_REDACTED_TEXT)
-    }, 30000)
+    })
 
     it("renomear durante a limpeza de um título automático preserva o título manual", async () => {
         const session: string = (await data(call("sessions", "POST", {}))).session.id
@@ -311,7 +311,7 @@ describe("revogação de fonte na conversa", () => {
         await stream.done
         expect(stream.seen.text).not.toContain("Resposta final.")
         expect((await data(call(`sessions/${session}`))).messages[1].text).toBe(JOURNAL_REDACTED_TEXT)
-    }, 30000)
+    })
 })
 
 describe("bloco ocultado de novo", () => {
@@ -343,7 +343,7 @@ describe("bloco ocultado de novo", () => {
         await ask(session, "Reformule.")
         await settled(session, 4)
         expect(JSON.stringify((m.streamText.mock.lastCall![0] as TurnOptions).messages)).not.toMatch(/poço/i)
-    }, 30000)
+    })
 
     it.each([
         ["abrindo a entrada", () => ({ toolName: "get_campaign_journal_entry", input: { id: crypt } })],
@@ -368,7 +368,7 @@ describe("bloco ocultado de novo", () => {
         await ask(session, "Reformule.")
         await settled(session, 4)
         expect(JSON.stringify((m.streamText.mock.lastCall![0] as TurnOptions).messages)).not.toMatch(/poço/i)
-    }, 30000)
+    })
 
     it("o turno em andamento é interrompido, e quem reconecta não recebe o trecho", async () => {
         const session: string = (await data(call("sessions", "POST", {}))).session.id
@@ -390,7 +390,7 @@ describe("bloco ocultado de novo", () => {
         abort.abort()
         await Promise.all([stream.done, second.done])
         expect((await data(call(`sessions/${session}`))).messages[1]).toMatchObject({ status: "interrupted", text: JOURNAL_REDACTED_TEXT })
-    }, 30000)
+    })
 })
 
 describe("ferramentas do diário conforme a tela", () => {
@@ -417,7 +417,7 @@ describe("ferramentas do diário conforme a tela", () => {
         // A redação vale também fora da campanha.
         await revoke()
         expect(JSON.stringify(await data(call(`sessions/${session}`)))).not.toMatch(/poço/i)
-    }, 30000)
+    })
 
     it("campanha de que a pessoa não participa: a conversa segue comum, sem as ferramentas do diário", async () => {
         const foreign = String((await CampaignModel.create({ name: "Alheia", ownerId: U.gm }))._id)
@@ -428,7 +428,7 @@ describe("ferramentas do diário conforme a tela", () => {
         expect(names().filter((name) => name.includes("campaign"))).toEqual([])
         expect(JSON.stringify(lastTurn().instructions)).not.toContain("Alheia")
         expect((await OpexSession.findById(session).lean())!.campaignId).toBeNull()
-    }, 30000)
+    })
 
     it("conversas da antiga aba do diário ganham a campanha nas fontes e aparecem na lista do agente", async () => {
         const session: string = (await data(call("sessions", "POST", {}))).session.id
@@ -442,7 +442,7 @@ describe("ferramentas do diário conforme a tela", () => {
         expect((await OpexSession.findById(session).lean())!.journalRefs!.campaigns).toEqual([id])
         await MemberModel.updateOne({ _id: a }, { $set: { status: "removed" } })
         expect((await data(call(`sessions/${session}`))).messages[0].text).toBe(JOURNAL_REDACTED_TEXT)
-    }, 30000)
+    })
 })
 
 describe("auditoria das conversas", () => {

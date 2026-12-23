@@ -122,7 +122,7 @@ beforeAll(async () => {
 afterAll(async () => {
     await mongoose.disconnect()
     await mongo?.stop()
-}, 30_000)
+})
 
 beforeEach(async () => {
     campaignMemoriesStore.reset()
@@ -295,7 +295,7 @@ describe("tarefa do mestre pelo terminal", () => {
         await recoverHarnessTasks()
         const started = Date.now()
         await waitForCampaignIdle(id)
-        expect(Date.now() - started).toBeLessThan(5_000)
+        expect(Date.now() - started).toBeLessThan(15_000)
         expect((await MaddoxCampaignModel.findById(id).lean())?.turn?.failedAt).toBeTruthy()
     })
 

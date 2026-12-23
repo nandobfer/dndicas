@@ -286,7 +286,7 @@ beforeAll(async () => {
 afterAll(async () => {
     await mongoose.disconnect()
     await mongo?.stop()
-}, 30_000)
+})
 
 beforeEach(async () => {
     campaignMemoriesStore.reset()
@@ -462,7 +462,7 @@ describe("Maddox 7 — classificador do custo das habilidades", () => {
         resetClassifierAttempts()
         const notified = vi.fn()
         await resolveProfiles(entries, notified)
-        await vi.waitFor(() => expect(notified).toHaveBeenCalled(), { timeout: 5_000 })
+        await vi.waitFor(() => expect(notified).toHaveBeenCalled())
         expect(askJevSystemOne).toHaveBeenCalledTimes(1)
         profiles = await resolveProfiles(entries)
         expect(profiles.get(profileKey(entries[1]!))).toMatchObject({ cost: "bonus" })
@@ -1282,7 +1282,7 @@ describe("DND-51 — a preparação pergunta ao jogador quando falta uma escolha
         const view = await game.getGameState(id, kael.userId)
         expect(view.me.combat!.myTurn).toBe(true)
         expect(view.turn.combatActor).toMatchObject({ characterName: "Kael" })
-    }, 20_000)
+    })
 
     it("F10: descartada ou com falha depois da resposta, o card fica num estado final (sem 'concluindo')", async () => {
         reviewFor((answer) => answer)
@@ -1315,7 +1315,7 @@ describe("DND-51 — a preparação pergunta ao jogador quando falta uma escolha
         await settleCampaign(id)
         expect((await MaddoxCombatPrepModel.findById(prep._id).lean())!.status).toBe("discarded")
         expect(await cardOfLyra()).toMatchObject({ halted: "discarded" })
-    }, 20_000)
+    })
 
     it("F11: falha depois da resposta e o dono segue sem preparação — o card deixa de dizer que falhou", async () => {
         reviewFor((answer) => answer)
@@ -1336,7 +1336,7 @@ describe("DND-51 — a preparação pergunta ao jogador quando falta uma escolha
         await settleCampaign(id)
         expect((await MaddoxCombatPrepModel.findById(prep._id).lean())!.status).toBe("skipped")
         expect(await cardOfLyra()).toMatchObject({ halted: null, settled: true })
-    }, 20_000)
+    })
 
     it("sem resposta no prazo, conclui sem a escolha (o atributo fica vazio) e avisa no card", async () => {
         combatPrep.combatPrepTiming.answerMs = 40
@@ -1355,7 +1355,7 @@ describe("DND-51 — a preparação pergunta ao jogador quando falta uma escolha
             await vi.waitFor(async () => {
                 const card = (await game.getGameState(id, lyra.userId)).messages.find((message) => message.kind === "combat-prep" && message.combatPrep?.characterName === "Lyra")!
                 expect(card.combatPrep!.question).toMatchObject({ status: "expired", settled: false })
-            }, { timeout: 4000 })
+            })
             hold.release()
             await combatPrep.waitForCombatPreps()
             await settleCampaign(id)
@@ -2503,7 +2503,7 @@ describe("DND-75 — preparação presa: retomada automática, vigia e ações d
         await settleCampaign(expired.id)
         expect((await MaddoxCombatPrepModel.findById(expired.running._id).lean())!.status).toBe("failed")
         expect(await dexterityOf(expired.kael.sheetId)).toBe(12)
-    }, 20_000)
+    })
 })
 
 const { MaddoxCombatPrepCacheModel } = await import("@/features/maddox/models")

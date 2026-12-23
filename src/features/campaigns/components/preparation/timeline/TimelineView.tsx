@@ -1,6 +1,6 @@
 "use client"
 
-import { useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react"
+import { useCallback, useEffect, useMemo, useRef, useState } from "react"
 import { Eye, Route } from "lucide-react"
 import { Button } from "@/components/ui/opex/button"
 import { ConfirmDialog } from "@/components/ui/opex/confirm-dialog"
@@ -16,7 +16,7 @@ import { planIssues } from "../../../plan/reachability"
 import { planChangesSchema, type PlanChanges } from "../../../plan/schema"
 import type { CampaignPlanDto } from "../../../plan/types"
 import type { Campaign } from "../../../types"
-import { PreparationCloseGuard } from "../../table/PreparationWindow"
+import { useUnsavedGuard } from "../useUnsavedGuard"
 import { PreparationState } from "../PreparationState"
 import type { PreparationNavigation } from "../preparation-navigation"
 import { ArcsDialog } from "./ArcsDialog"
@@ -26,34 +26,18 @@ import { PlanItemMenu, type MenuState } from "./PlanItemMenu"
 import { PlanItemPanel } from "./PlanItemPanel"
 import { TimelineActionsProvider, TimelineModelProvider, useTimelineModel, type TimelineActions, type TimelineDialog, type TimelineDraft, type TimelineSource } from "./timeline-context"
 import { NEW_TITLES } from "./timeline-ui"
+import { StoryDialog } from "./StoryDialog"
+import { StoryPanel } from "./StoryPanel"
 import { TimelineCanvas } from "./TimelineCanvas"
 import { TimelineLegend } from "./TimelineLegend"
 import { TimelineList } from "./TimelineList"
 import { TimelineSkeleton } from "./TimelineSkeleton"
 import { TimelineToolbar } from "./TimelineToolbar"
+import { useWidth, WIDE } from "./useWidth"
 import { RestoreDialog, VersionsDialog, versionDate, versionTitle } from "./VersionsDialog"
 
-/** Abaixo disto a lista é o padrão, e o painel toma o lugar dela em vez de ficar ao lado. */
-const WIDE = 900
 /** O painel (24rem) e a margem dele, sobre o mapa. */
 const PANEL = 392
-
-/** Largura do espaço que a tela tem, não da janela: na mesa ela mora numa janela estreita. */
-function useWidth() {
-    const [width, setWidth] = useState(0)
-    const [element, ref] = useState<HTMLDivElement | null>(null)
-    useLayoutEffect(() => {
-        if (!element) return
-        // Com a aba oculta não há largura: vale a última.
-        const measure = () => element.clientWidth && setWidth(element.clientWidth)
-        measure()
-        if (typeof ResizeObserver === "undefined") return
-        const observer = new ResizeObserver(measure)
-        observer.observe(element)
-        return () => observer.disconnect()
-    }, [element])
-    return [width, ref] as const
-}
 
 const focusKey = (userId: string, campaignId: string) => `linha-do-tempo:${userId}:${campaignId}`
 function lastFocus(key: string) {
@@ -115,7 +99,6 @@ function Timeline({ campaign, navigation, data, plan }: { campaign: Campaign; na
     const [menu, setMenu] = useState<MenuState | null>(null)
     const [dialog, ask] = useState<TimelineDialog | null>(null)
     const [restoring, setRestoring] = useState(false)
-    const [leaving, setLeaving] = useState<(() => void) | null>(null)
     const [focus, setFocus] = useState<{ id: string; on: "heading" | "title" } | null>(null)
     const root = useRef<HTMLDivElement>(null)
 
@@ -215,22 +198,7 @@ function Timeline({ campaign, navigation, data, plan }: { campaign: Campaign; na
     const alive = useMemo(() => new Set(data.nodes.map((item) => item.id)), [data.nodes])
     if (!saving && [...drafts.keys()].some((id) => !alive.has(id))) setDrafts(new Map([...drafts].filter(([id]) => alive.has(id))))
 
-    const guardRef = useContext(PreparationCloseGuard)
-    const dirty = drafts.size > 0
-    useLayoutEffect(() => {
-        if (!guardRef || !dirty) return
-        const hold = (closeWindow: () => void) => setLeaving(() => closeWindow)
-        guardRef.current = hold
-        return () => {
-            if (guardRef.current === hold) guardRef.current = null
-        }
-    }, [guardRef, dirty])
-    useEffect(() => {
-        if (!dirty) return
-        const warn = (event: BeforeUnloadEvent) => event.preventDefault()
-        window.addEventListener("beforeunload", warn)
-        return () => window.removeEventListener("beforeunload", warn)
-    }, [dirty])
+    const [leaving, setLeaving] = useUnsavedGuard(drafts.size > 0)
 
     const panel = node && (
         <PlanItemPanel
@@ -295,6 +263,7 @@ function Timeline({ campaign, navigation, data, plan }: { campaign: Campaign; na
                             !version.isError && <TimelineSkeleton />
                         ) : (
                             <>
+                                <StoryPanel />
                                 <LooseFacts />
                                 <PreparationState
                                     status={empty ? "empty" : "ready"}
@@ -304,6 +273,7 @@ function Timeline({ campaign, navigation, data, plan }: { campaign: Campaign; na
                                         title: "A história ainda não tem um plano.",
                                         description: editable ? "Comece por um capítulo e coloque dentro dele sessões, cenas e marcos. Só você vê o que está aqui." : "Nenhum capítulo foi planejado.",
                                         action: editable ? { label: "Criar primeiro capítulo", onClick: () => actions.add("chapter", null) } : undefined,
+                                        secondaryAction: editable ? { label: "Estruturar com IA", onClick: () => go({ area: "estruturar" }) } : undefined,
                                     }}
                                 >
                                     {mode === "mapa" ? (
@@ -339,6 +309,7 @@ function Timeline({ campaign, navigation, data, plan }: { campaign: Campaign; na
                 {editable && target && dialog?.type === "remove" && <RemoveDialog node={target} onClose={() => ask(null)} />}
                 {editable && dialog?.type === "fact" && <FactDialog entryId={dialog.entryId} onClose={() => ask(null)} />}
                 {editable && dialog?.type === "arcs" && <ArcsDialog onClose={() => ask(null)} />}
+                {editable && dialog?.type === "story" && <StoryDialog onClose={() => ask(null)} />}
                 {dialog?.type === "versions" && (
                     <VersionsDialog
                         actions={versions}

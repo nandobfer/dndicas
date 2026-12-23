@@ -2,7 +2,7 @@
  * Combate tático (DND-25): espera a mesa assentar — a fila de gerações vazia E sem prazo da sequência agendado (dado dos
  * inimigos na tela, pausa entre blocos de NPC). Use com `combatTiming` encurtado no teste.
  */
-export async function settleCampaign(campaignId: string, timeoutMs = 8_000): Promise<void> {
+export async function settleCampaign(campaignId: string, timeoutMs = 20_000): Promise<void> {
     const [{ waitForCampaignIdle, isCampaignBusy }, { hasSequenceTimer }, { waitForCombatPreps }] = await Promise.all([import("@/features/maddox/server/game-live"), import("@/features/maddox/server/tactical-combat"), import("@/features/maddox/server/combat-prep")])
     const deadline = Date.now() + timeoutMs
     for (;;) {

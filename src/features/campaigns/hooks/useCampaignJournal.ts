@@ -161,6 +161,8 @@ export function useCampaignJournalActions(campaignId: string) {
 
     return {
         createEntry: useWrite((input: JournalEntryInput) => unwrap<JournalEntryDraftDto>(api.post(`${base}/entries`, input, { headers: { "X-Operation": operation() } })), "Rascunho salvo."),
+        /** Várias de uma vez, a partir de um texto: quem chama dá um aviso só. */
+        createQuietly: useWrite((input: JournalEntryInput) => unwrap<JournalEntryDraftDto>(api.post(`${base}/entries`, input, { headers: { "X-Operation": operation() } }))),
         updateEntry: useWrite(({ id, revision: value, input }: { id: string; revision: number; input: JournalEntryInput }) => unwrap<JournalEntryDraftDto>(api.patch(`${base}/entries/${id}`, input, revision(value))), "Rascunho salvo."),
         publishEntry: useWrite(({ id, revision: value, correction = "" }: { id: string; revision: number; correction?: string }) => unwrap<JournalEntryDto>(api.post(`${base}/entries/${id}/publish`, { correction }, revision(value))), "Entrada publicada."),
         unpublishEntry: useWrite(({ id, revision: value }: { id: string; revision: number }) => unwrap<JournalEntryDto>(api.post(`${base}/entries/${id}/unpublish`, {}, revision(value))), "Entrada despublicada."),

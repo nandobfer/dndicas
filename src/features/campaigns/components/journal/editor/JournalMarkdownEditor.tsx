@@ -10,6 +10,7 @@ import { parseJournalLink } from "../../../journal/links"
 import type { JournalAttachmentDto, JournalMentionDto } from "../../../journal/types"
 import { useJournalMaster } from "../journal-master"
 import { EditorSkeleton } from "./EditorSkeleton"
+import { IdentifyEntities, type IdentifyTarget } from "./IdentifyEntitiesDialog"
 import type { VisualEditorProps } from "./VisualEditor"
 
 const NONE: never[] = []
@@ -43,6 +44,8 @@ interface Props {
     /** Imagens e blocos privados: só nas entradas do diário. */
     entryBlocks?: boolean
     compact?: boolean
+    /** Entrada dona do texto, para sugerir relações; `false` esconde o recurso. Só o mestre o vê. */
+    identify?: IdentifyTarget | false
 }
 
 type Loaded = ComponentType<VisualEditorProps>
@@ -51,13 +54,16 @@ type Loaded = ComponentType<VisualEditorProps>
  * Texto do diário com menções e blocos (DND-125). O editor visual vem sob demanda; se ele não carregar ou não puder
  * representar o texto sem perda, o mesmo Markdown continua editável no campo simples.
  */
-export function JournalMarkdownEditor({ campaignId, id, label, value, onChange, maxLength, mentions, images = NONE, catalogImages, onMention, entryBlocks = false, compact = false }: Props) {
+export function JournalMarkdownEditor({ campaignId, id, label, value, onChange, maxLength, mentions, images = NONE, catalogImages, onMention, entryBlocks = false, compact = false, identify }: Props) {
     const canCreate = useJournalMaster() !== null
     const [Visual, setVisual] = useState<Loaded | null>(null)
     const [plain, setPlain] = useState(false)
     const [notice, setNotice] = useState<"load" | "unfit" | null>(null)
     const [learned, setLearned] = useState<readonly JournalMentionDto[]>(NONE)
     const [pictures, setPictures] = useState<Record<string, string>>({})
+    const [incoming, setIncoming] = useState<{ text: string } | null>(null)
+    /** Tamanho do último texto colado: um longo ganha a oferta de identificar os nomes. */
+    const [pasted, setPasted] = useState(0)
     const [missing] = useState(() => (mentions ? missingIn(value, mentions) : new Set<string>()))
 
     useEffect(() => {
@@ -96,10 +102,26 @@ export function JournalMarkdownEditor({ campaignId, id, label, value, onChange, 
     const near = value.length > maxLength * 0.9
     return (
         <div className="space-y-1">
-            <div className="flex items-end justify-between gap-2">
-                <Label htmlFor={id} onClick={() => document.getElementById(id)?.focus()}>
+            <div className="flex flex-wrap items-end gap-x-3 gap-y-1">
+                <Label className="mr-auto" htmlFor={id} onClick={() => document.getElementById(id)?.focus()}>
                     {label}
                 </Label>
+                {canCreate && identify !== false && (
+                    <IdentifyEntities
+                        campaignId={campaignId}
+                        label={label}
+                        text={value}
+                        maxLength={maxLength}
+                        target={identify}
+                        pasted={pasted}
+                        onPasteDone={() => setPasted(0)}
+                        onMention={learn}
+                        onApply={(text) => {
+                            onChange(text)
+                            setIncoming({ text })
+                        }}
+                    />
+                )}
                 <button
                     type="button"
                     className="rounded text-[11px] text-white/60 underline-offset-2 outline-none hover:text-white hover:underline focus-visible:ring-2 focus-visible:ring-primary/60"
@@ -113,9 +135,9 @@ export function JournalMarkdownEditor({ campaignId, id, label, value, onChange, 
                 </button>
             </div>
             {plain ? (
-                <Textarea id={id} rows={compact ? 3 : 10} className="font-mono text-xs" value={value} onChange={(event) => onChange(event.target.value)} />
+                <Textarea id={id} rows={compact ? 3 : 10} className="font-mono text-xs" value={value} onChange={(event) => onChange(event.target.value)} onPaste={(event) => setPasted(event.clipboardData.getData("text/plain").length)} />
             ) : Visual ? (
-                <Visual campaignId={campaignId} id={id} label={label} value={value} onChange={onChange} mentions={known} missing={missing} images={images} catalogImages={thumbnails} entryBlocks={entryBlocks} compact={compact} canCreate={canCreate} onMention={learn} onCatalogImage={learnCatalog} onUnfit={unfit} />
+                <Visual campaignId={campaignId} id={id} label={label} value={value} onChange={onChange} mentions={known} missing={missing} images={images} catalogImages={thumbnails} entryBlocks={entryBlocks} compact={compact} canCreate={canCreate} onMention={learn} onCatalogImage={learnCatalog} onUnfit={unfit} incoming={incoming} onPasteText={(text) => setPasted(text.length)} />
             ) : (
                 <EditorSkeleton compact={compact} />
             )}

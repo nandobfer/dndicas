@@ -95,7 +95,7 @@ it("preserva uma sala e o mesmo áudio entre lobby, mesa vazia e retorno", async
         preserved()
     }
     v.rerender(await page(true))
-    await screen.findByText("Aguardando uma cena.", {}, { timeout: 8000 })
+    await screen.findByText("Aguardando uma cena.")
     expect(mocks.stop).not.toHaveBeenCalled()
     fireEvent.click(screen.getByRole("button", { name: "Recolher vídeos" }))
     expect(document.querySelector("audio")).toBe(audio)
@@ -126,7 +126,7 @@ it("preserva uma sala e o mesmo áudio entre lobby, mesa vazia e retorno", async
     fireEvent.click(screen.getByText("Sair da chamada"))
     expect(mocks.stop).toHaveBeenCalledOnce()
     expect(mocks.detach).toHaveBeenCalledOnce()
-}, 10000)
+})
 it("abre mesa por gesto, revalida versão e encerra ao arquivar", async () => {
     vi.clearAllMocks()
     vi.stubGlobal("isSecureContext", true)
@@ -214,7 +214,7 @@ it("reabre o transporte da mesa, reconcilia a revisão e mantém a mesma faixa n
         bus.emit(CAMPAIGN_EVENTS.recording, { campaignId: "c", revision })
     })
     await screen.findAllByText(/Gravando.*00:00:4/)
-    await waitFor(() => expect(sockets).toHaveLength(2), { timeout: 3500 })
+    await waitFor(() => expect(sockets).toHaveLength(2))
     admit()
     expect(room!.ready).toBe(true)
     const reads = current.mock.calls.length
@@ -228,4 +228,4 @@ it("reabre o transporte da mesa, reconcilia a revisão e mantém a mesma faixa n
     expect(mocks.attach).toHaveBeenCalledOnce()
     expect(mocks.stop).not.toHaveBeenCalled()
     v.unmount()
-}, 10000)
+})

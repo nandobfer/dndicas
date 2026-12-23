@@ -16,7 +16,7 @@ beforeAll(async () => {
 afterAll(async () => {
     await mongoose.disconnect()
     await mongo?.stop()
-}, 30_000)
+})
 
 const perms = async (id: unknown) => (await AccessRole.findById(id).lean())?.permissoes ?? []
 

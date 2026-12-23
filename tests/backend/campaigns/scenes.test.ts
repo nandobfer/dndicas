@@ -44,7 +44,7 @@ beforeAll(async () => {
 afterAll(async () => {
     await mongoose.disconnect()
     await db?.stop()
-}, 30000)
+})
 beforeEach(async () => {
     vi.resetAllMocks()
     actor = "owner"

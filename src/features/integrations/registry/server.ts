@@ -10,6 +10,7 @@ import { storageS3Server } from "@nandobfer/integracoes/storage-s3/server"
 import { termosAiSettingsRoutes, termosServer } from "@nandobfer/integracoes/termos/server"
 import {
     CAMPAIGN_MATERIALS_JOB_ID,
+    CAMPAIGN_STRUCTURE_JOB_ID,
     ENGRAMIND_CAMPAIGN_SYNC_JOB_ID,
     INTEGRATION_IDS,
     LIVEKIT_JOB,
@@ -48,6 +49,10 @@ const APP_JOBS: Readonly<Record<string, InternalJobRunner>> = {
     [CAMPAIGN_MATERIALS_JOB_ID]: async () => {
         const { removed, resumed } = await (await import("@/features/campaigns/server/materials/recovery")).recoverMaterials()
         return `${resumed} leitura(s) retomada(s) · ${removed} envio(s) removido(s)`
+    },
+    [CAMPAIGN_STRUCTURE_JOB_ID]: async () => {
+        const { linked, resumed } = await (await import("@/features/campaigns/server/structure/recovery")).recoverStructures()
+        return `${resumed} estruturação(ões) retomada(s) · ${linked} ficha(s) ligada(s)`
     },
     [ENGRAMIND_CAMPAIGN_SYNC_JOB_ID]: async () => (await import("@/features/engramind/server/campaign-sync")).syncCampaignMemories("system:cron"),
 }

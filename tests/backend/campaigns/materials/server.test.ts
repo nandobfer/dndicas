@@ -802,7 +802,7 @@ describe("privacidade", () => {
             await notifyMaterials(world.id, U.gm)
         }
         await twice()
-        await vi.waitFor(() => expect(sent()).toBe(2), { timeout: 3000 })
+        await vi.waitFor(() => expect(sent()).toBe(2))
         await new Promise((done) => setTimeout(done, 1600))
         await twice()
         expect(sent()).toBe(3)
@@ -813,7 +813,7 @@ describe("privacidade", () => {
         await CampaignModel.updateOne({ _id: world.id }, { $set: { ownerId: U.A } })
         await notifyMaterials(world.id, U.gm)
         expect(sent()).toBe(3)
-    }, 15000)
+    })
 
     it("campanha arquivada é só leitura", async () => {
         const { material } = await text("Notas", "Texto.")

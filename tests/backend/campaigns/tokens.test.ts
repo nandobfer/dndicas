@@ -70,7 +70,7 @@ beforeAll(async () => {
 afterAll(async () => {
     await mongoose.disconnect()
     await db?.stop()
-}, 30000)
+})
 beforeEach(async () => {
     vi.clearAllMocks()
     m.actor = "gm"
@@ -147,7 +147,7 @@ it("mantém só 50 estados reversíveis e recupera a operação descartada sem r
     expect(await Changes.exists({ operation: op })).toBeNull()
     expect((await (await publishEdit("drawings", cmd, op)).json()).data.repeated).toBe(true)
     expect(await Drawings.countDocuments({ sceneId })).toBe(51)
-}, 30000)
+})
 it("preserva a sala e o gesto do jogador ao editar o rascunho privado", async () => {
     const gestures = new Gestures()
     const session = gestures.reserve("p", "tab", "r", 1, 0)!
@@ -865,7 +865,7 @@ it("percorre cinco operações intercaladas, restaura autoria e recusa o topo er
     expect((await read()).redo).toBeUndefined()
     await write("tokens", { action: "undo", operation: (await read()).undo })
     expect(await Drawings.countDocuments({ sceneId })).toBe(2)
-}, 15000)
+})
 it("recusa grupo parcialmente autorizado e reenvio divergente; cola com o mesmo NPC e uma auditoria", async () => {
     await call(add())
     const token = (await read()).items[0]

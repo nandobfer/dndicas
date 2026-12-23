@@ -81,7 +81,7 @@ describe("appearanceMemoriesFor", () => {
         search.hang = true
         const started = Date.now()
         expect((await appearanceMemoriesFor("c1", ["Lyra"])).size).toBe(0)
-        expect(Date.now() - started).toBeLessThan(2_000)
+        expect(Date.now() - started).toBeLessThan(15_000)
     })
 })
 

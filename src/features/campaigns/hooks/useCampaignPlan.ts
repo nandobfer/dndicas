@@ -31,7 +31,7 @@ export type PlanEditResult = "saved" | "conflict" | "failed"
 /** As edições a caminho por cima do que o servidor confirmou. A que não se aplica mais (já veio na leitura) é ignorada. */
 export function withPending(plan: CampaignPlanDto, pending: readonly Pick<Edit, "commands">[]): CampaignPlanDto {
     if (!pending.length) return plan
-    let content = { nodes: plan.nodes, paths: plan.paths, arcs: plan.arcs, currentNodeId: plan.currentNodeId }
+    let content = { nodes: plan.nodes, paths: plan.paths, arcs: plan.arcs, currentNodeId: plan.currentNodeId, story: plan.story }
     for (const { commands } of pending) {
         try {
             content = applyPlan(content, commands)
@@ -125,7 +125,7 @@ export function useCampaignPlan(campaignId: string, active = true) {
             const now = latest.current
             if (!now || !commands.length) return Promise.resolve("failed")
             try {
-                latest.current = { ...now, ...applyPlan({ nodes: now.nodes, paths: now.paths, arcs: now.arcs, currentNodeId: now.currentNodeId }, commands) }
+                latest.current = { ...now, ...applyPlan({ nodes: now.nodes, paths: now.paths, arcs: now.arcs, currentNodeId: now.currentNodeId, story: now.story }, commands) }
             } catch (error) {
                 if (!(error instanceof PlanError)) throw error
                 toast.error(error.message)

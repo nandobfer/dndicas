@@ -25,7 +25,7 @@ function deploy(env: Record<string, string> = {}, ref = digest) {
     `;
     return spawnSync('/bin/bash', ['-c', mocks + script, 'deploy', ref], {
         env: { NODE_ENV: 'test', PATH: '/nonexistent', ACTIVE: 'expected', PULL: '0', READY: '2', ...env },
-        encoding: 'utf8', timeout: 3000,
+        encoding: 'utf8', timeout: 20_000,
     });
 }
 

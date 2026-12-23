@@ -14,6 +14,7 @@ import { MapPlaybacks } from "@/features/campaigns/models/map-playback"
 import { SoundStates, SoundTracks } from "@/features/campaigns/models/sound"
 import { analysisIndexes } from "@/features/campaigns/models/session-analysis"
 import { materialIndexes } from "@/features/campaigns/models/materials"
+import { structureIndexes } from "@/features/campaigns/models/structure"
 import { CampaignPlans, CampaignPlanVersions } from "@/features/campaigns/models/plan"
 import { JournalEntries, JournalNotes, JournalStates, JournalVersions } from "@/features/campaigns/models/journal"
 
@@ -48,7 +49,7 @@ export async function ensureCampaignIndexes(): Promise<void> {
         MapPlaybacks.createIndexes(),
         Places.createIndexes(), Passages.createIndexes(), FloorSeats.createIndexes(), Transitions.createIndexes(),
         CombatFacts.createIndexes(), analysisIndexes(),
-        materialIndexes(),
+        materialIndexes(), structureIndexes(),
     ])
 }
 import { Barriers } from "@/features/campaigns/models/barriers"

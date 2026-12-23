@@ -516,3 +516,27 @@ describe("Linha do tempo — mapa", () => {
         expect(screen.getByText("Volta a um ponto anterior")).toBeTruthy()
     })
 })
+
+describe("Linha do tempo — história e níveis (DND-128)", () => {
+    it("grava os níveis do capítulo pelo painel; a sessão não tem níveis", async () => {
+        await open(`area=linha-do-tempo&item=${P("Taverna")}`)
+        const panel = await screen.findByTestId("plan-item-panel")
+        fireEvent.change(within(panel).getByLabelText("Nível inicial"), { target: { value: "1" } })
+        fireEvent.change(within(panel).getByLabelText("Nível final"), { target: { value: "4" } })
+        fireEvent.click(within(panel).getByRole("button", { name: "Salvar" }))
+        await waitFor(() => expect(posts().at(-1)?.body.commands).toEqual([{ type: "update", id: P("Taverna"), changes: { levels: { from: 1, to: 4 } } }]))
+        fireEvent.click(row("Encontro"))
+        await waitFor(() => expect(screen.getByTestId("plan-item-panel").textContent).toContain("Encontro"))
+        expect(screen.queryByLabelText("Nível inicial")).toBeNull()
+    })
+
+    it("mostra a história recolhida e abre as partes que têm texto", async () => {
+        server = { ...server, story: { synopsis: "Uma ilha some.", premise: "", context: "", tone: "", conflict: "", endings: [{ id: P("fim"), title: "A ilha volta", text: "Todos lembram." }] } }
+        await open()
+        expect(screen.queryByText("Uma ilha some.")).toBeNull()
+        fireEvent.click(screen.getByRole("button", { name: "História" }))
+        expect(screen.getByText("Uma ilha some.")).toBeTruthy()
+        expect(screen.getByText("A ilha volta")).toBeTruthy()
+        expect(screen.queryByText("Premissa")).toBeNull()
+    })
+})

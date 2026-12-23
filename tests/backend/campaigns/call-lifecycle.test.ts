@@ -168,9 +168,7 @@ it("POST → DELETE do mestre expulsa sem cron e bloqueia reentrada", async () =
                 revokeTokenTs: expect.any(BigInt),
             })
             expect(await admissions().countDocuments({ campaign: id })).toBe(0)
-        },
-        { timeout: 4000 },
-    )
+        })
     expect((await enter()).status).toBe(404)
 })
 it("bloqueia ingresso e diagnóstico até a remoção da configuração terminar e preserva a chave em falha", async () => {

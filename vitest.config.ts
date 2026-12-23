@@ -10,7 +10,10 @@ export default defineConfig({
         clearMocks: true,
         restoreMocks: true,
         unstubEnvs: true,
-        hookTimeout: 30000,
+        // Limites, não metas: um teste que passa termina na hora. Os padrões (5 s por teste, 1 s por espera) derrubavam um
+        // teste diferente a cada runner lento do CI. As esperas (10 s, em `tests/setup.ts`) cabem dentro do teste.
+        testTimeout: 60000,
+        hookTimeout: 60000,
         setupFiles: ['./tests/setup.ts'],
         // Explícito de propósito: o default antigo era `numCPUs - 1`, o que vira 1 worker no runner
         // de 2 vCPU do GitHub (suíte em série). `100%` usa todos os núcleos — 2 no CI, todos na

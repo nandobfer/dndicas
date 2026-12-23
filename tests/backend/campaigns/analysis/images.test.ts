@@ -47,7 +47,7 @@ const success = async (input: GenerateDndImageInput) => {
 async function drain(times = 4) {
     for (let i = 0; i < times; i++) {
         await sweepAnalyses({ schedule: false })
-        await vi.waitFor(async () => expect(await Jobs.countDocuments({ status: { $in: ["queued", "running", "saving"] } })).toBe(0), { timeout: 5000 })
+        await vi.waitFor(async () => expect(await Jobs.countDocuments({ status: { $in: ["queued", "running", "saving"] } })).toBe(0))
         await Jobs.updateMany({ completedAt: { $exists: true } }, { completedAt: new Date(0) })
         await stages().updateMany({ code: { $ne: "quota" } }, { $set: { next: 0 } })
         await analyses().updateMany({}, { $set: { next: 0 } })

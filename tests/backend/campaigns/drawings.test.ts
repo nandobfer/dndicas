@@ -72,7 +72,7 @@ beforeAll(async () => {
 afterAll(async () => {
     await mongoose.disconnect()
     await db?.stop()
-}, 30000)
+})
 beforeEach(async () => {
     vi.clearAllMocks()
     m.user = "p"

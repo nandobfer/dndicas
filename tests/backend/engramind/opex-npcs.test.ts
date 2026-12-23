@@ -25,8 +25,6 @@ const { withOpexNpcMemories } = await import("@/features/maddox/server/opex-memo
 const { campaignChannel, opexNpcChannel, OPEX_NPC_GLOBAL_CHANNEL } = await import("@/features/engramind/constants")
 const { MaddoxCampaignModel, MaddoxNpcModel } = await import("@/features/maddox/models")
 
-vi.setConfig({ testTimeout: 20_000 })
-
 let mongo: MongoMemoryServer | undefined
 let fake: FakeEngramind
 

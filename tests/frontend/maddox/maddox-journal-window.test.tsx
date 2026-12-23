@@ -147,7 +147,7 @@ describe("Janela do diário na mesa (DND-77)", () => {
         const dialog = await openWindow()
         const box = within(dialog).getByRole("searchbox", { name: "Buscar no diário" })
         fireEvent.change(box, { target: { value: "tomé" } })
-        const hits = await within(dialog).findAllByTestId("journal-search-hit", {}, { timeout: 2000 })
+        const hits = await within(dialog).findAllByTestId("journal-search-hit")
         expect(hits[0]).toHaveAttribute("href", "/campanhas-maddox/c1/diario?aba=npcs#npc-n2")
         fireEvent.click(hits[0]!)
         await waitFor(() => expect(within(screen.getByRole("dialog")).getByTestId("journal-npc-n2")).toHaveAttribute("data-highlighted", "true"))

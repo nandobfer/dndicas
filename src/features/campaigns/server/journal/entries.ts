@@ -166,15 +166,15 @@ export async function getEntryDraft(viewer: JournalViewer, entryId: string) {
 export const entryResult = async (campaignId: string, userId: string, entryId: string): Promise<JournalEntryDraftDto> => getEntryDraft(await loadViewer(campaignId, userId), entryId)
 const withRemoved = (dto: JournalEntryDraftDto, removed: string[]) => (removed.length ? { ...dto, removedLinks: removed } : dto)
 
-/** Cria dentro de uma transação do mestre já aberta. A mesma operação devolve a entrada já criada. */
-export async function createEntryIn(viewer: JournalViewer, session: ClientSession, operation: string, input: JournalEntryInput) {
+/** Cria dentro de uma transação do mestre já aberta. A mesma operação devolve a entrada já criada. `entryId` é a identidade reservada antes (DND-128). */
+export async function createEntryIn(viewer: JournalViewer, session: ClientSession, operation: string, input: JournalEntryInput, entryId?: string) {
     const { campaignId, userId } = viewer
     const existing = await JournalEntries.findOne({ campaignId, createdBy: userId, operation }).session(session).lean<JournalEntryDoc>()
     if (existing) return { id: String(existing._id), created: false, removed: [] }
     await checkReferences(viewer, input, null, session)
     const { content, removed } = await contentFrom(viewer, input, null, session)
     const [doc] = await JournalEntries.create(
-        [{ campaignId, kind: input.kind, draft: content, publication: null, visibility: visibilityOf(input), revision: 1, dirty: true, createdBy: userId, updatedBy: userId, operation, deletedAt: null }],
+        [{ ...(entryId ? { _id: entryId } : {}), campaignId, kind: input.kind, draft: content, publication: null, visibility: visibilityOf(input), revision: 1, dirty: true, createdBy: userId, updatedBy: userId, operation, deletedAt: null }],
         { session },
     )
     return { id: String(doc!._id), created: true, removed }

@@ -1,7 +1,7 @@
 import type { JournalEntryKind } from "../journal/constants"
 import type { JournalMentionDto } from "../journal/types"
 import type { PlanKind, PlanVersionKind } from "./constants"
-import type { PlanArc, PlanChanges, PlanPath } from "./schema"
+import type { PlanArc, PlanChanges, PlanPath, PlanStory } from "./schema"
 
 export interface PlanNode extends Required<PlanChanges> {
     /** Permanente: sobrevive a mover, renomear, restaurar e às próximas etapas da preparação. */
@@ -17,7 +17,12 @@ export interface PlanContent {
     paths: PlanPath[]
     arcs: PlanArc[]
     currentNodeId: string | null
+    /** Do que a campanha trata; nulo até o mestre escrever ou aprovar (DND-128). */
+    story: PlanStory | null
 }
+
+/** Como o plano pode estar gravado: sem os campos que vieram depois (DND-128). */
+export type StoredPlanContent = Omit<PlanContent, "nodes" | "story"> & { nodes: (Omit<PlanNode, "levels"> & Partial<Pick<PlanNode, "levels">>)[]; story?: PlanStory | null }
 
 export type PlanIssueKind = "impossible" | "late" | "exclusive"
 export interface PlanIssue {
@@ -67,4 +72,4 @@ export interface PlanVersionDto {
     counts: Partial<Record<PlanKind, number>>
 }
 /** A versão vem com o que ela cita e com os fatos ligados a ela, para abrir no mesmo mapa. */
-export type PlanVersionDetailDto = PlanVersionDto & Pick<CampaignPlanDto, "nodes" | "paths" | "arcs" | "currentNodeId" | "facts" | "entries" | "scenes" | "images">
+export type PlanVersionDetailDto = PlanVersionDto & Pick<CampaignPlanDto, "nodes" | "paths" | "arcs" | "currentNodeId" | "story" | "facts" | "entries" | "scenes" | "images">

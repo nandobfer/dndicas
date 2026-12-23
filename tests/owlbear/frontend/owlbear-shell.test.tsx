@@ -513,7 +513,7 @@ describe("OwlbearShell", () => {
         await new Promise((resolve) => window.setTimeout(resolve, 50))
         sdkMock.isAvailable = true
 
-        expect(await screen.findByRole("button", { name: "Fichas" }, { timeout: 2500 })).toBeInTheDocument()
+        expect(await screen.findByRole("button", { name: "Fichas" })).toBeInTheDocument()
         expect(screen.queryByText("SDK Owlbear indisponível nesta action.")).not.toBeInTheDocument()
     })
 
@@ -563,7 +563,7 @@ describe("OwlbearShell", () => {
         await new Promise((resolve) => window.setTimeout(resolve, 50))
         sdkMock.isReady = true
 
-        expect(await screen.findByRole("button", { name: "Fichas" }, { timeout: 2500 })).toBeInTheDocument()
+        expect(await screen.findByRole("button", { name: "Fichas" })).toBeInTheDocument()
         expect(screen.queryByText("SDK Owlbear indisponível nesta action.")).not.toBeInTheDocument()
     })
 
@@ -592,7 +592,7 @@ describe("OwlbearShell", () => {
         await screen.findByRole("button", { name: "Ficha" })
         fireEvent.click(screen.getByRole("button", { name: "Ficha" }))
 
-        expect(await screen.findByRole("heading", { name: "Minhas Fichas" }, { timeout: 3000 })).toBeInTheDocument()
+        expect(await screen.findByRole("heading", { name: "Minhas Fichas" })).toBeInTheDocument()
     })
 
     it("shows the external login prompt instead of a technical session error when the player is anonymous", async () => {

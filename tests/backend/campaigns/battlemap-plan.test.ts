@@ -121,7 +121,7 @@ it("conserva a área 4:3 e disfarça a passagem secreta na referência", async (
     const { contrast } = await inspectImage(art, d)
     expect(contrast({ a: { x: 1400, y: 1000 }, b: { x: 1400, y: 1100 } })).toBe(true)
     expect(contrast({ a: { x: 1400, y: 330 }, b: { x: 1400, y: 370 } })).toBe(false)
-}, 20000)
+})
 it("reconstrói a arquitetura sobre piso uniforme sem marcar segredos", async () => {
     const d = crypt()
     d.settings.controlled = true
@@ -131,7 +131,7 @@ it("reconstrói a arquitetura sobre piso uniforme sem marcar segredos", async ()
     const { contrast } = await inspectImage(await normalize(d, "4:3", bytes), d)
     expect(contrast({ a: { x: 1400, y: 1000 }, b: { x: 1400, y: 1100 } })).toBe(true)
     expect(contrast({ a: { x: 1400, y: 330 }, b: { x: 1400, y: 370 } })).toBe(false)
-}, 20000)
+})
 it("mantém estados locais e exige decisão para portas divergentes", () => {
     const g = crypt().current.graph,
         other = crypt().current.graph

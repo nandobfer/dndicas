@@ -62,7 +62,7 @@ beforeAll(async () => {
 afterAll(async () => {
     await mongoose.disconnect()
     await db.stop()
-}, 30_000)
+})
 beforeEach(async () => {
     vi.clearAllMocks()
     soundListeners.clear()

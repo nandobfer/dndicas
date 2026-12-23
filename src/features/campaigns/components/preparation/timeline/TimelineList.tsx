@@ -102,6 +102,7 @@ function Row({ node, routes, selected, open, onToggle }: { node: PlanNode; route
                 aria-label={describeItem(node, tree, stage, { current, issues: warnings })}
                 onClick={() => show(node.id)}
                 onContextMenu={(event) => {
+                    if (!menu) return
                     event.preventDefault()
                     menu(node.id, { x: event.clientX, y: event.clientY })
                 }}
@@ -130,18 +131,20 @@ function Row({ node, routes, selected, open, onToggle }: { node: PlanNode; route
                     </span>
                 ))}
             </button>
-            <button
-                type="button"
-                aria-label={`Ações de ${node.title}`}
-                aria-haspopup="menu"
-                onClick={(event) => {
-                    const box = event.currentTarget.getBoundingClientRect()
-                    menu(node.id, { x: box.left, y: box.bottom })
-                }}
-                className="grid size-8 shrink-0 place-items-center rounded-md text-white/60 hover:bg-white/10 hover:text-white pointer-coarse:size-11"
-            >
-                <MoreHorizontal className="size-4" aria-hidden />
-            </button>
+            {menu && (
+                <button
+                    type="button"
+                    aria-label={`Ações de ${node.title}`}
+                    aria-haspopup="menu"
+                    onClick={(event) => {
+                        const box = event.currentTarget.getBoundingClientRect()
+                        menu(node.id, { x: box.left, y: box.bottom })
+                    }}
+                    className="grid size-8 shrink-0 place-items-center rounded-md text-white/60 hover:bg-white/10 hover:text-white pointer-coarse:size-11"
+                >
+                    <MoreHorizontal className="size-4" aria-hidden />
+                </button>
+            )}
         </div>
     )
 }

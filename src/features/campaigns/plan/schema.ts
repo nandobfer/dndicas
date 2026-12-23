@@ -14,6 +14,20 @@ const clause = z.strictObject({ id: planId, text: text.min(1), entryIds: entries
 const choice = z.strictObject({ ...clause.shape, targetId: planId.nullable() })
 export const planMilestoneSchema = z.strictObject({ conditions: z.array(clause).max(L.clauses), choices: z.array(choice).max(L.clauses), consequences: z.array(clause).max(L.clauses) })
 
+const level = z.number().int().min(1).max(L.level)
+export const planLevelsSchema = z.strictObject({ from: level, to: level }).refine((levels) => levels.from <= levels.to, "O nível inicial precisa vir antes do final.")
+
+const storyText = z.string().trim().max(L.story)
+/** Do que a campanha trata (DND-128). Texto em Markdown, com os links do diário. */
+export const planStorySchema = z.strictObject({
+    synopsis: storyText,
+    premise: storyText,
+    context: storyText,
+    tone: storyText,
+    conflict: storyText,
+    endings: z.array(z.strictObject({ id: planId, title, text: storyText })).max(L.endings),
+})
+
 const fields = {
     title,
     summary: text,
@@ -26,6 +40,8 @@ const fields = {
     entryId: objectId.nullable(),
     requires: z.array(planRequirementSchema).max(L.groups),
     milestone: planMilestoneSchema.nullable(),
+    /** Níveis dos personagens: só nos capítulos. */
+    levels: planLevelsSchema.nullable(),
 }
 export const planChangesSchema = z.strictObject(fields).partial()
 
@@ -46,6 +62,7 @@ export const planCommandSchema = z.discriminatedUnion("type", [
     z.strictObject({ type: z.literal("arc-update"), arc }),
     z.strictObject({ type: z.literal("arc-remove"), id: planId }),
     z.strictObject({ type: z.literal("set-current"), id: planId.nullable() }),
+    z.strictObject({ type: z.literal("set-story"), story: planStorySchema.nullable() }),
 ])
 export const planCommandsSchema = z.strictObject({ commands: z.array(planCommandSchema).min(1).max(L.commands) })
 
@@ -58,6 +75,8 @@ export type PlanRequirement = z.infer<typeof planRequirementSchema>
 export type PlanClause = z.infer<typeof clause>
 export type PlanChoice = z.infer<typeof choice>
 export type PlanMilestone = z.infer<typeof planMilestoneSchema>
+export type PlanLevels = z.infer<typeof planLevelsSchema>
+export type PlanStory = z.infer<typeof planStorySchema>
 export type PlanChanges = z.infer<typeof planChangesSchema>
 export type PlanCommand = z.infer<typeof planCommandSchema>
 export type PlanVersionInput = z.infer<typeof planVersionSchema>

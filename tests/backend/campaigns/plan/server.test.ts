@@ -263,3 +263,29 @@ describe("versões", () => {
         expect(list[0]!.version).toBe(201)
     })
 })
+
+describe("história da campanha (DND-128)", () => {
+    const story = (synopsis: string) => ({ synopsis, premise: "", context: "", tone: "", conflict: "", endings: [] })
+
+    it("grava com o plano, devolve o que ela cita e recusa entrada de outra campanha", async () => {
+        const npc = await addEntry()
+        await edit(0, [{ type: "set-story", story: story(`O [duque](#diario:npc:${npc.id}) mente.`) }])
+        const saved = await load()
+        expect(saved.story?.synopsis).toContain(npc.id)
+        expect(saved.entries.map((entry) => entry.id)).toEqual([npc.id])
+        const foreign = await addEntry({}, { campaign: world.other })
+        expect((await edit(1, [{ type: "set-story", story: story(`[Outro](#diario:npc:${foreign.id})`) }], 400)).code).toBe("INVALID_REFERENCE")
+    })
+
+    it("restaurar uma versão de antes da história mantém a de hoje; uma versão com história volta com ela", async () => {
+        await edit(0, chapters)
+        await save(1, { kind: "manual", name: "Antiga" })
+        await CampaignPlanVersions.updateOne({ campaignId: world.id, version: 1 }, { $unset: { "content.story": 1 } })
+        await edit(1, [{ type: "set-story", story: story("Primeira") }])
+        await save(2, { kind: "manual", name: "Com história" })
+        await edit(2, [{ type: "set-story", story: story("Segunda") }])
+        expect((await version(1)).story).toBeNull()
+        expect((await restore(3, 1)).story?.synopsis).toBe("Segunda")
+        expect((await restore(4, 2)).story?.synopsis).toBe("Primeira")
+    })
+})

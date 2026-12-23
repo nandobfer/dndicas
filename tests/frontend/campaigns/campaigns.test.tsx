@@ -81,7 +81,7 @@ it.each([me,player])('entra sem cena e volta sem sair da campanha: $name',async(
  expect(!!screen.queryByText('Criar cena')).toBe(member===me)
  expect(screen.getByText('Voltar ao lobby').closest('a')?.getAttribute('href')).toBe('/campanhas/c1')
  expect(api.post).not.toHaveBeenCalled();view.unmount()
-},15000)
+})
 it.each([me, player])("consulta rolagens após a exclusão da cena ativa: $name", async (member) => {
     const result = { rollId: "r", createdAt: campaign.updatedAt, terms: [{ dice: "d6", quantity: 1, results: [5] }], mode: "normal", modifier: 0, diceTotal: 5, total: 5 }
     api.get.mockImplementation(async (path: string) => {
