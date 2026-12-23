@@ -299,6 +299,23 @@ it("confirma apenas destinatários marcados", async () => {
     await waitFor(() => expect(fetcher).toHaveBeenCalledOnce())
     expect(JSON.parse(fetcher.mock.calls[0][1].body)).toEqual({ title: "Castelo", recipients: ["a"] })
 })
+it("revoga o acesso só depois de confirmar no diálogo, com a falha dentro dele", async () => {
+    const native = vi.fn(),
+        close = vi.fn()
+    vi.stubGlobal("confirm", native)
+    render(<MediaShareDialog campaign={campaign} item={{ ...item, shareId: "s", recipients: ["a"] }} changed={vi.fn()} close={close} />)
+    fireEvent.click(screen.getByText("Revogar de todos"))
+    expect(fetcher).not.toHaveBeenCalled()
+    const dialog = within(screen.getByRole("alertdialog"))
+    fetcher.mockRejectedValueOnce(new Error("Sem conexão."))
+    fireEvent.click(dialog.getByRole("button", { name: "Revogar" }))
+    expect(await dialog.findByRole("alert")).toHaveTextContent("Sem conexão.")
+    expect(close).not.toHaveBeenCalled()
+    fireEvent.click(dialog.getByRole("button", { name: "Revogar" }))
+    await waitFor(() => expect(close).toHaveBeenCalledOnce())
+    expect(fetcher.mock.calls.every(([, init]) => init.method === "DELETE")).toBe(true)
+    expect(native).not.toHaveBeenCalled()
+})
 it("deduplica entrega dirigida, ignora abertura por aviso e fecha ao revogar inclusive minimizada", async () => {
     const room = {} as TableSession
     render(<MediaWindow room={room} presence={null} campaign={{ ...campaign, me: player }} />)

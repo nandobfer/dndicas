@@ -8,6 +8,7 @@ import { Combats, CombatOps } from "../models/combats"
 import { request, type Fight } from "../combat/schema"
 import { step } from "../combat/rules"
 import { requireActiveCampaign, requireCampaignMember, missing } from "./access"
+import { requireFloor, sequenceOf, wantedScene } from "./floors/access"
 import { conflict, forbidden, notifySheet } from "./preparation"
 import { roster, snapshot } from "./combat-dto"
 import { updateState } from "./combat-state"
@@ -32,12 +33,8 @@ export async function commitCombat(
     const saved = await mongoose.connection.transaction(async (session) => {
         const { campaign, member } = await requireCampaignMember(scope.id, actor.id, session)
         requireActiveCampaign(campaign.status)
-        if (
-            campaign.accessVersion !== scope.accessVersion ||
-            campaign.table?.version !== scope.version ||
-            campaign.table.activeScene?.sceneId !== scope.sceneId
-        )
-            throw conflict()
+        if (campaign.accessVersion !== scope.accessVersion || campaign.table?.version !== scope.version) throw conflict()
+        await requireFloor(campaign, member, scope.sceneId, session)
         const campaignId = String(campaign._id),
             owner = campaign.ownerId === actor.id && member.role === "owner"
         const who = { actor: actor.id, realUserId: actor.realUserId, memberId: String(member._id) }
@@ -90,11 +87,12 @@ export async function commitCombat(
     }
     return saved.revision
 }
-export const combatRoute = withRoute<{ id: string; operationId?: string }>(async ({ params }) => {
+export const combatRoute = withRoute<{ id: string; operationId?: string }>(async ({ params, req }) => {
     const actor = await requirePermissionActor("campaigns.play")
     const { member, campaign } = await requireCampaignMember(params.id, actor.id)
     requireActiveCampaign(campaign.status)
     if (params.operationId && !z.uuid().safeParse(params.operationId).success) throw missing()
+    const { sceneId } = await requireFloor(campaign, member, wantedScene(req))
     const row = params.operationId
         ? await CombatOps.findOne({
               campaignId: String(campaign._id),
@@ -104,11 +102,11 @@ export const combatRoute = withRoute<{ id: string; operationId?: string }>(async
               realUserId: actor.realUserId ?? actor.id,
           }).lean()
         : null
-    const result = params.operationId ? { revision: row?.revision ?? null } : await snapshot(params.id, actor.id)
+    const result = params.operationId ? { revision: row?.revision ?? null } : await snapshot(params.id, actor.id, sceneId)
     const current = await requireCampaignMember(params.id, actor.id)
     if (
         String(current.member._id) !== String(member._id) ||
-        current.campaign.revision !== campaign.revision ||
+        sequenceOf(current.campaign, sceneId) !== sequenceOf(campaign, sceneId) ||
         current.campaign.accessVersion !== campaign.accessVersion ||
         current.campaign.table?.version !== campaign.table?.version
     )

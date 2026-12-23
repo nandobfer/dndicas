@@ -136,7 +136,7 @@ export function useTokenRealtime(c: Campaign, sceneId: string, version: number, 
         if (!cancel && (resend.current !== undefined || (!retry && now - last.current < 50))) return
         const url = `/campaigns/${id}/table/tokens/gestures`
         const sequence = ++counter.current
-        const headers = { "If-Match": version, "X-Sequence": sequence, "X-Access-Version": c.accessVersion }
+        const headers = { "If-Match": version, "X-Sequence": sequence, "X-Access-Version": c.accessVersion, "X-Scene": sceneId }
         if (!cancel && (!drag.current || now - last.current >= GESTURE_TTL)) {
             const opening: Promise<DragSession | null> = api
                 .post<{ data: { ticket: string | null } }>(url, cmd, { headers: { ...headers, "X-Gesture": "reserve" } })

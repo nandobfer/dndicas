@@ -178,14 +178,9 @@ it("protege o arquivo inclusive durante a leitura", async () => {
         .toBuffer()
     m.get.mockResolvedValueOnce({ body: new Response(new Uint8Array(png)).body })
     const response = await file()
-    expect(response.headers.get("Cache-Control")).toContain("no-store")
-    expect(
-        (
-            await sharp(await response.arrayBuffer())
-                .raw()
-                .toBuffer()
-        ).every((v) => v === 0),
-    ).toBe(true)
+    // O navegador guarda a cópia, mas confere o acesso a cada uso. O arquivo vai inteiro, sem recorte (DND-107).
+    expect(response.headers.get("Cache-Control")).toBe("private, no-cache")
+    expect(Buffer.from(await response.arrayBuffer()).equals(png)).toBe(true)
     const cancel = vi.fn()
     m.get.mockImplementationOnce(async () => {
         await MemberModel.updateOne({ campaignId: id, userId: "player" }, { status: "removed" })

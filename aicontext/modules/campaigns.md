@@ -12,7 +12,7 @@ O [histórico de dados](campaign-dice.md) é da campanha e sobrevive à troca ou
 
 Na publicação, [Hocuspocus](hocuspocus.md) mantém a presença e os gestos. Invalide a sala quando o vínculo mudar, inclusive se o Pusher estiver fora do ar. Preparação e lobby mantêm seus transportes.
 
-O card [Voz e vídeo](livekit.md) fica entre participantes e preparação no lobby ativo. `CampaignScope` no layout de `[id]` compartilha a consulta e mantém `CampaignCallProvider` para a campanha, o usuário e seu vínculo. A entrada é voluntária no lobby ou na mesa. Alternar `?mesa`, mudar cena, cor ou descrição preserva a sessão. Mudanças de `accessVersion` renovam a admissão com dispositivos desligados. Sair da chamada ou da campanha, perder acesso e arquivar liberam a mídia. Após recarregar a página é preciso entrar de novo.
+O card [Voz e vídeo](livekit.md) fica entre participantes e preparação no lobby ativo. `CampaignScope` no layout de `[id]` compartilha a consulta e mantém `CampaignCallProvider` para a campanha, o usuário e seu vínculo. A entrada é voluntária no lobby ou na mesa. Alternar `?mesa`, mudar cena, cor ou descrição preserva a sessão. Mudanças de `accessVersion` renovam a admissão com dispositivos desligados. Sair da chamada ou da campanha, perder acesso e arquivar liberam a mídia. Após recarregar a página é preciso entrar de novo. As configurações da chamada (`CallSettingsWindow`, DND-148) reúnem dispositivos, modo de participar e participantes; silenciar o microfone de alguém só aparece para o mestre.
 
 As [ferramentas da mesa](campaign-tools.md) usam `campaigns.play`. Remover um membro invalida os gestos e conserva seus desenhos sob administração do mestre.
 

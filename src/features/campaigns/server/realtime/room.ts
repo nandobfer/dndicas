@@ -12,6 +12,8 @@ import { controller } from "@/features/hocuspocus/server/controller"
 import { resolveAccess, requirePermissions } from "@/features/perfix/server/access"
 import { currentSessionVersion } from "@/features/auth/auth-options"
 import { requireActiveCampaign, requireCampaignMember, missing } from "../access"
+import { requireFloor, sequenceOf } from "../floors/access"
+import { departures, shareTable, tableListeners, type TableNotice } from "../floors/hub"
 import { tokenService } from "../tokens"
 import { drawingService } from "../drawings"
 import { Gestures, advance, cutTrail, packet, staleCut } from "./gestures"
@@ -30,6 +32,8 @@ import { resolveActing } from "../acting"
 import { listeners } from "../combat-refresh"
 import { presentations } from '../media/realtime'
 import { commitSound, readSound } from "../sound/state"
+import { commitPlayback, playbackListeners, readPlayback, type PlaybackNotice } from "../map-playback"
+import type { MapPlaybackView, PlaybackEvent } from "../../maps/playback"
 import { soundListeners, type SoundNotice } from "../sound/realtime"
 import { roomProjection } from "../combat-dto"
 import { commitCombat } from "../combat"
@@ -102,16 +106,17 @@ async function check(s: Scope, a: Identity) {
     if (
         access.userId !== a.id ||
         campaign.table?.version !== s.version ||
-        campaign.table.activeScene?.sceneId !== s.sceneId ||
         campaign.accessVersion !== s.accessVersion
     )
         throw missing()
+    // Quem mudou de andar perde a conexão do antigo na conferência seguinte e não entra de novo nele.
+    const floor = await requireFloor(campaign, member, s.sceneId)
     return {
         campaignId: String(campaign._id),
         member: String(member._id),
         owner: campaign.ownerId === a.id && member.role === "owner",
-        revision: campaign.revision,
-        size: campaign.table.activeScene.grid?.size,
+        revision: sequenceOf(campaign, s.sceneId),
+        size: floor.grid?.size,
     }
 }
 async function execute(
@@ -131,6 +136,7 @@ async function execute(
         headers: new Headers({
             "If-Match": String(s.version),
             "X-Access-Version": String(s.accessVersion),
+            "X-Scene": s.sceneId,
             ...(operation ? { "X-Operation": operation } : {}),
         }),
     }
@@ -195,6 +201,17 @@ async function open(s: Scope, first: Identity, remove: () => void) {
     function refresh(id: string) {
         if (!closed && s.id === id) chain = chain.then(() => distribute()).catch(() => link.close())
     }
+    /** Outros andares da mesma campanha: a luta é uma só, e cada sala a projeta para quem está nela. */
+    function refreshElsewhere() {
+        for (const listener of listeners) if (listener !== refresh) listener(s.id)
+    }
+    /** Rolagem ou teste gravado em outro andar. */
+    const relayed = (notice: TableNotice) => {
+        if (closed || notice.campaignId !== s.id) return
+        chain = chain
+            .then(() => (notice.kind === "roll" ? announce("", notice.saved) : informCheck(notice.change, "")))
+            .catch((err: unknown) => log.warn({ err }, "campaign.floors.relay-failed"))
+    }
     const present: Parameters<typeof presentations.add>[0]=(campaignId,message)=>{
       if(closed||campaignId!==s.id)return
       chain=chain.then(async()=>{
@@ -214,7 +231,7 @@ async function open(s: Scope, first: Identity, remove: () => void) {
      */
     let soundChain = Promise.resolve()
     const audible = (id: string, q: Peer) => !closed && peers.get(id) === q && q.actor.expires > Date.now()
-    const sendSound = (id: string, event: SoundEvent) => link.send(id, event)
+    const sendSound = (id: string, event: SoundEvent | PlaybackEvent) => link.send(id, event)
     function queueSound(run: () => Promise<void>) {
         soundChain = soundChain.then(run).catch((err: unknown) => log.warn({ err }, "campaign.sound.failed"))
     }
@@ -226,7 +243,44 @@ async function open(s: Scope, first: Identity, remove: () => void) {
             p.hearing = true
             const view = await readSound(s.id)
             if (audible(id, p)) sendSound(id, { type: "sound-state", state: view(p.owner) })
+            const { campaign } = await requireCampaignMember(s.id, p.actor.id)
+            const state = await readPlayback(campaign, s.sceneId)
+            if (state && audible(id, p)) sendSound(id, { type: "playback-state", state })
         })
+    }
+    /** O vídeo do mapa usa a fila do som: o estado não leva nada além da reprodução deste andar. */
+    const play = ({ campaignId, state }: PlaybackNotice) => {
+        if (closed || campaignId !== s.id || state.sceneId !== s.sceneId) return
+        queueSound(async () => {
+            await Promise.all(
+                [...peers].map(async ([id, q]) => {
+                    if (!q.hearing || !audible(id, q)) return
+                    try {
+                        await verify(q)
+                    } catch {
+                        return
+                    }
+                    if (audible(id, q)) sendSound(id, { type: "playback-state", state })
+                }),
+            )
+        })
+    }
+    async function commandPlayback(id: string, { type: _, ...input }: Extract<ReturnType<typeof packet.parse>, { type: "playback" }>) {
+        const p = peers.get(id)
+        if (!p || !audible(id, p)) return
+        const { operation } = input
+        try {
+            await verify(p)
+            if (input.sceneId !== s.sceneId) throw missing()
+            const { state } = await commitPlayback(s.id, { userId: p.actor.id, realUserId: p.actor.realUserId }, input)
+            if (audible(id, p)) sendSound(id, { type: "playback-ack", operation, state })
+        } catch (error) {
+            if (!audible(id, p)) return
+            if (!(error instanceof DomainError)) log.warn({ err: error }, "campaign.playback.command-failed")
+            const { message, details } = error instanceof DomainError ? error : {}
+            const state = (details as { state?: MapPlaybackView } | undefined)?.state
+            sendSound(id, { type: "playback-refused", operation, error: message, state })
+        }
     }
     const hear = ({ campaignId, view, effect }: SoundNotice) => {
         if (closed || campaignId !== s.id) return
@@ -283,7 +337,7 @@ async function open(s: Scope, first: Identity, remove: () => void) {
         }
     }
     const link = await controller(
-        s.id,
+        `${s.id}:${s.sceneId}`,
         (event) => {
             if (closed) return
             if (pending > 256) {
@@ -310,6 +364,11 @@ async function open(s: Scope, first: Identity, remove: () => void) {
                 if (message.type === "sound") {
                     const request = message
                     queueSound(() => commandSound(event.id, request))
+                    return
+                }
+                if (message.type === "playback") {
+                    const request = message
+                    queueSound(() => commandPlayback(event.id, request))
                     return
                 }
                 if (message.type === "cancel" && !committing.has(message.session)) {
@@ -376,6 +435,9 @@ async function open(s: Scope, first: Identity, remove: () => void) {
             listeners.delete(refresh)
             presentations.delete(present)
             soundListeners.delete(hear)
+            playbackListeners.delete(play)
+            tableListeners.delete(relayed)
+            departures.delete(depart)
             clearInterval(lifetime.timer)
             tiles.dispose()
             remove()
@@ -564,6 +626,11 @@ async function open(s: Scope, first: Identity, remove: () => void) {
         link.revoke(id)
         roster()
     }
+    /** Fora da fila: um cursor ou gesto que chegue depois da troca de andar já não encontra a conexão. */
+    function depart(campaignId: string, memberId: string, sceneId: string) {
+        if (closed || campaignId !== s.id || sceneId === s.sceneId) return
+        for (const [id, q] of [...peers]) if (q.member === memberId) drop(id)
+    }
     function releaseEnds(id: string, p: Peer) {
         const ends = p.heldEnds
         p.heldEnds = undefined
@@ -743,6 +810,7 @@ async function open(s: Scope, first: Identity, remove: () => void) {
             !Object.keys(diff).length &&
             JSON.stringify(previous.barriers) === JSON.stringify(board.barriers) &&
             JSON.stringify(previous.vision) === JSON.stringify(board.vision) &&
+            JSON.stringify(previous.passages) === JSON.stringify(board.passages) &&
             !operation
         ) {
             // Sem nova perspectiva, a prévia precisa de uma limpeza explícita.
@@ -893,7 +961,7 @@ async function open(s: Scope, first: Identity, remove: () => void) {
             }
             return
         }
-        if (!m || m.type === "sound" || !valid(p)) return discard?.()
+        if (!m || m.type === "sound" || m.type === "playback" || !valid(p)) return discard?.()
         if (m.type === "observe") {
             if (!p.owner) return drop(id)
             p.active = false
@@ -955,6 +1023,7 @@ async function open(s: Scope, first: Identity, remove: () => void) {
                 return
             }
             await distribute()
+            refreshElsewhere()
             await verify(p)
             if (!closed && valid(p)) link.send(id, { type: "combat-ack", operation, revision: confirmed })
             return
@@ -973,8 +1042,12 @@ async function open(s: Scope, first: Identity, remove: () => void) {
                 return
             }
             // Fora da pública nada mudou para os demais: nenhum aviso acompanha a rolagem.
-            if (kind === "sheet-roll" && (saved.visibility ?? "public") === "public") await distribute()
+            if (kind === "sheet-roll" && (saved.visibility ?? "public") === "public") {
+                await distribute()
+                refreshElsewhere()
+            }
             await announce(id, saved, operation)
+            if (!saved.repeated) shareTable({ campaignId: s.id, kind: "roll", saved }, relayed)
             return
         }
         if (m.type === "check-open" || m.type === "check-cancel" || m.type === "check-roll" || m.type === "check-dismiss") {
@@ -991,8 +1064,11 @@ async function open(s: Scope, first: Identity, remove: () => void) {
                 else link.close()
                 return
             }
+            const informed = change ?? { campaignId: s.id, check: (m as { check: string }).check, members: [p.member] }
             if (saved) await announce(id, saved)
-            await informCheck(change ?? { campaignId: s.id, check: (m as { check: string }).check, members: [p.member] }, id)
+            await informCheck(informed, id)
+            if (saved && !saved.repeated) shareTable({ campaignId: s.id, kind: "roll", saved }, relayed)
+            shareTable({ campaignId: s.id, kind: "check", change: informed }, relayed)
             if (!closed && peers.get(id) === p && valid(p)) link.send(id, { type: "check-ack", operation })
             return
         }
@@ -1071,6 +1147,7 @@ async function open(s: Scope, first: Identity, remove: () => void) {
                     ]
                     void Promise.all(readies).then(() => settle?.())
                     await Promise.all(rebuilds)
+                    if (result.refreshTokens) refreshElsewhere()
                 }
                 link.send(id, {
                     type: "ack",
@@ -1214,6 +1291,9 @@ async function open(s: Scope, first: Identity, remove: () => void) {
     listeners.add(refresh)
     presentations.add(present)
     soundListeners.add(hear)
+    playbackListeners.add(play)
+    tableListeners.add(relayed)
+    departures.add(depart)
     lifetime.timer = setInterval(() => {
         if (peers.size) idle = Date.now()
         if (Date.now() - idle > 35000) link.close()

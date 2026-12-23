@@ -1,0 +1,46 @@
+import { AnimatePresence, motion, useReducedMotion } from "framer-motion"
+import { DoorOpen } from "lucide-react"
+import { Button } from "@/components/ui/opex/button"
+import { fadeUp } from "@/components/motion/presets"
+import type { CampaignFloors } from "../../hooks/useCampaignFloors"
+import type { Campaign } from "../../types"
+
+/** Pedidos de travessia para o mestre, de qualquer andar que ele esteja vendo. */
+export function FloorRequests({ campaign, floors: { state, busy, send } }: { campaign: Campaign; floors: CampaignFloors }) {
+    const reduced = useReducedMotion()
+    if (campaign.me.role !== "owner" || !state) return null
+    const name = (id?: string) => state.floors.find((f) => f.id === id)?.name ?? "outro andar"
+    return (
+        <div className="pointer-events-none absolute right-2 top-16 z-40 flex w-72 max-w-[calc(100%-1rem)] flex-col gap-2" aria-live="polite">
+            <AnimatePresence initial={false}>
+                {state.requests.map((r) => (
+                    <motion.section
+                        key={r.operation}
+                        aria-label={`Pedido de ${campaign.members.find((m) => m.id === r.memberId)?.name ?? "participante"}`}
+                        variants={reduced ? undefined : fadeUp}
+                        initial={reduced ? false : "hidden"}
+                        animate={reduced ? undefined : "visible"}
+                        exit={reduced ? undefined : "exit"}
+                        className="pointer-events-auto space-y-2 rounded-2xl border border-primary/50 bg-slate-950/90 p-3 text-sm text-white shadow-xl backdrop-blur-xl"
+                    >
+                        <p className="flex items-start gap-2">
+                            <DoorOpen className="mt-0.5 size-4 shrink-0 text-primary" aria-hidden />
+                            <span className="min-w-0 break-words">
+                                <strong>{campaign.members.find((m) => m.id === r.memberId)?.name ?? "Participante"}</strong> quer levar {r.tokens.join(", ")} por{" "}
+                                {r.passage ?? "uma passagem"}: {name(r.from)} → {name(r.to)}
+                            </span>
+                        </p>
+                        <div className="flex justify-end gap-2">
+                            <Button size="sm" variant="ghost" disabled={busy} onClick={() => send({ action: "refuse", target: r.operation })}>
+                                Recusar
+                            </Button>
+                            <Button size="sm" disabled={busy} onClick={() => send({ action: "approve", target: r.operation })}>
+                                Liberar
+                            </Button>
+                        </div>
+                    </motion.section>
+                ))}
+            </AnimatePresence>
+        </div>
+    )
+}

@@ -10,7 +10,7 @@ O cancelamento identifica o membro e a sessão do gesto. Se o jogador cancelar o
 
 Na sala, `gesturesSeen` guarda por destinatário a sessão do último gesto visível de cada membro. Se outra aba iniciar um arraste fora da visão desse destinatário, o quadro vazio encerra a sessão que ele viu. A publicação da perspectiva limpa esse registro para preservar a prévia em confirmação.
 
-Na mesa publicada (DND-113), `TableSession` mantém a perspectiva apresentada durante a montagem de fragmentos da mesma sessão. `TerrainFrame` reaproveita imagens por coordenada e conteúdo, decodifica os novos WebP e publica o quadro completo com desenhos e ocupantes. Cada geração invalida a preparação anterior. `mountVision` mantém os Canvas registrados e atualiza terreno e máscara na mesma passagem, cobrindo também os recortes removidos. Troca de observador e desconexão invalidam imagens e prévias; falha de decodificação protege a mesa e provoca reconexão.
+Na mesa publicada (DND-113), `TableSession` mantém a perspectiva apresentada durante a montagem de fragmentos da mesma sessão. `TerrainFrame` reaproveita máscaras por coordenada e conteúdo, decodifica os novos WebP e publica o quadro completo com desenhos e ocupantes. Cada geração invalida a preparação anterior. `mountVision` mantém os Canvas registrados e atualiza terreno e máscara na mesma passagem, cobrindo também os recortes removidos. Troca de observador e desconexão invalidam imagens e prévias; falha de decodificação protege a mesa e provoca reconexão.
 
 ## Edição
 
@@ -20,26 +20,39 @@ Na mesa publicada (DND-113), `TableSession` mantém a perspectiva apresentada du
 
 `light` e `sight` ficam no token. Alcances usam a unidade da cena, com `grid.size / grid.distance` mesmo sem grade; penumbra é uma extensão. Direção soma a rotação. A visão comum padrão alcança 60 unidades; `dark` vale zero até ser configurado. `suspended` interrompe a contribuição sem apagar os valores. `member` do NPC só vale enquanto coincidir com o delegado atual. Permitir movimento não concede visão. A união compartilhada usa fontes públicas elegíveis de membros vinculados, mesmo offline.
 
+### Painel (DND-148)
+
+`VisionTools` guarda no rascunho só os campos mexidos e aplica sobre o ambiente mais recente. **Aplicar** mantém o painel aberto. Se for recusado, o que mudou durante o envio continua no rascunho, e o resto é comparado com o ambiente mais recente, não com o do clique. Editar um campo nunca tira outro do rascunho. Com rascunho, **Ver como**, **Adicionar luz invisível** e a lista de fontes ficam desabilitados com o motivo escrito, porque saem do painel. Iluminação e névoa abrem num contêiner dentro do palco (`host`), ao lado da barra; não volte a usar portal no `body`.
+
 ## Projeção
 
 `server/vision-projection.ts` usa vínculos em lote e segmentos sólidos da T12. `vision/geometry.ts` intersecta raios para pontos e limita os pixels de cada linha por semiplanos de sombra. `vision/perception.ts` resolve alcance, abertura, contribuição luminosa e visão no escuro. O centro determina a percepção do ocupante. O próprio personagem público fica identificável mesmo no escuro. Sem observadores, a região fica coberta.
 
-O servidor conhece emissores privados e retorna ao jogador somente o efeito agregado. `server/vision-assets.ts` decodifica a imagem com orientação correta e zera os canais fora da área visível antes da compressão. O HTTP revalida o vínculo e a revisão após a leitura. O Canvas do jogador usa fragmentos WebP de 256 px enviados pela sala; o mestre mantém o original. A máscara cobre inclusive ferramentas e seleção. A T14 cuidará de memória de exploração.
+O servidor conhece emissores privados e retorna ao jogador somente o efeito agregado. A máscara cobre inclusive ferramentas e seleção.
+
+### Mapa inteiro e máscara de luz (DND-107)
+
+Por decisão do dono, o arquivo do mapa (imagem ou vídeo) vai **inteiro** ao jogador por HTTP autorizado. Isso vale só para os pixels do mapa do andar em que ele está. Tokens, portas secretas, paredes, fontes de luz e notas continuam filtrados no servidor.
+
+- **O que a sala envia:** `maskRaw` (`server/vision-raster.ts`) gera, por bloco de 256 px, a máscara `luz` ou `luz.escuro` em WebP. Na luz, RGB é o fator que multiplica o mapa e o alfa separa o que é visto (255) do que não é (0). `escuro` marca os pontos alcançados só pela visão no escuro, que perdem a cor. A máscara não tem nenhum pixel do mapa.
+- **Compressão:** a luz viaja com perda (erro médio menor que 1 nível em 255) e o contorno é exato. Sem perda, os blocos ficavam bem maiores do que os recortes antigos.
+- **No navegador:** `vision/light-mask.ts` (`shade`, `cut`) multiplica o mapa pela máscara com as operações do Canvas, por isso serve para imagem e para vídeo. `maskRaw` e `shade` fazem a mesma conta do recorte antigo: mude os dois juntos.
+- **Vídeo:** cada quadro é redesenhado sob a mesma máscara. O servidor não calcula nada por quadro.
 
 ### Luz na tela do mestre (DND-121)
 
 O mestre recebe o mapa original e compõe a luz no Canvas (ramo `graph` de `mountVision`, em `vision/renderer.ts`). A regra é a mesma do jogador: a luz **multiplica** o mapa, nunca soma cor por cima.
 
 - **Ordem:** o slot `vision` é pintado logo depois de `terrain`. Grade, desenhos, tokens, portas e seleção ficam acima da luz, sempre nítidos.
-- **Mistura única:** `vision/light-channels.ts` (`lightChannels`) soma cores, pesos e maior potência de cada ponto. O recorte do jogador (`server/vision-raster.ts`) e a luz do mestre (`masterTile`) usam essa mesma função. Dentro da luz, com intensidade parcial, penumbra ou várias fontes em qualquer ordem, os dois veem a mesma cor.
+- **Mistura única:** `vision/light-channels.ts` (`lightChannels`) soma cores, pesos e maior potência de cada ponto. A máscara do jogador (`server/vision-raster.ts`) e a luz do mestre (`masterTile`) usam essa mesma função. Dentro da luz, com intensidade parcial, penumbra ou várias fontes em qualquer ordem, os dois veem a mesma cor.
 - **Piso (`masterFloor`):** fora das luzes, cada canal vale ao menos `ownerFloor` (0,42). O mestre distingue claro, penumbra e escuridão sem perder o mapa de vista. Dentro da luz vale o fator do jogador, mesmo abaixo do piso: uma luz fraca fica mais escura que o mapa em volta.
 - **Orla:** o piso volta aos poucos onde a queda da luz (`falloff`, sem a intensidade) fica abaixo dele e, com penumbra curta ou zero, nos últimos 10% do raio (`rim`). Só nessa faixa o mestre vê mais claro que o jogador; sem ela, toda luz teria um anel escuro.
 - **Composição:** a luz fica num Canvas que cobre só os blocos visíveis (256 px), aplicado uma vez por quadro com `multiply`. Só os blocos cujas luzes mudaram são recalculados; ao mover ou aproximar o mapa, `place` leva os prontos para o novo trecho. Sem fontes acesas, basta o piso; em luz plena branca, nada é pintado.
 - **Tamanho do Canvas:** `surface` limita a área a 8 milhões de pixels e reduz a escala acima disso. O Safari do iOS não desenha Canvas com mais de 16.777.216 pixels, e o mapa pode ter 32 milhões: não crie um Canvas do tamanho do mapa aqui.
 - **Desempenho:** `budget` limita os pontos calculados por quadro. Uma luz grande em movimento sai em resolução menor e é refinada quando para.
-- **Contorno:** raio, abertura, direção, paredes e portas vêm de `field().raster()`, também usado no recorte do jogador.
+- **Contorno:** raio, abertura, direção, paredes e portas vêm de `field().raster()`, também usado na máscara do jogador.
 
-`tests/frontend/campaigns/master-lighting.test.ts` compara o mestre com `perception().sample()` e fixa valores RGBA do recorte do jogador anteriores à DND-121. Não recalcule esses valores para fazer o teste passar.
+`tests/frontend/campaigns/master-lighting.test.ts` compara o mestre com `perception().sample()` e fixa valores RGBA do que o jogador vê, anteriores à DND-121. Não recalcule esses valores para fazer o teste passar.
 
 ## Transporte
 
@@ -57,10 +70,10 @@ Durante comandos espaciais e trocas de perspectiva, a sala mantém a recomposiç
 
 ## Rasterização fora do processo da sala (DND-118)
 
-- `server/vision-raster.ts` tem as funções puras: `sceneOf(view)` serializa a perspectiva (base, tom, observadores e luzes com os segmentos locais de `field().segments()`; cache por `WeakMap`), `hydrate` refaz os campos com `fieldOf`, `rasterVisibility`/`cropRaw` recortam e `previewRegion` monta a prévia. `segments()` é função para ficar fora do JSON de `scopeKey`/`tileKey`.
+- `server/vision-raster.ts` tem as funções puras: `sceneOf(view)` serializa a perspectiva (base, tom, observadores e luzes com os segmentos locais de `field().segments()`; cache por `WeakMap`), `hydrate` refaz os campos com `fieldOf`, `rasterVisibility`/`maskRaw` geram a máscara e `previewRegion` monta a prévia. `segments()` é função para ficar fora do JSON de `scopeKey`/`tileKey`.
 - `vision/geometry.ts`: `raster(..., step)` amostra a grade exata de pixels inteiros (`sample(i, step, size) = min(i·step + ⌊step/2⌋, size-1)`). `step = 1` é o resultado de antes; com `step > 1` cada ponto é idêntico ao da resolução total.
-- `server/vision-pool.ts`: pool único em `globalThis` (`min(2, núcleos-1)`, mínimo 1; `VISION_POOL_SIZE` sobrescreve e `0` roda no processo), workers `server/vision-worker.ts` em `unref()`. A prévia de luz passa na frente dos blocos; a reconstrução vai em lotes de 8 blocos. O snapshot do mapa é copiado uma vez para `SharedArrayBuffer` (`register`) e liberado no fechamento da sala (`tileCache().dispose()` → `release`), com até 8 imagens por worker; `release` também retira e rejeita as tarefas ainda na fila daquela imagem, e o despacho pula tarefas inválidas até achar uma executável, para a sala fechada não travar os lotes das outras. O worker só conta como pronto depois da mensagem `ready` do próprio módulo (o evento `online` da thread não basta, porque a falha ao importar uma dependência vem depois dele). Tarefa que passa de `VISION_TASK_TIMEOUT_MS` encerra e recria o worker; worker que cai duas vezes antes de `ready` leva o pool para o processo, com `logger.error` uma vez. O log `campaign.vision.rebuild` conta os blocos efetivamente incluídos no lote enviado (no lote completo, todos). Máscaras preparadas pela exploração vão como buffers transferíveis.
-- Continuam no processo: `protectedImage` (download HTTP protegido) e `discoveryMask` (exploração, dentro da transação), com `step = 1`.
+- `server/vision-pool.ts`: pool único em `globalThis` (`min(2, núcleos-1)`, mínimo 1; `VISION_POOL_SIZE` sobrescreve e `0` roda no processo), workers `server/vision-worker.ts` em `unref()`. A prévia de luz passa na frente dos blocos; a reconstrução vai em lotes de 8 blocos. Desde a DND-107 o worker não recebe a imagem do mapa, só as dimensões e a perspectiva. `register` identifica a sala e `tileCache().dispose()` → `release` retira e rejeita as tarefas dela ainda na fila, e o despacho pula tarefas inválidas até achar uma executável, para a sala fechada não travar os lotes das outras. O worker só conta como pronto depois da mensagem `ready` do próprio módulo (o evento `online` da thread não basta, porque a falha ao importar uma dependência vem depois dele). Tarefa que passa de `VISION_TASK_TIMEOUT_MS` encerra e recria o worker; worker que cai duas vezes antes de `ready` leva o pool para o processo, com `logger.error` uma vez. O log `campaign.vision.rebuild` conta os blocos efetivamente incluídos no lote enviado (no lote completo, todos). Máscaras preparadas pela exploração vão como buffers transferíveis.
+- Continua no processo: `discoveryMask` (exploração, dentro da transação), com `step = 1`.
 - Nos testes, `tests/setup.ts` fixa `VISION_POOL_SIZE=0`; `vision-pool.test.ts` cobre os workers com `node:worker_threads` falso.
 
 ### Prévia de luz reduzida

@@ -18,6 +18,7 @@ import { TableOps, Changes, type Scope, type BarrierChange } from "../models/tab
 import { changed, checked, loadBarriers, mergeGraph, projectBarriers } from "./barrier-scenes"
 import { missing, requireActiveCampaign, requireCampaignMember, requireCampaignOwner } from "./access"
 import { invalid } from "./preparation"
+import { advance, requireFloor, sequenceOf, wantedScene } from "./floors/access"
 import { privateHeaders } from "./table"
 import { notifyScenes } from "./table-realtime"
 import { tableStack, retire } from "./table-history"
@@ -108,8 +109,8 @@ export const route = withRoute<{ id: string; sceneId?: string }>(async ({ params
         const { campaign, member } = await requireCampaignMember(campaignId, actor, session)
         requireActiveCampaign(campaign.status)
         if (draft) await requireCampaignOwner(campaignId, actor, session)
-        const sceneId = params.sceneId ?? campaign.table?.activeScene?.sceneId
-        if (!sceneId) throw missing()
+        const floor = draft ? undefined : await requireFloor(campaign, member, wantedScene(req), session),
+            sceneId = params.sceneId ?? floor!.sceneId
         const scope = { campaignId, sceneId },
             who = { ...scope, actor, realUserId, memberId: String(member._id), version: draft ? -1 : campaign.table!.version! }
         const scene = await Scenes.findOne({ _id: sceneId, campaignId }).session(session)
@@ -118,7 +119,7 @@ export const route = withRoute<{ id: string; sceneId?: string }>(async ({ params
             const owner = member.role === "owner" && campaign.ownerId === actor,
                 view = await readProjection(who, owner, session)
             if (!owner) {
-                const vision = (await readVision(scope, campaign.table!.activeScene!.grid, session))(who.memberId)
+                const vision = (await readVision(scope, floor!.grid, session))(who.memberId)
                 view.doors = view.doors.filter((d) => knownDoor(vision, d))
             }
             return { view }
@@ -174,7 +175,8 @@ export async function writePrivateBarrier({
         before = row.draft ?? row.live,
         recorded = cmd.action === "replace" || cmd.action === "ambient" || cmd.action === "battlemap"
     if (cmd.stamp !== (row.draftStamp ?? row.stamp)) throw changed()
-    const sequence = ++campaign.revision
+    advance(campaign, sceneId)
+    const sequence = sequenceOf(campaign, sceneId)
     if (cmd.action === "discard") {
         if (row.baseMap) Object.assign(scene, row.baseMap)
         await Barriers.updateOne(scope, { $unset: { draft: 1, base: 1, baseMap: 1, draftStamp: 1 } }, { session })

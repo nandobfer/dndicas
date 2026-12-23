@@ -1,10 +1,14 @@
-import { useState, useRef, useEffect } from "react"
+import { useState, useRef, useEffect, useId } from "react"
 import { api, apiErrorMessage, unwrapApi } from "@/lib/api"
 import { randomId } from "@/lib/random-id"
-import { Button } from "@/components/ui/opex/button"
+import { Loader2, Upload } from "lucide-react"
+import { Button, buttonVariants } from "@/components/ui/opex/button"
+import { cn } from "@/core/utils"
+import { WindowError } from "../window"
 import type { ApiResponse } from "@/lib/types/api"
 import type { Origin } from "../../tokens/schema"
 export function TokenUploadDialog({ campaignId, choose }: { campaignId: string; choose: (o: Origin, image?: string) => void }) {
+    const hint = useId()
     const request = useRef<AbortController | null>(null)
     const [pending, retain] = useState<{ origin: Origin; file: File }>()
     useEffect(() => () => request.current?.abort(), [])
@@ -40,30 +44,47 @@ export function TokenUploadDialog({ campaignId, choose }: { campaignId: string; 
     }
     if (pending)
         return (
-            <>
-                <Button onClick={() => choose(pending.origin, URL.createObjectURL(pending.file))}>
-                    Posicionar na mesa · {pending.origin.name}
+            <div className="grid gap-2">
+                <Button
+                    type="button"
+                    size="sm"
+                    className="min-w-0"
+                    title={pending.origin.name}
+                    onClick={() => choose(pending.origin, URL.createObjectURL(pending.file))}
+                >
+                    <span className="truncate">Posicionar na mesa · {pending.origin.name}</span>
                 </Button>
-                <Button variant="ghost" onClick={() => retain(undefined)}>
+                <Button type="button" size="sm" variant="ghost" onClick={() => retain(undefined)}>
                     Cancelar
                 </Button>
-            </>
+            </div>
         )
     return (
-        <label className="block space-y-2">
-            {busy ? "Enviando…" : "PNG, JPEG, WebP ou GIF · até 10 MiB"}
-            <input
-                type="file"
-                className="block w-full file:rounded-lg file:bg-primary file:p-2 file:text-primary-foreground"
-                disabled={busy}
-                accept="image/png,image/jpeg,image/webp,image/gif"
-                onChange={(e) => {
-                    const file = e.target.files?.[0]
-                    if (file) void upload(file)
-                    e.target.value = ""
-                }}
-            />
-            {error && <span role="alert">{error}</span>}
-        </label>
+        <div className="space-y-2">
+            <label
+                aria-disabled={busy}
+                className={cn(
+                    buttonVariants({ size: "sm" }),
+                    "w-full cursor-pointer focus-within:ring-2 focus-within:ring-ring aria-disabled:cursor-progress aria-disabled:opacity-60",
+                )}
+            >
+                {busy ? <Loader2 className="animate-spin" aria-hidden /> : <Upload aria-hidden />}
+                {busy ? "Enviando…" : "Enviar imagem"}
+                <input
+                    type="file"
+                    aria-describedby={hint}
+                    className="sr-only"
+                    disabled={busy}
+                    accept="image/png,image/jpeg,image/webp,image/gif"
+                    onChange={(e) => {
+                        const file = e.target.files?.[0]
+                        if (file) void upload(file)
+                        e.target.value = ""
+                    }}
+                />
+            </label>
+            <p id={hint} className="text-xs text-muted-foreground">PNG, JPEG, WebP ou GIF · até 10 MiB</p>
+            <WindowError>{error}</WindowError>
+        </div>
     )
 }

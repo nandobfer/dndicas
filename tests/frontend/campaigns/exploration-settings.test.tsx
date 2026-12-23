@@ -12,8 +12,9 @@ it.each([
     const value = { ...daylight, manualFog, persistent },
         set = vi.fn()
     render(<ExplorationSettings value={value} set={set} />)
+    // Cada opção envia só o próprio campo, para não desfazer o que outra aba aplicou.
     fireEvent.click(screen.getByText("Névoa manual"))
-    expect(set).toHaveBeenCalledWith({ ...value, manualFog: !manualFog })
+    expect(set.mock.lastCall).toEqual([{ manualFog: !manualFog }])
     fireEvent.click(screen.getByText("Exploração persistente"))
-    expect(set).toHaveBeenCalledWith({ ...value, persistent: !persistent })
+    expect(set.mock.lastCall).toEqual([{ persistent: !persistent }])
 })

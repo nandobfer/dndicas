@@ -40,7 +40,7 @@ export function useTableCommands(c: Campaign, version: number, select: (refs: Re
                         await api.post<ApiResponse<DrawingResult>>(
                             base + "/commands",
                             { kind: "group", cmd },
-                            { headers: { "If-Match": version, "X-Access-Version": c.accessVersion, "X-Operation": operation } },
+                            { headers: { "If-Match": version, "X-Access-Version": c.accessVersion, "X-Scene": room?.sceneId, "X-Operation": operation } },
                         )
                     ).data,
                 )

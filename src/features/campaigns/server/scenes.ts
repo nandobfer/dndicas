@@ -1,6 +1,7 @@
 import mongoose, { type ClientSession } from "mongoose"
 import { createHash, randomUUID } from "node:crypto"
 import { MemberModel } from "../models"
+import { MapPlaybacks } from "../models/map-playback"
 import { sceneBarriers } from "./barrier-scenes"
 import { z } from "zod"
 import { requirePermissionActor } from "@/features/auth/server/actor"
@@ -13,8 +14,11 @@ import { Scenes, SceneOperations } from "../models/scenes"
 import { Barriers } from "../models/barriers"
 import { Maps, MapVersions, MapAssets } from "../models/maps"
 import { objectId, sceneInput, type Scene } from "../scenes/schema"
+import { floorsOf } from "./floors/access"
+import { detachScene } from "./floors/places"
+import { FloorSeats, Places, Transitions } from "../models/floors"
 import { missing, requireCampaignOwner, requireReadingOwner } from "./access"
-import { snapshot } from "./maps"
+import { snapshot, videoOf } from "./maps"
 import { privateHeaders } from "./table"
 import { notifyScenes } from "./table-realtime"
 import { clearTokenGestures } from "./token-realtime"
@@ -77,6 +81,7 @@ async function library(campaignId: string, actor: string, target?: string) {
                     height: asset.height,
                     image: base + "/image",
                     thumbnail: base + "/thumbnail",
+                    ...videoOf(asset, base + "/video"),
                 }
             })
             const publishedMap = a && maps.find((m) => String(m._id) === a.mapId)
@@ -84,6 +89,7 @@ async function library(campaignId: string, actor: string, target?: string) {
             if (a && (!publishedMap || !publishedVersion)) throw missing()
             return {
                 version: campaign.table?.version ?? 0,
+                published: floorsOf(campaign).map((f) => f.sceneId),
                 active:
                     a && publishedMap && publishedVersion
                         ? {
@@ -198,11 +204,14 @@ export const sceneRoute = withRoute<{ id: string }>(async ({ req, params }) => {
                 publish: false,
             }
         }
-        const prior = campaign.table?.activeScene
+        const prior = campaign.table?.activeScene,
+            previous = floorsOf(campaign)
         let seeded = false
         let version = campaign.table?.version ?? 0
         const publish = action === "activate" || (action === "delete" && prior?.sceneId === target)
         if ((publish || action === "delete") && String(version) !== expected) throw conflict()
+        if (action === "delete" && previous.length > 1 && previous.some((f) => f.sceneId === target))
+            throw new DomainError(409, "Esta cena é um andar que está na mesa. Publique outra cena antes de excluí-la.", "PLACE_LIVE")
         // Disputa a mesma escrita que remoções, alterações de mapas e arquivamento.
         campaign.revision++
         await campaign.save({ session, timestamps: false })
@@ -219,8 +228,10 @@ export const sceneRoute = withRoute<{ id: string }>(async ({ req, params }) => {
         if (target) await sceneBarriers({ campaignId, sceneId: target }, action, id, session, campaign.revision)
         if (target) await sceneDrawings(campaignId, target, action, id, session)
         if (action === "delete" && target) await retire({ campaignId, sceneId: target }, session, true)
-        if (action === "activate" && prior) await retire({ campaignId, sceneId: prior.sceneId, version }, session)
+        if (action === "activate") for (const f of previous) await retire({ campaignId, sceneId: f.sceneId, version }, session)
+        if (action === "delete") await detachScene(campaignId, id, session)
         if (action === "delete") await (await import("./exploration")).forget({ campaignId, sceneId: id }, session)
+        if (action === "delete") await MapPlaybacks.deleteMany({ campaignId, sceneId: id }, { session })
         if (action === "delete") await scene.deleteOne({ session })
         else {
             const newLink = !!input && (source?.mapVersionId !== mapVersionId || source.mapId !== mapId)
@@ -246,26 +257,52 @@ export const sceneRoute = withRoute<{ id: string }>(async ({ req, params }) => {
         }
         if (publish) {
             version++
-            const imageRevision = prior?.sceneId === id && prior.mapVersionId === mapVersionId ? prior.imageRevision : version
+            const publication = (s: Pick<typeof scene, "revision" | "name" | "mapId" | "mapVersionId" | "grid">, sceneId: string) => {
+                const last = previous.find((f) => f.sceneId === sceneId)
+                return {
+                    sceneId,
+                    sceneRevision: s.revision,
+                    name: s.name,
+                    mapId: s.mapId,
+                    mapVersionId: s.mapVersionId,
+                    grid: s.grid,
+                    imageRevision: last?.mapVersionId === s.mapVersionId ? last.imageRevision : version,
+                }
+            }
+            // Ativar um andar publica o lugar inteiro: os demais andares confirmam a própria preparação junto.
+            const place = action === "activate" ? await Places.findOne({ campaignId, "floors.sceneId": id }).session(session).lean() : null
+            const floors = []
+            if (place && place.floors.length > 1)
+                for (const { sceneId, name, elevation } of place.floors) {
+                    const row = sceneId === id ? scene : await Scenes.findOne({ _id: sceneId, campaignId }).session(session)
+                    if (!row) throw missing()
+                    if (sceneId !== id) {
+                        await sceneTokens(campaignId, sceneId, "activate", sceneId, campaign.revision, session)
+                        await sceneBarriers({ campaignId, sceneId }, "activate", sceneId, session, campaign.revision)
+                    }
+                    const grid = await calibrated(campaignId, row.mapId, row.mapVersionId, false, session)
+                    floors.push({ ...publication({ ...row.toObject(), grid: row.grid ?? grid }, sceneId), label: name, elevation, skipped: 0 })
+                }
             campaign.set("table", {
                 version,
                 publishedAt: new Date(),
                 publishedBy: actor,
-                activeScene:
-                    action === "delete"
-                        ? null
-                        : {
-                              sceneId: id,
-                              sceneRevision: scene.revision,
-                              name: scene.name,
-                              mapId,
-                              mapVersionId,
-                              grid: scene.grid,
-                              imageRevision,
-                          },
+                activeScene: action === "delete" ? null : publication(scene, id),
+                ...(floors.length ? { placeId: String(place!._id), unit: place!.unit, floors } : {}),
             })
             await campaign.save({ session })
-            await (await import("./exploration")).exploreActive(campaignId, campaign.table?.activeScene, session)
+            // O mestre vai para o andar que publicou. Os jogadores continuam onde estão os personagens deles.
+            if (floors.length) {
+                const owner = await MemberModel.findOne({ campaignId, userId: campaign.ownerId, status: "joined" }).select("_id").session(session).lean()
+                if (owner)
+                    await FloorSeats.updateOne({ campaignId, memberId: String(owner._id) }, { $set: { sceneId: id } }, { session, upsert: true })
+            }
+            await Transitions.updateMany(
+                { campaignId, status: "pending" },
+                { $set: { status: "cancelled", closedBy: actor, closedAt: new Date() } },
+                { session },
+            )
+            await (await import("./exploration")).exploreFloors(campaign, session)
         }
         await new SceneOperations({
             campaignId,

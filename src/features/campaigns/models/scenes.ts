@@ -34,25 +34,30 @@ operation.index({ campaignId: 1, operation: 1 }, { unique: true })
 export const Scenes = (models.CampaignScene as Model<Draft>) || model("CampaignScene", draft)
 export const SceneOperations = (models.SceneOperation as Model<InferSchemaType<typeof operation>>) || model("SceneOperation", operation)
 
+const published = {
+    sceneId: { type: String, required: true },
+    sceneRevision: Number,
+    name: String,
+    mapId: { type: String, required: true },
+    mapVersionId: { type: String, required: true },
+    grid: Schema.Types.Mixed,
+    imageRevision: Number,
+} as const
 export const tableSchema = new Schema(
     {
         version: { type: Number, required: true },
         publishedAt: Date,
         publishedBy: String,
         activeScene: {
-            type: new Schema(
-                {
-                    sceneId: { type: String, required: true },
-                    sceneRevision: Number,
-                    name: String,
-                    mapId: { type: String, required: true },
-                    mapVersionId: { type: String, required: true },
-                    grid: Schema.Types.Mixed,
-                    imageRevision: Number,
-                },
-                { _id: false },
-            ),
+            type: new Schema(published, { _id: false }),
             default: null,
+        },
+        /** Lugar com dois ou mais andares: todos ficam publicados juntos e `activeScene` é o inicial. */
+        placeId: String,
+        unit: { type: String, enum: ["m", "ft"] },
+        floors: {
+            type: [new Schema({ ...published, label: String, elevation: Number, skipped: Number }, { _id: false })],
+            default: undefined,
         },
     },
     { _id: false },

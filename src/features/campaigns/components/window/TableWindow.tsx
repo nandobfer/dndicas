@@ -1,0 +1,90 @@
+import { useEffect, useRef, type ReactNode, type RefObject } from "react"
+import { createPortal } from "react-dom"
+import { useIsPresent } from "framer-motion"
+import { GlassWindow } from "@/components/ui/glass-window"
+import { useCompactWindows } from "../../hooks/useTableShell"
+
+/** Quem fecha a janela de dentro dela volta ao controle que a abriu, em vez de perder o foco para a página. */
+export function useOpenerFocus(root: RefObject<HTMLElement | null>, leaving: boolean) {
+    const opener = useRef<Element | null>(null)
+    useEffect(() => {
+        opener.current ??= document.activeElement
+        if (leaving && root.current?.contains(document.activeElement) && opener.current instanceof HTMLElement)
+            opener.current.focus({ preventScroll: true })
+    }, [root, leaving])
+}
+
+// Constantes de módulo: o `GlassWindow` reposiciona a janela quando a referência da posição muda.
+const positions = { side: { x: 28, y: 0 }, front: { x: 72, y: 0 } }
+const sizes = {
+    call: { width: "min(440px,92vw)", height: "min(640px,80dvh)" },
+    recording: { width: "min(420px,92vw)", height: "min(360px,82dvh)" },
+    sessions: { width: "min(480px,92vw)", height: "min(560px,82dvh)" },
+    confirm: { width: "min(420px,92vw)", height: "min(280px,82dvh)" },
+}
+
+/**
+ * Janela pequena da mesa, fora da pilha da Preparação e do som. Esc fecha só a que está com o foco. Dentro de
+ * `AnimatePresence` ela sai com transição; sem ele, ou quando quem a contém some, sai na hora.
+ */
+export function TableWindow({
+    title,
+    close,
+    size,
+    front,
+    children,
+}: {
+    title: string
+    close: () => void
+    size: keyof typeof sizes
+    /** Confirmação ou lista aberta de dentro de outra janela: fica por cima e recebe o foco. */
+    front?: boolean
+    children: ReactNode
+}) {
+    const docked = useCompactWindows(),
+        leaving = !useIsPresent()
+    const root = useRef<HTMLDivElement>(null),
+        body = useRef<HTMLDivElement>(null)
+    useOpenerFocus(root, leaving)
+    useEffect(() => {
+        if (front) body.current?.focus({ preventScroll: true })
+    }, [front])
+    return createPortal(
+        <div
+            ref={root}
+            inert={leaving}
+            data-touch-targets
+            className={`pointer-events-none fixed inset-0 ${front ? "z-[52]" : "z-[48]"} ${docked ? "safe-window-layer" : ""}`}
+            onKeyDown={(e) => {
+                // Um seletor ou menu aberto dentro da janela já tratou este Esc.
+                if (e.key !== "Escape") return
+                e.stopPropagation()
+                if (!e.defaultPrevented) close()
+            }}
+        >
+            <GlassWindow
+                docked={docked}
+                id={`table-${title}`}
+                title={title}
+                onClose={close}
+                onMinimize={close}
+                onFocus={() => {}}
+                zIndex={1}
+                initialPosition={front ? positions.front : positions.side}
+                initialSize={sizes[size]}
+                minSize={{ width: 300, height: 200 }}
+            >
+                <div
+                    ref={body}
+                    role="dialog"
+                    aria-label={title}
+                    tabIndex={-1}
+                    className="@container flex min-h-full flex-col gap-3 text-sm outline-none"
+                >
+                    {children}
+                </div>
+            </GlassWindow>
+        </div>,
+        document.body,
+    )
+}

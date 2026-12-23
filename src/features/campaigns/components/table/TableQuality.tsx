@@ -14,7 +14,7 @@ const hints: Record<Quality, string> = {
     auto: "Conforme o aparelho",
     high: "Nitidez total, desfoques e dados 3D",
     medium: "Menos nitidez, sem desfoques",
-    low: "Sem desfoques nem animação dos dados",
+    low: "Sem desfoques, dados animados nem mapa em vídeo",
 }
 
 /** Qualidade do desenho neste aparelho. Não muda posições, resultados nem o que cada pessoa pode ver. */

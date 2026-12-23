@@ -50,6 +50,12 @@ exports.run = async ({ pages: [gm, p], route, base, out, command, scene }) => {
     const state = async (page) => (await (await page.request.get(base + "/table/combat")).json()).data
     const shot = (page, name) => page.screenshot({ path: `${out}/${name}.jpg`, quality: 85 })
     const row = (page, name) => page.locator("article").filter({ hasText: name }).first()
+    /** O nome do combatente abre a ficha; o menu guarda as demais ações. */
+    const sheet = (root) => root.getByTitle(/^Abrir (ficha|NPC)$/).first().click({ timeout: 10000 })
+    const menu = async (page, root) => {
+        await root.getByRole("button", { name: /^Ações de/ }).first().press("Enter")
+        return page.getByRole("menu")
+    }
     const both = async (fn) => Promise.all([gm, p].map(fn))
     const hide = async (hidden) => {
         const board = (await (await gm.request.get(base + "/table/tokens")).json()).data
@@ -133,7 +139,7 @@ exports.run = async ({ pages: [gm, p], route, base, out, command, scene }) => {
     const before = await state(p)
     assert.equal(before.actors.length, 4)
     assert(!JSON.stringify(before).includes("segredo-privado"))
-    await click(row(p, "Lia"), "Abrir ficha")
+    await sheet(row(p, "Lia"))
     await p.getByText("Ajustar PV · Condições e concentração", { exact: true }).click({ timeout: 7000 })
     const amount = p.getByLabel("Valor do ajuste de PV")
     await amount.fill("7")
@@ -165,7 +171,7 @@ exports.run = async ({ pages: [gm, p], route, base, out, command, scene }) => {
     await p.getByText("Rodada 2", { exact: true }).waitFor()
     await click(gm, "Rodada anterior")
     await p.getByText("Rodada 1", { exact: true }).waitFor()
-    await click(row(gm, "Goblin 1"), "Abrir NPC")
+    await sheet(row(gm, "Goblin 1"))
     await click(gm, "Rolar ataque")
     await gm.locator("[data-launch]").filter({ hasText: "Ataque · Goblin 1" }).first().waitFor({ timeout: 9000 })
     const damages = gm.getByRole("button", { name: "Rolar dano", exact: true })
@@ -193,7 +199,9 @@ exports.run = async ({ pages: [gm, p], route, base, out, command, scene }) => {
     assert.equal((await state(gm)).actors.find((x) => x.name === "Goblin 2").hp.current, 5)
     await shot(gm, "npc")
     await gm.getByText("Não foi possível confirmar a rolagem.", { exact: true }).first().waitFor({ timeout: 15000 })
-    assert(await gm.getByText("Rolar iniciativa", { exact: true }).first().isDisabled())
+    const blocked = (await menu(gm, row(gm, "Goblin 1"))).getByRole("menuitem", { name: /Rolar iniciativa/ })
+    assert.equal(await blocked.getAttribute("aria-disabled"), "true")
+    await gm.keyboard.press("Escape")
     const turn = gm.locator('article[aria-current="step"]')
     const first = await turn.locator("input").first().getAttribute("aria-label")
     // Com a janela de NPC sobre o painel, navegue pelo teclado.
@@ -203,7 +211,7 @@ exports.run = async ({ pages: [gm, p], route, base, out, command, scene }) => {
     await turn.locator(`input[aria-label="${first}"]`).waitFor()
     const rolls = (await (await p.request.get(base + "/table/rolls")).json()).data.items.map((r) => [r.label, r.result.total])
     assert.equal(rolls.length, 10)
-    assert.deepEqual(rolls[1], ["Dano · Goblin 1", 5])
+    assert.deepEqual(rolls[1], ["Dano", 5])
     assert(rolls[0][1] >= 3 && rolls[0][1] <= 8)
     const current = p.getByLabel("PV atuais da ficha")
     const checkHp = (hp) => p.waitForFunction((value) => document.querySelector('[aria-label="PV atuais da ficha"]')?.value === value, String(hp), {timeout: 10000})
@@ -225,12 +233,12 @@ exports.run = async ({ pages: [gm, p], route, base, out, command, scene }) => {
     }
     await both((page) => page.reload())
     await both((page) => click(page, "Combate · 1"))
-    await click(row(p, "Lobo"), "Abrir NPC")
+    await sheet(row(p, "Lobo"))
     const editor = p.getByText("Ajustar PV · Condições e concentração", { exact: true })
     await editor.waitFor()
     await click(gm, "Descer Goblin 2")
     await gm.waitForFunction(() => document.querySelector('input[aria-label^="Iniciativa de"]')?.value !== "40")
-    await click(gm.locator('article[aria-current="step"]'), "Remover do combate")
+    await (await menu(gm, gm.locator('article[aria-current="step"]'))).getByRole("menuitem", { name: "Remover do combate" }).click()
     await gm.waitForFunction(() => document.querySelectorAll('input[aria-label^="Iniciativa de"]').length === 3)
     await click(gm, "Encerrar combate")
     await click(gm, "Encerrar")

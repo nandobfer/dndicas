@@ -36,6 +36,9 @@ vi.mock("@/features/campaigns/hooks/useCampaignScenes", () => ({
         save,
     }),
 }))
+vi.mock("@/features/campaigns/hooks/useCampaignPlaces", () => ({
+    useCampaignPlaces: () => ({ items: [], ready: true, failed: false, busy: false, refetch: vi.fn(), save: vi.fn() }),
+}))
 vi.mock("@/features/campaigns/hooks/useCampaignMaps", () => ({ useCampaignMaps: () => ({ q: "", list: { data: { items: [] } } }) }))
 vi.mock("@/features/rules/components/entity-renderers", () => ({ renderEntity: vi.fn() }))
 vi.mock("@/features/campaigns/components/maps/SceneViewport", () => ({ SceneViewport: () => <canvas /> }))

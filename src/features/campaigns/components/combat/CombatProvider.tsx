@@ -2,8 +2,10 @@ import { createContext, useContext, useEffect, useState, type ReactNode } from "
 import { useQueryClient } from "@tanstack/react-query"
 import { toast } from "sonner"
 import { createPortal } from "react-dom"
-import { ClipboardCheck, Files, Swords } from "lucide-react"
+import { AnimatePresence } from "framer-motion"
+import { ChevronDown, ChevronsDown, ChevronsUp, ClipboardCheck, Dices, Files, Minus, Swords } from "lucide-react"
 import { Button } from "@/components/ui/opex/button"
+import { ArmorClassBadge, HpSummary } from "@/features/campaign-shared/components/initiative"
 import { SheetRollContext, SheetRollSuffix, SheetRoll } from "@/features/campaign-shared/components/sheet-roll"
 import { SKILL_ATTRIBUTE_MAP } from "@/features/character-sheets/utils/dnd-calculations"
 import { randomId } from "@/lib/random-id"
@@ -18,6 +20,7 @@ import { useCampaignCombat } from "../../hooks/useCampaignCombat"
 import { ChecksContext } from "../../hooks/useCampaignChecks"
 import { CheckPanel, pendingTargets } from "../checks/CheckPanel"
 import { RollDestination } from "../dice/RollDestination"
+import { IconOptions, WindowError, WindowSection, type IconOption } from "../window"
 import { PreparationWindow } from "../table/PreparationWindow"
 import { CampaignNpcs } from "../preparation/CampaignNpcs"
 import { CampaignSheetEditor } from "../preparation/CampaignSheetEditor"
@@ -25,6 +28,19 @@ import { CampaignPreparation } from "../preparation/CampaignPreparation"
 import { CombatPanel } from "./CombatPanel"
 import { CombatantStateEditor, Summary } from "./CombatantStateEditor"
 
+const modes: IconOption<Linked["mode"]>[] = [
+    { value: "normal", label: "Normal", Icon: Minus },
+    { value: "advantage", label: "Vantagem", Icon: ChevronsUp },
+    { value: "disadvantage", label: "Desvantagem", Icon: ChevronsDown },
+]
+const RollChip = ({ name, children }: { name: string; children: ReactNode }) => (
+    <span className="flex min-w-0 items-center justify-between gap-1 rounded-lg border border-white/10 bg-black/20 py-1 pl-2 pr-1">
+        <span className="min-w-0 truncate" title={name}>
+            {name}
+        </span>
+        {children}
+    </span>
+)
 const Menu = createContext<(id: string) => Action[]>(() => [])
 export const useCombatMenu = () => useContext(Menu)
 export function CombatProvider({ campaign, children }: { campaign: Campaign; children: ReactNode }) {
@@ -134,63 +150,52 @@ export function CombatProvider({ campaign, children }: { campaign: Campaign; chi
     const change = (c: Change, revision?: number) =>
         send({ action: "state", key: key!, change: c }, revision ?? (current ? current.revision : undefined))
     const toolbar = current && (
-        <div className="space-y-2 p-2">
-            {current.hp && (
-                <strong>
-                    {current.hp.current}/{current.hp.max} PV
-                </strong>
-            )}
-            <Summary row={current} />
-            {current.edit && (
-                <fieldset disabled={busy}>
-                    <CombatantStateEditor expanded={adjust} row={current} apply={change} />
-                </fieldset>
-            )}
-            {dice && (
-                <div className="max-w-sm">
-                    <RollDestination d={dice} />
-                </div>
-            )}
-            {rollable(current) ? (
-                <div className="flex flex-wrap items-center gap-1">
-                    {(["normal", "advantage", "disadvantage"] as const).map((m, i) => (
-                        <Button
-                            size="sm"
-                            key={m}
-                            aria-pressed={m === mode}
-                            variant={m === mode ? "default" : "ghost"}
-                            onClick={() => setMode(m)}
-                        >
-                            {["Normal", "Vantagem", "Desvantagem"][i]}
-                        </Button>
-                    ))}
-                    Iniciativa <SheetRoll label="iniciativa" roll="initiative" />
-                </div>
-            ) : (
-                <p>
-                    Sem token público. A iniciativa pode ser informada pelo mestre.{owner && " Para rolar por esta ficha, escolha Secreta."}
-                </p>
-            )}
-            {rollable(current) && current.kind === "npc" && (
-                <details>
-                    <summary>Salvaguardas e perícias</summary>
-                    <div className="flex flex-wrap gap-2 text-xs">
-                        {Object.entries(abilities).map(([choice, name]) => (
-                            <span key={choice}>
-                                {name}
-                                <SheetRoll label={`salvaguarda de ${name}`} choice={choice} roll="save" />
-                            </span>
-                        ))}
-                        {Object.keys(SKILL_ATTRIBUTE_MAP).map((choice) => (
-                            <span key={choice}>
-                                {choice}
-                                <SheetRoll label={choice} choice={choice} roll="skill" />
-                            </span>
-                        ))}
-                    </div>
-                </details>
-            )}
-            {dice?.error && <p role="alert">{dice.error}</p>}
+        <div className="@container space-y-3 p-2 text-sm">
+            <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
+                {current.hp && <HpSummary {...current.hp} testId={`pv-aberta-${current.id}`} />}
+                {current.ca != null && <ArmorClassBadge value={current.ca} />}
+                <Summary row={current} />
+            </div>
+            {current.edit && <CombatantStateEditor expanded={adjust} row={current} apply={change} busy={busy} />}
+            <WindowSection title="Rolagens" Icon={Dices}>
+                {rollable(current) ? (
+                    <>
+                        {dice && <RollDestination d={dice} />}
+                        <IconOptions label="Vantagem nas rolagens" value={mode} onChange={setMode} options={modes} />
+                        <p className="flex items-center gap-2 text-xs">
+                            Iniciativa <SheetRoll label="iniciativa" roll="initiative" />
+                        </p>
+                        {current.kind === "npc" && (
+                            <details className="group/rolls text-xs">
+                                <summary className="flex min-h-9 cursor-pointer list-none items-center gap-2 rounded-md font-semibold outline-none focus-visible:ring-2 focus-visible:ring-ring [&::-webkit-details-marker]:hidden">
+                                    <span className="mr-auto">Salvaguardas e perícias</span>
+                                    <ChevronDown className="size-4 transition-transform group-open/rolls:rotate-180 motion-reduce:transition-none" aria-hidden />
+                                </summary>
+                                <div className="grid grid-cols-[repeat(auto-fill,minmax(9.5rem,1fr))] gap-1.5 pt-2">
+                                    {Object.entries(abilities).map(([choice, name]) => (
+                                        <RollChip key={choice} name={`Salv. ${name}`}>
+                                            <SheetRoll label={`salvaguarda de ${name}`} choice={choice} roll="save" />
+                                        </RollChip>
+                                    ))}
+                                    {Object.keys(SKILL_ATTRIBUTE_MAP).map((choice) => (
+                                        <RollChip key={choice} name={choice}>
+                                            <SheetRoll label={choice} choice={choice} roll="skill" />
+                                        </RollChip>
+                                    ))}
+                                </div>
+                            </details>
+                        )}
+                    </>
+                ) : (
+                    <>
+                        {dice && <RollDestination d={dice} />}
+                        <p className="text-xs text-muted-foreground">
+                            Sem token público. A iniciativa pode ser informada pelo mestre.{owner && " Para rolar por esta ficha, escolha Secreta."}
+                        </p>
+                    </>
+                )}
+                <WindowError>{dice?.error}</WindowError>
+            </WindowSection>
         </div>
     )
     return (
@@ -218,9 +223,11 @@ export function CombatProvider({ campaign, children }: { campaign: Campaign; chi
                         </div>,
                         document.getElementById("campaign-combat-controls") ?? document.body,
                     )}
+                    <AnimatePresence>
                     {panel && (
                         <PreparationWindow
                             key={panel}
+                            size={panel === "prepare" ? "preparation" : "panel"}
                             hidden={suspended}
                             title={{ fight: "Combate", prepare: "Preparação", sheets: "Fichas", checks: "Testes" }[panel]}
                             close={() => show(undefined)}
@@ -249,6 +256,10 @@ export function CombatProvider({ campaign, children }: { campaign: Campaign; chi
                             )}
                         </PreparationWindow>
                     )}
+                    </AnimatePresence>
+                    {/* A ficha que deixou de ser visível sai na hora, sem animação. */}
+                    {(!key || current) && (
+                    <AnimatePresence>
                     {current && (
                         <PreparationWindow
                             editor
@@ -283,6 +294,8 @@ export function CombatProvider({ campaign, children }: { campaign: Campaign; chi
                                 </SheetRollSuffix.Provider>
                             </SheetRollContext.Provider>
                         </PreparationWindow>
+                    )}
+                    </AnimatePresence>
                     )}
                 </>
             )}

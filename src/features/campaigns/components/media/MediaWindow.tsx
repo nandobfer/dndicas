@@ -1,4 +1,6 @@
 import { lazy, Suspense, useEffect, useRef, useState } from "react"
+import { AnimatePresence } from "framer-motion"
+import { Library as LibraryIcon } from "lucide-react"
 import { Button } from "@/components/ui/opex/button"
 import type { TableSession } from "../../table/realtime/session"
 import type { Campaign } from "../../types"
@@ -7,6 +9,7 @@ import type { useCampaignPresence } from "../../hooks/useCampaignRealtime"
 import { useMediaEvent } from "../../hooks/useCampaignMedia"
 import { requestPlaceToken } from "../../tokens/place-token"
 import { PreparationWindow } from "../table/PreparationWindow"
+import { LibrarySkeleton } from "../preparation/PreparationSkeletons"
 import { Library } from "./ImageSourcePicker"
 const Viewer = lazy(() => import("./MediaViewer").then((m) => ({ default: m.MediaViewer })))
 export function MediaWindow({
@@ -23,7 +26,8 @@ export function MediaWindow({
     const [open, show] = useState(false),
         [message, set] = useState<Presentation>(),
         seen = useRef(new Set<string>()),
-        [badge, mark] = useState(false)
+        [badge, mark] = useState(false),
+        [attention, call] = useState(0)
     useMediaEvent(campaign, (e) => {
         if (e.shared && !open && campaign.me.role === "player") mark(true)
     })
@@ -42,32 +46,43 @@ export function MediaWindow({
     return (
         <>
             <Button
+                type="button"
                 size="sm"
+                aria-haspopup="dialog"
+                aria-expanded={open}
+                aria-label={badge ? "Biblioteca: material novo" : undefined}
                 onClick={() => {
                     show(true)
                     mark(false)
+                    call((count) => count + 1)
                 }}
             >
+                <LibraryIcon aria-hidden />
                 Biblioteca{badge ? " •" : ""}
             </Button>
-            <Suspense fallback="Carregando…">
+            <AnimatePresence>
                 {open && (
-                    <PreparationWindow title="Biblioteca" close={() => show(false)}>
-                        <Library
-                            campaign={campaign}
-                            presence={presence}
-                            place={
-                                place && campaign.me.role === "owner"
-                                    ? (assetId, name, image, framing) => {
-                                          if (room?.observing) return
-                                          requestPlaceToken({ campaignId: campaign.id, origin: { kind: "image", assetId, name, framing }, image })
-                                          show(false)
-                                      }
-                                    : undefined
-                            }
-                        />
+                    <PreparationWindow key="library" title="Biblioteca" size="library" attention={attention} close={() => show(false)}>
+                        <Suspense fallback={<LibrarySkeleton withToolbar />}>
+                            <Library
+                                campaign={campaign}
+                                presence={presence}
+                                place={
+                                    place && campaign.me.role === "owner"
+                                        ? (assetId, name, image, framing) => {
+                                              if (room?.observing) return
+                                              requestPlaceToken({ campaignId: campaign.id, origin: { kind: "image", assetId, name, framing }, image })
+                                              show(false)
+                                          }
+                                        : undefined
+                                }
+                            />
+                        </Suspense>
                     </PreparationWindow>
                 )}
+            </AnimatePresence>
+            {/* Sem transição de saída: quando o mestre revoga o acesso, o material some na hora. */}
+            <Suspense fallback={null}>
                 {message && <Viewer key={message.presentationId} campaign={campaign} item={message} close={() => set(undefined)} />}
             </Suspense>
         </>

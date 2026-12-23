@@ -1,11 +1,9 @@
 import { lightChannels, reduced, type LightSource, type Raster, type Rect } from "../vision/light-channels"
-import { fieldOf, sample } from "../vision/geometry"
+import { fieldOf } from "../vision/geometry"
 import type { Point } from "../maps/geometry"
 import type { Segment } from "../barriers/schema"
 
 export { reduced, type Rect }
-/** Pixels RGB do mapa publicado, iguais aos devolvidos por `pixels()`. */
-export type RasterImage = { data: Uint8Array; info: { width: number; height: number } }
 export type Prepared = { mask: Uint8Array; channels: Float32Array }
 /** O que a rasterização lê de uma perspectiva: a da sala ou a reconstruída em um worker. */
 export type RasterView = {
@@ -75,49 +73,46 @@ export function rasterVisibility(view: RasterView, rect: Rect, step = 1): Prepar
     if (!base) for (let i = 0; i < n; i++) if (mask[i] === 1 && !channels[i * 5 + 3]) mask[i] = 0
     return { mask, channels }
 }
+/** Fator dos pontos vistos só com visão no escuro: o navegador dessatura o mapa e aplica esta claridade. */
+export const NIGHT_FACTOR = 0.45
 /**
- * Recorte RGBA da perspectiva: cor e alfa zerados fora da visão. Com `allowed`, só os pontos opacos
- * do recorte confirmado (mesma grade) podem aparecer.
+ * Máscara de luz da perspectiva, sem nenhum pixel do mapa: RGB é o fator que multiplica o mapa, alfa separa o que é
+ * visto (255) do que não é (0). `night` marca os pontos sem luz alcançados só pela visão no escuro.
+ * Com `allowed`, só os pontos opacos da máscara confirmada (mesma grade) podem aparecer.
  */
-export function cropRaw(image: RasterImage, view: RasterView, rect: Rect, step = 1, allowed?: Uint8Array, prepared?: Prepared) {
-    const [x, y, width, height] = rect,
-        size = reduced(rect, step)
+export function maskRaw(view: RasterView, rect: Rect, step = 1, allowed?: Uint8Array, prepared?: Prepared) {
+    const size = reduced(rect, step)
     const { mask, channels } = prepared ?? rasterVisibility(view, rect, step)
     const data = Buffer.alloc(size.width * size.height * 4),
-        { base, tone } = view,
-        source = image.data,
-        stride = image.info.width
-    let any = false
+        { base, tone } = view
+    let any = false,
+        night: Buffer | undefined
     for (let index = 0; index < mask.length; index++) {
         const m = mask[index],
             offset = index * 5,
             end = index * 4
         if (!m || (allowed && !allowed[end + 3])) continue
-        const weight = channels[offset + 3] + base,
-            row = sample(Math.floor(index / size.width), step, height),
-            column = sample(index % size.width, step, width)
-        const start = ((y + row) * stride + x + column) * 3
+        const weight = channels[offset + 3] + base
         any = true
-        if (!weight)
-            data[end] =
-                data[end + 1] =
-                data[end + 2] =
-                    Math.round((source[start] * 0.299 + source[start + 1] * 0.587 + source[start + 2] * 0.114) * 0.45)
-        else {
+        if (!weight) {
+            data[end] = data[end + 1] = data[end + 2] = Math.round(NIGHT_FACTOR * 255)
+            night ??= Buffer.alloc(data.length)
+            night[end + 3] = 255
+        } else {
             const v = (m === 2 ? 1 : Math.max(0.1, base, channels[offset + 4])) / weight
-            for (let k = 0; k < 3; k++) data[end + k] = Math.round(source[start + k] * (channels[offset + k] + tone[k] * base) * v)
+            for (let k = 0; k < 3; k++) data[end + k] = Math.round(255 * (channels[offset + k] + tone[k] * base) * v)
         }
         data[end + 3] = 255
     }
-    return { any, data, ...size }
+    return { any, data, night, ...size }
 }
 /**
  * Prévia de luz de uma região em resolução reduzida. Devolve só a caixa dos pontos que mudaram em
- * relação ao recorte confirmado (sem mudança: `null`); nenhum ponto fora do confirmado fica opaco.
+ * relação à máscara confirmada (sem mudança: `null`); nenhum ponto fora da confirmada fica opaco.
  */
-export function previewRegion(image: RasterImage, view: RasterView, next: RasterView, rect: Rect, step: number) {
-    const confirmed = cropRaw(image, view, rect, step),
-        lit = cropRaw(image, next, rect, step, confirmed.data),
+export function previewRegion(view: RasterView, next: RasterView, rect: Rect, step: number) {
+    const confirmed = maskRaw(view, rect, step),
+        lit = maskRaw(next, rect, step, confirmed.data),
         { width } = lit
     let left = Infinity,
         top = Infinity,
@@ -128,7 +123,8 @@ export function previewRegion(image: RasterImage, view: RasterView, next: Raster
             lit.data[i] !== confirmed.data[i] ||
             lit.data[i + 1] !== confirmed.data[i + 1] ||
             lit.data[i + 2] !== confirmed.data[i + 2] ||
-            lit.data[i + 3] !== confirmed.data[i + 3]
+            lit.data[i + 3] !== confirmed.data[i + 3] ||
+            lit.night?.[i + 3] !== confirmed.night?.[i + 3]
         ) {
             const p = i / 4,
                 column = p % width,
@@ -140,14 +136,21 @@ export function previewRegion(image: RasterImage, view: RasterView, next: Raster
         }
     if (right < 0) return null
     const w = right - left + 1,
-        h = bottom - top + 1,
-        data = Buffer.alloc(w * h * 4)
-    let any = false
-    for (let row = 0; row < h; row++) {
-        const from = ((top + row) * width + left) * 4
-        lit.data.copy(data, row * w * 4, from, from + w * 4)
+        h = bottom - top + 1
+    const cut = (source: Buffer) => {
+        const data = Buffer.alloc(w * h * 4)
+        for (let row = 0; row < h; row++) {
+            const from = ((top + row) * width + left) * 4
+            source.copy(data, row * w * 4, from, from + w * 4)
+        }
+        return data
     }
-    for (let i = 3; i < data.length && !any; i += 4) any = data[i] !== 0
+    const opaque = (source: Buffer) => {
+        for (let i = 3; i < source.length; i += 4) if (source[i]) return true
+        return false
+    }
+    const data = cut(lit.data),
+        dark = lit.night && cut(lit.night)
     const [x, y, fullWidth, fullHeight] = rect
     const region: Rect = [
         x + left * step,
@@ -155,7 +158,7 @@ export function previewRegion(image: RasterImage, view: RasterView, next: Raster
         Math.min((right + 1) * step, fullWidth) - left * step,
         Math.min((bottom + 1) * step, fullHeight) - top * step,
     ]
-    return { rect: region, any, data, width: w, height: h }
+    return { rect: region, any: opaque(data), data, night: dark && opaque(dark) ? dark : undefined, width: w, height: h }
 }
 /** Orçamento de área (pixels do mapa) acima do qual a prévia usa a grade mais grossa. */
 export const PREVIEW_AREA_BUDGET = 256 * 256 * 4

@@ -4,6 +4,8 @@ export const CAMPAIGN_EVENTS = {
     recording:'campaigns.recording.changed', recordingHistory:'campaigns.recording.history.changed', recordingRevoked:'campaigns.recording.access.revoked',
     media:'campaigns.media.changed', generation:'campaigns.media.generation.changed', shared:'campaigns.media.shared', mediaRevoked:'campaigns.media.revoked',
     sound: 'campaigns.sound.changed',
+    playback: 'campaigns.playback.changed',
+    floors: 'campaigns.floors.changed',
     drawings:'campaigns.drawings.changed',
     journal: 'campaigns.journal.changed',
     analysis: 'campaigns.analysis.changed',

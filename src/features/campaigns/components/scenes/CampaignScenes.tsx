@@ -1,6 +1,6 @@
 import { useState } from "react"
 import { AnimatePresence, motion } from "framer-motion"
-import { Layers, Map as MapIcon, Plus, RefreshCw, TriangleAlert, Wrench } from "lucide-react"
+import { Building2, Layers, Map as MapIcon, Plus, RefreshCw, TriangleAlert, Wrench } from "lucide-react"
 import { Button } from "@/components/ui/opex/button"
 import { DropdownMenu, DropdownMenuContent, DropdownMenuTrigger, DropdownMenuItem } from "@/components/ui/opex/dropdown-menu"
 import { ConfirmDialog } from "@/components/ui/opex/confirm-dialog"
@@ -11,6 +11,9 @@ import type { Campaign } from "../../types"
 import type { Scene } from "../../scenes/schema"
 import { useCampaignScenes, type Command } from "../../hooks/useCampaignScenes"
 import { SceneEditorWindow } from "./SceneEditorWindow"
+import { CampaignPlaces } from "../floors/CampaignPlaces"
+import { PlaceEditorWindow } from "../floors/PlaceEditorWindow"
+import { useCampaignPlaces } from "../../hooks/useCampaignPlaces"
 import { CardMenuTrigger } from "../preparation/CardMenuTrigger"
 import { PreparationThumbnail } from "../preparation/PreparationThumbnail"
 import { PreparationToolbar } from "../preparation/PreparationToolbar"
@@ -32,12 +35,18 @@ export function CampaignScenes({
 }) {
     const { list, save, locked, busy, requiredRevision, requireRevision, isCurrent } = useCampaignScenes(campaign, paused, { active: visible })
     const [editor, edit] = useState<{ scene?: Scene } | undefined>(create ? {} : undefined)
+    const places = useCampaignPlaces(campaign, visible),
+        [placeEditor, editPlace] = useState<{ id?: string }>()
+    const placeOf = (id: string) => places.items.find((p) => p.floors.some((f) => f.sceneId === id)),
+        published = list.data?.published ?? []
     const [confirm, ask] = useState<{ cmd: Command; title: string; description: string; label: string }>(),
         [error, fail] = useState("")
     const active = list.data?.active
     const writable = campaign.status === "active"
     function request(scene: Scene, action: "delete" | "activate" | "duplicate") {
         const current = active?.id === scene.id
+        const place = placeOf(scene.id),
+            whole = place && place.floors.length > 1 ? `Todos os andares de “${place.name}” vão juntos para a mesa. ` : ""
         const label = action === "duplicate" ? "Duplicar" : action === "delete" ? "Excluir" : current ? "Publicar alterações" : "Ativar cena"
         const description =
             action === "duplicate"
@@ -47,8 +56,8 @@ export function CampaignScenes({
                       ? "Todos ficarão sem uma cena publicada até a próxima ativação. O mapa continuará na biblioteca."
                       : "O mapa continuará na biblioteca."
                   : active
-                    ? `A publicação substituirá “${active.name}” na mesa de todos os participantes.`
-                    : "Esta cena ficará visível para todos os participantes."
+                    ? `${whole}A publicação substituirá “${active.name}” na mesa de todos os participantes.`
+                    : `${whole}Esta cena ficará visível para todos os participantes.`
         fail("")
         ask({
             cmd: { scene, action, operation: randomId(), version: list.data?.version },
@@ -77,10 +86,16 @@ export function CampaignScenes({
                     refreshing={!!list.isFetching && !list.isLoading}
                     actions={
                         writable && (
-                            <Button disabled={locked || !!editor} onClick={() => edit({})}>
-                                <Plus />
-                                Nova cena
-                            </Button>
+                            <>
+                                <Button variant="secondary" disabled={locked || !places.ready || !items.length || !!placeEditor || !!editor} onClick={() => editPlace({})}>
+                                    <Building2 />
+                                    Novo lugar
+                                </Button>
+                                <Button disabled={locked || !!editor || !!placeEditor} onClick={() => edit({})}>
+                                    <Plus />
+                                    Nova cena
+                                </Button>
+                            </>
                         )
                     }
                 />
@@ -94,6 +109,12 @@ export function CampaignScenes({
                         </Button>
                     </div>
                 )}
+                <CampaignPlaces
+                    places={places}
+                    published={published}
+                    locked={locked || !!placeEditor || !!editor || !writable}
+                    edit={(id) => editPlace({ id })}
+                />
                 <PreparationState
                     status={status}
                     loading={<ScenesSkeleton />}
@@ -115,6 +136,8 @@ export function CampaignScenes({
                         <AnimatePresence initial={false} mode="popLayout">
                             {items.map((scene) => {
                                 const current = scene.id === active?.id,
+                                    place = placeOf(scene.id),
+                                    onTable = !current && published.includes(scene.id),
                                     stale = scene.revision < (requiredRevision[scene.id] ?? 0),
                                     changed = current && active.revision !== scene.revision
                                 return (
@@ -149,7 +172,7 @@ export function CampaignScenes({
                                                     current && !changed ? "bg-primary text-primary-foreground" : "border border-white/20 bg-black/70 text-white",
                                                 )}
                                             >
-                                                {current && !changed ? "Ativa" : "Em preparação"}
+                                                {current && !changed ? "Ativa" : onTable ? "Na mesa" : "Em preparação"}
                                             </span>
                                             {writable && (
                                                 <DropdownMenu>
@@ -173,6 +196,14 @@ export function CampaignScenes({
                                                     {scene.mapName} · v{scene.mapVersion}
                                                 </span>
                                             </p>
+                                            {place && (
+                                                <p className="flex items-center gap-1.5 text-sm text-muted-foreground">
+                                                    <Building2 className="size-3.5 shrink-0" aria-hidden />
+                                                    <span className="truncate">
+                                                        {place.name} · {place.floors.find((f) => f.sceneId === scene.id)?.name}
+                                                    </span>
+                                                </p>
+                                            )}
                                             {changed && <p className="text-xs text-amber-400">Alterações não publicadas</p>}
                                             {writable && (
                                                 <div className="mt-auto flex flex-wrap gap-2 pt-1">
@@ -185,7 +216,7 @@ export function CampaignScenes({
                                                         size="sm"
                                                         variant="secondary"
                                                         className={cn(current && !changed && "flex-1")}
-                                                        disabled={!!editor || locked || stale}
+                                                        disabled={!!editor || !!placeEditor || locked || stale}
                                                         onClick={() => {
                                                             if (isCurrent(scene)) edit({ scene })
                                                         }}
@@ -229,6 +260,17 @@ export function CampaignScenes({
                         const r = await list.refetch()
                         return !r.isError ? r.data?.items.find((i) => i.id === editor.scene?.id && isCurrent(i)) : undefined
                     }}
+                />
+            )}
+            {placeEditor && writable && (
+                <PlaceEditorWindow
+                    id={placeEditor.id}
+                    places={places}
+                    scenes={items}
+                    published={published}
+                    locked={locked}
+                    visible={visible}
+                    close={() => editPlace(undefined)}
                 />
             )}
             {confirm && (

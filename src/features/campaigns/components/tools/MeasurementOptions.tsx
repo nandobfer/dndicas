@@ -1,13 +1,19 @@
-import { SnapOptions, type SnapProps } from "./SnapOptions"
-import { Button } from "@/components/ui/opex/button"
-import { Input } from "@/components/ui/opex/input"
-import { Checkbox } from "@/core/ui/checkbox"
+import { Circle, Minus, Pin, Route, Ruler, Square, Triangle, type LucideIcon } from "lucide-react"
 import { useTableLayout } from "../../hooks/useTableLayout"
 import type { Grid } from "../../maps/schema"
 import type { Options } from "../../tools/schema"
 import { measureModes, measureTitles, type MeasureMode } from "../../tools/measurements"
+import { IconOptions, PresetField, SwitchRow, ToolPanel, WindowSection } from "../window"
+import { SnapOptions, type SnapProps } from "./SnapOptions"
 
-const unitShort = (grid: Grid) => (grid.unit === "m" ? "m" : "ft")
+const icons: Record<MeasureMode, LucideIcon> = {
+    ruler: Ruler,
+    path: Route,
+    cone: Triangle,
+    radius: Circle,
+    beam: Minus,
+    area: Square,
+}
 export function MeasurementOptions({
     options,
     grid,
@@ -24,130 +30,75 @@ export function MeasurementOptions({
     onPin?: (value: boolean) => void
 }) {
     const { touch } = useTableLayout()
-    const unit = unitShort(grid),
-        reachPresets = grid.unit === "m" ? [3, 6, 9] : [10, 20, 30],
-        widthPresets = grid.unit === "m" ? [1, 2, 3] : [5, 10, 15],
-        anglePresets = [30, 60, 90],
-        numeric = (value: string, min: number, max: number) => {
-            const n = Number(value)
-            return Number.isFinite(n) ? Math.min(max, Math.max(min, n)) : undefined
-        }
+    const metric = grid.unit === "m",
+        unit = metric ? "m" : "ft",
+        { mode } = options
     return (
-        <section
-            aria-label="Opções de medição"
-            data-table-panel-of="options"
-            className="pointer-events-auto absolute left-[var(--toolbar-space,4rem)] top-2 z-20 max-h-[calc(100%-2rem)] w-80 overflow-auto max-w-[calc(100%_-_var(--toolbar-space,4rem)_-_2rem)] space-y-2 rounded-xl border border-white/15 bg-slate-950/85 p-2 text-xs text-white shadow-xl backdrop-blur-lg"
-        >
-            {snap && <SnapOptions {...snap} />}
-            <div role="group" aria-label="Tipo de medição" className="flex flex-wrap gap-1">
-                {measureModes.map((mode: MeasureMode) => (
-                    <Button
-                        key={mode}
-                        size="sm"
-                        variant={options.mode === mode ? "default" : "ghost"}
-                        aria-pressed={options.mode === mode}
-                        onClick={() => onChange({ mode })}
-                    >
-                        {measureTitles[mode]}
-                    </Button>
-                ))}
-            </div>
-            {onPin && (
-                <label className="flex items-center gap-2">
-                    <Checkbox checked={!!pinned} onCheckedChange={(v) => onPin(v === true)} />
-                    Manter como desenho
-                </label>
-            )}
-            {options.mode === "path" && (
-                <p>{touch ? "Toque ou arraste até cada ponto e use Concluir" : "F adiciona um ponto · Backspace remove o último"}</p>
-            )}
-            {options.mode === "cone" && (
-                <div className="flex flex-wrap items-center gap-2">
-                    <span className="text-muted-foreground">Abertura</span>
-                    {anglePresets.map((angle) => (
-                        <Button
-                            key={angle}
-                            size="sm"
-                            variant={options.angle === angle ? "default" : "ghost"}
-                            onClick={() => onChange({ angle })}
-                        >
-                            {angle}°
-                        </Button>
-                    ))}
-                    <label className="flex items-center gap-1">
-                        °
-                        <Input
-                            aria-label="Abertura do cone em graus"
-                            type="number"
-                            className="h-7 w-16"
+        <ToolPanel title="Medição" label="Opções de medição" Icon={Ruler} returnsFocus>
+            <WindowSection title="Tipo de medição" Icon={Ruler}>
+                <IconOptions<MeasureMode>
+                    label="Tipo de medição"
+                    value={mode}
+                    options={measureModes.map((value) => ({ value, label: measureTitles[value], Icon: icons[value] }))}
+                    onChange={(mode) => onChange({ mode })}
+                />
+                {mode === "path" && (
+                    <p className="text-xs text-muted-foreground">
+                        {touch ? "Toque ou arraste até cada ponto e use Concluir." : "F adiciona um ponto · Backspace remove o último."}
+                    </p>
+                )}
+            </WindowSection>
+            {(mode === "cone" || mode === "radius" || mode === "beam") && (
+                <WindowSection title="Dimensões" Icon={icons[mode]}>
+                    {mode === "cone" && (
+                        <PresetField
+                            label="Abertura"
+                            name="Abertura do cone"
+                            presets={[30, 60, 90]}
+                            unit="°"
                             min={1}
                             max={360}
                             value={options.angle}
-                            onChange={(e) => {
-                                const v = numeric(e.target.value, 1, 360)
-                                if (v !== undefined) onChange({ angle: v })
-                            }}
+                            set={(angle) => onChange({ angle })}
                         />
-                    </label>
-                </div>
+                    )}
+                    {mode !== "beam" && (
+                        <PresetField
+                            label={mode === "radius" ? "Raio" : "Alcance"}
+                            presets={metric ? [3, 6, 9] : [10, 20, 30]}
+                            unit={unit}
+                            min={0}
+                            max={1000000}
+                            clear={0}
+                            hint="Com 0, o tamanho segue o arraste."
+                            value={options.range}
+                            set={(range) => onChange({ range })}
+                        />
+                    )}
+                    {mode === "beam" && (
+                        <PresetField
+                            label="Largura"
+                            presets={metric ? [1, 2, 3] : [5, 10, 15]}
+                            unit={unit}
+                            min={0.01}
+                            max={1000000}
+                            value={options.width}
+                            set={(width) => onChange({ width })}
+                        />
+                    )}
+                </WindowSection>
             )}
-            {(options.mode === "cone" || options.mode === "radius") && (
-                <div className="flex flex-wrap items-center gap-2">
-                    <span className="text-muted-foreground">Alcance ({unit})</span>
-                    {reachPresets.map((reach) => (
-                        <Button
-                            key={reach}
-                            size="sm"
-                            variant={options.range === reach ? "default" : "ghost"}
-                            onClick={() => onChange({ range: options.range === reach ? 0 : reach })}
-                        >
-                            {reach} {unit}
-                        </Button>
-                    ))}
-                    <Input
-                        aria-label={`Alcance personalizado em ${unit}`}
-                        type="number"
-                        className="h-7 w-20"
-                        min={0}
-                        max={1000000}
-                        step="any"
-                        value={options.range}
-                        onChange={(e) => {
-                            const v = numeric(e.target.value, 0, 1000000)
-                            if (v !== undefined) onChange({ range: v })
-                        }}
+            {snap && <SnapOptions {...snap} />}
+            {onPin && (
+                <WindowSection title="Resultado" Icon={Pin}>
+                    <SwitchRow
+                        label="Manter como desenho"
+                        hint="A medição continua no mapa depois de soltar."
+                        value={!!pinned}
+                        set={onPin}
                     />
-                    <span className="text-muted-foreground">0 = pelo arraste</span>
-                </div>
+                </WindowSection>
             )}
-            {options.mode === "beam" && (
-                <div className="flex flex-wrap items-center gap-2">
-                    <span className="text-muted-foreground">Largura ({unit})</span>
-                    {widthPresets.map((width) => (
-                        <Button
-                            key={width}
-                            size="sm"
-                            variant={options.width === width ? "default" : "ghost"}
-                            onClick={() => onChange({ width })}
-                        >
-                            {width} {unit}
-                        </Button>
-                    ))}
-                    <Input
-                        aria-label={`Largura personalizada em ${unit}`}
-                        type="number"
-                        className="h-7 w-20"
-                        min={0.01}
-                        max={1000000}
-                        step="any"
-                        value={options.width}
-                        onChange={(e) => {
-                            const v = numeric(e.target.value, 0.01, 1000000)
-                            if (v !== undefined) onChange({ width: v })
-                        }}
-                    />
-                </div>
-            )}
-        </section>
+        </ToolPanel>
     )
 }

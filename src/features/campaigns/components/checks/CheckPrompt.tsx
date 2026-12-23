@@ -1,6 +1,7 @@
 import { useContext, useEffect, useState, type ReactNode } from "react"
 import { AnimatePresence, motion } from "framer-motion"
-import { Ban, ChevronDown, ChevronUp, Dices, EyeOff, Lock, X } from "lucide-react"
+import { Ban, Check, ChevronDown, ChevronUp, Dices, EyeOff, Lock, X } from "lucide-react"
+import { WindowMotion } from "@/components/motion/window-motion"
 import { Button } from "@/components/ui/opex/button"
 import { CheckModifierChips } from "@/features/campaign-shared/components/check-modifiers"
 import { audience, checkParts, modeLabels } from "../../checks/presentation"
@@ -44,6 +45,7 @@ export function CheckPrompt({ campaign }: { campaign: Campaign }) {
     }
     if (!checks || !shown.length) return null
     return (
+        <WindowMotion>
         <section
             aria-label="Testes pedidos pelo mestre"
             className="pointer-events-auto [html[data-table-compact]_&]:max-w-[calc(100%_-_4.5rem)] absolute bottom-[calc(var(--dice-space,4rem)_+_0.5rem)] left-[var(--toolbar-space,4rem)] z-20 flex max-h-[min(24rem,45%)] w-80 max-w-[calc(100%_-_var(--toolbar-space,4rem)_-_0.5rem)] flex-col overflow-hidden rounded-2xl border border-amber-300/50 bg-slate-950/90 text-sm text-white shadow-xl backdrop-blur-xl xl:bottom-4"
@@ -51,10 +53,10 @@ export function CheckPrompt({ campaign }: { campaign: Campaign }) {
             <button
                 type="button"
                 aria-expanded={!folded}
-                className="flex items-center gap-2 px-3 py-2 text-left font-semibold hover:bg-white/5"
+                className="flex min-h-11 shrink-0 items-center gap-2 px-3 py-2 text-left font-semibold outline-none hover:bg-white/5 focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
                 onClick={() => fold(!folded)}
             >
-                <Dices className="size-4 text-amber-300" aria-hidden />
+                <Dices className="size-4 shrink-0 text-amber-300" aria-hidden />
                 <span role="status" className="grow">
                     {pending.length ? `${pending.length === 1 ? "1 teste pedido" : `${pending.length} testes pedidos`}` : "Testes"}
                 </span>
@@ -80,6 +82,7 @@ export function CheckPrompt({ campaign }: { campaign: Campaign }) {
                 </div>
             )}
         </section>
+        </WindowMotion>
     )
 }
 
@@ -97,7 +100,7 @@ function CheckCard({ check, target, busy, disabled, roll, close }: CardProps) {
                     <span className="text-xs text-white/60">{target.name}</span>
                 </div>
                 {status !== "pending" && (
-                    <Button size="icon" variant="ghost" className="size-7" aria-label={`Fechar ${title}`} disabled={disabled && isBlind(check, target)} onClick={close}>
+                    <Button size="icon" variant="ghost" className="size-8 shrink-0" aria-label={`Fechar ${title}`} disabled={disabled && isBlind(check, target)} onClick={close}>
                         <X />
                     </Button>
                 )}
@@ -130,7 +133,7 @@ function CheckCard({ check, target, busy, disabled, roll, close }: CardProps) {
                     <Ban className="size-3.5" aria-hidden /> Teste cancelado.
                 </p>
             )}
-            {status === "done" && (result ? <CheckOutcome target={target} rolling={rolling} /> : <p className="text-xs">Resultado enviado ao mestre.</p>)}
+            {status === "done" && (result ? <CheckOutcome target={target} rolling={rolling} /> : <p className="flex items-center gap-1 text-xs"><Check className="size-3.5 text-emerald-300" aria-hidden /> Resultado enviado ao mestre.</p>)}
         </article>
     )
 }

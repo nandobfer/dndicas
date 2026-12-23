@@ -74,12 +74,13 @@ async function realTiles() {
     const assets: { rasterPreview: typeof rasterPreview; encodePreview: typeof encodePreview } = await vi.importActual(
         "@/features/campaigns/server/vision-assets",
     )
-    const image = { data: Buffer.alloc(256 * 256 * 3, 255), info: { width: 256, height: 256, channels: 3 } }
+    const { visionPool } = await vi.importActual<typeof import("@/features/campaigns/server/vision-pool")>("@/features/campaigns/server/vision-pool")
+    const poolRoom = visionPool().register()
     preview.mockImplementation((view, lights, _keys, _metrics, frame, known) => {
         const keys = view === playerView ? ["0:0"] : []
-        return assets.rasterPreview(image as never, view, lights, keys, undefined, frame as Lights[] | undefined, known as never)
+        return assets.rasterPreview(poolRoom, { width: 256, height: 256 }, view, lights, keys, undefined, frame as Lights[] | undefined, known as never)
     })
-    encode.mockImplementation((raster) => assets.encodePreview(image as never, raster as never))
+    encode.mockImplementation((raster) => assets.encodePreview(poolRoom, raster as never))
     return () => {
         preview.mockImplementation(async (_view, lights) => ({ origins: lights.map((l) => l.origin.x) }))
         encode.mockImplementation(async (raster) => raster.parts)
@@ -96,6 +97,8 @@ vi.mock("@/features/campaigns/server/checks", () => checks)
 const acting = vi.hoisted(() => vi.fn(async (_: unknown, a: { owner: boolean }, token?: string): Promise<string> => (token ? "Lobo" : a.owner ? "mestre" : "Lia")))
 const sound = vi.hoisted(() => ({ commitSound: vi.fn(), readSound: vi.fn() }))
 vi.mock("@/features/campaigns/server/sound/state", () => sound)
+const playback = vi.hoisted(() => ({ commitPlayback: vi.fn(), readPlayback: vi.fn(), playbackListeners: new Set<(notice: object) => void>() }))
+vi.mock("@/features/campaigns/server/map-playback", () => playback)
 const projection = vi.hoisted(() => ({ sequence: 1 }))
 vi.mock("@/features/campaigns/server/combat-dto", async (importOriginal) => {
     const original: object = await importOriginal()
@@ -331,6 +334,27 @@ it("som: o mestre comanda durante a troca de perspectiva e uma leitura lenta do 
     } finally {
         gate.resolve()
     }
+})
+const playbacks = (peer: string) => send.mock.calls.filter(([id, m]) => id === peer && String(m.type).startsWith("playback-")).map(([, m]) => m)
+it("vídeo do mapa: a entrada recebe o estado, o aviso fica na própria cena e o comando responde a quem pediu", async () => {
+    const state = { sceneId: scope.sceneId, revision: 1 }
+    playback.readPlayback.mockResolvedValue(state)
+    await joined()
+    await vi.waitFor(() => expect(playbacks("2")).toEqual([{ type: "playback-state", state }]))
+    for (const play of playback.playbackListeners) {
+        play({ campaignId: scope.id, state: { ...state, sceneId: "f".repeat(24), revision: 9 } })
+        play({ campaignId: scope.id, state: { ...state, revision: 2 } })
+    }
+    await vi.waitFor(() => expect(playbacks("2")).toHaveLength(2))
+    expect(playbacks("2")[1].state.revision).toBe(2)
+    const operation = crypto.randomUUID(),
+        cmd = { action: "pause" }
+    playback.commitPlayback.mockResolvedValueOnce({ state: { ...state, revision: 3 } })
+    message("1", { type: "playback", operation, sceneId: "a".repeat(24), revision: 2, cmd })
+    await vi.waitFor(() => expect(playbacks("1").at(-1).operation).toBe(operation))
+    playback.readPlayback.mockReset()
+    close()
+    expect(playback.playbackListeners.size).toBe(0)
 })
 async function torchRoom(mode: "pair" | "dark" | "group" | "hidden" | "both") {
     torches = mode

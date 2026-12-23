@@ -25,6 +25,7 @@ function context() {
         translate: vi.fn(),
         setTransform: vi.fn(),
         fillRect: vi.fn(),
+        clearRect: vi.fn(),
         drawImage: vi.fn(),
     }
 }

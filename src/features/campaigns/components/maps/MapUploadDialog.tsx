@@ -1,11 +1,12 @@
-import { useEffect, useState } from "react"
+import { useEffect, useRef, useState } from "react"
 import { CampaignFormDialog } from "@/features/campaign-shared/components/CampaignFormDialog"
 import { Input } from "@/components/ui/opex/input"
 import { Button } from "@/components/ui/opex/button"
+import { Slider } from "@/components/ui/opex/slider"
 import { Checkbox } from "@/core/ui/checkbox"
 import { randomId } from "@/lib/random-id"
-import { maxBytes, type MapItem, type Dimensions } from "../../maps/schema"
-import type { SaveMap } from "../../hooks/useCampaignMaps"
+import { maxBytes, VIDEO_HINT, VIDEO_LIMITS, VIDEO_TYPES, type MapItem, type Dimensions } from "../../maps/schema"
+import { isVideo, type SaveMap } from "../../hooks/useCampaignMaps"
 export function MapUploadDialog({
     map,
     save,
@@ -28,7 +29,15 @@ export function MapUploadDialog({
         [name, rename] = useState(map?.name ?? ""),
         [error, fail] = useState(""),
         [operation, reset] = useState(randomId),
-        [progress, update] = useState(0)
+        [progress, update] = useState(0),
+        [duration, last] = useState(0),
+        [poster, pick] = useState(0)
+    const clip = useRef<HTMLVideoElement>(null),
+        moving = isVideo(file)
+    // Sem `seeked` na abertura, alguns navegadores mostram um quadro preto.
+    useEffect(() => {
+        if (clip.current && duration) clip.current.currentTime = Math.min(poster, duration - 1) / 1000
+    }, [poster, duration])
     useEffect(() => {
         if (url) return () => URL.revokeObjectURL(url)
     }, [url])
@@ -40,8 +49,11 @@ export function MapUploadDialog({
         fail("")
         set(undefined)
         reset(randomId())
-        if (!["image/jpeg", "image/png", "image/webp"].includes(f.type) || f.size > maxBytes || !f.size)
-            return fail("Escolha PNG, JPEG ou WebP de até 32 MiB.")
+        last(0)
+        pick(0)
+        if (isVideo(f) ? f.size > VIDEO_LIMITS.bytes : !["image/jpeg", "image/png", "image/webp"].includes(f.type) || f.size > maxBytes)
+            return fail(`Escolha PNG, JPEG ou WebP de até 32 MiB, ou ${VIDEO_HINT}`)
+        if (!f.size) return fail("O arquivo está vazio.")
         set(f)
         preview(URL.createObjectURL(f))
         if (!map) rename(f.name.replace(/\.[^.]+$/, "").slice(0, 120))
@@ -49,8 +61,8 @@ export function MapUploadDialog({
     return (
         <CampaignFormDialog
             open
-            title={map ? "Substituir imagem" : "Enviar mapa"}
-            description="PNG, JPEG ou WebP estático · até 32 MiB, 8.192 px por lado e 32 MP."
+            title={map ? "Substituir arquivo do mapa" : "Enviar mapa"}
+            description={`Imagem PNG, JPEG ou WebP de até 32 MiB, 8.192 px por lado e 32 MP. Vídeo ${VIDEO_HINT} O áudio é removido.`}
             onOpenChange={() => {
                 if (!busy) close()
             }}
@@ -59,7 +71,7 @@ export function MapUploadDialog({
                 if (!file || busy || !dim || !name.trim()) return
                 fail("")
                 update(0)
-                void save({ map, action: map ? "replace" : "create", operation, name, file, reuse: compatible && reuse, progress: update })
+                void save({ map, action: map ? "replace" : "create", operation, name, file, reuse: compatible && reuse, poster, progress: update })
                     .then(done)
                     .catch((err) => fail(err.message))
             }}
@@ -69,7 +81,7 @@ export function MapUploadDialog({
                     {map && (
                         <figure className="w-1/2 text-xs">
                             {/* eslint-disable-next-line @next/next/no-img-element -- A miniatura exige a sessão do mestre. */}
-                            <img className="h-32 w-full object-contain" src={map.thumbnail} alt="Imagem atual" />
+                            <img className="h-32 w-full object-contain" src={map.thumbnail} alt="Mapa atual" />
                             Atual · {map.width} × {map.height}
                         </figure>
                     )}
@@ -85,13 +97,38 @@ export function MapUploadDialog({
                             aria-label="Arquivo do mapa"
                             className="sr-only"
                             type="file"
-                            accept="image/png,image/jpeg,image/webp"
+                            accept={["image/png", "image/jpeg", "image/webp", ...VIDEO_TYPES].join(",")}
                             onChange={(e) => {
                                 choose(e.target.files?.[0])
                                 e.target.value = ""
                             }}
                         />
-                        {url && (
+                        {url && moving && (
+                            <video
+                                key={url}
+                                ref={clip}
+                                className="max-h-32 object-contain"
+                                src={url}
+                                muted
+                                playsInline
+                                preload="auto"
+                                aria-label="Quadro escolhido do vídeo"
+                                onError={() => fail("Este navegador não conseguiu abrir o vídeo. Use MP4 (H.264) ou WebM (VP8/VP9).")}
+                                onLoadedMetadata={({ currentTarget: v }) => {
+                                    const ms = v.duration * 1000
+                                    if (!v.videoWidth) return fail("Não foi possível abrir o vídeo.")
+                                    if (v.videoWidth > VIDEO_LIMITS.side || v.videoHeight > VIDEO_LIMITS.side)
+                                        return fail(`Resolução acima do limite. Vídeo: ${VIDEO_HINT}`)
+                                    // Alguns WebM não informam a duração: o servidor confere.
+                                    if (Number.isFinite(ms)) {
+                                        if (ms > VIDEO_LIMITS.ms) return fail("O vídeo passa de 5 minutos.")
+                                        last(Math.floor(ms))
+                                    }
+                                    measure({ width: v.videoWidth, height: v.videoHeight })
+                                }}
+                            />
+                        )}
+                        {url && !moving && (
                             // eslint-disable-next-line @next/next/no-img-element -- Prévia local via URL de Blob.
                             <img
                                 key={url}
@@ -111,6 +148,27 @@ export function MapUploadDialog({
                             : "Arraste ou escolha um arquivo"}
                     </label>
                 </div>
+                {moving && duration > 0 && (
+                    <div className="space-y-1 text-sm">
+                        Imagem estática em {(poster / 1000).toLocaleString("pt-BR", { minimumFractionDigits: 1, maximumFractionDigits: 1 })} s
+                        <Slider
+                            aria-label="Instante da imagem estática"
+                            value={poster}
+                            min={0}
+                            max={duration}
+                            step={100}
+                            disabled={busy}
+                            formatValue={(v) => `${(v / 1000).toFixed(1)} segundos`}
+                            onChange={(v) => {
+                                pick(v)
+                                reset(randomId())
+                            }}
+                        />
+                        <p className="text-xs text-muted-foreground">
+                            Aparece quando o vídeo não abre e para quem prefere menos movimento. Também é usada nas miniaturas e na IA.
+                        </p>
+                    </div>
+                )}
                 <label>
                     Nome do mapa
                     <Input
@@ -136,7 +194,7 @@ export function MapUploadDialog({
                             Ajustar grade proporcionalmente
                         </label>
                     ) : (
-                        <p role="alert">A proporção mudou. Recalibre a nova imagem. A versão anterior será preservada.</p>
+                        <p role="alert">A proporção mudou. Recalibre o novo mapa. A versão anterior será preservada.</p>
                     ))}
             </fieldset>
             {error && <p role="alert">{error}</p>}
@@ -146,7 +204,7 @@ export function MapUploadDialog({
                     Cancelar
                 </Button>
                 <Button type="submit" disabled={busy || !dim || !name.trim()}>
-                    {busy ? "Enviando…" : map ? "Confirmar substituição" : "Enviar"}
+                    {busy ? (moving && progress >= 100 ? "Preparando o vídeo…" : "Enviando…") : map ? "Confirmar substituição" : "Enviar"}
                 </Button>
             </div>
         </CampaignFormDialog>

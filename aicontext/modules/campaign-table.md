@@ -6,7 +6,9 @@ Na preparação, [Battlemaps](campaign-battlemaps.md) parte das barreiras privad
 
 O [som da mesa](campaign-sound.md) também vive em `CampaignTable`, fora da cena: fechar a janela ou trocar de cena não o interrompe.
 
-Desde a DND-96 a imagem publicada para jogadores é recortada pelo servidor. Consulte [visão](campaign-vision.md) antes de alterar a entrega do mapa, os caches e o Canvas.
+Desde a DND-107 o arquivo do mapa vai inteiro a todos os participantes, e o navegador aplica a luz. Consulte [visão](campaign-vision.md) antes de alterar a entrega do mapa, os caches e o Canvas.
+
+Uma mesa pode ter vários [andares](campaign-floors.md) publicados ao mesmo tempo. `activeScene` é só o andar inicial: use `requireFloor` para saber de qual cena é um pedido, e inclua a cena nas chaves de cache do cliente.
 
 Desde a DND-97, `commitTable` também registra a [exploração](campaign-exploration.md) após alterações espaciais, dentro da transação. A ação `exploration` tem recuperação por UUID e fica fora da pilha reversível.
 
@@ -38,7 +40,7 @@ Os gestos estão em [ferramentas](campaign-tools.md#toque-dnd-106). Aqui fica a 
 
 - **Formato:** compacto abaixo de 768 px de largura ou 500 px de altura. `useTableLayout` informa `compact`, `side` (deitado, dock na lateral), `touch` (último contato com o dedo) e `large` (alvos de 44 px; não volta atrás na visita). `COMPACT_QUERY` repete as medidas do bloco "mesa" de `globals.css`: mude os dois juntos. Só classes mudam. Não monte outra árvore para o celular: girar o aparelho perderia seleção, câmera e gesto.
 - **`useTableShell`** (só em `CampaignTable`) publica na raiz do documento os atributos `data-table-*` que o CSS lê e os limpa ao sair da mesa.
-- **Dock** (`TableDock`, estado em `table/dock.ts`): Ferramentas, Fichas, Combate, Dados e Chamada, com um painel por vez. `offerDock` anuncia o que existe nesta mesa; o que não foi anunciado não ganha botão. `sheets` e `fight` são as janelas do `CombatProvider`; os demais abrem acima do dock. Painel novo entra em `DockPanel` e usa `data-table-panel`.
+- **Dock** (`TableDock`, estado em `table/dock.ts`): Ferramentas, Fichas, Combate, Dados e Chamada, com um painel por vez. `offerDock` anuncia o que existe nesta mesa; o que não foi anunciado não ganha botão. `sheets` e `fight` são as janelas do `CombatProvider`; os demais abrem acima do dock. Painel novo entra em `DockPanel` e usa `data-table-panel`. O de opções não é escondido pelo CSS: o `ToolPanel` lê o dock e sai com transição, sem desmontar.
 - **Medidas:** `--table-dock`, `--table-below` e `--table-side` guardam o espaço do dock. Elemento fixo novo sobre o mapa usa essas variáveis e `--safe-*`, nunca um número próprio. Os FABs globais sobem acima do dock e somem com painel ou teclado aberto.
 - **Cabeçalho compacto:** voltar, cena, participantes (nome, cor e presença) e **Mais**, que mostra os mesmos controles do desktop. Mantenha os nós `campaign-combat-controls` e `campaign-history-controls`, que recebem portais.
 - **Faixa de modo** (`TableModeBar`): ferramenta ativa, **Livre**, **Múltipla** e só as ações do momento. Aparece no compacto e no toque.
@@ -51,13 +53,15 @@ Os gestos estão em [ferramentas](campaign-tools.md#toque-dnd-106). Aqui fica a 
 
 O cabeçalho do mestre tem **Preparação** ([central](campaign-preparation.md), volta onde parou) e **Cenas** (a mesma janela, direto em Cenas). Se a janela já está aberta ou minimizada, os botões a trazem de volta sem remontar (`attention` no `PreparationWindow`).
 
+As janelas e os painéis da mesa usam as [peças comuns](../use-componentes-ui.md) de `components/window/` (DND-148). O tamanho vem de `size` em `PreparationWindow`; perda de acesso ou reconexão tira a janela da tela sem transição. Veja a [validação](../../docs/campaigns/validacao-dnd-148.md).
+
 Se as revisões divergirem, `active` traz nome da cena, nome e versão do mapa e miniatura da publicação em separado dos itens em preparação. O editor registra a confirmação de descarte na janela pai durante toda a montagem, inclusive minimizado. Mantenha estáveis as referências de `initialPosition` para preservar a posição após arraste.
 
 `GET /api/campaigns/[id]/scenes` devolve a biblioteca privada, versão da mesa e referência da ativa. `GET /scenes/:sceneId` detalha a preparação. POST na coleção e PATCH no item recebem `{name,mapId,mapVersionId}`. Uma associação nova exige a versão vigente de mapa ativo, calibrado e com arquivo pronto. `POST /:sceneId/duplicate` preserva a versão fixada, inclusive de recurso arquivado. `POST /:sceneId/activate` publica a revisão selecionada. DELETE no item também limpa a publicação se ativa.
 
 Envie UUID em `X-Operation`, revisão do item em `If-Match` e `X-Table-Version` na ativação e exclusão. `X-Revision` retorna a revisão da cena. Conflito 409 exige revisão humana do rascunho. `campaign_scene_operations` registra a combinação campanha/operação e o resultado, inclusive de exclusão. A transação escreve `campaign.revision` para serializar com as demais mutações. Auditoria e notificações acontecem após a confirmação.
 
-`campaign_scenes` guarda as preparações. A mesa lê a cópia em `campaign.table.activeScene`, com `version` crescente; campo ausente equivale à mesa vazia v0. `GET /table` expõe por lista permitida o nome, id da cena, grade, dimensões, URL e `imageRevision` (versão pública da última troca de imagem ou cena). `GET /table/image/:version` verifica a versão atual e o vínculo antes e depois de abrir o objeto. Não repasse IDs da biblioteca, chaves de storage ou dados de preparação a jogadores.
+`campaign_scenes` guarda as preparações. A mesa lê a cópia em `campaign.table` (`activeScene` e, num lugar com vários andares, `floors[]`), com `version` crescente; campo ausente equivale à mesa vazia v0. `GET /table` expõe por lista permitida o nome, id da cena, grade, dimensões, URL e `imageRevision` (versão pública da última troca de imagem ou cena). `GET /table/image/:version` e `GET /table/video/:version` verificam a versão atual, o andar e o vínculo antes e depois de abrir o objeto. A resposta fica no cache privado do navegador, que confere o acesso a cada uso (`ETag`, 304). Não repasse IDs da biblioteca, chaves de storage ou dados de preparação a jogadores.
 
 ## Sincronização e presença
 

@@ -21,6 +21,7 @@ export const ChecksContext = createContext<ReturnType<typeof useCampaignChecks> 
 export function useCampaignChecks(c: Campaign, room: TableSession | null) {
     const [items, set] = useState<CheckView[]>([]),
         [failed, fail] = useState(false),
+        [loaded, load] = useState(false),
         [attempt, again] = useState(0)
     const latest = useRef(items)
     useEffect(() => {
@@ -55,7 +56,7 @@ export function useCampaignChecks(c: Campaign, room: TableSession | null) {
         if (!connection) return
         const abort = new AbortController()
         let timer: ReturnType<typeof setTimeout> | undefined
-        async function load() {
+        async function fetchChecks() {
             try {
                 // O desfecho pode ter ocorrido durante a queda, e a consulta comum só traz os abertos e os mais recentes.
                 const known = latest.current.filter(isOpen).map((c) => c.id)
@@ -69,6 +70,7 @@ export function useCampaignChecks(c: Campaign, room: TableSession | null) {
                 const gone = new Set([...known, ...unseen].filter((id) => !found.some((c) => c.id === id)))
                 set((prev) => mergeChecks(prev.filter((c) => !gone.has(c.id)), found))
                 fail(false)
+                load(true)
             } catch (error) {
                 if (abort.signal.aborted) return
                 if (denied(error)) return set([])
@@ -76,7 +78,7 @@ export function useCampaignChecks(c: Campaign, room: TableSession | null) {
                 timer = setTimeout(refresh, RETRY_MS)
             }
         }
-        void load()
+        void fetchChecks()
         return () => {
             abort.abort()
             clearTimeout(timer)
@@ -114,6 +116,8 @@ export function useCampaignChecks(c: Campaign, room: TableSession | null) {
     return {
         items,
         failed,
+        /** Ainda não houve nenhuma resposta: a lista vazia não quer dizer que não há pedidos. */
+        loading: !loaded && !failed,
         live,
         refresh,
         /** Operações sem confirmação. A resposta usa o UUID do próprio alvo. */

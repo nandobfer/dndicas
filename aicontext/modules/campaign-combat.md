@@ -2,6 +2,8 @@
 
 `combat-dto` filtra representações e iniciativa pela [visão do membro](campaign-vision.md). Permissões de leitura de ficha continuam independentes.
 
+A luta é da mesa inteira, mesmo com vários [andares](campaign-floors.md): trocar de andar não mexe em iniciativa, PV nem condições. Só o mestre recebe `floor`, o nome do andar de quem está em outro mapa.
+
 Em uma cena publicada, **Fichas** abre as instâncias autorizadas. **Combate** acompanha a montagem e a rodada. O mestre pode adicionar, remover, ordenar por iniciativa ou arrastar e usar as setas. A vez é informativa. As regras vivem em `src/features/campaigns/combat/`.
 
 ## Estado e escrita
@@ -25,6 +27,13 @@ Em uma cena publicada, **Fichas** abre as instâncias autorizadas. **Combate** a
 | Notas do mestre | Só no editor de NPC | Não | Não |
 
 `server/combat-dto.ts` carrega instâncias e tokens em lote. `project` usa somente tokens públicos para terceiros. Acesso previamente concedido à ficha permanece; sem token público a criatura sai da ordem dos jogadores e a rolagem vinculada só é aceita do mestre em segredo ([destinos](campaign-dice.md)). Para a ordem, use iniciativa manual. A vez oculta fica sem destaque público.
+
+## Interface (DND-148)
+
+- `CombatTurnBar` fica fixa no topo da janela: rodada, vez atual e os comandos do encontro. Para o jogador, a vez de um combatente que ele não vê aparece só como a rodada, sem nome, aviso ou "a seguir".
+- `CombatantRow` mostra iniciativa, retrato, PV, CA e estado. **Rolar iniciativa** aparece quando está pendente; o resto fica no menu **Ações de {nome}**. Clicar no nome abre a ficha.
+- Durante o envio, só os comandos esperam (`CommandButton`). Não volte a envolver a janela num `<fieldset disabled>`: a busca perdia o foco a cada comando.
+- Fichas usa a mesma linha. Na ficha aberta pela mesa, `CombatantStateEditor` agrupa pontos de vida, condições, concentração e rolagens.
 
 ## Entrega e recuperação
 

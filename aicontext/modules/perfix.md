@@ -4,6 +4,8 @@ As [sessões gravadas](campaign-recordings.md) usam `campaigns.play` com víncul
 
 O [som da mesa](campaign-sound.md) reutiliza `campaigns.play` com vínculo ativo. Comandos e biblioteca exigem a propriedade da campanha, sem simulação.
 
+Os [andares e passagens](campaign-floors.md) e os [mapas em vídeo](campaign-maps.md#mapas-em-vídeo-dnd-107) também reutilizam `campaigns.play` com vínculo ativo. Lugares, passagens, transferências e reprodução exigem a propriedade da campanha, inclusive diante de `*`.
+
 DND-110: `integrations.hocuspocus.{view,edit,test,logs,explore}` protegem a integração. A mesa usa `campaigns.play` e vínculo ativo. Alterar atribuições ou perfis encerra as salas para forçar nova admissão. Veja [Hocuspocus](hocuspocus.md).
 
 DND-93/94: o catálogo gera `integrations.livekit.{view,edit,test,logs,explore}` sem concessão retroativa. O ensaio exige `view` e `test`. O ingresso pelo lobby ou mesa exige `campaigns.play` e vínculo ativo, inclusive para `*`. A identidade real deve coincidir com a efetiva. Silenciar outro jogador também exige propriedade validada por `requireCampaignOwner`; o curinga não confere esse poder. Alterações de perfis e de usuários disparam revalidação após o commit. Veja [LiveKit](livekit.md).

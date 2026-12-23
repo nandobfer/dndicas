@@ -12,9 +12,11 @@ import type { Point } from "../../maps/geometry"
 import type { HocuspocusProvider } from "@hocuspocus/provider"
 import type { IncomingVisual } from "../../hooks/useToolRealtime"
 import type { DiceEvent } from "../../dice/schema"
+import type { PlaybackEvent, PlaybackRequest, MapPlaybackView } from "../../maps/playback"
 import type { SoundEvent, SoundRequest } from "../../sound/schema"
 import { Assembly, mergeMemory, type Fragment } from "../../vision/reconciliation"
 import { TerrainFrame } from "../../vision/terrain-frame"
+import { decodeMask, type LightMask } from "../../vision/light-mask"
 import { Doc, applyUpdate } from "yjs"
 import { MOVE_BLOCKED, MoveBlocked, isMoveBlockedResponse } from "../../barriers/blocked"
 
@@ -101,8 +103,8 @@ export class TableSession {
     private tiles: Record<string, string> = {}
     private memory?: import("../../exploration/schema").Manifest
     private visibleDrawings: Drawing[] = []
-    /** Prévia de luz: retângulos do mapa com a imagem reduzida, esticada no desenho (sem imagem = escuro). */
-    terrainPreview?: { at: number; parts: { x: number; y: number; w: number; h: number; img?: HTMLImageElement }[] }
+    /** Prévia de luz: retângulos do mapa com a máscara reduzida, esticada no desenho (sem máscara = escuro). */
+    terrainPreview?: { at: number; parts: { x: number; y: number; w: number; h: number; mask?: LightMask }[] }
     private nextTerrain?: TableSession["terrainPreview"]
     private terrainEpoch = 0
     private terrainData = ""
@@ -212,7 +214,7 @@ export class TableSession {
         const prefix = ["campaigns", campaign.me.userId, campaign.id]
         this.base = `/campaigns/${campaign.id}/table`
         this.key = [...prefix, "tokens", "table", sceneId, version]
-        this.drawingKey = [...prefix, "drawings", "table", version]
+        this.drawingKey = [...prefix, "drawings", "table", sceneId, version]
     }
     send(data: unknown) {
         this.provider?.sendStateless(JSON.stringify(data))
@@ -317,13 +319,38 @@ export class TableSession {
             this.send({ type: "sound", ...request })
         })
     }
+    /** Reprodução do mapa em vídeo deste andar. O último estado fica guardado para quem monta depois. */
+    playback?: (state: MapPlaybackView) => void
+    playbackState?: { state: MapPlaybackView; at: number }
+    private playbackPending = new Map<string, (reply?: Extract<PlaybackEvent, { operation: string }>) => void>()
+    /** Sem resposta (`undefined`), quem chamou repete o mesmo UUID por HTTP. */
+    playbackCommand(request: PlaybackRequest) {
+        return new Promise<Extract<PlaybackEvent, { operation: string }> | undefined>((resolve) => {
+            if (!this.ready) return resolve(undefined)
+            const timer = setTimeout(() => finish(), 5000)
+            const finish = (reply?: Extract<PlaybackEvent, { operation: string }>) => {
+                clearTimeout(timer)
+                this.playbackPending.delete(request.operation)
+                resolve(reply)
+            }
+            this.playbackPending.set(request.operation, finish)
+            this.send({ type: "playback", ...request })
+        })
+    }
     media?: (event:import('../../media/schema').Presentation)=>void
-    receive(m: Message | DiceEvent | SoundEvent | import('../../media/schema').Presentation | { type: "roster"; members: Message["members"]; diceSince: number }) {
+    receive(m: Message | DiceEvent | SoundEvent | PlaybackEvent | import('../../media/schema').Presentation | { type: "roster"; members: Message["members"]; diceSince: number }) {
         if(m.type==='media-present'){if(this.ready&&!this.observing&&'presentationId' in m)this.media?.(m);return}
         if (m.type.startsWith("sound-")) {
             const event = m as SoundEvent
             if (event.type === "sound-state" || event.type === "sound-effect") this.sound?.(event)
             else this.soundPending.get(event.operation)?.(event)
+            return
+        }
+        if (m.type.startsWith("playback-")) {
+            const event = m as PlaybackEvent
+            if (event.type !== "playback-state") return this.playbackPending.get(event.operation)?.(event)
+            this.playbackState = { state: event.state, at: Date.now() }
+            this.playback?.(event.state)
             return
         }
         if (m.type.startsWith("combat-")) {
@@ -354,10 +381,7 @@ export class TableSession {
             void Promise.all(
                 tiles.map(async ({ r: [x, y, w, h], d }) => {
                     if (!d) return { x, y, w, h }
-                    const img = new Image()
-                    img.src = "data:image/webp;base64," + d
-                    await img.decode()
-                    return { x, y, w, h, img }
+                    return { x, y, w, h, mask: await decodeMask(d) }
                 }),
             )
                 .then((parts) => {
@@ -670,6 +694,7 @@ export class TableSession {
                                 "X-Operation": operation,
                                 "If-Match": this.version,
                                 "X-Access-Version": this.campaign.accessVersion,
+                                "X-Scene": this.sceneId,
                             },
                         },
                     )
@@ -712,7 +737,8 @@ export class TableSession {
         this.visual?.()
         this.paint?.()
         for (const fn of this.pending.values()) fn(undefined)
-        for (const fn of [...this.soundPending.values()]) fn()
+        for (const fn of [...this.soundPending.values(), ...this.playbackPending.values()]) fn()
+        this.playbackState = undefined
     }
     /** Página oculta: o gesto termina sem gravar, o cursor sai da tela dos outros e nada antigo fica para a volta. */
     private suspend() {
@@ -770,6 +796,8 @@ export class TableSession {
                     // antes de conservar uma projeção durante a reconexão.
                     void this.client.invalidateQueries({ queryKey: this.key })
                     void this.client.invalidateQueries({ queryKey: this.drawingKey })
+                    // A sala também encerra quem mudou de andar: a mesa informa a cena atual.
+                    void this.client.invalidateQueries({ queryKey: ["campaigns", this.campaign.me.userId, this.campaign.id, "table"] })
                     void this.client.invalidateQueries({ queryKey: ["campaigns", this.campaign.me.userId, this.campaign.id, "rolls"] })
                 }
                 this.disconnect()

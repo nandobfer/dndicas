@@ -113,7 +113,8 @@ export function NpcsSkeleton({ withToolbar = false, rows = 3 }: { withToolbar?: 
 
 export const MAPS_GRID = "grid gap-4 sm:grid-cols-2 xl:grid-cols-3 2xl:grid-cols-4"
 export const SCENES_GRID = "grid grid-cols-[repeat(auto-fill,minmax(min(100%,15rem),1fr))] gap-4"
-export const LIBRARY_GRID = "grid grid-cols-2 gap-3 sm:grid-cols-3 xl:grid-cols-4"
+/** Mede a biblioteca, não a tela: ela também abre numa janela da mesa. */
+export const LIBRARY_GRID = "grid grid-cols-2 gap-3 @md:grid-cols-3 @4xl:grid-cols-4"
 
 export function MapsSkeleton({ withToolbar = false, cards = 4 }: { withToolbar?: boolean; cards?: number }) {
     return (
@@ -191,6 +192,7 @@ export function JobsSkeleton({ rows = 3 }: { rows?: number }) {
 
 export function LibrarySkeleton({ withToolbar = false, label = "Carregando biblioteca" }: { withToolbar?: boolean; label?: string }) {
     return (
+        <div className="@container">
         <PreparationLoading label={label}>
             {withToolbar && (
                 <>
@@ -209,6 +211,7 @@ export function LibrarySkeleton({ withToolbar = false, label = "Carregando bibli
             )}
             <LibraryGridSkeleton />
         </PreparationLoading>
+        </div>
     )
 }
 

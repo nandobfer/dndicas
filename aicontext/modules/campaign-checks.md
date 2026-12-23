@@ -28,7 +28,7 @@ Entrada: `check-open`, `check-cancel`, `check-roll`, `check-dismiss`. Saída: `c
 
 ## Interface
 
-- `CheckPanel` + `CheckRequestForm`: botão **Testes** ao lado de Fichas e Combate, só para o mestre, com o total de pendentes. O cancelamento em lote informa quantos testes serão cancelados e quantos resultados serão mantidos.
+- `CheckPanel`: botão **Testes** ao lado de Fichas e Combate, só para o mestre, com o total de pendentes. Duas abas (DND-148): **Novo teste** (`CheckRequestForm`) e **Em andamento** (`CheckProgress`). O formulário fica montado ao trocar de aba; pedido aceito leva a **Em andamento**, pedido recusado mantém tudo preenchido. O cancelamento em lote informa quantos testes serão cancelados e quantos resultados serão mantidos.
 - `CheckPrompt`: cards do jogador no canto do mapa, recolhíveis. Pedidos encerrados antes da entrada não reaparecem; o resultado fica no histórico. A exceção é o teste às cegas respondido: como não aparece no histórico do jogador, "Resultado enviado ao mestre" volta após recarregar, até a pessoa fechar. O fechamento (`dismissCheck`) grava `dismissedAt` no alvo, no servidor: vale para todas as abas e aparelhos, e fechar cartões diferentes ao mesmo tempo não desfaz nenhum. Só o jogador do alvo recebe `dismissed`.
 - `CheckModifierChips` (`campaign-shared/components/check-modifiers.tsx`) é compartilhado com o `GameCheckCard` do [Maddox](maddox.md).
 

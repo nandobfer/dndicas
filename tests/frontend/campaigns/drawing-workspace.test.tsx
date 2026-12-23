@@ -33,6 +33,7 @@ it("permite consultar a anotação alheia sem controles de alteração", () => {
             ]}
             selectedId="a"
             memberId="q"
+            unit="m"
             owner={false}
             members={[]}
             disabled={false}

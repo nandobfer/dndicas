@@ -80,6 +80,13 @@ export async function removeMember(requestId: string, userId: string, memberId?:
         await items().updateMany({ campaignId: id, "visibility.memberIds": gone }, { $pull: { "visibility.memberIds": gone }, $inc: { revision: 1 } }, { session })
         await versions().updateMany({ campaignId: id, "items.visibility.memberIds": gone }, { $pull: { "items.$[].visibility.memberIds": gone } } as object, { session })
         await (await import("./exploration")).forget({ campaignId: id, memberId: String(target._id) }, session)
+        const { FloorSeats, Transitions } = await import("../models/floors")
+        await FloorSeats.deleteOne({ campaignId: id, memberId: gone }, { session })
+        await Transitions.updateMany(
+            { campaignId: id, memberId: gone, status: "pending" },
+            { $set: { status: "cancelled", closedBy: userId, closedAt: new Date() } },
+            { session },
+        )
         const filter = { campaignId: id, controllerMemberId: String(target._id) }
         const controls = await Npcs.distinct("_id", filter).session(session)
         await Npcs.updateMany(
@@ -91,7 +98,7 @@ export async function removeMember(requestId: string, userId: string, memberId?:
             },
             { session },
         )
-        await (await import("./exploration")).exploreActive(id, campaign.table?.activeScene, session)
+        await (await import("./exploration")).exploreFloors(campaign, session)
         return { id, userId: target.userId, controls }
     })
     clearTools(revoked.id)

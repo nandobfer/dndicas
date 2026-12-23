@@ -6,6 +6,7 @@ import mongoose from "mongoose"
 import { CampaignModel, MemberModel } from "../models"
 import { focusBody, gestureBody } from "../tools/schema"
 import { missing, requireActiveCampaign, requireCampaignMember } from "./access"
+import { requireFloor, sequenceOf, unchanged, wantedScene } from "./floors/access"
 import { privateHeaders } from "./table"
 import { current, focusCommand, frameSender, notify, publishFocus, reserve, update } from "./tool-realtime"
 
@@ -32,9 +33,9 @@ export const tools = withRoute<{ id: string }>(async ({ req, params }) => {
     const campaignId = String(campaign._id),
         table = campaign.table,
         version = table?.version,
-        sceneId = table?.activeScene?.sceneId,
         accessVersion = campaign.accessVersion
-    if (!sceneId || !version) throw missing()
+    if (!version) throw missing()
+    const { sceneId, grid } = await requireFloor(campaign, member, wantedScene(req))
     const ctx = {
         campaignId,
         version,
@@ -56,7 +57,6 @@ export const tools = withRoute<{ id: string }>(async ({ req, params }) => {
             status: "active" as const,
             accessVersion,
             "table.version": version,
-            "table.activeScene.sceneId": sceneId,
         }
         const authorized = await mongoose.connection.transaction(
             async (session) => {
@@ -77,6 +77,7 @@ export const tools = withRoute<{ id: string }>(async ({ req, params }) => {
                     userId: actor.id,
                     status: "joined",
                 }).session(session)
+                if (recipient) await requireFloor(campaign, member, sceneId, session)
                 return recipient ? sender.userId : null
             },
             { readConcern: { level: "snapshot" } },
@@ -103,10 +104,10 @@ export const tools = withRoute<{ id: string }>(async ({ req, params }) => {
             return reply(null)
         if (member.role !== "owner" || campaign.ownerId !== actor.id) {
             const view = await mongoose.connection.transaction(async (session) =>
-                (await readVision({ campaignId, sceneId }, table!.activeScene!.grid, session))(ctx.memberId),
+                (await readVision({ campaignId, sceneId }, grid, session))(ctx.memberId),
             )
             if (!("point" in latest ? view.sees(latest.point) : visibleVisual(view, latest.visual))) return reply(null)
-            if (!(await CampaignModel.exists({ ...publication, revision: campaign.revision }).read("primary"))) return reply(null)
+            if (!(await unchanged(publication, sceneId, sequenceOf(campaign, sceneId)))) return reply(null)
         }
         return reply(latest)
     }
