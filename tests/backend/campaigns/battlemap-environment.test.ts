@@ -127,7 +127,7 @@ describe("estrada de 15 × 5", () => {
             sent = await reference(board, "3:2")
         expect([width, height]).toEqual([1536, 1024])
         // A grade ocupa 1530 × 510 no meio da imagem.
-        expect(prompt).toContain("de 0.2% a 99.8% da largura e de 25.1% a 74.9% da altura da imagem inteira")
+        expect(prompt).toContain("de 0.195% a 99.805% da largura e de 25.098% a 74.902% da altura da imagem inteira")
         const at = Object.fromEntries(["quadro", "rochedo"].map((name) => [name, placed(prompt, name)]))
         expect(await pixel(sent, at.quadro[0] * width, at.quadro[1] * height)).toEqual([0x8a, 0x5a, 0x2b])
         expect(await pixel(sent, at.rochedo[0] * width, at.rochedo[1] * height)).toEqual([0x77, 0x73, 0x6c])
@@ -154,22 +154,24 @@ describe("estrada de 15 × 5", () => {
             expect([Math.floor((x * width - left) / size), Math.floor((y * height - top) / size)]).toEqual(Object.values(along(i)))
         }
     })
-    it.each([
-        [120, 2],
-        [2, 120],
-    ])("grade de %i × %i: elementos fracionários em lados opostos de uma divisa não caem no mesmo ponto", (columns, rows) => {
-        const wide = columns > rows,
-            { width, height } = dimensions("3:2"),
-            { left, top, size } = frame(columns, rows, { width, height })
-        // Centros a 0,05 célula de cada lado da divisa: pouco mais de um pixel entre os dois.
-        const marks = Array.from({ length: 90 }, (_, i) => i + 1).flatMap((edge) => [edge - 0.05, edge + 0.05].map((center, side) => ({ name: `marco ${edge}${"ab"[side]}`, center, cell: edge - 1 + side })))
-        const board = draft("outdoor", columns, rows, { features: marks.map(({ name, center }) => ({ name, kind: "object", ...(wide ? { x: center - 0.04, y: 0.4 } : { x: 0.4, y: center - 0.04 }), w: 0.08, h: 0.08 })) })
-        const prompt = imagePrompt(board, "3:2")
-        for (const { name, cell: own } of marks) {
-            const [x, y] = placed(prompt, name)
-            expect(Math.floor(wide ? (x * width - left) / size : (y * height - top) / size), name).toBe(own)
-        }
-    })
+    // Distância de cada centro à divisa, em células. 0,0005 é o menor passo que a referência desenha.
+    it.each(([[120, 2], [2, 120], [120, 120]] as const).flatMap(([columns, rows]) => (["3:2", "1:1", "9:16"] as const).flatMap((ratio) => [0.05, 0.006, 0.0005].map((gap) => [columns, rows, ratio, gap] as const))))(
+        "grade de %i × %i em %s: elementos fracionários a %f célula de uma divisa, um de cada lado, não caem no mesmo ponto",
+        (columns, rows, ratio, gap) => {
+            const wide = columns > rows,
+                { width, height } = dimensions(ratio),
+                { left, top, size } = frame(columns, rows, { width, height })
+            // Cada marco encosta na divisa ou quase, sem atravessá-la.
+            const half = gap === 0.006 ? 0.005 : gap
+            const marks = Array.from({ length: 90 }, (_, i) => i + 1).flatMap((edge) => [edge - gap, edge + gap].map((center, side) => ({ name: `marco ${edge}${"ab"[side]}`, center, cell: edge - 1 + side })))
+            const board = draft("outdoor", columns, rows, { features: marks.map(({ name, center }) => ({ name, kind: "object", ...(wide ? { x: center - half, y: 0.4 } : { x: 0.4, y: center - half }), w: 2 * half, h: 2 * half })) })
+            const prompt = imagePrompt(board, ratio)
+            for (const { name, cell: own } of marks) {
+                const [x, y] = placed(prompt, name)
+                expect(Math.floor(wide ? (x * width - left) / size : (y * height - top) / size), name).toBe(own)
+            }
+        },
+    )
     it("recorta o que sai do mapa em vez de perder a planta", () => {
         const cut = draft("outdoor", 15, 5, { solids: [{ name: "celeiro", kind: "celeiro", x: 13.4, y: -2, w: 9, h: 4 }, { name: "longe", kind: "building", x: 40, y: 0, w: 2, h: 2 }], lights: [{ x: 90, y: 1, range: 3, description: "farol" }, { x: 1 }] })
         expect(cut.current.plan?.solids).toEqual([{ name: "celeiro", kind: "building", x: 13, y: 0, w: 2, h: 2 }])
@@ -236,7 +238,7 @@ describe("pedidos à IA", () => {
     it("exterior proíbe salas e paredes de contorno e situa cada elemento", () => {
         const prompt = imagePrompt(draft("outdoor", 14, 10, square), "3:2")
         expect(prompt).toContain("não desenhe salas, interiores, porões")
-        expect(prompt).toContain("quadro de avisos (50% da largura, 35.06% da altura)")
+        expect(prompt).toContain("quadro de avisos (50% da largura, 35.059% da altura)")
     })
     it("interior e subterrâneo continuam pedindo salas conectadas", () => {
         const d = draft("outdoor", 14, 10, square)

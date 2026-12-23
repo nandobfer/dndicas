@@ -2,7 +2,7 @@ import { DEFAULT_ENVIRONMENT, ENVIRONMENT_LABELS, isOpen, type Environment } fro
 import { frame } from "../../battlemaps/geometry"
 import type { Draft, Feature } from "../../battlemaps/schema"
 import type { CampaignRatio } from "@/lib/ai/providers"
-import { dimensions } from "./artwork"
+import { dimensions, drawn, DRAWN_STEP } from "./artwork"
 
 /** Pedidos da planta e da arte conforme o ambiente que o mestre confirmou (DND-154). */
 const environmentOf = (d: Draft): Environment => d.settings.environment ?? DEFAULT_ENVIRONMENT
@@ -33,18 +33,22 @@ export const planFailure = (d: Draft) =>
           : "Não foi possível obter uma planta válida. Confira conexões, dimensões e entradas e tente novamente."
 
 /**
- * Onde fica a faixa que será recortada e cada forma da referência, em porcentagem da imagem inteira que a IA recebe e devolve. Com
- * duas casas decimais, o passo é menor que um pixel: o que a referência mostra separado, como dois elementos fracionários junto à
- * mesma divisa, continua separado no texto.
+ * Onde fica a faixa que será recortada e cada forma da referência, em porcentagem da imagem inteira que a IA recebe e devolve. As
+ * posições saem do retângulo desenhado na referência, com as casas decimais que o menor passo dele exige nesta grade: dois centros
+ * diferentes na referência nunca viram o mesmo ponto no texto.
  */
 function places(d: Draft, ratio: CampaignRatio) {
     const plan = d.current.plan,
         image = dimensions(ratio),
         box = frame(d.settings.columns, d.settings.rows, image),
-        percent = (value: number, total: number) => Math.round((value / total) * 10000) / 100,
+        // O centro soma meia largura ao canto, então anda em meios passos.
+        step = (((DRAWN_STEP / 2) * box.size) / Math.max(image.width, image.height)) * 100,
+        decimals = Math.ceil(-Math.log10(step)),
+        percent = (value: number, total: number) => +((value / total) * 100).toFixed(decimals),
         across = (x: number) => percent(box.left + x * box.size, image.width),
         down = (y: number) => percent(box.top + y * box.size, image.height)
-    const at = ({ name, x, y, w, h }: Pick<Feature, "name" | "x" | "y" | "w" | "h">) => `${name} (${across(x + w / 2)}% da largura, ${down(y + h / 2)}% da altura)`
+    const at = ({ name, x, y, w, h }: Pick<Feature, "name" | "x" | "y" | "w" | "h">) =>
+        `${name} (${across(drawn(x) + drawn(w) / 2)}% da largura, ${down(drawn(y) + drawn(h) / 2)}% da altura)`
     const list = (title: string, items: string[]) => (items.length ? ` ${title}: ${items.join("; ")}.` : "")
     return (
         ` Área do mapa: de ${across(0)}% a ${across(d.settings.columns)}% da largura e de ${down(0)}% a ${down(d.settings.rows)}% da altura da imagem inteira. Só ela será aproveitada: o resto será cortado. Mantenha dentro dela todos os caminhos, elementos e obstáculos, sem ampliar nem deslocar a cena; fora dela, apenas continue o terreno. As posições a seguir são da imagem inteira.` +

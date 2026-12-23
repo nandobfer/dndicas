@@ -22,12 +22,15 @@ export function bestRatio(d: Draft, ratios: CampaignRatio[]) {
     return [...ratios].sort((a, b) => score(a) - score(b))[0]
 }
 const FEATURES: Record<Feature["kind"], string> = { object: "#8a5a2b", vegetation: "#3f6b35", water: "#4f86a8", slope: "#a39a62" }
+/** A referência é desenhada em milésimos de célula. O pedido da arte parte dos mesmos números. */
+export const DRAWN_STEP = 0.001
+export const drawn = (n: number) => +n.toFixed(3)
 /** Terreno até a borda, caminhos, elementos e sólidos: a planta aberta não tem fundo escuro fora das salas. */
 function terrain(d: Draft) {
     const plan = d.current.plan!,
         { columns, rows } = d.settings,
         cell = occupancy(plan, columns, rows),
-        f = (n: number) => +n.toFixed(3)
+        f = drawn
     const blocks: string[] = []
     for (let y = 0; cell && y < rows; y++)
         for (let x = 0; x < columns; x++) {
