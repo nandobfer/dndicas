@@ -1,10 +1,11 @@
 "use client"
 import { createContext, useContext, useState, useEffect, type ReactNode } from "react"
 import { toast } from "sonner"
-import { Mic, Pause, CircleDot } from "lucide-react"
+import { AnimatePresence } from "framer-motion"
+import { Bookmark, CircleDot, Loader2, Mic, Pause, Play, Square } from "lucide-react"
 import { Button } from "@/components/ui/opex/button"
-import { Input } from "@/core/ui/input"
-import { History, WindowBox } from "./History"
+import { CommandButton, TableWindow, TextField, WindowFooter, WindowSection } from "../window"
+import { History } from "./History"
 import type { Campaign } from "../../types"
 import { useCommand, useRecordings } from "../../hooks/useRecordings"
 import { clock, labels, type Current } from "../../recordings/types"
@@ -22,7 +23,6 @@ export function RecordingPanel({ compact = false }: { compact?: boolean }) {
     const { q, c } = ctx
     return q.data ? (
         <Panel
-            key={q.data.value.id ?? "idle"}
             c={c}
             current={q.data.value}
             received={q.data.received}
@@ -52,6 +52,12 @@ export function Panel({
         [at, mark] = useState(0),
         [now, tick] = useState(() => performance.now()),
         { pending, send } = useCommand(c)
+    // Outra gravação começou ou esta terminou: a confirmação em aberto era da anterior. A janela continua aberta.
+    const [shown, change] = useState(r.id)
+    if (shown !== r.id) {
+        change(r.id)
+        show("")
+    }
     useEffect(() => {
         if (!r.since) return
         const t = setInterval(() => tick(performance.now()), 500)
@@ -61,15 +67,16 @@ export function Panel({
         active = status === "recording",
         paused = status === "paused",
         path = "/" + r.id + "/",
+        busy = pending || uncertain,
         close = () => show("")
     const indicator = (
         <span className="inline-flex items-center gap-1.5 text-xs font-semibold tabular-nums">
             {paused ? (
-                <Pause className="size-4 text-amber-400" />
+                <Pause className="size-4 text-amber-400" aria-hidden />
             ) : status ? (
-                <CircleDot className="size-4 text-red-500" />
+                <CircleDot className="size-4 text-red-500" aria-hidden />
             ) : (
-                <Mic className="size-4" />
+                <Mic className="size-4" aria-hidden />
             )}
             {status ? labels[status] : "Gravação da sessão"} {status && clock(r.elapsed + (r.since ? Math.max(0, now - received) : 0))}
             {active && r.waiting && " · Aguardando áudio"}
@@ -77,118 +84,150 @@ export function Panel({
             {uncertain && " · Reconectando…"}
         </span>
     )
-    const contents = (
-        <div className="space-y-2 border-t pt-3 text-sm">
-            {indicator}
-            <p className="text-muted-foreground">
-                {paused
-                    ? "O áudio não está sendo gravado."
-                    : active
-                      ? "Esta sessão está sendo gravada. O mestre registra o áudio dos microfones da chamada."
-                      : status === "pausing" || status === "finalizing"
-                        ? "Aguarde a confirmação da interrupção da captura."
-                        : status
-                          ? "Preparando a captura dos microfones da chamada."
-                          : "O mestre pode registrar o áudio da chamada."}
-            </p>
-            <div className="flex flex-wrap gap-2">
-                {r.owner && (
-                    <fieldset disabled={pending || uncertain} className="flex flex-wrap gap-2">
-                        {!status && (
-                            <Button size="sm" onClick={() => show("Iniciar gravação")}>
-                                Iniciar gravação
-                            </Button>
-                        )}
-                        {active && (
-                            <>
-                                <Button size="sm" onClick={() => send(path + "pause", r.revision)}>
-                                    Pausar
-                                </Button>
-                                <Button
-                                    size="sm"
-                                    variant="outline"
-                                    onClick={() => {
-                                        mark(Math.round(r.now + performance.now() - received))
-                                        name("")
-                                        show("Marcar momento")
-                                    }}
-                                >
-                                    Marcar momento
-                                </Button>
-                            </>
-                        )}
-                        {paused && (
-                            <Button size="sm" onClick={() => send(path + "resume", r.revision)}>
-                                Retomar
-                            </Button>
-                        )}
-                        {status && status !== "finalizing" && (
-                            <Button size="sm" variant="outline" onClick={() => show("Encerrar gravação")}>
-                                Encerrar
-                            </Button>
-                        )}
-                    </fieldset>
-                )}
-                <History campaign={c} />
-            </div>
+    const explanation = (
+        <p className="text-xs text-muted-foreground">
+            {paused
+                ? "O áudio não está sendo gravado."
+                : active
+                  ? "Esta sessão está sendo gravada. O mestre registra o áudio dos microfones da chamada."
+                  : status === "pausing" || status === "finalizing"
+                    ? "Aguarde a confirmação da interrupção da captura."
+                    : status
+                      ? "Preparando a captura dos microfones da chamada."
+                      : "O mestre pode registrar o áudio da chamada."}
+        </p>
+    )
+    const actions = r.owner && (
+        <div className="flex flex-wrap gap-2">
+            {!status && (
+                <CommandButton busy={busy} onClick={() => show("Iniciar gravação")}>
+                    <CircleDot aria-hidden />
+                    Iniciar gravação
+                </CommandButton>
+            )}
+            {active && (
+                <>
+                    <CommandButton busy={busy} onClick={() => send(path + "pause", r.revision)}>
+                        <Pause aria-hidden />
+                        Pausar
+                    </CommandButton>
+                    <CommandButton
+                        busy={busy}
+                        variant="outline"
+                        onClick={() => {
+                            mark(Math.round(r.now + performance.now() - received))
+                            name("")
+                            show("Marcar momento")
+                        }}
+                    >
+                        <Bookmark aria-hidden />
+                        Marcar momento
+                    </CommandButton>
+                </>
+            )}
+            {paused && (
+                <CommandButton busy={busy} onClick={() => send(path + "resume", r.revision)}>
+                    <Play aria-hidden />
+                    Retomar
+                </CommandButton>
+            )}
+            {status && status !== "finalizing" && (
+                <CommandButton busy={busy} variant="outline" onClick={() => show("Encerrar gravação")}>
+                    <Square aria-hidden />
+                    Encerrar
+                </CommandButton>
+            )}
         </div>
     )
     const marker = dialog === "Marcar momento",
         start = dialog === "Iniciar gravação"
+    const confirm = () =>
+        send(start ? "" : path + (marker ? "markers" : "end"), r.revision, marker ? { title, at } : {}, () => {
+            close()
+            if (marker) toast.success("Momento marcado.")
+        })
     return (
         <>
             {compact ? (
                 <>
-                    <Button className="h-auto max-w-full whitespace-normal py-2" size="sm" variant="outline" onClick={() => set(true)}>
+                    <Button
+                        className="h-auto max-w-full whitespace-normal py-2"
+                        size="sm"
+                        variant="outline"
+                        aria-haspopup="dialog"
+                        aria-expanded={open}
+                        onClick={() => set(true)}
+                    >
                         {indicator}
                     </Button>
-                    {open && (
-                        <WindowBox title="Gravação da sessão" close={() => set(false)}>
-                            {contents}
-                        </WindowBox>
-                    )}
+                    <AnimatePresence>
+                        {open && (
+                            <TableWindow key="recording" title="Gravação da sessão" size="recording" close={() => set(false)}>
+                                <WindowSection title="Agora" Icon={Mic}>
+                                    {indicator}
+                                    {explanation}
+                                    {actions}
+                                </WindowSection>
+                                <History campaign={c} />
+                            </TableWindow>
+                        )}
+                    </AnimatePresence>
                 </>
             ) : (
-                contents
+                <div className="space-y-2 border-t pt-3 text-sm">
+                    {indicator}
+                    {explanation}
+                    <div className="flex flex-wrap gap-2">
+                        {actions}
+                        <History campaign={c} />
+                    </div>
+                </div>
             )}
-            {dialog && (
-                <WindowBox title={dialog} close={close}>
-                    <h3 className="font-semibold">
-                        {dialog}
-                        {!marker && "?"}
-                    </h3>
-                    {marker ? (
-                        <Input
-                            aria-label="Título opcional"
-                            placeholder="Título opcional"
-                            maxLength={100}
-                            value={title}
-                            onChange={(e) => name(e.target.value)}
-                        />
-                    ) : (
-                        <p>
-                            {start
-                                ? `Somente o áudio dos microfones será registrado. Todos verão o aviso. Prazo atual: ${r.days} dias após o encerramento.`
-                                : "A chamada continuará normalmente. O áudio será preparado para reprodução."}{" "}
-                            A sessão começa privada para o mestre.
-                        </p>
-                    )}
-                    <Button variant="ghost" onClick={close}>
-                        Cancelar
-                    </Button>
-                    <Button
-                        disabled={pending || uncertain}
-                        onClick={() =>
-                            send(start ? "" : path + (marker ? "markers" : "end"), r.revision, marker ? { title, at } : {}, () => {
-                                close()
-                                if (marker) toast.success("Momento marcado.")
-                            })
-                        }
-                    >
-                        {dialog}
-                    </Button>
-                </WindowBox>
-            )}
+            <AnimatePresence>
+                {dialog && (
+                    <TableWindow key={dialog} front title={dialog} size="confirm" close={close}>
+                        <form
+                            className="flex grow flex-col gap-3"
+                            onSubmit={(e) => {
+                                e.preventDefault()
+                                if (!busy) confirm()
+                            }}
+                        >
+                            <h3 className="font-semibold">
+                                {dialog}
+                                {!marker && "?"}
+                            </h3>
+                            {marker ? (
+                                <TextField
+                                    label="Título opcional"
+                                    hint="Vale o instante em que você abriu esta janela."
+                                    maxLength={100}
+                                    value={title}
+                                    onChange={(e) => name(e.target.value)}
+                                />
+                            ) : (
+                                <p className="text-muted-foreground">
+                                    {start
+                                        ? `Somente o áudio dos microfones será registrado. Todos verão o aviso. Prazo atual: ${r.days} dias após o encerramento.`
+                                        : "A chamada continuará normalmente. O áudio será preparado para reprodução."}{" "}
+                                    A sessão começa privada para o mestre.
+                                </p>
+                            )}
+                            <div className="mt-auto">
+                                <WindowFooter sticky>
+                                    <Button type="button" size="sm" variant="ghost" onClick={close}>
+                                        Cancelar
+                                    </Button>
+                                    <CommandButton type="submit" busy={busy}>
+                                        {pending && <Loader2 className="animate-spin" aria-hidden />}
+                                        {dialog}
+                                    </CommandButton>
+                                </WindowFooter>
+                            </div>
+                        </form>
+                    </TableWindow>
+                )}
+            </AnimatePresence>
         </>
     )
 }

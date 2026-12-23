@@ -75,7 +75,7 @@ export function CombatTurnBar({
                     ))}
             </WindowTop>
             {owner && (
-                <div role="group" aria-label="Comandos do encontro" className="grid gap-2 @sm:grid-cols-2">
+                <div role="group" aria-label="Comandos do encontro" className="grid gap-2 @[19rem]:grid-cols-2 [&_button]:px-2">
                     {running && (
                         <>
                             <CommandButton variant="outline" busy={busy} disabled={view.round === 1} onClick={() => send({ action: "round-" })}>
@@ -89,13 +89,19 @@ export function CombatTurnBar({
                     <CommandButton variant="outline" busy={busy} disabled={!pending} onClick={rollPending}>
                         <Dices aria-hidden /> Rolar pendentes
                     </CommandButton>
-                    <CommandButton variant="outline" busy={busy} onClick={() => send({ action: "sort" })}>
-                        <ArrowDownWideNarrow aria-hidden /> Ordenar por iniciativa
+                    <CommandButton
+                        variant="outline"
+                        busy={busy}
+                        aria-label="Ordenar por iniciativa"
+                        title="Ordenar por iniciativa"
+                        onClick={() => send({ action: "sort" })}
+                    >
+                        <ArrowDownWideNarrow aria-hidden /> Ordenar
                     </CommandButton>
                     <CommandButton
                         variant="ghost"
                         busy={busy}
-                        className="text-destructive hover:bg-destructive/10 hover:text-destructive @sm:col-span-2 @sm:justify-self-end"
+                        className="text-red-300 hover:bg-red-400/10 hover:text-red-200 justify-self-end @[19rem]:col-span-2"
                         onClick={() => confirm(true)}
                     >
                         <Flag aria-hidden /> Encerrar combate

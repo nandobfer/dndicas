@@ -7,25 +7,26 @@ import { TrackList, UploadTrack } from "./CampaignTracks"
 /** Efeitos pontuais: tocam uma vez, por cima da música e do ambiente. */
 export function EffectsPad({ campaign, sound }: { campaign: Campaign; sound: CampaignSoundState }) {
     return (
-        <div className="grid gap-3">
+        <>
             <UploadTrack campaign={campaign} only="efeito" />
             <TrackList
                 campaign={campaign}
                 sound={sound}
                 filter={(track) => track.kind === "efeito"}
-                empty="Nenhum efeito enviado. Envie um trovão, um rugido ou uma porta rangendo."
+                empty={{ icon: Zap, title: "Nenhum efeito enviado", description: "Envie um trovão, um rugido ou uma porta rangendo." }}
                 action={(track) => (
                     <Button
+                        type="button"
                         size="sm"
                         variant="secondary"
                         aria-label={`Disparar ${track.title}`}
                         onClick={() => void sound.command({ action: "effect", trackId: track.id })}
                     >
-                        <Zap />
+                        <Zap aria-hidden />
                         Disparar
                     </Button>
                 )}
             />
-        </div>
+        </>
     )
 }

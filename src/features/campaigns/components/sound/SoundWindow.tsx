@@ -1,25 +1,19 @@
 import { useContext, useState } from "react"
-import { Headphones, Volume2, VolumeX, X } from "lucide-react"
-import { cn } from "@/core/utils"
+import { AnimatePresence } from "framer-motion"
+import { FolderUp, Headphones, Library, Volume2, VolumeX, X, Zap } from "lucide-react"
 import { Button } from "@/components/ui/opex/button"
-import { OptionTabs } from "@/components/ui/opex/option-tabs"
 import type { Campaign } from "../../types"
 import type { TableSession } from "../../table/realtime/session"
 import { channels } from "../../sound/schema"
 import { useCampaignSound, type CampaignSoundState } from "../../hooks/useCampaignSound"
 import { CallContext } from "../call/CampaignCallProvider"
 import { PreparationWindow } from "../table/PreparationWindow"
+import { WindowError, WindowTabs, WindowTop } from "../window"
 import { ChannelControls } from "./ChannelControls"
 import { LibraryBrowser } from "./LibraryBrowser"
 import { CampaignTracks } from "./CampaignTracks"
 import { EffectsPad } from "./EffectsPad"
 import { PersonalVolume } from "./PersonalVolume"
-
-const tabs = [
-    { value: "acervo", label: "Acervo" },
-    { value: "campanha", label: "Da campanha" },
-    { value: "efeitos", label: "Efeitos" },
-] as const
 
 /** Motor e botão do som. O motor vive aqui, na mesa: fechar ou minimizar a janela não interrompe nada. */
 export function CampaignSound({ campaign, room, paused }: { campaign: Campaign; room?: TableSession | null; paused: boolean }) {
@@ -54,57 +48,63 @@ export function CampaignSound({ campaign, room, paused }: { campaign: Campaign; 
                     Ativar som
                 </Button>
             )}
-            {open && (
-                <PreparationWindow compact title="Som da mesa" attention={attention} close={() => show(false)}>
-                    <SoundPanel campaign={campaign} sound={sound} />
-                </PreparationWindow>
-            )}
+            <AnimatePresence>
+                {open && (
+                    <PreparationWindow key="sound" compact title="Som da mesa" attention={attention} close={() => show(false)}>
+                        <SoundPanel campaign={campaign} sound={sound} />
+                    </PreparationWindow>
+                )}
+            </AnimatePresence>
         </>
     )
 }
 
 export function SoundPanel({ campaign, sound }: { campaign: Campaign; sound: CampaignSoundState }) {
     const owner = campaign.me.role === "owner"
-    const [tab, setTab] = useState<(typeof tabs)[number]["value"]>("acervo")
+    const [tab, setTab] = useState<"acervo" | "campanha" | "efeitos">("acervo")
+    const table = (
+        <section aria-label={owner ? "Volume da mesa" : "Tocando na mesa"} className="space-y-2">
+            <h3 className="text-sm font-semibold">{owner ? "Volume da mesa · todos ouvem" : "Tocando na mesa"}</h3>
+            {channels.map((name) => (
+                <ChannelControls key={name} name={name} sound={sound} owner={owner} />
+            ))}
+        </section>
+    )
     return (
-        <div className="grid gap-3 p-3">
+        <div className="@container flex min-w-0 flex-col gap-3">
+            {/* O mestre percorre o acervo com os dois canais à mão; em telas baixas eles rolam junto para sobrar lista. */}
+            {owner ? <WindowTop className="[@media(max-height:639px)]:static">{table}</WindowTop> : table}
             {sound.heard.elsewhere && (
-                <p role="status" className="flex flex-wrap items-center gap-2 rounded-lg border border-amber-400/40 p-2 text-sm">
-                    O som desta mesa está tocando em outra aba.
-                    <Button size="sm" onClick={sound.takeTab}>
+                <p role="status" className="flex flex-wrap items-center gap-2 rounded-xl border border-amber-400/40 bg-amber-400/10 px-3 py-2 text-xs">
+                    <VolumeX className="size-4 shrink-0 text-amber-400" aria-hidden />
+                    <span className="mr-auto min-w-0">O som desta mesa está tocando em outra aba.</span>
+                    <Button type="button" size="sm" onClick={sound.takeTab}>
                         Ouvir nesta aba
                     </Button>
                 </p>
             )}
             {sound.error && (
-                <p role="alert" className="flex items-center gap-2 rounded-lg border border-destructive/50 p-2 text-sm">
-                    <span className="flex-1">{sound.error}</span>
-                    <Button size="icon" variant="ghost" aria-label="Fechar aviso" onClick={sound.dismiss}>
-                        <X />
+                <div className="flex items-start gap-1">
+                    <div className="min-w-0 flex-1">
+                        <WindowError>{sound.error}</WindowError>
+                    </div>
+                    <Button type="button" size="icon" variant="ghost" aria-label="Fechar aviso" onClick={sound.dismiss}>
+                        <X aria-hidden />
                     </Button>
-                </p>
+                </div>
             )}
-            {/* O mestre percorre o acervo com os dois canais à mão; em telas baixas eles rolam junto para sobrar lista. */}
-            <section
-                aria-label={owner ? "Volume da mesa" : "Tocando na mesa"}
-                className={cn(
-                    "grid gap-2",
-                    owner && "z-10 -mx-3 rounded-b-xl bg-background px-3 py-2 [@media(min-height:640px)]:sticky [@media(min-height:640px)]:-top-4",
-                )}
-            >
-                <h3 className="text-sm font-semibold">{owner ? "Volume da mesa · todos ouvem" : "Tocando na mesa"}</h3>
-                {channels.map((name) => (
-                    <ChannelControls key={name} name={name} sound={sound} owner={owner} />
-                ))}
-            </section>
             <PersonalVolume value={sound.personal} change={sound.adjust} folded={owner} />
             {owner && (
-                <>
-                    <OptionTabs aria-label="Biblioteca de som" options={tabs} value={tab} onChange={setTab} />
-                    {tab === "acervo" && <LibraryBrowser sound={sound} />}
-                    {tab === "campanha" && <CampaignTracks campaign={campaign} sound={sound} />}
-                    {tab === "efeitos" && <EffectsPad campaign={campaign} sound={sound} />}
-                </>
+                <WindowTabs
+                    label="Biblioteca de som"
+                    active={tab}
+                    onSelect={setTab}
+                    tabs={[
+                        { id: "acervo", label: "Acervo", Icon: Library, content: <LibraryBrowser sound={sound} /> },
+                        { id: "campanha", label: "Da campanha", Icon: FolderUp, content: <CampaignTracks campaign={campaign} sound={sound} /> },
+                        { id: "efeitos", label: "Efeitos", Icon: Zap, content: <EffectsPad campaign={campaign} sound={sound} /> },
+                    ]}
+                />
             )}
         </div>
     )

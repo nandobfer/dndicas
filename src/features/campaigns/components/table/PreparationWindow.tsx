@@ -4,6 +4,7 @@ import { useIsPresent } from "framer-motion"
 import { GlassWindow } from "@/components/ui/glass-window"
 import { Button } from "@/components/ui/opex/button"
 import { useCompactWindows } from "../../hooks/useTableShell"
+import { useOpenerFocus } from "../window/TableWindow"
 import { reveal, soundFront, useCoverable, useCovered, useWindowLayer } from "./window-layer"
 
 // Constantes de módulo: o `GlassWindow` reposiciona a janela quando a referência da posição muda.
@@ -74,14 +75,7 @@ export function PreparationWindow({
             soundFront.set(false)
         }
     }, [visible, compact, attention])
-    // Quem fecha a janela de dentro dela volta ao controle que a abriu, em vez de perder o foco para a página.
-    const opener = useRef<Element | null>(null)
-    useEffect(() => {
-        opener.current ??= document.activeElement
-        const el = root.current
-        if (leaving && el?.contains(document.activeElement) && opener.current instanceof HTMLElement)
-            opener.current.focus({ preventScroll: true })
-    }, [leaving])
+    useOpenerFocus(root, leaving)
     useCoverable(root, title, present && !compact, mini, () => minimize(false))
     return createPortal(
         <>

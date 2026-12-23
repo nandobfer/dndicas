@@ -1,5 +1,5 @@
 import { useState, type ReactNode } from "react"
-import { Play } from "lucide-react"
+import { AudioLines, Music2, Play, SearchX, Trees, Zap } from "lucide-react"
 import { Button } from "@/components/ui/opex/button"
 import { OptionTabs } from "@/components/ui/opex/option-tabs"
 import { SearchInput } from "@/components/ui/search-input"
@@ -8,7 +8,9 @@ import { categories, channels, factoryTracks, kindLabels, type Channel, type Tra
 import { filtering, noFilter, searchTracks, type SoundFilter } from "../../sound/search"
 import { clock } from "../../sound/playback"
 import type { CampaignSoundState } from "../../hooks/useCampaignSound"
+import { WindowState } from "../window"
 
+const kindIcons = { musica: Music2, ambiente: Trees, efeito: Zap }
 const kindOptions = [
     { value: "all", label: "Todos" },
     { value: "musica", label: "Música" },
@@ -16,29 +18,36 @@ const kindOptions = [
 ] as const
 
 export function TrackRow({ track, playing, children }: { track: Track; playing?: boolean; children: ReactNode }) {
+    const Icon = playing ? AudioLines : kindIcons[track.kind]
     return (
-        <li className={`flex items-center gap-2 rounded-lg border p-2 ${playing ? "border-primary/60 bg-primary/10" : "border-white/10"}`}>
+        <div
+            data-playing={playing || undefined}
+            className="flex items-center gap-2 rounded-xl border border-white/10 bg-white/5 p-2 transition-colors data-playing:border-primary data-playing:bg-primary/15"
+        >
+            <Icon className={`size-4 shrink-0 ${playing ? "text-primary" : "text-muted-foreground"}`} aria-hidden />
             <div className="min-w-0 flex-1">
                 <p className="truncate text-sm font-medium" title={track.title}>
                     {track.title}
                 </p>
                 <p className="truncate text-xs text-muted-foreground">
-                    {[kindLabels[track.kind], track.scene, clock(track.durationMs), playing && "na mesa"].filter(Boolean).join(" · ")}
+                    {[kindLabels[track.kind], track.scene, clock(track.durationMs)].filter(Boolean).join(" · ")}
                 </p>
+                {playing && <p className="text-xs font-semibold text-primary">Na mesa agora</p>}
             </div>
             {children}
-        </li>
+        </div>
     )
 }
 export function PlayButton({ track, sound }: { track: Track; sound: CampaignSoundState }) {
     return (
         <Button
+            type="button"
             size="sm"
             variant="secondary"
             aria-label={`Tocar ${track.title} em ${kindLabels[track.kind]}`}
             onClick={() => void sound.command({ action: "play", channel: track.kind as Channel, trackId: track.id })}
         >
-            <Play />
+            <Play aria-hidden />
             Tocar
         </Button>
     )
@@ -54,7 +63,7 @@ export function LibraryBrowser({ sound }: { sound: CampaignSoundState }) {
         .map((category) => ({ category, tracks: found.filter((track) => track.category === category) }))
         .filter((group) => group.tracks.length)
     return (
-        <div className="grid gap-3">
+        <>
             {/* O campo guarda o texto digitado e o devolveria ao limpar por fora: limpar monta um campo novo. */}
             <SearchInput
                 key={cleared}
@@ -64,51 +73,56 @@ export function LibraryBrowser({ sound }: { sound: CampaignSoundState }) {
                 value={filter.query}
                 onChange={(query) => set((current) => ({ ...current, query }))}
             />
-            <OptionTabs
-                aria-label="Tipo"
-                size="xs"
-                options={kindOptions}
-                value={filter.kind === "efeito" ? "all" : filter.kind}
-                onChange={(kind) => set((current) => ({ ...current, kind }))}
-            />
-            <Select value={filter.category} onValueChange={(category) => set((current) => ({ ...current, category }))}>
-                <SelectTrigger aria-label="Categoria">
-                    <SelectValue />
-                </SelectTrigger>
-                <SelectContent>
-                    <SelectItem value="all">Todas as categorias</SelectItem>
-                    {categories.map((category) => (
-                        <SelectItem key={category} value={category}>
-                            {category}
-                        </SelectItem>
-                    ))}
-                </SelectContent>
-            </Select>
+            <div className="grid items-center gap-2 @sm:grid-cols-2">
+                <OptionTabs
+                    aria-label="Tipo"
+                    size="xs"
+                    options={kindOptions}
+                    value={filter.kind === "efeito" ? "all" : filter.kind}
+                    onChange={(kind) => set((current) => ({ ...current, kind }))}
+                />
+                <Select value={filter.category} onValueChange={(category) => set((current) => ({ ...current, category }))}>
+                    <SelectTrigger aria-label="Categoria">
+                        <SelectValue />
+                    </SelectTrigger>
+                    <SelectContent>
+                        <SelectItem value="all">Todas as categorias</SelectItem>
+                        {categories.map((category) => (
+                            <SelectItem key={category} value={category}>
+                                {category}
+                            </SelectItem>
+                        ))}
+                    </SelectContent>
+                </Select>
+            </div>
             <p role="status" className="text-xs text-muted-foreground">
                 {found.length} {found.length === 1 ? "faixa" : "faixas"}
             </p>
             {groups.map(({ category, tracks }) => (
                 <section key={category} aria-label={category} className="grid gap-1.5">
-                    <h4 className="text-xs font-bold text-muted-foreground">{category}</h4>
+                    <h4 className="text-xs font-semibold text-muted-foreground">{category}</h4>
                     <ul className="grid gap-1.5">
                         {tracks.map((track) => (
-                            <TrackRow key={track.id} track={track} playing={onTable(sound, track.id)}>
-                                <PlayButton track={track} sound={sound} />
-                            </TrackRow>
+                            <li key={track.id} className="min-w-0">
+                                <TrackRow track={track} playing={onTable(sound, track.id)}>
+                                    <PlayButton track={track} sound={sound} />
+                                </TrackRow>
+                            </li>
                         ))}
                     </ul>
                 </section>
             ))}
-            {!found.length && (
-                <div className="grid justify-items-center gap-2 rounded-lg border border-dashed p-4 text-center text-sm text-muted-foreground">
-                    Nenhuma faixa encontrada.
-                    {filtering(filter) && (
-                        <Button size="sm" variant="outline" onClick={() => (set(noFilter), clear((count) => count + 1))}>
-                            Limpar filtros
-                        </Button>
-                    )}
-                </div>
-            )}
-        </div>
+            <WindowState
+                empty={
+                    !found.length && {
+                        icon: SearchX,
+                        title: "Nenhuma faixa encontrada",
+                        action: filtering(filter)
+                            ? { label: "Limpar filtros", variant: "outline", onClick: () => (set(noFilter), clear((count) => count + 1)) }
+                            : undefined,
+                    }
+                }
+            />
+        </>
     )
 }

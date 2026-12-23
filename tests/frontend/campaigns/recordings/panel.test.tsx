@@ -1,6 +1,6 @@
 /** @vitest-environment happy-dom */
 import { it, expect, vi } from "vitest"
-import { render, screen, fireEvent } from "@testing-library/react"
+import { render, screen, fireEvent, within } from "@testing-library/react"
 import { Panel } from "@/features/campaigns/components/recordings/RecordingPanel"
 import { position, Player } from "@/features/campaigns/components/recordings/Player"
 import type { Campaign } from "@/features/campaigns/types"
@@ -41,6 +41,29 @@ it("pausa e retoma somente na revisão correta", () => {
     v.rerender(<Panel {...props} current={{ ...r, owner: true, status: "paused", revision: 5 }} />)
     fireEvent.click(screen.getByText("Retomar"))
     expect(send).toHaveBeenCalledWith("/s/resume", 5)
+})
+it("iniciar ou terminar a gravação mantém a janela aberta e só fecha a confirmação da anterior", () => {
+    const idle = { ...r, id: undefined, status: undefined, owner: true, revision: 0 }
+    const v = render(<Panel {...props} compact current={idle} />)
+    fireEvent.click(screen.getByRole("button", { name: /Gravação da sessão/ }))
+    fireEvent.click(screen.getByRole("button", { name: "Iniciar gravação" }))
+    expect(screen.getByRole("dialog", { name: "Iniciar gravação" })).toHaveFocus()
+    v.rerender(<Panel {...props} compact current={{ ...r, owner: true }} />)
+    expect(screen.queryByRole("dialog", { name: "Iniciar gravação" })).toBeNull()
+    const panel = screen.getByRole("dialog", { name: "Gravação da sessão" })
+    expect(within(panel).getByRole("button", { name: "Pausar" })).toBeTruthy()
+    v.rerender(<Panel {...props} compact current={idle} />)
+    expect(screen.getByRole("dialog", { name: "Gravação da sessão" })).toBe(panel)
+})
+it("durante o envio o comando não repete, mas o foco continua no botão", () => {
+    send.mockClear()
+    render(<Panel {...props} uncertain current={{ ...r, owner: true }} />)
+    const pause = screen.getByRole("button", { name: "Pausar" })
+    pause.focus()
+    fireEvent.click(pause)
+    expect(send).not.toHaveBeenCalled()
+    expect(pause).toHaveAttribute("aria-disabled", "true")
+    expect(pause).toHaveFocus()
 })
 const detail: Detail = {
     id: "s",

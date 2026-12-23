@@ -132,34 +132,6 @@ export function CombatantRow({ row: a, player, place, owner, joinable, busy, rol
                         {[a.active && "Vez atual", player, !a.public && "Sem token público", place?.tied && "Empate"].filter(Boolean).join(" · ")}
                     </span>
                 </div>
-                {place && (
-                    <div className="flex shrink-0">
-                        <CommandButton
-                            size="icon"
-                            variant="ghost"
-                            className="size-8"
-                            aria-label={`Subir ${a.name}`}
-                            title="Subir na ordem"
-                            busy={busy}
-                            disabled={!place.index}
-                            onClick={() => send({ action: "move", key, index: place.index - 1 })}
-                        >
-                            <ArrowUp aria-hidden />
-                        </CommandButton>
-                        <CommandButton
-                            size="icon"
-                            variant="ghost"
-                            className="size-8"
-                            aria-label={`Descer ${a.name}`}
-                            title="Descer na ordem"
-                            busy={busy}
-                            disabled={place.last}
-                            onClick={() => send({ action: "move", key, index: place.index + 1 })}
-                        >
-                            <ArrowDown aria-hidden />
-                        </CommandButton>
-                    </div>
-                )}
                 {key && (
                     <DropdownMenu>
                         <DropdownMenuTrigger asChild>
@@ -179,7 +151,7 @@ export function CombatantRow({ row: a, player, place, owner, joinable, busy, rol
                             {owner && joinable && (
                                 <DropdownMenuItem
                                     disabled={busy}
-                                    className={inFight ? "text-destructive focus:text-destructive" : undefined}
+                                    className={inFight ? "text-red-300 focus:text-red-200" : undefined}
                                     onSelect={() => send({ action: inFight ? "remove" : "add", key })}
                                 >
                                     {inFight ? <UserMinus aria-hidden /> : <Plus aria-hidden />}
@@ -190,10 +162,38 @@ export function CombatantRow({ row: a, player, place, owner, joinable, busy, rol
                     </DropdownMenu>
                 )}
             </div>
-            {(a.hp || a.ca != null) && (
+            {(a.hp || a.ca != null || place) && (
                 <div className="flex flex-wrap items-center gap-2">
                     {a.hp && <HpSummary {...a.hp} testId={`pv-${a.id}`} />}
                     {a.ca != null && <ArmorClassBadge value={a.ca} />}
+                    {place && (
+                        <div className="ml-auto flex shrink-0">
+                            <CommandButton
+                                size="icon"
+                                variant="ghost"
+                                className="size-8"
+                                aria-label={`Subir ${a.name}`}
+                                title="Subir na ordem"
+                                busy={busy}
+                                disabled={!place.index}
+                                onClick={() => send({ action: "move", key, index: place.index - 1 })}
+                            >
+                                <ArrowUp aria-hidden />
+                            </CommandButton>
+                            <CommandButton
+                                size="icon"
+                                variant="ghost"
+                                className="size-8"
+                                aria-label={`Descer ${a.name}`}
+                                title="Descer na ordem"
+                                busy={busy}
+                                disabled={place.last}
+                                onClick={() => send({ action: "move", key, index: place.index + 1 })}
+                            >
+                                <ArrowDown aria-hidden />
+                            </CommandButton>
+                        </div>
+                    )}
                 </div>
             )}
             <Summary row={a} />

@@ -205,7 +205,7 @@ export function CheckRequestForm({
                                     min={-100}
                                     max={100}
                                     step={1}
-                                    className={`w-20 shrink-0 ${wrong ? "border-destructive" : ""}`}
+                                    className={`w-20 shrink-0 ${wrong ? "border-red-400" : ""}`}
                                     value={p.value}
                                     onChange={(e) => change({ value: e.target.value })}
                                 />
@@ -221,7 +221,7 @@ export function CheckRequestForm({
                                 </Button>
                             </div>
                             {wrong && (
-                                <p id={`${id}-part-${p.id}`} role="alert" className="text-xs text-destructive">
+                                <p id={`${id}-part-${p.id}`} role="alert" className="text-xs text-red-300">
                                     Use um número inteiro de −100 a +100, diferente de zero.
                                 </p>
                             )}
@@ -271,7 +271,7 @@ export function CheckRequestForm({
                     sticky
                     status={
                         refused ? (
-                            <span className="text-destructive">O pedido não foi aceito. Nada foi apagado.</span>
+                            <span className="text-red-300">O pedido não foi aceito. Nada foi apagado.</span>
                         ) : disabled ? (
                             "Aguardando a conexão com a mesa."
                         ) : candidates.length ? (

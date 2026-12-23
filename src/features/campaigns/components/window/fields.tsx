@@ -78,7 +78,7 @@ export function UnitField({
                     value={text ?? (Number.isNaN(value) ? "" : value)}
                     aria-invalid={!!message}
                     aria-describedby={[`${id}-unit`, message && `${id}-error`, hint && `${id}-hint`].filter(Boolean).join(" ")}
-                    className={`pr-14 ${message ? "border-destructive" : ""}`}
+                    className={`pr-14 ${message ? "border-red-400" : ""}`}
                     onChange={(e) => {
                         const { value } = e.target
                         if (late) {
@@ -110,7 +110,7 @@ export function UnitField({
                 </p>
             )}
             {message && (
-                <p id={`${id}-error`} role="alert" className="text-xs text-destructive">
+                <p id={`${id}-error`} role="alert" className="text-xs text-red-300">
                     {message}
                 </p>
             )}
@@ -137,7 +137,7 @@ export function TextField({
                 id={id}
                 aria-invalid={!!error}
                 aria-describedby={[hint && `${id}-hint`, error && `${id}-error`].filter(Boolean).join(" ") || undefined}
-                className={cn(error && "border-destructive", className)}
+                className={cn(error && "border-red-400", className)}
             />
             {hint && (
                 <p id={`${id}-hint`} className="text-xs text-muted-foreground">
@@ -145,7 +145,7 @@ export function TextField({
                 </p>
             )}
             {error && (
-                <p id={`${id}-error`} role="alert" className="text-xs text-destructive">
+                <p id={`${id}-error`} role="alert" className="text-xs text-red-300">
                     {error}
                 </p>
             )}
@@ -336,7 +336,7 @@ export function IconOptions<T extends string>({
             role="group"
             aria-label={label}
             onKeyDown={walk}
-            className={cn("grid grid-cols-[repeat(auto-fit,minmax(6.5rem,1fr))] gap-1.5", className)}
+            className={cn("grid grid-cols-[repeat(auto-fit,minmax(7.5rem,1fr))] gap-1.5", className)}
         >
             {options.map(({ value: option, label, Icon, title, disabled: off }) => (
                 <button
@@ -346,7 +346,7 @@ export function IconOptions<T extends string>({
                     aria-pressed={option === value}
                     disabled={disabled || off}
                     onClick={() => onChange(option)}
-                    className="flex min-h-9 min-w-0 items-center gap-2 rounded-lg border border-white/10 bg-white/5 px-2.5 py-1.5 text-left text-xs font-medium outline-none transition-colors hover:border-white/25 hover:bg-white/10 focus-visible:ring-2 focus-visible:ring-ring disabled:pointer-events-none disabled:opacity-50 aria-pressed:border-primary aria-pressed:bg-primary/20"
+                    className="flex min-h-9 min-w-0 items-center gap-1.5 rounded-lg border border-white/10 bg-white/5 px-2 py-1.5 text-left text-xs font-medium outline-none transition-colors hover:border-white/25 hover:bg-white/10 focus-visible:ring-2 focus-visible:ring-ring disabled:pointer-events-none disabled:opacity-50 aria-pressed:border-primary aria-pressed:bg-primary/20"
                 >
                     <Icon className={cn("size-4 shrink-0", option === value ? "text-primary" : "text-muted-foreground")} aria-hidden />
                     <span className="min-w-0 break-words">{label}</span>

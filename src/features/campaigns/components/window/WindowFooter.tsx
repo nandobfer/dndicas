@@ -65,7 +65,7 @@ export function DraftFooter({
             sticky={sticky}
             status={
                 error ? (
-                    <span className="text-destructive">{error}</span>
+                    <span className="text-red-300">{error}</span>
                 ) : invalid ? (
                     "Corrija os campos destacados."
                 ) : dirty ? (
