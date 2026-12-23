@@ -294,6 +294,11 @@ describe("o que a correção e a retirada não podem apagar", () => {
         expect((await entry("Mirella"))!.draft.body).toBe(text)
     })
 
+    /** O mestre só repete um separador do outro lado do trecho, que continua onde estava. */
+    const REPEATED: [string, string, (text: string) => string][] = [
+        ["abaixo", "## Registro da sessão\n\n---\n\nRelato do vigia.", (text) => `## Registro da sessão\n\n---\n\nRelato do vigia.${text}\n\n---\n\n## Cenas adiadas\n\nA torre.`],
+        ["acima", "Relato do vigia.", (text) => `## Registro da sessão\n\n---\n\nRelato do vigia.${text}\n\n---\n\nA torre.`],
+    ]
     const VIGIA = "## Relato do vigia\n\nO vigia chegou."
     /** Como o mestre chega a um texto em que o único trecho igual ao aprovado é dele. */
     const COPIED: [string, (text: string) => string[], string?][] = [
@@ -338,6 +343,22 @@ describe("o que a correção e a retirada não podem apagar", () => {
         expect(find(await view(id), "Mirella").proposal!.applied).toMatchObject({ intact: true })
         await drop(id, "Mirella")
         expect((await entry("Mirella"))!.draft.body).toBe("Vive em Varn.\n\n## Medos\n\nO duque.")
+    })
+
+    it.each(REPEATED)("separador repetido %s do trecho: corrigir e retirar mexem só nele", async (_, start, around) => {
+        await addEntry({ title: "Mirella", body: start })
+        const id = await play()
+        const target = find(await view(id), "Mirella").proposal!.options.find((option) => option.title === "Mirella")!.id
+        await correct(id, "Mirella", { target })
+        await apply(id, "Mirella")
+        const text = "Aliada salva pelo grupo."
+        await saveBody(`${start}\n\n${text}\n\n---\n\nA torre.`)
+        await saveBody(around(`\n\n${text}`))
+        await correct(id, "Mirella", { target, text: "Fugiu da cripta." })
+        await apply(id, "Mirella")
+        expect((await entry("Mirella"))!.draft.body).toBe(around("\n\nFugiu da cripta."))
+        await drop(id, "Mirella")
+        expect((await entry("Mirella"))!.draft.body).toBe(around(""))
     })
 
     it("escrever abaixo do trecho que abre a entrada não o torna do mestre", async () => {
@@ -454,6 +475,13 @@ describe("o que a correção e a retirada não podem apagar", () => {
             const texts = steps(TEXT)
             for (const text of texts) await save(text)
             await asksAndKeeps(id, texts.at(-1)!)
+        })
+
+        it.each(REPEATED)("separador repetido %s do trecho: retirar tira só o dela", async (_, start, around) => {
+            const { id } = await approveOld(start)
+            await save(around(`\n\n${TEXT}`))
+            await drop(id, "Mirella")
+            expect(await body()).toBe(around(""))
         })
 
         it("faltando versões depois da aprovação, o texto fica", async () => {

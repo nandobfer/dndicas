@@ -92,11 +92,14 @@ export function keptPlace(saved: Saved[], text: string): boolean {
         if (last && !own && all !== last.all) {
             const { before: over, after: under } = last
             const above = before.at(-1)
-            const single = (blocks: string[]) => blocks.filter((block) => block === above).length === 1
+            const count = (blocks: string[], wanted?: string) => blocks.filter((block) => block === wanted).length
+            const single = (blocks: string[]) => count(blocks, above) === 1
+            // Repetir um separador do outro lado não é troca: ele tem de sair de um lado e aparecer no outro.
+            const moved = (from: string[], left: string[], to: string[], now: string[]) => from.some((block) => count(left, block) < count(from, block) && count(now, block) > count(to, block))
             if (above !== over.at(-1)) return false
             // Sem nada acima, o trecho abre o texto antes e depois.
             if (above !== undefined && (!single([...before, ...after]) || !single([...over, ...under]))) return false
-            if (before.some((block) => under.includes(block)) || after.some((block) => over.includes(block))) return false
+            if (moved(over, before, under, after) || moved(under, after, over, before)) return false
         }
         last = { before, after, all }
     }
