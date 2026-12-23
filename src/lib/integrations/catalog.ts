@@ -156,6 +156,8 @@ export const CAMPAIGN_STRUCTURE_JOB_ID = "campaign-structure-recovery"
 export const CAMPAIGN_CHAPTERS_JOB_ID = "campaign-chapters-recovery"
 /** Preparação de sessões (DND-130): retoma as que pararam no meio. */
 export const CAMPAIGN_SESSIONS_JOB_ID = "campaign-sessions-recovery"
+/** Elenco da sessão (DND-135): retoma as fichas e os retratos que pararam no meio. */
+export const CAMPAIGN_CAST_JOB_ID = "campaign-cast-recovery"
 /** Preparação dos lugares das cenas (DND-136): retoma as que pararam no meio. */
 export const CAMPAIGN_SCENE_PREP_JOB_ID = "campaign-scene-prep-recovery"
 /** Reconciliação das memórias das campanhas Maddox com o Engramind (DND-21). */
@@ -224,6 +226,13 @@ export const DEFAULT_CRON_JOBS: CronJobConfig[] = [
     {
         id: CAMPAIGN_SESSIONS_JOB_ID,
         label: "Retomar a preparação de sessões das campanhas",
+        kind: "internal",
+        schedule: { type: "interval", minutes: 1 },
+        enabled: true,
+    },
+    {
+        id: CAMPAIGN_CAST_JOB_ID,
+        label: "Retomar a preparação do elenco das sessões",
         kind: "internal",
         schedule: { type: "interval", minutes: 1 },
         enabled: true,

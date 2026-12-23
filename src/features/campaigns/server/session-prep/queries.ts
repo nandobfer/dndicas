@@ -25,6 +25,7 @@ import { journalLinkTargets } from "../journal/markdown"
 import { loadViewer } from "../journal/visibility"
 import type { Master } from "../materials/access"
 import { LISTED } from "../materials/queries"
+import { castPlaces } from "../cast/places"
 import { houseRulesOf } from "../plan/house-rules"
 import { contentOf } from "../plan/plan"
 import { stageId } from "../structure/ai"
@@ -157,7 +158,7 @@ export async function readPrep(master: Master, sessionId: string): Promise<Sessi
     const { scenes, blocks: stored } = await readScript(campaignId, sessionId, content)
     const blocks = stored.filter((block) => !block.removed)
     const [paid, mates, cited] = await Promise.all([doc ? paidRows(ORIGIN, campaignId) : [], doc ? sessionPreps().find({ campaignId, batch: doc.batch }, { projection: { state: 1, batch: 1 } }).toArray() : [], citedOf(master, blocks, scenes.flatMap((scene) => scene.involved))])
-    const stock = await stockOf(campaignId, cited.docs)
+    const stock = { ...(await stockOf(campaignId, cited.docs)), cast: await castPlaces(campaignId, sessionId) }
     const gaps = doc?.gaps ?? []
     const titles = new Map((await materials().find({ campaignId, _id: { $in: gaps.map((gap) => gap.materialId) } }, { projection: { title: 1 } }).toArray()).map((row) => [row._id, row.title]))
     const config = doc?.config ?? { minutes: plan?.pacing?.minutes ?? null, pace: plan?.pacing?.pace ?? "normal", freedom: "balanced" as const, guidance: "", scopes: [] }

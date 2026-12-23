@@ -16,6 +16,10 @@ voltar a ser morto, meça antes de trocar e use `next build --webpack` como alte
 - módulo importado por componente de cliente não pode alcançar `node:*` (ex.: `campaign-memory-tags.ts` existe por isso);
 - o pdf.js do navegador é aberto por `loadPdfjs` (`campaigns/components/media/pdfjs.ts`), que configura o worker.
 
+A versão do `next` é exata no `package.json`, igual à do `eslint-config-next`. O Dependabot (`.github/dependabot.yml`) abre um
+Pull Request quando sai uma estável nova; o merge é manual. O CI de Pull Request não builda a imagem: o build com a versão
+nova acontece no push da `main`, antes do deploy.
+
 O `Dockerfile` apaga `.next/cache` no mesmo `RUN` do build: é o cache do build (~2,8 GB), que o
 `next start` não usa e que, copiado com o `.next`, ocupava o disco do servidor a cada deploy. No
 servidor, `~/linux-scripts/cleanup.sh --images` (cron de hora em hora) mantém as 2 imagens mais novas

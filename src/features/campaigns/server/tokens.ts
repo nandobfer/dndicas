@@ -61,6 +61,8 @@ export async function tokenService(
     const operation = z.uuid().safeParse(req.headers.get("X-Operation")).data
     if (write && (!cmd || (!gesture && !operation) || (gesture && cmd.action !== "move"))) throw invalid()
     if (!draft && cmd && "stamp" in cmd && cmd.stamp && !req.headers.has("X-Access-Version")) throw invalid()
+    // Levar o elenco para a cena é sempre preparação: o mestre publica depois.
+    if (!draft && cmd?.action === "place") throw forbidden()
     if (cmd && !draft && !gesture) return commitTable(campaignId, req.headers, { id: actor, realUserId }, { kind: "tokens", cmd }, live)
     const accessVersion = req.headers.get("X-Access-Version")
     const signature = JSON.stringify([
@@ -130,6 +132,7 @@ export async function tokenService(
         const base = `/api/campaigns/${campaignId}/${draft ? "scenes/" + sceneId : "table"}/tokens`
         const list = [...items.values()]
         if (cmd?.action === "create") list.push(newToken(cmd.origin, "", 1, cmd.position, 1))
+        if (cmd?.action === "place") list.push(...cmd.items.map(({ npcId, name }) => newToken({ kind: "npc", npcId, name }, "", 1, cmd.position, 1)))
         if(cmd?.action==='replaceImage')list.push(newToken({kind:'image',name:'Imagem',assetId:cmd.assetId},'',1,{x:0,y:0},1))
         const access = await tokenAccess(campaignId, memberId, owner, list, session, base, version, active && multi(campaign) ? sceneId : undefined)
         const row = await loadBarriers(scope, session),

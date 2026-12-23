@@ -1,0 +1,76 @@
+"use client"
+
+import { useState } from "react"
+import { Loader2, Sparkles } from "lucide-react"
+import { GlassModal, GlassModalContent, GlassModalDescription, GlassModalFooter, GlassModalHeader, GlassModalTitle } from "@/components/ui/glass-modal"
+import { Button } from "@/components/ui/opex/button"
+import { OptionTabs } from "@/components/ui/opex/option-tabs"
+import { CAST_LIMITS, PREPARE_IMAGES, PREPARE_IMAGES_LABELS, type PrepareImages } from "../../../cast/constants"
+import type { CastEstimateDto, CastMemberDto } from "../../../cast/dto"
+import { useCastEstimate, type CastActions } from "../../../hooks/useCampaignCast"
+import { costText, plural } from "../materials/materials-ui"
+
+function summary({ sheets, records, writes, images }: CastEstimateDto): string {
+    return [
+        sheets > 0 && plural(sheets, ["ficha nova", "fichas novas"]),
+        records > 0 && plural(records, ["registro no mundo", "registros no mundo"]),
+        writes > 0 && `${plural(writes, ["ficha escrita", "fichas escritas"])} pela IA`,
+        images > 0 && plural(images, ["imagem gerada", "imagens geradas"]),
+    ]
+        .filter(Boolean)
+        .join(", ")
+}
+
+/** O que vai ser feito e quanto custa, antes de qualquer gasto. */
+export function CastPrepareDialog({ campaignId, sessionId, members, initial = "existing", actions, onClose }: { campaignId: string; sessionId: string; members: readonly CastMemberDto[]; initial?: PrepareImages; actions: CastActions; onClose: () => void }) {
+    const [images, setImages] = useState<PrepareImages>(initial)
+    const batch = members.slice(0, CAST_LIMITS.batch)
+    const input = { items: batch.map(({ id, revision }) => ({ id, revision })), images }
+    const estimate = useCastEstimate(campaignId, sessionId, input)
+    const { data } = estimate
+    const nothing = data?.participants === 0
+    const start = async () => {
+        if ((await actions.prepare(input)) === "saved") onClose()
+    }
+    return (
+        <GlassModal open onOpenChange={(open) => !open && !actions.busy && onClose()}>
+            <GlassModalContent size="lg" data-testid="cast-prepare">
+                <GlassModalHeader>
+                    <GlassModalTitle>{batch.length === 1 ? `Preparar ${batch[0]!.name}` : `Preparar ${plural(batch.length, ["participante", "participantes"])}`}</GlassModalTitle>
+                    <GlassModalDescription>As fichas vão para NPCs da campanha e só você as vê. O que já está pronto não é refeito.</GlassModalDescription>
+                </GlassModalHeader>
+                <div className="mt-4 space-y-4">
+                    <div className="space-y-1.5">
+                        <span className="block text-sm font-medium text-white">Imagens</span>
+                        <OptionTabs aria-label="Imagens" value={images} options={PREPARE_IMAGES.map((value) => ({ value, label: PREPARE_IMAGES_LABELS[value] }))} onChange={setImages} />
+                    </div>
+                    <p role="status" className="rounded-xl border border-white/10 bg-white/[0.03] p-3 text-sm text-white/80">
+                        {estimate.isFetching ? (
+                            <>
+                                <Loader2 className="mr-1 inline size-4 animate-spin motion-reduce:animate-none" aria-hidden /> Calculando o custo…
+                            </>
+                        ) : !data ? (
+                            "Não foi possível estimar o custo agora."
+                        ) : nothing ? (
+                            "Não falta nada para quem você escolheu."
+                        ) : (
+                            <>
+                                {summary(data) || "Só imagens que já existem"}. {data.writes === 0 ? "Sem custo de texto." : data.usd === null ? "Não há como estimar o custo com o modelo escolhido." : `Custo estimado das fichas: ${costText(data.usd)}.`}
+                                {data.images > 0 && (data.quota === null ? " A geração de imagens está fora do ar: as fichas ficam prontas sem elas." : data.quota < data.images ? ` Hoje cabem ${plural(data.quota, ["imagem", "imagens"])}; as outras esperam a cota liberar.` : " Cada imagem conta na cota da campanha.")}
+                            </>
+                        )}
+                    </p>
+                    {members.length > batch.length && <p className="text-xs text-white/60">Vão os {CAST_LIMITS.batch} primeiros. Prepare os outros depois.</p>}
+                </div>
+                <GlassModalFooter>
+                    <Button variant="ghost" disabled={actions.busy} onClick={onClose}>
+                        Cancelar
+                    </Button>
+                    <Button disabled={actions.busy || estimate.isFetching || nothing} onClick={() => void start()}>
+                        <Sparkles aria-hidden /> Preparar
+                    </Button>
+                </GlassModalFooter>
+            </GlassModalContent>
+        </GlassModal>
+    )
+}
