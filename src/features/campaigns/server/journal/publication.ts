@@ -9,6 +9,7 @@ import type { JournalEntryKind } from "../../journal/constants"
 import { JournalEntries, type JournalEntryContent, type JournalEntryDoc, type JournalPublication } from "../../models/journal"
 import { Characters, Npcs } from "../../models/preparation"
 import { cleanup } from "../covers"
+import { approvedDraft } from "./approval"
 import { maskLabels, publicAttachments, publicText, sealedOf, secretNames } from "./blocks"
 import { bodyIndex, targetSecrets } from "./dto"
 import { withoutJournalLinks } from "./markdown"
@@ -22,7 +23,7 @@ import { publicOf } from "./visibility"
  */
 
 type Subject = JournalEntryContent["subject"]
-type Before = Pick<JournalEntryDoc, "publication" | "visibility" | "dirty">
+type Before = Pick<JournalEntryDoc, "draft" | "publication" | "visibility" | "dirty">
 
 export interface PublicCopy {
     publication: JournalPublication | null
@@ -103,12 +104,18 @@ async function publicContent(campaignId: string, draft: JournalEntryContent, ses
 /** A ficha que os jogadores já conhecem, a menos que o nome dela tenha virado apelido secreto. */
 const knownSubject = (subject: Subject, draft: JournalEntryContent): Subject => (subject && secretNames(draft).some((name) => mentions(subject.name ?? "", name)) ? null : subject)
 
+/** A limpeza recusou o texto: numa entrada pendente, os jogadores continuam com o anterior até o mestre salvar. */
+const unlessRefused = (error: unknown): null => {
+    if (error instanceof DomainError && error.status === 400) return null
+    throw error
+}
+
 const sameReaders = (a: Before["visibility"], b: Before["visibility"]) => a.mode === b.mode && [...a.memberIds].sort().join() === [...b.memberIds].sort().join()
 
 /**
  * A cópia dos jogadores para o que vai ser gravado. `review`: o mestre aprovou uma proposta sem abrir a entrada. Vale na hora, mas o
- * retrato que eles veem não muda, e uma entrada que já estava pendente continua assim: a aprovação não libera alterações antigas que
- * ele ainda não salvou. `keepSubject`: o retrato que eles veem não muda nesta gravação.
+ * retrato que eles veem não muda. Numa entrada que já estava pendente, só o que a proposta mudou chega a eles, e ela continua pendente:
+ * a aprovação não libera alterações antigas que ele ainda não salvou. `keepSubject`: o retrato que eles veem não muda nesta gravação.
  */
 export async function nextPublication(campaignId: string, before: Before | null, next: Pick<JournalEntryDoc, "kind" | "draft" | "visibility">, session: ClientSession, { review = false, keepSubject = false }: { review?: boolean; keepSubject?: boolean } = {}): Promise<PublicCopy> {
     const old = before?.publication ?? null
@@ -116,18 +123,21 @@ export async function nextPublication(campaignId: string, before: Before | null,
     const droppedBy = (kept: JournalPublication | null) => (old?.subject?.portraitKey && old.subject.portraitKey !== kept?.subject?.portraitKey ? old.subject.portraitKey : null)
     if (next.visibility.mode === "master") return { publication: null, dirty: false, audience: was ? { kind: "visibility", before: before!.visibility, after: null } : { kind: "owner" }, dropped: droppedBy(null) }
 
-    if (review && was && before!.dirty) return { publication: was, dirty: true, audience: { kind: "owner" }, dropped: null }
-
-    const content = await publicContent(campaignId, next.draft, session)
+    const pending = Boolean(review && was && before!.dirty)
+    const held: PublicCopy = { publication: was, dirty: true, audience: { kind: "owner" }, dropped: null }
+    const source = pending ? await approvedDraft(campaignId, was!, before!.draft, next.draft, session).catch(unlessRefused) : next.draft
+    if (!source) return held
+    const content = pending ? await publicContent(campaignId, source, session).catch(unlessRefused) : await publicContent(campaignId, source, session)
+    if (!content) return held
     const subject = was && review ? knownSubject(was.subject, next.draft) : was && keepSubject ? was.subject : await subjectCopy(campaignId, next.draft, was?.subject, session)
-    const built: JournalPublication = { ...content, kind: next.kind, subject, sealed: sealedOf(next.draft), version: (old?.version ?? 0) + 1, publishedAt: new Date() }
+    const built: JournalPublication = { ...content, kind: pending ? was!.kind : next.kind, subject, sealed: sealedOf(source), version: (old?.version ?? 0) + 1, publishedAt: new Date() }
     // Cópias de antes da DND-153 não dizem de que imagem vieram: o retrato delas não conta como mudança.
     const portrait = !was?.subject?.portraitKey || Boolean(was.subject.portraitSource)
     const changed = !was || readKey(was, portrait) !== readKey(built, portrait)
     // Mudou só o que é do mestre: a ordem da lista dos jogadores continua a mesma e ninguém é avisado.
     const publication = changed ? built : { ...built, version: was.version, publishedAt: was.publishedAt }
     const audience: JournalAudience = !changed && sameReaders(before!.visibility, next.visibility) ? { kind: "owner" } : { kind: "visibility", before: was ? before!.visibility : null, after: next.visibility }
-    return { publication, dirty: false, audience, dropped: droppedBy(publication) }
+    return { publication, dirty: pending, audience, dropped: droppedBy(publication) }
 }
 
 /**

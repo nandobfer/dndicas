@@ -5,12 +5,15 @@ import { JournalEntries } from "@/features/campaigns/models/journal"
 import { CampaignPlans, CampaignPlanVersions } from "@/features/campaigns/models/plan"
 import { identifications, structureItems, structures, structureStages } from "@/features/campaigns/models/structure"
 import { versions } from "@/features/campaigns/models/materials"
+import { Npcs } from "@/features/campaigns/models/preparation"
+import { ownerTransaction, updateEntryIn } from "@/features/campaigns/server/journal/entries"
 import { joinMaterial } from "@/features/campaigns/server/materials/commands"
 import { planRoute } from "@/features/campaigns/server/plan/route"
 import { stageId } from "@/features/campaigns/server/structure/ai"
 import { castInstructionsBefore, redoSheetInstructionsBefore } from "@/features/campaigns/server/structure/prompts"
 import { recoverStructures } from "@/features/campaigns/server/structure/recovery"
 import { structureRoute } from "@/features/campaigns/server/structure/route"
+import { inputOf } from "@/features/campaigns/server/structure/sheets"
 import { holdStructureWorker } from "@/features/campaigns/server/structure/wake"
 import { sweepStructures } from "@/features/campaigns/server/structure/worker"
 import type { IdentificationDto, StructureDto, StructureEstimateDto } from "@/features/campaigns/structure/dto"
@@ -21,7 +24,7 @@ import { logger } from "@/lib/logger"
 import { audit, publish, state, U } from "../world/mocks"
 import { CAMPAIGN_EVENTS } from "@/features/campaigns/constants"
 import { campaignsUserChannel } from "@/lib/pusher/channel-names"
-import { addEntry, addNpc, caller, editEntry, journal, party, read, setupWorld, world, type Handler } from "../world/fixture"
+import { addEntry, addNpc, caller, editEntry, journal, link, party, read, setupWorld, world, type Handler } from "../world/fixture"
 import { addMaterial, addVersion, ai, BOOK, calls, claimsOf, code, NOTE, part, promptsOf, resetStructurer, story } from "./mocks"
 
 vi.mock("@/lib/db", async () => (await import("../world/mocks")).db)
@@ -566,16 +569,88 @@ describe("aprovação", () => {
         expect(publish.mock.calls.filter(([, event]) => event === CAMPAIGN_EVENTS.journal).flatMap(([channels]) => channels as string[])).toContain(campaignsUserChannel(U.A))
     })
 
-    it("a entrada que já estava com o texto anterior continua assim: a aprovação não libera o que o mestre não salvou", async () => {
+    it("numa entrada pendente, os jogadores recebem só o que foi aprovado, sem o que o mestre ainda não salvou", async () => {
         const made = await addEntry({ title: "Mira", body: "A guia.", visibility: party })
-        await JournalEntries.updateOne({ _id: made.id }, { $set: { "draft.body": "A guia. Ainda não contei.", dirty: true } })
+        await JournalEntries.updateOne({ _id: made.id }, { $set: { "draft.body": "A guia da vila.\n\nAinda não contei.", "draft.tags": ["traidora"], dirty: true } })
+        const { book, note } = await library()
+        await run({ materials: [book, note] })
+        publish.mockClear()
+        await approve(["Mira"])
+        const doc = (await entry(made.id))!
+        expect(doc).toMatchObject({ dirty: true, draft: { body: "A guia da vila.\n\nAinda não contei.\n\nSobrinha de o duque." }, publication: { body: "A guia.\n\nSobrinha de o duque.", tags: [], version: 2 } })
+        expect(publish.mock.calls.filter(([, event]) => event === CAMPAIGN_EVENTS.journal).flatMap(([channels]) => channels as string[])).toContain(campaignsUserChannel(U.A))
+        await editEntry(made.id, doc.revision, { title: "Mira", body: doc.draft.body, visibility: party })
+        expect(await entry(made.id)).toMatchObject({ dirty: false, publication: { body: expect.stringContaining("Ainda não contei.") } })
+    })
+
+    it("ficha ligada a uma entrada de outro título: a atualização aprovada chega ao grupo, o rosto não", async () => {
+        const made = await addEntry({ title: "Mira", body: "A guia.", visibility: party })
         const { book, note } = await library()
         await run({ materials: [book, note] })
         await approve(["Mira"])
+        const npc = await addNpc("Condessa Varn")
+        await Npcs.updateOne({ _id: npc.id }, { $set: { portraitKey: "npc/condessa" } })
+        await read(link("npc", npc.id, { id: made.id, revision: (await entry(made.id))!.revision }), 201)
+        expect((await entry(made.id))!.dirty).toBe(true)
+
+        const base = story.cast!
+        ai.answers.cast = (prompt) => {
+            const answer = base(prompt) as { sheets: { text: unknown[] }[] }
+            answer.sheets[1]!.text = [part("Ela conhece a ponte.", [], true)]
+            return answer
+        }
+        await run({ materials: [book, note], idea: "Ideia nova." })
+        await approve(["Mira"])
+        const seen = await read(journal(`entries/${made.id}`, "GET", undefined, { as: U.A }))
+        expect(seen).toMatchObject({ title: "Mira", body: "A guia.\n\nEla conhece a ponte.", portraitUrl: null })
+        expect(JSON.stringify(seen)).not.toMatch(/Condessa|npc\/condessa/)
+        expect(JSON.stringify(seen)).not.toContain(npc.id)
+        expect(await entry(made.id)).toMatchObject({ dirty: true, draft: { subject: { id: npc.id } }, publication: { subject: null } })
+    })
+
+    it("apelido secreto pendente que a limpeza recusa: a aprovação entra no texto do mestre e nada chega ao grupo", async () => {
+        const made = await addEntry({ title: "Mira", body: "A guia.", visibility: party })
+        await JournalEntries.updateOne({ _id: made.id }, { $set: { "draft.title": "A guia", "draft.aliases": [{ name: "Mira", secret: true }], dirty: true } })
         const doc = (await entry(made.id))!
-        expect(doc).toMatchObject({ dirty: true, draft: { body: expect.stringContaining("Sobrinha") }, publication: { body: "A guia." } })
-        await editEntry(made.id, doc.revision, { title: "Mira", body: doc.draft.body, visibility: party })
-        expect(await entry(made.id)).toMatchObject({ dirty: false, publication: { body: expect.stringContaining("Sobrinha") } })
+        const input = { ...inputOf(doc), body: "A guia.\n\nMira chegou." }
+        await ownerTransaction(world.id, U.gm, (viewer, session) => updateEntryIn(viewer, session, made.id, doc.revision, input, { review: true }))
+        expect(await entry(made.id)).toMatchObject({ dirty: true, draft: { body: "A guia.\n\nMira chegou." }, publication: { title: "Mira", body: "A guia." } })
+    })
+
+    it.each([
+        ["só do mestre", [], false],
+        ["compartilhada", ["motivation"], true],
+    ])("motivação longa %s segue a regra do campo também no texto", async (_, shared, visible) => {
+        const made = await addEntry({ title: "Mira", body: "A guia.", details: { shared }, visibility: party })
+        const { book, note } = await library()
+        const plot = (word: string) => `Quer ${word} o conde.\n\n${"Trama longa. ".repeat(90)}`.trim()
+        const base = story.cast!
+        const wants = (word: string) => {
+            ai.answers.cast = (prompt) => {
+                const answer = base(prompt) as { sheets: { motivation: unknown }[] }
+                answer.sheets[1]!.motivation = part(plot(word), [], true)
+                return answer
+            }
+        }
+        const check = async (word: string) => {
+            const doc = (await entry(made.id))!
+            const seen = JSON.stringify(await read(journal(`entries/${made.id}`, "GET", undefined, { as: U.A })))
+            expect(doc.draft.body).toContain(`Quer ${word} o conde.`)
+            expect(doc.dirty).toBe(false)
+            expect(seen).toContain("Sobrinha")
+            expect(seen.includes(`Quer ${word} o conde.`)).toBe(visible)
+            expect(JSON.stringify({ ...doc.publication, sealed: null }).includes("Trama longa")).toBe(visible)
+            return doc.draft.body
+        }
+        wants("trair")
+        await run({ materials: [book, note] })
+        await approve(["Mira"])
+        await check("trair")
+        wants("salvar")
+        await run({ materials: [book, note], idea: "Ideia nova." })
+        await approve(["Mira"])
+        // A atualização troca o trecho, sem deixar a motivação antiga para trás.
+        expect(await check("salvar")).not.toContain("trair")
     })
 
     it("duas aprovações ao mesmo tempo: uma vale, a outra recebe 409", async () => {

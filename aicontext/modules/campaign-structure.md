@@ -97,7 +97,9 @@ escolha do mestre (`picked`) resiste a um homônimo novo. Só o que depende da f
   couber, o nome continua em texto e nada muda no que já estava aprovado.
 - Cada lote grava a sua auditoria **na mesma transação**, com o id da operação: uma aprovação parcial também deixa rastro.
 - Ficha que já existia só **recebe acréscimo**: texto no fim e campos vazios preenchidos. Numa entrada que os jogadores
-  veem, a aprovação vale na hora para eles, pela mesma limpeza de segredos (`review: true`, DND-153); se ela já estava pendente, segue assim.
+  veem, a aprovação vale na hora para eles, pela mesma limpeza de segredos (`review: true`, DND-153); se ela já estava pendente, só o trecho
+  aprovado chega a eles e o resto espera o mestre salvar. Motivação que não cabe no campo vai para o texto como bloco `[!segredo]`, a menos
+  que o mestre tenha compartilhado o campo.
   Apelido vindo da proposta nasce secreto.
 - Item já vivido, ou o do "Agora", não muda por sugestão (409 `PLAN_LIVED`), nem quando o destino de uma alternativa dele é aprovado
   depois.

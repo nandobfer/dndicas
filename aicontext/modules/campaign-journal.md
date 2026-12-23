@@ -67,7 +67,8 @@ Não existe publicar entrada por entrada. O único controle é **Quem vê** (`vi
   recusa e nome ou retrato trocado pelo **jogador** na própria ficha. Abrir e salvar resolve, mesmo sem mudar nada. O mestre vê o selo
   "Jogadores ainda leem o texto anterior" na entrada; não há filtro nem lista disso.
 - **Aprovar uma proposta da estruturação** (`review: true`) vale na hora numa entrada visível, sem os segredos e avisando quem a lê. O retrato
-  não muda, e a entrada que já estava pendente continua assim: aprovar não libera o que o mestre não salvou.
+  não muda. Numa entrada pendente, `approvedDraft` (`server/journal/approval.ts`) leva aos jogadores só o que a proposta mudou, por cima do
+  que eles já leem, e ela continua pendente: aprovar não libera o que o mestre não salvou. Se a limpeza recusar, nada chega a eles.
 - **Já aconteceu na história** (`happened`, só do mestre): marca própria, independente de quem vê. É o que o
   [plano](campaign-timeline.md) conta como acontecido. Nasce ligada em capítulo, acontecimento e item com cronologia criados no Diário ou vindos da
   análise de uma sessão; no Mundo, no `@`, na estruturação e nos capítulos nasce desligada. Salvar sem informar mantém o valor.
