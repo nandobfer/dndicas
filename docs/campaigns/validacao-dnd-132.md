@@ -39,7 +39,7 @@ Cenário: uma partida conduzida pelo Escudo, sem gravação, com resumo do mestr
   texto com a mesma fonte segundos antes de aprovar.
 - Trecho aprovado que o mestre repetiu no meio de outra frase da mesma entrada: corrigir ou retirar pergunta antes e não corta nenhum dos dois.
 - Cópia do trecho aprovado em parágrafo próprio, sob outro título, e o original apagado depois (ou a seção inteira dele, ou com uma seção nova, de título repetido ou inédito, mesmo levando junto o parágrafo de cima, no mesmo salvamento): retirar pergunta antes e a cópia fica.
-- Separador `---` ou seção nova acrescentados abaixo do trecho aprovado, que continua intacto: retirar e corrigir mexem só nele, sem perguntar.
+- Separador `---` ou seção nova acrescentados abaixo do trecho aprovado, mesmo com o título de outra seção que está acima, que continua intacto: retirar e corrigir mexem só nele, sem perguntar.
 - Primeiro resultado da análise chegando com o formulário "Registrar um fato" aberto: o texto digitado continua lá.
 
 ## Falta conferir

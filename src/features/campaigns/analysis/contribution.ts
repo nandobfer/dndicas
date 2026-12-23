@@ -75,8 +75,6 @@ function placeOf(body: string, text: string): number {
 
 const blocksOf = (text: string) => text.split(/\n[ \t]*\n/).map((block) => block.trim()).filter(Boolean)
 
-/** Separador que só enfeita o texto (`---`, `***`, `___`). */
-const RULE = /^([-*_])([ \t]*\1){2,}$/
 /** O título da seção em que o texto depois destes blocos está. */
 const sectionOf = (blocks: string[]) => blocks.filter((block) => /^#{1,6}\s/.test(block)).at(-1)
 
@@ -85,7 +83,7 @@ export type Saved = { body: string; own?: boolean }
 
 /**
  * O trecho é o mesmo do primeiro ao último texto salvo: sempre um só e, a cada salvamento do mestre, na mesma seção, logo abaixo do mesmo
- * parágrafo e sem um bloco de um lado que antes estava do outro. Fora disso, o que restou pode ser uma cópia que ele escreveu.
+ * parágrafo e sem um bloco que trocou de lado. Fora disso, o que restou pode ser uma cópia que ele escreveu.
  */
 export function keptPlace(saved: Saved[], text: string): boolean {
     let last: { before: string[]; after: string[]; all: string } | undefined
@@ -100,13 +98,14 @@ export function keptPlace(saved: Saved[], text: string): boolean {
             const count = (blocks: string[], wanted?: string) => blocks.filter((block) => block === wanted).length
             const single = (blocks: string[]) => count(blocks, above) === 1
             const section = sectionOf(before)
-            // Um separador se repete à toa: só pesa se o mestre pôs ou tirou um igual acima do trecho.
-            const crossed = (now: string[], other: string[]) => now.some((block) => other.includes(block) && !(RULE.test(block) && count(before, block) === count(over, block)))
+            // Repetir abaixo um bloco que continua acima não é troca: só pesa se o mestre pôs ou tirou um igual acima do trecho.
+            const crossed = (now: string[], other: string[]) => now.some((block) => other.includes(block) && count(before, block) !== count(over, block))
             if (above !== over.at(-1)) return false
             // Sem nada acima, o trecho abre o texto antes e depois.
             if (above !== undefined && (!single([...before, ...after]) || !single([...over, ...under]))) return false
             // Outra seção em volta dele, mesmo com o parágrafo de cima levado junto, pode ser um relato novo do mestre.
-            if (section !== sectionOf(over) || count(before, section) !== count(over, section)) return false
+            // O título dela que apareceu ou sumiu abaixo também: pode ser o que sobrou da seção original.
+            if (section !== sectionOf(over) || count(before, section) !== count(over, section) || count(after, section) !== count(under, section)) return false
             if (crossed(before, under) || crossed(after, over)) return false
         }
         last = { before, after, all }

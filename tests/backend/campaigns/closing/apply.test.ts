@@ -294,10 +294,13 @@ describe("o que a correção e a retirada não podem apagar", () => {
         expect((await entry("Mirella"))!.draft.body).toBe(text)
     })
 
-    /** Há um separador igual dos dois lados do trecho, que continua onde estava. */
+    /** O mestre repete do outro lado algo que continua acima do trecho, que não saiu do lugar. */
+    const CONTEXT = "## Contexto\n\nChovia.\n\n## Registro\n\nRelato do vigia."
     const REPEATED: [string, string, (text: string) => string][] = [
-        ["abaixo", "## Registro da sessão\n\n---\n\nRelato do vigia.", (text) => `## Registro da sessão\n\n---\n\nRelato do vigia.${text}\n\n---\n\n## Cenas adiadas\n\nA torre.`],
-        ["dos dois lados", "## Registro da sessão\n\nChove.\n\n---\n\nRelato do vigia.", (text) => `## Registro da sessão\n\nChove muito.\n\n---\n\nRelato do vigia.${text}\n\n---\n\nA torre.`],
+        ["título de outra seção", CONTEXT, (text) => `${CONTEXT}${text}\n\n## Contexto\n\nA chuva parou.`],
+        ["parágrafo de outra seção", CONTEXT, (text) => `${CONTEXT}${text}\n\n## Mais tarde\n\nChovia.`],
+        ["separador, só abaixo,", "## Registro da sessão\n\n---\n\nRelato do vigia.", (text) => `## Registro da sessão\n\n---\n\nRelato do vigia.${text}\n\n---\n\n## Cenas adiadas\n\nA torre.`],
+        ["separador, com edição acima,", "## Registro da sessão\n\nChove.\n\n---\n\nRelato do vigia.", (text) => `## Registro da sessão\n\nChove muito.\n\n---\n\nRelato do vigia.${text}\n\n---\n\nA torre.`],
     ]
     /** Num salvamento só, o mestre leva o parágrafo de cima e o trecho para outra parte da entrada; o que vem abaixo não muda. */
     const RETOLD = (inserted: string, below: string): [(text: string) => string[], string] => [
@@ -314,6 +317,7 @@ describe("o que a correção e a retirada não podem apagar", () => {
         ["recontou em seção nova de título inédito", ...RETOLD("## Segunda noite", "## Cenas adiadas\n\nA torre.")],
         ["recontou em seção nova com o título da original", ...RETOLD("## Registro", "## Cenas adiadas\n\nA torre.")],
         ["recontou depois de um separador igual ao que ficou abaixo", ...RETOLD("---", "---\n\nA torre.")],
+        ["recontou acima e deixou o título da seção original", (text) => [`## Registro\n\nRelato do vigia.\n\n${text}\n\n## Registro\n\nA torre.`], "## Registro\n\nRelato do vigia."],
         ["passou para baixo um parágrafo que estava acima", (text) => [`Teme o duque.\n\nVive em Varn.\n\n${text}\n\nCanta bem.`], "Canta bem.\n\nTeme o duque.\n\nVive em Varn."],
         ["apagou o de cima, onde podia estar o original", (text) => [text]],
         ["copiou para outro título e apagou o original", (text) => [`Vive em Varn.\n\n${text}\n\n## Relato do vigia\n\n${text}`, `Vive em Varn.\n\n## Relato do vigia\n\n${text}`]],
@@ -354,7 +358,7 @@ describe("o que a correção e a retirada não podem apagar", () => {
         expect((await entry("Mirella"))!.draft.body).toBe("Vive em Varn.\n\n## Medos\n\nO duque.")
     })
 
-    it.each(REPEATED)("separador repetido %s do trecho: corrigir e retirar mexem só nele", async (_, start, around) => {
+    it.each(REPEATED)("%s repetido longe do trecho: corrigir e retirar mexem só nele", async (_, start, around) => {
         await addEntry({ title: "Mirella", body: start })
         const id = await play()
         const target = find(await view(id), "Mirella").proposal!.options.find((option) => option.title === "Mirella")!.id
@@ -486,7 +490,7 @@ describe("o que a correção e a retirada não podem apagar", () => {
             await asksAndKeeps(id, texts.at(-1)!)
         })
 
-        it.each(REPEATED)("separador repetido %s do trecho: retirar tira só o dela", async (_, start, around) => {
+        it.each(REPEATED)("%s repetido longe do trecho: retirar tira só o dela", async (_, start, around) => {
             const { id } = await approveOld(start)
             await save(around(`\n\n${TEXT}`))
             await drop(id, "Mirella")
