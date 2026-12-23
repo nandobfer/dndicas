@@ -72,6 +72,9 @@ jobs:
         run: pnpm install --frozen-lockfile
 
       - name: Rodar o TypeScript
+        # O projeto precisa de cerca de 4,5 GB, acima do limite padrão do Node no runner.
+        env:
+          NODE_OPTIONS: --max-old-space-size=8192
         run: pnpm exec tsc --noEmit
 
   build:
