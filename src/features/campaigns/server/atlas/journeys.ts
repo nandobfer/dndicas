@@ -6,24 +6,21 @@ import type { JourneyChanges, JourneyInput, JourneyStop, JourneyTrace } from "..
 import type { AtlasSuggestionDto } from "../../atlas/types"
 import { AtlasJourneys, type AtlasJourneyDoc } from "../../models/atlas"
 import { JournalEntries, type JournalEntryDoc } from "../../models/journal"
-import { CampaignPlans, type CampaignPlanDoc } from "../../models/plan"
-import { plays } from "../../models/plays"
-import { entriesOf } from "../../plan/view"
+import { plays, type PlayDoc } from "../../models/plays"
+import { sessionVersions } from "../../models/session-prep"
 import type { JournalViewer } from "../journal/visibility"
 import type { Master } from "../materials/access"
-import { contentOf as planContent } from "../plan/plan"
-import { auditAtlas, notifyAtlas, type AtlasAudience } from "./realtime"
-import { atlasConflict, atlasTransaction, badReference, checkVisibility, limited, requireEntries, requireInside, requireNode, same, type Written } from "./store"
+import { auditAtlas } from "./realtime"
+import { atlasConflict, atlasTransaction, badReference, checkVisibility, limited, requireEntries, requireInside, requireNode, same, type Announced, type Written } from "./store"
 
 /** Rotas percorridas e itinerários planejados (DND-140). Nenhuma parada entra sozinha: citar um lugar não prova que o grupo foi até ele. */
 
 const missingJourney = () => new DomainError(404, "Esta rota não existe mais.", "JOURNEY_NOT_FOUND")
-const audienceOf = ({ visibility }: Pick<AtlasJourneyDoc, "visibility">): AtlasAudience => ({ visibility, entryId: null })
 
-async function finish(viewer: JournalViewer, result: Written, acao: "CRIAR" | "ATUALIZAR" | "EXCLUIR", action: string, extra: Record<string, unknown> = {}) {
+async function finish(viewer: JournalViewer, result: Written & Announced, acao: "CRIAR" | "ATUALIZAR" | "EXCLUIR", action: string, extra: Record<string, unknown> = {}) {
     if (result.changed) {
         await auditAtlas(viewer.userId, "ViagemAtlas", result.id, acao, { campaignId: viewer.campaignId, action, revision: result.revision, ...extra })
-        await notifyAtlas(viewer.campaignId, viewer.ownerId, result.audience)
+        await result.announce()
     }
     return { id: result.id, revision: result.revision }
 }
@@ -48,7 +45,7 @@ export async function createJourney(master: Master, operation: string, input: Jo
         const traces = await check(campaignId, input.stops, input.traces, null, session)
         const visibility = await checkVisibility(campaignId, input.visibility, session)
         const [journey] = await AtlasJourneys.create([{ ...input, traces, visibility, campaignId, createdBy: userId, updatedBy: userId, operation }], { session })
-        return { viewer, id: String(journey!._id), revision: 1, changed: true, audience: [{ visibility, entryId: null }] }
+        return { viewer, id: String(journey!._id), revision: 1, changed: true }
     })
     return finish(viewer, result, "CRIAR", "criar-rota", { kind: input.kind })
 }
@@ -64,7 +61,7 @@ export async function updateJourney(master: Master, id: string, revision: number
         const traces = await check(campaignId, stops, changes.traces ?? journey.traces, journey, session)
         const visibility = changes.visibility ? await checkVisibility(campaignId, changes.visibility, session) : journey.visibility
         await AtlasJourneys.updateOne({ _id: id }, { $set: { ...changes, stops, traces, visibility, updatedBy: userId, lastOperation: operation }, $inc: { revision: 1 } }, { session })
-        return { viewer, id, revision: revision + 1, changed: true, audience: [audienceOf(journey), { visibility, entryId: null }] }
+        return { viewer, id, revision: revision + 1, changed: true }
     })
     return finish(viewer, result, "ATUALIZAR", "mudar-rota", { fields: Object.keys(changes) })
 }
@@ -72,15 +69,18 @@ export async function updateJourney(master: Master, id: string, revision: number
 export async function removeJourney(master: Master, id: string, revision: number) {
     const { viewer, ...result } = await atlasTransaction(master.campaignId, master.userId, async (viewer, session) => {
         const journey = await AtlasJourneys.findOne({ campaignId: viewer.campaignId, _id: id }).session(session).lean<AtlasJourneyDoc>()
-        if (!journey) return { viewer, id, revision, changed: false, audience: [] as AtlasAudience[] }
+        if (!journey) return { viewer, id, revision, changed: false }
         if (journey.revision !== revision) throw atlasConflict()
         await AtlasJourneys.deleteOne({ _id: id }, { session })
-        return { viewer, id, revision, changed: true, audience: [audienceOf(journey)] }
+        return { viewer, id, revision, changed: true }
     })
     return finish(viewer, result, "EXCLUIR", "apagar-rota")
 }
 
 type Row = Pick<JournalEntryDoc, "_id" | "draft" | "createdAt">
+/** O roteiro que a partida usava quando a marca foi feita. O plano de agora pode já ter outro local, ou nem ter a cena. */
+const scriptAt = (play: PlayDoc, at: number) => play.versions.findLast((row) => row.at <= at)?.version ?? null
+const scriptKey = (sessionId: string, version: number) => `${sessionId}:${version}`
 /**
  * Paradas que a história sugere: os locais das cenas concluídas no Escudo do Mestre e os dos acontecimentos marcados "Já aconteceu",
  * na ordem em que se deram. As que a rota já tem, ou que o mestre dispensou, não voltam.
@@ -89,18 +89,27 @@ export async function suggestStops(campaignId: string, journeyId: string | null)
     const journey = journeyId ? await AtlasJourneys.findOne({ campaignId, _id: journeyId }).lean<AtlasJourneyDoc>() : null
     if (journeyId && !journey) throw missingJourney()
     const known = new Set([...(journey?.dismissed ?? []), ...(journey?.stops ?? []).flatMap((stop) => stop.source.key || [])])
-    const [sessions, plan, happened] = await Promise.all([
+    const [sessions, happened] = await Promise.all([
         plays().find({ campaignId }).sort({ startedAt: 1 }).toArray(),
-        CampaignPlans.findOne({ campaignId }).lean<CampaignPlanDoc>(),
         JournalEntries.find({ campaignId, deletedAt: null, happened: true, kind: { $in: ["chapter", "event"] } }).select({ "draft.title": 1, "draft.refs": 1, "draft.timeline": 1, createdAt: 1 }).lean<Row[]>(),
     ])
-    const nodes = new Map(planContent(plan).nodes.map((node) => [node.id, node]))
+    const done = sessions.flatMap((play) =>
+        Object.entries(play.scenes ?? {}).flatMap(([sceneId, { mark, at }]) => {
+            const version = mark === "done" ? scriptAt(play, at) : null
+            return version === null ? [] : [{ play, sceneId, at, version }]
+        }),
+    )
+    const scripts = done.length
+        ? await sessionVersions()
+              .find({ campaignId, sessionId: { $in: [...new Set(done.map(({ play }) => play.sessionId))] }, version: { $in: [...new Set(done.map(({ version }) => version))] } }, { projection: { sessionId: 1, version: 1, "scenes.id": 1, "scenes.title": 1, "scenes.involved": 1 } })
+              .toArray()
+        : []
+    const scenesOf = new Map(scripts.map((row) => [scriptKey(row.sessionId, row.version), row.scenes]))
     const found: { key: string; source: "entry" | "play"; entryId: string; reason: string; when: string; at: number }[] = []
-    for (const play of sessions)
-        for (const [sceneId, { mark, at }] of Object.entries(play.scenes ?? {})) {
-            const node = mark === "done" ? nodes.get(sceneId) : undefined
-            for (const entryId of node ? entriesOf(node) : []) found.push({ key: `play:${play._id}:${sceneId}:${entryId}`, source: "play", entryId, reason: node!.title, when: new Date(at).toISOString(), at })
-        }
+    for (const { play, sceneId, at, version } of done) {
+        const scene = scenesOf.get(scriptKey(play.sessionId, version))?.find((row) => row.id === sceneId)
+        for (const entryId of scene?.involved ?? []) found.push({ key: `play:${play._id}:${sceneId}:${entryId}`, source: "play", entryId, reason: scene!.title, when: new Date(at).toISOString(), at })
+    }
     const order = (row: Row) => row.draft.timeline?.order ?? Infinity
     const time = (row: Row) => row.createdAt.getTime()
     for (const row of [...happened].sort((a, b) => (order(a) === order(b) ? time(a) - time(b) : order(a) - order(b))))

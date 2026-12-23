@@ -25,7 +25,7 @@ export function MarkManager({ mark, members, actions, onRedraw, onRemoved }: { m
             {(master.missing || master.entryHidden || master.placeHidden) && (
                 <p className="flex gap-2 text-xs text-amber-200">
                     <TriangleAlert className="size-4 shrink-0" aria-hidden />
-                    {master.missing ? "O registro do diário foi excluído: os jogadores não veem este item." : master.entryHidden ? "O registro do diário está oculto para quem veria este item. Libere-o no diário." : "O lugar está oculto no atlas para quem veria este item."}
+                    {master.missing ? "O registro do diário foi excluído: os jogadores não veem este item." : master.entryHidden ? "O registro do diário está oculto para quem veria este item. Libere-o no diário." : "O lugar está oculto no atlas para quem veria este item. Libere-o; se ele já saiu do atlas, coloque-o de volta antes."}
                 </p>
             )}
             {!mark.entryId && (

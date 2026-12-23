@@ -75,7 +75,7 @@ const secret = { mode: "master" as const, memberIds: [] }
 const NAMES = ["Baróvia", "Vallaki", "Estalagem", "Porão"]
 /** Região 1 → cidade 2 → taverna 3 → porão 4. O registro do diário de cada um é 11, 12, 13 e 14. */
 const place = (n: number, over: Partial<AtlasPlaceDto> = {}): AtlasPlaceDto => ({ id: ID(n), entryId: ID(10 + n), parentId: n > 1 ? ID(n - 1) : null, level: null, title: NAMES[n - 1]!, hasMap: true, ...over })
-const mastered = (n: number, over: Partial<NonNullable<AtlasPlaceDto["master"]>> = {}) => place(n, { master: { revision: 7, visibility: secret, missing: false, entryHidden: false, map: { id: ID(30 + n), versionId: ID(40 + n), name: `Mapa ${n}`, archived: false }, playerVersionId: null, playerImage: "none", marks: 1, scenes: 0, ...over } })
+const mastered = (n: number, over: Partial<NonNullable<AtlasPlaceDto["master"]>> = {}) => place(n, { master: { revision: 7, visibility: secret, missing: false, entryHidden: false, map: { id: ID(30 + n), versionId: ID(40 + n), name: `Mapa ${n}`, archived: false }, playerVersionId: null, playerImage: "none", marks: 1, traces: 0, scenes: 0, ...over } })
 const pin = (n: number, x: number, y: number, over: Partial<AtlasMarkDto> = {}): AtlasMarkDto => ({ id: ID(20 + n), shape: "point", points: [{ x, y }], color: "#fbbf24", title: NAMES[n - 1]!, entryId: ID(10 + n), kind: "location", ...over })
 
 let atlas: AtlasDto
@@ -242,6 +242,17 @@ describe("rotas", () => {
         expect(canvas.current!.strokes).not.toContainEqual([10, 8])
     })
 
+    it("tocar numa parada abre o cartão dela no lugar do painel", async () => {
+        atlas.journeys = [{ id: "j1", kind: "traveled", name: "A chegada", color: "#fbbf24", stops: [{ id: "b", entryId: ID(13), title: "Estalagem" }] }]
+        renderWithQueryClient(<JournalAtlas campaignId="c1" />)
+        fireEvent.click(await screen.findByRole("button", { name: "Rotas" }))
+        fireEvent.click(within(screen.getByRole("complementary", { name: "Rotas" })).getByRole("button", { name: /Estalagem/ }))
+        const card = within(await screen.findByRole("complementary", { name: "Cartão do lugar" }))
+        expect(await card.findByText("Sobre Estalagem.")).toBeTruthy()
+        expect(card.getByRole("button", { name: "Entrar em Estalagem" })).toBeTruthy()
+        expect(screen.queryByRole("complementary", { name: "Rotas" })).toBeNull()
+    })
+
     it("a sugestão só vira parada quando o mestre aceita", async () => {
         asMaster()
         atlas.journeys = [{ id: "j1", kind: "traveled", name: "A chegada", color: "#fbbf24", stops: [], master: { revision: 4, visibility: secret, stops: [], traces: [], dismissed: [] } }]
@@ -306,6 +317,19 @@ describe("edição do mestre", () => {
         fireEvent.click(await pinOf(/Vallaki/))
         fireEvent.click(await screen.findByRole("button", { name: "Preparar Briga" }))
         expect(await screen.findByText(`Editor da cena ${ID(70)}`)).toBeTruthy()
+        expect(writes()).toHaveLength(0)
+    })
+
+    it.each([
+        ["Tirar imagem", "Tirar a imagem deste lugar?"],
+        ["Tirar do atlas", "Tirar Vallaki do atlas?"],
+    ])("“%s” diz antes quantos traçados se perdem", async (action, title) => {
+        asMaster()
+        atlas.places[1] = mastered(2, { marks: 0, traces: 2 })
+        renderWithQueryClient(<Preparation start={{ atlas: ID(1), spot: ID(12) }} />)
+        fireEvent.click(await screen.findByRole("button", { name: action }))
+        const dialog = within(await screen.findByRole("alertdialog", { name: title }))
+        expect(dialog.getByText("2 traçados de viagem desenhados neste mapa serão apagados; as viagens e as paradas continuam")).toBeTruthy()
         expect(writes()).toHaveLength(0)
     })
 

@@ -7,6 +7,7 @@ import { Maps } from "@/features/campaigns/models/maps"
 import { plays } from "@/features/campaigns/models/plays"
 import { CampaignPlans } from "@/features/campaigns/models/plan"
 import { Scenes } from "@/features/campaigns/models/scenes"
+import { sessionVersions } from "@/features/campaigns/models/session-prep"
 import { applyPlan, EMPTY_PLAN } from "@/features/campaigns/plan/commands"
 import { entryLink } from "@/features/campaigns/journal/links"
 import type { AtlasSuggestionDto } from "@/features/campaigns/atlas/types"
@@ -201,8 +202,11 @@ describe("cenas", () => {
         const [rev, operation] = [await revisionOf(places.cellar), op()]
         publish.mockClear()
         const create = () => read(atlas(`nodes/${places.cellar}/scenes`, "POST", { name: "Luta no porão", ...imageOf(maps.cellar) }, { rev, operation }), 201)
-        await create()
-        await create()
+        const first = await create()
+        // A resposta se perdeu: repetir devolve a mesma cena, que a tela abre.
+        expect(first.sceneId).toBeTruthy()
+        expect(await create()).toEqual(first)
+        expect((await AtlasNodes.findById(places.cellar).lean())!.sceneIds).toEqual([first.sceneId])
         expect(await Scenes.countDocuments({ campaignId: world.id })).toBe(1)
         expect((await CampaignModel.findById(world.id).lean())!.table).toEqual(before)
         expect(publish.mock.calls.map(([, event]) => event)).not.toContain("campaigns.table.changed")
@@ -210,6 +214,23 @@ describe("cenas", () => {
         await patchPlace(places.cellar, { sceneIds: [] })
         expect((await card(entries.cellar.id)).master!.scenes).toEqual([])
         expect(await Scenes.countDocuments({ campaignId: world.id })).toBe(1)
+    })
+
+    it("se o lugar muda enquanto a cena é criada, nenhuma cena solta fica para trás", async () => {
+        const { places, maps } = await buildRegion()
+        const rev = await revisionOf(places.cellar)
+        const save = Scenes.prototype.save
+        const spy = vi.spyOn(Scenes.prototype, "save").mockImplementationOnce(async function (this: InstanceType<typeof Scenes>, options) {
+            await AtlasNodes.updateOne({ _id: places.cellar }, { $inc: { revision: 1 } })
+            return save.call(this, options)
+        })
+        const create = (revision: number, status: number) => read(atlas(`nodes/${places.cellar}/scenes`, "POST", { name: "Luta no porão", ...imageOf(maps.cellar) }, { rev: revision }), status)
+        expect(await create(rev, 409)).toMatchObject({ code: "REVISION_CONFLICT" })
+        spy.mockRestore()
+        expect(await Scenes.countDocuments({ campaignId: world.id })).toBe(0)
+        const { sceneId } = await create(rev + 1, 201)
+        expect((await Scenes.find({ campaignId: world.id }).lean()).map((scene) => String(scene._id))).toEqual([sceneId])
+        expect((await AtlasNodes.findById(places.cellar).lean())!.sceneIds).toEqual([sceneId])
     })
 
     it("recusa mapa sem calibração e cena de outra campanha", async () => {
@@ -259,10 +280,20 @@ describe("viagens", () => {
         const scene = (id: string, title: string, involved: string[]) => node(id, "scene", session, title, involved)
         const content = applyPlan(EMPTY_PLAN, [node(chapter, "chapter", null, "Capítulo 1"), node(session, "session", chapter, "Sessão 1"), scene(done, "Jantar", [entries.tavern.id, event.id]), scene(skipped, "Porão", [entries.cellar.id])])
         await CampaignPlans.create({ campaignId: world.id, ...content, revision: 1, editedAt: new Date(), updatedBy: U.gm })
-        await plays().insertOne({ _id: randomUUID(), campaignId: world.id, sessionId: session, title: "Sessão 1", chapter: "", status: "closed", current: { sceneId: null, revision: 0 }, scenes: { [done]: { mark: "done", at: 1000, revision: 1 }, [skipped]: { mark: "skipped", at: 2000, revision: 1 } }, clues: {}, versions: [], recordings: [], operations: [], revision: 1, startedAt: 1, endedAt: 2, createdBy: U.gm })
+        const script = (version: number, place: string) => ({ _id: randomUUID(), campaignId: world.id, sessionId: session, version, kind: "play" as const, name: "", blocks: [], createdAt: version, scenes: [{ id: done, title: "Jantar", summary: "", involved: [place, event.id] }, { id: skipped, title: "Porão", summary: "", involved: [entries.cellar.id] }] })
+        await sessionVersions().insertMany([script(1, entries.tavern.id), script(2, entries.region.id)])
+        // A cena foi marcada com a versão 1; a 2 entrou em uso depois.
+        const versions = [{ version: 1, at: 1, summary: "" }, { version: 2, at: 1500, summary: "" }]
+        await plays().insertOne({ _id: randomUUID(), campaignId: world.id, sessionId: session, title: "Sessão 1", chapter: "", status: "closed", current: { sceneId: null, revision: 0 }, scenes: { [done]: { mark: "done", at: 1000, revision: 1 }, [skipped]: { mark: "skipped", at: 2000, revision: 1 } }, clues: {}, versions, recordings: [], operations: [], revision: 1, startedAt: 1, endedAt: 2, createdBy: U.gm })
         const suggestions = (journey = "") => read(atlas(`suggestions${journey && `?journey=${journey}`}`)) as Promise<AtlasSuggestionDto[]>
         const all = await suggestions()
         expect(all.map((item) => [item.source, item.title, item.reason])).toEqual([["play", "Estalagem Água Azul", "Jantar"], ["entry", "Vallaki", "Chegada"]])
+        // Mudar o local da cena no plano, ou tirá-la dele, não reescreve o que foi jogado.
+        const moved = applyPlan(content, [{ type: "update", id: done, changes: { title: "Outro jantar", involved: [entries.cellar.id] } }])
+        for (const { nodes } of [moved, applyPlan(content, [{ type: "remove", id: done }])]) {
+            await CampaignPlans.updateOne({ campaignId: world.id }, { $set: { nodes } })
+            expect(await suggestions()).toEqual(all)
+        }
         const journey = await addJourney({ stops: [{ ...stop(entries.tavern.id), source: { kind: "play", key: all[0]!.key } }], dismissed: [all[1]!.key] })
         expect(await suggestions(journey.id)).toEqual([])
     })

@@ -33,6 +33,8 @@ export interface AtlasPlaceDto {
         playerVersionId: string | null
         playerImage: PlayerImage
         marks: number
+        /** Trechos de viagens desenhados à mão no mapa dele. */
+        traces: number
         scenes: number
     }
 }
@@ -73,7 +75,7 @@ export interface AtlasMarkDto {
 export interface AtlasRouteDto {
     journeyId: string
     stops: { point: AtlasPoint; /** Números das paradas reunidas neste ponto. */ numbers: number[]; titles: string[] }[]
-    /** Um trecho entre cada par de pontos seguidos. */
+    /** Só os trechos entre paradas vizinhas na viagem: onde falta uma, a linha se interrompe. */
     lines: AtlasPoint[][]
 }
 

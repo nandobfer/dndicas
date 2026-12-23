@@ -106,6 +106,7 @@ export function AtlasView({ campaignId, as = null, location, onGo, editor }: { c
         onGo({ spot: place.entryId, ...(target ? { atlas: target.id } : {}) })
     }
     const showStop = (entryId: string) => {
+        setRouting(false)
         const place = places.find((other) => other.entryId === entryId)
         if (place) show(place)
         else onGo({ spot: entryId })

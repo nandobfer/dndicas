@@ -18,7 +18,7 @@ interface Input {
     points: ReadonlyMap<string, AtlasPoint>
     stops: readonly { id: string; entryId: string; title: string }[]
     traces: readonly JourneyTrace[]
-    /** A viagem inteira, na ordem original: um traçado só vale entre paradas que nela são vizinhas. */
+    /** A viagem inteira, na ordem original: só há linha entre paradas que nela são vizinhas. */
     order: readonly string[]
 }
 
@@ -48,10 +48,12 @@ export function projectRoute({ nodeId, places, points, stops, traces, order }: I
             previous.last = id
         } else groups.push({ point, numbers: [i + 1], titles: [title], first: id, last: id })
     })
-    const lines = groups.slice(1).map((next, i) => {
+    const lines = groups.slice(1).flatMap((next, i) => {
         const from = groups[i]!
-        const drawn = order.indexOf(next.first) === order.indexOf(from.last) + 1 ? traces.find((trace) => trace.nodeId === nodeId && trace.from === from.last && trace.to === next.first) : undefined
-        return [from.point, ...(drawn?.points ?? []), next.point]
+        // Ninguém foi direto de uma à outra: a linha se interrompe.
+        if (order.indexOf(next.first) !== order.indexOf(from.last) + 1) return []
+        const drawn = traces.find((trace) => trace.nodeId === nodeId && trace.from === from.last && trace.to === next.first)
+        return [[from.point, ...(drawn?.points ?? []), next.point]]
     })
     return { stops: groups.map(({ point, numbers, titles }) => ({ point, numbers, titles })), lines }
 }

@@ -72,10 +72,33 @@ describe("o que o jogador recebe do atlas", () => {
         await addJourney({ visibility: party, stops, traces: [{ nodeId: places.region, from: stops[0]!.id, to: stops[1]!.id, points: [{ x: 451, y: 333 }] }] })
         const route = (await mapOf(places.region, U.A)).routes[0]!
         expect(route.stops.map((item) => item.numbers)).toEqual([[1], [2]])
-        expect(route.lines).toEqual([[{ x: 300, y: 200 }, { x: 900, y: 100 }]])
+        // Ninguém foi direto de Vallaki ao Porto.
+        expect(route.lines).toEqual([])
         const text = await everything(U.A)
         for (const leak of ["Covil", lair.id, "640", "451", "traces", "dismissed"]) expect(text).not.toContain(leak)
         expect((await mapOf(places.region)).routes[0]!.stops).toHaveLength(3)
+    })
+
+    it("tirar do atlas um lugar oculto não revela o ponto nem a parada que sobraram", async () => {
+        const { entries, places } = await buildRegion()
+        await patchPlace(places.cellar, { visibility: { mode: "members", memberIds: [world.b] } })
+        const extra = await addMark(places.city, { entryId: entries.cellar.id, points: [{ x: 733.25, y: 41 }], visibility: party })
+        await addJourney({ visibility: party, stops: [stop(entries.city.id), stop(entries.cellar.id)] })
+        const before = await everything(U.A)
+        for (const leak of ["Porão", entries.cellar.id, "733.25"]) expect(before).not.toContain(leak)
+        publish.mockClear()
+        const revision = (await overview()).places.find((place) => place.id === places.cellar)!.master!.revision
+        await read(atlas(`nodes/${places.cellar}`, "DELETE", undefined, { rev: revision }))
+        expect(await everything(U.A)).toBe(before)
+        // Quem via o lugar continua vendo o que sobrou dele, e só essa pessoa e o mestre são avisados.
+        expect(await everything(U.B)).toContain("733.25")
+        expect(publish.mock.calls.find(([, event]) => event === "campaigns.atlas.changed")![0]).toHaveLength(2)
+        expect((await mapOf(places.city)).marks.find((mark) => mark.id === extra.id)!.master).toMatchObject({ placeHidden: true })
+        // De volta ao atlas, quem o vê é decidido nele.
+        const back = await addPlace({ entryId: entries.cellar.id, parentId: places.tavern })
+        expect(await everything(U.B)).not.toContain("733.25")
+        await patchPlace(back.id, { visibility: party })
+        expect(await everything(U.A)).toContain("733.25")
     })
 
     it("uma rota só com paradas ocultas não é anunciada, nem a que é só do mestre", async () => {
@@ -167,6 +190,42 @@ describe("aviso em tempo real", () => {
         expect(events()).toHaveLength(1)
         expect(events()[0]![0]).toHaveLength(2)
         expect(events()[0]![2]).toEqual({ campaignId: world.id })
+    })
+    /** Quantos jogadores o último pedido avisou: o mestre sempre recebe. */
+    const players = async (write: () => Promise<unknown>) => {
+        publish.mockClear()
+        await write()
+        expect(events()).toHaveLength(1)
+        return (events()[0]![0] as string[]).length - 1
+    }
+    it("uma viagem compartilhada só com paradas secretas não dá sinal ao ser criada, editada ou apagada", async () => {
+        const { entries } = await buildRegion()
+        const lair = await addLocation("Covil oculto")
+        let id = ""
+        expect(await players(async () => ({ id } = await addJourney({ visibility: party, stops: [stop(lair.id)] })))).toBe(0)
+        const edit = (rev: number, body: object) => players(() => read(atlas(`journeys/${id}`, "PATCH", body, { rev })))
+        expect(await edit(1, { name: "Outro rastro" })).toBe(0)
+        expect(await edit(2, { stops: [stop(lair.id), stop(entries.city.id)] })).toBe(2)
+        // Quem a via é avisado de que ela sumiu.
+        expect(await edit(3, { visibility: { mode: "members", memberIds: [world.a] } })).toBe(1)
+        expect(await edit(4, { stops: [stop(lair.id)] })).toBe(1)
+        expect(await players(() => read(atlas(`journeys/${id}`, "DELETE", undefined, { rev: 5 })))).toBe(0)
+    })
+    it("uma marca compartilhada num mapa que o jogador não recebe não dá sinal", async () => {
+        const { places } = await buildRegion()
+        const secret = await addLocation("Cripta")
+        const crypt = await addPlace({ entryId: secret.id, parentId: places.region, map: imageOf(await addMap()) })
+        await patchPlace(crypt.id, { visibility: party })
+        const mark = await addMark(crypt.id, { label: "Altar", visibility: party })
+        expect(await players(() => read(atlas(`marks/${mark.id}`, "PATCH", { points: [{ x: 9, y: 9 }] })))).toBe(0)
+        // O lugar é visível, mas a imagem dele não foi liberada.
+        await patchPlace(places.tavern, { playerVersionId: null })
+        let shown = ""
+        expect(await players(async () => ({ id: shown } = await addMark(places.tavern, { label: "Balcão", visibility: party })))).toBe(0)
+        expect(await players(() => read(atlas(`marks/${shown}`, "DELETE")))).toBe(0)
+        // Perder um item que se via é um aviso.
+        const seen = (await mapOf(places.region)).marks[0]!
+        expect(await players(() => read(atlas(`marks/${seen.id}`, "DELETE", undefined, { rev: seen.master!.revision })))).toBe(2)
     })
     it("revelar a entrada depois faz o lugar surgir", async () => {
         const { places } = await buildRegion()

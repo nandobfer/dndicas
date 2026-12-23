@@ -5,7 +5,16 @@ import type { AtlasPoint, AtlasVisibility, JourneyStop, JourneyTrace } from "../
 /** Atlas da campanha (DND-140). O nome e o conteúdo de cada lugar são os da entrada do diário; aqui ficam só a geografia e os vínculos. */
 
 /** Uma por campanha. Toda mudança na hierarquia a incrementa: duas movimentações simultâneas nunca fecham um círculo. */
-const atlas = new Schema<{ campaignId: string; revision: number }>({ campaignId: { type: String, required: true, unique: true }, revision: { type: Number, default: 0 } }, { timestamps: true, collection: "campaign_atlases" })
+export interface AtlasDoc {
+    campaignId: string
+    revision: number
+    /** Quem via os lugares que saíram do atlas sem ser de todos, enquanto houver pontos ou paradas deles. Voltar ao atlas tira daqui. */
+    withheld: { entryId: string; visibility: AtlasVisibility }[]
+}
+const atlas = new Schema<AtlasDoc>(
+    { campaignId: { type: String, required: true, unique: true }, revision: { type: Number, default: 0 }, withheld: { type: Schema.Types.Mixed, default: () => [] } },
+    { timestamps: true, collection: "campaign_atlases" },
+)
 
 interface Common {
     _id: Types.ObjectId
@@ -87,7 +96,7 @@ const journey = new Schema<AtlasJourneyDoc>(
 )
 journey.index({ campaignId: 1, operation: 1 }, { unique: true })
 
-export const Atlases = (models.CampaignAtlas as Model<{ campaignId: string; revision: number }>) || model("CampaignAtlas", atlas)
+export const Atlases = (models.CampaignAtlas as Model<AtlasDoc>) || model<AtlasDoc>("CampaignAtlas", atlas)
 export const AtlasNodes = (models.CampaignAtlasNode as Model<AtlasNodeDoc>) || model<AtlasNodeDoc>("CampaignAtlasNode", node)
 export const AtlasMarks = (models.CampaignAtlasMark as Model<AtlasMarkDoc>) || model<AtlasMarkDoc>("CampaignAtlasMark", mark)
 export const AtlasJourneys = (models.CampaignAtlasJourney as Model<AtlasJourneyDoc>) || model<AtlasJourneyDoc>("CampaignAtlasJourney", journey)

@@ -51,6 +51,8 @@ function PersonForm({ campaignId, entryId, linked, actions }: { campaignId: stri
     )
 }
 
+const tracesLost = (total: number) => (total ? [`${total} ${total === 1 ? "traçado de viagem desenhado neste mapa será apagado" : "traçados de viagem desenhados neste mapa serão apagados"}; as viagens e as paradas continuam`] : [])
+
 /** Tudo o que o mestre muda num lugar. Cada ação é gravada na hora, com a revisão que ele viu. */
 export function PlaceManager({ campaign, place, places, card, members, actions, onMaps, onMark, onRemoved }: { campaign: Campaign; place: AtlasPlaceDto; places: readonly AtlasPlaceDto[]; card: AtlasCardDto | null; members: readonly JournalMemberOption[]; actions: AtlasActions; onMaps: () => void; /** Marcar no mapa aberto; `null`: já está marcado ou não cabe nele. */ onMark: (() => void) | null; onRemoved: () => void }) {
     const master = place.master!
@@ -163,13 +165,13 @@ export function PlaceManager({ campaign, place, places, card, members, actions, 
             </Button>
             {dialog === "map" && <PlaceMapDialog campaign={campaign} place={place} actions={actions} onClose={close} />}
             {dialog === "players" && map && <PlayerImageDialog campaign={campaign} place={place} actions={actions} onClose={close} />}
-            <ConfirmDialog open={dialog === "drop-map"} onOpenChange={(open) => !open && close()} title="Tirar a imagem deste lugar?" description="O mapa continua na biblioteca. Se houver itens marcados nele, apague-os antes ou troque a imagem por outra." confirmLabel="Tirar imagem" variant="destructive" pending={busy} onConfirm={() => void save({ map: null }).then((answer) => answer.ok && close())} />
+            <ConfirmDialog open={dialog === "drop-map"} onOpenChange={(open) => !open && close()} title="Tirar a imagem deste lugar?" description="O mapa continua na biblioteca. Se houver itens marcados nele, apague-os antes ou troque a imagem por outra." items={tracesLost(master.traces)} confirmLabel="Tirar imagem" variant="destructive" pending={busy} onConfirm={() => void save({ map: null }).then((answer) => answer.ok && close())} />
             <ConfirmDialog
                 open={dialog === "remove"}
                 onOpenChange={(open) => !open && close()}
                 title={`Tirar ${place.title} do atlas?`}
                 description="O registro continua no diário, os mapas na biblioteca e as cenas na mesa. Os lugares que estão nele sobem um nível."
-                items={[...(master.marks ? [`${master.marks} ${master.marks === 1 ? "item marcado" : "itens marcados"} neste mapa`] : []), ...(master.scenes ? [`${master.scenes} ${master.scenes === 1 ? "cena deixa" : "cenas deixam"} de estar ${master.scenes === 1 ? "ligada" : "ligadas"} a ele`] : [])]}
+                items={[...(master.marks ? [`${master.marks} ${master.marks === 1 ? "item marcado" : "itens marcados"} neste mapa`] : []), ...tracesLost(master.traces), ...(master.scenes ? [`${master.scenes} ${master.scenes === 1 ? "cena deixa" : "cenas deixam"} de estar ${master.scenes === 1 ? "ligada" : "ligadas"} a ele`] : [])]}
                 confirmLabel="Tirar do atlas"
                 variant="destructive"
                 pending={busy}

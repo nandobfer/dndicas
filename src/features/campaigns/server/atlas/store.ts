@@ -8,7 +8,7 @@ import { Atlases, AtlasNodes, type AtlasNodeDoc } from "../../models/atlas"
 import { JournalEntries } from "../../models/journal"
 import { ownerTransaction } from "../journal/entries"
 import type { JournalViewer } from "../journal/visibility"
-import type { AtlasAudience } from "./realtime"
+import { watchAtlas } from "./realtime"
 import { placeMissing, versionImages } from "./view"
 
 /** O que os comandos do atlas têm em comum (DND-140). */
@@ -17,30 +17,38 @@ export const atlasConflict = () => new DomainError(409, "O atlas mudou em outra 
 export const badReference = (message: string) => new DomainError(400, message, "INVALID_REFERENCE")
 export const limited = (message: string) => new DomainError(409, message, "ATLAS_LIMIT")
 
-/** Resultado de uma escrita: o que avisar e registrar depois do commit. `changed: false`: a operação já tinha sido feita. */
+/** Resultado de uma escrita. `changed: false`: a operação já tinha sido feita. */
 export interface Written {
     id: string
     revision: number
     changed: boolean
-    audience: AtlasAudience[]
 }
-export const same = (row: { _id: unknown; revision: number }): Written => ({ id: String(row._id), revision: row.revision, changed: false, audience: [] })
+/** Depois do commit, `announce` avisa quem viu o atlas mudar. */
+export type Announced = { announce: () => Promise<void> }
+export const same = (row: { _id: unknown; revision: number }): Written => ({ id: String(row._id), revision: row.revision, changed: false })
 
 /**
- * Transação do mestre sobre o atlas. Todas disputam o documento da campanha: a hierarquia, os limites e a imagem que cada uma leu
- * continuam valendo quando ela termina.
+ * Toda escrita do atlas disputa o documento da campanha: a hierarquia, os limites e a imagem que cada uma leu continuam valendo quando
+ * ela termina.
  */
-export async function atlasTransaction<T>(campaignId: string, userId: string, fn: (viewer: JournalViewer, session: ClientSession) => Promise<T>): Promise<T> {
+export async function lockAtlas(campaignId: string, session: ClientSession) {
+    const { matchedCount } = await Atlases.updateOne({ campaignId }, { $inc: { revision: 1 } }, { session })
+    if (!matchedCount) await Atlases.create([{ campaignId, revision: 1 }], { session })
+}
+
+/** Transação do mestre sobre o atlas. */
+export async function atlasTransaction<T extends object>(campaignId: string, userId: string, fn: (viewer: JournalViewer, session: ClientSession) => Promise<T>): Promise<T & Announced> {
     await dbConnect()
-    return ownerTransaction(campaignId, userId, async (viewer, session) => {
-        const { matchedCount } = await Atlases.updateOne({ campaignId: viewer.campaignId }, { $inc: { revision: 1 } }, { session })
-        if (!matchedCount) await Atlases.create([{ campaignId: viewer.campaignId, revision: 1 }], { session })
+    const announce = await watchAtlas(campaignId, userId)
+    const result = await ownerTransaction(campaignId, userId, async (viewer, session) => {
+        await lockAtlas(viewer.campaignId, session)
         return fn(viewer, session)
     }).catch((error: { code?: number }) => {
         // Dois primeiros lugares criados ao mesmo tempo.
         if (error.code === 11000) throw atlasConflict()
         throw error
     })
+    return { ...result, announce }
 }
 
 export async function requireNode(campaignId: string, id: string, session: ClientSession) {

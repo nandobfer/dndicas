@@ -81,13 +81,14 @@ describe("rotas num mapa", () => {
         expect(route.stops.map((item) => item.titles)).toEqual([["taverna"]])
         expect(route.lines).toEqual([])
     })
-    it("o traçado só vale entre paradas vizinhas na viagem original", () => {
+    it("só há linha, reta ou desenhada, entre paradas vizinhas na viagem original", () => {
         const trace = { nodeId: "regiao", from: "s-taverna", to: "s-porto", points: [{ x: 50, y: 40 }] }
         const drawn = projectRoute({ nodeId: "regiao", places, points: region, stops, traces: [trace], order })
         expect(drawn.lines).toEqual([[point.cidade, { x: 50, y: 40 }, point.porto]])
         const skipped = { ...trace, from: "s-cidade" }
         const partial = projectRoute({ nodeId: "regiao", places, points: region, stops: [stops[0]!, stops[2]!], traces: [skipped], order })
-        expect(partial.lines).toEqual([[point.cidade, point.porto]])
+        expect(partial.stops.map((item) => item.numbers)).toEqual([[1], [2]])
+        expect(partial.lines).toEqual([])
         expect(keepTraces([trace, skipped], stops)).toEqual([trace])
     })
     it("numera em faixas", () => {
