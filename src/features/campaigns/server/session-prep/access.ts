@@ -1,6 +1,7 @@
 import { DomainError } from "@/lib/api/route"
 import { isLived } from "../../chapters/sessions"
 import type { PlanContent, PlanNode } from "../../plan/types"
+import { hasHappened, type LivedEntries } from "../../plan/view"
 
 export const prepConflict = () => new DomainError(409, "O roteiro mudou em outra janela. Confira como ele está agora e tente de novo.", "REVISION_CONFLICT")
 export const sessionMissing = () => new DomainError(404, "Esta sessão não está mais no plano.", "NOT_FOUND")
@@ -13,12 +14,12 @@ export function requireSession(content: PlanContent, id: string): PlanNode {
     if (node?.kind !== "session") throw sessionMissing()
     return node
 }
-export function requireOpenSession(content: PlanContent, id: string): PlanNode {
+export function requireOpenSession(content: PlanContent, id: string, lived: LivedEntries): PlanNode {
     const node = requireSession(content, id)
-    if (isLived(content, id)) throw livedSession()
+    if (isLived(content, id, lived)) throw livedSession()
     return node
 }
 
 /** A cena já foi jogada: o roteiro dela fica como estava. */
-export const isPlayed = (content: PlanContent, sceneId: string) => Boolean(content.nodes.find((node) => node.id === sceneId)?.entryId)
+export const isPlayed = (content: PlanContent, sceneId: string, lived: LivedEntries) => hasHappened(content.nodes.find((node) => node.id === sceneId), lived)
 export const playedScene = () => new DomainError(409, "Esta cena já aconteceu e não muda mais.", "PLAN_LIVED")

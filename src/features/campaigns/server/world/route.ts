@@ -14,7 +14,7 @@ import { findMatches, getRecord, listRecords, listUnlinked } from "./records"
 
 /**
  * `/api/campaigns/[id]/world/[[...path]]` (DND-124). Tudo aqui é do mestre: `campaigns.play`, vínculo ativo e propriedade
- * da campanha em toda chamada (o `*` do Perfix não dá poder de mestre). Editar, publicar e excluir ficam na rota do diário.
+ * da campanha em toda chamada (o `*` do Perfix não dá poder de mestre). Editar e excluir ficam na rota do diário.
  */
 const reply = (data: unknown, status = 200) => ok(data, { status, headers: { "Cache-Control": "private, no-store" } })
 
@@ -33,7 +33,7 @@ export const worldRoute = withRoute<{ id: string }>(async ({ req, params }) => {
     try {
         if (method === "GET") {
             if (first === "overview" && !second) return reply(await readOverview(viewer))
-            if (first === "records" && !second) return reply(await listRecords(viewer, worldFiltersSchema.parse({ kind: param("kind"), status: param("status"), publication: param("publication"), q: query.get("q") ?? "", cursor: param("cursor") ?? 0 })))
+            if (first === "records" && !second) return reply(await listRecords(viewer, worldFiltersSchema.parse({ kind: param("kind"), status: param("status"), audience: param("audience"), q: query.get("q") ?? "", cursor: param("cursor") ?? 0 })))
             if (first === "records" && second) return reply(await getRecord(viewer, second))
             if (first === "unlinked" && !second) return reply(await listUnlinked(viewer))
             if (first === "matches" && !second) return reply(await findMatches(viewer, worldMatchSchema.parse({ name: query.get("name") ?? "" }).name))

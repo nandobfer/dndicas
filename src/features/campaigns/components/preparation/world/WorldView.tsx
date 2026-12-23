@@ -14,10 +14,10 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import { cn } from "@/core/utils"
 import { LoadMore } from "@/features/campaign-shared/journal/JournalLists"
 import { apiErrorMessage } from "@/lib/api"
-import { JOURNAL_ENTRY_KIND_LABELS, JOURNAL_STATUS_LABELS, statusesOf, type JournalEntryStatus } from "../../../journal/constants"
+import { JOURNAL_ENTRY_KIND_LABELS, JOURNAL_STATUS_LABELS, JOURNAL_VISIBILITY_LABELS, JOURNAL_VISIBILITY_MODES, statusesOf, type JournalEntryStatus, type JournalVisibilityMode } from "../../../journal/constants"
 import { useCampaignJournalSummary } from "../../../hooks/useCampaignJournal"
 import { lostAccess, useWorldRecords } from "../../../hooks/useCampaignWorld"
-import { WORLD_KIND_PLURALS, WORLD_KINDS, WORLD_LIMITS, WORLD_PUBLICATION_LABELS, WORLD_PUBLICATIONS, type WorldKind, type WorldPublication } from "../../../world/constants"
+import { WORLD_KIND_PLURALS, WORLD_KINDS, WORLD_LIMITS, type WorldKind } from "../../../world/constants"
 import type { Campaign } from "../../../types"
 import { useJournalMaster } from "../../journal/JournalEntryCard"
 import { KIND_ICONS } from "../../journal/JournalEntryList"
@@ -48,7 +48,7 @@ export function WorldView({ campaign, navigation, active }: { campaign: Campaign
             </div>
         )
     return (
-        <JournalMasterProvider summary={summary.data} onSaved={(record) => go({ record })} onRemoved={() => go({ record: null })}>
+        <JournalMasterProvider summary={summary.data} preparing onSaved={(record) => go({ record })} onRemoved={() => go({ record: null })}>
                 <div className="pt-4">
                     <div hidden={Boolean(location.record)}>{list}</div>
                     {location.record && <WorldRecordPanel key={location.record} campaignId={campaign.id} id={location.record} color={summary.data.color} onBack={() => go({ record: null })} />}
@@ -108,13 +108,13 @@ function WorldSearch({ value, onChange }: { value: string; onChange: (value: str
 
 function WorldList({ campaign, navigation, active }: { campaign: Campaign; navigation: PreparationNavigation; active: boolean }) {
     const { location, go } = navigation
-    const { kind, status, publication, q } = location
-    const query = useWorldRecords(campaign.id, { kind, status, publication, q: q.trim() }, active)
+    const { kind, status, audience, q } = location
+    const query = useWorldRecords(campaign.id, { kind, status, audience, q: q.trim() }, active)
     const visible = query.isError && lostAccess(query.error) ? [] : (query.data?.pages ?? [])
     const items = visible.flatMap((page) => page.items)
     const counts = visible.at(-1)?.counts
     const total = counts && WORLD_KINDS.reduce((sum, value) => sum + counts[value], 0)
-    const filtered = Boolean(kind || status || publication || q.trim())
+    const filtered = Boolean(kind || status || audience || q.trim())
     const state = preparationStatus({ loading: query.isPending, error: query.isError && !items.length, count: items.length, filtered })
     const statuses = kind ? statusesOf(kind) : []
     const editable = campaign.status === "active"
@@ -174,15 +174,15 @@ function WorldList({ campaign, navigation, active }: { campaign: Campaign; navig
                             </SelectContent>
                         </Select>
                     )}
-                    <Select value={publication ?? ALL} onValueChange={(value) => go({ publication: value === ALL ? null : (value as WorldPublication) })}>
-                        <SelectTrigger className="h-9 w-52" aria-label="Publicação">
+                    <Select value={audience ?? ALL} onValueChange={(value) => go({ audience: value === ALL ? null : (value as JournalVisibilityMode) })}>
+                        <SelectTrigger className="h-9 w-52" aria-label="Quem vê">
                             <SelectValue />
                         </SelectTrigger>
                         <SelectContent>
-                            <SelectItem value={ALL}>Publicados ou não</SelectItem>
-                            {WORLD_PUBLICATIONS.map((value) => (
+                            <SelectItem value={ALL}>Quem vê: qualquer um</SelectItem>
+                            {JOURNAL_VISIBILITY_MODES.map((value) => (
                                 <SelectItem key={value} value={value}>
-                                    {WORLD_PUBLICATION_LABELS[value]}
+                                    {JOURNAL_VISIBILITY_LABELS[value]}
                                 </SelectItem>
                             ))}
                         </SelectContent>
@@ -202,13 +202,13 @@ function WorldList({ campaign, navigation, active }: { campaign: Campaign; navig
                 empty={{
                     icon: Globe2,
                     title: "O mundo ainda está em branco.",
-                    description: editable ? "Registre personagens, NPCs, facções, lugares, itens, missões, pistas e segredos. Nada aparece para os jogadores até você publicar." : "A campanha foi arquivada sem registros.",
+                    description: editable ? "Registre personagens, NPCs, facções, lugares, itens, missões, pistas e segredos. Os jogadores só veem o que você marcar em “Quem vê”." : "A campanha foi arquivada sem registros.",
                 }}
                 noResults={{
                     icon: SearchX,
                     title: "Nenhum registro encontrado.",
                     description: "Ajuste a busca ou os filtros.",
-                    action: { label: "Limpar filtros", variant: "outline", onClick: () => go({ kind: null, status: null, publication: null, q: "" }) },
+                    action: { label: "Limpar filtros", variant: "outline", onClick: () => go({ kind: null, status: null, audience: null, q: "" }) },
                 }}
             >
                 <div className="space-y-4">

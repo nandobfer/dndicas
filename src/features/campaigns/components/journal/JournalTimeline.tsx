@@ -10,7 +10,7 @@ import { journalAnchor } from "../../journal/links"
 import { useCampaignJournalGallery, useCampaignJournalTimeline } from "../../hooks/useCampaignJournal"
 import { CampaignJournalTargetLink, useCampaignJournalAnchor } from "./journal-navigation"
 
-/** Cronologia: as entradas publicadas com marco na linha do tempo, na ordem definida pelo mestre. */
+/** Cronologia: as entradas que o leitor vê com marco na linha do tempo, na ordem definida pelo mestre. */
 export function JournalTimeline({ campaignId, color }: { campaignId: string; color: string }) {
     const timeline = useCampaignJournalTimeline(campaignId)
     const items = timeline.data ?? []
@@ -60,7 +60,7 @@ export function JournalGallery({ campaignId, color }: { campaignId: string; colo
                 error={gallery.isError}
                 errorText={gallery.isError ? apiErrorMessage(gallery.error, "Não foi possível carregar a galeria.") : undefined}
                 empty={items.length === 0}
-                emptyText="Nenhuma imagem ainda: as imagens aparecem aqui quando o mestre as anexa às entradas publicadas."
+                emptyText="Nenhuma imagem ainda: as imagens aparecem aqui quando o mestre as anexa às entradas que você vê."
                 icon={ImageIcon}
                 onRetry={() => void gallery.refetch()}
             />

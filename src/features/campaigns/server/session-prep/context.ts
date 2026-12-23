@@ -18,14 +18,14 @@ import { refsOf, textsOf, type PrepBlock } from "../../session-prep/types"
 import { loadRecords } from "../analysis/records"
 import { CHAPTER_RECORDS, clean, cut, fitRows, nodeLine, rows, stateText } from "../chapters/context"
 import { freezeSources } from "../chapters/scope"
-import { readFacts } from "../plan/facts"
+import { readFacts, livedEntries } from "../plan/facts"
 import { contentOf } from "../plan/plan"
 import { StageError } from "../structure/job"
 import { excerptOf } from "../world/records"
 import { loadPrepBlocks, scenesOf } from "./blocks"
 
 /**
- * O que a IA sabe da campanha ao preparar uma sessão (DND-130). O publicado para o grupo todo fica separado do que só o mestre ou
+ * O que a IA sabe da campanha ao preparar uma sessão (DND-130). O que o grupo todo lê fica separado do que só o mestre ou
  * alguns jogadores sabem: a recapitulação é escrita sem nunca receber o segundo. É montado uma vez por rodada.
  */
 const SIZE = { told: 12_000, secret: 8000, plan: 12_000, master: 14_000, story: 8000, chapter: 10_000, character: 1800 }
@@ -73,7 +73,7 @@ export async function buildContext(doc: SessionPrepDoc, settings: CampaignStruct
     const tree = planTree(content)
     const session = tree.byId.get(sessionId)
     const chapter = tree.byId.get(session?.parentId ?? "")
-    if (session?.kind !== "session" || !chapter || isLived(content, sessionId)) throw new StageError("access", true)
+    if (session?.kind !== "session" || !chapter || isLived(content, sessionId, await livedEntries(campaignId, content))) throw new StageError("access", true)
 
     const scenes = scenesOf(content, sessionId)
     const sessions = tree.sequence.filter((node) => node.kind === "session")
@@ -95,6 +95,8 @@ export async function buildContext(doc: SessionPrepDoc, settings: CampaignStruct
         peopleOf(campaignId, records),
     ])
     const party = new Set((await JournalEntries.distinct("_id", { campaignId, _id: { $in: facts.map((fact) => fact.entryId) }, "visibility.mode": "party" })).map(String))
+    // `masterOnly` traz o texto do mestre: não vai para a recapitulação nem se a entrada for mostrada ao grupo neste instante.
+    const isTold = (fact: (typeof facts)[number]) => party.has(fact.entryId) && !fact.masterOnly
     const factLine = (fact: (typeof facts)[number]) => `${fact.label ? `${fact.label} — ` : ""}${fact.title}: ${fact.excerpt}`
 
     /* o que o capítulo prevê para esta sessão e o resto dele */
@@ -125,13 +127,13 @@ export async function buildContext(doc: SessionPrepDoc, settings: CampaignStruct
     const encounters = await JournalEntries.find({ campaignId, deletedAt: null, kind: "encounter", _id: { $in: [...near, ...around] } }).select({ "draft.title": 1, "draft.body": 1 }).limit(20).lean<Pick<JournalEntryDoc, "_id" | "draft">[]>()
 
     const story = content.story && rows([...STORY_PARTS.map((part) => content.story![part] && `${STORY_PART_LABELS[part]}: ${clean(content.story![part])}`)])
-    const spotlight = new Map(spotlightOf(people, facts).map((row) => [row.id, row]))
+    const spotlight = new Map(spotlightOf(people, facts.filter((fact) => !fact.masterOnly)).map((row) => [row.id, row]))
     const context = {
         session: { title: session.title, summary: clean(session.summary), chapter: chapter.title, chapterSummary: clean(chapter.summary), levels: chapter.levels ? `do ${chapter.levels.from} ao ${chapter.levels.to}` : "" },
         covers,
         chapterBrief: fitRows(elsewhere.map((block) => `${PLAN_SECTION_LABELS[block.section]}${block.title ? ` — ${block.title}` : ""}: ${cut(briefText(block), 500)}`), SIZE.chapter),
-        told: fitRows(facts.filter((fact) => party.has(fact.entryId)).map(factLine), SIZE.told, true),
-        secret: fitRows(facts.filter((fact) => !party.has(fact.entryId)).map(factLine), SIZE.secret, true),
+        told: fitRows(facts.filter(isTold).map(factLine), SIZE.told, true),
+        secret: fitRows(facts.filter((fact) => !isTold(fact)).map(factLine), SIZE.secret, true),
         now: stateText(state?.publication),
         draft: state?.dirty ? stateText(state.draft) : "",
         master: fitRows([...alive.filter((block) => block.edited || block.locked).map((block) => blockLine(block)), ...manual.map((node) => nodeLine(node))], SIZE.master),

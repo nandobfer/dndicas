@@ -48,8 +48,8 @@ export async function readOverview(viewer: JournalViewer): Promise<PreparationOv
             return { last: { id: last._id, startedAt: last.startedAt, endedAt: last.endedAt ?? null, review } }
         }),
         block("chapter", async () => {
-            const row = await JournalEntries.findOne({ ...live, kind: "chapter" }).sort({ createdAt: -1, _id: -1 }).select({ kind: 1, "draft.title": 1, "draft.body": 1, "publication.version": 1 }).lean<Row & Pick<JournalEntryDoc, "publication">>()
-            return { row: row ? { id: String(row._id), title: row.draft.title, excerpt: excerptOf(row.draft.body, 280), published: Boolean(row.publication) } : null }
+            const row = await JournalEntries.findOne({ ...live, kind: "chapter" }).sort({ createdAt: -1, _id: -1 }).select({ kind: 1, "draft.title": 1, "draft.body": 1, visibility: 1 }).lean<Row & Pick<JournalEntryDoc, "visibility">>()
+            return { row: row ? { id: String(row._id), title: row.draft.title, excerpt: excerptOf(row.draft.body, 280), masterOnly: row.visibility.mode === "master" } : null }
         }),
         block("table", async () => {
             const [campaign, players, scenes] = await Promise.all([
@@ -62,12 +62,11 @@ export async function readOverview(viewer: JournalViewer): Promise<PreparationOv
         }),
         block("world", async () => {
             const select = { kind: 1, "draft.title": 1 } as const
-            const [counts, pending, recent] = await Promise.all([
+            const [counts, recent] = await Promise.all([
                 worldCounts(viewer),
-                JournalEntries.find({ ...live, publication: { $ne: null }, dirty: true }).sort({ updatedAt: -1 }).limit(8).select(select).lean<Row[]>(),
                 JournalEntries.find({ ...live, kind: { $in: [...WORLD_KINDS] } }).sort({ updatedAt: -1 }).limit(6).select(select).lean<Row[]>(),
             ])
-            return { counts, pending: pending.map(line), recent: recent.map(line) }
+            return { counts, recent: recent.map(line) }
         }),
         block("plan", async () => {
             const doc = await CampaignPlans.findOne({ campaignId }).select({ nodes: 1, paths: 1, arcs: 1, currentNodeId: 1 }).lean<CampaignPlanDoc>()
@@ -84,7 +83,7 @@ export async function readOverview(viewer: JournalViewer): Promise<PreparationOv
                   review: session.last?.review ?? false,
                   lastSessionAt: session.last ? (session.last.endedAt ?? session.last.startedAt) : null,
                   stateAt: state.at,
-                  pending: world.pending.length + (state.dirty ? 1 : 0),
+                  stateDirty: state.dirty,
                   scenes: table.scenes,
                   records: Object.values(world.counts).reduce((sum, count) => sum + count, 0),
               })
@@ -99,7 +98,6 @@ export async function readOverview(viewer: JournalViewer): Promise<PreparationOv
         scene: table?.scene ?? null,
         nextSession: planned?.next ?? null,
         counts: world?.counts ?? null,
-        pending: world?.pending ?? [],
         recent: world?.recent ?? [],
         next,
     }

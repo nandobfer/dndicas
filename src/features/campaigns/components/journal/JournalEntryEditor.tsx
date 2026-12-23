@@ -12,7 +12,7 @@ import { GlassSelector } from "@/components/ui/glass-selector"
 import { Checkbox } from "@/core/ui/checkbox"
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/core/ui/select"
 import { apiErrorMessage } from "@/lib/api"
-import { JOURNAL_ENTRY_KIND_LABELS, JOURNAL_ENTRY_KINDS, JOURNAL_LIMITS, JOURNAL_STATUS_LABELS, JOURNAL_VISIBILITY_LABELS, JOURNAL_VISIBILITY_MODES, catalogKindOf, statusesOf, type JournalEntryKind, type JournalEntryStatus, type JournalVisibilityMode } from "../../journal/constants"
+import { JOURNAL_ENTRY_KIND_LABELS, JOURNAL_ENTRY_KINDS, JOURNAL_LIMITS, JOURNAL_STATUS_LABELS, JOURNAL_VISIBILITY_LABELS, JOURNAL_VISIBILITY_MODES, catalogKindOf, isStoryFact, statusesOf, type JournalEntryKind, type JournalEntryStatus, type JournalVisibilityMode } from "../../journal/constants"
 import { HIDDEN_ALIAS, type JournalAlias } from "../../journal/aliases"
 import { detailsOf, emptyDetails, type JournalDetails } from "../../journal/details"
 import type { JournalEntryInput } from "../../journal/schema"
@@ -52,6 +52,14 @@ interface Form {
     timelineLabel: string
     mode: JournalVisibilityMode
     memberIds: string[]
+    /** Nulo enquanto o mestre não mexe: a entrada nova segue o tipo escolhido. */
+    happened: boolean | null
+}
+
+const AUDIENCE_HINTS: Record<JournalVisibilityMode, string> = {
+    party: "O grupo lê assim que você salvar.",
+    members: "Os jogadores escolhidos leem assim que você salvar.",
+    master: "Só você vê esta entrada.",
 }
 
 const NO_SUBJECT = "nenhum"
@@ -59,7 +67,7 @@ const NO_MENTIONS: readonly JournalMentionDto[] = []
 
 export interface JournalEntryEditorStart {
     kind: JournalEntryKind
-    /** Para "Documentar no diário" (sessão gravada, NPC): rascunho já preenchido. */
+    /** Para "Documentar no diário" (sessão gravada, NPC): entrada já preenchida. */
     prefill?: Partial<Pick<JournalEntryInput, "title" | "body" | "sources" | "subject">>
 }
 
@@ -82,6 +90,7 @@ function formOf(kind: JournalEntryKind, draft: JournalEntryDraftDto | null, pref
         timelineLabel: draft?.timeline?.label ?? "",
         mode: draft?.visibility.mode ?? "master",
         memberIds: draft?.visibility.memberIds ?? [],
+        happened: draft?.happened ?? null,
     }
 }
 
@@ -114,15 +123,15 @@ function inputOf(form: Form): JournalEntryInput {
 
 const at = (ms: number | null) => (ms === null ? "" : ` · ${formatSourceAt(ms)}`)
 
-/** Editor do mestre: o rascunho só chega aos jogadores ao publicar. Conflito (409) mantém o texto e avisa. */
-export function JournalEntryEditor({ campaignId, entryId, entry, start, members, onClose, onSaved }: { campaignId: string; /** Nulo = entrada nova. */ entryId: string | null; /** Já carregada por quem abriu; o rascunho vem sempre do servidor. */ entry: JournalEntryDto | null; start: JournalEntryEditorStart; members: JournalMemberOption[]; onClose: () => void; onSaved?: (id: string) => void }) {
+/** Editor do mestre: salvar já vale para quem vê a entrada. Conflito (409) mantém o texto e avisa. */
+export function JournalEntryEditor({ campaignId, entryId, entry, start, played = true, members, onClose, onSaved }: { campaignId: string; /** Nulo = entrada nova. */ entryId: string | null; /** Já carregada por quem abriu; o texto a editar vem sempre do servidor. */ entry: JournalEntryDto | null; start: JournalEntryEditorStart; /** O que se registra aqui já foi jogado: capítulo e acontecimento novos nascem marcados. */ played?: boolean; members: JournalMemberOption[]; onClose: () => void; onSaved?: (id: string) => void }) {
     const draft = useCampaignJournalDraft(campaignId, entryId)
     if (entryId && draft.isLoading) {
         return (
             <GlassModal open onOpenChange={(open) => !open && onClose()}>
                 <GlassModalContent size="lg">
                     <GlassModalTitle>{entry ? `Editar “${entry.title}”` : "Editar entrada"}</GlassModalTitle>
-                    <GlassModalDescription>Carregando o rascunho…</GlassModalDescription>
+                    <GlassModalDescription>Carregando a entrada…</GlassModalDescription>
                     <Loader2 className="mx-auto my-6 h-5 w-5 animate-spin motion-reduce:animate-none" aria-hidden />
                 </GlassModalContent>
             </GlassModal>
@@ -133,7 +142,7 @@ export function JournalEntryEditor({ campaignId, entryId, entry, start, members,
             <GlassModal open onOpenChange={(open) => !open && onClose()}>
                 <GlassModalContent size="lg">
                     <GlassModalTitle>Editar entrada</GlassModalTitle>
-                    <GlassModalDescription role="alert">{apiErrorMessage(draft.error, "Não foi possível abrir o rascunho desta entrada.")}</GlassModalDescription>
+                    <GlassModalDescription role="alert">{apiErrorMessage(draft.error, "Não foi possível abrir esta entrada.")}</GlassModalDescription>
                     <GlassModalFooter className="mt-4">
                         <Button variant="ghost" onClick={onClose}>
                             Fechar
@@ -144,11 +153,11 @@ export function JournalEntryEditor({ campaignId, entryId, entry, start, members,
             </GlassModal>
         )
     }
-    // A chave não inclui a revisão: recarregar o rascunho (realtime, conflito) não apaga o que o mestre está digitando.
-    return <EditorForm key={draft.data?.id ?? "new"} campaignId={campaignId} draft={draft.data ?? null} start={start} members={members} onClose={onClose} onSaved={onSaved} onReload={async () => (await draft.refetch()).data?.revision ?? null} />
+    // A chave não inclui a revisão: recarregar a entrada (realtime, conflito) não apaga o que o mestre está digitando.
+    return <EditorForm key={draft.data?.id ?? "new"} campaignId={campaignId} draft={draft.data ?? null} start={start} played={played} members={members} onClose={onClose} onSaved={onSaved} onReload={async () => (await draft.refetch()).data?.revision ?? null} />
 }
 
-function EditorForm({ campaignId, draft, start, members, onClose, onSaved, onReload }: { campaignId: string; draft: JournalEntryDraftDto | null; start: JournalEntryEditorStart; members: JournalMemberOption[]; onClose: () => void; onSaved?: (id: string) => void; onReload: () => Promise<number | null> }) {
+function EditorForm({ campaignId, draft, start, played, members, onClose, onSaved, onReload }: { campaignId: string; draft: JournalEntryDraftDto | null; start: JournalEntryEditorStart; played: boolean; members: JournalMemberOption[]; onClose: () => void; onSaved?: (id: string) => void; onReload: () => Promise<number | null> }) {
     const actions = useCampaignJournalActions(campaignId)
     const subjects = useCampaignJournalSubjects(campaignId, true)
     const [initial] = useState(() => formOf(start.kind, draft, start.prefill))
@@ -187,22 +196,28 @@ function EditorForm({ campaignId, draft, start, members, onClose, onSaved, onRel
     const changed = JSON.stringify(form) !== JSON.stringify(initial)
     const pending = actions.createEntry.isPending || actions.updateEntry.isPending
     const statuses = statusesOf(form.kind)
+    const fact = isStoryFact(form.kind, form.timeline)
+    // Uma missão ligada ao plano também pode já ter acontecido: a marca continua à vista para o mestre poder tirá-la.
+    const story = fact || Boolean(draft?.happened)
+    const happened = form.happened ?? (played && fact)
     const close = () => (changed ? setDiscard(true) : onClose())
     const save = () => {
         setError(null)
         const done = {
-            onSuccess: ({ id, removedLinks }: JournalEntryDraftDto) => {
+            onSuccess: ({ id, removedLinks, unseen, visibility }: JournalEntryDraftDto) => {
                 if (removedLinks?.length) toast.info(`Ficaram só como texto, porque não existem nesta campanha nem no catálogo: ${removedLinks.join(", ")}.`)
+                if (visibility.mode !== "master" && unseen.length) toast.info(`Quem lê esta entrada ainda não vê o registro destes nomes, que aparecem sem link: ${unseen.join(", ")}.`)
                 onClose()
                 onSaved?.(id)
             },
             onError: (failure: unknown) => {
                 setConflict(isJournalConflict(failure))
-                if (!isJournalConflict(failure)) setError(apiErrorMessage(failure, "Não foi possível salvar o rascunho."))
+                if (!isJournalConflict(failure)) setError(apiErrorMessage(failure, "Não foi possível salvar a entrada."))
             },
         }
-        if (draft) actions.updateEntry.mutate({ id: draft.id, revision, input: inputOf(form) }, done)
-        else actions.createEntry.mutate(inputOf(form), done)
+        const input = { ...inputOf(form), ...(story ? { happened } : {}) }
+        if (draft) actions.updateEntry.mutate({ id: draft.id, revision, input }, done)
+        else actions.createEntry.mutate(input, done)
     }
     const missingMembers = form.mode === "members" && form.memberIds.length === 0
     const catalogKind = catalogKindOf(form.kind)
@@ -214,7 +229,7 @@ function EditorForm({ campaignId, draft, start, members, onClose, onSaved, onRel
         <GlassModal open onOpenChange={(open) => !open && close()}>
             <GlassModalContent size="xl" className="max-h-[90dvh] overflow-auto" data-testid="journal-entry-editor">
                 <GlassModalTitle>{draft ? "Editar entrada" : "Nova entrada"}</GlassModalTitle>
-                <GlassModalDescription>As alterações ficam no rascunho; os jogadores só veem depois de publicar.</GlassModalDescription>
+                <GlassModalDescription>{draft?.pending ? "Os jogadores ainda leem o texto anterior desta entrada. Salve para eles receberem o de agora." : "O que você salvar vale na hora para quem vê a entrada."}</GlassModalDescription>
                 <div className="mt-4 grid gap-3 md:grid-cols-2">
                     <div className="space-y-1">
                         <Label>Tipo</Label>
@@ -281,7 +296,7 @@ function EditorForm({ campaignId, draft, start, members, onClose, onSaved, onRel
                                 Adicionar apelido
                             </Button>
                         )}
-                        <p className="text-[11px] text-white/50">Um apelido só do mestre não é publicado: onde aparecer no texto, os jogadores veem “{HIDDEN_ALIAS}”.</p>
+                        <p className="text-[11px] text-white/50">Os jogadores nunca recebem um apelido só do mestre: onde aparecer no texto, eles veem “{HIDDEN_ALIAS}”.</p>
                     </div>
                     <div className="space-y-1">
                         <Label htmlFor="journal-entry-tags">Marcadores (separados por vírgula)</Label>
@@ -380,9 +395,15 @@ function EditorForm({ campaignId, draft, start, members, onClose, onSaved, onRel
                                 <Input aria-label="Data ou marco (ex.: Dia 3, inverno)" placeholder="Data ou marco (ex.: Dia 3, inverno)" value={form.timelineLabel} maxLength={JOURNAL_LIMITS.timelineLabel} onChange={(event) => set("timelineLabel", event.target.value)} />
                             </div>
                         )}
+                        {story && (
+                            <label className="flex items-center gap-2 text-sm">
+                                <Checkbox checked={happened} onCheckedChange={(checked) => set("happened", checked)} aria-label="Já aconteceu na história" />
+                                Já aconteceu na história
+                            </label>
+                        )}
                     </div>
                     <div className="space-y-2 md:col-span-2">
-                        <Label>Quem vê depois de publicada</Label>
+                        <Label>Quem vê</Label>
                         <GlassSelector options={JOURNAL_VISIBILITY_MODES.map((mode) => ({ value: mode, label: JOURNAL_VISIBILITY_LABELS[mode] }))} value={form.mode} onChange={(value) => set("mode", value as JournalVisibilityMode)} size="sm" layoutId="journal-editor-visibility" />
                         {form.mode === "members" && (
                             <div className="grid gap-1.5 sm:grid-cols-2" role="group" aria-label="Destinatários">
@@ -399,7 +420,13 @@ function EditorForm({ campaignId, draft, start, members, onClose, onSaved, onRel
                                 ))}
                             </div>
                         )}
-                        {missingMembers && <p className="text-xs text-amber-300">Escolha ao menos um destinatário.</p>}
+                        {missingMembers ? (
+                            <p className="text-xs text-amber-300">Escolha ao menos um destinatário.</p>
+                        ) : (
+                            <p className="text-xs text-white/60" data-testid="journal-editor-audience">
+                                {AUDIENCE_HINTS[form.mode]}
+                            </p>
+                        )}
                     </div>
                 </div>
                 {conflict && (
@@ -431,7 +458,7 @@ function EditorForm({ campaignId, draft, start, members, onClose, onSaved, onRel
                         Cancelar
                     </Button>
                     <Button onClick={save} disabled={pending || !form.title.trim() || missingMembers || form.body.length > JOURNAL_LIMITS.body} data-testid="journal-entry-save">
-                        {pending && <Loader2 className="animate-spin motion-reduce:animate-none" aria-hidden />} Salvar rascunho
+                        {pending && <Loader2 className="animate-spin motion-reduce:animate-none" aria-hidden />} Salvar
                     </Button>
                 </GlassModalFooter>
             </GlassModalContent>

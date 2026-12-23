@@ -15,10 +15,10 @@ import type { JournalAttachmentDto, JournalDetailsDto, JournalEntryDraftDto, Jou
 import { catalogImages, catalogNames } from "./catalog"
 import { journalLinkTargets, rewriteJournalLinks, withoutJournalLinks } from "./markdown"
 import { subjectKey, subjectRef } from "./subjects"
-import { contentOf, kindOf, journalVisibilityFilter, noteVisibilityFilter, visibleRecordings, type JournalViewer } from "./visibility"
+import { contentOf, isPending, kindOf, journalVisibilityFilter, noteVisibilityFilter, publicOf, visibleRecordings, type JournalViewer } from "./visibility"
 
 /**
- * DTOs do diário por lista explícita de campos (DND-102). O jogador recebe só a publicação; relações, links internos,
+ * DTOs do diário por lista explícita de campos (DND-102). O jogador recebe só a cópia pública; relações, links internos,
  * anexos, retrato e fontes passam pelo mesmo filtro de visibilidade do leitor (o que ele não vê vira texto puro ou some).
  */
 
@@ -141,10 +141,13 @@ function unseenBy(doc: JournalEntryDoc, refs: VisibleRefs): string[] {
     return refs.docs.flatMap((target) => {
         if (!cited.has(String(target._id))) return []
         const { visibility } = target
-        const seen = target.publication && (visibility.mode === "party" || (visibility.mode === "members" && mode === "members" && memberIds.every((id) => visibility.memberIds.includes(id))))
+        const seen = publicOf(target) && (visibility.mode === "party" || (visibility.mode === "members" && mode === "members" && memberIds.every((id) => visibility.memberIds.includes(id))))
         return seen ? [] : [target.draft.title]
     })
 }
+
+/** A cópia do retrato para os jogadores não saiu: salvar de novo repete a tentativa. */
+const portraitFailed = (doc: JournalEntryDoc) => Boolean(publicOf(doc)?.subject?.portraitSource && !publicOf(doc)?.subject?.portraitKey)
 
 const fileUrl = (campaignId: string, entryId: string, assetId: string, thumbnail = false) => withBasePath(`/api/campaigns/${campaignId}/journal/entries/${entryId}/attachments/${assetId}${thumbnail ? "?thumbnail=1" : ""}`)
 export const portraitUrl = (campaignId: string, entryId: string) => withBasePath(`/api/campaigns/${campaignId}/journal/entries/${entryId}/portrait`)
@@ -243,23 +246,23 @@ export async function entryDtos(viewer: JournalViewer, docs: JournalEntryDoc[], 
                 recordings.has(source.recordingId) ? [{ kind: "recording" as const, recordingId: source.recordingId, at: source.at ?? null, lineId: source.lineId ?? null, link: recordingLink(viewer.campaignId, source.recordingId, source.at ?? null) }] : [],
             ),
             timeline: content.timeline ? { order: content.timeline.order, label: content.timeline.label } : null,
-            publishedAt: doc.publication?.publishedAt ? new Date(doc.publication.publishedAt).toISOString() : null,
+            publishedAt: publicOf(doc)?.publishedAt ? new Date(publicOf(doc)!.publishedAt).toISOString() : null,
         }
         if (viewer.owner)
             dto.master = {
                 visibility: { mode: doc.visibility.mode, memberIds: [...doc.visibility.memberIds] },
-                published: Boolean(doc.publication),
-                dirty: doc.dirty,
-                version: doc.publication?.version ?? 0,
+                pending: isPending(doc),
+                happened: Boolean(doc.happened),
                 revision: doc.revision,
                 secretAliases: (content.aliases ?? []).flatMap((alias) => (alias.secret ? [alias.name] : [])),
                 unseen: unseenBy(doc, refs),
+                portraitFailed: portraitFailed(doc),
             }
         return dto
     })
 }
 
-/** Rascunho cru para o editor do mestre, com os badges e as imagens do que ele cita. */
+/** Texto cru para o editor do mestre, com os badges e as imagens do que ele cita. */
 export async function entryDraftDto(viewer: JournalViewer, doc: JournalEntryDoc): Promise<JournalEntryDraftDto> {
     const d = doc.draft
     const details = detailsOf(doc.kind, d.details)
@@ -292,6 +295,10 @@ export async function entryDraftDto(viewer: JournalViewer, doc: JournalEntryDoc)
         ...imagesDto({ ...pictures, ...monsterImages(details, names) }),
         monsters: Object.fromEntries(monstersOf(details).map((monster) => [monster, names.get(`monster:${monster}`)?.name ?? ""])),
         visibility: { mode: doc.visibility.mode, memberIds: [...doc.visibility.memberIds] },
+        happened: Boolean(doc.happened),
+        pending: isPending(doc),
+        unseen: unseenBy(doc, refs),
+        portraitFailed: portraitFailed(doc),
         revision: doc.revision,
     }
 }

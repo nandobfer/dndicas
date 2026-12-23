@@ -7,8 +7,10 @@ import { draftSessions, fitSessions, heldUnits, orderUnits, sessionUnits, type S
 import type { PlanPacing, SessionDraft, SessionOption } from "../../chapters/types"
 import { CampaignPlans, type CampaignPlanDoc } from "../../models/plan"
 import type { PlanContent } from "../../plan/types"
+import type { LivedEntries } from "../../plan/view"
 import { randomUUID } from "node:crypto"
 import { mayRead } from "../materials/access"
+import { livedEntries } from "../plan/facts"
 import { contentOf } from "../plan/plan"
 import { StageError } from "../structure/job"
 import { commit, type ChapterJob } from "./job"
@@ -21,9 +23,9 @@ import { newPartId, type Generated } from "./stages"
 export const planDocOf = (campaignId: string, session?: ClientSession) => CampaignPlans.findOne({ campaignId }).session(session ?? null).lean<CampaignPlanDoc>()
 
 /** As sessões do plano que a preparação pode reorganizar, com o que o mestre pôs em cada uma. */
-export const sessionsIn = (content: PlanContent, chapterId: string): SessionDraft[] => openSessions(content, chapterId).map((node) => ({ id: node.id, title: node.title, summary: node.summary, covers: sessionUnits(content, node.id).map((unit) => unit.id) }))
+export const sessionsIn = (content: PlanContent, chapterId: string, lived: LivedEntries): SessionDraft[] => openSessions(content, chapterId, lived).map((node) => ({ id: node.id, title: node.title, summary: node.summary, covers: sessionUnits(content, node.id).map((unit) => unit.id) }))
 
-export const currentUnits = (parts: readonly StoredPart[], content: PlanContent, chapterId: string): SessionUnit[] => orderUnits(unitsOf(parts, placesOf(parts, content, chapterId)))
+export const currentUnits = (parts: readonly StoredPart[], content: PlanContent, chapterId: string, lived: LivedEntries): SessionUnit[] => orderUnits(unitsOf(parts, placesOf(parts, content, chapterId, lived)))
 
 /** As divisões que o mestre mexeu e a do plano, com o que existe agora. */
 export function refitOptions(options: readonly SessionOption[], chosen: string | null, units: readonly SessionUnit[], pacing: PlanPacing): { options: SessionOption[]; chosen: string | null } {
@@ -45,12 +47,13 @@ export async function saveRound(job: ChapterJob, generated: Generated) {
     await mongoose.connection.transaction(async (session) => {
         await requireAccess(job)
         const content = contentOf(await planDocOf(campaignId, session))
-        const held = heldUnits(content, chapterId)
-        const before = partsNow(await loadParts(campaignId, chapterId, session), content, chapterId).parts
+        const lived = await livedEntries(campaignId, content, session)
+        const held = heldUnits(content, chapterId, lived)
+        const before = partsNow(await loadParts(campaignId, chapterId, session), content, chapterId, lived).parts
         // `mergeParts` devolve as próprias partes, com `applied` junto.
         const parts = mergeParts(before, generated.drafts, (draft) => draft.id ?? newPartId(draft.kind), held) as StoredPart[]
-        const units = currentUnits(parts, content, chapterId)
-        const existing = sessionsIn(content, chapterId)
+        const units = currentUnits(parts, content, chapterId, lived)
+        const existing = sessionsIn(content, chapterId, lived)
         const suggested = settleOptions(generated.divisions, existing, units, randomUUID)
         const mine = job.doc.options.filter((option) => option.origin === "mine")
         const current: SessionOption[] = existing.length ? [{ id: randomUUID(), origin: "current", sessions: existing }] : []
@@ -69,9 +72,10 @@ export async function saveRedo(job: ChapterJob, id: string, draft: PartDraft) {
     await mongoose.connection.transaction(async (session) => {
         await requireAccess(job)
         const content = contentOf(await planDocOf(campaignId, session))
-        const held = heldUnits(content, chapterId)
+        const lived = await livedEntries(campaignId, content, session)
+        const held = heldUnits(content, chapterId, lived)
         const parts = (await loadParts(campaignId, chapterId, session)).map((part): StoredPart => (part.id === id ? mergePart(part, draft, held) : part))
-        await commit(job, { state: "ready", attempts: 0, finishedAt: Date.now(), ...refitOptions(job.doc.options, job.doc.chosen, currentUnits(parts, content, chapterId), config) }, { unset: ["failure", "redo"], bump: true, session })
+        await commit(job, { state: "ready", attempts: 0, finishedAt: Date.now(), ...refitOptions(job.doc.options, job.doc.chosen, currentUnits(parts, content, chapterId, lived), config) }, { unset: ["failure", "redo"], bump: true, session })
         await storeParts(campaignId, chapterId, parts, session)
     })
 }

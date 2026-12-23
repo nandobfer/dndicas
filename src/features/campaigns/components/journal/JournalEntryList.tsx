@@ -16,7 +16,7 @@ import { JournalEntryCard, useJournalMaster } from "./JournalEntryCard"
 export { KIND_ICONS }
 
 const EMPTY_TEXTS: Record<JournalEntryKind, string> = {
-    chapter: "Nenhum capítulo publicado ainda: o mestre registra aqui o resumo de cada sessão.",
+    chapter: "Nenhum capítulo ainda: o mestre registra aqui o resumo de cada sessão.",
     event: "Nenhum acontecimento anotado ainda.",
     character: "Nenhum personagem documentado ainda.",
     npc: "Nenhum NPC documentado ainda: os NPCs aparecem aqui conforme o grupo os conhece.",

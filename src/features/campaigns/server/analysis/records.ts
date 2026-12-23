@@ -3,6 +3,7 @@ import type { WikiRecord } from "../../analysis/matching"
 import { nameKey } from "../../journal/aliases"
 import { JournalEntries, type JournalEntryDoc } from "../../models/journal"
 import { subjectRef } from "../journal/subjects"
+import { isPending } from "../journal/visibility"
 import { loadCast } from "../recordings/transcription/attribution"
 
 /**
@@ -43,8 +44,7 @@ export async function loadRecords(campaignId: string, recording: string | null, 
                 aliases,
                 attachments: [...draft.attachments],
                 timeline: !!draft.timeline,
-                published: !!doc.publication,
-                dirty: doc.dirty,
+                pending: isPending(doc),
                 visibility: { mode: doc.visibility.mode, memberIds: [...doc.visibility.memberIds] },
             },
         }

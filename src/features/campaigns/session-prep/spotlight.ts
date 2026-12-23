@@ -1,6 +1,6 @@
 import { nameKey } from "../journal/aliases"
 
-/** Quem apareceu pouco nos últimos acontecimentos publicados (DND-130): conta simples, sem IA. Módulo puro. */
+/** Quem apareceu pouco nos últimos acontecimentos que os jogadores leem (DND-130): conta simples, sem IA. Módulo puro. */
 
 export interface SpotlightCharacter {
     id: string

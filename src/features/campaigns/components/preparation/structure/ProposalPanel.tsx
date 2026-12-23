@@ -61,7 +61,7 @@ export function TargetChoice({ item, kindLabel, records: all, editable, busy, on
         <Section title="A quem se refere" hint={item.target === null ? "Já existe registro com este nome. Escolha para não misturar duas pessoas ou lugares." : item.target === "new" ? undefined : hint}>
             <div role="radiogroup" aria-label="A quem se refere" className="space-y-1.5">
                 {records.map((record) => option(record.id, record.title, record.excerpt ? `${JOURNAL_ENTRY_KIND_LABELS[record.kind]} · ${record.excerpt}` : `${JOURNAL_ENTRY_KIND_LABELS[record.kind]} que já existe na campanha`))}
-                {option("new", `Criar ${records.length ? "outro registro" : "um registro novo"}`, "Só você vê até publicar")}
+                {option("new", `Criar ${records.length ? "outro registro" : "um registro novo"}`, "Só você vê até mudar “Quem vê”")}
             </div>
             {editable &&
                 (other ? (
@@ -194,7 +194,7 @@ export function ProposalPanel({ item, focus, onClose, className }: { item: Struc
                     <>
                         {item.update && (
                             <section aria-label="Atualização sugerida" className="space-y-3 rounded-xl border border-amber-400/25 p-3">
-                                <p className="text-xs text-white/70">As fontes mudaram depois da aprovação. Confira o que muda antes de aplicar.</p>
+                                <p className="text-xs text-white/70">As fontes mudaram depois da aprovação. Confira o que muda antes de aplicar.{isSheet(item.kind) && " Se os jogadores já veem esta ficha, eles leem o texto novo na hora."}</p>
                                 <ProposalCompare fields={Object.keys(item.update) as (keyof StructureContent)[]} before={item.content} after={{ ...item.content, ...item.update }} labels={["Aprovado", "Novo"]} />
                                 {editable && (
                                     <div className="flex flex-wrap gap-2">

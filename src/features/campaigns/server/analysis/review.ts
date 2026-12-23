@@ -9,7 +9,7 @@ import { Assets } from "../../models/media"
 import { events, type AppliedEntry } from "../../models/recordings"
 import { analyses, items, type ItemDoc } from "../../models/session-analysis"
 import { missing } from "../access"
-import { entryCreated, entryUpdated, ownerTransaction, publishEntry } from "../journal/entries"
+import { entryCreated, entryUpdated, ownerTransaction } from "../journal/entries"
 import type { JournalViewer } from "../journal/visibility"
 import { analysisConflict, auditAnalysis, operationKey } from "./commands"
 import { applyProposal, settleProposal } from "./proposals"
@@ -17,7 +17,7 @@ import { notifyAnalysis } from "./realtime"
 import { loadRecords } from "./records"
 
 /**
- * Revisão por item (DND-103). Aprovar uma proposta do diário leva o conteúdo ao rascunho da entrada; nos demais, marca o
+ * Revisão por item (DND-103). Aprovar uma proposta do diário grava a entrada, que já vale para quem a vê; nos demais, marca o
  * que entra na próxima publicação. Cada item exige a revisão que o mestre viu, e a operação repetida não faz nada de novo.
  */
 const line = (max: number) => z.string().trim().max(max, `Use até ${max} caracteres.`)
@@ -29,7 +29,7 @@ export const reviewCommand = z.discriminatedUnion("kind", [
     z.strictObject({ ...one, kind: z.literal("edit-proposal"), content: wikiEditSchema }),
     z.strictObject({ ...one, kind: z.literal("restore") }),
     /** Proposta para o diário: `entry` é a revisão da entrada comparada, ou `null` para uma entrada nova. */
-    z.strictObject({ ...one, kind: z.literal("apply"), entry: z.int().positive().nullable(), publish: z.boolean().default(false) }),
+    z.strictObject({ ...one, kind: z.literal("apply"), entry: z.int().positive().nullable() }),
     z.strictObject({ ...many, kind: z.literal("approve") }),
     z.strictObject({ ...many, kind: z.literal("reject") }),
     z.strictObject({ ...many, kind: z.literal("reopen") }),
@@ -56,8 +56,8 @@ export async function reviewItems(id: string, user: string, rid: string, input: 
         const key = operationKey(viewer.campaignId, input.operation)
         const previous = await events().findOne({ _id: key }, { session })
         if (previous) {
-            if (previous.kind !== kind || previous.actor !== user || previous.session !== rid || (input.kind === "apply" && previous.entry?.publish !== input.publish)) throw analysisConflict()
-            return { viewer, key, replay: true, after: [] as After[], entry: previous.entry }
+            if (previous.kind !== kind || previous.actor !== user || previous.session !== rid) throw analysisConflict()
+            return { viewer, replay: true, after: [] as After[], entry: previous.entry }
         }
         // Trava a análise: revisão e publicação ao mesmo tempo não se cruzam.
         const analysis = await analyses().updateOne({ _id: rid, campaignId: viewer.campaignId }, { $set: { updatedAt: Date.now() }, $inc: { revision: 1 } }, { session })
@@ -73,18 +73,17 @@ export async function reviewItems(id: string, user: string, rid: string, input: 
             const { set, unset, done, applied } = await change(viewer, session, item, input)
             await items().updateOne({ _id: item._id }, { $set: { ...set, updatedAt: Date.now() }, ...(unset ? { $unset: unset } : {}), $inc: { revision: 1 } }, { session })
             after.push(done)
-            if (applied && input.kind === "apply") entry = { ...applied, publish: input.publish }
+            if (applied) entry = applied
         }
         await events().insertOne({ _id: key, actor: user, session: rid, campaignId: viewer.campaignId, kind, at: Date.now(), ...(entry ? { entry } : {}) }, { session })
-        return { viewer, key, replay: false, after, entry }
+        return { viewer, replay: false, after, entry }
     })
     if (!result.replay) {
         for (const done of result.after) await done?.().catch(() => logger.warn({ session: rid }, "Aviso da revisão pendente."))
         await auditAnalysis(user, result.viewer.campaignId, { recording: rid, kind, items: refs.map((ref) => ref.id) })
         await notifyAnalysis({ _id: rid, campaignId: result.viewer.campaignId, createdBy: user })
     }
-    if (!result.entry) return { warning: null }
-    return result.replay ? recorded(result.entry) : publishApplied(result.viewer, result.key, result.entry)
+    return result.entry ? recorded(result.entry) : { warning: null }
 }
 
 type Change = { set: Partial<ItemDoc>; unset?: Partial<Record<keyof ItemDoc, 1>>; done?: () => Promise<void>; applied?: Pick<AppliedEntry, "id" | "revision"> }
@@ -140,21 +139,5 @@ export async function checkMembers(viewer: Pick<JournalViewer, "campaignId">, vi
         throw new DomainError(400, "Um destinatário não participa mais da campanha.")
 }
 
-/**
- * "Aprovar e publicar": a aprovação já está gravada, e só a revisão que ela produziu pode ir ao ar. Se a entrada mudou nesse
- * meio-tempo ou a publicação falhar, vira aviso. O resultado fica na operação, e repeti-la nunca publica de novo.
- */
-async function publishApplied(viewer: JournalViewer, key: string, entry: AppliedEntry) {
-    if (!entry.publish) return { entryId: entry.id, warning: null }
-    let warning: string | null = null
-    try {
-        await publishEntry(viewer.campaignId, viewer.userId, entry.id, entry.revision, "")
-    } catch (error) {
-        const reason = !(error instanceof DomainError) ? "Publique pelo diário." : error.code === "REVISION_CONFLICT" ? "Ela mudou depois da aprovação: confira e publique pelo diário." : error.message
-        warning = `A proposta foi aprovada, mas a entrada não foi publicada. ${reason}`
-    }
-    await events().updateOne({ _id: key }, { $set: { "entry.warning": warning } }).catch(() => logger.warn({ operation: key }, "Resultado da publicação não registrado."))
-    return { entryId: entry.id, warning }
-}
-/** Sem resultado gravado, a primeira tentativa caiu ou ainda está em curso. */
-const recorded = ({ id, publish, warning }: AppliedEntry) => ({ entryId: id, warning: !publish ? null : warning === undefined ? "A proposta foi aprovada, mas a publicação não foi confirmada. Confira a entrada no diário." : warning })
+/** Operações de antes da DND-153 também publicavam a entrada, e guardavam o aviso do que não deu certo. */
+const recorded = ({ id, publish, warning }: AppliedEntry) => ({ entryId: id, warning: !publish ? null : warning === undefined ? "A proposta foi aprovada, mas a entrada pode não ter chegado aos jogadores. Confira no diário." : warning })

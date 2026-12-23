@@ -1,7 +1,7 @@
 "use client"
 
 import Link from "next/link"
-import { CalendarClock, EyeOff, History, Link2, Mic, Pencil, Send, SquareArrowOutUpRight, Trash2 } from "lucide-react"
+import { CalendarClock, History, Link2, Mic, Pencil, SquareArrowOutUpRight, Trash2 } from "lucide-react"
 import { Button } from "@/components/ui/opex/button"
 import { StaticMemberAvatar } from "@/features/campaign-shared/components/visuals"
 import { JournalItemCard } from "@/features/campaign-shared/journal/JournalLists"
@@ -31,7 +31,7 @@ export function JournalEntryCard({ entry, campaignId, color, highlighted, showKi
     const inPreparation = usePreparationNavigation() !== null
     const openInPreparation = !inPreparation && entry.master && isWorldKind(entry.kind)
     return (
-        <JournalItemCard anchor={anchor} highlighted={highlighted} color={color} dimmed={Boolean(entry.master && !entry.master.published)} testId={`journal-entry-${entry.id}`}>
+        <JournalItemCard anchor={anchor} highlighted={highlighted} color={color} testId={`journal-entry-${entry.id}`}>
             <header className="flex flex-wrap items-start gap-2">
                 {(entry.subject || entry.portraitUrl) && <StaticMemberAvatar name={entry.subject?.name ?? entry.title} imageUrl={entry.portraitUrl} color={color} className="size-10 shrink-0" />}
                 <div className="min-w-0 flex-1 space-y-1">
@@ -121,21 +121,9 @@ function EntryMasterActions({ entry, master }: { entry: JournalEntryDto; master:
             <Button size="sm" variant="ghost" onClick={() => master.edit(entry)} disabled={master.busy}>
                 <Pencil aria-hidden /> Editar
             </Button>
-            {(!entry.master.published || entry.master.dirty) && (
-                <Button size="sm" variant="ghost" onClick={() => master.publish(entry)} disabled={master.busy}>
-                    <Send aria-hidden /> {entry.master.published ? "Publicar correção" : "Publicar"}
-                </Button>
-            )}
-            {entry.master.published && (
-                <Button size="sm" variant="ghost" onClick={() => master.unpublish(entry)} disabled={master.busy}>
-                    <EyeOff aria-hidden /> Despublicar
-                </Button>
-            )}
-            {entry.master.version > 0 && (
-                <Button size="sm" variant="ghost" onClick={() => master.versions(entry)} disabled={master.busy}>
-                    <History aria-hidden /> Versões
-                </Button>
-            )}
+            <Button size="sm" variant="ghost" onClick={() => master.versions(entry)} disabled={master.busy}>
+                <History aria-hidden /> Versões
+            </Button>
             <Button size="sm" variant="ghost" className="text-destructive" onClick={() => master.remove(entry)} disabled={master.busy}>
                 <Trash2 aria-hidden /> Excluir
             </Button>

@@ -10,6 +10,7 @@ import { Textarea } from "@/components/ui/opex/textarea"
 import { GlassSelector } from "@/components/ui/glass-selector"
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/core/ui/select"
 import { cn } from "@/lib/utils"
+import { useMarkHappened } from "../../../hooks/useCampaignPlan"
 import { useCampaignResource } from "../../../hooks/useCampaignTable"
 import type { JournalMentionDto } from "../../../journal/types"
 import { childKindsOf, PLAN_KIND_LABELS, PLAN_LIMITS, PLAN_STATUS_LABELS, PLAN_STATUSES, type PlanStatus } from "../../../plan/constants"
@@ -232,6 +233,7 @@ const FACT_KEYS: (keyof PlanFactDto)[] = ["title", "label", "excerpt"]
 function Lived({ node, fact }: { node: PlanNode; fact: PlanFactDto | undefined }) {
     const { loose } = useTimeline()
     const { campaign, editable, run } = useTimelineActions()
+    const mark = useMarkHappened(campaign.id)
     if (node.entryId)
         return (
             <div className="space-y-1 rounded-lg border border-emerald-300/30 bg-emerald-500/10 p-2" data-testid="plan-item-fact">
@@ -244,7 +246,14 @@ function Lived({ node, fact }: { node: PlanNode; fact: PlanFactDto | undefined }
                         {fact.excerpt && <p className="line-clamp-4 text-xs text-white/70">{fact.excerpt}</p>}
                     </>
                 ) : (
-                    <p className="text-xs text-white/70">A entrada ligada não está publicada, então este item ainda não conta como acontecido.</p>
+                    <>
+                        <p className="text-xs text-white/70">A entrada ligada não está marcada como acontecida, então este item ainda não conta.</p>
+                        {editable && (
+                            <Button type="button" size="sm" variant="outline" disabled={mark.isPending} onClick={() => mark.mutate(node.entryId!)}>
+                                <CircleCheck aria-hidden /> Marcar como aconteceu
+                            </Button>
+                        )}
+                    </>
                 )}
                 {editable && (
                     <Button type="button" size="sm" variant="ghost" onClick={() => void run([{ type: "update", id: node.id, changes: { entryId: null } }])}>
@@ -254,7 +263,7 @@ function Lived({ node, fact }: { node: PlanNode; fact: PlanFactDto | undefined }
             </div>
         )
     if (!editable) return <p className="text-xs text-white/50">Ainda não aconteceu.</p>
-    if (!loose.length) return <p className="text-xs text-white/50">Quando o capítulo ou acontecimento sair no diário, ligue-o aqui para marcar que aconteceu.</p>
+    if (!loose.length) return <p className="text-xs text-white/50">Quando o capítulo ou acontecimento estiver no diário como “Já aconteceu na história”, ligue-o aqui.</p>
     return (
         <SearchPicker
             modal
@@ -265,7 +274,7 @@ function Lived({ node, fact }: { node: PlanNode; fact: PlanFactDto | undefined }
             onPick={(item) => void run([{ type: "update", id: node.id, changes: { entryId: item.entryId } }])}
             searchLabel="Buscar no que já aconteceu"
             listLabel="O que já aconteceu"
-            emptyText="Nada publicado fora do plano"
+            emptyText="Nada marcado como acontecido fora do plano"
             emptySearchText="Nada encontrado"
             contentClassName="z-[10001] w-[max(var(--radix-popover-trigger-width),16rem)] max-w-[calc(100vw-1rem)]"
             renderItem={(item) => (

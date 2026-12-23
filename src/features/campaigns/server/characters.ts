@@ -15,7 +15,7 @@ import { hpAdjustment } from "../combat/schema"
 import { adjust } from "../combat/rules"
 import { lifeOf, recordHp } from "./combat-facts"
 import type { HpSource } from "../models/combat-facts"
-import { renameRecords } from "./world/links"
+import { followSheet } from "./world/links"
 import { missing } from "./access"
 import { type Context, type Result, checkVersion, invalid, objectId, operation, conflict, sourceKey } from "./preparation"
 
@@ -200,7 +200,8 @@ export async function characters(ctx: Context): Promise<Result> {
     })
     const before = summary(),
         lifeBefore = lifeOf(doc.sheet),
-        nameBefore = doc.sheet.name ?? ""
+        face = () => ({ name: doc.sheet.name ?? "", portraitKey: doc.portraitKey }),
+        faceBefore = face()
     let source: HpSource = "set"
     let data: unknown,
         previous: string | null | undefined,
@@ -255,9 +256,10 @@ export async function characters(ctx: Context): Promise<Result> {
         .map((k) => k.split(".")[1])
     await doc.save({ session })
     await recordHp(campaignId, { key: `character:${resource}`, name: doc.sheet.name ?? "", member: doc.memberId }, source, lifeBefore, lifeOf(doc.sheet), session)
-    const renamed = await renameRecords({ campaignId, userId: ctx.userId }, { kind: "character", id: resource }, nameBefore, doc.sheet.name ?? "", session)
+    // A ficha que saiu da mesa não mexe no que os jogadores já leem.
+    const followed = doc.active ? await followSheet({ campaignId, userId: ctx.userId, owner: ctx.owner }, { kind: "character", id: resource }, faceBefore, face(), session) : []
     return {
-        records: { ids: renamed, action: "renomear" },
+        records: { changes: followed, action: "acompanhar" },
         data: data ?? dto(doc, ctx),
         effect: {
             id: resource,

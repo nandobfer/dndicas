@@ -7,7 +7,7 @@ import { missing } from "./access"
 import { adjust } from "../combat/rules"
 import { lifeOf, recordHp } from "./combat-facts"
 import type { HpSource } from "../models/combat-facts"
-import { renameRecords } from "./world/links"
+import { followSheet } from "./world/links"
 import { createNpc, initialLife, life, retireNpc, setPortrait, sourceBlock } from "./npc-create"
 
 const hp = z.strictObject({
@@ -107,13 +107,13 @@ async function add(ctx: Context): Promise<Result> {
     const { value, roll } = preview
         ? { value: life.parse(Math.max(0, preview.roll.total)), roll: preview.roll }
         : initialLife(statBlock, input)
-    const doc = await createNpc(
+    const { doc, linked } = await createNpc(
         { ...filter, userId: ctx.userId, sourceKind, sourceId, statBlock, hp: value, hpTemp: input.hpTemp, roll, portraitKey: ctx.portraitKey, entryId: input.entryId },
         ctx.session,
     )
     return {
         data: dto(doc, ctx),
-        records: input.entryId ? { ids: [input.entryId], action: "vincular" } : undefined,
+        records: linked ? { changes: [linked], action: "vincular" } : undefined,
         effect: { id: String(doc._id), members: [], revision: doc.revision, after: { sourceKind, sourceId, instanceNumber: doc.instanceNumber, hpMax: value } },
     }
 }
@@ -156,7 +156,8 @@ export async function npcs(ctx: Context): Promise<Result> {
     })
     const before = summary(),
         lifeBefore = lifeOf(doc),
-        nameBefore = String(doc.statBlock.name ?? "")
+        face = () => ({ name: String(doc.statBlock.name ?? ""), portraitKey: doc.portraitKey }),
+        faceBefore = face()
     let previous: string | null | undefined
     let source: HpSource = "set"
     if (action === "hp" && method === "PATCH") {
@@ -205,9 +206,10 @@ export async function npcs(ctx: Context): Promise<Result> {
     doc.revision++
     await doc.save({ session })
     await recordHp(campaignId, { key: `npc:${resource}`, name: String(doc.statBlock.name ?? "") }, source, lifeBefore, lifeOf(doc), session)
-    const renamed = await renameRecords({ campaignId, userId: ctx.userId }, { kind: "npc", id: resource }, nameBefore, String(doc.statBlock.name ?? ""), session)
+    // A ficha que saiu da mesa não mexe no que os jogadores já leem.
+    const followed = doc.active ? await followSheet({ campaignId, userId: ctx.userId, owner: ctx.owner }, { kind: "npc", id: resource }, faceBefore, face(), session) : []
     return {
-        records: { ids: renamed, action: "renomear" },
+        records: { changes: followed, action: "acompanhar" },
         data: doc.active ? dto(doc, ctx) : { success: true },
         effect: {
             id: resource,

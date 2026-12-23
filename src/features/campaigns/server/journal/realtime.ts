@@ -7,7 +7,7 @@ import type { JournalVisibilityMode } from "../../journal/constants"
 
 /**
  * Aviso de mudança no diário (DND-102). O evento leva só `{ campaignId }` (nunca título, conteúdo ou id) e vai apenas para
- * quem é afetado: o mestre sempre; com mudança publicada, os destinatários antes e depois (quem perdeu o acesso recarrega
+ * quem é afetado: o mestre sempre; quando muda o que os jogadores leem ou quem vê, os destinatários antes e depois (quem perdeu o acesso recarrega
  * e deixa de ver). Disparado depois do commit.
  */
 

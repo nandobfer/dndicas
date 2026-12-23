@@ -16,7 +16,7 @@ export const PLAN_PARENTS: Record<PlanKind, readonly (PlanKind | null)[]> = {
 }
 export const childKindsOf = (kind: PlanKind | null) => PLAN_KINDS.filter((child) => PLAN_PARENTS[child].includes(kind))
 
-/** Intenção do mestre. "Aconteceu" e "Agora" nunca são gravados aqui: vêm do diário publicado e de `currentNodeId`. */
+/** Intenção do mestre. "Aconteceu" e "Agora" nunca são gravados aqui: vêm do diário e de `currentNodeId`. */
 export const PLAN_STATUSES = ["suggested", "prepared"] as const
 export type PlanStatus = (typeof PLAN_STATUSES)[number]
 export const PLAN_STATUS_LABELS: Record<PlanStatus, string> = { suggested: "Sugerido", prepared: "Preparado" }

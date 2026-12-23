@@ -1,11 +1,12 @@
 import { Schema, model, models, type Model } from "mongoose"
 import type { JournalAlias } from "../journal/aliases"
-import type { JournalDetails } from "../journal/details"
+import type { JournalDetailField, JournalDetails } from "../journal/details"
 import type { JournalCatalogKind, JournalEntryKind, JournalEntryStatus, JournalVisibilityMode } from "../journal/constants"
 
 /**
- * Diário das campanhas com mestre humano (DND-102). A entrada tem o rascunho do mestre (`draft`) e o snapshot publicado
- * (`publication`), o único que os jogadores leem. A leitura sempre passa por `journalVisibilityFilter`.
+ * Diário das campanhas com mestre humano (DND-102). A entrada tem o texto do mestre (`draft`) e a cópia limpa que os jogadores
+ * leem (`publication`), refeita pelo servidor a cada gravação conforme `visibility` (DND-153). A leitura sempre passa por
+ * `journalVisibilityFilter`.
  */
 
 export interface JournalSource {
@@ -24,8 +25,8 @@ export interface JournalEntryContent {
     aliases?: JournalAlias[]
     relations: { entryId: string; label: string }[]
     attachments: string[]
-    /** `name` e `portraitKey` só existem na publicação: cópia do momento em que o mestre publicou, nunca os dados atuais. */
-    subject: { kind: "character" | "npc"; id: string; name?: string; portraitKey?: string | null } | null
+    /** `name`, `portraitKey` e `portraitSource` (a imagem de onde a cópia saiu) só existem na publicação. */
+    subject: { kind: "character" | "npc"; id: string; name?: string; portraitKey?: string | null; portraitSource?: string | null } | null
     /** Origem no catálogo de regras: privada do mestre, nunca vai para a publicação. Ausente nas entradas anteriores à DND-124. */
     catalog?: { kind: JournalCatalogKind; id: string } | null
     sources: JournalSource[]
@@ -49,22 +50,28 @@ export interface JournalSealed {
 }
 
 export interface JournalPublication extends JournalEntryContent {
-    /** Tipo publicado: mudar o tipo do rascunho não muda o que o jogador vê. */
     kind: JournalEntryKind
+    /** Sobe a cada mudança no que os jogadores leem. */
     version: number
+    /** Última mudança no que os jogadores leem. */
     publishedAt: Date
     sealed?: JournalSealed | null
+    /** Só do mestre: detalhes compartilhados nesta cópia, mesmo os vazios. Ausente nas cópias de antes da DND-153. */
+    sharedFields?: JournalDetailField[]
 }
 
 export interface JournalEntryDoc {
     _id: import("mongoose").Types.ObjectId
     campaignId: string
-    /** Tipo do rascunho (o do jogador está em `publication.kind`). */
+    /** Tipo no texto do mestre (o do jogador está em `publication.kind`). */
     kind: JournalEntryKind
     draft: JournalEntryContent
     publication: JournalPublication | null
     visibility: { mode: JournalVisibilityMode; memberIds: string[] }
+    /** Já aconteceu na história: marca do mestre, independente de quem vê. Ausente só até a migração `journal-live-entries`. */
+    happened?: boolean
     revision: number
+    /** Os jogadores ainda leem o texto anterior. */
     dirty: boolean
     createdBy: string
     updatedBy: string
@@ -82,7 +89,7 @@ const content = {
     aliases: { type: [{ _id: false, name: String, secret: Boolean }], default: [] },
     relations: { type: [{ _id: false, entryId: String, label: String }], default: [] },
     attachments: { type: [String], default: [] },
-    subject: { type: { _id: false, kind: String, id: String, name: String, portraitKey: String }, default: null },
+    subject: { type: { _id: false, kind: String, id: String, name: String, portraitKey: String, portraitSource: String }, default: null },
     sources: { type: [{ _id: false, kind: String, recordingId: String, at: Number, lineId: String }], default: [] },
     timeline: { type: { _id: false, order: Number, label: String }, default: null },
     details: { type: Schema.Types.Mixed, default: null },
@@ -97,10 +104,12 @@ const entry = new Schema<JournalEntryDoc>(
         campaignId: { type: String, required: true },
         kind: { type: String, required: true },
         draft: { type: new Schema({ ...content, catalog: { type: { _id: false, kind: String, id: String }, default: null } }, { _id: false }), required: true },
-        publication: { type: new Schema({ ...content, kind: String, version: Number, publishedAt: Date, sealed: { type: Schema.Types.Mixed, default: null } }, { _id: false }), default: null },
+        publication: { type: new Schema({ ...content, kind: String, version: Number, publishedAt: Date, sealed: { type: Schema.Types.Mixed, default: null }, sharedFields: { type: [String], default: undefined } }, { _id: false }), default: null },
         visibility: { type: new Schema({ mode: { type: String, required: true }, memberIds: { type: [String], default: [] } }, { _id: false }), required: true },
         revision: { type: Number, default: 1 },
-        dirty: { type: Boolean, default: true },
+        // Sem valor padrão: a migração `journal-live-entries` preenche o que falta.
+        happened: { type: Boolean },
+        dirty: { type: Boolean, default: false },
         createdBy: { type: String, required: true },
         updatedBy: { type: String, required: true },
         operation: { type: String, required: true },
@@ -111,6 +120,7 @@ const entry = new Schema<JournalEntryDoc>(
 entry.index({ campaignId: 1, kind: 1, deletedAt: 1, "publication.publishedAt": -1 })
 entry.index({ campaignId: 1, "publication.kind": 1, deletedAt: 1, "publication.publishedAt": -1 })
 entry.index({ campaignId: 1, "visibility.memberIds": 1 })
+entry.index({ campaignId: 1, happened: 1, deletedAt: 1 })
 entry.index({ campaignId: 1, "draft.subject.id": 1 })
 entry.index({ campaignId: 1, "draft.relations.entryId": 1 })
 entry.index({ campaignId: 1, "draft.refs": 1 })
@@ -119,6 +129,7 @@ entry.index({ campaignId: 1, "draft.images": 1 })
 entry.index({ campaignId: 1, "publication.images": 1 })
 entry.index({ campaignId: 1, createdBy: 1, operation: 1 }, { unique: true })
 
+/** Texto que a entrada tinha antes de um salvamento. As de antes da DND-153 são as publicações, com a nota de correção. */
 export interface JournalVersionDoc {
     campaignId: string
     entryId: string

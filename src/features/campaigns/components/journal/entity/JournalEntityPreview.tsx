@@ -70,7 +70,7 @@ function PreviewContent({ campaignId, preview, inline }: { campaignId: string; p
                     <p className="flex flex-wrap items-center gap-1.5 text-xs text-white/60">
                         {JOURNAL_ENTRY_KIND_LABELS[entry.kind]}
                         <EntryStatusChip status={entry.status} />
-                        {entry.master && !entry.master.published && <span className="text-amber-300">Só na preparação</span>}
+                        {entry.master?.visibility.mode === "master" && <span className="text-amber-300">Só mestre</span>}
                     </p>
                     {entry.aliases.length > 0 && <p className="text-xs text-white/60">Também conhecido como {entry.aliases.join(", ")}</p>}
                 </div>

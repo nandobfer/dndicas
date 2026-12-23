@@ -29,7 +29,7 @@ dos [capítulos](campaign-chapters.md) (DND-129).
 - `merge.ts`: nova rodada. O intocado é trocado; o editado fica, com a versão nova ao lado; o travado não muda; o removido não volta. O que
   o mestre muda **enquanto a IA escreve** conta como editado.
 - `scenes.ts`: a cena que o mestre criou, mudou, ligou à mesa ou cujo roteiro editou nunca sai. Só a que está como a IA escreveu pode sair.
-- `timing.ts` soma os minutos no servidor; a IA só estima por cena. `spotlight.ts` conta quem apareceu pouco nos acontecimentos publicados.
+- `timing.ts` soma os minutos no servidor; a IA só estima por cena. `spotlight.ts` conta quem apareceu pouco nos acontecimentos que os jogadores leem.
 - `resources.ts`: cena da mesa, imagem, NPCs, criaturas e documentos de cada cena, comparados pelo nome, sem IA. "Roteiro pronto" e "Mesa: 2
   de 5 recursos" são coisas diferentes.
 - `arrange.ts`: ordem dos trechos e sessões unidas.
@@ -38,8 +38,8 @@ dos [capítulos](campaign-chapters.md) (DND-129).
 
 - Etapas: `scope` (lê as páginas escolhidas) → `outline` (cenas, minutos e pistas) → `scene` (um pedido por cena) → `frame` (recapitulação,
   começo e fim) → `check` (só no modo Fiel).
-- **O sigilo é por separação, não por instrução.** A recapitulação é um pedido próprio, que recebe só o que foi publicado para o grupo todo;
-  o que é "Só mestre" ou de alguns jogadores não chega a ele, e texto sem apoio num acontecimento publicado é descartado. A história da
+- **O sigilo é por separação, não por instrução.** A recapitulação é um pedido próprio, que recebe só o que já aconteceu e o grupo todo lê (`masterOnly` nunca entra);
+  o que é "Só mestre" ou de alguns jogadores não chega a ele, e texto sem apoio num acontecimento que o grupo conhece é descartado. A história da
   ficha vai marcada como privada e só chega à etapa das oportunidades (`frame`). Leitura em voz alta não ganha link para pista, segredo nem encontro.
 - Sem páginas escolhidas, a fonte é a própria campanha: acontecimentos, situação atual e sessões anteriores, que o modo Fiel pode citar
   (`livedTexts`, em `stages.ts`). O que só o mestre sabe não sustenta leitura em voz alta. Só para com "vazio" se não houver nada disso.

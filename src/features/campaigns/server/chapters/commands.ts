@@ -29,6 +29,8 @@ import { auditChapter, notifyChapters } from "./realtime"
 import { planDocOf, sessionsIn } from "./round"
 import { chapterState, partsNow, type ChapterState } from "./state"
 import { wakeChapters } from "./wake"
+import { hasHappened } from "../../plan/view"
+import { livedEntries } from "../plan/facts"
 
 /** Decisões do mestre sobre a preparação de capítulos (DND-129). Toda gravação confere a revisão que ele viu. */
 
@@ -44,6 +46,13 @@ async function announce(master: Master, chapterId: string, action: string, detai
     await notifyChapters(master.campaignId, master.userId)
 }
 const livedChapter = () => new DomainError(409, "Este capítulo já aconteceu e não pode ser preparado.", "PLAN_LIVED")
+/** Capítulo do plano que ainda não aconteceu. */
+async function requireOpenChapters(campaignId: string, content: PlanContent, ids: readonly string[], session?: ClientSession) {
+    const chapters = ids.map((id) => requireChapter(content, id))
+    const lived = await livedEntries(campaignId, content, session)
+    if (chapters.some((chapter) => hasHappened(chapter, lived))) throw livedChapter()
+    return lived
+}
 const planNow = async (campaignId: string, session?: ClientSession) => contentOf(await planDocOf(campaignId, session))
 const preferred = (campaignId: string, { minutes, pace }: ChapterStartInput | ChapterPrepDoc["config"], session: ClientSession) => CampaignPlans.updateOne({ campaignId }, { $set: { pacing: { minutes, pace } } }, { session })
 
@@ -52,7 +61,7 @@ export async function startChapters(master: Master, input: ChapterStartInput) {
     await requireAgent()
     const { campaignId, userId } = master
     const content = await planNow(campaignId)
-    for (const { id } of input.chapters) if (requireChapter(content, id).entryId) throw livedChapter()
+    await requireOpenChapters(campaignId, content, input.chapters.map((chapter) => chapter.id))
     const scopes = new Map(await Promise.all(input.chapters.map(async (chapter) => [chapter.id, await scopesOf(campaignId, content, chapter)] as const)))
     const batch = randomUUID()
     const ids = new Set(input.chapters.map((chapter) => chapter.id))
@@ -90,7 +99,7 @@ export async function startChapters(master: Master, input: ChapterStartInput) {
 /** Continua de onde parou: o contexto é o mesmo, então o que já foi respondido não é pedido de novo. */
 export async function retryChapter(master: Master, chapterId: string, revision: number) {
     await requireAgent()
-    if (requireChapter(await planNow(master.campaignId), chapterId).entryId) throw livedChapter()
+    await requireOpenChapters(master.campaignId, await planNow(master.campaignId), [chapterId])
     const saved = await chapterPreps().updateOne({ _id: chapterId, campaignId: master.campaignId, revision, state: { $in: ["failed", "canceled"] } }, { $set: { ...begin(), instance: instance(), ownerId: master.userId }, $inc: { revision: 1, generation: 1 }, $unset: RELEASE })
     if (!saved.matchedCount) throw chapterConflict()
     wakeChapters()
@@ -112,8 +121,8 @@ export async function redoPart(master: Master, chapterId: string, revision: numb
     const { campaignId } = master
     const kind = await mongoose.connection.transaction(async (session) => {
         const content = await planNow(campaignId, session)
-        if (requireChapter(content, chapterId).entryId) throw livedChapter()
-        const { parts, places } = partsNow(await loadParts(campaignId, chapterId, session), content, chapterId)
+        const lived = await requireOpenChapters(campaignId, content, [chapterId], session)
+        const { parts, places } = partsNow(await loadParts(campaignId, chapterId, session), content, chapterId, lived)
         const part = parts.find((row) => row.id === id)
         if (!part) throw partMissing()
         const place = places.get(id)!
@@ -245,7 +254,7 @@ function changedSessions(command: ChapterCommand, now: ChapterState, doc: Chapte
             return { options, chosen: command.option }
         case "pacing": {
             const pacing = { minutes: command.minutes, pace: command.pace }
-            const suggested = suggestOptions(units, pacing, sessionsIn(content, doc._id), options.flatMap((option) => option.sessions), randomUUID)
+            const suggested = suggestOptions(units, pacing, sessionsIn(content, doc._id, now.lived), options.flatMap((option) => option.sessions), randomUUID)
             return { config: { ...doc.config, ...pacing }, ...withSuggestions(options, chosen, suggested, units, pacing) }
         }
         case "session-merge":
@@ -280,7 +289,7 @@ export async function commandChapter(master: Master, chapterId: string, revision
         if (changed) {
             const byId = new Map(changed.map((part) => [part.id, part]))
             // As demais voltam como estavam guardadas: o destino calculado agora não é uma decisão do mestre.
-            const { parts } = partsNow(await loadParts(campaignId, chapterId, session), content, chapterId)
+            const { parts } = partsNow(await loadParts(campaignId, chapterId, session), content, chapterId, now.lived)
             return storeParts(campaignId, chapterId, parts.map((part) => byId.get(part.id) ?? part), session)
         }
         // A rodada em andamento vai refazer as divisões: mudar agora se perderia.

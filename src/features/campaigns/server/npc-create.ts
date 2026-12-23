@@ -9,6 +9,7 @@ import { getMonsterHitPointAverage } from "@/features/monsters/utils/monster-cal
 import { copyFile } from "@/lib/storage/s3"
 import { Npcs } from "../models/preparation"
 import { copyCatalogPortrait } from "./covers"
+import type { EntryChange } from "./journal/publication"
 import { linkRecord } from "./world/links"
 
 /** Criação da ficha de NPC da mesa, comum à rota (uma por vez) e à preparação do elenco (DND-135). */
@@ -71,8 +72,8 @@ export interface NpcDraft {
     entryId?: string
 }
 
-/** Grava a ficha e, quando pedido, liga o registro na mesma transação. */
-export async function createNpc(draft: NpcDraft, session: ClientSession): Promise<NpcDoc> {
+/** Grava a ficha e, quando pedido, liga o registro na mesma transação. `linked`: o que falta fazer por ele depois do commit. */
+export async function createNpc(draft: NpcDraft, session: ClientSession): Promise<{ doc: NpcDoc; linked: EntryChange | null }> {
     const { campaignId, userId, sourceKind, sourceId, portraitKey } = draft
     const doc = new Npcs({
         campaignId,
@@ -95,8 +96,8 @@ export async function createNpc(draft: NpcDraft, session: ClientSession): Promis
         doc.statBlock.image = portraitUrl(campaignId, String(doc._id), 1)
     }
     await doc.save({ session })
-    if (draft.entryId) await linkRecord({ campaignId, userId }, draft.entryId, { kind: "npc", id: String(doc._id) }, null, session)
-    return doc
+    const linked = draft.entryId ? await linkRecord({ campaignId, userId }, draft.entryId, { kind: "npc", id: String(doc._id) }, null, session) : null
+    return { doc, linked }
 }
 
 /** Troca (ou tira) o retrato da ficha em memória. Devolve a chave anterior, para apagar depois do commit. */

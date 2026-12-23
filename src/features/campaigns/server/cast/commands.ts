@@ -14,6 +14,7 @@ import { Npcs } from "../../models/preparation"
 import { Tokens } from "../../models/tokens"
 import { cleanup } from "../covers"
 import { entryCreated, ownerTransaction } from "../journal/entries"
+import type { EntryChange } from "../journal/publication"
 import type { JournalViewer } from "../journal/visibility"
 import type { Master } from "../materials/access"
 import { retireNpc } from "../npc-create"
@@ -103,7 +104,7 @@ export async function prepareCast(master: Master, sessionId: string, { items, im
     if (!wanted.length) throw new DomainError(400, "Não há nada a preparar aqui. Confira quem ainda precisa de escolha.", "NOTHING_TO_DO")
     if (wanted.some(({ plan }) => plan.writes)) await requireAgent()
     const created: string[] = []
-    const linked: string[] = []
+    const linked: EntryChange[] = []
     let viewer: JournalViewer | undefined
     // O registro novo, o roteiro e a fila mudam juntos: uma falha não deixa ninguém pela metade.
     await editScript(master, sessionId, async (editing) => {
@@ -117,7 +118,10 @@ export async function prepareCast(master: Master, sessionId: string, { items, im
                 const subject = doc.sheet.choice?.kind === "linked" ? { kind: "npc" as const, id: doc.sheet.choice.npcId } : ownSheets(doc) ? { kind: "npc" as const, id: doc.slots.find((slot) => slot.npcId)!.npcId! } : null
                 const bound = await bindRecord(editing, blocks, place, { entryId: doc.entryId, subject, operation: `cast:${doc._id}:${doc.revision}` })
                 if (bound.created) created.push(bound.entryId)
-                else if (subject && (await linkRecord(editing.viewer, bound.entryId, subject, null, editing.session))) linked.push(bound.entryId)
+                else if (subject) {
+                    const change = await linkRecord(editing.viewer, bound.entryId, subject, null, editing.session)
+                    if (change) linked.push(change)
+                }
                 blocks = bound.blocks
                 next.entryId = bound.entryId
             }
@@ -126,7 +130,7 @@ export async function prepareCast(master: Master, sessionId: string, { items, im
         await storePrepBlocks(master.campaignId, editing.blocks, blocks, editing.session)
     })
     for (const id of created) await entryCreated(viewer!, id)
-    if (linked.length) await recordsChanged({ campaignId: master.campaignId, ownerId: master.userId, userId: master.userId }, { ids: linked, action: "vincular" })
+    if (linked.length) await recordsChanged({ campaignId: master.campaignId, ownerId: master.userId, userId: master.userId }, { changes: linked, action: "vincular" })
     if (created.length || linked.length) await notifyPreps(master.campaignId, master.userId)
     await announce(master, sessionId, "preparar", { participants: wanted.length, sheets: wanted.reduce((sum, { plan }) => sum + plan.sheets, 0), records: created.length })
     wakeCast()

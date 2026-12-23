@@ -59,6 +59,9 @@ export const JOURNAL_VISIBILITY_MODES = ["party", "members", "master"] as const
 export type JournalVisibilityMode = (typeof JOURNAL_VISIBILITY_MODES)[number]
 export const JOURNAL_VISIBILITY_LABELS: Record<JournalVisibilityMode, string> = { party: "Grupo", members: "Destinatários", master: "Só mestre" }
 
+/** O que conta a história: nasce "Já aconteceu" quando vem do que foi jogado, e é onde a marca aparece no editor. */
+export const isStoryFact = (kind: JournalEntryKind, timeline: unknown) => kind === "chapter" || kind === "event" || Boolean(timeline)
+
 /** Abas do diário (`?aba=`), na ordem da tela; a primeira é a padrão (sem `?aba=`). */
 export const CAMPAIGN_JOURNAL_TABS = ["capitulos", "sessoes", "cronologia", "galeria", "personagens", "npcs", "locais", "faccoes", "missoes", "itens", "anotacoes", "notas"] as const
 export type CampaignJournalTab = (typeof CAMPAIGN_JOURNAL_TABS)[number]
@@ -98,6 +101,8 @@ export const JOURNAL_LIMITS = {
     sources: 12,
     members: 50,
     correction: 500,
+    /** Textos anteriores guardados por entrada. */
+    versions: 50,
     timelineLabel: 80,
     stateField: 2000,
     noteTitle: 140,

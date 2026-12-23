@@ -160,14 +160,12 @@ export function useCampaignJournalActions(campaignId: string) {
     const revision = (value: number) => ({ headers: { "If-Match": String(value) } })
 
     return {
-        createEntry: useWrite((input: JournalEntryInput) => unwrap<JournalEntryDraftDto>(api.post(`${base}/entries`, input, { headers: { "X-Operation": operation() } })), "Rascunho salvo."),
+        createEntry: useWrite((input: JournalEntryInput) => unwrap<JournalEntryDraftDto>(api.post(`${base}/entries`, input, { headers: { "X-Operation": operation() } })), "Entrada salva."),
         /** Várias de uma vez, a partir de um texto: quem chama dá um aviso só. */
         createQuietly: useWrite((input: JournalEntryInput) => unwrap<JournalEntryDraftDto>(api.post(`${base}/entries`, input, { headers: { "X-Operation": operation() } }))),
-        updateEntry: useWrite(({ id, revision: value, input }: { id: string; revision: number; input: JournalEntryInput }) => unwrap<JournalEntryDraftDto>(api.patch(`${base}/entries/${id}`, input, revision(value))), "Rascunho salvo."),
-        publishEntry: useWrite(({ id, revision: value, correction = "" }: { id: string; revision: number; correction?: string }) => unwrap<JournalEntryDto>(api.post(`${base}/entries/${id}/publish`, { correction }, revision(value))), "Entrada publicada."),
-        unpublishEntry: useWrite(({ id, revision: value }: { id: string; revision: number }) => unwrap<JournalEntryDto>(api.post(`${base}/entries/${id}/unpublish`, {}, revision(value))), "Entrada despublicada."),
+        updateEntry: useWrite(({ id, revision: value, input }: { id: string; revision: number; input: JournalEntryInput }) => unwrap<JournalEntryDraftDto>(api.patch(`${base}/entries/${id}`, input, revision(value))), "Entrada salva."),
         deleteEntry: useWrite(({ id, revision: value }: { id: string; revision: number }) => unwrap<{ id: string }>(api.delete(`${base}/entries/${id}`, revision(value))), "Entrada excluída."),
-        restoreVersion: useWrite(({ id, version, revision: value }: { id: string; version: number; revision: number }) => unwrap<JournalEntryDraftDto>(api.post(`${base}/entries/${id}/versions/${version}/restore`, {}, revision(value))), "Versão restaurada no rascunho."),
+        restoreVersion: useWrite(({ id, version, revision: value }: { id: string; version: number; revision: number }) => unwrap<JournalEntryDraftDto>(api.post(`${base}/entries/${id}/versions/${version}/restore`, {}, revision(value))), "Versão restaurada."),
         saveState: useWrite(({ revision: value, input }: { revision: number; input: JournalStateInput }) => unwrap<JournalStateDto>(api.put(`${base}/state`, input, revision(value))), "Rascunho da situação salvo."),
         publishState: useWrite(({ revision: value }: { revision: number }) => unwrap<JournalStateDto>(api.post(`${base}/state/publish`, {}, revision(value))), "Situação publicada."),
         createNote: useWrite((input: JournalNoteInput) => unwrap<JournalNoteDto>(api.post(`${base}/notes`, input, { headers: { "X-Operation": operation() } })), "Nota salva."),

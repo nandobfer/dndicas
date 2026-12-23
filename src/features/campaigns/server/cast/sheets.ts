@@ -112,7 +112,8 @@ async function write(job: CastJob): Promise<Written> {
     const blocks = await scriptOf(job)
     const rows = new Set(doc.places.flatMap((place) => place.rowId ?? []))
     const passages = await passagesOf(job, [doc.name])
-    const { image: _image, ...stats } = base ?? {}
+    const stats: Partial<StatBlock> = { ...base }
+    delete stats.image
     const request = {
         instructions: sheetInstructions(job.settings.structurer.instructions),
         prompt: sheetPrompt({ name: doc.name, group: doc.slots.length > 1, script: publicScript(blocks, doc.name, rows), guidance, base: base && stats, party: await partyText(doc.campaignId), round: doc.round }, passages),
@@ -173,8 +174,8 @@ async function fill(job: CastJob, written: Written, notes: string) {
                         permissions: doc.control.permissions,
                     },
                     session,
-                ))
-            const linked = single && doc.entryId && npc.active ? await linkRecord({ campaignId, userId: ownerId }, doc.entryId, { kind: "npc", id: String(npc._id) }, null, session) : false
+                )).doc
+            const linked = single && doc.entryId && npc.active ? await linkRecord({ campaignId, userId: ownerId }, doc.entryId, { kind: "npc", id: String(npc._id) }, null, session) : null
             const slot: CastSlot = npc.active ? { ...target, npcId: String(npc._id), state: "ready", base: npc.revision } : { ...target, npcId: null, state: "gone" }
             const slots = doc.slots.map((row) => (row.n === target.n ? slot : row))
             await commit(job, { slots, warnings }, { session })
@@ -182,7 +183,7 @@ async function fill(job: CastJob, written: Written, notes: string) {
         })
         Object.assign(doc, { slots: done.slots, warnings })
         if (done.created) await recordAudit({ userId: ownerId, entidade: "NpcCampanha", entidadeId: done.created.id, acao: "CRIAR", depois: { campaignId, operation: "elenco", revision: 1, hpMax: done.created.hp } })
-        if (done.linked) await recordsChanged({ campaignId, ownerId, userId: ownerId }, { ids: [doc.entryId!], action: "vincular" })
+        if (done.linked) await recordsChanged({ campaignId, ownerId, userId: ownerId }, { changes: [done.linked], action: "vincular" })
         await advance(job, {})
         await notifySheet(campaignId, ownerId, "npcs", [doc.control.memberId])
     }

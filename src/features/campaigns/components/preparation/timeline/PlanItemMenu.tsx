@@ -21,7 +21,7 @@ const Separator = () => <DropdownMenuSeparator className="my-1 h-px bg-white/10"
 
 /** Tudo o que o arraste faz no mapa também está aqui, para toque, teclado e lista. */
 export function PlanItemMenu({ state, onClose }: { state: MenuState; onClose: () => void }) {
-    const { tree, content } = useTimeline()
+    const { tree, content, facts } = useTimeline()
     const { editable, open, add, branch, ask, run } = useTimelineActions()
     const chapters = useTimelineChapters()
     const navigation = usePreparationNavigation()
@@ -71,7 +71,7 @@ export function PlanItemMenu({ state, onClose }: { state: MenuState; onClose: ()
                         <Sparkles aria-hidden /> {runNotice(preparation) === "ready" ? "Revisar preparação" : "Abrir preparação"}
                     </GlassDropdownMenuItem>
                 )}
-                {chapters?.editable && canPrepare(node) && preparation?.state !== "running" && (
+                {chapters?.editable && canPrepare(node, facts) && preparation?.state !== "running" && (
                     <GlassDropdownMenuItem onSelect={() => later(() => chapters.prepare([id]))}>
                         <Sparkles aria-hidden /> {preparation ? "Preparar de novo…" : "Preparar capítulo…"}
                     </GlassDropdownMenuItem>

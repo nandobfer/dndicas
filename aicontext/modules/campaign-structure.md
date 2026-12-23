@@ -84,7 +84,7 @@ escolha do mestre (`picked`) resiste a um homônimo novo. Só o que depende da f
 
 1. Confere a revisão e se a lista calculada é **exatamente** a que o mestre viu; senão, 409. Ensaia a aprovação inteira sem gravar
    (`rehearse`): texto que não cabe é recusado aqui, com tudo ainda editável.
-2. Cria as fichas em lotes de 10, como entradas do diário em rascunho e "Só mestre". Links e relações entram numa segunda passada,
+2. Cria as fichas em lotes de 10, como entradas do diário "Só mestre" e ainda não acontecidas. Links e relações entram numa segunda passada,
    quando todas existem.
 3. Muda o plano por `applyPlan` numa transação só, com cópia automática antes. Capítulos e marcos entram como "Preparado"; se o mestre
    trocar depois, uma atualização não desfaz.
@@ -96,7 +96,10 @@ escolha do mestre (`picked`) resiste a um homônimo novo. Só o que depende da f
 - Quem já estava aprovado ganha link para o que entrou depois (`applied.relink`, e a história no plano). Esse link é **opcional**: se não
   couber, o nome continua em texto e nada muda no que já estava aprovado.
 - Cada lote grava a sua auditoria **na mesma transação**, com o id da operação: uma aprovação parcial também deixa rastro.
-- Ficha que já existia só **recebe acréscimo** no rascunho: texto no fim e campos vazios preenchidos. A publicação nunca muda.
+- Ficha que já existia só **recebe acréscimo**: texto no fim e campos vazios preenchidos. Numa entrada que os jogadores
+  veem, a aprovação vale na hora para eles, pela mesma limpeza de segredos (`review: true`, DND-153); se ela já estava pendente, só o trecho
+  aprovado chega a eles e o resto espera o mestre salvar. Motivação que não cabe no campo vai para o texto como bloco `[!segredo]`, a menos
+  que o mestre tenha compartilhado o campo.
   Apelido vindo da proposta nasce secreto.
 - Item já vivido, ou o do "Agora", não muda por sugestão (409 `PLAN_LIVED`), nem quando o destino de uma alternativa dele é aprovado
   depois.

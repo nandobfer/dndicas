@@ -46,6 +46,8 @@ cena. Posicionar o encontro e balancear o combate são etapas seguintes.
 - `images.ts`: a falha do retrato nunca desfaz a ficha.
   - Um grupo gasta uma geração, com um arquivo por ficha, porque remover a ficha apaga o arquivo dela.
   - O que falhou antes do envio ao provedor repete sozinho. Depois do envio, só com o clique do mestre, porque pode ter sido cobrado.
+  - Se os jogadores leem o registro, o retrato novo o deixa **pendente** ([diário](campaign-journal.md)): eles só o veem quando o mestre
+    salvar a entrada, porque ninguém conferiu a imagem. Ligar a ficha segue a regra comum do vínculo.
   - Com a cota esgotada, o retrato espera e a tela diz quando continua. O retrato que o mestre trocou nunca é substituído.
 - `placeCast` leva os tokens agrupados ao centro do mapa, num passo de desfazer só. Quem já está na cena é pulado.
 - Rotina `campaign-cast-recovery` (1 min), subida do servidor e leitura da tela retomam o que parou.

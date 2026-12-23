@@ -1,17 +1,21 @@
 import { beforeEach, describe, expect, it, vi } from "vitest"
-import mongoose from "mongoose"
 import AuditLog from "@/core/database/audit-log"
+import { JOURNAL_LIMITS } from "@/features/campaigns/journal/constants"
+import { emptyDetails } from "@/features/campaigns/journal/details"
 import { CampaignModel } from "@/features/campaigns/models"
 import { JournalEntries } from "@/features/campaigns/models/journal"
 import { CampaignPlans, CampaignPlanVersions } from "@/features/campaigns/models/plan"
 import { identifications, structureItems, structures, structureStages } from "@/features/campaigns/models/structure"
 import { versions } from "@/features/campaigns/models/materials"
+import { Npcs } from "@/features/campaigns/models/preparation"
+import { ownerTransaction, updateEntryIn } from "@/features/campaigns/server/journal/entries"
 import { joinMaterial } from "@/features/campaigns/server/materials/commands"
 import { planRoute } from "@/features/campaigns/server/plan/route"
 import { stageId } from "@/features/campaigns/server/structure/ai"
 import { castInstructionsBefore, redoSheetInstructionsBefore } from "@/features/campaigns/server/structure/prompts"
 import { recoverStructures } from "@/features/campaigns/server/structure/recovery"
 import { structureRoute } from "@/features/campaigns/server/structure/route"
+import { inputOf } from "@/features/campaigns/server/structure/sheets"
 import { holdStructureWorker } from "@/features/campaigns/server/structure/wake"
 import { sweepStructures } from "@/features/campaigns/server/structure/worker"
 import type { IdentificationDto, StructureDto, StructureEstimateDto } from "@/features/campaigns/structure/dto"
@@ -20,7 +24,9 @@ import type { StructureItem } from "@/features/campaigns/structure/types"
 import { AiConsumption } from "@/lib/db/models/AiConsumption"
 import { logger } from "@/lib/logger"
 import { audit, publish, state, U } from "../world/mocks"
-import { addEntry, addNpc, caller, editEntry, journal, publishEntry, read, setupWorld, world, type Handler } from "../world/fixture"
+import { CAMPAIGN_EVENTS } from "@/features/campaigns/constants"
+import { campaignsUserChannel } from "@/lib/pusher/channel-names"
+import { addEntry, addNpc, caller, editEntry, journal, link, party, read, setupWorld, world, type Handler } from "../world/fixture"
 import { addMaterial, addVersion, ai, BOOK, calls, claimsOf, code, NOTE, part, promptsOf, resetStructurer, story } from "./mocks"
 
 vi.mock("@/lib/db", async () => (await import("../world/mocks")).db)
@@ -552,15 +558,395 @@ describe("aprovação", () => {
         expect((await entry(item(dto, "Mira").id))!.draft.subject).toMatchObject({ kind: "npc", id: npc.id })
     })
 
-    it("publicação já feita não muda quando a ficha recebe acréscimo", async () => {
-        const made = await addEntry({ title: "Mira", body: "A guia.", visibility: { mode: "party", memberIds: [] } })
-        await publishEntry(made.id, made.revision)
+    it("o acréscimo numa entrada que os jogadores veem vale na aprovação, sem os segredos e avisando quem a lê", async () => {
+        const made = await addEntry({ title: "Mira", body: "A guia.", visibility: party })
+        const { book, note } = await library()
+        await run({ materials: [book, note] })
+        await JournalEntries.updateOne({ _id: made.id }, { $set: { "draft.body": "A guia.\n\n> [!segredo]\n> Ela é a traidora." } })
+        publish.mockClear()
+        await approve(["Mira"])
+        const doc = (await entry(made.id))!
+        expect(doc).toMatchObject({ dirty: false, draft: { body: expect.stringContaining("traidora") }, publication: { body: expect.stringContaining("Sobrinha") } })
+        expect(JSON.stringify(doc.publication)).not.toContain("traidora")
+        expect(publish.mock.calls.filter(([, event]) => event === CAMPAIGN_EVENTS.journal).flatMap(([channels]) => channels as string[])).toContain(campaignsUserChannel(U.A))
+    })
+
+    it("numa entrada pendente, os jogadores recebem só o que foi aprovado, sem o que o mestre ainda não salvou", async () => {
+        const made = await addEntry({ title: "Mira", body: "A guia.", visibility: party })
+        await JournalEntries.updateOne({ _id: made.id }, { $set: { "draft.body": "A guia da vila.\n\nAinda não contei.", "draft.tags": ["traidora"], dirty: true } })
+        const { book, note } = await library()
+        await run({ materials: [book, note] })
+        publish.mockClear()
+        await approve(["Mira"])
+        const doc = (await entry(made.id))!
+        expect(doc).toMatchObject({ dirty: true, draft: { body: "A guia da vila.\n\nAinda não contei.\n\nSobrinha de o duque." }, publication: { body: "A guia.\n\nSobrinha de o duque.", tags: [], version: 2 } })
+        expect(publish.mock.calls.filter(([, event]) => event === CAMPAIGN_EVENTS.journal).flatMap(([channels]) => channels as string[])).toContain(campaignsUserChannel(U.A))
+        await editEntry(made.id, doc.revision, { title: "Mira", body: doc.draft.body, visibility: party })
+        expect(await entry(made.id)).toMatchObject({ dirty: false, publication: { body: expect.stringContaining("Ainda não contei.") } })
+    })
+
+    it("ficha ligada a uma entrada de outro título: a atualização aprovada chega ao grupo, o rosto não", async () => {
+        const made = await addEntry({ title: "Mira", body: "A guia.", visibility: party })
         const { book, note } = await library()
         await run({ materials: [book, note] })
         await approve(["Mira"])
+        const npc = await addNpc("Condessa Varn")
+        await Npcs.updateOne({ _id: npc.id }, { $set: { portraitKey: "npc/condessa" } })
+        await read(link("npc", npc.id, { id: made.id, revision: (await entry(made.id))!.revision }), 201)
+        expect((await entry(made.id))!.dirty).toBe(true)
+
+        const base = story.cast!
+        ai.answers.cast = (prompt) => {
+            const answer = base(prompt) as { sheets: { text: unknown[] }[] }
+            answer.sheets[1]!.text = [part("Ela conhece a ponte.", [], true)]
+            return answer
+        }
+        await run({ materials: [book, note], idea: "Ideia nova." })
+        await approve(["Mira"])
+        const seen = await read(journal(`entries/${made.id}`, "GET", undefined, { as: U.A }))
+        expect(seen).toMatchObject({ title: "Mira", body: "A guia.\n\nEla conhece a ponte.", portraitUrl: null })
+        expect(JSON.stringify(seen)).not.toMatch(/Condessa|npc\/condessa/)
+        expect(JSON.stringify(seen)).not.toContain(npc.id)
+        expect(await entry(made.id)).toMatchObject({ dirty: true, draft: { subject: { id: npc.id } }, publication: { subject: null } })
+    })
+
+    it("apelido secreto pendente que a limpeza recusa: a aprovação entra no texto do mestre e nada chega ao grupo", async () => {
+        const made = await addEntry({ title: "Mira", body: "A guia.", visibility: party })
+        await JournalEntries.updateOne({ _id: made.id }, { $set: { "draft.title": "A guia", "draft.aliases": [{ name: "Mira", secret: true }], dirty: true } })
         const doc = (await entry(made.id))!
-        expect(doc.publication!.body).toBe("A guia.")
-        expect(doc).toMatchObject({ dirty: true, draft: { body: expect.stringContaining("Sobrinha") } })
+        const input = { ...inputOf(doc), body: "A guia.\n\nMira chegou." }
+        await ownerTransaction(world.id, U.gm, (viewer, session) => updateEntryIn(viewer, session, made.id, doc.revision, input, { review: input }))
+        expect(await entry(made.id)).toMatchObject({ dirty: true, draft: { body: "A guia.\n\nMira chegou." }, publication: { title: "Mira", body: "A guia." } })
+    })
+
+    it.each([
+        ["longa", `Quer trair o conde. ${"Trama. ".repeat(200)}`.trim()],
+        ["curta", "Quer trair o conde."],
+    ])("motivação %s marcada para compartilhar, mas ainda não salva: os jogadores recebem o resto da aprovação, sem ela", async (_, motivation) => {
+        const made = await addEntry({ title: "Mira", body: "A guia.", details: { bond: "Aliada", shared: ["bond"] }, visibility: party })
+        // Como a migração deixa: publicada sem a motivação, marcada depois só no rascunho, e a cópia sem a lista de campos.
+        await JournalEntries.updateOne({ _id: made.id }, { $set: { "draft.details.shared": ["bond", "motivation"], dirty: true }, $unset: { "publication.sharedFields": 1 } })
+        const { book, note } = await library()
+        const base = story.cast!
+        ai.answers.cast = (prompt) => {
+            const answer = base(prompt) as { sheets: { motivation: unknown }[] }
+            answer.sheets[1]!.motivation = part(motivation, [], true)
+            return answer
+        }
+        await run({ materials: [book, note] })
+        await approve(["Mira"])
+        const readAsPlayer = async () => JSON.stringify(await read(journal(`entries/${made.id}`, "GET", undefined, { as: U.A })))
+        const seen = await readAsPlayer()
+        expect(seen).toContain("Sobrinha")
+        expect(seen).toContain("Aliada")
+        expect(seen).not.toContain("trair")
+        expect(seen).not.toContain("sharedFields")
+        const doc = (await entry(made.id))!
+        expect(doc).toMatchObject({ dirty: true, publication: { sharedFields: ["bond"] } })
+        expect(JSON.stringify(doc.draft)).toContain("trair")
+        await editEntry(made.id, doc.revision, { title: "Mira", body: doc.draft.body, details: { bond: "Aliada", motivation: doc.draft.details!.motivation, shared: ["bond", "motivation"] }, visibility: party })
+        expect((await readAsPlayer()).includes("trair")).toBe(true)
+    })
+
+    it.each([
+        ["duas seções novas parecem a mesma antiga", ["Garoa.", "Vento.", "## Clima", "Chuva.", "Garoa.", "Vento.", "Frio."], ["Garoa.", "Vento.", "Chuva.", "## Clima antigo", "Chuva.", "Frio."]],
+        ["não dá para saber qual seção já tinha a nota", ["Garoa.", "Vento.", "## Clima", "Chuva.", "Garoa."], ["Vento.", "Garoa.", "Chuva.", "## Clima antigo", "Frio."]],
+        ["Rondas tinha a nota só como linha de outro parágrafo", ["Garoa.\nVento.\nChuva."], ["Garoa.", "Vento.", "Chuva."]],
+    ])("nota que saiu do Arquivo renomeado, e %s: o aviso da outra ponte fica como estava", async (_, patrols, newPatrols) => {
+        const [OPEN, CLOSED] = ["A ponte está aberta.", "A ponte está fechada."]
+        const wants = (text: string) => {
+            const base = story.cast!
+            ai.answers.cast = (prompt) => {
+                const answer = base(prompt) as { sheets: { text: unknown[] }[] }
+                answer.sheets[1]!.text = [part(text, [], true)]
+                return answer
+            }
+        }
+        const both = ["Ponte norte.", "Ponte sul.", "Nota um.", "Nota dois."]
+        const shown = ["## Mercadores", "Boletim da manhã.", "Ponte norte.", OPEN, "## Arquivo", ...both, "Chuva.", "## Rondas", ...patrols].join("\n\n")
+        const draft = ["## Mercadores", "Boletim da manhã.", "Ponte sul.", OPEN, "## Arquivo antigo", ...both, "## Rondas antigas", ...newPatrols].join("\n\n")
+        const made = await addEntry({ title: "Mira", body: shown, visibility: party })
+        const { book, note } = await library()
+        wants(OPEN)
+        await run({ materials: [book, note] })
+        await approve(["Mira"])
+        await JournalEntries.updateOne({ _id: made.id }, { $set: { "draft.body": draft, dirty: true } })
+        wants(CLOSED)
+        await run({ materials: [book, note], idea: "Ideia nova." })
+        await approve(["Mira"])
+        expect(await entry(made.id)).toMatchObject({ dirty: true, draft: { body: draft.replace(OPEN, CLOSED) }, publication: { body: shown } })
+        expect((await read(journal(`entries/${made.id}`, "GET", undefined, { as: U.A }))).body).toBe(shown)
+    })
+
+    describe("limite de tamanho numa entrada pendente", () => {
+        const plot = `Quer trair o conde. ${"Trama. ".repeat(200)}`.trim()
+        const TEXT = "Sobrinha de o duque."
+        const setup = async (shown: string, draft: string) => {
+            const made = await addEntry({ title: "Mira", body: shown, visibility: party })
+            await JournalEntries.updateOne({ _id: made.id }, { $set: { "draft.body": draft, "draft.details": { ...emptyDetails(), shared: ["motivation"] }, dirty: true } })
+            const { book, note } = await library()
+            const base = story.cast!
+            ai.answers.cast = (prompt) => {
+                const answer = base(prompt) as { sheets: { motivation: unknown }[] }
+                answer.sheets[1]!.motivation = part(plot, [], true)
+                return answer
+            }
+            await run({ materials: [book, note] })
+            return made.id
+        }
+        // O que a aprovação acrescenta ao texto do mestre: o parágrafo e a motivação aberta.
+        const added = `\n\n${TEXT}\n\n**Motivação:** ${plot}`.length
+
+        it("só o bloco privado do texto intermediário passa do limite: a aprovação vale", async () => {
+            const id = await setup("A guia.", "n".repeat(JOURNAL_LIMITS.body - added))
+            await approve(["Mira"])
+            const doc = (await entry(id))!
+            expect(doc.draft.body).toHaveLength(JOURNAL_LIMITS.body)
+            expect(doc).toMatchObject({ dirty: true, publication: { body: `A guia.\n\n${TEXT}` } })
+        })
+        it("um caractere a mais no texto do mestre: a aprovação é recusada, sem gravar", async () => {
+            const id = await setup("A guia.", "n".repeat(JOURNAL_LIMITS.body - added + 1))
+            expect((await approve(["Mira"], 400)).code).toBe("STRUCTURE_TOO_LONG")
+            expect((await entry(id))!.publication!.body).toBe("A guia.")
+        })
+        it("a cópia dos jogadores é que não caberia: a aprovação vale e eles ficam com o texto anterior", async () => {
+            const long = "s".repeat(JOURNAL_LIMITS.body)
+            const id = await setup(long, "A guia.")
+            await approve(["Mira"])
+            const doc = (await entry(id))!
+            expect(doc.draft.body).toContain(TEXT)
+            expect(doc).toMatchObject({ dirty: true, publication: { body: long } })
+        })
+    })
+
+    describe("parágrafo repetido numa entrada pendente", () => {
+        const OPEN = "A ponte está aberta."
+        const CLOSED = "A ponte está fechada."
+        const change = async (shown: string[], draft: string[], next: string[]) => {
+            const made = await addEntry({ title: "Avisos", body: shown.join("\n\n"), visibility: party })
+            await JournalEntries.updateOne({ _id: made.id }, { $set: { "draft.body": draft.join("\n\n"), dirty: true } })
+            const doc = (await entry(made.id))!
+            const input = { ...inputOf(doc), body: next.join("\n\n") }
+            await ownerTransaction(world.id, U.gm, (viewer, session) => updateEntryIn(viewer, session, made.id, doc.revision, input, { review: input }))
+            const after = (await entry(made.id))!
+            expect(after).toMatchObject({ dirty: true, draft: { body: input.body } })
+            return after.publication!.body.split("\n\n")
+        }
+
+        it("troca a ocorrência da seção certa", async () => {
+            const text = (last: string, ...extra: string[]) => ["## Vigias", OPEN, "## Mercadores", last, ...extra]
+            expect(await change(text(OPEN), text(OPEN, "Ainda não contei."), text(CLOSED, "Ainda não contei."))).toEqual(text(CLOSED))
+        })
+        it("vale também quando o próprio título se repete, se o texto em volta é o mesmo", async () => {
+            const text = (last: string, ...extra: string[]) => ["## Aviso", OPEN, "## Aviso", last, "Fim.", ...extra]
+            expect(await change(text(OPEN), text(OPEN, "Ainda não contei."), text(CLOSED, "Ainda não contei."))).toEqual(text(CLOSED))
+        })
+        it("sem a seção no texto dos jogadores, não mexe na outra", async () => {
+            expect(await change(["## Vigias", OPEN, "## Mercadores"], ["## Vigias", OPEN, "## Mercadores", OPEN], ["## Vigias", OPEN, "## Mercadores", CLOSED])).toEqual(["## Vigias", OPEN, "## Mercadores", CLOSED])
+        })
+        it("sem como saber qual é, os jogadores continuam com o texto anterior", async () => {
+            const shown = [OPEN, "Um boato.", OPEN]
+            expect(await change(shown, [OPEN, "Outro boato.", OPEN], [OPEN, "Outro boato.", CLOSED])).toEqual(shown)
+        })
+        it("frase única em cada texto, mas em seções diferentes: não mexe na seção errada", async () => {
+            const text = (guards: string, traders: string) => ["## Vigias", guards, "## Mercadores", traders]
+            const shown = text(OPEN, "A ponte está interditada.")
+            expect(await change(shown, text("A ponte foi reaberta.", OPEN), text("A ponte foi reaberta.", CLOSED))).toEqual(shown)
+        })
+        it.each([
+            ["título em negrito", ["**Vigias**", OPEN, "**Mercadores**", "Fim."], ["**Vigias**", "Nada.", "**Mercadores**", OPEN]],
+            ["título que mudou de nome", ["## Vigias", OPEN], ["## Mercadores", OPEN]],
+            ["título repetido", ["## Aviso", OPEN, "## Aviso", "Fim."], ["## Aviso", "Nada.", "## Aviso", OPEN]],
+            ["título na mesma linha do texto", ["## Vigias\nDe noite.", OPEN, "## Mercadores\nDe dia."], ["## Vigias\nDe noite.", "## Mercadores\nDe dia.", OPEN]],
+            ["parágrafo vizinho levado junto", ["## Vigias", "Um boato.", OPEN, "## Mercadores", "Fim."], ["## Vigias", "Nada.", "## Mercadores", "Um boato.", OPEN]],
+            ["subtítulo igual sob outro título, em linhas seguidas", ["## Vigias\n### Aviso", OPEN, "## Mercadores\n### Boletim", "A ponte está interditada."], ["## Vigias\n### Boletim", "A ponte foi reaberta.", "## Mercadores\n### Aviso", OPEN]],
+            ["subtítulo igual sob outro título, em parágrafos", ["## Vigias", "### Aviso", OPEN, "## Mercadores", "### Boletim", "Fim."], ["## Vigias", "### Boletim", "Nada.", "## Mercadores", "### Aviso", OPEN]],
+        ])("%s: a única frase igual está em outra seção e fica como estava", async (_, shown, draft) => {
+            expect(await change(shown, draft, draft.map((row) => (row === OPEN ? CLOSED : row)))).toEqual(shown)
+        })
+        it("na mesma seção, a frase única é trocada mesmo com o texto em volta ainda não salvo", async () => {
+            const text = (first: string, last: string) => ["## Vigias", first, "## Mercadores", last]
+            expect(await change(text("De noite.", OPEN), text("De dia.", OPEN), text("De dia.", CLOSED))).toEqual(text("De noite.", CLOSED))
+        })
+        describe("outra seção movida, ainda sem salvar", () => {
+            const GUARDS = ["## Vigias", "De noite."]
+            it.each([
+                ["com os mesmos vizinhos", ["Um boato.", OPEN, "Fim."], ["Um boato.", OPEN, "Fim."]],
+                ["no fim da seção", ["Um boato.", OPEN], ["Um boato.", OPEN]],
+                ["com um vizinho novo", ["Um boato.", OPEN, "Fim."], ["Um boato.", OPEN, "Ainda não contei.", "Fim."]],
+                ["com a frase também na seção movida", [OPEN, "Fim."], [OPEN, "Fim."], [OPEN]],
+            ])("%s: a frase muda e a ordem que os jogadores leem não", async (_, readers, mine, extra: string[] = []) => {
+                const guards = [...GUARDS, ...extra]
+                const closed = (rows: string[]) => rows.map((row) => (row === OPEN ? CLOSED : row))
+                const traders = "## Mercadores\n### Aviso"
+                expect(await change([traders, ...readers, ...guards], [...guards, traders, ...mine], [...guards, traders, ...closed(mine)])).toEqual([traders, ...closed(readers), ...guards])
+            })
+            it("texto novo entra na seção certa", async () => {
+                const traders = (...extra: string[]) => ["## Mercadores", OPEN, ...extra, "Fim."]
+                expect(await change([...traders(), ...GUARDS], [...GUARDS, ...traders()], [...GUARDS, ...traders("Novo aviso.")])).toEqual([...traders("Novo aviso."), ...GUARDS])
+            })
+        })
+        describe("blocos trocados de seção, com os títulos no lugar", () => {
+            const chief = (row = OPEN) => ["O chefe falou.", row, "O chefe assinou."]
+            const agent = (row = OPEN) => ["O agente falou.", row, "O agente assinou."]
+            const text = (guards: string[], traders: string[]) => ["## Vigias", ...guards, "## Mercadores", ...traders]
+            it.each([
+                ["blocos inteiros", text(chief(), agent()), text(agent(), chief()), text(agent(), chief(CLOSED))],
+                ["com texto novo no meio", text(chief(), agent()), text(agent(), ["O chefe falou.", "Ainda não contei.", OPEN]), text(agent(), ["O chefe falou.", "Ainda não contei.", CLOSED])],
+                ["só o começo de cada bloco", text(chief(), [...agent(), "Fim."].slice(0, 2)), text(agent().slice(0, 2), chief()), text(agent().slice(0, 2), chief(CLOSED))],
+                ["o aviso do outro bloco era diferente", text(chief("A ponte está interditada."), agent()), text(agent("Nada."), chief()), text(agent("Nada."), chief(CLOSED))],
+                ["texto novo depois da frase", text(chief(), agent()), text(agent(), chief()), text(agent(), ["O chefe falou.", OPEN, "Novo aviso.", "O chefe assinou."])],
+            ])("%s: o aviso do outro bloco fica como estava", async (_, shown, draft, next) => {
+                expect(await change(shown, draft, next)).toEqual(shown)
+            })
+            describe("com os vizinhos repetidos em outras seções", () => {
+                const SHUT = "A ponte está interditada."
+                const ARCHIVE = ["## Arquivo", "O chefe falou.", "O chefe assinou.", "O agente falou.", "O agente assinou."]
+                const sealed = (who: string, row: string) => [`O ${who} falou.`, "Selo.", row, "Fim."]
+                it.each([
+                    ["uma terceira seção repete os vizinhos", [...text(chief(), agent()), ...ARCHIVE], [...text(agent(SHUT), chief()), ...ARCHIVE], [...text(agent(SHUT), chief(CLOSED)), ...ARCHIVE]],
+                    ["os dois avisos começam e terminam igual", text(sealed("chefe", OPEN), sealed("agente", OPEN)), text(sealed("agente", SHUT), sealed("chefe", OPEN)), text(sealed("agente", SHUT), sealed("chefe", CLOSED))],
+                    ["e a frase só existe num dos avisos", text(sealed("chefe", SHUT), sealed("agente", OPEN)), text(sealed("agente", "Nada."), sealed("chefe", OPEN)), text(sealed("agente", "Nada."), sealed("chefe", CLOSED))],
+                    ["a seção tem uma abertura própria", [...text(chief(SHUT), ["Boletim da manhã.", ...agent()]), ...ARCHIVE], [...text(agent("Nada."), ["Boletim da manhã.", ...chief()]), ...ARCHIVE], [...text(agent("Nada."), ["Boletim da manhã.", ...chief(CLOSED)]), ...ARCHIVE]],
+                    [
+                        "a repetição do arquivo também foi trocada",
+                        [...text(["O agente falou.", "Nada."], ["Boletim da manhã.", "O chefe falou.", OPEN]), "## Arquivo", "O chefe falou."],
+                        [...text(["O chefe falou.", "Nada."], ["Boletim da manhã.", "O agente falou.", OPEN]), "## Arquivo", "O agente falou."],
+                        [...text(["O chefe falou.", "Nada."], ["Boletim da manhã.", "O agente falou.", CLOSED]), "## Arquivo", "O agente falou."],
+                    ],
+                    ["a seção já citava o outro aviso", text(chief(), ["O chefe falou.", ...agent(), "O chefe assinou."]), text(agent(SHUT), ["O chefe falou.", ...chief(), "O chefe assinou."]), text(agent(SHUT), ["O chefe falou.", ...chief(CLOSED), "O chefe assinou."])],
+                ])("%s: o aviso do outro bloco fica como estava", async (_, shown, draft, next) => {
+                    expect(await change(shown, draft, next)).toEqual(shown)
+                })
+                it.each([
+                    ["sem troca, com texto novo", agent(), (row: string) => ["O agente falou.", "Ainda não contei.", row, "O agente assinou."]],
+                    ["com um vizinho vindo de outra seção", agent(), (row: string) => ["O agente falou.", "Um boato.", row, "O agente assinou."]],
+                ])("%s: a frase muda", async (_, shown, draft) => {
+                    const all = (first: string[], second: string[]) => [...text(first, second), ...ARCHIVE]
+                    const readers = ["Um boato.", OPEN]
+                    const mine = draft(OPEN).includes("Um boato.") ? [OPEN] : readers
+                    expect(await change(all(readers, shown), all(mine, draft(OPEN)), all(mine, draft(CLOSED)))).toEqual(all(readers, agent(CLOSED)))
+                })
+            })
+            it.each([
+                ["acima", (near: string, row: string) => ["Boletim da manhã.", near, row]],
+                ["abaixo", (near: string, row: string) => [row, near, "Boletim da manhã."]],
+            ])("vizinho %s trocado por outro que o arquivo repete: a frase muda e a troca fica com o mestre", async (_, traders) => {
+                const all = (near: string, row: string) => ["## Mercadores", ...traders(near, row), "## Arquivo", "De noite.", "De dia."]
+                expect(await change(all("De noite.", OPEN), all("De dia.", OPEN), all("De dia.", CLOSED))).toEqual(all("De noite.", CLOSED))
+            })
+            describe("com o arquivo também renomeado", () => {
+                const NIGHT = "De noite."
+                const DAY = "De dia."
+                it.each([
+                    ["só o título", ["## Arquivo", NIGHT, DAY], ["## Arquivo antigo", NIGHT, DAY]],
+                    ["o título e um parágrafo", ["## Arquivo", NIGHT, DAY], ["## Arquivo antigo", NIGHT, DAY, "Ainda não contei."]],
+                    ["o título de cima", ["## Arquivo\n### Turnos", NIGHT, DAY], ["## Arquivo antigo\n### Turnos", NIGHT, DAY]],
+                    ["outra seção parecida também", ["## Arquivo", NIGHT, DAY, "## Rondas", DAY, "Um boato."], ["## Arquivo antigo", NIGHT, DAY, "## Rondas antigas", DAY, "Um boato."]],
+                    ["o título, sem uma nota que Rondas também tem", ["## Arquivo", NIGHT, DAY, "Chuva.", "## Rondas", "Chuva.", "Garoa."], ["## Arquivo antigo", NIGHT, DAY, "## Rondas antigas", "Chuva.", "Garoa."]],
+                    ["o título, sem a única nota de Rondas", ["## Arquivo", NIGHT, DAY, "Chuva.", "## Rondas", "Chuva."], ["## Arquivo antigo", NIGHT, DAY, "## Rondas antigas", "Chuva."]],
+                    ["o título, com uma nota que Rondas já tinha", ["## Arquivo", NIGHT, DAY, "## Rondas", "Chuva.", "Garoa."], ["## Arquivo antigo", NIGHT, DAY, "Chuva.", "## Rondas antigas", "Chuva.", "Garoa."]],
+                    ["o título, sem uma nota que Clima também tem, com três seções renomeadas", ["## Arquivo", NIGHT, DAY, "Chuva.", "## Rondas", "Garoa.", "Vento.", "## Clima", "Chuva.", "Frio."], ["## Arquivo antigo", NIGHT, DAY, "## Rondas antigas", "Garoa.", "Vento.", "## Clima antigo", "Chuva.", "Frio."]],
+                    ["o título, sem uma nota que Rondas e Clima também têm", ["## Arquivo", NIGHT, DAY, "Chuva.", "## Rondas", "Chuva.", "Garoa.", "## Clima", "Chuva.", "Garoa.", "Frio."], ["## Arquivo antigo", NIGHT, DAY, "## Rondas antigas", "Chuva.", "Garoa.", "## Clima antigo", "Chuva.", "Garoa.", "Frio."]],
+                    ["só o subtítulo", ["## Arquivo", "Nota.", "### Turnos", NIGHT, DAY], ["## Arquivo", "Nota.", "### Rondas", NIGHT, DAY]],
+                    ["o título e o subtítulo", ["## Arquivo", "Nota.", "### Turnos", NIGHT, DAY], ["## Arquivo antigo", "Nota.", "### Rondas", NIGHT, DAY]],
+                ])("%s: a frase muda e o resto fica com o mestre", async (_, shown, draft) => {
+                    const all = (archive: string[], near: string, row: string) => ["## Mercadores", "Boletim da manhã.", near, row, ...archive]
+                    expect(await change(all(shown, NIGHT, OPEN), all(draft, DAY, OPEN), all(draft, DAY, CLOSED))).toEqual(all(shown, NIGHT, CLOSED))
+                })
+                it.each([
+                    ["sem nada em comum", []],
+                    ["com um parágrafo que ficou", ["Um boato."]],
+                ])("blocos trocados, %s no arquivo: o aviso do outro bloco fica como estava", async (_, rest) => {
+                    const shown = [...text(["O agente falou.", "Nada."], ["Boletim da manhã.", "O chefe falou.", OPEN]), "## Arquivo", "O chefe falou.", ...rest]
+                    const draft = (row: string) => [...text(["O chefe falou.", "Nada."], ["Boletim da manhã.", "O agente falou.", row]), "## Arquivo antigo", "O agente falou.", ...rest]
+                    expect(await change(shown, draft(OPEN), draft(CLOSED))).toEqual(shown)
+                })
+                const AGENT = ["O agente falou.", "O agente assinou."]
+                const CHIEF = ["O chefe falou.", "O chefe assinou."]
+                const sub = (heads: string[], first: string[], second: string[]) => [heads[0]!, "Nota dos vigias.", ...first, heads[1]!, "Nota do arquivo.", ...second]
+                const under = (heads: string[], subs: string[], first: string[], second: string[]) => sub(heads, [subs[0]!, ...first], [subs[1]!, ...second])
+                const [KEPT, OLD] = [["## Vigias", "## Arquivo"], ["## Vigias antigos", "## Arquivo antigo"]]
+                const [SUBS, NEWS] = [["### Ronda", "### Recorte"], ["### Ronda nova", "### Recorte novo"]]
+                it.each([
+                    ["de subseções, com a nota de cada uma", under(KEPT, SUBS, ["Fixa dos vigias.", ...AGENT], ["Fixa do arquivo.", ...CHIEF]), under(KEPT, NEWS, ["Fixa dos vigias.", ...CHIEF], ["Fixa do arquivo.", ...AGENT])],
+                    ["de subseções, sem nota nelas", under(KEPT, SUBS, AGENT, CHIEF), under(KEPT, NEWS, CHIEF, AGENT)],
+                    ["de subseções, com os títulos de cima também renomeados", under(KEPT, SUBS, AGENT, CHIEF), under(OLD, NEWS, CHIEF, AGENT)],
+                    ["de seções sem título acima", sub(KEPT, AGENT, CHIEF), sub(OLD, CHIEF, AGENT)],
+                ])("blocos trocados %s: o aviso do outro bloco fica como estava", async (_, shown, draft) => {
+                    const all = (who: string, row: string, rest: string[]) => ["## Mercadores", "Boletim da manhã.", `O ${who} falou.`, row, ...rest]
+                    const readers = all("chefe", OPEN, shown)
+                    expect(await change(readers, all("agente", OPEN, draft), all("agente", CLOSED, draft))).toEqual(readers)
+                })
+            })
+            it("só um parágrafo vizinho veio de outra seção: a frase muda", async () => {
+                const shown = text(["Um boato.", OPEN], agent())
+                const draft = (row: string) => text([OPEN], ["O agente falou.", "Um boato.", row, "O agente assinou."])
+                expect(await change(shown, draft(OPEN), draft(CLOSED))).toEqual(text(["Um boato.", OPEN], agent(CLOSED)))
+            })
+        })
+        it.each([
+            ["cercado por crases", "```\n# Exemplo\n```"],
+            ["com linha em branco no meio", "~~~md\n# Exemplo\n\n**Outro**\n~~~"],
+            ["recuado", "    # Exemplo"],
+        ])("bloco de código %s entre os títulos não vira título: a frase muda e o bloco fica com o mestre", async (_, code) => {
+            const text = (row: string, ...extra: string[]) => ["## Mercadores", ...extra, "### Aviso", "Um boato.", row, "Fim."]
+            expect(await change(text(OPEN), text(OPEN, code), text(CLOSED, code))).toEqual(text(CLOSED))
+        })
+        it("parágrafo em negrito de duas linhas não vira título: a frase muda e ele fica com o mestre", async () => {
+            const text = (row: string, ...extra: string[]) => ["## Mercadores", "Um boato.", ...extra, row, "Fim."]
+            const note = "**Nota\nem revisão.**"
+            expect(await change(text(OPEN), text(OPEN, note), text(CLOSED, note))).toEqual(text(CLOSED))
+        })
+        it("texto novo antes do primeiro título não cai dentro de uma seção", async () => {
+            const text = (...extra: string[]) => [...extra, "## Vigias", OPEN]
+            expect(await change(text(), text("Ainda não contei."), text("Ainda não contei.", "Novo aviso."))).toEqual(text("Novo aviso."))
+        })
+        it("texto novo numa seção que os jogadores ainda não leem fica com o mestre", async () => {
+            const shown = ["## Vigias", OPEN, "Fim."]
+            const draft = (...extra: string[]) => ["## Vigias", OPEN, "## Traição", ...extra, "Fim."]
+            expect(await change(shown, draft(), draft("O capitão."))).toEqual(shown)
+        })
+        it("texto novo entra depois do parágrafo certo", async () => {
+            const text = (...extra: string[]) => ["## Vigias", OPEN, "## Mercadores", OPEN, ...extra, "Fim."]
+            expect(await change(text(), text("Ainda não contei."), text("Novo aviso.", "Ainda não contei."))).toEqual(text("Novo aviso."))
+        })
+    })
+
+    it.each([
+        ["só do mestre", [], false],
+        ["compartilhada", ["motivation"], true],
+    ])("motivação longa %s segue a regra do campo também no texto", async (_, shared, visible) => {
+        const made = await addEntry({ title: "Mira", body: "A guia.", details: { shared }, visibility: party })
+        const { book, note } = await library()
+        const plot = (word: string) => `Quer ${word} o conde.\n\n${"Trama longa. ".repeat(90)}`.trim()
+        const base = story.cast!
+        const wants = (word: string) => {
+            ai.answers.cast = (prompt) => {
+                const answer = base(prompt) as { sheets: { motivation: unknown }[] }
+                answer.sheets[1]!.motivation = part(plot(word), [], true)
+                return answer
+            }
+        }
+        const check = async (word: string) => {
+            const doc = (await entry(made.id))!
+            const seen = JSON.stringify(await read(journal(`entries/${made.id}`, "GET", undefined, { as: U.A })))
+            expect(doc.draft.body).toContain(`Quer ${word} o conde.`)
+            expect(doc.dirty).toBe(false)
+            expect(seen).toContain("Sobrinha")
+            expect(seen.includes(`Quer ${word} o conde.`)).toBe(visible)
+            expect(JSON.stringify({ ...doc.publication, sealed: null }).includes("Trama longa")).toBe(visible)
+            return doc.draft.body
+        }
+        wants("trair")
+        await run({ materials: [book, note] })
+        await approve(["Mira"])
+        await check("trair")
+        wants("salvar")
+        await run({ materials: [book, note], idea: "Ideia nova." })
+        await approve(["Mira"])
+        // A atualização troca o trecho, sem deixar a motivação antiga para trás.
+        expect(await check("salvar")).not.toContain("trair")
     })
 
     it("duas aprovações ao mesmo tempo: uma vale, a outra recebe 409", async () => {
@@ -726,7 +1112,7 @@ describe("aprovação confirmada", () => {
         const dto = await run({ materials: [book, note] })
         await approve(["A ponte"])
         const bridge = item(dto, "A ponte").id
-        await CampaignPlans.updateOne({ campaignId: world.id, "nodes.id": bridge }, { $set: { "nodes.$.entryId": new mongoose.Types.ObjectId() } })
+        await CampaignPlans.updateOne({ campaignId: world.id, "nodes.id": bridge }, { $set: { "nodes.$.entryId": (await addEntry({ kind: "event", title: "A travessia", happened: true })).id } })
         const node = async () => (await CampaignPlans.findOne({ campaignId: world.id }).lean())!.nodes.find((row) => row.id === bridge)
         const before = await node()
         await approve(["O túmulo"])
@@ -857,10 +1243,12 @@ describe("refazer sem perder decisões", () => {
         expect((await entry(city.id))!.draft.body).toBe("Cidade da ponte caída.")
 
         // O mestre aceita a atualização: troca só aquele texto.
-        await editEntry(city.id, (await entry(city.id))!.revision, { kind: "location", title: "Ravena", body: "Cidade da ponte caída.\n\nMinha observação." })
+        await editEntry(city.id, (await entry(city.id))!.revision, { kind: "location", title: "Ravena", body: "Cidade da ponte caída.\n\nMinha observação.", visibility: party })
         await approve(["Ravena"])
         expect((await entry(city.id))!.draft.body).toBe("Cidade reconstruída.\n\nMinha observação.")
         expect(item(await load(), "Ravena").update).toBeNull()
+        // Quem já via a ficha lê o texto novo sem o mestre precisar abri-la e salvar.
+        expect(await entry(city.id)).toMatchObject({ dirty: false, publication: { body: "Cidade reconstruída.\n\nMinha observação." } })
     })
 
     it("atualização dispensada não volta, e item vivido não muda por sugestão", async () => {

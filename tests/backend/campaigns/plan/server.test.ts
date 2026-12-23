@@ -10,7 +10,7 @@ import type { PlanCommand } from "@/features/campaigns/plan/schema"
 import type { CampaignPlanDto, PlanEditDto, PlanVersionDetailDto, PlanVersionDto } from "@/features/campaigns/plan/types"
 import { planRoute } from "@/features/campaigns/server/plan/route"
 import { audit, publish, state, U } from "../world/mocks"
-import { addEntry, caller, editEntry, journal, op, prep, publishEntry, read, setupWorld, world, type Handler } from "../world/fixture"
+import { addEntry, caller, editEntry, happen, journal, op, prep, read, setupWorld, world, type Handler } from "../world/fixture"
 import { add, all, connect, move, P, remove, update } from "./build"
 
 vi.mock("@/lib/db", async () => (await import("../world/mocks")).db)
@@ -31,10 +31,7 @@ const save = (rev: number, body: unknown, status = 201) => read(api("versions", 
 const restore = (rev: number, n: number, status = 200) => read(api(`versions/${n}/restore`, "POST", {}, { rev }), status) as Promise<CampaignPlanDto>
 const titles = (plan: Pick<CampaignPlanDto, "nodes">) => plan.nodes.map((node) => node.title).sort()
 const party = { visibility: { mode: "party", memberIds: [] } }
-const addFact = async (title: string, over: Record<string, unknown> = {}) => {
-    const entry = await addEntry({ kind: "event", title, body: "Aconteceu assim.", ...party, ...over })
-    return { id: entry.id, revision: (await publishEntry(entry.id, entry.revision)).revision }
-}
+const addFact = (title: string, over: Record<string, unknown> = {}) => addEntry({ kind: "event", title, body: "Aconteceu assim.", happened: true, ...party, ...over })
 const chapters = [add("a", "chapter"), add("b", "chapter"), add("a1", "session", "a")]
 
 describe("acesso", () => {
@@ -75,7 +72,6 @@ describe("acesso", () => {
 describe("sigilo", () => {
     it("o jogador não recebe nada do plano, e o aviso leva só a campanha, ao mestre", async () => {
         const npc = await addEntry({ title: "Strahd", ...party })
-        await publishEntry(npc.id, npc.revision)
         publish.mockClear()
         audit.mockClear()
         await edit(0, [add("Traição no castelo", "chapter", null, { summary: "O jantar é uma armadilha", involved: [npc.id] })])
@@ -112,9 +108,9 @@ describe("edição", () => {
         expect(titles(await load())).toEqual(["a", "a1", "b"])
     })
 
-    it("recusa referências de outra campanha e rascunho como fato; o que sumiu depois não trava", async () => {
+    it("recusa referências de outra campanha e, como fato, o que não aconteceu; o que sumiu depois não trava", async () => {
         const foreign = await addEntry({ title: "De fora" }, { campaign: world.other })
-        const draft = await addEntry({ kind: "event", title: "Só rascunho" })
+        const draft = await addEntry({ kind: "event", title: "Ainda não", ...party })
         const scene = await Scenes.create({ campaignId: world.other, name: "x", revision: 1, createdBy: "x", updatedBy: "x" })
         const image = await Assets.create({ campaignId: world.other, createdBy: U.gm, memberId: "m", name: "x", mime: "image/webp", size: 1, key: "k", origin: "upload", status: "ready" })
         await edit(0, chapters)
@@ -159,20 +155,33 @@ describe("edição", () => {
 })
 
 describe("o que aconteceu", () => {
-    it("vem da publicação, some ao despublicar e fica na ordem da cronologia", async () => {
+    it("vem do que foi marcado como acontecido, some ao desmarcar e fica na ordem da cronologia", async () => {
         const first = await addFact("A chegada", { timeline: { order: 2, label: "Dia 2" } })
         const second = await addFact("A névoa", { timeline: { order: 1, label: "Dia 1" } })
         const loose = await addFact("Sem data")
-        await addEntry({ kind: "event", title: "Só rascunho" })
-        await editEntry(first.id, first.revision, { kind: "event", title: "A chegada (revisada)", body: "Outro texto", timeline: { order: 2, label: "Dia 2" }, ...party })
+        await addEntry({ kind: "event", title: "Ainda não", ...party })
+        // Pendente: o plano conta o texto que os jogadores leem.
+        await JournalEntries.updateOne({ _id: first.id }, { $set: { "draft.title": "A chegada (revisada)", "draft.body": "Outro texto", dirty: true } })
         await edit(0, chapters)
         const plan = await edit(1, [update("a1", { entryId: first.id })])
         expect(plan.facts.map((fact) => [fact.title, fact.label])).toEqual([["A névoa", "Dia 1"], ["A chegada", "Dia 2"], ["Sem data", ""]])
         expect(plan.facts[1]!.excerpt).toBe("Aconteceu assim.")
-        await JournalEntries.updateOne({ _id: first.id }, { $set: { publication: null } })
+        await happen(first.id, first.revision, false)
         const after = await load()
         expect(after.facts.map((fact) => fact.entryId)).toEqual([second.id, loose.id])
         expect(after.nodes.find((node) => node.id === P("a1"))?.entryId).toBe(first.id)
+    })
+
+    it("entrada só do mestre também acontece, com o texto dele, e entrada à vista não acontece sozinha", async () => {
+        const own = await addEntry({ kind: "secret", title: "O pacto", body: "Ninguém viu.", happened: true })
+        const open = await addEntry({ kind: "event", title: "O baile", ...party })
+        await edit(0, chapters)
+        expect((await load()).facts).toEqual([expect.objectContaining({ entryId: own.id, title: "O pacto", excerpt: "Ninguém viu.", masterOnly: true })])
+        await happen(open.id, open.revision)
+        const now = await edit(1, [update("a1", { entryId: open.id })])
+        expect(now.facts.map((fact) => [fact.title, fact.masterOnly]).sort()).toEqual([["O baile", false], ["O pacto", true]])
+        await editEntry(open.id, open.revision + 1, { kind: "event", title: "O baile" })
+        expect((await load()).facts.find((fact) => fact.entryId === open.id)).toMatchObject({ masterOnly: true })
     })
 
     it("a visão geral mostra a próxima sessão que ainda não aconteceu", async () => {
@@ -219,7 +228,7 @@ describe("versões", () => {
         await JournalEntries.collection.insertMany(Array.from({ length: PLAN_LIMITS.facts }, () => ({ ...row, _id: new mongoose.Types.ObjectId(), operation: op(), createdAt: new Date() })))
         expect((await load()).facts.map((fact) => fact.entryId)).not.toContain(old.id)
         expect((await version(1)).facts).toContainEqual(expect.objectContaining({ entryId: old.id, title: "O pacto" }))
-        await JournalEntries.updateOne({ _id: old.id }, { $set: { publication: null } })
+        await happen(old.id, old.revision, false)
         expect((await version(1)).facts.map((fact) => fact.entryId)).not.toContain(old.id)
     })
 

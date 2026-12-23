@@ -179,7 +179,7 @@ async function routeClues(job: PrepJob, reading: Reading, scenes: readonly Scene
 
 /* ------------------------------------------------------------------ começo e fim */
 
-/** A recapitulação só conhece o que foi publicado para o grupo todo: nem os registros nem o resto do contexto chegam a este pedido. */
+/** A recapitulação só conhece o que o grupo todo lê: nem os registros nem o resto do contexto chegam a este pedido. */
 async function recap(job: PrepJob, now?: { current: string; guidance: string }): Promise<BlockDraft | null> {
     const { told, party } = job.doc.context!
     const facts = told.split("\n").filter((row) => row.trim()).map((row, i): Fact => ({ code: `D${i + 1}`, kind: "event", name: "", text: row, label: "diário", key: nameKey(row), evidence: row, origin: "master", sources: [] }))
@@ -188,7 +188,7 @@ async function recap(job: PrepJob, now?: { current: string; guidance: string }):
     const reading: Reading = { facts, byCode: new Map(facts.map((fact) => [fact.code, fact])), supported: new Set(), context: { freedom, facts, decisions: [] } }
     const book = refBook([])
     const output = await writeStage(asks(job), reading, book, "frame", recapOutput, { instructions: recapInstructions(job.settings.structurer.instructions, freedom), prompt: recapPrompt(reading.context, party, now) })
-    // O que não aponta para um acontecimento publicado não é recapitulação.
+    // O que não aponta para um acontecimento que o grupo conhece não é recapitulação.
     const draft = proseDraft(reading, book, "recap", null, untitled(output.recap.filter((row) => !row.invented && row.cites.some((code) => reading.byCode.has(code.trim().toUpperCase())))))
     return isBlank(draft.content) ? null : draft
 }

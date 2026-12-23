@@ -7,10 +7,12 @@ import { CampaignModel } from "../../models"
 import { Npcs } from "../../models/preparation"
 import { cleanup } from "../covers"
 import { ownerTransaction } from "../journal/entries"
+import type { EntryChange } from "../journal/publication"
 import { actor, type Actor } from "../media/access"
 import { copyPortrait, setPortrait, sourceBlock } from "../npc-create"
 import { notifySheet, sourceKey } from "../preparation"
 import { backoff, LostLease } from "../structure/job"
+import { followSheet, recordsChanged } from "../world/links"
 import { advance, commit, type CastJob } from "./job"
 
 /** Retrato das fichas prontas (DND-135). É uma etapa à parte: falhar aqui nunca desfaz nem bloqueia a ficha. */
@@ -107,22 +109,28 @@ async function apply(job: CastJob, slot: CastSlot, { copy, assetId }: { copy: (k
             const skip = !npc || theirs(npc.portraitKey)
             let previous: string | null | undefined
             let base = slot.base
+            let changes: EntryChange[] = []
             if (!skip) {
+                const name = String(npc.statBlock.name ?? "")
+                const old = npc.portraitKey
                 previous = setPortrait(npc, { key, asset: assetId, frame: assetId ? FRAME : undefined })
                 if (npc.revision === base) base++
                 npc.updatedBy = ownerId
                 npc.revision++
                 await npc.save({ session })
+                // Ninguém conferiu este retrato: os jogadores que leem o registro só o veem quando o mestre salvar a entrada.
+                changes = await followSheet({ campaignId, userId: ownerId, owner: false }, { kind: "npc", id: slot.npcId! }, { name, portraitKey: old }, { name, portraitKey: key }, session)
             }
             const slots = save({ ...slot, base, pictured: { attempt, key: skip ? (slot.pictured?.key ?? "") : key } })
             await commit(job, { slots }, { session })
-            return { skip, previous, slots, members: [npc?.permissions?.read ? npc.controllerMemberId : null], revision: npc?.revision }
+            return { skip, previous, slots, changes, members: [npc?.permissions?.read ? npc.controllerMemberId : null], revision: npc?.revision }
         })
         doc.slots = done.slots
         if (done.skip) return void (await cleanup(key))
         if (done.previous) await cleanup(done.previous)
         await recordAudit({ userId: ownerId, entidade: "NpcCampanha", entidadeId: slot.npcId!, acao: "ATUALIZAR", depois: { campaignId, operation: "elenco retrato", revision: done.revision } })
         await (await import("../token-realtime")).notifyLink(campaignId, "npcs", slot.npcId!).catch(() => undefined)
+        if (done.changes.length) await recordsChanged({ campaignId, ownerId, userId: ownerId }, { changes: done.changes, action: "acompanhar" })
         await notifySheet(campaignId, ownerId, "npcs", done.members)
     } catch (error) {
         await cleanup(key)

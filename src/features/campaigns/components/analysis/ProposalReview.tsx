@@ -32,7 +32,7 @@ export function ProposalCompare({ proposal: p, status }: { proposal: WikiProposa
         <div className="space-y-3 text-sm">
             <h4 className="font-semibold">{p.title}</h4>
             <p className="text-xs text-muted-foreground">
-                {p.current ? `Atualiza a entrada “${p.current.title}” (${p.current.published ? "publicada" : "rascunho"}${p.current.dirty && p.current.published ? ", com alterações não publicadas" : ""}).` : p.target === "new" ? "Cria uma entrada no diário." : p.target ? `Cria a entrada vinculada a “${p.options.find((o) => o.id === p.target)?.title ?? p.title}”.` : "Pode ser mais de um registro: edite e escolha qual."}
+                {p.current ? `Atualiza a entrada “${p.current.title}” (${JOURNAL_VISIBILITY_LABELS[p.current.visibility].toLowerCase()}${p.current.pending ? ", jogadores ainda leem o texto anterior" : ""}).` : p.target === "new" ? "Cria uma entrada no diário." : p.target ? `Cria a entrada vinculada a “${p.options.find((o) => o.id === p.target)?.title ?? p.title}”.` : "Pode ser mais de um registro: edite e escolha qual."}
             </p>
             {!p.target && open && p.options.length > 0 && (
                 <ul className="list-inside list-disc text-xs text-amber-300" aria-label="Registros possíveis">
@@ -89,27 +89,22 @@ export function ProposalActions({ item, proposal: p, review }: { item: AnalysisI
     const [confirm, setConfirm] = useState(false)
     const mode = p.current?.visibility ?? item.review!.visibility.mode
     const disabled = review.pending || !p.target
-    const apply = (publish: boolean) => review.send({ kind: "apply", item: item.id, revision: item.review!.revision, entry: p.current?.revision ?? null, publish }, () => setConfirm(false))
+    const apply = () => review.send({ kind: "apply", item: item.id, revision: item.review!.revision, entry: p.current?.revision ?? null }, () => setConfirm(false))
     return (
         <>
-            <Button size="sm" disabled={disabled} onClick={() => apply(false)}>
-                Aprovar no rascunho
+            <Button size="sm" disabled={disabled} onClick={() => (mode === "master" ? apply() : setConfirm(true))}>
+                Aprovar
             </Button>
-            {mode !== "master" && (
-                <Button size="sm" variant="outline" disabled={disabled} onClick={() => setConfirm(true)}>
-                    Aprovar e publicar
-                </Button>
-            )}
             <ConfirmDialog
                 open={confirm}
                 onOpenChange={setConfirm}
-                title="Aprovar e publicar no diário?"
-                description={`“${p.current?.title ?? p.title}” fica visível para: ${JOURNAL_VISIBILITY_LABELS[mode]}.`}
-                confirmLabel="Aprovar e publicar"
+                title="Aprovar e mostrar aos jogadores?"
+                description={`“${p.current?.title ?? p.title}” vale na hora para: ${JOURNAL_VISIBILITY_LABELS[mode]}.`}
+                confirmLabel="Aprovar"
                 pending={review.pending}
-                onConfirm={() => apply(true)}
+                onConfirm={apply}
             >
-                {p.current?.dirty && <p className="text-xs text-amber-300">A entrada tem outras alterações não publicadas, que vão ao ar junto.</p>}
+                {p.current?.pending && <p className="text-xs text-amber-300">Os jogadores ainda leem o texto anterior desta entrada. Ao aprovar, passam a ler o de agora, com as outras mudanças.</p>}
                 {item.review!.alerts.length > 0 && <p className="text-xs text-amber-300">A proposta tem alertas. Confira se o texto não revela um segredo.</p>}
             </ConfirmDialog>
         </>

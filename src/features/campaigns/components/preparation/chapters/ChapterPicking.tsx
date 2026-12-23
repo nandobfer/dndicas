@@ -10,9 +10,9 @@ import { useTimeline, useTimelineChapters } from "../timeline/timeline-context"
 
 /** No cartão de um capítulo, enquanto o mestre escolhe quais preparar. Em `em`: acompanha o texto em volta. */
 export function PickMark({ id, className }: { id: string; className?: string }) {
-    const { tree } = useTimeline()
+    const { tree, facts } = useTimeline()
     const picking = useTimelineChapters()?.picking
-    if (!picking || !canPrepare(tree.byId.get(id))) return null
+    if (!picking || !canPrepare(tree.byId.get(id), facts)) return null
     const picked = picking.has(id)
     return (
         <span aria-hidden data-picked={picked} className={cn("inline-grid size-[1.4em] shrink-0 place-items-center rounded-[0.3em] border align-middle", picked ? "border-primary bg-primary text-primary-foreground" : "border-white/60 bg-black/40", className)}>

@@ -47,7 +47,7 @@ const failure = (status: number, error = "falhou") => Object.assign(new Error(er
 const me = { id: "m1", userId: "u-ana", role: "owner" as const, name: "Ana", primaryColor: "#8b5cf6", avatarUrl: null }
 const campaign = { id: "c1", me, members: [me], name: "Brumas", ownerName: "Ana", system: "dnd", description: "", accessVersion: 1, status: "active", updatedAt: "", coverUrl: null } as Campaign
 const zero = { character: 0, npc: 0, faction: 0, location: 0, item: 0, quest: 0, event: 0, clue: 0, secret: 0, encounter: 0 }
-const master = { visibility: { mode: "master" as const, memberIds: [] }, published: false, dirty: true, version: 0, revision: 3, secretAliases: [], unseen: [] }
+const master = { visibility: { mode: "master" as const, memberIds: [] }, pending: false, happened: false, revision: 3, secretAliases: [], unseen: [], portraitFailed: false }
 
 const entry = (over: Partial<JournalEntryDto> = {}): JournalEntryDto => ({
     id: ID(1), kind: "npc", status: "alive", title: "Bartolomeu", body: "Taverneiro gordo.", tags: [], aliases: [], relations: [], attachments: [], subject: null, portraitUrl: null, sources: [], timeline: null, publishedAt: null, mentions: [], images: [], details: null, master, ...over,
@@ -72,7 +72,7 @@ beforeEach(() => {
     window.history.replaceState(null, "", "/campanhas/c1/preparacao")
     const state = { scene: "A ponte em chamas.", location: "", situation: "", pendingDecision: "", mentions: [], publishedAt: null, draft: { scene: "A ponte em chamas.", location: "", situation: "", pendingDecision: "", dirty: false, revision: 1 } }
     summary = { campaignId: "c1", name: "Brumas", color: "#8b5cf6", status: "active", canEdit: true, myMemberId: "m1", counts: { ...zero, chapter: 0, relation: 0, reference: 0, notes: 0, images: 0 }, state, activeQuests: [], members: [] }
-    overview = { campaignId: "c1", status: "active", failed: [], state, session: null, chapter: { id: ID(9), title: "A taverna", excerpt: "O grupo fugiu.", published: true }, scene: { id: "s1", name: "Porto" }, nextSession: null, counts: { ...zero, npc: 1 }, pending: [], recent: [], next: "record" }
+    overview = { campaignId: "c1", status: "active", failed: [], state, session: null, chapter: { id: ID(9), title: "A taverna", excerpt: "O grupo fugiu.", masterOnly: false }, scene: { id: "s1", name: "Porto" }, nextSession: null, counts: { ...zero, npc: 1 }, recent: [], next: "record" }
     records = [record(), faction]
     detail = { ...record(), incoming: [] }
     unlinked = []
@@ -96,7 +96,7 @@ beforeEach(() => {
         if (url === "/campaigns/c1/world/unlinked") return ok(unlinked)
         if (url === "/campaigns/c1/world/matches") return ok(matches)
         if (url === `/campaigns/c1/journal/entries/${ID(1)}/draft`)
-            return ok({ id: ID(1), kind: "npc", status: "alive", title: "Bartolomeu", body: "Taverneiro gordo.", tags: [], aliases: [], relations: [], attachments: [], subject: null, catalog: null, sources: [], timeline: null, details: null, mentions: [], images: [], mapName: null, monsters: {}, visibility: { mode: "master", memberIds: [] }, revision: 3 } satisfies JournalEntryDraftDto)
+            return ok({ id: ID(1), kind: "npc", status: "alive", title: "Bartolomeu", body: "Taverneiro gordo.", tags: [], aliases: [], relations: [], attachments: [], subject: null, catalog: null, sources: [], timeline: null, details: null, mentions: [], images: [], mapName: null, monsters: {}, visibility: { mode: "master", memberIds: [] }, revision: 3, pending: false, happened: false, unseen: [], portraitFailed: false } satisfies JournalEntryDraftDto)
         if (url === "/campaigns/c1/journal/entries" || url === "/campaigns/c1/journal/recordings") return ok({ items: [], next: null })
         throw failure(500, `rota inesperada ${url}`)
     })
@@ -271,6 +271,25 @@ describe("visão geral", () => {
 })
 
 describe("mundo", () => {
+    it("o cartão diz quem vê e avisa quando os jogadores ainda leem o texto anterior", async () => {
+        records = [record(), record({ entry: entry({ id: ID(3), title: "Ireena", master: { ...master, visibility: { mode: "party", memberIds: [] }, pending: true } }) })]
+        const card = await openWorld()
+        expect(card.textContent).toContain("Só mestre")
+        expect(card.textContent).not.toContain("texto anterior")
+        const other = screen.getByTestId(`world-card-${ID(3)}`)
+        expect(other.textContent).toContain("Grupo")
+        expect(other.textContent).toContain("Jogadores ainda leem o texto anterior")
+        expect(screen.getByRole("combobox", { name: "Quem vê" })).toBeTruthy()
+        expect(other.textContent).not.toMatch(/ublicad/)
+    })
+
+    it("a entrada só do mestre aparece com o texto em opacidade normal", () => {
+        renderWithQueryClient(<JournalEntryCard entry={entry()} campaignId="c1" color="#8b5cf6" highlighted={false} />)
+        const card = screen.getByTestId(`journal-entry-${ID(1)}`)
+        expect(card.textContent).toContain("Só mestre")
+        expect(card.className).not.toContain("opacity-")
+    })
+
     it("o cartão resume as relações, com limite", async () => {
         const relation = (n: number, title: string, label: string) => ({ entryId: ID(n), kind: "location" as const, title, label })
         records = [record({ entry: entry({ relations: [relation(20, "Vallaki", "mora em"), relation(21, "Guarda do Barão", "serve a"), relation(22, "Izek", ""), relation(23, "Torre", ""), relation(24, "Ponte", "")] }) }), faction]
@@ -332,7 +351,7 @@ describe("mundo", () => {
         fireEvent.click(await screen.findByRole("button", { name: "Editar" }))
         const title = (await screen.findByDisplayValue("Bartolomeu")) as HTMLInputElement
         fireEvent.change(title, { target: { value: "Bartolomeu, o Velho" } })
-        fireEvent.click(screen.getByRole("button", { name: "Salvar rascunho" }))
+        fireEvent.click(screen.getByTestId("journal-entry-save"))
         await waitFor(() => expect(http.patch).toHaveBeenCalled())
         expect(await screen.findByDisplayValue("Bartolomeu, o Velho")).toBeTruthy()
     })

@@ -1,9 +1,9 @@
 /** Comparação linha a linha entre o texto do diário e o proposto (DND-103). */
 export type DiffLine = { type: "same" | "added" | "removed"; text: string }
 
-export function diffLines(before: string, after: string): DiffLine[] {
-    const a = before ? before.split("\n") : [],
-        b = after ? after.split("\n") : []
+export const diffLines = (before: string, after: string): DiffLine[] => diffRows(before ? before.split("\n") : [], after ? after.split("\n") : [])
+
+export function diffRows(a: string[], b: string[]): DiffLine[] {
     let start = 0
     while (start < a.length && start < b.length && a[start] === b[start]) start++
     let end = 0

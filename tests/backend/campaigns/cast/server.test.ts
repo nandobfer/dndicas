@@ -30,7 +30,7 @@ import { AiConsumption } from "@/lib/db/models/AiConsumption"
 import { add, P, plan } from "../plan/build"
 import { resetPreps, agent } from "../session-prep/mocks"
 import { addMaterial } from "../structure/mocks"
-import { addCharacter, addEntry, addNpc, caller, link, npcs, read, setupWorld, world, type Handler } from "../world/fixture"
+import { addCharacter, addEntry, addNpc, caller, editEntry, journal, link, npcs, read, setupWorld, world, type Handler } from "../world/fixture"
 import { audit, publish, state, storage, U } from "../world/mocks"
 import { image, resetCast, SHEET, writer } from "./mocks"
 
@@ -363,6 +363,23 @@ describe("retrato", () => {
         const [first, second] = await sheets()
         expect(first!.portraitKey).toBe("do-mestre")
         expect(second!.portraitAsset).toBe(other)
+    })
+    it("num registro que os jogadores leem, o retrato preparado só chega a eles quando o mestre salva a entrada", async () => {
+        const over = { title: "Mira", body: "Guia da vila.", visibility: { mode: "party", memberIds: [] } }
+        const entry = await addEntry(over)
+        const asset = await picture("Mira")
+        await write("Portão", guide)
+        const mira = of(await load(), "Mira")
+        expect(mira.image).toMatchObject({ kind: "library", assetId: asset })
+        await run([mira], "existing")
+        const [sheet] = await sheets()
+        expect(sheet!.portraitKey).toBeTruthy()
+        const seen = async () => ((await read(journal(`entries/${entry.id}`, "GET", undefined, { as: U.A }))) as { portraitUrl: string | null }).portraitUrl
+        const held = (await JournalEntries.findById(entry.id).lean())!
+        expect(held).toMatchObject({ dirty: true, draft: { subject: { id: String(sheet!._id) } } })
+        expect(await seen()).toBeNull()
+        await editEntry(entry.id, held.revision, { ...over, subject: { kind: "npc", id: String(sheet!._id) } })
+        expect(await seen()).toBeTruthy()
     })
     it("falha antes do envio tenta de novo sozinha; depois do envio só com outro pedido, e a ficha fica", async () => {
         await write("Portão", guide)
