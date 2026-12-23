@@ -6,7 +6,16 @@ Docker Hub; essa tag não é usada pelo servidor. `Deploy production` espera os 
 e o build verdes, recebe o digest do build, recusa revisões superadas da `main` e usa o grupo
 `deploy-production` para serializar a troca do container.
 
-O `Dockerfile` apaga `.next/cache` no mesmo `RUN` do build: é o cache do Turbopack (~2,3 GB), que o
+O build de produção usa Webpack (`next build --webpack`); o `next dev` continua com Turbopack. Com o Turbopack, o
+processo passava de 13 GB e o runner do GitHub (16 GB) o matava (`Killed`, `cannot allocate memory`); com o Webpack, o pico
+medido foi de ~7,5 GB. O `Dockerfile` define `NODE_OPTIONS=--max-old-space-size=8192` porque isso passa do heap padrão do
+Node; fora do Docker, exporte a mesma variável antes de `pnpm build`. Cuidados que o Webpack exige:
+
+- `src/instrumentation.ts` mantém os `import()` dentro de `if (process.env.NEXT_RUNTIME === "nodejs") { … }`;
+- módulo importado por componente de cliente não pode alcançar `node:*` (ex.: `campaign-memory-tags.ts` existe por isso);
+- o pdf.js do navegador é aberto por `loadPdfjs` (`campaigns/components/media/pdfjs.ts`), que configura o worker.
+
+O `Dockerfile` apaga `.next/cache` no mesmo `RUN` do build: é o cache do build (~2,8 GB), que o
 `next start` não usa e que, copiado com o `.next`, ocupava o disco do servidor a cada deploy. No
 servidor, `~/linux-scripts/cleanup.sh --images` (cron de hora em hora) mantém as 2 imagens mais novas
 e a que estiver em uso; uma revisão mais antiga volta com `docker pull` pelo digest.
