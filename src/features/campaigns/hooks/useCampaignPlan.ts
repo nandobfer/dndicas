@@ -8,7 +8,7 @@ import { useAuth } from "@/core/hooks/useAuth"
 import { api, apiErrorCode, apiErrorMessage, unwrapApi } from "@/lib/api"
 import { randomId } from "@/lib/random-id"
 import type { ApiResponse } from "@/lib/types/api"
-import { applyEdit, applyPlan, PlanError } from "../plan/commands"
+import { applyEdit, PlanError } from "../plan/commands"
 import { planIssues } from "../plan/reachability"
 import type { PlanCommand, PlanVersionInput } from "../plan/schema"
 import type { CampaignPlanDto, PlanEditDto, PlanVersionDetailDto, PlanVersionDto } from "../plan/types"
@@ -34,7 +34,7 @@ export function withPending(plan: CampaignPlanDto, pending: readonly Pick<Edit, 
     let content = { nodes: plan.nodes, paths: plan.paths, arcs: plan.arcs, currentNodeId: plan.currentNodeId, story: plan.story }
     for (const { commands } of pending) {
         try {
-            content = applyPlan(content, commands)
+            content = applyEdit(content, commands)
         } catch {
             /* A resposta do servidor decide. */
         }
