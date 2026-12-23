@@ -94,6 +94,8 @@ beforeEach(() => {
         if (url === `${path}/p1`) return ok(play)
         if (url.startsWith(`${path}/script`)) return ok(url.endsWith(S) ? script() : { ...script(), session: { ...script().session, id: P("Ritual"), title: "Ritual" }, scenes: [], blocks: [] })
         if (url.endsWith("/journal")) return ok({ campaignId: "c1", name: "Brumas", color: "#fff", status: "active", canEdit: true, myMemberId: "m1", counts: {}, state: {}, activeQuests: [], members: [] })
+        // As ações do encontro têm testes próprios (encounters.test.tsx).
+        if (url.includes("/encounters/")) throw failure(404, "Não encontrado.", "NOT_FOUND")
         return ok({ items: [], more: false })
     })
     answer = ({ url, data, headers }) => {

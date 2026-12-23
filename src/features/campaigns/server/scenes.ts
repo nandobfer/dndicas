@@ -3,6 +3,7 @@ import { createHash, randomUUID } from "node:crypto"
 import { MemberModel } from "../models"
 import { MapPlaybacks } from "../models/map-playback"
 import { sceneBarriers } from "./barrier-scenes"
+import { currentCast } from "./cast/sync"
 import { z } from "zod"
 import { requirePermissionActor } from "@/features/auth/server/actor"
 import { withRoute, DomainError } from "@/lib/api/route"
@@ -258,7 +259,9 @@ export async function runSceneCommand({ campaignId, actor, realUserId, action, t
         const scene = creating ? new Scenes({ campaignId, createdBy: actor, revision: 0 }) : source!
         const id = String(scene._id)
         if (action === "duplicate" && source?.drawingRevision) scene.drawingRevision = 1
-        if (target) await sceneTokens(campaignId, target, action, id, campaign.revision, session)
+        // Um leitor por tentativa da transação, o mesmo para todos os andares do lugar.
+        const readCast = currentCast(campaignId, session)
+        if (target) await sceneTokens(campaignId, target, action, id, campaign.revision, session, previous.some((f) => f.sceneId === target), readCast)
         if (target) await sceneBarriers({ campaignId, sceneId: target }, action, id, session, campaign.revision)
         if (target) await sceneDrawings(campaignId, target, action, id, session)
         if (action === "delete" && target) await retire({ campaignId, sceneId: target }, session, true)
@@ -311,7 +314,7 @@ export async function runSceneCommand({ campaignId, actor, realUserId, action, t
                     const row = sceneId === id ? scene : await Scenes.findOne({ _id: sceneId, campaignId }).session(session)
                     if (!row) throw missing()
                     if (sceneId !== id) {
-                        await sceneTokens(campaignId, sceneId, "activate", sceneId, campaign.revision, session)
+                        await sceneTokens(campaignId, sceneId, "activate", sceneId, campaign.revision, session, previous.some((f) => f.sceneId === sceneId), readCast)
                         await sceneBarriers({ campaignId, sceneId }, "activate", sceneId, session, campaign.revision)
                     }
                     const grid = await calibrated(campaignId, row.mapId, row.mapVersionId, false, session)

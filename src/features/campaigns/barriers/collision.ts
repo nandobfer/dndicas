@@ -108,3 +108,25 @@ export function validPrefix(tokens: Body[], path: Point[], size: number, segment
 export function validateGroupMovement(tokens: Body[], path: Point[], size: number, segments: Segment[] | Node) {
     return validPrefix(tokens, path, size, segments) === path.length
 }
+/** Token parado em cima de uma parede. Encostar não conta. */
+export function restsOnWall(token: Body, size: number, segments: Segment[] | Node) {
+    const { width, height } = token.size,
+        r = (size * Math.hypot(width, height)) / 2,
+        { x, y } = token.position
+    const local = (p: Point) => {
+        const q = rotate(diff(p, token.position), -token.rotation)
+        return { x: (2 * q.x) / (width * size), y: (2 * q.y) / (height * size) }
+    }
+    const hit = (s: Segment) => {
+        const a = local(s.a),
+            b = local(s.b)
+        if (token.circle) return projectPointToSegment(zero, { a, b }).distance < 1 - epsilon
+        const edge = diff(b, a)
+        return [{ x: 1, y: 0 }, { x: 0, y: 1 }, { x: -edge.y, y: edge.x }].every((axis) => {
+            const reach = Math.abs(axis.x) + Math.abs(axis.y)
+            return !reach || (Math.min(dot(axis, a), dot(axis, b)) < reach * (1 - epsilon) && Math.max(dot(axis, a), dot(axis, b)) > -reach * (1 - epsilon))
+        })
+    }
+    if (Array.isArray(segments)) return segments.some(hit)
+    return overlaps(segments, { left: x - r, right: x + r, top: y - r, bottom: y + r }, hit)
+}

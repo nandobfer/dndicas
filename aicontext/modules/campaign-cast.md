@@ -48,6 +48,9 @@ cena. Posicionar o encontro e balancear o combate são etapas seguintes.
 
 - `sync.ts` compara o elenco com o roteiro em toda leitura, sem IA e sem custo. Quem saiu do roteiro some, menos se já tem ficha: aí aparece
   em "Fora do roteiro". O participante em preparo só acompanha o roteiro quando termina. Campanha arquivada não grava nada.
+- `played.ts`: quem a versão do roteiro da partida aberta cita não some nem troca de ficha vinculada, mesmo que o roteiro de agora o
+  remova ou passe a linha para outra pessoa. Fica em "Fora do roteiro", com `played` (partida e chave na versão), até a partida encerrar.
+  É o que permite ao [encontro](campaign-encounters.md) em jogo continuar revelando e conduzindo essa criatura.
 - `recognize` procura de novo quem a pessoa é, na leitura e dentro da transação do preparo: outra sessão pode ter criado o registro ou a ficha
   dela depois que o mestre abriu a tela. Os preparos da campanha passam um de cada vez; se a ficha ainda está sendo feita em outra sessão,
   esta espera. Quem o mestre disse ser outra pessoa (`other`) não é procurado pelo nome.

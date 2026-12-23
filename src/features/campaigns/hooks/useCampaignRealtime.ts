@@ -16,6 +16,7 @@ import { campaignPlanKey } from "./useCampaignPlan"
 import { campaignAtlasKey } from "./useCampaignAtlas"
 import { campaignPlaysKey } from "./useCampaignPlay"
 import { campaignCastKey } from "./useCampaignCast"
+import { campaignEncountersKey } from "./useCampaignEncounters"
 import { preparationOverviewKey } from "./useCampaignWorld"
 
 export function useCampaignRealtime(userId: string | null | undefined, id?: string) {
@@ -114,6 +115,12 @@ export function useCampaignRealtime(userId: string | null | undefined, id?: stri
             void client.invalidateQueries({ queryKey: campaignCastKey(userId, campaignId) })
         }
         castEvents.forEach((event) => channel.bind(event, cast))
+        // O encontro junta roteiro, elenco, fichas do grupo e o que já está na mesa.
+        const encounterEvents = [CAMPAIGN_EVENTS.encounters, CAMPAIGN_EVENTS.cast, CAMPAIGN_EVENTS.sessionPrep, CAMPAIGN_EVENTS.plan, CAMPAIGN_EVENTS.scenes, CAMPAIGN_EVENTS.npcs, CAMPAIGN_EVENTS.characters, CAMPAIGN_EVENTS.maps]
+        const encounters = ({ campaignId }: { campaignId: string }) => {
+            void client.invalidateQueries({ queryKey: campaignEncountersKey(userId, campaignId) })
+        }
+        encounterEvents.forEach((event) => channel.bind(event, encounters))
         // O lugar de uma cena depende do mapa, da imagem e da cena da mesa que ele produziu.
         const placeEvents = [CAMPAIGN_EVENTS.scenePrep, CAMPAIGN_EVENTS.plan, CAMPAIGN_EVENTS.scenes, CAMPAIGN_EVENTS.maps, CAMPAIGN_EVENTS.media, CAMPAIGN_EVENTS.materials]
         placeEvents.forEach((event) => channel.bind(event, places))
@@ -176,6 +183,7 @@ export function useCampaignRealtime(userId: string | null | undefined, id?: stri
             channel.unbind(CAMPAIGN_EVENTS.recordingHistory, historyRecording)
             channel.unbind(CAMPAIGN_EVENTS.recordingRevoked, revokeRecording)
             castEvents.forEach((event) => channel.unbind(event, cast))
+            encounterEvents.forEach((event) => channel.unbind(event, encounters))
             playEvents.forEach((event) => channel.unbind(event, plays))
             atlasEvents.forEach((event) => channel.unbind(event, atlas))
             overviewEvents.forEach((event) => channel.unbind(event, overview))

@@ -8,7 +8,8 @@ import { castMembers, type CastMemberDoc } from "../../models/cast"
 import { Assets } from "../../models/media"
 import { Npcs } from "../../models/preparation"
 import type { PlanContent } from "../../plan/types"
-import { loadRecords } from "../analysis/records"
+import type { PrepBlock } from "../../session-prep/types"
+import { loadIdentities } from "../analysis/records"
 import { planDocOf } from "../chapters/round"
 import { instance } from "../materials/uploads"
 import type { Master } from "../materials/access"
@@ -16,6 +17,7 @@ import { contentOf } from "../plan/plan"
 import { sourceKey } from "../preparation"
 import { requireSession } from "../session-prep/access"
 import { readScript } from "../session-prep/versions"
+import { pairPlayed, playedScript } from "./played"
 
 /** O elenco acompanha o roteiro (DND-135): quem entrou aparece, quem saiu some, e o que o mestre decidiu fica. Sem IA e sem custo. */
 
@@ -31,9 +33,9 @@ export interface CastStock {
 const PICTURE = ["image/png", "image/jpeg", "image/webp"]
 
 async function peopleOf(campaignId: string, session: ClientSession | null) {
-    const records = await loadRecords(campaignId, null, session)
+    const records = await loadIdentities(campaignId, session)
     const active = new Set((await Npcs.find({ campaignId, active: true }).session(session).distinct("_id")).map(String))
-    const sheetOf = (record: WikiRecord) => {
+    const sheetOf = (record: Pick<WikiRecord, "subject" | "same">) => {
         const own = record.subject?.kind === "npc" ? record.subject.id : record.same?.startsWith("npc:") ? record.same.slice(4) : null
         return own && active.has(own) ? own : null
     }
@@ -204,7 +206,7 @@ export function settleMember(before: CastMemberDoc, stock: CastStock): CastMembe
 }
 
 function follow(before: CastMemberDoc, seed: CastSeed, sessionId: string, order: number, active: ReadonlySet<string>, stock: CastStock): CastMemberDoc | null {
-    const doc = structuredClone({ ...cited(before, seed, stock.records), sessionId, key: seed.key, name: seed.name, ref: seed.ref, person: seed.person, among: seed.among, places: seed.places, scripted: seed.count, order, listed: true })
+    const doc = structuredClone({ ...cited(before, seed, stock.records), sessionId, key: seed.key, name: seed.name, ref: seed.ref, person: seed.person, among: seed.among, places: seed.places, scripted: seed.count, order, listed: true, ...(before.played ? { played: null } : {}) })
     // A ficha removida pelo mestre não volta sozinha; a ligada que sumiu volta a ser uma pergunta.
     if (doc.sheet.choice?.kind === "linked" && !active.has(doc.sheet.choice.npcId)) Object.assign(doc, { chosen: false, slots: [], sheet: { ...doc.sheet, choice: null, state: "idle", failure: null } })
     doc.slots = doc.slots.map((slot) => (slot.npcId && !active.has(slot.npcId) ? { ...slot, npcId: null, state: "gone" as const, pictured: null } : slot))
@@ -226,27 +228,37 @@ function follow(before: CastMemberDoc, seed: CastSeed, sessionId: string, order:
 
 const plain = ({ updatedAt: _updated, revision: _revision, ...doc }: CastMemberDoc) => JSON.stringify(doc, (_key, value: unknown) => (value && typeof value === "object" && !Array.isArray(value) ? Object.fromEntries(Object.entries(value).sort(([a], [b]) => (a < b ? -1 : 1))) : value))
 
-/** Confere o elenco com o roteiro de agora. Campanha arquivada só lê: nada é gravado. */
-export async function syncCast(master: Master, sessionId: string): Promise<{ members: CastMemberDoc[]; content: PlanContent; stock: CastStock; scenes: Awaited<ReturnType<typeof readScript>>["scenes"] }> {
-    const { campaignId } = master
-    const content = contentOf(await planDocOf(campaignId))
-    requireSession(content, sessionId)
-    const [{ scenes, blocks }, stock] = await Promise.all([readScript(campaignId, sessionId, content), castStock(campaignId)])
-    const seeds = seedsOf(blocks)
+/** As linhas guardadas do elenco da sessão, com o das cenas que vieram de outra. */
+async function castRows(campaignId: string, sessionId: string, blocks: readonly PrepBlock[], session?: ClientSession): Promise<CastMemberDoc[]> {
     const here = new Set(blocks.map((block) => block.id))
-    const rows = await castMembers().find({ campaignId, $or: [{ sessionId }, { "places.blockId": { $in: [...here] } }] }).sort({ order: 1, _id: 1 }).toArray()
+    const rows = await castMembers().find({ campaignId, $or: [{ sessionId }, { "places.blockId": { $in: [...here] } }] }, { session }).sort({ order: 1, _id: 1 }).toArray()
     // A cena que mudou de sessão traz o seu elenco.
-    const before = rows.filter((doc) => doc.sessionId === sessionId || doc.places.every((place) => here.has(place.blockId)))
-    const active = new Set((await Npcs.find({ campaignId, active: true, _id: { $in: before.flatMap((doc) => doc.slots.flatMap((slot) => slot.npcId ?? [])) } }).distinct("_id")).map(String))
+    return rows.filter((doc) => doc.sessionId === sessionId || doc.places.every((place) => here.has(place.blockId)))
+}
+/** Como o roteiro de agora deixa o elenco, sem gravar: quem fica (`next`) e as linhas que saem (`gone`). */
+async function followScript({ campaignId, userId }: Pick<Master, "campaignId" | "userId">, sessionId: string, blocks: readonly PrepBlock[], before: readonly CastMemberDoc[], stock: CastStock, session?: ClientSession): Promise<{ next: CastMemberDoc[]; gone: CastMemberDoc[] }> {
+    const seeds = seedsOf(blocks)
+    const active = new Set((await Npcs.find({ campaignId, active: true, _id: { $in: before.flatMap((doc) => doc.slots.flatMap((slot) => slot.npcId ?? [])) } }).session(session ?? null).distinct("_id")).map(String))
     for (const record of stock.records) if (record.npcId) active.add(record.npcId)
     const kept = new Map(before.map((doc) => [doc._id, doc]))
+    // Quem o encontro em jogo cita não sai nem troca de ficha com o roteiro de agora.
+    const played = await playedScript(campaignId, session)
+    const blocksInPlay = new Set(played?.seeds.flatMap((seed) => seed.places.map((place) => place.blockId)))
+    const inPlay = new Map((played ? pairPlayed(played.id, played.seeds, before.filter((doc) => doc.sessionId === played.sessionId || doc.played?.play === played.id || doc.places.some((place) => blocksInPlay.has(place.blockId)))) : []).map(({ seed, member }) => [member._id, { play: played!.id, key: seed.key }]))
     const next: CastMemberDoc[] = []
     pairSeeds(seeds, before.map((doc) => ({ id: doc._id, key: doc.key, name: doc.name, entryId: doc.entryId, places: doc.places }))).forEach(({ seed, member }, order) => {
         const paired = member && kept.get(member.id)
         // As fichas feitas para esta linha não são da pessoa que ela cita agora: ficam guardadas, fora da lista.
-        const old = paired && !paired.busy && ownSheets(paired) && foreignSheet(cited(paired, seed, stock.records), stock.records) ? null : paired
+        let old = paired && !paired.busy && ownSheets(paired) && foreignSheet(cited(paired, seed, stock.records), stock.records) ? null : paired
+        const followed = (row: CastMemberDoc | null | undefined) => follow(row ?? fresh(campaignId, userId, sessionId, seed), seed, sessionId, order, active, stock)
         // Em preparo, o participante só acompanha o roteiro quando terminar.
-        const doc = old?.busy ? old : follow(old ?? fresh(campaignId, master.userId, sessionId, seed), seed, sessionId, order, active, stock)
+        let doc = old?.busy ? old : followed(old)
+        const linked = old && inPlay.has(old._id) && old.sheet.choice?.kind === "linked" ? old.sheet.choice.npcId : null
+        if (linked && active.has(linked) && doc && !(doc.sheet.choice?.kind === "linked" && doc.sheet.choice.npcId === linked)) {
+            // A linha agora é de outra pessoa; a que está em jogo fica guardada para a partida.
+            old = null
+            doc = followed(null)
+        }
         if (old) kept.delete(old._id)
         if (doc) next.push(doc)
         else if (old) kept.set(old._id, old)
@@ -256,9 +268,41 @@ export async function syncCast(master: Master, sessionId: string): Promise<{ mem
     for (const doc of kept.values()) {
         const slots = doc.slots.map((slot) => (slot.npcId && !active.has(slot.npcId) ? { ...slot, npcId: null, state: "gone" as const, pictured: null } : slot))
         if (doc.busy) next.push(doc)
-        else if (ownSheets({ ...doc, slots })) next.push({ ...doc, slots, listed: false, key: keys.has(doc.key) ? `gone:${doc._id}` : doc.key })
+        else if (inPlay.has(doc._id) || ownSheets({ ...doc, slots })) next.push({ ...doc, slots, listed: false, key: keys.has(doc.key) ? `gone:${doc._id}` : doc.key, ...(inPlay.has(doc._id) ? { played: inPlay.get(doc._id) } : doc.played ? { played: null } : {}) })
         else gone.push(doc)
     }
+    return { next, gone }
+}
+/**
+ * O elenco destas sessões como o roteiro de agora o deixa, lido na transação de quem vai decidir e sem gravar (DND-137): editar o roteiro
+ * não mexe nas linhas guardadas, que só acompanham quando o elenco é aberto. Só quem é e que fichas tem; a criatura do catálogo não conta.
+ * O leitor vale por uma transação: os registros e cada sessão do roteiro são lidos uma vez, mesmo que um lugar publique vários andares.
+ */
+export type CurrentCast = (sessionIds: readonly string[], content: PlanContent) => Promise<CastMemberDoc[]>
+export function currentCast(campaignId: string, session: ClientSession): CurrentCast {
+    let stock: CastStock | undefined
+    const known = new Map<string, CastMemberDoc[]>()
+    return async (sessionIds, content) => {
+        for (const sessionId of sessionIds) {
+            if (known.has(sessionId)) continue
+            stock ??= { records: await castRecords(campaignId, session), creatures: [], portraits: new Set(), images: [], attachments: new Map() }
+            const { blocks } = await readScript(campaignId, sessionId, content, session)
+            // O participante em preparo só é gravado quando terminar, mas quem ele é no roteiro já mudou.
+            const rows = (await castRows(campaignId, sessionId, blocks, session)).map((doc) => ({ ...doc, busy: false }))
+            known.set(sessionId, (await followScript({ campaignId, userId: "" }, sessionId, blocks, rows, stock, session)).next)
+        }
+        return sessionIds.flatMap((sessionId) => known.get(sessionId)!)
+    }
+}
+
+/** Confere o elenco com o roteiro de agora. Campanha arquivada só lê: nada é gravado. */
+export async function syncCast(master: Master, sessionId: string): Promise<{ members: CastMemberDoc[]; content: PlanContent; stock: CastStock; scenes: Awaited<ReturnType<typeof readScript>>["scenes"] }> {
+    const { campaignId } = master
+    const content = contentOf(await planDocOf(campaignId))
+    requireSession(content, sessionId)
+    const [{ scenes, blocks }, stock] = await Promise.all([readScript(campaignId, sessionId, content), castStock(campaignId)])
+    const before = await castRows(campaignId, sessionId, blocks)
+    const { next, gone } = await followScript(master, sessionId, blocks, before, stock)
     if (master.status !== "active") return { members: next, content, stock, scenes }
     const known = new Map(before.map((doc) => [doc._id, doc]))
     // Primeiro quem saiu: a chave dele pode ser de outro agora.
