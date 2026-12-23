@@ -466,6 +466,8 @@ describe("identificar num texto do diário", () => {
         ])
         ai.answers.identify = (prompt) => ({ mentions: [{ text: "Lady Olga", kind: "npc", code: null, name: "Lady Olga" }, { text: "Fantasma", kind: "npc", code: null }], relations: [{ to: code(prompt, "Duque Varn"), label: "viu" }, { to: "N99", label: "x" }] })
         await sweepStructures({ schedule: false })
+        // Origem própria: o gasto da proposta não conta as identificações.
+        expect(ai.generate.mock.calls[0]![0].consumption).toEqual({ origin: "campaign-entity-linking", subject: world.id })
         const done = await result(first.id)
         expect(done.state).toBe("done")
         expect(done.mentions.map((row) => row.text)).toEqual(["duque varn", "Ravena", "Lady Olga"])

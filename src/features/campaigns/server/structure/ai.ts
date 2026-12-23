@@ -14,6 +14,8 @@ import { notifyStructure } from "./realtime"
 export interface Ask {
     settings: CampaignStructurerSettings
     userId: string
+    /** Identificar nomes tem a sua: o gasto da proposta soma só `campaign-structure`. */
+    origin: "campaign-structure" | "campaign-entity-linking"
     subject: string
     key: string
     signal: AbortSignal
@@ -22,7 +24,7 @@ export interface Ask {
 }
 
 /** Uma chamada de texto do agente "Estruturador de campanhas", sem ferramentas. A mensagem do provedor nunca sai daqui. */
-export async function askStructurer({ settings, userId, subject, key, signal, instructions, prompt }: Ask): Promise<string> {
+export async function askStructurer({ settings, userId, origin, subject, key, signal, instructions, prompt }: Ask): Promise<string> {
     const agent = settings.structurer
     if (!agent.provider || !agent.model) throw new StageError("unavailable", true)
     const timeout = AbortSignal.timeout(settings.timeoutSeconds * 1000)
@@ -40,7 +42,7 @@ export async function askStructurer({ settings, userId, subject, key, signal, in
             title: "Estruturador de campanhas",
             signal: AbortSignal.any([signal, timeout]),
             endUser: aiEndUserOf(userId),
-            consumption: { origin: "campaign-structure", subject },
+            consumption: { origin, subject },
             consumptionKey: key,
             // `dispatch` impede as repetições internas da SDK e tira o texto do erro do log.
             dispatch: async () => {},
@@ -72,7 +74,7 @@ export async function runStage<T extends z.ZodType>(job: Job, stage: StructureSt
         return kept.data
     }
     await clearance(job)
-    const answer = await askStructurer({ ...request, settings: job.settings, userId: job.doc.ownerId, subject: job.doc._id, key: `structure:${id}:${job.claim}`, signal: job.signal }).catch((error: unknown) => {
+    const answer = await askStructurer({ ...request, settings: job.settings, userId: job.doc.ownerId, origin: "campaign-structure", subject: job.doc._id, key: `structure:${id}:${job.claim}`, signal: job.signal }).catch((error: unknown) => {
         alive(job)
         throw error
     })

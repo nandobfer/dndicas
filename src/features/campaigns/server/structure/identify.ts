@@ -76,6 +76,7 @@ export async function runIdentification(doc: IdentifyDoc, settings: CampaignStru
     const answer = await askStructurer({
         settings,
         userId: doc.ownerId,
+        origin: "campaign-entity-linking",
         subject: doc.campaignId,
         key: `identify:${doc._id}:${doc.claim}`,
         signal,
