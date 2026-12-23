@@ -117,6 +117,7 @@ Nenhum segredo é decifrado: as caixas são copiadas como estão.
 | `campaign-structure-recovery` | 1 min | Retoma as estruturações de campanha paradas e termina as aprovações interrompidas |
 | `campaign-chapters-recovery` | 1 min | Retoma as preparações de capítulo paradas |
 | `campaign-sessions-recovery` | 1 min | Retoma as preparações de sessão paradas |
+| `campaign-scene-prep-recovery` | 1 min | Retoma as preparações de lugar paradas |
 
 O agendador é o da biblioteca (`src/lib/integrations/scheduler.ts`, iniciado em `src/instrumentation.ts`). Os jobs do
 Agente Opex rodam a cada tick como gancho do agendador **e também com ele desligado**. `/api/routines/scheduler-tick`

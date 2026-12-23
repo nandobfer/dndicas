@@ -173,6 +173,7 @@ export function ReviewStep({ place, editable, actions, setDraft, go }: StepProps
         <ExposureReview
             key={`${image}:${run.review.confirmedAt}`}
             image={image}
+            edit={edit}
             exposure={exposureOf(run)}
             // O que o mestre já conferiu vale; a sugestão da IA fica ao lado.
             findings={run.review.confirmedAt ? run.review.findings : suggested}
@@ -273,7 +274,7 @@ export function CheckStep({ campaign, place, editable, actions, go }: StepProps)
                     <p className="w-full text-xs text-white/60">Fica tudo em preparação: os jogadores não veem nada, e o mapa ativo da mesa não muda.</p>
                 </div>
             )}
-            {attached && <p className="text-emerald-200">{map ? "Cena ligada ao roteiro." : "Imagem ligada ao roteiro."} Publicar continua sendo uma ação sua, em Cenas ou no Escudo.</p>}
+            {attached && <p className="text-emerald-200">{map ? "Cena ligada ao roteiro. Publicar continua sendo uma ação sua, em Cenas ou no Escudo." : "Imagem ligada ao roteiro. Mostrar aos jogadores continua sendo uma ação sua, na Biblioteca ou no Escudo."}</p>}
             {run?.image.asset && needsImage(run.kind!) && (
                 // eslint-disable-next-line @next/next/no-img-element -- arquivo privado, pela rota autenticada
                 <img src={run.image.asset.image} alt={`Ambientação: ${run.image.asset.name}`} className="mx-auto max-h-[40dvh] max-w-full rounded-xl object-contain" />

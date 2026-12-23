@@ -8,21 +8,23 @@ import { OptionTabs } from "@/components/ui/opex/option-tabs"
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/core/ui/select"
 import { cn } from "@/lib/utils"
 import { EXPOSURE_LABELS, EXPOSURES, FINDING_KINDS, FINDING_LABELS, PLACE_LIMITS, type Exposure, type FindingKind } from "../../../scene-prep/constants"
-import type { Finding, ReviewInput } from "../../../scene-prep/schema"
+import { hiddenBy } from "../../../scene-prep/edit"
+import type { Finding, ImageEdit, ReviewInput } from "../../../scene-prep/schema"
 
 const TONES: Record<Exposure | "unchecked", string> = { master: "border-amber-400/40 text-amber-200", players: "border-emerald-400/40 text-emerald-200", unchecked: "border-white/20 text-white/70" }
 export const ExposureChip = ({ exposure, className }: { exposure: Exposure | null | undefined; className?: string }) => <span className={cn("rounded-full border px-2 py-0.5 text-[11px]", TONES[exposure ?? "unchecked"], className)}>{EXPOSURE_LABELS[exposure ?? "unchecked"]}</span>
 export const EXPOSURE_OPTIONS = EXPOSURES.map((value) => ({ value, label: EXPOSURE_LABELS[value] }))
 
 /** A decisão do mestre: o que está impresso na imagem e se ela pode ir aos jogadores. A IA só sugere. */
-export function ExposureReview({ image, exposure, findings, suggested, disabled, onCover, onConfirm }: { image: string; exposure: Exposure | null; findings: readonly Finding[]; suggested: readonly Finding[]; disabled: boolean; onCover: (areas: readonly Finding[]) => void; onConfirm: (input: ReviewInput) => void }) {
+export function ExposureReview({ image, edit, exposure, findings, suggested, disabled, onCover, onConfirm }: { image: string; edit: ImageEdit | null; exposure: Exposure | null; findings: readonly Finding[]; suggested: readonly Finding[]; disabled: boolean; onCover: (areas: readonly Finding[]) => void; onConfirm: (input: ReviewInput) => void }) {
     const [choice, choose] = useState<Exposure | null>(exposure)
     const [rows, setRows] = useState<readonly Finding[]>(findings)
     const [kind, setKind] = useState<FindingKind>("label")
     const [text, setText] = useState("")
     const same = (a: Finding, b: Finding) => a.kind === b.kind && a.text === b.text
     const extra = suggested.filter((row) => !rows.some((known) => same(known, row)))
-    const placed = rows.filter(({ area }) => area)
+    const hidden = ({ area }: Finding) => (area && edit ? hiddenBy(area, edit) : null)
+    const placed = rows.filter((row) => row.area && !hidden(row))
     const add = () => {
         if (!text.trim() || rows.length >= PLACE_LIMITS.findings) return
         setRows([...rows, { kind, text: text.trim(), area: null }])
@@ -57,8 +59,9 @@ export function ExposureReview({ image, exposure, findings, suggested, disabled,
                         {rows.map((row, i) => (
                             <li key={i} className="flex flex-wrap items-center gap-2 rounded-lg border border-white/10 px-2 py-1.5 text-sm text-white/85">
                                 <span className="text-xs text-white/50">{FINDING_LABELS[row.kind]}</span>
-                                <span className="min-w-0 flex-1 break-words">{row.text || "Sem texto"}</span>
-                                {row.area && (
+                                <span className="min-w-0 flex-1 basis-40 break-words">{row.text || "Sem texto"}</span>
+                                {hidden(row) && <span className="text-xs text-emerald-200">{hidden(row) === "cover" ? "Coberto" : "Fora do recorte"}</span>}
+                                {placed.includes(row) && (
                                     <Button size="sm" variant="ghost" disabled={disabled} aria-label={`Cobrir ${row.text || FINDING_LABELS[row.kind]}`} onClick={() => onCover([row])}>
                                         <EyeOff aria-hidden /> Cobrir
                                     </Button>

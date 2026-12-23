@@ -13,7 +13,7 @@ import { SceneActions } from "@/features/campaigns/components/shield/SceneAction
 import { ShieldProvider } from "@/features/campaigns/components/shield/shield-context"
 import { initialGrid, type MapItem } from "@/features/campaigns/maps/schema"
 import type { LinkedSceneDto, PlaceDto, PlaceRunDto, PlacesDto } from "@/features/campaigns/scene-prep/dto"
-import { NO_EDIT } from "@/features/campaigns/scene-prep/schema"
+import { NO_EDIT, type ImageEdit } from "@/features/campaigns/scene-prep/schema"
 import type { Campaign } from "@/features/campaigns/types"
 
 const http = vi.hoisted(() => ({ get: vi.fn(), post: vi.fn(), patch: vi.fn(), put: vi.fn(), delete: vi.fn() }))
@@ -139,6 +139,18 @@ describe("Preparar lugar", () => {
         expect(screen.getAllByTestId("image-cover")).toHaveLength(1)
         fireEvent.click(button("Salvar imagem"))
         await waitFor(() => expect(sent(`${CRYPT}/choose`)[0]).toMatchObject({ edit: { covers: [{ area: findings[0]!.area, mode: "fill" }] } }))
+    })
+    it("o que já foi coberto ou ficou fora do recorte não oferece cobrir de novo", async () => {
+        const at = (text: string, x: number, y: number) => ({ kind: "label" as const, text, area: { x, y, w: 0.1, h: 0.1 } })
+        // Giro de 90°: o canto de cima à esquerda vai para cima à direita.
+        const edit: ImageEdit = { rotation: 90, area: { x: 0.5, y: 0, w: 0.5, h: 1 }, covers: [{ area: { x: 0.85, y: 0, w: 0.15, h: 0.15 }, mode: "fill" }] }
+        setPlace({ run: chosen({ edit, inspection: { state: "done", failure: null, key: "material:livro:2:12", area: null, findings: [at("Sala 1", 0, 0), at("Sala 2", 0.8, 0.8), at("Sala 3", 0.4, 0.2)], grid: false, limitUsd: 1 } }) })
+        await open()
+        await tab("Jogadores")
+        const row = (text: string) => within(screen.getByText(text).closest("li")!)
+        expect(row("Sala 1").getByText("Coberto")).toBeTruthy()
+        expect(row("Sala 2").getByText("Fora do recorte")).toBeTruthy()
+        expect(screen.getAllByRole("button", { name: /^Cobrir/ }).map((node) => node.getAttribute("aria-label"))).toEqual(["Cobrir Sala 3"])
     })
     it("confirma quem pode ver com o que o mestre anotou", async () => {
         setPlace({ run: chosen() })

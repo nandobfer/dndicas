@@ -40,6 +40,14 @@ export function within(area: Rect, crop: Rect): Rect | null {
     return w > 1e-6 && h > 1e-6 ? { x: (x - crop.x) / crop.w, y: (y - crop.y) / crop.h, w: w / crop.w, h: h / crop.h } : null
 }
 
+/** Por que uma área da imagem original já não aparece na imagem pronta. Nulo: ainda aparece, mesmo que só em parte. */
+export function hiddenBy(area: Rect, edit: ImageEdit): "cover" | "crop" | null {
+    const seen = turnedArea(area, edit.rotation)
+    if (!within(seen, edit.area)) return "crop"
+    const inside = (cover: Rect) => cover.x <= seen.x + 1e-6 && cover.y <= seen.y + 1e-6 && cover.x + cover.w >= seen.x + seen.w - 1e-6 && cover.y + cover.h >= seen.y + seen.h - 1e-6
+    return edit.covers.some(({ area: cover }) => inside(cover)) ? "cover" : null
+}
+
 /** Área em pixels inteiros, sempre dentro da imagem. */
 export function pixels({ x, y, w, h }: Rect, { width, height }: Dimensions) {
     const left = Math.min(width - 1, Math.max(0, Math.round(x * width))),
