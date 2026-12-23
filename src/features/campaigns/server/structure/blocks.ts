@@ -1,7 +1,8 @@
 import { conflicts, materials, parts, versions } from "../../models/materials"
 import type { StructureConfig, StructureDoc } from "../../models/structure"
 import { MATERIAL_PRIORITIES } from "../../materials/constants"
-import type { Passage } from "../../structure/provenance"
+import { evidenceOf, type Passage } from "../../structure/provenance"
+import type { SourceRef } from "../../structure/types"
 
 /** O que a estruturação lê dos materiais: trechos em ordem, agrupados em pedidos de tamanho parecido. */
 const PASSAGE = 6000
@@ -76,6 +77,14 @@ export async function loadBlocks(campaignId: string, config: StructureConfig, so
         }
     }
     return { blocks, gaps }
+}
+
+/** O texto da própria fonte em volta de uma citação guardada, no lugar exato que o link dela abre. Se a versão foi excluída, resta a citação. */
+export async function passageAt(campaignId: string, source: SourceRef): Promise<string> {
+    const { materialId: material, version, part: n, quote } = source
+    const doc = await versions().findOne({ campaignId, material, version, state: { $nin: ["uploading", "removing"] } }, { projection: { _id: 1 } })
+    const part = doc && (await parts().findOne({ version: doc._id, n, state: "done" }, { projection: { text: 1 } }))
+    return part ? evidenceOf({ text: part.text, master: false, ref: { materialId: material, version, part: n, offset: 0 } }, source) : quote
 }
 
 /** Divergências entre materiais que o mestre já resolveu: o lado escolhido e o que não vale. */

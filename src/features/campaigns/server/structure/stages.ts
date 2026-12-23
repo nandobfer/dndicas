@@ -15,7 +15,7 @@ import { effective, emptyContent, type Segment, type StructureContent, type Stru
 import { loadRecords } from "../analysis/records"
 import { sha256 } from "../materials/job"
 import { progress, runStage } from "./ai"
-import { decidedConflicts, loadBlocks, loadSources, slices, type Block } from "./blocks"
+import { decidedConflicts, loadBlocks, loadSources, passageAt, slices, type Block } from "./blocks"
 import { StageError, type Job } from "./job"
 import { castInstructions, castPrompt, foundationInstructions, foundationPrompt, milestonesInstructions, milestonesPrompt, outlineInstructions, outlinePrompt, readInstructions, readPrompt, redoInstructions, redoPrompt, supportInstructions, supportPrompt, type Context, type FactRow, type RedoShape } from "./prompts"
 
@@ -119,7 +119,7 @@ async function read(job: Job): Promise<Reading> {
     own.push(...masterFacts(config.houseRules, "regra da casa", own.length))
     const { kept, trimmed } = fitFacts(found, FACTS)
     const facts = [...own, ...found.flat().filter((fact) => kept.has(fact))].map((fact, i): Fact => (fact.code ? fact : { ...fact, code: `E${i - own.length + 1}` }))
-    const chosen = await standing(job, contradictions.filter((row) => swapped.includes(row.id)), facts)
+    const chosen = await standing(job, contradictions.filter((row) => swapped.includes(row.id)))
     const reversed = chosen.map((row) => ({ topic: row.topic, keep: row.dropped.text, drop: row.kept.text }))
     return { facts, byCode: new Map(facts.map((fact) => [fact.code, fact])), supported: new Set(), swapped: chosen, context: { freedom: config.freedom, facts, decisions: [...reversed, ...conflicts] }, gaps, trimmed }
 }
@@ -162,21 +162,19 @@ async function confirmed(job: Job, claims: readonly Claim[], evidence: ReadonlyM
 
 /**
  * Contradições de antes que ainda podem orientar esta rodada. No modo Fiel, cada lado que veio de um material é conferido de novo: a
- * escolha pode ser de uma rodada mais livre. O que o mestre escreveu, sem fonte, vale por ser dele.
+ * escolha pode ser de uma rodada mais livre. O texto conferido é o da fonte do próprio lado, nunca o de um fato parecido. O que o mestre escreveu, sem fonte, vale por ser dele.
  */
-async function standing(job: Job, rows: Contradiction[], facts: readonly Fact[]): Promise<Contradiction[]> {
+async function standing(job: Job, rows: Contradiction[]): Promise<Contradiction[]> {
     if (job.doc.config.freedom !== "faithful") return rows
     const evidence = new Map<string, string>()
-    const claims = rows.flatMap((row) =>
-        [row.kept, row.dropped].flatMap(({ text, sources }, side): Claim[] => {
-            if (!sources.length) return []
+    const claims: Claim[] = []
+    for (const row of rows)
+        for (const [side, { text, sources }] of [row.kept, row.dropped].entries()) {
+            if (!sources.length) continue
             const code = `A${evidence.size + 1}`
-            const fact = facts.find((other) => other.text === text && other.sources[0]?.quote === sources[0]!.quote)
-            // Se o material mudou, resta a citação guardada com a contradição.
-            evidence.set(code, fact?.evidence ?? sources.map((source) => source.quote).join(" … "))
-            return [{ key: `${row.id}:${side}`, text, codes: [code] }]
-        }),
-    )
+            evidence.set(code, (await Promise.all(sources.map((source) => passageAt(job.doc._id, source)))).join(" … "))
+            claims.push({ key: `${row.id}:${side}`, text, codes: [code] })
+        }
     const sides = new Set(await confirmed(job, claims, evidence))
     const refused = claims.filter((claim) => !sides.has(claim.key)).map((claim) => claim.key)
     return rows.filter((row) => !refused.some((key) => key.startsWith(`${row.id}:`)))

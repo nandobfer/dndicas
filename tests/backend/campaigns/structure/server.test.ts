@@ -211,6 +211,32 @@ describe("da fonte à proposta", () => {
             expect(after.run!.contradictions).toEqual([])
         })
 
+        it("outro livro com a mesma frase não responde pelo lado escolhido: vale o texto da fonte dele", async () => {
+            const [HERALD, DEAD] = ["O arauto trouxe notícias", "O duque morreu."]
+            const first = await addMaterial(world.id, "Livro A", `${HERALD} de uma boa colheita.`)
+            const second = await addMaterial(world.id, "Livro B", `${HERALD}: o duque está morto.`)
+            const note = await addMaterial(world.id, "Minhas notas", "O duque vive.", { category: "notes" })
+            // Os dois livros rendem o mesmo fato, com a mesma citação; só o texto em volta é outro.
+            ai.answers.read = (prompt) => ({ facts: [prompt.includes("O duque vive.") ? { kind: "npc", name: "Duque", text: "O duque vive.", passage: "S1", quote: "O duque vive" } : { kind: "npc", name: "Duque", text: DEAD, passage: "S1", quote: HERALD }] })
+            const base = story.foundation!
+            ai.answers.foundation = (prompt) => ({ ...(base(prompt) as object), contradictions: [{ topic: "Destino do duque", reason: "Vive ou morreu.", keep: code(prompt, "O duque vive."), drop: code(prompt, DEAD) }] })
+            ai.answers.check = (prompt) => ({
+                supported: claimsOf(prompt)
+                    .filter((row) => row.text !== DEAD || prompt.split("\n").some((line) => line.startsWith(row.codes) && line.includes("está morto")))
+                    .map((row) => row.n),
+            })
+            const dto = await run({ materials: [first, note] })
+            await command({ type: "swap", id: dto.run!.contradictions[0]!.id, swapped: true })
+
+            ai.generate.mockClear()
+            const after = await run({ materials: [second, note], freedom: "faithful" })
+            expect(promptsOf("check")[0]).toContain("de uma boa colheita")
+            expect(promptsOf("check")[0]).not.toContain("está morto")
+            expect(promptsOf("foundation")[0]).not.toContain(`vale “${DEAD}”`)
+            // O que volta a aparecer abre o livro que diz isso.
+            expect(after.run!.contradictions.map((row) => row.dropped.sources[0]!.materialId)).toEqual([second])
+        })
+
         it("se as fontes sustentam os dois lados, a escolha do mestre vale também no modo Fiel", async () => {
             const { book, note } = await library()
             const dto = await run({ materials: [book, note] })
