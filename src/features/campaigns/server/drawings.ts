@@ -12,6 +12,7 @@ import { Scenes } from "../models/scenes"
 import { command } from "../drawings/schema"
 
 import { missing, requireCampaignMember, requireActiveCampaign } from "./access"
+import { requireFloor, sequenceOf } from "./floors/access"
 import { privateHeaders } from "./table"
 
 const conflict = () => new DomainError(409, "A mesa ou o desenho mudou. Confira antes de editar novamente.")
@@ -39,9 +40,9 @@ export async function drawingService(
             const { campaign, member } = await requireCampaignMember(campaignId, actor, session)
             requireActiveCampaign(campaign.status)
             if (accessVersion && String(campaign.accessVersion) !== accessVersion) throw conflict()
-            const sceneId = campaign.table?.activeScene?.sceneId,
-                version = campaign.table?.version
-            if (!sceneId || !version) throw missing()
+            const version = campaign.table?.version
+            if (!version) throw missing()
+            const { sceneId, grid } = await requireFloor(campaign, member, req.headers.get("X-Scene"), session)
             const scope = { campaignId, sceneId },
                 scene = await Scenes.findOne({ campaignId, _id: sceneId }).session(session)
             if (!scene) throw missing()
@@ -51,14 +52,14 @@ export async function drawingService(
                 const vision =
                     live || (member.role === "owner" && campaign.ownerId === actor)
                         ? null
-                        : (await readVision(scope, campaign.table!.activeScene!.grid, session))(String(member._id))
+                        : (await readVision(scope, grid, session))(String(member._id))
                 return {
                     sceneId,
                     accessVersion: campaign.accessVersion,
                     board: {
                         version,
                         revision,
-                        sequence: campaign.revision,
+                        sequence: sequenceOf(campaign, sceneId),
                         items: rows
                             .filter((r) => !vision || visibleShape(vision, r.shape))
                             .map(({ _id, author, authorName, revision, shape }) => ({
@@ -77,15 +78,15 @@ export async function drawingService(
     {
         const latest = live ? { id: actor, realUserId } : await requirePermissionActor("campaigns.play")
         if (latest.id !== actor || latest.realUserId !== realUserId) throw missing()
-        const { campaign } = await requireCampaignMember(campaignId, actor)
+        const { campaign, member } = await requireCampaignMember(campaignId, actor)
         requireActiveCampaign(campaign.status)
         if (
             campaign.accessVersion !== result.accessVersion ||
-            campaign.revision !== result.board.sequence ||
             campaign.table?.version !== result.board.version ||
-            campaign.table.activeScene?.sceneId !== result.sceneId
+            sequenceOf(campaign, result.sceneId) !== result.board.sequence
         )
             throw conflict()
+        await requireFloor(campaign, member, result.sceneId)
         return ok(result.board, { headers: privateHeaders })
     }
 }

@@ -8,6 +8,7 @@ import type { FogCommand, Manifest } from "../exploration/schema"
 import type { Ambient } from "../vision/schema"
 import { rasterShape } from "../exploration/geometry"
 import { changed, loadBarriers, type Scope } from "./barrier-scenes"
+import { floorsOf } from "./floors/access"
 import { snapshot } from "./maps"
 import { roomScene, type RoomScene } from "./realtime/vision-scene"
 import { discoveryMask, tileKey } from "./vision-assets"
@@ -131,6 +132,10 @@ export async function explore(scope: Scope, source: Source, scene: RoomScene, se
         if (!masks.size) throw changed()
     }
     for (const id of target === "all" ? [...members, "shared"] : target === "players" ? members : [target]) await save(id, action, masks)
+}
+/** Alterações comuns a toda a mesa (vínculo, controle, permissões) valem para cada andar publicado. */
+export async function exploreFloors(campaign: Parameters<typeof floorsOf>[0] & { _id: unknown }, session: ClientSession) {
+    for (const floor of floorsOf(campaign)) await exploreActive(String(campaign._id), floor, session)
 }
 export async function exploreActive(
     campaignId: string,

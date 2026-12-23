@@ -10,6 +10,7 @@ import { answer, intent, type Entry } from "../dice/schema"
 import { linked } from "../combat/schema"
 import { DiceRolls, type RecordRoll } from "../models/dice-rolls"
 import { missing, requireActiveCampaign, requireCampaignMember } from "./access"
+import { requireFloor } from "./floors/access"
 import { resolveActing } from "./acting"
 import { publicRoll } from "./dice-dto"
 import { canReadRoll, readableRolls, resolveDestination, type RollReader } from "./dice-access"
@@ -31,12 +32,8 @@ export async function commitRoll(scope: Scope, actor: { id: string; realUserId: 
             async (session) => {
                 const { campaign, member } = await requireCampaignMember(campaignId, actor.id, session)
                 requireActiveCampaign(campaign.status)
-                if (
-                    campaign.accessVersion !== accessVersion ||
-                    campaign.table?.version !== version ||
-                    campaign.table.activeScene?.sceneId !== sceneId
-                )
-                    throw conflict()
+                if (campaign.accessVersion !== accessVersion || campaign.table?.version !== version) throw conflict()
+                await requireFloor(campaign, member, sceneId, session)
                 const who = { memberId: String(member._id), actor: actor.id, realUserId: actor.realUserId, sceneId, version, accessVersion }
                 // O UUID do teste vem do servidor e serve a todas as abas e reconexões do jogador, inclusive após a troca de cena.
                 const signature = createHash("sha256")

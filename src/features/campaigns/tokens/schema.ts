@@ -57,6 +57,8 @@ export type Board = {
     barriers?: import("../barriers/schema").Projection
     sequence?: number
     items: View[]
+    /** Passagens do andar que o destinatário conhece; ausente na mesa de uma cena só. */
+    passages?: import("../floors/schema").PassageView[]
     revision: number
     version: number
     undo?: string

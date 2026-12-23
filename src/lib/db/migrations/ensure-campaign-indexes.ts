@@ -9,6 +9,7 @@ import { Scenes, SceneOperations } from "@/features/campaigns/models/scenes"
 import { Maps, MapVersions, MapAssets } from "@/features/campaigns/models/maps"
 import { Characters, HpPreviews, Npcs } from "@/features/campaigns/models/preparation"
 import { CombatFacts } from "@/features/campaigns/models/combat-facts"
+import { FloorSeats, Passages, Places, Transitions } from "@/features/campaigns/models/floors"
 import { MapPlaybacks } from "@/features/campaigns/models/map-playback"
 import { SoundStates, SoundTracks } from "@/features/campaigns/models/sound"
 import { analysisIndexes } from "@/features/campaigns/models/session-analysis"
@@ -45,6 +46,7 @@ export async function ensureCampaignIndexes(): Promise<void> {
         CampaignPlans.createIndexes(), CampaignPlanVersions.createIndexes(),
         SoundStates.createIndexes(), SoundTracks.createIndexes(),
         MapPlaybacks.createIndexes(),
+        Places.createIndexes(), Passages.createIndexes(), FloorSeats.createIndexes(), Transitions.createIndexes(),
         CombatFacts.createIndexes(), analysisIndexes(),
         materialIndexes(),
     ])

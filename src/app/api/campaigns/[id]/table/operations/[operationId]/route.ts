@@ -5,14 +5,16 @@ import { TableOps } from "@/features/campaigns/models/table-operations"
 import { TokenOps } from "@/features/campaigns/models/tokens"
 import { DrawingOps } from "@/features/campaigns/models/drawings"
 import { missing, requireCampaignMember, requireActiveCampaign } from "@/features/campaigns/server/access"
+import { requireFloor, wantedScene } from "@/features/campaigns/server/floors/access"
 import { z } from "zod"
 export const GET = withRoute<{ id: string; operationId: string }>(async ({ params, req }) => {
     const { id: actor, realUserId } = await requirePermissionActor("campaigns.play")
     const { campaign, member } = await requireCampaignMember(params.id, actor)
     requireActiveCampaign(campaign.status)
-    const sceneId = campaign.table?.activeScene?.sceneId,
-        version = campaign.table?.version
-    if (!sceneId || !z.uuid().safeParse(params.operationId).success) throw missing()
+    const version = campaign.table?.version
+    if (!version || !z.uuid().safeParse(params.operationId).success) throw missing()
+    // A resposta de um comando próprio continua consultável depois da troca de andar.
+    const sceneId = wantedScene(req) ?? (await requireFloor(campaign, member)).sceneId
     const scope = { campaignId: params.id, sceneId, actor, operation: params.operationId }
     const current = await TableOps.findOne({ campaignId: params.id, operation: params.operationId }).lean()
     if (current) {

@@ -37,6 +37,7 @@ vi.mock("@/lib/pusher/channels", () => ({ publishToChannels: m.publish }))
 vi.mock("@/features/campaigns/server/table-realtime", async (original) => ({
     ...(await original<object>()),
     authorizedUsers: async () => ["gm", "p1"],
+    floorUsers: async () => ["gm", "p1"],
 }))
 vi.mock("@/lib/storage/s3", () => ({
     getUploadUrl: m.sign,
@@ -222,7 +223,7 @@ it("jogador lê o estado e o arquivo inteiro, mas não comanda; outra cena e out
     m.user = "p1"
     expect((await read()).data.status).toBe("tocando")
     expect((await command({ action: "pause" }, 0)).status).toBe(403)
-    expect((await read("b".repeat(24))).status).toBe(404)
+    expect(await read("b".repeat(24))).toMatchObject({ status: 409, code: "FLOOR_CHANGED" })
     const get = (route: typeof video, version = "1") => route(new NextRequest("http://test/"), { params: Promise.resolve({ id, version }) }),
         file = await get(video)
     expect([file.status, file.headers.get("Content-Type"), await file.text()]).toEqual([200, "video/mp4", "sem audio"])

@@ -17,8 +17,9 @@ import {
 } from "../maps/playback"
 import { MapPlaybacks, type MapPlaybackRow } from "../models/map-playback"
 import { missing, requireActiveCampaign, requireCampaignMember, requireCampaignOwner } from "./access"
+import { floorAt, requireFloor, wantedScene } from "./floors/access"
 import { snapshot } from "./maps"
-import { authorizedUsers } from "./table-realtime"
+import { floorUsers } from "./table-realtime"
 
 /** Pedidos lembrados por cena: cobre reenvios atrasados sem crescer com a sessão. */
 const OPERATIONS = 40
@@ -26,8 +27,8 @@ type Campaign = Awaited<ReturnType<typeof requireCampaignOwner>>
 type Actor = { userId: string; realUserId?: string }
 
 const floorOf = (campaign: Campaign, sceneId: string) => {
-    const scene = campaign.table?.activeScene
-    if (scene?.sceneId !== sceneId) throw missing()
+    const scene = floorAt(campaign, sceneId)
+    if (!scene) throw missing()
     return scene
 }
 /** Vídeo publicado na cena, com o estado gravado para esta versão do mapa. Sem vídeo, nada. */
@@ -109,7 +110,7 @@ async function announcePlayback(notice: PlaybackNotice) {
     for (const listen of playbackListeners) listen(notice)
     const { campaignId, state } = notice
     try {
-        const users = await authorizedUsers(campaignId)
+        const users = await floorUsers(campaignId, state.sceneId)
         await publishToChannels(users.map(campaignsUserChannel), CAMPAIGN_EVENTS.playback, {
             campaignId,
             sceneId: state.sceneId,
@@ -128,7 +129,8 @@ export const playbackRoute = withRoute<{ id: string }>(async ({ req, params }) =
         if (!input.success) throw new DomainError(400, "Confira os dados e tente novamente.")
         return reply(await commitPlayback(params.id, { userId: account.id, realUserId: account.realUserId }, input.data))
     }
-    const { campaign } = await requireCampaignMember(params.id, account.id)
+    const { campaign, member } = await requireCampaignMember(params.id, account.id)
     requireActiveCampaign(campaign.status)
-    return reply(await readPlayback(campaign, req.nextUrl.searchParams.get("scene") ?? ""))
+    const { sceneId } = await requireFloor(campaign, member, wantedScene(req))
+    return reply(await readPlayback(campaign, sceneId))
 })

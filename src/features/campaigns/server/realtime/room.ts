@@ -12,6 +12,7 @@ import { controller } from "@/features/hocuspocus/server/controller"
 import { resolveAccess, requirePermissions } from "@/features/perfix/server/access"
 import { currentSessionVersion } from "@/features/auth/auth-options"
 import { requireActiveCampaign, requireCampaignMember, missing } from "../access"
+import { requireFloor, sequenceOf } from "../floors/access"
 import { tokenService } from "../tokens"
 import { drawingService } from "../drawings"
 import { Gestures, advance, cutTrail, packet, staleCut } from "./gestures"
@@ -104,16 +105,17 @@ async function check(s: Scope, a: Identity) {
     if (
         access.userId !== a.id ||
         campaign.table?.version !== s.version ||
-        campaign.table.activeScene?.sceneId !== s.sceneId ||
         campaign.accessVersion !== s.accessVersion
     )
         throw missing()
+    // Quem mudou de andar perde a conexão do antigo na conferência seguinte e não entra de novo nele.
+    const floor = await requireFloor(campaign, member, s.sceneId)
     return {
         campaignId: String(campaign._id),
         member: String(member._id),
         owner: campaign.ownerId === a.id && member.role === "owner",
-        revision: campaign.revision,
-        size: campaign.table.activeScene.grid?.size,
+        revision: sequenceOf(campaign, s.sceneId),
+        size: floor.grid?.size,
     }
 }
 async function execute(
@@ -133,6 +135,7 @@ async function execute(
         headers: new Headers({
             "If-Match": String(s.version),
             "X-Access-Version": String(s.accessVersion),
+            "X-Scene": s.sceneId,
             ...(operation ? { "X-Operation": operation } : {}),
         }),
     }
@@ -322,7 +325,7 @@ async function open(s: Scope, first: Identity, remove: () => void) {
         }
     }
     const link = await controller(
-        s.id,
+        `${s.id}:${s.sceneId}`,
         (event) => {
             if (closed) return
             if (pending > 256) {
@@ -788,6 +791,7 @@ async function open(s: Scope, first: Identity, remove: () => void) {
             !Object.keys(diff).length &&
             JSON.stringify(previous.barriers) === JSON.stringify(board.barriers) &&
             JSON.stringify(previous.vision) === JSON.stringify(board.vision) &&
+            JSON.stringify(previous.passages) === JSON.stringify(board.passages) &&
             !operation
         ) {
             // Sem nova perspectiva, a prévia precisa de uma limpeza explícita.

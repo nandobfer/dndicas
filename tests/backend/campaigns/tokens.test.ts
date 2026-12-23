@@ -52,7 +52,7 @@ vi.mock("@/features/perfix/server/access", () => ({
         if (!access.allowed || key !== "campaigns.play") throw new DomainError(403, "Acesso negado")
     },
 }))
-vi.mock("@/features/campaigns/server/table-realtime", () => ({ authorizedUsers: async () => ["gm", "p"], notifyScenes: vi.fn() }))
+vi.mock("@/features/campaigns/server/table-realtime", () => ({ authorizedUsers: async () => ["gm", "p"], floorUsers: async () => ["gm", "p"], notifyScenes: vi.fn() }))
 let db: MongoMemoryReplSet, id: string, sceneId: string, npcId: string
 const point = { x: 35, y: 35 },
     position = { x: 106, y: 164 },

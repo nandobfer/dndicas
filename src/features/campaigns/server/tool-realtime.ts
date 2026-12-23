@@ -5,7 +5,7 @@ import { CAMPAIGN_EVENTS } from "../constants"
 import { gestureScope, GESTURE_TTL } from "../table/gestures"
 import type { Point } from "../maps/geometry"
 import type { GestureVisual, Signal, Visual } from "../tools/schema"
-import { authorizedUsers } from "./table-realtime"
+import { floorUsers } from "./table-realtime"
 
 type Context = {
     campaignId: string
@@ -53,12 +53,12 @@ const limits = new Map<
 const MAX_SESSIONS = 4096
 let sequence = 0
 
-export async function notify(campaignId: string, signal?: Signal) {
+export async function notify(campaignId: string, signal?: Signal, sceneId?: string) {
     // Gestos (inclusive foco e cancelamento) são dirigidos por conexão na sala.
     if (signal) return true
     try {
-        const users = await authorizedUsers(campaignId)
-        await publishToChannels(users.map(campaignsUserChannel), CAMPAIGN_EVENTS.drawings, { campaignId })
+        const users = await floorUsers(campaignId, sceneId)
+        await publishToChannels(users.map(campaignsUserChannel), CAMPAIGN_EVENTS.drawings, { campaignId, ...(sceneId ? { sceneId } : {}) })
         return true
     } catch {
         logger.warn({ campaignId }, "Falha ao sincronizar ferramentas da mesa")
@@ -186,8 +186,8 @@ export function frameSender(frame: Signal) {
 }
 
 export function publishFocus(c: Context, point: Point, now = Date.now(), sender?: Sender) {
-    // Só existe uma chamada de atenção vigente por campanha: a mais recente substitui a anterior.
-    for (const f of focuses.values()) if (f.ctx.campaignId === c.campaignId) removeFocus(f)
+    // Só existe uma chamada de atenção vigente por andar: a mais recente substitui a anterior.
+    for (const f of focuses.values()) if (f.ctx.campaignId === c.campaignId && f.ctx.sceneId === c.sceneId) removeFocus(f)
     const commandId = crypto.randomUUID()
     const at = now
     const signal: Signal = {
@@ -235,4 +235,8 @@ export function focusCommand(commandId: string, c: Omit<Context, "memberId">, no
 export function clearTools(campaignId: string, beforeVersion = Infinity) {
     for (const [key, s] of [...sessions]) if (s.ctx.campaignId === campaignId && s.ctx.version < beforeVersion) removeSession(key, s)
     for (const f of [...focuses.values()]) if (f.ctx.campaignId === campaignId && f.ctx.version < beforeVersion) removeFocus(f)
+}
+/** Encerra o gesto de quem saiu do andar. */
+export function clearMemberTools(campaignId: string, memberId: string) {
+    for (const [key, s] of [...sessions]) if (s.ctx.campaignId === campaignId && s.ctx.memberId === memberId) removeSession(key, s)
 }

@@ -24,6 +24,8 @@ import { shareGroups } from "../tokens/groups"
 import { visible } from "../tokens/permissions"
 import { missing, requireActiveCampaign, requireCampaignMember } from "./access"
 import { invalid, forbidden, objectId } from "./preparation"
+import { advance, multi, requireFloor, sequenceOf, unchanged, wantedScene } from "./floors/access"
+import { floorContext, passageViews } from "./floors/passages"
 import { privateHeaders } from "./table"
 import { tokenAccess } from "./token-access"
 import { authorizeChanges, executeCommand } from "./token-commands"
@@ -85,8 +87,8 @@ export async function tokenService(
         const owner = master && !observe?.member,
             memberId = observe?.member ?? String(member._id)
         if (draft && !owner) throw forbidden()
-        const active = campaign.table?.activeScene,
-            sceneId = draft ? params.sceneId : active?.sceneId
+        const active = draft ? undefined : await requireFloor(campaign, member, wantedScene(req), session),
+            sceneId = active?.sceneId ?? params.sceneId
         if (!sceneId || !objectId.safeParse(sceneId).success) throw missing()
         const scene = await Scenes.findOne({ campaignId, _id: sceneId }).session(session)
         if (!scene) throw missing()
@@ -95,7 +97,7 @@ export async function tokenService(
         if (!grid || !version) throw missing()
         const scope = { campaignId, sceneId },
             filter = { ...scope, actor, draft },
-            revision = campaign.revision
+            revision = sequenceOf(campaign, sceneId)
         if (cmd && !gesture) {
             if (draft && (await TableOps.exists({ campaignId, operation }).session(session))) throw conflict()
             const old = await TokenOps.findOne({ campaignId, operation }).session(session)
@@ -127,9 +129,10 @@ export async function tokenService(
         const list = [...items.values()]
         if (cmd?.action === "create") list.push(newToken(cmd.origin, "", 1, cmd.position, 1))
         if(cmd?.action==='replaceImage')list.push(newToken({kind:'image',name:'Imagem',assetId:cmd.assetId},'',1,{x:0,y:0},1))
-        const access = await tokenAccess(campaignId, memberId, owner, list, session, base, version)
+        const access = await tokenAccess(campaignId, memberId, owner, list, session, base, version, active && multi(campaign) ? sceneId : undefined)
         const row = await loadBarriers(scope, session),
             graph = draft ? (row.draft ?? row.live) : row.live
+        const floor = active && (await floorContext(campaign, sceneId, session))
         const project = projectScene(list, access, graph, grid),
             vision = project(memberId, owner)
         const sceneTokens = new Map(items)
@@ -165,6 +168,7 @@ export async function tokenService(
             const recipients = new Set<string>()
             if (req.headers.get("X-Gesture") !== "reserve") {
                 for (const m of await MemberModel.find({ campaignId, status: "joined" }).session(session).lean()) {
+                    if (floor && !floor.here.has(String(m._id))) continue
                     const recipient = project(String(m._id))
                     if (moved.some((t) => recipient.ids.has(t.id) && recipient.sees(t.position))) recipients.add(m.userId)
                 }
@@ -195,7 +199,7 @@ export async function tokenService(
                                       .lean()
                               )
                                   .map((m) => String(m._id))
-                                  .filter((id) => project(id).empty),
+                                  .filter((id) => (!floor || floor.here.has(id)) && project(id).empty),
                           }
                         : {}),
                 },
@@ -215,6 +219,7 @@ export async function tokenService(
                     board.items,
                     grid.size,
                 )
+            if (floor) board.passages = passageViews(floor, board.items, grid.size, owner ? undefined : vision)
             if (active) observe?.receive(vision, active)
             return { type: "read" as const, board }
         }
@@ -244,7 +249,7 @@ export async function tokenService(
                 await TokenOps.updateMany({ _id: { $in: stale.map((o) => o._id) } }, { $set: { state: "done", changes: [] } }, { session })
         }
         authorizeChanges(changes, owner, access)
-        campaign.revision = sequence
+        advance(campaign, sceneId)
         await campaign.save({ session, timestamps: false })
         scene.tokenRevision = sequence
         if (draft) {
@@ -317,7 +322,6 @@ export async function tokenService(
         const publication = {
             _id: campaignId,
             status: "active" as const,
-            revision: frame.revision,
             accessVersion: frame.accessVersion,
             "table.version": frame.data.version,
         }
@@ -326,12 +330,14 @@ export async function tokenService(
                 const access = await resolveAccess(effective.realUserId, effective.viewAsHeader, session)
                 requirePermissions(access, "campaigns.play")
                 if (access.userId !== actor || access.realUserId !== realUserId) throw missing()
-                return CampaignModel.exists(publication).session(session)
+                if (!(await CampaignModel.exists(publication).session(session))) return false
+                const { campaign, member } = await requireCampaignMember(campaignId, actor, session)
+                return (await requireFloor(campaign, member, frame.data.sceneId, session)).sceneId === frame.data.sceneId
             },
             { readConcern: { level: "snapshot" } },
         )
         // O snapshot do Perfix pode anteceder uma republicação já confirmada.
-        const current = authorized && (await CampaignModel.exists(publication).read("primary"))
+        const current = authorized && (await unchanged(publication, frame.data.sceneId, frame.revision))
         return ok(
             current && pendingPreview(campaignId, frame.data.version, path[1]) === frame
                 ? { ...frame.data, items, deliveredAt: Date.now() }
@@ -359,8 +365,8 @@ export async function tokenService(
         await frame.delivery
     }
     if (result.type === "write") {
-        if (!draft && (!live || !result.moved)) invalidateRooms(campaignId)
-        if (!draft) invalidatePreviews(campaignId, result.sequence)
+        if (!draft && (!live || !result.moved)) invalidateRooms(campaignId, result.sceneId)
+        if (!draft) invalidatePreviews(campaignId, result.sequence, result.sceneId)
         await recordAudit({
             userId: actor,
             entidade: "TokenCena",
@@ -370,7 +376,7 @@ export async function tokenService(
         })
         if (draft) await notifyScenes(campaignId, actor)
         if (live && result.moved) return ok({ synced: true, moved: result.moved, revision: result.sequence })
-        const synced = await notifyTokens(campaignId, result.privateOnly ? result.owner : undefined, draft)
+        const synced = await notifyTokens(campaignId, result.privateOnly ? result.owner : undefined, draft, draft ? undefined : result.sceneId)
         return ok(
             { synced, ...(draft ? { sceneRevision: result.sceneRevision } : { revision: result.sequence }) },
             { headers: privateHeaders },

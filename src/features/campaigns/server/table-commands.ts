@@ -23,6 +23,8 @@ import { add, type Point } from "../maps/geometry"
 import { visible } from "../tokens/permissions"
 import { missing, requireActiveCampaign, requireCampaignMember } from "./access"
 import { invalid, forbidden } from "./preparation"
+import { advance, requireFloor, sequenceOf } from "./floors/access"
+import { floorContext } from "./floors/passages"
 import { privateHeaders } from "./table"
 import { conflict } from "./token-scenes"
 import { reverse } from "./token-history"
@@ -60,14 +62,14 @@ export async function commitTable(
             async (session) => {
                 const { campaign, member } = await requireCampaignMember(campaignId, actor, session)
                 requireActiveCampaign(campaign.status)
-                const active = campaign.table?.activeScene,
-                    version = campaign.table?.version
-                if (!active || !version) throw missing()
+                const version = campaign.table?.version
+                if (!version) throw missing()
                 if (
                     String(version) !== headers.get("If-Match") ||
                     (accessVersion !== null && String(campaign.accessVersion) !== accessVersion)
                 )
                     throw conflict()
+                const active = await requireFloor(campaign, member, headers.get("X-Scene"), session)
                 const { sceneId, grid } = active,
                     owner = member.role === "owner" && campaign.ownerId === actor,
                     memberId = String(member._id)
@@ -115,7 +117,7 @@ export async function commitTable(
                 }
                 const scene = await Scenes.findOne({ campaignId, _id: sceneId }).session(session)
                 if (!scene) throw missing()
-                const sequence = campaign.revision + 1,
+                const sequence = sequenceOf(campaign, sceneId) + 1,
                     dr = scene.drawingRevision ?? 0
                 const stack = await tableStack(who, session)
                 const vision = owner ? null : (await readVision(scope, grid, session))(memberId)
@@ -296,7 +298,7 @@ export async function commitTable(
                     }).session(session))
                 )
                     throw conflict()
-                campaign.revision = sequence
+                advance(campaign, sceneId)
                 await campaign.save({ session, timestamps: false })
                 if (tc.length) scene.tokenRevision = sequence
                 if (dc.length) scene.drawingRevision = dr + 1
@@ -385,7 +387,7 @@ export async function commitTable(
                 const projection =
                     (tc.length || bc || kind === "exploration") &&
                     (capture || kind === "exploration" || (await loadBarriers(scope, session)).live.ambient?.persistent)
-                        ? await roomScene(scope, grid, version, sequence, scene.tokenRevision ?? 0, session)
+                        ? await roomScene(scope, grid, version, sequence, scene.tokenRevision ?? 0, session, await floorContext(campaign, sceneId, session))
                         : undefined
                 const spatial =
                     bc ||
@@ -432,8 +434,8 @@ export async function commitTable(
         )
     const { tc, dc, cursor, sceneId, revision, created, tokenRevision, drawingRevision } = result
     if (result.projection) capture?.(result.projection)
-    if (!live) invalidateRooms(campaignId)
-    if (tc.length || result.barriers) invalidatePreviews(campaignId, cursor.sequence)
+    if (!live) invalidateRooms(campaignId, sceneId)
+    if (tc.length || result.barriers) invalidatePreviews(campaignId, cursor.sequence, sceneId)
     await recordAudit({
         userId: actor,
         entidade: kind === "exploration" ? "ExploracaoCena" : result.barriers ? "BarreiraCena" : tc.length ? "TokenCena" : "DesenhoCena",
@@ -453,14 +455,15 @@ export async function commitTable(
         },
     })
     let synced = true
-    if (!live && result.barriers) synced = await notifyTokens(campaignId, undefined, false)
+    if (!live && result.barriers) synced = await notifyTokens(campaignId, undefined, false, sceneId)
     if (!live && tc.length)
         synced = await notifyTokens(
             campaignId,
             tc.every((c) => [c.before, c.after].every((t) => !t || (!visible(t) && !t.light?.enabled))) ? result.ownerId : undefined,
             false,
+            sceneId,
         )
-    if (!live && dc.length) synced = (await notify(campaignId)) && synced
+    if (!live && dc.length) synced = (await notify(campaignId, undefined, sceneId)) && synced
     const moved =
         cmd.action === "move"
             ? tc.flatMap(({ after: t }) =>

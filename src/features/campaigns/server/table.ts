@@ -4,7 +4,9 @@ import { ok } from "@/lib/api/responses"
 import { withBasePath } from "@/lib/base-path"
 import { CAMPAIGNS_PLAY_PERMISSION } from "../constants"
 import { gridSchema } from "../maps/schema"
+import { objectId } from "../scenes/schema"
 import { missing, requireActiveCampaign, requireCampaignMember } from "./access"
+import { multi, requireFloor, sequenceOf, wantedScene } from "./floors/access"
 import { snapshot, videoOf } from "./maps"
 import { readAsset } from "./map-assets"
 import { z } from "zod"
@@ -12,20 +14,23 @@ import { loadBarriers } from "./barrier-scenes"
 import { MemberModel } from "../models"
 
 export const privateHeaders = { "Cache-Control": "private, no-store", "X-Content-Type-Options": "nosniff" }
-async function current(id: string) {
+async function current(id: string, wanted?: string | null) {
     const actor = await requirePermissionActor(CAMPAIGNS_PLAY_PERMISSION)
     const { campaign, member } = await requireCampaignMember(id, actor.id)
     requireActiveCampaign(campaign.status)
+    const scene = campaign.table?.activeScene ? await requireFloor(campaign, member, wanted) : undefined
     return {
         actor: actor.id,
         real: actor.realUserId,
         owner: actor.id === campaign.ownerId && member.role === "owner",
         member: String(member._id),
-        sequence: campaign.revision,
+        sequence: scene ? sequenceOf(campaign, scene.sceneId) : campaign.revision,
         access: campaign.accessVersion,
         id: String(campaign._id),
         version: campaign.table?.version ?? 0,
-        scene: campaign.table?.activeScene,
+        scene,
+        multi: multi(campaign),
+        unit: campaign.table?.unit ?? "m",
     }
 }
 const query = z.strictObject({
@@ -36,6 +41,7 @@ const query = z.strictObject({
         .optional(),
     scope: z.string().length(64).optional(),
     scale: z.enum(["1", "2", "4"]).optional(),
+    scene: objectId.optional(),
     keys: z
         .string()
         .max(200)
@@ -43,7 +49,7 @@ const query = z.strictObject({
         .optional(),
 })
 export const explorationRoute = withRoute<{ id: string }>(async ({ params, req }) => {
-    const before = await current(params.id),
+    const before = await current(params.id, wantedScene(req)),
         { id, scene, version, access, member, owner } = before
     const input = query.safeParse(Object.fromEntries(new URL(req.url).searchParams)).data
     if (!input || !scene || version !== input.version || owner !== !!input.as) throw missing()
@@ -58,7 +64,7 @@ export const explorationRoute = withRoute<{ id: string }>(async ({ params, req }
     const data = keys
         ? await (await import("./exploration-assets")).remembered(memory, ambient, keys, Number(input.scale ?? 1))
         : memory.manifest
-    const after = await current(id)
+    const after = await current(id, scene.sceneId)
     if (
         after.sequence !== before.sequence ||
         after.version !== version ||
@@ -73,23 +79,28 @@ export const explorationRoute = withRoute<{ id: string }>(async ({ params, req }
     return ok(data, { headers: privateHeaders })
 })
 export const tableRoute = withRoute<{ id: string }>(async ({ params }) => {
-    const { id, actor, scene, version } = await current(params.id)
+    const { id, actor, scene, version, multi, unit } = await current(params.id)
     if (!scene) return ok({ version, activeScene: null }, { headers: privateHeaders })
     const { asset } = await snapshot(id, scene.mapId, scene.mapVersionId)
     const latest = await current(id)
-    if (latest.actor !== actor || latest.version !== version) throw new DomainError(409, "A mesa mudou. Atualize a cena.")
+    if (latest.actor !== actor || latest.version !== version || latest.scene?.sceneId !== scene.sceneId) throw new DomainError(409, "A mesa mudou. Atualize a cena.")
+    // A cena no endereço separa os arquivos de cada andar; a mesa de uma cena mantém o endereço de sempre.
+    const file = (kind: "image" | "video") =>
+        withBasePath(`/api/campaigns/${id}/table/${kind}/${version}${multi ? `?scene=${scene.sceneId}` : ""}`)
     return ok(
         {
             version,
             activeScene: {
                 id: scene.sceneId,
-                name: scene.name,
+                name: scene.name ?? "",
                 grid: gridSchema.parse(scene.grid),
                 width: asset.width,
                 height: asset.height,
                 imageRevision: scene.imageRevision,
-                image: withBasePath(`/api/campaigns/${id}/table/image/${version}`),
-                ...videoOf(asset, withBasePath(`/api/campaigns/${id}/table/video/${version}`)),
+                image: file("image"),
+                ...videoOf(asset, file("video")),
+                // Só a mesa com mais de um andar leva o nome e a elevação do andar.
+                ...(multi ? { floor: { name: scene.label ?? scene.name ?? "", elevation: scene.elevation ?? 0, unit } } : {}),
             },
         },
         { headers: privateHeaders },
@@ -107,7 +118,7 @@ const mapHeaders = (assetId: string) => ({
 })
 type MapFile = { params: { id: string; version: string }; req: Request }
 async function serveMap({ params, req }: MapFile, kind: "image" | "video") {
-    const { id, actor, scene, version, real, member, access } = await current(params.id)
+    const { id, actor, scene, version, real, member, access } = await current(params.id, wantedScene(req))
     if (!scene || params.version !== String(version)) throw missing()
     const { asset } = await snapshot(id, scene.mapId, scene.mapVersionId)
     const file = kind === "video" ? asset.video && { key: asset.video.key, type: asset.video.type } : { key: asset.storageKey, type: asset.mimeType }
@@ -116,7 +127,7 @@ async function serveMap({ params, req }: MapFile, kind: "image" | "video") {
     if (req.headers.get("if-none-match") === headers.ETag) return new Response(null, { status: 304, headers })
     const body = await readAsset(file.key)
     try {
-        const latest = await current(id)
+        const latest = await current(id, scene.sceneId)
         if (latest.access !== access || latest.member !== member || latest.real !== real || latest.actor !== actor || latest.version !== version)
             throw missing()
         return new Response(body, { headers: { ...headers, "Content-Type": file.type } })

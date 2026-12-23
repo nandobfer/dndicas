@@ -16,7 +16,7 @@ import { recordAudit } from "@/lib/db"
 
 const user = vi.hoisted(() => ({ id: "gm", allowed: true, publish: vi.fn() }))
 vi.mock("@/lib/db", () => ({ dbConnect: vi.fn(), recordAudit: vi.fn() }))
-vi.mock("@/features/campaigns/server/table-realtime", () => ({ authorizedUsers: async () => ["gm", "admin"] }))
+vi.mock("@/features/campaigns/server/table-realtime", () => ({ authorizedUsers: async () => ["gm", "admin"], floorUsers: async () => ["gm", "admin"] }))
 vi.mock("@/lib/pusher/channels", () => ({ publishToChannels: user.publish }))
 vi.mock("@/features/auth/server/actor", () => ({
     requirePermissionActor: async (permission: string) => {
