@@ -156,11 +156,22 @@ describe("vínculos num texto existente", () => {
     it("acha a citação de novo quando o texto muda em volta, e desiste na dúvida", () => {
         const text = "Mira, a curandeira, saudou Mira, a capitã."
         const [first, second] = placesOf(text, "Mira")
-        expect(locatePlace(`Chove. ${text} Fim.`, text, "Mira", second!)).toBe(7 + second!.start)
+        const seen = { part: text, whole: text }
+        expect(locatePlace(`Chove. ${text} Fim.`, seen, "Mira", second!)).toBe(7 + second!.start)
         // Só o começo mudou: a primeira citação perdeu a vizinhança; nenhuma vai para o lugar da outra.
         const edited = "Mira, a ferreira, saudou Mira, a capitã."
-        expect(locatePlace(edited, text, "Mira", first!)).toBeNull()
-        expect(locatePlace(`${text} ${text}`, text, "Mira", first!)).toBeNull()
+        expect(locatePlace(edited, seen, "Mira", first!)).toBeNull()
+        expect(locatePlace(`${text} ${text}`, seen, "Mira", first!)).toBeNull()
+    })
+    it("com vizinhanças iguais na análise, apagar uma citação não passa a decisão dela para a outra", () => {
+        const [before, after] = ["Naquela noite de chuva fina, diante do portão velho da cidade, ", " abriu a porta devagar e esperou em silêncio até o sino tocar de novo."]
+        const [one, two] = [`A curandeira chegou. ${before}Mira${after}`, `A capitã chegou. ${before}Mira${after}`]
+        const whole = `${one}\n\n${two}`
+        const [first, second] = placesOf(whole, "Mira")
+        for (const place of [first!, second!]) expect(locatePlace(two, { part: whole, whole }, "Mira", place)).toBeNull()
+        // Texto longo vai em partes: a citação igual pode ter ficado na outra parte.
+        expect(locatePlace(two, { part: one, whole }, "Mira", placesOf(one, "Mira")[0]!)).toBeNull()
+        expect(locatePlace(`${whole} Fim.`, { part: whole, whole }, "Mira", second!)).toBe(second!.start)
     })
     it("trecho que mudou enquanto a análise rodava fica como está", () => {
         expect(linkMentions("O barão chegou.", [duke])).toEqual({ text: "O barão chegou.", linked: 0 })

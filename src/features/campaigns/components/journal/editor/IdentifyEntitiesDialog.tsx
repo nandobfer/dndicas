@@ -17,7 +17,7 @@ import { journalEntryInputSchema } from "../../../journal/schema"
 import type { JournalMentionDto } from "../../../journal/types"
 import { SHEET_KINDS, STRUCTURE_LIMITS, type SheetKind } from "../../../structure/constants"
 import type { IdentificationDto, IdentifiedDto, IdentifyOptionDto } from "../../../structure/dto"
-import { identifyParts, linkMentions, locatePlace, type Place } from "../../../structure/identify"
+import { identifyParts, linkMentions, locatePlace, type Analyzed, type Place } from "../../../structure/identify"
 
 export interface IdentifyTarget {
     entryId: string | null
@@ -48,14 +48,14 @@ const times = (count: number) => (count === 1 ? "1 vez" : `${count} vezes`)
 export function IdentifyEntities({ campaignId, label, text, maxLength, target, pasted, onPasteDone, onMention, onApply }: Props) {
     const [id, setId] = useState<string | null>(null)
     /** O texto que foi para a análise: as posições das citações são dele. */
-    const [analyzed, setAnalyzed] = useState("")
+    const [analyzed, setAnalyzed] = useState<Analyzed>({ part: "", whole: "" })
     const [open, setOpen] = useState(false)
     const { result, start } = useIdentifyEntities(campaignId, id)
     const parts = identifyParts(text, STRUCTURE_LIMITS.identify)
     const analyze = (part: string) => {
         onPasteDone()
         setOpen(true)
-        setAnalyzed(part)
+        setAnalyzed({ part, whole: text })
         start.mutate({ text: part, entryId: target?.entryId ?? null }, { onSuccess: (data) => setId(data.id) })
     }
     const begin = () => {
@@ -144,7 +144,7 @@ const decisionsOf = (row: IdentifiedDto): Decision[] =>
 
 const defaultOf = (row: IdentifiedDto) => row.chosen?.href ?? (row.options.length ? "" : SKIP)
 
-function Review({ campaignId, data, text, analyzed, maxLength, target, onMention, onApply, onAgain, onDone }: { campaignId: string; data: IdentificationDto; text: string; analyzed: string; maxLength: number; target?: IdentifyTarget; onMention: (mention: JournalMentionDto) => void; onApply: (text: string) => void; onAgain: () => void; onDone: () => void }) {
+function Review({ campaignId, data, text, analyzed, maxLength, target, onMention, onApply, onAgain, onDone }: { campaignId: string; data: IdentificationDto; text: string; analyzed: Analyzed; maxLength: number; target?: IdentifyTarget; onMention: (mention: JournalMentionDto) => void; onApply: (text: string) => void; onAgain: () => void; onDone: () => void }) {
     const { createQuietly } = useCampaignJournalActions(campaignId)
     const [picked, setPicked] = useState<Record<string, string>>({})
     /** Registros já criados aqui: se algo falhar no meio, tentar de novo não cria outra vez. */
@@ -211,8 +211,8 @@ function Review({ campaignId, data, text, analyzed, maxLength, target, onMention
         for (const row of related) target?.onRelate({ id: row.entryId, kind: row.kind, title: row.title, status: null, portraitUrl: null }, row.label)
         const done = [result.linked && `${result.linked === 1 ? "1 citação virou link" : `${result.linked} citações viraram links`}`, related.length && `${related.length === 1 ? "1 relação incluída" : `${related.length} relações incluídas`}`].filter(Boolean)
         if (done.length) toast.success(`${done.join(" e ")}. Falta salvar.`)
-        if (wanted.length && !result.linked) toast.info("O texto mudou desde a análise e esses nomes não estão mais nele.")
-        else if (placed.length < wanted.length) toast.info("O texto mudou desde a análise: parte das citações escolhidas ficou como texto.")
+        if (wanted.length && !result.linked) toast.info("O texto mudou desde a análise e já não dá para saber que citações são essas. Identifique os nomes de novo.")
+        else if (placed.length < wanted.length) toast.info("O texto mudou desde a análise: parte das citações escolhidas ficou como texto. Identifique os nomes de novo para ligá-las.")
         onDone()
     }
 

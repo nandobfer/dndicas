@@ -46,6 +46,9 @@ Coberto por testes automáticos, sem nova conferência no navegador:
 - Duas pessoas de mesmo nome no mesmo texto recebiam o mesmo link.
 - Concluir a revisão só com a história não guardava o plano original.
 - O gasto de rodadas anteriores aparecia como se fosse da etapa atual.
+- No modo Fiel, uma contradição podia mostrar um fato que a citação não sustenta.
+- Um link opcional que não cabia desfazia a aprovação de uma ficha antiga ou estourava o limite da história.
+- Apagada uma de duas citações iguais, a escolha feita para ela podia ir para a outra pessoa.
 
 ## Falta conferir
 

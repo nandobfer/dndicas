@@ -39,13 +39,20 @@ const only = (text: string, piece: string) => {
     const at = text.indexOf(piece)
     return at >= 0 && at === text.lastIndexOf(piece) ? at : null
 }
+/** O que foi analisado: a parte enviada e o texto inteiro daquele momento, que pode repetir a parte ou a vizinhança de um nome. */
+export interface Analyzed {
+    part: string
+    whole: string
+}
 /**
  * Onde está agora uma citação vista na análise; `null` quando não dá para ter certeza. Com a parte analisada intacta, a posição
- * dela vale; se o texto mudou, só o mesmo nome com a mesma vizinhança, e uma vez só.
+ * dela vale; se o texto mudou, só o mesmo nome com a mesma vizinhança. O trecho procurado precisa ser único agora **e** no texto
+ * de antes: se havia dois iguais e um foi apagado, o que sobrou pode ser o outro.
  */
-export function locatePlace(text: string, analyzed: string, name: string, { start, before, after }: Place): number | null {
-    const base = only(text, analyzed)
-    const around = base === null ? only(text, before + name + after) : null
+export function locatePlace(text: string, { part, whole }: Analyzed, name: string, { start, before, after }: Place): number | null {
+    const same = (piece: string) => (only(whole, piece) === null ? null : only(text, piece))
+    const base = same(part)
+    const around = base === null ? same(before + name + after) : null
     const at = base !== null ? base + start : around !== null ? around + before.length : null
     return at !== null && occurrences(text, name).some((span) => span.start === at) ? at : null
 }

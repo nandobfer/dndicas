@@ -488,6 +488,26 @@ describe("identificar nomes", () => {
         await waitFor(() => expect(text).toBe(`Varn, o velho, traiu [Varn](#diario:npc:${CITY}), o jovem.`))
     })
 
+    it("citações com a mesma vizinhança: apagada a primeira, a escolha dela não vai para a segunda", async () => {
+        const [head, tail] = ["Naquela noite de chuva fina, diante do portão velho da cidade, ", " abriu a porta devagar e esperou em silêncio até o sino tocar de novo."]
+        const [one, two] = ["O pai", "O filho"].map((who) => `${who} chegou. ${head}Varn${tail}`) as [string, string]
+        const before = `${one}\n\n${two}`
+        const starts = [before.indexOf("Varn"), before.lastIndexOf("Varn")]
+        answer(found({ mentions: [{ ...twins, count: 2, places: starts.map((start) => ({ start, before: before.slice(start - 60, start), after: before.slice(start + 4, start + 64) })) }] }))
+        const editor = await open(before)
+        await analyze()
+        fireEvent.keyDown(screen.getByTestId("identify-dialog"), { key: "Escape" })
+        act(() => void editor.commands.deleteRange({ from: 0, to: editor.state.doc.firstChild!.nodeSize }))
+        expect(text).toBe(two)
+        fireEvent.click(await screen.findByRole("button", { name: "Texto: ver nomes encontrados" }))
+        const dialog = within(await screen.findByTestId("identify-dialog"))
+        await choose(dialog, "Varn, citação 1 de 2", "Varn (NPC) · O velho.")
+        fireEvent.click(dialog.getByRole("button", { name: "Aplicar no texto" }))
+        await waitFor(() => expect(screen.queryByTestId("identify-dialog")).toBeNull())
+        expect(text).toBe(two)
+        expect(toast.info).toHaveBeenCalledWith(expect.stringContaining("Identifique os nomes de novo"))
+    })
+
     it("homônimo sem escolha e nome novo ficam como texto", async () => {
         answer(found({ mentions: [known, twins, fresh] }))
         await open("Bartolomeu traiu Varn na Torre Alta.")

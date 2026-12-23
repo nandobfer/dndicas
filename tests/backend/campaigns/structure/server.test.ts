@@ -4,7 +4,7 @@ import AuditLog from "@/core/database/audit-log"
 import { CampaignModel } from "@/features/campaigns/models"
 import { JournalEntries } from "@/features/campaigns/models/journal"
 import { CampaignPlans, CampaignPlanVersions } from "@/features/campaigns/models/plan"
-import { identifications, structureItems, structures } from "@/features/campaigns/models/structure"
+import { identifications, structureItems, structures, structureStages } from "@/features/campaigns/models/structure"
 import { planRoute } from "@/features/campaigns/server/plan/route"
 import { recoverStructures } from "@/features/campaigns/server/structure/recovery"
 import { structureRoute } from "@/features/campaigns/server/structure/route"
@@ -173,6 +173,52 @@ describe("da fonte à proposta", () => {
         await post(`items/${item(dto, "Contexto").id}/redo`, dto.run!.revision, { guidance: "" }, 202)
         await work()
         expect(item(await load(), "Contexto").content.segments.map((row) => row.text)).toEqual(["A ponte ruiu."])
+    })
+
+    describe("contradição com um fato que a citação não sustenta", () => {
+        const LIE = "O Duque Varn foi envenenado."
+        /** A leitura inventa a morte do duque, mas cita ao pé da letra a frase sobre o governo dele. */
+        const lie = () => {
+            const [reading, base] = [story.read!, story.foundation!]
+            ai.answers.read = (prompt) => {
+                const answer = reading(prompt) as { facts: { text: string }[] }
+                return { facts: answer.facts.map((row) => (row.text === "O Duque Varn governa Ravena." ? { ...row, text: LIE } : row)) }
+            }
+            ai.answers.foundation = (prompt) => ({ ...(base(prompt) as object), contradictions: [{ topic: "Destino do duque", reason: "Mortes diferentes.", keep: code(prompt, "morreu há dez anos"), drop: code(prompt, "envenenado") }] })
+            ai.answers.check = (prompt) => ({ supported: claimsOf(prompt).filter((row) => !row.text.includes("envenenado")).map((row) => row.n) })
+        }
+
+        it("não aparece no modo Fiel; a que as fontes sustentam continua", async () => {
+            const { book, note } = await library()
+            const honest = await run({ materials: [book, note], freedom: "faithful" })
+            expect(honest.run!.contradictions).toMatchObject([{ kept: { origin: "master" }, dropped: { text: "O Duque Varn governa Ravena.", origin: "material" } }])
+            await structures().deleteMany({})
+            await structureStages().deleteMany({})
+            ai.generate.mockClear()
+            lie()
+            const dto = await run({ materials: [book, note], freedom: "faithful" })
+            expect(promptsOf("check").join("")).toContain(LIE)
+            expect(dto.run!.contradictions).toEqual([])
+        })
+
+        it("escolhida numa rodada mais livre, não orienta uma rodada Fiel", async () => {
+            const { book, note } = await library()
+            lie()
+            const dto = await run({ materials: [book, note] })
+            await command({ type: "swap", id: dto.run!.contradictions[0]!.id, swapped: true })
+            const after = await run({ materials: [book, note], freedom: "faithful" })
+            expect(promptsOf("foundation").at(-1)).not.toContain(`vale “${LIE}”`)
+            expect(after.run!.contradictions).toEqual([])
+        })
+
+        it("se as fontes sustentam os dois lados, a escolha do mestre vale também no modo Fiel", async () => {
+            const { book, note } = await library()
+            const dto = await run({ materials: [book, note] })
+            await command({ type: "swap", id: dto.run!.contradictions[0]!.id, swapped: true })
+            const after = await run({ materials: [book, note], freedom: "faithful" })
+            expect(promptsOf("foundation").at(-1)).toContain("vale “O Duque Varn governa Ravena.”")
+            expect(after.run!.contradictions).toMatchObject([{ swapped: true }])
+        })
     })
 
     it("um código citado na história aponta para quem ele era naquele pedido, mesmo com o elenco em outra ordem", async () => {
@@ -463,6 +509,41 @@ describe("aprovação confirmada", () => {
         await approve(["Mira"])
         expect((await entry(mira))!.draft.body).toContain("Sobrinha de")
         expect(await JournalEntries.countDocuments({ campaignId: world.id })).toBe(3)
+    })
+
+    it("link opcional que não cabe fica como texto: a ficha aprovada antes continua como estava", async () => {
+        const { book, note } = await library()
+        const dto = await run({ materials: [book, note] })
+        await approve(["Mira"])
+        const mira = item(dto, "Mira").id
+        const body = "Sobrinha de o duque.\n\n".padEnd(19_995, "x")
+        expect((await entry(mira))!.draft.body).toBe("Sobrinha de o duque.")
+        await JournalEntries.updateOne({ _id: mira }, { $set: { "draft.body": body } })
+        const before = (await structureItems().findOne({ _id: mira }))!.applied
+        await approve(["Duque Varn"])
+        const after = await load()
+        expect(item(after, "Duque Varn").status).toBe("approved")
+        expect(item(after, "Mira")).toMatchObject({ status: "approved", entryId: mira })
+        expect((await structureItems().findOne({ _id: mira }))!.applied).toEqual(before)
+        expect((await entry(mira))!.draft.body).toBe(body)
+        expect(await trail()).toContainEqual(expect.objectContaining({ action: "completar-fichas", refused: 0, unlinked: 1 }))
+        // Não fica tentando de novo para sempre.
+        await structureItems().updateMany({}, { $set: { updatedAt: 0 } })
+        expect((await recoverStructures()).linked).toBe(0)
+    })
+
+    it("a história aprovada também não passa do limite por causa de um link a mais", async () => {
+        const { book, note } = await library()
+        const dto = await run({ materials: [book, note] })
+        const duke = item(dto, "Duque Varn").id
+        const segments = [`[Duque](#diario:npc:${duke}) morto.`, "x".repeat(7_980)].map((text) => ({ text, origin: "master" as const, sources: [] }))
+        await structureItems().updateOne({ _id: item(dto, "Sinopse").id }, { $set: { edit: { segments } } })
+        await approve(["Sinopse"])
+        const synopsis = async () => (await CampaignPlans.findOne({ campaignId: world.id }).lean())!.story!.synopsis
+        const before = await synopsis()
+        expect(before).toMatch(/^Duque morto\./)
+        await approve(["Duque Varn"])
+        expect(await synopsis()).toBe(before)
     })
 
     it("se a ficha deixa de caber no meio da aprovação, o marco que a cita espera por ela", async () => {

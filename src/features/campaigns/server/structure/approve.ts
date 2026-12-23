@@ -155,7 +155,7 @@ async function placeSheet(viewer: Viewer, item: StoredItem, records: Awaited<Ret
 }
 
 async function linkSheet(viewer: Viewer, item: StoredItem, resolve: Resolve, session: ClientSession) {
-    const applied = item.applied!
+    const applied = { entryId: item.applied!.entryId, revision: item.applied!.revision }
     const doc = await entryDoc(viewer.campaignId, applied.entryId, session)
     if (!doc) return writeItem(viewer.campaignId, { ...item, applied: { ...applied, linked: true } }, session)
     const base = inputOf(doc)
@@ -167,7 +167,8 @@ async function linkSheet(viewer: Viewer, item: StoredItem, resolve: Resolve, ses
 
 /**
  * Termina as fichas já criadas: textos, detalhes, links e relações. Usada pela aprovação e pela retomada. A que não couber mais (o
- * mestre escreveu na entrada nesse meio-tempo) volta para a revisão, onde dá para encurtar, sem segurar as outras.
+ * mestre escreveu na entrada nesse meio-tempo) volta para a revisão, onde dá para encurtar, sem segurar as outras. Já a que estava
+ * completa e só ganharia um link continua aprovada como está, com o nome em texto.
  */
 export async function linkApproved(campaignId: string, userId: string, operation: string | null = null) {
     let count = 0
@@ -178,16 +179,23 @@ export async function linkApproved(campaignId: string, userId: string, operation
             const waiting = items.filter((item) => item.applied && !item.applied.linked).slice(0, BATCH)
             if (!waiting.length) return 0
             const resolve = await resolver(viewer.campaignId, items, session)
+            let kept = 0
             for (const item of waiting) {
                 try {
                     await linkSheet(viewer, item, resolve, session)
                 } catch (error) {
                     if (!(error instanceof DomainError) || error.status !== 400) throw error
+                    if (item.applied!.relink) {
+                        const { entryId, revision } = item.applied!
+                        await writeItem(viewer.campaignId, { ...item, applied: { entryId, revision, linked: true } }, session)
+                        kept++
+                        continue
+                    }
                     refused.set(item.id, error)
                     await writeItem(viewer.campaignId, { ...item, status: "pending", applied: undefined }, session)
                 }
             }
-            await auditStructure(userId, viewer.campaignId, "ATUALIZAR", { action: "completar-fichas", operation, items: waiting.length, refused: waiting.filter((item) => refused.has(item.id)).length }, session)
+            await auditStructure(userId, viewer.campaignId, "ATUALIZAR", { action: "completar-fichas", operation, items: waiting.length, refused: waiting.filter((item) => refused.has(item.id)).length, unlinked: kept }, session)
             return waiting.length
         })
         count += done
@@ -275,7 +283,8 @@ export function planWith(before: PlanContent, chosen: readonly StoredItem[], ite
     // Quem foi aprovado depois da história passa a ser link nela, se o mestre não mudou o texto.
     for (const item of items.filter((row) => row.status === "approved" && !chosen.includes(row))) {
         const text = item.section || item.kind === "ending" ? linked(textOf(effective(item).segments), resolve) : ""
-        if (!text) continue
+        // Link a mais nunca passa do limite: sem espaço, o nome continua em texto.
+        if (!text || text.length > PLAN_LIMITS.story) continue
         if (item.section && plain(story[item.section]) === plain(text)) story[item.section] = text
         else story.endings = story.endings.map((row) => (row.id === item.id && plain(row.text) === plain(text) ? { ...row, text } : row))
     }
@@ -399,7 +408,7 @@ export async function approveItems(campaignId: string, userId: string, revision:
                 for (const item of settled) await writeItem(own, { ...approved(item), applied: await placeSheet(viewer, item, records, session) }, session)
                 // Fichas aprovadas antes que citam estas ganham o link agora, se ninguém mexeu nelas.
                 const fresh = new Set(settled.map((item) => item.id))
-                for (const item of items) if (item.applied?.linked && citedBy(effective(item)).some((id) => fresh.has(id)) && (await entryDoc(own, item.applied.entryId, session))?.revision === item.applied.revision) await writeItem(own, { ...item, applied: { ...item.applied, linked: false } }, session)
+                for (const item of items) if (item.applied?.linked && citedBy(effective(item)).some((id) => fresh.has(id)) && (await entryDoc(own, item.applied.entryId, session))?.revision === item.applied.revision) await writeItem(own, { ...item, applied: { ...item.applied, linked: false, relink: true } }, session)
                 await auditStructure(userId, own, "ATUALIZAR", { action: "aprovar", operation: approval.id, step: "fichas", items: batch.length }, session)
                 return batch.map((item) => item.id)
             })

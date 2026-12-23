@@ -71,8 +71,11 @@ export type ItemDoc = Omit<StructureItem, "id"> & {
     campaignId: string
     /** Posição na lista da proposta. */
     at: number
-    /** Ficha aprovada: a entrada, a revisão que a aprovação deixou e se os links e relações já entraram. */
-    applied?: { entryId: string; revision: number; linked: boolean }
+    /**
+     * Ficha aprovada: a entrada, a revisão que a aprovação deixou e se os links e relações já entraram. `relink`: já estava completa e
+     * só espera um link opcional para quem foi aprovado depois.
+     */
+    applied?: { entryId: string; revision: number; linked: boolean; relink?: true }
     updatedAt: number
 }
 

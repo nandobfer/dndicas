@@ -52,7 +52,8 @@ Sessões e cenas detalhadas, históricos, fichas de combate e arte são etapas s
   sempre marcado. Fiel exige material.
 - No modo Fiel, citar um fato que existe não basta. Depois de cada resposta, outro pedido (etapa `check`, até 40 trechos) compara os
   trechos com o **texto da própria fonte** em volta da citação; o que ele não confirmar sai, antes de alimentar a etapa seguinte. É outra
-  leitura da IA, não uma prova. Custa mais chamadas, e a estimativa já conta com elas. Títulos e nomes não passam por essa conferência.
+  leitura da IA, não uma prova. Os dois lados de uma contradição passam por ela antes de aparecer, e os que o mestre já trocou são
+  conferidos de novo antes de orientar a rodada (`standing`): o fato lido também pode não dizer o que a citação dele diz. Custa mais chamadas, e a estimativa já conta com elas. Títulos e nomes não passam por essa conferência.
 - Um marco só pode exigir marcos anteriores. Página não lida e fato que não coube viram aviso, sem parar o resto.
 - Fila no Mongo com posse de 60 s (`worker.ts`). Toda gravação passa por `commit`, condicionada à posse e à geração. Antes de cada
   chamada paga o servidor reconfere vínculo, campanha ativa e agente ligado. A espera entre tentativas cresce, e só falhas
@@ -82,6 +83,8 @@ escolha do mestre (`picked`) resiste a um homônimo novo. Só o que depende da f
   entrou, é 409: o que já entrou fica, e a versão nova pede outra confirmação.
 - Ficha já criada que deixa de caber (o mestre escreveu nela no meio) volta a pendente, sem segurar as outras. O plano da mesma
   aprovação espera por ela.
+- Quem já estava aprovado ganha link para o que entrou depois (`applied.relink`, e a história no plano). Esse link é **opcional**: se não
+  couber, o nome continua em texto e nada muda no que já estava aprovado.
 - Cada lote grava a sua auditoria **na mesma transação**, com o id da operação: uma aprovação parcial também deixa rastro.
 - Ficha que já existia só **recebe acréscimo** no rascunho: texto no fim e campos vazios preenchidos. A publicação nunca muda.
   Apelido vindo da proposta nasce secreto.
@@ -96,7 +99,8 @@ escolha do mestre (`picked`) resiste a um homônimo novo. Só o que depende da f
 Botão no editor do diário, só para o mestre, e oferta depois de colar um texto longo. Os nomes conhecidos saem na hora, sem IA; o agente acha o resto em segundo plano
 (origem de consumo própria, `campaign-entity-linking`, fora do gasto da proposta). Nada muda até o mestre escolher, link existente não é
 tocado e só entra o trecho que continua igual no texto de agora. Com mais de um registro possível, **cada citação é uma decisão**, mostrada
-com o que vem antes e depois dela; se o texto mudou e já não dá para saber qual é, ela fica como texto. Na ficha da própria pessoa, o nome dela não é ligado sozinho a um homônimo.
+com o que vem antes e depois dela; se o texto mudou e já não dá para saber qual é, ela fica como texto. A vizinhança só
+serve para achá-la de novo se for única agora e também no texto inteiro de quando a análise foi pedida (`locatePlace`). Na ficha da própria pessoa, o nome dela não é ligado sozinho a um homônimo.
 
 ## Acesso e sigilo
 

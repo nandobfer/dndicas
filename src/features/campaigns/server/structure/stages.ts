@@ -83,11 +83,20 @@ const masterFacts = (text: string, label: string, from: number): Fact[] =>
         .flatMap((paragraph) => slices(paragraph.trim(), L.segment))
         .map((piece, i) => ({ code: `M${from + i + 1}`, kind: "mestre", name: "", text: piece.text.trim(), label, key: nameKey(piece.text), evidence: piece.text.trim(), origin: "master", sources: [] }))
 
+/** Uma afirmação a conferir com o texto das fontes que ela cita. */
+interface Claim {
+    key: string
+    text: string
+    codes: string[]
+}
+
 interface Reading {
     facts: Fact[]
     byCode: ReadonlyMap<string, Fact>
     /** Modo Fiel: trechos que a conferência achou nas fontes que citam. */
     supported: Set<string>
+    /** Contradições em que o mestre já trocou de lado. */
+    swapped: Contradiction[]
     context: Context
     gaps: StructureDoc["gaps"]
     trimmed: number
@@ -110,8 +119,9 @@ async function read(job: Job): Promise<Reading> {
     own.push(...masterFacts(config.houseRules, "regra da casa", own.length))
     const { kept, trimmed } = fitFacts(found, FACTS)
     const facts = [...own, ...found.flat().filter((fact) => kept.has(fact))].map((fact, i): Fact => (fact.code ? fact : { ...fact, code: `E${i - own.length + 1}` }))
-    const reversed = contradictions.filter((row) => swapped.includes(row.id)).map((row) => ({ topic: row.topic, keep: row.dropped.text, drop: row.kept.text }))
-    return { facts, byCode: new Map(facts.map((fact) => [fact.code, fact])), supported: new Set(), context: { freedom: config.freedom, facts, decisions: [...reversed, ...conflicts] }, gaps, trimmed }
+    const chosen = await standing(job, contradictions.filter((row) => swapped.includes(row.id)), facts)
+    const reversed = chosen.map((row) => ({ topic: row.topic, keep: row.dropped.text, drop: row.kept.text }))
+    return { facts, byCode: new Map(facts.map((fact) => [fact.code, fact])), supported: new Set(), swapped: chosen, context: { freedom: config.freedom, facts, decisions: [...reversed, ...conflicts] }, gaps, trimmed }
 }
 
 /** Só entra o fato cuja citação foi encontrada no trecho de onde ele diz ter saído. */
@@ -138,8 +148,42 @@ function share({ facts, context }: Reading, codes: ReadonlySet<string>, names: r
     return { ...context, facts: facts.filter((fact) => kept.has(fact)) }
 }
 
+/** Pergunta à IA, em grupos, que afirmações o texto das fontes sustenta. Devolve as chaves das confirmadas. */
+async function confirmed(job: Job, claims: readonly Claim[], evidence: ReadonlyMap<string, string>): Promise<string[]> {
+    const out: string[] = []
+    for (let at = 0; at < claims.length; at += CLAIM_GROUP) {
+        const group = claims.slice(at, at + CLAIM_GROUP)
+        const sources = new Map(group.flatMap((claim) => claim.codes.map((code) => [code, evidence.get(code)!] as const)))
+        const { supported } = await runStage(job, "check", supportOutput, { instructions: supportInstructions(), prompt: supportPrompt(sources, group) })
+        out.push(...supported.flatMap((n) => group[n - 1]?.key ?? []))
+    }
+    return out
+}
+
+/**
+ * Contradições de antes que ainda podem orientar esta rodada. No modo Fiel, cada lado que veio de um material é conferido de novo: a
+ * escolha pode ser de uma rodada mais livre. O que o mestre escreveu, sem fonte, vale por ser dele.
+ */
+async function standing(job: Job, rows: Contradiction[], facts: readonly Fact[]): Promise<Contradiction[]> {
+    if (job.doc.config.freedom !== "faithful") return rows
+    const evidence = new Map<string, string>()
+    const claims = rows.flatMap((row) =>
+        [row.kept, row.dropped].flatMap(({ text, sources }, side): Claim[] => {
+            if (!sources.length) return []
+            const code = `A${evidence.size + 1}`
+            const fact = facts.find((other) => other.text === text && other.sources[0]?.quote === sources[0]!.quote)
+            // Se o material mudou, resta a citação guardada com a contradição.
+            evidence.set(code, fact?.evidence ?? sources.map((source) => source.quote).join(" … "))
+            return [{ key: `${row.id}:${side}`, text, codes: [code] }]
+        }),
+    )
+    const sides = new Set(await confirmed(job, claims, evidence))
+    const refused = claims.filter((claim) => !sides.has(claim.key)).map((claim) => claim.key)
+    return rows.filter((row) => !refused.some((key) => key.startsWith(`${row.id}:`)))
+}
+
 /** O que o trecho afirma e em que fatos se apoia, já com nomes no lugar dos códigos daquele pedido. */
-function claimOf({ byCode }: Reading, book: RefBook, row: AiSegment) {
+function claimOf({ byCode }: Reading, book: RefBook, row: AiSegment): Claim {
     const text = plainRefs(row.text, book)
     const codes = row.invented ? [] : [...new Set(row.cites.map((code) => code.trim().toUpperCase()))].filter((code) => byCode.has(code))
     return { key: JSON.stringify([text, codes]), text, codes }
@@ -154,12 +198,7 @@ async function writeStage<T extends z.ZodType>(job: Job, reading: Reading, book:
     const output = await runStage(job, stage, schema, request)
     if (reading.context.freedom !== "faithful") return output
     const claims = [...new Map([...segmentsIn(output), ...also(output)].map((row) => claimOf(reading, book, row)).map((claim) => [claim.key, claim])).values()].filter((claim) => claim.codes.length && claim.text && !reading.supported.has(claim.key))
-    for (let at = 0; at < claims.length; at += CLAIM_GROUP) {
-        const group = claims.slice(at, at + CLAIM_GROUP)
-        const sources = new Map(group.flatMap((claim) => claim.codes.map((code) => [code, reading.byCode.get(code)!.evidence] as const)))
-        const { supported } = await runStage(job, "check", supportOutput, { instructions: supportInstructions(), prompt: supportPrompt(sources, group) })
-        for (const n of supported) if (group[n - 1]) reading.supported.add(group[n - 1]!.key)
-    }
+    for (const key of await confirmed(job, claims, new Map(reading.facts.map((fact) => [fact.code, fact.evidence])))) reading.supported.add(key)
     return output
 }
 
@@ -302,8 +341,11 @@ export async function generate(job: Job): Promise<Generated> {
     await progress(job, "foundation", 0, 1)
     const sheets = items.filter((item) => isSheet(item.kind))
     const existing = refBook([...sheets.map((item) => target(item.id, item.kind, item.machine.title)), ...related.map(fromRecord)])
+    // Um fato lido também pode não dizer o que a citação dele diz: os lados de uma contradição passam pela mesma conferência.
+    const sidesOf = (row: { keep: string; drop: string }) => [row.keep, row.drop].flatMap((code) => reading.byCode.get(code.trim().toUpperCase()) ?? [])
+    const factOf = (fact: Fact): AiSegment => ({ text: fact.text, cites: [fact.code], invented: false })
     const roleOf = (row: { role: string; facts: string[] }): AiSegment => ({ text: row.role, cites: row.facts, invented: false })
-    const foundation = await writeStage(job, reading, existing, "foundation", foundationOutput, { instructions: foundationInstructions(own, config.freedom), prompt: foundationPrompt(context, { idea: config.idea, rules: config.houseRules, levels: config.levels, book: existing }) }, (output) => output.cast.map(roleOf))
+    const foundation = await writeStage(job, reading, existing, "foundation", foundationOutput, { instructions: foundationInstructions(own, config.freedom), prompt: foundationPrompt(context, { idea: config.idea, rules: config.houseRules, levels: config.levels, book: existing }) }, (output) => [...output.cast.map(roleOf), ...output.contradictions.flatMap(sidesOf).filter((fact) => fact.sources.length).map(factOf)])
 
     // O elenco ganha identidade antes das fichas, para que todas possam citar todas.
     const cast = foundation.cast.filter((row) => config.freedom !== "faithful" || row.facts.some((code) => reading.byCode.has(code.trim().toUpperCase())))
@@ -424,14 +466,14 @@ export async function generate(job: Job): Promise<Generated> {
     }
     await progress(job, "check", 0, 1)
 
-    const earlier = doc.contradictions.filter((row) => doc.swapped.includes(row.id))
     const contradictions = foundation.contradictions.flatMap((row): Contradiction[] => {
-        const [keep, drop] = [row.keep, row.drop].map((code) => facts.find((fact) => fact.code === code.trim().toUpperCase()))
+        const [keep, drop] = sidesOf(row)
         if (!keep || !drop || keep === drop) return []
+        if ([keep, drop].some((fact) => fact.sources.length && !stands(reading, existing, factOf(fact)))) return []
         const side = ({ text, origin, sources }: Fact): Segment => ({ text, origin, sources })
         return [{ id: pairId(keep.text, drop.text), topic: row.topic, reason: row.reason, kept: side(keep), dropped: side(drop) }]
     })
-    const all = [...earlier, ...contradictions]
+    const all = [...reading.swapped, ...contradictions]
     return { drafts, contradictions: all.filter((row, i) => all.findIndex((other) => other.id === row.id) === i).slice(0, L.contradictions), gaps: reading.gaps, trimmed: reading.trimmed }
 }
 
