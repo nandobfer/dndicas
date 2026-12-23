@@ -3,6 +3,7 @@ import { readProjection } from "./barriers"
 import { projectScene, knownDoor, type Perspective } from "./vision-projection"
 import { MemberModel } from "../models"
 import { loadBarriers, withReach } from "./barrier-scenes"
+import { resolveBlockingSegments } from "../barriers/geometry"
 import { checkMovement, intendedPath } from "./barrier-commands"
 import { z } from "zod"
 import { requirePermissionActor } from "@/features/auth/server/actor"
@@ -219,7 +220,7 @@ export async function tokenService(
                     board.items,
                     grid.size,
                 )
-            if (floor) board.passages = passageViews(floor, board.items, grid.size, owner ? undefined : vision)
+            if (floor) board.passages = passageViews(floor, board.items, grid.size, resolveBlockingSegments(graph), owner ? undefined : vision)
             if (active) observe?.receive(vision, active)
             return { type: "read" as const, board }
         }

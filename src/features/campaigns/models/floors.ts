@@ -107,6 +107,8 @@ const transition = new Schema<TransitionRow>(
 )
 transition.index({ campaignId: 1, operation: 1 }, { unique: true })
 transition.index({ campaignId: 1, status: 1, createdAt: -1 })
+// Um pedido em aberto por jogador em cada publicação, mesmo com duas abas pedindo ao mesmo tempo.
+transition.index({ campaignId: 1, memberId: 1, version: 1 }, { unique: true, partialFilterExpression: { status: "pending" } })
 
 export type PlaceRow = InferSchemaType<typeof place>
 type End = { sceneId: string; x: number; y: number }

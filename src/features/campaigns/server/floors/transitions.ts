@@ -2,7 +2,7 @@ import mongoose, { type ClientSession } from "mongoose"
 import { DomainError } from "@/lib/api/route"
 import { recordAudit } from "@/lib/db"
 import { spatialIndex } from "../../barriers/collision"
-import { arrive, reaches } from "../../floors/arrival"
+import { arrive } from "../../floors/arrival"
 import type { TransitionInput, TransitionResult } from "../../floors/schema"
 import type { Point } from "../../maps/geometry"
 import { MemberModel } from "../../models"
@@ -20,7 +20,7 @@ import { retire } from "../table-history"
 import { tokenAccess } from "../token-access"
 import { projectScene } from "../vision-projection"
 import { advance, floorAt, multi, requireFloor, seating, sequenceOf, type Floor } from "./access"
-import { floorContext, passageEnds, passageViews } from "./passages"
+import { floorContext, passageViews } from "./passages"
 import { announceMove, notifyFloors } from "./realtime"
 
 type Campaign = Awaited<ReturnType<typeof requireCampaignMember>>["campaign"]
@@ -84,12 +84,15 @@ async function carry(campaign: Campaign, rows: Found[], from: Floor, to: Floor, 
         arrival = sequenceOf(campaign, to.sceneId)
     for (const [i, row] of rows.entries()) {
         const live = { ...placed[i], revision: arrival }
-        // A preparação pendente do token viaja com ele; a exclusão pendente perde o sentido no outro andar.
-        const draft = row.draft ? { ...withoutGroup(row.draft), position: live.position, revision: arrival } : undefined
+        // A preparação pendente do token viaja com ele, junto da própria base: é a diferença entre as duas que diz o que o
+        // mestre alterou nela e o que só mudou na mesa. Lugar e grupo são os da chegada nas três versões.
+        const settle = (t: Token) => ({ ...withoutGroup(t), position: live.position })
+        // A exclusão pendente perde o sentido no outro andar.
+        const draft = row.draft ? { ...settle(row.draft), revision: arrival } : undefined
         const done = await Tokens.updateOne(
             { _id: row._id, sceneId: from.sceneId },
             draft
-                ? { $set: { sceneId: to.sceneId, live, base: live, draft } }
+                ? { $set: { sceneId: to.sceneId, live, base: row.base ? settle(row.base) : null, draft } }
                 : { $set: { sceneId: to.sceneId, live }, $unset: { base: 1, draft: 1 } },
             { session },
         )
@@ -136,11 +139,11 @@ async function passageFor(campaign: Campaign, floor: Floor, passage: string, vie
         scope = { campaignId, sceneId: floor.sceneId }
     const list = (await Tokens.find(scope).select("live").session(session).lean()).flatMap((r) => (r.live ? [r.live] : []))
     const access = await tokenAccess(campaignId, viewer.memberId, viewer.owner, list, session, "", 0),
-        { graph } = await readBarrierGeometry(scope, session),
+        { graph, segments } = await readBarrierGeometry(scope, session),
         vision = projectScene(list, access, graph, floor.grid)(viewer.memberId, viewer.owner),
         context = (await floorContext(campaign, floor.sceneId, session))!
     const items = list.filter((t) => viewer.owner || vision.ids.has(t.id)).map((t) => access(t).view)
-    const view = passageViews(context, items, floor.grid.size, viewer.owner ? undefined : vision).find((p) => p.id === passage),
+    const view = passageViews(context, items, floor.grid.size, segments, viewer.owner ? undefined : vision).find((p) => p.id === passage),
         end = context.ends.find((e) => e.id === passage)
     if (!view || !end || !end.usable) throw refused("Esta passagem não está disponível.")
     if (view.locked && !viewer.owner) throw refused("A passagem está trancada.", "PASSAGE_LOCKED")
@@ -247,11 +250,12 @@ export async function transition(
             if (input.action === "return")
                 carried = await carry(campaign, rows, from, to, rows.map((r) => row.moved.find((m) => m.id === r.id)?.before.position ?? r.live.position), session)
             else {
-                // A situação é conferida de novo: o personagem pode ter se afastado ou mudado de dono desde o pedido.
-                const end = (await passageEnds(campaign, from.sceneId, session)).find((e) => e.id === row.passageId)
-                const access = await tokenAccess(campaignId, row.memberId, false, rows.map((r) => r.live), session, "", 0)
-                if (!requester || !end?.usable || end.to.sceneId !== to.sceneId) throw refused("Esta passagem não está mais disponível.")
-                if (rows.some((r) => !access(r.live).view.canMove || !reaches(r.live, end.near, from.grid.size)))
+                // Valem as regras de agora para quem pediu, as mesmas de um pedido novo: desde então a passagem pode ter sido
+                // trancada ou escondida, e o personagem pode ter se afastado ou mudado de dono.
+                if (!requester || !row.passageId) throw refused("Esta passagem não está mais disponível.")
+                const { view, end } = await passageFor(campaign, from, row.passageId, { memberId: row.memberId, owner: false }, session)
+                if (end.to.sceneId !== to.sceneId) throw refused("Esta passagem não está mais disponível.")
+                if (rows.some((r) => !view.reach.includes(r.live.id)))
                     throw refused("O personagem não está mais junto da passagem.", "PASSAGE_FAR")
                 carried = await carry(campaign, rows, from, to, rows.map(() => end.far), session)
                 row.moved = carried.moved
@@ -263,7 +267,12 @@ export async function transition(
         await row.save({ session })
         return finish(row, { carried, users: [campaign.ownerId, ...(requester ? [requester.userId] : [])] })
     }
-    const done = await mongoose.connection.transaction(run, { readConcern: { level: "snapshot" } })
+    const attempt = () => mongoose.connection.transaction(run, { readConcern: { level: "snapshot" } })
+    // Outro pedido gravado ao mesmo tempo: a nova leitura o encontra e responde com a repetição ou a recusa dele.
+    const done = await attempt().catch((err: { code?: unknown }) => {
+        if (err.code !== 11000) throw err
+        return attempt()
+    })
     if (done.result.repeated) return done.result
     const { campaignId, carried } = done
     await recordAudit({

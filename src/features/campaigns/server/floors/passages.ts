@@ -1,4 +1,6 @@
 import type { ClientSession } from "mongoose"
+import { clear } from "../../barriers/doors"
+import type { Segment } from "../../barriers/schema"
 import { reaches } from "../../floors/arrival"
 import type { PassageView } from "../../floors/schema"
 import { Passages, type PassageRow } from "../../models/floors"
@@ -45,9 +47,10 @@ export async function floorContext(campaign: Campaign, sceneId: string, session:
 }
 /**
  * Passagens de um destinatário. O jogador só recebe as que enxerga agora, sem o destino: as secretas, as que só o mestre
- * usa e a chegada de uma passagem só de ida não aparecem para ele em nenhuma resposta.
+ * usa e a chegada de uma passagem só de ida não aparecem para ele em nenhuma resposta. O alcance é de cada token dele e
+ * não atravessa parede nem porta fechada (`walls`), mesmo que outro token enxergue a passagem; o mestre não é limitado.
  */
-export function passageViews({ ends, floor }: FloorContext, items: View[], size: number, view?: Pick<Perspective, "sees">): PassageView[] {
+export function passageViews({ ends, floor }: FloorContext, items: View[], size: number, walls: Segment[], view?: Pick<Perspective, "sees">): PassageView[] {
     const movers = items.filter((t) => t.canMove && (t.kind === "character" || t.kind === "npc"))
     return ends.flatMap(({ id, row, near, to, usable }) => {
         if (view && (row.secret || row.mode === "master" || !usable || !view.sees(near))) return []
@@ -63,7 +66,7 @@ export function passageViews({ ends, floor }: FloorContext, items: View[], size:
                 mode: row.mode,
                 locked: row.locked,
                 ...(view ? {} : { secret: row.secret }),
-                reach: usable ? movers.filter((t) => reaches(t, near, size)).map((t) => t.id) : [],
+                reach: usable ? movers.filter((t) => reaches(t, near, size) && (!view || clear(t, near, walls))).map((t) => t.id) : [],
             },
         ]
     })

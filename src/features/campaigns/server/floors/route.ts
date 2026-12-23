@@ -11,7 +11,7 @@ import { objectId } from "../../scenes/schema"
 import { missing, requireActiveCampaign, requireCampaignMember } from "../access"
 import { privateHeaders } from "../table"
 import { moved, multi, seating, type Floor } from "./access"
-import { notifyFloors } from "./realtime"
+import { announceChoice, notifyFloors } from "./realtime"
 import { transition } from "./transitions"
 
 /** Trocas recentes oferecidas em "Trazer de volta". */
@@ -64,19 +64,22 @@ export const floorRoute = withRoute<{ id: string }>(async ({ req, params }) => {
     if (req.method === "POST") {
         const input = z.strictObject({ sceneId: objectId }).safeParse(await req.json().catch(() => null)).data
         if (!input) throw new DomainError(400, "Escolha um andar.")
-        const { campaignId, ownerId } = await mongoose.connection.transaction(async (session) => {
+        const { campaignId, ownerId, memberId } = await mongoose.connection.transaction(async (session) => {
             const { campaign, member } = await requireCampaignMember(params.id, actor, session)
             requireActiveCampaign(campaign.status)
             if (!multi(campaign)) throw missing()
             if (!(await seating(campaign, member, session))!.options.some((f) => f.sceneId === input.sceneId)) throw moved()
-            const campaignId = String(campaign._id)
+            const campaignId = String(campaign._id),
+                memberId = String(member._id)
             await FloorSeats.updateOne(
-                { campaignId, memberId: String(member._id) },
+                { campaignId, memberId },
                 { $set: { sceneId: input.sceneId } },
                 { session, upsert: true },
             )
-            return { campaignId, ownerId: campaign.ownerId }
+            return { campaignId, ownerId: campaign.ownerId, memberId }
         })
+        // O mestre pode manter outra aba em qualquer andar: só o jogador perde o anterior.
+        if (actor !== ownerId) announceChoice(campaignId, memberId, input.sceneId)
         await notifyFloors(campaignId, [actor, ownerId])
     }
     return ok(await state(params.id, actor), { headers: privateHeaders })

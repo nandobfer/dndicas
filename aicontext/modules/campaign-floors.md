@@ -7,7 +7,7 @@ Um **lugar** agrupa cenas da campanha em andares. Cada andar continua sendo uma 
 - `campaign_places`: nome, unidade (`m` ou `ft`) e `floors[]` (`sceneId`, nome, elevação), de baixo para cima. Até 20 andares; uma cena fica em um lugar só (índice único).
 - `campaign_passages`: tipo, nome, `mode` (`free`, `request`, `master`), `direction` (`both`, `forward`), `locked`, `secret` e as pontas `a` e `b` em pixels do mapa. Até 100 por lugar.
 - `campaign_floor_seats`: andar em que cada participante está. Fica fora do vínculo para trocar de andar não exigir a escrita dele.
-- `campaign_floor_transitions`: pedidos e trocas, por UUID, com a cópia dos tokens antes da troca.
+- `campaign_floor_transitions`: pedidos e trocas, por UUID, com a cópia dos tokens antes da troca. Índice único parcial: um pedido em aberto por participante e versão, mesmo com duas abas.
 - `campaign.table`: `activeScene` é o andar inicial; `floors[]`, `placeId` e `unit` só existem quando o lugar tem mais de um andar. Ativar um andar publica todos juntos e aumenta `version`. Trocar de andar **não** muda `version`: ninguém mais reconecta.
 
 ## Qual andar vale
@@ -25,7 +25,7 @@ Dentro de transação, leia os vínculos em sequência: o MongoDB não aceita co
 
 `server/floors/transitions.ts` faz tudo em uma transação com leitura consistente:
 
-1. Refaz a projeção de quem pede. A passagem precisa estar visível, aberta, utilizável naquele sentido e ao alcance do token (`PASSAGE_REACH`, 1,5 célula da borda).
+1. Refaz a projeção de quem pede. A passagem precisa estar visível, aberta, utilizável naquele sentido e ao alcance do token (`PASSAGE_REACH`, 1,5 célula da borda). O alcance é de cada token do jogador e não atravessa parede nem porta fechada, mesmo que outro token dele enxergue a passagem. O mestre não tem esse limite.
 2. `carry` muda `sceneId` **do mesmo registro** do token. PV, condições, controle, iniciativa e ficha não são por cena e não são tocados.
 3. `arrive` procura espaço livre em volta da chegada: dentro do mapa, sem sobrepor criaturas e sem parede no caminho. Ou todos chegam, ou ninguém se move (`FLOOR_FULL`).
 4. Personagem que já tem token no destino é recusado (`FLOOR_REPEATED`). O editor do lugar avisa antes, em `repeated`.
@@ -37,7 +37,8 @@ Regras que não podem se perder:
 - Quem atravessa sai do grupo de tokens. Um grupo que ficaria com um só membro se desfaz.
 - A travessia não entra no Ctrl+Z, e as operações anteriores desses tokens saem do histórico. O mestre usa **Trazer de volta**, que devolve cada token à posição guardada ou ao espaço livre mais próximo.
 - O mesmo UUID devolve o resultado gravado (`repeated`), mesmo que a mesa já tenha mudado. Outro conteúdo com o mesmo UUID é recusado.
-- `request` grava um pedido por jogador. Ao aprovar, controle, distância e passagem são conferidos de novo.
+- `request` grava um pedido por jogador. Ao aprovar, `passageFor` refaz a projeção **de quem pediu**: passagem trancada, secreta, só do mestre ou fora do alcance recusa a liberação, como recusaria um pedido novo. O pedido continua aberto; para levar o token mesmo assim, o mestre usa a transferência.
+- A preparação pendente viaja com o token e com a própria `base`. Trocar a base pelo estado da mesa faria a publicação desfazer o que só mudou nela.
 
 ## Sigilo
 
@@ -45,7 +46,7 @@ Regras que não podem se perder:
 
 ## Tempo real
 
-Cada andar tem a própria [sala](hocuspocus.md), identificada pela cena. `announceMove` encerra gestos e conexões dos dois andares depois do commit. `campaigns.floors.changed` leva só `campaignId`, e cada um relê a própria situação.
+Cada andar tem a própria [sala](hocuspocus.md), identificada pela cena. `announceMove` encerra gestos e conexões dos dois andares depois do commit. A escolha no seletor não fecha a sala: `announceChoice` limpa os gestos do jogador e desliga só as conexões dele nos outros andares (`departMember`, em `server/floors/hub.ts`). O mestre mantém as abas que tiver em outros andares. `campaigns.floors.changed` leva só `campaignId`, e cada um relê a própria situação.
 
 Rolagens, testes, som, materiais e chamada são da mesa inteira. A sala que gravou uma rolagem ou um teste repassa às demais por `server/floors/hub.ts`, e cada uma aplica a mesma regra de leitura.
 

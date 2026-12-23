@@ -21,7 +21,12 @@ import { POST as transitions } from "@/app/api/campaigns/[id]/table/transitions/
 import { GET as table } from "@/app/api/campaigns/[id]/table/route"
 import { GET as image } from "@/app/api/campaigns/[id]/table/image/[version]/route"
 import { normal } from "@/features/campaigns/vision/schema"
-import { tableTokens } from "@/features/campaigns/server/tokens"
+import { draftTokens, tableTokens } from "@/features/campaigns/server/tokens"
+import { admit } from "@/features/campaigns/server/realtime/room"
+import { controller } from "@/features/hocuspocus/server/controller"
+import { Barriers } from "@/features/campaigns/models/barriers"
+import type { Graph } from "@/features/campaigns/barriers/schema"
+import { Doc } from "yjs"
 import { POST as editTable } from "@/app/api/campaigns/[id]/table/commands/route"
 
 const m = vi.hoisted(() => ({ actor: "gm", publish: vi.fn(), audit: vi.fn() }))
@@ -29,7 +34,13 @@ vi.mock("@/lib/db", () => ({ dbConnect: vi.fn(), recordAudit: m.audit }))
 vi.mock("@/lib/pusher/channels", () => ({ publishToChannels: m.publish }))
 vi.mock("@/lib/storage/s3", () => ({ getFileObject: vi.fn() }))
 vi.mock("@/features/auth/server/actor", () => ({ requirePermissionActor: async () => ({ id: m.actor }) }))
-vi.mock("@/features/perfix/server/access", () => ({ roleRows: async () => [{ id: "r", ativo: true, permissoes: ["campaigns.play"] }] }))
+vi.mock("@/features/perfix/server/access", () => ({
+    roleRows: async () => [{ id: "r", ativo: true, permissoes: ["campaigns.play"] }],
+    resolveAccess: async (userId: string) => ({ userId }),
+    requirePermissions: vi.fn(),
+}))
+vi.mock("@/features/auth/auth-options", () => ({ currentSessionVersion: async () => 1 }))
+vi.mock("@/features/hocuspocus/server/controller", () => ({ controller: vi.fn() }))
 vi.mock("@/features/users/models/user", () => ({
     User: { find: () => ({ select: () => ({ lean: async () => ["gm", "ana", "bia"].map((_id) => ({ _id, roles: ["r"] })) }) }) },
 }))
@@ -44,7 +55,7 @@ let lia: Token, bruna: Token, wolf: Token
 beforeAll(async () => {
     db = await MongoMemoryReplSet.create({ replSet: { count: 1 } })
     await mongoose.connect(db.getUri())
-    const models = [CampaignModel, MemberModel, FloorSeats, Passages, Places, Transitions, MapAssets, Maps, MapVersions, Characters, Npcs, Scenes, SceneOperations, Changes, TableOps, TokenOps, Tokens]
+    const models = [CampaignModel, MemberModel, FloorSeats, Passages, Places, Transitions, MapAssets, Maps, MapVersions, Characters, Npcs, Scenes, SceneOperations, Changes, TableOps, TokenOps, Tokens, Barriers]
     await Promise.all(models.map((model) => (model as unknown as mongoose.Model<never>).createIndexes()))
 }, 180000)
 afterAll(async () => {
@@ -228,6 +239,74 @@ it("o pet que vai sozinho não tira o herói do jogador, que pode alternar entre
     expect((await as("ana", () => chooseFloor(req("POST", { sceneId: upper }), at()))).status).toBe(200)
     expect((await board("ana", upper)).items.map((t) => t.id)).toEqual([wolf.id])
 })
+it("a troca pelo seletor desliga só o jogador do andar anterior, mesmo com a conexão antiga ainda aberta", async () => {
+    expect((await cross("ana", await addPassage(), [wolf])).status).toBe(200)
+    let receive!: Parameters<typeof controller>[1], close!: () => void
+    const doc = new Doc(),
+        send = vi.fn(),
+        // A conexão antiga continua entregando pacotes depois de revogada, como numa aba que ainda não leu o aviso.
+        revoke = vi.fn()
+    vi.mocked(controller).mockImplementation(async (_, onEvent, end) => {
+        receive = onEvent
+        close = end
+        const grant = async (clientId: number) => ({ id: String(clientId), token: "", until: Date.now() + 30000, url: "", name: "" })
+        return { send, revoke, grant, close: end, doc, flush: async () => {} } as never
+    })
+    const { accessVersion } = (await CampaignModel.findById(id).lean())!
+    const enter = async (user: string, peer: number) => {
+        await admit({ id, sceneId: ground, version, accessVersion }, { id: user, realUserId: user, viewAs: "none", sessionVersion: 1, expires: Date.now() + 600000 }, peer, true)
+        receive({ id: String(peer), type: "join", payload: "" })
+        await vi.waitFor(() => expect(send).toHaveBeenCalledWith(String(peer), expect.objectContaining({ type: "roster" })))
+    }
+    const cursor = (peer: string) => receive({ id: peer, type: "message", payload: JSON.stringify({ type: "cursor", point: { x: 105, y: 105 } }) }),
+        cursors = () => send.mock.calls.filter(([to, data]) => to === "1" && data.type === "cursor").map(([, data]) => data.id)
+    try {
+        for (const [i, user] of ["gm", "ana", "bia"].entries()) await enter(user, i + 1)
+        cursor("2")
+        await vi.waitFor(() => expect(cursors()).toEqual(["2"]))
+        expect((await as("ana", () => chooseFloor(req("POST", { sceneId: upper }), at()))).status).toBe(200)
+        expect(revoke.mock.calls).toEqual([["2"]])
+        cursor("2")
+        cursor("3")
+        await vi.waitFor(() => expect(cursors()).toContain("3"))
+        expect(cursors()).toEqual(["2", "3"])
+        // O mestre visita outro andar em uma aba sem perder a que está neste.
+        expect((await as("gm", () => chooseFloor(req("POST", { sceneId: upper }), at()))).status).toBe(200)
+        expect(revoke).toHaveBeenCalledTimes(1)
+    } finally {
+        close()
+        doc.destroy()
+    }
+})
+/** Parede vertical inteira em `x`, com uma porta opcional na altura da escada. */
+async function wall(sceneId: string, x: number, door?: { open: boolean }) {
+    const [a, b, line] = [uuid(), uuid(), uuid()]
+    const live: Graph = {
+        enabled: true,
+        vertices: [
+            { id: a, x, y: 0, revision: 0 },
+            { id: b, x, y: 700, revision: 0 },
+        ],
+        walls: [{ id: line, a, b, revision: 0 }],
+        doors: door ? [{ id: uuid(), wall: line, start: 0.1, end: 0.2, locked: false, secret: false, revision: 0, ...door }] : [],
+    }
+    await Barriers.replaceOne({ campaignId: id, sceneId }, { campaignId: id, sceneId, live, stamp: uuid() }, { upsert: true })
+}
+it("o alcance é de cada token: parede ou porta fechada separa o herói da escada que o pet enxerga", async () => {
+    await Tokens.updateOne({ id: wolf.id }, { $set: { "live.position": { x: 245, y: 105 } } })
+    // A parede em x=160 passa entre a heroína (x=105) e a escada (x=180); o pet está do lado da escada.
+    const stairs = await addPassage({ a: { sceneId: ground, x: 180, y: 105 } }),
+        reach = async () => (await board("ana")).passages?.find((p) => p.id === stairs)?.reach
+    expect((await reach())?.sort()).toEqual([lia.id, wolf.id].sort())
+    for (const door of [undefined, { open: false }]) {
+        await wall(ground, 160, door)
+        expect(await reach()).toEqual([wolf.id])
+        expect(await (await cross("ana", stairs, [lia, wolf])).json()).toMatchObject({ code: "PASSAGE_FAR" })
+        expect((await stored(wolf))[0].sceneId).toBe(ground)
+    }
+    await wall(ground, 160, { open: true })
+    expect((await cross("ana", stairs, [lia, wolf])).status).toBe(200)
+})
 it("só atravessa quem alcança, controla e enxerga uma passagem aberta e no sentido certo", async () => {
     const stairs = await addPassage()
     const refused = async (res: Response) => {
@@ -297,6 +376,101 @@ it("o pedido espera o mestre, é conferido de novo e pode ser recusado ou cancel
     expect((await go("gm", { action: "approve", target }, upper)).status).toBe(200)
     expect(await (await go("gm", { action: "approve", target })).json()).toMatchObject({ data: { status: "done", repeated: true } })
     expect((await floor("ana")).current).toBe(upper)
+})
+it("liberar vale pela passagem de agora: trancada, secreta, só do mestre ou atrás de parede não passa", async () => {
+    const stairs = await addPassage({ mode: "request" }),
+        operation = uuid()
+    const edit = async (patch: Partial<PassageInput>) => {
+        const { revision } = (await Passages.findById(stairs).lean())!
+        const res = await as("gm", () =>
+            editPlace(req("PATCH", passage({ mode: "request", ...patch }), { "If-Match": String(revision) }), at([place, "passages", stairs])),
+        )
+        expect(res.status).toBe(200)
+    }
+    expect((await cross("ana", stairs, [lia], { operation })).status).toBe(200)
+    const approve = async () => (await go("gm", { action: "approve", target: operation })).json()
+    for (const [patch, code] of [
+        [{ locked: true }, "PASSAGE_LOCKED"],
+        [{ secret: true }, "PASSAGE_REFUSED"],
+        [{ mode: "master" }, "PASSAGE_REFUSED"],
+    ] as const) {
+        await edit(patch)
+        expect(await approve()).toMatchObject({ code })
+    }
+    await edit({})
+    // Uma parede fechada depois do pedido também separa o personagem da escada.
+    await edit({ a: { sceneId: ground, x: 175, y: 105 } })
+    await Tokens.updateOne({ id: wolf.id }, { $set: { "live.position": { x: 245, y: 105 } } })
+    await wall(ground, 150)
+    expect(await approve()).toMatchObject({ code: "PASSAGE_FAR" })
+    expect((await stored(lia))[0].sceneId).toBe(ground)
+    expect((await floor("gm")).requests).toHaveLength(1)
+    await Barriers.deleteMany({ campaignId: id })
+    expect(await approve()).toMatchObject({ data: { status: "done" } })
+    expect((await stored(lia))[0].sceneId).toBe(upper)
+})
+it("duas abas pedindo ao mesmo tempo deixam um pedido só", async () => {
+    const stairs = await addPassage({ mode: "request" })
+    for (let round = 0; round < 5; round++) {
+        const answers = await Promise.all([lia, wolf].map((t) => cross("ana", stairs, [t])))
+        expect(answers.map((r) => r.status).sort()).toEqual([200, 409])
+        expect(await answers.find((r) => r.status === 409)!.json()).toMatchObject({ code: "PASSAGE_PENDING" })
+        const open = await Transitions.find({ campaignId: id, status: "pending" }).lean()
+        expect(open).toHaveLength(1)
+        expect((await go("ana", { action: "cancel", target: open[0].operation })).status).toBe(200)
+    }
+    // O banco garante a regra mesmo sem a consulta que vem antes; outro jogador pode ter o próprio pedido.
+    const row = { campaignId: id, version, status: "pending", signature: "", createdAt: new Date(), tokens: [], moved: [], from: ground, to: upper, actor: "ana" }
+    const save = (memberId: string) => Transitions.collection.insertOne({ ...row, memberId, operation: uuid() } as never)
+    await save(members.ana)
+    await expect(save(members.ana)).rejects.toMatchObject({ code: 11000 })
+    await save(members.bia)
+})
+it("a preparação viaja com a própria base: publicar aplica só o que o mestre mudou nela", async () => {
+    const access = (await CampaignModel.findById(id).lean())!.accessVersion
+    const prepare = async (patch: object) => {
+        const row = (await Scenes.findById(ground).lean())!,
+            { live, draft } = (await stored(lia))[0]
+        const cmd = { action: "edit", targets: [{ id: lia.id, revision: Math.max(live!.revision, draft?.revision ?? 0) }], patch }
+        const res = await as("gm", () =>
+            draftTokens(req("POST", cmd, { "If-Match": String(row.revision) }), { params: Promise.resolve({ id, sceneId: ground, path: ["commands"] }) } as never),
+        )
+        expect(res.status).toBe(200)
+    }
+    const play = async (patch: object, sceneId: string) => {
+        const { live } = (await stored(lia))[0]
+        const res = await as("gm", () =>
+            editTable(
+                req(
+                    "POST",
+                    { kind: "tokens", cmd: { action: "edit", targets: [{ id: lia.id, revision: live!.revision }], patch } },
+                    { "If-Match": String(version), "X-Access-Version": String(access), "X-Scene": sceneId },
+                ),
+                at(),
+            ),
+        )
+        expect(res.status).toBe(200)
+    }
+    const transfer = async (from: string, to: string) => {
+        const { live } = (await stored(lia))[0]
+        expect((await go("gm", { action: "transfer", to, tokens: [{ id: lia.id, revision: live!.revision }] }, from)).status).toBe(200)
+    }
+    await prepare({ name: "Lia Ferida" })
+    await play({ rotation: 90 }, ground)
+    await transfer(ground, upper)
+    await activate()
+    const [row] = await stored(lia)
+    expect(row).toMatchObject({ sceneId: upper, live: { name: "Lia Ferida", rotation: 90 } })
+    expect(row).not.toHaveProperty("draft")
+    // O mesmo campo mudado dos dois lados continua sendo conflito depois da troca.
+    await transfer(upper, ground)
+    await prepare({ rotation: 180 })
+    await play({ rotation: 270 }, ground)
+    await transfer(ground, upper)
+    const scene = (await Scenes.findById(ground).lean())!
+    const res = await as("gm", () => sceneAction(req("POST", undefined, { "If-Match": String(scene.revision), "X-Table-Version": String(version) }), at([ground, "activate"])))
+    expect(res.status).toBe(409)
+    expect((await stored(lia))[0].live!.rotation).toBe(270)
 })
 it("o mestre transfere qualquer token e traz de volta para o lugar de antes", async () => {
     expect((await go("ana", { action: "transfer", to: upper, tokens: [{ id: lia.id, revision: 1 }] })).status).toBe(403)

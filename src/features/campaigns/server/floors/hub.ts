@@ -11,6 +11,12 @@ export type TableNotice = { campaignId: string } & (
 )
 type Listener = (notice: TableNotice) => void
 const hub = globalThis as typeof globalThis & { __tableListeners?: Set<Listener> }
+type Departure = (campaignId: string, memberId: string, sceneId: string) => void
+export const departures = ((globalThis as typeof globalThis & { __floorDepartures?: Set<Departure> }).__floorDepartures ??= new Set<Departure>())
+/** Participante que passou a ver `sceneId`: as salas dos outros andares o desligam na hora, sem derrubar os demais. */
+export function departMember(campaignId: string, memberId: string, sceneId: string) {
+    for (const depart of departures) depart(campaignId, memberId, sceneId)
+}
 export const tableListeners = (hub.__tableListeners ??= new Set<Listener>())
 /** Entrega às outras salas; quem grava já entregou à própria. */
 export function shareTable(notice: TableNotice, own: Listener) {

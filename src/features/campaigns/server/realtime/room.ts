@@ -13,7 +13,7 @@ import { resolveAccess, requirePermissions } from "@/features/perfix/server/acce
 import { currentSessionVersion } from "@/features/auth/auth-options"
 import { requireActiveCampaign, requireCampaignMember, missing } from "../access"
 import { requireFloor, sequenceOf } from "../floors/access"
-import { shareTable, tableListeners, type TableNotice } from "../floors/hub"
+import { departures, shareTable, tableListeners, type TableNotice } from "../floors/hub"
 import { tokenService } from "../tokens"
 import { drawingService } from "../drawings"
 import { Gestures, advance, cutTrail, packet, staleCut } from "./gestures"
@@ -437,6 +437,7 @@ async function open(s: Scope, first: Identity, remove: () => void) {
             soundListeners.delete(hear)
             playbackListeners.delete(play)
             tableListeners.delete(relayed)
+            departures.delete(depart)
             clearInterval(lifetime.timer)
             tiles.dispose()
             remove()
@@ -624,6 +625,11 @@ async function open(s: Scope, first: Identity, remove: () => void) {
         gestures.orders.delete(id)
         link.revoke(id)
         roster()
+    }
+    /** Fora da fila: um cursor ou gesto que chegue depois da troca de andar já não encontra a conexão. */
+    function depart(campaignId: string, memberId: string, sceneId: string) {
+        if (closed || campaignId !== s.id || sceneId === s.sceneId) return
+        for (const [id, q] of [...peers]) if (q.member === memberId) drop(id)
     }
     function releaseEnds(id: string, p: Peer) {
         const ends = p.heldEnds
@@ -1287,6 +1293,7 @@ async function open(s: Scope, first: Identity, remove: () => void) {
     soundListeners.add(hear)
     playbackListeners.add(play)
     tableListeners.add(relayed)
+    departures.add(depart)
     lifetime.timer = setInterval(() => {
         if (peers.size) idle = Date.now()
         if (Date.now() - idle > 35000) link.close()

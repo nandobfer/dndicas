@@ -53,7 +53,7 @@ export async function roomScene(scope: Scope, grid: Grid, version: number, seque
                 ...(owner ? { ambient: perspective.ambient, missing: members.filter((id) => (!floor || floor.here.has(id)) && view(id).empty) } : {}),
             },
             items,
-            ...(floor ? { passages: passageViews(floor, items, grid.size, owner ? undefined : perspective) } : {}),
+            ...(floor ? { passages: passageViews(floor, items, grid.size, segments, owner ? undefined : perspective) } : {}),
         }
         return { board, perspective }
     }
