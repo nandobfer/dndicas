@@ -25,12 +25,37 @@ export function occurrences(text: string, name: string): Span[] {
     return found
 }
 
+/** Uma citação dentro do texto analisado, com o que vem antes e depois dela. */
+export interface Place {
+    start: number
+    before: string
+    after: string
+}
+const AROUND = 60
+export const placesOf = (text: string, name: string): Place[] => occurrences(text, name).map(({ start, end }) => ({ start, before: text.slice(Math.max(0, start - AROUND), start), after: text.slice(end, end + AROUND) }))
+
+/** Início do trecho em `text`, se ele aparece uma vez só. */
+const only = (text: string, piece: string) => {
+    const at = text.indexOf(piece)
+    return at >= 0 && at === text.lastIndexOf(piece) ? at : null
+}
+/**
+ * Onde está agora uma citação vista na análise; `null` quando não dá para ter certeza. Com a parte analisada intacta, a posição
+ * dela vale; se o texto mudou, só o mesmo nome com a mesma vizinhança, e uma vez só.
+ */
+export function locatePlace(text: string, analyzed: string, name: string, { start, before, after }: Place): number | null {
+    const base = only(text, analyzed)
+    const around = base === null ? only(text, before + name + after) : null
+    const at = base !== null ? base + start : around !== null ? around + before.length : null
+    return at !== null && occurrences(text, name).some((span) => span.start === at) ? at : null
+}
+
 const escapeLabel = (label: string) => label.replace(/[\\[\]]/g, "\\$&")
-/** Troca cada citação pelo seu link. Nome maior primeiro: “Duque Varn” não vira link pela metade por causa de “Duque”. */
-export function linkMentions(text: string, picks: readonly { text: string; href: string }[]): { text: string; linked: number } {
+/** Troca cada citação pelo seu link; com `at`, só a que começa ali. Nome maior primeiro: “Duque Varn” não vira link pela metade por causa de “Duque”. */
+export function linkMentions(text: string, picks: readonly { text: string; href: string; at?: number }[]): { text: string; linked: number } {
     const spans: (Span & { value: string })[] = []
     for (const pick of [...picks].sort((a, b) => b.text.length - a.text.length))
-        for (const span of occurrences(text, pick.text)) if (!spans.some((other) => span.start < other.end && span.end > other.start)) spans.push({ ...span, value: `[${escapeLabel(pick.text)}](${pick.href})` })
+        for (const span of occurrences(text, pick.text)) if ((pick.at === undefined || pick.at === span.start) && !spans.some((other) => span.start < other.end && span.end > other.start)) spans.push({ ...span, value: `[${escapeLabel(pick.text)}](${pick.href})` })
     let out = text
     for (const span of spans.sort((a, b) => b.start - a.start)) out = out.slice(0, span.start) + span.value + out.slice(span.end)
     return { text: out, linked: spans.length }

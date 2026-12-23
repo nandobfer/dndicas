@@ -32,6 +32,8 @@ export type StructureDoc = {
     revision: number
     /** Cada início abre uma geração: o resultado de uma anterior nunca é gravado. */
     generation: number
+    /** Conta os inícios, as atualizações e os pedidos de refazer; continuar de onde parou é a mesma rodada. Separa o gasto de cada uma. */
+    round?: number
     /** Refazer só um item, com a orientação do mestre. */
     redo?: { item: string; guidance: string }
     /** Proposta no início da rodada: o que o mestre mexe durante ela não muda os pedidos já pagos. */

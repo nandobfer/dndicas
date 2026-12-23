@@ -81,6 +81,8 @@ export const STRUCTURE_LIMITS = {
     guidance: 1000,
     materials: 40,
     title: 140,
+    /** Texto da fonte, de cada lado da citação, usado na conferência do modo Fiel. */
+    evidence: 400,
     /** Um trecho com a sua origem. */
     segment: 3000,
     segments: 12,

@@ -63,6 +63,9 @@ async function clearance(job: Job) {
 
 export const stageId = (campaignId: string, stage: StructureStage, { instructions, prompt }: { instructions: string; prompt: string }) => `${campaignId}:${sha256(stage, "\0", instructions, "\0", prompt)}`
 
+/** O registro de consumo é comum a todos os agentes: a rodada e a etapa de cada chamada vão na chave, e `costOf` as lê de volta. */
+const consumptionKey = ({ doc, claim }: Job, stage: StructureStage, id: string) => `structure:${doc._id}:${doc.round ?? 0}:${stage}:${id.split(":")[1]}:${claim}`
+
 /** Resposta de uma etapa. O mesmo pedido, com o mesmo conteúdo, nunca é pago duas vezes nesta campanha. */
 export async function runStage<T extends z.ZodType>(job: Job, stage: StructureStage, schema: T, request: { instructions: string; prompt: string }): Promise<z.infer<T>> {
     const id = stageId(job.doc._id, stage, request)
@@ -74,7 +77,7 @@ export async function runStage<T extends z.ZodType>(job: Job, stage: StructureSt
         return kept.data
     }
     await clearance(job)
-    const answer = await askStructurer({ ...request, settings: job.settings, userId: job.doc.ownerId, origin: "campaign-structure", subject: job.doc._id, key: `structure:${id}:${job.claim}`, signal: job.signal }).catch((error: unknown) => {
+    const answer = await askStructurer({ ...request, settings: job.settings, userId: job.doc.ownerId, origin: "campaign-structure", subject: job.doc._id, key: consumptionKey(job, stage, id), signal: job.signal }).catch((error: unknown) => {
         alive(job)
         throw error
     })

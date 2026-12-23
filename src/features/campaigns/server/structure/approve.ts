@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto"
 import type { ClientSession } from "mongoose"
 import { DomainError } from "@/lib/api/route"
 import { mergeAliases, nameKey } from "../../journal/aliases"
@@ -12,10 +13,10 @@ import { applyPlan, PlanError } from "../../plan/commands"
 import { PLAN_LIMITS } from "../../plan/constants"
 import type { PlanChanges, PlanClause, PlanCommand, PlanMilestone } from "../../plan/schema"
 import { EMPTY_STORY, storyOrNull } from "../../plan/story"
-import type { PlanContent } from "../../plan/types"
+import type { PlanContent, PlanNode } from "../../plan/types"
 import { isSheet } from "../../structure/constants"
 import { approvalList, arcColor } from "../../structure/preview"
-import { effective, type Clause, type Segment, type StructureContent } from "../../structure/types"
+import { effective, updated, type Clause, type Segment, type StructureContent } from "../../structure/types"
 import { loadRecords, recordOf } from "../analysis/records"
 import { createEntryIn, ownerTransaction, updateEntryIn } from "../journal/entries"
 import { journalLinkTargets, rewriteJournalLinks, withoutJournalLinks } from "../journal/markdown"
@@ -32,7 +33,9 @@ import { auditStructure, notifyStructure } from "./realtime"
 
 /**
  * Aprovação (DND-128): as fichas viram rascunhos do diário só do mestre, e a história e o roteiro entram no plano. As fichas vão
- * em lotes, primeiro criadas e depois ligadas entre si; o plano muda numa transação só. Repetir continua de onde parou.
+ * em lotes, primeiro criadas e depois ligadas entre si; o plano muda numa transação só. Tudo é ensaiado antes da primeira gravação,
+ * cada lote confere se os itens ainda são os que o mestre confirmou, e a auditoria entra na transação do lote. Repetir continua de
+ * onde parou.
  */
 const BATCH = 10
 type Viewer = JournalViewer
@@ -47,7 +50,7 @@ async function resolver(campaignId: string, items: readonly StoredItem[], sessio
     const wanted = new Set<string>()
     for (const item of items) {
         if (item.applied) wanted.add(item.applied.entryId)
-        for (const id of citedBy({ ...effective(item), ...item.update })) if (!byId.has(id)) wanted.add(id)
+        for (const id of citedBy(updated(item))) if (!byId.has(id)) wanted.add(id)
     }
     const alive = await JournalEntries.find({ campaignId, deletedAt: null, _id: { $in: [...wanted].filter((id) => /^[a-f0-9]{24}$/.test(id)) } })
         .select({ kind: 1 })
@@ -140,13 +143,14 @@ const detailText = (content: StructureContent, field: "motivation" | "reward") =
 
 const entryDoc = (campaignId: string, id: string, session: ClientSession) => JournalEntries.findOne({ campaignId, _id: id, deletedAt: null }).session(session).lean<JournalEntryDoc>()
 
+const newSheet = (item: StoredItem, record: ReturnType<typeof recordOf>) =>
+    journalEntryInputSchema.parse({ kind: record?.kind ?? item.kind, title: effective(item).title.slice(0, J.title), subject: record?.subject ?? null })
+
 /** Primeira passada: a ficha passa a existir. Links e relações esperam a segunda, quando todas do conjunto existem. */
 async function placeSheet(viewer: Viewer, item: StoredItem, records: Awaited<ReturnType<typeof loadRecords>>, session: ClientSession) {
-    const content = effective(item)
     const record = recordOf(records, item.target)
     if (record?.entry) return { entryId: record.entry.id, revision: record.entry.revision, linked: false }
-    const input = journalEntryInputSchema.parse({ kind: record?.kind ?? item.kind, title: content.title.slice(0, J.title), subject: record?.subject ?? null })
-    const { id } = await createEntryIn(viewer, session, `structure:${item.id}`, input, item.id)
+    const { id } = await createEntryIn(viewer, session, `structure:${item.id}`, newSheet(item, record), item.id)
     return { entryId: id, revision: 1, linked: false }
 }
 
@@ -161,20 +165,33 @@ async function linkSheet(viewer: Viewer, item: StoredItem, resolve: Resolve, ses
     await writeItem(viewer.campaignId, { ...item, applied: { ...applied, revision: doc.revision + Number(changed), linked: true } }, session)
 }
 
-/** Termina as fichas já criadas: textos, detalhes, links e relações. Usada pela aprovação e pela retomada. */
-export async function linkApproved(campaignId: string, userId: string): Promise<number> {
+/**
+ * Termina as fichas já criadas: textos, detalhes, links e relações. Usada pela aprovação e pela retomada. A que não couber mais (o
+ * mestre escreveu na entrada nesse meio-tempo) volta para a revisão, onde dá para encurtar, sem segurar as outras.
+ */
+export async function linkApproved(campaignId: string, userId: string, operation: string | null = null) {
     let count = 0
+    const refused = new Map<string, DomainError>()
     for (;;) {
         const done = await ownerTransaction(campaignId, userId, async (viewer, session) => {
             const items = await loadItems(viewer.campaignId, session)
             const waiting = items.filter((item) => item.applied && !item.applied.linked).slice(0, BATCH)
             if (!waiting.length) return 0
             const resolve = await resolver(viewer.campaignId, items, session)
-            for (const item of waiting) await linkSheet(viewer, item, resolve, session)
+            for (const item of waiting) {
+                try {
+                    await linkSheet(viewer, item, resolve, session)
+                } catch (error) {
+                    if (!(error instanceof DomainError) || error.status !== 400) throw error
+                    refused.set(item.id, error)
+                    await writeItem(viewer.campaignId, { ...item, status: "pending", applied: undefined }, session)
+                }
+            }
+            await auditStructure(userId, viewer.campaignId, "ATUALIZAR", { action: "completar-fichas", operation, items: waiting.length, refused: waiting.filter((item) => refused.has(item.id)).length }, session)
             return waiting.length
         })
         count += done
-        if (done < BATCH) return count
+        if (done < BATCH) return { count, refused }
     }
 }
 
@@ -229,6 +246,8 @@ function indexOf(plan: PlanContent, item: StoredItem, parentId: string | null, o
     return at < 0 ? null : at
 }
 
+const isLived = (plan: PlanContent, node: PlanNode) => Boolean(node.entryId) || plan.currentNodeId === node.id
+
 export function planWith(before: PlanContent, chosen: readonly StoredItem[], items: readonly StoredItem[], resolve: Resolve): PlanContent {
     let plan = before
     const run = (...commands: PlanCommand[]) => {
@@ -236,14 +255,13 @@ export function planWith(before: PlanContent, chosen: readonly StoredItem[], ite
     }
     const orders = new Map(items.map((item) => [item.id, effective(item).order]))
     const story = { ...(plan.story ?? EMPTY_STORY), endings: [...(plan.story?.endings ?? [])] }
-    const settle = (item: StoredItem) => (item.update ? { ...effective(item), ...item.update } : effective(item))
     const written = (item: StoredItem, content: StructureContent) => {
         const text = linked(textOf(content.segments), resolve)
         if (text.length > PLAN_LIMITS.story) throw longText(content.title, PLAN_LIMITS.story)
         return text
     }
     for (const item of chosen.filter((row) => row.kind === "story" || row.kind === "ending")) {
-        const content = settle(item)
+        const content = updated(item)
         if (item.section) story[item.section] = written(item, content)
         else {
             const at = story.endings.findIndex((row) => row.id === item.id)
@@ -264,7 +282,7 @@ export function planWith(before: PlanContent, chosen: readonly StoredItem[], ite
     run({ type: "set-story", story: storyOrNull(story) })
 
     for (const item of chosen.filter((row) => row.kind === "arc")) {
-        const content = settle(item)
+        const content = updated(item)
         const summary = plain(textOf(content.segments))
         if (summary.length > PLAN_LIMITS.text) throw longText(content.title, PLAN_LIMITS.text)
         const known = plan.arcs.find((arc) => arc.id === item.id)
@@ -280,10 +298,11 @@ export function planWith(before: PlanContent, chosen: readonly StoredItem[], ite
         const parentId = item.kind === "milestone" ? parent : null
         run({ type: "add", id: item.id, kind: item.kind as "chapter" | "milestone", parentId, index: indexOf(plan, item, parentId, orders), changes: { title, status: "prepared" } })
     }
-    for (const item of nodes) run({ type: "update", id: item.id, changes: onlyNews(item, nodeChanges(item, settle(item), plan, resolve), plan) })
-    // Alternativa de um marco aprovado antes, cujo destino só entrou agora.
+    for (const item of nodes) run({ type: "update", id: item.id, changes: onlyNews(item, nodeChanges(item, updated(item), plan, resolve), plan) })
+    // Alternativa de um marco aprovado antes, cujo destino só entrou agora. O que já foi vivido não muda nem por tabela.
     for (const item of items.filter((row) => row.kind === "milestone" && row.status === "approved" && !chosen.includes(row))) {
         const node = plan.nodes.find((row) => row.id === item.id)
+        if (node && isLived(plan, node)) continue
         const targets = new Map(effective(item).choices.map((choice) => [choice.id, choice.target]))
         const choices = node?.milestone?.choices.map((choice) => {
             const target = targets.get(choice.id)
@@ -297,8 +316,19 @@ export function planWith(before: PlanContent, chosen: readonly StoredItem[], ite
 /** O que já aconteceu, ou está acontecendo, não muda por sugestão. */
 function refuseLived(plan: PlanContent, item: StoredItem) {
     const node = plan.nodes.find((row) => row.id === item.id)
-    if (node && (node.entryId || plan.currentNodeId === node.id)) throw new DomainError(409, `“${node.title}” já faz parte da história vivida e não muda mais. Dispense a atualização.`, "PLAN_LIVED")
+    if (node && isLived(plan, node)) throw new DomainError(409, `“${node.title}” já faz parte da história vivida e não muda mais. Dispense a atualização.`, "PLAN_LIVED")
 }
+
+function changedPlan(before: PlanContent, chosen: readonly StoredItem[], items: readonly StoredItem[], resolve: Resolve): PlanContent {
+    for (const item of chosen) if (item.update) refuseLived(before, item)
+    try {
+        return planWith(before, chosen, items, resolve)
+    } catch (error) {
+        if (error instanceof PlanError) throw new DomainError(400, error.message, error.code)
+        throw error
+    }
+}
+const planOf = (campaignId: string, session: ClientSession) => CampaignPlans.findOne({ campaignId }).session(session).lean<CampaignPlanDoc>()
 
 /* ------------------------------------------------------------------ aprovação */
 
@@ -307,19 +337,51 @@ const approved = (item: StoredItem): StoredItem => {
     const edit = Object.fromEntries(Object.entries(item.edit ?? {}).filter(([key]) => !(key in item.update!)))
     return { ...item, status: "approved", machine: { ...item.machine, ...item.update }, edit: Object.keys(edit).length ? edit : null, update: null, news: false }
 }
+/** O que o mestre confirmou de um item: qualquer mudança nisto pede uma confirmação nova. */
+const markOf = ({ status, machine, edit, update, target }: StoredItem) => JSON.stringify([status, machine, edit, update, target])
+/** Uma aprovação em andamento: os itens confirmados que ainda não entraram, como estavam na confirmação. */
+type Approval = { id: string; marks: Map<string, string> }
+function requireConfirmed({ marks }: Approval, items: readonly StoredItem[]) {
+    const now = new Map(items.map((item) => [item.id, item]))
+    for (const [id, mark] of marks) if (!now.has(id) || markOf(now.get(id)!) !== mark) throw structureConflict()
+}
+
+/** Ensaio da aprovação inteira, sem gravar: um texto que não cabe é recusado aqui, com a proposta ainda editável. */
+async function rehearse(viewer: Viewer, chosen: readonly StoredItem[], items: readonly StoredItem[], records: Awaited<ReturnType<typeof loadRecords>>, session: ClientSession) {
+    const real = await resolver(viewer.campaignId, items, session)
+    const sheets = chosen.filter((item) => isSheet(item.kind))
+    const coming = new Map(
+        sheets.flatMap((item) => {
+            const record = recordOf(records, item.target)
+            return item.status === "pending" ? [[item.id, { id: record?.entry?.id ?? item.id, kind: record?.kind ?? (item.kind as JournalEntryKind) }] as const] : []
+        }),
+    )
+    const resolve: Resolve = (id) => coming.get(id) ?? real(id)
+    for (const item of sheets) {
+        const entryId = coming.get(item.id)?.id ?? item.applied?.entryId
+        const doc = entryId ? await entryDoc(viewer.campaignId, entryId, session) : null
+        if (item.update) updateInput(item, doc, resolve)
+        else sheetInput({ ...item, applied: { entryId: entryId!, revision: 0, linked: false } }, effective(item), doc ? inputOf(doc) : newSheet(item, recordOf(records, item.target)), resolve)
+    }
+    changedPlan(contentOf(await planOf(viewer.campaignId, session)), chosen.filter((item) => !isSheet(item.kind)), items, resolve)
+}
+
 const idsOf = (items: readonly StoredItem[]) => new Set(items.map((item) => item.id))
 
 export async function approveItems(campaignId: string, userId: string, revision: number, ids: string[], expected: string[]) {
     // Primeira transação: confere a revisão e a lista que o mestre viu, e marca que a aprovação começou.
-    const { viewer, wanted } = await ownerTransaction(campaignId, userId, async (viewer, session) => {
+    const { viewer, approval } = await ownerTransaction(campaignId, userId, async (viewer, session) => {
         const records = await loadRecords(viewer.campaignId, null, session)
         const items = await loadItems(viewer.campaignId, session)
-        const wanted = approvalList(ids, items.map((item) => settleItem(item, records, idsOf(items))))
+        const settled = items.map((item) => settleItem(item, records, idsOf(items)))
+        const wanted = approvalList(ids, settled)
         if (!wanted.length) throw new DomainError(409, "Escolha a quem cada ficha se refere antes de aprovar.", "AMBIGUOUS")
         if (wanted.length !== expected.length || wanted.some((id) => !expected.includes(id))) throw structureConflict()
+        const chosen = new Set(wanted)
+        await rehearse(viewer, settled.filter((item) => chosen.has(item.id)), items, records, session)
         const saved = await structures().updateOne({ _id: viewer.campaignId, revision, state: { $ne: "running" } }, { $inc: { revision: 1 }, $set: { updatedAt: Date.now() } }, { session })
         if (!saved.matchedCount) throw structureConflict()
-        return { viewer, wanted: new Set(wanted) }
+        return { viewer, approval: { id: randomUUID(), marks: new Map(items.filter((item) => chosen.has(item.id)).map((item) => [item.id, markOf(item)])) } }
     })
     const own = viewer.campaignId
     let journal = false
@@ -327,8 +389,9 @@ export async function approveItems(campaignId: string, userId: string, revision:
         for (;;) {
             const placed = await ownerTransaction(campaignId, userId, async (viewer, session) => {
                 const items = await loadItems(own, session)
-                const batch = items.filter((item) => wanted.has(item.id) && item.status === "pending" && isSheet(item.kind)).slice(0, BATCH)
-                if (!batch.length) return 0
+                requireConfirmed(approval, items)
+                const batch = items.filter((item) => approval.marks.has(item.id) && item.status === "pending" && isSheet(item.kind)).slice(0, BATCH)
+                if (!batch.length) return []
                 const records = await loadRecords(own, null, session)
                 const settled = batch.map((item) => settleItem(item, records, idsOf(items)))
                 // Surgiu um homônimo depois da conferência: o que já entrou fica, e o mestre escolhe.
@@ -337,14 +400,20 @@ export async function approveItems(campaignId: string, userId: string, revision:
                 // Fichas aprovadas antes que citam estas ganham o link agora, se ninguém mexeu nelas.
                 const fresh = new Set(settled.map((item) => item.id))
                 for (const item of items) if (item.applied?.linked && citedBy(effective(item)).some((id) => fresh.has(id)) && (await entryDoc(own, item.applied.entryId, session))?.revision === item.applied.revision) await writeItem(own, { ...item, applied: { ...item.applied, linked: false } }, session)
-                return batch.length
+                await auditStructure(userId, own, "ATUALIZAR", { action: "aprovar", operation: approval.id, step: "fichas", items: batch.length }, session)
+                return batch.map((item) => item.id)
             })
-            journal ||= placed > 0
-            if (placed < BATCH) break
+            for (const id of placed) approval.marks.delete(id)
+            journal ||= placed.length > 0
+            if (placed.length < BATCH) break
         }
-        journal = (await linkApproved(campaignId, userId)) > 0 || journal
-        journal = (await updateSheets(campaignId, userId, wanted)) || journal
-        await approvePlan(campaignId, userId, wanted)
+        const { count, refused } = await linkApproved(campaignId, userId, approval.id)
+        journal ||= count > 0
+        // Antes do plano: um marco não pode entrar sem a ficha que ele cita.
+        const [error] = [...refused].flatMap(([id, error]) => (expected.includes(id) ? [error] : []))
+        if (error) throw error
+        journal = (await updateSheets(campaignId, userId, approval)) || journal
+        await approvePlan(campaignId, userId, approval)
     } finally {
         // Mesmo interrompida, o que já entrou aparece nas telas abertas.
         await structures().updateOne({ _id: own }, { $inc: { revision: 1 }, $set: { updatedAt: Date.now() } })
@@ -352,52 +421,53 @@ export async function approveItems(campaignId: string, userId: string, revision:
         await notifyPlan(own, viewer.ownerId)
         await notifyStructure(own, viewer.ownerId)
     }
-    await auditStructure(userId, own, "ATUALIZAR", { action: "aprovar", items: wanted.size })
+}
+
+function updateInput(item: StoredItem, doc: JournalEntryDoc | null, resolve: Resolve) {
+    const previous = effective(item)
+    if (!doc) throw new DomainError(409, `A ficha “${previous.title}” não existe mais. Dispense a atualização.`, "NOT_FOUND")
+    const base = inputOf(doc)
+    const next = updated(item)
+    // O nome só acompanha se o mestre não o trocou no diário.
+    return sheetInput(item, next, { ...base, title: base.title === previous.title ? next.title : base.title }, resolve, previous)
 }
 
 /** Atualização sugerida de uma ficha já aprovada. */
-async function updateSheets(campaignId: string, userId: string, wanted: ReadonlySet<string>) {
-    return ownerTransaction(campaignId, userId, async (viewer, session) => {
+async function updateSheets(campaignId: string, userId: string, approval: Approval) {
+    const done = await ownerTransaction(campaignId, userId, async (viewer, session) => {
         const items = await loadItems(viewer.campaignId, session)
-        const chosen = items.filter((item) => wanted.has(item.id) && item.status === "approved" && item.update && item.applied)
-        if (!chosen.length) return false
+        requireConfirmed(approval, items)
+        const chosen = items.filter((item) => approval.marks.has(item.id) && item.status === "approved" && item.update && item.applied)
+        if (!chosen.length) return []
         const resolve = await resolver(viewer.campaignId, items, session)
         for (const item of chosen) {
             const doc = await entryDoc(viewer.campaignId, item.applied!.entryId, session)
-            if (!doc) throw new DomainError(409, `A ficha “${effective(item).title}” não existe mais. Dispense a atualização.`, "NOT_FOUND")
-            const base = inputOf(doc)
-            const previous = effective(item)
-            const next = { ...previous, ...item.update }
-            // O nome só acompanha se o mestre não o trocou no diário.
-            const input = sheetInput(item, next, { ...base, title: base.title === previous.title ? next.title : base.title }, resolve, previous)
-            await updateEntryIn(viewer, session, item.applied!.entryId, doc.revision, input)
-            await writeItem(viewer.campaignId, { ...approved(item), applied: { ...item.applied!, revision: doc.revision + 1 } }, session)
+            const input = updateInput(item, doc, resolve)
+            await updateEntryIn(viewer, session, item.applied!.entryId, doc!.revision, input)
+            await writeItem(viewer.campaignId, { ...approved(item), applied: { ...item.applied!, revision: doc!.revision + 1 } }, session)
         }
-        return true
+        await auditStructure(userId, viewer.campaignId, "ATUALIZAR", { action: "aprovar", operation: approval.id, step: "atualizacoes", items: chosen.length }, session)
+        return chosen.map((item) => item.id)
     })
+    for (const id of done) approval.marks.delete(id)
+    return done.length > 0
 }
 
-async function approvePlan(campaignId: string, userId: string, wanted: ReadonlySet<string>) {
+async function approvePlan(campaignId: string, userId: string, approval: Approval) {
     await ownerTransaction(campaignId, userId, async (viewer, session) => {
         const items = await loadItems(viewer.campaignId, session)
-        const chosen = items.filter((item) => wanted.has(item.id) && !isSheet(item.kind) && (item.status === "pending" || item.update))
-        const doc = await CampaignPlans.findOne({ campaignId: viewer.campaignId }).session(session).lean<CampaignPlanDoc>()
+        requireConfirmed(approval, items)
+        const chosen = items.filter((item) => approval.marks.has(item.id) && !isSheet(item.kind) && (item.status === "pending" || item.update))
+        const doc = await planOf(viewer.campaignId, session)
         const before = contentOf(doc)
-        for (const item of chosen) if (item.update) refuseLived(before, item)
-        const resolve = await resolver(viewer.campaignId, items, session)
-        let after: PlanContent
-        try {
-            after = planWith(before, chosen, items, resolve)
-        } catch (error) {
-            if (error instanceof PlanError) throw new DomainError(400, error.message, error.code)
-            throw error
-        }
+        const after = changedPlan(before, chosen, items, await resolver(viewer.campaignId, items, session))
         if (JSON.stringify(after) !== JSON.stringify(before)) {
             await checkReferences(viewer.campaignId, before, after, session)
             const lastVersion = before.nodes.length || before.story ? await snapshot(viewer, (doc?.lastVersion ?? 0) + 1, "auto", before, session) : (doc?.lastVersion ?? 0)
             await storePlan(viewer, doc, after, { operation: `structure:${Date.now()}`, lastVersion, originalVersion: doc?.originalVersion ?? null }, session)
         }
         for (const item of chosen) await writeItem(viewer.campaignId, approved(item), session)
+        if (chosen.length) await auditStructure(userId, viewer.campaignId, "ATUALIZAR", { action: "aprovar", operation: approval.id, step: "plano", items: chosen.length }, session)
     })
 }
 
@@ -407,10 +477,13 @@ export async function finishReview(campaignId: string, userId: string, revision:
         const now = Date.now()
         const saved = await structures().updateOne({ _id: viewer.campaignId, revision, state: { $ne: "running" } }, { $set: { reviewedAt: now, updatedAt: now }, $inc: { revision: 1 } }, { session })
         if (!saved.matchedCount) throw structureConflict()
-        const doc = await CampaignPlans.findOne({ campaignId: viewer.campaignId }).session(session).lean<CampaignPlanDoc>()
-        if (doc?.nodes.length && doc.originalVersion === null) {
-            const version = await snapshot(viewer, doc.lastVersion + 1, "original", contentOf(doc), session)
-            await CampaignPlans.updateOne({ campaignId: viewer.campaignId, revision: doc.revision }, { $set: { lastVersion: version, originalVersion: version } }, { session })
+        const doc = await planOf(viewer.campaignId, session)
+        const content = contentOf(doc)
+        // Uma história sem capítulos também é um plano.
+        if (doc && doc.originalVersion === null && (content.nodes.length || content.arcs.length || content.story)) {
+            const version = await snapshot(viewer, doc.lastVersion + 1, "original", content, session)
+            const kept = await CampaignPlans.updateOne({ campaignId: viewer.campaignId, revision: doc.revision }, { $set: { lastVersion: version, originalVersion: version } }, { session })
+            if (!kept.matchedCount) throw structureConflict()
         }
         return viewer
     })

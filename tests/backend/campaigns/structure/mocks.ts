@@ -6,8 +6,8 @@ import { materials, parts, versions, type MaterialDoc, type PartDoc, type Versio
 import { instance } from "@/features/campaigns/server/materials/uploads"
 
 /** Estruturador simulado (DND-128): responde lendo os códigos do próprio pedido, como a IA faria. */
-type Call = { instructions: string; prompt: string; consumption: { origin: string; subject: string }; endUser?: string }
-export type Stage = "read" | "foundation" | "cast" | "outline" | "milestones" | "redo" | "identify"
+type Call = { instructions: string; prompt: string; consumption: { origin: string; subject: string }; consumptionKey: string; endUser?: string }
+export type Stage = "read" | "foundation" | "cast" | "outline" | "milestones" | "redo" | "check" | "identify"
 type Answers = Partial<Record<Stage, (prompt: string) => unknown>>
 
 const MARKS: [Stage, string][] = [
@@ -17,6 +17,7 @@ const MARKS: [Stage, string][] = [
     ["outline", "Divida a campanha em capítulos"],
     ["milestones", "Escreva os marcos"],
     ["redo", "Reescreva só o item pedido"],
+    ["check", "Confira se cada trecho"],
     ["identify", "Ache no texto quem"],
 ]
 export const stageOf = (instructions: string) => MARKS.find(([, mark]) => instructions.includes(mark))![0]
@@ -114,10 +115,13 @@ export const story: Answers = {
         ],
     }),
 }
+/** Trechos de um pedido de conferência do modo Fiel: número, fontes citadas e texto. */
+export const claimsOf = (prompt: string) => /<trechos>\n([\s\S]*?)\n<\/trechos>/.exec(prompt)![1]!.split("\n").map((row) => row.split(" | ")).map(([n, codes, text]) => ({ n: Number(n), codes: codes!, text: text! }))
+
 export const resetStructurer = () => {
     ai.available = true
     ai.before = null
-    ai.answers = { ...story }
+    ai.answers = { ...story, check: (prompt) => ({ supported: claimsOf(prompt).map((row) => row.n) }) }
     ai.settings = { ...defaults, attempts: 2, concurrency: 1, structurer: { ...defaults.structurer, enabled: true, provider: "openai", model: "mestre" } }
 }
 

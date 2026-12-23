@@ -25,7 +25,7 @@ import { useWidth, WIDE } from "../timeline/useWidth"
 import { useUnsavedGuard } from "../useUnsavedGuard"
 import { ProposalPanel } from "./ProposalPanel"
 import { CastTab, DecisionsTab, RouteTab, StoryTab, useDecisions } from "./ProposalReview"
-import { StructureProgress, StructureStopped } from "./StructureProgress"
+import { StageCosts, StructureProgress, StructureStopped } from "./StructureProgress"
 import { StructureSetup } from "./StructureSetup"
 import { StructureSkeleton } from "./StructureSkeletons"
 import { StructureScopeProvider, useStructure, type ProposalDraft, type StructureScope } from "./structure-context"
@@ -191,9 +191,24 @@ function Structure({ campaign, navigation, data, refreshing, stale, onRetry }: {
     )
 }
 
-function RunSummary({ run }: { run: StructureRunDto }) {
-    const parts = [run.reviewedAt && "Revisão concluída", run.cost.calls > 0 && `Gasto: ${costText(run.cost.usd)}`].filter(Boolean)
-    return parts.length > 0 && <span className="text-xs text-white/60">{parts.join(" · ")}</span>
+function RunSummary({ run: { reviewedAt, cost, round }, run }: { run: StructureRunDto }) {
+    const spent = cost.calls > 0 && [`Gasto na campanha: ${costText(cost.usd)}`, round.calls > 0 && `última rodada: ${costText(round.usd)}`].filter(Boolean).join(" · ")
+    if (!reviewedAt && !spent) return null
+    return (
+        <div className="flex flex-wrap items-center gap-x-2 text-xs text-white/60">
+            {reviewedAt && <span>Revisão concluída</span>}
+            {spent && round.calls > 0 ? (
+                <details>
+                    <summary className="cursor-pointer rounded outline-none hover:text-white focus-visible:ring-2 focus-visible:ring-primary/60">{spent}</summary>
+                    <div className="pt-1">
+                        <StageCosts run={run} />
+                    </div>
+                </details>
+            ) : (
+                spent && <span>{spent}</span>
+            )}
+        </div>
+    )
 }
 
 function Review({ campaign, navigation: { location, go }, focused, onUpdate }: { campaign: Campaign; navigation: PreparationNavigation; focused: string | null; onUpdate: () => void }) {

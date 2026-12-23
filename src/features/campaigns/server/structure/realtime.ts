@@ -1,3 +1,5 @@
+import type { ClientSession } from "mongoose"
+import AuditLog from "@/core/database/audit-log"
 import { recordAudit } from "@/lib/db"
 import { logger } from "@/lib/logger"
 import { campaignsUserChannel } from "@/lib/pusher/channel-names"
@@ -15,8 +17,15 @@ export async function notifyStructure(campaignId: string, ownerId: string) {
     }
 }
 
-/** Auditoria só com ação e contagens: ideia, textos e nomes nunca entram. */
-export async function auditStructure(userId: string, campaignId: string, acao: Parameters<typeof recordAudit>[0]["acao"], depois: Record<string, unknown>) {
+/**
+ * Auditoria só com ação e contagens: ideia, textos e nomes nunca entram. Com `session`, o evento entra na mesma transação da
+ * mudança: existe se, e somente se, ela valeu.
+ */
+export async function auditStructure(userId: string, campaignId: string, acao: Parameters<typeof recordAudit>[0]["acao"], depois: Record<string, unknown>, session?: ClientSession) {
+    if (session) {
+        await AuditLog.create([{ action: acao, collectionName: "EstruturaCampanha", documentId: campaignId, userId, details: { depois } }], { session })
+        return
+    }
     try {
         await recordAudit({ userId, entidade: "EstruturaCampanha", entidadeId: campaignId, acao, depois })
     } catch {

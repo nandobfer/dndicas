@@ -58,6 +58,8 @@ export interface StructureItem {
     /** Fichas: registro existente, `new` ou `null` enquanto o mestre não escolhe entre homônimos. */
     target: string | null
     options: string[]
+    /** O mestre escolheu o destino. Sem isso, o vínculo é automático e só vale enquanto não houver outro registro tão provável. */
+    picked?: boolean
 }
 
 export const emptyContent = (title: string, order = 0): StructureContent => ({
@@ -82,3 +84,5 @@ export const emptyContent = (title: string, order = 0): StructureContent => ({
 
 /** O que vale agora: a versão da IA com as mudanças do mestre por cima. */
 export const effective = ({ machine, edit }: Pick<StructureItem, "machine" | "edit">): StructureContent => ({ ...machine, ...edit })
+/** O que passa a valer quando a atualização sugerida é aplicada. */
+export const updated = (item: Pick<StructureItem, "machine" | "edit" | "update">): StructureContent => ({ ...effective(item), ...item.update })

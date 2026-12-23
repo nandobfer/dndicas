@@ -182,6 +182,19 @@ export const redoInstructions = (own: string, freedom: StructureFreedom, shape: 
 export const redoPrompt = (context: Context, input: { story: string; label: string; current: string; guidance: string; book: RefBook }) =>
     join(fenced("historia", input.story), fenced("lista", bookRows(input.book)), `Item: ${line(input.label)}`, fenced("texto_atual", input.current), fenced("orientacao", input.guidance || "Escreva outra versão."), decisions(context.decisions), fenced("fatos", factRows(context.facts)))
 
+/* ------------------------------------------------------------------ conferir a sustentação (modo Fiel) */
+
+export const supportInstructions = () =>
+    join(
+        DATA_ONLY,
+        `Confira se cada trecho de <trechos> é sustentado pelas fontes que ele cita. Cada linha traz o número, os códigos das fontes e o texto.
+Um trecho é sustentado só quando tudo o que ele afirma está escrito nessas fontes ou decorre diretamente delas. Resumir, traduzir e dizer com outras palavras pode. Não é sustentado o trecho que contradiz a fonte, acrescenta algo ou fala de outra coisa, mesmo que pareça provável. Na dúvida, não é sustentado.
+${JSON_ONLY} Formato: {"supported":[1,3]}
+- supported: os números dos trechos sustentados; lista vazia se nenhum for.`,
+    )
+export const supportPrompt = (sources: ReadonlyMap<string, string>, claims: readonly { text: string; codes: readonly string[] }[]) =>
+    join(fenced("fontes", [...sources].map(([code, text]) => `${code} | ${line(text)}`).join("\n")), fenced("trechos", claims.map(({ text, codes }, i) => `${i + 1} | ${codes.join(", ")} | ${line(text)}`).join("\n")))
+
 /* ------------------------------------------------------------------ identificar num texto do diário */
 
 export const identifyInstructions = (own: string) =>

@@ -1,9 +1,9 @@
 import { describe, expect, it } from "vitest"
-import { identifyParts, linkMentions, occurrences } from "@/features/campaigns/structure/identify"
+import { identifyParts, linkMentions, locatePlace, occurrences, placesOf } from "@/features/campaigns/structure/identify"
 import { mergeStructure, type StructureDraft } from "@/features/campaigns/structure/merge"
 import { previewApproval } from "@/features/campaigns/structure/preview"
-import { editedSegment, settleSegment, verifyQuote, type Passage } from "@/features/campaigns/structure/provenance"
-import { expandRefs, pickRefs, refBook } from "@/features/campaigns/structure/refs"
+import { editedSegment, evidenceOf, settleSegment, verifyQuote, type Passage } from "@/features/campaigns/structure/provenance"
+import { expandRefs, pickRefs, plainRefs, refBook } from "@/features/campaigns/structure/refs"
 import { effective, emptyContent, type StructureContent, type StructureItem } from "@/features/campaigns/structure/types"
 
 const NPC = "a".repeat(24)
@@ -32,12 +32,22 @@ describe("referências temporárias", () => {
         expect(text).not.toContain("#")
         expect(text).toContain("X Y Z")
     })
+    it("para o pedido seguinte vão só os nomes, sem código nem link", () => {
+        expect(plainRefs("[[N1|o duque]] vê [[L1]] e [[N9]].", book)).toBe("o duque vê Torre e ….")
+    })
     it("campo estruturado aceita só os tipos dele", () => {
         expect(pickRefs(["N1", "[[L1]]", "[[N1|duque]]", "C1", "N9"], book, ["npc", "location"])).toEqual({ ids: [NPC, "loc"], unknown: ["C1", "N9"] })
     })
 })
 
 describe("origem dos trechos", () => {
+    it("a conferência do modo Fiel lê o texto da fonte em volta da citação", () => {
+        const text = `${"a ".repeat(400)}O barão mente. ${"b ".repeat(400)}`
+        const passage: Passage = { text, master: false, ref: { materialId: "m", version: 1, part: 1, offset: 50 } }
+        const evidence = evidenceOf(passage, verifyQuote(passage, "O barão mente").sources[0])
+        expect(evidence).toContain("O barão mente.")
+        expect(evidence.length).toBeLessThan(900)
+    })
     const page: Passage = { text: "O barão Aldous\nVarn governa Pedra Alta.", master: false, ref: { materialId: "m", version: 2, part: 7, offset: 100 } }
     it("a citação encontrada aponta para o lugar exato da parte", () => {
         expect(verifyQuote(page, "barao aldous varn")).toEqual({ origin: "material", sources: [{ materialId: "m", version: 2, part: 7, start: 102, end: 119, quote: "barão Aldous Varn" }] })
@@ -137,6 +147,20 @@ describe("vínculos num texto existente", () => {
     it("links, imagens, código e endereços que já existem não são tocados", () => {
         const text = "[Duque](#diario:npc:z) ![Duque](x.png) `Duque` https://a.b/Duque\n```\nDuque\n```"
         expect(linkMentions(text, [duke])).toEqual({ text, linked: 0 })
+    })
+    it("com posição, liga só aquela citação", () => {
+        const text = "Duque, o velho, e Duque, o jovem."
+        const [, second] = placesOf(text, "Duque")
+        expect(linkMentions(text, [{ ...duke, at: second!.start }])).toEqual({ text: "Duque, o velho, e [Duque](#diario:npc:a), o jovem.", linked: 1 })
+    })
+    it("acha a citação de novo quando o texto muda em volta, e desiste na dúvida", () => {
+        const text = "Mira, a curandeira, saudou Mira, a capitã."
+        const [first, second] = placesOf(text, "Mira")
+        expect(locatePlace(`Chove. ${text} Fim.`, text, "Mira", second!)).toBe(7 + second!.start)
+        // Só o começo mudou: a primeira citação perdeu a vizinhança; nenhuma vai para o lugar da outra.
+        const edited = "Mira, a ferreira, saudou Mira, a capitã."
+        expect(locatePlace(edited, text, "Mira", first!)).toBeNull()
+        expect(locatePlace(`${text} ${text}`, text, "Mira", first!)).toBeNull()
     })
     it("trecho que mudou enquanto a análise rodava fica como está", () => {
         expect(linkMentions("O barão chegou.", [duke])).toEqual({ text: "O barão chegou.", linked: 0 })

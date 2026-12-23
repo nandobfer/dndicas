@@ -61,6 +61,16 @@ export function expandRefs(text: string, book: RefBook): { text: string; unknown
     return { text: expanded.trim(), unknown }
 }
 
+/** O mesmo texto só com nomes, para os pedidos seguintes: um código só vale na lista do pedido em que foi dado. */
+export const plainRefs = (text: string, book: RefBook): string =>
+    expandRefs(text, {
+        ...book,
+        get: (code) => {
+            const target = book.get(code)
+            return target && { ...target, href: null }
+        },
+    }).text
+
 /** Códigos de um campo estruturado, só dos tipos que ele aceita e sem repetir. */
 export function pickRefs(codes: readonly string[], book: RefBook, kinds: readonly RefKind[]): { ids: string[]; unknown: string[] } {
     const ids = new Set<string>()

@@ -17,7 +17,7 @@ import { journalEntryInputSchema } from "../../../journal/schema"
 import type { JournalMentionDto } from "../../../journal/types"
 import { SHEET_KINDS, STRUCTURE_LIMITS, type SheetKind } from "../../../structure/constants"
 import type { IdentificationDto, IdentifiedDto, IdentifyOptionDto } from "../../../structure/dto"
-import { identifyParts, linkMentions } from "../../../structure/identify"
+import { identifyParts, linkMentions, locatePlace, type Place } from "../../../structure/identify"
 
 export interface IdentifyTarget {
     entryId: string | null
@@ -47,12 +47,15 @@ const times = (count: number) => (count === 1 ? "1 vez" : `${count} vezes`)
 /** Botão da barra do texto. A análise corre em segundo plano: o mestre fecha a janela, continua escrevendo e volta depois. */
 export function IdentifyEntities({ campaignId, label, text, maxLength, target, pasted, onPasteDone, onMention, onApply }: Props) {
     const [id, setId] = useState<string | null>(null)
+    /** O texto que foi para a análise: as posições das citações são dele. */
+    const [analyzed, setAnalyzed] = useState("")
     const [open, setOpen] = useState(false)
     const { result, start } = useIdentifyEntities(campaignId, id)
     const parts = identifyParts(text, STRUCTURE_LIMITS.identify)
     const analyze = (part: string) => {
         onPasteDone()
         setOpen(true)
+        setAnalyzed(part)
         start.mutate({ text: part, entryId: target?.entryId ?? null }, { onSuccess: (data) => setId(data.id) })
     }
     const begin = () => {
@@ -87,6 +90,7 @@ export function IdentifyEntities({ campaignId, label, text, maxLength, target, p
                                 campaignId={campaignId}
                                 data={result.data}
                                 text={text}
+                                analyzed={analyzed}
                                 maxLength={maxLength}
                                 target={target}
                                 onMention={onMention}
@@ -128,9 +132,19 @@ export function IdentifyEntities({ campaignId, label, text, maxLength, target, p
     )
 }
 
+/** Uma decisão do mestre: o nome no texto todo ou, com mais de um registro possível, só uma citação dele. */
+interface Decision extends IdentifiedDto {
+    key: string
+    place?: Place
+    /** Nome do campo para leitores de tela. */
+    label: string
+}
+const decisionsOf = (row: IdentifiedDto): Decision[] =>
+    row.places?.length ? row.places.map((place, i, { length }) => ({ ...row, key: `${row.text}@${place.start}`, place, count: 1, label: length > 1 ? `${row.text}, citação ${i + 1} de ${length}` : row.text })) : [{ ...row, key: row.text, label: row.text }]
+
 const defaultOf = (row: IdentifiedDto) => row.chosen?.href ?? (row.options.length ? "" : SKIP)
 
-function Review({ campaignId, data, text, maxLength, target, onMention, onApply, onAgain, onDone }: { campaignId: string; data: IdentificationDto; text: string; maxLength: number; target?: IdentifyTarget; onMention: (mention: JournalMentionDto) => void; onApply: (text: string) => void; onAgain: () => void; onDone: () => void }) {
+function Review({ campaignId, data, text, analyzed, maxLength, target, onMention, onApply, onAgain, onDone }: { campaignId: string; data: IdentificationDto; text: string; analyzed: string; maxLength: number; target?: IdentifyTarget; onMention: (mention: JournalMentionDto) => void; onApply: (text: string) => void; onAgain: () => void; onDone: () => void }) {
     const { createQuietly } = useCampaignJournalActions(campaignId)
     const [picked, setPicked] = useState<Record<string, string>>({})
     /** Registros já criados aqui: se algo falhar no meio, tentar de novo não cria outra vez. */
@@ -138,27 +152,34 @@ function Review({ campaignId, data, text, maxLength, target, onMention, onApply,
     const [skipped, setSkipped] = useState<ReadonlySet<string>>(new Set())
     const [error, setError] = useState<string | null>(null)
     const [applying, setApplying] = useState(false)
-    const optionsOf = (row: IdentifiedDto) => (created[row.text] ? [created[row.text]!, ...row.options] : row.options)
-    const valueOf = (row: IdentifiedDto) => picked[row.text] ?? defaultOf(row)
+    const optionsOf = (row: Decision) => (created[row.key] ? [created[row.key]!, ...row.options] : row.options)
+    const valueOf = (row: Decision) => picked[row.key] ?? defaultOf(row)
     const relations = target ? data.relations.filter((row) => !target.related.includes(row.entryId)) : []
-    const wanted = data.mentions.filter((row) => ![SKIP, ""].includes(valueOf(row)))
+    const rows = data.mentions.flatMap(decisionsOf)
+    const wanted = rows.filter((row) => ![SKIP, ""].includes(valueOf(row)))
     const related = relations.filter((row) => !skipped.has(row.entryId))
     const running = data.state === "running"
 
     const apply = async () => {
         setError(null)
         // O id de um registro novo tem sempre o mesmo tamanho: dá para saber antes de criar se o texto comporta os links.
-        const planned = wanted.map((row) => ({ text: row.text, href: newKind(valueOf(row)) ? entryLink(newKind(valueOf(row))!, "0".repeat(24)) : valueOf(row) }))
+        // Citação decidida sozinha só entra se continua no lugar: o texto pode ter mudado desde a análise.
+        const placed = wanted.flatMap((row): (Decision & { at?: number })[] => {
+            if (!row.place) return [row]
+            const at = locatePlace(text, analyzed, row.text, row.place)
+            return at === null ? [] : [{ ...row, at }]
+        })
+        const planned = placed.map((row) => ({ text: row.text, at: row.at, href: newKind(valueOf(row)) ? entryLink(newKind(valueOf(row))!, "0".repeat(24)) : valueOf(row) }))
         if (linkMentions(text, planned).text.length > maxLength) return setError("Com os links, o texto passa do tamanho permitido. Escolha menos nomes.")
         setApplying(true)
-        const picks: { text: string; href: string }[] = []
+        const picks: { text: string; href: string; at?: number }[] = []
         const names = new Map<string, string>()
         try {
-            for (const row of wanted) {
+            for (const row of placed) {
                 const value = valueOf(row)
                 const kind = newKind(value)
                 if (!kind) {
-                    picks.push({ text: row.text, href: value })
+                    picks.push({ text: row.text, at: row.at, href: value })
                     continue
                 }
                 // Duas grafias do mesmo nome novo apontam para um registro só.
@@ -171,16 +192,16 @@ function Review({ campaignId, data, text, maxLength, target, onMention, onApply,
                     onMention({ id: entry.id, kind, title: entry.title, status: null, portraitUrl: null })
                 }
                 const link = href
-                setCreated((now) => ({ ...now, [row.text]: { href: link, title: row.name, kind } }))
-                setPicked((now) => ({ ...now, [row.text]: link }))
-                picks.push({ text: row.text, href })
+                setCreated((now) => ({ ...now, [row.key]: { href: link, title: row.name, kind } }))
+                setPicked((now) => ({ ...now, [row.key]: link }))
+                picks.push({ text: row.text, at: row.at, href })
             }
         } catch {
             // O aviso já saiu pela própria ação.
             setApplying(false)
             return setError("Nem todos os registros foram criados. O texto não mudou: aplique de novo para continuar de onde parou.")
         }
-        for (const row of wanted) {
+        for (const row of placed) {
             const option = optionsOf(row).find((other) => other.href === valueOf(row))
             const link = option && parseJournalLink(option.href)
             if (option && option.kind !== "catalog" && link && "entryId" in link) onMention({ id: link.entryId, kind: option.kind, title: option.title, status: null, portraitUrl: null })
@@ -191,13 +212,14 @@ function Review({ campaignId, data, text, maxLength, target, onMention, onApply,
         const done = [result.linked && `${result.linked === 1 ? "1 citação virou link" : `${result.linked} citações viraram links`}`, related.length && `${related.length === 1 ? "1 relação incluída" : `${related.length} relações incluídas`}`].filter(Boolean)
         if (done.length) toast.success(`${done.join(" e ")}. Falta salvar.`)
         if (wanted.length && !result.linked) toast.info("O texto mudou desde a análise e esses nomes não estão mais nele.")
+        else if (placed.length < wanted.length) toast.info("O texto mudou desde a análise: parte das citações escolhidas ficou como texto.")
         onDone()
     }
 
     const groups = [
-        { title: "Mais de um registro com este nome", rows: data.mentions.filter((row) => row.options.length > 0 && !row.chosen) },
-        { title: "Já existem na campanha ou no catálogo", rows: data.mentions.filter((row) => row.chosen) },
-        { title: "Ainda não existem", rows: data.mentions.filter((row) => !row.options.length) },
+        { title: "Mais de um registro com este nome", rows: rows.filter((row) => row.options.length > 0 && !row.chosen) },
+        { title: "Já existem na campanha ou no catálogo", rows: rows.filter((row) => row.chosen) },
+        { title: "Ainda não existem", rows: rows.filter((row) => !row.options.length) },
     ].filter((group) => group.rows.length > 0)
     return (
         <>
@@ -221,16 +243,23 @@ function Review({ campaignId, data, text, maxLength, target, onMention, onApply,
                         <h4 className="text-xs font-semibold text-white/80">{group.title}</h4>
                         <ul className="space-y-2">
                             {group.rows.map((row) => (
-                                <li key={row.text} className="grid items-center gap-2 rounded-lg border border-white/10 p-2 sm:grid-cols-2">
+                                <li key={row.key} className="grid items-center gap-2 rounded-lg border border-white/10 p-2 sm:grid-cols-2">
                                     <span className="min-w-0 text-sm">
                                         <span className="block break-words text-white">{row.text}</span>
+                                        {row.place && (
+                                            <span className="block break-words text-xs text-white/70">
+                                                …{row.place.before}
+                                                <mark className="rounded bg-primary/30 px-0.5 text-white">{row.text}</mark>
+                                                {row.place.after}…
+                                            </span>
+                                        )}
                                         <span className="text-xs text-white/50">
                                             {kindLabel(row.kind)} · {times(row.count)}
                                             {row.name !== row.text && ` · ${row.name}`}
                                         </span>
                                     </span>
-                                    <Select value={valueOf(row)} onValueChange={(value) => setPicked((now) => ({ ...now, [row.text]: value }))}>
-                                        <SelectTrigger aria-label={`O que fazer com ${row.text}`} className={cn(valueOf(row) === "" && "border-amber-400/50")}>
+                                    <Select value={valueOf(row)} onValueChange={(value) => setPicked((now) => ({ ...now, [row.key]: value }))}>
+                                        <SelectTrigger aria-label={`O que fazer com ${row.label}`} className={cn(valueOf(row) === "" && "border-amber-400/50")}>
                                             <SelectValue placeholder="Escolha quem é" />
                                         </SelectTrigger>
                                         <SelectContent>

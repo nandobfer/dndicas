@@ -37,7 +37,7 @@ const item = (id: string, kind: StructureItemDto["kind"], title: string, content
     id, kind, section: null, content: { ...emptyContent(title), ...content }, original: null, update: null, news: false, alerts: [], status: "pending", locked: false, target: "new", options: [], entryId: null, ...over,
 })
 const run = (over: Partial<StructureRunDto> = {}): StructureRunDto => ({
-    revision: 7, state: "ready", failure: null, config: { materials: [BOOK], idea: "", houseRules: "", freedom: "balanced", levels: null, chapters: null }, progress: { stage: "check", done: 1, total: 1 }, redoing: null, gaps: [], trimmed: 0, contradictions: [], outdated: 0, cost: { usd: 0.4, calls: 6 }, finishedAt: "2026-12-20T12:00:00Z", reviewedAt: null, ...over,
+    revision: 7, state: "ready", failure: null, config: { materials: [BOOK], idea: "", houseRules: "", freedom: "balanced", levels: null, chapters: null }, progress: { stage: "check", done: 1, total: 1 }, redoing: null, gaps: [], trimmed: 0, contradictions: [], outdated: 0, cost: { usd: 0.4, calls: 6 }, round: { usd: 0.1, calls: 2, stages: { cast: { usd: 0.1, calls: 1 }, outline: { usd: null, calls: 1 } } }, finishedAt: "2026-12-20T12:00:00Z", reviewedAt: null, ...over,
 })
 
 let server: StructureDto
@@ -142,6 +142,18 @@ describe("configurar", () => {
 })
 
 describe("andamento", () => {
+    it("mostra o gasto da rodada, o de cada etapa e o da campanha, sem misturar", async () => {
+        server = { ...server, run: run({ state: "running", progress: { stage: "outline", done: 0, total: 1 } }) }
+        show()
+        const box = within(await screen.findByTestId("structure-progress"))
+        expect(box.getByText(/Gasto nesta rodada: .*0,10.*Na campanha toda: .*0,40/)).toBeTruthy()
+        const stages = within(box.getByRole("list", { name: "Gasto por etapa nesta rodada" })).getAllByRole("listitem").map((row) => row.textContent)
+        expect(stages).toHaveLength(2)
+        expect(stages[0]).toMatch(/^Montando o elenco: .*0,10/)
+        expect(stages[1]).toMatch(/^Organizando os capítulos: /)
+        expect(stages[1]).not.toMatch(/0,/)
+    })
+
     it("falha guarda o que ficou pronto e tenta só o que faltou", async () => {
         server = { ...server, run: run({ state: "failed", failure: "O serviço de IA falhou." }) }
         show()

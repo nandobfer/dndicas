@@ -31,7 +31,25 @@ Cenário: um livro (o Duque Varn governa Ravena), uma nota do mestre (ele morreu
 - Em duas janelas, salvar logo depois da outra passava por cima dela sem que desse para ver o aviso.
 - A aba "Decisões" ficava cortada no celular.
 
+## Corrigido depois da revisão independente
+
+Coberto por testes automáticos, sem nova conferência no navegador:
+
+- Edição feita em outra janela no meio de uma aprovação entrava sem confirmação.
+- Texto grande demais criava a ficha vazia e travava as próximas aprovações. Agora é recusado antes de criar.
+- Aprovação interrompida não deixava auditoria do que já tinha entrado.
+- Aprovar o destino de uma alternativa mudava um marco que já tinha acontecido.
+- Atualização que exigia um marco novo perdia a dependência.
+- Homônimo criado depois não derrubava o vínculo automático.
+- Link da história podia apontar para outra pessoa do elenco.
+- No modo Fiel, uma invenção com citação sem relação passava como "Do material".
+- Duas pessoas de mesmo nome no mesmo texto recebiam o mesmo link.
+- Concluir a revisão só com a história não guardava o plano original.
+- O gasto de rodadas anteriores aparecia como se fosse da etapa atual.
+
 ## Falta conferir
+
+- Se a conferência do modo Fiel acerta com um modelo real: ela é outra leitura da IA, testada aqui só com respostas prontas.
 
 - **Qualidade do texto, tempo e custo com um modelo real.** Pede autorização, por ser cobrado. Antes, ligue o "Estruturador de campanhas"
   em Integrações › Agentes e escolha um modelo de contexto longo.

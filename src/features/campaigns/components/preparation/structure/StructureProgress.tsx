@@ -8,7 +8,23 @@ import { STRUCTURE_STAGE_LABELS, STRUCTURE_STAGES } from "../../../structure/con
 import type { StructureRunDto } from "../../../structure/dto"
 import { costText, ProgressBar } from "../materials/materials-ui"
 
-const spent = ({ cost }: StructureRunDto) => (cost.calls ? `Gasto até agora: ${costText(cost.usd)}` : null)
+/** O gasto de agora separado do que a campanha já tinha gasto em rodadas anteriores. */
+const spent = ({ cost, round }: StructureRunDto) => (cost.calls ? `Gasto nesta rodada: ${costText(round.usd)}.${cost.calls > round.calls ? ` Na campanha toda: ${costText(cost.usd)}.` : ""}` : null)
+
+/** Quanto custou cada etapa da rodada. O que foi reaproveitado não é cobrado e não aparece. */
+export function StageCosts({ run }: { run: StructureRunDto }) {
+    const paid = STRUCTURE_STAGES.flatMap((stage) => (run.round.stages[stage] ? [{ stage, usd: run.round.stages[stage].usd }] : []))
+    if (!paid.length) return null
+    return (
+        <ul aria-label="Gasto por etapa nesta rodada" className="flex flex-wrap gap-x-4 gap-y-1 text-xs text-white/60">
+            {paid.map(({ stage, usd }) => (
+                <li key={stage}>
+                    {STRUCTURE_STAGE_LABELS[stage]}: {costText(usd)}
+                </li>
+            ))}
+        </ul>
+    )
+}
 
 /** O que a IA está fazendo agora. Dá para sair e voltar. */
 export function StructureProgress({ run, title, editable, actions }: { run: StructureRunDto; title: string | null; editable: boolean; actions: StructureActions }) {
@@ -44,6 +60,7 @@ export function StructureProgress({ run, title, editable, actions }: { run: Stru
                     ))}
                 </ol>
             )}
+            <StageCosts run={run} />
         </section>
     )
 }
@@ -61,6 +78,9 @@ export function StructureStopped({ run, available, editable, actions }: { run: S
                     <RotateCcw aria-hidden /> {run.state === "canceled" ? "Continuar" : "Tentar de novo"}
                 </Button>
             )}
+            <div className="basis-full empty:hidden">
+                <StageCosts run={run} />
+            </div>
         </div>
     )
 }

@@ -1,26 +1,27 @@
 import { randomUUID } from "node:crypto"
 import mongoose from "mongoose"
+import type { z } from "zod"
 import { relevantRecords, resolveTarget, type WikiRecord } from "../../analysis/matching"
 import { nameKey } from "../../journal/aliases"
 import { entryLink } from "../../journal/links"
 import type { Contradiction, StructureDoc } from "../../models/structure"
 import type { PlanLevels } from "../../plan/schema"
-import { isSheet, STORY_SECTION_LABELS, STORY_SECTIONS, STRUCTURE_LIMITS as L, type SheetKind, type StructureKind } from "../../structure/constants"
+import { isSheet, STORY_SECTION_LABELS, STORY_SECTIONS, STRUCTURE_LIMITS as L, type SheetKind, type StructureKind, type StructureStage } from "../../structure/constants"
 import { matchDrafts, type StructureDraft } from "../../structure/merge"
-import { settleSegment, verifyQuote, type SourceFact } from "../../structure/provenance"
-import { expandRefs, pickRefs, refBook, type RefBook, type RefKind, type RefTarget } from "../../structure/refs"
-import { castOutput, foundationOutput, milestonesOutput, outlineOutput, readOutput, redoOutput, type AiChapter, type AiMilestone, type AiSegment, type AiSheet } from "../../structure/schema"
+import { evidenceOf, settleSegment, verifyQuote, type SourceFact } from "../../structure/provenance"
+import { expandRefs, pickRefs, plainRefs, refBook, type RefBook, type RefKind, type RefTarget } from "../../structure/refs"
+import { castOutput, foundationOutput, milestonesOutput, outlineOutput, readOutput, redoOutput, supportOutput, type AiChapter, type AiMilestone, type AiSegment, type AiSheet } from "../../structure/schema"
 import { effective, emptyContent, type Segment, type StructureContent, type StructureItem } from "../../structure/types"
 import { loadRecords } from "../analysis/records"
 import { sha256 } from "../materials/job"
 import { progress, runStage } from "./ai"
 import { decidedConflicts, loadBlocks, loadSources, slices, type Block } from "./blocks"
 import { StageError, type Job } from "./job"
-import { castInstructions, castPrompt, foundationInstructions, foundationPrompt, milestonesInstructions, milestonesPrompt, outlineInstructions, outlinePrompt, readInstructions, readPrompt, redoInstructions, redoPrompt, type Context, type FactRow, type RedoShape } from "./prompts"
+import { castInstructions, castPrompt, foundationInstructions, foundationPrompt, milestonesInstructions, milestonesPrompt, outlineInstructions, outlinePrompt, readInstructions, readPrompt, redoInstructions, redoPrompt, supportInstructions, supportPrompt, type Context, type FactRow, type RedoShape } from "./prompts"
 
 /** Etapas da estruturação (DND-128): dos materiais e da ideia até os rascunhos da proposta. Nada é gravado aqui. */
 
-type Fact = FactRow & SourceFact & { key: string }
+type Fact = FactRow & SourceFact & { key: string; /** Texto da fonte em volta da citação. */ evidence: string }
 export interface Generated {
     drafts: StructureDraft[]
     contradictions: Contradiction[]
@@ -32,6 +33,8 @@ export interface Generated {
 const FACTS = 120_000
 const SHARE = 45_000
 const CAST_GROUP = 10
+/** Trechos por conferência do modo Fiel. */
+const CLAIM_GROUP = 40
 const CHAPTER_GROUP = 3
 const SHEET_REFS = ["npc", "character", "faction", "location", "item", "quest"] as const satisfies readonly RefKind[]
 const size = (fact: FactRow) => fact.text.length + fact.name.length + fact.label.length + 20
@@ -78,11 +81,13 @@ const masterFacts = (text: string, label: string, from: number): Fact[] =>
     text
         .split(/\n\s*\n/)
         .flatMap((paragraph) => slices(paragraph.trim(), L.segment))
-        .map((piece, i) => ({ code: `M${from + i + 1}`, kind: "mestre", name: "", text: piece.text.trim(), label, key: nameKey(piece.text), origin: "master", sources: [] }))
+        .map((piece, i) => ({ code: `M${from + i + 1}`, kind: "mestre", name: "", text: piece.text.trim(), label, key: nameKey(piece.text), evidence: piece.text.trim(), origin: "master", sources: [] }))
 
 interface Reading {
     facts: Fact[]
-    byCode: ReadonlyMap<string, SourceFact>
+    byCode: ReadonlyMap<string, Fact>
+    /** Modo Fiel: trechos que a conferência achou nas fontes que citam. */
+    supported: Set<string>
     context: Context
     gaps: StructureDoc["gaps"]
     trimmed: number
@@ -106,7 +111,7 @@ async function read(job: Job): Promise<Reading> {
     const { kept, trimmed } = fitFacts(found, FACTS)
     const facts = [...own, ...found.flat().filter((fact) => kept.has(fact))].map((fact, i): Fact => (fact.code ? fact : { ...fact, code: `E${i - own.length + 1}` }))
     const reversed = contradictions.filter((row) => swapped.includes(row.id)).map((row) => ({ topic: row.topic, keep: row.dropped.text, drop: row.kept.text }))
-    return { facts, byCode: new Map(facts.map((fact) => [fact.code, fact])), context: { freedom: config.freedom, facts, decisions: [...reversed, ...conflicts] }, gaps, trimmed }
+    return { facts, byCode: new Map(facts.map((fact) => [fact.code, fact])), supported: new Set(), context: { freedom: config.freedom, facts, decisions: [...reversed, ...conflicts] }, gaps, trimmed }
 }
 
 /** Só entra o fato cuja citação foi encontrada no trecho de onde ele diz ter saído. */
@@ -115,7 +120,7 @@ export function factsOf(block: Block, rows: { kind: string; name: string; text: 
     return rows.flatMap((row) => {
         const passage = byCode.get(row.passage.trim().toUpperCase())
         const { origin, sources } = verifyQuote(passage, row.quote)
-        return origin === "ai" ? [] : [{ code: "", kind: row.kind, name: row.name, text: row.text, label: `${block.title}, ${passage!.label}${master ? " (nota do mestre)" : ""}`, key: nameKey(`${row.name} ${row.text}`), origin, sources }]
+        return origin === "ai" ? [] : [{ code: "", kind: row.kind, name: row.name, text: row.text, label: `${block.title}, ${passage!.label}${master ? " (nota do mestre)" : ""}`, key: nameKey(`${row.name} ${row.text}`), evidence: evidenceOf(passage!, sources[0]), origin, sources }]
     })
 }
 
@@ -133,6 +138,31 @@ function share({ facts, context }: Reading, codes: ReadonlySet<string>, names: r
     return { ...context, facts: facts.filter((fact) => kept.has(fact)) }
 }
 
+/** O que o trecho afirma e em que fatos se apoia, já com nomes no lugar dos códigos daquele pedido. */
+function claimOf({ byCode }: Reading, book: RefBook, row: AiSegment) {
+    const text = plainRefs(row.text, book)
+    const codes = row.invented ? [] : [...new Set(row.cites.map((code) => code.trim().toUpperCase()))].filter((code) => byCode.has(code))
+    return { key: JSON.stringify([text, codes]), text, codes }
+}
+/** No modo Fiel, citar um fato que existe não basta: o trecho precisa ter passado pela conferência. */
+const stands = (reading: Reading, book: RefBook, row: AiSegment) => reading.context.freedom !== "faithful" || reading.supported.has(claimOf(reading, book, row).key)
+
+const segmentsIn = (value: unknown): AiSegment[] => (Array.isArray(value) ? value.flatMap(segmentsIn) : value && typeof value === "object" ? ("cites" in value ? [value as AiSegment] : Object.values(value).flatMap(segmentsIn)) : [])
+
+/** Uma etapa de escrita. No modo Fiel, outro pedido confere cada trecho com o texto das fontes antes de alguém usar a resposta. */
+async function writeStage<T extends z.ZodType>(job: Job, reading: Reading, book: RefBook, stage: StructureStage, schema: T, request: { instructions: string; prompt: string }, also: (output: z.infer<T>) => AiSegment[] = () => []): Promise<z.infer<T>> {
+    const output = await runStage(job, stage, schema, request)
+    if (reading.context.freedom !== "faithful") return output
+    const claims = [...new Map([...segmentsIn(output), ...also(output)].map((row) => claimOf(reading, book, row)).map((claim) => [claim.key, claim])).values()].filter((claim) => claim.codes.length && claim.text && !reading.supported.has(claim.key))
+    for (let at = 0; at < claims.length; at += CLAIM_GROUP) {
+        const group = claims.slice(at, at + CLAIM_GROUP)
+        const sources = new Map(group.flatMap((claim) => claim.codes.map((code) => [code, reading.byCode.get(code)!.evidence] as const)))
+        const { supported } = await runStage(job, "check", supportOutput, { instructions: supportInstructions(), prompt: supportPrompt(sources, group) })
+        for (const n of supported) if (group[n - 1]) reading.supported.add(group[n - 1]!.key)
+    }
+    return output
+}
+
 /** Transforma a resposta em trechos com origem e links conferidos, e lembra se algum código não existia. */
 function writer(reading: Reading, book: RefBook) {
     let unknown = false
@@ -142,7 +172,7 @@ function writer(reading: Reading, book: RefBook) {
         if (lost.length) unknown = true
         const settled = settleSegment({ text, cites: row.cites, invented: row.invented }, reading.byCode)
         // No modo fiel, o que não tem fonte não entra, mesmo que a IA insista.
-        return !text || (faithful && settled.origin === "ai") ? [] : [settled]
+        return !text || (faithful && (settled.origin === "ai" || !stands(reading, book, row))) ? [] : [settled]
     }
     return {
         segment,
@@ -159,7 +189,7 @@ function writer(reading: Reading, book: RefBook) {
 }
 type Writer = ReturnType<typeof writer>
 
-const plain = (rows: readonly AiSegment[]) => rows.map((row) => row.text.replace(/\[\[[^\]|]*\|([^\]]*)\]\]/g, "$1").replace(/\[\[|\]\]/g, "")).join(" ")
+const plain = (reading: Reading, book: RefBook, rows: readonly AiSegment[]) => rows.flatMap((row) => (stands(reading, book, row) ? [plainRefs(row.text, book)] : [])).join(" ")
 export const newId = (kind: StructureKind) => (isSheet(kind) ? String(new mongoose.Types.ObjectId()) : randomUUID())
 const draftOf = (kind: StructureKind, content: StructureContent, over: Partial<StructureDraft> = {}): StructureDraft => ({ id: null, kind, section: null, content, alerts: [], target: isSheet(kind) ? "new" : null, options: [], ...over })
 
@@ -272,14 +302,15 @@ export async function generate(job: Job): Promise<Generated> {
     await progress(job, "foundation", 0, 1)
     const sheets = items.filter((item) => isSheet(item.kind))
     const existing = refBook([...sheets.map((item) => target(item.id, item.kind, item.machine.title)), ...related.map(fromRecord)])
-    const foundation = await runStage(job, "foundation", foundationOutput, { instructions: foundationInstructions(own, config.freedom), prompt: foundationPrompt(context, { idea: config.idea, rules: config.houseRules, levels: config.levels, book: existing }) })
+    const roleOf = (row: { role: string; facts: string[] }): AiSegment => ({ text: row.role, cites: row.facts, invented: false })
+    const foundation = await writeStage(job, reading, existing, "foundation", foundationOutput, { instructions: foundationInstructions(own, config.freedom), prompt: foundationPrompt(context, { idea: config.idea, rules: config.houseRules, levels: config.levels, book: existing }) }, (output) => output.cast.map(roleOf))
 
     // O elenco ganha identidade antes das fichas, para que todas possam citar todas.
     const cast = foundation.cast.filter((row) => config.freedom !== "faithful" || row.facts.some((code) => reading.byCode.has(code.trim().toUpperCase())))
     const claims = cast.map((row) => (row.is ? existing.get(row.is.replace(/^\[\[|\]\]$/g, ""))?.id : undefined) ?? null)
     const ids = reserve(items, cast.map((row, i) => draftOf(row.kind, emptyContent(row.name), { id: claims[i]! })))
     const settled = settleCast(cast.map((row, i) => ({ ...row, claimed: related.find((record) => (record.entry?.id ?? record.id) === claims[i])?.id ?? null })), records.filter((record) => !ids.includes(record.entry?.id ?? "")))
-    const members = cast.map((row, i): Member => ({ ...row, id: ids[i]!, facts: new Set(row.facts.map((code) => code.trim().toUpperCase())), ...settled[i]! }))
+    const members = cast.map((row, i): Member => ({ ...row, role: plain(reading, existing, [roleOf(row)]), id: ids[i]!, facts: new Set(row.facts.map((code) => code.trim().toUpperCase())), ...settled[i]! }))
     const joined = new Set(members.flatMap((member) => (member.target?.startsWith("entry:") ? [member.target.slice(6)] : [])))
     const people = [
         ...members.map((member) => target(member.id, member.kind, member.name)),
@@ -288,7 +319,7 @@ export async function generate(job: Job): Promise<Generated> {
     ]
     const roles = new Map(members.map((member) => [member.id, member.role]))
     const roster = refBook(people)
-    const story = [...STORY_SECTIONS.map((section) => `${STORY_SECTION_LABELS[section]}: ${plain(foundation.story[section])}`), ...foundation.endings.map((ending) => `Desfecho possível — ${ending.title}: ${plain(ending.text)}`)].join("\n").slice(0, 16_000)
+    const story = [...STORY_SECTIONS.map((section) => `${STORY_SECTION_LABELS[section]}: ${plain(reading, existing, foundation.story[section])}`), ...foundation.endings.map((ending) => `Desfecho possível — ${ending.title}: ${plain(reading, existing, ending.text)}`)].join("\n").slice(0, 16_000)
 
     const drafts: StructureDraft[] = []
     const push = (kind: StructureKind, build: (write: Writer) => StructureContent, over: Partial<StructureDraft>, book: RefBook) => {
@@ -296,8 +327,9 @@ export async function generate(job: Job): Promise<Generated> {
         const content = build(write)
         drafts.push(draftOf(kind, content, { ...over, alerts: write.alerts() }))
     }
-    STORY_SECTIONS.forEach((section, order) => push("story", (write) => ({ ...emptyContent(STORY_SECTION_LABELS[section], order), segments: write.segments(foundation.story[section]) }), { section }, roster))
-    foundation.endings.forEach((ending, order) => push("ending", (write) => ({ ...emptyContent(ending.title, order), segments: write.segments(ending.text) }), { id: null }, roster))
+    // Cada resposta é lida com os códigos do pedido dela: aqui os do que já existia, e não os do elenco novo.
+    STORY_SECTIONS.forEach((section, order) => push("story", (write) => ({ ...emptyContent(STORY_SECTION_LABELS[section], order), segments: write.segments(foundation.story[section]) }), { section }, existing))
+    foundation.endings.forEach((ending, order) => push("ending", (write) => ({ ...emptyContent(ending.title, order), segments: write.segments(ending.text) }), { id: null }, existing))
     // Parte da história ou desfecho sem nada aproveitável não ocupa lugar na revisão.
     const told = drafts.filter((draft) => draft.content.segments.length)
     drafts.splice(0, drafts.length, ...told)
@@ -307,7 +339,7 @@ export async function generate(job: Job): Promise<Generated> {
     if (groups.length) await progress(job, "cast", 0, groups.length)
     const answers = await lanes(groups, settings.concurrency, async (group) => {
         const facts = share(reading, new Set(group.flatMap((member) => [...member.facts])), group.flatMap((member) => [member.name, ...member.aliases]))
-        const output = await runStage(job, "cast", castOutput, { instructions: castInstructions(own, config.freedom), prompt: castPrompt(facts, { story, wanted: group.map((member) => roster.codeOf(member.id)!), book: roster, roles }) })
+        const output = await writeStage(job, reading, roster, "cast", castOutput, { instructions: castInstructions(own, config.freedom), prompt: castPrompt(facts, { story, wanted: group.map((member) => roster.codeOf(member.id)!), book: roster, roles }) })
         await progress(job, "cast", ++done, groups.length)
         return output.sheets
     })
@@ -329,7 +361,7 @@ export async function generate(job: Job): Promise<Generated> {
     const route = items.filter((item) => ["arc", "chapter", "milestone"].includes(item.kind)).map((item) => target(item.id, item.kind, item.machine.title))
     const book = refBook([...people, ...route])
     const listed = (kinds: StructureKind[]) => book.rows.filter((row) => kinds.includes(row.target.kind as StructureKind)).map((row) => `${row.code} | ${row.target.title}`).join("\n")
-    const outline = await runStage(job, "outline", outlineOutput, {
+    const outline = await writeStage(job, reading, book, "outline", outlineOutput, {
         instructions: outlineInstructions(own, config.freedom),
         prompt: outlinePrompt(context, { story, book: roster, roles, levels: config.levels, chapters: config.chapters, existing: listed(["arc", "chapter"]) }),
     })
@@ -358,10 +390,10 @@ export async function generate(job: Job): Promise<Generated> {
         const stage = refBook([...people, ...chapters.map((chapter) => target(chapter.id, "chapter", chapter.title)), ...milestones.map((milestone) => target(milestone.id, "milestone", milestone.title)), ...route.filter((row) => row.kind === "milestone")])
         const present = new Set(group.flatMap((chapter) => pickRefs(chapter.involved, roster, SHEET_REFS).ids))
         const facts = share(reading, new Set(group.flatMap((chapter) => chapter.text.flatMap((row) => row.cites.map((code) => code.trim().toUpperCase())))), members.filter((member) => present.has(member.id)).map((member) => member.name), (fact) => fact.kind === "event" || fact.kind === "quest")
-        const { milestones: rows } = await runStage(job, "milestones", milestonesOutput, {
+        const { milestones: rows } = await writeStage(job, reading, stage, "milestones", milestonesOutput, {
             instructions: milestonesInstructions(own, config.freedom),
             prompt: milestonesPrompt(facts, {
-                story: `${story}\n\nCapítulos:\n${chapters.map((chapter) => `${stage.codeOf(chapter.id)} ${chapter.title}: ${plain(chapter.text)}`).join("\n")}`.slice(0, 30_000),
+                story: `${story}\n\nCapítulos:\n${chapters.map((chapter) => `${stage.codeOf(chapter.id)} ${chapter.title}: ${plain(reading, book, chapter.text)}`).join("\n")}`.slice(0, 30_000),
                 book: stage,
                 roles,
                 wanted: group.map((chapter) => stage.codeOf(chapter.id)!),
@@ -422,14 +454,14 @@ export async function regenerate(job: Job, item: StructureItem, all: readonly St
     const content = await (async (): Promise<StructureContent> => {
         switch (shape) {
             case "story":
-                return { ...item.machine, segments: write.segments((await runStage(job, stage, redoOutput.story, request)).text) }
+                return { ...item.machine, segments: write.segments((await writeStage(job, reading, book, stage, redoOutput.story, request)).text) }
             case "ending":
             case "arc":
-                return titled(await runStage(job, stage, redoOutput[shape], request))
+                return titled(await writeStage(job, reading, book, stage, redoOutput[shape], request))
             case "chapter":
-                return chapterContent(write, await runStage(job, stage, redoOutput.chapter, request), item.machine.order, config.levels, resolver(book, ["arc"], new Map()))
+                return chapterContent(write, await writeStage(job, reading, book, stage, redoOutput.chapter, request), item.machine.order, config.levels, resolver(book, ["arc"], new Map()))
             case "milestone": {
-                const row = await runStage(job, stage, redoOutput.milestone, request)
+                const row = await writeStage(job, reading, book, stage, redoOutput.milestone, request)
                 const position = new Map(alive.filter((other) => other.kind === "chapter").map((other) => [other.id, effective(other).order]))
                 const place = (other: StructureItem) => (position.get(effective(other).parent ?? "") ?? 0) * 1000 + effective(other).order
                 const earlier = new Set(alive.filter((other) => other.kind === "milestone" && place(other) < place(item)).map((other) => other.id))
@@ -443,7 +475,7 @@ export async function regenerate(job: Job, item: StructureItem, all: readonly St
                 })
             }
             case "sheet": {
-                const row = await runStage(job, stage, redoOutput.sheet, request)
+                const row = await writeStage(job, reading, book, stage, redoOutput.sheet, request)
                 return sheetContent(write, row.title, row.aliases, item.machine.order, item.kind as SheetKind, row, item.id)
             }
         }

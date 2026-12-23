@@ -1,4 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from "vitest"
+import mongoose from "mongoose"
+import AuditLog from "@/core/database/audit-log"
 import { CampaignModel } from "@/features/campaigns/models"
 import { JournalEntries } from "@/features/campaigns/models/journal"
 import { CampaignPlans, CampaignPlanVersions } from "@/features/campaigns/models/plan"
@@ -11,9 +13,10 @@ import { sweepStructures } from "@/features/campaigns/server/structure/worker"
 import type { IdentificationDto, StructureDto, StructureEstimateDto } from "@/features/campaigns/structure/dto"
 import { previewApproval } from "@/features/campaigns/structure/preview"
 import type { StructureItem } from "@/features/campaigns/structure/types"
+import { AiConsumption } from "@/lib/db/models/AiConsumption"
 import { audit, publish, state, U } from "../world/mocks"
 import { addEntry, addNpc, caller, editEntry, journal, publishEntry, read, setupWorld, world, type Handler } from "../world/fixture"
-import { addMaterial, addVersion, ai, BOOK, calls, code, NOTE, part, promptsOf, resetStructurer, story } from "./mocks"
+import { addMaterial, addVersion, ai, BOOK, calls, claimsOf, code, NOTE, part, promptsOf, resetStructurer, story } from "./mocks"
 
 vi.mock("@/lib/db", async () => (await import("../world/mocks")).db)
 vi.mock("@/core/database/db", async () => (await import("../world/mocks")).coreDb)
@@ -30,7 +33,7 @@ beforeEach(async () => {
     resetStructurer()
     holdStructureWorker(true)
     // O banco é o mesmo do arquivo inteiro: uma rodada parada de outro caso não pode voltar aqui.
-    await Promise.all([structures().deleteMany({}), structureItems().deleteMany({}), identifications().deleteMany({})])
+    await Promise.all([structures().deleteMany({}), structureItems().deleteMany({}), identifications().deleteMany({}), AuditLog.deleteMany({}), AiConsumption.deleteMany({})])
 })
 
 const api = caller("structure", structureRoute as unknown as Handler)
@@ -56,8 +59,7 @@ const asItems = (dto: StructureDto) => dto.items.map(({ content, ...row }) => ({
 const approve = async (titles: string[] | "all", status = 200) => {
     const dto = await load()
     const ids = titles === "all" ? dto.items.filter((row) => row.status === "pending").map((row) => row.id) : titles.map((title) => item(dto, title).id)
-    const updates = dto.items.filter((row) => ids.includes(row.id) && row.status === "approved" && row.update).map((row) => row.id)
-    return post("approve", dto.run!.revision, { ids, expected: [...previewApproval(ids, asItems(dto)).ids, ...updates] }, status)
+    return post("approve", dto.run!.revision, { ids, expected: previewApproval(ids, asItems(dto)).ids }, status)
 }
 const library = async () => ({ book: await addMaterial(world.id, "Livro de Ravena", BOOK), note: await addMaterial(world.id, "Minhas notas", NOTE, { category: "notes" }) })
 const entry = (id: string) => JournalEntries.findById(id).lean()
@@ -147,6 +149,50 @@ describe("da fonte à proposta", () => {
         expect(segments.length).toBeGreaterThan(0)
         expect(segments.every((segment) => segment.origin !== "ai")).toBe(true)
         expect(dto.items.some((row) => row.content.title === "Mira")).toBe(false)
+    })
+
+    it("no modo Fiel, uma invenção com citação que existe mas não a sustenta fica de fora", async () => {
+        const { book, note } = await library()
+        const base = story.foundation!
+        ai.answers.foundation = (prompt) => {
+            const answer = base(prompt) as { story: { context: unknown[] }; cast: { role: string }[] }
+            // A ponte existe na fonte; o dragão, não. A IA jura que não inventou.
+            answer.story.context.push(part("Um dragão dorme sob a cidade.", [code(prompt, "A ponte de Ravena caiu")]))
+            answer.cast[2]!.role = "Covil do dragão"
+            return answer
+        }
+        ai.answers.check = (prompt) => ({ supported: claimsOf(prompt).filter((row) => !row.text.includes("dragão")).map((row) => row.n) })
+        const dto = await run({ materials: [book, note], freedom: "faithful" })
+        expect(item(dto, "Contexto").content.segments.map((row) => row.text)).toEqual(["A ponte caiu."])
+        expect(JSON.stringify(dto.items)).not.toContain("dragão")
+        // A conferência lê o texto do livro, e as etapas seguintes não recebem a invenção como história.
+        expect(promptsOf("check")[0]).toContain("O Duque Varn governa Ravena com mão de ferro. A ponte de Ravena caiu na guerra.")
+        expect([...promptsOf("cast"), ...promptsOf("outline"), ...promptsOf("milestones")].join("")).not.toContain("dragão")
+        // Refazer um item passa pela mesma conferência.
+        ai.answers.redo = (prompt) => ({ text: [part("Um dragão acorda.", [code(prompt, "A ponte de Ravena caiu")]), part("A ponte ruiu.", [code(prompt, "A ponte de Ravena caiu")])] })
+        await post(`items/${item(dto, "Contexto").id}/redo`, dto.run!.revision, { guidance: "" }, 202)
+        await work()
+        expect(item(await load(), "Contexto").content.segments.map((row) => row.text)).toEqual(["A ponte ruiu."])
+    })
+
+    it("um código citado na história aponta para quem ele era naquele pedido, mesmo com o elenco em outra ordem", async () => {
+        const old = await addEntry({ title: "Duque Varn", body: "O senhor." })
+        const { book, note } = await library()
+        const base = story.foundation!
+        ai.answers.foundation = (prompt) => {
+            const answer = base(prompt) as { story: { conflict: unknown[] }; cast: unknown[]; endings: { text: unknown[] }[] }
+            const duke = code(prompt, "| NPC | Duque Varn")
+            expect(duke).toBe("N1")
+            answer.story.conflict = [part(`[[${duke}|o duque]] volta.`, [], true)]
+            answer.endings[0]!.text = [part(`[[${duke}]] descansa.`, [], true)]
+            // Uma NPC nova na frente: na lista seguinte, N1 passa a ser ela.
+            answer.cast = [{ is: null, kind: "npc", name: "Zilda", aliases: [], role: "Bruxa", facts: [] }, ...answer.cast.slice(1)]
+            return answer
+        }
+        const dto = await run({ materials: [book, note] })
+        expect(dto.items.find((row) => row.section === "conflict")!.content.segments[0]!.text).toBe(`[o duque](#diario:npc:${old.id}) volta.`)
+        expect(item(dto, "A paz").content.segments[0]!.text).toBe(`[Duque Varn](#diario:npc:${old.id}) descansa.`)
+        expect(promptsOf("cast")[0]).toContain("o duque volta.")
     })
 
     it("texto do material que dá ordens continua sendo só texto", async () => {
@@ -340,6 +386,201 @@ describe("aprovação", () => {
     })
 })
 
+describe("aprovação confirmada", () => {
+    const interrupt = async (when: (depois: { step?: string }) => boolean, then: (options: object) => unknown) => {
+        const create = AuditLog.create.bind(AuditLog)
+        let done = false
+        return vi.spyOn(AuditLog, "create").mockImplementation((async (rows: { details: { depois: { step?: string } } }[], options: object) => {
+            const saved = await create(rows as never, options as never)
+            if (!done && when(rows[0]!.details.depois)) {
+                done = true
+                await then(options)
+            }
+            return saved
+        }) as never)
+    }
+    const trail = async () => (await AuditLog.find({ collectionName: "EstruturaCampanha" }).lean()).map((row) => (row.details as { depois: Record<string, unknown> }).depois)
+
+    it("mudança num item entre as etapas: a versão não confirmada não entra, e o que já entrou fica auditado", async () => {
+        const { book, note } = await library()
+        const dto = await run({ materials: [book, note] })
+        const bridge = item(dto, "A ponte").id
+        // Outra aba edita o marco ainda pendente enquanto as fichas são criadas.
+        const spy = await interrupt(({ step }) => step === "fichas", () => structureItems().updateOne({ _id: bridge }, { $set: { edit: { title: "Outro marco" } } }))
+        const reply = await approve(["A ponte"], 409)
+        spy.mockRestore()
+        expect(reply.code).toBe("REVISION_CONFLICT")
+        const after = await load()
+        expect(item(after, "Outro marco").status).toBe("pending")
+        expect(item(after, "Ravena").status).toBe("approved")
+        expect((await CampaignPlans.findOne({ campaignId: world.id }).lean())?.nodes ?? []).toEqual([])
+        const steps = await trail()
+        expect(steps).toContainEqual(expect.objectContaining({ action: "aprovar", step: "fichas", items: 2, operation: expect.any(String) }))
+        expect(steps.some((row) => row.step === "plano")).toBe(false)
+        // Confirmando a versão nova, ela entra.
+        await approve(["Outro marco"])
+        expect((await CampaignPlans.findOne({ campaignId: world.id }).lean())!.nodes.map((node) => node.title)).toContain("Outro marco")
+    })
+
+    it("cada etapa que valeu tem a sua auditoria, sem nomes", async () => {
+        const { book, note } = await library()
+        await run({ materials: [book, note] })
+        await approve("all")
+        const steps = (await trail()).filter((row) => row.action === "aprovar" || row.action === "completar-fichas")
+        expect(steps.map((row) => row.step ?? row.action)).toEqual(["fichas", "completar-fichas", "plano"])
+        expect(new Set(steps.map((row) => row.operation)).size).toBe(1)
+        expect(JSON.stringify(await trail())).not.toMatch(/Ravena|Mira|Varn/)
+    })
+
+    it("ficha com texto maior que o diário é recusada antes de criar qualquer coisa e continua editável", async () => {
+        const { book, note } = await library()
+        const dto = await run({ materials: [book, note] })
+        const mira = item(dto, "Mira").id
+        await command({ type: "edit", id: mira, changes: { segments: Array.from({ length: 7 }, (_, i) => `${i} ${"a".repeat(2990)}`) } })
+        expect((await approve(["Mira"], 400)).error).toContain("Mira")
+        expect(await JournalEntries.countDocuments({ campaignId: world.id })).toBe(0)
+        expect(item(await load(), "Mira").status).toBe("pending")
+        // Um item que não depende dela segue normalmente.
+        await approve(["Ravena"])
+        await command({ type: "edit", id: mira, changes: { segments: ["Curta."] } })
+        await approve(["Mira"])
+        expect((await entry(mira))!.draft.body).toBe("Curta.")
+    })
+
+    it("ficha que deixou de caber depois de criada volta para a revisão sem segurar as outras", async () => {
+        const { book, note } = await library()
+        const dto = await run({ materials: [book, note] })
+        await approve(["Mira", "Ravena"])
+        const mira = item(dto, "Mira").id
+        await JournalEntries.updateOne({ _id: mira }, { $set: { "draft.body": "x".repeat(19_999) } })
+        await structureItems().updateOne({ _id: mira }, { $set: { "applied.linked": false, updatedAt: 0 } })
+        await approve(["Duque Varn"])
+        const after = await load()
+        expect(item(after, "Duque Varn").status).toBe("approved")
+        expect(item(after, "Mira").status).toBe("pending")
+        // Depois que o mestre abre espaço, aprovar de novo completa a mesma entrada.
+        await JournalEntries.updateOne({ _id: mira }, { $set: { "draft.body": "" } })
+        await approve(["Mira"])
+        expect((await entry(mira))!.draft.body).toContain("Sobrinha de")
+        expect(await JournalEntries.countDocuments({ campaignId: world.id })).toBe(3)
+    })
+
+    it("se a ficha deixa de caber no meio da aprovação, o marco que a cita espera por ela", async () => {
+        const { book, note } = await library()
+        const dto = await run({ materials: [book, note] })
+        const mira = item(dto, "Mira").id
+        const spy = await interrupt(({ step }) => step === "fichas", (options) => JournalEntries.updateOne({ _id: mira }, { $set: { "draft.body": "x".repeat(19_999) } }, options))
+        await approve(["A ponte"], 400)
+        spy.mockRestore()
+        const after = await load()
+        expect([item(after, "Mira").status, item(after, "A ponte").status]).toEqual(["pending", "pending"])
+        await JournalEntries.updateOne({ _id: mira }, { $set: { "draft.body": "" } })
+        await approve(["A ponte"])
+        const stored = (await CampaignPlans.findOne({ campaignId: world.id }).lean())!
+        expect(JSON.stringify(stored.nodes.find((node) => node.title === "Chegada"))).toContain(mira)
+    })
+
+    it("aprovar o destino depois não muda a alternativa de um marco que já aconteceu", async () => {
+        const { book, note } = await library()
+        const dto = await run({ materials: [book, note] })
+        await approve(["A ponte"])
+        const bridge = item(dto, "A ponte").id
+        await CampaignPlans.updateOne({ campaignId: world.id, "nodes.id": bridge }, { $set: { "nodes.$.entryId": new mongoose.Types.ObjectId() } })
+        const node = async () => (await CampaignPlans.findOne({ campaignId: world.id }).lean())!.nodes.find((row) => row.id === bridge)
+        const before = await node()
+        await approve(["O túmulo"])
+        expect(await node()).toEqual(before)
+        expect((await CampaignPlans.findOne({ campaignId: world.id }).lean())!.nodes.map((row) => row.title)).toContain("O túmulo")
+    })
+
+    it("atualização que exige um marco novo o leva junto, em vez de perder a dependência", async () => {
+        const { book, note } = await library()
+        const dto = await run({ materials: [book, note] })
+        await approve("all")
+        const base = story.milestones!
+        ai.answers.milestones = (prompt) => {
+            const { milestones } = base(prompt) as { milestones: { title: string; requires: string[] }[] }
+            const fresh = { ...milestones[0]!, title: "O vigia", choices: [], consequences: [] }
+            return { milestones: [milestones[0]!, fresh, { ...milestones[1]!, requires: ["A ponte", "O vigia"] }] }
+        }
+        const changed = await run({ materials: [book, note], idea: "Há um vigia." })
+        const tomb = item(changed, "O túmulo")
+        expect(tomb.update).toMatchObject({ requires: [item(dto, "A ponte").id, item(changed, "O vigia").id] })
+        expect(previewApproval([tomb.id], asItems(changed)).added).toEqual([item(changed, "O vigia").id])
+        await approve(["O túmulo"])
+        const stored = (await CampaignPlans.findOne({ campaignId: world.id }).lean())!
+        expect(stored.nodes.find((node) => node.id === tomb.id)!.requires).toMatchObject([{ nodeIds: [item(dto, "A ponte").id, item(changed, "O vigia").id] }])
+    })
+
+    it("homônimo que surge depois derruba o vínculo automático, mas não a escolha do mestre", async () => {
+        const first = await addEntry({ title: "Mira", body: "A guia." })
+        const { book, note } = await library()
+        const dto = await run({ materials: [book, note] })
+        const mira = item(dto, "Mira")
+        expect(mira.target).toBe(`entry:${first.id}`)
+        await addEntry({ title: "Mira", body: "A capitã." })
+        const later = item(await load(), "Mira")
+        expect(later.target).toBeNull()
+        expect(later.options).toHaveLength(2)
+        await post("approve", (await load()).run!.revision, { ids: [mira.id], expected: [mira.id] }, 409)
+        expect((await entry(first.id))!.draft.body).toBe("A guia.")
+        await command({ type: "target", id: mira.id, target: `entry:${first.id}` })
+        await addEntry({ title: "Mira", body: "Outra ainda." })
+        expect(item(await load(), "Mira").target).toBe(`entry:${first.id}`)
+    })
+
+    it("plano só com a história também guarda o original ao concluir", async () => {
+        const { book, note } = await library()
+        await run({ materials: [book, note] })
+        await approve(["Sinopse"])
+        await post("finish", (await load()).run!.revision)
+        const doc = (await CampaignPlans.findOne({ campaignId: world.id }).lean())!
+        expect(doc.nodes).toEqual([])
+        expect(doc.originalVersion).toEqual(expect.any(Number))
+        expect((await CampaignPlanVersions.findOne({ campaignId: world.id, version: doc.originalVersion }).lean())!).toMatchObject({ kind: "original" })
+    })
+})
+
+describe("gasto", () => {
+    /** O que a biblioteca grava a cada chamada: a chave pedida e o preço. */
+    const bill = async (usd: number | null) => {
+        const rows = ai.generate.mock.calls.map(([call]) => ({ origin: call.consumption.origin, subject: call.consumption.subject, dedupKey: call.consumptionKey, costUsd: usd, createdAt: new Date() }))
+        ai.generate.mockClear()
+        await AiConsumption.collection.insertMany(rows)
+    }
+    it("separa a rodada e cada etapa dela do total da campanha", async () => {
+        const { book, note } = await library()
+        await run({ materials: [book, note] })
+        await bill(1)
+        const first = (await load()).run!
+        expect(first.cost).toEqual({ usd: 6, calls: 6 })
+        expect(first.round).toEqual({ usd: 6, calls: 6, stages: { read: { usd: 2, calls: 2 }, foundation: { usd: 1, calls: 1 }, cast: { usd: 1, calls: 1 }, outline: { usd: 1, calls: 1 }, milestones: { usd: 1, calls: 1 } } })
+        // Segunda rodada: as leituras são reaproveitadas e não aparecem; a etapa sem preço não vira zero.
+        await run({ materials: [book, note], idea: "Outra ideia." })
+        await bill(null)
+        const second = (await load()).run!
+        expect(second.cost).toEqual({ usd: null, calls: 10 })
+        expect(second.round.stages.read).toBeUndefined()
+        expect(second.round).toMatchObject({ usd: null, calls: 4, stages: { cast: { usd: null, calls: 1 } } })
+    })
+    it("tentar de novo continua a mesma rodada", async () => {
+        const { book, note } = await library()
+        ai.before = (stage) => {
+            if (stage === "outline") throw new Error("fora do ar")
+        }
+        await post("start", 0, input({ materials: [book, note] }))
+        await work()
+        await work()
+        ai.before = null
+        await post("retry", (await load()).run!.revision)
+        await work()
+        await bill(1)
+        const { cost, round } = (await load()).run!
+        expect(round.calls).toBe(cost.calls)
+        expect(round.stages.outline!.calls).toBeGreaterThan(1)
+    })
+})
+
 describe("refazer sem perder decisões", () => {
     it("editado, rejeitado e bloqueado ficam; pendente acompanha; aprovado recebe só uma sugestão", async () => {
         const { book, note } = await library()
@@ -477,6 +718,13 @@ describe("identificar num texto do diário", () => {
         expect(done.relations).toEqual([{ entryId: duke.id, kind: "npc", title: "Duque Varn", label: "viu" }])
         expect((await entry(own.id))!.revision).toBe(own.revision)
         await read(api(`identify/${first.id}`, "GET", undefined, { as: U.A }), 403)
+    })
+
+    it("com homônimos, cada citação traz a própria vizinhança para ser decidida sozinha", async () => {
+        await addEntry({ title: "Mira", body: "Curandeira." })
+        await addEntry({ title: "Mira", body: "Capitã." })
+        const { mentions } = await ask("Mira, a curandeira, saudou Mira, a capitã.")
+        expect(mentions).toMatchObject([{ text: "Mira", chosen: null, count: 2, places: [{ start: 0, before: "", after: ", a curandeira, saudou Mira, a capitã." }, { start: 27, before: "Mira, a curandeira, saudou ", after: ", a capitã." }] }])
     })
 
     it("na própria ficha, o nome dela não vira link sozinho para outra de mesmo nome", async () => {

@@ -131,6 +131,9 @@ export type MilestonesOutput = z.infer<typeof milestonesOutput>
 const titled = z.object({ title: name(), text: segments })
 export const redoOutput = { story: z.object({ text: segments }), ending: titled, arc: titled, chapter, milestone, sheet: sheet.extend({ title: name(), aliases: optional(name(80), L.aliases) }) }
 
+/** Conferência do modo Fiel: os números dos trechos que a fonte sustenta. O que não vier na lista não vale. */
+export const supportOutput = z.object({ supported: z.array(z.coerce.number().int()) })
+
 export const identifyOutput = z.object({
     mentions: list(z.object({ text: word(L.title).refine((value) => value.length > 1), kind: z.enum([...SHEET_KINDS, "catalog"]), code: same, name: word(L.title).nullish().transform((value) => value ?? "") }), 60),
     relations: optional(z.object({ to: z.string(), label: word(80) }), L.relations),

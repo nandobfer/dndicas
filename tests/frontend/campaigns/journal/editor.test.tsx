@@ -477,6 +477,17 @@ describe("identificar nomes", () => {
         expect(text).toBe(before)
     })
 
+    it("duas pessoas de mesmo nome no texto: cada citação vai para a sua", async () => {
+        const before = "Varn, o velho, traiu Varn, o jovem."
+        const place = (start: number) => ({ start, before: before.slice(0, start), after: before.slice(start + 4) })
+        answer(found({ mentions: [{ ...twins, count: 2, places: [place(0), place(21)] }] }))
+        await open(before)
+        const dialog = await analyze()
+        await choose(dialog, "Varn, citação 2 de 2", "Varn (NPC) · O jovem.")
+        fireEvent.click(dialog.getByRole("button", { name: "Aplicar no texto" }))
+        await waitFor(() => expect(text).toBe(`Varn, o velho, traiu [Varn](#diario:npc:${CITY}), o jovem.`))
+    })
+
     it("homônimo sem escolha e nome novo ficam como texto", async () => {
         answer(found({ mentions: [known, twins, fresh] }))
         await open("Bartolomeu traiu Varn na Torre Alta.")

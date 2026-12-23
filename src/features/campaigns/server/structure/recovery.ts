@@ -25,7 +25,7 @@ export async function recoverStructures(): Promise<{ resumed: number; linked: nu
 async function finishLinks(campaignId: string) {
     const doc = await structures().findOne({ _id: campaignId, instance: instance() }, { projection: { ownerId: 1 } })
     if (!doc) return 0
-    return linkApproved(campaignId, doc.ownerId).catch((error: unknown) => {
+    return linkApproved(campaignId, doc.ownerId).then(({ count }) => count).catch((error: unknown) => {
         logger.warn({ campaignId, reason: (error as Error)?.name }, "Ligação das fichas aprovadas pendente.")
         return 0
     })

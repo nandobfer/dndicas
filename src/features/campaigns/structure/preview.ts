@@ -1,5 +1,5 @@
 import { isSheet, STRUCTURE_KINDS } from "./constants"
-import { effective, type StructureItem } from "./types"
+import { effective, emptyContent, type StructureItem } from "./types"
 
 /** O que entra junto numa aprovação e o que ela não consegue levar (DND-128). A tela mostra; o servidor recalcula. Módulo puro. */
 
@@ -14,10 +14,10 @@ export interface ApprovalPreview {
 
 /**
  * Itens sem os quais este perde o sentido. Relações, alternativas e links no texto não contam: puxariam o elenco inteiro, e
- * ficam como texto até o outro lado existir.
+ * ficam como texto até o outro lado existir. Num item já aprovado, só conta o que a atualização sugerida traz.
  */
 export function needsOf(item: StructureItem): string[] {
-    const { parent, arcs, involved, requires, location } = effective(item)
+    const { parent, arcs, involved, requires, location } = item.status === "approved" ? { ...emptyContent(""), ...item.update } : effective(item)
     return [...new Set([...(parent ? [parent] : []), ...arcs, ...requires, ...involved, ...(location ? [location] : [])])].filter((id) => id !== item.id)
 }
 
@@ -30,14 +30,15 @@ export function previewApproval(ids: readonly string[], items: readonly Structur
         // Aprovado já existe; rejeitado sai da referência; o que não está na proposta é registro da campanha.
         return item?.status === "pending" ? item : null
     }
-    const chosen = new Set(ids.filter((id) => open(id)))
+    const updates = (id: string) => byId.get(id)?.status === "approved" && Boolean(byId.get(id)!.update)
+    const chosen = new Set(ids.filter((id) => open(id) || updates(id)))
     const all = new Set(chosen)
     for (const id of all) for (const need of needsOf(byId.get(id)!)) if (open(need)) all.add(need)
 
     const blockers = new Map<string, string>()
     for (const id of all) {
         const item = byId.get(id)!
-        if (isSheet(item.kind) && item.target === null) blockers.set(id, id)
+        if (isSheet(item.kind) && item.status === "pending" && item.target === null) blockers.set(id, id)
     }
     // Até estabilizar: marcos podem depender uns dos outros em cadeia, até em círculo.
     for (let grew = true; grew; ) {
@@ -62,8 +63,7 @@ export function previewApproval(ids: readonly string[], items: readonly Structur
 
 /** Tudo o que uma aprovação aplica: os itens novos com o que precisam e as atualizações dos já aprovados. É a lista que a tela confirma. */
 export function approvalList(ids: readonly string[], items: readonly StructureItem[]): string[] {
-    const updates = items.filter((item) => ids.includes(item.id) && item.status === "approved" && item.update).map((item) => item.id)
-    return [...previewApproval(ids, items).ids, ...updates]
+    return previewApproval(ids, items).ids
 }
 
 /** Cor própria de cada arco, espaçada pelo ângulo de ouro para que vizinhos nunca se pareçam. */

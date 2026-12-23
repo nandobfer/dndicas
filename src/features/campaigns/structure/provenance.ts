@@ -31,12 +31,18 @@ export function verifyQuote(passage: Passage | undefined, quote: string): Source
     return { origin, sources: [{ ...place, start: offset + range.start, end: offset + range.end, quote: passage.text.slice(range.start, range.end).replace(/\s+/g, " ").slice(0, L.quote) }] }
 }
 
+/** O texto da própria fonte em volta da citação: é com ele, e não com o resumo da IA, que o modo Fiel confere cada trecho. */
+export function evidenceOf(passage: Passage, source: SourceRef | undefined): string {
+    const start = (source?.start ?? 0) - (passage.ref?.offset ?? 0)
+    return passage.text.slice(Math.max(0, start - L.evidence), (source?.end ?? 0) - (passage.ref?.offset ?? 0) + L.evidence).trim()
+}
+
 const sourceKey = (ref: SourceRef) => `${ref.materialId}:${ref.version}:${ref.part}:${ref.start ?? ""}-${ref.end ?? ""}`
 export const uniqueSources = (sources: readonly SourceRef[]) => [...new Map(sources.map((ref) => [sourceKey(ref), ref])).values()].slice(0, L.refs)
 
 /**
  * Trecho com a origem decidida pelos fatos que ele cita. `invented` é a própria IA dizendo que completou: vale sempre. Material
- * prevalece sobre o que é do mestre para que o selo leve à página citada.
+ * prevalece sobre o que é do mestre para que o selo leve à página citada. Que o fato diga mesmo aquilo só é conferido no modo Fiel.
  */
 export function settleSegment(input: { text: string; cites: readonly string[]; invented?: boolean }, facts: ReadonlyMap<string, SourceFact>): Segment {
     const cited = input.invented ? [] : input.cites.flatMap((code) => facts.get(code.trim().toUpperCase()) ?? []).filter((fact) => fact.origin !== "ai")

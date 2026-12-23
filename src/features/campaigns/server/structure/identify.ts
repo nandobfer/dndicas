@@ -11,7 +11,7 @@ import { entryLink } from "../../journal/links"
 import { identifications, type IdentifyDoc } from "../../models/structure"
 import { SHEET_KINDS, STRUCTURE_FAILURES } from "../../structure/constants"
 import type { IdentificationDto, IdentifiedDto, IdentifyOptionDto } from "../../structure/dto"
-import { occurrences } from "../../structure/identify"
+import { occurrences, placesOf } from "../../structure/identify"
 import { refBook, type RefKind } from "../../structure/refs"
 import { identifyOutput, type structureIdentifySchema } from "../../structure/schema"
 import { loadRecords } from "../analysis/records"
@@ -112,7 +112,7 @@ async function identificationDto(doc: IdentifyDoc): Promise<IdentificationDto> {
     const rows = new Map<string, IdentifiedDto>()
     const add = (text: string, kind: JournalEntryKind | "catalog", name: string, found: { chosen: IdentifyOptionDto | null; options: IdentifyOptionDto[] }) => {
         const count = occurrences(doc.text, text).length
-        if (count && !rows.has(text)) rows.set(text, { text, kind, name: name || text, count, ...found })
+        if (count && !rows.has(text)) rows.set(text, { text, kind, name: name || text, count, ...(!found.chosen && found.options.length ? { places: placesOf(doc.text, text) } : {}), ...found })
     }
     // Primeiro o que já se conhece, pela grafia que está no texto.
     for (const record of records) {

@@ -38,13 +38,13 @@ export async function startStructure(master: Master, revision: number, input: St
     if (!config.materials.length && !config.idea) throw new DomainError(400, "Os materiais escolhidos não estão mais na biblioteca. Escolha outros ou escreva uma ideia.")
     const known = knownOf(await loadItems(campaignId))
     if (revision === 0) {
-        const doc: StructureDoc = { _id: campaignId, instance: instance(), ownerId: userId, config, revision: 1, generation: 1, known, gaps: [], trimmed: 0, contradictions: [], swapped: [], ...begin() }
+        const doc: StructureDoc = { _id: campaignId, instance: instance(), ownerId: userId, config, revision: 1, generation: 1, round: 1, known, gaps: [], trimmed: 0, contradictions: [], swapped: [], ...begin() }
         // Duas janelas começando ao mesmo tempo: só a primeira vale.
         await structures().insertOne(doc).catch((error: unknown) => {
             throw (error as { code?: number }).code === 11000 ? structureConflict() : error
         })
     } else {
-        const saved = await structures().updateOne({ _id: campaignId, revision, state: { $ne: "running" } }, { $set: { ...begin(), instance: instance(), ownerId: userId, config, known }, $inc: { revision: 1, generation: 1 }, $unset: { failure: 1, redo: 1, claim: 1, until: 1, reviewedAt: 1 } })
+        const saved = await structures().updateOne({ _id: campaignId, revision, state: { $ne: "running" } }, { $set: { ...begin(), instance: instance(), ownerId: userId, config, known }, $inc: { revision: 1, generation: 1, round: 1 }, $unset: { failure: 1, redo: 1, claim: 1, until: 1, reviewedAt: 1 } })
         if (!saved.matchedCount) throw structureConflict()
     }
     wakeStructure()
@@ -71,7 +71,7 @@ export async function redoItem(master: Master, revision: number, id: string, gui
     const item = (await loadItems(campaignId)).find((row) => row.id === id)
     if (!item) throw structureMissing()
     if (item.status !== "pending" || item.locked) throw new DomainError(409, "Só dá para refazer um item pendente e desbloqueado.", "INVALID_STATE")
-    const saved = await structures().updateOne({ _id: campaignId, revision, state: { $ne: "running" } }, { $set: { ...begin(), instance: instance(), ownerId: master.userId, redo: { item: id, guidance } }, $inc: { revision: 1, generation: 1 }, $unset: { failure: 1, claim: 1, until: 1 } })
+    const saved = await structures().updateOne({ _id: campaignId, revision, state: { $ne: "running" } }, { $set: { ...begin(), instance: instance(), ownerId: master.userId, redo: { item: id, guidance } }, $inc: { revision: 1, generation: 1, round: 1 }, $unset: { failure: 1, claim: 1, until: 1 } })
     if (!saved.matchedCount) throw structureConflict()
     wakeStructure()
     await announce(master, "refazer-item", { kind: item.kind })
@@ -161,11 +161,11 @@ export async function commandStructure(master: Master, revision: number, command
                     // Os homônimos de agora entram nas opções: escolher “novo” diante deles é uma decisão.
                     const records = await loadRecords(campaignId, null, session)
                     const seen = settleItem({ ...item, target: "new" }, records, new Set(items.map((row) => row.id)))
-                    return save({ ...item, target: "new", options: seen.options })
+                    return save({ ...item, target: "new", options: seen.options, picked: true })
                 }
                 const record = recordOf(await loadRecords(campaignId, null, session), command.target)
                 if (!record || !(record.kind === item.kind || (item.kind === "npc" && record.kind === "character"))) throw wrong("Este registro não existe mais ou é de outro tipo.")
-                return save({ ...item, target: record.id, options: [...new Set([record.id, ...item.options])] })
+                return save({ ...item, target: record.id, options: [...new Set([record.id, ...item.options])], picked: true })
             }
             case "dismiss-update": {
                 if (!item.update) return

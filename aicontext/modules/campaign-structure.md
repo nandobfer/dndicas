@@ -19,18 +19,20 @@ Sessões e cenas detalhadas, históricos, fichas de combate e arte são etapas s
 - O id do item é definitivo desde que ele nasce: ObjectId para fichas, UUID para o que é do plano. A aprovação cria a entrada ou o
   item do plano com **esse mesmo id**, então os links da proposta já são os finais e repetir não duplica.
 - `revision` avança a cada decisão do mestre e a cada rodada concluída, e vai no `If-Match`. `generation` avança a cada início, parada
-  ou retomada: a resposta de uma geração anterior nunca é gravada.
+  ou retomada: a resposta de uma geração anterior nunca é gravada. `round` só avança quando o mestre começa, atualiza ou refaz um item.
 - História e níveis ficam no plano: `PlanContent.story` e `levels` do capítulo ([linha do tempo](campaign-timeline.md)).
 
 ## Regras puras (`structure/`)
 
 - `refs.ts`: a IA nunca vê nem escreve um id. Recebe códigos curtos (`N1`, `K3`) e responde `[[N1]]` ou `[[N1|o duque]]`. Código que não
-  existe vira texto com alerta, e link interno escrito por ela é descartado.
+  existe vira texto com alerta, e link interno escrito por ela é descartado. **Um código só vale na lista do pedido em que foi dado**:
+  cada resposta é lida com o `RefBook` do próprio pedido, e o que segue para o próximo vai só com nomes (`plainRefs`).
 - `provenance.ts`: a origem é decidida pelo servidor. Sem citação encontrada na fonte, o fato é descartado e o trecho é `ai`.
   Ideia, regras da casa, materiais da categoria Notas e tudo o que o mestre reescreve são `master`; as notas mantêm o link.
+  O servidor garante que a citação existe na fonte. Que o trecho diga mesmo o que ela diz só é conferido no modo Fiel.
 - `merge.ts`: o que acontece quando a estruturação é refeita (tabela abaixo).
-- `preview.ts`: o que entra junto numa aprovação e o que fica bloqueado. **A tela e o servidor usam a mesma função.**
-- `identify.ts`: citações em palavra inteira, fora de links, código e marcadores.
+- `preview.ts`: o que entra junto numa aprovação e o que fica bloqueado, também para o que uma atualização traz de novo. **A tela e o servidor usam a mesma função.**
+- `identify.ts`: citações em palavra inteira, fora de links, código e marcadores, e onde cada uma está depois que o texto muda.
 
 | Item | Nova rodada |
 |---|---|
@@ -48,6 +50,9 @@ Sessões e cenas detalhadas, históricos, fichas de combate e arte são etapas s
   empate. As contradições achadas aparecem com os dois lados; trocar de lado vale na próxima rodada. A lista não promete ser completa.
 - Liberdade: **Fiel** só aceita o que tem fonte, e o servidor descarta o resto. **Equilibrada** é o padrão. **Livre** inventa à vontade,
   sempre marcado. Fiel exige material.
+- No modo Fiel, citar um fato que existe não basta. Depois de cada resposta, outro pedido (etapa `check`, até 40 trechos) compara os
+  trechos com o **texto da própria fonte** em volta da citação; o que ele não confirmar sai, antes de alimentar a etapa seguinte. É outra
+  leitura da IA, não uma prova. Custa mais chamadas, e a estimativa já conta com elas. Títulos e nomes não passam por essa conferência.
 - Um marco só pode exigir marcos anteriores. Página não lida e fato que não coube viram aviso, sem parar o resto.
 - Fila no Mongo com posse de 60 s (`worker.ts`). Toda gravação passa por `commit`, condicionada à posse e à geração. Antes de cada
   chamada paga o servidor reconfere vínculo, campanha ativa e agente ligado. A espera entre tentativas cresce, e só falhas
@@ -61,28 +66,37 @@ Sessões e cenas detalhadas, históricos, fichas de combate e arte são etapas s
 
 Um único registro com o mesmo nome e do mesmo tipo vincula sozinho (NPC também combina com personagem). Havendo mais de um, ou duas
 pessoas com o mesmo nome na proposta, `target` fica `null` e o mestre escolhe. `settleItem` refaz a conta em toda leitura e na
-aprovação: um registro criado no meio do caminho também pede decisão. Só o que depende da ficha indefinida fica bloqueado.
+aprovação: um registro criado no meio do caminho também pede decisão, inclusive quando a ficha já tinha um vínculo automático. Só a
+escolha do mestre (`picked`) resiste a um homônimo novo. Só o que depende da ficha indefinida fica bloqueado.
 
 ## Aprovação (`approve.ts`)
 
-1. Confere a revisão e se a lista calculada é **exatamente** a que o mestre viu; senão, 409.
+1. Confere a revisão e se a lista calculada é **exatamente** a que o mestre viu; senão, 409. Ensaia a aprovação inteira sem gravar
+   (`rehearse`): texto que não cabe é recusado aqui, com tudo ainda editável.
 2. Cria as fichas em lotes de 10, como entradas do diário em rascunho e "Só mestre". Links e relações entram numa segunda passada,
    quando todas existem.
 3. Muda o plano por `applyPlan` numa transação só, com cópia automática antes. Capítulos e marcos entram como "Preparado"; se o mestre
    trocar depois, uma atualização não desfaz.
 
+- Entre as etapas, cada item precisa continuar como estava na confirmação (`requireConfirmed`). Se outra janela mexeu num que ainda não
+  entrou, é 409: o que já entrou fica, e a versão nova pede outra confirmação.
+- Ficha já criada que deixa de caber (o mestre escreveu nela no meio) volta a pendente, sem segurar as outras. O plano da mesma
+  aprovação espera por ela.
+- Cada lote grava a sua auditoria **na mesma transação**, com o id da operação: uma aprovação parcial também deixa rastro.
 - Ficha que já existia só **recebe acréscimo** no rascunho: texto no fim e campos vazios preenchidos. A publicação nunca muda.
   Apelido vindo da proposta nasce secreto.
-- Item já vivido, ou o do "Agora", não muda por sugestão (409 `PLAN_LIVED`).
+- Item já vivido, ou o do "Agora", não muda por sugestão (409 `PLAN_LIVED`), nem quando o destino de uma alternativa dele é aprovado
+  depois.
 - Interrompida, basta aprovar de novo: o que entrou não se repete.
-- "Concluir revisão" guarda o plano original, se ainda não houver um.
+- "Concluir revisão" guarda o plano original, se ainda não houver um, mesmo que ele só tenha a história.
 - Restaurar uma versão desfaz o plano, **não** as fichas: excluí-las do mundo é manual.
 
 ## Identificar nomes
 
 Botão no editor do diário, só para o mestre, e oferta depois de colar um texto longo. Os nomes conhecidos saem na hora, sem IA; o agente acha o resto em segundo plano
 (origem de consumo própria, `campaign-entity-linking`, fora do gasto da proposta). Nada muda até o mestre escolher, link existente não é
-tocado e só entra o trecho que continua igual no texto de agora. Na ficha da própria pessoa, o nome dela não é ligado sozinho a um homônimo.
+tocado e só entra o trecho que continua igual no texto de agora. Com mais de um registro possível, **cada citação é uma decisão**, mostrada
+com o que vem antes e depois dela; se o texto mudou e já não dá para saber qual é, ela fica como texto. Na ficha da própria pessoa, o nome dela não é ligado sozinho a um homônimo.
 
 ## Acesso e sigilo
 
@@ -90,6 +104,8 @@ tocado e só entra o trecho que continua igual no texto de agora. Na ficha da pr
   recebe 404 e campanha arquivada é só consulta.
 - `campaigns.structure.changed` vai só ao mestre e leva só o `campaignId`. Logs e a auditoria (`EstruturaCampanha`) têm ação e
   contagens, nunca ideia, textos ou nomes. Falhas usam os motivos fixos de `STRUCTURE_FAILURES`.
+- O gasto aparece em três contas: campanha, rodada atual e cada etapa da rodada. A rodada e a etapa vão na chave do registro de consumo
+  (`structure:<campanha>:<rodada>:<etapa>:…`), que `costOf` lê de volta: **não mude um lado sem o outro**.
 - Sem base de preço, a estimativa e o gasto são `null` e a tela diz que não há como calcular. **Nunca zero.**
 
 ## API (`/api/campaigns/[id]/structure/[[...path]]` → `server/structure/route.ts`)

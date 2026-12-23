@@ -1,6 +1,7 @@
 import type { JournalEntryKind } from "../journal/constants"
 import type { PlanLevels } from "../plan/schema"
 import type { StructureFreedom, StructureStage, StructureState } from "./constants"
+import type { Place } from "./identify"
 import type { Segment, StructureContent, StructureItem } from "./types"
 
 /** O que a tela recebe da estruturação (DND-128). Só o mestre lê. */
@@ -33,6 +34,12 @@ export interface ContradictionDto {
     swapped: boolean
 }
 
+/** `usd` nulo: alguma chamada não teve o preço informado. */
+export interface CostDto {
+    usd: number | null
+    calls: number
+}
+
 export interface StructureRunDto {
     revision: number
     state: StructureState
@@ -46,7 +53,10 @@ export interface StructureRunDto {
     contradictions: ContradictionDto[]
     /** Materiais com versão mais nova do que a usada. */
     outdated: number
-    cost: { usd: number | null; calls: number }
+    /** Pago nesta campanha inteira, somando todas as rodadas. */
+    cost: CostDto
+    /** Só a rodada atual ou a última, e quanto custou cada etapa dela. */
+    round: CostDto & { stages: Partial<Record<StructureStage, CostDto>> }
     finishedAt: string | null
     reviewedAt: string | null
 }
@@ -82,6 +92,8 @@ export interface IdentifiedDto {
     kind: JournalEntryKind | "catalog"
     name: string
     count: number
+    /** Mais de um registro possível: cada citação é decidida sozinha, porque pode ser outra pessoa. */
+    places?: Place[]
     chosen: IdentifyOptionDto | null
     options: IdentifyOptionDto[]
 }

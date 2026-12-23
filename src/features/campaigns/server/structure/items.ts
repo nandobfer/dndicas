@@ -20,7 +20,8 @@ export async function loadItems(campaignId: string, session?: ClientSession): Pr
 
 const recordKinds = (kind: string) => (kind === "npc" ? ["npc", "character"] : [kind])
 /**
- * Destino da ficha com os registros de agora. "Novo" só vale se não surgiu depois um registro com o mesmo nome que o mestre ainda
+ * Destino da ficha com os registros de agora. O vínculo automático cai quando surge outro registro tão provável quanto ele; o que o
+ * mestre escolheu fica. "Novo" só vale se não surgiu depois um registro com o mesmo nome que o mestre ainda
  * não viu entre as opções; registro excluído pede outra escolha. `own` são os itens da proposta: a ficha que ela mesma criou não é
  * homônimo de surpresa.
  */
@@ -28,10 +29,16 @@ export function settleItem<T extends StructureItem>(item: T, records: WikiRecord
     if (!isSheet(item.kind) || item.status === "approved") return item
     const options = [...new Set(item.options.flatMap((id) => recordOf(records, id)?.id ?? []))]
     const record = recordOf(records, item.target)
-    if (record) return { ...item, target: record.id, options: [...new Set([record.id, ...options])] }
-    if (item.target !== "new") return { ...item, target: null, options }
     const kinds = recordKinds(item.kind)
-    const twins = records.filter((row) => !options.includes(row.id) && !(row.entry && own.has(row.entry.id)) && kinds.includes(row.kind) && nameScore(effective(item).title, row) === 1).map((row) => row.id)
+    const { title, aliases } = effective(item)
+    const score = (row: WikiRecord) => nameScore(title, row)
+    const others = records.filter((row) => row.id !== record?.id && !(row.entry && own.has(row.entry.id)) && kinds.includes(row.kind))
+    if (record) {
+        const rivals = item.picked ? [] : others.filter((row) => (score(row) > 0 && score(row) >= score(record)) || aliases.some((name) => nameScore(name, row) === 1)).map((row) => row.id)
+        return { ...item, target: rivals.length ? null : record.id, options: [...new Set([record.id, ...options, ...rivals])] }
+    }
+    if (item.target !== "new") return { ...item, target: null, options }
+    const twins = others.filter((row) => !options.includes(row.id) && score(row) === 1).map((row) => row.id)
     return { ...item, target: twins.length ? null : "new", options: [...options, ...twins] }
 }
 
