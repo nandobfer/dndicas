@@ -1,3 +1,4 @@
+import { DEFAULT_ENVIRONMENT, ENVIRONMENT_LABELS, sameEnvironment } from "./environment"
 import { analyzed, approvalOf, isApproved, type Approval, type Availability, type Draft, type Stage, type UnavailableReason } from "./schema"
 
 /**
@@ -79,6 +80,10 @@ export function battlemapFlow(d: Draft, availability: Availability | undefined, 
         approved = same && isApproved(c),
         pending = c.issues.filter((i) => !c.resolved.includes(i.key)).length,
         planApproved = !!c.plan && !!d.accepted?.plan && (!!c.asset || same)
+    // Planta feita para outro ambiente: repita-a antes de gerar arte. Um mapa já aprovado continua valendo.
+    const moved = !d.upload && !!c.plan && !sameEnvironment(c.plan.environment, d.settings.environment),
+        reworded = !d.upload && !!c.plan && !!d.planned && (d.planned.description !== d.settings.description || d.planned.style !== d.settings.style)
+    const again = "Repita a planta para o novo ambiente antes de gerar a arte."
     const charge = (stage: "plan" | "image" | "vision") =>
         !availability ? "Consultando disponibilidade…" : availability[stage].available ? undefined : unavailableMessage(stage, availability[stage].reason)
     const state = (done: boolean, current: boolean, stage?: Stage): StepState =>
@@ -105,6 +110,7 @@ export function battlemapFlow(d: Draft, availability: Availability | undefined, 
         notices: Notice[] = []
     if (!running && !dirty) {
         if (!d.upload && !c.plan) primary = action("plan", { charge: true, stage: "plan", disabled: charge("plan") })
+        else if (moved && !c.asset) primary = action("plan", { label: "Repetir planta", charge: true, stage: "plan", disabled: charge("plan") })
         else if (!d.upload && !c.asset && !same) primary = action("approve-plan", { disabled: pending ? "Decida as pendências da planta." : undefined })
         else if (!d.upload && !c.asset) primary = action("image", { charge: true, stage: "image", disabled: charge("image") })
         else if (!approved) primary = action("approve", { disabled: pending ? `Decida ${pending} pendência(s) antes de aprovar.` : undefined })
@@ -112,9 +118,9 @@ export function battlemapFlow(d: Draft, availability: Availability | undefined, 
         else primary = action("apply")
 
         // Repetições continuam válidas depois de salvar (o servidor as aceita); a confirmação avisa de cobrança e substituição.
-        if (!d.upload && c.plan) secondary.push(action("plan", { label: "Repetir planta", charge: true, stage: "plan", disabled: charge("plan") }))
+        if (!d.upload && c.plan && primary.id !== "plan") secondary.push(action("plan", { label: "Repetir planta", charge: true, stage: "plan", disabled: charge("plan") }))
         if (!d.upload && c.plan && c.asset && same)
-            secondary.push(action("image", { label: "Repetir arte", charge: true, stage: "image", disabled: charge("image") }))
+            secondary.push(action("image", { label: "Repetir arte", charge: true, stage: "image", disabled: moved ? again : charge("image") }))
         if (c.asset) secondary.push(action(d.upload ? "detect" : "review", { charge: true, stage: "vision", disabled: charge("vision") }))
         if (!same && d.accepted) destructive.push(action("discard"))
         if (same && !d.saved && d.lastSaved) destructive.push(action("restore"))
@@ -123,6 +129,13 @@ export function battlemapFlow(d: Draft, availability: Availability | undefined, 
         notices.push({ id: "running", tone: "info", text: `${RUNNING_LABELS[running]} Você pode fechar a janela e retomar depois.` })
     if (dirty) notices.push({ id: "dirty", tone: "warning", text: "Guarde ou desfaça os ajustes locais para continuar o fluxo." })
     if (d.error && !running) notices.push({ id: "failure", tone: "error", text: d.error, link: d.failure?.code === "unavailable" })
+    if (moved && !running)
+        notices.push({
+            id: "environment",
+            tone: "warning",
+            text: `Esta planta foi feita para ${ENVIRONMENT_LABELS[c.plan?.environment ?? DEFAULT_ENVIRONMENT]} e o pedido agora é ${ENVIRONMENT_LABELS[d.settings.environment ?? DEFAULT_ENVIRONMENT]}. ${again}`,
+        })
+    else if (reworded && !running) notices.push({ id: "reworded", tone: "warning", text: "O pedido mudou depois desta planta. Repita a planta para usá-lo ou siga com a atual." })
     if (c.stale) notices.push({ id: "stale", tone: "warning", text: "A arte é anterior aos ajustes. Confira a sobreposição antes de aprovar." })
     if (pending) notices.push({ id: "pending", tone: "warning", text: `${pending} pendência(s) da análise aguardando decisão no painel.` })
 

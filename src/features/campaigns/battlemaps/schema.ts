@@ -2,6 +2,7 @@ import { z } from "zod"
 import { graph, type Graph, type Segment } from "../barriers/schema"
 import { objectId } from "../scenes/schema"
 import type { Grid, Dimensions } from "../maps/schema"
+import { environment } from "./environment"
 
 const label = z.string().trim().min(1).max(120),
     side = z.int().min(2).max(120)
@@ -9,6 +10,8 @@ export const setup = z.strictObject({
     name: label,
     description: z.string().trim().min(1).max(4000),
     style: z.string().max(800),
+    /** Ausente em rascunhos anteriores ao DND-154: valem as regras de interior. */
+    environment: environment.optional(),
     controlled: z.boolean().optional(),
     columns: side,
     rows: side,
@@ -16,15 +19,26 @@ export const setup = z.strictObject({
     unit: z.enum(["m", "ft"]),
 })
 export type Setup = z.infer<typeof setup>
+/** O que o mestre ainda pode ajustar no pedido depois de criar o rascunho; as dimensões já definiram a grade. */
+export const brief = setup.pick({ description: true, style: true, environment: true }).required({ environment: true })
+export type Brief = z.infer<typeof brief>
 export const source = z.strictObject({ mapId: objectId, versionId: objectId, sceneId: objectId.optional() })
 const coord = z.int().min(0).max(120)
 export const light = z.strictObject({ x: z.number(), y: z.number(), range: z.number().positive().max(10000), description: label })
+const place = z.number().min(0).max(120),
+    extent = z.number().positive().max(120)
+/** Só estes viram parede em ambiente aberto: as paredes da mesa bloqueiam movimento e visão juntos. */
+export const solidKind = z.enum(["building", "rock", "wall"])
+export const featureKind = z.enum(["object", "vegetation", "water", "slope"])
+const path = z.strictObject({ name: label, width: z.number().min(1).max(120), points: z.array(z.strictObject({ x: place, y: place })).min(2).max(60) })
+const feature = z.strictObject({ name: label, kind: featureKind, x: place, y: place, w: extent, h: extent })
+const solid = z.strictObject({ name: label, kind: solidKind, x: coord, y: coord, w: z.int().min(1).max(120), h: z.int().min(1).max(120) })
+export type Feature = z.infer<typeof feature>
 // Salas e trechos de corredor retangulares. Um corredor em L usa dois trechos.
 export const layout = z.strictObject({
-    rooms: z
-        .array(z.strictObject({ name: label, x: coord, y: coord, w: side, h: side }))
-        .min(1)
-        .max(100),
+    /** Ambiente para o qual a planta foi feita. Ausente nas anteriores ao DND-154. */
+    environment: environment.optional(),
+    rooms: z.array(z.strictObject({ name: label, x: coord, y: coord, w: side, h: side })).max(100),
     openings: z
         .array(
             z.strictObject({
@@ -35,11 +49,15 @@ export const layout = z.strictObject({
                 kind: z.enum(["passage", "door", "secret", "locked", "entry"]),
             }),
         )
-        .min(1)
         .max(500),
     lights: z.array(light).max(100),
+    paths: z.array(path).max(40).optional(),
+    features: z.array(feature).max(200).optional(),
+    solids: z.array(solid).max(200).optional(),
 })
 export type Layout = z.infer<typeof layout>
+/** Resposta da IA para ambientes fechados: sempre há sala e entrada. */
+export const closedAnswer = layout.pick({ lights: true }).extend({ rooms: layout.shape.rooms.min(1), openings: layout.shape.openings.min(1) })
 const norm = z.number().min(0).max(1000)
 export const analysis = z.strictObject({
     grid: z.boolean(),
@@ -74,6 +92,8 @@ export type Draft = Dimensions & {
     id: string
     revision: number
     settings: Setup
+    /** O pedido que gerou a planta atual, guardado só quando o mestre muda o texto ou o estilo depois dela (DND-154). */
+    planned?: Pick<Setup, "description" | "style">
     grid: Grid
     upload: boolean
     mapId?: string

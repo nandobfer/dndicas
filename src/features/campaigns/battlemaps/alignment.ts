@@ -2,6 +2,7 @@ import { append } from "./geometry"
 import { removeElement } from "../barriers/graph"
 import { at, length, diff, span, wallsOf } from "../barriers/geometry"
 import type { Segment } from "../barriers/schema"
+import { isOpen } from "./environment"
 import type { Content, Draft, Issue, analysis } from "./schema"
 import type { z } from "zod"
 
@@ -67,7 +68,8 @@ export function compare(d: Draft, detected: z.infer<typeof analysis>, contrast: 
         if (message) issues.push({ ...s, key, doors, message: message + ` · ${doors.length} porta(s)`, target: extra ? undefined : target })
     }
     for (const [id, s] of lines) if (!matched.has(id)) warn(s, "Parede sem correspondência visual.", id)
-    if (!detected.walls.length && !lines.size)
+    // Em terreno aberto, não haver parede é o resultado esperado.
+    if (!detected.walls.length && !lines.size && !isOpen(d.current.plan?.environment))
         warn({ a: point([0, 0]), b: point([1000, 1000]) }, "Nenhuma parede identificada. Confira manualmente.", "empty")
     return issues
 }
