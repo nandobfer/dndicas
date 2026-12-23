@@ -560,6 +560,27 @@ describe("imagem", () => {
             expect(await routine()).toBe(text(0, 0))
             expect(files.size).toBe(0)
         })
+        it.each([
+            ["a rotina segue", false],
+            ["a rotina falha em seguida", true],
+        ])("outra limpeza da campanha apaga antes do lote e %s: nada aguarda nem conta como falha", async (_, fails) => {
+            const { key } = await abandoned("Solta")
+            await age(25)
+            const { cleanFiles } = await import("@/features/campaigns/server/media/files")
+            // A primeira escrita da rotina vem depois de ela ler a fila e antes de escolher o lote.
+            const update = vi.spyOn(Assets, "updateMany").mockImplementationOnce((async () => {
+                expect(await cleanFiles(world.id)).toMatchObject([{ removed: true }])
+                if (fails) throw new Error("banco fora do ar")
+            }) as never)
+            try {
+                expect(await routine()).toBe("0 preparação(ões) de lugar retomada(s) · 0 envio(s) abandonado(s) removido(s)")
+                expect(update).toHaveBeenCalledTimes(2)
+            } finally {
+                update.mockRestore()
+            }
+            expect(files.has(key)).toBe(false)
+            expect(await Assets.countDocuments({ campaignId: world.id })).toBe(0)
+        })
         it("o mapa que o armazenamento recusou continua no aviso até sair", async () => {
             await abandonedMap()
             await age(25)

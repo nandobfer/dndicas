@@ -35,13 +35,15 @@ export async function cleanPlaces(): Promise<{ removed: number; failed: number; 
     const images = { "derived.operation": { $exists: true }, $or: [{ status: "pending", ...old }, { status: "cleanup" }] }
     for (const campaignId of await Assets.distinct("campaignId", images)) {
         const mine = new Set((await Assets.find({ ...images, campaignId }).select("_id").lean()).map((row) => String(row._id)))
+        // Outra limpeza da campanha pode ter apagado algum depois da leitura acima: só conta o que ainda está na fila.
+        const left = () => Assets.countDocuments({ ...images, _id: { $in: [...mine] } })
         try {
             // O lote é de toda a biblioteca da campanha: aqui só contam os envios da preparação.
             for (const { id, removed } of await cleanFiles(campaignId)) if (mine.delete(id)) result[removed ? "removed" : "failed"]++
-            result.waiting += mine.size
+            result.waiting += await left()
         } catch (error) {
             logger.warn({ module: "campaign-scene-prep", campaignId, reason: (error as Error)?.name }, "Limpeza de ambientação abandonada.")
-            result.failed += mine.size
+            result.failed += await left().catch(() => mine.size)
         }
     }
     const maps = { "origin.source": { $exists: true } }
