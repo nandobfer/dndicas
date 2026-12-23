@@ -87,16 +87,18 @@ toda escrita devolve o plano inteiro.
 
 Uma linha só, que se abre em rotas e volta a ser uma nos reencontros. É só leitura: não grava nada; as edições saem do menu e do painel.
 
-- Sem React Flow: o zoom age **só na horizontal** e a distância entre as faixas não muda; senão, enquadrar uma campanha longa
-  juntaria as rotas. Três módulos puros: `plan/line.ts` (posições, faixas e ligações), `plan/line-view.ts` (o que cabe neste zoom:
+- Sem React Flow: o zoom age **só na horizontal**; senão, enquadrar uma campanha longa juntaria as rotas. As faixas só se aproximam
+  quando, de longe, todas não cabem na altura, e voltam à distância normal ao aproximar (`fitLine`). Três módulos puros: `plan/line.ts` (posições, faixas e ligações), `plan/line-view.ts` (o que cabe neste zoom:
   pontos, grupos, rótulos, traçado, prévia) e `plan/line-camera.ts`.
 - Capítulo é um trecho com título; só vira ponto quando está vazio. Cada item fica depois de tudo o que leva até ele e aparece uma vez.
+- Alternativas da mesma escolha não se ligam entre si, mesmo em capítulos diferentes: a ordem dos capítulos não vira caminho entre elas.
 - O traçado está sempre completo; o zoom muda pontos e rótulos. Pontos próximos viram um grupo (28 px no mouse, 44 px no toque), e as
   rotas curtas de uma escolha se recolhem juntas ("3 rotas"). O Agora e o item aberto nunca somem.
 - Verde contínuo é o caminho percorrido (`livedLinks`). Se não dá para saber por qual rota se passou, nenhuma fica verde.
-- Prévia (`LinePreview`): passar o mouse abre e sair fecha; clicar, tocar ou Enter fixa. Mostra três filhos e "Ver mais", ou as rotas
+- Prévia (`LinePreview`): passar o mouse abre e sair fecha; clicar, tocar ou Enter fixa. Mostra três filhos ligados na ordem e "Ver mais", ou as rotas
   de uma escolha. Fica dentro da superfície, sem portal, para não disputar camada nem Esc com a janela da mesa.
 - Câmera: a primeira abertura mostra a campanha inteira; trocar de modo e voltar devolve o mesmo trecho; editar não reenquadra.
+- O Tab entra sempre por um ponto do trecho à vista, sem mover a câmera.
 - Teclado: ← → ponto, ↑ ↓ rota vizinha, Enter fixa a prévia, Esc fecha, M ou Shift+F10 menu, + − 0 câmera.
 - A revisão da [estruturação](campaign-structure.md) só tem mapa e lista: ali, `visao=linha` vale como o padrão.
 

@@ -28,7 +28,7 @@ export interface LinePreviewProps {
 export function LinePreview({ mark, line, style, pinned, ref, onPin, onClose, onHold, onLeave, onZoom, onTrace }: LinePreviewProps) {
     const { tree, stages, content } = useTimeline()
     const { open, menu } = useTimelineActions()
-    const { kind, sequence, options } = useMemo(() => previewOf(mark, line, tree), [mark, line, tree])
+    const { kind, sequence, follows, options } = useMemo(() => previewOf(mark, line, tree), [mark, line, tree])
     const node = tree.byId.get(mark.id)!
     const chapter = tree.ancestorsOf(node.id).at(-1)
     const Icon = PLAN_ICONS[node.kind]
@@ -109,7 +109,7 @@ export function LinePreview({ mark, line, style, pinned, ref, onPin, onClose, on
                 )}
             </header>
             <div className="min-h-0 flex-1 space-y-2 overflow-y-auto overscroll-contain p-2">
-                {sequence.length > 0 && <Sequence key={mark.id} ids={sequence} onOpen={show} />}
+                {sequence.length > 0 && <Sequence key={mark.id} ids={sequence} follows={follows} onOpen={show} />}
                 {options.length > 0 && (
                     <div className="space-y-1">
                         <Heading>{sequence.length ? "Depois daqui" : "Rotas"}</Heading>
@@ -147,8 +147,8 @@ export function LinePreview({ mark, line, style, pinned, ref, onPin, onClose, on
 
 const Heading = ({ children }: { children: ReactNode }) => <h4 className="px-1 text-xs font-semibold text-white/60">{children}</h4>
 
-/** Os primeiros nós e, a pedido, o resto ali mesmo. */
-function Sequence({ ids, onOpen }: { ids: readonly string[]; onOpen: (id: string) => void }) {
+/** Os primeiros nós, ligados como na linha, e, a pedido, o resto ali mesmo. Quem é de outra rota não se liga ao de cima. */
+function Sequence({ ids, follows, onOpen }: { ids: readonly string[]; follows: ReadonlySet<string>; onOpen: (id: string) => void }) {
     const [all, setAll] = useState(false)
     const list = useRef<HTMLOListElement>(null)
     const rest = ids.length - PREVIEW_NODES
@@ -159,7 +159,9 @@ function Sequence({ ids, onOpen }: { ids: readonly string[]; onOpen: (id: string
         <div>
             <ol ref={list} className="space-y-0.5">
                 {(all ? ids : ids.slice(0, PREVIEW_NODES)).map((id) => (
-                    <li key={id}>
+                    <li key={id} className="relative">
+                        {/* Do ícone de cima até o deste: as linhas têm a mesma altura. */}
+                        {follows.has(id) && <span aria-hidden data-connector className="pointer-events-none absolute bottom-[calc(50%+9px)] left-3 top-[calc(-50%+7px)] w-0.5 rounded-full bg-white/45" />}
                         <ItemRow id={id} onOpen={onOpen} />
                     </li>
                 ))}

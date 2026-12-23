@@ -5,9 +5,9 @@ import { describeItem, lineStage, type PlanDirection, type PlanStage } from "./v
 
 /** O que a Linha mostra em cada zoom (DND-149): pontos, grupos, rótulos, traço vivido e o conteúdo da prévia. Módulo puro. */
 
-/** Distância entre faixas, em pixels. Meia faixa ainda cabe um toque. */
+/** Distância entre faixas, em pixels, quando há altura: meia faixa ainda cabe um toque. Ao enquadrar um plano mais alto que a tela, ela encolhe. */
 export const LANE = 88
-/** Espaço mínimo entre dois pontos da mesma faixa. */
+/** Espaço mínimo entre dois pontos. */
 export const LINE_GAP = { fine: 28, coarse: 44 } as const
 const MARGIN = 0.08
 
@@ -37,10 +37,10 @@ export interface LineFocus {
 const isDecision = (point: LinePoint, content: ReadonlyMap<string, number>) => point.next.length > 1 || (content.get(point.id) ?? 0) > 1
 
 /**
- * Os pontos deste zoom. Quem fica a menos de `gap` pixels de um mais importante entra no grupo dele, então dois pontos da mesma
- * faixa nunca se encostam. Agora, item aberto, decisões, reencontros e fins de rota mandam no grupo e nunca somem num comum.
+ * Os pontos deste zoom. Quem fica a menos de `gap` pixels de um mais importante entra no grupo dele, então dois pontos nunca se
+ * encostam. Se nem as faixas vizinhas cabem lado a lado, as rotas se recolhem no ponto de onde saem. Agora, item aberto, decisões, reencontros e fins de rota mandam no grupo e nunca somem num comum.
  */
-export function lineMarks(line: CampaignLine, content: Pick<PlanContent, "nodes">, { scale, gap, detail, current, selected }: { scale: number; gap: number; detail: number } & LineFocus): LineMark[] {
+export function lineMarks(line: CampaignLine, content: Pick<PlanContent, "nodes">, { scale, gap, detail, lane = LANE, current, selected }: { scale: number; gap: number; detail: number; lane?: number } & LineFocus): LineMark[] {
     const choices = new Map(content.nodes.map((node) => [node.id, node.milestone?.choices.length ?? 0]))
     const order = new Map([...line.points.keys()].map((id, index) => [id, index]))
     const weight = (point: LinePoint) => (point.id === current ? 5 : point.id === selected ? 4 : isDecision(point, choices) ? 3 : point.prev.length > 1 ? 2 : !point.next.length ? 1 : 0)
@@ -53,29 +53,27 @@ export function lineMarks(line: CampaignLine, content: Pick<PlanContent, "nodes"
     // Da mais larga à mais estreita: a de dentro some junto com a de fora.
     for (const fork of [...line.forks].sort((a, b) => span.get(b.from)! - span.get(a.from)!)) {
         const from = line.points.get(fork.from)!
-        if (folded.has(from.id) || span.get(from.id)! * scale >= gap * 2) continue
+        if (folded.has(from.id) || (lane >= gap && span.get(from.id)! * scale >= gap * 2)) continue
         for (const id of fork.inside) if (!folded.has(id) && id !== current && id !== selected) folded.set(id, from.id)
     }
     const shown = [...line.points.values()]
         .filter((point) => !folded.has(point.id) && (point.rank <= detail || weight(point) > 0))
         .map((point) => ({ point, weight: weight(point) }))
         .sort((a, b) => b.weight - a.weight || a.point.rank - b.point.rank || order.get(a.point.id)! - order.get(b.point.id)!)
-    const lanes = new Map<number, { point: LinePoint; items: string[] }[]>()
+    const marks: { point: LinePoint; items: string[] }[] = []
     const holder = new Map<string, string[]>()
     for (const { point } of shown) {
-        const lane = lanes.get(point.lane) ?? []
-        const near = lane.reduce<(typeof lane)[number] | null>((best, mark) => {
+        const near = marks.reduce<(typeof marks)[number] | null>((best, mark) => {
             const distance = Math.abs(mark.point.x - point.x)
-            return distance * scale < gap && (!best || distance < Math.abs(best.point.x - point.x)) ? mark : best
+            return distance * scale < gap && Math.abs(mark.point.lane - point.lane) * lane < gap && (!best || distance < Math.abs(best.point.x - point.x)) ? mark : best
         }, null)
         const mark = near ?? { point, items: [] }
         mark.items.push(point.id)
         holder.set(point.id, mark.items)
-        if (!near) lanes.set(point.lane, [...lane, mark])
+        if (!near) marks.push(mark)
     }
     for (const id of folded.keys()) if (line.points.get(id)!.rank <= detail || weight(line.points.get(id)!) > 0) holder.get(outer(id))!.push(id)
-    return [...lanes.values()]
-        .flat()
+    return marks
         .map(({ point, items }): LineMark => ({ id: point.id, x: point.x, lane: point.lane, items: items.sort((a, b) => order.get(a)! - order.get(b)!), routes: items.length > 1 && items.every((id) => id === point.id || (folded.has(id) && outer(id) === point.id)) ? point.next.length : null }))
         .sort((a, b) => a.x - b.x || a.lane - b.lane)
 }
@@ -107,9 +105,9 @@ const NOW_BADGE = 58
 const READABLE = 64
 
 /** Rótulos em ordem de importância; só entra o que não encosta em outro rótulo nem num ponto. */
-export function lineLabels(marks: readonly LineMark[], line: CampaignLine, tree: PlanTree, { scale, current, selected }: { scale: number } & LineFocus): LineLabel[] {
+export function lineLabels(marks: readonly LineMark[], line: CampaignLine, tree: PlanTree, { scale, lane = LANE, current, selected }: { scale: number; lane?: number } & LineFocus): LineLabel[] {
     interface Box { x: number; y: number; width: number; height: number }
-    const taken: Box[] = marks.map((mark) => ({ x: mark.x * scale - DOT, y: mark.lane * LANE - DOT, width: DOT * 2, height: DOT * 2 }))
+    const taken: Box[] = marks.map((mark) => ({ x: mark.x * scale - DOT, y: mark.lane * lane - DOT, width: DOT * 2, height: DOT * 2 }))
     const clear = (box: Box) => !taken.some((other) => box.x < other.x + other.width + LABEL.air && other.x < box.x + box.width + LABEL.air && box.y < other.y + other.height && other.y < box.y + box.height)
     const labels: LineLabel[] = []
     const widthOf = (text: string) => Math.min(LABEL.max, Math.max(LABEL.min, Math.ceil(text.length * LABEL.char + LABEL.pad)))
@@ -128,7 +126,7 @@ export function lineLabels(marks: readonly LineMark[], line: CampaignLine, tree:
         const text = mark.routes ? `${mark.routes} rotas` : mark.items.length > 1 && mark.id !== current && mark.id !== selected ? null : tree.byId.get(mark.id)!.title
         if (!text) return
         const [badge, full] = [mark.id === current ? NOW_BADGE : 0, widthOf(text)]
-        const at = (label: string, width: number) => place(mark.id, label, false, mark.x * scale, [mark.lane * LANE + LABEL.offset, mark.lane * LANE - LABEL.offset - LABEL_HEIGHT], width + badge)
+        const at = (label: string, width: number) => place(mark.id, label, false, mark.x * scale, [mark.lane * lane + LABEL.offset, mark.lane * lane - LABEL.offset - LABEL_HEIGHT], width + badge)
         if (at(text, full) || !first(mark)) return
         // Agora e o item aberto se encolhem em vez de sumir; do primeiro sobra ao menos o selo.
         if (!(full > READABLE && at(text, READABLE)) && badge) at("", 0)
@@ -143,7 +141,7 @@ export function lineLabels(marks: readonly LineMark[], line: CampaignLine, tree:
         if (link.back) {
             const [full, room] = [widthOf(link.label), (from.x - to.x) * scale]
             const width = Math.min(full, room)
-            if (width >= Math.min(full, READABLE)) place(link.id, link.label, true, ((from.x + to.x) / 2) * scale, [backLane(line) - LABEL_HEIGHT / 2], width)
+            if (width >= Math.min(full, READABLE)) place(link.id, link.label, true, ((from.x + to.x) / 2) * scale, [backLane(line, lane) - LABEL_HEIGHT / 2], width)
             continue
         }
         // Só no trecho reto: fora dele o nome cairia sobre a curva, sobre a rota vizinha ou sobre um ponto.
@@ -151,7 +149,7 @@ export function lineLabels(marks: readonly LineMark[], line: CampaignLine, tree:
         const [start, stop] = [(from.x + link.leave) * scale + (link.leave ? 0 : dot), (to.x - link.arrive) * scale - (link.arrive ? 0 : dot)]
         const full = widthOf(link.label)
         const width = Math.min(full, stop - start)
-        if (width >= Math.min(full, READABLE)) place(link.id, link.label, true, (start + stop) / 2, [link.lane * LANE - LABEL_HEIGHT / 2], width)
+        if (width >= Math.min(full, READABLE)) place(link.id, link.label, true, (start + stop) / 2, [link.lane * lane - LABEL_HEIGHT / 2], width)
     }
     for (const rank of [0, 1, 2]) for (const mark of marks) if (!first(mark) && !mark.routes && points(mark).next.length < 2 && points(mark).rank === rank) named(mark)
     return labels
@@ -167,18 +165,18 @@ export function walkedPoints(line: CampaignLine, tree: PlanTree, stages: Readonl
 }
 
 /** Altura por onde passam as voltas: abaixo de todas as faixas e dos rótulos delas. */
-const backLane = (line: Pick<CampaignLine, "lanes">) => line.lanes * LANE + 46
+const backLane = (line: Pick<CampaignLine, "lanes">, lane: number) => line.lanes * lane + 46
 
 /** O traçado de uma ligação neste zoom: curva até a faixa dela, reta e curva até o destino. A volta passa por baixo de tudo. */
-export function trackPath(link: LineLink, line: CampaignLine, scale: number): string {
+export function trackPath(link: LineLink, line: CampaignLine, scale: number, lane = LANE): string {
     const [from, to] = [line.points.get(link.from)!, line.points.get(link.to)!]
-    const [x1, y1, x2, y2] = [from.x * scale, from.lane * LANE, to.x * scale, to.lane * LANE]
+    const [x1, y1, x2, y2] = [from.x * scale, from.lane * lane, to.x * scale, to.lane * lane]
     if (link.back) {
-        const low = backLane(line)
+        const low = backLane(line, lane)
         return `M${x1} ${y1}C${x1 + 34} ${y1} ${x1 + 34} ${low} ${x1} ${low}L${x2} ${low}C${x2 - 36} ${low} ${x2 - 36} ${y2 + 26} ${x2 - 11} ${y2 + 11}`
     }
     const curve = (a: number, ya: number, b: number, yb: number) => (a === b ? "" : `C${(a + b) / 2} ${ya} ${(a + b) / 2} ${yb} ${b} ${yb}`)
-    const [out, back, y] = [(from.x + link.leave) * scale, (to.x - link.arrive) * scale, link.lane * LANE]
+    const [out, back, y] = [(from.x + link.leave) * scale, (to.x - link.arrive) * scale, link.lane * lane]
     return `M${x1} ${y1}${curve(x1, y1, out, y)}L${back} ${y}${curve(back, y, x2, y2)}`
 }
 
@@ -216,6 +214,8 @@ export interface LinePreviewContent {
     kind: "group" | "item"
     /** Os nós de dentro ou, num grupo, os que ele reúne. */
     sequence: readonly string[]
+    /** Os que vêm logo depois do anterior da lista; os outros são de outra rota. */
+    follows: ReadonlySet<string>
     options: readonly PreviewOption[]
     links: readonly string[]
 }
@@ -225,9 +225,16 @@ export const PREVIEW_NODES = 3
 export function previewOf(mark: LineMark, line: CampaignLine, tree: PlanTree): LinePreviewContent {
     const forward = line.links.filter((link) => !link.back)
     const node = tree.byId.get(mark.id)!
+    const followsOf = (list: readonly string[]) =>
+        new Set(
+            list.filter((id, i) => {
+                const before = new Set(i ? tree.subtreeOf(list[i - 1]!).map((item) => item.id) : [])
+                return forward.some((link) => link.to === line.pointOf(id) && before.has(link.from))
+            }),
+        )
     if (mark.items.length > 1 && !mark.routes) {
         const inside = new Set(mark.items)
-        return { kind: "group", sequence: mark.items, options: [], links: forward.filter((link) => inside.has(link.from) && inside.has(link.to)).map((link) => link.id) }
+        return { kind: "group", sequence: mark.items, follows: followsOf(mark.items), options: [], links: forward.filter((link) => inside.has(link.from) && inside.has(link.to)).map((link) => link.id) }
     }
     const own = new Set(tree.subtreeOf(node.id).map((item) => item.id))
     const inner = forward.filter((link) => own.has(link.from) && own.has(link.to)).map((link) => link.id)
@@ -257,7 +264,8 @@ export function previewOf(mark: LineMark, line: CampaignLine, tree: PlanTree): L
     })
     const routes = leaving.filter((link) => !taken.has(link.id)).map((link): PreviewOption => ({ id: link.id, label: link.label, target: link.kind === "sequence" ? link.to : link.target, then: link.back ? null : after(link.target), back: link.back, links: trail(link) }))
     const options = choices.length || routes.length > 1 ? [...choices, ...routes] : []
-    return { kind: "item", sequence: tree.childrenOf(node.id).map((child) => child.id), options, links: [...new Set([...inner, ...options.flatMap((option) => option.links)])] }
+    const sequence = tree.childrenOf(node.id).map((child) => child.id)
+    return { kind: "item", sequence, follows: followsOf(sequence), options, links: [...new Set([...inner, ...options.flatMap((option) => option.links)])] }
 }
 
 /** Frase do ponto para o leitor de tela. */

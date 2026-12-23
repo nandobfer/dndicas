@@ -19,6 +19,11 @@ Cenários: uma campanha de 20 itens (três rotas, reencontro no castelo, marco c
 | Filtro por NPC | O que não combina fica apagado, também os nomes das opções |
 | Campanha arquivada | O menu não oferece excluir |
 | Navegar | Nenhuma gravação foi enviada |
+| Dez rotas paralelas, no mesmo capítulo e em dez capítulos | Todas à vista ao abrir e em "Ajustar à tela", em 1440×900, 1440×600 e 768×1024; no mesmo capítulo, também em 390 px com toque |
+| Ponte, floresta e caverna, cada uma em um capítulo | Três rotas independentes; só ponte e floresta chegam ao castelo |
+| Tab depois de arrastar para longe do Agora | Entra em um ponto à vista, com a prévia, sem mover a câmera |
+| Abrir e fechar o detalhe com deslocamento só vertical | Volta ao mesmo trecho |
+| Prévia de sessão com cinco cenas | As cenas aparecem ligadas na ordem |
 
 Tempo de quadro com 600 itens, em três medições no computador de desenvolvimento:
 
@@ -35,6 +40,9 @@ Tempo de quadro com 600 itens, em três medições no computador de desenvolvime
 - As cenas de uma sessão vivida cortavam o caminho verde.
 - O selo Agora sumia em tela estreita, e nomes de opções apareciam cortados até não dizer nada.
 - De longe, os trechos dos capítulos se sobrepunham.
+
+Na revisão independente: alternativas em capítulos diferentes ligadas entre si, rotas fora da altura da tela, Tab em ponto fora da
+vista, deslocamento vertical não desfeito e cenas sem ligação na prévia.
 
 ## Falta conferir
 

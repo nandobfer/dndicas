@@ -75,8 +75,8 @@ export function useLineCamera({ line, size, right, selected, cursor, memory, mem
     )
 
     const pan = useCallback((dx: number, dy: number) => move(({ view, line, frame }) => clampLine({ ...view, x: view.x + dx, y: view.y + dy }, lineExtent(line), frame)), [move])
-    /** Sem `at`, aproxima pelo meio do espaço livre. */
-    const zoom = useCallback((factor: number, at?: number | null, animated = false) => move(({ view, line, frame }) => zoomLine(view, factor, at ?? (frame.width - frame.right) / 2, lineExtent(line), frame), animated ? REVEAL_MS : 0), [move])
+    /** Sem `at`, em pixels da tela, aproxima pelo meio do espaço livre. */
+    const zoom = useCallback((factor: number, at?: { x: number; y: number } | null, animated = false) => move(({ view, line, frame }) => zoomLine(view, factor, at ?? { x: (frame.width - frame.right) / 2, y: frame.height / 2 }, lineExtent(line), frame), animated ? REVEAL_MS : 0), [move])
     const fit = useCallback((animated = true) => move(({ line, frame }) => fitLine(lineExtent(line), frame), animated ? FOCUS_MS : 0), [move])
     const reveal = useCallback((id: string) => move(({ view, line, frame }) => {
         const place = linePlace(line, id)
@@ -84,12 +84,12 @@ export function useLineCamera({ line, size, right, selected, cursor, memory, mem
     }, REVEAL_MS), [move])
     const center = useCallback((id: string) => move(({ view, line, frame }) => {
         const place = linePlace(line, id)
-        return place ? frameLine(place.x, place.x, place.y, lineExtent(line), frame, Math.max(view.scale, NOW_SCALE)) : view
+        return place ? frameLine(place.x, place.x, place.lane, lineExtent(line), frame, Math.max(view.scale, NOW_SCALE)) : view
     }, FOCUS_MS), [move])
     const frameItems = useCallback((ids: readonly string[]) => move(({ view, line, frame }) => {
         const places = ids.flatMap((id) => linePlace(line, id) ?? [])
         if (!places.length) return view
-        const [columns, rows] = [places.map((place) => place.x), places.map((place) => place.y)]
+        const [columns, rows] = [places.map((place) => place.x), places.map((place) => place.lane)]
         return frameLine(Math.min(...columns), Math.max(...columns), (Math.min(...rows) + Math.max(...rows)) / 2, lineExtent(line), frame)
     }, FOCUS_MS), [move])
 
@@ -98,7 +98,7 @@ export function useLineCamera({ line, size, right, selected, cursor, memory, mem
     useEffect(() => {
         const at = live.current
         if (!ready || !at) return
-        const same = (a: LineViewport, b: LineViewport) => Math.abs(a.x - b.x) < 1 && a.scale === b.scale
+        const same = (a: LineViewport, b: LineViewport) => Math.abs(a.x - b.x) < 1 && Math.abs(a.y - b.y) < 1 && a.scale === b.scale
         const known = shifted.current && same(shifted.current.to, at.view) ? shifted.current : null
         shifted.current = null
         if (!selected) {

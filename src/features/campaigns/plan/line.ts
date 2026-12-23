@@ -1,5 +1,5 @@
 import type { PlanLine } from "./layout"
-import { entryOf, isLeftOut, planRoutes, planTree, siblingFlow, type PlanRoute, type PlanTree, type SiblingFlow } from "./tree"
+import { branchesTo, entryOf, isLeftOut, planRoutes, planTree, siblingFlow, type PlanRoute, type PlanTree, type SiblingFlow } from "./tree"
 import type { PlanContent, PlanNode } from "./types"
 
 /**
@@ -85,34 +85,54 @@ function linksOf(content: PlanContent, tree: PlanTree) {
 
     const links = new Map<string, Draft>()
     const prev = new Map<string, string[]>()
+    const leaving = new Set<string>()
     const link = (from: string, to: string, rest: Pick<Draft, "label" | "kind" | "source" | "target">) => {
         const key = `${from}>${to}`
         const known = links.get(key)
         if (known && (known.label || !rest.label)) return
         if (!known) prev.set(to, [...(prev.get(to) ?? []), from])
+        leaving.add(from)
         links.set(key, { id: key, from, to, back: false, ...rest })
     }
     const into = (id: string) => entryOf(tree.byId.get(id)!, tree)
     const ahead = drawn.filter((route) => !isBack(route))
     for (const route of ahead) for (const from of exitsOf(route.from)) link(from, into(route.to), { label: route.label, kind: route.choice ? "choice" : "path", source: route.from, target: route.to })
 
+    const byHand = new Set(links.keys())
+    /** Do mesmo ponto saem, desenhadas, a rota que passa por `from` e a que chega em `to`: são alternativas, e uma não segue a outra. */
+    const rivals = (from: string, to: string) => [...branchesTo(from, (id) => prev.get(id) ?? [])].some(([fork, exits]) => byHand.has(`${fork}>${to}`) && [...exits].some((exit) => byHand.has(`${fork}>${exit}`)))
     const inside = (id: string, holder: string) => id === holder || nested(holder, id)
+    /** Saídas de um capítulo que abre outros por rotas desenhadas: as que não têm rota esperam o próximo capítulo sem rota. */
+    let waiting: string[] = []
     for (const node of tree.sequence) {
         const natural = { label: "", kind: "sequence" as const, target: node.id }
         const parent = node.parentId ? tree.byId.get(node.parentId)! : null
         if (parent && parent.kind !== "chapter" && tree.childrenOf(parent.id)[0] === node) link(parent.id, node.id, { ...natural, source: parent.id })
         const to = into(node.id)
         const joined = [...(prev.get(to) ?? [])]
-        for (const source of flowOf(node.parentId).sources.get(node.id) ?? []) {
+        const { sources } = flowOf(node.parentId)
+        if (!parent) {
+            waiting = waiting.filter((from) => !leaving.has(from) && !isLeftOut(from, joined, (id) => prev.get(id) ?? []))
+            if (!joined.length) for (const from of waiting) link(from, to, { ...natural, source: from })
+        }
+        for (const source of sources.get(node.id) ?? []) {
             if (ahead.some((route) => route.to === node.id && inside(route.from, source))) continue
+            if (to !== node.id && ahead.some((route) => route.to === to && inside(route.from, source)) && [...sources.values()].filter((list) => list.includes(source)).length > 1) {
+                waiting.push(...exitsOf(source))
+                continue
+            }
             for (const from of exitsOf(source)) {
                 if (isLeftOut(from, joined, (id) => prev.get(id) ?? [])) continue
+                if (!parent && rivals(from, to)) {
+                    waiting.push(from)
+                    continue
+                }
                 link(from, to, { ...natural, source: tree.byId.get(source)!.kind === "chapter" ? from : source })
             }
         }
     }
     const back = drawn.filter(isBack).map((route): Draft => ({ id: route.id, from: exitsOf(route.from).at(-1)!, to: into(route.to), source: route.from, target: route.to, label: route.label, kind: route.choice ? "choice" : "path", back: true }))
-    return { links: [...links.values()], back: back.filter((item) => item.from !== item.to), open: new Set(flowOf(null).open.flatMap(exitsOf)) }
+    return { links: [...links.values()], back: back.filter((item) => item.from !== item.to), open: new Set([...flowOf(null).open.flatMap(exitsOf), ...waiting.filter((id) => !leaving.has(id))]) }
 }
 
 interface Block {

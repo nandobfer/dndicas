@@ -54,6 +54,20 @@ describe("posições", () => {
         expect(from(single, "caverna"), "uma rota só não é reencontro").toEqual([P("trono")])
     })
 
+    it("no Mapa, alternativas que chegam no primeiro item de capítulos diferentes também não se seguem", () => {
+        const content = plan(
+            ...["início", "ponte", "floresta", "caverna", "castelo"].flatMap((name) => [add(name, "chapter"), add(`s ${name}`, "session", name)]),
+            ...["ponte", "floresta", "caverna"].map((name) => connect("s início", `s ${name}`)),
+            connect("s ponte", "s castelo"),
+            connect("s floresta", "s castelo"),
+        )
+        const layout = planLayout(content)
+        const natural = layout.lines.filter((line) => line.kind === "sequence").map((line) => `${line.from}>${line.to}`)
+        for (const pair of [["ponte", "floresta"], ["floresta", "caverna"], ["caverna", "castelo"]] as const) expect(natural).not.toContain(`${P(pair[0])}>${P(pair[1])}`)
+        expect(new Set(["ponte", "floresta", "caverna"].map((name) => box(layout, name).x)).size).toBe(1)
+        expectTidy(content, layout)
+    })
+
     it("o reencontro de rotas de dentro não encerra a rota de fora", () => {
         const names = ["início", "norte", "n1", "n2", "sul", "torre", "fim"]
         const content = plan(...names.map((name) => add(name, "chapter")), connect("início", "norte"), connect("início", "sul"), connect("norte", "n1"), connect("norte", "n2"), connect("n1", "torre"), connect("n2", "torre"))

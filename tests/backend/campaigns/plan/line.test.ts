@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest"
 import type { PlanKind } from "@/features/campaigns/plan/constants"
 import { applyPlan } from "@/features/campaigns/plan/commands"
 import { campaignLine, type CampaignLine } from "@/features/campaigns/plan/line"
-import { clampLine, fitLine, frameLine, LINE_PAD, resizeLine, revealLine, zoomLine, type LineFrame } from "@/features/campaigns/plan/line-camera"
+import { clampLine, fitLine, followLine, frameLine, lineExtent, LINE_PAD, linePlace, lineSizes, resizeLine, revealLine, zoomLine, type LineFrame, type LineViewport } from "@/features/campaigns/plan/line-camera"
 import { describeMark, LABEL_HEIGHT, LANE, lineDetail, lineLabels, lineMarks, LINE_GAP, linkStages, markOf, neighborMark, previewOf, trackPath, type LineFocus } from "@/features/campaigns/plan/line-view"
 import { stageOf } from "@/features/campaigns/plan/view"
 import { planTree } from "@/features/campaigns/plan/tree"
@@ -27,6 +27,11 @@ const castle = () =>
         connect("Ponte", "Castelo"),
         connect("Floresta", "Castelo"),
     )
+/** Uma decisão com dez rotas que se reencontram. */
+const tenRoutes = () => {
+    const names = Array.from({ length: 10 }, (_, i) => `r${i}`)
+    return plan(add("cap", "chapter"), ...["início", ...names, "fim"].map((name) => add(name, "session", "cap")), ...names.flatMap((name) => [connect("início", name), connect(name, "fim")]))
+}
 const at = (line: CampaignLine, name: string) => line.points.get(P(name))!
 const links = (line: CampaignLine) => line.links.map((link) => `${nameOf(link.from)}>${nameOf(link.to)}`).sort()
 
@@ -113,6 +118,53 @@ describe("Linha da campanha", () => {
         expect(at(line, "Clareira").lane).toBe(at(line, "Floresta").lane)
     })
 
+    /** O mesmo castelo, com cada rota num capítulo só dela. */
+    const apart = (...rest: Parameters<typeof plan>) =>
+        plan(
+            add("Partida", "chapter"),
+            add("Vila", "session", "Partida"),
+            ...["Ponte", "Floresta", "Caverna"].flatMap((name) => [add(`cap ${name}`, "chapter"), add(name, "session", `cap ${name}`)]),
+            add("Chegada", "chapter"),
+            add("Castelo", "session", "Chegada"),
+            ...rest,
+        )
+    const three = () => ["Ponte", "Floresta", "Caverna"].map((name) => connect("Vila", name))
+
+    it("alternativas em capítulos diferentes não se ligam pela ordem dos capítulos, e a terceira continua independente", () => {
+        const line = campaignLine(apart(...three(), connect("Ponte", "Castelo"), connect("Floresta", "Castelo")))
+        expect(links(line)).toEqual(["Floresta>Castelo", "Ponte>Castelo", "Vila>Caverna", "Vila>Floresta", "Vila>Ponte"])
+        expect(new Set(["Ponte", "Floresta", "Caverna"].map((name) => at(line, name).x)).size).toBe(1)
+        expect(new Set(["Ponte", "Floresta", "Caverna"].map((name) => at(line, name).lane)).size).toBe(3)
+        expect(at(line, "Caverna").next).toEqual([])
+        expect(at(line, "Castelo").lane).toBe(at(line, "Vila").lane)
+        expect(hits(line)).toEqual([])
+    })
+
+    it("alternativas em capítulos diferentes, sem reencontro desenhado, se unem no próximo capítulo", () => {
+        expect(links(campaignLine(apart(...three())))).toEqual(["Caverna>Castelo", "Floresta>Castelo", "Ponte>Castelo", "Vila>Caverna", "Vila>Floresta", "Vila>Ponte"])
+    })
+
+    it("a continuação desenhada de uma alternativa em outro capítulo não é a das outras", () => {
+        const line = campaignLine(apart(...three(), add("Clareira", "session", "cap Floresta"), connect("Floresta", "Clareira")))
+        expect(links(line)).toEqual(["Caverna>Castelo", "Clareira>Castelo", "Floresta>Clareira", "Ponte>Castelo", "Vila>Caverna", "Vila>Floresta", "Vila>Ponte"])
+    })
+
+    it("uma alternativa no mesmo capítulo e outra que abre o seguinte também não se ligam, e as duas se unem adiante", () => {
+        const nodes = [add("Partida", "chapter"), add("Vila", "session", "Partida"), add("Ponte", "session", "Partida"), add("Mata", "chapter"), add("Floresta", "session", "Mata"), add("Chegada", "chapter"), add("Castelo", "session", "Chegada")]
+        const fork = [connect("Vila", "Ponte"), connect("Vila", "Floresta")]
+        const joined = ["Floresta>Castelo", "Ponte>Castelo", "Vila>Floresta", "Vila>Ponte"]
+        expect(links(campaignLine(plan(...nodes, ...fork)))).toEqual(joined)
+        expect(links(campaignLine(plan(...nodes, ...fork, connect("Ponte", "Castelo"), connect("Floresta", "Castelo"))))).toEqual(joined)
+        expect(links(campaignLine(plan(...nodes, connect("Vila", "Floresta")))), "um atalho não desfaz a ordem que ninguém desenhou").toEqual(["Floresta>Castelo", "Ponte>Floresta", "Vila>Floresta", "Vila>Ponte"])
+    })
+
+    it("as alternativas de um marco também abrem capítulos independentes", () => {
+        const choices = ["Ponte", "Floresta"].map((name) => ({ id: P(`op ${name}`), text: name, entryIds: [], targetId: P(name) }))
+        const line = campaignLine(applyPlan(apart(), [{ type: "add", id: P("Escolha"), kind: "milestone", parentId: P("Partida"), index: 1, changes: { title: "Escolha", milestone: { conditions: [], choices, consequences: [] } } }]))
+        expect(links(line)).not.toContain("Ponte>Floresta")
+        expect(links(line)).toEqual(expect.arrayContaining(["Escolha>Floresta", "Escolha>Ponte", "Vila>Escolha"]))
+    })
+
     it("sem reencontro desenhado, as rotas se unem no próximo item", () => {
         const content = applyPlan(castle(), [{ type: "disconnect", id: P("Ponte>Castelo") }, { type: "disconnect", id: P("Floresta>Castelo") }])
         expect(at(campaignLine(content), "Castelo").prev.map(nameOf)).toEqual(["Ponte", "Floresta", "Caverna"])
@@ -190,11 +242,11 @@ describe("Linha da campanha", () => {
 })
 
 const NOBODY: LineFocus = { current: null, selected: null }
-function viewOf(content: PlanContent, scale: number, focus: LineFocus = NOBODY, gap: number = LINE_GAP.fine) {
+function viewOf(content: PlanContent, scale: number, focus: LineFocus = NOBODY, gap: number = LINE_GAP.fine, lane = LANE) {
     const line = campaignLine(content)
     const tree = planTree(content)
-    const marks = lineMarks(line, content, { scale, gap, detail: lineDetail(scale, gap), ...focus })
-    return { line, tree, marks, labels: lineLabels(marks, line, tree, { scale, ...focus }), mark: (name: string) => marks.find((mark) => mark.items.includes(P(name)))! }
+    const marks = lineMarks(line, content, { scale, gap, detail: lineDetail(scale, gap), lane, ...focus })
+    return { line, tree, marks, labels: lineLabels(marks, line, tree, { scale, lane, ...focus }), mark: (name: string) => marks.find((mark) => mark.items.includes(P(name)))! }
 }
 const five = () => plan(add("cap", "chapter"), add("Sessão", "session", "cap"), ...[1, 2, 3, 4, 5].map((n) => add(`Cena ${n}`, "scene", "Sessão")), add("Depois", "session", "cap"))
 
@@ -241,6 +293,14 @@ describe("Linha: densidade e rótulos", () => {
                 }
             }
         }
+    })
+
+    it("faixas apertadas demais para o toque se recolhem no ponto de onde saem, com a conta das rotas", () => {
+        const wide = viewOf(tenRoutes(), 28, NOBODY, LINE_GAP.fine, 50)
+        expect([wide.marks.length, wide.mark("r5").id]).toEqual([12, P("r5")])
+        const tight = viewOf(tenRoutes(), 28, NOBODY, LINE_GAP.fine, 20)
+        expect(tight.mark("r5")).toMatchObject({ id: P("início"), routes: 10 })
+        expect(tight.labels.map((label) => label.text)).toContain("10 rotas")
     })
 
     it("uma rota curta não se recolhe sozinha: as rotas de uma escolha ficam todas abertas ou todas fechadas", () => {
@@ -304,7 +364,9 @@ describe("Linha: caminho percorrido", () => {
 describe("Linha: prévia e vizinhos", () => {
     it("a sessão mostra o que há dentro, em sequência, sem inventar opções", () => {
         const { mark, line, tree } = viewOf(five(), 8)
-        expect(previewOf(mark("Sessão"), line, tree)).toMatchObject({ kind: "item", sequence: [1, 2, 3, 4, 5].map((n) => P(`Cena ${n}`)), options: [] })
+        expect(previewOf(mark("Sessão"), line, tree)).toMatchObject({ kind: "item", sequence: [1, 2, 3, 4, 5].map((n) => P(`Cena ${n}`)), follows: new Set([2, 3, 4, 5].map((n) => P(`Cena ${n}`))), options: [] })
+        const split = viewOf(applyPlan(five(), [connect("Cena 1", "Cena 2"), connect("Cena 1", "Cena 3"), connect("Cena 2", "Cena 4"), connect("Cena 3", "Cena 4")]), 30)
+        expect([...previewOf(split.mark("Sessão"), split.line, split.tree).follows].map(nameOf), "a cena 3 é a alternativa da 2").toEqual(["Cena 2", "Cena 4", "Cena 5"])
     })
     it("a decisão mostra cada opção, o destino e o passo seguinte, e realça só o caminho dela", () => {
         const { mark, line, tree } = viewOf(castle(), 16)
@@ -344,49 +406,82 @@ describe("Linha: prévia e vizinhos", () => {
 
 describe("Linha: câmera", () => {
     const frame: LineFrame = { width: 1000, height: 400, right: 0 }
-    const extent = { width: 200, height: 300 }
+    const extent = { width: 200, lanes: 1, rows: 1 }
     it("ajustar mostra a campanha inteira e uma curta fica no centro", () => {
         const view = fitLine(extent, frame)
         expect(view.x).toBeCloseTo(LINE_PAD)
         expect(view.x + extent.width * view.scale).toBeCloseTo(1000 - LINE_PAD)
-        expect(view.y).toBe(50)
-        const small = fitLine({ width: 6, height: 300 }, frame)
+        expect(view.y).toBe((400 - lineSizes(extent, frame, view.scale).height) / 2)
+        const small = fitLine({ width: 6, lanes: 1, rows: 1 }, frame)
         expect(small.x + 3 * small.scale).toBe(500)
-        expect(fitLine({ width: 0, height: 300 }, frame).x).toBeCloseTo(500)
+        expect(fitLine({ width: 0, lanes: 1, rows: 1 }, frame).x).toBeCloseTo(500)
     })
     it("aproximar mantém parado o que está sob o ponteiro, e afastar para na campanha inteira", () => {
         const fit = fitLine(extent, frame)
-        const near = zoomLine(fit, 4, 400, extent, frame)
+        const near = zoomLine(fit, 4, { x: 400, y: 200 }, extent, frame)
         expect((400 - near.x) / near.scale).toBeCloseTo((400 - fit.x) / fit.scale)
-        const away = zoomLine(near, 0.01, 10, extent, frame)
+        const away = zoomLine(near, 0.01, { x: 10, y: 200 }, extent, frame)
         expect(away.x).toBeCloseTo(fit.x)
         expect(away.scale).toBeCloseTo(fit.scale)
     })
     it("mostrar um ponto anda o mínimo, e nada se ele já aparece", () => {
-        const view = zoomLine(fitLine(extent, frame), 4, 0, extent, frame)
-        expect(revealLine(view, { x: 20, y: 100 }, extent, frame)).toBe(view)
-        const far = revealLine(view, { x: 100, y: 100 }, extent, frame)
+        const view = zoomLine(fitLine(extent, frame), 4, { x: 0, y: 200 }, extent, frame)
+        expect(revealLine(view, { x: 20, lane: 0 }, extent, frame)).toBe(view)
+        const far = revealLine(view, { x: 100, lane: 0 }, extent, frame)
         expect(far.x + 100 * far.scale).toBeCloseTo(1000 - LINE_PAD)
         expect(far.scale).toBe(view.scale)
         const covered = { ...frame, right: 400 }
         const fit = fitLine(extent, frame)
         expect(clampLine(fit, extent, covered)).toMatchObject({ x: fit.x })
-        const beside = revealLine(fit, { x: 200, y: 100 }, extent, covered)
+        const beside = revealLine(fit, { x: 200, lane: 0 }, extent, covered)
         expect(beside.x + 200 * beside.scale).toBeCloseTo(600 - LINE_PAD)
     })
     it("mudar de tamanho mantém a campanha inteira ou o meio da tela", () => {
         const after = { ...frame, width: 600 }
         const fit = fitLine(extent, frame)
         expect(resizeLine(fit, frame, after, extent)).toEqual(fitLine(extent, after))
-        const near = zoomLine(fit, 6, 500, extent, frame)
+        const near = zoomLine(fit, 6, { x: 500, y: 200 }, extent, frame)
         const resized = resizeLine(near, frame, after, extent)
         expect((300 - resized.x) / resized.scale).toBeCloseTo((500 - near.x) / near.scale)
     })
-    it("faixas demais rolam na vertical, sem sair do desenho; aproximar enquadra o trecho", () => {
-        const tall = { width: 200, height: 10 * LANE }
-        expect(clampLine({ x: 0, y: -9999, scale: 5 }, tall, frame).y).toBe(400 - tall.height)
-        const view = frameLine(40, 60, 100, extent, frame)
+    it("de perto, faixas demais rolam na vertical, sem sair do desenho; aproximar enquadra o trecho", () => {
+        const tall = { width: 200, lanes: 10, rows: 1 }
+        const near = fitLine(tall, frame).scale * 4
+        expect(lineSizes(tall, frame, near).lane).toBeCloseTo(LANE)
+        expect(clampLine({ x: 0, y: -9999, scale: near }, tall, frame).y).toBeCloseTo(400 - lineSizes(tall, frame, near).height)
+        const view = frameLine(40, 60, 0, extent, frame)
         expect(view.x + 50 * view.scale).toBeCloseTo(500)
         expect(view.scale).toBeGreaterThan(40)
+    })
+    it("um plano mais alto que a tela cabe inteiro ao ajustar, e aproximar devolve a distância das faixas sem perder o ponto", () => {
+        for (const tall of [{ width: 60, lanes: 9, rows: 1 }, { width: 400, lanes: 40, rows: 1 }, { width: 30, lanes: 9, rows: 10 }, { width: 60, lanes: 0, rows: 40 }]) {
+            for (const size of [{ width: 1200, height: 760, right: 0 }, { width: 390, height: 480, right: 0 }]) {
+                const fit = fitLine(tall, size)
+                const sizes = lineSizes(tall, size, fit.scale)
+                expect(sizes.height).toBeLessThanOrEqual(size.height + 1e-6)
+                expect(fit.y).toBeGreaterThanOrEqual(-1e-6)
+                expect(fit.y + sizes.top + tall.lanes * sizes.lane).toBeLessThan(size.height)
+                expect(lineSizes(tall, { ...size, right: 200 }, fit.scale), "o painel não mexe nas faixas").toEqual(sizes)
+            }
+        }
+        const [tall, size] = [{ width: 60, lanes: 9, rows: 1 }, { width: 1200, height: 760, right: 0 }]
+        const laneAt = (view: LineViewport, y: number) => (y - view.y - lineSizes(tall, size, view.scale).top) / lineSizes(tall, size, view.scale).lane
+        const fit = fitLine(tall, size)
+        const near = zoomLine(fit, 1.5, { x: 600, y: 380 }, tall, size)
+        expect(laneAt(near, 380)).toBeCloseTo(laneAt(fit, 380))
+        expect(lineSizes(tall, size, fit.scale * 3).lane).toBeCloseTo(LANE)
+    })
+    it("mostrar um ponto de outra faixa anda na vertical", () => {
+        const tall = { width: 200, lanes: 10, rows: 1 }
+        const view = clampLine({ x: 0, y: 0, scale: fitLine(tall, frame).scale * 4 }, tall, frame)
+        const moved = revealLine(view, { x: 20, lane: 10 }, tall, frame)
+        expect([moved.x, moved.y < view.y]).toEqual([view.x, true])
+    })
+    it("editar um plano alto mantém o item citado no lugar", () => {
+        const before = campaignLine(tenRoutes())
+        const after = campaignLine(applyPlan(tenRoutes(), [add("Prólogo", "session", "cap", {}, 0)]))
+        const view = zoomLine(fitLine(lineExtent(before), frame), 4, { x: 500, y: 200 }, lineExtent(before), frame)
+        const y = (line: CampaignLine, at: LineViewport) => at.y + lineSizes(lineExtent(line), frame, at.scale).top + linePlace(line, P("r5"))!.lane * lineSizes(lineExtent(line), frame, at.scale).lane
+        expect(y(after, followLine(view, before, after, frame, [P("r5")]))).toBeCloseTo(y(before, view))
     })
 })

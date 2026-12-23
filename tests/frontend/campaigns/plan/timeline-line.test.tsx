@@ -29,6 +29,7 @@ const campaign = { id: "c1", me, members: [me], name: "Brumas", ownerName: "Ana"
 let server: CampaignPlanDto
 let location: PreparationLocation
 let width: number
+let height: number
 const serve = (content: PlanContent) => (server = { ...server, ...content, issues: planIssues(content) })
 
 /** Uma sessão com cinco cenas; depois dela, ponte ou floresta até o castelo, e uma caverna sem volta. */
@@ -57,8 +58,9 @@ beforeEach(() => {
     setViewport.calls = []
     flowState.transform = [0, 0, 1]
     width = 1200
+    height = 600
     vi.spyOn(HTMLElement.prototype, "clientWidth", "get").mockImplementation(() => width)
-    vi.spyOn(HTMLElement.prototype, "clientHeight", "get").mockReturnValue(600)
+    vi.spyOn(HTMLElement.prototype, "clientHeight", "get").mockImplementation(() => height)
     server = { ...plan(), campaignId: "c1", revision: 4, canEdit: true, originalVersion: 1, facts: [], entries: [{ id: E(1), kind: "npc", title: "Bartolomeu", portraitUrl: null } as CampaignPlanDto["entries"][number]], scenes: [], images: [], issues: [] }
     serve(story())
     http.get.mockImplementation(async (url: string) => {
@@ -86,15 +88,36 @@ async function open(start = "visao=linha", as = campaign) {
     renderWithQueryClient(<Screen start={start} as={as} />)
     await screen.findByRole("group", { name: "Como ver o plano" })
 }
+/** Uma decisão com dez rotas que se reencontram. */
+const tenRoutes = () => {
+    const names = Array.from({ length: 10 }, (_, n) => `r${n}`)
+    return plan(add("cap", "chapter"), ...["início", ...names, "fim"].map((name) => add(name, "session", "cap")), ...names.flatMap((name) => [connect("início", name), connect(name, "fim")]))
+}
+/** Onde o ponto está na tela, na vertical. */
+const heightOf = (name: string) => {
+    const [, y] = /translate\(.+px, (.+)px\)/.exec(point(name).parentElement!.style.transform)!
+    return Number(y) + Number.parseFloat(point(name).style.top)
+}
 const surface = () => screen.getByTestId("timeline-line")
 const point = (name: string) => document.querySelector<HTMLElement>(`[data-line-mark="${P(name)}"]`)!
 const points = () => [...document.querySelectorAll<HTMLElement>("[data-line-mark]")].map((item) => nameOf(item.dataset.lineMark!))
 const preview = () => screen.queryByTestId("line-preview")
 const inside = () => within(screen.getByTestId("line-preview"))
-const camera = () => [surface().dataset.x, surface().dataset.scale]
+const camera = () => [surface().dataset.x, surface().dataset.scale, surface().dataset.y]
 const mode = (name: string) => fireEvent.click(within(screen.getByRole("group", { name: "Como ver o plano" })).getByRole("button", { name }))
 const tap = (name: string) => fireEvent.click(point(name), { detail: 1 })
 const mouse = { pointerType: "mouse" }
+/** O WheelEvent do happy-dom não tem coordenadas. */
+const wheel = (deltaY: number, clientX = 60, clientY = 300) => act(() => void screen.getByRole("application").dispatchEvent(Object.assign(new WheelEvent("wheel", { deltaY, bubbles: true, cancelable: true }), { clientX, clientY })))
+/** Arrasta o fundo; o clique que o navegador manda no fim não conta. */
+const slide = (dx: number, dy: number) => {
+    const target = screen.getByRole("application")
+    const pointer = { button: 0, isPrimary: true, pointerId: 1, pointerType: "mouse" }
+    fireEvent.pointerDown(target, { ...pointer, clientX: 0, clientY: 0 })
+    fireEvent.pointerMove(target, { ...pointer, clientX: dx, clientY: dy })
+    fireEvent.pointerUp(target, { ...pointer, clientX: dx, clientY: dy })
+    fireEvent.click(target, { detail: 1 })
+}
 
 describe("Linha — desenho", () => {
     it("mostra a campanha inteira ao abrir, com capítulos, rotas e a terceira rota encerrada", async () => {
@@ -114,13 +137,40 @@ describe("Linha — desenho", () => {
         await open()
         const links = () => document.querySelectorAll("[data-link]").length
         const all = links()
-        const wheel = (deltaY: number) => act(() => void screen.getByRole("application").dispatchEvent(new WheelEvent("wheel", { deltaY, clientX: 60, bubbles: true, cancelable: true })))
         expect(points()).not.toContain("Cena 1")
         wheel(-600)
         expect(points()).toContain("Cena 1")
         wheel(5000)
         expect(points()).not.toContain("Cena 1")
         expect(links()).toBe(all)
+    })
+
+    it("dez rotas cabem na altura ao abrir e ao ajustar, e o que não cabe ao dedo vira “10 rotas”", async () => {
+        serve(tenRoutes())
+        await open()
+        const all = ["início", ...Array.from({ length: 10 }, (_, n) => `r${n}`), "fim"]
+        const fits = () => all.every((name) => heightOf(name) > 14 && heightOf(name) < height - 14)
+        expect(fits()).toBe(true)
+        const opening = camera()
+        for (let i = 0; i < 4; i++) {
+            const before = Number(surface().dataset.scale)
+            fireEvent.click(screen.getByRole("button", { name: "Aproximar" }))
+            await waitFor(() => expect(Number(surface().dataset.scale)).toBeGreaterThan(before))
+            await waitFor(() => expect(Number(surface().dataset.scale)).toBeCloseTo(Math.min(96, before * 1.5), 5))
+            if (Number(surface().dataset.scale) === 96) break
+        }
+        expect(Number(surface().dataset.lane)).toBeCloseTo(88)
+        fireEvent.click(screen.getByRole("button", { name: "Ajustar à tela" }))
+        await waitFor(() => expect(camera()).toEqual(opening))
+        expect(fits()).toBe(true)
+    })
+
+    it("sem altura para tocar em cada rota, elas viram um ponto com a conta", async () => {
+        height = 320
+        serve(tenRoutes())
+        await open()
+        expect(points()).not.toContain("r5")
+        expect(point("início").textContent).toContain("10 rotas")
     })
 
     it("o filtro apaga sem tirar da linha", async () => {
@@ -159,8 +209,11 @@ describe("Linha — prévia", () => {
         tap("Encontro")
         const rows = () => [...screen.getByTestId("line-preview").querySelectorAll("li")].map((row) => row.textContent!.replace("Sugerido", ""))
         expect(rows()).toEqual(["Cena 1", "Cena 2", "Cena 3"])
+        const connectors = () => [...screen.getByTestId("line-preview").querySelectorAll("li")].map((row) => row.querySelector("[data-connector]") !== null)
+        expect(connectors(), "cada cena se liga à anterior").toEqual([false, true, true])
         fireEvent.click(inside().getByRole("button", { name: "Ver mais 2" }))
         expect(rows()).toEqual(["Cena 1", "Cena 2", "Cena 3", "Cena 4", "Cena 5"])
+        expect(connectors()).toEqual([false, true, true, true, true])
         expect(document.activeElement?.textContent).toContain("Cena 4")
         fireEvent.click(inside().getByRole("button", { name: /Cena 5/ }))
         expect(location.item).toBe(P("Cena 5"))
@@ -178,6 +231,7 @@ describe("Linha — prévia", () => {
     it("a decisão lista opções, destinos e o passo seguinte, e realça a rota apontada", async () => {
         await open()
         tap("Vila")
+        expect(preview()!.querySelector("[data-connector]"), "alternativas não são uma sequência").toBeNull()
         const option = inside().getByRole("button", { name: /Pela ponte/ })
         expect(option.textContent).toBe("Pela pontePonteDepois: Castelo")
         fireEvent.focus(option)
@@ -250,6 +304,40 @@ describe("Linha — teclado", () => {
         press("ArrowLeft")
         expect(at()).toBe("Vila")
         expect(tabs()).toEqual(["Vila"])
+    })
+
+    it("depois de arrastar, o Tab entra por um ponto do trecho na tela, e não pelo que ficou para trás", async () => {
+        serve(applyPlan(plan(add("cap", "chapter"), ...Array.from({ length: 60 }, (_, n) => add(`S${n}`, "session", "cap"))), [{ type: "set-current", id: P("S0") }]))
+        await open()
+        const tab = () => document.querySelector<HTMLElement>("[data-line-mark][tabindex='0']")!
+        const left = (item: HTMLElement) => Number(surface().dataset.x) + Number.parseFloat(item.style.left)
+        act(() => point("S0").focus())
+        act(() => point("S0").blur())
+        wheel(-300)
+        expect(tab()).toBe(point("S0"))
+        slide(-2000, 0)
+        expect(document.querySelectorAll("[data-line-mark][tabindex='0']")).toHaveLength(1)
+        expect(nameOf(tab().dataset.lineMark!)).not.toBe("S0")
+        expect(left(tab())).toBeGreaterThan(0)
+        expect(left(tab())).toBeLessThan(1200)
+        const before = camera()
+        act(() => tab().focus())
+        expect(preview()).toBeTruthy()
+        expect(camera(), "entrar pelo Tab não tira o mestre do trecho").toEqual(before)
+    })
+
+    it("sem nenhum ponto na tela, o foco traz o mais próximo", async () => {
+        width = 300
+        serve(plan(add("a", "chapter"), add("A", "session", "a"), add("b", "chapter"), add("B", "session", "b"), add("C", "session", "b")))
+        await open()
+        wheel(-2000, 56)
+        slide(-400, 0)
+        const tab = document.querySelector<HTMLElement>("[data-line-mark][tabindex='0']")!
+        const left = () => Number(surface().dataset.x) + Number.parseFloat(tab.style.left)
+        expect(left() < 0 || left() > 300).toBe(true)
+        act(() => tab.focus())
+        await waitFor(() => expect(left() > 0 && left() < 300).toBe(true))
+        expect(preview()).toBeTruthy()
     })
 
     it("Enter fixa e entra; Esc fecha, devolve o foco sem reabrir e depois fecha o detalhe", async () => {
@@ -344,6 +432,24 @@ describe("Linha — câmera e continuidade", () => {
         fireEvent.click(screen.getByRole("button", { name: "Fechar detalhes" }))
         await act(() => new Promise((done) => setTimeout(done, 300)))
         expect(camera()[1]).toBe(mine[1])
+    })
+
+    it("um deslocamento só na vertical também é desfeito ao fechar o detalhe", async () => {
+        serve(tenRoutes())
+        await open()
+        // Perto o bastante para as faixas passarem da altura, com as rotas à esquerda do painel.
+        wheel(-2000, 500)
+        slide(400 - (Number(surface().dataset.x) + Number.parseFloat(point("r5").style.left)), 0)
+        // A borda de baixo passa por cima do ponto: falta só altura para ele aparecer com folga.
+        const low = [...Array.from({ length: 10 }, (_, n) => `r${n}`)].sort((a, b) => heightOf(a) - heightOf(b)).at(-1)!
+        slide(0, height - 8 - heightOf(low))
+        const before = camera()
+        tap(low)
+        fireEvent.click(inside().getByRole("button", { name: low }))
+        await waitFor(() => expect(heightOf(low)).toBeCloseTo(height - 24, 3))
+        expect(camera().slice(0, 2)).toEqual(before.slice(0, 2))
+        fireEvent.click(screen.getByRole("button", { name: "Fechar detalhes" }))
+        await waitFor(() => expect(camera()).toEqual(before))
     })
 
     it("editar não reenquadra: o item aberto fica no mesmo lugar da tela", async () => {

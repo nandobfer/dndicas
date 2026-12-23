@@ -4,8 +4,8 @@ import { useCallback, useEffect, useImperativeHandle, useLayoutEffect, useMemo, 
 import { useMediaQuery } from "@/core/hooks/useMediaQuery"
 import { cn } from "@/lib/utils"
 import { campaignLine } from "../../../../plan/line"
-import { lineExtent, lineRange, lineTop, LINE_STEP } from "../../../../plan/line-camera"
-import { describeMark, LANE, lineDetail, lineLabels, lineMarks, LINE_GAP, markOf, neighborMark, previewOf, type LineMark } from "../../../../plan/line-view"
+import { lineExtent, lineRange, lineSizes, LINE_STEP } from "../../../../plan/line-camera"
+import { describeMark, lineDetail, lineLabels, lineMarks, LINE_GAP, markOf, neighborMark, previewOf, type LineMark } from "../../../../plan/line-view"
 import type { PlanDirection } from "../../../../plan/view"
 import { CameraControls } from "../CameraControls"
 import { useTimeline, useTimelineActions } from "../timeline-context"
@@ -19,6 +19,8 @@ const DIRECTIONS: Partial<Record<string, PlanDirection>> = { ArrowLeft: "left", 
 /** Antes disto o gesto ainda é um clique. */
 const DRAG_THRESHOLD = 5
 const WHEEL = 0.0022
+/** Distância da borda em que o desenho do ponto ainda aparece inteiro. */
+const EDGE = 14
 const PREVIEW = { width: 320, gap: 26, max: 440, edge: 8 }
 
 export interface TimelineLineHandle {
@@ -69,17 +71,36 @@ export function TimelineLine({ selected, right, memory, memoryKey, className, ch
     const { camera, pan, zoom, fit, reveal, center, frameItems, stop } = useLineCamera({ line, size, right, selected, cursor, memory, memoryKey })
     const scale = camera?.view.scale ?? 1
 
+    const extent = useMemo(() => lineExtent(line), [line])
+    const sizes = camera && lineSizes(extent, camera.frame, scale)
+    const lane = sizes?.lane
+
     const [depth, setDepth] = useState<number>()
     const detail = lineDetail(scale, gap, depth)
     if (camera && detail !== depth) setDepth(detail)
     const current = content.currentNodeId ? line.pointOf(content.currentNodeId) : null
     const chosen = selected ? line.pointOf(selected) : null
-    const marks = useMemo(() => lineMarks(line, content, { scale, gap, detail, current, selected: chosen }), [line, content, scale, gap, detail, current, chosen])
-    const labels = useMemo(() => lineLabels(marks, line, tree, { scale, current, selected: chosen }), [marks, line, tree, scale, current, chosen])
+    const marks = useMemo(() => lineMarks(line, content, { scale, gap, detail, lane, current, selected: chosen }), [line, content, scale, gap, detail, lane, current, chosen])
+    const labels = useMemo(() => lineLabels(marks, line, tree, { scale, lane, current, selected: chosen }), [marks, line, tree, scale, lane, current, chosen])
     const named = useMemo(() => new Map(labels.filter((label) => !label.option).map((label) => [label.id, label])), [labels])
     const options = useMemo(() => labels.filter((label) => label.option), [labels])
     const holder = useMemo(() => markOf(marks, line, tree), [marks, line, tree])
-    const tab = (cursor && holder(cursor)) || (chosen && holder(chosen)) || (current && holder(current)) || (marks[0]?.id ?? null)
+    /** Onde o mestre está na história, mesmo que tenha arrastado a linha para outro trecho. */
+    const here = (cursor && holder(cursor)) || (chosen && holder(chosen)) || (current && holder(current)) || (marks[0]?.id ?? null)
+    const placeOf = (item: LineMark) => (camera && sizes ? { x: camera.view.x + item.x * scale, y: camera.view.y + sizes.top + item.lane * sizes.lane } : null)
+    const onScreen = (item: LineMark) => {
+        const at = placeOf(item)
+        return at !== null && camera !== null && at.x >= EDGE && at.x <= camera.frame.width - camera.frame.right - EDGE && at.y >= EDGE && at.y <= camera.frame.height - EDGE
+    }
+    /** O Tab entra pelo trecho que está na tela: onde o mestre está ou, se isso ficou fora dela, o ponto mais perto do meio. */
+    const tab = (() => {
+        const own = marks.find((item) => item.id === here)
+        if (!camera || !own || onScreen(own)) return here
+        const [x, y] = [(camera.frame.width - camera.frame.right) / 2, camera.frame.height / 2]
+        const distance = (item: LineMark) => Math.hypot(placeOf(item)!.x - x, placeOf(item)!.y - y)
+        const visible = marks.filter(onScreen)
+        return (visible.length ? visible : marks).reduce((best, item) => (distance(item) < distance(best) ? item : best)).id
+    })()
 
     /** Pedido de foco: espera o ponto existir na tela. Quieto, ele não abre a prévia. */
     const [wanted, setWanted] = useState<{ id: string; quiet: boolean } | null>(null)
@@ -128,12 +149,19 @@ export function TimelineLine({ selected, right, memory, memoryKey, className, ch
 
     const onEnter = useCallback((next: LineMark, event: PointerEvent) => event.pointerType === "mouse" && !pressing.current && enter(next), [enter])
     const onLeave = useCallback((event: PointerEvent) => event.pointerType === "mouse" && leave(), [leave])
+    const seen = useRef(onScreen)
+    useLayoutEffect(() => {
+        seen.current = onScreen
+    })
     const onFocus = useCallback(
         (next: LineMark) => {
             setCursor(next.id)
-            if (!quiet.current && !pressing.current) show(next)
+            if (quiet.current || pressing.current) return
+            show(next)
+            // Entre dois pontos distantes pode não haver nenhum na tela: o foco nunca fica onde não se vê.
+            if (!seen.current(next)) reveal(next.id)
         },
-        [show],
+        [show, reveal],
     )
     const pinned = preview?.pinned ?? false
     const onPin = useCallback(
@@ -148,23 +176,22 @@ export function TimelineLine({ selected, right, memory, memoryKey, className, ch
     )
 
     const zoomBy = (factor: number, animated: boolean) => {
-        const point = tab ? marks.find((item) => item.id === tab) : undefined
-        const at = point && camera ? camera.view.x + point.x * camera.view.scale : null
-        zoom(factor, at !== null && camera && at > 0 && at < camera.frame.width - right ? at : null, animated)
+        const point = marks.find((item) => item.id === here)
+        zoom(factor, point && onScreen(point) ? placeOf(point) : null, animated)
     }
     const onKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
         const at = event.target instanceof HTMLElement ? event.target.dataset.lineMark : undefined
         if (!at || event.ctrlKey || event.metaKey || event.altKey) return
         const direction = DIRECTIONS[event.key]
-        const here = marks.find((item) => item.id === at)
+        const focused = marks.find((item) => item.id === at)
         if (direction) {
             const next = neighborMark(marks, line, at, direction, scale)
             if (next) {
                 reveal(next)
                 goTo(next, false)
             }
-        } else if ((event.key === "Enter" || event.key === " ") && here) {
-            pin(here)
+        } else if ((event.key === "Enter" || event.key === " ") && focused) {
+            pin(focused)
             setEntering(`${at}:${event.timeStamp}`)
         } else if (event.key === "Escape" && selected) {
             open(null)
@@ -212,8 +239,8 @@ export function TimelineLine({ selected, right, memory, memoryKey, className, ch
         pointers.current.set(event.pointerId, now)
         if (!other) return pan(now.x - before.x, now.y - before.y)
         const spread = (point: { x: number; y: number }) => Math.max(24, Math.hypot(point.x - other.x, point.y - other.y))
-        const left = event.currentTarget.getBoundingClientRect().left
-        zoom(spread(now) / spread(before), (now.x + other.x) / 2 - left)
+        const { left, top } = event.currentTarget.getBoundingClientRect()
+        zoom(spread(now) / spread(before), { x: (now.x + other.x) / 2 - left, y: (now.y + other.y) / 2 - top })
         pan((now.x - before.x) / 2, (now.y - before.y) / 2)
     }
     const onPointerEnd = (event: PointerEvent<HTMLDivElement>) => {
@@ -245,24 +272,26 @@ export function TimelineLine({ selected, right, memory, memoryKey, className, ch
             const unit = event.deltaMode === 1 ? 16 : event.deltaMode === 2 ? element.clientHeight : 1
             drift()
             if (event.shiftKey || (!event.ctrlKey && Math.abs(event.deltaX) > Math.abs(event.deltaY))) pan(-(event.deltaX || event.deltaY) * unit, 0)
-            else zoom(Math.exp(-event.deltaY * unit * (event.ctrlKey ? WHEEL * 4 : WHEEL)), event.clientX - element.getBoundingClientRect().left)
+            else {
+                const { left, top } = element.getBoundingClientRect()
+                zoom(Math.exp(-event.deltaY * unit * (event.ctrlKey ? WHEEL * 4 : WHEEL)), { x: event.clientX - left, y: event.clientY - top })
+            }
         }
         element.addEventListener("wheel", wheel, { passive: false })
         return () => element.removeEventListener("wheel", wheel)
     }, [pan, zoom, drift])
 
-    const extent = lineExtent(line)
-    const top = lineTop(line)
     const range = camera && lineRange(extent, camera.frame)
     const from = camera ? Math.floor((-camera.view.x - 120) / scale) : 0
     const to = camera ? Math.ceil((camera.frame.width - camera.view.x + 120) / scale) : 0
     const visible = useMemo(() => ({ from, to }), [from, to])
     const place = (() => {
         const at = anchor ? marks.find((item) => item.id === anchor) : undefined
-        if (!at || !camera) return null
-        const { view, frame } = camera
+        const spot = at && placeOf(at)
+        if (!spot || !camera) return null
+        const { frame } = camera
         const room = frame.width - frame.right
-        const [x, y] = [view.x + at.x * scale, view.y + top + at.lane * LANE]
+        const { x, y } = spot
         if (x < -20 || x > room + 20 || y < -20 || y > frame.height + 20) return null
         const width = Math.min(PREVIEW.width, room - PREVIEW.edge * 2)
         const [above, below] = [y - PREVIEW.gap - PREVIEW.edge, frame.height - y - PREVIEW.gap - PREVIEW.edge]
@@ -271,14 +300,14 @@ export function TimelineLine({ selected, right, memory, memoryKey, className, ch
     })()
 
     return (
-        <div className={cn("relative overflow-hidden rounded-2xl border border-white/10 bg-black/30", className)} data-testid="timeline-line" data-detail={detail} data-scale={camera?.view.scale} data-x={camera?.view.x}>
+        <div className={cn("relative overflow-hidden rounded-2xl border border-white/10 bg-black/30", className)} data-testid="timeline-line" data-detail={detail} data-scale={camera?.view.scale} data-x={camera?.view.x} data-y={camera?.view.y} data-lane={lane}>
             <div
                 ref={surface}
                 role="application"
                 aria-label="Linha da campanha. Use as setas para andar pela rota e entre rotas, Enter para ver o que há no ponto, M para as ações e Esc para fechar."
                 className="absolute inset-0 cursor-grab select-none overflow-hidden active:cursor-grabbing"
                 // Quando todas as faixas cabem, o dedo na vertical continua rolando a página.
-                style={{ touchAction: camera && extent.height <= camera.frame.height ? "pan-y" : "none" }}
+                style={{ touchAction: camera && sizes && sizes.height <= camera.frame.height ? "pan-y" : "none" }}
                 onKeyDown={onKeyDown}
                 onPointerDown={onPointerDown}
                 onPointerMove={onPointerMove}
@@ -286,22 +315,22 @@ export function TimelineLine({ selected, right, memory, memoryKey, className, ch
                 onPointerCancel={onPointerEnd}
                 onClickCapture={onClickCapture}
             >
-                {camera && (
+                {camera && sizes && (
                     <>
                         <div className="absolute left-0 top-0 w-full" style={{ transform: `translateY(${camera.view.y}px)` }}>
-                            <LineChapters line={line} scale={scale} x={camera.view.x} width={camera.frame.width} height={extent.height} selected={selected} />
+                            <LineChapters line={line} scale={scale} x={camera.view.x} width={camera.frame.width} sizes={sizes} selected={selected} />
                         </div>
-                        <div className="absolute left-0 top-0" style={{ transform: `translate(${camera.view.x}px, ${camera.view.y + top}px)` }}>
-                            <LineTracks line={line} scale={scale} range={visible} emphasis={emphasis} />
+                        <div className="absolute left-0 top-0" style={{ transform: `translate(${camera.view.x}px, ${camera.view.y + sizes.top}px)` }}>
+                            <LineTracks line={line} scale={scale} lane={sizes.lane} range={visible} emphasis={emphasis} />
                             <LineOptions line={line} labels={options} />
                             {marks.map((item) =>
-                                item.id !== tab && item.id !== anchor && (item.x < from || item.x > to) ? null : (
+                                item.id !== tab && item.id !== here && item.id !== anchor && (item.x < from || item.x > to) ? null : (
                                     <LinePoint
                                         key={item.id}
                                         mark={item}
                                         label={named.get(item.id)}
                                         x={item.x * scale}
-                                        y={item.lane * LANE}
+                                        y={item.lane * sizes.lane}
                                         description={describeMark(item, line, tree, stages, { current: content.currentNodeId, issues: (id) => issues.get(id)?.length ?? 0 })}
                                         tab={item.id === tab}
                                         expanded={item.id === anchor && place !== null}

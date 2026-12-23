@@ -3,7 +3,7 @@
 import { memo, useMemo } from "react"
 import { cn } from "@/lib/utils"
 import type { CampaignLine } from "../../../../plan/line"
-import { CHAPTER_ROW } from "../../../../plan/line-camera"
+import type { LineSizes } from "../../../../plan/line-camera"
 import { LABEL_HEIGHT, linkStages, trackPath, type LineLabel } from "../../../../plan/line-view"
 import { useTimeline, useTimelineActions } from "../timeline-context"
 import { PLAN_ICONS } from "../timeline-ui"
@@ -16,7 +16,7 @@ export interface LineRange {
 }
 
 /** O traçado inteiro: o zoom muda só a escala dele, nunca o que ele conta. */
-export const LineTracks = memo(function LineTracks({ line, scale, range, emphasis }: { line: CampaignLine; scale: number; range: LineRange; /** Ligações da prévia aberta. */ emphasis: ReadonlySet<string> | null }) {
+export const LineTracks = memo(function LineTracks({ line, scale, lane, range, emphasis }: { line: CampaignLine; scale: number; lane: number; range: LineRange; /** Ligações da prévia aberta. */ emphasis: ReadonlySet<string> | null }) {
     const { tree, stages, content, filter } = useTimeline()
     const strokes = useMemo(() => linkStages(line, tree, stages, content.currentNodeId), [line, tree, stages, content])
     return (
@@ -32,7 +32,7 @@ export const LineTracks = memo(function LineTracks({ line, scale, range, emphasi
                 const stage = strokes.get(link.id)!
                 const lit = emphasis?.has(link.id) ?? false
                 const kept = !filter || (filter.kept.has(link.from) && filter.kept.has(link.to))
-                const d = trackPath(link, line, scale)
+                const d = trackPath(link, line, scale, lane)
                 return (
                     <g key={link.id} opacity={kept ? 1 : 0.15}>
                         {lit && <path d={d} stroke="hsl(var(--primary))" strokeWidth={9} opacity={0.45} />}
@@ -44,8 +44,11 @@ export const LineTracks = memo(function LineTracks({ line, scale, range, emphasi
     )
 })
 
+/** Mais baixa que isto, a linha não cabe o título: ele volta ao aproximar. */
+const TITLE_ROW = 18
+
 /** Os capítulos são trechos com título; o título acompanha a tela enquanto o trecho estiver nela. */
-export function LineChapters({ line, scale, x, width, height, selected }: { line: CampaignLine; scale: number; x: number; width: number; height: number; selected: string | null }) {
+export function LineChapters({ line, scale, x, width, sizes: { row, height }, selected }: { line: CampaignLine; scale: number; x: number; width: number; sizes: LineSizes; selected: string | null }) {
     const { tree, filter } = useTimeline()
     const { open, menu } = useTimelineActions()
     const Icon = PLAN_ICONS.chapter
@@ -62,8 +65,8 @@ export function LineChapters({ line, scale, x, width, height, selected }: { line
         const { title } = tree.byId.get(chapter.id)!
         return (
             <div key={chapter.id} className={cn(filter && !filter.kept.has(chapter.id) && "opacity-25")}>
-                <span aria-hidden className="pointer-events-none absolute rounded-2xl border border-white/[0.06] bg-white/[0.025]" style={{ left: Math.max(start, -40), width: Math.min(end, width + 40) - Math.max(start, -40), top: 8 + chapter.row * CHAPTER_ROW, height: height - 16 - chapter.row * CHAPTER_ROW }} />
-                {room > 28 && (
+                <span aria-hidden className="pointer-events-none absolute rounded-2xl border border-white/[0.06] bg-white/[0.025]" style={{ left: Math.max(start, -40), width: Math.min(end, width + 40) - Math.max(start, -40), top: 8 + chapter.row * row, height: height - 16 - chapter.row * row }} />
+                {room > 28 && row >= TITLE_ROW && (
                     <button
                         type="button"
                         tabIndex={-1}
@@ -71,7 +74,7 @@ export function LineChapters({ line, scale, x, width, height, selected }: { line
                         aria-label={`Capítulo ${title}`}
                         data-line-chapter={chapter.id}
                         className={cn("absolute flex items-center gap-1.5 rounded-md px-1.5 text-xs font-semibold text-white/75 hover:bg-white/10 hover:text-white", selected === chapter.id && "bg-white/10 text-white ring-2 ring-white/80")}
-                        style={{ left, top: 10 + chapter.row * CHAPTER_ROW, height: CHAPTER_ROW - 4, maxWidth: room }}
+                        style={{ left, top: 10 + chapter.row * row, height: row - 4, maxWidth: room }}
                         onClick={() => open(chapter.id)}
                         onContextMenu={(event) => {
                             if (!menu) return
