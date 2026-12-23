@@ -80,20 +80,20 @@ const ClosingSkeleton = () => (
     </PreparationLoading>
 )
 
-/** Encerrar a partida no Escudo (`onEnded`) e, depois, corrigir o que ela entrega à revisão. */
-export function ClosingDialog({ campaignId, playId, newTab, onEnded, onClose }: { campaignId: string; playId: string; newTab?: boolean; onEnded?: () => void; onClose: () => void }) {
+/** Encerrar a partida no Escudo (`ending`) e, depois, corrigir o que ela entrega à revisão. */
+export function ClosingDialog({ campaignId, playId, newTab, ending = false, onClose }: { campaignId: string; playId: string; newTab?: boolean; ending?: boolean; onClose: () => void }) {
     const query = useClosing(campaignId, playId)
     const [guard, setGuard] = useState({ dirty: false, busy: false })
     return (
         <GuardedModal
-            title={onEnded ? "Encerrar a partida" : "Fontes da sessão"}
-            description={onEnded ? "Confira o que a revisão vai usar. Só você vê, e nada vale no diário antes da sua aprovação." : "O que a análise lê além das gravações. Mudar aqui pede para reprocessar; o que você já decidiu fica."}
+            title={ending ? "Encerrar a partida" : "Fontes da sessão"}
+            description={ending ? "Confira o que a revisão vai usar. Só você vê, e nada vale no diário antes da sua aprovação." : "O que a análise lê além das gravações. Mudar aqui pede para reprocessar; o que você já decidiu fica."}
             {...guard}
             onClose={onClose}
         >
             {(close) =>
                 query.data ? (
-                    <ClosingForm campaignId={campaignId} dto={query.data} newTab={newTab} onEnded={onEnded} onGuard={setGuard} onClose={close} />
+                    <ClosingForm campaignId={campaignId} dto={query.data} newTab={newTab} ending={ending} onGuard={setGuard} onClose={close} />
                 ) : query.isError ? (
                     <ErrorState title="Não foi possível abrir a partida" description={apiErrorMessage(query.error, "Tente de novo.")} onRetry={() => void query.refetch()} />
                 ) : (
@@ -109,9 +109,8 @@ const NO_PLAN = "none"
 
 const same = (a: ClosingInput, b: ClosingInput) => JSON.stringify(a) === JSON.stringify(b)
 
-function ClosingForm({ campaignId, dto, newTab, onEnded, onGuard, onClose }: { campaignId: string; dto: ClosingDto; newTab?: boolean; onEnded?: () => void; /** O que a janela precisa saber antes de fechar. */ onGuard: (guard: { dirty: boolean; busy: boolean }) => void; onClose: () => void }) {
+function ClosingForm({ campaignId, dto, newTab, ending, onGuard, onClose }: { campaignId: string; dto: ClosingDto; newTab?: boolean; ending: boolean; /** O que a janela precisa saber antes de fechar. */ onGuard: (guard: { dirty: boolean; busy: boolean }) => void; onClose: () => void }) {
     const actions = useClosingActions(campaignId)
-    const ending = onEnded !== undefined
     const [base, setBase] = useState(dto.closing)
     const [value, setValue] = useState(() => inputOf(dto.closing))
     const [saved, setSaved] = useState(false)
@@ -126,10 +125,7 @@ function ClosingForm({ campaignId, dto, newTab, onEnded, onGuard, onClose }: { c
     const behind = !saved && !busy && !synced && dto.closing.revision !== base.revision
 
     const submit = () => {
-        const onSuccess = () => {
-            setSaved(true)
-            onEnded?.()
-        }
+        const onSuccess = () => setSaved(true)
         if (ending && dto.play.status === "open") actions.mutate({ type: "end", id, input: value }, { onSuccess })
         else actions.mutate({ type: "save", id, input: value, revision: synced ? dto.closing.revision : base.revision }, { onSuccess })
     }
@@ -186,7 +182,7 @@ function PlanLink({ dto, disabled, pending, onLink }: { dto: ClosingDto; disable
     const title = asked === NO_PLAN ? "fora do plano" : `“${dto.sessions.find((session) => session.id === asked)?.title ?? ""}”`
     return (
         <div className="space-y-1.5 text-sm">
-            <span className="font-semibold text-white">Sessão do plano</span>
+            <span className="block font-semibold text-white">Sessão do plano</span>
             <Select value={now} disabled={disabled} onValueChange={(next) => next !== now && ask(next)}>
                 <SelectTrigger aria-label="Sessão do plano">
                     <SelectValue />

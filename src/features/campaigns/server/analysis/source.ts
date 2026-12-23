@@ -75,7 +75,7 @@ export async function loadSource(campaignId: string, id: string, session?: Clien
 }
 
 /** Quando foi cada análise e o que o grupo pode ouvir dela, para as listas. As que perderam a gravação e a partida ficam de fora. */
-export async function sourceHeads(campaignId: string, ids: string[]): Promise<Map<string, { startedAt: number; /** Da partida: vem do plano e é só do mestre. */ title: string; shared: Set<string> }>> {
+export async function sourceHeads(campaignId: string, ids: string[]): Promise<Map<string, { startedAt: number; /** Da partida: vem do plano e é só do mestre. */ title: string; played: boolean; shared: Set<string> }>> {
     if (!ids.length) return new Map()
     const linked = await plays().find({ campaignId, $or: [{ analysisId: { $in: ids } }, { analysisId: { $exists: false }, $or: [{ _id: { $in: ids } }, { recordings: { $in: ids } }] }] }).sort({ startedAt: 1 }).toArray()
     const recorded = await sessions()
@@ -88,7 +88,7 @@ export async function sourceHeads(campaignId: string, ids: string[]): Promise<Ma
             const play = linked.find((row) => row.analysisId === id) ?? linked.find((row) => !row.analysisId && (row._id === id || row.recordings.includes(id)))
             const own = (play ? play.recordings : [id]).flatMap((rid) => byId.get(rid) ?? [])
             if (!own.length && !play) return []
-            return [[id, { startedAt: Math.min(...own.map((r) => r.startedAt), ...(play ? [play.startedAt] : [])), title: play?.title ?? "", shared: sharedRecordings({ recordings: own as Recording[] }) }] as const]
+            return [[id, { startedAt: Math.min(...own.map((r) => r.startedAt), ...(play ? [play.startedAt] : [])), title: play?.title ?? "", played: !!play, shared: sharedRecordings({ recordings: own as Recording[] }) }] as const]
         }),
     )
 }

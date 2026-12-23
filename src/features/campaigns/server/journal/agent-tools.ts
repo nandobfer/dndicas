@@ -213,7 +213,7 @@ const sessionsTool = defineTool({
     ...common,
     name: "list_campaign_sessions",
     label: "Listar sessões analisadas",
-    description: "Sessões gravadas desta campanha com análise publicada, da mais recente à mais antiga: data, título, resumo curto, feitos por jogador e o `link` para citar. Use para perguntas sobre a última sessão, o histórico ou os feitos.",
+    description: "Sessões desta campanha, gravadas ou registradas pelo mestre, com análise publicada, da mais recente à mais antiga: data, título, resumo curto, feitos por jogador e o `link` para citar. Use para perguntas sobre a última sessão, o histórico ou os feitos.",
     input: z.strictObject({ antesDe: z.iso.datetime().optional().describe("Campo `quando` da última sessão recebida, para ver as anteriores") }),
     async execute(input, context) {
         const viewer = await viewerOf(context)

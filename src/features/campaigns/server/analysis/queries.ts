@@ -190,7 +190,7 @@ export async function readSessions(id: string, user: string): Promise<SessionsOv
     }
 }
 
-/** Análises que ainda pedem algo do mestre. */
+/** Análises que ainda pedem algo do mestre. A partida nunca publicada fica na lista mesmo revisada ou sem IA: sem gravação, é por aqui que ele volta a ela. */
 async function drafts(campaignId: string): Promise<NonNullable<SessionsOverview["drafts"]>> {
     const instance = deployment("livekit").instance
     const all = await analyses().find({ instance, campaignId }).toArray()
@@ -201,6 +201,11 @@ async function drafts(campaignId: string): Promise<NonNullable<SessionsOverview[
     ])
     const pending = new Map(counts.map((c) => [c._id, c.pending]))
     return all
-        .flatMap((a) => (heads.has(a._id) && (pending.get(a._id) || !["review", "disabled"].includes(a.status)) ? [{ recordingId: a._id, startedAt: heads.get(a._id)!.startedAt, title: heads.get(a._id)!.title, status: a.status, pending: pending.get(a._id) ?? 0 }] : []))
+        .flatMap((a) => {
+            const head = heads.get(a._id)
+            const left = pending.get(a._id) ?? 0
+            if (!head || !(left || !["review", "disabled"].includes(a.status) || (head.played && !a.published))) return []
+            return [{ recordingId: a._id, startedAt: head.startedAt, title: head.title, status: a.status, pending: left }]
+        })
         .sort((a, b) => b.startedAt - a.startedAt)
 }

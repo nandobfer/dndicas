@@ -7,6 +7,7 @@ import { GlassCard } from "@/components/ui/glass-card"
 import { GlassSelector } from "@/components/ui/glass-selector"
 import { Button } from "@/components/ui/opex/button"
 import { ConfirmDialog } from "@/components/ui/opex/confirm-dialog"
+import { OptionTabs } from "@/components/ui/opex/option-tabs"
 import { Checkbox } from "@/core/ui/checkbox"
 import { ACTIVE_ANALYSIS, type AnalysisStatus, type ItemStatus } from "../../analysis/constants"
 import { isPublishable, REVIEW_GROUPS, reviewGroupOf, reviewGroups, type ReviewGroup } from "../../analysis/review-groups"
@@ -49,19 +50,14 @@ export function AnalysisReview({ c, analysis: a, editable, command }: { c: Campa
             <Publication analysis={a} editable={editable} command={command} />
             <AnalysisHistory c={c} analysis={a} />
             <GlassCard className="space-y-3 p-4">
-                <div role="group" aria-label="Situação">
-                    <GlassSelector className="max-w-full flex-wrap" size="sm" layoutId="analysis-review-status" options={statusFilters} value={status} onChange={(value) => setStatus(value as StatusFilter)} />
-                </div>
-                <div role="group" aria-label="Tipo de item">
-                    <GlassSelector
-                        className="max-w-full flex-wrap"
-                        size="sm"
-                        layoutId="analysis-review-group"
-                        options={[{ value: "all", label: "Tudo" }, ...REVIEW_GROUPS.map((value) => ({ value: value as string, label: `${reviewGroups[value]} (${items.filter((item) => reviewGroupOf(item) === value && item.review!.status === "pending" && !item.became).length})` }))]}
-                        value={group as string}
-                        onChange={(value) => setGroup(value as ReviewGroup | "all")}
-                    />
-                </div>
+                <OptionTabs aria-label="Situação" className="flex-wrap sm:w-fit" options={statusFilters} value={status} onChange={setStatus} />
+                <OptionTabs<ReviewGroup | "all">
+                    aria-label="Tipo de item"
+                    className="flex-wrap sm:w-fit"
+                    options={[{ value: "all", label: "Tudo" }, ...REVIEW_GROUPS.map((value) => ({ value, label: `${reviewGroups[value]} (${items.filter((item) => reviewGroupOf(item) === value && item.review!.status === "pending" && !item.became).length})` }))]}
+                    value={group}
+                    onChange={setGroup}
+                />
                 <div className="flex flex-wrap items-center justify-between gap-2">
                     <label className="flex items-center gap-2 text-sm">
                         <Checkbox checked={flagged} onCheckedChange={setFlagged} aria-label="Só com alertas" /> Só com alertas

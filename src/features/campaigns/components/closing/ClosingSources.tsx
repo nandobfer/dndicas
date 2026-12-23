@@ -35,7 +35,7 @@ export function SummaryField({ value, onChange, disabled }: { value: string; onC
     const id = useId()
     return (
         <div className="space-y-1.5 text-sm">
-            <label htmlFor={id} className="font-semibold text-white">
+            <label htmlFor={id} className="block font-semibold text-white">
                 O que aconteceu, nas suas palavras
             </label>
             <Textarea id={id} rows={6} value={value} disabled={disabled} maxLength={CLOSING_LIMITS.summary} aria-describedby={`${id}-help`} placeholder="Ex.: O grupo salvou a irmã Vela e aceitou levar a carta ao duque." onChange={(event) => onChange(event.target.value)} />

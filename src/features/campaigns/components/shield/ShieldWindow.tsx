@@ -124,8 +124,8 @@ function ShieldBody({ campaign, paused, view, set, queue, openScript, canEdit, b
                     busy={actions.busy}
                     unsent={own.pending.length > 0}
                     paused={paused}
-                    // Encerrada, ela continua na tela em vez de dar lugar à próxima sessão.
-                    onEnded={() => set({ playId: dto.play.id })}
+                    // Fixada antes: o aviso do encerramento pode chegar antes da resposta, e ela não pode dar lugar à próxima sessão.
+                    onEnding={() => set({ playId: dto.play.id })}
                 />
             ) : (
                 <p className="text-xs text-white/60">{script.session.chapter && `${script.session.chapter} · `}Só consulta: nada é salvo até você começar a partida.</p>

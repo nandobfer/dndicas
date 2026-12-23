@@ -167,7 +167,7 @@ describe("revisão em lote", () => {
         expect(screen.queryByTestId("review-item-1")).toBeNull()
         expect(card("2").getByText("Contém um apelido secreto")).toBeTruthy()
         fireEvent.click(screen.getByRole("checkbox", { name: "Só com alertas" }))
-        fireEvent.click(screen.getByRole("button", { name: "Rejeitados" }))
+        fireEvent.click(screen.getByRole("radio", { name: "Rejeitados" }))
         fireEvent.click(card("3").getByRole("button", { name: "Reabrir" }))
         expect(state.review).toHaveBeenCalledWith({ kind: "reopen", items: [{ id: "3", revision: 2 }] }, expect.any(Function))
     })
@@ -224,7 +224,7 @@ describe("roteiro, situação e o que ficou fora", () => {
     it("o que ficou fora da história só aparece no próprio grupo e vira proposta com um título", () => {
         show([recap("1"), { id: "o", group: "outside", section: "plan", nature: "intencao", content: { text: "Vou atacar amanhã." }, evidence: [], review: review() }])
         expect(screen.queryByTestId("review-item-o")).toBeNull()
-        fireEvent.click(screen.getByRole("button", { name: "Fora da história (1)" }))
+        fireEvent.click(screen.getByRole("radio", { name: "Fora da história (1)" }))
         fireEvent.click(card("o").getByRole("button", { name: "Isto aconteceu" }))
         const dialog = within(screen.getByRole("alertdialog"))
         fireEvent.click(dialog.getByRole("button", { name: "Criar proposta" }))
@@ -250,7 +250,7 @@ describe("roteiro, situação e o que ficou fora", () => {
 describe("corrigir o que já entrou na campanha", () => {
     it("corrige sem rejeitar e retira só depois de confirmar", () => {
         show([wiki({}, review({ status: "approved", written: true }))])
-        fireEvent.click(screen.getByRole("button", { name: "Aprovados" }))
+        fireEvent.click(screen.getByRole("radio", { name: "Aprovados" }))
         expect(card("w").getByRole("button", { name: "Corrigir" })).toBeTruthy()
         fireEvent.click(card("w").getByRole("button", { name: "Isto não aconteceu" }))
         expect(state.review).not.toHaveBeenCalled()

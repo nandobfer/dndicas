@@ -54,7 +54,7 @@ function Clock({ since }: { since: number }) {
 }
 
 /** A partida e a gravação, uma em cada linha: encerrar uma não encerra a outra. */
-export function PlayStatus({ campaignId, dto, busy, unsent, paused, onEnded }: { campaignId: string; dto: PlayDto; busy: boolean; /** Encerrada, a partida não aceita mais marcas: o que falta salvar vai antes. */ unsent: boolean; paused: boolean; onEnded: () => void }) {
+export function PlayStatus({ campaignId, dto, busy, unsent, paused, onEnding }: { campaignId: string; dto: PlayDto; busy: boolean; /** Encerrada, a partida não aceita mais marcas: o que falta salvar vai antes. */ unsent: boolean; paused: boolean; onEnding: () => void }) {
     const [ending, end] = useState(false)
     const { play, recordings } = dto
     const live = recordings.some((recording) => !recording.endedAt)
@@ -69,7 +69,10 @@ export function PlayStatus({ campaignId, dto, busy, unsent, paused, onEnded }: {
                 </p>
             </div>
             {play.status === "open" && dto.canEdit && (
-                <Button size="sm" variant="ghost" disabled={busy || paused || unsent} onClick={() => end(true)}>
+                <Button size="sm" variant="ghost" disabled={busy || paused || unsent} onClick={() => {
+                        onEnding()
+                        end(true)
+                    }}>
                     <CircleStop aria-hidden /> Encerrar
                 </Button>
             )}
@@ -80,7 +83,7 @@ export function PlayStatus({ campaignId, dto, busy, unsent, paused, onEnded }: {
                     </Link>
                 </Button>
             )}
-            {ending && <ClosingDialog campaignId={campaignId} playId={play.id} newTab onEnded={onEnded} onClose={() => end(false)} />}
+            {ending && <ClosingDialog campaignId={campaignId} playId={play.id} newTab ending onClose={() => end(false)} />}
         </div>
     )
 }

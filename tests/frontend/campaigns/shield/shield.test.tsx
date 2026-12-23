@@ -265,6 +265,23 @@ describe("conduzir", () => {
         expect(http.request).toHaveBeenCalledTimes(1)
         expect(sent("/p1/end")[0]!.data).toEqual({ closing: { summary: "", notes: [], without: [], shared: [], finished: false } })
     })
+
+    it("o aviso do encerramento que chega antes da resposta não troca de sessão nem perde a revisão", async () => {
+        await openShield()
+        let release = () => {}
+        http.request.mockImplementationOnce(async (request) => {
+            const data = ok(answer(request))
+            await cache.client!.invalidateQueries()
+            await new Promise<void>((done) => (release = done))
+            return data
+        })
+        fireEvent.click(screen.getByRole("button", { name: /Encerrar/ }))
+        const dialog = await screen.findByRole("dialog", { name: "Encerrar a partida" })
+        fireEvent.click(await within(dialog).findByRole("button", { name: "Encerrar partida" }))
+        expect(await screen.findByText(/encerrada em/)).toBeTruthy()
+        await act(async () => release())
+        expect(await screen.findByRole("link", { name: /Revisar a sessão/, hidden: true })).toBeTruthy()
+    })
 })
 
 describe("na mesa", () => {

@@ -71,7 +71,7 @@ export function RegisterPlayDialog({ campaignId, from, onClose }: { campaignId: 
                         }}
                     >
                         <div className="space-y-1.5">
-                            <span className="font-semibold text-white">Sessão do plano</span>
+                            <span className="block font-semibold text-white">Sessão do plano</span>
                             <Select value={form.session} onValueChange={(session) => set({ session })}>
                                 <SelectTrigger aria-label="Sessão do plano">
                                     <SelectValue />
@@ -88,24 +88,24 @@ export function RegisterPlayDialog({ campaignId, from, onClose }: { campaignId: 
                             {plays.isError && <p className="text-xs text-amber-200">Não foi possível carregar as sessões do plano. Você pode ligar a sessão a uma delas depois.</p>}
                         </div>
                         <div className="space-y-1.5">
-                            <label htmlFor={`${id}-title`} className="font-semibold text-white">
+                            <label htmlFor={`${id}-title`} className="block font-semibold text-white">
                                 Título{planned && <span className="font-normal text-white/60"> (opcional)</span>}
                             </label>
                             <Input id={`${id}-title`} value={form.title} maxLength={CLOSING_LIMITS.title} placeholder={planned ? "Usa o título da sessão do plano" : "Ex.: A noite na taverna"} onChange={(event) => set({ title: event.target.value })} />
                         </div>
-                        <div className="grid gap-3 sm:grid-cols-3">
-                            <div className="space-y-1.5">
-                                <label htmlFor={`${id}-day`} className="font-semibold text-white">
+                        <div className="grid grid-cols-2 gap-3">
+                            <div className="col-span-2 space-y-1.5">
+                                <label htmlFor={`${id}-day`} className="block font-semibold text-white">
                                     Dia
                                 </label>
                                 <DatePicker id={`${id}-day`} value={form.day} toDate={new Date()} disabled={{ after: new Date() }} onChange={(day) => set({ day })} />
                             </div>
                             <div className="space-y-1.5">
-                                <span className="font-semibold text-white">Começo</span>
+                                <span className="block font-semibold text-white">Começo</span>
                                 <TimePicker aria-label="Começo" value={form.start} onChange={(start) => set({ start })} />
                             </div>
                             <div className="space-y-1.5">
-                                <span className="font-semibold text-white">Fim</span>
+                                <span className="block font-semibold text-white">Fim</span>
                                 <TimePicker aria-label="Fim" value={form.end} onChange={(end) => set({ end })} />
                             </div>
                         </div>
@@ -114,7 +114,7 @@ export function RegisterPlayDialog({ campaignId, from, onClose }: { campaignId: 
                         <SummaryField value={form.summary} onChange={(summary) => set({ summary })} />
                         {recordings.length > 0 && (
                             <fieldset className="space-y-1">
-                                <legend className="font-semibold text-white">Gravações desta sessão</legend>
+                                <legend className="block font-semibold text-white">Gravações desta sessão</legend>
                                 <ul className="max-h-48 overflow-y-auto">
                                     {recordings.map((recording) => (
                                         <li key={recording.id}>

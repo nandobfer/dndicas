@@ -5,6 +5,7 @@ import { Button } from "@/components/ui/opex/button"
 import { ConfirmDialog } from "@/components/ui/opex/confirm-dialog"
 import { GlassCard } from "@/components/ui/glass-card"
 import { JOURNAL_STATE_FIELDS } from "@/features/campaign-shared/journal/StateCard"
+import { alertLabels } from "../../analysis/constants"
 import type { AnalysisItem, SessionAnalysis } from "../../analysis/types"
 import type { Review } from "./ReviewItem"
 
@@ -50,7 +51,10 @@ export function StateApply({ analysis: a, items, review }: { analysis: SessionAn
                 onOpenChange={setOpen}
                 title="Atualizar a situação atual?"
                 description="Todos os jogadores passam a ver na hora:"
-                items={list.map((item) => `${stateFieldLabel(item.section)}: ${item.content.text ?? ""}`)}
+                items={list.map((item) => {
+                    const alerts = (item.review?.alerts ?? []).map((alert) => alertLabels[alert])
+                    return `${stateFieldLabel(item.section)}: ${item.content.text ?? ""}${alerts.length ? ` (Atenção: ${alerts.join("; ")})` : ""}`
+                })}
                 confirmLabel="Atualizar"
                 pending={review.pending}
                 onConfirm={() => review.send({ kind: "apply-state", items: list.map((item) => ({ id: item.id, revision: item.review!.revision })), state: a.stateRevision ?? 0 }, () => setOpen(false))}

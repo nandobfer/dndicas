@@ -6,7 +6,7 @@ import { plays } from "../../models/plays"
 import { sessions } from "../../models/recordings"
 import { CampaignPlans, type CampaignPlanDoc } from "../../models/plan"
 import { Scenes } from "../../models/scenes"
-import { analyses } from "../../models/session-analysis"
+import { analyses, items } from "../../models/session-analysis"
 import { nextSession } from "../../plan/view"
 import { WORLD_KINDS } from "../../world/constants"
 import { nextAction } from "../../world/next-action"
@@ -17,6 +17,12 @@ import type { JournalViewer } from "../journal/visibility"
 import { livedEntries } from "../plan/facts"
 import { contentOf } from "../plan/plan"
 import { excerptOf, worldCounts } from "./records"
+
+/** Tudo conferido e nada aprovado para os jogadores: não resta o que revisar nem o que publicar. */
+async function settled(session: string) {
+    const rows = await items().find({ session, group: { $ne: "outside" } }, { projection: { status: 1, group: 1, "visibility.mode": 1 } }).toArray()
+    return rows.length > 0 && !rows.some((row) => row.status === "pending" || (row.status === "approved" && !["wiki", "plan", "state"].includes(row.group) && row.visibility.mode !== "master"))
+}
 
 /** Visão geral da preparação (DND-124): onde o grupo parou e a próxima ação útil. Um bloco que falha não derruba os outros. */
 
@@ -52,7 +58,8 @@ export async function readOverview(viewer: JournalViewer): Promise<PreparationOv
             const startedAt = play?.startedAt ?? last!.startedAt
             const recording = play ? (last && play.recordings.includes(last._id) ? last._id : (play.recordings.at(-1) ?? null)) : last!._id
             const analysis = await analyses().findOne({ ...scope, _id: id }, { projection: { status: 1, published: 1 } })
-            const review = Boolean(analysis && !analysis.published && (analysis.status === "review" || analysis.status === "partial"))
+            const ready = Boolean(analysis && !analysis.published && (analysis.status === "review" || analysis.status === "partial"))
+            const review = ready && !(await settled(id))
             return { last: { id, recording, title: play?.title ?? "", startedAt, endedAt: (play ? play.endedAt : last!.endedAt) ?? null, review } }
         }),
         block("chapter", async () => {

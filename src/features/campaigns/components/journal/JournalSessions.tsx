@@ -34,14 +34,14 @@ export function JournalSessions({ campaignId, editable }: { campaignId: string; 
             )}
             {!!data.drafts?.length && (
                 <GlassCard className="space-y-2 p-4">
-                    <h3 className="font-semibold">Para revisar</h3>
+                    <h3 className="font-semibold">Para revisar ou publicar</h3>
                     <ul className="space-y-1 text-sm" aria-label="Análises para revisar">
                         {data.drafts.map((d) => (
                             <li key={d.recordingId}>
                                 <Link className="text-primary hover:underline" href={href(d.recordingId)}>
                                     {d.title || "Sessão"} de {day(d.startedAt)}
                                 </Link>{" "}
-                                · {analysisLabels[d.status]}
+                                · {d.status === "review" && !d.pending ? "Revisada, ainda não publicada" : analysisLabels[d.status]}
                                 {d.pending > 0 && ` · ${d.pending} ${d.pending === 1 ? "pendente" : "pendentes"}`}
                             </li>
                         ))}

@@ -6,7 +6,7 @@ import { plays } from "@/features/campaigns/models/plays"
 import { sessions, transcripts } from "@/features/campaigns/models/recordings"
 import { analyses, items, stages } from "@/features/campaigns/models/session-analysis"
 import type { ClosingDto, PlayDto } from "@/features/campaigns/play/dto"
-import { readAnalysis } from "@/features/campaigns/server/analysis/queries"
+import { readAnalysis, readSessions } from "@/features/campaigns/server/analysis/queries"
 import { holdAnalysisWorker, queueAnalysis, recoverAnalyses } from "@/features/campaigns/server/analysis/worker"
 import { playsRoute } from "@/features/campaigns/server/plays/route"
 import { add, P, plan } from "../plan/build"
@@ -127,6 +127,9 @@ describe("encerrar e esperar as fontes", () => {
         const { play } = await start()
         await end(play.id, { summary: "Fim." })
         expect((await analyses().findOne({}))!.status).toBe("disabled")
+        // Sem gravação, a aba Sessões é o caminho de volta do mestre.
+        expect((await readSessions(world.id, U.gm)).drafts).toEqual([{ recordingId: play.id, startedAt: expect.any(Number), title: "Descida", status: "disabled", pending: 0 }])
+        expect((await readSessions(world.id, U.A)).drafts).toBeUndefined()
         await analyses().deleteMany({})
         await plays().updateOne({ _id: play.id }, { $set: { analyze: "x" } })
         await recoverAnalyses()

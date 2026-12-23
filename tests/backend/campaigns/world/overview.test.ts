@@ -4,7 +4,7 @@ import { JournalEntries } from "@/features/campaigns/models/journal"
 import { sessions, type Recording } from "@/features/campaigns/models/recordings"
 import { plays, type PlayDoc } from "@/features/campaigns/models/plays"
 import { Scenes } from "@/features/campaigns/models/scenes"
-import { analyses, type AnalysisDoc } from "@/features/campaigns/models/session-analysis"
+import { analyses, items, type AnalysisDoc, type ItemDoc } from "@/features/campaigns/models/session-analysis"
 import { nextAction, type NextActionInput } from "@/features/campaigns/world/next-action"
 import type { PreparationOverviewDto } from "@/features/campaigns/world/types"
 import { recording } from "../analysis/fixture"
@@ -91,6 +91,14 @@ describe("visão geral", () => {
         const now = await overview()
         expect(now.session).toEqual({ id: "manual", recording: null, title: "Na taverna", startedAt: 9000, endedAt: 9500, review: true })
         expect(now.next).toBe("review")
+        // Revisada sem nada para os jogadores: não há o que publicar, e a próxima ação segue adiante.
+        const item = { _id: "i1", session: "manual", group: "recap", section: "summary", status: "pending", visibility: { mode: "master", memberIds: [] } }
+        await items().insertOne(item as unknown as ItemDoc)
+        expect((await overview()).session?.review).toBe(true)
+        await items().updateOne({ _id: "i1" }, { $set: { status: "approved" } })
+        expect((await overview()).session?.review).toBe(false)
+        await items().updateOne({ _id: "i1" }, { $set: { "visibility.mode": "party" } })
+        expect((await overview()).session?.review).toBe(true)
         await plays().deleteOne({ _id: "manual" })
         expect((await overview()).session).toMatchObject({ id: "ultima", recording: "ultima", title: "Descida", startedAt: 4900 })
     })
