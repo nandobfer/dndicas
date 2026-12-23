@@ -3,7 +3,7 @@ import { nameScore, type WikiRecord } from "../../analysis/matching"
 import { structureItems, type ItemDoc } from "../../models/structure"
 import { isSheet } from "../../structure/constants"
 import { keepClauseIds, mergeItem, mergeStructure } from "../../structure/merge"
-import { effective, type StructureItem } from "../../structure/types"
+import type { StructureContent, StructureItem } from "../../structure/types"
 import { recordOf } from "../analysis/records"
 import { commit, type Job } from "./job"
 import { newId, type Generated } from "./stages"
@@ -18,6 +18,7 @@ export async function loadItems(campaignId: string, session?: ClientSession): Pr
     return (await structureItems().find({ campaignId }, { session }).sort({ at: 1, _id: 1 }).toArray()).map(itemOf)
 }
 
+type Settling = Pick<StructureItem, "status" | "target" | "options" | "picked"> & { kind: string; machine: Pick<StructureContent, "title" | "aliases">; edit: Partial<StructureContent> | null }
 const recordKinds = (kind: string) => (kind === "npc" ? ["npc", "character"] : [kind])
 /**
  * Destino da ficha com os registros de agora. O vínculo automático cai quando surge outro registro tão provável quanto ele; o que o
@@ -25,12 +26,12 @@ const recordKinds = (kind: string) => (kind === "npc" ? ["npc", "character"] : [
  * não viu entre as opções; registro excluído pede outra escolha. `own` são os itens da proposta: a ficha que ela mesma criou não é
  * homônimo de surpresa.
  */
-export function settleItem<T extends StructureItem>(item: T, records: WikiRecord[], own: ReadonlySet<string>): T {
-    if (!isSheet(item.kind) || item.status === "approved") return item
+export function settleItem<T extends Settling>(item: T, records: WikiRecord[], own: ReadonlySet<string>, sheet: (kind: string) => boolean = isSheet): T {
+    if (!sheet(item.kind) || item.status === "approved") return item
     const options = [...new Set(item.options.flatMap((id) => recordOf(records, id)?.id ?? []))]
     const record = recordOf(records, item.target)
     const kinds = recordKinds(item.kind)
-    const { title, aliases } = effective(item)
+    const { title, aliases } = { ...item.machine, ...item.edit }
     const score = (row: WikiRecord) => nameScore(title, row)
     const others = records.filter((row) => row.id !== record?.id && !(row.entry && own.has(row.entry.id)) && kinds.includes(row.kind))
     if (record) {

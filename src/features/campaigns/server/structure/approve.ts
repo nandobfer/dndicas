@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto"
 import type { ClientSession } from "mongoose"
 import { DomainError } from "@/lib/api/route"
-import { JOURNAL_LIMITS as J, type JournalEntryKind } from "../../journal/constants"
+import type { JournalEntryKind } from "../../journal/constants"
 import { journalEntryInputSchema } from "../../journal/schema"
 import { JournalEntries, type JournalEntryDoc } from "../../models/journal"
 import { CampaignPlans, type CampaignPlanDoc } from "../../models/plan"
@@ -25,7 +25,7 @@ import { snapshot } from "../plan/versions"
 import { structureConflict } from "./access"
 import { loadItems, settleItem, writeItem, type StoredItem } from "./items"
 import { auditStructure, notifyStructure } from "./realtime"
-import { inputOf, linked, linksIn, longText, plain, sheetInput, textOf, type Resolve } from "./sheets"
+import { blankSheet, inputOf, linked, linksIn, longText, plain, sheetInput, textOf, type Resolve } from "./sheets"
 
 /**
  * Aprovação (DND-128): as fichas viram rascunhos do diário só do mestre, e a história e o roteiro entram no plano. As fichas vão
@@ -63,8 +63,7 @@ const citedBy = (content: StructureContent) => [...new Set([...content.involved,
 
 const entryDoc = (campaignId: string, id: string, session: ClientSession) => JournalEntries.findOne({ campaignId, _id: id, deletedAt: null }).session(session).lean<JournalEntryDoc>()
 
-const newSheet = (item: StoredItem, record: ReturnType<typeof recordOf>) =>
-    journalEntryInputSchema.parse({ kind: record?.kind ?? item.kind, title: effective(item).title.slice(0, J.title), subject: record?.subject ?? null })
+const newSheet = (item: StoredItem, record: ReturnType<typeof recordOf>) => blankSheet(item.kind, effective(item).title, record)
 
 /** Primeira passada: a ficha passa a existir. Links e relações esperam a segunda, quando todas do conjunto existem. */
 async function placeSheet(viewer: Viewer, item: StoredItem, records: Awaited<ReturnType<typeof loadRecords>>, session: ClientSession) {
@@ -139,7 +138,7 @@ function milestoneOf(content: StructureContent, resolve: Resolve, exists: (id: s
     }
 }
 
-function nodeChanges(item: StoredItem, content: StructureContent, plan: PlanContent, resolve: Resolve): PlanChanges & { title: string } {
+export function nodeChanges(item: { id: string; kind: string }, content: StructureContent, plan: PlanContent, resolve: Resolve): PlanChanges & { title: string } {
     const summary = plain(textOf(content.segments))
     if (summary.length > PLAN_LIMITS.text) throw longText(content.title, PLAN_LIMITS.text)
     const nodes = new Set(plan.nodes.map((node) => node.id))
@@ -157,7 +156,7 @@ function nodeChanges(item: StoredItem, content: StructureContent, plan: PlanCont
 
 const FIELDS: Partial<Record<keyof StructureContent, keyof PlanChanges>> = { title: "title", segments: "summary", levels: "levels", arcs: "arcIds", involved: "involved", requires: "requires" }
 /** Numa atualização sugerida, só os campos que a fonte mudou: o que o mestre ajustou no plano depois da aprovação fica. */
-function onlyNews(item: StoredItem, changes: PlanChanges, plan: PlanContent): PlanChanges {
+export function onlyNews(item: { id: string; update: Partial<StructureContent> | null }, changes: PlanChanges, plan: PlanContent): PlanChanges {
     const { update } = item
     if (!update) return changes
     const out: PlanChanges = Object.fromEntries(Object.entries(FIELDS).flatMap(([key, field]) => (key in update && field in changes ? [[field, changes[field]]] : [])))
@@ -290,7 +289,7 @@ async function rehearse(viewer: Viewer, chosen: readonly StoredItem[], items: re
         const entryId = coming.get(item.id)?.id ?? item.applied?.entryId
         const doc = entryId ? await entryDoc(viewer.campaignId, entryId, session) : null
         if (item.update) updateInput(item, doc, resolve)
-        else sheetInput({ ...item, applied: { entryId: entryId!, revision: 0, linked: false } }, effective(item), doc ? inputOf(doc) : newSheet(item, recordOf(records, item.target)), resolve)
+        else sheetInput({ ...item, applied: { entryId: entryId! } }, effective(item), doc ? inputOf(doc) : newSheet(item, recordOf(records, item.target)), resolve)
     }
     changedPlan(contentOf(await planOf(viewer.campaignId, session)), chosen.filter((item) => !isSheet(item.kind)), items, resolve)
 }

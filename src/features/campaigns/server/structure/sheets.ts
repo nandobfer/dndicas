@@ -6,6 +6,7 @@ import { entryLink } from "../../journal/links"
 import { journalEntryInputSchema, type JournalEntryInput } from "../../journal/schema"
 import type { JournalEntryDoc } from "../../models/journal"
 import type { Segment, StructureContent } from "../../structure/types"
+import type { recordOf } from "../analysis/records"
 import { journalLinkTargets, rewriteJournalLinks, withoutJournalLinks } from "../journal/markdown"
 import { subjectRef } from "../journal/subjects"
 import type { StoredItem } from "./items"
@@ -46,6 +47,9 @@ export const inputOf = (doc: JournalEntryDoc): JournalEntryInput => {
     }
 }
 
+/** Ficha nova, só com o nome: textos, links e relações esperam todas as do conjunto existirem. */
+export const blankSheet = (kind: string, title: string, record: ReturnType<typeof recordOf>) => journalEntryInputSchema.parse({ kind: record?.kind ?? kind, title: title.slice(0, J.title), subject: record?.subject ?? null })
+
 /** Troca um texto que já está na entrada, mesmo que alguns nomes dele ainda não fossem links; `null` se o mestre o mudou. */
 function swapParagraphs(body: string, from: string, to: string): string | null {
     if (!from) return null
@@ -55,7 +59,7 @@ function swapParagraphs(body: string, from: string, to: string): string | null {
 }
 
 /** A ficha por cima do que a entrada já tem: acrescenta texto e completa o que está vazio, sem apagar nada do mestre. */
-export function sheetInput(item: Pick<StoredItem, "applied">, content: StructureContent, base: JournalEntryInput, resolve: Resolve, previous: StructureContent | null = null): JournalEntryInput {
+export function sheetInput(item: { applied?: Pick<NonNullable<StoredItem["applied"]>, "entryId"> }, content: StructureContent, base: JournalEntryInput, resolve: Resolve, previous: StructureContent | null = null): JournalEntryInput {
     const { kind } = base
     const details: JournalDetails = { ...emptyDetails(), ...base.details }
     const fill = (field: "motivation" | "reward", value: string) => {

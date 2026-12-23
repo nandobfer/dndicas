@@ -41,3 +41,17 @@ export function adoptParts(parts: readonly ChapterPart[], content: PlanContent, 
             .flatMap((node, i) => (known.has(node.id) ? [] : [adopted(node.id, "milestone", null, milestoneContent(node, i), milestoneMark(node))])),
     ]
 }
+
+/** O texto de uma parte como está no plano agora: é o que vale quando o mestre a mudou lá. */
+export function fromPlan(part: ChapterPart, content: PlanContent, chapterId: string): Partial<PartContent> | null {
+    if (part.kind === "milestone") {
+        const node = content.nodes.find((row) => row.id === part.id)
+        if (!node) return null
+        const { title, segments, involved, requires, conditions, choices, consequences } = milestoneContent(node, 0)
+        return { title, segments, involved, requires, conditions, choices, consequences }
+    }
+    const block = content.nodes.find((row) => row.id === chapterId)?.brief.find((row) => row.id === part.id)
+    if (!block) return null
+    const { title, segments, entry, ways } = blockContent(block, 0)
+    return { title, segments, entry, ways }
+}
