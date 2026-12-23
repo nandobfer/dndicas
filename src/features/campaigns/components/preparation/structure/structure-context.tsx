@@ -1,6 +1,6 @@
 "use client"
 
-import { createContext, useContext } from "react"
+import { createContext, createElement, useContext, useMemo, type ReactNode } from "react"
 import type { StructureActions } from "../../../hooks/useCampaignStructure"
 import type { JournalMentionDto } from "../../../journal/types"
 import type { StructureDto, StructureItemDto, StructureRunDto } from "../../../structure/dto"
@@ -35,8 +35,32 @@ export interface StructureScope {
     setDraft: (id: string, draft: ProposalDraft | null) => void
 }
 
+/** O que os textos de uma proposta precisam para mostrar menções e fontes: serve à campanha inteira e à de um capítulo (DND-129). */
+export interface ProposalTextScope {
+    campaignId: string
+    /** Fichas da proposta, que abrem nela mesma. */
+    items: ReadonlyMap<string, Pick<StructureItemDto, "status">>
+    mentions: readonly JournalMentionDto[]
+    known: ReadonlyMap<string, JournalMentionDto>
+    sources: StructureDto["sources"]
+    open: (id: string | null) => void
+    openSource: (ref: SourceRef) => void
+}
+const TextScope = createContext<ProposalTextScope | null>(null)
+export const ProposalTextProvider = TextScope.Provider
+export function useProposalText(): ProposalTextScope {
+    const scope = useContext(TextScope)
+    if (!scope) throw new Error("Texto de proposta fora do contexto.")
+    return scope
+}
+
 const Scope = createContext<StructureScope | null>(null)
-export const StructureScopeProvider = Scope.Provider
+export function StructureScopeProvider({ value, children }: { value: StructureScope; children: ReactNode }) {
+    const { campaignId, items, mentions, known, open, openSource } = value
+    const { sources } = value.dto
+    const text = useMemo<ProposalTextScope>(() => ({ campaignId, items, mentions, known, sources, open, openSource }), [campaignId, items, mentions, known, sources, open, openSource])
+    return createElement(Scope.Provider, { value }, createElement(TextScope.Provider, { value: text }, children))
+}
 export function useStructure(): StructureScope {
     const scope = useContext(Scope)
     if (!scope) throw new Error("Estruturação fora do contexto.")

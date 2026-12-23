@@ -21,7 +21,7 @@ import { JournalMarkdownEditor } from "../../journal/editor/JournalMarkdownEdito
 import { LevelsField } from "../timeline/PlanItemPanel"
 import { Section } from "../timeline/timeline-ui"
 import { ProposalMention, Segments, SegmentView } from "./ProposalText"
-import { useStructure } from "./structure-context"
+import { useProposalText, useStructure } from "./structure-context"
 
 type FieldName = keyof StructureContent
 const chip = "inline-flex max-w-full items-center gap-1 rounded-full border border-white/15 bg-white/[0.04] px-2 py-0.5 text-xs text-white/85"
@@ -40,7 +40,7 @@ export function ProposalLink({ id }: { id: string }) {
     )
 }
 
-const list = (ids: readonly string[], render: (id: string) => ReactNode) =>
+export const list = (ids: readonly string[], render: (id: string) => ReactNode) =>
     ids.length > 0 && (
         <ul className="flex flex-wrap gap-1.5">
             {ids.map((id) => (
@@ -164,11 +164,11 @@ export function ProposalCompare({ fields, before, after, labels }: { fields: rea
 /* ------------------------------------------------------------------ edição */
 
 const PICK_KEYS: (keyof JournalMentionDto)[] = ["title"]
-const picker = "z-[10001] w-[max(var(--radix-popover-trigger-width),16rem)] max-w-[calc(100vw-1rem)]"
+export const picker = "z-[10001] w-[max(var(--radix-popover-trigger-width),16rem)] max-w-[calc(100vw-1rem)]"
 
 /** Fichas da proposta e registros da campanha. A busca na campanha acha também o que a proposta não cita. */
-function AddRecord({ exclude, kinds, onPick }: { exclude: readonly string[]; kinds?: readonly JournalEntryKind[]; onPick: (entry: JournalMentionDto) => void }) {
-    const { campaignId, items, mentions } = useStructure()
+export function AddRecord({ exclude, kinds, onPick }: { exclude: readonly string[]; kinds?: readonly JournalEntryKind[]; onPick: (entry: JournalMentionDto) => void }) {
+    const { campaignId, items, mentions } = useProposalText()
     const [searching, setSearching] = useState(false)
     const [wrong, setWrong] = useState(false)
     const allowed = (kind: JournalEntryKind) => !kinds || kinds.includes(kind)
@@ -265,7 +265,7 @@ function AddItem({ kinds, exclude, label, onPick }: { kinds: readonly StructureK
     )
 }
 
-function Chips({ ids, nameOf, onRemove }: { ids: readonly string[]; nameOf: (id: string) => string; onRemove: (id: string) => void }) {
+export function Chips({ ids, nameOf, onRemove }: { ids: readonly string[]; nameOf: (id: string) => string; onRemove: (id: string) => void }) {
     return list(ids, (id) => (
         <span className={chip}>
             <span className="truncate">{nameOf(id)}</span>

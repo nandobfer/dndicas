@@ -16,7 +16,7 @@ import type { Segment, SourceRef } from "../../../structure/types"
 import { CatalogMentionBadge } from "../../journal/entity/CatalogMentionBadge"
 import { JournalMentionBadge } from "../../journal/entity/JournalMentionBadge"
 import { JournalMentionsProvider } from "../../journal/entity/entity-context"
-import { useStructure } from "./structure-context"
+import { useProposalText } from "./structure-context"
 
 const ORIGIN_ICONS: Record<StructureOrigin, LucideIcon> = { material: BookOpen, master: PencilLine, ai: Sparkles }
 const ORIGIN_TONES: Record<StructureOrigin, string> = {
@@ -31,7 +31,7 @@ const labelOf = (node: ReactNode): string => (typeof node === "string" || typeof
 
 /** Quem é citado: ficha da proposta abre aqui mesmo; registro da campanha usa o cartão do diário. */
 export function ProposalMention({ id, label }: { id: string; label?: string }) {
-    const { campaignId, items, known, open } = useStructure()
+    const { campaignId, items, known, open } = useProposalText()
     const item = items.get(id)
     const entry = known.get(id)
     if (!entry) return <MentionChip label={label ?? "Registro removido"} type="Removido" muted />
@@ -46,7 +46,7 @@ export function ProposalMention({ id, label }: { id: string; label?: string }) {
 
 /** Texto em Markdown com as menções da proposta. */
 export function ProposalText({ children }: { children: string }) {
-    const { mentions } = useStructure()
+    const { mentions } = useProposalText()
     const resolver = useMemo<MarkdownLinkResolver>(
         () => ({
             render: (href, label) => {
@@ -70,9 +70,9 @@ export function ProposalText({ children }: { children: string }) {
 const sourceKey = (ref: SourceRef) => `${ref.materialId}:${ref.version}:${ref.part}`
 
 function Source({ source }: { source: SourceRef }) {
-    const { dto, openSource } = useStructure()
-    const title = dto.sources.titles[source.materialId]
-    const label = dto.sources.labels[sourceKey(source)] ?? `Parte ${source.part}`
+    const { sources, openSource } = useProposalText()
+    const title = sources.titles[source.materialId]
+    const label = sources.labels[sourceKey(source)] ?? `Parte ${source.part}`
     return (
         <li className="space-y-1.5 border-white/10 not-first:border-t not-first:pt-2">
             <p className="text-xs font-medium text-white">

@@ -74,7 +74,7 @@ function Structure({ campaign, navigation, data, refreshing, stale, onRetry }: {
         },
         [go, items],
     )
-    const openSource = useCallback((ref: SourceRef) => go({ area: "materiais", material: ref.materialId, version: ref.version, place: formatPlace(ref), term: "", fromProposal: true }), [go])
+    const openSource = useCallback((ref: SourceRef) => go({ area: "materiais", material: ref.materialId, version: ref.version, place: formatPlace(ref), term: "", prep: null, tab: null, fromProposal: true }), [go])
     const setDraft = useCallback(
         (id: string, draft: ProposalDraft | null) =>
             setDrafts((before) => {
