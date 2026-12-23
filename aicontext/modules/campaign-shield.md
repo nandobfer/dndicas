@@ -1,0 +1,74 @@
+# Módulo: Escudo do Mestre (DND-131)
+
+Janela privada da mesa em que o mestre conduz a sessão preparada: lê o [roteiro](campaign-sessions.md), marca o que aconteceu, registra
+fatos e abre cenas, combate e imagens. Nada dela chega aos jogadores.
+
+## Três coisas diferentes
+
+| O que | Onde fica | Quando nasce |
+|---|---|---|
+| **Sessão planejada** | nó `session` de `campaign_plans` e o roteiro | no planejamento |
+| **Partida** | `campaign_plays` | só ao clicar em **Começar partida** |
+| **Gravação** | `campaign_recording_sessions` | só pelo [controle de gravação](campaign-recordings.md) |
+
+- **Consultar não grava nada**: nem partida, nem versão, nem gravação, nem cena ativa.
+- Uma partida aberta por campanha (índice parcial `one_open_play`). A mesma sessão pode ter várias; a nova diz o que ficou marcado nas
+  anteriores e não copia as marcas. Sessão sem roteiro também pode ser jogada.
+- A gravação que começa entra na partida aberta, e a partida que começa leva a gravação em curso, na mesma transação. O mestre pode
+  desvincular e vincular depois. O vínculo fica **só na partida**: a gravação pode ser compartilhada com o grupo e nada diz sobre ela.
+- Encerrar uma não encerra a outra.
+
+## Cena: três ideias que não se misturam
+
+- **Consultada**: o que o mestre está lendo. Só no navegador dele.
+- **Em jogo**: `current` da partida, em qualquer ordem. Marcas: concluída, adiada e pulada; retomar põe em jogo e tira a marca.
+- **Na mesa**: o que os jogadores veem. Só muda em **Publicar na mesa**, com confirmação e pelo comando de cenas que já existia.
+
+Abrir combate, pôr token, apresentar imagem e publicar cena são sempre cliques próprios. Marcar uma pista não a mostra a ninguém.
+
+## Dados
+
+- `campaign_plays` (`models/plays.ts`): título e capítulo copiados (a partida continua legível se a sessão sair do plano), `versions`,
+  `current`, `scenes`, `clues`, `recordings`, `operations` e `revision`.
+- `campaign_play_notes`: fatos e anotações. O `_id` vem de quem escreveu, para repetir o pedido não duplicar. **Nada vai ao diário**: a
+  revisão depois da sessão é a etapa que decide isso.
+- **Versão usada**: começar grava uma cópia do roteiro com o motivo `play` em `campaign_session_versions`. A limpeza automática não a
+  apaga, e o escudo lê sempre essa cópia. Se o roteiro mudar, aparece **Usar o roteiro atual**: guarda outra cópia, mantém as marcas e
+  registra o horário das duas.
+
+## Comandos e reconexão
+
+- Cada cena, pista e registro tem a própria revisão (`If-Match`), e cada comando tem um `X-Operation` que pode ser repetido. Dois
+  comandos em itens diferentes não brigam; no mesmo item, o atrasado recebe 409.
+- `play/rules.ts` é puro e roda nos dois lados: a tela mostra o resultado antes da resposta.
+- `play/queue.ts` guarda em `sessionStorage` o que ainda não foi confirmado e reenvia em ordem. Só marcas e registros entram nela.
+  **Ação que muda a mesa nunca entra na fila**: publicar uma cena minutos depois seria uma surpresa para o grupo.
+- O que foi recusado espera o mestre: descartar ou aplicar por cima. Os comandos seguintes sobre o mesmo item esperam junto.
+- **Encerrar** só libera com tudo salvo. Encerrada, a partida não aceita marcas, mas aceita registros e correções.
+- `paused` (mesa reconectando) bloqueia só o que muda a mesa e o encerramento. A condução continua pela fila.
+- Lugar, aba, rascunho e posição da janela também ficam em `sessionStorage` (`useShieldState`). **Fechar a aba do navegador sem conexão
+  perde o que não foi enviado**; a tela avisa e o navegador pergunta antes.
+
+## API (`/api/campaigns/[id]/plays/[[...path]]` → `server/plays/route.ts`)
+
+`GET /`, `GET script?session=`, `GET :id`, `POST /`, `POST :id/current`, `:id/scenes/:cena`, `:id/clues/:trecho`, `:id/notes`,
+`PATCH|DELETE :id/notes/:nota`, `POST :id/script`, `POST|DELETE :id/recordings/:gravação` e `POST :id/end`.
+
+## Acesso e sigilo
+
+Sem chave nova no [Perfix](perfix.md): `campaigns.play`, vínculo ativo e propriedade da campanha em toda chamada. O curinga não dá acesso,
+simulação de usuário recebe 404 e campanha arquivada é só consulta. `campaigns.play.changed` vai só ao canal do mestre, com
+`{ campaignId }`. Auditoria (`Partida`) e logs levam ação e códigos, nunca títulos ou textos.
+
+## Tela (`components/shield/`)
+
+- Botão **Escudo** no cabeçalho da mesa (no celular, em "Mais"). Um ponto no botão avisa o que falta salvar com a janela fechada.
+- `ShieldButton` vive em `CampaignTable`, fora da janela: trocar de cena ou fechar o escudo não perde a fila.
+- Abas: **Retomada**, **Cenas**, **Elenco e pistas** e **Registro**. O registro rápido fica no rodapé em todas, com `@` e Ctrl+Enter.
+- A janela divide a tela com a Preparação e o som (`table/window-layer.ts`) e não é `dialog`, para "segure M para falar" continuar valendo.
+- **Abrir no Escudo** aparece no roteiro só dentro da mesa (`play/open-shield.ts`).
+
+## Testes
+
+`tests/backend/campaigns/plays/` e `tests/frontend/campaigns/shield/`. Conferência no navegador em
+`docs/campaigns/validacao-dnd-131.md`.
