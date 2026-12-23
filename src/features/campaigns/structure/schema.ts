@@ -107,6 +107,7 @@ const sheet = z.object({
     reward: word(1000).nullish().transform((value) => value ?? ""),
 })
 export type AiSheet = z.infer<typeof sheet>
+export const sheetShape = sheet
 export const castOutput = z.object({ sheets: list(sheet.extend({ code: z.string() }), 40) })
 
 const chapter = z.object({ title: name(), text: segments, from: level, to: level, arcs: codes(L.arcs), involved: codes(L.involved) })
@@ -127,6 +128,7 @@ const milestone = z.object({
     consequences: optional(segment, L.clauses),
 })
 export type AiMilestone = z.infer<typeof milestone>
+export const milestoneShape = milestone
 export const milestonesOutput = z.object({ milestones: list(milestone.extend({ is: same, chapter: z.string() }), L.milestones * 4) })
 export type MilestonesOutput = z.infer<typeof milestonesOutput>
 

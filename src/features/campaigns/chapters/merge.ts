@@ -24,6 +24,12 @@ const SINGLE: ReadonlySet<string> = new Set<PlanSection>(["opening", "success", 
 
 export const matchParts = (parts: readonly ChapterPart[], drafts: readonly PartDraft[]) => matchDrafts(parts, drafts, (section) => SINGLE.has(section))
 
+/** O tempo de mesa e o ponto de parada só servem para dividir em sessões: mudar só isso não é novidade para o mestre. */
+function novelty(before: PartContent, after: PartContent): Partial<PartContent> | null {
+    const { minutes: _minutes, stop: _stop, ...fields } = changedFields(before, after) ?? {}
+    return Object.keys(fields).length ? fields : null
+}
+
 const same = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b)
 
 /** `held`: o que já aconteceu ou está acontecendo. */
@@ -34,11 +40,11 @@ export function mergePart(part: ChapterPart, draft: PartDraft, held: ReadonlySet
     if (part.status === "approved") {
         // A ficha aplicada agora é um registro da campanha, comum a outros capítulos: só o mestre a muda.
         if (isCast(part.kind)) return part
-        const update = changedFields(before, content)
+        const update = novelty(before, content)
         const { take, ...rest } = part
-        return { ...rest, update, ...(take !== undefined && same(update, part.update) ? { take } : {}), alerts: draft.alerts }
+        return { ...rest, machine: { ...part.machine, minutes: content.minutes, stop: content.stop }, update, ...(take !== undefined && same(update, part.update) ? { take } : {}), alerts: draft.alerts }
     }
-    const changed = changedFields(part.machine, content) !== null
+    const changed = novelty(part.machine, content) !== null
     const choice = part.target ? { target: part.target, options: part.options } : { target: draft.target, options: draft.options }
     return { ...part, ...choice, machine: content, news: part.edit ? part.news || changed : false, alerts: draft.alerts }
 }

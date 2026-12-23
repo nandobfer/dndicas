@@ -15,6 +15,21 @@ export interface ChapterImpact {
     entries: string[]
 }
 
+/** Quais destes capítulos este usa: exige algo deles ou é aonde um caminho ou uma escolha deles leva. Só os que vêm antes. */
+export function neededChapters(content: PlanContent, chapterId: string, others: ReadonlySet<string>): string[] {
+    const tree = planTree(content)
+    const chapterOf = (id: string) => [tree.byId.get(id), ...tree.ancestorsOf(id)].find((node) => node?.kind === "chapter")?.id
+    const needed = new Set<string | undefined>()
+    for (const node of content.nodes) {
+        const home = chapterOf(node.id)
+        if (home === chapterId) for (const id of node.requires.flatMap((group) => group.nodeIds)) needed.add(chapterOf(id))
+        else if (node.milestone?.choices.some((choice) => choice.targetId && chapterOf(choice.targetId) === chapterId)) needed.add(home)
+    }
+    for (const path of content.paths) if (chapterOf(path.to) === chapterId) needed.add(chapterOf(path.from))
+    const chapters = tree.childrenOf(null).map((node) => node.id)
+    return chapters.slice(0, Math.max(0, chapters.indexOf(chapterId))).filter((id) => needed.has(id) && others.has(id))
+}
+
 /** `entries`: registros que esta preparação usa; `told`: motivos que a IA deu, por capítulo. */
 export function impactsOf(content: PlanContent, chapterId: string, entries: ReadonlySet<string>, told: readonly { chapterId: string; reason: string }[] = []): ChapterImpact[] {
     const tree = planTree(content)

@@ -190,9 +190,9 @@ export interface Member {
 }
 
 /** Mesmo registro, homônimo ou alguém novo. Dois itens da própria proposta com o mesmo nome também esperam o mestre. */
-export function settleCast(cast: { kind: SheetKind; name: string; aliases: string[]; claimed: string | null }[], records: readonly WikiRecord[]): { target: string | null; options: string[] }[] {
+export function settleCast(cast: { kind: string; name: string; aliases: string[]; claimed: string | null }[], records: readonly WikiRecord[]): { target: string | null; options: string[] }[] {
     const count = new Map<string, number>()
-    const slot = (row: { kind: SheetKind; name: string }) => `${row.kind}:${nameKey(row.name)}`
+    const slot = (row: { kind: string; name: string }) => `${row.kind}:${nameKey(row.name)}`
     for (const row of cast) count.set(slot(row), (count.get(slot(row)) ?? 0) + 1)
     return cast.map((row) => {
         const found = resolveTarget(row, records.filter((record) => record.kind === row.kind || (row.kind === "npc" && record.kind === "character")))
@@ -200,7 +200,7 @@ export function settleCast(cast: { kind: SheetKind; name: string; aliases: strin
     })
 }
 
-export function sheetContent(write: Writer, name: string, aliases: string[], order: number, kind: SheetKind, sheet: AiSheet | undefined, self: string): StructureContent {
+export function sheetContent(write: Writer, name: string, aliases: string[], order: number, kind: string, sheet: AiSheet | undefined, self: string): StructureContent {
     const base = { ...emptyContent(name.slice(0, L.title), order), aliases: aliases.filter((alias) => nameKey(alias) !== nameKey(name)).slice(0, L.aliases) }
     if (!sheet) return base
     const relations = sheet.relations.flatMap((row) => write.refs([row.to], SHEET_REFS, 1).map((id) => ({ id, label: row.label }))).filter((row) => row.id !== self)

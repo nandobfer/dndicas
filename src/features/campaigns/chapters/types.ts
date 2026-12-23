@@ -43,6 +43,8 @@ export interface ChapterPart extends Pick<StructureItem, "id" | "news" | "status
     /** Como foi aplicada ao plano pela última vez, para reconhecer o que o mestre mudou lá. */
     last: string | null
 }
+/** Formas de chegar a uma descoberta que não dependem da mesma pista. */
+export const independentWays = (ways: readonly Pick<PartWay, "id" | "entry">[]) => new Set(ways.map((way) => way.entry ?? way.id)).size
 export const effectivePart = ({ machine, edit }: Pick<ChapterPart, "machine" | "edit">): PartContent => ({ ...machine, ...edit })
 export const updatedPart = (part: Pick<ChapterPart, "machine" | "edit" | "update">): PartContent => ({ ...effectivePart(part), ...part.update })
 
