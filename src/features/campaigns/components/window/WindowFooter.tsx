@@ -1,4 +1,4 @@
-import type { ReactNode } from "react"
+import type { ComponentProps, ReactNode } from "react"
 import { Loader2 } from "lucide-react"
 import { Button } from "@/components/ui/opex/button"
 import { cn } from "@/core/utils"
@@ -29,6 +29,16 @@ export function WindowFooter({
             </span>
             {children}
         </div>
+    )
+}
+
+/** Faixa presa ao topo da `GlassWindow`, para o que não pode sair da vista ao rolar. */
+export function WindowTop({ className, ...props }: ComponentProps<"div">) {
+    return (
+        <div
+            className={cn("sticky -top-4 z-10 -mx-4 -mt-4 shrink-0 border-b border-white/10 bg-popover/95 px-4 py-3 backdrop-blur-xl", className)}
+            {...props}
+        />
     )
 }
 

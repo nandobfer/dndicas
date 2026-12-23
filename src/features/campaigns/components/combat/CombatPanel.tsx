@@ -1,26 +1,20 @@
 import { useState } from "react"
-import { Shield, Users } from "lucide-react"
+import { ChevronDown, ClipboardList, Shield, Swords, Users } from "lucide-react"
 import { Button } from "@/components/ui/opex/button"
-import { ConfirmDialog } from "@/components/ui/opex/confirm-dialog"
-import { IntegrationTabs } from "@/features/integrations/components/tabs/IntegrationTabs"
-import {
-    HpSummary,
-    InitiativeAvatar,
-    InitiativeBadge,
-    PlayerInitiativeInput,
-    ArmorClassBadge,
-} from "@/features/campaign-shared/components/initiative"
 import type { ActorView, Command, Snapshot } from "../../combat/schema"
 import type { Campaign } from "../../types"
-import { Summary } from "./CombatantStateEditor"
+import { AnimatedList, SearchField, WindowState, WindowTabs } from "../window"
+import { CombatantRow } from "./CombatantRow"
+import { CombatTurnBar } from "./CombatTurnBar"
 
 type Props = {
     campaign: Campaign
     view: Snapshot
     sheets: boolean
-    send: (cmd: Command) => void
+    send: (cmd: Command) => unknown
     open: (row: ActorView) => void
     roll: (rows: ActorView[]) => void
+    /** Um comando aguarda confirmação ou a mesa está sem conexão. Busca e leitura continuam livres. */
     disabled: boolean
     rollsDisabled?: boolean
     prepare: () => void
@@ -31,207 +25,126 @@ type Props = {
 }
 export function CombatPanel({ campaign, view, sheets, send, open, roll, disabled, rollsDisabled, prepare, rollable = (a) => a.public, suffix }: Props) {
     const [tab, select] = useState<"character" | "npc">("character"),
-        [search, filter] = useState(""),
-        [ending, confirm] = useState(false)
+        [search, filter] = useState("")
     const owner = campaign.me.role === "owner",
-        running = view.status === "running",
         ended = view.status === "ended"
     const order = view.actors.filter((a) => a.initiative !== undefined),
         eligible = order.filter((a) => a.public && a.initiative === null)
-    function row(a: ActorView, i: number) {
-        const key = a.key!,
-            inFight = a.initiative !== undefined,
-            manage = owner && inFight && !sheets
-        const move = (index: number) => send({ action: "move", key, index })
+    const row = (a: ActorView, index?: number) => (
+        <CombatantRow
+            row={a}
+            player={campaign.members.find((m) => m.id === a.member)?.name}
+            place={
+                owner && index !== undefined
+                    ? {
+                          index,
+                          last: index === order.length - 1,
+                          tied: a.initiative != null && order.some((b) => b !== a && b.initiative === a.initiative),
+                          accepts: (key) => order.some((x) => x.key === key),
+                      }
+                    : undefined
+            }
+            owner={owner}
+            joinable={!ended}
+            busy={disabled}
+            rollable={rollable(a)}
+            rollsDisabled={rollsDisabled}
+            suffix={suffix?.(a)}
+            send={send}
+            open={() => open(a)}
+            roll={() => roll([a])}
+        />
+    )
+    function list(kind?: ActorView["kind"]) {
+        const all = view.actors.filter((a) => a.key && (kind ? a.kind === kind : a.initiative === undefined)),
+            term = search.trim().toLocaleLowerCase(),
+            found = all.filter((a) => a.name.toLocaleLowerCase().includes(term))
         return (
-            <article
-                key={a.id}
-                aria-current={a.active ? "step" : undefined}
-                className={`space-y-2 rounded-2xl border p-3 ${a.active ? "border-amber-300 bg-amber-400/10" : "border-white/10 bg-white/5"}`}
-                draggable={manage && !disabled}
-                onDragStart={(e) => e.dataTransfer.setData("application/x-initiative", key)}
-                onDragOver={(e) => {
-                    if (manage && !disabled) e.preventDefault()
-                }}
-                onDrop={(e) => {
-                    if (manage && !disabled) {
-                        e.preventDefault()
-                        const id = e.dataTransfer.getData("application/x-initiative")
-                        if (order.some((x) => x.key === id)) send({ action: "move", key: id, index: i })
+            <div className="space-y-2">
+                {!!all.length && <SearchField label="Buscar por nome" value={search} set={filter} />}
+                <WindowState
+                    empty={
+                        !found.length &&
+                        (all.length
+                            ? { icon: Users, title: "Nenhuma ficha encontrada", description: `Nada com “${search.trim()}”.` }
+                            : { icon: Users, title: kind ? "Nenhuma ficha disponível" : "Todos já estão no combate" })
                     }
-                }}
-            >
-                <div className="flex items-center gap-2">
-                    {manage ? (
-                        <PlayerInitiativeInput
-                            key={String(a.initiative)}
-                            sheet={{ _id: key, name: a.name }}
-                            value={a.initiative ?? null}
-                            onCommit={(_, total) => {
-                                if (total !== a.initiative) send({ action: "initiative", key, total })
-                            }}
-                        />
-                    ) : a.initiative != null ? (
-                        <InitiativeBadge value={a.initiative} />
-                    ) : null}
-                    <InitiativeAvatar image={a.image} name={a.name} player={a.kind === "character"} />
-                    <div className="min-w-0 flex-1">
-                        <strong className="block truncate">
-                            {a.name}
-                            {a.number ? ` #${a.number}` : ""}
-                        </strong>
-                        <span className="text-xs text-slate-200">
-                            {[
-                                a.active && "Vez atual",
-                                campaign.members.find((m) => m.id === a.member)?.name,
-                                !a.public && "Sem token público",
-                                manage && a.initiative != null && order.some((b) => b !== a && b.initiative === a.initiative) && "Empate",
-                            ]
-                                .filter(Boolean)
-                                .join(" · ")}
-                        </span>
-                    </div>
-                    {manage && (
-                        <div className="flex">
-                            <Button size="sm" variant="ghost" aria-label={`Subir ${a.name}`} disabled={!i} onClick={() => move(i - 1)}>
-                                ↑
-                            </Button>
-                            <Button
-                                size="sm"
-                                variant="ghost"
-                                aria-label={`Descer ${a.name}`}
-                                disabled={i === order.length - 1}
-                                onClick={() => move(i + 1)}
-                            >
-                                ↓
-                            </Button>
-                        </div>
-                    )}
-                </div>
-                <div className="flex flex-wrap items-center gap-2">
-                    {a.hp && <HpSummary {...a.hp} testId={`pv-${a.id}`} />}
-                    {a.ca != null && <ArmorClassBadge value={a.ca} />}
-                </div>
-                <Summary row={a} />
-                {key && (
-                    <div className="flex flex-wrap gap-1">
-                        <Button size="sm" variant="ghost" onClick={() => open(a)}>
-                            {a.kind === "character" ? "Abrir ficha" : "Abrir NPC"}
-                        </Button>
-                        {rollable(a) && (
-                            <Button size="sm" variant="secondary" disabled={disabled || rollsDisabled} onClick={() => roll([a])}>
-                                Rolar iniciativa{suffix?.(a)}
-                            </Button>
-                        )}
-                        {owner && !ended && (
-                            <Button size="sm" variant="ghost" onClick={() => send({ action: inFight ? "remove" : "add", key })}>
-                                {inFight ? "Remover do combate" : "Adicionar ao combate"}
-                            </Button>
-                        )}
-                    </div>
-                )}
-            </article>
+                >
+                    <AnimatedList items={found} keyOf={(a) => a.id}>
+                        {(a) => row(a)}
+                    </AnimatedList>
+                </WindowState>
+            </div>
         )
     }
-    const available = view.actors.filter(
-        (a) =>
-            a.key &&
-            (sheets ? a.kind === tab : a.initiative === undefined) &&
-            a.name.toLocaleLowerCase().includes(search.trim().toLocaleLowerCase()),
-    )
-    const list = (
-        <div className="space-y-2">
-            <input
-                type="search"
-                className="w-full rounded-lg bg-black/20 p-2"
-                placeholder="Buscar por nome"
-                value={search}
-                onChange={(e) => filter(e.target.value)}
-            />
-            {available.map(row)}
-            {!available.length && <p>Nenhuma ficha encontrada.</p>}
-        </div>
-    )
     return (
-        <fieldset className="min-w-0 space-y-3 p-3" disabled={disabled}>
-            {!sheets && (
-                <>
-                    <h3 className="text-lg font-bold">
-                        {ended ? "Sem combate ativo" : running ? `Rodada ${view.round}` : "Montagem do encontro"}
-                    </h3>
-                    {owner && !ended && (
-                        <div className="flex flex-wrap gap-1">
-                            {running ? (
-                                (["previous", "next", "round-", "round+"] as const).map((action, i) => (
-                                    <Button
-                                        size="sm"
-                                        key={action}
-                                        variant={i === 1 ? "default" : "secondary"}
-                                        disabled={(i === 2 && view.round === 1) || (!i && view.round === 1 && order[0]?.active)}
-                                        onClick={() => send({ action })}
-                                    >
-                                        {["Turno anterior", "Próximo turno", "Rodada anterior", "Próxima rodada"][i]}
-                                    </Button>
-                                ))
-                            ) : (
-                                <Button size="sm" disabled={!order.length} onClick={() => send({ action: "start" })}>
-                                    Iniciar combate
-                                </Button>
-                            )}
-                            <Button size="sm" variant="secondary" disabled={!eligible.length || disabled || rollsDisabled} onClick={() => roll(eligible)}>
-                                Rolar pendentes
-                            </Button>
-                            <Button size="sm" variant="secondary" onClick={() => send({ action: "sort" })}>
-                                Ordenar por iniciativa
-                            </Button>
-                            <Button size="sm" variant="ghost" onClick={() => confirm(true)}>
-                                Encerrar combate
-                            </Button>
-                        </div>
-                    )}
-                    {order.map(row)}
-                    {!order.length && !ended && <p>Adicione participantes pelas fichas ou pelos tokens.</p>}
-                    {owner && !ended && (
-                        <details open={!running}>
-                            <summary className="cursor-pointer">Adicionar participantes</summary>
-                            {list}
-                        </details>
-                    )}
-                    <ConfirmDialog
-                        open={ending}
-                        onOpenChange={confirm}
-                        title="Encerrar combate?"
-                        description="A ordem será descartada. PV, condições, concentração e recursos serão mantidos."
-                        confirmLabel="Encerrar"
-                        onConfirm={() => {
-                            send({ action: "end" })
-                            confirm(false)
-                        }}
-                    />
-                </>
-            )}
-            {owner && ended && <Button onClick={() => send({ action: "create" })}>Montar encontro</Button>}
-            {sheets && (
-                <IntegrationTabs
+        <div className="@container flex min-h-full min-w-0 flex-col gap-3">
+            {sheets ? (
+                <WindowTabs
                     label="Fichas da mesa"
                     active={tab}
                     onSelect={select}
                     tabs={[
-                        { id: "character", icon: Users, label: "Personagens" },
-                        { id: "npc", icon: Shield, label: "NPCs" },
+                        { id: "character", Icon: Users, label: "Personagens", content: list("character") },
+                        { id: "npc", Icon: Shield, label: "NPCs", content: list("npc") },
                     ]}
-                    pendingTab={null}
-                    onConfirmDiscard={() => {}}
-                    onCancelDiscard={() => {}}
-                >
-                    {list}
-                </IntegrationTabs>
+                />
+            ) : ended ? (
+                <WindowState
+                    empty={{
+                        icon: Swords,
+                        title: "Sem combate ativo",
+                        description: owner ? "Monte um encontro para escolher quem luta e a ordem." : "A ordem aparece aqui quando o mestre montar um encontro.",
+                    }}
+                />
+            ) : (
+                <>
+                    <CombatTurnBar
+                        view={view}
+                        order={order}
+                        owner={owner}
+                        busy={disabled}
+                        send={send}
+                        pending={rollsDisabled ? 0 : eligible.length}
+                        rollPending={() => roll(eligible)}
+                    />
+                    <WindowState
+                        empty={
+                            !order.length && {
+                                icon: Swords,
+                                title: "Ninguém na ordem ainda",
+                                description: owner ? "Adicione participantes pela lista abaixo ou pelos tokens do mapa." : "O mestre ainda está montando o encontro.",
+                            }
+                        }
+                    >
+                        <AnimatedList label="Ordem de iniciativa" items={order} keyOf={(a) => a.id}>
+                            {(a, i) => row(a, i)}
+                        </AnimatedList>
+                    </WindowState>
+                    {owner && (
+                        <details open={view.status !== "running"} className="group/add rounded-xl border border-white/10 bg-white/5">
+                            <summary className="flex min-h-11 cursor-pointer list-none items-center gap-2 rounded-xl px-3 text-sm font-semibold outline-none focus-visible:ring-2 focus-visible:ring-ring [&::-webkit-details-marker]:hidden">
+                                <Users className="size-4 text-primary" aria-hidden />
+                                <span className="mr-auto">Adicionar participantes</span>
+                                <ChevronDown className="size-4 transition-transform group-open/add:rotate-180 motion-reduce:transition-none" aria-hidden />
+                            </summary>
+                            <div className="px-3 pb-3">{list()}</div>
+                        </details>
+                    )}
+                </>
             )}
             {owner && (
-                <Button variant="ghost" onClick={prepare}>
-                    Abrir preparação
-                </Button>
+                <div className="mt-auto flex flex-wrap justify-end gap-2 border-t border-white/10 pt-3">
+                    <Button type="button" size="sm" variant="ghost" onClick={prepare}>
+                        <ClipboardList aria-hidden /> Abrir preparação
+                    </Button>
+                    {ended && (
+                        <Button type="button" size="sm" disabled={disabled} onClick={() => send({ action: "create" })}>
+                            <Swords aria-hidden /> Montar encontro
+                        </Button>
+                    )}
+                </div>
             )}
-        </fieldset>
+        </div>
     )
 }

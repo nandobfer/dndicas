@@ -31,7 +31,8 @@ exports.run = async ({ pages, route, base, out }) => {
     const roll = (page) => page.getByRole("button", { name: "Rolar Percepção", exact: true })
     /** O checkbox nativo fica escondido sob o desenho: marca pelo teclado, sem depender da posição da janela. */
     async function pick(name) {
-        const box = gm.getByRole("checkbox", { name: new RegExp(`· ${name}$`) })
+        await gm.getByRole("tab", { name: "Novo teste" }).press("Enter")
+        const box = gm.getByRole("checkbox", { name: new RegExp(`${name}$`) })
         await box.press("Space")
         assert(await box.isChecked(), "personagem marcado: " + name)
     }

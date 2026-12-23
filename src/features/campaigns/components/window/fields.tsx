@@ -1,5 +1,5 @@
-import { useId, useState, type KeyboardEvent, type ReactNode } from "react"
-import { Check, Pipette, type LucideIcon } from "lucide-react"
+import { useId, useState, type ComponentProps, type KeyboardEvent, type ReactNode } from "react"
+import { Check, Pipette, Search, type LucideIcon } from "lucide-react"
 import { Button } from "@/components/ui/opex/button"
 import { Input } from "@/components/ui/opex/input"
 import { Label } from "@/components/ui/opex/label"
@@ -114,6 +114,51 @@ export function UnitField({
                     {message}
                 </p>
             )}
+        </div>
+    )
+}
+
+/** Campo de texto com rótulo, ajuda e erro ligados a ele. */
+export function TextField({
+    label,
+    hint,
+    error,
+    className,
+    ...input
+}: { label: string; hint?: ReactNode; error?: string } & Omit<ComponentProps<typeof Input>, "id">) {
+    const id = useId()
+    return (
+        <div className="min-w-0 space-y-1">
+            <Label htmlFor={id} className="text-xs font-semibold">
+                {label}
+            </Label>
+            <Input
+                {...input}
+                id={id}
+                aria-invalid={!!error}
+                aria-describedby={[hint && `${id}-hint`, error && `${id}-error`].filter(Boolean).join(" ") || undefined}
+                className={cn(error && "border-destructive", className)}
+            />
+            {hint && (
+                <p id={`${id}-hint`} className="text-xs text-muted-foreground">
+                    {hint}
+                </p>
+            )}
+            {error && (
+                <p id={`${id}-error`} role="alert" className="text-xs text-destructive">
+                    {error}
+                </p>
+            )}
+        </div>
+    )
+}
+
+/** Busca de uma lista já carregada: filtra enquanto se digita. */
+export function SearchField({ label, value, set }: { label: string; value: string; set: (v: string) => void }) {
+    return (
+        <div className="relative min-w-0 flex-1">
+            <Search className="pointer-events-none absolute left-2.5 top-1/2 size-4 -translate-y-1/2 text-muted-foreground" aria-hidden />
+            <Input type="search" aria-label={label} placeholder={label} className="pl-8" value={value} onChange={(e) => set(e.target.value)} />
         </div>
     )
 }
