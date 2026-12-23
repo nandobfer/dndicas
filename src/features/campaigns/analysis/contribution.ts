@@ -83,19 +83,22 @@ export type Saved = { body: string; own?: boolean }
  * trocar de lado com os que ficaram. Se o de cima mudou, saiu ou se repete no texto, o que restou pode ser uma cópia que ele escreveu.
  */
 export function keptPlace(saved: Saved[], text: string): boolean {
-    let last: { before: string[]; after: string[] } | undefined
+    let last: { before: string[]; after: string[]; all: string } | undefined
     for (const { body, own } of saved) {
         const at = placeOf(body, text)
         if (at < 0) return false
         const [before, after] = [blocksOf(body.slice(0, at)), blocksOf(body.slice(at + text.length))]
-        if (last && !own && before.join("\n\n") !== last.before.join("\n\n")) {
+        const all = blocksOf(body).join("\n\n")
+        if (last && !own && all !== last.all) {
             const { before: over, after: under } = last
             const above = before.at(-1)
             const single = (blocks: string[]) => blocks.filter((block) => block === above).length === 1
-            if (above === undefined || above !== over.at(-1) || !single([...before, ...after]) || !single([...over, ...under])) return false
+            if (above !== over.at(-1)) return false
+            // Sem nada acima, o trecho abre o texto antes e depois.
+            if (above !== undefined && (!single([...before, ...after]) || !single([...over, ...under]))) return false
             if (before.some((block) => under.includes(block)) || after.some((block) => over.includes(block))) return false
         }
-        last = { before, after }
+        last = { before, after, all }
     }
     return true
 }

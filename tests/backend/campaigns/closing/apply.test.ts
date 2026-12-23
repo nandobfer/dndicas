@@ -299,6 +299,8 @@ describe("o que a correção e a retirada não podem apagar", () => {
     const COPIED: [string, (text: string) => string[], string?][] = [
         ["copiou para uma seção que já existia e apagou a original", (text) => [`${VIGIA}\n\n${text}`], `${VIGIA}\n\n## Registro da sessão`],
         ["copiou para baixo de outro separador igual", (text) => [`Vive em Varn.\n\n---\n\n${text}`], "Vive em Varn.\n\n---\n\nTeme o duque.\n\n---"],
+        ["copiou para uma seção nova de mesmo título, antes da original", (text) => [`## Registro da sessão\n\n${text}\n\n## Registro da sessão`], "## Registro da sessão"],
+        ["passou para baixo um parágrafo que estava acima", (text) => [`Teme o duque.\n\nVive em Varn.\n\n${text}\n\nCanta bem.`], "Canta bem.\n\nTeme o duque.\n\nVive em Varn."],
         ["apagou o de cima, onde podia estar o original", (text) => [text]],
         ["copiou para outro título e apagou o original", (text) => [`Vive em Varn.\n\n${text}\n\n## Relato do vigia\n\n${text}`, `Vive em Varn.\n\n## Relato do vigia\n\n${text}`]],
         ["apagou o original e o de cima", (text) => [`Vive em Varn.\n\n${text}\n\n## Relato do vigia\n\n${text}`, `## Relato do vigia\n\n${text}`]],
@@ -336,6 +338,15 @@ describe("o que a correção e a retirada não podem apagar", () => {
         expect(find(await view(id), "Mirella").proposal!.applied).toMatchObject({ intact: true })
         await drop(id, "Mirella")
         expect((await entry("Mirella"))!.draft.body).toBe("Vive em Varn.\n\n## Medos\n\nO duque.")
+    })
+
+    it("escrever abaixo do trecho que abre a entrada não o torna do mestre", async () => {
+        const id = await play()
+        await apply(id, "Mirella")
+        const text = "Aliada salva pelo grupo."
+        for (const body of [`${text}\n\nCanta bem.`, `${text}\n\n## Medos\n\nO duque.`]) await saveBody(body)
+        await drop(id, "Mirella")
+        expect((await entry("Mirella"))!.draft.body).toBe("## Medos\n\nO duque.")
     })
 
     it("no roteiro também: corrigir não troca a cópia do mestre", async () => {
