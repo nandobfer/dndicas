@@ -1,0 +1,200 @@
+import { createHash } from "node:crypto"
+import mongoose, { type ClientSession } from "mongoose"
+import { DomainError } from "@/lib/api/route"
+import { projectRoute } from "../../atlas/journeys"
+import type { AtlasPoint, AtlasVisibility } from "../../atlas/schema"
+import { visibleTree } from "../../atlas/tree"
+import type { AtlasDto, AtlasJourneyDto, AtlasMapDto, AtlasMarkDto, AtlasPlaceDto, PlayerImage } from "../../atlas/types"
+import { MemberModel } from "../../models"
+import { AtlasJourneys, AtlasMarks, AtlasNodes, type AtlasJourneyDoc, type AtlasNodeDoc } from "../../models/atlas"
+import { JournalEntries, type JournalEntryDoc } from "../../models/journal"
+import { Maps, MapAssets, MapVersions, type Asset } from "../../models/maps"
+import { Scenes } from "../../models/scenes"
+import { ownerOnly } from "../journal/entries"
+import { contentOf, journalVisibilityFilter, kindOf, publicOf, type JournalViewer } from "../journal/visibility"
+
+/**
+ * O atlas de cada leitor (DND-140), sempre por lista explícita de campos. Um lugar, um ponto ou uma parada só chega ao jogador quando
+ * ele e a entrada do diário estão liberados para essa pessoa; o que falta não deixa contagem, lacuna nem aviso.
+ */
+
+export const placeMissing = () => new DomainError(404, "Este lugar não está no atlas.", "PLACE_NOT_FOUND")
+export const DELETED_TITLE = "Registro excluído"
+
+/** "Ver como jogador": a mesma leitura que essa pessoa faria. Só o dono pode pedir. */
+export async function viewAs(viewer: JournalViewer, memberId: string | null): Promise<JournalViewer> {
+    if (!memberId) return viewer
+    if (!viewer.owner) throw ownerOnly()
+    const member = mongoose.isObjectIdOrHexString(memberId) ? await MemberModel.findOne({ _id: memberId, campaignId: viewer.campaignId, status: "joined", role: "player" }).select("userId").lean() : null
+    if (!member) throw new DomainError(404, "Este participante não está mais na campanha.", "NOT_FOUND")
+    return { ...viewer, owner: false, memberId: String(member._id), userId: member.userId }
+}
+
+const allows = ({ mode, memberIds }: AtlasVisibility, viewer: Pick<JournalViewer, "owner" | "memberId">) => viewer.owner || mode === "party" || (mode === "members" && memberIds.includes(viewer.memberId))
+const visibilityDto = ({ mode, memberIds }: AtlasVisibility) => ({ mode, memberIds: [...memberIds] })
+
+export type EntryRow = Pick<JournalEntryDoc, "_id" | "kind" | "visibility" | "deletedAt" | "draft" | "publication">
+/** As entradas que o leitor vê. O mestre recebe também as excluídas, para saber o que ficou sem registro. */
+export async function loadEntries(viewer: JournalViewer, ids: readonly string[], session: ClientSession | null = null): Promise<Map<string, EntryRow>> {
+    const unique = [...new Set(ids)]
+    if (!unique.length) return new Map()
+    const rows = await JournalEntries.find({ ...(viewer.owner ? { campaignId: viewer.campaignId } : journalVisibilityFilter(viewer)), _id: { $in: unique } })
+        .select({ kind: 1, visibility: 1, deletedAt: 1, "draft.title": 1, "publication.title": 1, "publication.kind": 1 })
+        .session(session)
+        .lean<EntryRow[]>()
+    return new Map(rows.map((row) => [String(row._id), row]))
+}
+const titleOf = (row: EntryRow | undefined, viewer: JournalViewer) => (row ? contentOf(row, viewer)?.title : undefined) ?? DELETED_TITLE
+/** Alguém que recebe o item não recebe `other`. */
+function narrower({ mode, memberIds }: AtlasVisibility, other: AtlasVisibility): boolean {
+    if (mode === "master" || other.mode === "party") return false
+    return other.mode === "master" || mode === "party" || memberIds.some((id) => !other.memberIds.includes(id))
+}
+const entryHidden = (visibility: AtlasVisibility, row: EntryRow | undefined) => visibility.mode !== "master" && !!row && !row.deletedAt && (!publicOf(row) || narrower(visibility, row.visibility))
+
+export interface VersionImage {
+    mapId: string
+    asset: Asset & { _id: unknown }
+}
+export async function versionImages(campaignId: string, ids: readonly (string | null)[], session: ClientSession | null = null): Promise<Map<string, VersionImage>> {
+    const wanted = [...new Set(ids.flatMap((id) => id ?? []))]
+    if (!wanted.length) return new Map()
+    const versions = await MapVersions.find({ campaignId, _id: { $in: wanted } }).select("mapId assetId").session(session).lean()
+    const assets = await MapAssets.find({ campaignId, state: "ready", _id: { $in: versions.map((row) => row.assetId) } }).session(session).lean()
+    const byId = new Map(assets.map((row) => [String(row._id), row]))
+    return new Map(versions.flatMap((row) => (byId.has(row.assetId) ? [[String(row._id), { mapId: row.mapId, asset: byId.get(row.assetId)! }] as const] : [])))
+}
+/** A imagem do leitor. O jogador só recebe a dele, e só com a marca "Pode ir aos jogadores". */
+function imageOf(node: AtlasNodeDoc, viewer: JournalViewer, images: ReadonlyMap<string, VersionImage>) {
+    const versionId = viewer.owner ? node.masterVersionId : node.playerVersionId
+    const image = versionId ? images.get(versionId) : undefined
+    if (!versionId || !image || image.mapId !== node.mapId || (!viewer.owner && image.asset.exposure !== "players")) return null
+    return { versionId, asset: image.asset }
+}
+
+export async function loadAtlas(viewer: JournalViewer) {
+    const { campaignId } = viewer
+    const [nodes, journeys] = await Promise.all([
+        AtlasNodes.find({ campaignId }).sort({ order: 1, _id: 1 }).lean<AtlasNodeDoc[]>(),
+        AtlasJourneys.find({ campaignId }).sort({ _id: 1 }).lean<AtlasJourneyDoc[]>(),
+    ])
+    const [entries, images] = await Promise.all([
+        loadEntries(viewer, [...nodes.map((node) => node.entryId), ...journeys.flatMap((journey) => journey.stops.map((stop) => stop.entryId))]),
+        versionImages(campaignId, nodes.flatMap((node) => (viewer.owner ? [node.masterVersionId, node.playerVersionId] : [node.playerVersionId]))),
+    ])
+    const places = visibleTree(
+        nodes.map((node) => ({ id: String(node._id), parentId: node.parentId, entryId: node.entryId, node })),
+        ({ node }) => viewer.owner || (allows(node.visibility, viewer) && entries.has(node.entryId)),
+    )
+    const placed = new Set(places.map((place) => place.entryId))
+    const hidden = new Set(nodes.flatMap((node) => (placed.has(node.entryId) ? [] : [node.entryId])))
+    /** Uma parada some quando a entrada ou o lugar dela está oculto; as demais são renumeradas. */
+    const shown = journeys
+        .filter((journey) => allows(journey.visibility, viewer))
+        .map((journey) => ({
+            id: String(journey._id),
+            journey,
+            stops: journey.stops.flatMap(({ id, entryId }) => (viewer.owner || (entries.has(entryId) && !hidden.has(entryId)) ? [{ id, entryId, title: titleOf(entries.get(entryId), viewer) }] : [])),
+        }))
+        // Uma viagem sem nenhuma parada para mostrar não é anunciada.
+        .filter(({ stops }) => viewer.owner || stops.length)
+    return { places, hidden, entries, images, journeys: shown }
+}
+
+const playerImage = (node: AtlasNodeDoc, images: ReadonlyMap<string, VersionImage>): PlayerImage => {
+    const image = node.playerVersionId ? images.get(node.playerVersionId) : undefined
+    return image && image.mapId === node.mapId ? (image.asset.exposure ?? "unchecked") : "none"
+}
+
+export async function readAtlas(viewer: JournalViewer): Promise<AtlasDto> {
+    const { campaignId } = viewer
+    const { places, entries, images, journeys } = await loadAtlas(viewer)
+    const [counts, maps, scenes] = viewer.owner
+        ? await Promise.all([
+              AtlasMarks.aggregate<{ _id: string; total: number }>([{ $match: { campaignId } }, { $group: { _id: "$nodeId", total: { $sum: 1 } } }]),
+              Maps.find({ campaignId, _id: { $in: places.flatMap(({ node }) => node.mapId ?? []) } }).select("name status").lean(),
+              Scenes.find({ campaignId, _id: { $in: places.flatMap(({ node }) => node.sceneIds) } }).select("_id").lean(),
+          ])
+        : [[], [], []]
+    const marks = new Map(counts.map((row) => [row._id, row.total]))
+    const mapsById = new Map(maps.map((map) => [String(map._id), map]))
+    const alive = new Set(scenes.map((scene) => String(scene._id)))
+    return {
+        canEdit: viewer.owner && viewer.status === "active",
+        places: places.map(({ id, parentId, entryId, node }): AtlasPlaceDto => {
+            const row = entries.get(entryId)
+            const dto: AtlasPlaceDto = { id, entryId, parentId, level: node.level, title: titleOf(row, viewer), hasMap: !!imageOf(node, viewer, images) }
+            if (!viewer.owner) return dto
+            const map = node.mapId ? mapsById.get(node.mapId) : undefined
+            dto.master = {
+                revision: node.revision,
+                visibility: visibilityDto(node.visibility),
+                missing: !row || !!row.deletedAt,
+                entryHidden: entryHidden(node.visibility, row),
+                map: map && node.masterVersionId ? { id: String(map._id), versionId: node.masterVersionId, name: map.name, archived: map.status !== "active" } : null,
+                playerVersionId: node.playerVersionId,
+                playerImage: playerImage(node, images),
+                marks: marks.get(id) ?? 0,
+                scenes: node.sceneIds.filter((scene) => alive.has(scene)).length,
+            }
+            return dto
+        }),
+        journeys: journeys.map(({ id, journey, stops }): AtlasJourneyDto => {
+            const dto: AtlasJourneyDto = { id, kind: journey.kind, name: journey.name, color: journey.color, stops }
+            if (viewer.owner) dto.master = { revision: journey.revision, visibility: visibilityDto(journey.visibility), stops: journey.stops, traces: journey.traces, dismissed: journey.dismissed }
+            return dto
+        }),
+    }
+}
+
+/** O mapa de um lugar, com o que está sobre ele. */
+export async function readMap(viewer: JournalViewer, nodeId: string): Promise<AtlasMapDto> {
+    const { campaignId } = viewer
+    const { places, hidden, images, journeys } = await loadAtlas(viewer)
+    const place = places.find(({ id }) => id === nodeId)
+    if (!place) throw placeMissing()
+    const image = imageOf(place.node, viewer, images)
+    if (!image) return { placeId: nodeId, image: null, marks: [], routes: [] }
+    const rows = (await AtlasMarks.find({ campaignId, nodeId }).sort({ _id: 1 }).lean()).filter((mark) => allows(mark.visibility, viewer))
+    const entries = await loadEntries(viewer, rows.flatMap((mark) => mark.entryId ?? []))
+    const nodes = new Map(places.map(({ entryId, node }) => [entryId, node]))
+    const marks = rows.flatMap((mark): AtlasMarkDto[] => {
+        const row = mark.entryId ? entries.get(mark.entryId) : undefined
+        // Um lugar oculto não aparece nem pelo ponto dele em outro mapa.
+        if (mark.entryId && !viewer.owner && (!row || hidden.has(mark.entryId))) return []
+        const dto: AtlasMarkDto = {
+            id: String(mark._id),
+            shape: mark.shape,
+            points: mark.points.map(({ x, y }) => ({ x, y })),
+            color: mark.color,
+            title: mark.entryId ? titleOf(row, viewer) : mark.label,
+            entryId: mark.entryId,
+            kind: row ? kindOf(row, viewer) : null,
+        }
+        const own = mark.entryId ? nodes.get(mark.entryId) : undefined
+        if (viewer.owner) dto.master = { revision: mark.revision, visibility: visibilityDto(mark.visibility), label: mark.label, missing: !!mark.entryId && (!row || !!row.deletedAt), entryHidden: entryHidden(mark.visibility, row), placeHidden: !!own && narrower(mark.visibility, own.visibility) }
+        return [dto]
+    })
+    const points = new Map<string, AtlasPoint>()
+    for (const mark of marks) if (mark.shape === "point" && mark.entryId && !points.has(mark.entryId)) points.set(mark.entryId, mark.points[0]!)
+    const tree = new Map(places.map(({ id, parentId, entryId }) => [id, { id, parentId, entryId }]))
+    return {
+        placeId: nodeId,
+        // A chave só muda quando a imagem muda: não é o id da versão.
+        image: { width: image.asset.width, height: image.asset.height, key: createHash("sha256").update(image.versionId).digest("hex").slice(0, 16) },
+        marks,
+        routes: journeys.flatMap(({ id, journey, stops }) => {
+            const route = projectRoute({ nodeId, places: tree, points, stops, traces: journey.traces, order: journey.stops.map((stop) => stop.id) })
+            return route.stops.length ? [{ journeyId: id, ...route }] : []
+        }),
+    }
+}
+
+/** O arquivo que o leitor pode abrir agora. */
+export async function imageKey(viewer: JournalViewer, nodeId: string, thumbnail: boolean) {
+    const { places, images } = await loadAtlas(viewer)
+    const place = places.find(({ id }) => id === nodeId)
+    const image = place && imageOf(place.node, viewer, images)
+    if (!image) throw placeMissing()
+    return thumbnail ? { key: image.asset.thumbnailKey, type: "image/webp" } : { key: image.asset.storageKey, type: image.asset.mimeType }
+}

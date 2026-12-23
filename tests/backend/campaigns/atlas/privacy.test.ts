@@ -1,0 +1,179 @@
+import { describe, expect, it, vi } from "vitest"
+import { entryLink } from "@/features/campaigns/journal/links"
+import { MapAssets } from "@/features/campaigns/models/maps"
+import { MemberModel } from "@/features/campaigns/models"
+import { addEntry, editEntry, read, setupWorld, world } from "../world/fixture"
+import { publish, storage, U } from "../world/mocks"
+import { addJourney, addMap, addMark, addPlace, addLocation, atlas, buildRegion, card, imageOf, mapOf, master, overview, party, patchPlace, stop } from "./fixture"
+
+vi.mock("@/lib/db", async () => (await import("../world/mocks")).db)
+vi.mock("@/core/database/db", async () => (await import("../world/mocks")).coreDb)
+vi.mock("@/lib/pusher/channels", async () => (await import("../world/mocks")).pusher)
+vi.mock("@/lib/storage/s3", async () => (await import("../world/mocks")).storage)
+vi.mock("@/features/auth/server/actor", async () => (await import("../world/mocks")).actor)
+vi.mock("@/features/campaigns/server/table-realtime", async (original) => ({ ...(await original<object>()), authorizedUsers: async () => [U.gm, U.A, U.B] }))
+
+setupWorld()
+
+/** Tudo o que um jogador recebe do atlas, em texto. */
+async function everything(as: string) {
+    const list = await overview(as)
+    const maps = await Promise.all(list.places.map((place) => mapOf(place.id, as)))
+    const cards = await Promise.all(list.places.map((place) => card(place.entryId, as)))
+    return JSON.stringify([list, maps, cards])
+}
+
+describe("o que o jogador recebe do atlas", () => {
+    it("ponto público com entrada secreta não aparece em lugar nenhum", async () => {
+        const { places } = await buildRegion()
+        const secret = await addLocation("Cripta de Strahd")
+        await addMark(places.region, { entryId: secret.id, points: [{ x: 777, y: 555 }], visibility: party })
+        const text = await everything(U.A)
+        for (const leak of ["Cripta", secret.id, "777", "555"]) expect(text).not.toContain(leak)
+        const mark = (await mapOf(places.region)).marks.find((item) => item.entryId === secret.id)!
+        expect(mark).toMatchObject({ title: "Cripta de Strahd", master: { entryHidden: true } })
+    })
+
+    it("marca só do mestre e lugar só do mestre somem, e a imagem, as cenas e os ids do mapa não saem", async () => {
+        const { places, maps } = await buildRegion()
+        await addMark(places.city, { shape: "path", label: "Túnel secreto", points: [{ x: 611, y: 1 }, { x: 622, y: 2 }] })
+        await patchPlace(places.cellar, { visibility: master })
+        const text = await everything(U.A)
+        for (const leak of ["Túnel", "611", "Porão", places.cellar, "master", "sceneIds", maps.city.mapId, maps.city.versionId, maps.city.assetId, "suggest", "mapa/"]) expect(text).not.toContain(leak)
+        expect((await mapOf(places.tavern)).marks[0]!.master).toMatchObject({ placeHidden: true, entryHidden: false })
+        const unknown = await read(atlas(`nodes/${"f".repeat(24)}`, "GET", undefined, { as: U.A }), 404)
+        expect(await read(atlas(`nodes/${places.cellar}`, "GET", undefined, { as: U.A }), 404)).toEqual(unknown)
+    })
+
+    it("com o pai oculto, o filho sobe sem indicar que falta algo", async () => {
+        const { places } = await buildRegion()
+        await patchPlace(places.city, { visibility: master })
+        const { places: seen } = await overview(U.A)
+        expect(seen.map((place) => [place.id, place.parentId])).toEqual([[places.region, null], [places.tavern, places.region], [places.cellar, places.tavern]])
+        expect(JSON.stringify(seen)).not.toContain(places.city)
+    })
+
+    it("cada jogador vê só o que foi liberado para ele", async () => {
+        const { places } = await buildRegion()
+        const only = { mode: "members", memberIds: [world.a] }
+        const den = await addLocation("Covil", { visibility: only })
+        await addMark(places.region, { entryId: den.id, visibility: party })
+        expect((await mapOf(places.region, U.A)).marks.map((mark) => mark.title)).toContain("Covil")
+        expect(JSON.stringify(await mapOf(places.region, U.B))).not.toContain("Covil")
+    })
+
+    it("a parada oculta some, as outras são renumeradas e o desvio não é desenhado", async () => {
+        const { entries, places } = await buildRegion()
+        const port = await addLocation("Porto", { visibility: party })
+        const lair = await addLocation("Covil oculto")
+        await addPlace({ entryId: lair.id, parentId: places.region, point: { x: 640, y: 480 } })
+        await addMark(places.region, { entryId: port.id, points: [{ x: 900, y: 100 }], visibility: party })
+        const stops = [stop(entries.city.id), stop(lair.id), stop(port.id)]
+        await addJourney({ visibility: party, stops, traces: [{ nodeId: places.region, from: stops[0]!.id, to: stops[1]!.id, points: [{ x: 451, y: 333 }] }] })
+        const route = (await mapOf(places.region, U.A)).routes[0]!
+        expect(route.stops.map((item) => item.numbers)).toEqual([[1], [2]])
+        expect(route.lines).toEqual([[{ x: 300, y: 200 }, { x: 900, y: 100 }]])
+        const text = await everything(U.A)
+        for (const leak of ["Covil", lair.id, "640", "451", "traces", "dismissed"]) expect(text).not.toContain(leak)
+        expect((await mapOf(places.region)).routes[0]!.stops).toHaveLength(3)
+    })
+
+    it("uma rota só com paradas ocultas não é anunciada, nem a que é só do mestre", async () => {
+        const { entries } = await buildRegion()
+        const lair = await addLocation("Covil oculto")
+        await addJourney({ name: "Rastro", visibility: party, stops: [stop(lair.id)] })
+        await addJourney({ name: "Plano", kind: "planned", stops: [stop(entries.city.id)] })
+        expect((await overview(U.A)).journeys).toEqual([])
+        expect((await overview()).journeys.map((item) => item.kind)).toEqual(["traveled", "planned"])
+    })
+
+    it("o cartão traz NPCs, missões e acontecimentos visíveis, e nada mais", async () => {
+        const { entries } = await buildRegion()
+        const owner = await addEntry({ title: "Urwin", visibility: party, details: { location: entries.tavern.id, shared: ["location"] } })
+        await addEntry({ title: "Espião", details: { location: entries.tavern.id } })
+        const hint = await addEntry({ title: "Guarda", visibility: party, details: { location: entries.tavern.id } })
+        const link = `[Estalagem](${entryLink("location", entries.tavern.id)})`
+        await addEntry({ kind: "quest", title: "Vinho sumido", body: link, visibility: party })
+        await addEntry({ kind: "event", title: "Emboscada", body: link })
+        const mine = await card(entries.tavern.id)
+        expect(mine.npcs.map((npc) => npc.title).sort()).toEqual(["Espião", "Guarda", "Urwin"])
+        expect(mine.quests.map((quest) => quest.title)).toEqual(["Vinho sumido"])
+        expect(mine.events.map((event) => event.title)).toEqual(["Emboscada"])
+        const theirs = await card(entries.tavern.id, U.A)
+        expect(theirs.npcs.map((npc) => npc.id)).toEqual([owner.id])
+        expect(theirs.npcs.map((npc) => npc.id)).not.toContain(hint.id)
+        expect(theirs).toMatchObject({ quests: [{ title: "Vinho sumido" }], events: [] })
+        expect(theirs.master).toBeUndefined()
+    })
+})
+
+describe("imagem do lugar", () => {
+    const image = (id: string, as: string, query = "") => atlas(`nodes/${id}/image${query}`, "GET", undefined, { as })
+
+    it("o jogador só recebe a imagem dele, e só com a marca “Pode ir aos jogadores”", async () => {
+        const { places, maps } = await buildRegion()
+        const covered = await addMap({ mapId: maps.city.mapId, covers: maps.city.versionId })
+        await patchPlace(places.city, { playerVersionId: covered.versionId })
+        // Coberta, mas ainda não conferida.
+        expect((await image(places.city, U.A)).status).toBe(404)
+        expect((await overview()).places.find((place) => place.id === places.city)!.master!.playerImage).toBe("unchecked")
+        await MapAssets.updateOne({ _id: covered.assetId }, { $set: { exposure: "master" } })
+        expect((await image(places.city, U.A)).status).toBe(404)
+        await MapAssets.updateOne({ _id: covered.assetId }, { $set: { exposure: "players" } })
+        const response = await image(places.city, U.A)
+        expect(response.status).toBe(200)
+        expect(response.headers.get("Cache-Control")).toContain("no-store")
+        expect(storage.getFileObject).toHaveBeenLastCalledWith(covered.key)
+        expect((await image(places.city, U.gm)).status).toBe(200)
+        expect(storage.getFileObject).toHaveBeenLastCalledWith(maps.city.key)
+    })
+
+    it("acesso perdido durante a leitura, outra campanha e estranho recebem 404", async () => {
+        const { places } = await buildRegion()
+        storage.getFileObject.mockImplementationOnce(async () => {
+            await MemberModel.updateOne({ campaignId: world.id, userId: U.A }, { $set: { status: "removed" } })
+            return { contentType: "image/png", body: new Response(new Uint8Array([1])).body }
+        })
+        expect((await image(places.city, U.A)).status).toBe(404)
+        expect((await atlas(`nodes/${places.city}/image`, "GET", undefined, { campaign: world.other })).status).toBe(404)
+        expect((await image(places.city, U.admin)).status).toBe(404)
+    })
+})
+
+describe("ver como jogador", () => {
+    it("é a mesma resposta do próprio jogador, e só o dono pode pedir", async () => {
+        const { places, entries } = await buildRegion({ visibility: { mode: "members", memberIds: [world.a] } })
+        await addMark(places.region, { label: "Só do mestre" })
+        expect(await overview(U.gm, world.a)).toEqual(await overview(U.A))
+        expect(await mapOf(places.region, U.gm, world.a)).toEqual(await mapOf(places.region, U.A))
+        expect(await read(atlas(`places/${entries.city.id}?as=${world.a}`))).toEqual(await card(entries.city.id, U.A))
+        expect((await overview(U.gm, world.b)).places).toEqual([])
+        await read(atlas(`?as=${world.b}`, "GET", undefined, { as: U.A }), 403)
+        await read(atlas(`?as=${"f".repeat(24)}`), 404)
+    })
+})
+
+describe("aviso em tempo real", () => {
+    const events = () => publish.mock.calls.filter(([, event]) => event === "campaigns.atlas.changed")
+    it("o que está oculto não dá sinal ao jogador, e o evento leva só a campanha", async () => {
+        const { places } = await buildRegion()
+        const secret = await addLocation("Cripta")
+        publish.mockClear()
+        await addMark(places.region, { entryId: secret.id, visibility: party })
+        await addMark(places.region, { label: "Armadilha" })
+        for (const [channels] of events()) expect(channels).toHaveLength(1)
+        publish.mockClear()
+        await addMark(places.region, { label: "Ponte", visibility: { mode: "members", memberIds: [world.a] } })
+        expect(events()).toHaveLength(1)
+        expect(events()[0]![0]).toHaveLength(2)
+        expect(events()[0]![2]).toEqual({ campaignId: world.id })
+    })
+    it("revelar a entrada depois faz o lugar surgir", async () => {
+        const { places } = await buildRegion()
+        const secret = await addLocation("Cripta")
+        await addPlace({ entryId: secret.id, parentId: places.region, map: imageOf(await addMap()) }).then(({ id }) => patchPlace(id, { visibility: party }))
+        expect((await overview(U.A)).places).toHaveLength(4)
+        await editEntry(secret.id, secret.revision, { kind: "location", title: "Cripta", body: "", visibility: party })
+        expect((await overview(U.A)).places.map((place) => place.title)).toContain("Cripta")
+    })
+})

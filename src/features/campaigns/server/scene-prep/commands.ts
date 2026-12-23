@@ -17,6 +17,7 @@ import { isUntouched, keepsGeometry } from "../../scene-prep/edit"
 import type { ChooseInput, CorrectInput, ExposureInput, InspectInput, PlaceStartInput, ReviewInput } from "../../scene-prep/schema"
 import type { PlaceSource } from "../../scene-prep/schema"
 import { missing } from "../access"
+import { notifyAtlasImage } from "../atlas/realtime"
 import type { Master } from "../materials/access"
 import { instance } from "../materials/uploads"
 import { conflict } from "../media/access"
@@ -199,16 +200,19 @@ export async function reviewPlace(master: Master, sceneId: string, revision: num
     const { campaignId } = master
     const { mapId, versionId, assetId } = doc.image
     // A revisão diz qual arquivo foi mostrado. O mapa pode ter ganhado outra imagem desde então, e ela não foi conferida aqui.
+    let marked: string | null = null
     await mongoose.connection.transaction(async (session) => {
         await change(doc, revision, { "review.state": "done", "review.findings": findings, "review.confirmedAt": Date.now() }, {}, session)
         if (mapId) {
             const version = await MapVersions.findOne({ campaignId, mapId, _id: versionId }).select("assetId").session(session).lean()
             if (!version) throw missing()
             await MapAssets.updateOne({ campaignId, _id: version.assetId }, exposureChange(exposure), { session })
+            marked = version.assetId
         }
         if (assetId) await Assets.updateOne({ campaignId, _id: assetId }, exposureChange(exposure), { session })
     })
     await notifyScenes(campaignId, master.userId)
+    if (marked) await notifyAtlasImage(campaignId, master.userId, marked)
     await announcePlace(master, sceneId, "conferir", { exposure, findings: findings.length })
 }
 
@@ -225,6 +229,7 @@ export async function setExposure(master: Master, { target, id, versionId, expos
         const live = [campaign?.table?.activeScene, ...(campaign?.table?.floors ?? [])].flatMap((scene) => (scene ? [scene.mapVersionId] : []))
         shown = !!(await MapVersions.exists({ campaignId, _id: { $in: live }, assetId: v.assetId }))
         await notifyScenes(campaignId, master.userId)
+        await notifyAtlasImage(campaignId, master.userId, v.assetId)
     } else {
         const saved = await Assets.updateOne({ campaignId, _id: id, status: "ready" }, exposureChange(exposure))
         if (!saved.matchedCount) throw missing()
