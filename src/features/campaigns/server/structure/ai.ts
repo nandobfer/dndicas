@@ -14,8 +14,8 @@ import { notifyStructure } from "./realtime"
 export interface Ask {
     settings: CampaignStructurerSettings
     userId: string
-    /** Identificar nomes e preparar capítulos ou sessões têm as suas: o gasto da proposta soma só `campaign-structure`. */
-    origin: "campaign-structure" | "campaign-entity-linking" | "campaign-chapters" | "campaign-sessions"
+    /** Identificar nomes e preparar capítulos, sessões ou elenco têm as suas: o gasto da proposta soma só `campaign-structure`. */
+    origin: "campaign-structure" | "campaign-entity-linking" | "campaign-chapters" | "campaign-sessions" | "campaign-cast"
     subject: string
     key: string
     signal: AbortSignal

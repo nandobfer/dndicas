@@ -108,3 +108,15 @@ export function setPortrait(doc: NpcDoc, portrait: { key?: string; asset?: strin
     doc.statBlock = { ...doc.statBlock, image: portrait.key ? portraitUrl(doc.campaignId, String(doc._id), doc.revision + 1) : "" }
     return previous
 }
+
+/** Tira a ficha da mesa em memória. Devolve a chave do retrato, para apagar depois do commit. */
+export function retireNpc(doc: NpcDoc) {
+    const previous = doc.portraitKey
+    doc.portraitKey = undefined
+    doc.portraitAsset = undefined
+    doc.portraitFrame = undefined
+    doc.active = false
+    doc.controllerMemberId = null
+    doc.set("permissions", undefined)
+    return previous
+}

@@ -21,6 +21,7 @@ import { PreparationState } from "../PreparationState"
 import { PreparationToolbar } from "../PreparationToolbar"
 import type { PreparationNavigation } from "../preparation-navigation"
 import { useUnsavedGuard } from "../useUnsavedGuard"
+import { CastPage } from "../cast/CastPage"
 import { LostDrafts } from "./LostDrafts"
 import { PreparedMark, PrepRun } from "./PrepRun"
 import type { ScriptDraft, SetDraft } from "./script-context"
@@ -76,7 +77,9 @@ export function SessionsView({ campaign, navigation, active }: { campaign: Campa
                 {data && (
                     <div className="space-y-4">
                         <LostDrafts drafts={homeless} onDiscard={(id) => setDraft(id, null)} />
-                        {script ? (
+                        {script && navigation.location.cast ? (
+                            <CastPage key={script} campaign={campaign} navigation={navigation} sessionId={script} title={data.sessions.find((session) => session.id === script)?.title ?? null} />
+                        ) : script ? (
                             <ScriptPage key={script} campaign={campaign} navigation={navigation} sessionId={script} list={data} actions={actions} drafts={drafts} setDraft={setDraft} onSaved={onSaved} onPrepare={(before) => setSetup({ ids: [script], before })} />
                         ) : (
                             <SessionList data={data} editable={editable} refreshing={query.isFetching} actions={actions} picking={picking} setPicking={setPicking} navigation={navigation} unsaved={new Set([...drafts.values()].map((draft) => draft.sessionId))} onPrepare={(ids) => setSetup({ ids })} />

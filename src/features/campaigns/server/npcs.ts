@@ -8,7 +8,7 @@ import { adjust } from "../combat/rules"
 import { lifeOf, recordHp } from "./combat-facts"
 import type { HpSource } from "../models/combat-facts"
 import { renameRecords } from "./world/links"
-import { createNpc, initialLife, life, setPortrait, sourceBlock } from "./npc-create"
+import { createNpc, initialLife, life, retireNpc, setPortrait, sourceBlock } from "./npc-create"
 
 const hp = z.strictObject({
     delta: z.number().int().min(-1000000).max(1000000).optional(),
@@ -181,12 +181,7 @@ export async function npcs(ctx: Context): Promise<Result> {
             const choice = ctx.body as import("../media/schema").Selection | null
             previous = setPortrait(doc, { key: ctx.portraitKey, asset: choice?.assetId, frame: choice?.framing })
         } else if (!action && method === "DELETE") {
-            previous = doc.portraitKey
-            doc.portraitKey = undefined
-            doc.portraitAsset=undefined;doc.portraitFrame=undefined
-            doc.active = false
-            doc.controllerMemberId = null
-            doc.set("permissions", undefined)
+            previous = retireNpc(doc)
         } else if (!action && method === "PATCH") {
             const patch = z
                 .strictObject({ statBlock: instanceChangesSchema(doc.statBlock).optional(), masterNotes: notes.optional() })

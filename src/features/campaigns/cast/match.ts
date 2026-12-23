@@ -1,0 +1,151 @@
+import { nameScore, resolveTarget, type WikiRecord } from "../analysis/matching"
+import { nameKey } from "../journal/aliases"
+import type { PrepBlock } from "../session-prep/types"
+import { CAST_LIMITS } from "./constants"
+import type { CastDoubt, CastPlace, CastSeed, CastSlot, SheetChoice } from "./types"
+
+/** Quem o roteiro cita, quem é cada um e de onde vem a ficha (DND-135). Sem IA e sem custo. Módulo puro. */
+
+type ScriptBlock = Pick<PrepBlock, "id" | "sceneId" | "content" | "removed" | "order">
+
+/**
+ * Participantes do roteiro. A mesma pessoa em várias cenas é uma só; cada linha de encontro sem registro é um grupo à parte,
+ * então os goblins da cena 1 não são os da cena 4.
+ */
+export function seedsOf(blocks: readonly ScriptBlock[]): CastSeed[] {
+    const own = blocks.filter((block) => !block.removed)
+    const out = new Map<string, CastSeed>()
+    const put = (seed: Omit<CastSeed, "places">, place: CastPlace) => {
+        const before = out.get(seed.key)
+        if (!before) return void out.set(seed.key, { ...seed, places: [place] })
+        before.places.push(place)
+        before.person ||= seed.person
+        before.ref ??= seed.ref
+    }
+    // Quem tem trecho próprio é conhecido pelo nome: a linha de encontro que o cita sem registro é a mesma pessoa.
+    const people = new Map<string, string>()
+    for (const { id: blockId, sceneId, content } of own) {
+        if (content.kind !== "npc" || (!content.title.trim() && !content.ref)) continue
+        const key = content.ref?.type === "entry" ? `entry:${content.ref.id}` : `name:${nameKey(content.title)}`
+        if (content.title.trim()) people.set(nameKey(content.title), key)
+        put({ key, name: content.title.trim(), ref: content.ref, count: 1, person: true }, { blockId, rowId: null, sceneId, kind: "npc" })
+    }
+    for (const { id: blockId, sceneId, content } of own) {
+        if (content.kind !== "encounter") continue
+        for (const row of content.participants) {
+            const single = row.count === 1
+            const known = single && !row.ref ? people.get(nameKey(row.name)) : undefined
+            const key = known ?? (single && row.ref?.type === "entry" ? `entry:${row.ref.id}` : `row:${row.id}`)
+            put({ key, name: row.name.trim(), ref: row.ref, count: Math.min(row.count, CAST_LIMITS.count), person: single && row.ref?.type === "entry" }, { blockId, rowId: row.id, sceneId, kind: "encounter" })
+        }
+    }
+    return [...out.values()].filter((seed) => seed.name || seed.ref)
+}
+
+export interface CastRecord extends Pick<WikiRecord, "id" | "names"> {
+    /** Nulo: a ficha existe na mesa sem registro no mundo. */
+    entryId: string | null
+    /** Ficha de NPC da mesa ligada ao registro. */
+    npcId: string | null
+    /** Personagem de jogador: já tem a própria ficha e não entra na preparação. */
+    character: boolean
+}
+export interface CastCreature {
+    id: string
+    names: string[]
+}
+export interface Match {
+    entryId: string | null
+    choice: SheetChoice | null
+    doubt: CastDoubt | null
+}
+
+function creatureOf(name: string, creatures: readonly CastCreature[]): Pick<Match, "choice"> & { options: string[] } {
+    const scored = creatures.map((row) => ({ id: row.id, score: nameScore(name, row) })).filter((row) => row.score > 0).sort((a, b) => b.score - a.score)
+    const exact = scored.filter((row) => row.score === 1)
+    const options = scored.map((row) => row.id).slice(0, CAST_LIMITS.options)
+    if (exact.length === 1) return { choice: { kind: "catalog", id: exact[0]!.id }, options: [] }
+    if (exact.length > 1) return { choice: null, options }
+    // Só parecido ("Goblin batedor"): serve de base quando não há dúvida de qual é.
+    if (scored.length === 1) return { choice: { kind: "variant", id: scored[0]!.id }, options: [] }
+    return scored.length ? { choice: null, options } : { choice: { kind: "ai" }, options: [] }
+}
+
+/** O que dá para resolver sozinho. Empate de pessoa ou de criatura é decisão do mestre. Nulo: é personagem de jogador. */
+export function matchSeed(seed: Pick<CastSeed, "name" | "ref" | "count" | "person">, records: readonly CastRecord[], creatures: readonly CastCreature[]): Match | null {
+    const known = seed.ref?.type === "entry" ? records.find((row) => row.entryId === (seed.ref as { id: string }).id) : undefined
+    if (known?.character) return null
+    const linked = (record: CastRecord): Match | null => (record.npcId ? { entryId: record.entryId, choice: { kind: "linked", npcId: record.npcId }, doubt: null } : null)
+    const group = seed.count > 1
+    if (known && !group && linked(known)) return linked(known)!
+    const entryId = known?.entryId ?? null
+    if (seed.ref?.type === "catalog" && seed.ref.kind === "monster") return { entryId, choice: { kind: "catalog", id: seed.ref.id }, doubt: null }
+    const names = [...new Set([seed.name, ...(known?.names ?? [])])].filter(Boolean)
+    const best = names.map((name) => creatureOf(name, creatures))
+    const creature = best.find((row) => row.choice?.kind === "catalog") ?? best.find((row) => row.options.length > 0) ?? best.find((row) => row.choice?.kind === "variant") ?? { choice: { kind: "ai" } as const, options: [] }
+    // Grupo e figurante sem registro não são procurados no mundo: três guardas não são o Guarda Tobias.
+    const person = known || group || !seed.person ? null : resolveTarget({ name: seed.name, aliases: [], claimed: null }, records)
+    if (person?.target && person.target !== "new") {
+        const record = records.find((row) => row.id === person.target)!
+        if (record.character) return null
+        return linked(record) ?? settle(record.entryId, creature)
+    }
+    if (person && !person.target) {
+        const entries = person.options.flatMap((id) => records.find((row) => row.id === id)?.entryId ?? [])
+        if (entries.length) return { entryId: null, choice: null, doubt: { entries, creatures: creature.options } }
+    }
+    return settle(entryId, creature)
+}
+const settle = (entryId: string | null, creature: ReturnType<typeof creatureOf>): Match => ({ entryId, choice: creature.choice, doubt: creature.choice ? null : { entries: [], creatures: creature.options } })
+
+/** Casa o roteiro de agora com o que já estava guardado: pela chave, pelo lugar e, se a linha foi reescrita, pelo nome no mesmo trecho. */
+export function pairSeeds<M extends { id: string; key: string; name: string; places: readonly CastPlace[] }>(seeds: readonly CastSeed[], members: readonly M[]): { seed: CastSeed; member: M | null }[] {
+    const free = new Map(members.map((member) => [member.id, member]))
+    const found = new Map<string, M>()
+    const take = (seed: CastSeed, test: (member: M) => boolean) => {
+        if (found.has(seed.key)) return
+        const member = [...free.values()].find(test)
+        if (!member) return
+        free.delete(member.id)
+        found.set(seed.key, member)
+    }
+    const at = (place: CastPlace) => `${place.blockId}:${place.rowId ?? ""}`
+    for (const seed of seeds) take(seed, (member) => member.key === seed.key)
+    for (const seed of seeds) {
+        const places = new Set(seed.places.map(at))
+        take(seed, (member) => member.places.some((place) => places.has(at(place))) && nameKey(member.name) === nameKey(seed.name))
+    }
+    for (const seed of seeds) {
+        const blocks = new Set(seed.places.map((place) => place.blockId))
+        take(seed, (member) => nameKey(member.name) === nameKey(seed.name) && member.places.some((place) => blocks.has(place.blockId)))
+    }
+    return seeds.map((seed) => ({ seed, member: found.get(seed.key) ?? null }))
+}
+
+/* ------------------------------------------------------------------ vagas */
+
+export const liveSlots = (slots: readonly CastSlot[]) => slots.filter((slot) => slot.state !== "gone")
+const emptySlot = (n: number): CastSlot => ({ n, attempt: 1, npcId: null, state: "pending", pictured: null, base: 0 })
+
+/**
+ * Ajusta as vagas à quantidade. Vaga removida continua contando: três goblins com um removido seguem sendo dois até o mestre pedir
+ * outro. `extra` é quanto sobra com ficha, que só sai por decisão (ver `retirable`).
+ */
+export function fitSlots(slots: readonly CastSlot[], count: number): { slots: CastSlot[]; extra: number } {
+    const kept = [...slots]
+    let surplus = kept.length - count
+    // Primeiro as que nunca viraram ficha.
+    for (let i = kept.length - 1; i >= 0 && surplus > 0; i--) if (kept[i]!.state !== "ready") (kept.splice(i, 1), surplus--)
+    let next = Math.max(0, ...slots.map((slot) => slot.n))
+    while (kept.length < count) kept.push(emptySlot(++next))
+    return { slots: kept, extra: Math.max(0, surplus) }
+}
+
+/** Ficha criada pelo elenco em que ninguém mexeu e que não está em nenhuma cena: pode sair sozinha. */
+export const isIntact = (npc: { revision: number; hpCurrent: number; hpMax: number; hpTemp?: number | null }, base: number, placed: boolean) =>
+    !placed && npc.revision <= base && npc.hpCurrent === npc.hpMax && !npc.hpTemp
+
+export const slotOperation = (memberId: string, slot: Pick<CastSlot, "n" | "attempt">) => `cast:${memberId}:${slot.n}:${slot.attempt}`
+
+/** "Goblin 2" no grupo; sozinho, só o nome. */
+export const slotName = (name: string, slot: Pick<CastSlot, "n">, total: number) => (total > 1 ? `${name} ${slot.n}` : name)

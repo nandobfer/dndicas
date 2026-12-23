@@ -12,7 +12,7 @@ import type { Master } from "../materials/access"
 import { blockMissing } from "./access"
 import { storePrepBlocks } from "./blocks"
 import { announce } from "./commands"
-import { editScript } from "./edit"
+import { editScript, type Editing } from "./edit"
 import { existingEntries } from "./versions"
 
 /** Fichas no diário para o que o roteiro cita (DND-130). Só quando o mestre pede, sempre como "Só mestre" e sem repetir quem já existe. */
@@ -79,4 +79,17 @@ export async function createRecords(master: Master, sessionId: string, { items }
     })
     for (const id of created) await entryCreated(viewer, id)
     await announce(master, sessionId, "criar-fichas", { asked: items.length, created: created.length })
+}
+
+/**
+ * Dá um registro a quem o elenco prepara (DND-135), na transação do roteiro: o escolhido pelo mestre ou um novo, "Só mestre", e o
+ * roteiro inteiro passa a apontar para ele. `subject`: a ficha que a pessoa já tem na mesa.
+ */
+export async function bindRecord({ viewer, session }: Editing, blocks: PrepBlock[], place: { blockId: string; rowId: string | null }, { entryId, subject, operation }: { entryId: string | null; subject: { kind: "npc"; id: string } | null; operation: string }) {
+    const block = blocks.find((row) => row.id === place.blockId && !row.removed)
+    if (!block) throw blockMissing()
+    const wanted = wantedIn(block, place.rowId)
+    const catalog = wanted.ref?.type === "catalog" && wanted.ref.kind === "monster" ? { kind: wanted.ref.kind, id: wanted.ref.id } : null
+    const id = entryId ?? (await createEntryIn(viewer, session, operation, journalEntryInputSchema.parse({ kind: "npc", title: wanted.name.slice(0, J.title), subject, catalog, ...wanted.fill }))).id
+    return { entryId: id, created: !entryId, blocks: blocks.map((row) => ({ ...row, content: linkedTo(row.content, wanted, id) })) }
 }
