@@ -294,8 +294,12 @@ describe("o que a correção e a retirada não podem apagar", () => {
         expect((await entry("Mirella"))!.draft.body).toBe(text)
     })
 
+    const VIGIA = "## Relato do vigia\n\nO vigia chegou."
     /** Como o mestre chega a um texto em que o único trecho igual ao aprovado é dele. */
-    const COPIED: [string, (text: string) => string[]][] = [
+    const COPIED: [string, (text: string) => string[], string?][] = [
+        ["copiou para uma seção que já existia e apagou a original", (text) => [`${VIGIA}\n\n${text}`], `${VIGIA}\n\n## Registro da sessão`],
+        ["copiou para baixo de outro separador igual", (text) => [`Vive em Varn.\n\n---\n\n${text}`], "Vive em Varn.\n\n---\n\nTeme o duque.\n\n---"],
+        ["apagou o de cima, onde podia estar o original", (text) => [text]],
         ["copiou para outro título e apagou o original", (text) => [`Vive em Varn.\n\n${text}\n\n## Relato do vigia\n\n${text}`, `Vive em Varn.\n\n## Relato do vigia\n\n${text}`]],
         ["apagou o original e o de cima", (text) => [`Vive em Varn.\n\n${text}\n\n## Relato do vigia\n\n${text}`, `## Relato do vigia\n\n${text}`]],
         ["trocou de título num salvamento só", (text) => [`Vive em Varn.\n\n## Relato do vigia\n\n${text}`]],
@@ -304,8 +308,8 @@ describe("o que a correção e a retirada não podem apagar", () => {
         ["apagou e escreveu de novo", (text) => ["Vive em Varn.", `Vive em Varn.\n\n${text}`]],
     ]
 
-    it.each(COPIED)("o mestre %s: retirar e corrigir perguntam antes, e o texto dele fica", async (_, steps) => {
-        await addEntry({ title: "Mirella", body: "Vive em Varn." })
+    it.each(COPIED)("o mestre %s: retirar e corrigir perguntam antes, e o texto dele fica", async (_, steps, start = "Vive em Varn.") => {
+        await addEntry({ title: "Mirella", body: start })
         const id = await play()
         const target = find(await view(id), "Mirella").proposal!.options.find((option) => option.title === "Mirella")!.id
         await correct(id, "Mirella", { target })
@@ -434,8 +438,8 @@ describe("o que a correção e a retirada não podem apagar", () => {
             expect(await body()).toBe(repeated)
         })
 
-        it.each(COPIED)("o mestre %s: o que restou não sai", async (_, steps) => {
-            const { id } = await approveOld("Vive em Varn.")
+        it.each(COPIED)("o mestre %s: o que restou não sai", async (_, steps, start = "Vive em Varn.") => {
+            const { id } = await approveOld(start)
             const texts = steps(TEXT)
             for (const text of texts) await save(text)
             await asksAndKeeps(id, texts.at(-1)!)

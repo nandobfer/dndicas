@@ -79,8 +79,8 @@ const blocksOf = (text: string) => text.split(/\n[ \t]*\n/).map((block) => block
 export type Saved = { body: string; own?: boolean }
 
 /**
- * O trecho é o mesmo do primeiro ao último texto salvo: sempre um só e, a cada salvamento do mestre, no mesmo lugar entre os parágrafos que
- * ficaram e sem um novo logo acima. Fora disso, o que restou pode ser uma cópia que ele escreveu.
+ * O trecho é o mesmo do primeiro ao último texto salvo: sempre um só e, a cada salvamento do mestre, logo abaixo do mesmo parágrafo e sem
+ * trocar de lado com os que ficaram. Se o de cima mudou, saiu ou se repete no texto, o que restou pode ser uma cópia que ele escreveu.
  */
 export function keptPlace(saved: Saved[], text: string): boolean {
     let last: { before: string[]; after: string[] } | undefined
@@ -88,10 +88,12 @@ export function keptPlace(saved: Saved[], text: string): boolean {
         const at = placeOf(body, text)
         if (at < 0) return false
         const [before, after] = [blocksOf(body.slice(0, at)), blocksOf(body.slice(at + text.length))]
-        const above = before.at(-1)
-        if (last && !own) {
+        if (last && !own && before.join("\n\n") !== last.before.join("\n\n")) {
             const { before: over, after: under } = last
-            if ((above !== undefined && !over.includes(above)) || before.some((block) => under.includes(block)) || after.some((block) => over.includes(block))) return false
+            const above = before.at(-1)
+            const single = (blocks: string[]) => blocks.filter((block) => block === above).length === 1
+            if (above === undefined || above !== over.at(-1) || !single([...before, ...after]) || !single([...over, ...under])) return false
+            if (before.some((block) => under.includes(block)) || after.some((block) => over.includes(block))) return false
         }
         last = { before, after }
     }
