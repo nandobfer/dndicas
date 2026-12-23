@@ -648,6 +648,35 @@ describe("aprovação", () => {
         expect((await readAsPlayer()).includes("trair")).toBe(true)
     })
 
+    it.each([
+        ["duas seções novas parecem a mesma antiga", ["Chuva.", "Garoa.", "Vento.", "Frio."], ["Garoa.", "Vento.", "Chuva."], ["Chuva.", "Frio."]],
+        ["não dá para saber qual seção já tinha a nota", ["Chuva.", "Garoa."], ["Vento.", "Garoa.", "Chuva."], ["Frio."]],
+    ])("nota que saiu do Arquivo renomeado, e %s: o aviso da outra ponte fica como estava", async (_, climate, patrols, newClimate) => {
+        const [OPEN, CLOSED] = ["A ponte está aberta.", "A ponte está fechada."]
+        const wants = (text: string) => {
+            const base = story.cast!
+            ai.answers.cast = (prompt) => {
+                const answer = base(prompt) as { sheets: { text: unknown[] }[] }
+                answer.sheets[1]!.text = [part(text, [], true)]
+                return answer
+            }
+        }
+        const both = ["Ponte norte.", "Ponte sul.", "Nota um.", "Nota dois."]
+        const shown = ["## Mercadores", "Boletim da manhã.", "Ponte norte.", OPEN, "## Arquivo", ...both, "Chuva.", "## Rondas", "Garoa.", "Vento.", "## Clima", ...climate].join("\n\n")
+        const draft = ["## Mercadores", "Boletim da manhã.", "Ponte sul.", OPEN, "## Arquivo antigo", ...both, "## Rondas antigas", ...patrols, "## Clima antigo", ...newClimate].join("\n\n")
+        const made = await addEntry({ title: "Mira", body: shown, visibility: party })
+        const { book, note } = await library()
+        wants(OPEN)
+        await run({ materials: [book, note] })
+        await approve(["Mira"])
+        await JournalEntries.updateOne({ _id: made.id }, { $set: { "draft.body": draft, dirty: true } })
+        wants(CLOSED)
+        await run({ materials: [book, note], idea: "Ideia nova." })
+        await approve(["Mira"])
+        expect(await entry(made.id)).toMatchObject({ dirty: true, draft: { body: draft.replace(OPEN, CLOSED) }, publication: { body: shown } })
+        expect((await read(journal(`entries/${made.id}`, "GET", undefined, { as: U.A }))).body).toBe(shown)
+    })
+
     describe("limite de tamanho numa entrada pendente", () => {
         const plot = `Quer trair o conde. ${"Trama. ".repeat(200)}`.trim()
         const TEXT = "Sobrinha de o duque."
@@ -816,6 +845,8 @@ describe("aprovação", () => {
                     ["o título, sem uma nota que Rondas também tem", ["## Arquivo", NIGHT, DAY, "Chuva.", "## Rondas", "Chuva.", "Garoa."], ["## Arquivo antigo", NIGHT, DAY, "## Rondas antigas", "Chuva.", "Garoa."]],
                     ["o título, sem a única nota de Rondas", ["## Arquivo", NIGHT, DAY, "Chuva.", "## Rondas", "Chuva."], ["## Arquivo antigo", NIGHT, DAY, "## Rondas antigas", "Chuva."]],
                     ["o título, com uma nota que Rondas já tinha", ["## Arquivo", NIGHT, DAY, "## Rondas", "Chuva.", "Garoa."], ["## Arquivo antigo", NIGHT, DAY, "Chuva.", "## Rondas antigas", "Chuva.", "Garoa."]],
+                    ["o título, sem uma nota que Clima também tem, com três seções renomeadas", ["## Arquivo", NIGHT, DAY, "Chuva.", "## Rondas", "Garoa.", "Vento.", "## Clima", "Chuva.", "Frio."], ["## Arquivo antigo", NIGHT, DAY, "## Rondas antigas", "Garoa.", "Vento.", "## Clima antigo", "Chuva.", "Frio."]],
+                    ["o título, sem uma nota que Rondas e Clima também têm", ["## Arquivo", NIGHT, DAY, "Chuva.", "## Rondas", "Chuva.", "Garoa.", "## Clima", "Chuva.", "Garoa.", "Frio."], ["## Arquivo antigo", NIGHT, DAY, "## Rondas antigas", "Chuva.", "Garoa.", "## Clima antigo", "Chuva.", "Garoa.", "Frio."]],
                     ["só o subtítulo", ["## Arquivo", "Nota.", "### Turnos", NIGHT, DAY], ["## Arquivo", "Nota.", "### Rondas", NIGHT, DAY]],
                     ["o título e o subtítulo", ["## Arquivo", "Nota.", "### Turnos", NIGHT, DAY], ["## Arquivo antigo", "Nota.", "### Rondas", NIGHT, DAY]],
                 ])("%s: a frase muda e o resto fica com o mestre", async (_, shown, draft) => {

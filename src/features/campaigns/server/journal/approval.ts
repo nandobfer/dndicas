@@ -112,7 +112,7 @@ function outlineOf(rows: string[], keys: string[], secrets: string[]): Outline {
  * Seções que só mudaram de título: o caminho em `to` e o que ela tem em `from`. As duas ficam sob o mesmo título reconhecido (o que não
  * mudou ou o que já foi reconhecido aqui, de cima para baixo) e quem as identifica é o corpo: cada uma é a que mais tem parágrafos da
  * outra, vista dos dois lados, sem empate e sem parágrafo que tenha ido para uma terceira (blocos podem ter trocado de seção). O que a
- * terceira já tinha nos dois textos é só repetição.
+ * terceira já tinha nos dois textos é só repetição, desde que se saiba qual ela é nos dois.
  */
 function renamedSections(from: Outline, to: Outline): Map<string, string> {
     type Body = [path: string, rows: string[]]
@@ -134,16 +134,23 @@ function renamedSections(from: Outline, to: Outline): Map<string, string> {
     }
     const ranked = (rows: string[], others: Body[]) => others.map(([path, body]) => ({ path, body, shared: common(rows, body) })).sort((a, b) => b.shared - a.shared)
     // `peers`: as seções do mesmo texto que `rows`, a de caminho `self`; `others`: as do outro texto.
-    const closest = (self: string, rows: string[], peers: Body[], others: Body[]) => {
+    const best = (rows: string[], others: Body[]) => {
         const [first, second] = ranked(rows, others)
-        if (!first || first.shared <= (second?.shared ?? 0)) return null
-        const rest = peers.filter(([path]) => path !== self)
+        return first && first.shared > (second?.shared ?? 0) ? first : null
+    }
+    const closest = (self: string, rows: string[], peers: Body[], others: Body[]) => {
+        const first = best(rows, others)
+        if (!first) return null
+        const [restPeers, restOthers] = [peers.filter(([path]) => path !== self), others.filter(([path]) => path !== first.path)]
         const count = (body: string[], row: string) => body.filter((one) => one === row).length
-        const already = (body: string[], row: string) => {
-            const same = ranked(body, rest).filter((one, _, all) => one.shared > 0 && one.shared === all[0]!.shared)
-            return same.length > 0 && same.every((one) => count(one.body, row) >= count(body, row))
+        // Cada seção serve de prova para uma só: ou o corpo dela não mudou (e há tantas iguais num texto quanto no outro), ou a correspondência vale vista dos dois lados.
+        const already = ([path, body]: Body, row: string) => {
+            const equal = (all: Body[]) => all.filter((one) => one[1].join("\n") === body.join("\n")).length
+            if (equal(restPeers) === equal(restOthers)) return true
+            const twin = best(body, restPeers)
+            return twin !== null && best(twin.body, restOthers)?.path === path && count(twin.body, row) >= count(body, row)
         }
-        const moved = rows.some((row) => !first.body.includes(row) && others.some(([, body]) => body.includes(row) && !already(body, row)))
+        const moved = rows.some((row) => !first.body.includes(row) && restOthers.some((other) => other[1].includes(row) && !already(other, row)))
         return moved ? null : first.path
     }
     // O próprio caminho e os títulos acima dele, do mais fundo ao mais alto.
