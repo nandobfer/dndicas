@@ -1,6 +1,6 @@
 import mongoose from "mongoose"
 import type { PlanPacing } from "../chapters/types"
-import type { PrepStage, PrepVersionKind } from "../session-prep/constants"
+import type { PrepStage, PrepVersionKind, SceneType } from "../session-prep/constants"
 import type { RewriteInput } from "../session-prep/schema"
 import type { PrepBlock } from "../session-prep/types"
 import type { StructureFailure, StructureFreedom, StructureState } from "../structure/constants"
@@ -32,7 +32,7 @@ export type PrepContext = Pick<ChapterContext, "now" | "draft" | "story" | "part
     houseRules: string
     characters: { id: string; name: string; text: string; seen: number; low: boolean }[]
     /** Cenas que a sessão já tem, na ordem. */
-    scenes: { id: string; title: string; summary: string; mine: boolean }[]
+    scenes: { id: string; title: string; summary: string; /** Criada ou mudada pelo mestre: a IA não a tira. */ mine: boolean; pace: { type: SceneType; required: boolean; minutes: number | null } | null }[]
     /** Blocos de agora, para a IA dizer o que atualiza. `out`: o mestre tirou. */
     blocks: { id: string; sceneId: string | null; kind: PrepBlock["content"]["kind"]; title: string; out: boolean }[]
 }
@@ -57,6 +57,8 @@ export type SessionPrepDoc = {
     waits: string[]
     alone: string[]
     context: PrepContext | null
+    /** Nome e resumo de cada cena como a IA os escreveu: a que está diferente no plano foi mudada pelo mestre. */
+    wrote: { id: string; title: string; summary: string }[]
     progress: { stage: PrepStage; done: number; total: number }
     gaps: { materialId: string; parts: number }[]
     trimmed: number
