@@ -17,4 +17,6 @@
 
 Na névoa manual, o toque (DND-106) usa o arraste do dedo no pincel e no retângulo, e vértices com **Concluir** no polígono. O segundo dedo vira pinça: descarta o traço ou o retângulo sem enviar comando e guarda os vértices já postos.
 
+O painel (DND-148) separa **Edição manual** de **Reiniciar exploração**, que é irreversível e pede confirmação.
+
 Para validar, consulte o [laboratório](../../docs/campaigns/validacao-dnd-97.md) e os testes `exploration*` e `fog-tools` das campanhas. Use somente replica set descartável nos testes de escrita.

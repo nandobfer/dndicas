@@ -722,6 +722,36 @@ breadcrumb no header.
   regras e as classes, mas não o leiaute real; a conferência no navegador (bordas, sombra, sobreposição com header e
   FABs) é manual.
 
+### Janelas e painéis da mesa VTT (DND-148)
+
+As janelas da mesa de campanha seguem o padrão da janela de propriedades do token. Tela nova da mesa é montada com as
+peças de `src/features/campaigns/components/window/`, sem moldura, rodapé ou campo próprio:
+
+| Peça | Uso |
+|---|---|
+| `PreparationWindow` (`size`) | Janela que participa da pilha da Preparação e do som (`table/window-layer.ts`) |
+| `TableWindow` | Janela pequena fora dessa pilha: chamada, gravação e confirmação aberta de dentro de outra (`front`) |
+| `ToolPanel` | Painel preso ao mapa, ao lado da barra de ferramentas |
+| `WindowSection` | Grupo com ícone, título e, se for o caso, interruptor que mostra e esconde os detalhes |
+| `SwitchRow`, `UnitField`, `TextField`, `SliderField`, `ColorField`, `IconOptions`, `PresetField`, `SearchField` | Campos com rótulo, unidade, ajuda e erro ligados ao controle |
+| `WindowTabs` | Abas dentro da janela, na cor primária e com setas do teclado |
+| `WindowTop`, `WindowFooter`, `DraftFooter` | Faixa do topo e rodapé sempre à vista; o `DraftFooter` é o de Aplicar e Descartar |
+| `WindowState`, `WindowSkeleton`, `WindowError` | Carregando, erro e vazio; `WindowError` fica ao lado do que falhou |
+| `AnimatedList` | Lista em que os itens entram, saem e trocam de lugar |
+| `CommandButton` | Comando que espera o anterior sem perder o foco (`aria-disabled` em vez de `disabled`) |
+
+- **Meça a janela, não a tela:** use `@container` (`@md:`, `@lg:`). `sm:` e `md:` valem para a tela e cortam texto numa
+  janela estreita em monitor largo.
+- **Ao vivo ou rascunho:** comando ao vivo é imediato. Rascunho com Aplicar e Descartar existe nas propriedades do
+  token e na iluminação. O rascunho guarda só o que foi mexido, para não desfazer o que outra pessoa mudou.
+- **Atualização em tempo real não apaga digitação:** não use a revisão como `key` do formulário. `UnitField` e
+  `SliderField` têm `commit` para enviar só ao sair do campo ou soltar.
+- **Movimento reduzido:** envolva a moldura com `WindowMotion` (`src/components/motion/window-motion.tsx`).
+  `reducedMotion="user"` sozinho ainda anima a opacidade.
+- **Saída:** a janela sai com transição dentro de `AnimatePresence`, já `inert` e fora da pilha. Quando o acesso cai, quem a
+  contém some e ela sai na hora: conteúdo privado não pode esperar a animação.
+- **Confirmação:** `ConfirmDialog`, nunca `window.confirm`. Ação destrutiva fica separada das demais.
+
 ## Abas e seletores (regra obrigatória)
 
 - **Abas**: a aba ativa sempre usa a cor primária do tema. Use `IntegrationTabs`

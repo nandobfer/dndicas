@@ -23,6 +23,10 @@ O histórico começa em `owner`. `campaign` autoriza todos os membros ativos, in
 - `startedAt`, `endedAt`, intervalos, presença, marcadores e segmentos usam milissegundos absolutos. A posição no player é `at - startedAt`; `duration` soma os intervalos autorizados, sem pausas. O tempo de chegada do cliente serve só à interpolação do contador. A página `/campanhas/[id]/sessoes/[recordingId]` compartilha o layout da campanha.
 - Ao encerrar, grava-se `expiresAt = endedAt + days × 86400000`. O prazo bloqueia a leitura mesmo antes da limpeza. `deleting` bloqueia novos pedidos. A limpeza remove objetos temporários, finais e versões, preservando as coleções. Ver [validação e limites](../../docs/campaigns/validacao-dnd-100.md).
 
+## Janela na mesa (DND-148)
+
+`RecordingPanel` guarda fora do painel se a janela está aberta: iniciar ou encerrar a gravação não a fecha. O topo mostra estado e tempo; abaixo vêm as ações e, em outra janela, as sessões gravadas. Na mesa usa `TableWindow`; as páginas de sessão e de análise continuam com `WindowBox`.
+
 ## Transcrição por participante (DND-101)
 
 Ao terminar, a transcrição grava a pendência `analyze`, que inicia a [análise da sessão](campaign-session-analysis.md) (DND-103). Corrigir uma fala depois marca a análise como desatualizada.
