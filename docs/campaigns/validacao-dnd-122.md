@@ -1,5 +1,7 @@
 # Validação · DND-122 · Grupos de tokens e régua no arraste
 
+> Desde a DND-152 não há `terrain-preview`. A luz de um membro oculto segue o condutor no navegador do jogador. Para conferir a luz, use o [protocolo da DND-152](validacao-dnd-152.md).
+
 Roteiro para conferir na prévia, com o mestre em uma janela e um jogador em outra. As regras estão em [tokens da mesa](../../aicontext/modules/campaign-tokens.md).
 
 ## Testes automatizados

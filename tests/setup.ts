@@ -2,10 +2,6 @@ import { afterEach, beforeEach, vi } from 'vitest';
 
 vi.mock('server-only', () => ({}));
 
-// A rasterização da visão roda no processo nos testes: o worker real carrega o `.ts` fora do Vite.
-// `tests/backend/campaigns/vision-pool.test.ts` cobre os workers com `node:worker_threads` falso.
-process.env.VISION_POOL_SIZE ??= '0';
-
 // Teto das esperas por condição; elas terminam assim que a condição vale (ver `testTimeout` em `vitest.config.ts`).
 const WAIT_TIMEOUT_MS = 10_000;
 const { waitFor, waitUntil } = vi;

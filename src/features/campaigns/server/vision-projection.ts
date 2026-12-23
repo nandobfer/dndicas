@@ -1,9 +1,9 @@
 import type { ClientSession } from "mongoose"
 import type { Grid } from "../maps/schema"
-import type { Token } from "../tokens/schema"
+import type { Token, View } from "../tokens/schema"
 import { Tokens } from "../models/tokens"
 import { daylight, normal } from "../vision/schema"
-import { eligible, lightFields, perception } from "../vision/perception"
+import { eligible, lightField, observerField, perceive, perception } from "../vision/perception"
 import { spatialIndex } from "../barriers/collision"
 import { tokenAccess } from "./token-access"
 import { readBarrierGeometry, type Scope } from "./barrier-scenes"
@@ -15,7 +15,8 @@ import type { Shape } from "../drawings/schema"
 import type { Visual } from "../tools/schema"
 import type { Point } from "../maps/geometry"
 import { followers, type Member } from "../tokens/groups"
-export function visibleShape(view: Perspective, shape: Shape) {
+import { encodeWalls, litLamp, sceneView } from "../vision/scene"
+export function visibleShape(view: Pick<Perspective, "path" | "grid">, shape: Shape) {
     if (!view.path(shape.points) || !view.path(shapeWorldPoints(shape))) return false
     if (shape.kind === "circle" || shape.kind === "ellipse" || shape.kind === "measure" || shape.fill) {
         const { min, max } = shapeBounds(shape, view.grid)
@@ -23,13 +24,14 @@ export function visibleShape(view: Perspective, shape: Shape) {
     }
     return true
 }
-export function visibleVisual(view: Perspective, value: Visual) {
+export function visibleVisual(view: Pick<Perspective, "sees" | "path" | "grid">, value: Visual) {
     return "at" in value ? view.sees(value.at) : "shape" in value ? visibleShape(view, value.shape) : view.path(value.points)
 }
 export type Perspective = ReturnType<ReturnType<typeof projectScene>>
 type Previous = { dependencies: string; computed: ReturnType<typeof perception> }
-/** `lead`: token pego que conduz este acompanhante do grupo; a luz de um membro oculto segue quem o destinatário acompanha. */
-type LightMove = { id: string; position: Point; sender?: string; lead?: { id: string; position: Point } }
+/** O que decide se um ponto, um traço ou um token chega ao destinatário, na percepção confirmada ou na de um arraste. */
+export type Sight = Pick<Perspective, "sees" | "path" | "grid" | "shows" | "emits" | "revealed">
+type Move = { id: string; revision: number; position: Point }
 export function knownDoor(view: Perspective, d: Portal) {
     return view.sees({ x: (d.a.x + d.b.x) / 2, y: (d.a.y + d.b.y) / 2 })
 }
@@ -41,7 +43,16 @@ export function projectScene(list: Token[], access: Awaited<ReturnType<typeof to
         return { ...t, public: link.public, responsible: link.responsible, missing: link.missing }
     })
     const byId = new Map(sources.map((t) => [t.id, t]))
-    let previewIndex: ReturnType<typeof spatialIndex> | undefined
+    let index: ReturnType<typeof spatialIndex> | undefined
+    /** Campos das fontes paradas. A chave é o próprio objeto: uma fonte em movimento é sempre outro. */
+    const eyes = new WeakMap<object, ReturnType<typeof observerField>>(),
+        lamps = new WeakMap<object, ReturnType<typeof lightField>>()
+    function kept<T>(cache: WeakMap<object, T>, source: object, build: () => T) {
+        let value = cache.get(source)
+        if (!value) cache.set(source, (value = build()))
+        return value
+    }
+    let encoded: ReturnType<typeof encodeWalls> | undefined
     // Compare a parede inteira e cada vão separadamente: uma porta distante pode
     // dividir um segmento longo que passa junto do observador.
     const walls = wallsOf(graph)
@@ -79,38 +90,63 @@ export function projectScene(list: Token[], access: Awaited<ReturnType<typeof to
         const overlaps = (l: (typeof v.lights)[number]) =>
             v.observers.some((o) => Math.hypot(o.origin.x - l.origin.x, o.origin.y - l.origin.y) <= o.radius + l.radius)
         const lights = v.lights.filter(overlaps)
-        const geometryKey = JSON.stringify(
-            [...v.observers, ...lights].map((o) => o.blockers(o.origin.x - o.radius, o.origin.y - o.radius, 2 * o.radius)),
-        )
-        const scopeKey = JSON.stringify([v.base, v.tone, v.observers, lights, geometryKey])
-        const follows = (id: string, position: Point, sender?: string) => {
-            const t = byId.get(id)
-            return (
-                !!t &&
-                v.ids.has(id) &&
-                (v.sees(position) || (sender === member && access(t, { memberId: member, owner: false }).view.canMove))
+        const scopeKey = JSON.stringify([v.base, v.tone, v.observers, lights, [...v.observers, ...lights].map((o) => o.segments())])
+        const observes = (t: (typeof sources)[number]) => !owner && eligible(t, member, ambient.shared)
+        const shared = {
+            /** O token aparece para o destinatário com o centro em `position`. */
+            shows: (id: string, position: Point) => {
+                const t = byId.get(id)
+                return !!t && v.finds(t, position)
+            },
+            /** O token ilumina ou enxerga pelo destinatário, então está na cena entregue a ele. */
+            emits: (id: string) => {
+                const t = byId.get(id)
+                return !!t && (!!litLamp(t) || observes(t))
+            },
+            revealed: (): View[] => [],
+            grid,
+        }
+        /**
+         * Percepção com as posições validadas dos arrastes em curso, só em memória. Posição de uma revisão anterior do
+         * token não vale, e sem nenhuma válida não há percepção provisória. As fontes paradas reaproveitam o campo.
+         */
+        function during(moves: Move[]) {
+            const at = new Map(moves.flatMap((m) => (byId.get(m.id)?.revision === m.revision ? [[m.id, m.position] as const] : [])))
+            if (!at.size) return
+            const tree = (index ??= spatialIndex(segments)),
+                unit = grid.size / grid.distance
+            const items = sources.map((t) => (at.has(t.id) ? { ...t, position: at.get(t.id)! } : t))
+            const seen = perceive(
+                {
+                    observers: items.filter(observes).map((t) => kept(eyes, t, () => observerField(t, tree, unit))),
+                    lights: items.flatMap((t) => {
+                        const lamp = litLamp(t)
+                        return lamp ? [kept(lamps, t, () => lightField(t, lamp, tree, unit))] : []
+                    }),
+                    base: v.base,
+                    tone: v.tone,
+                },
+                member,
             )
-        }
-        const hidden = (id: string) => byId.has(id) && !v.ids.has(id)
-        /** O destinatário acompanha o movimento desta luz, pelo próprio emissor ou por quem o conduz. */
-        const followed = ({ id, position, sender, lead }: LightMove) =>
-            follows(id, position, sender) || (!!lead && follows(lead.id, lead.position, sender))
-        // Com emissor e condutor ocultos, só o efeito nos pixels já autorizados muda, como na soltura.
-        const movingLight = (move: LightMove) => {
-            const t = byId.get(move.id)
-            // Mesmo descarte de `lightFields`: fonte apagada não abre prévia.
-            if (!t?.light?.enabled || !t.light.intensity || t.missing) return false
-            return followed(move) || (!!move.lead && hidden(move.id) && hidden(move.lead.id))
-        }
-        function preview(moves: LightMove[]) {
-            const positions = new Map(moves.filter(movingLight).map((m) => [m.id, m.position]))
-            if (!positions.size) return
-            const next = sources.map((t) => (positions.has(t.id) ? { ...t, position: positions.get(t.id)! } : t))
-            // Só substitui as luzes. Observadores e ocupantes permanecem na posição confirmada.
-            return lightFields(next, (previewIndex ??= spatialIndex(segments)), grid.size / grid.distance).filter(overlaps)
+            return {
+                ...shared,
+                sees: seen.sees,
+                path: seen.path,
+                shows: (id: string, position: Point) => {
+                    const t = byId.get(id)
+                    return !!t && seen.finds(t, position)
+                },
+                /** Tokens fora da visão confirmada que esta percepção alcança, na posição do arraste. */
+                revealed: () =>
+                    items.filter((t) => !v.ids.has(t.id) && seen.finds(t)).map((t) => access(t, { memberId: member, owner: false }).view),
+            }
         }
         return {
             ...v,
+            ...shared,
+            during,
+            /** Alguma dessas posições ainda é da revisão atual do token, ou seja, o arraste não foi gravado. */
+            holds: (moves: Move[]) => moves.some((m) => byId.get(m.id)?.revision === m.revision),
             // Identidade privada, estável durante deslocamentos do mesmo observador.
             observerIds: owner
                 ? ""
@@ -123,19 +159,18 @@ export function projectScene(list: Token[], access: Awaited<ReturnType<typeof to
             dependencies: key,
             computed: v,
             lights,
-            preview,
-            movingLight,
-            followed,
             /** Acompanhantes do grupo, inclusive os ocultos. Uso interno da sala: filtre por destinatário antes de enviar. */
             carried: (picked: Member[]) =>
                 followers(
                     sources,
                     picked.flatMap((t) => byId.get(t.id) ?? []),
                 ).map(({ id, revision, position }) => ({ id, revision, position })),
+            /** Luzes e observadores para o navegador do destinatário. `keyOf` troca o id por um código opaco. */
+            scene: (keyOf: (id: string) => string) => sceneView(sources, ambient, v.ids, (id) => observes(byId.get(id)!), keyOf),
+            walls: () => (encoded ??= encodeWalls(segments)),
             scopeKey,
             grid,
             ambient,
-            geometryKey,
             calculationMs: performance.now() - started,
             objects: reuse ? 0 : sources.length + v.lights.length + v.observers.length,
         }

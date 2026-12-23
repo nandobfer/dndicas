@@ -56,7 +56,7 @@ exports.access = async (req, res, app, id, user) => {
     const { sceneId, version, accessVersion, clientId, cursor } = JSON.parse(data)
     const grant = await app.admit(
         { id, sceneId, version, accessVersion },
-        { id: user, realUserId: user, viewAs: "none", expires: Date.now() + (["--vision", "--touch", "--floors", "--windows"].some((flag) => process.argv.includes(flag)) ? 300000 : 60000) },
+        { id: user, realUserId: user, viewAs: "none", expires: Date.now() + (["--vision", "--player-light", "--touch", "--floors", "--windows"].some((flag) => process.argv.includes(flag)) ? 300000 : 60000) },
         clientId,
         cursor,
     )
@@ -89,6 +89,7 @@ exports.run = async ({ pages, route, base, out, command, scene,mapId,mapVersionI
     })
     if (process.argv.includes("--windows")) return require("./table-windows.cjs").run({ pages, route, base, out, command, scene })
     if(process.argv.includes('--combat'))return require('./table-combat.cjs').run({pages,route,base,out,command,scene})
+    if (process.argv.includes("--player-light")) return require("./table-player-light.cjs").run({ pages, route, base, out, command, scene })
     if (process.argv.includes("--vision")) return (await import("./table-vision.cjs")).run({ pages, route, base, out, command, scene })
     if (process.argv.includes('--barriers')) return require('./table-barriers.cjs').run({pages,route,base,out,command,scene,mapId,mapVersionId})
     if (process.argv.includes("--floors")) return require("./table-floors.cjs").run({ pages, route, base, out, command, scene, mapId, mapVersionId })

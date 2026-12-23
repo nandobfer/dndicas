@@ -5,8 +5,28 @@ import { projectScene, visibleShape, visibleVisual } from "@/features/campaigns/
 import { newShape } from "@/features/campaigns/drawings/geometry"
 import { initialGrid } from "@/features/campaigns/maps/schema"
 import { newToken } from "@/features/campaigns/tokens/schema"
+import { perception } from "@/features/campaigns/vision/perception"
+import { maskRaw } from "@/features/campaigns/vision/raster"
 import { corridor } from "./barrier-fixture"
+import { grid, scenes, size } from "./light-scenes"
 vi.mock("@/features/campaigns/server/maps", () => ({}))
+it.each(scenes)("explora exatamente os pontos vistos na soltura: $name", ({ name, items, walls, ambient }) => {
+    const view = perception(items, walls, grid, ambient, "j")
+    const { data } = maskRaw(view, [0, 0, size.width, size.height]),
+        masks = discover(view as Parameters<typeof discover>[0], size.width, size.height)
+    let seen = 0,
+        wrong = 0
+    for (let y = 0; y < size.height; y++)
+        for (let x = 0; x < size.width; x++) {
+            const visible = data[(y * size.width + x) * 4 + 3] === 255,
+                part = masks.get(`${x - (x % 256)}:${y - (y % 256)}`)
+            if (visible) seen++
+            if (visible !== (!!part && contains(part, (y % 256) * 256 + (x % 256)))) wrong++
+        }
+    // No escuro, com a porta entre o jogador e a tocha, não há ponto visto nem explorado.
+    expect(seen > 0).toBe(name !== "porta fechada")
+    expect(wrong).toBe(0)
+})
 it("somente o observador vê a passagem aberta e a lembrança não autoriza a porta fechada", () => {
     const hero = newToken({ kind: "character", characterId: "1", name: "Lia" }, "1", 1, { x: 35, y: 35 }, 1)
     const project = (open: boolean) =>

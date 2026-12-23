@@ -131,6 +131,8 @@ export function useCampaignTokens(
     const projected = pendingBoard(queue ? queue.project(data) : data, mutation.isPending ? mutation.variables : undefined)
     return {
         data: projected,
+        /** Quadro oficial, sem os movimentos ainda não confirmados. */
+        board: query.data,
         realtime,
         blocked,
         moving: !!queue?.entries.length,

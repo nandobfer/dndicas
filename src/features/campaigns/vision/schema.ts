@@ -1,4 +1,5 @@
 import { z } from "zod"
+import type { SceneView, Wall } from "./scene"
 const range = z.number().min(0).max(10000),
     color = z.string().regex(/^#[0-9a-f]{6}$/i),
     intensity = z.number().min(0).max(1)
@@ -35,9 +36,14 @@ export type Vision = {
     empty: boolean
     ambient?: Ambient
     as?: string
-    tiles?: Record<string, string>
+    /** Quadro entregue pela sala. Uma resposta HTTP da mesma revisão não o substitui. */
+    live?: true
     missing?: string[]
     memory?: import("../exploration/schema").Manifest
     fogRevision?: number
+    /** Luzes e observadores do jogador, para o navegador dele calcular a visão. */
+    scene?: SceneView
+    /** Segmentos que bloqueiam a visão e o movimento. */
+    walls?: Wall[]
 }
 export const visionCommand = z.strictObject({ action: z.literal("ambient"), stamp: z.string().max(50), ambient })

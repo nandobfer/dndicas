@@ -1,5 +1,5 @@
 import { it, expect } from "vitest"
-import { field, fieldOf, ray, sample } from "@/features/campaigns/vision/geometry"
+import { field, ray, sample } from "@/features/campaigns/vision/geometry"
 import { spatialIndex } from "@/features/campaigns/barriers/collision"
 import { resolveBlockingSegments } from "@/features/campaigns/barriers/geometry"
 import { corridor } from "./barrier-fixture"
@@ -59,14 +59,8 @@ it.each([2, 3, 4])("a grade reduzida (passo %i) repete exatamente a amostra da r
         expect(reduced).toEqual(expected)
     }
 })
-it("o campo recriado a partir das paredes filtradas desenha os mesmos pixels", () => {
-    const g = corridor(false, true),
-        f = field(origin, 200, 0, 360, spatialIndex(resolveBlockingSegments(g))),
-        copy = fieldOf(f.origin, f.radius, f.direction, f.angle, JSON.parse(JSON.stringify(f.segments())))
-    const a: number[] = [],
-        b: number[] = []
-    f.raster(0, 0, 200, 70, (k) => a.push(k))
-    copy.raster(0, 0, 200, 70, (k) => b.push(k))
-    expect(b).toEqual(a)
+it("as paredes ao alcance ficam fora do JSON do campo", () => {
+    const f = field(origin, 200, 0, 360, spatialIndex(resolveBlockingSegments(corridor(false, true))))
+    expect(f.segments().length).toBeGreaterThan(0)
     expect(JSON.stringify(f)).not.toContain("segments")
 })

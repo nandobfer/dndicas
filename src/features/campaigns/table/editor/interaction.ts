@@ -32,6 +32,8 @@ export function beginSelection(
     stamp?: string,
     owner = false,
     intent?: Intent,
+    /** `false` quando uma parede conhecida corta o trecho entre os dois deslocamentos dos tokens. */
+    clear: (tokens: View[], from: Point, to: Point) => boolean = () => true,
 ) {
     const path: Point[] = []
     const { refs, items, canEdit } = editor
@@ -64,6 +66,7 @@ export function beginSelection(
     const reference = drawings.find((d) => hit?.type === "drawing" && d.id === hit.id) ?? drawings[0]
     let warned = false,
         full = false,
+        walled = false,
         returnAt = 0
     const preview = (delta: Point) => editor.preview(drawings.map((d) => ({ ...d, shape: translateShape(d.shape, delta) })))
     return {
@@ -102,7 +105,8 @@ export function beginSelection(
                 else editor.preview([{ ...selected, shape }])
                 return []
             }
-            const delta = atOrigin ? { x: 0, y: 0 } : groupOffset(group[0], reference, grid, raw, editor.snap, zoom, free)
+            const offset = (to: Point) => groupOffset(group[0], reference, grid, to, editor.snap, zoom, free)
+            let delta = atOrigin ? { x: 0, y: 0 } : offset(raw)
             if (group.length && stamp) {
                 if (path.length >= 900) {
                     if (!warned) editor.warn()
@@ -110,11 +114,21 @@ export function beginSelection(
                     full = true
                     return []
                 }
-                path.push(raw)
-                if (atOrigin) returnAt = path.length
+                const last = () => path.at(-1) ?? { x: 0, y: 0 }
+                walled = !clear(group, last(), raw)
+                if (walled) delta = path.length ? offset(last()) : last()
+                else {
+                    path.push(raw)
+                    if (atOrigin) returnAt = path.length
+                }
+                // O encaixe na grade também pode cair do outro lado: fica o ponto livre.
+                if (!clear(group, last(), delta)) {
+                    walled = true
+                    delta = last()
+                }
             }
             if (finish) {
-                if ((delta.x || delta.y) && (!group.length || !sameDrop(group[0], grid, add(group[0].position, delta), free))) {
+                if ((delta.x || delta.y) && (!group.length || !sameDrop(group[0], grid, add(group[0].position, delta), free || walled))) {
                     const cmd = { action: "move" as const, targets: picked, delta, ...(path.length ? { stamp, path } : {}) }
                     editor.commit(cmd)
                 }

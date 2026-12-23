@@ -11,7 +11,6 @@ exports.seed = async (app, campaignId) => {
 exports.run = async ({ pages, route, base, out, command, scene }) => {
     const { default: assert } = await import("node:assert/strict")
     const { Doc, applyUpdate } = (await import("node:module")).createRequire(__filename)("yjs")
-    const { default: sharp } = await import("sharp")
     const audit = process.argv.includes("--audit")
     const fs = await import("node:fs"),
         os = await import("node:os"),
@@ -32,10 +31,9 @@ exports.run = async ({ pages, route, base, out, command, scene }) => {
         generation: 0,
         parts: [],
         tokens: new Map(),
-        tiles: {},
+        vision: {},
         notes: [],
         cursors: [],
-        previews: 0,
         history: [],
     }))
     let failure
@@ -53,7 +51,6 @@ exports.run = async ({ pages, route, base, out, command, scene }) => {
             w = wire[i]
         if (m?.type === "cursor") w.cursors.push(m.point)
         if (m?.type === "refused" && sent.has(m.operation)) refusals.push(sent.get(m.operation).kind)
-        if (m?.type === "terrain-preview" && m.last && m.chunk !== "{}") w.previews++
         if (m?.type === "ack" && sent.has(m.operation)) {
             const { at, kind, player } = sent.get(m.operation)
             assert.equal(player, i)
@@ -70,8 +67,8 @@ exports.run = async ({ pages, route, base, out, command, scene }) => {
         for (const id of batch.revoked) w.tokens.delete(id)
         for (const t of batch.board.items) w.tokens.set(t.id, t)
         assert.deepEqual([...w.tokens.keys()].sort(), [...batch.order].sort())
-        for (const k of batch.removed) delete w.tiles[k]
-        Object.assign(w.tiles, batch.board.vision.tiles)
+        const { scene, walls } = batch.board.vision
+        Object.assign(w.vision, scene && { scene }, walls && { walls })
         if (batch.document !== undefined) {
             const doc = new Doc()
             applyUpdate(doc, Buffer.from(batch.document, "base64"))
@@ -221,12 +218,9 @@ exports.run = async ({ pages, route, base, out, command, scene }) => {
             for (const x of [740, 860]) {
                 const allowed = expected.includes(x)
                 assert.equal(state.names.includes(`Sentinela ${x === 740 ? 3 : 2}`), allowed, phase)
-                const tile = w.tiles[`${x - (x % 256)}:256`]
-                const alpha = tile
-                    ? (await sharp(Buffer.from(tile, "base64")).ensureAlpha().raw().toBuffer())[(244 * 256 + (x % 256)) * 4 + 3]
-                    : 0
-                assert.equal(alpha, allowed ? 255 : 0, phase)
             }
+            // O navegador recebe o que precisa para calcular a luz, nunca a imagem dela.
+            assert(w.vision.walls.length && w.vision.scene.sources.some((s) => s.sight), phase)
             const sender = pages[3 - i],
                 box = await sender.locator('canvas[aria-label="Mapa"]').boundingBox()
             const scale = 0.91 * Math.min(box.width / 1600, box.height / 1000)
@@ -384,7 +378,7 @@ exports.run = async ({ pages, route, base, out, command, scene }) => {
             const prior = await manifest(p)
             wire[1].generation = 0
             wire[1].tokens.clear()
-            wire[1].tiles = {}
+            wire[1].vision = {}
             await p.reload()
             await p.getByLabel("Selecionar", { exact: true }).waitFor()
             await p.getByText("Reconectando à mesa…", { exact: true }).waitFor({ state: "hidden" })
@@ -595,7 +589,6 @@ exports.run = async ({ pages, route, base, out, command, scene }) => {
     assert(wire.every((w) => w.generation > 1 && !w.parts.length))
     assert(deliveries.some((d) => d.kind.startsWith("barriers:")))
     assert(deliveries.filter((d) => d.kind === "tokens:move").length >= 3, JSON.stringify(deliveries))
-    if (audit) assert(wire[1].previews > 0, "faltou a prévia de luz")
     function metric(key) {
         const values = server
             .map((s) => s[key])
@@ -607,7 +600,6 @@ exports.run = async ({ pages, route, base, out, command, scene }) => {
         stats,
         checks,
         deliveries,
-        previews: wire.map((w) => w.previews),
         fps: fps(times),
         phases: { idle: fps(idle), simultaneous: fps(simultaneous), zoom: fps(zoom) },
         times,

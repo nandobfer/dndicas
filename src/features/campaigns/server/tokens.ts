@@ -28,6 +28,7 @@ import { invalid, forbidden, objectId } from "./preparation"
 import { advance, multi, requireFloor, sequenceOf, unchanged, wantedScene } from "./floors/access"
 import { floorContext, passageViews } from "./floors/passages"
 import { privateHeaders } from "./table"
+import { isRevealed } from "./realtime/glimpses"
 import { tokenAccess } from "./token-access"
 import { authorizeChanges, executeCommand } from "./token-commands"
 import { prepared, conflict } from "./token-scenes"
@@ -145,9 +146,10 @@ export async function tokenService(
                 items: frame.data.items.filter((t) => items.get(t.id)?.revision === t.revision && (owner || vision.sees(t.position))),
             }
         if (image) {
-            const item = items.get(path[0]),
-                key = item && access(item).key
-            if (!key) throw missing()
+            const [id] = path,
+                item = items.get(id) ?? (isRevealed(scope, memberId, id) ? sceneTokens.get(id) : undefined),
+                { key, public: open } = item ? access(item) : {}
+            if (!key || (!items.has(id) && !open)) throw missing()
             return { type: "image" as const, key }
         }
         if (gesture && cmd?.action === "move") {

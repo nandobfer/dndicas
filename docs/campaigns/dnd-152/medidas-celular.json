@@ -1,0 +1,60 @@
+{
+  "modo": {
+    "celular": true,
+    "densa": false,
+    "video": false,
+    "atraso150": false
+  },
+  "erros": [],
+  "fluidez": {
+    "quem arrasta (ms)": {
+      "n": 65,
+      "p50": 105.6,
+      "p95": 136.3,
+      "max": 273.5
+    },
+    "quem observa (ms)": {
+      "n": 54,
+      "p50": 28.5,
+      "p95": 504.8,
+      "max": 629.6
+    }
+  },
+  "arraste": {
+    "luz longe do token, quem arrasta (px)": {
+      "n": 72,
+      "p50": 3.8,
+      "p95": 10.3,
+      "max": 10.3
+    },
+    "luz longe do token, quem observa (px)": {
+      "n": 419,
+      "p50": 4.3,
+      "p95": 10.1,
+      "max": 10.4
+    },
+    "token longe do ponteiro (px)": {
+      "n": 72,
+      "p50": 0,
+      "p95": 20,
+      "max": 91.2
+    },
+    "salto por quadro, quem observa (px)": {
+      "n": 418,
+      "p50": 0,
+      "p95": 2.3,
+      "max": 39.3
+    }
+  },
+  "parede": {
+    "x máximo do token, com a parede em 800": [
+      750,
+      750
+    ],
+    "x ao contornar": [
+      945,
+      945
+    ]
+  },
+  "falhas": []
+}

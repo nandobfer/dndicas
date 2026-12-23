@@ -2,15 +2,13 @@
 
 A [exploração persistente](campaign-exploration.md) reutiliza `rasterVisibility` para gravar o terreno observado. Preserve a separação entre a autorização atual e a lembrança ao modificar a iluminação ou os observadores. `empty` descreve a ausência de visão atual e ainda permite consultar lembranças.
 
-Na soltura, a sala processa o encerramento do gesto depois do comando de movimento correspondente. Se houver nova perspectiva, ela substitui a prévia de luz. O observador conserva a posição autorizada de tokens ainda visíveis cuja revisão avançou até `TokenWorkspace` aplicar os recortes e sinalizar a revisão em `renderedTokens`. Um cancelamento sem comando continua imediato.
+## Quem calcula o quê (DND-152)
 
-Se o mesmo jogador iniciar outro arraste durante a decodificação, `TableSession` mantém separadas a prévia em confirmação e a mais recente do novo gesto. `projected` usa a posição da revisão exibida. A luz do novo gesto aguarda a aplicação dos recortes oficiais pelo `TokenWorkspace`.
+O navegador de cada jogador calcula luz, sombra, visão e cobertura a cada quadro, na posição em que os tokens aparecem. O servidor continua decidindo quais tokens, desenhos e portas cada um recebe, e continua validando todo movimento.
 
-O cancelamento identifica o membro e a sessão do gesto. Se o jogador cancelar o segundo arraste, a limpeza de luz (`terrain-preview` vazio) invalida a luz seguinte, inclusive se ainda estiver decodificando. A posição e a luz da primeira soltura permanecem até a apresentação do quadro oficial.
+**Decisão do dono (23/12/2026):** paredes, portas secretas e fontes de luz ocultas vão ao navegador do jogador, e ele pode extraí-las de lá. A proteção desses dados fica para outra tarefa. Isso substitui a regra anterior de nunca enviar paredes e fontes. Continuam filtrados no servidor: tokens (id, nome, imagem e notas), desenhos, portas acionáveis (`barriers.doors`) e notas do mestre.
 
-Na sala, `gesturesSeen` guarda por destinatário a sessão do último gesto visível de cada membro. Se outra aba iniciar um arraste fora da visão desse destinatário, o quadro vazio encerra a sessão que ele viu. A publicação da perspectiva limpa esse registro para preservar a prévia em confirmação.
-
-Na mesa publicada (DND-113), `TableSession` mantém a perspectiva apresentada durante a montagem de fragmentos da mesma sessão. `TerrainFrame` reaproveita máscaras por coordenada e conteúdo, decodifica os novos WebP e publica o quadro completo com desenhos e ocupantes. Cada geração invalida a preparação anterior. `mountVision` mantém os Canvas registrados e atualiza terreno e máscara na mesma passagem, cobrindo também os recortes removidos. Troca de observador e desconexão invalidam imagens e prévias; falha de decodificação protege a mesa e provoca reconexão.
+**Mudança de regra:** a visão agora acompanha o token durante o arraste. O jogador pode arrastar, ver uma área e voltar sem soltar. O terreno explorado só é gravado ao soltar; um arraste cancelado não deixa lembrança.
 
 ## Edição
 
@@ -28,60 +26,72 @@ Na mesa publicada (DND-113), `TableSession` mantém a perspectiva apresentada du
 
 `server/vision-projection.ts` usa vínculos em lote e segmentos sólidos da T12. `vision/geometry.ts` intersecta raios para pontos e limita os pixels de cada linha por semiplanos de sombra. `vision/perception.ts` resolve alcance, abertura, contribuição luminosa e visão no escuro. O centro determina a percepção do ocupante. O próprio personagem público fica identificável mesmo no escuro. Sem observadores, a região fica coberta.
 
-O servidor conhece emissores privados e retorna ao jogador somente o efeito agregado. A máscara cobre inclusive ferramentas e seleção.
+O arquivo do mapa (imagem ou vídeo) vai inteiro ao jogador por HTTP autorizado (DND-107), só no andar em que ele está.
 
-### Mapa inteiro e máscara de luz (DND-107)
+### Cena do jogador
 
-Por decisão do dono, o arquivo do mapa (imagem ou vídeo) vai **inteiro** ao jogador por HTTP autorizado. Isso vale só para os pixels do mapa do andar em que ele está. Tokens, portas secretas, paredes, fontes de luz e notas continuam filtrados no servidor.
+`vision/scene.ts` define o que a sala acrescenta a `board.vision`, também em **Ver como**:
 
-- **O que a sala envia:** `maskRaw` (`server/vision-raster.ts`) gera, por bloco de 256 px, a máscara `luz` ou `luz.escuro` em WebP. Na luz, RGB é o fator que multiplica o mapa e o alfa separa o que é visto (255) do que não é (0). `escuro` marca os pontos alcançados só pela visão no escuro, que perdem a cor. A máscara não tem nenhum pixel do mapa.
-- **Compressão:** a luz viaja com perda (erro médio menor que 1 nível em 255) e o contorno é exato. Sem perda, os blocos ficavam bem maiores do que os recortes antigos.
-- **No navegador:** `vision/light-mask.ts` (`shade`, `cut`) multiplica o mapa pela máscara com as operações do Canvas, por isso serve para imagem e para vídeo. `maskRaw` e `shade` fazem a mesma conta do recorte antigo: mude os dois juntos.
-- **Vídeo:** cada quadro é redesenhado sob a mesma máscara. O servidor não calcula nada por quadro.
+- **`walls`:** segmentos de `resolveBlockingSegments`, só com coordenadas (`[ax, ay, bx, by]`). Nada indica qual segmento é porta secreta.
+- **`scene.ambient`:** nível, cor e intensidade.
+- **`scene.sources`:** todas as luzes acesas da cena e os observadores do jogador. `key` é opaco e estável enquanto a sala existir. `id` só acompanha tokens que ele já vê. `lead` liga uma fonte oculta ao membro visível do grupo que a conduz, com a distância entre os dois.
+
+`sceneDelta` só reenvia o campo que mudou, e `mergeScene` conserva o anterior quando o campo não vem. Abrir uma porta reenvia só `walls`. Um arraste não reenvia nada disso. O quadro HTTP não traz a cena: `live` marca o quadro que já a recebeu da sala, para uma resposta HTTP atrasada não apagá-la.
+
+### Luz na tela do jogador
+
+- **Uma regra só:** `vision/raster.ts` (`rasterVisibility`, `maskRaw`) serve ao navegador e à exploração no servidor. Nunca crie outra conta de luz.
+- **Cálculo:** `vision/player-light.ts` relê as posições desenhadas uma vez por quadro (`read`), refaz só as fontes que se moveram e pinta três camadas da superfície: luz, cobertura e escuro sem cor. `locate` posiciona cada fonte pelo token desenhado, pelo condutor ou pelo movimento anônimo.
+- **Orçamento:** `budget` limita os pontos por quadro e `limit` (8 ms) reduz a resolução do quadro seguinte. Com tudo parado, a resolução volta ao total.
+- **Ordem no Canvas:** `terrain` lê e desenha o mapa sob a luz; `mask` pinta a cobertura e as lembranças por cima de tokens, desenhos e seleção. As duas camadas usam o mesmo cálculo.
+- **Vídeo:** cada quadro é composto sob a mesma luz já calculada.
+- **Tokens e desenhos:** `conceals` esconde, no próprio quadro, o que saiu da visão durante um arraste. Com tudo parado, vale a lista do servidor.
+- **Por que não um Web Worker ou a GPU:** o worker entregaria a luz quadros depois do token, e um shader exigiria uma segunda regra de luz.
+
+`tests/backend/campaigns/light-scenes.ts` guarda valores RGBA literais do cálculo que rodava no servidor antes da DND-152. `player-light.test.ts` e `light-reference.test.ts` comparam com eles. Não recalcule esses valores para fazer o teste passar.
 
 ### Luz na tela do mestre (DND-121)
 
 O mestre recebe o mapa original e compõe a luz no Canvas (ramo `graph` de `mountVision`, em `vision/renderer.ts`). A regra é a mesma do jogador: a luz **multiplica** o mapa, nunca soma cor por cima.
 
 - **Ordem:** o slot `vision` é pintado logo depois de `terrain`. Grade, desenhos, tokens, portas e seleção ficam acima da luz, sempre nítidos.
-- **Mistura única:** `vision/light-channels.ts` (`lightChannels`) soma cores, pesos e maior potência de cada ponto. A máscara do jogador (`server/vision-raster.ts`) e a luz do mestre (`masterTile`) usam essa mesma função. Dentro da luz, com intensidade parcial, penumbra ou várias fontes em qualquer ordem, os dois veem a mesma cor.
+- **Mistura única:** `vision/light-channels.ts` (`lightChannels`) soma cores, pesos e maior potência de cada ponto. A luz do jogador (`maskRaw`, em `vision/raster.ts`) e a do mestre (`masterTile`) usam essa mesma função. Dentro da luz, com intensidade parcial, penumbra ou várias fontes em qualquer ordem, os dois veem a mesma cor.
 - **Piso (`masterFloor`):** fora das luzes, cada canal vale ao menos `ownerFloor` (0,42). O mestre distingue claro, penumbra e escuridão sem perder o mapa de vista. Dentro da luz vale o fator do jogador, mesmo abaixo do piso: uma luz fraca fica mais escura que o mapa em volta.
 - **Orla:** o piso volta aos poucos onde a queda da luz (`falloff`, sem a intensidade) fica abaixo dele e, com penumbra curta ou zero, nos últimos 10% do raio (`rim`). Só nessa faixa o mestre vê mais claro que o jogador; sem ela, toda luz teria um anel escuro.
-- **Composição:** a luz fica num Canvas que cobre só os blocos visíveis (256 px), aplicado uma vez por quadro com `multiply`. Só os blocos cujas luzes mudaram são recalculados; ao mover ou aproximar o mapa, `place` leva os prontos para o novo trecho. Sem fontes acesas, basta o piso; em luz plena branca, nada é pintado.
+- **Composição:** `vision/light-surface.ts` é a superfície por blocos do mestre e do jogador. A luz fica num Canvas que cobre só os blocos visíveis (256 px), aplicado uma vez por quadro com `multiply`. Só os blocos cujas luzes mudaram são recalculados; ao mover ou aproximar o mapa, `place` leva os prontos para o novo trecho. Sem fontes acesas, basta o piso; em luz plena branca, nada é pintado.
 - **Tamanho do Canvas:** `surface` limita a área a 8 milhões de pixels e reduz a escala acima disso. O Safari do iOS não desenha Canvas com mais de 16.777.216 pixels, e o mapa pode ter 32 milhões: não crie um Canvas do tamanho do mapa aqui.
 - **Desempenho:** `budget` limita os pontos calculados por quadro. Uma luz grande em movimento sai em resolução menor e é refinada quando para.
-- **Contorno:** raio, abertura, direção, paredes e portas vêm de `field().raster()`, também usado na máscara do jogador.
+- **Contorno:** raio, abertura, direção, paredes e portas vêm de `field().raster()`, também usado na luz do jogador.
 
 `tests/frontend/campaigns/master-lighting.test.ts` compara o mestre com `perception().sample()` e fixa valores RGBA do que o jogador vê, anteriores à DND-121. Não recalcule esses valores para fazer o teste passar.
 
 ## Transporte
 
-`server/realtime/vision-scene.ts` lê uma cena comum na transação de cada mudança espacial. Após o commit, a sala projeta o quadro e o combate para cada destinatário e revalida o acesso. As chaves dos recortes incluem apenas observadores, emissores e segmentos relevantes, além da luz ambiente efetiva. Desenhos isolados reutilizam a perspectiva confirmada. O campo `document` é opcional: sua ausência preserva o conjunto anterior; qualquer alteração do conjunto visível entrega um documento Yjs independente, inclusive para esvaziá-lo. `vision/reconciliation.ts` reúne os fragmentos antes da aplicação.
+`server/realtime/vision-scene.ts` lê uma cena comum na transação de cada mudança espacial. Após o commit, a sala projeta o quadro e o combate para cada destinatário e revalida o acesso. Desenhos isolados reutilizam a perspectiva confirmada. O campo `document` é opcional: sua ausência preserva o conjunto anterior; qualquer alteração do conjunto visível entrega um documento Yjs independente, inclusive para esvaziá-lo. `vision/reconciliation.ts` reúne os fragmentos antes da aplicação, e `TableSession` aplica o lote de uma vez.
 
-Somente conexões com projeção confirmada recebem gestos. O documento comum fica sem desenhos e a concessão proíbe coordenadas de Awareness. Cursores, gestos e finalizações passam pelo controlador. O Pusher não anuncia gestos de ferramentas e filtra prévias legadas de tokens por origem e destino. Em “Ver como”, combate e dados ficam suspensos e comandos recebem recusa explícita.
+Somente conexões com projeção confirmada recebem gestos. O documento comum fica sem desenhos e a concessão proíbe coordenadas de Awareness. Cursores, gestos e finalizações passam pelo controlador. O Pusher não anuncia gestos de ferramentas e filtra prévias legadas de tokens por origem e destino. Em **Ver como**, combate e dados ficam suspensos e comandos recebem recusa explícita.
 
 Antes de calcular a percepção, a sala compara por membro o ambiente, a grade, os observadores autorizados, os ocupantes no alcance, as luzes incidentes e a geometria local. Paredes e vãos abertos são comparados separadamente. Quando nada relevante mudou, a percepção é reutilizada (`objects: 0`), mas o carimbo de colisão, as portas e os controles dos tokens vêm da cena atual.
 
-`terrain-preview` substitui temporariamente os fragmentos afetados pela luz em movimento, com a máscara de pixels já autorizados. O autor pode levar uma luz identificada e controlável para um destino escuro após validação do movimento. Para os demais o destino precisa continuar visível. Cada contribuição pertence à conexão e à sessão do gesto. Saída, expiração, cancelamento ou troca de sessão retiram a contribuição e recompõem as restantes. Observadores e ocupantes permanecem confirmados até o commit. Não gravar posições intermediárias.
+`cover` escurece a mesa até o lote chegar. Só é enviado quando os observadores mudam ou quando o jogador perde toda a visão. Abrir uma porta não cobre a mesa.
 
-No arraste de um grupo (DND-122), a sala obtém os membros ocultos por `perspective.carried`, que só existe no servidor. Cada destinatário recebe as posições apenas dos tokens que já vê. A luz de um membro oculto entra na prévia de quem pode acompanhar o token pego (`lead` em `movingLight`), e só como efeito nos pixels já autorizados. `lead` nunca vai no quadro enviado. Com emissor e condutor ocultos, a luz também entra na prévia. A sala só envia `terrain-preview` quando algum pixel autorizado muda (`lit` em `Peer`): um recorte vazio avulso denunciaria o movimento oculto. Fonte com intensidade zero não abre prévia. Com vários gestos, o que o destinatário não acompanha (`followed`) só entra na composição se ela mudar com ele: a sala compara os recortes com e sem o gesto na mesma área (`frame` em `rasterPreview`), nunca o gesto sozinho, porque duas luzes sobrepostas só escurecem a área se ambas saírem. Um recorte idêntico ao último enviado só sai a pedido de um gesto acompanhado ou depois de `LIGHT_RENEWAL`, para a prévia não expirar no cliente (1,5 s).
+### Percepção durante o arraste
 
-Durante comandos espaciais e trocas de perspectiva, a sala mantém a recomposição luminosa pendente. Quando o último comando termina, a sala revalida os gestos antes de entregar o recorte. Uma nova projeção da própria conexão invalida a prévia antiga.
+- **Posições validadas:** `server/realtime/drags.ts` guarda em memória o último ponto aceito de cada arraste. Nunca grave uma posição intermediária.
+- **Percepção provisória:** `Perspective.during(moves)` troca observadores e luzes pelas posições do arraste e devolve o que entrou na visão em `revealed()`. Uma posição só vale enquanto a revisão do token for a atual.
+- **`glimpse`:** tokens e desenhos revelados pelo arraste, no máximo um cálculo a cada `GLIMPSE_INTERVAL` (100 ms) por sala, sempre com um cálculo final. Só é enviado quando algo entra, sai ou muda. O lote `perspective` também o leva, para uma porta aberta no meio do arraste não apagar o que já aparecia.
+- **Quadro de movimento:** `gone` lista os tokens que saíram da visão do destinatário, e `sources` move as luzes que ele não acompanha como token.
+- **Imagem do token:** `server/realtime/glimpses.ts` libera a rota de imagem enquanto o token estiver revelado, com validade curta.
+- **Fim:** soltar, cancelar, expirar, desconectar, trocar de aba ou entrar em **Ver como** retira o arraste e volta à percepção confirmada. `ended`, no lote, lista os arrastes que terminam nele: o cliente descarta a prévia deles, inclusive a que só tem `sources`, e mantém a dos que continuam.
+- **Paredes que mudam:** a sala guarda o caminho aceito de cada arraste de jogador (`route`) e o confere de novo antes de montar qualquer perspectiva. O arraste que não passa mais sai na hora. Num movimento recusado, a percepção e a tela dos demais voltam ao último ponto aceito.
+- **Portas e passagens** ficam na posição confirmada até a soltura.
 
-## Rasterização fora do processo da sala (DND-118)
+No cliente, `TableSession.motion` suaviza por `GLIDE` (65 ms) os quadros de outra pessoa. Token e luz usam o mesmo relógio e a mesma posição em cada quadro, também quando o token sai da visão e passa a andar só como luz. A sala desloca todo o quadro pelo mesmo delta, então tokens, acompanhantes e luzes anônimas partem com o mesmo atraso: a tocha oculta mantém a distância até quem a conduz. Esse atraso vem de um item que já se movia na tela; sem nenhum, da posição confirmada; e só por último da posição do `glimpse`, que chega antes do quadro já com o destino e, usada como origem, anularia a suavização dos demais. Se a reta entre dois quadros de algum token visível, ou de uma luz sem condutor no quadro, cruza uma parede, o conjunto inteiro vai direto ao destino, sem suavizar. A luz conduzida não entra nesse teste, porque quem só acompanha o grupo atravessa paredes. Na soltura, a posição autorizada permanece até o lote novo ser aplicado; nada volta à origem.
 
-- `server/vision-raster.ts` tem as funções puras: `sceneOf(view)` serializa a perspectiva (base, tom, observadores e luzes com os segmentos locais de `field().segments()`; cache por `WeakMap`), `hydrate` refaz os campos com `fieldOf`, `rasterVisibility`/`maskRaw` geram a máscara e `previewRegion` monta a prévia. `segments()` é função para ficar fora do JSON de `scopeKey`/`tileKey`.
-- `vision/geometry.ts`: `raster(..., step)` amostra a grade exata de pixels inteiros (`sample(i, step, size) = min(i·step + ⌊step/2⌋, size-1)`). `step = 1` é o resultado de antes; com `step > 1` cada ponto é idêntico ao da resolução total.
-- `server/vision-pool.ts`: pool único em `globalThis` (`min(2, núcleos-1)`, mínimo 1; `VISION_POOL_SIZE` sobrescreve e `0` roda no processo), workers `server/vision-worker.ts` em `unref()`. A prévia de luz passa na frente dos blocos; a reconstrução vai em lotes de 8 blocos. Desde a DND-107 o worker não recebe a imagem do mapa, só as dimensões e a perspectiva. `register` identifica a sala e `tileCache().dispose()` → `release` retira e rejeita as tarefas dela ainda na fila, e o despacho pula tarefas inválidas até achar uma executável, para a sala fechada não travar os lotes das outras. O worker só conta como pronto depois da mensagem `ready` do próprio módulo (o evento `online` da thread não basta, porque a falha ao importar uma dependência vem depois dele). Tarefa que passa de `VISION_TASK_TIMEOUT_MS` encerra e recria o worker; worker que cai duas vezes antes de `ready` leva o pool para o processo, com `logger.error` uma vez. O log `campaign.vision.rebuild` conta os blocos efetivamente incluídos no lote enviado (no lote completo, todos). Máscaras preparadas pela exploração vão como buffers transferíveis.
-- Continua no processo: `discoveryMask` (exploração, dentro da transação), com `step = 1`.
-- Nos testes, `tests/setup.ts` fixa `VISION_POOL_SIZE=0`; `vision-pool.test.ts` cobre os workers com `node:worker_threads` falso.
-
-### Prévia de luz reduzida
-
-`rasterPreview` calcula, para cada bloco cuja `tileKey` mudou, a região bloco ∩ caixa das luzes que mudaram. No worker, recorta confirmado e novo nessa região na grade de `previewStep(area)` (2, ou 4 acima de `PREVIEW_AREA_BUDGET`), com `allowed` lido do alfa confirmado no mesmo ponto, e devolve só a caixa dos pontos alterados, em pixels crus com um `hash`; bloco sem mudança não é enviado. A sala compara as prévias pela `signature` (retângulos e hashes), guarda só o recorte da composição candidata, reaproveita-o se luzes, área e grade coincidirem (`known`) e só então chama `encodePreview` (tarefa `encode` do worker): composição descartada ou igual ao último envio não passa pelo WebP. Formato: `terrain-preview` com `{ "x:y": { r: [x, y, w, h], d: base64 | "" } }`; `{}` limpa. O cliente preenche `r` com o fundo escuro e desenha a imagem esticada (`drawImage(img, x, y, w, h)`); a máscara confirmada continua cobrindo o restante. Ao soltar, a reconstrução entrega os blocos em `step = 1`. Falha da prévia só descarta a atualização (`campaign.vision.light-failed` em `warn`).
+No arraste de um grupo (DND-122), os membros ocultos ficam em `perspective.carried`, que só existe no servidor. Uma luz oculta com condutor visível segue por `lead`; sem condutor visível, vai em `sources`. Fonte apagada, sem intensidade ou de ficha ausente não existe para o jogador e não gera mensagem (`litLamp`).
 
 ### Medições
 
-`loggerFor({ module: "campaign-vision", campaignId })` em `info`, sem coordenadas, chaves de bloco nem conteúdo: `campaign.vision.light` a cada prévia entregue (`rasterMs`, `encodeMs`, `queueMs`, `sendMs`, `tiles`, `bytes`, `step`, `pixels`, `mode`) e `campaign.vision.rebuild` a cada reconstrução (`totalMs`, `perspectiveMs`, `objects`, `rasterMs`, `encodeMs`, `queueMs`, `sendMs`, `tiles`, `rendered`, `cached`, `bytes`, `mode`). `mode: "process"` em produção indica que o worker não subiu.
+`loggerFor({ module: "campaign-vision", campaignId })` registra `campaign.vision.rebuild` em `info` a cada reconstrução, sem coordenadas nem conteúdo: `totalMs`, `perspectiveMs`, `objects`, `sendMs` e `bytes`. O servidor não rasteriza nem comprime imagens de luz. O pool de workers e as variáveis `VISION_POOL_SIZE` e `VISION_TASK_TIMEOUT_MS` deixaram de existir.
 
-Os testes usam o replica set descartável em `tests/backend/campaigns`, e happy-dom em `tests/frontend/campaigns`. Para a prévia e os limites medidos, consulte [validação](../../docs/campaigns/validacao-dnd-96.md) e o protocolo de [fluidez do jogador](../../docs/campaigns/validacao-dnd-118.md).
+Os testes usam o replica set descartável em `tests/backend/campaigns`, e happy-dom em `tests/frontend/campaigns`. O protocolo de conferência no navegador está em [validação da DND-152](../../docs/campaigns/validacao-dnd-152.md).

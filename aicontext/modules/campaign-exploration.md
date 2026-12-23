@@ -6,7 +6,7 @@
 
 - `server/exploration.ts` usa `campaign_scene_explorations` por campanha, cena, asset e vínculo. O valor reservado `shared` representa o grupo. A troca de modo seleciona outro histórico. A publicação da mesma imagem conserva o anterior; uma cópia de cena ganha identidade própria. Saída, remoção e exclusão de cena limpam os documentos e seus fragmentos na transação.
 - `campaign_scene_exploration_tiles` contém duas máscaras por origem de 256 × 256 pixels da imagem, compactadas com DEFLATE. A borda parcial mantém o passo de 256. Só a união que acrescenta pixels ou uma remoção efetiva grava a parte. O reinício elimina as partes e avança a geração.
-- `explore` usa a percepção dos jogadores, inclusive desconectados, após alteração oficial. `exploreActive` atende publicação e mudanças de vínculo ou controle. Leituras, gestos, prévias luminosas e observação do mestre nunca gravam. Não chame descoberta a partir da montagem de quadros.
+- `explore` usa a percepção dos jogadores, inclusive desconectados, após alteração oficial. `exploreActive` atende publicação e mudanças de vínculo ou controle. Leituras, gestos, percepção provisória do arraste e observação do mestre nunca gravam. Não chame descoberta a partir da montagem de quadros.
 - `exploration` aceita `reveal`, `hide` e `reset`. O navegador envia geometria em coordenadas de imagem. O servidor valida papel, versão da publicação e do acesso, carimbo de barreiras, revisão e alvo. O UUID identifica a operação na mesma transação da campanha. Ocultar remove ambas as máscaras da região; uma posição confirmada posterior pode redescobri-la. O reinício é irreversível e exige confirmação na interface.
 
 ## Entrega privada

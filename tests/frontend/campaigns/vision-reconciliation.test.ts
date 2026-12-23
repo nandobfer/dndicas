@@ -21,3 +21,9 @@ it("descarta lotes incompletos, antigos e duplicados, inclusive após mudança s
     expect(a.append(next[0])).toBeUndefined()
     expect(latestBoard(board, { ...board, sequence: 5, vision: { shared: true, empty: false } })).toBe(board)
 })
+it("uma resposta HTTP da mesma revisão não apaga as paredes e luzes recebidas da sala", () => {
+    const room = { ...board, vision: { ...board.vision, live: true as const, walls: [] } }
+    expect(latestBoard(room, { ...board })).toBe(room)
+    const later = { ...board, revision: 5, sequence: 8 }
+    expect(latestBoard(room, later)).toBe(later)
+})

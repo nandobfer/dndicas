@@ -16,7 +16,9 @@ const vision=process.argv.includes('--vision')
 const battlemaps = process.argv.includes('--battlemaps') && require('./table-battlemaps.cjs')
 // --windows: cada janela e painel da mesa, como mestre e jogador, com medidas de layout.
 const windows = process.argv.includes("--windows") && require("./table-windows.cjs")
-const barriers = process.argv.includes("--barriers")||vision||!!battlemaps||!!windows||process.argv.includes('--floors')
+// --player-light: luz e visão no navegador do jogador durante o arraste, medidas no próprio Canvas.
+const light = process.argv.includes("--player-light") && require("./table-player-light.cjs")
+const barriers = process.argv.includes("--barriers")||!!light||vision||!!battlemaps||!!windows||process.argv.includes('--floors')
 const media = process.argv.includes("--media")||!!windows
 const sound = process.argv.includes("--sound") && require("./table-sound.cjs")
 // --touch: mestre no desktop, jogador no celular e jogadora no tablet, com toques reais do Chromium.
@@ -25,7 +27,7 @@ const touch = windows || (process.argv.includes("--touch") && require("./table-t
 const floors = process.argv.includes("--floors") && require("./table-floors.cjs")
 const editor = floors || touch || sound || media || process.argv.includes("--editor") || dice || combat || checks || barriers
 const live = editor || process.argv.includes("--realtime") ? require("./realtime.cjs") : null
-const out = floors?'docs/campaigns/dnd-107':windows?'docs/campaigns/dnd-148':touch?'docs/campaigns/dnd-106':sound?'docs/campaigns/dnd-105':checks?'docs/campaigns/dnd-104':battlemaps?'docs/campaigns/dnd-99':vision?'docs/campaigns/dnd-96':barriers ? 'docs/campaigns/dnd-95' : combat ? 'docs/campaigns/dnd-92' : dice ? process.env.DICE_OUT || 'docs/campaigns/dnd-91/revisao-visual' : editor
+const out = light?'docs/campaigns/dnd-152':floors?'docs/campaigns/dnd-107':windows?'docs/campaigns/dnd-148':touch?'docs/campaigns/dnd-106':sound?'docs/campaigns/dnd-105':checks?'docs/campaigns/dnd-104':battlemaps?'docs/campaigns/dnd-99':vision?'docs/campaigns/dnd-96':barriers ? 'docs/campaigns/dnd-95' : combat ? 'docs/campaigns/dnd-92' : dice ? process.env.DICE_OUT || 'docs/campaigns/dnd-91/revisao-visual' : editor
     ? "docs/campaigns/dnd-109"
     : live
       ? "docs/campaigns/dnd-110"
@@ -80,6 +82,7 @@ const lab = {
             if (sound) await sound.seed(app)
             if (floors) floors.seed(app, id)
             if (media && !windows) await app.Characters.updateOne({campaignId:id}, {$set:{'sheet.slug':'lia','sheet.userId':'p'}})
+            if (light) await light.seed(app, id)
             if (vision) await (await import("./table-vision.cjs")).seed(app, id)
             for (const m of members) m.id = String((await app.MemberModel.findOne({ campaignId: id, userId: m.userId }))._id)
         }
@@ -327,7 +330,7 @@ async function main() {
                         { width: 1920, height: 1080 },
                         { width: 980, height: 720 },
                     ][i],
-                    ...touch?.contexts?.[i],
+                    ...(touch || light)?.contexts?.[i],
                 })
                 const p = await context.newPage()
                 await p.context().addCookies([{ name: "account", value, url: local.origin }])

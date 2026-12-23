@@ -1,0 +1,84 @@
+{
+  "modo": {
+    "celular": false,
+    "densa": false,
+    "video": false,
+    "atraso150": true
+  },
+  "erros": [],
+  "fluidez": {
+    "quem arrasta (ms)": {
+      "n": 178,
+      "p50": 25,
+      "p95": 38.8,
+      "max": 65.2
+    },
+    "quem observa (ms)": {
+      "n": 190,
+      "p50": 19.6,
+      "p95": 73.6,
+      "max": 98.8
+    }
+  },
+  "arraste": {
+    "luz longe do token, quem arrasta (px)": {
+      "n": 177,
+      "p50": 3.9,
+      "p95": 8.8,
+      "max": 8.9
+    },
+    "luz longe do token, quem observa (px)": {
+      "n": 235,
+      "p50": 2.8,
+      "p95": 10.1,
+      "max": 10.3
+    },
+    "token longe do ponteiro (px)": {
+      "n": 177,
+      "p50": 0,
+      "p95": 20,
+      "max": 25.2
+    },
+    "salto por quadro, quem observa (px)": {
+      "n": 234,
+      "p50": 0,
+      "p95": 5.6,
+      "max": 20
+    }
+  },
+  "parede": {
+    "x máximo do token, com a parede em 800": [
+      750,
+      750
+    ],
+    "x ao contornar": [
+      945,
+      945
+    ]
+  },
+  "volta à posição antiga (px)": [
+    0,
+    0
+  ],
+  "luz oculta do grupo, arraste do mestre (px)": {
+    "n": 156,
+    "p50": 0.8,
+    "p95": 1.7,
+    "max": 1.9
+  },
+  "luz oculta do grupo, arraste do jogador (px)": {
+    "n": 189,
+    "p50": 0.8,
+    "p95": 1.7,
+    "max": 1.7
+  },
+  "tocha oculta solta (x)": {
+    "livre": 477,
+    "encaixada": 454,
+    "gravação (ms)": 151
+  },
+  "NPC aparece após chegar (ms)": 21,
+  "porta aberta no arraste: NPC aparece em (ms)": 315,
+  "porta fechada no arraste: NPC some em (ms)": 347,
+  "falhas": []
+}
