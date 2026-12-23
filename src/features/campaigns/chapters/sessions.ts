@@ -131,6 +131,47 @@ export function moveSession(sessions: readonly SessionDraft[], id: string, index
     return next
 }
 
+/**
+ * As sessões com o que existe agora: sai o que o mestre recusou, e o que entrou depois vai para junto da unidade anterior. Uma
+ * sessão que ficou vazia não aparece.
+ */
+export function fitSessions(sessions: readonly SessionDraft[], ordered: readonly SessionUnit[]): SessionDraft[] {
+    const alive = new Set(ordered.map((unit) => unit.id))
+    const seen = new Set<string>()
+    const out = sessions.map((session) => ({ ...session, covers: session.covers.filter((id) => alive.has(id) && !seen.has(id) && seen.add(id)) })).filter((session) => session.covers.length)
+    if (!out.length) return []
+    ordered.forEach((unit, i) => {
+        if (seen.has(unit.id)) return
+        seen.add(unit.id)
+        const before = ordered[i - 1]?.id
+        const holder = out.find((session) => before && session.covers.includes(before))
+        if (holder) holder.covers.splice(holder.covers.indexOf(before!) + 1, 0, unit.id)
+        else out[0]!.covers.unshift(unit.id)
+    })
+    return out
+}
+
+/**
+ * Dá identidade a uma divisão. Uma sessão que já existe continua sendo ela: fica com o grupo que mais tem do que era dela, para que
+ * o conteúdo criado à mão, os caminhos e as dependências não se percam.
+ */
+export function draftSessions(groups: readonly (readonly string[])[], existing: readonly SessionDraft[], known: readonly SessionDraft[], units: ReadonlyMap<string, SessionUnit>, newId: () => string): SessionDraft[] {
+    const free = [...existing]
+    const take = (session: SessionDraft | undefined) => (session ? free.splice(free.indexOf(session), 1)[0] : undefined)
+    const matches = groups.map((covers) => {
+        const shared = (session: SessionDraft) => session.covers.filter((id) => covers.includes(id)).length
+        const best = free.reduce<SessionDraft | undefined>((a, b) => (shared(b) > (a ? shared(a) : 0) ? b : a), undefined)
+        return take(best)
+    })
+    return groups.map((covers, i) => {
+        const match = matches[i] ?? take(free[0])
+        const named = known.find((session) => session.covers.join() === covers.join())
+        const titles = covers.flatMap((id) => units.get(id)?.title || [])
+        const { title, summary } = named ?? { title: titles[0] ?? `Sessão ${i + 1}`, summary: titles.length > 1 ? `${titles.join(". ")}.` : "" }
+        return { id: match?.id ?? newId(), title: title.slice(0, PLAN_LIMITS.title), summary: summary.slice(0, PLAN_LIMITS.text), covers: [...covers] }
+    })
+}
+
 /* ------------------------------------------------------------------ no plano aplicado */
 
 type Content = Pick<PlanContent, "nodes" | "currentNodeId">
@@ -139,6 +180,25 @@ export function isLived(content: Content, id: string): boolean {
     return planTree(content)
         .subtreeOf(id)
         .some((node) => Boolean(node.entryId) || node.id === content.currentNodeId)
+}
+
+/**
+ * O que a preparação não pode mudar de lugar nem reescrever: o que aconteceu, o que está dentro de uma sessão em andamento ou já
+ * jogada, e o que o mestre pôs numa sessão criada por ele.
+ */
+export function heldUnits(content: PlanContent, chapterId: string): Set<string> {
+    const tree = planTree(content)
+    const held = new Set<string>()
+    for (const child of tree.childrenOf(chapterId)) {
+        const lived = isLived(content, child.id)
+        if (!lived && !(child.kind === "session" && !child.session)) {
+            for (const node of tree.subtreeOf(child.id)) if (node.kind === "milestone" && isLived(content, node.id)) held.add(node.id)
+            continue
+        }
+        for (const node of tree.subtreeOf(child.id)) held.add(node.id)
+        for (const cover of child.session?.covers ?? []) held.add(cover.id)
+    }
+    return held
 }
 
 export interface PlanUnit {
@@ -194,6 +254,11 @@ export function mergeCommands(content: PlanContent, id: string): PlanCommand[] {
     const second = siblings.slice(siblings.indexOf(first) + 1).find((node) => node.kind === "session")
     if (!second) throw wrong("Não há uma sessão seguinte para unir.")
     openSession(content, second.id)
+    return absorbCommands(content, first, second)
+}
+
+/** `first` passa a ser também `second`, que sai do plano. */
+export function absorbCommands(content: PlanContent, first: PlanNode, second: PlanNode): PlanCommand[] {
     const tree = planTree(content)
     const inside = new Set([...tree.subtreeOf(first.id), ...tree.subtreeOf(second.id)].map((node) => node.id))
     const around = new Set(tree.ancestorsOf(first.id).map((node) => node.id))

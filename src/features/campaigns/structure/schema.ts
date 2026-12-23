@@ -80,6 +80,9 @@ export type AiSegment = z.infer<typeof segment>
 const segments = optional(segment, L.segments)
 const level = z.number().int().min(1).max(L.level).nullish().catch(null)
 
+/** As mesmas peças para as respostas da preparação de capítulos (DND-129). */
+export const aiShape = { word, name, prose, list, optional, codes, segment, segments }
+
 export const FACT_KINDS = ["npc", "faction", "location", "item", "quest", "event", "theme", "other"] as const
 export const readOutput = z.object({
     facts: list(z.object({ kind: z.enum(FACT_KINDS).catch("other"), name: word(L.title).nullish().transform((value) => value ?? ""), text: word(500).refine(Boolean), passage: z.string(), quote: word(L.quote) }), 80),
