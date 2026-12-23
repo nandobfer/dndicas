@@ -35,6 +35,7 @@ import { initialFrame } from "../../tokens/schema"
 import { TokenFramingEditor } from "../tokens/TokenFramingEditor"
 import { ImageGenerationDialog, stages } from "./ImageGenerationDialog"
 import type { Destination } from "./ImageSourcePicker"
+import { ImageExposure } from "../preparation/scene-prep/ImageExposure"
 import { MediaShareDialog } from "./MediaShareDialog"
 import { MediaViewer } from "./MediaViewer"
 import { usePreparation } from "../../hooks/usePreparation"
@@ -423,6 +424,18 @@ export default function CampaignMediaLibrary({ campaign, destination, close, pla
                                         <Maximize2 />
                                         Ampliar
                                     </Button>
+                                )}
+                                {!destination && owner && !shared && selected.mime.startsWith("image/") && (
+                                    <ImageExposure
+                                        key={selected.id}
+                                        campaignId={campaign.id}
+                                        item={selected}
+                                        disabled={!active}
+                                        onSaved={(exposure) => {
+                                            select({ ...selected, exposure })
+                                            list.reload()
+                                        }}
+                                    />
                                 )}
                             </div>
                             {active && (

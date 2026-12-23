@@ -101,6 +101,8 @@ promete ser completa. Só versões atuais são comparadas, e ler o que faltava r
 - Posição na URL: `material`, `versao`, `local` e `termo` (`world/links.ts`). Abrir algo cria passo no histórico; virar a página, não.
 - `viewer/PdfPage.tsx` abre o PDF por trechos e marca o que foi citado sobre a página original.
 
+- **Recortar**, no visor, leva a página para o [lugar de uma cena](campaign-scene-prep.md) (DND-136).
+
 ## Testes
 
 `tests/backend/campaigns/materials/` (`server.test.ts`, `rules.test.ts`), `tests/backend/lib/safe-fetch.test.ts` e

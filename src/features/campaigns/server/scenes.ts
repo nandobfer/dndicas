@@ -13,11 +13,12 @@ import { CAMPAIGNS_PLAY_PERMISSION } from "../constants"
 import { Scenes, SceneOperations } from "../models/scenes"
 import { Barriers } from "../models/barriers"
 import { Maps, MapVersions, MapAssets } from "../models/maps"
-import { objectId, sceneInput, type Scene } from "../scenes/schema"
+import { objectId, sceneInput, type Scene, type SceneInput } from "../scenes/schema"
 import { floorsOf } from "./floors/access"
 import { detachScene } from "./floors/places"
 import { FloorSeats, Places, Transitions } from "../models/floors"
 import { missing, requireCampaignOwner, requireReadingOwner } from "./access"
+import { requireExposed } from "./exposure"
 import { snapshot, videoOf } from "./maps"
 import { privateHeaders } from "./table"
 import { notifyScenes } from "./table-realtime"
@@ -79,6 +80,7 @@ async function library(campaignId: string, actor: string, target?: string) {
                     grid: r.grid,
                     width: asset.width,
                     height: asset.height,
+                    exposure: asset.exposure ?? null,
                     image: base + "/image",
                     thumbnail: base + "/thumbnail",
                     ...videoOf(asset, base + "/video"),
@@ -187,6 +189,36 @@ export const sceneRoute = withRoute<{ id: string }>(async ({ req, params }) => {
     const editing = action === "create" || action === "edit"
     const input = editing ? sceneInput.safeParse(await req.json().catch(() => null)).data : undefined
     if (editing && !input) throw invalid()
+    const confirmed = req.headers.get("X-Confirm-Exposure") === "true"
+    const publication = req.headers.get("X-Publication")
+    const result = await runSceneCommand({ campaignId, actor, realUserId, action, target, revision, expected, input, operation, confirmed, publication })
+    return ok(
+        { id: result.id, revision: result.revision, version: result.version },
+        {
+            status: result.changed && ["create", "duplicate"].includes(action) ? 201 : 200,
+            headers: { ...privateHeaders, "X-Revision": String(result.revision) },
+        },
+    )
+})
+
+export interface SceneCommand {
+    campaignId: string
+    actor: string
+    realUserId?: string
+    action: string
+    target?: string
+    revision: number
+    expected: string | null
+    input?: SceneInput
+    operation: string
+    /** O mestre confirmou que os jogadores podem ver um mapa marcado como "Só mestre" (DND-136). */
+    confirmed?: boolean
+    /** Andares, versões e marcas que a tela mostrou ao pedir a confirmação. Sem isso, `confirmed` não vale. */
+    publication?: string | null
+}
+/** Comando de uma cena, uma vez por `operation`. Usado pela rota e pela preparação do lugar (DND-136). */
+export async function runSceneCommand({ campaignId, actor, realUserId, action, target, revision, expected, input, operation, confirmed, publication: seen }: SceneCommand) {
+    const editing = action === "create" || action === "edit"
     const command = JSON.stringify([actor, realUserId, action, target, revision, expected, input])
     const result = await mongoose.connection.transaction(async (session) => {
         const campaign = await requireCampaignOwner(campaignId, actor, session)
@@ -283,6 +315,7 @@ export const sceneRoute = withRoute<{ id: string }>(async ({ req, params }) => {
                     const grid = await calibrated(campaignId, row.mapId, row.mapVersionId, false, session)
                     floors.push({ ...publication({ ...row.toObject(), grid: row.grid ?? grid }, sceneId), label: name, elevation, skipped: 0 })
                 }
+            if (action === "activate") await requireExposed(campaignId, floors.length ? floors : [{ sceneId: id, mapVersionId: scene.mapVersionId }], { confirmed, publication: seen }, session)
             campaign.set("table", {
                 version,
                 publishedAt: new Date(),
@@ -334,12 +367,6 @@ export const sceneRoute = withRoute<{ id: string }>(async ({ req, params }) => {
         })
         await notifyScenes(campaignId, actor, result.publish ? result.version : undefined)
     }
-    return ok(
-        { id: result.id, revision: result.revision, version: result.version },
-        {
-            status: created ? 201 : 200,
-            headers: { ...privateHeaders, "X-Revision": String(result.revision) },
-        },
-    )
-})
+    return result
+}
 import { retire } from "./table-history"

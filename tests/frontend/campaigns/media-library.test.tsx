@@ -1,6 +1,7 @@
 /** @vitest-environment happy-dom */
 import { afterEach, beforeEach, expect, it, vi } from "vitest"
-import { act, fireEvent, screen, waitFor, render, cleanup, within } from "@testing-library/react"
+import { act, fireEvent, screen, waitFor, cleanup, within } from "@testing-library/react"
+import { renderWithQueryClient as render } from "../test-utils"
 import type { Campaign, CampaignMember } from "@/features/campaigns/types"
 import Library from "@/features/campaigns/components/media/CampaignMediaLibrary"
 import { ImageSourcePicker } from "@/features/campaigns/components/media/ImageSourcePicker"

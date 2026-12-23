@@ -28,6 +28,7 @@ const me = { id: "m1", userId: "u-ana", role: "owner" as const, name: "Ana", pri
 const campaign = { id: "c1", me, members: [me], name: "Brumas", ownerName: "Ana", system: "dnd", description: "", accessVersion: 1, status: "active", updatedAt: "", coverUrl: null } as Campaign
 const S = P("Descida")
 const path = `/campaigns/c1/session-prep/${S}`
+const places = `/campaigns/c1/scene-prep/sessions/${S}`
 
 const block = (name: string, scene: string | null, order: number, content: PrepContent, over: Partial<PrepBlockDto> = {}): PrepBlockDto => ({ id: P(name), sceneId: scene && P(scene), order, content, trace: [], alerts: [], edited: false, locked: false, suggestion: null, revision: 2, ...over })
 const text = (kind: "aloud" | "development" | "notes" | "recap" | "ending", value: string): PrepContent => ({ kind, title: "", text: value })
@@ -97,6 +98,7 @@ beforeEach(() => {
     http.get.mockImplementation(async (url: string) => {
         if (url === "/campaigns/c1/session-prep") return ok(list)
         if (url === path) return ok(detail)
+        if (url === places) return ok({ campaignId: "c1", canEdit: true, ai: { available: true, reason: null }, places: [] })
         if (url === `${path}/versions`) return ok([{ version: 4, kind: "auto", name: "", createdAt: "2026-12-20T09:00:00Z", scenes: 2, blocks: 3 }])
         if (url === `${path}/versions/4`) return ok({ version: 4, kind: "auto", name: "", createdAt: "2026-12-20T09:00:00Z", scenes: 2, blocks: 3, entries: [], catalog: {}, images: [], catalogImages: {}, script: { scenes: detail.scenes, blocks: [block("runas", "Portão", 0, text("aloud", "Runas apagadas."))] } })
         return ok({ items: [], more: false })
@@ -247,6 +249,22 @@ describe("Sessões — o roteiro", () => {
         fireEvent.click(screen.getByRole("button", { name: "Apoio" }))
         fireEvent.click(await screen.findByRole("button", { name: "Criar ficha de Irmã Vela" }))
         await waitFor(() => expect(sent("records")[0]?.body).toEqual({ items: [{ blockId: P("vela"), rowId: null }] }))
+    })
+
+    it("se os lugares não carregam, o roteiro continua e oferece tentar de novo", async () => {
+        const answer = http.get.getMockImplementation()!
+        let down = true
+        http.get.mockImplementation(async (url: string) => {
+            if (url === places && down) throw new Error("fora do ar")
+            return answer(url)
+        })
+        await openScript()
+        const retry = await screen.findByRole("button", { name: /Lugares não carregaram/ })
+        expect(screen.getAllByTestId("script-scene")).toHaveLength(2)
+        down = false
+        fireEvent.click(retry)
+        expect(await screen.findByRole("button", { name: "Lugares" })).toBeTruthy()
+        expect(screen.queryByRole("button", { name: /Lugares não carregaram/ })).toBeNull()
     })
 
     it("o texto não salvo continua ao ir à lista e voltar, e salvar manda a revisão vista", async () => {

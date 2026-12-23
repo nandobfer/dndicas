@@ -1,4 +1,4 @@
-import { useContext, useEffect, useMemo, useState } from "react"
+import { useContext, useEffect, useMemo, useRef, useState } from "react"
 import { AnimatePresence, MotionConfig, motion } from "framer-motion"
 import { CheckCircle2, Loader2 } from "lucide-react"
 import { Button } from "@/components/ui/opex/button"
@@ -41,15 +41,21 @@ const initial: Setup = { name: "", description: "", columns: 40, rows: 30, unit:
 export default function BattlemapWindow({
     campaign,
     source,
+    seed,
+    onSaved,
     close,
 }: {
     campaign: Campaign
     source?: { mapId: string; versionId: string; sceneId?: string }
+    /** Nome e descrição da cena que pediu o mapa (DND-136). */
+    seed?: { name: string; description: string }
+    /** O mapa foi salvo na biblioteca enquanto a janela estava aberta. */
+    onSaved?: (map: { mapId: string; versionId: string; name: string }) => void
     close: () => void
 }) {
     const w = useCampaignBattlemaps(campaign),
         { ask, dialog } = useBattlemapConfirm(),
-        [settings, update] = useState(initial),
+        [settings, update] = useState<Setup>(() => ({ ...initial, ...(seed && { name: seed.name, description: seed.description.slice(0, 4000) }) })),
         [view, setView] = useState<{ step: StepId; at: StepId }>(),
         [last, shown] = useState<string>(),
         [candidateState, see] = useState<CandidateState>("loading"),
@@ -71,6 +77,17 @@ export default function BattlemapWindow({
     const acceptedSignature = d?.accepted ? JSON.stringify(d.accepted) : ""
     // eslint-disable-next-line react-hooks/exhaustive-deps
     const acceptedRevision = useMemo(() => d?.revision ?? 0, [d?.id, acceptedSignature])
+    // Só o que foi salvo com a janela aberta: retomar um rascunho antigo não avisa ninguém.
+    const before = useRef<{ id: string; saved?: number }>(undefined)
+    const { id: draftId, saved: savedAs, mapId, versionId } = w.draft ?? {}
+    const savedName = w.draft?.settings.name ?? ""
+    useEffect(() => {
+        if (!draftId) return
+        const last = before.current
+        before.current = { id: draftId, saved: savedAs }
+        if (last?.id === draftId && savedAs !== undefined && savedAs !== last.saved && mapId && versionId) onSaved?.({ mapId, versionId, name: savedName })
+        // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, [draftId, savedAs])
     if (w.forbidden)
         return (
             <PreparationWindow title="Acesso encerrado" close={close}>

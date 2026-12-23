@@ -9,6 +9,7 @@ import { JOURNAL_LIMITS, type JournalEntryKind } from "../../journal/constants"
 import { JournalEntries, type JournalEntryContent, type JournalEntryDoc, type JournalPublication } from "../../models/journal"
 import { Characters, Npcs } from "../../models/preparation"
 import { cleanup } from "../covers"
+import { requireSharedImages } from "../exposure"
 import { approvedDraft, sharedInCopy } from "./approval"
 import { maskLabels, publicAttachments, publicText, sealedOf, secretNames } from "./blocks"
 import { bodyIndex, targetSecrets } from "./dto"
@@ -127,7 +128,12 @@ export async function nextPublication(campaignId: string, before: Before | null,
     const held: PublicCopy = { publication: was, dirty: true, audience: { kind: "owner" }, dropped: null }
     const source = pending ? await approvedDraft(campaignId, was!, before!.draft, review, session).catch(unlessRefused) : next.draft
     if (!source) return held
-    const content = pending ? await publicContent(campaignId, source, session).catch(unlessRefused) : await publicContent(campaignId, source, session)
+    const readable = async () => {
+        const content = await publicContent(campaignId, source, session)
+        await requireSharedImages(campaignId, content.images, was && sameReaders(before!.visibility, next.visibility) ? was.images : [], session)
+        return content
+    }
+    const content = pending ? await readable().catch(unlessRefused) : await readable()
     // O limite vale para o que os jogadores leem, já sem o que é só do mestre.
     if (!content || (pending && content.body.length > JOURNAL_LIMITS.body)) return held
     const subject = was && review ? knownSubject(was.subject, next.draft) : was && keepSubject ? was.subject : await subjectCopy(campaignId, next.draft, was?.subject, session)

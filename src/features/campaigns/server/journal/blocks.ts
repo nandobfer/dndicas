@@ -8,6 +8,7 @@ import { missing } from "../access"
 import { bodyIndex, targetSecrets } from "./dto"
 import { conflict, entryChanged, entryResult, ownerTransaction } from "./entries"
 import { rewriteJournalLinks, unlinkLabels } from "./markdown"
+import { requireSharedImages } from "../exposure"
 import { nextPublication } from "./publication"
 import type { JournalAudience } from "./realtime"
 import { isPending, publicOf } from "./visibility"
@@ -71,6 +72,7 @@ export async function changeBlock(campaignId: string, userId: string, entryId: s
             const body = maskLabels(visible, await targetSecrets(viewer.campaignId, visible, session))
             const attachments = publicAttachments(publication.sealed.attachments, sealedBody, visible)
             const { search, refs, images } = bodyIndex({ ...publication, body, attachments })
+            await requireSharedImages(viewer.campaignId, images, publication.images, session)
             Object.assign(set, { "publication.body": body, "publication.search": search, "publication.refs": refs, "publication.images": images, "publication.attachments": attachments, "publication.sealed": { ...publication.sealed, body: sealedBody } })
             audience = { kind: "visibility", before: doc.visibility, after: doc.visibility }
         } else if (publication && !pending && draftBody !== null) {

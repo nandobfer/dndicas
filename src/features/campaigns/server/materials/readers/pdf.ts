@@ -132,15 +132,17 @@ export class PdfReader {
         return { cover, paths }
     }
 
-    /** Página desenhada, em PNG. */
-    async render(n: number): Promise<Uint8Array> {
+    /** Página, ou só um trecho dela, desenhada em PNG. */
+    async render(n: number, area = { x: 0, y: 0, w: 1, h: 1 }, side = RENDER_SIZE): Promise<Uint8Array> {
         const page = await this.doc.getPage(n)
         try {
             const natural = page.getViewport({ scale: 1 })
-            const viewport = page.getViewport({ scale: Math.min(4, RENDER_SIZE / Math.max(natural.width, natural.height)) })
+            const [width, height] = [natural.width * area.w, natural.height * area.h]
+            const scale = Math.min(side > RENDER_SIZE ? 12 : 4, side / Math.max(width, height))
+            const viewport = page.getViewport({ scale, offsetX: -area.x * natural.width * scale, offsetY: -area.y * natural.height * scale })
             type Drawn = { canvas: HTMLCanvasElement & { toBuffer(type: string): Buffer; width: number; height: number }; context: CanvasRenderingContext2D }
             const factory = this.doc.canvasFactory as { create(width: number, height: number): Drawn; destroy(drawn: Drawn): void }
-            const drawn = factory.create(Math.ceil(viewport.width), Math.ceil(viewport.height))
+            const drawn = factory.create(Math.ceil(width * scale), Math.ceil(height * scale))
             try {
                 drawn.context.fillStyle = "#fff"
                 drawn.context.fillRect(0, 0, drawn.canvas.width, drawn.canvas.height)

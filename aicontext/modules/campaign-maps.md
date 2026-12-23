@@ -48,3 +48,7 @@ Os DTOs retornam `versionId` explicitamente. No PATCH, enviar somente `name` man
 `MapEditorWindow` carrega sob demanda. Rascunho, histórico e câmera ficam acima do GlassWindow, que desmonta ao minimizar. `maps/interaction.ts` controla captura, pinça, zoom, resize e descarte. O Canvas desenha sob demanda. `maps/renderer.ts`: fundo → imagem → grade → `objects`, `tokens`, `vision`, `tools`, `selection` (registro retorna função de remoção; contexto em coordenadas mundiais) → seleção e guias em tela. Dados 3D usam `data-map-overlay="dice"` separado, sob os controles React. Sem dependência de PixiJS no editor.
 
 [Comparação e reprodução](../../docs/campaigns/benchmark-dnd-86.md). Testes de mapas em `tests/{backend,frontend}/campaigns/`; MongoMemoryReplSet isolado, storage e Pusher simulados.
+
+## Imagem corrigida e quem pode ver (DND-136)
+
+**Corrigir imagem**, no menu do mapa, recorta, gira ou cobre áreas e cria uma versão nova. Só cobrir mantém a grade e as paredes; recorte ou giro pede nova calibração. O arquivo guarda `exposure`; publicar um mapa "Só mestre" pede confirmação (`server/exposure.ts`). [Regras](campaign-scene-prep.md).

@@ -1,4 +1,5 @@
 import { z } from "zod"
+import type { Exposure } from "../scene-prep/constants"
 export const maxBytes = 32 * 1024 * 1024
 /** Limites do mapa em vídeo. */
 export const VIDEO_LIMITS = { bytes: 100 * 1024 * 1024, side: 4096, fps: 60, ms: 5 * 60_000 } as const
@@ -51,6 +52,8 @@ export type MapItem = Dimensions & {
     video?: MapVideo
     grid: Grid
     calibrated: boolean
+    /** Nulo: ninguém conferiu se a imagem pode ir aos jogadores (DND-136). */
+    exposure?: Exposure | null
     updatedAt: string
     status: "active" | "archived"
 }

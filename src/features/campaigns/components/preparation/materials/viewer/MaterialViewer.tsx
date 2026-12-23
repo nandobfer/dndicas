@@ -1,7 +1,7 @@
 "use client"
 
 import { useEffect, useMemo, useRef, useState } from "react"
-import { ArrowLeft, ChevronLeft, ChevronRight, Copy, History, Link2, Minus, MoreHorizontal, Plus, Trash2, TriangleAlert } from "lucide-react"
+import { ArrowLeft, ChevronLeft, ChevronRight, Copy, Crop, History, Link2, Minus, MoreHorizontal, Plus, Trash2, TriangleAlert } from "lucide-react"
 import { toast } from "sonner"
 import { Button } from "@/components/ui/opex/button"
 import { ConfirmDialog } from "@/components/ui/opex/confirm-dialog"
@@ -18,7 +18,9 @@ import { ARCHIVE_REFUSALS, MARK_TYPE_LABELS, MATERIAL_CATEGORY_LABELS, MATERIAL_
 import { formatPlace, parsePlace, type MaterialPlace } from "../../../../materials/references"
 import type { MarkDto, MaterialDetailDto, MaterialRef, PartDto, VersionDetailDto } from "../../../../materials/types"
 import { preparationHref } from "../../../../world/links"
+import type { Campaign } from "../../../../types"
 import type { PreparationNavigation } from "../../preparation-navigation"
+import { CropForScene } from "../../scene-prep/CropForScene"
 import { MaterialMenu, VersionStatus, type MaterialHandlers } from "../MaterialCard"
 import { HitButton } from "../MaterialSearchResults"
 import { PartSkeleton, ViewerSkeleton } from "../MaterialsSkeletons"
@@ -29,7 +31,8 @@ import { PdfPage, usePdf } from "./PdfPage"
 const LISTED = 200
 
 /** O material aberto numa versão e num lugar (página, seção, linha ou instante). A versão citada nunca é trocada em silêncio. */
-export function MaterialViewer({ campaignId, id, navigation, handlers, actions }: { campaignId: string; id: string; navigation: PreparationNavigation; handlers: MaterialHandlers; actions: MaterialActions }) {
+export function MaterialViewer({ campaign, id, navigation, handlers, actions }: { campaign: Campaign; id: string; navigation: PreparationNavigation; handlers: MaterialHandlers; actions: MaterialActions }) {
+    const campaignId = campaign.id
     const { location, go } = navigation
     const detail = useMaterial(campaignId, id)
     const material = detail.isError && lostAccess(detail.error) ? undefined : detail.data
@@ -52,7 +55,7 @@ export function MaterialViewer({ campaignId, id, navigation, handlers, actions }
             {gone ? (
                 <EmptyState card size="sm" title="Material não encontrado" description="Ele ou esta versão pode ter sido excluído." />
             ) : material && opened && opened.version.version === number ? (
-                <Opened campaignId={campaignId} material={material} opened={opened} navigation={navigation} handlers={handlers} actions={actions} />
+                <Opened campaign={campaign} material={material} opened={opened} navigation={navigation} handlers={handlers} actions={actions} />
             ) : detail.isError || version.isError ? (
                 <ErrorState card size="sm" title="Não foi possível abrir o material." onRetry={() => void Promise.all([detail.refetch(), number === null ? undefined : version.refetch()])} isRetrying={detail.isFetching || version.isFetching} />
             ) : (
@@ -129,7 +132,9 @@ function Versions({ material, shown, editable, actions, onOpen }: { material: Ma
     )
 }
 
-function Opened({ campaignId, material, opened, navigation, handlers, actions }: { campaignId: string; material: MaterialDetailDto; opened: VersionDetailDto; navigation: PreparationNavigation; handlers: MaterialHandlers; actions: MaterialActions }) {
+function Opened({ campaign, material, opened, navigation, handlers, actions }: { campaign: Campaign; material: MaterialDetailDto; opened: VersionDetailDto; navigation: PreparationNavigation; handlers: MaterialHandlers; actions: MaterialActions }) {
+    const campaignId = campaign.id
+    const [cropping, crop] = useState<number | null>(null)
     const { location, go } = navigation
     const { version, currentVersion } = opened
     const place = useMemo(() => parsePlace(location.place), [location.place])
@@ -175,6 +180,11 @@ function Opened({ campaignId, material, opened, navigation, handlers, actions }:
                 </div>
                 <div className="flex flex-wrap gap-2">
                     <Versions material={material} shown={version.version} editable={handlers.editable} actions={actions} onOpen={(next) => go({ version: next, place: null })} />
+                    {handlers.editable && known && hasOriginalView(version.kind) && (
+                        <Button size="sm" variant="outline" onClick={() => crop(wanted)}>
+                            <Crop aria-hidden /> Recortar
+                        </Button>
+                    )}
                     <Button size="sm" variant="outline" onClick={() => void copy()}>
                         <Copy aria-hidden /> Copiar referência
                     </Button>
@@ -190,6 +200,7 @@ function Opened({ campaignId, material, opened, navigation, handlers, actions }:
                     />
                 </div>
             </header>
+            {cropping !== null && <CropForScene campaign={campaign} session={location.script} picked={{ source: { source: "material", id: material.id, version: version.version, page: cropping }, name: label ? `${material.title}, ${label}` : material.title, map: part?.visual?.map ?? true }} onClose={() => crop(null)} />}
             {old && (
                 <div role="status" className="flex flex-wrap items-center gap-3 rounded-xl border border-amber-400/25 bg-amber-500/10 p-3 text-sm text-amber-100">
                     <TriangleAlert className="size-4 shrink-0" aria-hidden />

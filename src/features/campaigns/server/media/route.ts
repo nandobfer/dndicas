@@ -26,7 +26,8 @@ export const mediaRoute = withRoute<{ id: string }>(async ({ req, params }) => {
         query = req.nextUrl.searchParams
     if (path.length > 3) throw missing()
     const operation = () => z.uuid().parse(req.headers.get("X-Operation")),
-        rev = Number(req.headers.get("If-Match"))
+        rev = Number(req.headers.get("If-Match")),
+        confirmed = req.headers.get("X-Confirm-Exposure") === "true"
     const body = () => req.json().catch(() => null)
     try {
         let result: unknown = null,
@@ -51,7 +52,7 @@ export const mediaRoute = withRoute<{ id: string }>(async ({ req, params }) => {
                         : null
             if (!kind) throw missing()
             action = kind
-            await share(a, id.parse(second), kind, await body(), rev, operation())
+            await share(a, id.parse(second), kind, await body(), rev, operation(), confirmed)
         } else if (!first) {
             if (!write) return reply(await list(a, query, false))
             if (method !== "POST") throw missing()
@@ -66,7 +67,7 @@ export const mediaRoute = withRoute<{ id: string }>(async ({ req, params }) => {
             }
             if (second === "shares" && method === "POST") {
                 action = "compartilhar"
-                await share(a, first, "create", await body(), rev, operation())
+                await share(a, first, "create", await body(), rev, operation(), confirmed)
             } else {
                 const kind =
                     second === "token-asset" && method === "POST"

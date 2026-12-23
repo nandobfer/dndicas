@@ -63,5 +63,9 @@ export async function register() {
         void import("@/features/campaigns/server/cast/recovery")
             .then(({ recoverCast }) => recoverCast())
             .catch((error: unknown) => logger.error({ reason: (error as Error)?.name }, "[boot] Falha ao retomar o preparo do elenco"))
+        // DND-136: lugares das cenas cuja preparação o reinício interrompeu.
+        void import("@/features/campaigns/server/scene-prep/recovery")
+            .then(({ recoverPlaces }) => recoverPlaces())
+            .catch((error: unknown) => logger.error({ reason: (error as Error)?.name }, "[boot] Falha ao retomar a preparação dos lugares"))
     }
 }
