@@ -3,7 +3,7 @@ import { Types } from "mongoose"
 import { DomainError } from "@/lib/api/route"
 import { logger } from "@/lib/logger"
 import { uploadFile, deleteFile, getFileObject } from "@/lib/storage/s3"
-import { MapAssets } from "../models/maps"
+import { MapAssets, type Asset } from "../models/maps"
 import { maxBytes } from "../maps/schema"
 export const UPLOAD_SECONDS = 3600
 const large = () => new DomainError(413, "O limite é 32 MiB, 8.192 px por lado e 32 megapixels.")
@@ -92,21 +92,29 @@ export async function sweepAssets(campaignId: string) {
     }).limit(5)
     for (const row of stale) await discardAsset(String(row._id))
 }
-export async function stageAsset(req: Request, campaignId: string, createdBy: string, operation: string) {
+/** `fixed`: identidade que a retomada repete; o mesmo pedido grava sempre no mesmo arquivo e nunca cria outro. */
+export async function stageAsset(req: Request, campaignId: string, createdBy: string, operation: string, fixed?: { _id: Types.ObjectId } & Pick<Asset, "origin">) {
+    if (fixed) {
+        const ready = await MapAssets.findOne({ _id: fixed._id, campaignId, state: "ready" })
+        if (ready) return ready
+    }
     const { bytes, thumbnail, info } = await decodeMap(req)
     await sweepAssets(campaignId)
-    const _id = new Types.ObjectId(),
+    const _id = fixed?._id ?? new Types.ObjectId(),
         prefix = `campaigns/${campaignId}/maps/${_id}`
-    const row = await MapAssets.create({
+    const data = {
         ...info,
-        _id,
         campaignId,
         createdBy,
         operation,
-        state: "pending",
+        state: "pending" as const,
         storageKey: `${prefix}/original`,
         thumbnailKey: `${prefix}/thumbnail`,
-    })
+        ...(fixed?.origin ? { origin: fixed.origin } : {}),
+    }
+    const row = fixed
+        ? (await MapAssets.findOneAndUpdate({ _id, state: { $ne: "ready" } }, { $set: data }, { upsert: true, returnDocument: "after" }))!
+        : await MapAssets.create({ _id, ...data })
     try {
         await uploadFile(row.storageKey, bytes, info.mimeType)
         await uploadFile(row.thumbnailKey, thumbnail, "image/webp")

@@ -1,5 +1,7 @@
 import { Schema, model, models, type Model } from "mongoose"
 import type { Grid, Dimensions, VideoType } from "../maps/schema"
+import type { Exposure } from "../scene-prep/constants"
+import type { ImageEdit, PlaceSource } from "../scene-prep/schema"
 type Entry = { campaignId: string; createdAt: Date; createdBy: string; operation: string }
 export type Resource = Entry & {
     name: string
@@ -23,6 +25,8 @@ export type AssetVideo = {
     until?: number
 }
 type Version = Entry & { mapId: string; assetId: string; version: number; grid: Grid; calibrated: boolean; command: string }
+/** De onde a imagem saiu (DND-136). `kept`: mesmo tamanho da versão de origem, então a grade e as paredes dela valem aqui. */
+export type ImageOrigin = { source: PlaceSource; edit: ImageEdit; kept?: string }
 export type Asset = Entry & { updatedAt: Date } & Dimensions & {
         storageKey: string
         thumbnailKey: string
@@ -30,6 +34,9 @@ export type Asset = Entry & { updatedAt: Date } & Dimensions & {
         size: number
         video?: AssetVideo
         state: "pending" | "ready" | "cleanup"
+        /** Quem pode ver a imagem, decidido pelo mestre. Ausente: ninguém conferiu. */
+        exposure?: Exposure
+        origin?: ImageOrigin
     }
 const shared = { campaignId: { type: String, required: true }, createdBy: String, operation: { type: String, required: true } }
 const maps = new Schema<Resource>(
@@ -41,7 +48,7 @@ const versions = new Schema<Version>(
     { timestamps: true, collection: "campaign_map_versions" },
 )
 const assets = new Schema<Asset>(
-    { ...shared, width: Number, height: Number, size: Number, mimeType: String, storageKey: String, thumbnailKey: String, video: Schema.Types.Mixed, state: String },
+    { ...shared, width: Number, height: Number, size: Number, mimeType: String, storageKey: String, thumbnailKey: String, video: Schema.Types.Mixed, state: String, exposure: String, origin: Schema.Types.Mixed },
     { timestamps: true, collection: "campaign_map_assets" },
 )
 maps.index({ campaignId: 1, status: 1, updatedAt: -1 })

@@ -25,7 +25,7 @@ export function createSession() {
         if (task.type === "open") return open(task)
         if (task.type === "read") return pdf ? pdf.read(task.from, task.to) : units.slice(task.from - 1, task.to)
         if (!pdf) throw new ReaderError("internal")
-        return pdf.render(task.page)
+        return pdf.render(task.page, task.area, task.side)
     }
     return { run, close: async () => void (await pdf?.close()) }
 }

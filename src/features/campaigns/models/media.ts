@@ -21,6 +21,9 @@ const assets = new Schema(
         origin: text,
         status: text,
         generationId: String,
+        /** Quem pode ver a imagem, decidido pelo mestre (DND-136). Ausente: ninguém conferiu. */
+        exposure: String,
+        derived: Schema.Types.Mixed,
     },
     { timestamps: true, collection: "campaign_media_assets" },
 )

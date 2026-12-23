@@ -44,15 +44,20 @@ export async function cleanFiles(campaignId: string) {
         await row.deleteOne()
     }
 }
-export async function store(a: Actor, req: Request, name: string, portrait: boolean, generationId?: string) {
+/** `fixed`: identidade que a retomada repete, para o mesmo pedido nunca virar duas imagens. */
+export async function store(a: Actor, req: Request, name: string, portrait: boolean, generationId?: string, fixed?: { _id: Types.ObjectId; derived?: unknown }) {
+    if (fixed && (await Assets.exists({ _id: fixed._id, campaignId: a.campaignId, status: "ready" }))) return String(fixed._id)
     const { bytes, thumb, ...meta } = await validate(req, portrait || !a.owner)
-    const _id = new Types.ObjectId(),
+    const _id = fixed?._id ?? new Types.ObjectId(),
         prefix = `campaigns/${a.campaignId}/media/${_id}`,
         key = prefix + "/original",
         thumbnail = thumb ? prefix + "/thumbnail" : undefined
+    // Sobra de uma tentativa interrompida: os arquivos têm o mesmo endereço e são gravados de novo.
+    if (fixed) await Assets.deleteOne({ _id, status: { $ne: "ready" } })
     const row = await Assets.create({
         ...meta,
         _id,
+        ...(fixed?.derived ? { derived: fixed.derived } : {}),
         key,
         thumbnail,
         name,

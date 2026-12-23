@@ -1,6 +1,7 @@
 import { z } from "zod"
 import { campaignRatios } from "@/lib/ai/providers"
 import { framing } from "../tokens/schema"
+import type { Exposure } from "../scene-prep/constants"
 export const id = z.string().regex(/^[a-f0-9]{24}$/)
 export const title = z.string().trim().min(1).max(120)
 export const selection = z.strictObject({ assetId: id, framing })
@@ -37,6 +38,8 @@ export type Material = {
     recipients?: string[]
     presentationId?: string
     portrait?: boolean
+    /** Só para o mestre. Ausente: ninguém conferiu se pode ir aos jogadores (DND-136). */
+    exposure?: Exposure
     createdAt: string
 }
 export type Job = { id: string; status: string; assetId?: string; counts: boolean; createdAt: string }

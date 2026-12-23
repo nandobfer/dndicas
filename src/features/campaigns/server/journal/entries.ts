@@ -19,7 +19,7 @@ import { missing, requireActiveCampaign } from "../access"
 import { cleanup } from "../covers"
 import { maskLabels, publicAttachments, publicText, sealedOf, secretNames } from "./blocks"
 import { catalogNames } from "./catalog"
-import { bodyIndex, entryDraftDto, entryDtos, targetSecrets } from "./dto"
+import { assetsOf, bodyIndex, entryDraftDto, entryDtos, targetSecrets } from "./dto"
 import { normalizeBody } from "./mentions"
 import { withoutJournalLinks } from "./markdown"
 import { notifyJournal } from "./realtime"
@@ -286,6 +286,12 @@ const dropPortrait = async (doc: Pick<JournalEntryDoc, "publication">) => {
     if (doc.publication?.subject?.portraitKey) await cleanup(doc.publication.subject.portraitKey)
 }
 
+/** Uma imagem marcada como "Só mestre" não vai para os jogadores pelo diário (DND-136). */
+async function requireSharedImages(campaignId: string, ids: string[]) {
+    const image = ids.length ? await Assets.findOne({ campaignId, _id: { $in: ids }, exposure: "master" }).select({ name: 1 }).lean() : null
+    if (image) throw new DomainError(409, `“${image.name}” está marcada como “Só mestre”. Tire a imagem da entrada ou libere-a na biblioteca antes de publicar.`, "MASTER_ONLY")
+}
+
 export async function publishEntry(campaignId: string, userId: string, entryId: string, revision: number, correction: string) {
     if (!mongoose.isObjectIdOrHexString(entryId)) throw missing()
     // O storage fica fora da transação, que confere de novo o dono e a revisão (o vínculo faz parte do rascunho).
@@ -296,7 +302,7 @@ export async function publishEntry(campaignId: string, userId: string, entryId: 
     const current = await findVisibleEntry(owner, entryId)
     if (current.revision !== revision) throw conflict()
     // Recusa antes de copiar o retrato.
-    await publicContent(owner.campaignId, current.draft)
+    await requireSharedImages(owner.campaignId, assetsOf(await publicContent(owner.campaignId, current.draft)))
     const subject = await subjectSnapshot(owner.campaignId, current.draft)
     const result = await ownerTransaction(campaignId, userId, async (viewer, session) => {
         const doc = await JournalEntries.findOne({ campaignId: viewer.campaignId, _id: entryId, deletedAt: null }).session(session).lean<JournalEntryDoc>()

@@ -12,6 +12,7 @@ import {
     CAMPAIGN_MATERIALS_JOB_ID,
     CAMPAIGN_CHAPTERS_JOB_ID,
     CAMPAIGN_SESSIONS_JOB_ID,
+    CAMPAIGN_SCENE_PREP_JOB_ID,
     CAMPAIGN_STRUCTURE_JOB_ID,
     ENGRAMIND_CAMPAIGN_SYNC_JOB_ID,
     INTEGRATION_IDS,
@@ -58,6 +59,7 @@ const APP_JOBS: Readonly<Record<string, InternalJobRunner>> = {
     },
     [CAMPAIGN_CHAPTERS_JOB_ID]: async () => `${await (await import("@/features/campaigns/server/chapters/recovery")).recoverChapters()} preparação(ões) de capítulo retomada(s)`,
     [CAMPAIGN_SESSIONS_JOB_ID]: async () => `${await (await import("@/features/campaigns/server/session-prep/recovery")).recoverPreps()} preparação(ões) de sessão retomada(s)`,
+    [CAMPAIGN_SCENE_PREP_JOB_ID]: async () => `${await (await import("@/features/campaigns/server/scene-prep/recovery")).recoverPlaces()} preparação(ões) de lugar retomada(s)`,
     [ENGRAMIND_CAMPAIGN_SYNC_JOB_ID]: async () => (await import("@/features/engramind/server/campaign-sync")).syncCampaignMemories("system:cron"),
 }
 

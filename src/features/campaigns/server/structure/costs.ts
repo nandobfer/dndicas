@@ -33,7 +33,7 @@ export function costDto<S extends string>(rows: readonly PaidRow[], round: numbe
 
 export const CHARS_PER_TOKEN = 3.5
 /** Custo previsto de cada grupo de pedidos; `null` no que não tem preço conhecido. */
-export async function priceOf(settings: CampaignStructurerSettings, groups: readonly (readonly { input: number; output: number }[])[]): Promise<(number | null)[]> {
+export async function priceOf(settings: { structurer: Pick<CampaignStructurerSettings["structurer"], "provider" | "model"> }, groups: readonly (readonly { input: number; output: number }[])[]): Promise<(number | null)[]> {
     const { provider, model } = settings.structurer
     const unknown = groups.map(() => null)
     if (!provider || !model) return unknown
