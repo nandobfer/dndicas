@@ -1,6 +1,6 @@
 /** @vitest-environment happy-dom */
 import { useLayoutEffect, useMemo, useState } from "react"
-import { beforeEach, describe, expect, it, vi } from "vitest"
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import { act, fireEvent, screen, waitFor, within } from "@testing-library/react"
 import { renderWithQueryClient } from "../../test-utils"
 import { flowState, setViewport } from "../../../helpers/xyflow"
@@ -42,6 +42,28 @@ const resizeTo = (next: number) => {
     height = next
     for (const run of [...watchers]) run()
 }
+/** Os quadros da animação passam a andar só quando o teste manda. */
+const holdFrames = () => {
+    const queue = new Map<number, FrameRequestCallback>()
+    let [last, clock] = [0, 0]
+    vi.stubGlobal("requestAnimationFrame", (run: FrameRequestCallback) => (queue.set(++last, run), last))
+    vi.stubGlobal("cancelAnimationFrame", (id: number) => void queue.delete(id))
+    const tick = (ms: number) => {
+        clock += ms
+        const due = [...queue.values()]
+        queue.clear()
+        act(() => due.forEach((run) => run(clock)))
+    }
+    return {
+        tick,
+        pending: () => queue.size > 0,
+        /** Anda até não sobrar quadro pedido. */
+        finish: () => {
+            for (let n = 0; queue.size && n < 20; n++) tick(1000)
+            expect(queue.size, "a animação termina").toBe(0)
+        },
+    }
+}
 const serve = (content: PlanContent) => (server = { ...server, ...content, issues: planIssues(content) })
 
 /** Uma sessão com cinco cenas; depois dela, ponte ou floresta até o castelo, e uma caverna sem volta. */
@@ -64,6 +86,7 @@ const story = () =>
         connect("Floresta", "Castelo"),
     )
 
+afterEach(() => void vi.unstubAllGlobals())
 beforeEach(() => {
     vi.clearAllMocks()
     window.localStorage.clear()
@@ -443,8 +466,9 @@ describe("Linha — câmera e continuidade", () => {
         await uncovered()
         await zoomIn()
         const mine = camera()
+        const frames = holdFrames()
         fireEvent.click(screen.getByRole("button", { name: "Fechar detalhes" }))
-        await act(() => new Promise((done) => setTimeout(done, 300)))
+        frames.finish()
         expect(camera()[1]).toBe(mine[1])
     })
 
@@ -470,66 +494,91 @@ describe("Linha — câmera e continuidade", () => {
         const [TALL, SHORT] = [600, 300]
         const rows = Array.from({ length: 10 }, (_, n) => `r${n}`)
         const lowest = () => [...rows].sort((a, b) => heightOf(a) - heightOf(b)).at(-1)!
-        const settled = () => act(() => new Promise((done) => setTimeout(done, 300)))
-        /** Perto o bastante para as faixas passarem da altura, com a última rota junto da borda de baixo. */
+        /** Perto o bastante para as faixas passarem da altura, com a última rota passando da borda de baixo. */
         const approach = async () => {
             width = 700
             serve(tenRoutes())
             await open()
             wheel(-2000, 350)
             slide(350 - (Number(surface().dataset.x) + Number.parseFloat(point("r5").style.left)), 0)
-            slide(0, TALL - 40 - heightOf(lowest()))
-            return { low: lowest(), before: camera() }
+            slide(0, TALL - 8 - heightOf(lowest()))
+            return { low: lowest(), before: camera(), frames: holdFrames() }
         }
         const show = (name: string) => {
             tap(name)
             return inside().getByRole("button", { name })
         }
 
-        it.each([
-            ["a medida chega junto", (press: () => void, next: number) => act(() => { press(); resizeTo(next) })],
-            ["a medida chega no meio da animação", (press: () => void, next: number) => { press(); act(() => resizeTo(next)) }],
-            ["a medida chega depois da animação", async (press: () => void, next: number) => { press(); await settled(); act(() => resizeTo(next)) }],
-        ])("fechar o detalhe devolve o mesmo trecho: %s", async (_, change) => {
-            const { low, before } = await approach()
+        it.each(["junto com o clique", "antes do primeiro quadro", "no meio da animação", "depois da animação"])("fechar o detalhe devolve o mesmo trecho: a medida chega %s", async (when) => {
+            const { low, before, frames } = await approach()
             const item = show(low)
-            await change(() => fireEvent.click(item), SHORT)
-            await waitFor(() => expect(heightOf(low), "o item aberto aparece na linha mais baixa").toBeCloseTo(SHORT - 24, 3))
-            await change(() => fireEvent.click(screen.getByRole("button", { name: "Fechar detalhes" })), TALL)
-            await settled()
+            /** Clica e muda a altura na fase pedida; a posição do ponto na tela diz em que fase a câmera está. */
+            const change = (button: HTMLElement, next: number, target: number) => {
+                const start = heightOf(low)
+                expect(Math.abs(target - start), "há o que animar").toBeGreaterThan(10)
+                if (when === "junto com o clique")
+                    return act(() => {
+                        fireEvent.click(button)
+                        resizeTo(next)
+                    })
+                fireEvent.click(button)
+                expect(frames.pending()).toBe(true)
+                expect(heightOf(low)).toBe(start)
+                if (when === "no meio da animação") {
+                    frames.tick(0)
+                    frames.tick(60)
+                    const share = (heightOf(low) - start) / (target - start)
+                    expect(share).toBeGreaterThan(0.1)
+                    expect(share).toBeLessThan(0.9)
+                    expect(frames.pending()).toBe(true)
+                } else if (when === "depois da animação") {
+                    frames.finish()
+                    expect(heightOf(low)).toBeCloseTo(target, 3)
+                }
+                act(() => resizeTo(next))
+            }
+            change(item, SHORT, TALL - 24)
+            frames.finish()
+            expect(heightOf(low), "o item aberto aparece na linha mais baixa").toBeCloseTo(SHORT - 24, 3)
+            // Enquanto a linha não cresce, o meio do trecho de antes fica no meio da tela.
+            change(screen.getByRole("button", { name: "Fechar detalhes" }), TALL, TALL - 8 - (TALL - SHORT) / 2)
+            frames.finish()
             expect(camera()).toEqual(before)
         })
 
         it("um arraste lento, de menos de um pixel por vez, também é navegar", async () => {
-            const { low, before } = await approach()
+            const { low, before, frames } = await approach()
             fireEvent.click(show(low))
-            await settled()
+            frames.finish()
+            const start = camera()
             const target = screen.getByRole("application")
             const pointer = { button: 0, isPrimary: true, pointerId: 1, pointerType: "touch" }
             fireEvent.pointerDown(target, { ...pointer, clientX: 0, clientY: 0 })
             for (let y = 6; y <= 40; y += 0.5) fireEvent.pointerMove(target, { ...pointer, clientX: 0, clientY: y })
             fireEvent.pointerUp(target, { ...pointer, clientX: 0, clientY: 40 })
             const mine = camera()
-            expect(Number(mine[2])).toBeCloseTo(Number(before[2]) + 40, 3)
+            expect(Number(mine[2])).toBeCloseTo(Number(start[2]) + 40, 3)
             fireEvent.click(screen.getByRole("button", { name: "Fechar detalhes" }))
-            await settled()
+            frames.finish()
             expect(camera()).toEqual(mine)
+            expect(mine).not.toEqual(before)
         })
 
         it("quem navegou com o detalhe aberto continua onde está, mesmo que a altura mude de novo", async () => {
-            const { low, before } = await approach()
+            const { low, before, frames } = await approach()
             const item = show(low)
             fireEvent.click(item)
             act(() => resizeTo(SHORT))
-            await waitFor(() => expect(heightOf(low)).toBeCloseTo(SHORT - 24, 3))
+            frames.finish()
+            expect(heightOf(low)).toBeCloseTo(SHORT - 24, 3)
             slide(0, 200)
             const mine = heightOf(low) - SHORT / 2
             act(() => resizeTo(SHORT + 20))
-            await settled()
+            frames.finish()
             expect(heightOf(low) - (SHORT + 20) / 2, "a altura não puxa a linha de volta ao item").toBeCloseTo(mine, 3)
             fireEvent.click(screen.getByRole("button", { name: "Fechar detalhes" }))
             act(() => resizeTo(TALL))
-            await settled()
+            frames.finish()
             expect(heightOf(low) - TALL / 2).toBeCloseTo(mine, 3)
             expect(camera()).not.toEqual(before)
         })
