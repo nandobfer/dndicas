@@ -1,4 +1,4 @@
-import { createContext, useContext, useEffect, useState, type ReactNode } from "react"
+import { createContext, useContext, useEffect, useRef, useState, type ReactNode } from "react"
 import { useQueryClient } from "@tanstack/react-query"
 import { toast } from "sonner"
 import { createPortal } from "react-dom"
@@ -10,6 +10,7 @@ import { SheetRollContext, SheetRollSuffix, SheetRoll } from "@/features/campaig
 import { SKILL_ATTRIBUTE_MAP } from "@/features/character-sheets/utils/dnd-calculations"
 import { randomId } from "@/lib/random-id"
 import type { ActorView, Choice, Linked, Change } from "../../combat/schema"
+import { onOpenCombat } from "../../combat/open-combat"
 import { abilities } from "../../combat/rolls"
 import type { Action } from "../../table/editor/commands"
 import type { Campaign } from "../../types"
@@ -52,7 +53,8 @@ export function CombatProvider({ campaign, children }: { campaign: Campaign; chi
         docked = useDock().panel
     const [local, setLocal] = useState<"prepare" | "checks">(),
         [key, select] = useState<string>(),
-        [mode, setMode] = useState<Linked["mode"]>("normal")
+        [mode, setMode] = useState<Linked["mode"]>("normal"),
+        [attention, call] = useState(0)
     const [queue, batch] = useState<{ encounter: string; keys: string[] }>(),
         [adjust, expand] = useState(false)
     // Fichas e Combate também abrem pelo dock da tela pequena, então o estado delas fica com ele.
@@ -61,6 +63,8 @@ export function CombatProvider({ campaign, children }: { campaign: Campaign; chi
         setLocal(isWindow(next) ? undefined : next)
         if (isWindow(next)) showDock(next)
         else showDock()
+        // Pedida de novo, a janela que já está aberta volta à frente, mesmo minimizada.
+        if (next) call((count) => count + 1)
     }
     const available = !!view && !!dice && !suspended,
         round = view?.round ? String(view.round) : ""
@@ -70,6 +74,11 @@ export function CombatProvider({ campaign, children }: { campaign: Campaign; chi
         return () => withdraw.forEach((undo) => undo())
     }, [available, round])
     useEffect(() => () => closeDock("sheets", "fight"), [])
+    const fight = useRef(() => {})
+    useEffect(() => {
+        fight.current = () => show("fight")
+    })
+    useEffect(() => (available ? onOpenCombat(campaign.id, () => fight.current()) : undefined), [available, campaign.id])
     const current = key && view?.actors.find((a) => a.key === key),
         owner = campaign.me.role === "owner"
     const open = (a: ActorView) => {
@@ -229,6 +238,7 @@ export function CombatProvider({ campaign, children }: { campaign: Campaign; chi
                             key={panel}
                             size={panel === "prepare" ? "preparation" : "panel"}
                             hidden={suspended}
+                            attention={attention}
                             title={{ fight: "Combate", prepare: "Preparação", sheets: "Fichas", checks: "Testes" }[panel]}
                             close={() => show(undefined)}
                         >

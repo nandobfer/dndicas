@@ -1,7 +1,7 @@
 "use client"
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react"
-import { ArrowLeft, History, PanelRight, Plus, RefreshCw, Route, Sparkles } from "lucide-react"
+import { ArrowLeft, History, PanelRight, Plus, RefreshCw, Route, Shield, Sparkles } from "lucide-react"
 import { EmptyState } from "@/components/ui/empty-state"
 import { ErrorState } from "@/components/ui/error-state"
 import { GlassModal, GlassModalContent, GlassModalHeader, GlassModalTitle } from "@/components/ui/glass-modal"
@@ -11,6 +11,7 @@ import { cn } from "@/lib/utils"
 import { useSessionPrep, type SessionPrepActions } from "../../../hooks/useCampaignSessionPrep"
 import { lostAccess } from "../../../hooks/useCampaignWorld"
 import { formatPlace } from "../../../materials/references"
+import { requestOpenShield } from "../../../play/open-shield"
 import { SESSION_BLOCKS, START_BLOCKS } from "../../../session-prep/constants"
 import type { PrepBlockDto, SessionPrepDto, SessionPrepsDto } from "../../../session-prep/dto"
 import { sameContent } from "../../../session-prep/merge"
@@ -196,6 +197,11 @@ function Script({ campaign, navigation, list, actions, drafts, setDraft, onSaved
                                 <Button size="sm" variant="ghost" onClick={() => go({ area: "linha-do-tempo", item: session.id, prep: null, tab: null })}>
                                     <Route aria-hidden /> Ver no plano
                                 </Button>
+                                {navigation.windowed && (
+                                    <Button size="sm" variant="outline" onClick={() => requestOpenShield({ campaignId: campaign.id, sessionId: session.id })}>
+                                        <Shield aria-hidden /> Abrir no Escudo
+                                    </Button>
+                                )}
                                 {preparable && (
                                     <Button size="sm" variant={written ? "outline" : "default"} disabled={running || actions.busy} onClick={() => onPrepare(run && !run.manual ? dto.config : undefined)}>
                                         {written ? <RefreshCw aria-hidden /> : <Sparkles aria-hidden />} {written ? "Preparar de novo" : "Preparar com IA"}

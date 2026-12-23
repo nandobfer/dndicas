@@ -53,6 +53,7 @@ export function TableWindow({
         <div
             ref={root}
             inert={leaving}
+            data-window-group={front ? undefined : "preparation"}
             data-touch-targets
             className={`pointer-events-none fixed inset-0 ${front ? "z-[52]" : "z-[48]"} ${docked ? "safe-window-layer" : ""}`}
             onKeyDown={(e) => {

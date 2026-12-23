@@ -13,6 +13,8 @@ import { requireCampaignOwner, requireReadingOwner, missing } from "../access"
 import { notify } from "./realtime"
 import { wake } from "./recovery"
 import { interrupt } from "./reconciliation"
+import { linkToOpenPlay } from "../plays/recordings"
+import { notifyPlay } from "../plays/realtime"
 export const base = z.strictObject({
     operation: z.uuid(),
     revision: z.int().nonnegative(),
@@ -46,7 +48,8 @@ export async function execute(id: string, user: string, action: Action, input: z
                 }
             }
             const now = Date.now()
-            let r: Recording
+            let r: Recording,
+                linked = false
             if (action === "start") {
                 if (input.revision || (await sessions().findOne({ ...scope, open: true }, { session }))) throw conflict()
                 r = {
@@ -71,6 +74,7 @@ export async function execute(id: string, user: string, action: Action, input: z
                     count: 0,
                 }
                 await sessions().insertOne(r, { session })
+                linked = await linkToOpenPlay(campaignId, r._id, session)
             } else {
                 const row = await sessions().findOne({ ...scope, _id: rid }, { session })
                 if (!row) throw missing()
@@ -117,7 +121,7 @@ export async function execute(id: string, user: string, action: Action, input: z
                 },
                 { session },
             )
-            return { result: { id: r._id, revision: r.revision }, r }
+            return { result: { id: r._id, revision: r.revision }, r, linked }
         })
     }
     const data =
@@ -149,6 +153,7 @@ export async function execute(id: string, user: string, action: Action, input: z
             action,
             (action === "visibility" && input.visibility === "owner") || (action === "delete" && data.r.visibility === "campaign"),
         )
+        if (data.linked) await notifyPlay(campaignId, user)
     }
     return data.result
 }
