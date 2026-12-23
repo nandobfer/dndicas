@@ -108,6 +108,39 @@ function outlineOf(rows: string[], keys: string[], secrets: string[]): Outline {
     return { keys, titled: new Set(titles.map((title) => title.row)), sections: sectionsOf(rows, titles) }
 }
 
+/**
+ * Seções que só mudaram de título: o caminho em `to` e o que ela tem em `from`. Quem as identifica é o corpo: cada uma é a que mais tem
+ * parágrafos da outra, sem empate e vista dos dois lados.
+ */
+function renamedSections(from: Outline, to: Outline): Map<string, string> {
+    const bodies = ({ keys, titled, sections }: Outline) => {
+        const found = new Map<string, string[]>()
+        for (const { path, start, end } of sections) {
+            const rows = keys.slice(start, end).filter((row, i) => row && !titled.has(start + i))
+            found.set(path, [...(found.get(path) ?? []), ...rows])
+        }
+        return found
+    }
+    const common = (rows: string[], others: string[]) => {
+        const rest = [...others]
+        return rows.filter((row) => {
+            const at = rest.indexOf(row)
+            if (at >= 0) rest.splice(at, 1)
+            return at >= 0
+        }).length
+    }
+    const closest = (rows: string[], others: [string, string[]][]) => {
+        const [first, second] = others.map(([path, body]) => ({ path, shared: common(rows, body) })).sort((a, b) => b.shared - a.shared)
+        return first && first.shared > (second?.shared ?? 0) ? first.path : null
+    }
+    const [old, now] = [bodies(from), bodies(to)]
+    const [gone, came] = [[...old].filter(([path]) => !now.has(path)), [...now].filter(([path]) => !old.has(path))]
+    return new Map(came.flatMap(([path, rows]) => {
+        const match = closest(rows, gone)
+        return match !== null && closest(old.get(match)!, came) === path ? [[path, match] as [string, string]] : []
+    }))
+}
+
 /** Um trecho num dos textos: onde está, a seção dele e as outras ocorrências, fora da seção. */
 interface Passage {
     text: Outline
@@ -134,8 +167,8 @@ function gap({ keys, sections }: Outline, start: number, end: number, side: -1 |
 /**
  * O que a sequência de vizinhos do trecho, acima e abaixo e na mesma seção, diz dele no outro texto. Vizinho que também acompanha outra
  * ocorrência do trecho não prova nada: vale o seguinte. `agree` = só acompanha este trecho (`sure`: e não existe em outra seção);
- * `gone` = aqui só existe em outra seção, e a busca só para nele se tiver saído de alguma delas (o repetido, que continua nas mesmas seções nos dois
- * textos, não esconde o vizinho seguinte); `elsewhere` = lá está mais perto de outra ocorrência do trecho.
+ * `gone` = aqui só existe em outra seção, e a busca só para nele se tiver saído de alguma delas (o repetido, que continua
+ * nas mesmas seções nos dois textos, mesmo com outro título, não esconde o vizinho seguinte); `elsewhere` = lá está mais perto de outra ocorrência do trecho.
  */
 function neighbours(from: Passage, to: Passage) {
     const [mine, theirs] = [new Set(from.text.keys), new Set(to.text.keys)]
@@ -145,10 +178,11 @@ function neighbours(from: Passage, to: Passage) {
     // As outras seções em que o parágrafo está, uma vez para cada ocorrência.
     const outside = ({ text, section }: Passage, row: string) =>
         text.keys.flatMap((key, i) => (key === row && !within(section, i) ? [text.sections.find((one) => within(one, i))!.path] : []))
+    const renamed = renamedSections(from.text, to.text)
     const left = (row: string) => {
         const kept = outside(from, row)
         return outside(to, row).some((path) => {
-            const at = kept.indexOf(path)
+            const at = kept.indexOf(renamed.get(path) ?? path)
             if (at >= 0) kept.splice(at, 1)
             return at < 0
         })

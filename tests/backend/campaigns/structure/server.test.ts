@@ -805,6 +805,27 @@ describe("aprovação", () => {
                 const all = (near: string, row: string) => ["## Mercadores", ...traders(near, row), "## Arquivo", "De noite.", "De dia."]
                 expect(await change(all("De noite.", OPEN), all("De dia.", OPEN), all("De dia.", CLOSED))).toEqual(all("De noite.", CLOSED))
             })
+            describe("com o arquivo também renomeado", () => {
+                const NIGHT = "De noite."
+                const DAY = "De dia."
+                it.each([
+                    ["só o título", ["## Arquivo", NIGHT, DAY], ["## Arquivo antigo", NIGHT, DAY]],
+                    ["o título e um parágrafo", ["## Arquivo", NIGHT, DAY], ["## Arquivo antigo", NIGHT, DAY, "Ainda não contei."]],
+                    ["o título de cima", ["## Arquivo\n### Turnos", NIGHT, DAY], ["## Arquivo antigo\n### Turnos", NIGHT, DAY]],
+                    ["outra seção parecida também", ["## Arquivo", NIGHT, DAY, "## Rondas", DAY, "Um boato."], ["## Arquivo antigo", NIGHT, DAY, "## Rondas antigas", DAY, "Um boato."]],
+                ])("%s: a frase muda e o resto fica com o mestre", async (_, shown, draft) => {
+                    const all = (archive: string[], near: string, row: string) => ["## Mercadores", "Boletim da manhã.", near, row, ...archive]
+                    expect(await change(all(shown, NIGHT, OPEN), all(draft, DAY, OPEN), all(draft, DAY, CLOSED))).toEqual(all(shown, NIGHT, CLOSED))
+                })
+                it.each([
+                    ["sem nada em comum", []],
+                    ["com um parágrafo que ficou", ["Um boato."]],
+                ])("blocos trocados, %s no arquivo: o aviso do outro bloco fica como estava", async (_, rest) => {
+                    const shown = [...text(["O agente falou.", "Nada."], ["Boletim da manhã.", "O chefe falou.", OPEN]), "## Arquivo", "O chefe falou.", ...rest]
+                    const draft = (row: string) => [...text(["O chefe falou.", "Nada."], ["Boletim da manhã.", "O agente falou.", row]), "## Arquivo antigo", "O agente falou.", ...rest]
+                    expect(await change(shown, draft(OPEN), draft(CLOSED))).toEqual(shown)
+                })
+            })
             it("só um parágrafo vizinho veio de outra seção: a frase muda", async () => {
                 const shown = text(["Um boato.", OPEN], agent())
                 const draft = (row: string) => text([OPEN], ["O agente falou.", "Um boato.", row, "O agente assinou."])

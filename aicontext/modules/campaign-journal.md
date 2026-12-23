@@ -73,7 +73,8 @@ Não existe publicar entrada por entrada. O único controle é **Quem vê** (`vi
   ou a mesma frase em outra seção), nada chega a eles. O
   trecho é procurado primeiro pela seção, com a hierarquia inteira de títulos: mover outra seção sem salvar não atrapalha.
   Se a sequência de parágrafos vizinhos, repetidos ou não, apontar para outra seção (blocos trocados de lugar), nada muda.
-  Vizinho que só está repetido, e continua nas mesmas outras seções nos dois textos, não conta como troca. Títulos vêm da leitura do Markdown. O
+  Vizinho que só está repetido, e continua nas mesmas outras seções nos dois textos, não conta como troca. Seção que só mudou
+  de título é reconhecida pelos parágrafos dela, se não houver empate. Títulos vêm da leitura do Markdown. O
   compartilhamento dos detalhes é o da cópia que eles leem (`publication.sharedFields`), não o marcado depois sem salvar: a proposta é
   montada também sobre `readersInput`.
 - **Já aconteceu na história** (`happened`, só do mestre): marca própria, independente de quem vê. É o que o
