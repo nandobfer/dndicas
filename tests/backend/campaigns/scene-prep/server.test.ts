@@ -528,12 +528,14 @@ describe("imagem", () => {
             expect(await routine()).toContain(`${count} envio(s) abandonado(s) removido(s)`)
             expect(await Assets.countDocuments({ campaignId: world.id })).toBe(0)
         })
+        const uncounted = "não foi possível contar o que ainda aguarda; a rotina confere de novo na próxima passada"
+        const stopped = "parte da limpeza não começou por falha no banco; a rotina tentará de novo"
         it("o envio que continua pendente não conta como removido", async () => {
             const { key } = await abandoned("Presa")
             await age(25)
             const update = vi.spyOn(Assets, "updateMany").mockRejectedValueOnce(new Error("banco fora do ar"))
             try {
-                expect(await routine()).toContain("0 envio(s) abandonado(s) removido(s) · 1 exclusão(ões) não concluída(s)")
+                expect(await routine()).toBe(`0 preparação(ões) de lugar retomada(s) · 0 envio(s) abandonado(s) removido(s) · 1 aguardando a próxima passada · ${stopped}`)
             } finally {
                 update.mockRestore()
             }
@@ -560,7 +562,6 @@ describe("imagem", () => {
             expect(await routine()).toBe(text(0, 0))
             expect(files.size).toBe(0)
         })
-        const uncounted = "não foi possível contar o que ainda aguarda; a rotina confere de novo na próxima passada"
         it.each([
             ["ambientações", 11, 10, async () => void (await abandoned("Solta")), () => vi.spyOn(Assets, "countDocuments")],
             ["mapas", 21, 20, abandonedMap, () => vi.spyOn(MapAssets, "countDocuments")],
@@ -607,22 +608,35 @@ describe("imagem", () => {
             expect(await routine()).toBe("0 preparação(ões) de lugar retomada(s) · 0 envio(s) abandonado(s) removido(s)")
             expect(files.size).toBe(0)
         })
-        it("a limpeza e a consulta falham: o que ficou aparece sem confirmação", async () => {
-            await abandoned("Presa")
+        it("a limpeza falha antes do lote e a contagem também: nenhuma exclusão é relatada", async () => {
+            for (let i = 0; i < 21; i++) await abandoned("Presa")
             await age(25)
-            const find = Assets.find.bind(Assets)
-            const spies = [
-                vi.spyOn(Assets, "updateMany").mockRejectedValueOnce(new Error("banco fora do ar")),
-                vi.spyOn(Assets, "find").mockImplementation(((filter: { _id?: unknown }) => {
-                    if (filter._id) throw new Error("banco fora do ar")
-                    return find(filter as never)
-                }) as never),
-            ]
+            const spies = [vi.spyOn(Assets, "updateMany").mockRejectedValueOnce(new Error("banco fora do ar")), vi.spyOn(Assets, "countDocuments").mockRejectedValueOnce(new Error("banco fora do ar"))]
             try {
-                expect(await routine()).toContain("0 envio(s) abandonado(s) removido(s) · 1 exclusão(ões) sem confirmação")
+                expect(await routine()).toBe(`0 preparação(ões) de lugar retomada(s) · 0 envio(s) abandonado(s) removido(s) · ${uncounted} · ${stopped}`)
             } finally {
                 for (const spy of spies) spy.mockRestore()
             }
+            expect(files.size).toBe(21)
+            for (const [removed, waiting] of [[10, 11], [10, 1], [1, 0]]) expect(await routine()).toBe(`0 preparação(ões) de lugar retomada(s) · ${removed} envio(s) abandonado(s) removido(s)${waiting ? ` · ${waiting} aguardando a próxima passada` : ""}`)
+            expect(files.size).toBe(0)
+        })
+        it.each([
+            ["a escolha do lote", "find"],
+            ["a marcação antes de apagar", "findOneAndUpdate"],
+        ] as const)("%s de mapas falha: o mapa aguarda e a ambientação apagada continua contada", async (_, method) => {
+            await abandoned("Solta")
+            await abandonedMap()
+            await age(25)
+            const spy = vi.spyOn(MapAssets, method).mockImplementationOnce((() => {
+                throw new Error("banco fora do ar")
+            }) as never)
+            try {
+                expect(await routine()).toBe(`0 preparação(ões) de lugar retomada(s) · 1 envio(s) abandonado(s) removido(s) · 1 aguardando a próxima passada · ${stopped}`)
+            } finally {
+                spy.mockRestore()
+            }
+            expect(files.size).toBe(1)
             expect(await routine()).toBe("0 preparação(ões) de lugar retomada(s) · 1 envio(s) abandonado(s) removido(s)")
             expect(files.size).toBe(0)
         })
@@ -639,7 +653,7 @@ describe("imagem", () => {
                 if (fails) throw new Error("banco fora do ar")
             }) as never)
             try {
-                expect(await routine()).toBe("0 preparação(ões) de lugar retomada(s) · 0 envio(s) abandonado(s) removido(s)")
+                expect(await routine()).toBe(`0 preparação(ões) de lugar retomada(s) · 0 envio(s) abandonado(s) removido(s)${fails ? ` · ${stopped}` : ""}`)
                 expect(update).toHaveBeenCalledTimes(2)
             } finally {
                 update.mockRestore()
