@@ -8,7 +8,7 @@ fatos e abre cenas, combate e imagens. Nada dela chega aos jogadores.
 | O que | Onde fica | Quando nasce |
 |---|---|---|
 | **Sessão planejada** | nó `session` de `campaign_plans` e o roteiro | no planejamento |
-| **Partida** | `campaign_plays` | só ao clicar em **Começar partida** |
+| **Partida** | `campaign_plays` | ao clicar em **Começar partida** ou em **Registrar sessão** (DND-132) |
 | **Gravação** | `campaign_recording_sessions` | só pelo [controle de gravação](campaign-recordings.md) |
 
 - **Consultar não grava nada**: nem partida, nem versão, nem gravação, nem cena ativa.
@@ -17,6 +17,16 @@ fatos e abre cenas, combate e imagens. Nada dela chega aos jogadores.
 - A gravação que começa entra na partida aberta, e a partida que começa leva a gravação em curso, na mesma transação. O mestre pode
   desvincular e vincular depois. O vínculo fica **só na partida**: a gravação pode ser compartilhada com o grupo e nada diz sobre ela.
 - Encerrar uma não encerra a outra.
+
+## Encerrar e registrar (DND-132)
+
+- **Encerrar** abre as fontes da revisão: resumo nas palavras do mestre, fatos do Escudo (entram todos, menos os desmarcados), anotações e
+  notas do diário (só as escolhidas, uma a uma) e se a sessão planejada terminou. Nada é obrigatório, e dá para completar depois.
+- **Registrar sessão** (Diário › Sessões) cria a partida já encerrada, para a sessão jogada sem Escudo ou sem gravação: `origin: "manual"` e
+  `sessionId: null` quando não estava no plano. Quem lê `sessionId` precisa tratar o nulo.
+- `closing` tem revisão própria. Mudar o que a análise lê marca a análise como desatualizada; mudar só a sessão do plano ou se
+  ela terminou refaz apenas a etapa `plan`.
+- Encerrar não muda plano nem diário. Isso acontece na [revisão](campaign-session-analysis.md#uma-análise-por-partida-dnd-132), item a item.
 
 ## Cena: três ideias que não se misturam
 
@@ -30,8 +40,8 @@ Abrir combate, pôr token, apresentar imagem e publicar cena são sempre cliques
 
 - `campaign_plays` (`models/plays.ts`): título e capítulo copiados (a partida continua legível se a sessão sair do plano), `versions`,
   `current`, `scenes`, `clues`, `recordings`, `operations` e `revision`.
-- `campaign_play_notes`: fatos e anotações. O `_id` vem de quem escreveu, para repetir o pedido não duplicar. **Nada vai ao diário**: a
-  revisão depois da sessão é a etapa que decide isso.
+- `campaign_play_notes`: fatos e anotações. O `_id` vem de quem escreveu, para repetir o pedido não duplicar. **Nada vai ao diário** direto: a
+  revisão da partida decide isso.
 - **Versão usada**: começar grava uma cópia do roteiro com o motivo `play` em `campaign_session_versions`. A limpeza automática não a
   apaga, e o escudo lê sempre essa cópia. O resumo da sessão no plano, que a Retomada mostra, fica guardado em `versions` da partida, com
   ou sem roteiro. Se o roteiro ou o resumo mudar, aparece **Usar o roteiro atual**: guarda outra cópia, mantém as marcas e registra o
@@ -59,7 +69,8 @@ Abrir combate, pôr token, apresentar imagem e publicar cena são sempre cliques
 ## API (`/api/campaigns/[id]/plays/[[...path]]` → `server/plays/route.ts`)
 
 `GET /`, `GET script?session=`, `GET :id`, `POST /`, `POST :id/current`, `:id/scenes/:cena`, `:id/clues/:trecho`, `:id/notes`,
-`PATCH|DELETE :id/notes/:nota`, `POST :id/script`, `POST|DELETE :id/recordings/:gravação` e `POST :id/end`.
+`PATCH|DELETE :id/notes/:nota`, `POST :id/script`, `POST|DELETE :id/recordings/:gravação`, `POST :id/end`, `GET|POST :id/closing`,
+`POST :id/plan` (troca a sessão do plano) e `POST manual`.
 
 ## Acesso e sigilo
 

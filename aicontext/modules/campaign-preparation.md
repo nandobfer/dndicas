@@ -66,7 +66,7 @@ origem agrupadas), `GET matches?name=` e `POST links` (`X-Operation`). Respostas
 
 - `overview`: "Próxima sessão" vem do [plano](campaign-timeline.md); cada bloco falha sozinho e aparece em `failed`; os demais continuam na tela.
 - Próxima ação (`world/next-action.ts`, módulo puro): vale a primeira regra que se aplica, nesta ordem: convidar, revisar a
-  última análise, atualizar a situação ou salvar as entradas pendentes, criar cena, criar registro, entrar na mesa.
+  última partida (com ou sem gravação, enquanto houver item pendente ou aprovado para os jogadores e nada publicado; DND-132), atualizar a situação ou salvar as entradas pendentes, criar cena, criar registro, entrar na mesa.
 
 ## Tela (`components/preparation/`)
 
@@ -80,7 +80,7 @@ origem agrupadas), `GET matches?name=` e `POST links` (`X-Operation`). Respostas
   atender, o link navega.
 - `SheetWorldButton` ("Adicionar ao mundo" / "Ver no mundo") só monta dentro da central.
 - As consultas ficam sob a chave do diário (`campaignWorldKey`), então `campaigns.journal.changed` já as invalida. Mudanças de
-  ficha as invalidam em `useCampaignRealtime` e `usePreparation`. A visão geral também depende de cena, gravação e análise:
+  ficha as invalidam em `useCampaignRealtime` e `usePreparation`. A visão geral também depende de cena, gravação, partida e análise:
   esses eventos e as mutações locais correspondentes invalidam `preparationOverviewKey`.
 - A situação atual da visão geral é o rascunho do mestre com o estado de publicação (`JournalStateAside` com `preparing`); no
   diário o mesmo card mostra a versão publicada.

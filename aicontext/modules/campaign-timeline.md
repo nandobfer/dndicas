@@ -46,6 +46,8 @@ passa por `applyEdit`, que aplica o lote e recusa o que põe uma situação ante
   `masterOnly`: não o use em nada que se leia ao grupo.
 - **A ligação sozinha não diz nada**: toda regra de "já aconteceu" (bloqueios de capítulo, sessão e cena, prévia, impactos, estruturação) usa
   `hasHappened(node, lived)` (`plan/view.ts`), com `livedEntries` no servidor e os fatos do plano na tela. Nunca teste só `entryId`.
+- A [revisão da partida](campaign-session-analysis.md) faz essa ligação ao aprovar "Aconteceu" e a desfaz ao retirar, se o item ainda aponta
+  para a mesma entrada (DND-132).
 - Item ligado a uma entrada não marcada oferece "Marcar como aconteceu" no painel (`POST entries/:id/happened`).
 - Entradas marcadas e sem lugar no plano aparecem em "Vivido fora do plano" (até 300).
 - Sem datas, vale a ordem da história: a do plano (`planTree(...).sequence`) e, nos fatos, a da cronologia do diário.

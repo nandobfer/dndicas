@@ -32,8 +32,7 @@ Alterar essas peças exige rodar os testes do Diário Maddox (`tests/frontend/ma
   `draft` (o texto do mestre), `publication` (a cópia limpa que os jogadores leem, refeita a cada gravação, com `version`/`publishedAt`),
   `visibility {mode: party|members|master, memberIds}`, `happened`, `revision`, `dirty`, `deletedAt` (exclusão lógica), `operation`
   (idempotência). O conteúdo tem `status`, `title`, `body` (Markdown), `tags`, `relations`, `attachments` (ids da Biblioteca
-  da campanha), `subject` (personagem/NPC), `aliases` (`{name, secret}`; o secreto sai da lista, da busca e do texto da cópia, DND-103), `sources` (`{kind: "recording", recordingId, at, lineId}` — extensível para
-  conquistas no futuro), `timeline` e `search` (texto sem acento).
+  da campanha), `subject` (personagem/NPC), `aliases` (`{name, secret}`; o secreto sai da lista, da busca e do texto da cópia, DND-103), `sources` (`{kind: "recording", recordingId, at, lineId}` ou, sem gravação, `{kind: "play"}` com a sessão jogada, que só o mestre vê; DND-132), `timeline` e `search` (texto sem acento).
   `draft.catalog` (origem no catálogo, DND-124) é privado: nunca entra em `publication` nem nas versões, e restaurar
   mantém a origem atual. Cada ficha se vincula
   a uma única entrada (409 `SUBJECT_LINKED`).
@@ -88,6 +87,17 @@ Não existe publicar entrada por entrada. O único controle é **Quem vê** (`vi
 - Migração `journal-live-entries` (a cada boot, idempotente, sem mexer em `updatedAt`): a nunca publicada marcada para jogadores
   vira "Só mestre", com a revisão somada para um editor aberto antes do deploy receber 409; a publicada com alterações fica pendente;
   `happened` começa ligado no que o plano já contava.
+
+## Na época × hoje (DND-132)
+
+`campaign_journal_moments` guarda como a entrada estava ao fim de cada sessão revisada: o texto do mestre, a cópia limpa dos jogadores e
+quem a via. O cartão troca entre "Hoje" e "Na sessão de…".
+
+- Escrita só por `recordEpoch` (`server/analysis/epochs.ts`), na transação da revisão. Revisar uma sessão antiga parte de como a entrada
+  estava antes da seguinte, sem trazer fatos posteriores. Só há época do que foi revisado desta entrega em diante.
+- O jogador recebe uma época só se via a entrada naquele momento **e** ainda a vê hoje. Apelidos, links e anexos passam pelas regras de agora.
+- Restringir fecha as épocas anteriores para os jogadores (`closeIfNarrowed`): menos gente vendo, apelido que virou secreto, detalhe
+  desmarcado ou trecho ocultado. Um caminho novo que esconda algo precisa chamá-la. Mostrar de novo não reabre. O mestre também pode escondê-las à mão.
 
 ## Regra única de leitura (`server/journal/visibility.ts`)
 
@@ -148,7 +158,7 @@ autor não vê.
 
 `summary`, `entries` (GET com `kind`, `status`, `cursor`; POST com `X-Operation`), `entries/:id` (GET, PATCH, DELETE),
 `entries/:id/{draft,happened,versions,versions/:v/restore,attachments/:assetId,portrait,preview,blocks}`, `mentions?q=&kind=`, `timeline`, `gallery`,
-`subjects`, `search?q=` (2–80 caracteres), `state` (GET, PUT), `state/publish`, `notes`, `notes/:id`.
+`subjects`, `entries/:id/moments` (GET), `entries/:id/moments/hide` (POST, só o mestre), `search?q=` (2–80 caracteres), `state` (GET, PUT), `state/publish`, `notes`, `notes/:id`.
 Escritas usam `If-Match` (revisão; 409 em conflito), transação e auditoria `EntradaDiarioCampanha`/`NotaDiarioCampanha`
 sem título nem corpo. Arquivos: `private, no-store`, revalidação depois de abrir o objeto (acesso revogado = 404 e o
 corpo é descartado).
