@@ -1,4 +1,5 @@
 import { useLayoutEffect, useRef, useState } from "react"
+import { AnimatePresence } from "framer-motion"
 import { toast } from "sonner"
 import { BrickWall, DoorOpen, Eraser, Loader2, Map as MapIcon, MousePointer2, PersonStanding, Redo2, Scissors, Shield, Trash2, Undo2, type LucideIcon } from "lucide-react"
 import { Button } from "@/components/ui/opex/button"
@@ -74,6 +75,16 @@ export function BarrierTools({
         // válido e nunca pode abrir o diálogo sozinho (DND-117).
         [discarding, discard] = useState<{ stamp: string }>(),
         discardButton = useRef<HTMLButtonElement>(null)
+    // Abrir ou fechar o editor recomeça do zero, sem remontar: é o que permite ao painel sair com transição.
+    const [shown, turn] = useState(active)
+    if (shown !== active) {
+        turn(active)
+        change("Selecionar")
+        select("")
+        ask(undefined)
+        choose(undefined)
+        discard(undefined)
+    }
     const g = view.graph,
         d = g?.doors.find((o) => o.id === id),
         stamp = view.stamp
@@ -176,152 +187,158 @@ export function BarrierTools({
     }, [control, mode, active, available, stamp, onDraft])
     // Na revisão do battlemap, o topo do mapa é da barra dela.
     const place = geometryOnly ? "top-16 max-h-[calc(100%-5rem)]" : undefined
-    if (choice)
-        return (
-            <ToolPanel title="Operar porta" Icon={DoorOpen} dock="none" className={place}>
-                <WindowSection title="Qual criatura vai operar a porta?" Icon={PersonStanding}>
-                    <div className="grid gap-2">
-                        {candidates(choice).map((t) => (
-                            <Button key={t.id} size="sm" variant="secondary" disabled={disabled} onClick={() => operateAs(choice, t)}>
-                                {t.name}
-                            </Button>
-                        ))}
-                        <Button size="sm" variant="ghost" onClick={() => choose(undefined)}>
-                            Cancelar
-                        </Button>
-                    </div>
-                </WindowSection>
-            </ToolPanel>
-        )
-    if (!active || !g) return null
-    const changeDoor = (patch: Partial<Door>) => save({ ...g, doors: g.doors.map((o) => (o === d ? { ...o, ...patch } : o)) })
+    const changeDoor = (patch: Partial<Door>) => g && save({ ...g, doors: g.doors.map((o) => (o === d ? { ...o, ...patch } : o)) })
     return (
         <>
-            <ToolPanel
-                title="Paredes e portas"
-                label="Editor de paredes"
-                Icon={BrickWall}
-                dock={draft ? "none" : "options"}
-                className={place}
-                close={exit}
-                closeLabel="Sair do editor de paredes"
-                footer={
-                    <WindowFooter
-                        start={
-                            <span className="flex gap-1">
-                                {(["undo", "redo"] as const).map((action) => (
-                                    <Button
-                                        key={action}
-                                        size="sm"
-                                        variant="ghost"
-                                        disabled={disabled || !(action === "undo" ? undo : redo)}
-                                        onClick={() => history(action)}
-                                    >
-                                        {action === "undo" ? <Undo2 aria-hidden /> : <Redo2 aria-hidden />}
-                                        {action === "undo" ? "Desfazer" : "Refazer"}
+            {/* Perder o acesso ao grafo troca a `key`: o painel do mestre some na hora, sem esperar a transição. */}
+            <AnimatePresence key={g ? "owner" : "player"}>
+                {choice ? (
+                    <ToolPanel key="door" title="Operar porta" Icon={DoorOpen} dock="none" className={place}>
+                        <WindowSection title="Qual criatura vai operar a porta?" Icon={PersonStanding}>
+                            <div className="grid gap-2">
+                                {candidates(choice).map((t) => (
+                                    <Button key={t.id} size="sm" variant="secondary" disabled={disabled} onClick={() => operateAs(choice, t)}>
+                                        {t.name}
                                     </Button>
                                 ))}
-                            </span>
-                        }
-                    >
-                        {id && (
-                            <Button size="sm" disabled={disabled} variant="destructive" onClick={() => remove(id)}>
-                                <Trash2 aria-hidden />
-                                Remover
-                            </Button>
-                        )}
-                    </WindowFooter>
-                }
-            >
-                {!draft && view.pending && (
-                    <p role="status" className="rounded-xl border border-amber-400/30 bg-amber-500/15 p-3 text-xs text-amber-200">
-                        Há preparação privada nesta cena. Os jogadores só a veem depois de <strong>Publicar alterações</strong> em Cenas.
-                    </p>
+                                <Button size="sm" variant="ghost" onClick={() => choose(undefined)}>
+                                    Cancelar
+                                </Button>
+                            </div>
+                        </WindowSection>
+                    </ToolPanel>
+                ) : (
+                    active &&
+                    g && (
+                        <ToolPanel
+                            key="walls"
+                            title="Paredes e portas"
+                            label="Editor de paredes"
+                            Icon={BrickWall}
+                            dock={draft ? "none" : "options"}
+                            className={place}
+                            close={exit}
+                            closeLabel="Sair do editor de paredes"
+                            footer={
+                                <WindowFooter
+                                    start={
+                                        <span className="flex gap-1">
+                                            {(["undo", "redo"] as const).map((action) => (
+                                                <Button
+                                                    key={action}
+                                                    size="sm"
+                                                    variant="ghost"
+                                                    disabled={disabled || !(action === "undo" ? undo : redo)}
+                                                    onClick={() => history(action)}
+                                                >
+                                                    {action === "undo" ? <Undo2 aria-hidden /> : <Redo2 aria-hidden />}
+                                                    {action === "undo" ? "Desfazer" : "Refazer"}
+                                                </Button>
+                                            ))}
+                                        </span>
+                                    }
+                                >
+                                    {id && (
+                                        <Button size="sm" disabled={disabled} variant="destructive" onClick={() => remove(id)}>
+                                            <Trash2 aria-hidden />
+                                            Remover
+                                        </Button>
+                                    )}
+                                </WindowFooter>
+                            }
+                        >
+                            {!draft && view.pending && (
+                                <p role="status" className="rounded-xl border border-amber-400/30 bg-amber-500/15 p-3 text-xs text-amber-200">
+                                    Há preparação privada nesta cena. Os jogadores só a veem depois de <strong>Publicar alterações</strong> em Cenas.
+                                </p>
+                            )}
+                            {draft && (view.conflict || view.pendingMap) && (
+                                <div className="flex flex-wrap items-center gap-2 rounded-xl border border-amber-400/30 bg-amber-500/15 p-3 text-xs text-amber-200">
+                                    <span className="mr-auto">{view.conflict ? "Conflito com a mesa." : "Troca de mapa pendente."}</span>
+                                    <Button ref={discardButton} size="sm" variant="secondary" disabled={disabled} onClick={() => discard({ stamp })}>
+                                        Descartar rascunho
+                                    </Button>
+                                </div>
+                            )}
+                            <WindowSection title="Ferramenta" Icon={BrickWall}>
+                                <IconOptions<Mode>
+                                    label="Ferramenta de paredes"
+                                    value={mode}
+                                    disabled={disabled}
+                                    options={modes}
+                                    onChange={(m) => {
+                                        change(m)
+                                        select("")
+                                        control.focus()
+                                    }}
+                                />
+                                <p className="text-xs text-muted-foreground">
+                                    {mode === "Parede"
+                                        ? touch
+                                            ? "Toque para traçar e use Concluir na faixa de modo. Livre suspende o encaixe. Dois dedos movem o mapa."
+                                            : "Clique para traçar. Enter conclui, Backspace volta um ponto e Esc cancela. Shift libera o encaixe."
+                                        : mode === "Porta"
+                                          ? "Arraste sobre uma parede para definir o vão."
+                                          : mode === "Selecionar"
+                                            ? touch
+                                                ? "Arraste segmentos e vértices. Toque no ícone para operar a porta. Para apagar, use Excluir."
+                                                : "Arraste segmentos e vértices. Clique no ícone para operar a porta ou dê dois cliques para excluir."
+                                            : `${touch ? "Toque" : "Clique"} na parede para ${mode.toLowerCase()}.`}
+                                </p>
+                            </WindowSection>
+                            {d && (
+                                <WindowSection title="Propriedades da porta" Icon={DoorOpen}>
+                                    <SwitchRow
+                                        label="Aberta"
+                                        hint={d.locked ? "Destranque a porta para abrir." : undefined}
+                                        value={d.open}
+                                        disabled={disabled || d.locked}
+                                        set={(open) => changeDoor({ open })}
+                                    />
+                                    <SwitchRow
+                                        label="Trancada"
+                                        value={d.locked}
+                                        disabled={disabled}
+                                        set={(locked) => changeDoor({ locked, open: locked ? false : d.open })}
+                                    />
+                                    <SwitchRow
+                                        label="Secreta"
+                                        hint="Os jogadores não a veem."
+                                        value={d.secret}
+                                        disabled={disabled}
+                                        set={(secret) => changeDoor({ secret })}
+                                    />
+                                    <DoorGap key={d.id} door={d} disabled={disabled} save={(start, end) => changeDoor({ start, end })} />
+                                </WindowSection>
+                            )}
+                            {!geometryOnly && (
+                                <WindowSection title="Permissões" Icon={Shield}>
+                                    <SwitchRow
+                                        label="Jogadores operam portas"
+                                        hint="Permitir que jogadores abram e fechem portas."
+                                        value={g.enabled}
+                                        disabled={disabled}
+                                        set={(enabled) => save({ ...g, enabled })}
+                                    />
+                                </WindowSection>
+                            )}
+                            {draft && view.battlemap && (
+                                <WindowSection title="Battlemap" Icon={MapIcon}>
+                                    <p className="text-xs text-muted-foreground">
+                                        Este mapa tem paredes e portas aprovadas no battlemap. Elas entram mescladas com os ajustes da cena, como
+                                        preparação privada.
+                                    </p>
+                                    <Button size="sm" className="w-full" disabled={disabled || working} onClick={() => send({ action: "battlemap", stamp })}>
+                                        {working && <Loader2 className="animate-spin" aria-hidden />}
+                                        Usar paredes do battlemap
+                                    </Button>
+                                </WindowSection>
+                            )}
+                        </ToolPanel>
+                    )
                 )}
-                {draft && (view.conflict || view.pendingMap) && (
-                    <div className="flex flex-wrap items-center gap-2 rounded-xl border border-amber-400/30 bg-amber-500/15 p-3 text-xs text-amber-200">
-                        <span className="mr-auto">{view.conflict ? "Conflito com a mesa." : "Troca de mapa pendente."}</span>
-                        <Button ref={discardButton} size="sm" variant="secondary" disabled={disabled} onClick={() => discard({ stamp })}>
-                            Descartar rascunho
-                        </Button>
-                    </div>
-                )}
-                <WindowSection title="Ferramenta" Icon={BrickWall}>
-                    <IconOptions<Mode>
-                        label="Ferramenta de paredes"
-                        value={mode}
-                        disabled={disabled}
-                        options={modes}
-                        onChange={(m) => {
-                            change(m)
-                            select("")
-                            control.focus()
-                        }}
-                    />
-                    <p className="text-xs text-muted-foreground">
-                        {mode === "Parede"
-                            ? touch
-                                ? "Toque para traçar e use Concluir na faixa de modo. Livre suspende o encaixe. Dois dedos movem o mapa."
-                                : "Clique para traçar. Enter conclui, Backspace volta um ponto e Esc cancela. Shift libera o encaixe."
-                            : mode === "Porta"
-                              ? "Arraste sobre uma parede para definir o vão."
-                              : mode === "Selecionar"
-                                ? touch
-                                    ? "Arraste segmentos e vértices. Toque no ícone para operar a porta. Para apagar, use Excluir."
-                                    : "Arraste segmentos e vértices. Clique no ícone para operar a porta ou dê dois cliques para excluir."
-                                : `${touch ? "Toque" : "Clique"} na parede para ${mode.toLowerCase()}.`}
-                    </p>
-                </WindowSection>
-                {d && (
-                    <WindowSection title="Propriedades da porta" Icon={DoorOpen}>
-                        <SwitchRow
-                            label="Aberta"
-                            hint={d.locked ? "Destranque a porta para abrir." : undefined}
-                            value={d.open}
-                            disabled={disabled || d.locked}
-                            set={(open) => changeDoor({ open })}
-                        />
-                        <SwitchRow
-                            label="Trancada"
-                            value={d.locked}
-                            disabled={disabled}
-                            set={(locked) => changeDoor({ locked, open: locked ? false : d.open })}
-                        />
-                        <SwitchRow
-                            label="Secreta"
-                            hint="Os jogadores não a veem."
-                            value={d.secret}
-                            disabled={disabled}
-                            set={(secret) => changeDoor({ secret })}
-                        />
-                        <DoorGap key={d.id} door={d} disabled={disabled} save={(start, end) => changeDoor({ start, end })} />
-                    </WindowSection>
-                )}
-                {!geometryOnly && (
-                    <WindowSection title="Permissões" Icon={Shield}>
-                        <SwitchRow
-                            label="Jogadores operam portas"
-                            hint="Permitir que jogadores abram e fechem portas."
-                            value={g.enabled}
-                            disabled={disabled}
-                            set={(enabled) => save({ ...g, enabled })}
-                        />
-                    </WindowSection>
-                )}
-                {draft && view.battlemap && (
-                    <WindowSection title="Battlemap" Icon={MapIcon}>
-                        <p className="text-xs text-muted-foreground">
-                            Este mapa tem paredes e portas aprovadas no battlemap. Elas entram mescladas com os ajustes da cena, como
-                            preparação privada.
-                        </p>
-                        <Button size="sm" className="w-full" disabled={disabled || working} onClick={() => send({ action: "battlemap", stamp })}>
-                            {working && <Loader2 className="animate-spin" aria-hidden />}
-                            Usar paredes do battlemap
-                        </Button>
-                    </WindowSection>
-                )}
-            </ToolPanel>
-            {draft && available && discarding?.stamp === stamp && (
+            </AnimatePresence>
+            {draft && active && available && discarding?.stamp === stamp && (
                 <ConfirmDialog
                     open
                     title="Descartar o rascunho?"
@@ -347,7 +364,7 @@ export function BarrierTools({
                     }}
                 />
             )}
-            {confirm && (
+            {active && confirm && (
                 <ConfirmDialog
                     open
                     title="Remover da cena?"

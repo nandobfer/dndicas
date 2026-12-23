@@ -2,7 +2,7 @@ import { Eraser, Palette, Ruler, Shapes, StickyNote, Trash2, Type, Wrench, ZoomI
 import { Button } from "@/components/ui/opex/button"
 import type { Drawing, Shape } from "../../drawings/schema"
 import { drawTitles, scaleShape, type DrawKind } from "../../drawings/geometry"
-import { AnimatedList, ColorField, SliderField, SwitchRow, ToolPanel, UnitField, WindowFooter, WindowSection, WindowState } from "../window"
+import { AnimatedList, ColorField, ExactSliderField, pixels, SwitchRow, ToolPanel, UnitField, WindowFooter, WindowSection, WindowState } from "../window"
 import { canFill, drawIcons } from "./DrawingOptions"
 import { MeasurementEditor } from "./MeasurementEditor"
 
@@ -193,22 +193,25 @@ function Properties({
                 />
                 {!textual && (
                     <>
-                        <SliderField
+                        <ExactSliderField
                             label="Espessura"
                             name="Espessura do desenho selecionado"
                             min={1}
                             max={40}
                             step={1}
                             commit="end"
-                            format={(v) => `${v} px`}
+                            unit="px"
+                            format={pixels}
                             value={shape.stroke}
                             disabled={disabled}
                             set={(stroke) => patch({ stroke })}
                         />
-                        <SliderField
+                        <ExactSliderField
                             label="Opacidade"
                             name="Opacidade do desenho selecionado"
                             min={0.1}
+                            unit="%"
+                            scale={100}
                             commit="end"
                             value={shape.opacity}
                             disabled={disabled}

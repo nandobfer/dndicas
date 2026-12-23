@@ -434,7 +434,7 @@ html[data-table-large] [data-table-annotation] {
 }
 /* Movimento reduzido: as animações do Motion já param no componente; aqui param as de CSS. */
 @media (prefers-reduced-motion: reduce) {
-  :is([data-glass-window], [data-table-tool-panel], [data-table-panel-of]) :is(*, ::before, ::after) {
+  :is([data-glass-window], [data-table-tool-panel], [data-table-panel-of], [data-table-annotation], [data-table-history], [data-destination]) :is(*, ::before, ::after) {
     animation-duration: 1ms !important; animation-iteration-count: 1 !important; transition-duration: 1ms !important;
   }
 }

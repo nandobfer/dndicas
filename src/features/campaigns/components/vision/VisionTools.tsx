@@ -1,5 +1,6 @@
 import { useRef, useState } from "react"
 import { createPortal } from "react-dom"
+import { AnimatePresence } from "framer-motion"
 import { ChevronRight, Eye, EyeOff, Lightbulb, LightbulbOff, Sun, Users } from "lucide-react"
 import { OptionTabs } from "@/components/ui/opex/option-tabs"
 import { Button } from "@/components/ui/opex/button"
@@ -16,6 +17,10 @@ const tones = [
     ["#9fc4ff", "Luar"],
     ["#8b7bd8", "Mágica"],
 ] as const
+
+/** Deixa no rascunho só o que difere do salvo: o que a pessoa desfez volta a acompanhar as mudanças dos outros. */
+const pending = (draft: Partial<Ambient>, saved: Ambient) =>
+    Object.fromEntries(Object.entries(draft).filter(([key, v]) => (v ?? false) !== (saved[key as keyof Ambient] ?? false))) as Partial<Ambient>
 
 export function VisionTools({
     board,
@@ -57,10 +62,19 @@ export function VisionTools({
             >
                 <Sun />
             </Button>
-            {open &&
-                host &&
+            {host &&
                 createPortal(
-                    <VisionPanel {...{ board, campaign, close, save }} add={leave(add)} inspect={leave(inspect)} observe={observe && leave(observe)} />,
+                    <AnimatePresence>
+                        {open && (
+                            <VisionPanel
+                                key="vision"
+                                {...{ board, campaign, close, save }}
+                                add={leave(add)}
+                                inspect={leave(inspect)}
+                                observe={observe && leave(observe)}
+                            />
+                        )}
+                    </AnimatePresence>,
                     host,
                 )}
         </>
@@ -96,10 +110,11 @@ function VisionPanel({
         [error, fail] = useState("")
     const saved = board.vision?.ambient ?? daylight,
         value = { ...saved, ...draft }
-    const dirty = (Object.keys(draft) as (keyof Ambient)[]).some((key) => (draft[key] ?? false) !== (saved[key] ?? false))
+    const dirty = Object.keys(pending(draft, saved)).length > 0
     const set = (patch: Partial<Ambient>) => {
         fail("")
-        update((now) => ({ ...now, ...patch }))
+        // Durante o envio, voltar ao valor salvo é uma mudança sobre o que está sendo aplicado: ela fica no rascunho.
+        update((now) => (busy ? { ...now, ...patch } : pending({ ...now, ...patch }, saved)))
     }
     async function apply() {
         const sent = draft
@@ -111,6 +126,7 @@ function VisionPanel({
             update((now) => Object.fromEntries(Object.entries(now).filter(([key, v]) => v !== sent[key as keyof Ambient])))
         } catch {
             fail("Não foi possível aplicar. Tente novamente.")
+            update((now) => pending(now, saved))
         } finally {
             wait(false)
         }

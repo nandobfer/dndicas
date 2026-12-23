@@ -4,7 +4,7 @@ import { useTableLayout } from "../../hooks/useTableLayout"
 import { drawKinds, drawTitles, type DrawKind } from "../../drawings/geometry"
 import type { ShapeStyle } from "../../tools/interaction"
 import type { ToolMode } from "../../tools/shortcuts"
-import { ColorField, IconOptions, SliderField, SwitchRow, ToolPanel, UnitField, WindowSection } from "../window"
+import { ColorField, ExactSliderField, IconOptions, pixels, SwitchRow, ToolPanel, UnitField, WindowSection } from "../window"
 import { SnapOptions, type SnapProps } from "./SnapOptions"
 
 export const drawIcons: Record<DrawKind, LucideIcon> = {
@@ -84,20 +84,23 @@ export function DrawingOptions({
                     />
                 ) : (
                     <>
-                        <SliderField
+                        <ExactSliderField
                             label="Espessura"
                             name="Espessura do traço"
                             min={1}
                             max={40}
                             step={1}
-                            format={(v) => `${v} px`}
+                            unit="px"
+                            format={pixels}
                             value={style.stroke}
                             set={(stroke) => onChange({ stroke })}
                         />
-                        <SliderField
+                        <ExactSliderField
                             label="Opacidade"
                             name="Opacidade do desenho"
                             min={0.1}
+                            unit="%"
+                            scale={100}
                             value={style.opacity}
                             set={(opacity) => onChange({ opacity })}
                         />

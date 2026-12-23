@@ -11,26 +11,27 @@ const DRAG = "application/x-initiative"
 
 /**
  * Iniciativa editável. O valor sai ao deixar o campo ou no Enter; com outro comando em andamento, ele espera a vez em vez
- * de ser recusado, e uma atualização recebida não apaga o que está sendo digitado.
+ * de ser recusado, e uma atualização recebida não apaga o que está sendo digitado. A fila guarda o número confirmado: o
+ * texto pode continuar mudando durante a espera sem alterar o que será enviado.
  */
 function InitiativeField({ name, value, busy, commit }: { name: string; value: number | null; busy: boolean; commit: (total: number) => unknown }) {
     const [draft, type] = useState<string>(),
-        [waiting, wait] = useState(false)
+        [confirmed, queue] = useState<{ text: string; total: number }>()
     const latest = useRef({ value, commit })
     useEffect(() => {
         latest.current = { value, commit }
     })
     useEffect(() => {
-        if (!waiting || busy) return
-        wait(false)
-        const total = Number(draft)
-        const clear = () => type((now) => (now === draft ? undefined : now))
+        if (!confirmed || busy) return
+        queue(undefined)
+        const { text, total } = confirmed
+        const clear = () => type((now) => (now === text ? undefined : now))
         if (total === latest.current.value) return clear()
         void Promise.resolve(latest.current.commit(total)).then(clear, clear)
-    }, [waiting, busy, draft])
+    }, [confirmed, busy])
     const save = () => {
         if (draft === undefined) return
-        if (/^-?\d{1,3}$/.test(draft)) wait(true)
+        if (/^-?\d{1,3}$/.test(draft)) queue({ text: draft, total: Number(draft) })
         else type(undefined)
     }
     return (

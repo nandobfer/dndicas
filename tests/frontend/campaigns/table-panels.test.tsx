@@ -2,6 +2,7 @@
 import { act, fireEvent, render, screen, within } from "@testing-library/react"
 import { expect, it, vi } from "vitest"
 import { VisionTools } from "@/features/campaigns/components/vision/VisionTools"
+import { DrawingOptions } from "@/features/campaigns/components/tools/DrawingOptions"
 import { MeasurementOptions } from "@/features/campaigns/components/tools/MeasurementOptions"
 import { initialOptions } from "@/features/campaigns/tools/measurements"
 import { initialGrid } from "@/features/campaigns/maps/schema"
@@ -87,4 +88,32 @@ it("a medição mostra só as dimensões do modo e valida a largura", () => {
     expect(onChange).not.toHaveBeenCalled()
     fireEvent.click(screen.getByRole("button", { name: "2 m" }))
     expect(onChange).toHaveBeenCalledWith({ width: 2 })
+})
+it("o que a pessoa desfez sai do rascunho e acompanha a mudança feita em outra aba", async () => {
+    const { panel, save, update } = lighting()
+    const shared = panel.getByRole("switch", { name: "Visão compartilhada" })
+    fireEvent.click(shared)
+    fireEvent.click(shared)
+    update({ shared: true })
+    expect(shared).toBeChecked()
+    fireEvent.click(panel.getByRole("switch", { name: "Névoa manual" }))
+    await act(async () => fireEvent.click(panel.getByRole("button", { name: "Aplicar" })))
+    expect(save).toHaveBeenCalledExactlyOnceWith({ ...ambient, shared: true, manualFog: true })
+})
+it("espessura e opacidade aceitam valores exatos entre os passos do controle", () => {
+    const onChange = vi.fn()
+    render(<DrawingOptions mode="draw" drawKind="line" style={{ color: "#ffffff", stroke: 4, opacity: 1, fill: false, font: 16, rotation: 0 }} onKind={vi.fn()} onChange={onChange} />)
+    const set = (name: string, value: string) => {
+        const field = screen.getByRole("spinbutton", { name })
+        fireEvent.change(field, { target: { value } })
+        fireEvent.blur(field)
+        return field
+    }
+    set("Espessura do traço: valor exato", "2.5")
+    expect(onChange).toHaveBeenLastCalledWith({ stroke: 2.5 })
+    set("Opacidade do desenho: valor exato", "33")
+    expect(onChange).toHaveBeenLastCalledWith({ opacity: 0.33 })
+    onChange.mockClear()
+    expect(set("Opacidade do desenho: valor exato", "5")).toHaveAttribute("aria-invalid", "true")
+    expect(onChange).not.toHaveBeenCalled()
 })

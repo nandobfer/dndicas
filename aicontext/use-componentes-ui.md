@@ -733,7 +733,7 @@ peças de `src/features/campaigns/components/window/`, sem moldura, rodapé ou c
 | `TableWindow` | Janela pequena fora dessa pilha: chamada, gravação e confirmação aberta de dentro de outra (`front`) |
 | `ToolPanel` | Painel preso ao mapa, ao lado da barra de ferramentas |
 | `WindowSection` | Grupo com ícone, título e, se for o caso, interruptor que mostra e esconde os detalhes |
-| `SwitchRow`, `UnitField`, `TextField`, `SliderField`, `ColorField`, `IconOptions`, `PresetField`, `SearchField` | Campos com rótulo, unidade, ajuda e erro ligados ao controle |
+| `SwitchRow`, `UnitField`, `TextField`, `SliderField`, `ExactSliderField`, `ColorField`, `IconOptions`, `PresetField`, `SearchField` | Campos com rótulo, unidade, ajuda e erro ligados ao controle |
 | `WindowTabs` | Abas dentro da janela, na cor primária e com setas do teclado |
 | `WindowTop`, `WindowFooter`, `DraftFooter` | Faixa do topo e rodapé sempre à vista; o `DraftFooter` é o de Aplicar e Descartar |
 | `WindowState`, `WindowSkeleton`, `WindowError` | Carregando, erro e vazio; `WindowError` fica ao lado do que falhou |
@@ -746,10 +746,15 @@ peças de `src/features/campaigns/components/window/`, sem moldura, rodapé ou c
   token e na iluminação. O rascunho guarda só o que foi mexido, para não desfazer o que outra pessoa mudou.
 - **Atualização em tempo real não apaga digitação:** não use a revisão como `key` do formulário. `UnitField` e
   `SliderField` têm `commit` para enviar só ao sair do campo ou soltar.
+- **Valor exato:** `SliderField` arredonda ao passo. Onde o valor salvo aceita números entre os passos, use
+  `ExactSliderField`, que junta o controle a um campo com unidade.
 - **Movimento reduzido:** envolva a moldura com `WindowMotion` (`src/components/motion/window-motion.tsx`).
-  `reducedMotion="user"` sozinho ainda anima a opacidade.
-- **Saída:** a janela sai com transição dentro de `AnimatePresence`, já `inert` e fora da pilha. Quando o acesso cai, quem a
+  `reducedMotion="user"` sozinho ainda anima a opacidade. Ele não alcança animação de CSS (`animate-spin`): essa para na
+  regra de `prefers-reduced-motion` do `globals.css`, que lista os atributos das molduras.
+- **Saída:** a janela ou o painel sai com transição dentro de `AnimatePresence`, já `inert` e fora da pilha. Quando o acesso cai, quem a
   contém some e ela sai na hora: conteúdo privado não pode esperar a animação.
+- **Janela do token:** ela é a referência e não muda de aparência. `TokenFields` mantém nela a cor de erro e o rótulo sem
+  clique originais de `UnitField` e `SwitchRow`.
 - **Confirmação:** `ConfirmDialog`, nunca `window.confirm`. Ação destrutiva fica separada das demais.
 
 ## Abas e seletores (regra obrigatória)

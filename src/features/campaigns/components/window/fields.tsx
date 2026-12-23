@@ -1,4 +1,4 @@
-import { useId, useState, type ComponentProps, type KeyboardEvent, type ReactNode } from "react"
+import { createContext, useContext, useId, useState, type ComponentProps, type KeyboardEvent, type ReactNode } from "react"
 import { Check, Pipette, Search, type LucideIcon } from "lucide-react"
 import { Button } from "@/components/ui/opex/button"
 import { Input } from "@/components/ui/opex/input"
@@ -7,7 +7,12 @@ import { Slider } from "@/components/ui/opex/slider"
 import { cn } from "@/core/utils"
 
 const number = new Intl.NumberFormat("pt-BR", { maximumFractionDigits: 2 })
+/** Verdadeiro na janela do token, a referência do padrão: `UnitField` e `SwitchRow` mantêm a cor e a interação dela. */
+export const TokenFields = createContext(false)
+
 export const percent = (value: number) => `${Math.round(value * 100)}%`
+
+export const pixels = (value: number) => `${number.format(value)} px`
 
 function outside(text: string, min?: number, max?: number) {
     const n = text === "" ? NaN : +text
@@ -25,6 +30,7 @@ function outside(text: string, min?: number, max?: number) {
  */
 export function UnitField({
     label,
+    name,
     unit,
     value,
     set,
@@ -37,6 +43,8 @@ export function UnitField({
     commit = "change",
 }: {
     label: string
+    /** Nome acessível, quando o rótulo à vista não basta fora do grupo. */
+    name?: string
     unit: string
     value: number
     set: (v: number) => unknown
@@ -49,6 +57,7 @@ export function UnitField({
     commit?: "change" | "blur"
 }) {
     const id = useId(),
+        original = useContext(TokenFields),
         late = commit === "blur"
     const [text, type] = useState<string>(),
         [refused, refuse] = useState("")
@@ -70,6 +79,7 @@ export function UnitField({
             <div className="relative">
                 <Input
                     id={id}
+                    aria-label={name}
                     type="number"
                     step={step}
                     min={min}
@@ -78,7 +88,7 @@ export function UnitField({
                     value={text ?? (Number.isNaN(value) ? "" : value)}
                     aria-invalid={!!message}
                     aria-describedby={[`${id}-unit`, message && `${id}-error`, hint && `${id}-hint`].filter(Boolean).join(" ")}
-                    className={`pr-14 ${message ? "border-red-400" : ""}`}
+                    className={`pr-14 ${message ? (original ? "border-destructive" : "border-red-400") : ""}`}
                     onChange={(e) => {
                         const { value } = e.target
                         if (late) {
@@ -110,7 +120,7 @@ export function UnitField({
                 </p>
             )}
             {message && (
-                <p id={`${id}-error`} role="alert" className="text-xs text-red-300">
+                <p id={`${id}-error`} role="alert" className={`text-xs ${original ? "text-destructive" : "text-red-300"}`}>
                     {message}
                 </p>
             )}
@@ -214,6 +224,37 @@ export function SliderField({
                 disabled={disabled}
                 formatValue={format}
                 onChange={commit === "end" ? move : set}
+            />
+        </div>
+    )
+}
+
+/** Ajuste rápido no controle e valor exato no campo, para o que cai entre dois passos. O campo envia ao sair ou no Enter. */
+export function ExactSliderField({
+    unit,
+    scale = 1,
+    set,
+    ...slider
+}: Omit<ComponentProps<typeof SliderField>, "children"> & {
+    unit: string
+    /** Quantas unidades do campo valem 1 no valor salvo: 100 para porcentagem. */
+    scale?: number
+}) {
+    const { label, name = label, value, min = 0, max = 1, disabled } = slider
+    const shown = (v: number) => +(v * scale).toFixed(4)
+    return (
+        <div className="grid grid-cols-[minmax(0,1fr)_8rem] items-end gap-3">
+            <SliderField {...slider} set={set} />
+            <UnitField
+                label="Valor exato"
+                name={`${name}: valor exato`}
+                unit={unit}
+                min={shown(min)}
+                max={shown(max)}
+                commit="blur"
+                disabled={disabled}
+                value={shown(value)}
+                set={(v) => set(+(v / scale).toFixed(6))}
             />
         </div>
     )

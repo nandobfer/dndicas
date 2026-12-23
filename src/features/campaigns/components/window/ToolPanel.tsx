@@ -1,5 +1,5 @@
-import type { ReactNode } from "react"
-import { motion } from "framer-motion"
+import type { KeyboardEventHandler, ReactNode } from "react"
+import { motion, useIsPresent } from "framer-motion"
 import { X, type LucideIcon } from "lucide-react"
 import { Button } from "@/components/ui/opex/button"
 import { WindowMotion } from "@/components/motion/window-motion"
@@ -10,6 +10,8 @@ import { cn } from "@/core/utils"
  * - `dock="options"`: opções da ferramenta em uso; em tela pequena, abrem pelo dock.
  * - `dock="tool"`: painel aberto por uma ferramenta do mestre; em tela pequena, fica acima da faixa de modo.
  * - `returnsFocus`: clicar numa opção com o mouse ou o dedo devolve o foco ao mapa, para os atalhos seguirem valendo.
+ * - `dock="annotation"`: editor de texto do mapa, um diálogo que sobe com o teclado virtual.
+ * Dentro de `AnimatePresence` ele sai com transição, já sem foco nem clique; quando quem o contém some, sai na hora.
  */
 export function ToolPanel({
     title,
@@ -22,29 +24,37 @@ export function ToolPanel({
     closeLabel = `Fechar ${title.toLowerCase()}`,
     footer,
     className,
+    onKeyDown,
     children,
 }: {
     title: string
     Icon: LucideIcon
     label?: string
-    dock?: "options" | "tool" | "none"
+    dock?: "options" | "tool" | "annotation" | "none"
     side?: "left" | "right"
     returnsFocus?: boolean
     close?: () => void
     closeLabel?: string
     footer?: ReactNode
     className?: string
+    onKeyDown?: KeyboardEventHandler
     children: ReactNode
 }) {
+    const leaving = !useIsPresent(),
+        away = { opacity: 0, x: side === "left" ? -8 : 8 }
     return (
         <WindowMotion>
             <motion.section
-                initial={{ opacity: 0, x: side === "left" ? -8 : 8 }}
+                inert={leaving}
+                initial={away}
                 animate={{ opacity: 1, x: 0 }}
+                exit={away}
                 transition={{ duration: 0.15, ease: "easeOut" }}
+                role={dock === "annotation" ? "dialog" : undefined}
                 aria-label={label}
                 data-table-panel-of={dock === "options" ? "options" : undefined}
                 data-table-tool-panel={dock === "tool" ? "" : undefined}
+                data-table-annotation={dock === "annotation" ? "" : undefined}
                 data-returns-focus={returnsFocus ? "" : undefined}
                 className={cn(
                     "pointer-events-auto absolute top-2 z-20 flex max-h-[calc(100%-1rem)] flex-col overflow-hidden rounded-2xl border border-white/15 bg-slate-950/90 text-sm text-white shadow-xl backdrop-blur-xl",
@@ -53,6 +63,7 @@ export function ToolPanel({
                         : "right-2 w-[min(22rem,calc(100%_-_1rem))]",
                     className,
                 )}
+                onKeyDown={onKeyDown}
                 onPointerDown={(e) => e.stopPropagation()}
                 onContextMenu={(e) => e.stopPropagation()}
                 // Aberto por um botão da barra, o clique ainda subiria até ela pela árvore do React.

@@ -1,7 +1,8 @@
-import { useId, type ReactNode } from "react"
+import { useContext, useId, type ReactNode } from "react"
 import { AnimatePresence, motion, useReducedMotion } from "framer-motion"
 import type { LucideIcon } from "lucide-react"
 import { Switch } from "@/components/ui/opex/switch"
+import { TokenFields } from "./fields"
 
 /** Linha com rótulo e interruptor; `hint` explica o estado ou o efeito. */
 export function SwitchRow({
@@ -17,13 +18,18 @@ export function SwitchRow({
     set: (v: boolean) => void
     disabled?: boolean
 }) {
-    const id = useId()
+    const id = useId(),
+        original = useContext(TokenFields)
     return (
         <div className="flex items-center justify-between gap-3">
             <div className="min-w-0 text-xs">
-                <label htmlFor={`${id}-switch`} className={disabled ? "opacity-60" : "cursor-pointer"}>
-                    {label}
-                </label>
+                {original ? (
+                    <span>{label}</span>
+                ) : (
+                    <label htmlFor={`${id}-switch`} className={disabled ? "opacity-60" : "cursor-pointer"}>
+                        {label}
+                    </label>
+                )}
                 {hint && (
                     <p id={id} className="text-muted-foreground">
                         {hint}
@@ -31,7 +37,7 @@ export function SwitchRow({
                 )}
             </div>
             <Switch
-                id={`${id}-switch`}
+                id={original ? undefined : `${id}-switch`}
                 role="switch"
                 aria-label={label}
                 aria-describedby={hint ? id : undefined}

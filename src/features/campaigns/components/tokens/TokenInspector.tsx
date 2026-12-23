@@ -9,7 +9,7 @@ import { changes, draftErrors, savedLight, savedSight, type Patch } from "../../
 import { leaders, membersOf } from "../../tokens/groups"
 import { LightSettings, SightSettings, useLightOutline, type PreviewOptions } from "../vision/TokenLightSettings"
 import { ImageSourcePicker } from "../media/ImageSourcePicker"
-import { SwitchRow, UnitField, WindowSection } from "../window"
+import { SwitchRow, TokenFields, UnitField, WindowSection } from "../window"
 import { TokenFramingEditor } from "./TokenFramingEditor"
 import { titles } from "./TokenLayers"
 
@@ -35,6 +35,13 @@ type Props = {
 }
 
 export function TokenInspector(props: Props) {
+    return (
+        <TokenFields.Provider value>
+            <Inspector {...props} />
+        </TokenFields.Provider>
+    )
+}
+function Inspector(props: Props) {
     const t = props.items[0]
     if (props.owner) return <OwnerInspector {...props} />
     return props.items.length === 1 && t.canFrame ? (

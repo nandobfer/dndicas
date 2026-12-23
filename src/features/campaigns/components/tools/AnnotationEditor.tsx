@@ -1,6 +1,11 @@
 import { useEffect, useState, type KeyboardEvent } from "react"
+import { StickyNote, Type } from "lucide-react"
 import { Button } from "@/components/ui/opex/button"
 import { Textarea } from "@/components/ui/opex/textarea"
+import { useTableLayout } from "../../hooks/useTableLayout"
+import { ToolPanel, WindowFooter } from "../window"
+
+const limit = 2000
 
 export function AnnotationEditor({
     editor,
@@ -13,14 +18,16 @@ export function AnnotationEditor({
     onSave: (text: string) => void
     onCancel: () => void
 }) {
+    const { touch } = useTableLayout()
     const [text, setText] = useState(editor.initial)
     useEffect(() => {
         setText(editor.initial)
     }, [editor])
+    const note = editor.kind === "note"
     const submit = () => {
-        if (!saving && text.trim()) onSave(text.trim().slice(0, 2000))
+        if (!saving && text.trim()) onSave(text.trim().slice(0, limit))
     }
-    const key = (e: KeyboardEvent<HTMLTextAreaElement>) => {
+    const key = (e: KeyboardEvent) => {
         if (e.key === "Escape") {
             e.preventDefault()
             e.stopPropagation()
@@ -31,32 +38,38 @@ export function AnnotationEditor({
         }
     }
     return (
-        <section
-            role="dialog"
-            data-table-annotation
-            aria-label={editor.kind === "note" ? "Editar anotação" : "Inserir texto no mapa"}
-            className="pointer-events-auto absolute bottom-4 left-1/2 z-30 w-[min(360px,calc(100%-1rem))] -translate-x-1/2 space-y-2 rounded-xl border border-white/15 bg-slate-950/95 p-3 text-white shadow-xl backdrop-blur-lg"
+        <ToolPanel
+            title={note ? "Editar anotação" : "Inserir texto no mapa"}
+            Icon={note ? StickyNote : Type}
+            dock="annotation"
+            className="bottom-4 left-1/2 top-auto z-30 w-[min(22rem,calc(100%-1rem))] -translate-x-1/2"
+            onKeyDown={key}
+            footer={
+                <WindowFooter start={<span className="text-xs tabular-nums text-muted-foreground">{`${text.length} de ${limit}`}</span>}>
+                    <Button type="button" size="sm" variant="ghost" onClick={onCancel} disabled={saving}>
+                        Cancelar
+                    </Button>
+                    <Button type="button" size="sm" onClick={submit} disabled={saving || !text.trim()}>
+                        Salvar texto
+                    </Button>
+                </WindowFooter>
+            }
         >
-            <label className="block text-xs text-muted-foreground">
-                {editor.kind === "note" ? "Texto da anotação (texto simples)" : "Texto no mapa (texto simples)"}
+            <label className="block space-y-1 text-xs font-semibold">
+                <span>{note ? "Texto da anotação" : "Texto no mapa"}</span>
                 <Textarea
                     autoFocus
                     aria-label="Texto"
-                    className="mt-1 min-h-20 text-sm"
-                    maxLength={2000}
+                    aria-describedby="table-annotation-hint"
+                    className="min-h-20 text-sm font-normal"
+                    maxLength={limit}
                     value={text}
                     onChange={(e) => setText(e.target.value)}
-                    onKeyDown={key}
                 />
             </label>
-            <div className="flex justify-end gap-2">
-                <Button size="sm" variant="ghost" onClick={onCancel} disabled={saving}>
-                    Cancelar
-                </Button>
-                <Button size="sm" onClick={submit} disabled={saving || !text.trim()}>
-                    Salvar texto
-                </Button>
-            </div>
-        </section>
+            <p id="table-annotation-hint" className="text-xs text-muted-foreground">
+                Texto simples, sem formatação.{!touch && " Ctrl+Enter salva e Esc cancela."}
+            </p>
+        </ToolPanel>
     )
 }

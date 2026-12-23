@@ -2,9 +2,9 @@
 import { createContext, useContext, useState, useEffect, type ReactNode } from "react"
 import { toast } from "sonner"
 import { AnimatePresence } from "framer-motion"
-import { Bookmark, CircleDot, Loader2, Mic, Pause, Play, Square } from "lucide-react"
+import { AlertCircle, Bookmark, CircleDot, Loader2, Mic, Pause, Play, Square } from "lucide-react"
 import { Button } from "@/components/ui/opex/button"
-import { CommandButton, TableWindow, TextField, WindowFooter, WindowSection } from "../window"
+import { CommandButton, TableWindow, TextField, WindowFooter, WindowSection, WindowSkeleton, WindowState } from "../window"
 import { History } from "./History"
 import type { Campaign } from "../../types"
 import { useCommand, useRecordings } from "../../hooks/useRecordings"
@@ -21,31 +21,36 @@ export function RecordingPanel({ compact = false }: { compact?: boolean }) {
     const ctx = useContext(Context)
     if (!ctx) return null
     const { q, c } = ctx
-    return q.data ? (
+    return (
         <Panel
             c={c}
-            current={q.data.value}
-            received={q.data.received}
+            current={q.data?.value}
+            received={q.data?.received ?? 0}
             compact={compact}
             uncertain={q.isError}
+            retry={() => void q.refetch()}
         />
-    ) : (
-        <span className="text-xs">{q.isError ? "Não foi possível confirmar a gravação." : "Verificando gravação…"}</span>
     )
 }
+/** Antes da primeira resposta: ninguém é tratado como mestre, e nenhum comando aparece. */
+const unknown: Current = { owner: false, revision: 0, now: 0, days: 0, elapsed: 0 }
 export function Panel({
     c,
-    current: r,
+    current,
     received,
     compact,
     uncertain,
+    retry,
 }: {
     c: Campaign
-    current: Current
+    /** Ausente até a primeira resposta do servidor. */
+    current?: Current
     received: number
     compact: boolean
     uncertain: boolean
+    retry?: () => void
 }) {
+    const r = current ?? unknown
     const [open, set] = useState(false),
         [dialog, show] = useState(""),
         [title, name] = useState(""),
@@ -71,7 +76,9 @@ export function Panel({
         close = () => show("")
     const indicator = (
         <span className="inline-flex items-center gap-1.5 text-xs font-semibold tabular-nums">
-            {paused ? (
+            {!current && uncertain ? (
+                <AlertCircle className="size-4 text-red-300" aria-hidden />
+            ) : paused ? (
                 <Pause className="size-4 text-amber-400" aria-hidden />
             ) : status ? (
                 <CircleDot className="size-4 text-red-500" aria-hidden />
@@ -81,7 +88,7 @@ export function Panel({
             {status ? labels[status] : "Gravação da sessão"} {status && clock(r.elapsed + (r.since ? Math.max(0, now - received) : 0))}
             {active && r.waiting && " · Aguardando áudio"}
             {r.warning && " · Verificando falha"}
-            {uncertain && " · Reconectando…"}
+            {current ? uncertain && " · Reconectando…" : uncertain ? " · Falha ao verificar" : " · Verificando…"}
         </span>
     )
     const explanation = (
@@ -139,6 +146,17 @@ export function Panel({
             )}
         </div>
     )
+    const state = (
+        <WindowState
+            loading={!current}
+            skeleton={<WindowSkeleton label="Verificando gravação…" rows={1} className="h-9" />}
+            error={!current && uncertain && "Não foi possível confirmar a gravação."}
+            retry={retry}
+        >
+            {explanation}
+            {actions}
+        </WindowState>
+    )
     const marker = dialog === "Marcar momento",
         start = dialog === "Iniciar gravação"
     const confirm = () =>
@@ -165,8 +183,7 @@ export function Panel({
                             <TableWindow key="recording" title="Gravação da sessão" size="recording" close={() => set(false)}>
                                 <WindowSection title="Agora" Icon={Mic}>
                                     {indicator}
-                                    {explanation}
-                                    {actions}
+                                    {state}
                                 </WindowSection>
                                 <History campaign={c} />
                             </TableWindow>
@@ -176,11 +193,8 @@ export function Panel({
             ) : (
                 <div className="space-y-2 border-t pt-3 text-sm">
                     {indicator}
-                    {explanation}
-                    <div className="flex flex-wrap gap-2">
-                        {actions}
-                        <History campaign={c} />
-                    </div>
+                    {state}
+                    <History campaign={c} />
                 </div>
             )}
             <AnimatePresence>
