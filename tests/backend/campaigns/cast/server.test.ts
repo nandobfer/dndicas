@@ -170,6 +170,46 @@ describe("o cenário da tarefa", () => {
         expect(await Npcs.findById(npcId).lean()).toMatchObject({ hpCurrent: 3, controllerMemberId: world.a, permissions: { read: true, move: true } })
         expect(writer.generate).toHaveBeenCalledTimes(1)
     })
+    describe("duas sessões abertas antes de preparar a mesma pessoa", () => {
+        const both = async () => {
+            await write("Portão", guide)
+            await write("Salão", { ...guide } as PrepContent, TWO)
+            return [of(await load(), "Mira"), of(await load(TWO), "Mira")] as const
+        }
+        const entries = () => JournalEntries.countDocuments({ campaignId: world.id })
+        it("a segunda usa a ficha que a primeira criou, com o PV de agora", async () => {
+            const [first, second] = await both()
+            const npcId = of(await run([first]), "Mira").sheets[0]!.npcId!
+            await Npcs.updateOne({ _id: npcId }, { hpCurrent: 3 })
+            const after = of(await run([second], "none", TWO), "Mira")
+            expect(after).toMatchObject({ sheet: { choice: { kind: "linked", npcId } }, sheets: [{ npcId, hp: { current: 3 } }], entry: { name: "Mira" } })
+            expect([await sheets().then((rows) => rows.length), await entries(), writer.generate.mock.calls.length]).toEqual([1, 1, 1])
+            expect(((await read(script(TWO))) as SessionPrepDto).blocks[0]!.content).toMatchObject({ ref: { type: "entry", id: after.entry!.id } })
+        })
+        it("com a primeira ainda na fila, a segunda espera em vez de duplicar", async () => {
+            const [first, second] = await both()
+            await prepare([first])
+            await prepare([second], "none", 409, TWO)
+            await work()
+            expect(of(await load(TWO), "Mira").sheet.choice).toMatchObject({ kind: "linked" })
+            expect([await sheets().then((rows) => rows.length), await entries()]).toEqual([1, 1])
+        })
+        it("pedidos ao mesmo tempo criam um registro e uma ficha só", async () => {
+            const [first, second] = await both()
+            const answers = await Promise.all([api(`${ONE}/prepare`, "POST", body([first])), api(`${TWO}/prepare`, "POST", body([second]))])
+            expect(answers.map((answer) => (answer as Response).status).sort()).toEqual([202, 409])
+            await work()
+            expect([await sheets().then((rows) => rows.length), await entries()]).toEqual([1, 1])
+        })
+        it("quem o mestre disse ser outra pessoa continua sendo outra", async () => {
+            const [first, second] = await both()
+            await run([first])
+            const other = of(await on(of(await load(TWO), "Mira"), "update", { entry: null }, 200, TWO), "Mira")
+            expect(second.id).toBe(other.id)
+            await run([other], "none", TWO)
+            expect([await sheets().then((rows) => rows.length), await entries()]).toEqual([2, 2])
+        })
+    })
     it("separa os grupos de cada encontro", async () => {
         await catalog()
         await write("Portão", fight(2))
@@ -233,6 +273,34 @@ describe("escolhas do mestre", () => {
         expect(more.sheets.map((row) => [row.n, row.state])).toEqual([[3, "ready"], [4, "pending"]])
         await run([more])
         expect(await sheets()).toHaveLength(2)
+    })
+    it("diminui e aumenta de novo: as fichas novas são outras, e o grupo fica completo", async () => {
+        await catalog()
+        await write("Portão", fight(3))
+        const three = of(await run((await load()).members), "Goblin")
+        const one = of(await on(three, "update", { count: 1 }), "Goblin")
+        expect(one.sheets.map((row) => row.n)).toEqual([1])
+        const again = of(await run([of(await on(one, "update", { count: 3 }), "Goblin")]), "Goblin")
+        expect(again.sheets.map((row) => [row.n, row.state])).toEqual([[1, "ready"], [4, "ready"], [5, "ready"]])
+        expect(new Set([...three.sheets, ...again.sheets].map((row) => row.npcId)).size).toBe(5)
+        expect(await sheets()).toHaveLength(3)
+    })
+    it("homônimos no roteiro: a linha do encontro só vira ficha depois da escolha, e a mesma pessoa leva um token só", async () => {
+        const [a, b] = [await addEntry({ title: "Tobias" }), await addEntry({ title: "Tobias" })]
+        for (const { id } of [a, b]) await write("Portão", { ...emptyBlock("npc", "Tobias"), ref: { type: "entry", id }, attitude: "Calado." } as PrepContent)
+        await write("Portão", fight(1, "Tobias"))
+        const { members } = await load()
+        expect(members).toHaveLength(3)
+        const row = members.find((other) => other.places[0]!.kind === "encounter")!
+        expect(row).toMatchObject({ entry: null, sheet: { choice: null } })
+        expect(row.doubt!.entries.map((entry) => entry.id).sort()).toEqual([a.id, b.id].sort())
+        await run(members)
+        expect(await sheets()).toHaveLength(2)
+        const still = (await load()).members.find((other) => other.id === row.id)!
+        expect(still.sheet.choice).toBeNull()
+        const chosen = (await on(still, "update", { entry: b.id })).members.find((other) => other.id === row.id)!
+        const own = (await load()).members.find((other) => other.entry?.id === b.id && other.id !== row.id)!
+        expect(chosen.sheet.choice).toEqual({ kind: "linked", npcId: own.sheets[0]!.npcId })
     })
     it("aplica o controle às fichas já criadas", async () => {
         await catalog()
@@ -364,6 +432,33 @@ describe("retrato", () => {
         expect(first!.portraitKey).toBe("do-mestre")
         expect(second!.portraitAsset).toBe(other)
     })
+    it("“Gerar as que faltam” gera só para a criatura sem retrato no catálogo", async () => {
+        await catalog("Goblin", { image: "/api/upload?key=monsters/goblin.png" })
+        await catalog("Ogro")
+        await write("Portão", fight(1))
+        await write("Portão", fight(2, "Ogro"))
+        const dto = await load()
+        expect([of(dto, "Goblin"), of(dto, "Ogro")].map((row) => [row.image.kind, row.image.catalog])).toEqual([["catalog", true], ["none", false]])
+        await on(of(dto, "Ogro"), "update", { image: { kind: "catalog", assetId: null, prompt: "" } }, 400)
+        expect(await read(api(`${ONE}/estimate`, "POST", body(dto.members, "existing")))).toMatchObject({ images: 0 })
+        expect(await read(api(`${ONE}/estimate`, "POST", body(dto.members, "generate")))).toMatchObject({ images: 1 })
+        const after = await run(dto.members, "generate")
+        expect(image.generate).toHaveBeenCalledTimes(1)
+        expect(after.members.map((row) => [row.image.state, row.sheets.every((one) => Boolean(one.image))])).toEqual([["ready", true], ["ready", true]])
+    })
+    it("o retrato que o mestre tirou em NPCs não volta com uma imagem nova do grupo", async () => {
+        await picture("Goblin")
+        await catalog()
+        await write("Portão", fight(2))
+        const done = of(await run([of(await load(), "Goblin")], "existing"), "Goblin")
+        const npcId = done.sheets[0]!.npcId!
+        await read(npcs(`${npcId}/portrait`, "DELETE", undefined, { rev: (await Npcs.findById(npcId))!.revision }))
+        const other = await picture("Outra")
+        await run([of(await on(done, "update", { image: { kind: "library", assetId: other, prompt: "" } }), "Goblin")], "existing")
+        const [first, second] = await sheets()
+        expect(first!.portraitKey).toBeFalsy()
+        expect(second!.portraitAsset).toBe(other)
+    })
     it("num registro que os jogadores leem, o retrato preparado só chega a eles quando o mestre salva a entrada", async () => {
         const over = { title: "Mira", body: "Guia da vila.", visibility: { mode: "party", memberIds: [] } }
         const entry = await addEntry(over)
@@ -402,6 +497,38 @@ describe("retrato", () => {
         expect(image.generate).toHaveBeenCalledTimes(before + 1)
         expect(of(await load(), "Mira").sheets[0]!.image).toBeTruthy()
         expect(await sheets()).toHaveLength(1)
+    })
+    it("mostra o consumo por etapa e tentativa, e o que saiu sem registro fica como desconhecido", async () => {
+        await write("Portão", guide)
+        expect(of(await load(), "Mira").spent).toEqual([])
+        image.fail = "after"
+        const failed = of(await run([of(await withImage(of(await load(), "Mira"), {}), "Mira")], "generate"), "Mira")
+        const [sheet, lost] = failed.spent!
+        expect(failed.spent).toHaveLength(2)
+        expect(sheet).toMatchObject({ stage: "sheet", usd: 0.02, unknown: 0 })
+        expect(lost).toMatchObject({ stage: "image", usd: null, unknown: 1 })
+        image.fail = null
+        const done = of(await run([failed], "generate"), "Mira")
+        expect(done.spent!.slice(1)).toMatchObject([{ usd: null, unknown: 1 }, { attempt: lost!.attempt + 1, usd: 0.05, unknown: 0 }])
+        // Outra rodada de texto sem preço, e uma cuja resposta não voltou.
+        writer.usd = null
+        await on(done, "rewrite", { guidance: "Mais forte." })
+        await work()
+        writer.lost = true
+        await on(of(await load(), "Mira"), "rewrite", { guidance: "Mais fraca." })
+        await work()
+        const rounds = of(await load(), "Mira").spent!.filter((row) => row.stage === "sheet")
+        expect(rounds.map((row) => row.usd)).toEqual([0.02, null, null])
+        expect(rounds[1]!.unknown).toBe(1)
+        expect(rounds[2]!.unknown).toBeGreaterThan(0)
+    })
+    it("sem conseguir ler o consumo, o elenco abre do mesmo jeito", async () => {
+        await write("Portão", guide)
+        const broken = vi.spyOn(Jobs, "find").mockImplementationOnce(() => {
+            throw new Error("banco")
+        })
+        expect(of(await load(), "Mira").spent).toBeNull()
+        broken.mockRestore()
     })
     it("cota esgotada espera e mostra quando libera", async () => {
         image.limit = 1

@@ -14,6 +14,13 @@ export interface CastOptionDto {
     id: string
     name: string
 }
+/** Consumo de uma tentativa. `usd`: o que foi registrado, nulo sem registro; `unknown`: pedidos que saíram sem custo conhecido. */
+export interface CastSpentDto {
+    stage: "sheet" | "image"
+    attempt: number
+    usd: number | null
+    unknown: number
+}
 export interface CastMemberDto {
     id: string
     revision: number
@@ -30,7 +37,7 @@ export interface CastMemberDto {
     /** Falta decidir quem é ou de onde vem a ficha. */
     doubt: { entries: CastOptionDto[]; creatures: CastOptionDto[] } | null
     sheet: Omit<CastSheet, "failure" | "task"> & { failure: string | null; rewriting: boolean; creature: string | null }
-    image: Omit<CastImage, "failure" | "attempt" | "retryAt"> & { failure: string | null; retryAt: string | null; url: string | null }
+    image: Omit<CastImage, "failure" | "attempt" | "retryAt"> & { failure: string | null; retryAt: string | null; url: string | null; /** A criatura escolhida tem retrato no catálogo. */ catalog: boolean }
     token: CastToken & { side: number | null; size: number }
     control: CastControl
     hp: "average" | "roll"
@@ -40,6 +47,8 @@ export interface CastMemberDto {
     /** Versão nova do que o mestre tinha mudado na ficha, por campo. */
     suggestion: string[]
     review: boolean
+    /** Nulo: não deu para ler agora. */
+    spent: CastSpentDto[] | null
     busy: boolean
 }
 export interface CastDto {

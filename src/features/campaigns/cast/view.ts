@@ -1,4 +1,4 @@
-import type { CastMemberDto } from "./dto"
+import type { CastMemberDto, CastSpentDto } from "./dto"
 
 /** Como a tela lê um participante. Módulo puro. */
 export type CastStatus = "choice" | "working" | "failed" | "todo" | "review" | "ready" | "gone"
@@ -19,6 +19,15 @@ export const canPrepare = (member: CastMemberDto) => member.listed && !member.bu
 export const canPlace = (member: CastMemberDto) => !member.busy && member.sheets.some((sheet) => sheet.state === "ready")
 export const isLinked = (member: CastMemberDto) => member.sheet.choice?.kind === "linked"
 export const hasOwnSheets = (member: CastMemberDto) => !isLinked(member) && member.sheets.some((sheet) => sheet.state === "ready")
+
+/** Soma das tentativas de cada etapa. O que não tem custo conhecido fica contado à parte. */
+export const spentByStage = (spent: readonly CastSpentDto[]) =>
+    (["sheet", "image"] as const).flatMap((stage) => {
+        const tries = spent.filter((row) => row.stage === stage)
+        if (!tries.length) return []
+        const known = tries.flatMap((row) => row.usd ?? [])
+        return [{ stage, tries, usd: known.length ? known.reduce((sum, usd) => sum + usd, 0) : null, unknown: tries.reduce((sum, row) => sum + row.unknown, 0) }]
+    })
 
 const FIELDS: Record<string, string> = {
     description: "Descrição", type: "Tipo", size: "Tamanho", alignment: "Tendência", armorClass: "Classe de armadura", initiative: "Iniciativa", hitPointsFormula: "Fórmula de PV", speed: "Deslocamento", flySpeed: "Voo", swimSpeed: "Natação", climbSpeed: "Escalada",

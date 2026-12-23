@@ -20,6 +20,8 @@ export interface CastSeed {
     count: number
     /** Alguém único da história: vira registro no mundo. Grupo e figurante, não. */
     person: boolean
+    /** Registros de homônimos do roteiro: a linha que só diz o nome pode ser qualquer um deles. */
+    among: string[]
     places: CastPlace[]
 }
 
@@ -43,6 +45,11 @@ export interface CastSlot {
     pictured: { attempt: number; key: string } | null
     /** Revisão da ficha depois da última gravação do elenco: acima dela, o mestre mexeu. */
     base: number
+}
+/** Pedidos de ficha que saíram para a IA numa rodada, com ou sem resposta. */
+export interface CastAsked {
+    round: number
+    calls: number
 }
 
 /** De onde saiu cada parte da ficha escrita. */

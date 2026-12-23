@@ -36,7 +36,7 @@ const member = (name: string, over: Partial<CastMemberDto> = {}): CastMemberDto 
     entry: null,
     doubt: null,
     sheet: { choice: { kind: "catalog", id: "g" }, guidance: "", state: "idle", failure: null, rewriting: false, creature: "Goblin" },
-    image: { kind: "none", chosen: false, assetId: null, prompt: "", state: "idle", failure: null, retryAt: null, url: null },
+    image: { kind: "none", chosen: false, assetId: null, prompt: "", state: "idle", failure: null, retryAt: null, url: null, catalog: false },
     token: { name: null, side: null, hidden: true, size: 1 },
     control: { memberId: null, permissions: { read: false, edit: false, move: false } },
     hp: "average",
@@ -45,6 +45,7 @@ const member = (name: string, over: Partial<CastMemberDto> = {}): CastMemberDto 
     warnings: [],
     suggestion: [],
     review: false,
+    spent: [],
     busy: false,
     ...over,
 })
@@ -188,6 +189,22 @@ describe("cada participante", () => {
         expect(within(detail.getByRole("list", { name: "Origem de cada parte" })).getByText(/Ação: Arco/)).toBeTruthy()
         fireEvent.click(detail.getByRole("button", { name: "Usar a versão nova" }))
         await waitFor(() => expect(sent("mira/suggestion")).toEqual([{ body: { accept: true }, seen: "2" }]))
+    })
+    it("mostra o consumo de cada etapa e separa o que não tem custo registrado", async () => {
+        dto.members[2]!.spent = [{ stage: "sheet", attempt: 1, usd: 0.02, unknown: 0 }, { stage: "image", attempt: 1, usd: null, unknown: 1 }, { stage: "image", attempt: 2, usd: 0.05, unknown: 0 }]
+        await show()
+        const list = within(within(await open("Goblin")).getByRole("list", { name: "Consumo por etapa" }))
+        expect(list.getByText(/Ficha: US\$\s0,02$/)).toBeTruthy()
+        expect(list.getByText(/Imagem: US\$\s0,05 · 1 pedido sem custo registrado, que pode ter sido cobrado/)).toBeTruthy()
+        expect(within(list.getByRole("list", { name: "Imagem, por tentativa" })).getByText(/1ª tentativa: 1 pedido sem custo registrado/)).toBeTruthy()
+    })
+    it("avisa quando não dá para ler o consumo e só oferece a imagem do catálogo que existe", async () => {
+        dto.members[2]!.spent = null
+        await show()
+        const detail = within(await open("Goblin"))
+        expect(detail.getByText(/Não foi possível ler o consumo/)).toBeTruthy()
+        fireEvent.click(detail.getByRole("radio", { name: "Imagem" }))
+        expect(detail.queryByRole("radio", { name: /Imagem do catálogo/ })).toBeNull()
     })
     it("avisa o que o jogador vai ler quando ganha a ficha", async () => {
         dto.members[2]!.control = { memberId: "m2", permissions: { read: true, edit: false, move: true } }

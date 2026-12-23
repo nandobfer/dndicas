@@ -1,5 +1,5 @@
 import mongoose from "mongoose"
-import type { CastControl, CastDoubt, CastImage, CastPlace, CastSheet, CastSlot, CastToken, CastTrace } from "../cast/types"
+import type { CastAsked, CastControl, CastDoubt, CastImage, CastPlace, CastSheet, CastSlot, CastToken, CastTrace } from "../cast/types"
 import type { PrepRef } from "../session-prep/schema"
 
 /**
@@ -16,6 +16,7 @@ export type CastMemberDoc = {
     name: string
     ref: PrepRef | null
     person: boolean
+    among: string[]
     places: CastPlace[]
     order: number
     /** Ainda está no roteiro. Quem saiu continua aqui enquanto tiver ficha. */
@@ -30,7 +31,11 @@ export type CastMemberDoc = {
     doubt: CastDoubt | null
     /** O mestre decidiu quem é e de onde vem: o roteiro não muda mais isso. */
     chosen: boolean
+    /** O mestre disse que não é ninguém do mundo: o nome igual não o liga a um registro. */
+    other: boolean
     slots: CastSlot[]
+    /** Maior número de vaga que já teve ficha, mesmo que ela tenha saído. */
+    issued?: number
     hp: "average" | "roll"
     sheet: CastSheet
     image: CastImage
@@ -48,6 +53,7 @@ export type CastMemberDoc = {
     revision: number
     /** Troca a cada pedido à IA: refazer sem orientação nova precisa de outro texto. */
     round: number
+    asked?: CastAsked[]
     busy: boolean
     attempts: number
     next: number

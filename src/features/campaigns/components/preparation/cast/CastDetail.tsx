@@ -25,6 +25,7 @@ import { WorldSheetDialog } from "../world/WorldSheetDialog"
 import { CastTags, StatusMark } from "./CastCard"
 import { Choice, Part, type PartProps } from "./cast-ui"
 import { CastImageFields } from "./CastImageFields"
+import { CastSpent } from "./CastSpent"
 
 const TABS = [
     { value: "sheet", label: "Ficha" },
@@ -54,6 +55,7 @@ export function CastDetail({ campaign, dto, member, editable, actions, onPrepare
                     {tab === "image" && <CastImageFields key={member.revision} {...part} />}
                     {tab === "token" && <TokenPart key={member.revision} {...part} />}
                     {tab === "control" && <ControlPart key={member.revision} {...part} players={dto.players} />}
+                    <CastSpent spent={member.spent} />
                 </div>
             </GlassModalContent>
         </GlassModal>

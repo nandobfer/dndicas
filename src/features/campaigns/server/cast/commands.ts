@@ -25,7 +25,7 @@ import { notifyPreps } from "../session-prep/realtime"
 import { bindRecord } from "../session-prep/records"
 import { linkRecord, recordsChanged } from "../world/links"
 import { auditCast, notifyCast } from "./realtime"
-import { castStock, countOf, isBound, needsRecord, ownSheets, seedOf, settleMember, syncCast } from "./sync"
+import { castRecords, castStock, catalogPortrait, countOf, isBound, needsRecord, ownSheets, recognize, seedOf, settleMember, syncCast } from "./sync"
 import { wakeCast } from "./wake"
 
 /** Decisões do mestre sobre o elenco (DND-135). Cada uma leva a revisão que ele viu. */
@@ -92,6 +92,13 @@ async function requireAgent() {
     if (!available) throw new DomainError(409, "O agente que escreve as fichas não está disponível agora. Use uma criatura do catálogo ou avise o administrador.", "AI_UNAVAILABLE")
 }
 
+/** Outra sessão já está fazendo a ficha desta mesma pessoa. O grupo que só cita o registro não conta. */
+async function madeElsewhere(doc: CastMemberDoc, session: ClientSession): Promise<boolean> {
+    if (!doc.entryId || countOf(doc) !== 1) return false
+    const rows = await castMembers().find({ campaignId: doc.campaignId, _id: { $ne: doc._id }, entryId: doc.entryId, busy: true, "sheet.state": { $in: ["queued", "running"] } }, { session }).toArray()
+    return rows.some((row) => countOf(row) === 1)
+}
+
 /** Põe na fila quem está decidido. Quem ainda precisa de escolha fica de fora sem travar os outros. */
 export async function prepareCast(master: Master, sessionId: string, { items, images }: CastPrepareInput) {
     const seen = new Map(items.map((item) => [item.id, item.revision]))
@@ -103,15 +110,32 @@ export async function prepareCast(master: Master, sessionId: string, { items, im
     })
     if (!wanted.length) throw new DomainError(400, "Não há nada a preparar aqui. Confira quem ainda precisa de escolha.", "NOTHING_TO_DO")
     if (wanted.some(({ plan }) => plan.writes)) await requireAgent()
+    const stock = await castStock(master.campaignId)
     const created: string[] = []
     const linked: EntryChange[] = []
+    let sheets = 0
     let viewer: JournalViewer | undefined
     // O registro novo, o roteiro e a fila mudam juntos: uma falha não deixa ninguém pela metade.
     await editScript(master, sessionId, async (editing) => {
-        created.length = linked.length = 0
+        created.length = linked.length = sheets = 0
         viewer = editing.viewer
+        // Duas sessões que citam a mesma pessoa passam por aqui uma de cada vez, e a segunda já encontra o que a primeira criou.
+        await CampaignModel.updateOne({ _id: master.campaignId }, { $inc: { revision: 1 } }, { session: editing.session, timestamps: false })
+        let world = { ...stock, records: await castRecords(master.campaignId, editing.session) }
         let blocks = editing.blocks
-        for (const { doc, plan } of wanted) {
+        let stored = 0
+        for (const { doc: seen } of wanted) {
+            const person = recognize(seen, world)
+            if (!person) continue
+            const doc = settleMember(person, world)
+            const plan = planOf(doc, images)
+            if (plan?.sheets && (await madeElsewhere(doc, editing.session))) continue
+            stored++
+            if (!plan) {
+                await store(doc, editing.session)
+                continue
+            }
+            sheets += plan.sheets
             const next = queued(doc, plan)
             if (plan.record) {
                 const place = doc.places[0]!
@@ -124,15 +148,17 @@ export async function prepareCast(master: Master, sessionId: string, { items, im
                 }
                 blocks = bound.blocks
                 next.entryId = bound.entryId
+                if (bound.created) world = { ...world, records: await castRecords(master.campaignId, editing.session) }
             }
             await store(next, editing.session)
         }
+        if (!stored) throw new DomainError(409, "Esta pessoa já está sendo preparada em outra sessão. Quando terminar, ela aparece pronta aqui.", "CAST_RUNNING")
         await storePrepBlocks(master.campaignId, editing.blocks, blocks, editing.session)
     })
     for (const id of created) await entryCreated(viewer!, id)
     if (linked.length) await recordsChanged({ campaignId: master.campaignId, ownerId: master.userId, userId: master.userId }, { changes: linked, action: "vincular" })
     if (created.length || linked.length) await notifyPreps(master.campaignId, master.userId)
-    await announce(master, sessionId, "preparar", { participants: wanted.length, sheets: wanted.reduce((sum, { plan }) => sum + plan.sheets, 0), records: created.length })
+    await announce(master, sessionId, "preparar", { participants: wanted.length, sheets, records: created.length })
     wakeCast()
 }
 
@@ -160,7 +186,7 @@ async function placedNpcs(campaignId: string, ids: string[], session: ClientSess
 
 /** Menos gente do que fichas: sai sozinha só a ficha em que ninguém mexeu e que não está em nenhuma cena. */
 async function retireExtras(master: Master, doc: CastMemberDoc, session: ClientSession): Promise<{ slots: CastSlot[]; retired: string[]; files: string[] }> {
-    const fitted = fitSlots(doc.slots, countOf(doc))
+    const fitted = fitSlots(doc.slots, countOf(doc), doc.issued)
     let left = fitted.extra
     const retired: string[] = [], files: string[] = []
     if (!left) return { slots: fitted.slots, retired, files }
@@ -232,7 +258,7 @@ export async function updateCast(master: Master, sessionId: string, id: string, 
             if (input.entry && !record) throw wrong("Este registro não existe mais ou não é de um NPC.")
             const match = matchSeed({ ...seedOf(doc), person: false, ref: input.entry ? { type: "entry", id: input.entry } : doc.ref?.type === "catalog" ? doc.ref : null }, record ? [record] : [], stock.creatures)!
             choose(match.choice)
-            Object.assign(doc, { chosen: true, entryId: input.entry, doubt: match.doubt })
+            Object.assign(doc, { chosen: true, other: input.entry === null, entryId: input.entry, doubt: match.doubt })
         }
         if (input.sheet) {
             settled()
@@ -244,7 +270,8 @@ export async function updateCast(master: Master, sessionId: string, id: string, 
                 doc.entryId = record?.entryId ?? null
             } else if (sheet.kind !== "ai" && !stock.creatures.some((row) => row.id === sheet.id)) throw wrong("Esta criatura não está mais no catálogo.")
             choose(sheet)
-            Object.assign(doc, { chosen: true, doubt: null })
+            // Escolher a ficha com homônimos à vista é dizer que não é nenhum deles.
+            Object.assign(doc, { chosen: true, other: sheet.kind !== "linked" && (doc.other || Boolean(doc.doubt?.entries.length)), doubt: null })
         }
         if (input.count !== undefined) {
             if (doc.sheet.choice?.kind === "linked" && (input.count ?? doc.scripted) > 1) throw wrong("Esta pessoa já tem uma ficha só dela. Escolha outra origem para formar um grupo.")
@@ -261,6 +288,7 @@ export async function updateCast(master: Master, sessionId: string, id: string, 
             const { kind, assetId, prompt } = input.image
             if (assetId && !(await Assets.exists({ _id: assetId, campaignId, status: "ready", mime: { $in: ["image/png", "image/jpeg", "image/webp"] } }).session(session))) throw wrong("Esta imagem não está mais na biblioteca da campanha.")
             if (kind === "catalog" && !(doc.sheet.choice && "id" in doc.sheet.choice)) throw wrong("Só uma criatura do catálogo tem imagem do catálogo.")
+            if (kind === "catalog" && !catalogPortrait(doc, stock)) throw wrong("Esta criatura não tem imagem no catálogo. Gere uma ou escolha da biblioteca.")
             const same = doc.image.kind === kind && doc.image.assetId === assetId && doc.image.prompt === prompt
             doc.image = same ? { ...doc.image, chosen: true } : { kind, assetId, prompt, chosen: true, attempt: doc.image.attempt + 1, state: "idle", failure: null, retryAt: null }
         }
@@ -366,7 +394,8 @@ export async function placeCast(master: Master, sessionId: string, { sceneId, me
     const npcs = new Map((await Npcs.find({ campaignId, active: true, _id: { $in: slots.map(({ slot }) => slot.npcId) } }).select({ "statBlock.name": 1, "statBlock.size": 1 }).lean()).map((row) => [String(row._id), row.statBlock as { name?: string; size?: string }]))
     const rows = await Tokens.find({ campaignId, sceneId }).select({ live: 1, draft: 1 }).lean()
     const present = new Set(rows.flatMap((row) => { const token = row.draft === undefined ? row.live : row.draft; return token && "npcId" in token ? [String(token.npcId)] : [] }))
-    const wanted = slots.filter(({ slot }) => npcs.has(slot.npcId!))
+    // Duas linhas do roteiro podem ser a mesma pessoa: um token só.
+    const wanted = slots.filter(({ slot }, i) => npcs.has(slot.npcId!) && slots.findIndex((row) => row.slot.npcId === slot.npcId) === i)
     const items = wanted
         .filter(({ slot }) => !present.has(slot.npcId!))
         .map(({ doc, slot }) => {

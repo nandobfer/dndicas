@@ -22,6 +22,14 @@ describe("quem o roteiro cita", () => {
         const seeds = seedsOf([npc("b1", "Mira", "e1"), fight("b2", [{ id: "r1", name: "Goblin", count: 3 }, { id: "r2", name: "Mira" }]), fight("b3", [{ id: "r3", name: "Goblin", count: 3 }], "s4")])
         expect(seeds.map((row) => [row.key, row.name, row.count, row.person, row.places.length])).toEqual([["entry:e1", "Mira", 1, true, 2], ["row:r1", "Goblin", 3, false, 1], ["row:r3", "Goblin", 3, false, 1]])
     })
+    it("com homônimos no roteiro, a linha que só diz o nome espera a escolha em vez de pegar o último", () => {
+        const seeds = seedsOf([npc("b1", "Tobias", "e1"), npc("b2", "Tobias", "e2"), fight("b3", [{ id: "r1", name: "Tobias" }, { id: "r2", name: "Tobias", ref: { type: "entry", id: "e1" } }])])
+        expect(seeds.map((row) => [row.key, row.places.length, row.among])).toEqual([["entry:e1", 2, []], ["entry:e2", 1, []], ["row:r1", 1, ["e1", "e2"]]])
+        const records = [record("e1", ["Tobias"], { npcId: "n1" }), record("e2", ["Tobias"])]
+        expect(matchSeed(seeds[2]!, records, [])).toEqual({ entryId: null, choice: null, doubt: { entries: ["e1", "e2"], creatures: [] } })
+        // Dois trechos do mesmo registro são uma pessoa só.
+        expect(seedsOf([npc("b1", "Tobias", "e1"), npc("b2", "Tobias", "e1"), fight("b3", [{ id: "r1", name: "Tobias" }])]).map((row) => [row.key, row.places.length])).toEqual([["entry:e1", 3]])
+    })
     it("ignora trecho removido e quem não tem nome", () => {
         expect(seedsOf([{ ...npc("b1", "Mira"), removed: true }, npc("b2", " ")])).toEqual([])
     })
@@ -65,6 +73,8 @@ describe("vagas", () => {
         expect(fitSlots([slot(1), slot(2, { state: "pending", npcId: null }), slot(3)], 2)).toMatchObject({ slots: [{ n: 1 }, { n: 3 }], extra: 0 })
         expect(fitSlots([slot(1), slot(2)], 1)).toMatchObject({ slots: [{ n: 1 }, { n: 2 }], extra: 1 })
         expect(fitSlots([slot(1), slot(2, { state: "gone", npcId: null }), slot(3)], 3).slots.filter((row) => row.state === "pending")).toEqual([])
+        // O número de uma ficha que já saiu não volta.
+        expect(fitSlots([slot(1)], 3, 3).slots.map((row) => row.n)).toEqual([1, 4, 5])
     })
     it("só considera intacta a ficha sem mudança, com a vida cheia e fora de cena", () => {
         const sheet = { revision: 1, hpCurrent: 7, hpMax: 7 }

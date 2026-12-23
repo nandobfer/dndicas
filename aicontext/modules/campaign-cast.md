@@ -18,7 +18,7 @@ cena. Posicionar o encontro e balancear o combate são etapas seguintes.
 | Diário | O registro da pessoa recorrente, ligado à ficha na mesma transação que a cria |
 
 - Uma **vaga** é um lugar no grupo ("Goblin 2"). A operação `cast:<participante>:<vaga>:<tentativa>` cai no índice único das fichas: repetir
-  o pedido ou retomar a fila nunca cria duas.
+  o pedido ou retomar a fila nunca cria duas. O número de uma vaga que já teve ficha não volta (`issued`): repetido, acharia a ficha que saiu.
 - `server/npc-create.ts` cria ficha e troca retrato para a tela de NPCs e para o elenco. Não duplique essa lógica.
 
 ## Regras puras (`cast/`)
@@ -28,6 +28,7 @@ cena. Posicionar o encontro e balancear o combate são etapas seguintes.
     são os da cena 4.
   - Quem já tem ficha usa a ficha **como está**, com PV, condições, retrato e permissões. Nada é copiado.
   - Empate de pessoa ou de criatura é decisão do mestre. O participante fica fora do lote e não trava os outros.
+  - Com homônimos no roteiro, a linha de encontro que só diz o nome também espera a escolha (`among`).
   - Registro com quantidade maior que 1 vira grupo: cita o registro, mas não o liga, porque ele só aceita uma ficha.
   - Personagem de jogador não entra no elenco.
 - `fitSlots`: a vaga que o mestre removeu continua contando e só volta com "Criar de novo". Diminuir a quantidade só retira sozinho quem está
@@ -41,6 +42,9 @@ cena. Posicionar o encontro e balancear o combate são etapas seguintes.
 
 - `sync.ts` compara o elenco com o roteiro em toda leitura, sem IA e sem custo. Quem saiu do roteiro some, menos se já tem ficha: aí aparece
   em "Fora do roteiro". O participante em preparo só acompanha o roteiro quando termina. Campanha arquivada não grava nada.
+- `recognize` procura de novo quem a pessoa é, na leitura e dentro da transação do preparo: outra sessão pode ter criado o registro ou a ficha
+  dela depois que o mestre abriu a tela. Os preparos da campanha passam um de cada vez; se a ficha ainda está sendo feita em outra sessão,
+  esta espera. Quem o mestre disse ser outra pessoa (`other`) não é procurado pelo nome.
 - `worker.ts`: até 3 participantes ao mesmo tempo. Cada um anda, falha e é retomado sozinho: primeiro a ficha, depois o retrato.
 - `sheets.ts`: catálogo não chama a IA. Variante e ficha própria fazem um pedido por participante, validado por `createMonsterSchema`.
 - `images.ts`: a falha do retrato nunca desfaz a ficha.
@@ -48,10 +52,14 @@ cena. Posicionar o encontro e balancear o combate são etapas seguintes.
   - O que falhou antes do envio ao provedor repete sozinho. Depois do envio, só com o clique do mestre, porque pode ter sido cobrado.
   - Se os jogadores leem o registro, o retrato novo o deixa **pendente** ([diário](campaign-journal.md)): eles só o veem quando o mestre
     salvar a entrada, porque ninguém conferiu a imagem. Ligar a ficha segue a regra comum do vínculo.
-  - Com a cota esgotada, o retrato espera e a tela diz quando continua. O retrato que o mestre trocou nunca é substituído.
+  - Com a cota esgotada, o retrato espera e a tela diz quando continua. O retrato que o mestre trocou ou tirou fica como ele
+    deixou.
+  - A imagem do catálogo só é sugerida ou aceita quando a criatura tem retrato. Sem ele, o participante entra em "Gerar as que faltam".
 - `placeCast` leva os tokens agrupados ao centro do mapa, num passo de desfazer só. Quem já está na cena é pulado.
 - Rotina `campaign-cast-recovery` (1 min), subida do servidor e leitura da tela retomam o que parou.
-- Consumo: origem `campaign-cast`, com o agente `campaign-structurer`.
+- Consumo: origem `campaign-cast`, com o agente `campaign-structurer`. `costs.ts` soma o realizado por participante, etapa e tentativa. O
+  registro só existe quando o provedor respondeu: por isso `asked` conta cada pedido de texto na hora do envio, e a imagem usa o
+  `dispatched` da geração. O que saiu sem registro ou sem preço aparece como "sem custo registrado", nunca como zero.
 
 ## API (`/api/campaigns/[id]/cast/[[...path]]` → `server/cast/route.ts`)
 

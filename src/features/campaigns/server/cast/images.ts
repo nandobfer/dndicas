@@ -94,8 +94,8 @@ async function apply(job: CastJob, slot: CastSlot, { copy, assetId }: { copy: (k
     const { campaignId, ownerId } = doc
     const { attempt } = doc.image
     const before = await Npcs.findOne({ _id: slot.npcId, campaignId, active: true }).select({ portraitKey: 1 }).lean()
-    // Retrato trocado pelo mestre fica como ele deixou.
-    const theirs = (key: string | null | undefined) => Boolean(key) && key !== slot.pictured?.key
+    // Retrato trocado ou tirado pelo mestre fica como ele deixou.
+    const theirs = (key: string | null | undefined) => (slot.pictured ? key !== slot.pictured.key : Boolean(key))
     const save = (next: CastSlot) => doc.slots.map((row) => (row.n === slot.n ? next : row))
     if (!before || theirs(before.portraitKey)) return commit(job, { slots: save({ ...slot, pictured: { attempt, key: slot.pictured?.key ?? "" } }) })
     const key = assetId ? `campaigns/${campaignId}/media/${assetId}/variants/${randomUUID()}` : `campaigns/${campaignId}/${randomUUID()}`

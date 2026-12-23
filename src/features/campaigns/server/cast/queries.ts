@@ -1,7 +1,7 @@
 import { loadCampaignStructurer, structurerAvailability } from "@/features/ai/server/campaign-structurer"
 import { withBasePath } from "@/lib/base-path"
 import { IMAGE_FAILURES, SHEET_FAILURES } from "../../cast/constants"
-import type { CastDto, CastEstimateDto, CastMemberDto, CastOptionDto } from "../../cast/dto"
+import type { CastDto, CastEstimateDto, CastMemberDto, CastOptionDto, CastSpentDto } from "../../cast/dto"
 import { slotName } from "../../cast/match"
 import type { CastPrepareInput } from "../../cast/schema"
 import { tokenSide } from "../../cast/token-size"
@@ -15,7 +15,8 @@ import type { Master } from "../materials/access"
 import { priceOf } from "../structure/costs"
 import { sourcesDto } from "../structure/queries"
 import { planOf } from "./commands"
-import { countOf, syncCast, type CastStock } from "./sync"
+import { castSpent } from "./costs"
+import { catalogPortrait, countOf, syncCast, type CastStock } from "./sync"
 
 /** Leitura do elenco (DND-135), montada campo a campo: posse, fila e chaves de arquivo não saem do servidor. */
 
@@ -45,7 +46,7 @@ async function placedIn(campaignId: string, ids: readonly string[]) {
     return out
 }
 
-function memberDto(doc: CastMemberDoc, stock: CastStock, names: ReadonlyMap<string, string>, sheets: ReadonlyMap<string, SheetRow>, placed: ReadonlyMap<string, ReadonlySet<string>>, campaignId: string): CastMemberDto {
+function memberDto(doc: CastMemberDoc, stock: CastStock, names: ReadonlyMap<string, string>, sheets: ReadonlyMap<string, SheetRow>, placed: ReadonlyMap<string, ReadonlySet<string>>, campaignId: string, spent: CastSpentDto[] | null): CastMemberDto {
     const option = (id: string): CastOptionDto[] => (names.has(id) ? [{ id, name: names.get(id)! }] : [])
     const { choice } = doc.sheet
     const written = doc.slots.map((slot) => slot.npcId && sheets.get(slot.npcId)).find(Boolean)
@@ -62,7 +63,7 @@ function memberDto(doc: CastMemberDoc, stock: CastStock, names: ReadonlyMap<stri
         entry: doc.entryId ? (option(doc.entryId)[0] ?? null) : null,
         doubt: doc.doubt && !choice ? { entries: doc.doubt.entries.flatMap(option), creatures: doc.doubt.creatures.flatMap(option) } : null,
         sheet: { choice, guidance: doc.sheet.guidance, state: doc.sheet.state, failure: doc.sheet.failure && SHEET_FAILURES[doc.sheet.failure], rewriting: doc.sheet.task === "rewrite", creature: choice && "id" in choice ? (names.get(choice.id) ?? null) : null },
-        image: { kind: doc.image.kind, chosen: doc.image.chosen, assetId: doc.image.assetId, prompt: doc.image.prompt, state: doc.image.state, failure: doc.image.failure && IMAGE_FAILURES[doc.image.failure], retryAt: doc.image.retryAt ? new Date(doc.image.retryAt).toISOString() : null, url: doc.image.assetId ? withBasePath(`/api/campaigns/${campaignId}/media/${doc.image.assetId}/file`) : null },
+        image: { kind: doc.image.kind, chosen: doc.image.chosen, assetId: doc.image.assetId, prompt: doc.image.prompt, state: doc.image.state, failure: doc.image.failure && IMAGE_FAILURES[doc.image.failure], retryAt: doc.image.retryAt ? new Date(doc.image.retryAt).toISOString() : null, url: doc.image.assetId ? withBasePath(`/api/campaigns/${campaignId}/media/${doc.image.assetId}/file`) : null, catalog: catalogPortrait(doc, stock) },
         token: { ...doc.token, size: tokenSide(written ? written.size : doc.written?.size) },
         control: doc.control,
         hp: doc.hp,
@@ -74,6 +75,7 @@ function memberDto(doc: CastMemberDoc, stock: CastStock, names: ReadonlyMap<stri
         warnings: doc.warnings,
         suggestion: Object.keys(doc.suggestion ?? {}),
         review: doc.review,
+        spent,
         busy: doc.busy,
     }
 }
@@ -82,7 +84,7 @@ export async function readCast(master: Master, sessionId: string): Promise<CastD
     const { campaignId } = master
     const [{ members, stock, scenes: script }, { settings }] = await Promise.all([syncCast(master, sessionId), loadCampaignStructurer()])
     const ids = members.flatMap((doc) => doc.slots.flatMap((slot) => slot.npcId ?? []))
-    const [ai, sheets, placed, scenes, players, campaign, sources] = await Promise.all([
+    const [ai, sheets, placed, scenes, players, campaign, sources, spent] = await Promise.all([
         structurerAvailability(settings),
         sheetsOf(campaignId, ids),
         placedIn(campaignId, ids),
@@ -90,6 +92,7 @@ export async function readCast(master: Master, sessionId: string): Promise<CastD
         MemberModel.find({ campaignId, status: "joined", role: "player" }).select({ userId: 1 }).lean(),
         CampaignModel.findById(campaignId).select({ "table.activeScene.sceneId": 1, "table.floors.sceneId": 1 }).lean(),
         sourcesDto(campaignId, members.flatMap((doc) => doc.trace.flatMap((row) => row.sources))),
+        castSpent(campaignId, members),
     ])
     const people = await userLabels(players.map((row) => row.userId))
     const names = new Map([...stock.records.flatMap((row) => (row.entryId ? [[row.entryId, row.names[0] ?? ""] as const] : [])), ...stock.creatures.map((row) => [row.id, row.names[0] ?? ""] as const)])
@@ -100,7 +103,7 @@ export async function readCast(master: Master, sessionId: string): Promise<CastD
         sessionId,
         canEdit: master.status === "active",
         ai: { available: ai.available, reason: ai.available ? null : SHEET_FAILURES.unavailable },
-        members: members.map((doc) => memberDto(doc, stock, names, sheets, placed, campaignId)),
+        members: members.map((doc) => memberDto(doc, stock, names, sheets, placed, campaignId, spent && (spent.get(doc._id) ?? []))),
         scenes: scenes.map((row) => ({ id: String(row._id), name: row.name, linked: linked.has(String(row._id)), open: open.has(String(row._id)) })).sort((a, b) => Number(b.linked) - Number(a.linked)),
         players: players.map((row) => ({ id: String(row._id), name: people.get(row.userId)?.name ?? "Jogador" })),
         sources,

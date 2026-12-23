@@ -23,20 +23,23 @@ export function seedsOf(blocks: readonly ScriptBlock[]): CastSeed[] {
         before.ref ??= seed.ref
     }
     // Quem tem trecho próprio é conhecido pelo nome: a linha de encontro que o cita sem registro é a mesma pessoa.
-    const people = new Map<string, string>()
+    // Com homônimos no roteiro, o nome sozinho não diz qual: a linha espera a escolha do mestre.
+    const people = new Map<string, Set<string>>()
     for (const { id: blockId, sceneId, content } of own) {
         if (content.kind !== "npc" || (!content.title.trim() && !content.ref)) continue
         const key = content.ref?.type === "entry" ? `entry:${content.ref.id}` : `name:${nameKey(content.title)}`
-        if (content.title.trim()) people.set(nameKey(content.title), key)
-        put({ key, name: content.title.trim(), ref: content.ref, count: 1, person: true }, { blockId, rowId: null, sceneId, kind: "npc" })
+        if (content.title.trim()) people.set(nameKey(content.title), (people.get(nameKey(content.title)) ?? new Set()).add(key))
+        put({ key, name: content.title.trim(), ref: content.ref, count: 1, person: true, among: [] }, { blockId, rowId: null, sceneId, kind: "npc" })
     }
     for (const { id: blockId, sceneId, content } of own) {
         if (content.kind !== "encounter") continue
         for (const row of content.participants) {
             const single = row.count === 1
-            const known = single && !row.ref ? people.get(nameKey(row.name)) : undefined
+            const namesakes = single && !row.ref ? [...(people.get(nameKey(row.name)) ?? [])] : []
+            const known = namesakes.length === 1 ? namesakes[0] : undefined
+            const among = namesakes.length > 1 ? namesakes.flatMap((other) => (other.startsWith("entry:") ? [other.slice(6)] : [])) : []
             const key = known ?? (single && row.ref?.type === "entry" ? `entry:${row.ref.id}` : `row:${row.id}`)
-            put({ key, name: row.name.trim(), ref: row.ref, count: Math.min(row.count, CAST_LIMITS.count), person: single && row.ref?.type === "entry" }, { blockId, rowId: row.id, sceneId, kind: "encounter" })
+            put({ key, name: row.name.trim(), ref: row.ref, count: Math.min(row.count, CAST_LIMITS.count), person: single && row.ref?.type === "entry", among }, { blockId, rowId: row.id, sceneId, kind: "encounter" })
         }
     }
     return [...out.values()].filter((seed) => seed.name || seed.ref)
@@ -72,17 +75,23 @@ function creatureOf(name: string, creatures: readonly CastCreature[]): Pick<Matc
 }
 
 /** O que dá para resolver sozinho. Empate de pessoa ou de criatura é decisão do mestre. Nulo: é personagem de jogador. */
-export function matchSeed(seed: Pick<CastSeed, "name" | "ref" | "count" | "person">, records: readonly CastRecord[], creatures: readonly CastCreature[]): Match | null {
+export function matchSeed(seed: Pick<CastSeed, "name" | "ref" | "count" | "person"> & Partial<Pick<CastSeed, "among">>, records: readonly CastRecord[], creatures: readonly CastCreature[]): Match | null {
     const known = seed.ref?.type === "entry" ? records.find((row) => row.entryId === (seed.ref as { id: string }).id) : undefined
     if (known?.character) return null
     const linked = (record: CastRecord): Match | null => (record.npcId ? { entryId: record.entryId, choice: { kind: "linked", npcId: record.npcId }, doubt: null } : null)
     const group = seed.count > 1
     if (known && !group && linked(known)) return linked(known)!
     const entryId = known?.entryId ?? null
-    if (seed.ref?.type === "catalog" && seed.ref.kind === "monster") return { entryId, choice: { kind: "catalog", id: seed.ref.id }, doubt: null }
     const names = [...new Set([seed.name, ...(known?.names ?? [])])].filter(Boolean)
     const best = names.map((name) => creatureOf(name, creatures))
-    const creature = best.find((row) => row.choice?.kind === "catalog") ?? best.find((row) => row.options.length > 0) ?? best.find((row) => row.choice?.kind === "variant") ?? { choice: { kind: "ai" } as const, options: [] }
+    const cited = seed.ref?.type === "catalog" && seed.ref.kind === "monster" ? { choice: { kind: "catalog" as const, id: seed.ref.id }, options: [] } : null
+    const creature = cited ?? best.find((row) => row.choice?.kind === "catalog") ?? best.find((row) => row.options.length > 0) ?? best.find((row) => row.choice?.kind === "variant") ?? { choice: { kind: "ai" } as const, options: [] }
+    if (!known && !group && seed.among?.length) {
+        const rows = records.filter((row) => row.entryId && seed.among!.includes(row.entryId))
+        const entries = rows.flatMap((row) => (row.character ? [] : row.entryId!))
+        if (entries.length) return { entryId: null, choice: null, doubt: { entries, creatures: creature.options } }
+        if (rows.length) return null
+    }
     // Grupo e figurante sem registro não são procurados no mundo: três guardas não são o Guarda Tobias.
     const person = known || group || !seed.person ? null : resolveTarget({ name: seed.name, aliases: [], claimed: null }, records)
     if (person?.target && person.target !== "new") {
@@ -129,9 +138,10 @@ const emptySlot = (n: number): CastSlot => ({ n, attempt: 1, npcId: null, state:
 
 /**
  * Ajusta as vagas à quantidade. Vaga removida continua contando: três goblins com um removido seguem sendo dois até o mestre pedir
- * outro. `extra` é quanto sobra com ficha, que só sai por decisão (ver `retirable`).
+ * outro. `extra` é quanto sobra com ficha, que só sai por decisão (ver `isIntact`). `issued` é o maior número que já teve ficha: a
+ * vaga nova vem depois dele, porque repetir o número acharia a ficha que já saiu.
  */
-export function fitSlots(slots: readonly CastSlot[], count: number): { slots: CastSlot[]; extra: number } {
+export function fitSlots(slots: readonly CastSlot[], count: number, issued = 0): { slots: CastSlot[]; extra: number } {
     const kept = [...slots]
     let surplus = kept.length - count
     // Primeiro as que nunca viraram ficha.
@@ -140,7 +150,7 @@ export function fitSlots(slots: readonly CastSlot[], count: number): { slots: Ca
         kept.splice(i, 1)
         surplus--
     }
-    let next = Math.max(0, ...slots.map((slot) => slot.n))
+    let next = Math.max(issued, ...slots.map((slot) => slot.n))
     while (kept.length < count) kept.push(emptySlot(++next))
     return { slots: kept, extra: Math.max(0, surplus) }
 }

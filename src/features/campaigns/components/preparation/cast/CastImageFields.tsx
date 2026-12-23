@@ -20,19 +20,19 @@ const DETAILS: Partial<Record<ImageKind, string>> = { generate: "Gasta uma gera�
 
 export function CastImageFields({ campaign, member, editable, busy, save, onPrepare }: PartProps) {
     const id = useId()
-    const { image, sheet } = member
+    const { image } = member
     const [kind, setKind] = useState<ImageKind>(image.kind)
     const [assetId, setAssetId] = useState(image.assetId)
     const [prompt, setPrompt] = useState(image.prompt)
     if (isLinked(member)) return <p>Esta ficha é usada com o retrato que já tem. Para trocar, abra NPCs.</p>
-    const kinds: ImageKind[] = ["none", ...(image.kind === "attachment" ? (["attachment"] as const) : []), ...(sheet.choice && "id" in sheet.choice ? (["catalog"] as const) : []), "library", "generate"]
+    const kinds: ImageKind[] = ["none", ...(image.kind === "attachment" ? (["attachment"] as const) : []), ...(image.catalog ? (["catalog"] as const) : []), "library", "generate"]
     const picked = kind === "library" || kind === "attachment" ? assetId : null
     const changed = kind !== image.kind || picked !== image.assetId || (kind === "generate" && prompt !== image.prompt)
     const disabled = !editable || busy
     const applied = member.sheets.some((row) => row.state === "ready")
     const store = () => save({ image: { kind, assetId: picked, prompt: kind === "generate" ? prompt.trim() : "" } })
     return (
-        <Part title="Imagem" hint="Um retrato que você trocou na ficha nunca é substituído.">
+        <Part title="Imagem" hint="Se você trocou ou tirou o retrato na ficha, ele fica como você deixou.">
             <div role="radiogroup" aria-label="De onde vem a imagem" className="space-y-1.5">
                 {kinds.map((value) => (
                     <Choice key={value} checked={kind === value} disabled={disabled} title={IMAGE_KIND_LABELS[value]} detail={DETAILS[value]} onChoose={() => { setKind(value); setAssetId(value === image.kind ? image.assetId : null) }} />

@@ -1,4 +1,5 @@
 import { randomUUID } from "node:crypto"
+import type { ClientSession } from "mongoose"
 import { MonsterModel } from "@/features/monsters/models/monster"
 import { nameScore, type WikiRecord } from "../../analysis/matching"
 import { fitSlots, matchSeed, pairSeeds, seedsOf, type CastCreature, type CastRecord } from "../../cast/match"
@@ -12,6 +13,7 @@ import { planDocOf } from "../chapters/round"
 import { instance } from "../materials/uploads"
 import type { Master } from "../materials/access"
 import { contentOf } from "../plan/plan"
+import { sourceKey } from "../preparation"
 import { requireSession } from "../session-prep/access"
 import { readScript } from "../session-prep/versions"
 
@@ -20,33 +22,54 @@ import { readScript } from "../session-prep/versions"
 export interface CastStock {
     records: CastRecord[]
     creatures: CastCreature[]
+    /** Criaturas do catálogo que têm retrato. */
+    portraits: ReadonlySet<string>
     /** Imagens da biblioteca e anexos dos registros, para sugerir o retrato. */
     images: { id: string; name: string }[]
     attachments: ReadonlyMap<string, readonly string[]>
 }
 const PICTURE = ["image/png", "image/jpeg", "image/webp"]
 
-export async function castStock(campaignId: string): Promise<CastStock> {
-    const [records, monsters, sheets, assets] = await Promise.all([
-        loadRecords(campaignId, null),
-        MonsterModel.find({ status: "active" }).select({ name: 1, originalName: 1 }).lean<{ _id: unknown; name: string; originalName?: string }[]>(),
-        Npcs.find({ campaignId, active: true }).distinct("_id"),
-        Assets.find({ campaignId, status: "ready", mime: { $in: PICTURE }, size: { $lte: 5 * 1024 * 1024 } }).select({ name: 1 }).sort({ _id: -1 }).limit(500).lean(),
-    ])
-    const active = new Set(sheets.map(String))
+async function peopleOf(campaignId: string, session: ClientSession | null) {
+    const records = await loadRecords(campaignId, null, session)
+    const active = new Set((await Npcs.find({ campaignId, active: true }).session(session).distinct("_id")).map(String))
     const sheetOf = (record: WikiRecord) => {
         const own = record.subject?.kind === "npc" ? record.subject.id : record.same?.startsWith("npc:") ? record.same.slice(4) : null
         return own && active.has(own) ? own : null
     }
-    const usable = new Set(assets.map((asset) => String(asset._id)))
-    const people = records.filter((record) => record.kind === "npc" || record.kind === "character")
-    return {
-        records: people.map((record) => ({ id: record.id, names: record.names, entryId: record.entry?.id ?? null, npcId: sheetOf(record), character: record.kind === "character" || record.subject?.kind === "character" })),
-        creatures: monsters.map((row) => ({ id: String(row._id), names: [row.name, ...(row.originalName ? [row.originalName] : [])] })),
-        images: assets.map((asset) => ({ id: String(asset._id), name: asset.name.replace(/\.[a-z0-9]{2,5}$/i, "") })),
-        attachments: new Map(people.flatMap((record) => (record.entry ? [[record.entry.id, record.entry.attachments.filter((id) => usable.has(id))] as const] : []))),
+    return records
+        .filter((record) => record.kind === "npc" || record.kind === "character")
+        .map((record) => ({ attachments: record.entry?.attachments ?? [], person: { id: record.id, names: record.names, entryId: record.entry?.id ?? null, npcId: sheetOf(record), character: record.kind === "character" || record.subject?.kind === "character" } satisfies CastRecord }))
+}
+/** Quem está no mundo agora, lido na transação de quem vai decidir. */
+export const castRecords = async (campaignId: string, session: ClientSession): Promise<CastRecord[]> => (await peopleOf(campaignId, session)).map((row) => row.person)
+
+const hasPortrait = (url?: string | null) => {
+    try {
+        return Boolean(sourceKey(url, "npcs"))
+    } catch {
+        return false
     }
 }
+
+export async function castStock(campaignId: string): Promise<CastStock> {
+    const [people, monsters, assets] = await Promise.all([
+        peopleOf(campaignId, null),
+        MonsterModel.find({ status: "active" }).select({ name: 1, originalName: 1, image: 1 }).lean<{ _id: unknown; name: string; originalName?: string; image?: string }[]>(),
+        Assets.find({ campaignId, status: "ready", mime: { $in: PICTURE }, size: { $lte: 5 * 1024 * 1024 } }).select({ name: 1 }).sort({ _id: -1 }).limit(500).lean(),
+    ])
+    const usable = new Set(assets.map((asset) => String(asset._id)))
+    return {
+        records: people.map((row) => row.person),
+        creatures: monsters.map((row) => ({ id: String(row._id), names: [row.name, ...(row.originalName ? [row.originalName] : [])] })),
+        portraits: new Set(monsters.flatMap((row) => (hasPortrait(row.image) ? [String(row._id)] : []))),
+        images: assets.map((asset) => ({ id: String(asset._id), name: asset.name.replace(/\.[a-z0-9]{2,5}$/i, "") })),
+        attachments: new Map(people.flatMap(({ person, attachments }) => (person.entryId ? [[person.entryId, attachments.filter((id) => usable.has(id))] as const] : []))),
+    }
+}
+
+/** A criatura do catálogo de onde a ficha sai tem retrato para copiar? */
+export const catalogPortrait = ({ sheet: { choice } }: Pick<CastMemberDoc, "sheet">, stock: Pick<CastStock, "portraits">) => Boolean(choice && "id" in choice && stock.portraits.has(choice.id))
 
 function suggestedImage(doc: Pick<CastMemberDoc, "name" | "entryId" | "sheet">, stock: CastStock): Pick<CastImage, "kind" | "assetId"> {
     const attachment = doc.entryId ? stock.attachments.get(doc.entryId)?.[0] : undefined
@@ -54,7 +77,7 @@ function suggestedImage(doc: Pick<CastMemberDoc, "name" | "entryId" | "sheet">, 
     if (attachment) return { kind: "attachment", assetId: attachment }
     const named = stock.images.filter((image) => nameScore(doc.name, { names: [image.name] }) === 1)
     if (named.length === 1) return { kind: "library", assetId: named[0]!.id }
-    return { kind: doc.sheet.choice?.kind === "catalog" ? "catalog" : "none", assetId: null }
+    return { kind: doc.sheet.choice?.kind === "catalog" && catalogPortrait(doc, stock) ? "catalog" : "none", assetId: null }
 }
 
 const fresh = (campaignId: string, ownerId: string, sessionId: string, seed: CastSeed): CastMemberDoc => ({
@@ -67,6 +90,7 @@ const fresh = (campaignId: string, ownerId: string, sessionId: string, seed: Cas
     name: seed.name,
     ref: seed.ref,
     person: seed.person,
+    among: seed.among,
     places: seed.places,
     order: 0,
     listed: true,
@@ -76,7 +100,9 @@ const fresh = (campaignId: string, ownerId: string, sessionId: string, seed: Cas
     keep: false,
     doubt: null,
     chosen: false,
+    other: false,
     slots: [],
+    issued: 0,
     hp: "average",
     sheet: { choice: null, guidance: "", task: null, state: "idle", failure: null },
     image: { kind: "none", chosen: false, assetId: null, prompt: "", attempt: 1, retryAt: null, state: "idle", failure: null },
@@ -89,6 +115,7 @@ const fresh = (campaignId: string, ownerId: string, sessionId: string, seed: Cas
     review: false,
     revision: 1,
     round: 1,
+    asked: [],
     busy: false,
     attempts: 0,
     next: 0,
@@ -101,7 +128,30 @@ export const needsRecord = (doc: Pick<CastMemberDoc, "person" | "keep" | "count"
 /** O roteiro já aponta para o registro escolhido. */
 export const isBound = (doc: Pick<CastMemberDoc, "ref" | "entryId">) => doc.entryId !== null && doc.ref?.type === "entry" && doc.ref.id === doc.entryId
 export const ownSheets = (doc: Pick<CastMemberDoc, "slots" | "sheet">) => doc.sheet.choice?.kind !== "linked" && doc.slots.some((slot) => slot.state === "ready")
-export const seedOf = (doc: CastMemberDoc) => ({ name: doc.name, ref: doc.ref, count: countOf(doc), person: doc.person })
+export const seedOf = (doc: CastMemberDoc) => ({ name: doc.name, ref: doc.ref, count: countOf(doc), person: doc.person || doc.keep, among: doc.among })
+
+/**
+ * Quem esta pessoa é no mundo de agora, sem mudar de onde vem a ficha: outra sessão pode ter criado o registro ou a ficha dela depois
+ * que o mestre abriu o elenco. Quem ele disse ser outra pessoa não é procurado pelo nome. Nulo: é personagem de jogador.
+ */
+export function recognize(before: CastMemberDoc, stock: Pick<CastStock, "records" | "creatures">): CastMemberDoc | null {
+    const { choice } = before.sheet
+    if (choice?.kind === "linked") {
+        const record = before.entryId ? undefined : stock.records.find((row) => row.npcId === choice.npcId && row.entryId)
+        return record ? { ...before, entryId: record.entryId } : before
+    }
+    if (countOf(before) !== 1 || before.slots.some((slot) => slot.state !== "pending")) return before
+    if (!before.entryId && (before.other || !needsRecord(before))) return before
+    const known = stock.records.some((row) => row.entryId !== null && row.entryId === before.entryId)
+    const match = matchSeed({ ...seedOf(before), ref: known ? { type: "entry", id: before.entryId! } : null }, stock.records, stock.creatures)
+    if (!match) return null
+    if (match.choice?.kind === "linked") return { ...before, entryId: match.entryId, doubt: null, written: null, trace: [], warnings: [], suggestion: null, review: false, sheet: { ...before.sheet, choice: match.choice, state: "idle", failure: null, task: null } }
+    const rivals = match.doubt?.entries ?? []
+    // Sobre uma escolha do mestre, só um homônimo de verdade volta a ser pergunta.
+    const namesake = (id: string) => before.among.includes(id) || stock.records.some((row) => row.entryId === id && nameScore(before.name, row) === 1)
+    if (rivals.length && (!before.chosen || rivals.some(namesake))) return { ...before, chosen: false, entryId: null, doubt: match.doubt, sheet: { ...before.sheet, choice: null, state: "idle", failure: null, task: null } }
+    return rivals.length ? before : { ...before, entryId: match.entryId }
+}
 
 /** Vagas, ficha ligada e retrato sugerido depois de qualquer mudança. */
 export function settleMember(before: CastMemberDoc, stock: CastStock): CastMemberDoc {
@@ -111,17 +161,19 @@ export function settleMember(before: CastMemberDoc, stock: CastStock): CastMembe
         if (doc.slots[0]?.npcId !== choice.npcId || doc.slots.length !== 1) doc.slots = [{ n: 1, attempt: 1, npcId: choice.npcId, state: "ready", pictured: null, base: 0 }]
         doc.sheet.state = "ready"
     } else {
-        doc.slots = fitSlots(doc.slots, countOf(doc)).slots
+        doc.slots = fitSlots(doc.slots, countOf(doc), doc.issued).slots
         const pending = doc.slots.some((slot) => slot.state === "pending")
         if (doc.sheet.state === "ready" && pending) doc.sheet.state = "idle"
         if (doc.sheet.state === "idle" && !pending && ownSheets(doc)) doc.sheet.state = "ready"
     }
+    // Sem retrato para copiar, a imagem está faltando: pode ser gerada, em vez de falhar.
+    if (doc.image.kind === "catalog" && (doc.image.state === "idle" || doc.image.state === "failed") && !catalogPortrait(doc, stock)) Object.assign(doc.image, { chosen: false, state: "idle", failure: null })
     if (!doc.image.chosen && doc.image.state === "idle") Object.assign(doc.image, suggestedImage(doc, stock))
     return doc
 }
 
 function follow(before: CastMemberDoc, seed: CastSeed, sessionId: string, order: number, active: ReadonlySet<string>, stock: CastStock): CastMemberDoc | null {
-    const doc = structuredClone({ ...before, sessionId, key: seed.key, name: seed.name, ref: seed.ref, person: seed.person, places: seed.places, scripted: seed.count, order, listed: true })
+    const doc = structuredClone({ ...before, sessionId, key: seed.key, name: seed.name, ref: seed.ref, person: seed.person, among: seed.among, places: seed.places, scripted: seed.count, order, listed: true })
     // A ficha removida pelo mestre não volta sozinha; a ligada que sumiu volta a ser uma pergunta.
     if (doc.sheet.choice?.kind === "linked" && !active.has(doc.sheet.choice.npcId)) Object.assign(doc, { chosen: false, slots: [], sheet: { ...doc.sheet, choice: null, state: "idle", failure: null } })
     doc.slots = doc.slots.map((slot) => (slot.npcId && !active.has(slot.npcId) ? { ...slot, npcId: null, state: "gone" as const, pictured: null } : slot))
@@ -132,8 +184,9 @@ function follow(before: CastMemberDoc, seed: CastSeed, sessionId: string, order:
         if (doc.sheet.choice?.kind !== "linked") doc.slots = doc.slots.filter((slot) => slot.state !== "ready")
         doc.entryId = match.entryId
         doc.doubt = match.doubt
+        return settleMember(doc, stock)
     }
-    return settleMember(doc, stock)
+    return settleMember(recognize(doc, stock) ?? doc, stock)
 }
 
 const plain = ({ updatedAt: _updated, revision: _revision, ...doc }: CastMemberDoc) => JSON.stringify(doc, (_key, value: unknown) => (value && typeof value === "object" && !Array.isArray(value) ? Object.fromEntries(Object.entries(value).sort(([a], [b]) => (a < b ? -1 : 1))) : value))

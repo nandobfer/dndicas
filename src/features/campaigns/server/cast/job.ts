@@ -46,6 +46,11 @@ export const asks =
                 fresh: FRESH,
                 keyOf: (name, hash) => `cast:${job.doc._id}:${job.doc.round}:${name}:${hash}:${job.claim}`,
                 owns: async () => Boolean(await castMembers().findOne(owned(job), { projection: { _id: 1 } })),
+                sending: () => {
+                    const { asked = [], round } = job.doc
+                    const calls = (asked.find((row) => row.round === round)?.calls ?? 0) + 1
+                    return commit(job, { asked: [...asked.filter((row) => row.round !== round), { round, calls }] })
+                },
                 settled: () => commit(job, { attempts: 0 }),
             },
             stage,

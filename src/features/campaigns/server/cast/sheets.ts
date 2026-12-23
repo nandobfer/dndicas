@@ -178,10 +178,11 @@ async function fill(job: CastJob, written: Written, notes: string) {
             const linked = single && doc.entryId && npc.active ? await linkRecord({ campaignId, userId: ownerId }, doc.entryId, { kind: "npc", id: String(npc._id) }, null, session) : null
             const slot: CastSlot = npc.active ? { ...target, npcId: String(npc._id), state: "ready", base: npc.revision } : { ...target, npcId: null, state: "gone" }
             const slots = doc.slots.map((row) => (row.n === target.n ? slot : row))
-            await commit(job, { slots, warnings }, { session })
-            return { viewer, slots, linked, created: existing ? null : { id: String(npc._id), hp: npc.hpMax } }
+            const issued = Math.max(doc.issued ?? 0, target.n)
+            await commit(job, { slots, issued, warnings }, { session })
+            return { viewer, slots, issued, linked, created: existing ? null : { id: String(npc._id), hp: npc.hpMax } }
         })
-        Object.assign(doc, { slots: done.slots, warnings })
+        Object.assign(doc, { slots: done.slots, issued: done.issued, warnings })
         if (done.created) await recordAudit({ userId: ownerId, entidade: "NpcCampanha", entidadeId: done.created.id, acao: "CRIAR", depois: { campaignId, operation: "elenco", revision: 1, hpMax: done.created.hp } })
         if (done.linked) await recordsChanged({ campaignId, ownerId, userId: ownerId }, { changes: [done.linked], action: "vincular" })
         await advance(job, {})
