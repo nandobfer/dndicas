@@ -8,7 +8,7 @@ import type { Drawing } from "../../drawings/schema"
 import type { Visual } from "../../tools/schema"
 import type { Preview } from "../../server/token-realtime"
 import type { DrawingResult } from "../../hooks/useCampaignDrawings"
-import type { Point } from "../../maps/geometry"
+import { add, type Point } from "../../maps/geometry"
 import type { HocuspocusProvider } from "@hocuspocus/provider"
 import type { IncomingVisual } from "../../hooks/useToolRealtime"
 import type { DiceEvent } from "../../dice/schema"
@@ -334,32 +334,39 @@ export class TableSession {
         if (this.barriers?.walls !== walls) this.barriers = { walls, crosses: wallTest(walls) }
         return this.barriers.crosses(a, b)
     }
-    /** De onde cada item parte: o ponto em que está na tela agora ou, no início do gesto, a posição confirmada. */
-    private origins(items: Preview["items"], sources: SourceMove[] | undefined, now: number) {
-        const from = new Map<string, Point>(),
-            motion = this.motion(now),
+    /**
+     * De onde cada item parte: o ponto em que está na tela agora ou, no início do gesto, a posição confirmada.
+     * A sala desloca o quadro inteiro de uma vez, então todos partem com o mesmo atraso: a tocha oculta não se separa de quem a conduz.
+     */
+    private origins(items: Preview["items"], sources: SourceMove[] = [], now: number) {
+        const from = new Map<string, Point>()
+        // Pelas alças, posição e tamanho mudam juntos: suavizar só um deles deslocaria o canto oposto.
+        if (items.some((i) => i.size)) return from
+        const motion = this.motion(now),
             shown = [...(this.client.getQueryData<Board>(this.key)?.items ?? []), ...(this.glimpse?.items ?? [])],
             lamps = this.scenery.scene?.sources ?? []
         const token = (id?: string) => (id ? motion.flatMap((f) => f.items).find((t) => t.id === id)?.position : undefined),
             lamp = (key?: string) => (key ? motion.flatMap((f) => f.sources ?? []).find((s) => s.key === key)?.position : undefined),
             gone = new Set(motion.flatMap((f) => f.gone ?? []))
-        const start = (id: string, to: Point, at?: Point) => {
-            // A sala validou o caminho, não a reta entre dois quadros: se ela cruza uma parede, o item vai direto ao destino.
-            if (at && (at.x !== to.x || at.y !== to.y) && !this.crosses(at, to)) from.set(id, at)
-        }
         // Ao sair da visão, o token passa a andar só como fonte anônima; ao voltar, retoma como token. A posição é uma só.
-        // Pelas alças, posição e tamanho mudam juntos: suavizar só um deles deslocaria o canto oposto.
-        for (const { id, position, size } of items)
-            if (!size)
-                start(
-                    id,
-                    position,
-                    token(id) ?? lamp(lamps.find((s) => s.id === id)?.key) ?? (gone.has(id) ? undefined : shown.find((t) => t.id === id)?.position),
-                )
-        for (const { key, position } of sources ?? []) {
+        const tokens = items.map(({ id, position: to }) => ({
+            id,
+            to,
+            at: token(id) ?? lamp(lamps.find((s) => s.id === id)?.key) ?? (gone.has(id) ? undefined : shown.find((t) => t.id === id)?.position),
+            led: false,
+        }))
+        const lights = sources.map(({ key, position: to }) => {
             const known = lamps.find((s) => s.key === key)
-            start(key, position, lamp(key) ?? token(known?.id) ?? known?.position)
-        }
+            return { id: key, to, at: lamp(key) ?? token(known?.id) ?? known?.position, led: items.some((i) => i.id === known?.lead?.id) }
+        })
+        const all = [...tokens, ...lights],
+            first = all.find((i) => i.at)
+        if (!first) return from
+        const lag = add(first.at!, first.to, -1),
+            starts = all.map((i) => ({ ...i, at: add(i.to, lag) }))
+        // A sala validou o caminho, não a reta entre dois quadros: se ela cruza uma parede, o conjunto vai direto ao destino.
+        // A luz conduzida não conta: quem só acompanha o grupo atravessa paredes, e ela segue o token.
+        if ((lag.x || lag.y) && !starts.some((i) => !i.led && this.crosses(i.at, i.to))) for (const { id, at } of starts) from.set(id, at)
         return from
     }
     /** O Canvas passou a desenhar `board`: o quadro anterior e o que estava revelado nele podem sair juntos. */

@@ -234,6 +234,76 @@ it("não leva token nem luz em linha reta através de uma parede", () => {
     expect(seen()).toEqual([133, 133])
 })
 
+/** Tocha oculta 20 pixels abaixo do herói que a conduz, ou de `id`. */
+const carried = (id: string, x: number): SceneSource => ({
+    key: "k-tocha",
+    lead: { id, offset: { x: 0, y: 20 } },
+    position: { x, y: 120 },
+    rotation: 0,
+    light: torch,
+})
+
+it("a tocha oculta acompanha quem a conduz quando só o caminho dela cruza uma parede", () => {
+    // A ponta de cima da parede fica em y = 110: o aliado passa livre em y = 100 e a tocha cruza em y = 120.
+    const ally = token("aliado", 110, { kind: "character", self: true } as Partial<View>)
+    const { room, receive, paint } = table([hero(), ally], [eye, carried("aliado", 110)], [[115, 110, 115, 200]])
+    const step = (x: number) =>
+        receive(move({ items: [{ id: "aliado", revision: 1, position: { x, y: 100 } }], sources: [{ key: "k-tocha", position: { x, y: 120 } }] }))
+    const seen = () => [paint().find(([id]) => id === "aliado")![1], Math.round(room.movedSources().get("k-tocha")!.x), room.movedSources().get("k-tocha")!.y]
+    step(136)
+    expect(seen()).toEqual([110, 110, 120])
+    vi.advanceTimersByTime(32.5)
+    expect(seen()).toEqual([123, 123, 120])
+    // Um quadro novo no meio da suavização, de volta por cima da parede, não separa os dois.
+    step(110)
+    expect(seen()).toEqual([123, 123, 120])
+    vi.advanceTimersByTime(65)
+    expect(seen()).toEqual([110, 110, 120])
+})
+
+it("a tocha vai direto ao destino junto com quem a conduz quando só o caminho dele cruza a parede", () => {
+    const ally = token("aliado", 110, { kind: "character", self: true } as Partial<View>)
+    const { room, receive, paint } = table([hero(), ally], [eye, carried("aliado", 110)], [[115, 0, 115, 110]])
+    receive(move({ items: [{ id: "aliado", revision: 1, position: { x: 136, y: 100 } }], sources: [{ key: "k-tocha", position: { x: 136, y: 120 } }] }))
+    expect(paint().find(([id]) => id === "aliado")).toEqual(["aliado", 136])
+    expect(room.movedSources().get("k-tocha")).toEqual({ x: 136, y: 120 })
+})
+
+it("um acompanhante visível que cruza a parede não se adianta ao token pego nem à tocha", () => {
+    const own = { kind: "character", self: true } as Partial<View>
+    // A cena liga a tocha ao acompanhante, que não é o token pego.
+    const { room, receive, paint } = table(
+        [hero(), token("pego", 110, own), token("lobo", 90, { ...own, position: { x: 90, y: 130 } })],
+        [eye, carried("lobo", 110)],
+        [[95, 125, 95, 200]],
+    )
+    const items = [
+        { id: "pego", revision: 1, position: { x: 136, y: 100 } },
+        { id: "lobo", revision: 1, position: { x: 116, y: 130 } },
+    ]
+    receive(move({ items, sources: [{ key: "k-tocha", position: { x: 136, y: 120 } }] }))
+    const at = Object.fromEntries(paint())
+    expect([at.pego - 136, at.lobo - 116, room.movedSources().get("k-tocha")!.x - 136]).toEqual([0, 0, 0])
+})
+
+it("uma luz sem condutor no quadro continua sem atravessar paredes em linha reta", () => {
+    const lamp = { ...carried("ausente", 110), lead: undefined }
+    const { room, receive } = table([hero()], [eye, lamp], [[115, 0, 115, 200]])
+    receive(move({ sources: [{ key: "k-tocha", position: { x: 136, y: 120 } }] }))
+    room.beginFrame()
+    expect(room.movedSources().get("k-tocha")!.x).toBe(136)
+})
+
+it("quem volta à visão sem luz própria reaparece junto da tocha que conduz", () => {
+    const { room, receive, paint } = table([hero(), token("inimigo", 110)], [eye, carried("inimigo", 110)])
+    receive(move({ gone: ["inimigo"], sources: [{ key: "k-tocha", position: { x: 166, y: 120 } }] }))
+    vi.advanceTimersByTime(65)
+    receive(move({ items: [{ id: "inimigo", revision: 1, position: { x: 140, y: 100 } }], sources: [{ key: "k-tocha", position: { x: 140, y: 120 } }] }))
+    vi.advanceTimersByTime(32.5)
+    expect(paint().find(([id]) => id === "inimigo")).toEqual(["inimigo", 153])
+    expect(Math.round(room.movedSources().get("k-tocha")!.x)).toBe(153)
+})
+
 it("a luz continua do ponto em que o token estava quando ele sai da visão, e o token do ponto da luz quando volta", () => {
     const { room, receive, paint } = table([hero(), token("inimigo", 110)], [eye, { key: "k-inimigo", id: "inimigo", position: { x: 110, y: 100 }, rotation: 0, light: torch }])
     const light = () => (paint(), Math.round(room.movedSources().get("k-inimigo")!.x))
