@@ -53,7 +53,8 @@ Sessões e cenas detalhadas, históricos, fichas de combate e arte são etapas s
 - No modo Fiel, citar um fato que existe não basta. Depois de cada resposta, outro pedido (etapa `check`, até 40 trechos) compara os
   trechos com o **texto da própria fonte** em volta da citação; o que ele não confirmar sai, antes de alimentar a etapa seguinte. É outra
   leitura da IA, não uma prova. Os dois lados de uma contradição passam por ela antes de aparecer, e os que o mestre já trocou são
-  conferidos de novo antes de orientar a rodada (`standing`), com o texto do lugar que o link deles abre (`passageAt`): o fato lido também pode não dizer o que a citação dele diz. Custa mais chamadas, e a estimativa já conta com elas. Títulos e nomes não passam por essa conferência.
+  conferidos de novo antes de orientar a rodada (`standing`), com o texto do lugar que o link deles abre (`passageAt`), também
+  depois de o material ser juntado a outro: o fato lido também pode não dizer o que a citação dele diz. Custa mais chamadas, e a estimativa já conta com elas. Títulos e nomes não passam por essa conferência.
 - Um marco só pode exigir marcos anteriores. Página não lida e fato que não coube viram aviso, sem parar o resto.
 - Fila no Mongo com posse de 60 s (`worker.ts`). Toda gravação passa por `commit`, condicionada à posse e à geração. Antes de cada
   chamada paga o servidor reconfere vínculo, campanha ativa e agente ligado. A espera entre tentativas cresce, e só falhas

@@ -5,6 +5,8 @@ import { CampaignModel } from "@/features/campaigns/models"
 import { JournalEntries } from "@/features/campaigns/models/journal"
 import { CampaignPlans, CampaignPlanVersions } from "@/features/campaigns/models/plan"
 import { identifications, structureItems, structures, structureStages } from "@/features/campaigns/models/structure"
+import { versions } from "@/features/campaigns/models/materials"
+import { joinMaterial } from "@/features/campaigns/server/materials/commands"
 import { planRoute } from "@/features/campaigns/server/plan/route"
 import { recoverStructures } from "@/features/campaigns/server/structure/recovery"
 import { structureRoute } from "@/features/campaigns/server/structure/route"
@@ -235,6 +237,36 @@ describe("da fonte à proposta", () => {
             expect(promptsOf("foundation")[0]).not.toContain(`vale “${DEAD}”`)
             // O que volta a aparecer abre o livro que diz isso.
             expect(after.run!.contradictions.map((row) => row.dropped.sources[0]!.materialId)).toEqual([second])
+        })
+
+        it("livro juntado a outro depois da escolha: a conferência lê a mesma página que o link abre; excluído, resta a citação", async () => {
+            const [HERALD, DEAD] = ["O arauto trouxe notícias", "O duque morreu."]
+            const book = await addMaterial(world.id, "Livro A", `${HERALD}. O duque está morto.`)
+            const other = await addMaterial(world.id, "Livro B", "Uma edição mais antiga.")
+            const note = await addMaterial(world.id, "Minhas notas", "O duque vive.", { category: "notes" })
+            ai.answers.read = (prompt) => ({ facts: [prompt.includes("O duque vive.") ? { kind: "npc", name: "Duque", text: "O duque vive.", passage: "S1", quote: "O duque vive" } : { kind: "npc", name: "Duque", text: DEAD, passage: "S1", quote: HERALD }] })
+            const base = story.foundation!
+            ai.answers.foundation = (prompt) => ({ ...(base(prompt) as object), contradictions: [{ topic: "Destino do duque", reason: "Vive ou morreu.", keep: code(prompt, "O duque vive."), drop: code(prompt, DEAD) }] })
+            ai.answers.check = (prompt) => ({
+                supported: claimsOf(prompt)
+                    .filter((row) => row.text !== DEAD || prompt.split("\n").some((line) => line.startsWith(row.codes) && line.includes("está morto")))
+                    .map((row) => row.n),
+            })
+            const dto = await run({ materials: [book, note] })
+            await command({ type: "swap", id: dto.run!.contradictions[0]!.id, swapped: true })
+            await joinMaterial({ campaignId: world.id, userId: U.gm, status: "active" }, book, 1, other)
+
+            ai.generate.mockClear()
+            const joined = await run({ materials: [other, note], freedom: "faithful" })
+            expect(promptsOf("check")[0]).toContain(`A2 | ${HERALD}. O duque está morto.`)
+            expect(promptsOf("foundation")[0]).toContain(`vale “${DEAD}”`)
+            expect(joined.run!.contradictions).toMatchObject([{ swapped: true }])
+
+            await versions().updateMany({ material: other, version: 2 }, { $set: { state: "removing" } })
+            ai.generate.mockClear()
+            await run({ materials: [note], freedom: "faithful" })
+            expect(promptsOf("check")[0]).toContain(`A2 | ${HERALD}\n`)
+            expect(promptsOf("foundation")[0]).not.toContain(`vale “${DEAD}”`)
         })
 
         it("se as fontes sustentam os dois lados, a escolha do mestre vale também no modo Fiel", async () => {
