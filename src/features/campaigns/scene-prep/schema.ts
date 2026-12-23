@@ -68,7 +68,8 @@ export const correctSchema = z.strictObject({
     scenes: z.array(objectId).max(50),
 })
 export type CorrectInput = z.infer<typeof correctSchema>
-export const linkSchema = z.strictObject({ name, replace: z.boolean().default(false) })
+/** `seen`: o que o roteiro ligava quando o mestre pediu. Uma confirmação de troca só vale para aquela cena. */
+export const linkSchema = z.strictObject({ name, replace: z.boolean().default(false), seen: z.strictObject({ sceneId: z.string().max(100).nullable(), planRevision: z.int().min(0) }) })
 export type LinkInput = z.infer<typeof linkSchema>
 /** A cena vista por um jogador, pelo personagem dele ou por um ponto que não é gravado. */
 export const previewSchema = z.union([

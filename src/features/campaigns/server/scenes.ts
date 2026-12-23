@@ -190,7 +190,8 @@ export const sceneRoute = withRoute<{ id: string }>(async ({ req, params }) => {
     const input = editing ? sceneInput.safeParse(await req.json().catch(() => null)).data : undefined
     if (editing && !input) throw invalid()
     const confirmed = req.headers.get("X-Confirm-Exposure") === "true"
-    const result = await runSceneCommand({ campaignId, actor, realUserId, action, target, revision, expected, input, operation, confirmed })
+    const publication = req.headers.get("X-Publication")
+    const result = await runSceneCommand({ campaignId, actor, realUserId, action, target, revision, expected, input, operation, confirmed, publication })
     return ok(
         { id: result.id, revision: result.revision, version: result.version },
         {
@@ -212,9 +213,11 @@ export interface SceneCommand {
     operation: string
     /** O mestre confirmou que os jogadores podem ver um mapa marcado como "Só mestre" (DND-136). */
     confirmed?: boolean
+    /** Andares, versões e marcas que a tela mostrou ao pedir a confirmação. Sem isso, `confirmed` não vale. */
+    publication?: string | null
 }
 /** Comando de uma cena, uma vez por `operation`. Usado pela rota e pela preparação do lugar (DND-136). */
-export async function runSceneCommand({ campaignId, actor, realUserId, action, target, revision, expected, input, operation, confirmed }: SceneCommand) {
+export async function runSceneCommand({ campaignId, actor, realUserId, action, target, revision, expected, input, operation, confirmed, publication: seen }: SceneCommand) {
     const editing = action === "create" || action === "edit"
     const command = JSON.stringify([actor, realUserId, action, target, revision, expected, input])
     const result = await mongoose.connection.transaction(async (session) => {
@@ -312,7 +315,7 @@ export async function runSceneCommand({ campaignId, actor, realUserId, action, t
                     const grid = await calibrated(campaignId, row.mapId, row.mapVersionId, false, session)
                     floors.push({ ...publication({ ...row.toObject(), grid: row.grid ?? grid }, sceneId), label: name, elevation, skipped: 0 })
                 }
-            if (action === "activate") await requireExposed(campaignId, [scene.mapVersionId, ...floors.map((f) => f.mapVersionId)], !!confirmed, session)
+            if (action === "activate") await requireExposed(campaignId, floors.length ? floors : [{ sceneId: id, mapVersionId: scene.mapVersionId }], { confirmed, publication: seen }, session)
             campaign.set("table", {
                 version,
                 publishedAt: new Date(),

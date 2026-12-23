@@ -12,9 +12,9 @@ import { cn } from "@/lib/utils"
 import { sourceUrl } from "../../../hooks/useCampaignScenePrep"
 import { sourceKey } from "../../../scene-prep/candidates"
 import { CANDIDATE_SOURCE_LABELS, needsImage, needsMap, PLACE_KIND_LABELS, PLACE_KINDS, PLACE_LIMITS, type PlaceKind } from "../../../scene-prep/constants"
-import { turnedArea } from "../../../scene-prep/edit"
-import type { Finding } from "../../../scene-prep/schema"
-import { attachedOf, exposureOf } from "../../../scene-prep/view"
+import { isUntouched, turnedArea } from "../../../scene-prep/edit"
+import { NO_EDIT, type Finding, type LinkInput } from "../../../scene-prep/schema"
+import { attachedOf, exposureOf, replacedOf } from "../../../scene-prep/view"
 import { PreparationThumbnail } from "../PreparationThumbnail"
 import { plural } from "../materials/materials-ui"
 import { ExposureChip, ExposureReview } from "./ExposureReview"
@@ -120,6 +120,9 @@ export function ImageStep({ campaign, place, dto, editable, actions, draft, setD
         )
     const change = (next: Partial<PlaceDraft>) => setDraft({ ...now, ...next, touched: true })
     const inspection = run?.inspection?.key === sourceKey(now.source) ? run.inspection : null
+    const [replaced, map] = [replacedOf(place), run?.image.map]
+    // Salvar de novo devolve ao mapa a imagem deste lugar; o mapa inteiro, sem mudanças, já é uma versão que ficou para trás.
+    const again = replaced !== null && !!saved && !(saved.source.source === "map" && isUntouched(saved.edit))
     const save = () =>
         void actions.choose(place.id, run?.revision ?? null, { kind: now.kind, source: now.source, edit: now.edit, name: now.name.trim() }).then(({ ok }) => {
             if (!ok) return
@@ -128,6 +131,14 @@ export function ImageStep({ campaign, place, dto, editable, actions, draft, setD
         })
     return (
         <section aria-label="Imagem" className="space-y-4">
+            {replaced && map && !draft && (
+                <div role="alert" className="flex flex-wrap items-center gap-3 rounded-xl border border-amber-400/25 bg-amber-500/10 px-3 py-2 text-amber-100">
+                    <span className="mr-auto min-w-0 flex-1 basis-56">O mapa “{map.name}” ganhou outra imagem depois que este lugar foi preparado. {again ? "Use a imagem atual ou salve este recorte de novo." : "Use a imagem atual e confira o que os jogadores podem ver."}</span>
+                    <Button size="sm" variant="outline" disabled={!editable} onClick={() => setDraft({ ...now, source: { source: "map", id: map.id, versionId: replaced }, edit: NO_EDIT, touched: true })}>
+                        Usar a imagem atual
+                    </Button>
+                </div>
+            )}
             <ImageCropper src={sourceUrl(campaign.id, now.source)} alt={`Original de ${now.name}`} edit={now.edit} disabled={!editable} suggested={inspection?.area ? turnedArea(inspection.area, now.edit.rotation) : null} onChange={(edit) => change({ edit })} />
             <div className="flex flex-wrap items-end gap-3">
                 <div className="min-w-0 flex-1 basis-56 space-y-1.5">
@@ -140,7 +151,7 @@ export function ImageStep({ campaign, place, dto, editable, actions, draft, setD
                         <Undo2 aria-hidden /> Voltar à salva
                     </Button>
                 )}
-                <Button disabled={!editable || !now.name.trim() || (!draft && run?.image.state === "done")} onClick={save}>
+                <Button disabled={!editable || !now.name.trim() || (!draft && !again && run?.image.state === "done")} onClick={save}>
                     <Save aria-hidden /> Salvar imagem
                 </Button>
             </div>
@@ -194,6 +205,8 @@ export function MapStep({ place, editable, edit, go }: StepProps) {
     const mapId = map?.id ?? linked!.mapId
     const versionId = map?.versionId ?? linked!.mapVersionId
     const own = linked?.mapId === mapId
+    // Os editores abririam a imagem nova, que este lugar ainda não conferiu.
+    const replaced = replacedOf(place) !== null
     return (
         <section aria-label="Mapa" className="space-y-4">
             {map && (
@@ -204,18 +217,18 @@ export function MapStep({ place, editable, edit, go }: StepProps) {
                         <p className="text-xs text-white/60">
                             Versão {map.version} · {map.width} × {map.height} px
                         </p>
-                        <p className={cn("text-xs", map.calibrated ? "text-emerald-200" : "text-amber-200")}>{map.archived ? "Este mapa foi arquivado. Restaure-o em Mapas." : map.calibrated ? "Grade e escala conferidas" : "Confira a grade e a escala: uma sugestão da IA nunca conta como conferida"}</p>
+                        <p className={cn("text-xs", map.calibrated && !replaced ? "text-emerald-200" : "text-amber-200")}>{replaced ? "Este mapa ganhou outra imagem. Escolha em Imagem qual usar." : map.archived ? "Este mapa foi arquivado. Restaure-o em Mapas." : map.calibrated ? "Grade e escala conferidas" : "Confira a grade e a escala: uma sugestão da IA nunca conta como conferida"}</p>
                     </div>
                 </div>
             )}
             <div className="flex flex-wrap gap-2">
-                <Button size="sm" variant={map && !map.calibrated ? "default" : "outline"} disabled={!editable || map?.archived} onClick={() => edit({ type: "map", id: mapId })}>
+                <Button size="sm" variant={map && !map.calibrated ? "default" : "outline"} disabled={!editable || replaced || map?.archived} onClick={() => edit({ type: "map", id: mapId })}>
                     <Grid3x3 aria-hidden /> Grade e escala
                 </Button>
                 <Button size="sm" variant="outline" disabled={!editable || !own} onClick={() => linked && edit({ type: "scene", id: linked.id })}>
                     <Wrench aria-hidden /> Paredes, portas e luz
                 </Button>
-                <Button size="sm" variant="outline" disabled={!editable || (map !== null && !map.calibrated)} onClick={() => edit({ type: "battlemap", source: { mapId, versionId, ...(own ? { sceneId: linked.id } : {}) } })}>
+                <Button size="sm" variant="outline" disabled={!editable || replaced || (map !== null && !map.calibrated)} onClick={() => edit({ type: "battlemap", source: { mapId, versionId, ...(own ? { sceneId: linked.id } : {}) } })}>
                     <ScanSearch aria-hidden /> Detectar paredes
                 </Button>
             </div>
@@ -228,10 +241,11 @@ export function MapStep({ place, editable, edit, go }: StepProps) {
 }
 
 /** Ver como jogador e ligar ao roteiro. */
-export function CheckStep({ campaign, place, editable, actions, go }: StepProps) {
+export function CheckStep({ campaign, place, dto, editable, actions, go }: StepProps) {
     const { run, linked } = place
     const [typed, setTyped] = useState<string | null>(null)
-    const [replacing, setReplacing] = useState<string | null>(null)
+    /** A pergunta de troca, com o pedido que a originou: a resposta vale só para a cena que ela cita. */
+    const [replacing, setReplacing] = useState<{ message: string; revision: number; input: LinkInput } | null>(null)
     if (run?.kind === "none") return <EmptyState card size="sm" title="Este lugar não precisa de mapa nem imagem" />
     const name = typed ?? place.title.slice(0, 120)
     const attached = attachedOf(place)
@@ -240,13 +254,11 @@ export function CheckStep({ campaign, place, editable, actions, go }: StepProps)
         ? []
         : run.image.state !== "done"
           ? [{ text: "Salve a imagem", tab: "image" }]
-          : [...(exposureOf(run) ? [] : [{ text: "Confira o que os jogadores podem ver", tab: "review" as const }]), ...(map && !run.image.map?.calibrated ? [{ text: "Calibre a grade", tab: "map" as const }] : [])]
-    const link = (replace: boolean) =>
-        run &&
-        void actions.link(place.id, run.revision, { name: name.trim(), replace }).then((answer) => {
-            if (answer.ok) setReplacing(null)
-            else if (answer.code === "SCENE_LINKED") setReplacing(answer.message)
-        })
+          : replacedOf(place)
+            ? [{ text: "Escolha de novo a imagem do mapa", tab: "image" }]
+            : [...(exposureOf(run) ? [] : [{ text: "Confira o que os jogadores podem ver", tab: "review" as const }]), ...(map && !run.image.map?.calibrated ? [{ text: "Calibre a grade", tab: "map" as const }] : [])]
+    const link = (revision: number, input: LinkInput) =>
+        void actions.link(place.id, revision, input).then((answer) => setReplacing(!answer.ok && answer.code === "SCENE_LINKED" ? { message: answer.message, revision, input } : null))
     return (
         <section aria-label="Conferir e ligar" className="space-y-4">
             {run && pending.length > 0 && (
@@ -268,7 +280,7 @@ export function CheckStep({ campaign, place, editable, actions, go }: StepProps)
                             <Input id="place-scene" maxLength={120} value={name} disabled={!editable} onChange={(event) => setTyped(event.target.value)} />
                         </div>
                     )}
-                    <Button disabled={!editable || !name.trim()} onClick={() => link(false)}>
+                    <Button disabled={!editable || !name.trim()} onClick={() => link(run.revision, { name: name.trim(), replace: false, seen: { sceneId: place.sceneId, planRevision: dto.planRevision } })}>
                         <Link2 aria-hidden /> {map ? "Criar cena e ligar ao roteiro" : "Ligar imagem ao roteiro"}
                     </Button>
                     <p className="w-full text-xs text-white/60">Fica tudo em preparação: os jogadores não veem nada, e o mapa ativo da mesa não muda.</p>
@@ -287,7 +299,7 @@ export function CheckStep({ campaign, place, editable, actions, go }: StepProps)
             ) : (
                 !run && <EmptyState card size="sm" title="Nada para conferir ainda" description="Escolha a imagem deste lugar primeiro." action={{ label: "Ir para Origem", variant: "outline", onClick: () => go("origin") }} />
             )}
-            <ConfirmDialog open={replacing !== null} onOpenChange={(open) => !open && setReplacing(null)} title="Trocar a cena ligada?" description={replacing} confirmLabel="Criar outra e trocar" pending={actions.busy} onConfirm={() => link(true)} />
+            <ConfirmDialog open={replacing !== null} onOpenChange={(open) => !open && setReplacing(null)} title="Trocar a cena ligada?" description={replacing?.message} confirmLabel="Criar outra e trocar" pending={actions.busy} onConfirm={() => replacing && link(replacing.revision, { ...replacing.input, replace: true })} />
         </section>
     )
 }

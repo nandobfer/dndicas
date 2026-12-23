@@ -1,4 +1,5 @@
 import { randomUUID } from "node:crypto"
+import mongoose, { type ClientSession } from "mongoose"
 import { mkdtemp, rm } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
@@ -8,7 +9,7 @@ import { JournalEntries } from "../../models/journal"
 import { Maps, MapAssets, MapVersions } from "../../models/maps"
 import { Assets, Shares } from "../../models/media"
 import { Scenes } from "../../models/scenes"
-import { scenePreps, type PlaceInspection, type ScenePrepDoc } from "../../models/scene-prep"
+import { scenePreps, type PlaceAccepted, type PlaceInspection, type ScenePrepDoc } from "../../models/scene-prep"
 import { sourceKey } from "../../scene-prep/candidates"
 import { PLACE_FAILURES, type Exposure } from "../../scene-prep/constants"
 import type { CorrectionDto, ExposureDto } from "../../scene-prep/dto"
@@ -73,8 +74,8 @@ export async function requirePlace(campaignId: string, sceneId: string): Promise
     return doc
 }
 /** Grava sobre a revisão que o mestre viu. */
-async function change(doc: ScenePrepDoc, revision: number, set: Record<string, unknown>, unset: Record<string, 1> = {}) {
-    const saved = await scenePreps().updateOne({ _id: doc._id, campaignId: doc.campaignId, revision, tasks: doc.tasks }, { $set: { ...set, updatedAt: Date.now() }, $inc: { revision: 1 }, ...(Object.keys(unset).length ? { $unset: unset } : {}) })
+async function change(doc: ScenePrepDoc, revision: number, set: Record<string, unknown>, unset: Record<string, 1> = {}, session?: ClientSession) {
+    const saved = await scenePreps().updateOne({ _id: doc._id, campaignId: doc.campaignId, revision, tasks: doc.tasks }, { $set: { ...set, updatedAt: Date.now() }, $inc: { revision: 1 }, ...(Object.keys(unset).length ? { $unset: unset } : {}) }, { session })
     if (!saved.matchedCount) throw placeConflict()
 }
 const queue = (tasks: ScenePrepDoc["tasks"]) => ({ tasks, attempts: 0, next: Date.now(), instance: instance() })
@@ -112,6 +113,12 @@ async function requireSource(campaignId: string, source: PlaceSource) {
 }
 const videoOnly = () => new DomainError(400, "Este mapa é um vídeo: recortar, girar e cobrir valem só para imagens. Use o mapa inteiro ou escolha outra origem.")
 
+/** O que está pronto agora, para voltar a ele se o pedido novo for parado. */
+function acceptedOf({ kind, source, edit, name, image, review, scene }: ScenePrepDoc): PlaceAccepted | null {
+    if (image.state !== "done" || !kind || !source || !edit) return image.before ?? null
+    return { kind, source, edit, name, mapId: image.mapId ?? null, versionId: image.versionId ?? null, assetId: image.assetId ?? null, review, scene: scene.state }
+}
+
 export async function choosePlace(master: Master, sceneId: string, revision: number | null, input: ChooseInput) {
     const doc = revision === null ? await ensurePlace(master, sceneId) : await requirePlace(master.campaignId, sceneId)
     const seen = revision ?? doc.revision
@@ -124,12 +131,10 @@ export async function choosePlace(master: Master, sceneId: string, revision: num
     }
     const asset = await requireSource(master.campaignId, input.source)
     if (asset?.video && !isUntouched(input.edit)) throw videoOnly()
-    const { mapId, versionId, state } = doc.image
-    const before = state === "done" && mapId && versionId && doc.source && doc.edit ? { mapId, versionId, source: doc.source, edit: doc.edit } : (doc.image.before ?? null)
     await change(
         doc,
         seen,
-        { kind: input.kind, source: input.source, edit: input.edit, name: input.name, "origin.state": "done", "image.state": "queued", "image.turn": doc.image.turn + 1, "image.before": before, "review.state": "idle", "scene.state": "idle", ...queue(["image"]) },
+        { kind: input.kind, source: input.source, edit: input.edit, name: input.name, "origin.state": "done", "image.state": "queued", "image.turn": doc.image.turn + 1, "image.before": acceptedOf(doc), "review.state": "idle", "scene.state": "idle", ...queue(["image"]) },
         { "origin.failure": 1, "image.failure": 1, "review.confirmedAt": 1, ...RELEASE },
     )
     wakePlaces()
@@ -155,9 +160,9 @@ export async function cancelPlace(master: Master, sceneId: string, revision: num
     const set: Record<string, unknown> = { tasks: [], attempts: 0 }
     if (doc.origin.state === "queued") set["origin.state"] = doc.kind ? "done" : doc.origin.candidates.length ? "waiting" : "idle"
     if (doc.tasks.includes("image")) {
-        // Volta ao que estava pronto antes deste pedido.
+        // Volta ao que estava pronto antes deste pedido, com a conferência que já tinha.
         set["image.state"] = before ? "done" : "waiting"
-        if (before) Object.assign(set, { source: before.source, edit: before.edit, "image.mapId": before.mapId, "image.versionId": before.versionId, "review.state": "waiting", "scene.state": "waiting" })
+        if (before) Object.assign(set, { kind: before.kind, source: before.source, edit: before.edit, name: before.name, "image.mapId": before.mapId, "image.versionId": before.versionId, "image.assetId": before.assetId, review: before.review, "scene.state": before.scene })
     }
     if (doc.tasks.includes("inspect")) {
         const sent = (await requirePlace(master.campaignId, sceneId)).inspection
@@ -184,12 +189,6 @@ export async function inspectPlace(master: Master, sceneId: string, revision: nu
     await announcePlace(master, sceneId, "conferir-com-ia", { limitUsd, again })
 }
 
-/** Imagens que a preparação deixou prontas, na versão atual de cada uma. */
-async function producedBy({ campaignId, image }: ScenePrepDoc) {
-    const map = image.mapId ? await Maps.findOne({ campaignId, _id: image.mapId }).select("currentVersionId").lean() : null
-    const rows = image.mapId ? await MapVersions.find({ campaignId, mapId: image.mapId, _id: { $in: [image.versionId, map?.currentVersionId] } }).select("assetId").lean() : []
-    return { maps: [...new Set(rows.map((row) => row.assetId))], image: image.assetId ?? null }
-}
 const exposureChange = (exposure: Exposure | null) => (exposure ? { $set: { exposure } } : { $unset: { exposure: 1 } })
 
 /** A decisão do mestre sobre o que os jogadores podem ver. Vale para o mapa e para a imagem deste lugar. */
@@ -197,12 +196,18 @@ export async function reviewPlace(master: Master, sceneId: string, revision: num
     const doc = await requirePlace(master.campaignId, sceneId)
     if (doc.tasks.length) throw placeRunning()
     if (doc.image.state !== "done") throw new DomainError(409, "Prepare a imagem antes de conferir o que os jogadores podem ver.")
-    // Primeiro a revisão: uma decisão sobre uma imagem que já mudou não pode liberar a nova.
-    await change(doc, revision, { "review.state": "done", "review.findings": findings, "review.confirmedAt": Date.now() })
-    const { maps, image } = await producedBy(doc)
     const { campaignId } = master
-    if (maps.length) await MapAssets.updateMany({ campaignId, _id: { $in: maps } }, exposureChange(exposure))
-    if (image) await Assets.updateOne({ campaignId, _id: image }, exposureChange(exposure))
+    const { mapId, versionId, assetId } = doc.image
+    // A revisão diz qual arquivo foi mostrado. O mapa pode ter ganhado outra imagem desde então, e ela não foi conferida aqui.
+    await mongoose.connection.transaction(async (session) => {
+        await change(doc, revision, { "review.state": "done", "review.findings": findings, "review.confirmedAt": Date.now() }, {}, session)
+        if (mapId) {
+            const version = await MapVersions.findOne({ campaignId, mapId, _id: versionId }).select("assetId").session(session).lean()
+            if (!version) throw missing()
+            await MapAssets.updateOne({ campaignId, _id: version.assetId }, exposureChange(exposure), { session })
+        }
+        if (assetId) await Assets.updateOne({ campaignId, _id: assetId }, exposureChange(exposure), { session })
+    })
     await notifyScenes(campaignId, master.userId)
     await announcePlace(master, sceneId, "conferir", { exposure, findings: findings.length })
 }
@@ -244,7 +249,7 @@ export async function correctMap(master: Master, mapId: string, operation: strin
     if (asset.video) throw videoOnly()
     // Só cenas que usam esta mesma imagem: as medidas são as mesmas, e as paredes delas continuam no lugar.
     const versions = await MapVersions.find({ campaignId, mapId, assetId: String(asset._id) }).select("_id").lean()
-    const using = await Scenes.find({ campaignId, _id: { $in: scenes }, mapVersionId: { $in: versions.map((row) => String(row._id)) } }).select("_id").lean()
+    const using = await Scenes.find({ campaignId, _id: { $in: scenes }, mapVersionId: { $in: versions.map((row) => String(row._id)) } }).select("mapVersionId").lean()
     if (!done && using.length !== scenes.length) throw conflict()
 
     const dir = await mkdtemp(join(tmpdir(), "dndicas-place-"))
@@ -261,7 +266,7 @@ export async function correctMap(master: Master, mapId: string, operation: strin
     const { v } = await snapshot(campaignId, mapId, saved.versionId)
     await MapAssets.updateOne({ campaignId, _id: v.assetId }, exposureChange(exposure))
     let swapped = 0
-    if (v.calibrated) for (const row of using) swapped += Number(await swapSceneMap({ campaignId, actor: userId, sceneId: String(row._id), mapId, versionId: saved.versionId, operation: `${operation}:${row._id}` }))
+    if (v.calibrated) for (const row of using) swapped += Number(await swapSceneMap({ campaignId, actor: userId, sceneId: String(row._id), mapId, from: row.mapVersionId, versionId: saved.versionId, operation: `${operation}:${row._id}` }))
     await notifyScenes(campaignId, userId)
     await announcePlace(master, mapId, "corrigir-mapa", { covers: edit.covers.length, kept, exposure, scenes: swapped })
     return { mapId, versionId: saved.versionId, calibrated: v.calibrated, scenes: swapped }

@@ -13,19 +13,23 @@ export function exposureOf(run: Pick<PlaceRunDto, "image">): Exposure | null {
     return found.includes("master") ? "master" : "players"
 }
 
+/** O mapa ganhou outra imagem fora daqui, e o roteiro ainda não usa a que este lugar preparou: a nova precisa ser escolhida e conferida. */
+export const replacedOf = (place: PlaceDto) => (attachedOf(place) ? null : (place.run?.image.map?.replacedBy ?? null))
+
 /** Estado de cada etapa. A calibração e o vínculo saem dos próprios recursos, e não do que a preparação lembra. */
 export function tabStates(place: PlaceDto): Record<PlaceTab, PlaceState> {
     const { run, linked } = place
     if (!run) return { origin: linked ? "done" : "idle", image: "idle", review: "idle", map: linked ? "done" : "idle", check: linked ? "done" : "idle" }
     if (run.kind === "none") return { origin: "done", image: "done", review: "done", map: "done", check: "done" }
-    const ready = run.image.state === "done"
+    const replaced = replacedOf(place) !== null
+    const ready = run.image.state === "done" && !replaced
     const reviewed = ready && exposureOf(run) !== null
     const map = !run.kind || !needsMap(run.kind)
     const calibrated = map || Boolean(run.image.map?.calibrated)
     const attached = ready && attachedOf(place)
     return {
         origin: run.origin.state,
-        image: run.image.state === "idle" && run.origin.state === "waiting" ? "idle" : run.image.state,
+        image: replaced ? "waiting" : run.image.state === "idle" && run.origin.state === "waiting" ? "idle" : run.image.state,
         review: !ready ? "idle" : reviewed ? "done" : "waiting",
         map: !ready ? "idle" : calibrated ? "done" : "waiting",
         check: !ready || !reviewed || !calibrated ? "idle" : attached ? "done" : "waiting",
@@ -52,6 +56,7 @@ export function summaryOf(place: PlaceDto): PlaceSummary {
     if (run.kind === "none") return { state: "ready", text: "Não precisa de mapa nem imagem" }
     const failed = [run.image, run.origin].find((step) => step.state === "failed")
     if (failed) return { state: "failed", text: failed.failure ?? "Falhou" }
+    if (replacedOf(place)) return { state: "waiting", text: "O mapa ganhou outra imagem" }
     const tab = nextTab(place)
     if (tabStates(place)[tab] === "done") return { state: "ready", text: "Lugar pronto" }
     return {

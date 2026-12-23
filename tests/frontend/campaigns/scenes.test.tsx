@@ -19,6 +19,7 @@ const scene = {
     thumbnail: "/thumb",
     image: "/map",
 }
+const places = vi.hoisted(() => ({ refetch: vi.fn() }))
 const state = vi.hoisted(() => ({ list: undefined as Record<string, unknown> | undefined }))
 const initialList = () => ({
     data: {
@@ -37,7 +38,7 @@ vi.mock("@/features/campaigns/hooks/useCampaignScenes", () => ({
     }),
 }))
 vi.mock("@/features/campaigns/hooks/useCampaignPlaces", () => ({
-    useCampaignPlaces: () => ({ items: [], ready: true, failed: false, busy: false, refetch: vi.fn(), save: vi.fn() }),
+    useCampaignPlaces: () => ({ items: [], ready: true, failed: false, busy: false, refetch: places.refetch, save: vi.fn() }),
 }))
 vi.mock("@/features/campaigns/hooks/useCampaignMaps", () => ({ useCampaignMaps: () => ({ q: "", list: { data: { items: [] } } }) }))
 vi.mock("@/features/rules/components/entity-renderers", () => ({ renderEntity: vi.fn() }))
@@ -124,6 +125,19 @@ it("confirma a publicação de alterações com a versão apresentada", async ()
     expect(dialog.getByText(/Original/)).toBeTruthy()
     fireEvent.click(dialog.getByText("Publicar alterações"))
     expect(save).toHaveBeenCalledWith(expect.objectContaining({ version: 3, scene, action: "activate" }))
+})
+it("publicar algo que mudou com a janela aberta mostra o que há agora e pergunta de novo", async () => {
+    save.mockRejectedValueOnce({ isAxiosError: true, response: { status: 409, data: { success: false, error: "O que vai para a mesa mudou.", code: "PUBLICATION_CHANGED" } } })
+    places.refetch.mockResolvedValue({ data: [] })
+    standalone({ ...initialList(), refetch: async () => ({ data: { ...initialList().data, items: [{ ...scene, mapVersionId: "nova", mapName: "Planta secreta", exposure: "master" }] } }) })
+    fireEvent.click(screen.getByText("Publicar alterações"))
+    const dialog = within(await screen.findByRole("alertdialog"))
+    fireEvent.click(dialog.getByText("Publicar alterações"))
+    fireEvent.click(await dialog.findByRole("checkbox", { name: /mesmo assim/ }))
+    expect(dialog.getByRole("alert").textContent).toContain("mudou")
+    expect(dialog.getByText(/“Planta secreta”/)).toBeTruthy()
+    fireEvent.click(dialog.getByText("Publicar alterações"))
+    expect(save.mock.calls.map(([command]) => [command.publication, command.confirmed])).toEqual([["s:version:none", false], ["s:nova:master", true]])
 })
 it("alerta que excluir a ativa deixa a mesa vazia", async () => {
     fireEvent.keyDown(screen.getByLabelText("Ações de Torre"), { key: "Enter" })

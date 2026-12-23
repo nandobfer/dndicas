@@ -12,8 +12,10 @@ type StepDto = { state: PlaceState; failure: string | null }
 export interface PlaceMapDto extends Dimensions {
     id: string
     name: string
-    /** Versão atual do mapa: a calibração feita depois já conta. */
+    /** A última versão com a imagem que este lugar preparou: a calibração feita depois já conta. */
     versionId: string
+    /** Versão atual do mapa, quando ele ganhou outra imagem fora daqui. Ela ainda não foi conferida neste lugar. */
+    replacedBy: string | null
     version: number
     revision: number
     image: string
@@ -68,12 +70,16 @@ export interface PlaceDto {
     summary: string
     /** A cena já aconteceu: a preparação dela só pode ser lida. */
     played: boolean
+    /** O que o roteiro liga agora, mesmo que a cena da mesa já não exista. */
+    sceneId: string | null
     imageId: string | null
     linked: LinkedSceneDto | null
     run: PlaceRunDto | null
 }
 export interface PlacesDto {
     campaignId: string
+    /** Revisão do roteiro que esta leitura mostra: ligar a leva de volta. */
+    planRevision: number
     canEdit: boolean
     ai: { available: boolean; reason: string | null }
     places: PlaceDto[]

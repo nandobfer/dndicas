@@ -5,6 +5,7 @@ import type { Graph } from "@/features/campaigns/barriers/schema"
 import { initialGrid } from "@/features/campaigns/maps/schema"
 import { CampaignModel } from "@/features/campaigns/models"
 import { Barriers } from "@/features/campaigns/models/barriers"
+import { Places } from "@/features/campaigns/models/floors"
 import { Maps, MapAssets, MapVersions } from "@/features/campaigns/models/maps"
 import { materials, parts, versions, type MaterialDoc, type PartDoc, type VersionDoc } from "@/features/campaigns/models/materials"
 import { Assets } from "@/features/campaigns/models/media"
@@ -14,6 +15,7 @@ import { Scenes } from "@/features/campaigns/models/scenes"
 import { sessionBlocks, sessionPreps, sessionVersions } from "@/features/campaigns/models/session-prep"
 import type { PlaceDto, PlacesDto, ScenePreviewDto } from "@/features/campaigns/scene-prep/dto"
 import { NO_EDIT, type ImageEdit, type PlaceSource } from "@/features/campaigns/scene-prep/schema"
+import { publicationStamp } from "@/features/campaigns/scenes/publish"
 import { mediaRoute } from "@/features/campaigns/server/media/route"
 import { instance } from "@/features/campaigns/server/materials/uploads"
 import { recoverPlaces } from "@/features/campaigns/server/scene-prep/recovery"
@@ -73,7 +75,11 @@ const work = async () => {
     }
 }
 const start = (scenes = [CRYPT], limitUsd: number | null = null, status = 202) => read(api("start", "POST", { sessionId: NIGHT, scenes, limitUsd }), status)
-const post = async (action: string, data: unknown = {}, status = 202, id = CRYPT) => read(api(`${id}/${action}`, "POST", data, { rev: (await place(id)).run?.revision ?? 1 }), status)
+const post = async (action: string, data: object = {}, status = 202, id = CRYPT) => {
+    const { planRevision, places } = await load()
+    const { run, sceneId } = places.find((row) => row.id === id)!
+    return read(api(`${id}/${action}`, "POST", action === "link" ? { seen: { sceneId, planRevision }, ...data } : data, { rev: run?.revision ?? 1 }), status)
+}
 const choose = async (kind: string, source: PlaceSource, edit: ImageEdit = NO_EDIT, id = CRYPT) => {
     await post("choose", { kind, source, edit, name: "Cripta" }, 202, id)
     await work()
@@ -120,10 +126,13 @@ const bytesOf = async (mapId: string) => {
     return { asset, version: version!, file: files.get(asset.storageKey)! }
 }
 const pixel = async (file: Buffer, x: number, y: number) => [...(await sharp(file).extract({ left: x, top: y, width: 1, height: 1 }).removeAlpha().raw().toBuffer())]
+const addScene = async (name: string, map: { id: string; versionId: string }) =>
+    String((await Scenes.create({ campaignId: world.id, createdBy: U.gm, name, mapId: map.id, mapVersionId: map.versionId, grid: { ...initialGrid, size: 40 }, revision: 1 }))._id)
 const calibrate = (mapId: string) => MapVersions.updateMany({ mapId }, { $set: { calibrated: true } })
 const review = (exposure = "players") => post("review", { exposure, findings: [] })
-const sceneApi = async (path: string, method: string, version: number, revision: number, confirm = false) =>
-    sceneRoute(new NextRequest("http://localhost/", { method, headers: { "X-Operation": op(), "If-Match": String(revision), "X-Table-Version": String(version), ...(confirm ? { "X-Confirm-Exposure": "true" } : {}) } }), { params: Promise.resolve({ id: world.id, path: path.split("/") }) as Promise<{ id: string }> })
+/** `seen`: o que a tela mostrou ao pedir a confirmação. */
+const sceneApi = async (path: string, method: string, version: number, revision: number, confirm = false, seen?: string) =>
+    sceneRoute(new NextRequest("http://localhost/", { method, headers: { "X-Operation": op(), "If-Match": String(revision), "X-Table-Version": String(version), ...(seen ? { "X-Publication": seen } : {}), ...(confirm ? { "X-Confirm-Exposure": "true" } : {}) } }), { params: Promise.resolve({ id: world.id, path: path.split("/") }) as Promise<{ id: string }> })
 
 describe("origem", () => {
     it("acha mapa, página do material e imagem pelo que a cena conta, sem chamar a IA", async () => {
@@ -187,6 +196,25 @@ describe("imagem", () => {
         const [r, , b] = await pixel(file, 100, 100)
         expect(r!).toBeGreaterThan(200)
         expect(b!).toBeLessThan(60)
+    })
+    it.each(["ambience", "both", "map"])("parar uma troca devolve o que estava aceito: %s", async (kind) => {
+        const [tavern, other] = [await addImage("Taverna"), await addImage("Outra")]
+        await start()
+        await work()
+        const area = { x: 0, y: 0, w: 0.5, h: 1 }
+        await choose(kind, tavern, { ...NO_EDIT, area })
+        await post("review", { exposure: "players", findings: [{ kind: "label", text: "Balcão", area: null }] })
+        const accepted = (await place()).run!
+        await post("choose", { kind: kind === "map" ? "ambience" : "map", source: other, edit: NO_EDIT, name: "Troca" })
+        expect((await place()).run).toMatchObject({ running: true, name: "Troca" })
+        await post("cancel")
+        const { revision, ...back } = (await place()).run!
+        expect(revision).toBeGreaterThan(accepted.revision)
+        expect({ ...back, revision: accepted.revision }).toEqual(accepted)
+        // E a imagem de antes continua valendo se a próxima troca também parar.
+        await post("choose", { kind: "ambience", source: other, edit: NO_EDIT, name: "Troca" })
+        await post("cancel")
+        expect((await place()).run!.image).toEqual(accepted.image)
     })
     it("a retomada não cria outro mapa nem outra imagem", async () => {
         const source = await addImage("Planta")
@@ -276,13 +304,79 @@ describe("conferência por IA", () => {
 describe("jogadores", () => {
     it("o mapa “Só mestre” só é publicado com confirmação", async () => {
         const source = await addMap("Cripta", { exposure: "master" })
-        const scene = await Scenes.create({ campaignId: world.id, createdBy: U.gm, name: "Cripta", mapId: source.id, mapVersionId: source.versionId, grid: { ...initialGrid, size: 40 }, revision: 1 })
+        const scene = await addScene("Cripta", source)
         state.user = U.gm
-        const refused = await sceneApi(`${scene._id}/activate`, "POST", 0, 1)
+        const refused = await sceneApi(`${scene}/activate`, "POST", 0, 1)
         expect(refused.status).toBe(409)
         expect((await refused.json()).code).toBe("MASTER_ONLY")
         expect((await CampaignModel.findById(world.id).lean())!.table?.activeScene ?? null).toBeNull()
-        expect((await sceneApi(`${scene._id}/activate`, "POST", 0, 1, true)).status).toBe(200)
+        // A confirmação sem dizer o que foi mostrado não vale.
+        expect((await sceneApi(`${scene}/activate`, "POST", 0, 1, true)).status).toBe(409)
+        const seen = publicationStamp([{ id: scene, mapVersionId: source.versionId, exposure: "master" }])
+        expect((await sceneApi(`${scene}/activate`, "POST", 0, 1, true, seen)).status).toBe(200)
+    })
+    it("a confirmação vale só para os andares, as versões e as marcas que a janela mostrou", async () => {
+        const [low, high, other] = [await addMap("Térreo", { exposure: "master" }), await addMap("Sótão"), await addMap("Sótão secreto", { exposure: "master" })]
+        const [ground, attic] = [await addScene("Térreo", low), await addScene("Sótão", high)]
+        await Places.create({ campaignId: world.id, name: "Casa", unit: "m", revision: 1, operation: op(), floors: [{ sceneId: ground, name: "Térreo", elevation: 0 }, { sceneId: attic, name: "Sótão", elevation: 3 }] })
+        const seen = (map: typeof high, exposure?: "master") => publicationStamp([{ id: ground, mapVersionId: low.versionId, exposure: "master" }, { id: attic, mapVersionId: map.versionId, exposure }])
+        const first = seen(high)
+        state.user = U.gm
+        // Outra aba troca o mapa do sótão com a janela aberta: a cena principal e a mesa continuam na mesma revisão.
+        await Scenes.updateOne({ _id: attic }, { mapId: other.id, mapVersionId: other.versionId, revision: 2 })
+        const refused = await sceneApi(`${ground}/activate`, "POST", 0, 1, true, first)
+        expect([refused.status, (await refused.json()).code]).toEqual([409, "PUBLICATION_CHANGED"])
+        expect((await CampaignModel.findById(world.id).lean())!.table?.activeScene ?? null).toBeNull()
+        // Só a marca mudou: também pede outra confirmação.
+        const second = seen(other)
+        expect((await (await sceneApi(`${ground}/activate`, "POST", 0, 1, true, second)).json()).code).toBe("PUBLICATION_CHANGED")
+        expect((await sceneApi(`${ground}/activate`, "POST", 0, 1, true, seen(other, "master"))).status).toBe(200)
+        expect((await CampaignModel.findById(world.id).lean())!.table!.floors!.map((floor) => floor.mapVersionId)).toEqual([low.versionId, other.versionId])
+    })
+    it("conferir libera só a imagem mostrada, mesmo que o mapa ganhe outra no meio", async () => {
+        const source = await addMap("Cripta")
+        await start([CRYPT, TOWER])
+        await work()
+        await choose("map", source)
+        const shown = (await place()).run!
+        // Outro lugar usa o mesmo mapa e troca a imagem dele com a conferência deste aberta.
+        await choose("map", source, { ...NO_EDIT, covers: [{ mode: "fill", area: { x: 0.2, y: 0.4, w: 0.1, h: 0.2 } }] }, TOWER)
+        const fresh = await bytesOf(source.id)
+        await read(api(`${CRYPT}/review`, "POST", { exposure: "players", findings: [] }, { rev: shown.revision }), 202)
+        expect((await bytesOf(source.id)).asset.exposure).toBeUndefined()
+        const after = await place()
+        expect(after.run!.image.map).toMatchObject({ versionId: source.versionId, image: shown.image.map!.image, exposure: "players", replacedBy: String(fresh.version._id) })
+        expect((await post("link", { name: "Cripta" }, 409)).code).toBe("IMAGE_CHANGED")
+        expect(await Scenes.countDocuments({ campaignId: world.id })).toBe(0)
+        // O outro lugar segue com a imagem dele, ainda por conferir.
+        expect((await place(TOWER)).run!.image.map).toMatchObject({ exposure: null, replacedBy: null })
+    })
+    it("a conferência sobre uma revisão antiga não marca nenhuma imagem", async () => {
+        const source = await addMap("Cripta")
+        await start()
+        await work()
+        const { run } = await choose("map", source)
+        await read(api(`${CRYPT}/review`, "POST", { exposure: "players", findings: [] }, { rev: run!.revision - 1 }), 409)
+        expect((await bytesOf(source.id)).asset.exposure).toBeUndefined()
+    })
+    it("recalibrar o mesmo arquivo continua valendo para a conferência feita", async () => {
+        const source = await addMap("Cripta", { calibrated: false })
+        await start()
+        await work()
+        await choose("map", source)
+        await review()
+        const { version } = await bytesOf(source.id)
+        const next = await MapVersions.create({ campaignId: world.id, operation: op(), createdBy: U.gm, command: "calibrate", mapId: source.id, version: 2, assetId: version.assetId, grid: { ...initialGrid, size: 50 }, calibrated: true })
+        await Maps.updateOne({ _id: source.id }, { currentVersionId: String(next._id), revision: 2 })
+        expect((await place()).run!.image.map).toMatchObject({ versionId: String(next._id), calibrated: true, exposure: "players", replacedBy: null })
+        await post("link", { name: "Cripta" })
+        expect((await place()).linked!.mapVersionId).toBe(String(next._id))
+    })
+    it("a imagem da origem não fica guardada no navegador", async () => {
+        const { id } = await addImage("Segredo")
+        state.user = U.gm
+        const res = await scenePrepRoute(new NextRequest(`http://localhost/?source=media&id=${id}`), { params: Promise.resolve({ id: world.id, path: ["source"] }) as Promise<{ id: string }> })
+        expect([res.status, res.headers.get("Content-Type"), res.headers.get("Cache-Control")]).toEqual([200, "image/jpeg", "private, no-store"])
     })
     it("a imagem “Só mestre” não é compartilhada sem confirmação", async () => {
         const { id } = await addImage("Segredo", { exposure: "master", revision: 1 })
@@ -383,6 +477,49 @@ describe("vínculo", () => {
         expect(after.linked).toMatchObject({ id: linked.id, walls: 1, doors: 1, mapVersionId: after.run!.image.map!.versionId })
         expect(await Scenes.countDocuments({ campaignId: world.id })).toBe(1)
         expect((await Barriers.findOne({ campaignId: world.id, sceneId: linked.id }).lean())!.live.walls).toHaveLength(1)
+    })
+    it("um giro de 180° tem as mesmas medidas e não reaproveita as paredes", async () => {
+        const source = await addImage("Masmorra")
+        await start()
+        await work()
+        const area = { x: 0, y: 0, w: 0.5, h: 1 }
+        const settle = async (edit: ImageEdit) => {
+            const { run } = await choose("map", source, edit)
+            await review()
+            await calibrate(run!.image.map!.id)
+            return run!.image.map!
+        }
+        const upright = await settle({ ...NO_EDIT, area })
+        await post("link", { name: "Masmorra" })
+        const first = (await place()).linked!.id
+        await Barriers.updateOne({ campaignId: world.id, sceneId: first }, { $set: { live: corridor(), stamp: "a" } }, { upsert: true })
+        // Só cobrir continua nas mesmas coordenadas: a cena e as paredes ficam.
+        await settle({ ...NO_EDIT, area, covers: [{ mode: "fill", area: { x: 0.1, y: 0.1, w: 0.1, h: 0.1 } }] })
+        await post("link", { name: "Masmorra" })
+        expect((await place()).linked).toMatchObject({ id: first, walls: 1 })
+        const flipped = await settle({ ...NO_EDIT, rotation: 180, area: { ...area, x: 0.5 } })
+        expect(flipped).toMatchObject({ id: upright.id, width: upright.width, height: upright.height })
+        expect((await post("link", { name: "Masmorra" }, 409)).code).toBe("SCENE_LINKED")
+        await post("link", { name: "Masmorra", replace: true })
+        const after = (await place()).linked!
+        expect(after.id).not.toBe(first)
+        expect(after).toMatchObject({ mapVersionId: flipped.versionId, walls: 0, doors: 0 })
+        expect((await Barriers.findOne({ campaignId: world.id, sceneId: first }).lean())!.live.walls).toHaveLength(1)
+    })
+    it("a confirmação de troca vale só para a cena que ela mostrou", async () => {
+        await ready()
+        await review()
+        const [a, b] = [await addScene("Cena A", await addMap("A")), await addScene("Cena B", await addMap("B"))]
+        const relink = (sceneId: string) => CampaignPlans.updateOne({ campaignId: world.id, "nodes.id": CRYPT }, { $set: { "nodes.$.sceneId": sceneId }, $inc: { revision: 1 } })
+        await relink(a)
+        const { planRevision } = await load()
+        const seen = { sceneId: a, planRevision }
+        expect((await post("link", { name: "Nova", seen }, 409)).code).toBe("SCENE_LINKED")
+        await relink(b)
+        const total = await Scenes.countDocuments({ campaignId: world.id })
+        expect((await post("link", { name: "Nova", replace: true, seen }, 409)).code).toBe("REVISION_CONFLICT")
+        expect((await place()).linked).toMatchObject({ id: b })
+        expect(await Scenes.countDocuments({ campaignId: world.id })).toBe(total)
     })
     it("outra cena já ligada só é trocada com confirmação, e continua existindo", async () => {
         const source = await ready()

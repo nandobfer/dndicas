@@ -27,20 +27,26 @@ import { inspectionPrice, loadInspector, modelOf } from "./inspect"
 const failureText = (code: PlaceFailure | undefined) => (code ? PLACE_FAILURES[code] : null)
 const step = ({ state, failure }: { state: ScenePrepDoc["origin"]["state"]; failure?: PlaceFailure }) => ({ state, failure: state === "failed" ? failureText(failure) : null })
 
-async function mapDtos(campaignId: string, ids: string[]): Promise<Map<string, PlaceMapDto>> {
-    const maps = ids.length ? await Maps.find({ campaignId, _id: { $in: ids } }).lean() : []
-    const versions = await MapVersions.find({ campaignId, _id: { $in: maps.map((map) => map.currentVersionId) } }).lean()
-    const assets = await MapAssets.find({ campaignId, _id: { $in: versions.map((row) => row.assetId) } }).select("width height exposure").lean()
-    const byVersion = new Map(versions.map((row) => [String(row._id), row]))
+/** Mapas pela versão que a preparação guardou. A calibração feita depois conta, porque o arquivo é o mesmo; outra imagem, não. */
+async function mapDtos(campaignId: string, prepared: string[]): Promise<Map<string, PlaceMapDto>> {
+    const own = prepared.length ? await MapVersions.find({ campaignId, _id: { $in: prepared } }).select("mapId assetId").lean() : []
+    const [maps, versions, assets] = await Promise.all([
+        Maps.find({ campaignId, _id: { $in: own.map((row) => row.mapId) } }).lean(),
+        MapVersions.find({ campaignId, mapId: { $in: own.map((row) => row.mapId) }, assetId: { $in: own.map((row) => row.assetId) } }).sort({ version: 1 }).lean(),
+        MapAssets.find({ campaignId, _id: { $in: own.map((row) => row.assetId) } }).select("width height exposure").lean(),
+    ])
+    const byMap = new Map(maps.map((row) => [String(row._id), row]))
+    const latest = new Map(versions.map((row) => [`${row.mapId}:${row.assetId}`, row]))
     const byAsset = new Map(assets.map((row) => [String(row._id), row]))
     return new Map(
-        maps.flatMap((map) => {
-            const version = byVersion.get(map.currentVersionId)
-            const asset = version && byAsset.get(version.assetId)
-            if (!version || !asset) return []
-            const id = String(map._id)
-            const url = withBasePath(`/api/campaigns/${campaignId}/maps/${id}/versions/${map.currentVersionId}`)
-            return [[id, { id, name: map.name, versionId: map.currentVersionId, version: version.version, revision: map.revision, image: `${url}/image`, thumbnail: `${url}/thumbnail`, width: asset.width, height: asset.height, calibrated: version.calibrated, exposure: asset.exposure ?? null, archived: map.status === "archived" }]]
+        own.flatMap((row) => {
+            const map = byMap.get(row.mapId)
+            const version = latest.get(`${row.mapId}:${row.assetId}`)
+            const asset = byAsset.get(row.assetId)
+            if (!map || !version || !asset) return []
+            const [id, versionId] = [String(map._id), String(version._id)]
+            const url = withBasePath(`/api/campaigns/${campaignId}/maps/${id}/versions/${versionId}`)
+            return [[String(row._id), { id, name: map.name, versionId, replacedBy: map.currentVersionId === versionId ? null : map.currentVersionId, version: version.version, revision: map.revision, image: `${url}/image`, thumbnail: `${url}/thumbnail`, width: asset.width, height: asset.height, calibrated: version.calibrated, exposure: asset.exposure ?? null, archived: map.status === "archived" }]]
         }),
     )
 }
@@ -65,7 +71,7 @@ async function sceneDtos(campaignId: string, ids: string[]): Promise<Map<string,
 function runDto(doc: ScenePrepDoc, maps: ReadonlyMap<string, PlaceMapDto>, images: ReadonlyMap<string, PlaceImageDto>): PlaceRunDto {
     const { image, review, inspection } = doc
     const ready = image.state === "done"
-    const map = (ready && image.mapId && maps.get(image.mapId)) || null
+    const map = (ready && image.versionId && maps.get(image.versionId)) || null
     const asset = (ready && image.assetId && images.get(image.assetId)) || null
     // O recurso foi excluído depois: a parte volta a esperar uma escolha.
     const lost = ready && ((image.mapId && !map) || (image.assetId && !asset))
@@ -93,7 +99,7 @@ export async function readPlaces(master: Master, sessionId: string): Promise<Pla
     const nodes = scenesOf(content, sessionId)
     const docs = await scenePreps().find({ campaignId, _id: { $in: nodes.map((node) => node.id) } }).toArray()
     const [maps, images, scenes] = await Promise.all([
-        mapDtos(campaignId, docs.flatMap((doc) => doc.image.mapId ?? [])),
+        mapDtos(campaignId, docs.flatMap((doc) => doc.image.versionId ?? [])),
         imageDtos(campaignId, docs.flatMap((doc) => doc.image.assetId ?? [])),
         sceneDtos(campaignId, nodes.flatMap((node) => node.sceneId ?? [])),
     ])
@@ -101,11 +107,12 @@ export async function readPlaces(master: Master, sessionId: string): Promise<Pla
     const byId = new Map(docs.map((doc) => [doc._id, doc]))
     return {
         campaignId,
+        planRevision: plan?.revision ?? 0,
         canEdit: master.status === "active",
         ai: { available, reason: available ? null : PLACE_FAILURES.unavailable },
         places: nodes.map((node): PlaceDto => {
             const doc = byId.get(node.id)
-            return { id: node.id, sessionId, title: node.title, summary: node.summary, played: isPlayed(content, node.id, lived), imageId: node.imageId ?? null, linked: scenes.get(node.sceneId ?? "") ?? null, run: doc ? runDto(doc, maps, images) : null }
+            return { id: node.id, sessionId, title: node.title, summary: node.summary, played: isPlayed(content, node.id, lived), sceneId: node.sceneId ?? null, imageId: node.imageId ?? null, linked: scenes.get(node.sceneId ?? "") ?? null, run: doc ? runDto(doc, maps, images) : null }
         }),
     }
 }

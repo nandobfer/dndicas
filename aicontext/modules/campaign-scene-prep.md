@@ -32,10 +32,14 @@ As medidas de recorte e cobertura são **frações da imagem inteira já girada*
 - Cada recurso é criado com operação fixa (`place:<cena>:<turno>:…`): retomar depois de uma queda acha o que já existe, sem duplicar.
 - "Tentar de novo" refaz só a origem ou a imagem que falhou. **A conferência paga nunca é repetida sozinha**: se caiu depois de enviada, fica
   "interrompida" e o mestre decide.
+- Parar uma troca devolve tudo o que estava pronto (`image.before`): tipo, origem, recorte, mapa, ambientação e conferência.
 - `inspect.ts` usa a etapa "Detecção e conferência" do agente [Battlemaps](campaign-battlemaps.md): uma chamada por imagem, com o teto que o
   mestre autorizou para o lote. Consumo na origem `campaign-scene-prep`.
 - `link.ts` cria a cena privada e a liga ao roteiro em uma mudança do plano. Exige imagem conferida e grade calibrada. Se o roteiro já usa
-  outra cena, pede confirmação e a antiga continua na lista.
+  outra cena, pede confirmação e a antiga continua na lista. O pedido leva em `seen` a cena e a revisão do roteiro que a tela mostrou: se
+  outra janela mudou o vínculo, nada é criado nem trocado (409).
+- A cena já criada só é reaproveitada quando as duas imagens têm as **mesmas coordenadas** (`sameCoordinates`: mesma origem, recorte e giro,
+  ou só cobertura). Medidas iguais não bastam: um giro de 180° as mantém e deixaria as paredes no lugar errado.
 - `swapSceneMap` troca só a imagem de uma cena, junto com paredes, portas e luz, na preparação privada. Pode ser desfeita em **Paredes e portas**.
 - A rotina `campaign-scene-prep-recovery` (1 min), a subida do servidor e a leitura da tela retomam as paradas.
 - `server/scene-preview.ts` calcula a visão de um ponto ou token na cena em preparação, com paredes e luz do rascunho. Não grava nada.
@@ -46,6 +50,12 @@ O arquivo do mapa vai inteiro para o jogador (DND-107): rótulos e portas secret
 
 - Publicar uma cena, apresentar uma imagem ou usar o Escudo com algo "Só mestre" responde 409 `MASTER_ONLY` até o mestre confirmar
   (`server/exposure.ts`, `MasterOnlyCheck.tsx`). O servidor confere; a tela só pergunta.
+- **A confirmação de publicar vale só para o que a janela mostrou.** A tela envia `X-Publication` (`publicationStamp`: cada andar, com a versão
+  do mapa e a marca) junto com `X-Confirm-Exposure`. Se qualquer andar mudou, a resposta é 409 `PUBLICATION_CHANGED` e a janela pergunta de
+  novo. Sem `X-Publication`, a confirmação é ignorada.
+- **A conferência vale só para o arquivo mostrado.** `review` marca o arquivo de `image.versionId`, junto com a revisão, em uma transação. A
+  calibração posterior do mesmo arquivo conta; se o mapa ganhou outra imagem, `replacedBy` avisa e ligar responde 409 `IMAGE_CHANGED`.
+- As imagens de origem saem com `no-store`: outra sessão no mesmo navegador não as recebe.
 - No diário não há confirmação: a imagem "Só mestre" é recusada (400) em `nextPublication`, por onde passa toda cópia pública, e ao revelar um
   trecho. As imagens que os jogadores já viam não impedem salvar.
 - Marcar "Só mestre" no que já está na mesa **não tira** a imagem de lá; a resposta traz `shown` e a tela avisa.

@@ -39,7 +39,7 @@ export const scenePrepRoute = withRoute<{ id: string }>(async ({ req, params }) 
                 const { source, id, versionId, version, page } = Object.fromEntries(query)
                 const picture = await sourcePicture(master.campaignId, sourceSchema.parse(source === "material" ? { source, id, version: Number(version), page: Number(page) } : source === "map" ? { source, id, versionId } : { source, id }))
                 await loadMaster(params.id, account.id)
-                return new Response(new Uint8Array(picture), { headers: { "Content-Type": "image/jpeg", "Cache-Control": "private, max-age=300", "X-Content-Type-Options": "nosniff" } })
+                return new Response(new Uint8Array(picture), { headers: { ...headers, "Content-Type": "image/jpeg", "X-Content-Type-Options": "nosniff" } })
             }
             if (first === "maps" && second && third === "scenes") return reply(await scenesUsing(master.campaignId, objectId.parse(second), objectId.parse(query.get("version"))))
             if (first !== "sessions" || !second || third) throw missing()

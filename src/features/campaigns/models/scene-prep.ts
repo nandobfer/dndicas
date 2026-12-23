@@ -34,6 +34,19 @@ export type PlaceInspection = Step & {
 /** Grade vista na imagem original, em frações da largura dela. É só um ponto de partida: nunca conta como calibrada. */
 export type GridGuess = Pick<Grid, "size" | "x" | "y">
 
+/** Mapa, ambientação ou os dois, já prontos, com a conferência do mestre. */
+export type PlaceAccepted = {
+    kind: PlaceKind
+    source: PlaceSource
+    edit: ImageEdit
+    name: string
+    mapId: string | null
+    versionId: string | null
+    assetId: string | null
+    review: ScenePrepDoc["review"]
+    scene: PlaceState
+}
+
 export type ScenePrepDoc = {
     _id: string
     instance: string
@@ -49,8 +62,8 @@ export type ScenePrepDoc = {
     /** `turn` conta os pedidos: a operação de cada recurso é `place:<cena>:<turn>:…`, e a retomada a repete. */
     image: Step & {
         turn: number
-        /** O que o turno anterior deixou, para a versão nova continuar no mesmo mapa. */
-        before?: { mapId: string; versionId: string; source: PlaceSource; edit: ImageEdit } | null
+        /** O que estava pronto antes deste pedido: a versão nova continua no mesmo mapa, e parar devolve tudo como estava. */
+        before?: PlaceAccepted | null
         mapId?: string | null
         versionId?: string | null
         assetId?: string | null

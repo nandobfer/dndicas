@@ -13,6 +13,8 @@ export type Command = {
     version?: number
     /** O mestre confirmou que os jogadores podem ver um mapa “Só mestre”. */
     confirmed?: boolean
+    /** O que a tela mostrou ao pedir a confirmação (`publicationOf`): o servidor recusa se algo mudou. */
+    publication?: string
     action: "create" | "edit" | "duplicate" | "activate" | "delete"
 }
 export function useCampaignScenes(campaign: Campaign, paused: boolean, { active = true }: { active?: boolean } = {}) {
@@ -38,7 +40,7 @@ export function useCampaignScenes(campaign: Campaign, paused: boolean, { active 
         gcTime: 0,
         networkMode: "always",
         retry: false,
-        mutationFn: async ({ scene, action, operation, input, version, confirmed }: Command) => {
+        mutationFn: async ({ scene, action, operation, input, version, confirmed, publication }: Command) => {
             if (locked || controller.current || !navigator.onLine) throw Error("Salvamento pausado.")
             const abort = new AbortController()
             controller.current = abort
@@ -51,7 +53,7 @@ export function useCampaignScenes(campaign: Campaign, paused: boolean, { active 
                         (["duplicate", "activate"].includes(action) ? `/${action}` : ""),
                     data: input,
                     signal: abort.signal,
-                    headers: { "X-Operation": operation, "If-Match": scene?.revision, "X-Table-Version": version, ...(confirmed ? { "X-Confirm-Exposure": "true" } : {}) },
+                    headers: { "X-Operation": operation, "If-Match": scene?.revision, "X-Table-Version": version, ...(publication ? { "X-Publication": publication } : {}), ...(confirmed ? { "X-Confirm-Exposure": "true" } : {}) },
                 })
             } finally {
                 controller.current = null

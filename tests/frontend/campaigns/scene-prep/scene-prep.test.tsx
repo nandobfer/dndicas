@@ -1,6 +1,7 @@
 /** @vitest-environment happy-dom */
 import { beforeEach, describe, expect, it, vi } from "vitest"
-import { act, fireEvent, screen, waitFor, within } from "@testing-library/react"
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query"
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react"
 import { toast } from "sonner"
 import { renderWithQueryClient } from "../../test-utils"
 import { P } from "../../../backend/campaigns/plan/build"
@@ -17,7 +18,15 @@ import { NO_EDIT, type ImageEdit } from "@/features/campaigns/scene-prep/schema"
 import type { Campaign } from "@/features/campaigns/types"
 
 const http = vi.hoisted(() => ({ get: vi.fn(), post: vi.fn(), patch: vi.fn(), put: vi.fn(), delete: vi.fn() }))
-const scenes = vi.hoisted(() => ({ save: vi.fn(), exposure: undefined as string | undefined }))
+const scenes = vi.hoisted(() => ({ save: vi.fn(), exposure: undefined as string | undefined, attic: undefined as string | undefined }))
+const tableNow = vi.hoisted(() => () => ({
+    items: [
+        { id: "cena1", name: "Cripta", mapName: "Planta da cripta", mapVersionId: "v1", revision: 2, thumbnail: "/t", exposure: scenes.exposure },
+        ...(scenes.attic ? [{ id: "cena2", name: "Sótão", mapName: scenes.attic, mapVersionId: scenes.attic, revision: 1, thumbnail: "/t", exposure: "master" }] : []),
+    ],
+    version: 3,
+}))
+const floorsNow = vi.hoisted(() => () => (scenes.attic ? [{ id: "casa", name: "Casa", floors: [{ sceneId: "cena1" }, { sceneId: "cena2" }] }] : []))
 vi.mock("sonner", () => ({ toast: { error: vi.fn(), success: vi.fn(), info: vi.fn(), warning: vi.fn() } }))
 vi.mock("@/core/hooks/useAuth", () => ({ useAuth: () => ({ userId: "u-ana", isSignedIn: true, isLoaded: true, can: () => true }) }))
 vi.mock("@/lib/pusher/client", () => ({ isPusherClientAvailable: () => false, acquireChannel: vi.fn(), releaseChannel: vi.fn() }))
@@ -38,9 +47,9 @@ vi.mock("@/features/campaigns/components/battlemaps/BattlemapWindow", () => ({
     ),
 }))
 vi.mock("@/features/campaigns/hooks/useCampaignScenes", () => ({
-    useCampaignScenes: () => ({ list: { data: { items: [{ id: "cena1", name: "Cripta", mapName: "Planta da cripta", revision: 2, thumbnail: "/t", exposure: scenes.exposure }], version: 3 }, refetch: vi.fn() }, save: scenes.save, busy: false, locked: false, isCurrent: () => true }),
+    useCampaignScenes: () => ({ list: { data: tableNow(), refetch: async () => ({ data: tableNow() }) }, save: scenes.save, busy: false, locked: false, isCurrent: () => true }),
 }))
-vi.mock("@/features/campaigns/hooks/useCampaignPlaces", () => ({ useCampaignPlaces: () => ({ items: [], ready: true, failed: false }) }))
+vi.mock("@/features/campaigns/hooks/useCampaignPlaces", () => ({ useCampaignPlaces: () => ({ items: floorsNow(), refetch: async () => ({ data: floorsNow() }), ready: true, failed: false }) }))
 
 const ok = <T,>(data: T) => ({ data: { success: true, data } })
 const refused = (error: string, code: string, status = 409) => Object.assign(new Error(error), { isAxiosError: true, response: { status, data: { success: false, error, code } } })
@@ -52,13 +61,14 @@ const book = { source: "material" as const, id: "livro", version: 2, page: 12 }
 
 const step = { state: "idle" as const, failure: null }
 const run = (over: Partial<PlaceRunDto> = {}): PlaceRunDto => ({ revision: 4, running: false, kind: null, name: "", source: null, edit: null, origin: { ...step, candidates: [] }, image: { ...step, map: null, asset: null }, review: { ...step, findings: [], confirmedAt: null }, inspection: null, scene: step, ...over })
-const place = (id: string, title: string, over: Partial<PlaceDto> = {}): PlaceDto => ({ id, sessionId: S, title, summary: "", played: false, imageId: null, linked: null, run: null, ...over })
-const map = { id: "mapa1", name: "Planta", versionId: "v1", version: 1, revision: 1, width: 400, height: 200, image: "/planta", thumbnail: "/planta-p", calibrated: false, exposure: null, archived: false }
+const place = (id: string, title: string, over: Partial<PlaceDto> = {}): PlaceDto => ({ id, sessionId: S, title, summary: "", played: false, sceneId: null, imageId: null, linked: null, run: null, ...over })
+const map = { id: "mapa1", name: "Planta", versionId: "v1", replacedBy: null, version: 1, revision: 1, width: 400, height: 200, image: "/planta", thumbnail: "/planta-p", calibrated: false, exposure: null, archived: false }
 const chosen = (over: Partial<PlaceRunDto> = {}) => run({ kind: "map", name: "Planta", source: book, edit: NO_EDIT, origin: { state: "done", failure: null, candidates: [] }, image: { state: "done", failure: null, map, asset: null }, ...over })
 const linked: LinkedSceneDto = { id: "cena1", name: "Cripta", revision: 1, mapId: "mapa1", mapVersionId: "v1", live: false, walls: 3, doors: 1, width: 400, height: 200 }
 
 let dto: PlacesDto
 let rejects: Error[]
+let queryClient: QueryClient
 const setPlace = (over: Partial<PlaceDto>) => (dto = { ...dto, places: dto.places.map((row) => (row.id === CRYPT ? { ...row, ...over } : row)) })
 const sent = (end: string) => http.post.mock.calls.filter(([url]) => url === `${base}/${end}`).map(([, body]) => body)
 
@@ -66,7 +76,8 @@ beforeEach(() => {
     vi.clearAllMocks()
     rejects = []
     scenes.exposure = undefined
-    dto = { campaignId: "c1", canEdit: true, ai: { available: true, reason: null }, places: [place(CRYPT, "Cripta"), place(TOWER, "Torre")] }
+    scenes.attic = undefined
+    dto = { campaignId: "c1", planRevision: 7, canEdit: true, ai: { available: true, reason: null }, places: [place(CRYPT, "Cripta"), place(TOWER, "Torre")] }
     http.get.mockImplementation(async (url: string) => {
         if (url === `${base}/sessions/${S}`) return ok(dto)
         if (url === "/campaigns/c1/session-prep") return ok({ campaignId: "c1", canEdit: true, sessions: [{ id: S, title: "Noite 1", lived: false, scenes: 2 }] })
@@ -82,7 +93,12 @@ beforeEach(() => {
 })
 const open = async (props: Partial<React.ComponentProps<typeof PlaceWindow>> = {}) => {
     const close = vi.fn()
-    renderWithQueryClient(<PlaceWindow campaign={campaign} sessionId={S} sceneId={CRYPT} close={close} {...props} />)
+    queryClient = new QueryClient({ defaultOptions: { queries: { retry: false, refetchOnWindowFocus: false } } })
+    render(
+        <QueryClientProvider client={queryClient}>
+            <PlaceWindow campaign={campaign} sessionId={S} sceneId={CRYPT} close={close} {...props} />
+        </QueryClientProvider>,
+    )
     await screen.findByTestId("place-window")
     return close
 }
@@ -170,13 +186,34 @@ describe("Preparar lugar", () => {
         expect(within(screen.getByRole("list", { name: "O que falta" })).getAllByRole("button")).toHaveLength(2)
     })
     it("trocar a cena que o roteiro já usa pede confirmação", async () => {
-        setPlace({ linked: { ...linked, id: "outra", name: "Outra cena", mapId: "mapa9", mapVersionId: "v9" }, run: chosen({ image: { state: "done", failure: null, map: { ...map, calibrated: true, exposure: "players" }, asset: null }, review: { state: "done", failure: null, findings: [], confirmedAt: "2026-12-23T10:00:00Z" } }) })
+        setPlace({ sceneId: "outra", linked: { ...linked, id: "outra", name: "Outra cena", mapId: "mapa9", mapVersionId: "v9" }, run: chosen({ image: { state: "done", failure: null, map: { ...map, calibrated: true, exposure: "players" }, asset: null }, review: { state: "done", failure: null, findings: [], confirmedAt: "2026-12-23T10:00:00Z" } }) })
         await open()
         await tab("Conferir")
         rejects = [refused("O roteiro já usa “Outra cena”.", "SCENE_LINKED")]
         fireEvent.click(button("Criar cena e ligar ao roteiro"))
-        fireEvent.click(await screen.findByRole("button", { name: "Criar outra e trocar" }))
-        await waitFor(() => expect(sent(`${CRYPT}/link`).map((body) => (body as { replace: boolean }).replace)).toEqual([false, true]))
+        const yes = await screen.findByRole("button", { name: "Criar outra e trocar" })
+        // Outra aba liga a cena B enquanto a pergunta sobre a A está aberta.
+        dto = { ...dto, planRevision: 8 }
+        setPlace({ sceneId: "b", linked: { ...linked, id: "b", name: "Cena B" }, run: { ...dto.places[0]!.run!, revision: 9 } })
+        await act(async () => void (await queryClient.refetchQueries()))
+        rejects = [refused("O roteiro mudou em outra janela.", "REVISION_CONFLICT")]
+        fireEvent.click(yes)
+        await waitFor(() => expect(sent(`${CRYPT}/link`)).toHaveLength(2))
+        const seen = { sceneId: "outra", planRevision: 7 }
+        expect(sent(`${CRYPT}/link`)).toEqual([{ name: "Cripta", replace: false, seen }, { name: "Cripta", replace: true, seen }])
+        expect(http.post.mock.calls.filter(([url]) => String(url).endsWith("/link")).map(([, , config]) => config.headers["If-Match"])).toEqual([4, 4])
+        await waitFor(() => expect(screen.queryByRole("button", { name: "Criar outra e trocar" })).toBeNull())
+    })
+    it("o mapa que ganhou outra imagem pede uma nova escolha antes de ligar", async () => {
+        setPlace({ run: chosen({ image: { state: "done", failure: null, map: { ...map, calibrated: true, exposure: "players", replacedBy: "v2" }, asset: null } }) })
+        await open()
+        expect(screen.getByText("O mapa ganhou outra imagem")).toBeTruthy()
+        await tab("Conferir")
+        expect(screen.queryByRole("button", { name: /Criar cena/ })).toBeNull()
+        fireEvent.click(button("Escolha de novo a imagem do mapa"))
+        fireEvent.click(await screen.findByRole("button", { name: "Usar a imagem atual" }))
+        const image = await screen.findByRole("img", { name: /^Original de/ })
+        expect(image.getAttribute("src")).toContain("versionId=v2")
     })
     it("reaproveita os editores de mapa e de cena", async () => {
         setPlace({ linked, run: chosen({ image: { state: "done", failure: null, map: { ...map, calibrated: true, exposure: "players" }, asset: null } }) })
@@ -307,13 +344,27 @@ describe("publicar um mapa “Só mestre”", () => {
         expect(confirm.disabled).toBe(true)
         fireEvent.click(within(dialog).getByRole("checkbox", { name: /mesmo assim/ }))
         await act(async () => void fireEvent.click(confirm))
-        expect(scenes.save).toHaveBeenCalledWith(expect.objectContaining({ action: "activate", confirmed: true }))
+        expect(scenes.save).toHaveBeenCalledWith(expect.objectContaining({ action: "activate", confirmed: true, publication: "cena1:v1:master" }))
     })
-    it("quando o servidor recusa, a confirmação aparece na mesma janela", async () => {
-        scenes.save.mockRejectedValueOnce(refused("Só mestre", "MASTER_ONLY"))
+    it("um andar trocado com a janela aberta pede outra confirmação, com o que há agora", async () => {
+        scenes.exposure = "master"
+        scenes.attic = "Sótão claro"
         const dialog = await publish()
-        expect(within(dialog).queryByRole("checkbox")).toBeNull()
-        await act(async () => void fireEvent.click(within(dialog).getByRole("button", { name: /Publicar/ })))
-        expect(await within(dialog).findByRole("checkbox", { name: /mesmo assim/ })).toBeTruthy()
+        fireEvent.click(within(dialog).getByRole("checkbox", { name: /mesmo assim/ }))
+        // A lista muda por baixo: a janela continua mostrando, e confirmando, o que mostrou ao abrir.
+        scenes.attic = "Sótão secreto"
+        scenes.save.mockRejectedValueOnce(refused("O que vai para a mesa mudou.", "PUBLICATION_CHANGED"))
+        const go = () => within(dialog).getByRole("button", { name: /Publicar/ }) as HTMLButtonElement
+        await act(async () => void fireEvent.click(go()))
+        expect(scenes.save.mock.calls[0]![0].publication).toContain("cena2:Sótão claro:master")
+        expect(await within(dialog).findByText(/“Sótão secreto”/)).toBeTruthy()
+        expect(within(dialog).getByRole("alert").textContent).toContain("mudou")
+        expect(go().disabled).toBe(true)
+        fireEvent.click(within(dialog).getByRole("checkbox", { name: /mesmo assim/ }))
+        scenes.save.mockResolvedValue(undefined)
+        await act(async () => void fireEvent.click(go()))
+        const [first, second] = scenes.save.mock.calls.map(([command]) => command)
+        expect(second.publication).toContain("cena2:Sótão secreto:master")
+        expect(second.operation).not.toBe(first.operation)
     })
 })

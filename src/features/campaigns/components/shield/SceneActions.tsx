@@ -15,7 +15,9 @@ import { useCampaignScenes, type Command } from "../../hooks/useCampaignScenes"
 import type { Material } from "../../media/schema"
 import type { PlayScriptDto } from "../../play/dto"
 import { hasEncounter } from "../../play/view"
-import { masterOnlyMaps, publishText } from "../../scenes/publish"
+import type { Place } from "../../floors/schema"
+import { publicationOf, publishText } from "../../scenes/publish"
+import type { Library } from "../../scenes/schema"
 import { MasterOnlyCheck } from "../preparation/scene-prep/MasterOnlyCheck"
 import { MediaShareDialog } from "../media/MediaShareDialog"
 import { WindowSection } from "../window"
@@ -56,52 +58,70 @@ function PublishScene({ sceneId }: { sceneId: string }) {
     const { campaign, paused } = useShield()
     const { list, save, locked, busy } = useCampaignScenes(campaign, paused)
     const places = useCampaignPlaces(campaign, true)
-    const [confirm, ask] = useState<Command>()
+    /** O que a janela mostrou ao abrir: a confirmação vale para isso. `error`: algo mudou, e ela pergunta de novo. */
+    const [confirm, ask] = useState<{ cmd: Command; description: string; secret: string[]; error?: string }>()
     const [allowed, allow] = useState(false)
-    /** O servidor recusou: a marca chegou depois que a janela abriu. */
-    const [refused, refuse] = useState(false)
     const scene = list.data?.items.find((item) => item.id === sceneId)
     const active = list.data?.active
     if (!list.data) return list.lost ? null : <Loader2 className="size-4 animate-spin text-white/50 motion-reduce:animate-none" aria-label="Conferindo a cena da mesa" />
     if (!scene) return null
     const current = active?.id === scene.id
-    const place = places.items.find((row) => row.floors.some((floor) => floor.sceneId === scene.id))
-    const found = masterOnlyMaps(scene, place, list.data.items)
-    const secret = found.length || !refused ? found : [scene.mapName]
+    const confirmation = (library: Library, rows: Place[], error?: string) => {
+        const now = library.items.find((item) => item.id === sceneId)
+        if (!now) return undefined
+        const place = rows.find((row) => row.floors.some((floor) => floor.sceneId === sceneId))
+        const { stamp, secret } = publicationOf(now, place, library.items)
+        return { cmd: { scene: now, action: "activate" as const, operation: randomId(), version: library.version, publication: stamp }, description: publishText(library.active, place), secret, error }
+    }
+    const askAgain = async (asked: Command, error: string) => {
+        allow(false)
+        ask((prev) => prev && { ...prev, error })
+        const [library, rows] = await Promise.all([list.refetch(), places.refetch()])
+        if (library.data && rows.data) ask((prev) => (prev?.cmd === asked ? confirmation(library.data, rows.data, error) : prev))
+    }
     if (current && active.revision === scene.revision) return <span className="rounded-full border border-emerald-400/40 px-2.5 py-1 text-xs text-emerald-200">Os jogadores estão vendo “{scene.name}”</span>
     return (
         <>
-            <Button size="sm" variant="outline" disabled={locked || !places.ready} onClick={() => {
+            <Button
+                size="sm"
+                variant="outline"
+                disabled={locked || !places.ready}
+                onClick={() => {
                     allow(false)
-                    refuse(false)
-                    ask({ scene, action: "activate", operation: randomId(), version: list.data?.version })
-                }}>
+                    ask(confirmation(list.data!, places.items))
+                }}
+            >
                 <MonitorUp aria-hidden /> {current ? "Publicar alterações" : "Publicar na mesa"}
             </Button>
             <ConfirmDialog
                 open={Boolean(confirm)}
                 onOpenChange={(open) => !open && ask(undefined)}
                 title={`Publicar “${scene.name}” na mesa?`}
-                description={publishText(active, place)}
+                description={confirm?.description}
                 confirmLabel="Publicar"
                 pending={busy}
-                confirmDisabled={!!secret.length && !allowed}
+                confirmDisabled={!!confirm?.secret.length && !allowed}
                 onConfirm={() => {
                     if (!confirm) return
-                    save({ ...confirm, confirmed: allowed }).then(
+                    save({ ...confirm.cmd, confirmed: allowed }).then(
                         () => {
                             ask(undefined)
                             toast.success("Cena publicada na mesa.")
                         },
                         (error) => {
-                            if (apiErrorCode(error) === "MASTER_ONLY") return refuse(true)
+                            if (apiErrorCode(error) === "PUBLICATION_CHANGED") return void askAgain(confirm.cmd, apiErrorMessage(error, "O que vai para a mesa mudou. Confira de novo."))
                             ask(undefined)
                             toast.error(apiErrorMessage(error, "Não foi possível publicar a cena. Confira a mesa e tente de novo."))
                         },
                     )
                 }}
             >
-                <MasterOnlyCheck names={secret} checked={allowed} onChange={allow} />
+                <MasterOnlyCheck names={confirm?.secret ?? []} checked={allowed} onChange={allow} />
+                {confirm?.error && (
+                    <p role="alert" className="text-sm text-amber-200">
+                        {confirm.error}
+                    </p>
+                )}
             </ConfirmDialog>
         </>
     )

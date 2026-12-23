@@ -136,7 +136,7 @@ async function image(job: PlaceJob, dir: string) {
             const file = await draw()
             await requireLease(job)
             // Mudar só a cobertura continua da imagem anterior, com a grade e as paredes dela.
-            const lineage = before && sameGeometry(before.edit, edit) ? before.versionId : source.source === "map" && keepsGeometry(edit) ? source.versionId : null
+            const lineage = before && before.versionId && sameGeometry(before.edit, edit) ? before.versionId : source.source === "map" && keepsGeometry(edit) ? source.versionId : null
             const guess = doc.inspection?.key === sourceKey(source) ? guessFor(doc.inspection.grid, edit, file.width) : null
             map = await storeMap({ campaignId, userId, operation, drawn: file, name, origin: { source, edit }, mapId: source.source === "map" ? source.id : (before?.mapId ?? null), lineage, secret, guess })
         }

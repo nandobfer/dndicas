@@ -8,8 +8,9 @@ import { cn } from "@/core/utils"
 import { randomId } from "@/lib/random-id"
 import { apiErrorCode, apiErrorMessage } from "@/lib/api"
 import type { Campaign } from "../../types"
-import { masterOnlyMaps, publishText } from "../../scenes/publish"
-import type { Scene } from "../../scenes/schema"
+import { publicationOf, publishText } from "../../scenes/publish"
+import type { Library, Scene } from "../../scenes/schema"
+import type { Place } from "../../floors/schema"
 import { useCampaignScenes, type Command } from "../../hooks/useCampaignScenes"
 import { MasterOnlyCheck } from "../preparation/scene-prep/MasterOnlyCheck"
 import { SceneEditorWindow } from "./SceneEditorWindow"
@@ -46,7 +47,11 @@ export function CampaignScenes({
         [error, fail] = useState("")
     const active = list.data?.active
     const writable = campaign.status === "active"
-    function request(scene: Scene, action: "delete" | "activate" | "duplicate") {
+    /** O que a janela mostra fica guardado com o comando: a confirmação vale para isso, e não para o que a lista virar depois. */
+    function confirmation(scene: Scene, action: "delete" | "activate" | "duplicate", library: Library | undefined, rows: Place[]) {
+        const active = library?.active
+        const place = rows.find((p) => p.floors.some((f) => f.sceneId === scene.id))
+        const going = action === "activate" ? publicationOf(scene, place, library?.items ?? []) : undefined
         const current = active?.id === scene.id
         const label = action === "duplicate" ? "Duplicar" : action === "delete" ? "Excluir" : current ? "Publicar alterações" : "Ativar cena"
         const description =
@@ -56,16 +61,26 @@ export function CampaignScenes({
                   ? current
                       ? "Todos ficarão sem uma cena publicada até a próxima ativação. O mapa continuará na biblioteca."
                       : "O mapa continuará na biblioteca."
-                  : publishText(active, placeOf(scene.id))
-        fail("")
-        allow(false)
-        ask({
-            cmd: { scene, action, operation: randomId(), version: list.data?.version },
+                  : publishText(active, place)
+        return {
+            cmd: { scene, action, operation: randomId(), version: library?.version, publication: going?.stamp },
             label,
             title: `${label} · ${scene.name}?`,
             description,
-            secret: action === "activate" ? masterOnlyMaps(scene, placeOf(scene.id), list.data?.items ?? []) : [],
-        })
+            secret: going?.secret ?? [],
+        }
+    }
+    function request(scene: Scene, action: "delete" | "activate" | "duplicate") {
+        fail("")
+        allow(false)
+        ask(confirmation(scene, action, list.data, places.items))
+    }
+    /** Algo mudou com a janela aberta: ela passa a mostrar o que há agora e pergunta de novo. */
+    async function askAgain(asked: Command) {
+        allow(false)
+        const [library, rows] = await Promise.all([list.refetch(), places.refetch()])
+        const scene = library.data?.items.find((item) => item.id === asked.scene?.id)
+        if (scene && rows.data) ask((prev) => (prev?.cmd === asked ? confirmation(scene, "activate", library.data, rows.data) : prev))
     }
     if (list.lost)
         return (
@@ -289,9 +304,8 @@ export function CampaignScenes({
                             await save({ ...confirm.cmd, confirmed: allowed })
                             ask(undefined)
                         } catch (e) {
-                            // A marca chegou depois que a janela abriu.
-                            if (apiErrorCode(e) === "MASTER_ONLY" && confirm.cmd.scene) ask({ ...confirm, secret: [confirm.cmd.scene.mapName] })
                             fail(apiErrorMessage(e, "Falha na operação. Confira a biblioteca e tente novamente."))
+                            if (apiErrorCode(e) === "PUBLICATION_CHANGED") await askAgain(confirm.cmd)
                         }
                     }}
                 >

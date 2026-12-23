@@ -2,11 +2,13 @@ import { createHash } from "node:crypto"
 import mongoose from "mongoose"
 import { DomainError } from "@/lib/api/route"
 import { MemberModel } from "../../models"
-import { Maps, MapVersions } from "../../models/maps"
+import { Maps, MapAssets, MapVersions } from "../../models/maps"
 import { Assets } from "../../models/media"
 import { SceneOperations, Scenes } from "../../models/scenes"
 import { scenePreps } from "../../models/scene-prep"
+import { sourceKey } from "../../scene-prep/candidates"
 import { needsImage, needsMap } from "../../scene-prep/constants"
+import { sameGeometry } from "../../scene-prep/edit"
 import type { LinkInput } from "../../scene-prep/schema"
 import { missing, requireCampaignOwner } from "../access"
 import { loadBarriers } from "../barrier-scenes"
@@ -19,15 +21,17 @@ import { auditPlace, notifyPlaces } from "./realtime"
 
 /**
  * Troca só a imagem do mapa de uma cena privada, com as paredes, as portas e a luz dela (DND-136). Vai para a preparação da cena:
- * a mesa publicada não muda até o mestre ativar de novo, e a troca pode ser desfeita em Paredes e portas.
+ * a mesa publicada não muda até o mestre ativar de novo, e a troca pode ser desfeita em Paredes e portas. `from`: a versão cujas
+ * coordenadas quem chama já comparou com a nova.
  */
-export async function swapSceneMap({ campaignId, actor, sceneId, mapId, versionId, operation }: { campaignId: string; actor: string; sceneId: string; mapId: string; versionId: string; operation: string }): Promise<boolean> {
+export async function swapSceneMap({ campaignId, actor, sceneId, mapId, from, versionId, operation }: { campaignId: string; actor: string; sceneId: string; mapId: string; from: string; versionId: string; operation: string }): Promise<boolean> {
     const { writePrivateBarrier } = await import("../barriers")
     return mongoose.connection.transaction(async (session) => {
         const campaign = await requireCampaignOwner(campaignId, actor, session)
         const [scene, member] = await Promise.all([Scenes.findOne({ campaignId, _id: sceneId }).session(session), MemberModel.findOne({ campaignId, userId: actor, status: "joined", role: "owner" }).select("_id").session(session).lean()])
         if (!scene || !member) throw missing()
         if (scene.mapVersionId === versionId) return false
+        if (scene.mapVersionId !== from) throw new DomainError(409, "O mapa desta cena mudou em outra janela. Confira a cena e tente de novo.", "REVISION_CONFLICT")
         const grid = await calibrated(campaignId, mapId, versionId, true, session)
         const row = await loadBarriers({ campaignId, sceneId }, session)
         const maps = { before: { mapId: scene.mapId, mapVersionId: scene.mapVersionId, grid: scene.grid }, after: { mapId, mapVersionId: versionId, grid } }
@@ -47,22 +51,37 @@ export async function swapSceneMap({ campaignId, actor, sceneId, mapId, versionI
     })
 }
 
-const sameSize = async (campaignId: string, a: { mapId: string; mapVersionId: string }, b: { mapId: string; mapVersionId: string }) => {
-    const [first, second] = await Promise.all([snapshot(campaignId, a.mapId, a.mapVersionId).catch(() => null), snapshot(campaignId, b.mapId, b.mapVersionId)])
-    return !!first && first.asset.width === second.asset.width && first.asset.height === second.asset.height
+/** A imagem de onde vêm as coordenadas de uma versão: uma cobertura (`kept`) continua nas da versão que ela cobriu. */
+async function frameOf(campaignId: string, versionId: string) {
+    for (let id = versionId; ; ) {
+        const version = await MapVersions.findOne({ campaignId, _id: id }).select("assetId").lean()
+        const asset = version && (await MapAssets.findOne({ campaignId, _id: version.assetId }).select("width height origin").lean())
+        if (!asset) return null
+        if (!asset.origin?.kept) return asset
+        id = asset.origin.kept
+    }
+}
+/** Um ponto cai no mesmo lugar nas duas versões. As medidas não bastam: um giro de 180° as mantém e leva cada parede para o outro lado. */
+async function sameCoordinates(campaignId: string, a: string, b: string): Promise<boolean> {
+    const [first, second] = await Promise.all([frameOf(campaignId, a), frameOf(campaignId, b)])
+    if (!first || !second) return false
+    if (String(first._id) === String(second._id)) return true
+    return !!first.origin && !!second.origin && sourceKey(first.origin.source) === sourceKey(second.origin.source) && sameGeometry(first.origin.edit, second.origin.edit) && first.width === second.width && first.height === second.height
 }
 
 /**
  * Liga ao roteiro o que a preparação produziu: a cena da mesa, a imagem de ambientação ou as duas, numa só mudança do plano. A cena
  * nasce privada, e o mapa ativo da mesa não muda.
  */
-export async function linkPlace(master: Master, sceneId: string, revision: number, { name, replace }: LinkInput) {
+export async function linkPlace(master: Master, sceneId: string, revision: number, { name, replace, seen }: LinkInput) {
     const { campaignId, userId } = master
     const doc = await scenePreps().findOne({ _id: sceneId, campaignId })
     if (!doc || doc.revision !== revision) throw placeConflict()
     if (doc.tasks.length) throw placeRunning()
     if (!doc.kind || doc.kind === "none" || doc.image.state !== "done") throw new DomainError(409, "Prepare a imagem antes de ligar o lugar ao roteiro.")
     const { node, sessionId, planRevision } = await placeNode(campaignId, sceneId, { open: true })
+    // Antes de criar ou trocar qualquer coisa: a resposta do mestre vale para o vínculo que ele viu, e não para um que chegou depois.
+    if (planRevision !== seen.planRevision || (node.sceneId ?? null) !== seen.sceneId) throw new DomainError(409, "O roteiro mudou em outra janela. Confira qual cena está ligada e tente de novo.", "REVISION_CONFLICT")
     const unchecked = () => new DomainError(409, "Confira o que os jogadores podem ver antes de ligar o lugar ao roteiro.", "UNCHECKED")
     const changes: { sceneId?: string; imageId?: string } = {}
 
@@ -76,15 +95,16 @@ export async function linkPlace(master: Master, sceneId: string, revision: numbe
     if (needsMap(doc.kind)) {
         const map = await Maps.findOne({ campaignId, _id: doc.image.mapId, status: "active" }).lean()
         if (!map) throw new DomainError(404, "O mapa não está mais disponível. Restaure-o ou escolha a origem de novo.")
-        const { v, asset } = await snapshot(campaignId, String(map._id), map.currentVersionId)
+        const [{ v, asset }, own] = await Promise.all([snapshot(campaignId, String(map._id), map.currentVersionId), MapVersions.findOne({ campaignId, mapId: String(map._id), _id: doc.image.versionId }).select("assetId").lean()])
+        if (v.assetId !== own?.assetId) throw new DomainError(409, "Este mapa ganhou outra imagem depois da conferência. Escolha a imagem de novo antes de ligar.", "IMAGE_CHANGED")
         if (!asset.exposure) throw unchecked()
         if (!v.calibrated) throw new DomainError(409, "Calibre a grade do mapa antes de criar a cena.", "UNCALIBRATED")
         const target = { mapId: String(map._id), mapVersionId: map.currentVersionId }
         const current = node.sceneId ? await Scenes.findOne({ campaignId, _id: node.sceneId }).lean() : null
         if (current?.mapVersionId === target.mapVersionId) changes.sceneId = String(current._id)
-        else if (current && current.mapId === target.mapId && String(current._id) === doc.scene.sceneId && (await sameSize(campaignId, current, target))) {
+        else if (current && current.mapId === target.mapId && String(current._id) === doc.scene.sceneId && (await sameCoordinates(campaignId, current.mapVersionId, target.mapVersionId))) {
             // A mesma cena, com a imagem corrigida ou a grade recalibrada: tokens, paredes e luz continuam nela.
-            await swapSceneMap({ campaignId, actor: userId, sceneId: String(current._id), ...{ mapId: target.mapId, versionId: target.mapVersionId }, operation: `place:${sceneId}:swap:${target.mapVersionId}:${current.revision}` })
+            await swapSceneMap({ campaignId, actor: userId, sceneId: String(current._id), mapId: target.mapId, from: current.mapVersionId, versionId: target.mapVersionId, operation: `place:${sceneId}:swap:${target.mapVersionId}:${current.revision}` })
             changes.sceneId = String(current._id)
         } else {
             if (current && !replace) throw new DomainError(409, `O roteiro já usa a cena “${current.name}”. Confirme para criar outra e ligar no lugar dela; a atual continua na lista de cenas.`, "SCENE_LINKED")
