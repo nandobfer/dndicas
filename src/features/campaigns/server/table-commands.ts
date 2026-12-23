@@ -316,8 +316,8 @@ export async function commitTable(
                         })),
                         { session },
                     )
-                const shown = tc.flatMap(({ before, after }) => (after?.kind === "npc" && visible(after) && !(before && visible(before)) ? [after.npcId] : []))
-                await markSeen(campaignId, [sceneId], shown, session)
+                const shown = tc.flatMap(({ before, after }) => (after?.kind === "npc" && visible(after) && !(before && visible(before)) ? [after.id] : []))
+                await markSeen(campaignId, sceneId, shown, session)
                 for (const c of dc) {
                     if (c.after) c.after.revision = dr + 1
                     if (!c.before) created.push({ type: "drawing", id: c.id, revision: dr + 1 })

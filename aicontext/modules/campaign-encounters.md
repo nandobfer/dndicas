@@ -77,14 +77,15 @@ Iniciar e chamar reforço são **uma transação só** (`start.ts`):
   ser chamado, nem como oculto.
 - **Publicar a cena não mostra quem está reservado** (`reserved.ts`): fichas de um encontro desta cena que ainda não foram para a mesa
   continuam na preparação, mesmo que "Levar à cena" as tenha criado visíveis. Vale para publicar, duplicar e para a prévia como jogador.
-  `started.npcIds` guarda quem já entrou, e o token que entrou é liberado; **outra cópia da mesma ficha, só na preparação, continua
-  nela**. As cópias voltam à publicação normal quando o encontro é resolvido **e** a criatura já ficou à vista na mesa alguma vez.
-  Quem ficou fora do encontro e quem um jogador controla seguem a publicação normal, e o token que já estava à vista numa cena em jogo
-  não some ao publicar de novo.
-- `started.seen` é a prova dessa revelação. `markSeen` (`seen.ts`) a grava na mesma transação de tudo que pode mostrar um token: iniciar,
-  reforço, revelar, comandos da mesa (inclusive desfazer) e publicar a cena. Ela não depende do token: escondê-lo ou removê-lo depois não
-  muda o registro, e remover o oculto não solta a cópia. `started.scenes` mantém a proteção nas cenas em que o encontro já entrou, mesmo
-  que o plano mude de cena. **Caminho novo que mostre um token de NPC precisa chamar `markSeen`.**
+  `started.tokens` guarda o token com que cada ficha entrou e a cena, e esse token é liberado; **outra cópia da mesma ficha, só na
+  preparação, continua nela**. As cópias voltam à publicação normal quando o encontro é resolvido **e** aquele token já ficou à vista
+  naquela cena. Quem ficou fora do encontro e quem um jogador controla seguem a publicação normal, e o token que já estava à vista numa
+  cena em jogo não some ao publicar de novo.
+- `started.tokens[].seen` é a prova dessa revelação, por **token e cena de entrada**. A mesma ficha à vista em outra cena, com outro token
+  ou em outro encontro não conta: cada encontro responde pelo próprio registro. `markSeen` (`seen.ts`) o grava na mesma transação de tudo
+  que pode mostrar um token: iniciar, reforço, revelar, comandos da mesa (inclusive desfazer), troca de andar e publicar a cena. Esconder
+  ou remover o token depois não muda o registro. A cena gravada mantém a proteção onde o encontro já entrou, mesmo que o plano mude de
+  cena. **Caminho novo que mostre um token de NPC precisa chamar `markSeen`.**
 - `campaigns.encounters.changed` vai só ao canal do mestre, com `{ campaignId }`. Auditoria e logs levam ação, contagens e códigos.
 - As áreas no mapa da mesa são desenhadas só no navegador do mestre (`encounters/areas.ts`). Não as leve para os desenhos da sala.
 

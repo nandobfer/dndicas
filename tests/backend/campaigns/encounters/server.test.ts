@@ -1,4 +1,5 @@
 import { randomUUID } from "node:crypto"
+import { Types } from "mongoose"
 import { NextRequest } from "next/server"
 import { beforeEach, describe, expect, it, vi } from "vitest"
 import AuditLog from "@/core/database/audit-log"
@@ -26,6 +27,7 @@ import { holdCastWorker } from "@/features/campaigns/server/cast/wake"
 import { sweepCast } from "@/features/campaigns/server/cast/worker"
 import { snapshot } from "@/features/campaigns/server/combat-dto"
 import { encounterRoute } from "@/features/campaigns/server/encounters/route"
+import { transition } from "@/features/campaigns/server/floors/transitions"
 import { playsRoute } from "@/features/campaigns/server/plays/route"
 import { runSceneCommand } from "@/features/campaigns/server/scenes"
 import { scenePreviewRoute } from "@/features/campaigns/server/scene-preview"
@@ -515,9 +517,73 @@ describe("a cena publicada antes da hora (F2)", () => {
             await start()
             const { npcId } = (await load()).units[0]!
             const doc = await encounters().findOne({ campaignId: world.id })
-            expect(doc!.started!.seen).toContain(npcId)
-            expect(doc!.started!.seen).toHaveLength(2)
-            expect(doc!.started!.npcIds).toHaveLength(3)
+            const { tokens } = doc!.started!
+            expect(tokens.find((token) => token.npcId === npcId)).toMatchObject({ sceneId, seen: true })
+            expect(tokens.map((token) => token.seen).sort()).toEqual([false, true, true])
+        })
+        /** Outra aparição da mesma ficha, à vista, com token próprio. */
+        const appear = async (id: string, npcId: string, draft = false) => {
+            const token = newToken({ kind: "npc", npcId, name: "Goblin 1" }, new Types.ObjectId().toString(), 1, cell(4, 4), 1)
+            await Tokens.create({ campaignId: world.id, sceneId: id, id: token.id, ...(draft ? { live: null, base: null, draft: token } : { live: token }) })
+        }
+        it("a mesma ficha à vista em outra cena não solta a cópia desta, com ou sem o token oculto (F11)", async () => {
+            const { mine } = await pair()
+            const npcId = (await load()).units[0]!.npcId!
+            await settle("retreat", false)
+            const road = await makeScene("Estrada")
+            await appear(road, npcId, true)
+            await publishScene(road)
+            expect((await live(road)).map((token) => token.hidden)).toEqual([false])
+            await publishScene()
+            expect((await mine()).map((token) => token.hidden)).toEqual([true])
+            expect(JSON.stringify(await board())).not.toContain("Goblin 1")
+            await remove((await mine())[0]!)
+            await publishScene()
+            expect(await mine()).toEqual([])
+        })
+        it("à vista em outro encontro da mesma cena, também não (F11)", async () => {
+            const { mine } = await pair()
+            const npcId = (await load()).units[0]!.npcId!
+            await settle("retreat", false)
+            const token = (await mine())[0]!
+            // Outro encontro, já resolvido, em que a mesma ficha apareceu com outro token.
+            const doc = (await encounters().findOne({ campaignId: world.id }))!
+            await encounters().insertOne({ ...doc, _id: randomUUID(), units: [], started: { ...doc.started!, tokens: [{ id: "f".repeat(24), npcId, sceneId, seen: true }] } })
+            await publishScene()
+            expect((await mine()).map((row) => row.id)).toEqual([token.id])
+        })
+        it("já vista num encontro resolvido, a cópia espera o próximo encontro da cena que ainda vai usá-la", async () => {
+            const { key, mine } = await pair()
+            await send("reveal", { operation: randomUUID(), keys: [key] }, (await load()).revision)
+            await settle("defeated", false)
+            await remove((await mine())[0]!)
+            const next = randomUUID(), doc = (await encounters().findOne({ campaignId: world.id }))!, member = (await castMembers().findOne({ _id: key.split(":")[0]! }))!
+            await encounters().insertOne({ ...doc, _id: next, units: [], started: null, outcome: null })
+            await castMembers().updateOne({ _id: member._id }, { $set: { places: [...member.places, { ...member.places.find((place) => place.blockId === block)!, blockId: next }] } })
+            await publishScene()
+            expect(await mine()).toEqual([])
+            await encounters().deleteOne({ _id: next })
+            await publishScene()
+            expect(await mine()).toHaveLength(1)
+        })
+        it("com andares, só conta à vista na cena em que ela entrou, inclusive ao voltar pela troca de andar (F11)", async () => {
+            const { mine } = await pair()
+            const npcId = (await load()).units[0]!.npcId!
+            const attic = await makeScene("Sótão")
+            const { table } = (await CampaignModel.findById(world.id).lean())!
+            const ground = table!.activeScene!, { name, mapId, mapVersionId, grid } = (await Scenes.findById(attic).lean())!
+            await CampaignModel.updateOne({ _id: world.id }, { $set: { "table.floors": [{ ...ground, label: "Térreo", elevation: 0 }, { ...ground, sceneId: attic, name, mapId, mapVersionId, grid, label: "Sótão", elevation: 3 }] } })
+            const token = (await mine())[0]!
+            const transfer = async (from: string, to: string) => {
+                const { id, revision } = (await live(from)).find((row) => row.id === token.id)!
+                await transition(world.id, { id: U.gm }, { version: table!.version, sceneId: from }, { action: "transfer", operation: randomUUID(), to, tokens: [{ id, revision }] })
+            }
+            const seen = async () => (await encounters().findOne({ campaignId: world.id }))!.started!.tokens.find((row) => row.npcId === npcId)
+            await transfer(sceneId, attic)
+            await Tokens.updateOne({ id: token.id }, { $set: { "live.hidden": false } })
+            expect(await seen()).toEqual({ id: token.id, npcId, sceneId, seen: false })
+            await transfer(attic, sceneId)
+            expect(await seen()).toEqual({ id: token.id, npcId, sceneId, seen: true })
         })
     })
     it("a prévia como jogador e a cópia da cena também não entregam ninguém", async () => {

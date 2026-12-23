@@ -32,13 +32,18 @@ export interface Started {
     combat: string
     /** O combate já estava aberto: este encontro só entrou nele e não pode encerrá-lo. */
     joined: boolean
-    /** Fichas que já foram para a mesa. As outras do plano continuam reservadas: publicar a cena não as mostra. */
-    npcIds: string[]
-    /** Destas, as que já ficaram à vista na mesa alguma vez, mesmo que o token tenha sido escondido ou removido depois. */
-    seen: string[]
-    /** Cenas em que este encontro já entrou. */
-    scenes: string[]
+    /** Quem já foi para a mesa. As outras fichas do plano continuam reservadas: publicar a cena não as mostra. */
+    tokens: EnteredToken[]
     at: Date
+}
+/** O token com que uma criatura entrou no encontro. */
+export interface EnteredToken {
+    id: string
+    npcId: string
+    /** Cena em que o encontro entrou. */
+    sceneId: string
+    /** Este token já ficou à vista nesta cena, mesmo que tenha sido escondido ou removido depois. */
+    seen: boolean
 }
 /** Resposta de um pedido já atendido: repetir devolve a mesma. */
 export interface RunResult {

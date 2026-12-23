@@ -67,8 +67,7 @@ export async function sceneTokens(
         }
     }
     if (action === "activate") {
-        const npcs = rows.map((row) => prepared(row).value).flatMap((token) => (token?.kind === "npc" ? [token.npcId] : []))
-        await markSeen(campaignId, [sceneId], npcs, session)
+        await markSeen(campaignId, sceneId, rows.map((row) => row.id), session)
         await TokenOps.updateMany({ ...filter, draft: true, state: { $ne: "done" } }, { $set: { state: "done", changes: [] } }, { session })
     }
 }
