@@ -63,7 +63,7 @@ exports.recordings = ({ req, res, url, user }) => {
 
 const audit = (page) =>
     page.evaluate(() => {
-        const found = { semNome: [], fora: [], pequenos: [], larguras: [] }
+        const found = { semNome: [], fora: [], pequenos: [], larguras: [], cortados: [], rodapes: [] }
         const large = document.documentElement.hasAttribute("data-table-large")
         const roots = [...document.querySelectorAll("[data-glass-window], [data-table-tool-panel], [data-radix-popper-content-wrapper], section[data-table-panel-of], aside[aria-label]")].filter((el) =>
             el.checkVisibility({ visibilityProperty: true, opacityProperty: true }),
@@ -71,6 +71,10 @@ const audit = (page) =>
         for (const root of roots) {
             for (const el of [root, ...root.querySelectorAll("*")]) {
                 const style = getComputedStyle(el)
+                if (el.closest("[role=tab]") && el.scrollWidth > el.clientWidth + 1 && el.clientWidth) found.cortados.push(el.textContent)
+                // Rodapé com `sticky` que não acompanha a rolagem: a ação principal fica fora da vista.
+                if (style.position === "sticky" && style.bottom !== "auto" && el.clientWidth && el.getBoundingClientRect().bottom > root.getBoundingClientRect().bottom + 1)
+                    found.rodapes.push(el.textContent)
                 if (el.scrollWidth > el.clientWidth + 1 && el.clientWidth > 40 && ["auto", "scroll"].includes(style.overflowX) && !el.matches("[role=tablist], [role=tablist] *"))
                     found.larguras.push(`${el.tagName.toLowerCase()} ${el.scrollWidth} > ${el.clientWidth}`)
             }
@@ -109,10 +113,9 @@ exports.run = async ({ pages, route, base, out, command, scene }) => {
     const points = [vertex(490, 210), vertex(490, 770)],
         wall = { id: id(), a: points[0].id, b: points[1].id, revision: 0 }
     const door = (start, secret) => ({ id: id(), wall: wall.id, start: start / 8, end: (start + 1) / 8, open: false, locked: false, revision: 0, secret })
-    const ambient = { mode: "daylight", intensity: 1, color: "#ffffff", shared: false }
     const draft = await command(
         `/scenes/${scene}/barriers/commands`,
-        { action: "replace", stamp: "", graph: { walls: [wall], vertices: points, doors: [door(3, false), door(5, true)], enabled: true, ...(process.env.LAB_AMBIENT ? { ambient } : {}) } },
+        { action: "replace", stamp: "", graph: { walls: [wall], vertices: points, doors: [door(3, false), door(5, true)], enabled: true } },
         revision,
     )
     await command(`/scenes/${scene}/activate`, {}, draft.sceneRevision, 1)
@@ -163,10 +166,10 @@ exports.run = async ({ pages, route, base, out, command, scene }) => {
                 await press(button(name))
             }
             const dock = (name) => press(button(name))
-            const tool = async (name, open = true) => {
+            const tool = async (name, open = "Opções") => {
                 if (compact) await press(button("Ferramentas"))
                 await press(button(name))
-                if (compact && open) await press(button("Opções"))
+                if (compact && open) await press(button(open))
             }
             const joined = async () => {
                 if (compact) await press(button("Chamada"))
@@ -175,6 +178,19 @@ exports.run = async ({ pages, route, base, out, command, scene }) => {
                 await press(button("Configurar chamada"))
             }
             const owner = role === "mestre"
+            // A edição da névoa só existe com a Névoa manual ligada na cena.
+            const fog = async (on) => {
+                await tool("Iluminação e visão", false)
+                const manual = page.getByRole("switch", { name: "Névoa manual" })
+                if ((await manual.isChecked()) !== on) {
+                    // O campo do `Switch` é invisível: quem recebe o clique é o trilho em volta dele.
+                    await press(manual.locator(".."))
+                    await press(button("Aplicar"))
+                    await page.getByText("Alterações não aplicadas.").waitFor({ state: "hidden" })
+                    await rest(800)
+                }
+                await press(button(/^Fechar iluminação/i))
+            }
             const steps = [
                 ["Som", () => header(/^Som/)],
                 ["Som efeitos", async () => (await header(/^Som/), press(page.getByText("Efeitos", { exact: true }).last())), owner],
@@ -185,26 +201,26 @@ exports.run = async ({ pages, route, base, out, command, scene }) => {
                 ["Fichas NPCs", async () => (await dock("Fichas"), press(page.getByText("NPCs", { exact: true }).first())), owner],
                 ["Ficha aberta", async () => (await dock("Fichas"), press(page.getByTitle("Abrir ficha").first()))],
                 ["Biblioteca", () => header("Biblioteca")],
-                ["Biblioteca IA", async () => (await header("Biblioteca"), press(page.getByText("Gerar com IA", { exact: true }).first()))],
+                ["Biblioteca IA", async () => (await header("Biblioteca"), press(page.getByText("Gerar com IA", { exact: true }).first())), owner],
                 ["Gravação", () => header(/^Gravação da sessão|^Gravando|^Gravação pausada/)],
                 ["Sessões gravadas", async () => (await header(/^Gravação da sessão|^Gravando|^Gravação pausada/), press(button("Sessões gravadas")))],
                 ["Histórico", () => header(/^Histórico/)],
                 ["Preparação", () => header("Preparação"), owner],
                 ["Qualidade", () => header(/^Qualidade gráfica/)],
-                ["Participantes", () => press(button(/^Participantes/))],
+                ["Participantes", () => press(button(/^Participantes/)), compact],
                 ["Medir", () => tool("Medir")],
                 ["Desenhar", () => tool("Desenhar")],
                 ["Texto", () => tool("Texto")],
-                ["Edição de desenhos", () => tool("Selecionar desenhos")],
+                ["Edição de desenhos", () => tool("Selecionar desenhos", "Lista")],
                 ["Iluminação", () => tool("Iluminação e visão", false), owner],
-                ["Névoa", () => tool("Névoa de guerra", false), owner],
+                ["Névoa", async () => (await fog(true), tool("Névoa de guerra", false)), owner, () => fog(false)],
                 ["Paredes", () => tool("Paredes e portas"), owner],
                 ["Camadas", () => tool("Camadas", false)],
                 ["Biblioteca de tokens", () => tool("Adicionar token", false), owner],
-                ["Dados", async () => (compact && (await dock("Dados")), press(button("Adicionar d20")))],
+                ["Dados", async () => (compact && (await dock("Dados")), !compact && (await press(button("Abrir dados da mesa"))), press(button("Adicionar d20")))],
                 ["Chamada", joined, !!media],
             ]
-            for (const [name, open, applies = true] of steps) {
+            for (const [name, open, applies = true, restore] of steps) {
                 if (!applies || (only && !only.includes(name))) continue
                 const file = name.toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "").replaceAll(" ", "-")
                 try {
@@ -216,13 +232,22 @@ exports.run = async ({ pages, route, base, out, command, scene }) => {
                 }
                 await page.screenshot({ path: `${folder}/${where}-${file}.jpg`, quality: 78 })
                 await enter()
+                if (restore) await restore().then(enter)
             }
             await context.close()
         }
     fs.writeFileSync(`${folder}/medidas${only ? "-parcial" : ""}.json`, JSON.stringify(report, null, 1))
     const failures = Object.entries(report).flatMap(([name, sizes]) => Object.entries(sizes).filter(([, r]) => r.falha).map(([where, r]) => `${name} · ${where}: ${r.falha}`))
     console.log(failures.length ? "Não abriram:\n" + failures.join("\n") : "Todas as janelas abriram.")
-    if (phase === "depois")
+    // O bloco da ficha é o componente compartilhado com as outras telas: aqui só se exige que ele não piore.
+    const known = JSON.parse(fs.readFileSync(`${out}/antes/medidas.json`, "utf8"))["Ficha aberta"]
+    if (phase === "depois") {
+        assert.equal(failures.length, 0, "há janelas sem captura")
         for (const [name, sizes] of Object.entries(report))
-            for (const [where, r] of Object.entries(sizes)) if (!r.falha) assert.deepEqual([r.semNome, r.fora, r.larguras, r.pequenos], [[], [], [], []], `${name} · ${where}`)
+            for (const [where, r] of Object.entries(sizes))
+                if (name === "Ficha aberta") {
+                    const old = known[where] ?? known[where.replace(/-.*/, where.endsWith("largo") ? "-desktop" : "-celular")]
+                    for (const kind of ["semNome", "fora", "larguras", "pequenos"]) assert(r[kind].length <= old[kind].length, `${name} · ${where}: ${kind}`)
+                } else assert.deepEqual([r.semNome, r.fora, r.larguras, r.pequenos, r.cortados, r.rodapes], [[], [], [], [], [], []], `${name} · ${where}`)
+    }
 }

@@ -239,6 +239,11 @@ exports.run = async ({ pages, route, base, out, command, scene }) => {
         }
     }
     const panel = async () => gm.getByLabel("Iluminação e visão", { exact: true }).first().click()
+    // Aplicar mantém o painel aberto.
+    const apply = async () => {
+        await gm.getByRole("button", { name: "Aplicar", exact: true }).click()
+        await gm.getByRole("button", { name: "Fechar iluminação e visão", exact: true }).click()
+    }
     const read = async (page) => (await (await page.request.get(`${base}/table/tokens`)).json()).data
     const verify = async (check) => {
         for (let i = 0; i < 30; i++) {
@@ -257,7 +262,7 @@ exports.run = async ({ pages, route, base, out, command, scene }) => {
         await gm.getByText("Névoa manual", { exact: true }).click()
     }
     await gm.getByText("Escuridão", { exact: true }).click()
-    await gm.getByRole("button", { name: "Aplicar", exact: true }).click()
+    await apply()
     await verify((b) => b.vision.ambient.level === "dark")
     if (audit) await checkWire("individual", false)
     assert(!(await read(p)).items.some((t) => t.name === "Ada"))
@@ -362,16 +367,16 @@ exports.run = async ({ pages, route, base, out, command, scene }) => {
             await shot("reinicio")
             assert.deepEqual((await manifest(p)).parts, {})
             assert.deepEqual(await manifest(q), other)
-            await gm.getByRole("region", { name: "Editar névoa" }).getByText("Fechar").click()
+            await gm.getByRole("button", { name: "Fechar névoa de guerra", exact: true }).click()
             await panel()
-            await gm.getByText("Visão individual", { exact: true }).click()
-            await gm.getByRole("button", { name: "Aplicar", exact: true }).click()
+            await gm.getByText("Visão compartilhada", { exact: true }).click()
+            await apply()
             await verify((b) => b.vision.shared)
             await shot("grupo")
             assert((await read(q)).items.some((t) => t.name === "Lia"))
             await panel()
             await gm.getByText("Visão compartilhada", { exact: true }).click()
-            await gm.getByRole("button", { name: "Aplicar", exact: true }).click()
+            await apply()
             await verify((b) => !b.vision.shared)
             await shot("retorno")
             assert.deepEqual(await manifest(q), other)
@@ -528,8 +533,8 @@ exports.run = async ({ pages, route, base, out, command, scene }) => {
         await gm.getByRole("button", { name: "Sair", exact: true }).click()
     }
     await panel()
-    await gm.getByText("Visão individual", { exact: true }).click()
-    await gm.getByRole("button", { name: "Aplicar", exact: true }).click()
+    await gm.getByText("Visão compartilhada", { exact: true }).click()
+    await apply()
     await verify((b) => b.vision.shared)
     if (audit) await checkWire("grupo", true)
     assert((await read(q)).items.some((t) => t.name === "Lia"))
@@ -567,13 +572,13 @@ exports.run = async ({ pages, route, base, out, command, scene }) => {
         await q.screenshot({ path: `${out}/zoom.jpg` })
         await panel()
         await gm.getByText("Visão compartilhada", { exact: true }).click()
-        await gm.getByRole("button", { name: "Aplicar", exact: true }).click()
+        await apply()
         await verify((b) => !b.vision.shared)
         if (audit) {
             await checkWire("retorno", false)
             await panel()
             await gm.getByText("Penumbra", { exact: true }).click()
-            await gm.getByRole("button", { name: "Aplicar", exact: true }).click()
+            await apply()
             await verify((b) => b.vision.ambient.level === "dim")
             await checkWire("atualização após revogação", false)
         }

@@ -261,11 +261,12 @@ async function main() {
     if (!media) fixtures['../../hooks/useCampaigns'] = fixtures['../hooks/useCampaigns']
     fixtures['@/features/rules/components/entity-renderers']+=';export const ENTITY_RENDERERS={}'
     if(combat || media){delete fixtures['./CampaignCharacters'];delete fixtures['./CampaignNpcs']}
+    // O botão global de dados mora no layout do app; `LabDice` usa a mesma ligação para abrir a barra da mesa.
     const js = await build({
         stdin: {
             loader: "tsx",
             resolveDir: process.cwd(),
-            contents: `import {WindowProvider} from '@/core/context/window-context';import {GlassTooltipProvider} from '@/components/ui/glass-tooltip';import {createRoot} from 'react-dom/client';import {QueryClient,QueryClientProvider} from '@tanstack/react-query';import {CampaignPage} from '@/features/campaigns/components/CampaignPage';createRoot(document.querySelector('main')).render(<QueryClientProvider client={new QueryClient()}><WindowProvider><GlassTooltipProvider><CampaignPage campaignId={campaign.id} table={location.search==='?mesa=1'}/></GlassTooltipProvider></WindowProvider></QueryClientProvider>)`,
+            contents: `import {WindowProvider} from '@/core/context/window-context';import {GlassTooltipProvider} from '@/components/ui/glass-tooltip';import {createRoot} from 'react-dom/client';import {QueryClient,QueryClientProvider} from '@tanstack/react-query';import {CampaignPage} from '@/features/campaigns/components/CampaignPage';import {useEffect as onMount,useRef as keep} from 'react';import {useTableDice} from '@/features/dice-roller/components/table-dice-fab';function LabDice(){const dice=useTableDice(),button=keep(null),used=keep(false);onMount(()=>{if(!dice||used.current||!${dice || checks})return;used.current=true;dice.expand(button.current)},[dice]);return <button ref={button} aria-label='Abrir dados da mesa' hidden={!dice} style={{position:'fixed',right:16,bottom:16,width:44,height:44,zIndex:45}} onClick={()=>dice.expand(button.current)}>d20</button>}createRoot(document.querySelector('main')).render(<QueryClientProvider client={new QueryClient()}><WindowProvider><GlassTooltipProvider><CampaignPage campaignId={campaign.id} table={location.search==='?mesa=1'}/>${live ? '<LabDice/>' : ''}</GlassTooltipProvider></WindowProvider></QueryClientProvider>)`,
         },
         bundle: true,
         jsx: "automatic",
