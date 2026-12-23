@@ -38,8 +38,8 @@ export const structureEditSchema = z
         consequences: z.array(clause).max(L.clauses),
         motivation: long(1000),
         aliases: z.array(long(80).min(2)).max(L.aliases),
-        steps: z.array(long(200).min(1)).max(L.steps),
-        reward: long(1000),
+        steps: z.array(long(L.step).min(1)).max(L.steps),
+        reward: long(L.reward),
         location: id.nullable(),
         relations: z.array(z.strictObject({ id, label: long(80) })).max(L.relations),
     })
@@ -98,13 +98,21 @@ export const foundationOutput = z.object({
 })
 export type FoundationOutput = z.infer<typeof foundationOutput>
 
+/**
+ * Texto sem origem própria. A IA às vezes o manda como trecho, ou em pedaços, como manda todos os outros: aqui só a forma é igualada. O texto
+ * final, com os limites, sai em `sheetContent`, que sabe se o modo é Fiel.
+ */
+const piece = z.union([z.string().transform((text) => ({ text, invented: false })), segment.pick({ invented: true }).extend({ text: z.string() })])
+export type AiPiece = z.infer<typeof piece>
+const pieces = z.union([piece.transform((value) => [value]), z.array(piece)]).nullish().transform((value) => value ?? [])
+
 const sheet = z.object({
     text: segments,
     motivation: segment.nullish().transform((value) => value ?? null),
     location: same,
     relations: optional(z.object({ to: z.string(), label: word(80) }), L.relations),
-    steps: optional(name(200), L.steps),
-    reward: word(1000).nullish().transform((value) => value ?? ""),
+    steps: z.array(pieces).nullish().transform((value) => value ?? []),
+    reward: pieces,
 })
 export type AiSheet = z.infer<typeof sheet>
 export const sheetShape = sheet

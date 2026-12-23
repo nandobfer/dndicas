@@ -56,6 +56,8 @@ export async function askStructurer({ settings, userId, origin, subject, key, si
 export interface StageRequest {
     instructions: string
     prompt: string
+    /** Instruções que este mesmo pedido já teve: uma resposta paga com elas continua valendo. */
+    earlier?: readonly string[]
 }
 /** O que um trabalho em segundo plano precisa oferecer para pagar um pedido: posse, chave do gasto e a conta de falhas. */
 export interface StageJob<S extends string> {
@@ -92,8 +94,10 @@ export async function payStage<S extends string, T extends z.ZodType>(job: Stage
     // Sem as instruções na chave: na mesma rodada, a etapa e o pedido dizem qual é a resposta.
     const bound = job.round && `${job.campaignId}:${job.round}:${sha256(stage, "\0", request.prompt)}`
     const binding = bound ? { $addToSet: { rounds: bound } } : {}
-    // A desta rodada vem antes da que outra pagou com as instruções de agora.
-    const known = [...(bound ? await structureStages().find({ rounds: bound }).toArray() : []), ...(await structureStages().find({ _id: id }).toArray())]
+    const ids = [id, ...(request.earlier ?? []).map((instructions) => stageId(job.campaignId, stage, { instructions, prompt: request.prompt }))]
+    const paid = await structureStages().find({ _id: { $in: ids } }).toArray()
+    // A desta rodada vem antes da que outra pagou com as instruções de agora, e esta antes da paga com as anteriores.
+    const known = [...(bound ? await structureStages().find({ rounds: bound }).toArray() : []), ...ids.flatMap((id) => paid.find((row) => row._id === id) ?? [])]
     for (const row of known) {
         // O esquema pode ter mudado desde a gravação: só vale o que ainda passa por ele.
         const kept = schema.safeParse(row.output)
@@ -102,7 +106,7 @@ export async function payStage<S extends string, T extends z.ZodType>(job: Stage
         return kept.data
     }
     await clearance(job)
-    const answer = await askStructurer({ ...request, settings: job.settings, userId: job.ownerId, origin: job.origin, subject: job.campaignId, key: job.keyOf(stage, id.split(":")[1]!), signal: job.signal }).catch((error: unknown) => {
+    const answer = await askStructurer({ instructions: request.instructions, prompt: request.prompt, settings: job.settings, userId: job.ownerId, origin: job.origin, subject: job.campaignId, key: job.keyOf(stage, id.split(":")[1]!), signal: job.signal }).catch((error: unknown) => {
         stopped(job)
         throw error
     })

@@ -12,7 +12,7 @@ import { sha256 } from "../materials/job"
 import { progress, runStage } from "./ai"
 import { decidedConflicts, loadBlocks, loadSources, passageAt } from "./blocks"
 import { StageError, type Job } from "./job"
-import { castInstructions, castPrompt, foundationInstructions, foundationPrompt, milestonesInstructions, milestonesPrompt, outlineInstructions, outlinePrompt, readInstructions, readPrompt, redoInstructions, redoPrompt, type RedoShape } from "./prompts"
+import { castInstructions, castInstructionsBefore, castPrompt, foundationInstructions, foundationPrompt, milestonesInstructions, milestonesPrompt, outlineInstructions, outlinePrompt, readInstructions, readPrompt, redoInstructions, redoPrompt, redoSheetInstructionsBefore, type RedoShape } from "./prompts"
 import { confirmed, draftOf, factsOf, fitFacts, fromRecord, lanes, masterFacts, newId, plain, REFERABLE, resolver, settleCast, share, SHEET_REFS, sheetContent, stands, target, writer, writeStage, type Claim, type Fact, type Member, type Reading, type Resolve, type RunStage, type Writer } from "./reading"
 
 export { factsOf, fitFacts, newId, settleCast } from "./reading"
@@ -179,7 +179,7 @@ export async function generate(job: Job): Promise<Generated> {
     if (groups.length) await progress(job, "cast", 0, groups.length)
     const answers = await lanes(groups, settings.concurrency, async (group) => {
         const facts = share(reading, new Set(group.flatMap((member) => [...member.facts])), group.flatMap((member) => [member.name, ...member.aliases]))
-        const output = await writeStage(asks(job), reading, roster, "cast", castOutput, { instructions: castInstructions(own, config.freedom), prompt: castPrompt(facts, { story, wanted: group.map((member) => roster.codeOf(member.id)!), book: roster, roles }) })
+        const output = await writeStage(asks(job), reading, roster, "cast", castOutput, { instructions: castInstructions(own, config.freedom), earlier: [castInstructionsBefore(own, config.freedom)], prompt: castPrompt(facts, { story, wanted: group.map((member) => roster.codeOf(member.id)!), book: roster, roles }) })
         await progress(job, "cast", ++done, groups.length)
         return output.sheets
     })
@@ -315,7 +315,7 @@ export async function regenerate(job: Job, item: StructureItem, all: readonly St
                 })
             }
             case "sheet": {
-                const row = await writeStage(asks(job), reading, book, stage, redoOutput.sheet, request)
+                const row = await writeStage(asks(job), reading, book, stage, redoOutput.sheet, { ...request, earlier: [redoSheetInstructionsBefore(job.settings.structurer.instructions, config.freedom)] })
                 return sheetContent(write, row.title, row.aliases, item.machine.order, item.kind as SheetKind, row, item.id)
             }
         }

@@ -8,7 +8,7 @@ import { isSheet, STRUCTURE_LIMITS as L, type SheetKind, type StructureKind } fr
 import type { StructureDraft } from "../../structure/merge"
 import { evidenceOf, settleSegment, verifyQuote, type SourceFact } from "../../structure/provenance"
 import { expandRefs, pickRefs, plainRefs, type RefBook, type RefKind, type RefTarget } from "../../structure/refs"
-import { supportOutput, type AiSegment, type AiSheet } from "../../structure/schema"
+import { supportOutput, type AiPiece, type AiSegment, type AiSheet } from "../../structure/schema"
 import { emptyContent, type Segment, type StructureContent } from "../../structure/types"
 import type { StageRequest } from "./ai"
 import { slices, type Block } from "./blocks"
@@ -144,6 +144,9 @@ export async function writeStage<S extends string, T extends z.ZodType>(run: Run
     return output
 }
 
+/** Pedaço que já termina com pontuação só precisa de um espaço antes do próximo. */
+const CLOSED = /[.!?…,;:]["”’')\]*_]*$/
+
 /** Transforma a resposta em trechos com origem e links conferidos, e lembra se algum código não existia. */
 export function writer(reading: Reading, book: RefBook) {
     let unknown = false
@@ -158,6 +161,13 @@ export function writer(reading: Reading, book: RefBook) {
     return {
         segment,
         segments: (rows: readonly AiSegment[]) => rows.flatMap(segment),
+        /** Um texto só, sem origem nem links. No modo Fiel, o que a IA diz que inventou sai antes de juntar. */
+        flat: (rows: readonly AiPiece[], max: number) =>
+            rows
+                .flatMap((row) => (faithful && row.invented ? [] : [row.text.replace(/\s+/g, " ").trim()]))
+                .filter(Boolean)
+                .reduce((text, next) => (text ? `${text}${CLOSED.test(text) ? " " : "; "}${next}` : next), "")
+                .slice(0, max),
         clauses: (rows: readonly AiSegment[]) => rows.flatMap((row) => segment(row).map((settled) => ({ ...settled, id: randomUUID() as string }))),
         refs: (codes: readonly string[], kinds: readonly RefKind[], max: number) => {
             const picked = pickRefs(codes, book, kinds)
@@ -210,8 +220,8 @@ export function sheetContent(write: Writer, name: string, aliases: string[], ord
         motivation: (kind === "npc" || kind === "faction") && sheet.motivation ? (write.segment(sheet.motivation)[0] ?? null) : null,
         location: sheet.location && kind === "npc" ? (write.refs([sheet.location], ["location"], 1).find((id) => id !== self) ?? null) : null,
         relations: relations.filter((row, i) => relations.findIndex((other) => other.id === row.id) === i).slice(0, L.relations),
-        steps: kind === "quest" ? sheet.steps : [],
-        reward: kind === "quest" ? sheet.reward : "",
+        steps: kind === "quest" ? sheet.steps.map((step) => write.flat(step, L.step)).filter(Boolean).slice(0, L.steps) : [],
+        reward: kind === "quest" ? write.flat(sheet.reward, L.reward) : "",
     }
 }
 

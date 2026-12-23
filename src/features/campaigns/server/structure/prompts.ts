@@ -100,21 +100,30 @@ export const foundationPrompt = (context: Context, input: { idea: string; rules:
 
 /* ------------------------------------------------------------------ fichas */
 
-const SHEET = `- text: quem é ou o que é, em até 4 trechos.
+/** Exceção a `SEGMENTS`, comum à preparação de capítulos. Fica fora dele: mudá-lo faria pagar de novo as outras etapas. */
+export const QUEST_TEXTS = `- steps: só para missões. Exceção à regra dos trechos: lista de textos simples, um por etapa, sem "cites" nem "invented", com nomes em vez de códigos. Exemplo de formato: ["Achar a entrada da mina","Libertar o prisioneiro"]. Se não for missão, [].
+- reward: só para missões. Também exceção: um texto simples, sem "cites" nem "invented". Exemplo de formato: "200 PO e a gratidão da vila". Se não for missão, "".`
+const SHEET_COMMON = `- text: quem é ou o que é, em até 4 trechos.
 - motivation: um trecho com o que a pessoa ou a facção quer, ou null.
 - location: código do local onde fica, ou null.
-- relations: ligações com outros da lista: {"to":"N2","label":"irmão de"}.
-- steps e reward: só para missões.`
+- relations: ligações com outros da lista: {"to":"N2","label":"irmão de"}.`
+const SHEET = `${SHEET_COMMON}\n${QUEST_TEXTS}`
+/**
+ * Como o pedido era antes da DND-151, letra por letra: é por ele que se acham as respostas já pagas. Pode sair quando elas tiverem expirado
+ * (30 dias sem uso).
+ */
+const SHEET_BEFORE = `${SHEET_COMMON}\n- steps e reward: só para missões.`
 const SHEET_FIELDS = '"text":[],"motivation":null,"location":null,"relations":[],"steps":[],"reward":""'
-export const castInstructions = (own: string, freedom: StructureFreedom) =>
+export const castInstructions = (own: string, freedom: StructureFreedom, sheet = SHEET) =>
     join(
         base(own, freedom),
         `Escreva a ficha preliminar de cada item de <pedidos>, sem estatísticas de jogo.
 ${SEGMENTS}
 ${REFS}
 ${JSON_ONLY} Formato: {"sheets":[{"code":"N1",${SHEET_FIELDS}}]}
-${SHEET}`,
+${sheet}`,
     )
+export const castInstructionsBefore = (own: string, freedom: StructureFreedom) => castInstructions(own, freedom, SHEET_BEFORE)
 export const castPrompt = (context: Context, input: { story: string; wanted: string[]; book: RefBook; roles: ReadonlyMap<string, string> }) =>
     join(fenced("historia", input.story), fenced("lista", bookRows(input.book, input.roles)), `<pedidos>${input.wanted.join(", ")}</pedidos>`, decisions(context.decisions), fenced("fatos", factRows(context.facts)))
 
@@ -179,7 +188,8 @@ const REDO = {
     sheet: [`{"title":"","aliases":[],${SHEET_FIELDS}}`, SHEET],
 } as const
 export type RedoShape = keyof typeof REDO
-export const redoInstructions = (own: string, freedom: StructureFreedom, shape: RedoShape) => join(base(own, freedom), `Reescreva só o item pedido, seguindo a orientação do mestre e sem contradizer o resto da campanha.\n${SEGMENTS}\n${REFS}\n${JSON_ONLY} Formato: ${REDO[shape][0]}\n${REDO[shape][1]}`)
+export const redoInstructions = (own: string, freedom: StructureFreedom, shape: RedoShape, rules: string = REDO[shape][1]) => join(base(own, freedom), `Reescreva só o item pedido, seguindo a orientação do mestre e sem contradizer o resto da campanha.\n${SEGMENTS}\n${REFS}\n${JSON_ONLY} Formato: ${REDO[shape][0]}\n${rules}`)
+export const redoSheetInstructionsBefore = (own: string, freedom: StructureFreedom) => redoInstructions(own, freedom, "sheet", SHEET_BEFORE)
 export const redoPrompt = (context: Context, input: { story: string; label: string; current: string; guidance: string; book: RefBook }) =>
     join(fenced("historia", input.story), fenced("lista", bookRows(input.book)), `Item: ${line(input.label)}`, fenced("texto_atual", input.current), fenced("orientacao", input.guidance || "Escreva outra versão."), decisions(context.decisions), fenced("fatos", factRows(context.facts)))
 

@@ -2,7 +2,7 @@ import { CHAPTER_LIMITS as L } from "../../chapters/constants"
 import type { ChapterContext } from "../../models/chapters"
 import type { RefBook } from "../../structure/refs"
 import type { StructureFreedom } from "../../structure/constants"
-import { base, bookRows, decisions, factRows, fenced, IS, join, JSON_ONLY, known, line, REFS, SEGMENTS, type Context } from "../structure/prompts"
+import { base, bookRows, decisions, factRows, fenced, IS, join, JSON_ONLY, known, line, QUEST_TEXTS, REFS, SEGMENTS, type Context } from "../structure/prompts"
 
 /** Pedidos da preparação de capítulos (DND-129). Como na estruturação, tudo o que vem da campanha entra como dado delimitado. */
 
@@ -78,7 +78,8 @@ const SHEET = `- text: quem é ou o que é, em até 4 trechos. Numa pista, onde 
 - motivation: um trecho com o que a pessoa ou a facção quer, ou null.
 - location: código do local onde fica, ou null.
 - relations: ligações com outros da lista: {"to":"N2","label":"irmão de"}.
-- steps, reward e scope ("main" para a missão principal, "side" para as demais): só para missões.
+${QUEST_TEXTS}
+- scope: "main" para a missão principal, "side" para as demais. Se não for missão, null.
 - participants: códigos de quem participa, só para encontros.`
 const SHEET_FIELDS = '"text":[],"motivation":null,"location":null,"relations":[],"steps":[],"reward":"","scope":null,"participants":[]'
 export const chapterCastInstructions = (own: string, freedom: StructureFreedom) =>

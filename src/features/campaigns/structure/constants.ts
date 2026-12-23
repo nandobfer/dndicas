@@ -93,6 +93,8 @@ export const STRUCTURE_LIMITS = {
     relations: 12,
     aliases: 8,
     steps: 12,
+    step: 200,
+    reward: 1000,
     chapters: 40,
     endings: 8,
     arcs: 12,
