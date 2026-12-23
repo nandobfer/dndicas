@@ -21,7 +21,7 @@ interface WindowGestureOptions {
     enabled: boolean
     min: WindowSize
     /** Para a transição em andamento e devolve onde a janela está e a área que ela pode ocupar. */
-    begin: () => { rect: WindowRect, area: WindowArea }
+    begin: (edge: WindowEdge | null) => { rect: WindowRect, area: WindowArea }
     update: (rect: WindowRect, edge: WindowEdge | null) => void
     /** Chamado uma vez por gesto. `rect` é nulo quando não houve movimento. */
     finish: (rect: WindowRect | null, edge: WindowEdge | null) => void
@@ -72,7 +72,7 @@ export function useWindowGesture(options: WindowGestureOptions) {
             const dy = moved.clientY - clientY
             if (!origin) {
                 if (Math.hypot(dx, dy) < DRAG_THRESHOLD) return
-                origin = latest.current.begin()
+                origin = latest.current.begin(edge)
                 style.cursor = edge ? EDGE_CURSOR[edge] : "grabbing"
                 style.userSelect = "none"
             }

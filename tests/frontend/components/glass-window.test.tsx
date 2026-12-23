@@ -115,6 +115,8 @@ afterEach(() => {
     vi.restoreAllMocks()
     vi.unstubAllGlobals()
     MotionGlobalConfig.skipAnimations = true
+    document.documentElement.removeAttribute("data-table-keyboard")
+    document.documentElement.style.removeProperty("--keyboard")
     Object.defineProperty(window, "innerWidth", { configurable: true, value: originalSize.width })
     Object.defineProperty(window, "innerHeight", { configurable: true, value: originalSize.height })
 })
@@ -278,6 +280,67 @@ describe("redimensionar", () => {
     })
 })
 
+describe("redimensionar durante a transição de restaurar", () => {
+    it.each<[WindowEdge, "right" | "bottom"]>([["w", "right"], ["n", "bottom"]])("a alça %s não move a borda oposta", async (edge, opposite) => {
+        await openWindow({ x: 300, y: 200 })
+        await resize("se", 20, 20)
+        MotionGlobalConfig.skipAnimations = false
+        fireEvent.click(button(maximize))
+        await waitFor(() => expect(rectOf()).toMatchObject({ x: 0, y: 64, width: 1280 }))
+        fireEvent.click(button(restoreSize))
+        await waitFor(() => expect(rectOf().x).toBeGreaterThan(5))
+
+        const far = () => {
+            const rect = rectOf()
+            return opposite === "right" ? rect.x + rect.width : rect.y + rect.height
+        }
+        const from = rectOf()
+        const before = far()
+        expect(from.width).toBeGreaterThan(421)
+        press(edgeHandle(edge))
+        moveBy(10, 10)
+        await settle()
+        expect(far()).toBeCloseTo(before, 0)
+        expect(rectOf()).toMatchObject(opposite === "right" ? { y: from.y, height: from.height } : { x: from.x, width: from.width })
+        lift()
+        await settle()
+        expect(far()).toBeCloseTo(before, 0)
+    })
+})
+
+describe("teclado virtual aberto", () => {
+    const openKeyboard = () => {
+        document.documentElement.setAttribute("data-table-keyboard", "")
+        document.documentElement.style.setProperty("--keyboard", "320px")
+    }
+    const lifted = () => {
+        const { style } = windowElement()
+        return ["--window-lift-y", "--window-lift-height"].map((name) => style.getPropertyValue(name))
+    }
+
+    it("coberta pelo teclado, o gesto parte de onde a janela aparece e não muda o topo nem a altura gravados", async () => {
+        await openWindow({ x: 300, y: 400 }, null)
+        openKeyboard()
+        // Acima do teclado (768 - 320 = 448) a janela de 300 px aparece em y = 148.
+        await resize("s", 0, 60)
+        expect(windowElement()).toHaveAttribute("data-window-lifted")
+        expect(lifted()).toEqual(["148px", "300px"])
+        await resize("n", 0, -40)
+        expect(lifted()[0]).toBe("108px")
+        await drag(-60, -30)
+        expect(lifted()[0]).toBe("78px")
+        expect(rectOf()).toEqual({ x: 240, y: 400, width: 400, height: 300 })
+    })
+
+    it("fora do alcance do teclado, o gesto vale normalmente e para acima dele", async () => {
+        await openWindow({ x: 300, y: 50 }, null)
+        openKeyboard()
+        await resize("s", 0, 5000)
+        expect(windowElement()).not.toHaveAttribute("data-window-lifted")
+        expect(rectOf()).toEqual({ x: 300, y: 50, width: 400, height: 398 })
+    })
+})
+
 describe("fim do gesto", () => {
     function renderWindow(props: Partial<React.ComponentProps<typeof GlassWindow>> = {}) {
         const onLayoutChange = vi.fn<(layout: WindowLayout) => void>()
@@ -366,6 +429,42 @@ describe("maximizar", () => {
         expect(document.activeElement).toBe(button(maximize))
         expect(screen.getByLabelText("campo")).toHaveValue("rascunho")
         expect(mounts).toBe(mounted)
+    })
+
+    it("sem redimensionamento manual, volta ao tamanho que tinha mesmo se a tela mudou", async () => {
+        natural = { width: 350, height: 300 }
+        await resizeScreen(1000)
+        await openWindow({ x: 300, y: 200 })
+        fireEvent.click(button(maximize))
+        await settle()
+        natural = { width: 448, height: 300 }
+        await resizeScreen(1280)
+        await settle()
+        fireEvent.click(button(restoreSize))
+        await settle()
+        expect(rectOf()).toEqual({ x: 300, y: 200, width: 350, height: 300 })
+    })
+
+    it("repõe a rolagem só quando a largura chega ao destino, mesmo que a altura não mude", async () => {
+        natural = { width: 400, height: 704 }
+        await openWindow({ x: 300, y: 64 })
+        await resize("e", 20, 0)
+        const scroller = windowElement().querySelector("[data-window-scroll]")!
+        let top = 300
+        const widths: number[] = []
+        Object.defineProperty(scroller, "scrollTop", {
+            configurable: true,
+            get: () => top,
+            set: (value: number) => { top = value; widths.push(rectOf().width) },
+        })
+        MotionGlobalConfig.skipAnimations = false
+        fireEvent.click(button(maximize))
+        await waitFor(() => expect(rectOf().width).toBe(1280))
+        // Na largura maior o texto cabe inteiro, e o navegador zera a rolagem.
+        top = 0
+        fireEvent.click(button(restoreSize))
+        await waitFor(() => expect(top).toBe(300))
+        expect(widths).toEqual([420])
     })
 
     it("sem header ocupa a tela inteira, e acompanha o tamanho dela", async () => {

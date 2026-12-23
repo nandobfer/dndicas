@@ -20,7 +20,7 @@ export type WindowRect = WindowPosition & WindowSize
 export type WindowArea = { left: number, top: number, right: number, bottom: number }
 export type WindowEdge = "n" | "s" | "e" | "w" | "ne" | "nw" | "se" | "sw"
 
-/** O que a janela guarda entre minimizar e reabrir. `size` só existe depois de um redimensionamento manual. */
+/** O que a janela guarda entre minimizar e reabrir. `size` só existe depois de redimensionar ou maximizar. */
 export type WindowLayout = { position: WindowPosition, size?: WindowSize, maximized: boolean }
 
 const clamp = (value: number, min: number, max: number) => Math.min(Math.max(value, min), Math.max(min, max))
@@ -42,8 +42,15 @@ export function getWindowArea({ viewportWidth, viewportHeight, headerBottom, saf
     return { left: 0, top, right: Math.max(0, viewportWidth), bottom: Math.max(top, viewportHeight - safeBottom) }
 }
 
-/** Mede a área útil da camada em que a janela está. */
-export function measureWindowArea(layer?: Element | null): WindowArea {
+/** Altura do teclado virtual quando ele sobe as janelas, pela mesma condição da regra do `globals.css`. */
+export function getWindowKeyboard(): number {
+    const root = document.documentElement
+    if (!root.matches("[data-table-keyboard]:not([data-table-compact])")) return 0
+    return Number.parseFloat(getComputedStyle(root).getPropertyValue("--keyboard")) || 0
+}
+
+/** Mede a área útil da camada em que a janela está. `keyboard` é a altura já coberta pelo teclado virtual. */
+export function measureWindowArea(layer?: Element | null, keyboard = 0): WindowArea {
     if (typeof window === "undefined") return { left: 0, top: 0, right: 0, bottom: 0 }
     const root = getComputedStyle(document.documentElement)
     const inset = (name: string) => Number.parseFloat(root.getPropertyValue(name)) || 0
@@ -52,7 +59,7 @@ export function measureWindowArea(layer?: Element | null): WindowArea {
         viewportHeight: window.innerHeight,
         headerBottom: getHeaderBottom(),
         safeTop: inset("--safe-top"),
-        safeBottom: inset("--safe-bottom"),
+        safeBottom: Math.max(inset("--safe-bottom"), keyboard),
     })
 }
 

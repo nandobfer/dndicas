@@ -717,14 +717,19 @@ breadcrumb no header.
   Botão no título precisa de `data-window-action`, senão o clique nele começa um arraste.
 - **Redimensionar:** 8 alças (`data-window-resize`), quatro bordas e quatro cantos, irmãs do `GlassCard`, que recorta o
   conteúdo. A borda oposta nunca se move. O teto de 90vw vale só para o tamanho de abertura; depois, o limite é a área
-  útil. No toque, as alças crescem para fora da janela (`globals.css`).
-- **Maximizar:** o botão fica entre minimizar e fechar. É um estado à parte: posição e tamanho anteriores não são tocados, e
-  o conteúdo não remonta. Maximizada, a janela ocupa a área útil, acompanha a tela e não tem alças nem arraste.
-- **O que fica guardado:** `layout` (`WindowLayout`: posição, tamanho manual e maximizado), no `WindowProvider`, porque a
+  útil. No toque, as alças crescem para fora da janela (`globals.css`). Pego no meio de uma transição, o gesto parte do
+  retângulo que está na tela. A alça do canto inferior direito não cobre a barra de rolagem: no Chromium e no Safari a
+  trilha termina antes; no Firefox, que não aceita isso, a alça vira um L em volta da barra (`clip-path`).
+- **Maximizar:** o botão fica entre minimizar e fechar. É um estado à parte: a posição e o tamanho de antes, em px,
+  ficam gravados, então restaurar não depende de a tela ter mudado, e o conteúdo não remonta. A rolagem volta depois que
+  a largura e a altura chegam ao destino. Maximizada, a janela ocupa a área útil, acompanha a tela e não tem alças nem arraste.
+- **O que fica guardado:** `layout` (`WindowLayout`: posição, tamanho e maximizado), no `WindowProvider`, porque a
   janela desmonta ao minimizar. As janelas da mesa ficam montadas e guardam o próprio estado.
 - **Mudança de tela:** a posição é corrigida e gravada no `resize`, quando a janela muda de tamanho ou reaparece, e quando o
   header entra ou sai (`APP_HEADER_EVENT`, emitido pelo `GlassHeader`). O teclado virtual sobe a janela só pelo CSS, com
-  `--window-top` e `--window-y`, sem mudar a posição gravada.
+  `--window-top` e `--window-y`, sem mudar a posição gravada. Movida ou redimensionada enquanto o teclado a cobre, ela usa
+  topo e altura próprios (`data-window-lifted`, `--window-lift-*`) e volta aos gravados quando ele fecha; X e largura
+  ficam. Todo gesto tem o topo do teclado como limite de baixo.
 - **Defeitos que o gesto próprio corrigiu:** o Framer reaplicava, num simples clique, os limites do arraste anterior (a
   janela voltava sozinha e não alcançava mais a borda); o fim do arraste somava o deslocamento à posição do React, e não
   à da tela; e o `max-width: 90vw` contradizia o limite do redimensionamento. Não volte a usar `drag` nas janelas.

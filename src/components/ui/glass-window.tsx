@@ -13,6 +13,7 @@ import {
     WINDOW_OPEN_TOP,
     clampWindowPosition,
     getMaxWindowHeight,
+    getWindowKeyboard,
     measureWindowArea,
     type WindowArea,
     type WindowEdge,
@@ -43,7 +44,7 @@ interface GlassWindowProps {
     onMinimize: () => void
     /** Como a janela estava ao desmontar (minimizar). Lido só na montagem. */
     layout?: WindowLayout
-    /** Posição, tamanho manual ou maximizado mudou, ao fim de cada gesto ou correção. */
+    /** Posição, tamanho ou maximizado mudou, ao fim de cada gesto ou correção. */
     onLayoutChange?: (layout: WindowLayout) => void
     zIndex: number
     item?: unknown
@@ -87,14 +88,17 @@ function readSize(element: HTMLElement): WindowSize {
     }
 }
 
-/** Quanto a janela vai medir com o tamanho pedido, mesmo que a transição até ele não tenha terminado. */
+/** Quanto a janela vai medir com o tamanho pedido, sem contar a transição em andamento nem o teclado virtual. */
 function measureSize(element: HTMLElement, size: { width: number | string, height: number | string }): WindowSize {
-    const { width, height } = element.style
+    const { width, height, maxHeight } = element.style
     element.style.width = toCss(size.width)
-    element.style.height = toCss(size.height)
+    // As regras do teclado no `globals.css` usam `!important`.
+    element.style.setProperty("height", toCss(size.height), "important")
+    element.style.setProperty("max-height", maxHeight, "important")
     const measured = readSize(element)
     element.style.width = width
     element.style.height = height
+    element.style.maxHeight = maxHeight
     return measured
 }
 
@@ -150,6 +154,14 @@ export function GlassWindow({
     const width = useMotionValue<number | string>(target.width)
     const height = useMotionValue<number | string>(target.height)
     const cssY = useTransform(y, (value) => `${value}px`)
+    /**
+     * Topo e altura escolhidos com o teclado virtual cobrindo a janela. Só valem enquanto ele está aberto: ao fechar, ela
+     * volta ao topo e à altura gravados.
+     */
+    const [isLifted, setIsLifted] = React.useState(false)
+    const lift = React.useRef({ active: false, y: 0 })
+    const liftY = useMotionValue("0px")
+    const liftHeight = useMotionValue("0px")
     const reduced = useReducedMotion() ?? false
 
     const latest = React.useRef({ layout, openSize, isDesktopWindow, onLayoutChange })
@@ -169,26 +181,45 @@ export function GlassWindow({
     const gesture = useWindowGesture({
         enabled: isResizable,
         min: { width: minSize?.width ?? 150, height: minSize?.height ?? 100 },
-        begin: () => {
+        begin: (edge) => {
             const element = windowRef.current!
-            // Posição que está na tela, mesmo no meio de uma transição; o tamanho vai direto ao final.
-            const rect = { x: x.get(), y: y.get(), ...measureSize(element, size) }
-            width.jump(size.width)
-            height.jump(size.height)
+            const keyboard = getWindowKeyboard()
+            const area = measureWindowArea(element.parentElement, keyboard)
+            const full = measureSize(element, size)
+            const covered = keyboard > 0 && (isLifted || y.get() + full.height > area.bottom)
+            // Retângulo que está na tela, mesmo no meio de uma transição. Ao mover, o tamanho vai direto ao final.
+            const visible = readSize(element)
+            const shown = edge ? visible : { width: full.width, height: covered ? visible.height : full.height }
+            const top = covered ? Math.min(isLifted ? lift.current.y : y.get(), area.bottom - shown.height) : y.get()
+            const rect = { x: x.get(), y: top, ...shown }
+            lift.current = { active: covered, y: top }
+            setIsLifted(covered)
+            liftY.jump(`${top}px`)
+            liftHeight.jump(`${shown.height}px`)
+            width.jump(edge ? rect.width : size.width)
+            height.jump(edge && !covered ? rect.height : size.height)
+            if (covered) y.jump(layout.position.y)
             scrolled.current = []
-            return { rect, area: measureWindowArea(element.parentElement) }
+            return { rect, area }
         },
         update: (rect, edge) => {
             x.jump(rect.x)
+            if (edge) width.jump(rect.width)
+            if (lift.current.active) {
+                lift.current.y = rect.y
+                liftY.jump(`${rect.y}px`)
+                liftHeight.jump(`${rect.height}px`)
+                return
+            }
             y.jump(rect.y)
-            if (!edge) return
-            width.jump(rect.width)
-            height.jump(rect.height)
+            if (edge) height.jump(rect.height)
         },
         finish: (rect, edge) => {
-            if (rect) commit({
-                position: { x: rect.x, y: rect.y },
-                ...(edge && { size: { width: rect.width, height: rect.height } }),
+            const covered = lift.current.active
+            const element = windowRef.current
+            if (rect && element) commit({
+                position: { x: rect.x, y: covered ? layout.position.y : rect.y },
+                ...(edge && { size: { width: rect.width, height: covered ? measureSize(element, size).height : rect.height } }),
             })
             // A tela pode ter mudado durante o gesto, que não é interrompido por isso.
             refit()
@@ -226,6 +257,15 @@ export function GlassWindow({
         const still = reduced || !settled.current || isHidden(element)
         const from = readSize(element)
         const to = measureSize(element, target)
+        // A rolagem só cabe de volta quando a largura e a altura chegaram ao destino.
+        let resizing = 2
+        const resized = () => {
+            resizing--
+            if (resizing || layout.maximized) return
+            const restore = scrolled.current
+            scrolled.current = []
+            if (restore.length) frame.postRender(() => restore.forEach(([node, top]) => { node.scrollTop = top }))
+        }
         const slide = (value: MotionValue<number> | MotionValue<number | string>, start: number, end: number, final: number | string, done?: () => void) => {
             const motionValue = value as MotionValue<number | string>
             const finish = () => {
@@ -238,29 +278,29 @@ export function GlassWindow({
         }
         slide(x, x.get(), target.x, target.x)
         slide(y, y.get(), target.y, target.y)
-        slide(width, from.width, to.width, target.width)
-        slide(height, from.height, to.height, target.height, () => {
-            if (layout.maximized) return
-            const restore = scrolled.current
-            scrolled.current = []
-            if (restore.length) frame.postRender(() => restore.forEach(([node, top]) => { node.scrollTop = top }))
-        })
+        slide(width, from.width, to.width, target.width, resized)
+        slide(height, from.height, to.height, target.height, resized)
         // As dependências são os valores do destino: um novo render com os mesmos valores não mexe na janela.
         // eslint-disable-next-line react-hooks/exhaustive-deps
     }, [target.x, target.y, target.width, target.height])
 
     const toggleMaximized = () => {
+        const element = windowRef.current
+        if (!element) return
+        setIsLifted(false)
         if (!layout.maximized) {
-            scrolled.current = Array.from(windowRef.current?.querySelectorAll("*") ?? [])
+            scrolled.current = Array.from(element.querySelectorAll("*"))
                 .filter((node) => node.scrollTop > 0)
                 .map((node) => [node, node.scrollTop])
+            // Em px: o tamanho de abertura depende da tela, que pode mudar até restaurar.
+            commit({ maximized: true, size: measureSize(element, size) })
         } else {
             // Quem rolou com a janela maximizada fica onde parou.
             scrolled.current = scrolled.current.filter(([node, top]) => (
                 Math.abs(node.scrollTop - Math.min(top, node.scrollHeight - node.clientHeight)) <= 1
             ))
+            commit({ maximized: false })
         }
-        commit({ maximized: !layout.maximized })
     }
 
     React.useEffect(() => {
@@ -298,6 +338,7 @@ export function GlassWindow({
         <motion.div
             ref={windowRef}
             data-glass-window
+            data-window-lifted={isDesktopWindow && isLifted ? "" : undefined}
             data-maximized={isDesktopWindow && layout.maximized ? "" : undefined}
             role="group"
             aria-label={title}
@@ -317,7 +358,7 @@ export function GlassWindow({
                 maxHeight: isMobileMinimized ? "32px" : isMinimized ? "40px" : isMobile ? mobile.height : getMaxWindowHeight(area.top),
                 pointerEvents: "auto",
                 // O teclado virtual da mesa sobe a janela pelo CSS, sem mudar a posição gravada.
-                ...({ "--window-top": `${area.top}px`, "--window-y": cssY } as MotionStyle),
+                ...({ "--window-top": `${area.top}px`, "--window-y": cssY, "--window-lift-y": liftY, "--window-lift-height": liftHeight } as MotionStyle),
             }}
             onPointerDown={onFocus}
             className={cn("group", isMinimized && (isMobile ? "relative min-w-0" : "relative min-w-[120px]"))}
