@@ -55,6 +55,8 @@ export function proposalPlan({ items }: Pick<StructureDto, "items">) {
                     ? { conditions: content.conditions.map(clause), choices: content.choices.map((row) => ({ ...clause(row), targetId: row.target && known.has(row.target) ? row.target : null })), consequences: content.consequences.map(clause) }
                     : null,
             levels: content.levels,
+            brief: [],
+            session: null,
         }
     }
     const plan: PlanContent = {

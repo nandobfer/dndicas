@@ -79,7 +79,7 @@ export async function redoItem(master: Master, revision: number, id: string, gui
 
 const wrong = (message: string) => new DomainError(400, message, "INVALID_REFERENCE")
 /** Textos do mestre viram trechos dele; o que ele não mudou continua com a origem que tinha. */
-function changesOf(item: StoredItem, changes: StructureEdit): Partial<StructureContent> {
+export function changesOf(item: Pick<StoredItem, "machine" | "edit">, changes: StructureEdit): Partial<StructureContent> {
     const before = effective(item)
     const { segments, motivation, conditions, choices, consequences, ...rest } = changes
     const next: Partial<StructureContent> = { ...rest }

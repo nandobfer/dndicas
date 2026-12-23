@@ -6,6 +6,7 @@ import { Button } from "@/components/ui/opex/button"
 import { PLAN_KIND_LABELS } from "../../../../plan/constants"
 import type { CampaignLine } from "../../../../plan/line"
 import { PREVIEW_NODES, previewOf, type LineMark, type PreviewOption } from "../../../../plan/line-view"
+import { ChapterBadge } from "../../chapters/ChapterRuns"
 import { useTimeline, useTimelineActions } from "../timeline-context"
 import { NowBadge, PLAN_ICONS, StageBadge } from "../timeline-ui"
 
@@ -75,6 +76,7 @@ export function LinePreview({ mark, line, style, pinned, ref, onPin, onClose, on
                             {PLAN_KIND_LABELS[node.kind]}
                             {content.currentNodeId === node.id && <NowBadge />}
                             <StageBadge stage={stages.get(node.id)!} />
+                            <ChapterBadge node={node} />
                         </p>
                     )}
                 </div>

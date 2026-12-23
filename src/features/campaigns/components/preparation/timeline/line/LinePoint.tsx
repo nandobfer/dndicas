@@ -1,12 +1,12 @@
 "use client"
 
-import { memo, type MouseEvent, type PointerEvent } from "react"
+import { memo, useRef, type MouseEvent, type PointerEvent } from "react"
 import { GitFork } from "lucide-react"
 import { cn } from "@/lib/utils"
 import { LABEL_HEIGHT, type LineLabel, type LineMark } from "../../../../plan/line-view"
 import type { PlanStage } from "../../../../plan/view"
 import { useTimeline, useTimelineActions } from "../timeline-context"
-import { NowBadge, PLAN_ICONS } from "../timeline-ui"
+import { NowBadge, PLAN_ICONS, useGrow } from "../timeline-ui"
 
 const FILL: Record<PlanStage, string> = { lived: "border-emerald-300 bg-emerald-600 text-white", prepared: "border-white/75 bg-zinc-700 text-white", suggested: "border-dashed border-white/60 bg-zinc-900 text-white/80" }
 
@@ -23,6 +23,8 @@ export interface LinePointProps {
     selected: boolean
     current: boolean
     rank: number
+    /** De onde sai o que acabou de entrar num capítulo; nulo sem novidade. */
+    origin: number | null
     onEnter: (mark: LineMark, event: PointerEvent) => void
     onLeave: (event: PointerEvent) => void
     onFocus: (mark: LineMark) => void
@@ -31,9 +33,11 @@ export interface LinePointProps {
 }
 
 /** Um ponto, ou um grupo deles, com o rótulo. O tamanho do toque não depende do tamanho do desenho. */
-export const LinePoint = memo(function LinePoint({ mark, label, x, y, description, tab, expanded, selected, current, rank, onEnter, onLeave, onFocus, onBlur, onPin }: LinePointProps) {
+export const LinePoint = memo(function LinePoint({ mark, label, x, y, description, tab, expanded, selected, current, rank, origin, onEnter, onLeave, onFocus, onBlur, onPin }: LinePointProps) {
     const { tree, stages, filter, issues } = useTimeline()
     const { menu } = useTimelineActions()
+    const root = useRef<HTMLButtonElement>(null)
+    const grown = useGrow(root, mark.id, { x: origin === null ? 0 : origin - x, y: 0 })
     const node = tree.byId.get(mark.id)
     if (!node) return null
     const Icon = mark.routes ? GitFork : PLAN_ICONS[node.kind]
@@ -43,7 +47,9 @@ export const LinePoint = memo(function LinePoint({ mark, label, x, y, descriptio
     const kept = !filter || mark.items.some((id) => filter.kept.has(id))
     return (
         <button
+            ref={root}
             type="button"
+            data-grown={grown}
             tabIndex={tab ? 0 : -1}
             data-line-mark={mark.id}
             data-line-keep

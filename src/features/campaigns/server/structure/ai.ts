@@ -8,14 +8,14 @@ import { structures, structureStages } from "../../models/structure"
 import type { StructureStage } from "../../structure/constants"
 import { mayRead } from "../materials/access"
 import { sha256 } from "../materials/job"
-import { alive, commit, LostLease, owned, StageError, type Job } from "./job"
+import { commit, LostLease, owned, StageError, type Job } from "./job"
 import { notifyStructure } from "./realtime"
 
 export interface Ask {
     settings: CampaignStructurerSettings
     userId: string
-    /** Identificar nomes tem a sua: o gasto da proposta soma só `campaign-structure`. */
-    origin: "campaign-structure" | "campaign-entity-linking"
+    /** Identificar nomes e preparar capítulos têm as suas: o gasto da proposta soma só `campaign-structure`. */
+    origin: "campaign-structure" | "campaign-entity-linking" | "campaign-chapters"
     subject: string
     key: string
     signal: AbortSignal
@@ -53,46 +53,87 @@ export async function askStructurer({ settings, userId, origin, subject, key, si
     }
 }
 
+export interface StageRequest {
+    instructions: string
+    prompt: string
+}
+/** O que um trabalho em segundo plano precisa oferecer para pagar um pedido: posse, chave do gasto e a conta de falhas. */
+export interface StageJob<S extends string> {
+    campaignId: string
+    ownerId: string
+    settings: CampaignStructurerSettings
+    signal: AbortSignal
+    origin: Ask["origin"]
+    /** Rodada em que uma etapa concluída vale até o fim, mesmo que as instruções do agente mudem antes da retomada. */
+    round?: string
+    /** O registro de consumo é comum a todos os agentes: a rodada e a etapa de cada chamada vão na chave, e o custo as lê de volta. */
+    keyOf: (stage: S, hash: string) => string
+    owns: () => Promise<boolean>
+    /** Uma resposta aproveitada zera a conta de falhas: só falhas seguidas param a rodada. */
+    settled: () => Promise<void>
+}
+
+const stopped = ({ signal }: { signal: AbortSignal }) => {
+    if (signal.aborted) throw new LostLease()
+}
 /** Antes de cada chamada paga: a posse, o agente, a campanha e o acesso do mestre ainda valem? */
-async function clearance(job: Job) {
-    alive(job)
-    if (!(await structures().findOne(owned(job), { projection: { _id: 1 } }))) throw new LostLease()
-    if (!(await mayRead(job.doc._id, job.doc.ownerId))) throw new StageError("access", true)
+async function clearance<S extends string>(job: StageJob<S>) {
+    stopped(job)
+    if (!(await job.owns())) throw new LostLease()
+    if (!(await mayRead(job.campaignId, job.ownerId))) throw new StageError("access", true)
     if (!(await structurerAvailability(job.settings)).available) throw new StageError("unavailable", true)
 }
 
-export const stageId = (campaignId: string, stage: StructureStage, { instructions, prompt }: { instructions: string; prompt: string }) => `${campaignId}:${sha256(stage, "\0", instructions, "\0", prompt)}`
-
-/** O registro de consumo é comum a todos os agentes: a rodada e a etapa de cada chamada vão na chave, e `costOf` as lê de volta. */
-const consumptionKey = ({ doc, claim }: Job, stage: StructureStage, id: string) => `structure:${doc._id}:${doc.round ?? 0}:${stage}:${id.split(":")[1]}:${claim}`
+export const stageId = (campaignId: string, stage: string, { instructions, prompt }: StageRequest) => `${campaignId}:${sha256(stage, "\0", instructions, "\0", prompt)}`
 
 /** Resposta de uma etapa. O mesmo pedido, com o mesmo conteúdo, nunca é pago duas vezes nesta campanha. */
-export async function runStage<T extends z.ZodType>(job: Job, stage: StructureStage, schema: T, request: { instructions: string; prompt: string }): Promise<z.infer<T>> {
-    const id = stageId(job.doc._id, stage, request)
-    const known = await structureStages().findOne({ _id: id })
-    // O esquema pode ter mudado desde a gravação: só vale o que ainda passa por ele.
-    const kept = known && schema.safeParse(known.output)
-    if (kept?.success) {
-        await structureStages().updateOne({ _id: id }, { $set: { updatedAt: Date.now() } })
+export async function payStage<S extends string, T extends z.ZodType>(job: StageJob<S>, stage: S, schema: T, request: StageRequest): Promise<z.infer<T>> {
+    const id = stageId(job.campaignId, stage, request)
+    // Sem as instruções na chave: na mesma rodada, a etapa e o pedido dizem qual é a resposta.
+    const bound = job.round && `${job.campaignId}:${job.round}:${sha256(stage, "\0", request.prompt)}`
+    const binding = bound ? { $addToSet: { rounds: bound } } : {}
+    // A desta rodada vem antes da que outra pagou com as instruções de agora.
+    const known = [...(bound ? await structureStages().find({ rounds: bound }).toArray() : []), ...(await structureStages().find({ _id: id }).toArray())]
+    for (const row of known) {
+        // O esquema pode ter mudado desde a gravação: só vale o que ainda passa por ele.
+        const kept = schema.safeParse(row.output)
+        if (!kept.success) continue
+        await structureStages().updateOne({ _id: row._id }, { $set: { updatedAt: Date.now() }, ...binding })
         return kept.data
     }
     await clearance(job)
-    const answer = await askStructurer({ ...request, settings: job.settings, userId: job.doc.ownerId, origin: "campaign-structure", subject: job.doc._id, key: consumptionKey(job, stage, id), signal: job.signal }).catch((error: unknown) => {
-        alive(job)
+    const answer = await askStructurer({ ...request, settings: job.settings, userId: job.ownerId, origin: job.origin, subject: job.campaignId, key: job.keyOf(stage, id.split(":")[1]!), signal: job.signal }).catch((error: unknown) => {
+        stopped(job)
         throw error
     })
-    alive(job)
+    stopped(job)
     const raw = jsonOf(answer)
     const parsed = schema.safeParse(raw)
     if (!parsed.success) {
-        logger.warn({ module: "campaign-structure", stage, fields: parsed.error.issues.slice(0, 5).map((issue) => issue.path.join(".")) }, "Resposta da estruturação recusada.")
+        logger.warn({ module: job.origin, stage, fields: parsed.error.issues.slice(0, 5).map((issue) => issue.path.join(".")) }, "Resposta da estruturação recusada.")
         throw new StageError("invalid")
     }
-    // Uma resposta aproveitada zera a conta de falhas: só falhas seguidas param a rodada.
-    await commit(job, { attempts: 0 })
-    await structureStages().updateOne({ _id: id }, { $set: { campaignId: job.doc._id, stage, output: raw, updatedAt: Date.now() } }, { upsert: true })
+    await job.settled()
+    await structureStages().updateOne({ _id: id }, { $set: { campaignId: job.campaignId, stage, output: raw, updatedAt: Date.now() }, ...binding }, { upsert: true })
     return parsed.data
 }
+
+export const runStage = <T extends z.ZodType>(job: Job, stage: StructureStage, schema: T, request: StageRequest) =>
+    payStage(
+        {
+            campaignId: job.doc._id,
+            ownerId: job.doc.ownerId,
+            settings: job.settings,
+            signal: job.signal,
+            origin: "campaign-structure",
+            keyOf: (name, hash) => `structure:${job.doc._id}:${job.doc.round ?? 0}:${name}:${hash}:${job.claim}`,
+            owns: async () => Boolean(await structures().findOne(owned(job), { projection: { _id: 1 } })),
+            settled: () => commit(job, { attempts: 0 }),
+        },
+        stage,
+        schema,
+        request,
+    )
 
 export async function progress(job: Job, stage: StructureStage, done: number, total: number) {
     await commit(job, { progress: { stage, done, total } })

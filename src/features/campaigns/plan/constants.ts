@@ -21,6 +21,16 @@ export const PLAN_STATUSES = ["suggested", "prepared"] as const
 export type PlanStatus = (typeof PLAN_STATUSES)[number]
 export const PLAN_STATUS_LABELS: Record<PlanStatus, string> = { suggested: "Sugerido", prepared: "Preparado" }
 
+/** O que um capítulo preparado diz (DND-129), na ordem em que se lê. */
+export const PLAN_SECTIONS = ["opening", "goal", "conflict", "situation", "role", "revelation", "success", "failure", "future"] as const
+export type PlanSection = (typeof PLAN_SECTIONS)[number]
+export const PLAN_SECTION_LABELS: Record<PlanSection, string> = { opening: "Situação inicial", goal: "Objetivos", conflict: "Conflitos", situation: "Situações", role: "Quem e o que participa", revelation: "Descobertas", success: "Se der certo", failure: "Se der errado", future: "O que vem depois" }
+
+/** Tamanho estimado de uma sessão quando o mestre não disse quanto ela dura: nunca vira horas na tela. */
+export const SESSION_SIZES = ["short", "medium", "long"] as const
+export type SessionSize = (typeof SESSION_SIZES)[number]
+export const SESSION_SIZE_LABELS: Record<SessionSize, string> = { short: "Curta", medium: "Média", long: "Longa" }
+
 export const PLAN_VERSION_KINDS = ["original", "manual", "auto", "restore"] as const
 export type PlanVersionKind = (typeof PLAN_VERSION_KINDS)[number]
 export const PLAN_VERSION_LABELS: Record<PlanVersionKind, string> = { original: "Plano original", manual: "Versão salva", auto: "Cópia automática", restore: "Antes de restaurar" }
@@ -43,6 +53,16 @@ export const PLAN_LIMITS = {
     commands: 200,
     facts: 300,
     versionName: 80,
+    /** Capítulo preparado (DND-129): blocos, texto de cada um e as formas de resolver uma situação ou chegar a uma descoberta. */
+    blocks: 40,
+    /** Todo o texto dos blocos de um capítulo: 40 capítulos cheios ainda cabem no documento do plano. */
+    brief: 100_000,
+    block: 2000,
+    ways: 6,
+    way: 500,
+    /** Situações e marcos previstos numa sessão, e a maior duração que ela aceita. */
+    covers: 60,
+    minutes: 1440,
     /** Versões que o mestre salvou com nome. */
     manualVersions: 100,
     /** Cópias automáticas guardadas; o original e as versões com nome não contam. */

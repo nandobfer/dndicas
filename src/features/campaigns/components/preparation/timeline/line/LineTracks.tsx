@@ -5,7 +5,9 @@ import { cn } from "@/lib/utils"
 import type { CampaignLine } from "../../../../plan/line"
 import type { LineSizes } from "../../../../plan/line-camera"
 import { LABEL_HEIGHT, linkStages, trackPath, type LineLabel } from "../../../../plan/line-view"
-import { useTimeline, useTimelineActions } from "../timeline-context"
+import { PickMark } from "../../chapters/ChapterPicking"
+import { ChapterBadge } from "../../chapters/ChapterRuns"
+import { useTimeline, useTimelineActions, useTimelineChapters } from "../timeline-context"
 import { PLAN_ICONS } from "../timeline-ui"
 import { LINE_STROKES } from "./line-strokes"
 
@@ -51,6 +53,7 @@ const TITLE_ROW = 18
 export function LineChapters({ line, scale, x, width, sizes: { row, height }, selected }: { line: CampaignLine; scale: number; x: number; width: number; sizes: LineSizes; selected: string | null }) {
     const { tree, filter } = useTimeline()
     const { open, menu } = useTimelineActions()
+    const chapters = useTimelineChapters()
     const Icon = PLAN_ICONS.chapter
     const last = Math.max(width, x + line.width * scale + 44)
     return line.chapters.map((chapter) => {
@@ -62,10 +65,12 @@ export function LineChapters({ line, scale, x, width, sizes: { row, height }, se
         if (next < 0 || start > width) return null
         const left = Math.max(start, 6)
         const room = Math.min(next, width - 6) - left
-        const { title } = tree.byId.get(chapter.id)!
+        const node = tree.byId.get(chapter.id)!
+        const { title } = node
+        const picked = chapters?.picking?.has(chapter.id)
         return (
             <div key={chapter.id} className={cn(filter && !filter.kept.has(chapter.id) && "opacity-25")}>
-                <span aria-hidden className="pointer-events-none absolute rounded-2xl border border-white/[0.06] bg-white/[0.025]" style={{ left: Math.max(start, -40), width: Math.min(end, width + 40) - Math.max(start, -40), top: 8 + chapter.row * row, height: height - 16 - chapter.row * row }} />
+                <span aria-hidden className={cn("pointer-events-none absolute rounded-2xl border", picked ? "border-primary bg-primary/10" : "border-white/[0.06] bg-white/[0.025]")} style={{ left: Math.max(start, -40), width: Math.min(end, width + 40) - Math.max(start, -40), top: 8 + chapter.row * row, height: height - 16 - chapter.row * row }} />
                 {room > 28 && row >= TITLE_ROW && (
                     <button
                         type="button"
@@ -75,7 +80,7 @@ export function LineChapters({ line, scale, x, width, sizes: { row, height }, se
                         data-line-chapter={chapter.id}
                         className={cn("absolute flex items-center gap-1.5 rounded-md px-1.5 text-xs font-semibold text-white/75 hover:bg-white/10 hover:text-white", selected === chapter.id && "bg-white/10 text-white ring-2 ring-white/80")}
                         style={{ left, top: 10 + chapter.row * row, height: row - 4, maxWidth: room }}
-                        onClick={() => open(chapter.id)}
+                        onClick={() => (chapters?.picking ? chapters.pick(chapter.id) : open(chapter.id))}
                         onContextMenu={(event) => {
                             if (!menu) return
                             event.preventDefault()
@@ -83,7 +88,9 @@ export function LineChapters({ line, scale, x, width, sizes: { row, height }, se
                         }}
                     >
                         {room >= 84 && <Icon className="size-3.5 shrink-0 text-primary" aria-hidden />}
+                        <PickMark id={chapter.id} />
                         <span className="min-w-0 truncate">{title}</span>
+                        {room >= 260 && <ChapterBadge node={node} />}
                     </button>
                 )}
             </div>

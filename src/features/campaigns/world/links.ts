@@ -24,6 +24,9 @@ export interface PreparationLocation {
     /** Estruturar: a aba da revisão e o item da proposta aberto (DND-128). */
     section: StructureSection | null
     proposal: string | null
+    /** Capítulo cuja preparação está aberta sobre a linha do tempo, e a aba dela (DND-129). A parte aberta também usa `proposal`. */
+    prep: string | null
+    tab: ChapterTab | null
     /** O material foi aberto a partir da proposta: o botão de voltar leva a ela. */
     fromProposal: boolean
 }
@@ -31,12 +34,15 @@ export interface PreparationLocation {
 export const STRUCTURE_SECTIONS = ["historia", "linha", "elenco", "decisoes"] as const
 export type StructureSection = (typeof STRUCTURE_SECTIONS)[number]
 
+export const CHAPTER_TABS = ["situacoes", "elenco", "sessoes", "impactos"] as const
+export type ChapterTab = (typeof CHAPTER_TABS)[number]
+
 export const TIMELINE_VIEWS = ["mapa", "linha", "lista"] as const
 export type TimelineViewMode = (typeof TIMELINE_VIEWS)[number]
 
-export const PREPARATION_START: PreparationLocation = { area: PREPARATION_DEFAULT_AREA, kind: null, status: null, publication: null, q: "", record: null, item: null, entity: null, view: null, material: null, version: null, place: null, term: "", section: null, proposal: null, fromProposal: false }
+export const PREPARATION_START: PreparationLocation = { area: PREPARATION_DEFAULT_AREA, kind: null, status: null, publication: null, q: "", record: null, item: null, entity: null, view: null, material: null, version: null, place: null, term: "", section: null, proposal: null, prep: null, tab: null, fromProposal: false }
 
-/** Lê `?area=&tipo=&situacao=&publicacao=&busca=&registro=&item=&entidade=&visao=&material=&versao=&local=&termo=&aba=&proposta=&volta=`; valores desconhecidos são ignorados. */
+/** Lê `?area=&tipo=&situacao=&publicacao=&busca=&registro=&item=&entidade=&visao=&material=&versao=&local=&termo=&aba=&proposta=&preparo=&volta=`; valores desconhecidos são ignorados. */
 export function parsePreparation(params: URLSearchParams): PreparationLocation {
     const area = params.get("area")
     const kind = params.get("tipo")
@@ -52,6 +58,8 @@ export function parsePreparation(params: URLSearchParams): PreparationLocation {
     const place = parsePlace(params.get("local"))
     const section = params.get("aba")
     const proposal = params.get("proposta")
+    const prep = params.get("preparo")
+    const preparing = prep && /^[0-9a-f-]{36}$/.test(prep) ? prep : null
     const opened = isMaterialId(material) ? material : null
     return {
         area: (PREPARATION_AREAS as readonly string[]).includes(area ?? "") ? (area as PreparationArea) : record ? "mundo" : opened ? "materiais" : PREPARATION_DEFAULT_AREA,
@@ -67,9 +75,12 @@ export function parsePreparation(params: URLSearchParams): PreparationLocation {
         version: opened && /^[1-9]\d{0,4}$/.test(version ?? "") ? Number(version) : null,
         place: opened && place ? formatPlace(place) : null,
         term: (params.get("termo") ?? "").slice(0, 100),
-        section: (STRUCTURE_SECTIONS as readonly string[]).includes(section ?? "") ? (section as StructureSection) : null,
+        section: !preparing && (STRUCTURE_SECTIONS as readonly string[]).includes(section ?? "") ? (section as StructureSection) : null,
         // Fichas usam o id da entrada que vão virar; o que é do plano, o id do item do plano.
         proposal: proposal && /^(?:[a-f0-9]{24}|[0-9a-f-]{36})$/.test(proposal) ? proposal : null,
+        prep: preparing,
+        // `aba` é a da tela aberta: os nomes das duas podem coincidir.
+        tab: preparing && (CHAPTER_TABS as readonly string[]).includes(section ?? "") ? (section as ChapterTab) : null,
         fromProposal: !!opened && params.get("volta") === "proposta",
     }
 }
@@ -90,7 +101,9 @@ export function preparationQuery(location: PreparationLocation): string {
     if (location.version) params.set("versao", String(location.version))
     if (location.place) params.set("local", location.place)
     if (location.term) params.set("termo", location.term)
-    if (location.section) params.set("aba", location.section)
+    if (location.prep) params.set("preparo", location.prep)
+    const tab = location.prep ? location.tab : location.section
+    if (tab) params.set("aba", tab)
     if (location.proposal) params.set("proposta", location.proposal)
     if (location.fromProposal && location.material) params.set("volta", "proposta")
     return params.toString()

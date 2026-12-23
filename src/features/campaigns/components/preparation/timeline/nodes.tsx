@@ -1,6 +1,6 @@
 "use client"
 
-import { createContext, memo, useContext, type CSSProperties, type PointerEvent } from "react"
+import { createContext, memo, useContext, useRef, type CSSProperties, type PointerEvent } from "react"
 import { Handle, Position, type NodeProps, type NodeTypes } from "@xyflow/react"
 import { GripVertical, MoreHorizontal, Waypoints } from "lucide-react"
 import { cn } from "@/lib/utils"
@@ -8,8 +8,10 @@ import { PLAN_KIND_LABELS } from "../../../plan/constants"
 import { headerOf, isVertical, type PlanBox } from "../../../plan/layout"
 import type { PlanNode } from "../../../plan/types"
 import type { PlanLevel } from "../../../plan/view"
-import { useTimeline, useTimelineActions } from "./timeline-context"
-import { Cast, countsText, IssueMark, NowBadge, PLAN_ICONS, STAGE_BORDERS, StageBadge } from "./timeline-ui"
+import { ChapterBadge } from "../chapters/ChapterRuns"
+import { PickMark } from "../chapters/ChapterPicking"
+import { useTimeline, useTimelineActions, useTimelineChapters } from "./timeline-context"
+import { Cast, countsText, IssueMark, NowBadge, PLAN_ICONS, STAGE_BORDERS, StageBadge, useGrow } from "./timeline-ui"
 
 /** Zoom típico de cada nível: o texto do mapa é dividido por ele para ser lido em qualquer distância. */
 export const LEVEL_SCALE: Record<PlanLevel, number> = { far: 0.17, medium: 0.38, near: 0.74, detail: 1.05 }
@@ -42,8 +44,12 @@ const PlanCard = memo(function PlanCard({ id }: NodeProps) {
     const { tree, layout, stages, summaries, issues, content, filter, images, scenes } = useTimeline()
     const { editable, menu, unsaved } = useTimelineActions()
     const { level, selected, active, dragging, target, grip } = useContext(MapFocusContext)
+    const chapters = useTimelineChapters()
+    const root = useRef<HTMLDivElement>(null)
     const node = tree.byId.get(id)
     const box = layout.boxes.get(id)
+    const origin = chapters?.growth && layout.boxes.get(chapters.growth.chapterId)
+    const grown = useGrow(root, id, origin && box ? { x: origin.x + origin.width / 2 - box.x - box.width / 2, y: origin.y - box.y } : { x: 0, y: 0 })
     if (!node || !box) return null
     const stage = stages.get(id)!
     const summary = summaries.get(id)!
@@ -61,13 +67,16 @@ const PlanCard = memo(function PlanCard({ id }: NodeProps) {
         <>
             {current && <NowBadge />}
             {stage === "lived" && <StageBadge stage={stage} />}
+            {level !== "far" && <ChapterBadge node={node} className="normal-case tracking-normal" />}
             <IssueMark count={issues.get(id)?.length ?? 0} />
         </>
     )
     const handle = cn("!rounded-full !border-2 !border-background !bg-primary transition-opacity", editable ? "opacity-0 group-hover:opacity-100 pointer-coarse:!pointer-events-none pointer-coarse:!opacity-0" : "!pointer-events-none !opacity-0")
     return (
         <div
+            ref={root}
             id={`plan-item-${id}`}
+            data-grown={grown}
             title={node.title}
             data-kind={node.kind}
             data-stage={stage}
@@ -83,7 +92,7 @@ const PlanCard = memo(function PlanCard({ id }: NodeProps) {
             style={{
                 borderWidth: px(1.5),
                 boxShadow: current ? `0 0 0 ${px(3)} hsl(var(--primary))` : undefined,
-                outline: selected === id || active === id || target === id ? `${px(2)} ${active === id && selected !== id ? "dashed" : "solid"} ${target === id ? "hsl(var(--primary))" : "rgb(255 255 255 / 0.9)"}` : undefined,
+                outline: chapters?.picking?.has(id) ? `${px(4)} solid hsl(var(--primary))` : selected === id || active === id || target === id ? `${px(2)} ${active === id && selected !== id ? "dashed" : "solid"} ${target === id ? "hsl(var(--primary))" : "rgb(255 255 255 / 0.9)"}` : undefined,
                 outlineOffset: px(3),
             }}
         >
@@ -114,6 +123,7 @@ const PlanCard = memo(function PlanCard({ id }: NodeProps) {
                     )}
                     <p className={cn("break-words font-semibold leading-tight", node.kind === "event" ? "truncate" : level === "far" ? "line-clamp-2" : closed ? "line-clamp-3" : node.kind === "scene" ? "line-clamp-2" : "line-clamp-1")} style={{ fontSize: px(small ? 11 : level === "far" ? 12 : node.kind === "chapter" ? 15 : node.kind === "event" ? 11 : 13) }}>
                         {(small || level === "far") && <Icon className="mr-[0.35em] inline shrink-0 align-[-0.1em] text-primary" style={{ width: px(11), height: px(11) }} aria-label={PLAN_KIND_LABELS[node.kind]} />}
+                        <PickMark id={id} className="mr-[0.35em]" />
                         {node.title}
                     </p>
                     {node.kind !== "event" && (level !== "medium" || small) && (

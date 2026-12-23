@@ -102,6 +102,7 @@ beforeEach(() => {
     serve(story())
     http.get.mockImplementation(async (url: string) => {
         if (url === "/campaigns/c1/plan") return ok(server)
+        if (url === "/campaigns/c1/chapters") return ok({ campaignId: "c1", canEdit: true, ai: { available: true, reason: null }, pacing: null, recent: null, party: null, runs: [] })
         if (url.endsWith("/plan/versions")) return ok([{ version: 1, kind: "original", name: "", createdAt: "2026-12-01T12:00:00Z", counts: { chapter: 1 } }])
         if (url.endsWith("/plan/versions/1")) return ok({ version: 1, kind: "original", name: "", createdAt: "2026-12-01T12:00:00Z", counts: { chapter: 1 }, ...plan(add("Rascunho", "chapter")), entries: [], facts: [], scenes: [], images: [] })
         return ok({ items: [], more: false })

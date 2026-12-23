@@ -21,8 +21,9 @@ export interface PlanContent {
     story: PlanStory | null
 }
 
-/** Como o plano pode estar gravado: sem os campos que vieram depois (DND-128). */
-export type StoredPlanContent = Omit<PlanContent, "nodes" | "story"> & { nodes: (Omit<PlanNode, "levels"> & Partial<Pick<PlanNode, "levels">>)[]; story?: PlanStory | null }
+/** Como o plano pode estar gravado: sem os campos que vieram depois (DND-128 e DND-129). */
+type Later = "levels" | "brief" | "session"
+export type StoredPlanContent = Omit<PlanContent, "nodes" | "story"> & { nodes: (Omit<PlanNode, Later> & Partial<Pick<PlanNode, Later>>)[]; story?: PlanStory | null }
 
 export type PlanIssueKind = "impossible" | "late" | "exclusive"
 export interface PlanIssue {

@@ -5,7 +5,7 @@ import type { JournalEntryKind } from "./constants"
  * Detalhes por tipo de uma entrada do diário (DND-125): o que o tooltip, a leitura e as próximas entregas usam sem ler o
  * texto. Cada campo nasce só do mestre; vai para a publicação apenas o que estiver em `shared`. Módulo puro.
  */
-export const JOURNAL_DETAIL_FIELDS = ["location", "bond", "motivation", "roleplay", "steps", "reward", "rarity", "holder", "map", "participants"] as const
+export const JOURNAL_DETAIL_FIELDS = ["location", "bond", "motivation", "roleplay", "steps", "reward", "scope", "rarity", "holder", "map", "participants"] as const
 export type JournalDetailField = (typeof JOURNAL_DETAIL_FIELDS)[number]
 
 export const JOURNAL_DETAIL_LABELS: Record<JournalDetailField, string> = {
@@ -15,6 +15,7 @@ export const JOURNAL_DETAIL_LABELS: Record<JournalDetailField, string> = {
     roleplay: "Interpretação",
     steps: "Etapas",
     reward: "Recompensa",
+    scope: "Importância",
     rarity: "Raridade",
     holder: "Com quem está",
     map: "Mapa da campanha",
@@ -26,7 +27,7 @@ const FIELDS_OF: Partial<Record<JournalEntryKind, readonly JournalDetailField[]>
     npc: BEING,
     character: BEING,
     faction: ["motivation"],
-    quest: ["steps", "reward"],
+    quest: ["steps", "reward", "scope"],
     item: ["rarity", "holder"],
     location: ["map"],
     encounter: ["participants"],
@@ -45,6 +46,11 @@ export const DETAIL_TARGET_KINDS = {
 export const JOURNAL_DETAIL_LIMITS = { text: 1000, short: 120, steps: 20, step: 200, participants: 20, count: 99 } as const
 const L = JOURNAL_DETAIL_LIMITS
 
+/** Missão que move a história ou que o grupo pode ignorar (DND-129). */
+export const QUEST_SCOPES = ["main", "side"] as const
+export type QuestScope = (typeof QUEST_SCOPES)[number]
+export const QUEST_SCOPE_LABELS: Record<QuestScope, string> = { main: "Principal", side: "Secundária" }
+
 const objectId = z.string().regex(/^[a-f0-9]{24}$/i, "Identificador inválido.").toLowerCase()
 const text = (max: number) => z.string().trim().max(max, `Use até ${max} caracteres.`).default("")
 
@@ -55,6 +61,7 @@ export const journalDetailsSchema = z.strictObject({
     roleplay: text(L.text),
     steps: z.array(z.strictObject({ text: z.string().trim().min(1, "Escreva a etapa.").max(L.step, `Use até ${L.step} caracteres.`), done: z.boolean().default(false) })).max(L.steps).default([]),
     reward: text(L.text),
+    scope: z.enum(QUEST_SCOPES).nullable().default(null),
     rarity: text(L.short),
     holder: objectId.nullable().default(null),
     map: objectId.nullable().default(null),
@@ -66,7 +73,7 @@ export const journalDetailsSchema = z.strictObject({
 })
 export type JournalDetails = z.infer<typeof journalDetailsSchema>
 
-export const emptyDetails = (): JournalDetails => ({ location: null, bond: "", motivation: "", roleplay: "", steps: [], reward: "", rarity: "", holder: null, map: null, participants: [], shared: [] })
+export const emptyDetails = (): JournalDetails => ({ location: null, bond: "", motivation: "", roleplay: "", steps: [], reward: "", scope: null, rarity: "", holder: null, map: null, participants: [], shared: [] })
 export const hasDetail = (details: JournalDetails, field: JournalDetailField) => {
     const value = details[field]
     return Array.isArray(value) ? value.length > 0 : Boolean(value)

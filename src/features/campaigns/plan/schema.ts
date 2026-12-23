@@ -1,5 +1,5 @@
 import { z } from "zod"
-import { PLAN_KINDS, PLAN_LIMITS as L, PLAN_STATUSES } from "./constants"
+import { PLAN_KINDS, PLAN_LIMITS as L, PLAN_SECTIONS, PLAN_STATUSES, SESSION_SIZES } from "./constants"
 
 /** Contratos do plano (DND-126). O conteúdo gravado tem exatamente esta forma: `applyPlan` parte dele e devolve outro igual. */
 
@@ -28,6 +28,28 @@ export const planStorySchema = z.strictObject({
     endings: z.array(z.strictObject({ id: planId, title, text: storyText })).max(L.endings),
 })
 
+const way = z.strictObject({ id: planId, text: z.string().trim().min(1).max(L.way), entryId: objectId.nullable() })
+/** Bloco de um capítulo preparado (DND-129). Texto em Markdown, com os links do diário. */
+export const planBlockSchema = z.strictObject({
+    id: planId,
+    section: z.enum(PLAN_SECTIONS),
+    title: z.string().trim().max(L.title),
+    text: z.string().trim().max(L.block),
+    /** De quem ou do que o bloco fala: o papel de um NPC, a pista de uma descoberta. */
+    entryId: objectId.nullable(),
+    /** Abordagens de uma situação ou formas de chegar a uma descoberta. */
+    ways: z.array(way).max(L.ways),
+    /** Situações deste capítulo que vêm antes desta. Uma que saiu do capítulo é ignorada. */
+    requires: z.array(planId).max(L.blocks),
+})
+const minutes = z.number().int().min(1).max(L.minutes)
+/** O que uma sessão sugerida prevê. `covers` aponta, em ordem, para situações do capítulo e marcos da sessão. */
+export const planSessionSchema = z.strictObject({
+    minutes: minutes.nullable(),
+    size: z.enum(SESSION_SIZES).nullable(),
+    covers: z.array(z.strictObject({ id: planId, minutes: minutes.nullable() })).max(L.covers),
+})
+
 const fields = {
     title,
     summary: text,
@@ -42,6 +64,10 @@ const fields = {
     milestone: planMilestoneSchema.nullable(),
     /** Níveis dos personagens: só nos capítulos. */
     levels: planLevelsSchema.nullable(),
+    /** Capítulo preparado: só nos capítulos. */
+    brief: z.array(planBlockSchema).max(L.blocks),
+    /** Estimativa e o que a sessão prevê: só nas sessões. */
+    session: planSessionSchema.nullable(),
 }
 export const planChangesSchema = z.strictObject(fields).partial()
 
@@ -76,6 +102,9 @@ export type PlanClause = z.infer<typeof clause>
 export type PlanChoice = z.infer<typeof choice>
 export type PlanMilestone = z.infer<typeof planMilestoneSchema>
 export type PlanLevels = z.infer<typeof planLevelsSchema>
+export type PlanWay = z.infer<typeof way>
+export type PlanBlock = z.infer<typeof planBlockSchema>
+export type PlanSession = z.infer<typeof planSessionSchema>
 export type PlanStory = z.infer<typeof planStorySchema>
 export type PlanChanges = z.infer<typeof planChangesSchema>
 export type PlanCommand = z.infer<typeof planCommandSchema>

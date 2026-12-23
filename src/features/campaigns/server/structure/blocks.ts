@@ -44,22 +44,24 @@ export function slices(text: string, max = PASSAGE): { offset: number; text: str
 }
 
 /** Alta antes de normal antes de baixa; empate, as notas do mestre antes do resto. */
-export async function loadSources(campaignId: string, config: StructureConfig): Promise<Source[]> {
+export async function loadSources(campaignId: string, config: Pick<StructureConfig, "materials">): Promise<Source[]> {
     const docs = await materials().find({ campaignId, _id: { $in: config.materials.map((row) => row.materialId) } }).toArray()
     return docs
         .map((doc) => ({ materialId: doc._id, title: doc.title, master: doc.category === "notes", rank: MATERIAL_PRIORITIES.indexOf(doc.priority) * 2 + (doc.category === "notes" ? 0 : 1) }))
         .sort((a, b) => a.rank - b.rank || a.title.localeCompare(b.title, "pt-BR"))
 }
 
-export async function loadBlocks(campaignId: string, config: StructureConfig, sources: readonly Source[]): Promise<{ blocks: Block[]; gaps: StructureDoc["gaps"] }> {
+/** `within`: só estas partes de cada material (o trecho de um capítulo, DND-129). */
+export async function loadBlocks(campaignId: string, config: Pick<StructureConfig, "materials">, sources: readonly Source[], within: (materialId: string, part: number) => boolean = () => true): Promise<{ blocks: Block[]; gaps: StructureDoc["gaps"] }> {
     const blocks: Block[] = []
     const gaps: StructureDoc["gaps"] = []
     for (const source of sources) {
         const { versionId, version } = config.materials.find((row) => row.materialId === source.materialId)!
         // Versão excluída depois do início: conta como não lida, sem parar o resto.
-        const rows = (await versions().findOne({ _id: versionId, campaignId, state: { $nin: ["uploading", "removing"] } }, { projection: { _id: 1 } }))
+        const all = (await versions().findOne({ _id: versionId, campaignId, state: { $nin: ["uploading", "removing"] } }, { projection: { _id: 1 } }))
             ? await parts().find({ version: versionId }).sort({ n: 1 }).project<{ n: number; label: string; text: string; state: string; overlap?: number; visual?: { description: string } }>({ n: 1, label: 1, text: 1, state: 1, overlap: 1, visual: 1 }).toArray()
             : []
+        const rows = all.filter((part) => within(source.materialId, part.n))
         const missing = rows.filter((part) => part.state !== "done").length
         if (missing || !rows.length) gaps.push({ materialId: source.materialId, parts: missing })
         let block: Block | null = null
@@ -96,7 +98,7 @@ export async function passageAt(campaignId: string, source: SourceRef): Promise<
 }
 
 /** Divergências entre materiais que o mestre já resolveu: o lado escolhido e o que não vale. */
-export async function decidedConflicts(campaignId: string, config: StructureConfig): Promise<{ topic: string; keep: string; drop: string }[]> {
+export async function decidedConflicts(campaignId: string, config: Pick<StructureConfig, "materials">): Promise<{ topic: string; keep: string; drop: string }[]> {
     const used = config.materials.map((row) => row.versionId)
     const rows = await conflicts().find({ campaignId, decision: { $in: ["a", "b"] }, "a.version": { $in: used }, "b.version": { $in: used } }).sort({ _id: 1 }).toArray()
     return rows.map((row) => ({ topic: row.topic, keep: row[row.decision as "a" | "b"].quote, drop: row[row.decision === "a" ? "b" : "a"].quote }))

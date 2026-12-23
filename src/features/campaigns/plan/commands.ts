@@ -1,5 +1,5 @@
 import { PLAN_KIND_LABELS, PLAN_LIMITS, PLAN_PARENTS, type PlanKind } from "./constants"
-import { impossibleChain, impossibleNodes } from "./reachability"
+import { impossibleChain, impossibleNodes, lateSituations } from "./reachability"
 import type { PlanChanges, PlanCommand, PlanMilestone, PlanPath } from "./schema"
 import { forwardSources, planRoutes, planTree, siblingSources } from "./tree"
 import type { PlanContent, PlanNode, StoredPlanContent } from "./types"
@@ -21,10 +21,10 @@ export class PlanError extends Error {
 }
 
 export const EMPTY_PLAN: PlanContent = { nodes: [], paths: [], arcs: [], currentNodeId: null, story: null }
-/** Plano ou versão de antes da DND-128: completa o que faltava, sem migração. */
-export const completePlan = (stored: StoredPlanContent): PlanContent => ({ nodes: stored.nodes.map((node) => ({ ...node, levels: node.levels ?? null })), paths: stored.paths, arcs: stored.arcs, currentNodeId: stored.currentNodeId, story: stored.story ?? null })
+/** Plano ou versão de antes da DND-128 e da DND-129: completa o que faltava, sem migração. */
+export const completePlan = (stored: StoredPlanContent): PlanContent => ({ nodes: stored.nodes.map((node) => ({ ...node, levels: node.levels ?? null, brief: (node.brief ?? []).map((block) => ({ ...block, requires: block.requires ?? [] })), session: node.session ?? null })), paths: stored.paths, arcs: stored.arcs, currentNodeId: stored.currentNodeId, story: stored.story ?? null })
 export const EMPTY_MILESTONE: PlanMilestone = { conditions: [], choices: [], consequences: [] }
-const BLANK: Required<Omit<PlanChanges, "title">> = { summary: "", status: "suggested", arcIds: [], involved: [], sceneId: null, imageId: null, entryId: null, requires: [], milestone: null, levels: null }
+const BLANK: Required<Omit<PlanChanges, "title">> = { summary: "", status: "suggested", arcIds: [], involved: [], sceneId: null, imageId: null, entryId: null, requires: [], milestone: null, levels: null, brief: [], session: null }
 
 const gone = () => new PlanError("PLAN_ITEM_MISSING", "Um item deste plano não existe mais. Confira o plano atual.")
 const invalid = (message: string) => new PlanError("INVALID_PLAN", message)
@@ -62,7 +62,11 @@ function withChanges(node: PlanNode, changes: PlanChanges): PlanNode {
     const next = { ...node, ...changes }
     if (next.kind !== "milestone") next.milestone = null
     else next.milestone ??= EMPTY_MILESTONE
-    if (next.kind !== "chapter") next.levels = null
+    if (next.kind !== "chapter") {
+        next.levels = null
+        next.brief = []
+    }
+    if (next.kind !== "session") next.session = null
     if (changes.arcIds) next.arcIds = unique(changes.arcIds)
     if (changes.involved) next.involved = unique(changes.involved)
     if (changes.requires) next.requires = changes.requires.map((group) => ({ ...group, nodeIds: unique(group.nodeIds) }))
@@ -71,6 +75,8 @@ function withChanges(node: PlanNode, changes: PlanChanges): PlanNode {
 
 /** Referências que o item escreve precisam existir no plano; as que apontam para ele mesmo não fazem sentido. */
 function checkLinks(node: PlanNode, content: PlanContent) {
+    if (node.brief.reduce((sum, block) => sum + block.text.length + block.ways.reduce((ways, way) => ways + way.text.length, 0), 0) > PLAN_LIMITS.brief) throw full(`“${node.title}” tem texto demais. Encurte algumas partes.`)
+    for (const ids of [node.brief.flatMap((block) => [block.id, ...block.ways.map((way) => way.id)]), (node.session?.covers ?? []).map((cover) => cover.id)]) if (new Set(ids).size !== ids.length) throw invalid(`“${node.title}” tem partes repetidas.`)
     const alive = new Set(content.nodes.map((other) => other.id))
     const arcs = new Set(content.arcs.map((arc) => arc.id))
     if (node.arcIds.some((id) => !arcs.has(id))) throw gone()
@@ -179,6 +185,15 @@ export function applyPlan(before: PlanContent, commands: readonly PlanCommand[])
         const created = [...impossible].find((id) => !known.has(id))
         if (created) throw new PlanError("IMPOSSIBLE_DEPENDENCY", `Esta dependência nunca seria cumprida: ${impossibleChain(created, impossible, planTree(after))}`)
     }
+    return after
+}
+
+/** Uma edição do mestre, já inteira: além de caber no plano, não pode pôr uma situação antes daquilo de que ela depende. */
+export function applyEdit(before: PlanContent, commands: readonly PlanCommand[]): PlanContent {
+    const after = applyPlan(before, commands)
+    const known = new Set(lateSituations(before).map((row) => row.key))
+    const broken = lateSituations(after).find((row) => !known.has(row.key))
+    if (broken) throw new PlanError("IMPOSSIBLE_DEPENDENCY", broken.text)
     return after
 }
 

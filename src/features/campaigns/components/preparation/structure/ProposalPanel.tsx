@@ -6,7 +6,7 @@ import { Button } from "@/components/ui/opex/button"
 import { cn } from "@/lib/utils"
 import { JOURNAL_ENTRY_KIND_LABELS } from "../../../journal/constants"
 import { isSheet, STRUCTURE_KIND_LABELS, STRUCTURE_LIMITS, type StructureAlert } from "../../../structure/constants"
-import type { StructureItemDto } from "../../../structure/dto"
+import type { StructureItemDto, StructureRecordDto } from "../../../structure/dto"
 import { structureEditSchema } from "../../../structure/schema"
 import type { StructureContent } from "../../../structure/types"
 import { formEdit, titleOf } from "../../../structure/view"
@@ -15,7 +15,7 @@ import { usePreparationNavigation } from "../preparation-navigation"
 import { Section } from "../timeline/timeline-ui"
 import { ProposalCompare, ProposalContent, ProposalFields } from "./proposal-fields"
 import { RedoDialog } from "./StructureDialogs"
-import { useStructure } from "./structure-context"
+import { useProposalText, useStructure } from "./structure-context"
 
 const ALERTS: Record<StructureAlert, string> = {
     reference: "A IA citou algo que não existe na proposta. O trecho virou texto simples: confira e salve.",
@@ -34,17 +34,21 @@ export function StatusBadge({ item }: { item: StructureItemDto }) {
     )
 }
 
-/** A quem a ficha se refere: uma que já existe ou uma nova. */
 export function TargetField({ item }: { item: StructureItemDto }) {
-    const { campaignId, dto, editable, actions } = useStructure()
+    const { dto, editable, actions } = useStructure()
+    return <TargetChoice item={item} kindLabel={STRUCTURE_KIND_LABELS[item.kind]} records={dto.records} editable={editable} busy={actions.busy} onChoose={(target) => void actions.command({ type: "target", id: item.id, target })} hint="O texto novo é acrescentado ao registro. O que você já escreveu nele continua." />
+}
+
+/** A quem a ficha se refere: uma que já existe ou uma nova. */
+export function TargetChoice({ item, kindLabel, records: all, editable, busy, onChoose, hint }: { item: { kind: string; target: string | null; options: readonly string[] }; kindLabel: string; records: readonly StructureRecordDto[]; editable: boolean; busy: boolean; onChoose: (target: string) => void; /** O que acontece com o registro escolhido. */ hint: string }) {
+    const { campaignId } = useProposalText()
     const [other, setOther] = useState(false)
     const [wrong, setWrong] = useState(false)
-    const records = item.options.flatMap((id) => dto.records.find((record) => record.id === id) ?? [])
-    const choose = (target: string) => void actions.command({ type: "target", id: item.id, target })
+    const records = item.options.flatMap((id) => all.find((record) => record.id === id) ?? [])
     const option = (target: string, title: string, detail: string) => {
         const checked = item.target === target
         return (
-            <button key={target} type="button" role="radio" aria-checked={checked} disabled={!editable || actions.busy} onClick={() => !checked && choose(target)} className={cn("flex min-h-11 w-full items-center gap-2 rounded-lg border px-2.5 py-1.5 text-left outline-none transition-colors focus-visible:ring-2 focus-visible:ring-primary/60 disabled:opacity-60 motion-reduce:transition-none", checked ? "border-primary/60 bg-primary/15" : "border-white/10 hover:border-white/30")}>
+            <button key={target} type="button" role="radio" aria-checked={checked} disabled={!editable || busy} onClick={() => !checked && onChoose(target)} className={cn("flex min-h-11 w-full items-center gap-2 rounded-lg border px-2.5 py-1.5 text-left outline-none transition-colors focus-visible:ring-2 focus-visible:ring-primary/60 disabled:opacity-60 motion-reduce:transition-none", checked ? "border-primary/60 bg-primary/15" : "border-white/10 hover:border-white/30")}>
                 <span className={cn("grid size-4 shrink-0 place-items-center rounded-full border", checked ? "border-primary bg-primary text-primary-foreground" : "border-white/40")}>{checked && <Check className="size-3" aria-hidden />}</span>
                 <span className="min-w-0">
                     <span className="block break-words text-sm text-white">{title}</span>
@@ -54,7 +58,7 @@ export function TargetField({ item }: { item: StructureItemDto }) {
         )
     }
     return (
-        <Section title="A quem se refere" hint={item.target === null ? "Já existe registro com este nome. Escolha para não misturar duas pessoas ou lugares." : item.target === "new" ? undefined : "O texto novo é acrescentado ao registro. O que você já escreveu nele continua."}>
+        <Section title="A quem se refere" hint={item.target === null ? "Já existe registro com este nome. Escolha para não misturar duas pessoas ou lugares." : item.target === "new" ? undefined : hint}>
             <div role="radiogroup" aria-label="A quem se refere" className="space-y-1.5">
                 {records.map((record) => option(record.id, record.title, record.excerpt ? `${JOURNAL_ENTRY_KIND_LABELS[record.kind]} · ${record.excerpt}` : `${JOURNAL_ENTRY_KIND_LABELS[record.kind]} que já existe na campanha`))}
                 {option("new", `Criar ${records.length ? "outro registro" : "um registro novo"}`, "Só você vê até publicar")}
@@ -71,7 +75,7 @@ export function TargetField({ item }: { item: StructureItemDto }) {
                             setWrong(!fits)
                             if (!fits) return
                             setOther(false)
-                            choose(`entry:${entry.id}`)
+                            onChoose(`entry:${entry.id}`)
                         }}
                     />
                 ) : (
@@ -81,7 +85,7 @@ export function TargetField({ item }: { item: StructureItemDto }) {
                 ))}
             {wrong && (
                 <p role="alert" className="text-xs text-amber-200">
-                    Escolha um registro do tipo {STRUCTURE_KIND_LABELS[item.kind]}.
+                    Escolha um registro do tipo {kindLabel}.
                 </p>
             )}
         </Section>

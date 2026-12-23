@@ -135,7 +135,7 @@ export async function addMaterial(campaignId: string, title: string, text: strin
 export async function addVersion(campaignId: string, material: string, text: string, state: PartDoc["state"] = "done") {
     const [id, now] = [randomUUID() as string, Date.now()]
     const { latest } = (await materials().findOne({ _id: material }))!
-    await versions().insertOne({ _id: id, instance: instance(), campaignId, material, version: latest + 1, state: "ready", counts: { total: 1, done: state === "done" ? 1 : 0 }, createdAt: now, updatedAt: now } as unknown as VersionDoc)
+    await versions().insertOne({ _id: id, instance: instance(), campaignId, material, version: latest + 1, state: "ready", total: 1, counts: { total: 1, done: state === "done" ? 1 : 0 }, createdAt: now, updatedAt: now } as unknown as VersionDoc)
     await parts().insertOne({ _id: `${id}:1`, campaignId, version: id, n: 1, kind: "page", label: "Página 1", text, fold: "", names: [], headings: [], tables: [], state, attempts: 0, next: 0, updatedAt: now } as unknown as PartDoc)
     await materials().updateOne({ _id: material }, { $set: { current: latest + 1, latest: latest + 1 } })
 }

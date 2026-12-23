@@ -21,17 +21,26 @@ export interface StructureDraft {
 const same = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b)
 
 /** Campos diferentes entre duas versões. A posição sozinha não é novidade. */
-export function changedFields(before: StructureContent, after: StructureContent): Partial<StructureContent> | null {
-    const fields = (Object.keys(after) as (keyof StructureContent)[]).filter((key) => key !== "order" && !same(before[key], after[key]))
-    return fields.length ? (Object.fromEntries(fields.map((key) => [key, after[key]])) as Partial<StructureContent>) : null
+export function changedFields<T extends { order: number }>(before: T, after: T): Partial<T> | null {
+    const fields = (Object.keys(after) as (keyof T)[]).filter((key) => key !== "order" && !same(before[key], after[key]))
+    return fields.length ? (Object.fromEntries(fields.map((key) => [key, after[key]])) as Partial<T>) : null
 }
 
-const slot = (item: { kind: StructureKind; section: StorySection | null }) => `${item.kind}:${item.section ?? ""}`
+/** O bastante para reconhecer um item; serve também às partes de um capítulo (DND-129). */
+interface Known {
+    id: string
+    kind: string
+    section: string | null
+    machine: { title: string }
+    edit: { title?: string } | null
+}
+type Incoming = Pick<Known, "kind" | "section"> & { id: string | null; content: { title: string } }
+const slot = (item: { kind: string; section: string | null }) => `${item.kind}:${item.section ?? ""}`
 
-/** Qual item cada rascunho atualiza. O código da IA só vale para o mesmo tipo; sem ele, decide o nome, se for único. */
-export function matchDrafts(items: readonly StructureItem[], drafts: readonly StructureDraft[]): (StructureItem | null)[] {
+/** Qual item cada rascunho atualiza. O código da IA só vale para o mesmo tipo; sem ele, decide o nome, se for único. `alone`: seções com um item só. */
+export function matchDrafts<T extends Known>(items: readonly T[], drafts: readonly Incoming[], alone: (section: string) => boolean = () => true): (T | null)[] {
     const free = new Map(items.map((item) => [item.id, item]))
-    const take = (item: StructureItem | undefined) => {
+    const take = (item: T | undefined) => {
         if (item) free.delete(item.id)
         return item ?? null
     }
@@ -43,7 +52,7 @@ export function matchDrafts(items: readonly StructureItem[], drafts: readonly St
     return drafts.map((draft, i) => {
         if (claimed[i]) return claimed[i]
         const peers = [...free.values()].filter((item) => slot(item) === slot(draft))
-        if (draft.section) return take(peers[0])
+        if (draft.section && alone(draft.section)) return take(peers[0])
         const key = nameKey(draft.content.title)
         const named = peers.filter((item) => [item.machine.title, item.edit?.title].some((title) => title && nameKey(title) === key))
         return take(named.length === 1 ? named[0] : undefined)
@@ -72,14 +81,15 @@ export function missingItem(item: StructureItem): StructureItem | null {
 }
 
 /** Frases de marco com o mesmo texto mantêm o id, para que caminhos e edições não percam o alvo. */
-export function keepClauseIds(before: StructureContent, after: StructureContent): StructureContent {
-    const keep = <T extends { id: string; text: string }>(old: readonly T[], next: readonly T[]) => {
-        const left = [...old]
-        return next.map((clause) => {
-            const at = left.findIndex((other) => nameKey(other.text) === nameKey(clause.text))
-            return at < 0 ? clause : { ...clause, id: left.splice(at, 1)[0]!.id }
-        })
-    }
+export function keepClauses<T extends { id: string; text: string }>(old: readonly T[], next: readonly T[]): T[] {
+    const left = [...old]
+    return next.map((clause) => {
+        const at = left.findIndex((other) => nameKey(other.text) === nameKey(clause.text))
+        return at < 0 ? clause : { ...clause, id: left.splice(at, 1)[0]!.id }
+    })
+}
+export function keepClauseIds<T extends StructureContent>(before: StructureContent, after: T): T {
+    const keep = keepClauses
     return { ...after, conditions: keep(before.conditions, after.conditions), choices: keep(before.choices, after.choices), consequences: keep(before.consequences, after.consequences) }
 }
 

@@ -8,7 +8,7 @@ import { useAuth } from "@/core/hooks/useAuth"
 import { api, apiErrorCode, apiErrorMessage, unwrapApi } from "@/lib/api"
 import { randomId } from "@/lib/random-id"
 import type { ApiResponse } from "@/lib/types/api"
-import { applyPlan, PlanError } from "../plan/commands"
+import { applyEdit, PlanError } from "../plan/commands"
 import { planIssues } from "../plan/reachability"
 import type { PlanCommand, PlanVersionInput } from "../plan/schema"
 import type { CampaignPlanDto, PlanEditDto, PlanVersionDetailDto, PlanVersionDto } from "../plan/types"
@@ -34,7 +34,7 @@ export function withPending(plan: CampaignPlanDto, pending: readonly Pick<Edit, 
     let content = { nodes: plan.nodes, paths: plan.paths, arcs: plan.arcs, currentNodeId: plan.currentNodeId, story: plan.story }
     for (const { commands } of pending) {
         try {
-            content = applyPlan(content, commands)
+            content = applyEdit(content, commands)
         } catch {
             /* A resposta do servidor decide. */
         }
@@ -125,7 +125,7 @@ export function useCampaignPlan(campaignId: string, active = true) {
             const now = latest.current
             if (!now || !commands.length) return Promise.resolve("failed")
             try {
-                latest.current = { ...now, ...applyPlan({ nodes: now.nodes, paths: now.paths, arcs: now.arcs, currentNodeId: now.currentNodeId, story: now.story }, commands) }
+                latest.current = { ...now, ...applyEdit({ nodes: now.nodes, paths: now.paths, arcs: now.arcs, currentNodeId: now.currentNodeId, story: now.story }, commands) }
             } catch (error) {
                 if (!(error instanceof PlanError)) throw error
                 toast.error(error.message)

@@ -12,7 +12,7 @@ import { describeItem, kindsAt, neighborOf, visibleLines, type PlanDirection } f
 import { CameraControls } from "./CameraControls"
 import { TIMELINE_EDGES } from "./edges"
 import { anchorsOf, HANDLE, LEVEL_SCALE, MapFocusContext, TIMELINE_NODES, type MapFocus } from "./nodes"
-import { useTimeline, useTimelineActions } from "./timeline-context"
+import { useTimeline, useTimelineActions, useTimelineChapters } from "./timeline-context"
 import { useTimelineCamera, useTimelineLevel } from "./useTimelineCamera"
 
 const FLOW_THEME = { background: "transparent", "--xy-background-pattern-dots-color-default": "rgb(255 255 255 / 0.12)" } as React.CSSProperties
@@ -109,6 +109,9 @@ function Canvas({ selected, start, right, className, children }: TimelineCanvasP
         [selected, camera, open],
     )
 
+    const chapters = useTimelineChapters()
+    const activate = (id: string) => (chapters?.picking ? chapters.pick(id) : focusItem(id))
+
     const now = useRef({ content, layout, revision })
     useLayoutEffect(() => {
         now.current = { content, layout, revision }
@@ -178,7 +181,7 @@ function Canvas({ selected, start, right, className, children }: TimelineCanvasP
         if (direction) {
             const next = at ? neighborOf(layout, shown, at, direction) : (visible(start) ?? shown[0]?.id)
             if (next) step(next)
-        } else if ((event.key === "Enter" || event.key === " ") && at) focusItem(at)
+        } else if ((event.key === "Enter" || event.key === " ") && at) activate(at)
         else if (event.key === "Escape" && (at || selected)) {
             const parent = tree.byId.get(at ?? selected!)?.parentId
             setActive(null)
@@ -237,7 +240,7 @@ function Canvas({ selected, start, right, className, children }: TimelineCanvasP
                         onNodeClick={(_, node) => {
                             const band = node.type === "arc" && layout.arcs.find((arc) => arc.id === node.id)
                             if (band) camera.frameArc(band)
-                            else focusItem(node.id)
+                            else activate(node.id)
                         }}
                         onNodeContextMenu={(event, node) => {
                             if (node.type === "arc" || !menu) return

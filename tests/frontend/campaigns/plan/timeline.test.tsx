@@ -6,7 +6,7 @@ import { act, cleanup, fireEvent, screen, waitFor, within } from "@testing-libra
 import { toast } from "sonner"
 import { renderWithQueryClient } from "../../test-utils"
 import { flowItems, flowState, setViewport } from "../../../helpers/xyflow"
-import { add, connect, node, nameOf, P, plan, update } from "../../../backend/campaigns/plan/build"
+import { add, connect, move, node, nameOf, P, plan, update } from "../../../backend/campaigns/plan/build"
 import type { Campaign } from "@/features/campaigns/types"
 import type { PlanCommand } from "@/features/campaigns/plan/schema"
 import type { CampaignPlanDto, PlanFactDto } from "@/features/campaigns/plan/types"
@@ -70,6 +70,7 @@ beforeEach(() => {
     server = { ...content, campaignId: "c1", revision: 4, canEdit: true, originalVersion: 1, facts: [], entries: [{ id: E(1), kind: "npc", title: "Bartolomeu", portraitUrl: null } as CampaignPlanDto["entries"][number]], scenes: [], images: [], issues: planIssues(content) }
     http.get.mockImplementation(async (url: string) => {
         if (url === "/campaigns/c1/plan") return ok(server)
+        if (url === "/campaigns/c1/chapters") return ok({ campaignId: "c1", canEdit: true, ai: { available: true, reason: null }, pacing: null, recent: null, party: null, runs: [] })
         if (url.endsWith("/plan/versions")) return ok([{ version: 1, kind: "original", name: "", createdAt: "2026-12-01T12:00:00Z", counts: { chapter: 1 } }])
         if (url.endsWith("/plan/versions/1")) return ok({ version: 1, kind: "original", name: "", createdAt: "2026-12-01T12:00:00Z", counts: { chapter: 1 }, ...plan(add("Rascunho", "chapter")), entries: [], facts: [], scenes: [], images: [] })
         return ok({ items: [], more: false })
@@ -152,6 +153,43 @@ describe("Linha do tempo — lista", () => {
         expect(rows()[0]).toBe("Porto")
         await waitFor(() => expect(posts()).toHaveLength(1))
         expect(posts()[0]).toMatchObject({ url: "/campaigns/c1/plan/commands", body: { commands: [{ type: "move", id: P("Porto"), parentId: null, index: 0 }] }, headers: { "If-Match": "4" } })
+    })
+
+    const block = (name: string, ...requires: string[]) => ({ id: P(name), section: "situation" as const, title: name, text: "", entryId: null, ways: [], requires: requires.map(P) })
+    const session = (name: string) => ({ minutes: null, size: "medium" as const, covers: [{ id: P(name), minutes: null }] })
+
+    it("mover antes uma sessão que depende da anterior avisa o motivo e não muda nada", async () => {
+        const content = plan(add("Cofre", "chapter", null, { brief: [block("Encontrar a chave"), block("Abrir o cofre", "Encontrar a chave")] }), add("Busca", "session", "Cofre", { session: session("Encontrar a chave") }), add("Assalto", "session", "Cofre", { session: session("Abrir o cofre") }))
+        server = { ...server, ...content, issues: [] }
+        await open()
+        await chooseAction("Assalto", "Mover antes")
+        await waitFor(() => expect(toast.error).toHaveBeenCalledWith("“Abrir o cofre” depende de “Encontrar a chave”, que ficaria numa sessão depois."))
+        expect(rows()).toEqual(["Cofre", "Busca", "Assalto"])
+        expect(posts()).toHaveLength(0)
+    })
+
+    it("a ordem gravada por outra aba com um movimento a caminho não mostra a situação antes daquilo de que depende", async () => {
+        const content = plan(
+            add("Capítulo", "chapter", null, { brief: [block("Achar a chave"), block("Abrir o cofre", "Achar a chave")] }),
+            add("Chave", "session", "Capítulo", { session: session("Achar a chave") }),
+            add("Intervalo", "session", "Capítulo"),
+            add("Cofre", "session", "Capítulo", { session: session("Abrir o cofre") }),
+        )
+        server = { ...server, ...content, issues: [] }
+        await open()
+        const release = holdPost(() => {
+            throw conflict()
+        })
+        await chooseAction("Cofre", "Mover antes")
+        expect(rows()).toEqual(["Capítulo", "Chave", "Cofre", "Intervalo"])
+        // A outra aba grava uma ordem válida, que esta lê antes da resposta do próprio movimento.
+        server = { ...server, ...applyPlan(server, [move("Chave", "Capítulo", 1)]), revision: 5 }
+        await act(() => client.invalidateQueries({ queryKey: ["campaigns"] }))
+        await waitFor(() => expect(rows()).toEqual(["Capítulo", "Intervalo", "Chave", "Cofre"]))
+        expect(toast.error).not.toHaveBeenCalled()
+        release()
+        await waitFor(() => expect(toast.error).toHaveBeenCalledWith("O plano mudou em outra aba."))
+        expect(rows()).toEqual(["Capítulo", "Intervalo", "Chave", "Cofre"])
     })
 
     it("cria dentro do item e já deixa o título pronto para escrever", async () => {

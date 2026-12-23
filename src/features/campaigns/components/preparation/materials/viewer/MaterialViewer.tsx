@@ -46,7 +46,7 @@ export function MaterialViewer({ campaignId, id, navigation, handlers, actions }
     const gone = lostAccess(detail.error) || lostAccess(version.error)
     return (
         <section aria-label={material?.title ?? "Material"} data-testid="material-viewer" className="space-y-4">
-            <Button ref={back} size="sm" variant="ghost" onClick={() => go({ material: null, version: null, place: null, ...(location.fromProposal ? { area: "estruturar" as const, term: "", fromProposal: false } : {}) })}>
+            <Button ref={back} size="sm" variant="ghost" onClick={() => go({ material: null, version: null, place: null, ...(location.fromProposal ? { area: location.prep ? ("linha-do-tempo" as const) : ("estruturar" as const), term: "", fromProposal: false } : {}) })}>
                 <ArrowLeft aria-hidden /> {location.fromProposal ? "Voltar à proposta" : location.term.trim() ? "Voltar aos resultados" : "Voltar aos materiais"}
             </Button>
             {gone ? (

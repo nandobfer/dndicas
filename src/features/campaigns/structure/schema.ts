@@ -80,6 +80,9 @@ export type AiSegment = z.infer<typeof segment>
 const segments = optional(segment, L.segments)
 const level = z.number().int().min(1).max(L.level).nullish().catch(null)
 
+/** As mesmas peças para as respostas da preparação de capítulos (DND-129). */
+export const aiShape = { word, name, prose, list, optional, codes, segment, segments }
+
 export const FACT_KINDS = ["npc", "faction", "location", "item", "quest", "event", "theme", "other"] as const
 export const readOutput = z.object({
     facts: list(z.object({ kind: z.enum(FACT_KINDS).catch("other"), name: word(L.title).nullish().transform((value) => value ?? ""), text: word(500).refine(Boolean), passage: z.string(), quote: word(L.quote) }), 80),
@@ -104,6 +107,7 @@ const sheet = z.object({
     reward: word(1000).nullish().transform((value) => value ?? ""),
 })
 export type AiSheet = z.infer<typeof sheet>
+export const sheetShape = sheet
 export const castOutput = z.object({ sheets: list(sheet.extend({ code: z.string() }), 40) })
 
 const chapter = z.object({ title: name(), text: segments, from: level, to: level, arcs: codes(L.arcs), involved: codes(L.involved) })
@@ -124,6 +128,7 @@ const milestone = z.object({
     consequences: optional(segment, L.clauses),
 })
 export type AiMilestone = z.infer<typeof milestone>
+export const milestoneShape = milestone
 export const milestonesOutput = z.object({ milestones: list(milestone.extend({ is: same, chapter: z.string() }), L.milestones * 4) })
 export type MilestonesOutput = z.infer<typeof milestonesOutput>
 

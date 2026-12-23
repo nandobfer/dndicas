@@ -7,8 +7,10 @@ import { cn } from "@/lib/utils"
 import type { PlanNode } from "../../../plan/types"
 import { planRoutes, type PlanRoute } from "../../../plan/tree"
 import { describeItem } from "../../../plan/view"
-import { useTimeline, useTimelineActions } from "./timeline-context"
-import { Cast, countsText, IssueMark, NowBadge, PLAN_ICONS, STAGE_BORDERS, StageBadge } from "./timeline-ui"
+import { PickMark } from "../chapters/ChapterPicking"
+import { ChapterBadge } from "../chapters/ChapterRuns"
+import { useTimeline, useTimelineActions, useTimelineChapters } from "./timeline-context"
+import { Cast, countsText, IssueMark, NowBadge, PLAN_ICONS, STAGE_BORDERS, StageBadge, useGrow } from "./timeline-ui"
 
 /** O mesmo plano em lista: hierarquia, ações e filtro iguais aos do mapa. */
 export function TimelineList({ selected, className }: { selected: string | null; className?: string }) {
@@ -79,6 +81,10 @@ export function TimelineList({ selected, className }: { selected: string | null;
 function Row({ node, routes, selected, open, onToggle }: { node: PlanNode; routes?: readonly PlanRoute[]; selected: boolean; /** Nulo quando não há nada dentro. */ open: boolean | null; onToggle: () => void }) {
     const { tree, stages, summaries, issues, content, filter } = useTimeline()
     const { open: show, menu, unsaved } = useTimelineActions()
+    const chapters = useTimelineChapters()
+    const picking = chapters?.picking
+    const root = useRef<HTMLDivElement>(null)
+    const grown = useGrow(root, node.id, { x: -16, y: -28 })
     const Icon = PLAN_ICONS[node.kind]
     const stage = stages.get(node.id)!
     const summary = summaries.get(node.id)!
@@ -86,7 +92,7 @@ function Row({ node, routes, selected, open, onToggle }: { node: PlanNode; route
     const warnings = issues.get(node.id)?.length ?? 0
     const counts = open === false ? countsText(summary.counts) : ""
     return (
-        <div data-kind={node.kind} data-stage={stage} className={cn("flex items-start gap-1 rounded-xl border bg-white/[0.03] p-1.5 text-sm", STAGE_BORDERS[stage], selected && "ring-2 ring-white/80", current && "bg-primary/15", filter && !filter.matches.has(node.id) && "opacity-60")}>
+        <div ref={root} data-kind={node.kind} data-stage={stage} data-grown={grown} className={cn("flex items-start gap-1 rounded-xl border bg-white/[0.03] p-1.5 text-sm", STAGE_BORDERS[stage], picking?.has(node.id) ? "ring-2 ring-primary" : selected && "ring-2 ring-white/80", current && "bg-primary/15", filter && !filter.matches.has(node.id) && "opacity-60")}>
             {open === null ? (
                 <span className="w-8 shrink-0" aria-hidden />
             ) : (
@@ -98,9 +104,9 @@ function Row({ node, routes, selected, open, onToggle }: { node: PlanNode; route
                 type="button"
                 data-plan-row={node.id}
                 aria-current={current ? "step" : undefined}
-                aria-pressed={selected}
+                aria-pressed={picking ? picking.has(node.id) : selected}
                 aria-label={describeItem(node, tree, stage, { current, issues: warnings })}
-                onClick={() => show(node.id)}
+                onClick={() => (picking ? chapters!.pick(node.id) : show(node.id))}
                 onContextMenu={(event) => {
                     if (!menu) return
                     event.preventDefault()
@@ -109,11 +115,13 @@ function Row({ node, routes, selected, open, onToggle }: { node: PlanNode; route
                 className="min-w-0 flex-1 rounded-lg px-1 py-1 text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary"
             >
                 <span className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1">
+                    <PickMark id={node.id} />
                     <Icon className="size-4 shrink-0 text-primary" aria-hidden />
                     <span className={cn("min-w-0 break-words text-white", node.kind === "chapter" && "text-base font-semibold")}>{node.title}</span>
                     <span className="flex flex-wrap items-center gap-1.5 text-xs">
                         {current && <NowBadge />}
                         <StageBadge stage={stage} />
+                        <ChapterBadge node={node} />
                         <IssueMark count={warnings} />
                         {unsaved.has(node.id) && <span className="text-amber-200">não salvo</span>}
                         <Cast ids={node.involved} max={4} />

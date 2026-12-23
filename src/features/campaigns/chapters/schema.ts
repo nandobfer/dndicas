@@ -1,0 +1,109 @@
+import { z } from "zod"
+import { PLAN_LIMITS } from "../plan/constants"
+import { STRUCTURE_FREEDOMS, STRUCTURE_LIMITS as S } from "../structure/constants"
+import { aiShape, milestoneShape, sheetShape, structureEditSchema } from "../structure/schema"
+import { CAST_KINDS, CHAPTER_LIMITS as L, CHAPTER_PACES } from "./constants"
+
+/** Contratos da preparação de capítulos (DND-129): o que a tela envia e o que a IA pode devolver. */
+
+const uuid = z.uuid()
+const entryId = z.string().regex(/^[a-f0-9]{24}$/)
+const partId = z.union([uuid, entryId])
+const long = (max: number) => z.string().trim().max(max, `Use até ${max} caracteres.`)
+const revision = z.number().int().min(0)
+
+const pacing = { minutes: z.number().int().min(L.minutes.min, `Use pelo menos ${L.minutes.min} minutos.`).max(L.minutes.max, `Use até ${L.minutes.max / 60} horas.`).nullable(), pace: z.enum(CHAPTER_PACES) }
+export const pacingSchema = z.strictObject(pacing)
+const scope = z
+    .strictObject({ materialId: uuid, from: z.number().int().min(1), to: z.number().int().min(1) })
+    .refine((row) => row.from <= row.to, "A primeira página precisa vir antes da última.")
+    .refine((row) => row.to - row.from < L.pages, `Use até ${L.pages} páginas por trecho.`)
+export type ScopeInput = z.infer<typeof scope>
+
+export const chapterStartSchema = z
+    .strictObject({
+        chapters: z
+            .array(z.strictObject({ id: uuid, /** Revisão que a tela viu; 0, sem preparação. */ revision, /** Nulo: o que o capítulo cita. */ scopes: z.array(scope).max(L.scopes, `Use até ${L.scopes} trechos por capítulo.`).nullable() }))
+            .min(1, "Escolha um capítulo.")
+            .max(L.batch, `Prepare até ${L.batch} capítulos por vez.`),
+        ...pacing,
+        freedom: z.enum(STRUCTURE_FREEDOMS),
+        guidance: long(L.guidance),
+    })
+    .refine((value) => new Set(value.chapters.map((chapter) => chapter.id)).size === value.chapters.length, "Há capítulos repetidos.")
+export type ChapterStartInput = z.infer<typeof chapterStartSchema>
+
+const way = z.strictObject({ id: uuid, text: long(PLAN_LIMITS.way).min(1), entry: entryId.nullable() })
+export const partEditSchema = structureEditSchema
+    .pick({ title: true, segments: true, involved: true, requires: true, conditions: true, choices: true, consequences: true, motivation: true, aliases: true, steps: true, reward: true, location: true, relations: true })
+    .extend({
+        parent: uuid.nullable(),
+        ways: z.array(way).max(PLAN_LIMITS.ways),
+        entry: entryId.nullable(),
+        minutes: z.number().int().min(5).max(L.minutes.max).nullable(),
+        scope: z.enum(["main", "side"]).nullable(),
+        participants: z.array(entryId).max(S.involved),
+    })
+    .partial()
+export type PartEdit = z.infer<typeof partEditSchema>
+
+export const chapterCommandSchema = z.discriminatedUnion("type", [
+    z.strictObject({ type: z.literal("edit"), id: partId, changes: partEditSchema }),
+    z.strictObject({ type: z.literal("revert"), id: partId }),
+    z.strictObject({ type: z.literal("reject"), ids: z.array(partId).min(1).max(200) }),
+    /** Volta à proposta o que foi recusado, ou o que o mestre tirou do plano. */
+    z.strictObject({ type: z.literal("reopen"), id: partId }),
+    z.strictObject({ type: z.literal("lock"), id: partId, locked: z.boolean() }),
+    z.strictObject({ type: z.literal("target"), id: partId, target: z.string().regex(/^(?:new|(?:entry|npc|character):[a-f0-9]{24})$/) }),
+    /** Levar, ou não, a versão nova de algo já aplicado. */
+    z.strictObject({ type: z.literal("take"), id: partId, take: z.boolean() }),
+    z.strictObject({ type: z.literal("choose"), option: uuid }),
+    z.strictObject({ type: z.literal("pacing"), ...pacing }),
+    z.strictObject({ type: z.literal("session-merge"), id: uuid }),
+    z.strictObject({ type: z.literal("session-split"), id: uuid, at: z.number().int().min(1).max(PLAN_LIMITS.covers) }),
+    z.strictObject({ type: z.literal("session-move"), id: uuid, index: z.number().int().min(0).max(PLAN_LIMITS.covers) }),
+    z.strictObject({ type: z.literal("session-edit"), id: uuid, title: long(PLAN_LIMITS.title).min(1, "Dê um nome."), summary: long(PLAN_LIMITS.text) }),
+])
+export type ChapterCommand = z.infer<typeof chapterCommandSchema>
+
+export const chapterRedoSchema = z.strictObject({ guidance: long(L.guidance) })
+/** `expected` é a lista que a tela mostrou: se o servidor chegar a outra, nada é aplicado. */
+export const chapterApplySchema = z.strictObject({ planRevision: revision, expected: z.array(z.string().max(80)).max(500) })
+
+/* ------------------------------------------------------------------ respostas da IA */
+
+const { word, name, list, optional, codes, segment, segments } = aiShape
+const same = z.string().nullish().transform((value) => value ?? null)
+const block = z.object({ is: same, title: name(), text: segments })
+const ways = optional(segment.extend({ via: same }), PLAN_LIMITS.ways)
+export type AiWay = z.infer<typeof ways>[number]
+
+export const situationsOutput = z.object({
+    opening: segments,
+    goals: optional(block, 4),
+    conflicts: optional(block, 4),
+    situations: list(block.extend({ ways, after: codes(10) }), L.situations).refine((rows) => rows.length > 0),
+    revelations: optional(block.extend({ ways }), L.revelations),
+    cast: optional(z.object({ is: same, kind: z.enum(CAST_KINDS), name: name(), aliases: optional(name(80), S.aliases), role: word(300), facts: codes(30) }), L.cast),
+})
+export type SituationsOutput = z.infer<typeof situationsOutput>
+export const waysOutput = z.object({ revelations: list(z.object({ code: z.string(), ways }), L.revelations) })
+
+const sheet = sheetShape.extend({ scope: z.enum(["main", "side"]).nullish().catch(null).transform((value) => value ?? null), participants: codes(S.involved) })
+export type AiCastSheet = z.infer<typeof sheet>
+export const chapterCastOutput = z.object({ sheets: optional(sheet.extend({ code: z.string() }), 40), roles: optional(z.object({ code: z.string(), text: segments }), 40) })
+
+const milestone = milestoneShape.extend({ situation: same })
+export type AiRouteMilestone = z.infer<typeof milestone>
+export const routesOutput = z.object({
+    milestones: optional(milestone.extend({ is: same }), L.milestones),
+    success: segments,
+    failure: segments,
+    future: segments,
+    impacts: optional(z.object({ chapter: z.string(), reason: word(300).refine(Boolean) }), 20),
+})
+
+export const minutesOutput = z.object({ units: list(z.object({ code: z.string(), minutes: z.coerce.number().transform((value) => Math.min(360, Math.max(5, Math.round(value)))), stop: z.coerce.number().int().min(0).max(3).catch(1) }), 60) })
+export const namesOutput = z.object({ sessions: list(z.object({ code: z.string(), title: name(), summary: word(1200).nullish().transform((value) => value ?? "") }), L.sessions * 2) })
+
+export const partRedoOutput = { block: z.object({ title: name(), text: segments, ways }), milestone, cast: sheet.extend({ title: name(), aliases: optional(name(80), S.aliases) }) }

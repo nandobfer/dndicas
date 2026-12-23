@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react"
 import { Eye, Route } from "lucide-react"
+import { toast } from "sonner"
 import { Button } from "@/components/ui/opex/button"
 import { ConfirmDialog } from "@/components/ui/opex/confirm-dialog"
 import { ErrorState } from "@/components/ui/error-state"
@@ -9,6 +10,10 @@ import { apiErrorMessage } from "@/lib/api"
 import { randomId } from "@/lib/random-id"
 import { cn } from "@/lib/utils"
 import { useCampaignPlan, useCampaignPlanVersion, useCampaignPlanVersionActions } from "../../../hooks/useCampaignPlan"
+import { CHAPTER_LIMITS } from "../../../chapters/constants"
+import type { ChapterDto } from "../../../chapters/dto"
+import { canPrepare, chapterOf, grownIn, type PartDraft } from "../../../chapters/view"
+import { useCampaignChapters, useChapterActions } from "../../../hooks/useCampaignChapters"
 import type { JournalMentionDto } from "../../../journal/types"
 import { branchCommands } from "../../../plan/commands"
 import type { PlanKind } from "../../../plan/constants"
@@ -19,12 +24,16 @@ import type { Campaign } from "../../../types"
 import { useUnsavedGuard } from "../useUnsavedGuard"
 import { PreparationState } from "../PreparationState"
 import type { PreparationNavigation } from "../preparation-navigation"
+import { PickBar } from "../chapters/ChapterPicking"
+import { ChapterReview } from "../chapters/ChapterReview"
+import { ChapterRuns } from "../chapters/ChapterRuns"
+import { ChapterSetup } from "../chapters/ChapterSetup"
 import { ArcsDialog } from "./ArcsDialog"
 import { LooseFacts } from "./LooseFacts"
 import { ConnectDialog, FactDialog, MoveDialog, RemoveDialog, SplitChapterDialog } from "./PlanDialogs"
 import { PlanItemMenu, type MenuState } from "./PlanItemMenu"
 import { PlanItemPanel } from "./PlanItemPanel"
-import { TimelineActionsProvider, TimelineModelProvider, useTimelineModel, type TimelineActions, type TimelineDialog, type TimelineDraft, type TimelineSource } from "./timeline-context"
+import { TimelineActionsProvider, TimelineChaptersProvider, TimelineModelProvider, useTimelineModel, type TimelineActions, type TimelineChapters, type TimelineDialog, type TimelineDraft, type TimelineSource } from "./timeline-context"
 import { NEW_TITLES } from "./timeline-ui"
 import { TimelineLine, type TimelineLineHandle } from "./line/TimelineLine"
 import type { LineCamera } from "./line/useLineCamera"
@@ -40,6 +49,9 @@ import { RestoreDialog, VersionsDialog, versionDate, versionTitle } from "./Vers
 
 /** O painel (24rem) e a margem dele, sobre o mapa. */
 const PANEL = 392
+
+/** O bastante para o último item chegar ao lugar. */
+const GROWTH_MS = 2000
 
 const focusKey = (userId: string, campaignId: string) => `linha-do-tempo:${userId}:${campaignId}`
 function lastFocus(key: string) {
@@ -57,7 +69,7 @@ export function TimelineView({ campaign, navigation, active }: { campaign: Campa
     return (
         <div className="pt-4">
             {plan.plan ? (
-                <Timeline campaign={campaign} navigation={navigation} data={plan.plan} plan={plan} />
+                <Timeline campaign={campaign} navigation={navigation} data={plan.plan} plan={plan} active={active} />
             ) : query.isError ? (
                 <ErrorState card size="sm" title="Não foi possível carregar a linha do tempo." description={apiErrorMessage(query.error, "Verifique a conexão e tente de novo.")} onRetry={() => void query.refetch()} isRetrying={query.isFetching} />
             ) : (
@@ -67,7 +79,7 @@ export function TimelineView({ campaign, navigation, active }: { campaign: Campa
     )
 }
 
-function Timeline({ campaign, navigation, data, plan }: { campaign: Campaign; navigation: PreparationNavigation; data: CampaignPlanDto; plan: ReturnType<typeof useCampaignPlan> }) {
+function Timeline({ campaign, navigation, data, plan, active }: { campaign: Campaign; navigation: PreparationNavigation; data: CampaignPlanDto; plan: ReturnType<typeof useCampaignPlan>; active: boolean }) {
     const { location, go } = navigation
     const { run, keep, saving, query } = plan
     const [viewing, setViewing] = useState<number | null>(null)
@@ -204,7 +216,70 @@ function Timeline({ campaign, navigation, data, plan }: { campaign: Campaign; na
     const alive = useMemo(() => new Set(data.nodes.map((item) => item.id)), [data.nodes])
     if (!saving && [...drafts.keys()].some((id) => !alive.has(id))) setDrafts(new Map([...drafts].filter(([id]) => alive.has(id))))
 
-    const [leaving, setLeaving] = useUnsavedGuard(drafts.size > 0)
+    const preparing = useCampaignChapters(campaign.id, active)
+    const chapterActions = useChapterActions(campaign.id)
+    const [parts, setParts] = useState<ReadonlyMap<string, PartDraft>>(new Map())
+    const setPart = useCallback(
+        (id: string, next: PartDraft | null) =>
+            setParts((before) => {
+                const map = new Map(before)
+                if (next) map.set(id, next)
+                else map.delete(id)
+                return map
+            }),
+        [setParts],
+    )
+    const [picking, setPicking] = useState<ReadonlySet<string> | null>(null)
+    const [setup, setSetup] = useState<{ ids: readonly string[]; before?: ChapterDto["config"] } | null>(null)
+    const [growth, setGrowth] = useState<TimelineChapters["growth"]>(null)
+    /** Capítulo que acabou de ser aplicado e onde estava cada item antes disso. */
+    const [applied, setApplied] = useState<{ chapterId: string; before: ReadonlyMap<string, string | null> } | null>(null)
+    if (applied) {
+        setApplied(null)
+        setGrowth({ chapterId: applied.chapterId, order: new Map([...grownIn(model.tree, applied.chapterId, applied.before)].map((id, i) => [id, i])) })
+    }
+    useEffect(() => {
+        if (!growth) return
+        // Depois disso, voltar a um trecho do mapa não repete a entrada.
+        const timer = setTimeout(() => setGrowth(null), GROWTH_MS)
+        return () => clearTimeout(timer)
+    }, [growth])
+    const list = preparing.data
+    const review = viewing === null ? location.prep : null
+    const openReview = useCallback((id: string) => go({ prep: id, tab: null, proposal: null }), [go])
+    const leaveReview = (item: string) => {
+        setFocus({ id: item, on: "heading" })
+        go({ prep: null, tab: null, proposal: null, item })
+    }
+    const startPicking = () => {
+        open(null)
+        setPicking(new Set())
+    }
+    const chapters = useMemo<TimelineChapters | null>(() => {
+        if (viewing !== null || !list) return null
+        const runs = new Map(list.runs.map((run) => [run.chapterId, run]))
+        return {
+            runs,
+            editable: editable && list.canEdit,
+            prepare: (ids) => setSetup({ ids }),
+            review: openReview,
+            picking,
+            pick: (id) => {
+                const chapter = chapterOf(model.tree, id)
+                if (!chapter || !picking) return
+                const next = new Set(picking)
+                if (next.delete(chapter.id)) return setPicking(next)
+                if (!canPrepare(chapter)) return void toast.info(`“${chapter.title}” já aconteceu e não pode ser preparado.`)
+                if (runs.get(chapter.id)?.state === "running") return void toast.info(`“${chapter.title}” já está sendo preparado.`)
+                if (next.size >= CHAPTER_LIMITS.batch) return void toast.info(`Prepare até ${CHAPTER_LIMITS.batch} capítulos por vez.`)
+                setPicking(next.add(chapter.id))
+            },
+            growth,
+            target: list.pacing?.minutes ?? null,
+        }
+    }, [viewing, list, editable, openReview, picking, model.tree, growth, setSetup, setPicking])
+
+    const [leaving, setLeaving] = useUnsavedGuard(drafts.size > 0 || parts.size > 0)
 
     const panel = node && (
         <PlanItemPanel
@@ -231,129 +306,179 @@ function Timeline({ campaign, navigation, data, plan }: { campaign: Campaign; na
     return (
         <TimelineModelProvider value={model}>
             <TimelineActionsProvider value={actions}>
-                <div ref={ref}>
-                    <div ref={root} className="space-y-3">
-                        <TimelineToolbar mode={mode} entity={location.entity} saving={saving} refreshing={query.isFetching && !saving} onMode={(view) => go({ view })} onEntity={(entity) => go({ entity })} />
-                        {query.isError && (
-                            <div role="alert" className="flex flex-wrap items-center gap-3 rounded-xl border border-amber-400/25 bg-amber-500/10 px-3 py-2 text-sm text-amber-100">
-                                <span className="mr-auto">Não foi possível atualizar o plano. O que está na tela pode estar desatualizado.</span>
-                                <Button size="sm" variant="ghost" onClick={() => void query.refetch()} disabled={query.isFetching}>
-                                    Tentar de novo
-                                </Button>
-                            </div>
-                        )}
-                        {campaign.status !== "active" && (
-                            <p role="status" className="rounded-xl border border-white/10 bg-white/[0.03] px-3 py-2 text-sm text-white/70">
-                                Campanha arquivada: a linha do tempo está disponível só para consulta.
-                            </p>
-                        )}
-                        {viewing !== null && (
-                            <div role="status" data-testid="timeline-version" className="flex flex-wrap items-center gap-2 rounded-xl border border-primary/40 bg-primary/10 px-3 py-2 text-sm text-white">
-                                <Eye className="size-4 shrink-0 text-primary" aria-hidden />
-                                <span className="mr-auto min-w-0">{old ? `Vendo “${versionTitle(old)}”, de ${versionDate(old.createdAt)}. Só leitura.` : version.isError ? "Não foi possível abrir a versão." : "Abrindo a versão…"}</span>
-                                {version.isError && (
-                                    <Button size="sm" variant="ghost" onClick={() => void version.refetch()} disabled={version.isFetching}>
-                                        Tentar de novo
-                                    </Button>
-                                )}
-                                {old && data.canEdit && campaign.status === "active" && (
-                                    <Button size="sm" variant="outline" onClick={() => setRestoring(true)}>
-                                        Restaurar
-                                    </Button>
-                                )}
-                                <Button size="sm" onClick={() => setViewing(null)}>
-                                    Voltar ao plano atual
-                                </Button>
-                            </div>
-                        )}
-                        {viewing !== null && !old ? (
-                            !version.isError && <TimelineSkeleton />
+                <TimelineChaptersProvider value={chapters}>
+                    <div ref={ref}>
+                        {review && list ? (
+                            <ChapterReview
+                                key={review}
+                                campaign={campaign}
+                                navigation={navigation}
+                                chapterId={review}
+                                chapters={list}
+                                actions={chapterActions}
+                                drafts={parts}
+                                setDraft={setPart}
+                                onLeave={leaveReview}
+                                // `data` é o plano de quando o mestre confirmou: é com ele que se vê o que é novo.
+                                onApplied={() => {
+                                    setApplied({ chapterId: review, before: new Map(data.nodes.map((item) => [item.id, item.parentId])) })
+                                    leaveReview(review)
+                                }}
+                                onPrepare={(before) => setSetup({ ids: [review], before })}
+                            />
+                        ) : review && !preparing.isError ? (
+                            <TimelineSkeleton />
                         ) : (
-                            <>
-                                <StoryPanel />
-                                <LooseFacts />
-                                <PreparationState
-                                    status={empty ? "empty" : "ready"}
-                                    loading={null}
-                                    empty={{
-                                        icon: Route,
-                                        title: "A história ainda não tem um plano.",
-                                        description: editable ? "Comece por um capítulo e coloque dentro dele sessões, cenas e marcos. Só você vê o que está aqui." : "Nenhum capítulo foi planejado.",
-                                        action: editable ? { label: "Criar primeiro capítulo", onClick: () => actions.add("chapter", null) } : undefined,
-                                        secondaryAction: editable ? { label: "Estruturar com IA", onClick: () => go({ area: "estruturar" }) } : undefined,
-                                    }}
-                                >
-                                    {mode !== "lista" ? (
-                                        <div className="space-y-3">
-                                            {mode === "mapa" ? (
-                                                <TimelineCanvas key={viewing ?? "atual"} selected={selected} start={start} right={wide && panel ? PANEL : 0} className={surface}>
-                                                    {wide && panel}
-                                                </TimelineCanvas>
-                                            ) : (
-                                                <TimelineLine key={viewing ?? "atual"} ref={line} selected={selected} right={wide && panel ? PANEL : 0} memory={cameras} memoryKey={String(viewing ?? "atual")} className={surface}>
-                                                    {wide && panel}
-                                                </TimelineLine>
-                                            )}
-                                            {!wide && panel}
-                                            <TimelineLegend line={mode === "linha"} />
-                                        </div>
-                                    ) : wide ? (
-                                        <div className={cn("grid items-start gap-3", panel && "grid-cols-[minmax(0,1fr)_24rem]")}>
-                                            <TimelineList selected={selected} />
-                                            {panel}
-                                        </div>
-                                    ) : (
-                                        <>
-                                            <div hidden={Boolean(panel)}>
-                                                <TimelineList selected={selected} />
+                            <div ref={root} className="space-y-3">
+                                <TimelineToolbar mode={mode} entity={location.entity} saving={saving} refreshing={query.isFetching && !saving} onMode={(view) => go({ view })} onEntity={(entity) => go({ entity })} onPick={startPicking} />
+                                <PickBar onCancel={() => setPicking(null)} />
+                                {query.isError && (
+                                    <div role="alert" className="flex flex-wrap items-center gap-3 rounded-xl border border-amber-400/25 bg-amber-500/10 px-3 py-2 text-sm text-amber-100">
+                                        <span className="mr-auto">Não foi possível atualizar o plano. O que está na tela pode estar desatualizado.</span>
+                                        <Button size="sm" variant="ghost" onClick={() => void query.refetch()} disabled={query.isFetching}>
+                                            Tentar de novo
+                                        </Button>
+                                    </div>
+                                )}
+                                {campaign.status !== "active" && (
+                                    <p role="status" className="rounded-xl border border-white/10 bg-white/[0.03] px-3 py-2 text-sm text-white/70">
+                                        Campanha arquivada: a linha do tempo está disponível só para consulta.
+                                    </p>
+                                )}
+                                {viewing !== null && (
+                                    <div role="status" data-testid="timeline-version" className="flex flex-wrap items-center gap-2 rounded-xl border border-primary/40 bg-primary/10 px-3 py-2 text-sm text-white">
+                                        <Eye className="size-4 shrink-0 text-primary" aria-hidden />
+                                        <span className="mr-auto min-w-0">{old ? `Vendo “${versionTitle(old)}”, de ${versionDate(old.createdAt)}. Só leitura.` : version.isError ? "Não foi possível abrir a versão." : "Abrindo a versão…"}</span>
+                                        {version.isError && (
+                                            <Button size="sm" variant="ghost" onClick={() => void version.refetch()} disabled={version.isFetching}>
+                                                Tentar de novo
+                                            </Button>
+                                        )}
+                                        {old && data.canEdit && campaign.status === "active" && (
+                                            <Button size="sm" variant="outline" onClick={() => setRestoring(true)}>
+                                                Restaurar
+                                            </Button>
+                                        )}
+                                        <Button size="sm" onClick={() => setViewing(null)}>
+                                            Voltar ao plano atual
+                                        </Button>
+                                    </div>
+                                )}
+                                {viewing !== null && !old ? (
+                                    !version.isError && <TimelineSkeleton />
+                                ) : (
+                                    <>
+                                        {preparing.isError && viewing === null && (
+                                            <div role="alert" className="flex flex-wrap items-center gap-3 rounded-xl border border-amber-400/25 bg-amber-500/10 px-3 py-2 text-sm text-amber-100">
+                                                <span className="mr-auto">Não foi possível carregar a preparação dos capítulos.</span>
+                                                <Button size="sm" variant="ghost" onClick={() => void preparing.refetch()} disabled={preparing.isFetching}>
+                                                    Tentar de novo
+                                                </Button>
                                             </div>
-                                            {panel}
-                                        </>
-                                    )}
-                                </PreparationState>
-                            </>
+                                        )}
+                                        {list && viewing === null && <ChapterRuns available={list.ai.available} editable={editable && list.canEdit} actions={chapterActions} onReview={openReview} />}
+                                        <StoryPanel />
+                                        <LooseFacts />
+                                        <PreparationState
+                                            status={empty ? "empty" : "ready"}
+                                            loading={null}
+                                            empty={{
+                                                icon: Route,
+                                                title: "A história ainda não tem um plano.",
+                                                description: editable ? "Comece por um capítulo e coloque dentro dele sessões, cenas e marcos. Só você vê o que está aqui." : "Nenhum capítulo foi planejado.",
+                                                action: editable ? { label: "Criar primeiro capítulo", onClick: () => actions.add("chapter", null) } : undefined,
+                                                secondaryAction: editable ? { label: "Estruturar com IA", onClick: () => go({ area: "estruturar" }) } : undefined,
+                                            }}
+                                        >
+                                            {mode !== "lista" ? (
+                                                <div className="space-y-3">
+                                                    {mode === "mapa" ? (
+                                                        <TimelineCanvas key={viewing ?? "atual"} selected={selected} start={start} right={wide && panel ? PANEL : 0} className={surface}>
+                                                            {wide && panel}
+                                                        </TimelineCanvas>
+                                                    ) : (
+                                                        <TimelineLine key={viewing ?? "atual"} ref={line} selected={selected} right={wide && panel ? PANEL : 0} memory={cameras} memoryKey={String(viewing ?? "atual")} className={surface}>
+                                                            {wide && panel}
+                                                        </TimelineLine>
+                                                    )}
+                                                    {!wide && panel}
+                                                    <TimelineLegend line={mode === "linha"} />
+                                                </div>
+                                            ) : wide ? (
+                                                <div className={cn("grid items-start gap-3", panel && "grid-cols-[minmax(0,1fr)_24rem]")}>
+                                                    <TimelineList selected={selected} />
+                                                    {panel}
+                                                </div>
+                                            ) : (
+                                                <>
+                                                    <div hidden={Boolean(panel)}>
+                                                        <TimelineList selected={selected} />
+                                                    </div>
+                                                    {panel}
+                                                </>
+                                            )}
+                                        </PreparationState>
+                                    </>
+                                )}
+                            </div>
                         )}
                     </div>
-                </div>
-                {menu && <PlanItemMenu key={`${menu.id}:${menu.x}:${menu.y}`} state={menu} onClose={() => setMenu(null)} />}
-                {editable && target && dialog?.type === "move" && <MoveDialog node={target} onClose={() => ask(null)} />}
-                {editable && target && dialog?.type === "connect" && <ConnectDialog node={target} onClose={() => ask(null)} />}
-                {editable && target && dialog?.type === "split" && <SplitChapterDialog node={target} onClose={() => ask(null)} />}
-                {editable && target && dialog?.type === "remove" && <RemoveDialog node={target} onClose={() => ask(null)} />}
-                {editable && dialog?.type === "fact" && <FactDialog entryId={dialog.entryId} onClose={() => ask(null)} />}
-                {editable && dialog?.type === "arcs" && <ArcsDialog onClose={() => ask(null)} />}
-                {editable && dialog?.type === "story" && <StoryDialog onClose={() => ask(null)} />}
-                {dialog?.type === "versions" && (
-                    <VersionsDialog
-                        actions={versions}
-                        onClose={() => ask(null)}
-                        onView={(number) => {
-                            ask(null)
-                            setViewing(number)
+                    {setup && list && (
+                        <ChapterSetup
+                            campaignId={campaign.id}
+                            ids={setup.ids}
+                            chapters={list}
+                            actions={chapterActions}
+                            freedom={setup.before?.freedom}
+                            guidance={setup.before?.guidance}
+                            onClose={() => setSetup(null)}
+                            onStarted={() => {
+                                setSetup(null)
+                                setPicking(null)
+                            }}
+                        />
+                    )}
+                    {menu && <PlanItemMenu key={`${menu.id}:${menu.x}:${menu.y}`} state={menu} onClose={() => setMenu(null)} />}
+                    {editable && target && dialog?.type === "move" && <MoveDialog node={target} onClose={() => ask(null)} />}
+                    {editable && target && dialog?.type === "connect" && <ConnectDialog node={target} onClose={() => ask(null)} />}
+                    {editable && target && dialog?.type === "split" && <SplitChapterDialog node={target} onClose={() => ask(null)} />}
+                    {editable && target && dialog?.type === "remove" && <RemoveDialog node={target} onClose={() => ask(null)} />}
+                    {editable && dialog?.type === "fact" && <FactDialog entryId={dialog.entryId} onClose={() => ask(null)} />}
+                    {editable && dialog?.type === "arcs" && <ArcsDialog onClose={() => ask(null)} />}
+                    {editable && dialog?.type === "story" && <StoryDialog onClose={() => ask(null)} />}
+                    {dialog?.type === "versions" && (
+                        <VersionsDialog
+                            actions={versions}
+                            onClose={() => ask(null)}
+                            onView={(number) => {
+                                ask(null)
+                                setViewing(number)
+                            }}
+                        />
+                    )}
+                    {restoring && old && (
+                        <RestoreDialog
+                            version={old}
+                            pending={versions.restore.isPending}
+                            onClose={() => setRestoring(false)}
+                            onConfirm={() => versions.restore.mutate(old.version, { onSuccess: () => setViewing(null), onSettled: () => setRestoring(false) })}
+                        />
+                    )}
+                    <ConfirmDialog
+                        open={leaving !== null}
+                        onOpenChange={(next) => !next && setLeaving(null)}
+                        title="Descartar alterações não salvas?"
+                        description="Há textos da linha do tempo ou da preparação de um capítulo que ainda não foram salvos. Se fechar agora, eles serão perdidos."
+                        confirmLabel="Descartar e fechar"
+                        variant="destructive"
+                        onConfirm={() => {
+                            setDrafts(new Map())
+                            setParts(new Map())
+                            setLeaving(null)
+                            leaving?.()
                         }}
                     />
-                )}
-                {restoring && old && (
-                    <RestoreDialog
-                        version={old}
-                        pending={versions.restore.isPending}
-                        onClose={() => setRestoring(false)}
-                        onConfirm={() => versions.restore.mutate(old.version, { onSuccess: () => setViewing(null), onSettled: () => setRestoring(false) })}
-                    />
-                )}
-                <ConfirmDialog
-                    open={leaving !== null}
-                    onOpenChange={(next) => !next && setLeaving(null)}
-                    title="Descartar alterações não salvas?"
-                    description="Há textos da linha do tempo que ainda não foram salvos. Se fechar agora, eles serão perdidos."
-                    confirmLabel="Descartar e fechar"
-                    variant="destructive"
-                    onConfirm={() => {
-                        setDrafts(new Map())
-                        setLeaving(null)
-                        leaving?.()
-                    }}
-                />
+                </TimelineChaptersProvider>
             </TimelineActionsProvider>
         </TimelineModelProvider>
     )

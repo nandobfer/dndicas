@@ -2,7 +2,7 @@ import type { ClientSession } from "mongoose"
 import { recordAudit } from "@/lib/db"
 import { DomainError } from "@/lib/api/route"
 import { CampaignPlans, type CampaignPlanDoc } from "../../models/plan"
-import { applyPlan, completePlan, EMPTY_PLAN, PlanError } from "../../plan/commands"
+import { applyEdit, completePlan, EMPTY_PLAN, PlanError } from "../../plan/commands"
 import { PLAN_LIMITS } from "../../plan/constants"
 import { planIssues } from "../../plan/reachability"
 import type { PlanCommand } from "../../plan/schema"
@@ -57,7 +57,7 @@ const marks = (command: PlanCommand) => (command.type === "set-current" && comma
 
 const applied = (content: PlanContent, commands: PlanCommand[]) => {
     try {
-        return applyPlan(content, commands)
+        return applyEdit(content, commands)
     } catch (error) {
         if (error instanceof PlanError) throw new DomainError(400, error.message, error.code)
         throw error
