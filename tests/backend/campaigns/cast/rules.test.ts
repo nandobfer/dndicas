@@ -35,9 +35,14 @@ describe("quem o roteiro cita", () => {
     })
     it("acompanha a linha reescrita e o registro ligado depois, sem trocar de participante", () => {
         const place = { blockId: "b1", rowId: null, sceneId: "s1", kind: "npc" as const }
-        const members = [{ id: "m1", key: "name:mira", name: "Mira", places: [place] }, { id: "m2", key: "row:r1", name: "Goblin", places: [{ ...place, blockId: "b2", rowId: "r1", kind: "encounter" as const }] }]
+        const members = [{ id: "m1", key: "name:mira", name: "Mira", entryId: null, places: [place] }, { id: "m2", key: "row:r1", name: "Goblin", entryId: null, places: [{ ...place, blockId: "b2", rowId: "r1", kind: "encounter" as const }] }]
         const pairs = pairSeeds(seedsOf([npc("b1", "Mira", "e1"), fight("b2", [{ id: "r9", name: "Goblin", count: 2 }, { id: "r8", name: "Lobo" }])]), members)
         expect(pairs.map(({ seed: row, member }) => [row.name, member?.id ?? null])).toEqual([["Mira", "m1"], ["Goblin", "m2"], ["Lobo", null]])
+    })
+    it("a linha ligada a outro registro não herda a escolha de quem estava nela", () => {
+        const member = { id: "m1", key: "row:r1", name: "Tobias", entryId: "e1", places: [{ blockId: "b1", rowId: "r1", kind: "encounter" as const, sceneId: "s1" }] }
+        const paired = (entry: string) => pairSeeds(seedsOf([fight("b1", [{ id: "r1", name: "Tobias", ref: { type: "entry", id: entry } }])]), [member])[0]!.member?.id ?? null
+        expect([paired("e1"), paired("e2")]).toEqual(["m1", null])
     })
 })
 

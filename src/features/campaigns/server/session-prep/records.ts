@@ -93,9 +93,10 @@ export async function createRecords(master: Master, sessionId: string, { items }
 /**
  * Dá um registro a quem o elenco prepara (DND-135), na transação do roteiro: o escolhido pelo mestre ou um novo, "Só mestre", e o
  * roteiro passa a apontar para ele só em `places`, onde o elenco já sabe que é esta pessoa: outra linha com o mesmo nome pode ser um
- * homônimo. `subject`: a ficha que a pessoa já tem na mesa.
+ * homônimo. `ref`: o vínculo que ela tinha no roteiro; quem já aponta para outro lugar fica como está. `subject`: a ficha que a
+ * pessoa já tem na mesa.
  */
-export async function bindRecord({ viewer, session }: Editing, blocks: PrepBlock[], places: readonly { blockId: string; rowId: string | null }[], { entryId, subject, operation }: { entryId: string | null; subject: { kind: "npc"; id: string } | null; operation: string }) {
+export async function bindRecord({ viewer, session }: Editing, blocks: PrepBlock[], places: readonly { blockId: string; rowId: string | null }[], { entryId, ref, subject, operation }: { entryId: string | null; ref: PrepRef | null; subject: { kind: "npc"; id: string } | null; operation: string }) {
     const place = places[0]
     const block = blocks.find((row) => row.id === place?.blockId && !row.removed)
     if (!place || !block) throw blockMissing()
@@ -103,7 +104,6 @@ export async function bindRecord({ viewer, session }: Editing, blocks: PrepBlock
     const catalog = wanted.ref?.type === "catalog" && wanted.ref.kind === "monster" ? { kind: wanted.ref.kind, id: wanted.ref.id } : null
     const id = entryId ?? (await createEntryIn(viewer, session, operation, journalEntryInputSchema.parse({ kind: "npc", title: wanted.name.slice(0, J.title), subject, catalog, ...wanted.fill }))).id
     const at = new Set(places.map(({ blockId, rowId }) => `${blockId}:${rowId ?? ""}`))
-    // A linha reescrita em outra janela enquanto isso já pode ser de outra pessoa.
-    const still = (other: Mention) => sameName(other, wanted) || Boolean(other.ref && other.ref.id === wanted.ref?.id)
-    return { entryId: id, created: !entryId, blocks: blocks.map((row) => ({ ...row, content: linkedTo(row.content, "npc", id, (other) => at.has(`${row.id}:${other.id ?? ""}`) && still(other)) })) }
+    const free = (other: Mention) => !other.ref || other.ref.id === ref?.id
+    return { entryId: id, created: !entryId, blocks: blocks.map((row) => ({ ...row, content: linkedTo(row.content, "npc", id, (other) => at.has(`${row.id}:${other.id ?? ""}`) && free(other)) })) }
 }

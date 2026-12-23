@@ -45,6 +45,15 @@ export function seedsOf(blocks: readonly ScriptBlock[]): CastSeed[] {
     return [...out.values()].filter((seed) => seed.name || seed.ref)
 }
 
+const placeKey = (place: Pick<CastPlace, "blockId" | "rowId">) => `${place.blockId}:${place.rowId ?? ""}`
+
+/** O roteiro de agora ainda diz de quem o elenco guardou o mesmo que ele mostrou ao mestre: nome, vínculo e todos os lugares. */
+export function sameSeed(seen: Pick<CastSeed, "name" | "ref" | "places">, now: CastSeed | undefined): boolean {
+    if (!now || nameKey(now.name) !== nameKey(seen.name) || now.ref?.id !== seen.ref?.id) return false
+    const places = new Set(now.places.map(placeKey))
+    return seen.places.every((place) => places.has(placeKey(place)))
+}
+
 export interface CastRecord extends Pick<WikiRecord, "id" | "names"> {
     /** Nulo: a ficha existe na mesa sem registro no mundo. */
     entryId: string | null
@@ -107,8 +116,11 @@ export function matchSeed(seed: Pick<CastSeed, "name" | "ref" | "count" | "perso
 }
 const settle = (entryId: string | null, creature: ReturnType<typeof creatureOf>): Match => ({ entryId, choice: creature.choice, doubt: creature.choice ? null : { entries: [], creatures: creature.options } })
 
-/** Casa o roteiro de agora com o que já estava guardado: pela chave, pelo lugar e, se a linha foi reescrita, pelo nome no mesmo trecho. */
-export function pairSeeds<M extends { id: string; key: string; name: string; places: readonly CastPlace[] }>(seeds: readonly CastSeed[], members: readonly M[]): { seed: CastSeed; member: M | null }[] {
+/**
+ * Casa o roteiro de agora com o que já estava guardado: pela chave, pelo lugar e, se a linha foi reescrita, pelo nome no mesmo trecho.
+ * O lugar que o mestre ligou a outro registro é de outra pessoa, mesmo com o nome igual.
+ */
+export function pairSeeds<M extends { id: string; key: string; name: string; entryId: string | null; places: readonly CastPlace[] }>(seeds: readonly CastSeed[], members: readonly M[]): { seed: CastSeed; member: M | null }[] {
     const free = new Map(members.map((member) => [member.id, member]))
     const found = new Map<string, M>()
     const take = (seed: CastSeed, test: (member: M) => boolean) => {
@@ -118,15 +130,15 @@ export function pairSeeds<M extends { id: string; key: string; name: string; pla
         free.delete(member.id)
         found.set(seed.key, member)
     }
-    const at = (place: CastPlace) => `${place.blockId}:${place.rowId ?? ""}`
+    const another = (seed: CastSeed, member: M) => seed.ref?.type === "entry" && member.entryId !== null && member.entryId !== seed.ref.id
     for (const seed of seeds) take(seed, (member) => member.key === seed.key)
     for (const seed of seeds) {
-        const places = new Set(seed.places.map(at))
-        take(seed, (member) => member.places.some((place) => places.has(at(place))) && nameKey(member.name) === nameKey(seed.name))
+        const places = new Set(seed.places.map(placeKey))
+        take(seed, (member) => !another(seed, member) && member.places.some((place) => places.has(placeKey(place))) && nameKey(member.name) === nameKey(seed.name))
     }
     for (const seed of seeds) {
         const blocks = new Set(seed.places.map((place) => place.blockId))
-        take(seed, (member) => nameKey(member.name) === nameKey(seed.name) && member.places.some((place) => blocks.has(place.blockId)))
+        take(seed, (member) => !another(seed, member) && nameKey(member.name) === nameKey(seed.name) && member.places.some((place) => blocks.has(place.blockId)))
     }
     return seeds.map((seed) => ({ seed, member: found.get(seed.key) ?? null }))
 }

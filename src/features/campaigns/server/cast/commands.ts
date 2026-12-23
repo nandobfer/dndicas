@@ -3,7 +3,7 @@ import type { ClientSession } from "mongoose"
 import { loadCampaignStructurer, structurerAvailability } from "@/features/ai/server/campaign-structurer"
 import { DomainError } from "@/lib/api/route"
 import { recordAudit } from "@/lib/db"
-import { fitSlots, isIntact, matchSeed } from "../../cast/match"
+import { fitSlots, isIntact, matchSeed, sameSeed, seedsOf } from "../../cast/match"
 import type { CastPrepareInput, CastUpdateInput } from "../../cast/schema"
 import { CAST_LIMITS, type PrepareImages } from "../../cast/constants"
 import type { CastSlot } from "../../cast/types"
@@ -31,6 +31,7 @@ import { wakeCast } from "./wake"
 /** Decisões do mestre sobre o elenco (DND-135). Cada uma leva a revisão que ele viu. */
 
 const conflict = () => new DomainError(409, "O elenco mudou em outra janela. Confira como ele está agora e tente de novo.", "REVISION_CONFLICT")
+const rewritten = () => new DomainError(409, "O roteiro mudou em outra janela. Confira quem é quem no elenco e prepare de novo.", "REVISION_CONFLICT")
 const missing = () => new DomainError(404, "Este participante não está mais no roteiro.", "NOT_FOUND")
 const working = () => new DomainError(409, "Este participante está sendo preparado. Espere terminar ou pare antes de mudar.", "CAST_RUNNING")
 const wrong = (message: string) => new DomainError(400, message, "INVALID_REFERENCE")
@@ -123,6 +124,9 @@ export async function prepareCast(master: Master, sessionId: string, { items, im
         await CampaignModel.updateOne({ _id: master.campaignId }, { $inc: { revision: 1 } }, { session: editing.session, timestamps: false })
         let world = { ...stock, records: await castRecords(master.campaignId, editing.session) }
         let blocks = editing.blocks
+        // O mestre escolheu olhando o roteiro de antes: se um lugar já é de outra pessoa, a edição do roteiro vence.
+        const seeds = new Map(seedsOf(blocks).map((seed) => [seed.key, seed]))
+        if (wanted.some(({ doc }) => !sameSeed(doc, seeds.get(doc.key)))) throw rewritten()
         let stored = 0
         for (const { doc: seen } of wanted) {
             const person = recognize(seen, world)
@@ -139,7 +143,7 @@ export async function prepareCast(master: Master, sessionId: string, { items, im
             const next = queued(doc, plan)
             if (plan.record) {
                 const subject = doc.sheet.choice?.kind === "linked" ? { kind: "npc" as const, id: doc.sheet.choice.npcId } : ownSheets(doc) ? { kind: "npc" as const, id: doc.slots.find((slot) => slot.npcId)!.npcId! } : null
-                const bound = await bindRecord(editing, blocks, doc.places, { entryId: doc.entryId, subject, operation: `cast:${doc._id}:${doc.revision}` })
+                const bound = await bindRecord(editing, blocks, doc.places, { entryId: doc.entryId, ref: doc.ref, subject, operation: `cast:${doc._id}:${doc.revision}` })
                 if (bound.created) created.push(bound.entryId)
                 else if (subject) {
                     const change = await linkRecord(editing.viewer, bound.entryId, subject, null, editing.session)

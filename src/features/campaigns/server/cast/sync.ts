@@ -174,6 +174,8 @@ export function settleMember(before: CastMemberDoc, stock: CastStock): CastMembe
 
 function follow(before: CastMemberDoc, seed: CastSeed, sessionId: string, order: number, active: ReadonlySet<string>, stock: CastStock): CastMemberDoc | null {
     const doc = structuredClone({ ...before, sessionId, key: seed.key, name: seed.name, ref: seed.ref, person: seed.person, among: seed.among, places: seed.places, scripted: seed.count, order, listed: true })
+    // Ligado no roteiro depois da escolha: a pessoa é aquele registro, e não um novo com o mesmo nome.
+    if (seed.ref?.type === "entry" && doc.entryId === null && seed.ref.id !== before.ref?.id) Object.assign(doc, { entryId: seed.ref.id, other: false })
     // A ficha removida pelo mestre não volta sozinha; a ligada que sumiu volta a ser uma pergunta.
     if (doc.sheet.choice?.kind === "linked" && !active.has(doc.sheet.choice.npcId)) Object.assign(doc, { chosen: false, slots: [], sheet: { ...doc.sheet, choice: null, state: "idle", failure: null } })
     doc.slots = doc.slots.map((slot) => (slot.npcId && !active.has(slot.npcId) ? { ...slot, npcId: null, state: "gone" as const, pictured: null } : slot))
@@ -206,7 +208,7 @@ export async function syncCast(master: Master, sessionId: string): Promise<{ mem
     for (const record of stock.records) if (record.npcId) active.add(record.npcId)
     const kept = new Map(before.map((doc) => [doc._id, doc]))
     const next: CastMemberDoc[] = []
-    pairSeeds(seeds, before.map((doc) => ({ id: doc._id, key: doc.key, name: doc.name, places: doc.places }))).forEach(({ seed, member }, order) => {
+    pairSeeds(seeds, before.map((doc) => ({ id: doc._id, key: doc.key, name: doc.name, entryId: doc.entryId, places: doc.places }))).forEach(({ seed, member }, order) => {
         const old = member && kept.get(member.id)
         // Em preparo, o participante só acompanha o roteiro quando terminar.
         const doc = old?.busy ? old : follow(old ?? fresh(campaignId, master.userId, sessionId, seed), seed, sessionId, order, active, stock)

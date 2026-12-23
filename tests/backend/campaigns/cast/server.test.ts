@@ -347,6 +347,68 @@ describe("escolhas do mestre", () => {
         const refs = blocks.flatMap(({ content }) => (content.kind === "npc" ? [content.ref] : content.kind === "encounter" ? content.participants.map((row) => row.ref) : []))
         expect(refs).toEqual(Array(3).fill({ type: "entry", id: mira.entry!.id }))
     })
+    describe("o roteiro ligado a outra pessoa em outra aba, antes de preparar", () => {
+        const tobias = { ...emptyBlock("npc", "Tobias"), attitude: "Calado." } as PrepContent
+        const row = async (blockId: string) => (((await read(script(ONE))) as SessionPrepDto).blocks.find((block) => block.id === blockId)!)
+        const refOf = async (blockId: string) => {
+            const { content } = await row(blockId)
+            return content.kind === "npc" ? content.ref : (content as Extract<PrepContent, { kind: "encounter" }>).participants[0]!.ref
+        }
+        const linkRow = async (blockId: string, ref: unknown) => {
+            const { content, revision } = await row(blockId)
+            const fightNow = content as Extract<PrepContent, { kind: "encounter" }>
+            await read(script(`${ONE}/blocks/${blockId}`, "POST", { type: "edit", content: { ...fightNow, participants: [{ ...fightNow.participants[0]!, ref }] } }, { rev: revision }))
+        }
+        const at = (dto: CastDto, blockId: string) => dto.members.find((member) => member.places.some((place) => place.blockId === blockId))!
+        const pair = async () => [await addEntry({ title: "Tobias" }), await addEntry({ title: "Tobias" })].map(({ id }) => id) as [string, string]
+
+        it("recusa o preparo sem gravar nada, e depois cada lugar fica com a sua pessoa", async () => {
+            const [a, b] = await pair()
+            const [own, line] = [await write("Portão", tobias), await write("Fosso", fight(1, "Tobias"))]
+            const chosen = at(await on(at(await load(), own), "update", { entry: a }), own)
+            expect(chosen.places).toHaveLength(2)
+            await linkRow(line, { type: "entry", id: b })
+            expect(await prepare([chosen], "none", 409)).toMatchObject({ code: "REVISION_CONFLICT" })
+            expect([await refOf(own), await refOf(line)]).toEqual([null, { type: "entry", id: b }])
+            expect(await sheets()).toHaveLength(0)
+            const now = await load()
+            expect([at(now, own).entry?.id, at(now, line).entry?.id]).toEqual([a, b])
+            const done = await run(now.members)
+            expect([await refOf(own), await refOf(line)]).toEqual([a, b].map((id) => ({ type: "entry", id })))
+            expect(new Set([own, line].map((id) => at(done, id).sheets[0]!.npcId)).size).toBe(2)
+        })
+        it("a escolha antiga não volta a valer na linha que o mestre ligou a outro registro", async () => {
+            const [a, b] = await pair()
+            const line = await write("Fosso", fight(1, "Tobias"))
+            const [first] = (await load()).members
+            const chosen = at(await on(first!, "update", { entry: a, keep: true }), line)
+            await linkRow(line, { type: "entry", id: b })
+            await prepare([chosen], "none", 409)
+            const done = await run((await load()).members)
+            expect(at(done, line).entry?.id).toBe(b)
+            expect(await refOf(line)).toEqual({ type: "entry", id: b })
+        })
+        it("quem o mestre disse não ser ninguém do mundo passa a ser o registro que ele ligou no roteiro", async () => {
+            const [, b] = await pair()
+            const line = await write("Fosso", fight(1, "Tobias"))
+            const [first] = (await load()).members
+            await on(first!, "update", { entry: null, keep: true })
+            await linkRow(line, { type: "entry", id: b })
+            const before = await JournalEntries.countDocuments({ campaignId: world.id })
+            const done = await run((await load()).members)
+            expect(at(done, line).entry?.id).toBe(b)
+            expect(await refOf(line)).toEqual({ type: "entry", id: b })
+            expect(await JournalEntries.countDocuments({ campaignId: world.id })).toBe(before)
+        })
+        it("mudar outra coisa do roteiro não atrapalha o preparo", async () => {
+            const line = await write("Fosso", fight(1, "Tobias"))
+            const own = await write("Portão", tobias)
+            const seen = at(await load(), own)
+            const { content, revision } = await row(line)
+            await read(script(`${ONE}/blocks/${line}`, "POST", { type: "edit", content: { ...content, title: "Cilada" } }, { rev: revision }))
+            await prepare([seen])
+        })
+    })
     it("aplica o controle às fichas já criadas", async () => {
         await catalog()
         await write("Portão", fight(2))
