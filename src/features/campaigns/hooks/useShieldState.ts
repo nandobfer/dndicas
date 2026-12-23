@@ -1,0 +1,55 @@
+"use client"
+
+import { useCallback, useEffect, useState } from "react"
+import type { WindowLayout } from "@/components/ui/glass-window-bounds"
+import { NOTE_KINDS, type NoteKind } from "../play/constants"
+
+export const SHIELD_TABS = ["resume", "scenes", "cast", "log"] as const
+export type ShieldTab = (typeof SHIELD_TABS)[number]
+/** O que o mestre está olhando. Consultar não muda nada na partida nem na mesa. */
+export interface ShieldState {
+    open: boolean
+    tab: ShieldTab
+    /** Partida ou sessão escolhida; sem as duas, a partida aberta ou a próxima sessão. */
+    playId: string | null
+    sessionId: string | null
+    sceneId: string | null
+    /** Texto do campo rápido ainda não registrado. */
+    draft: { kind: NoteKind; text: string }
+    layout?: WindowLayout
+}
+const START: ShieldState = { open: false, tab: "resume", playId: null, sessionId: null, sceneId: null, draft: { kind: "fact", text: "" } }
+
+function read(key: string): ShieldState {
+    try {
+        const { draft, ...value } = { ...START, ...(JSON.parse(sessionStorage.getItem(key) ?? "{}") as Partial<ShieldState>) }
+        const { position, maximized } = value.layout ?? {}
+        const text = (id: unknown) => (typeof id === "string" ? id : null)
+        return {
+            open: value.open === true,
+            tab: SHIELD_TABS.includes(value.tab) ? value.tab : START.tab,
+            playId: text(value.playId),
+            sessionId: text(value.sessionId),
+            sceneId: text(value.sceneId),
+            draft: NOTE_KINDS.includes(draft?.kind) && typeof draft.text === "string" ? draft : START.draft,
+            ...(Number.isFinite(position?.x) && Number.isFinite(position?.y) && typeof maximized === "boolean" ? { layout: value.layout } : {}),
+        }
+    } catch {
+        return START
+    }
+}
+
+/** Onde o mestre estava no escudo, guardado nesta aba do navegador: recarregar a página devolve a mesma cena e o mesmo rascunho. */
+export function useShieldState(userId: string, campaignId: string) {
+    const key = `campaigns:shield:${userId}:${campaignId}`
+    const [state, set] = useState(() => read(key))
+    useEffect(() => {
+        try {
+            sessionStorage.setItem(key, JSON.stringify(state))
+        } catch {
+            // Sem armazenamento, vale só enquanto a mesa estiver aberta.
+        }
+    }, [key, state])
+    return [state, useCallback((next: Partial<ShieldState>) => set((now) => ({ ...now, ...next })), [])] as const
+}
+export type SetShield = ReturnType<typeof useShieldState>[1]

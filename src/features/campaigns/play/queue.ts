@@ -1,4 +1,4 @@
-import { applyPlay } from "./rules"
+import { applyPlay, isFresh } from "./rules"
 import type { PlayCommand, PlayState } from "./types"
 
 /**
@@ -7,31 +7,49 @@ import type { PlayCommand, PlayState } from "./types"
  */
 export interface Pending {
     operation: string
+    playId: string
     at: number
     command: PlayCommand
+}
+export interface Refused extends Pending {
+    reason: string
 }
 export interface PlayQueue {
     pending: Pending[]
     /** Recusados porque o item mudou em outra janela: esperam a escolha do mestre. */
-    refused: (Pending & { reason: string })[]
+    refused: Refused[]
 }
 export const EMPTY_QUEUE: PlayQueue = { pending: [], refused: [] }
+
+function targetOf({ playId, command }: Pending): string {
+    if (command.type === "current") return `${playId}:current`
+    if (command.type === "scene") return `${playId}:scene:${command.sceneId}`
+    if (command.type === "clue") return `${playId}:clue:${command.blockId}`
+    return `${playId}:note:${command.id}`
+}
 
 export const enqueue = (queue: PlayQueue, item: Pending): PlayQueue => ({ ...queue, pending: [...queue.pending, item] })
 /** Confirmado, ou descartado pelo mestre. */
 export const settle = (queue: PlayQueue, operation: string): PlayQueue => ({ pending: queue.pending.filter((row) => row.operation !== operation), refused: queue.refused.filter((row) => row.operation !== operation) })
+/** Os comandos seguintes sobre o mesmo item partiam deste: esperam junto, para nenhum valer por coincidência de revisão. */
 export function refuse(queue: PlayQueue, operation: string, reason: string): PlayQueue {
-    const item = queue.pending.find((row) => row.operation === operation)
-    return item ? { pending: queue.pending.filter((row) => row !== item), refused: [...queue.refused, { ...item, reason }] } : queue
+    const at = queue.pending.findIndex((row) => row.operation === operation)
+    if (at < 0) return queue
+    const target = targetOf(queue.pending[at]!)
+    const goes = (row: Pending, i: number) => i >= at && targetOf(row) === target
+    return { pending: queue.pending.filter((row, i) => !goes(row, i)), refused: [...queue.refused, ...queue.pending.filter(goes).map((row) => ({ ...row, reason }))] }
 }
-/** O estado salvo com o que ainda está na fila por cima. */
-export const preview = (state: PlayState, queue: PlayQueue): PlayState => queue.pending.reduce((now, { command, at }) => applyPlay(now, command, at), state)
+/** Só o que é desta partida: a correção de uma anterior pode estar na mesma fila. */
+export const queueOf = ({ pending, refused }: PlayQueue, playId: string): PlayQueue => ({ pending: pending.filter((row) => row.playId === playId), refused: refused.filter((row) => row.playId === playId) })
+/** O estado salvo com o que ainda está na fila por cima. O que o servidor já aplicou, mas ainda não confirmou aqui, não conta duas vezes. */
+export const preview = (state: PlayState, queue: PlayQueue): PlayState => queue.pending.reduce((now, { command, at }) => (isFresh(now, command) ? applyPlay(now, command, at) : now), state)
 
+/** A fila guardada no navegador. O que não se entende é ignorado. */
 export function readQueue(raw: string | null): PlayQueue {
     if (!raw) return EMPTY_QUEUE
     try {
         const { pending, refused } = JSON.parse(raw) as PlayQueue
-        const valid = (row: Pending) => typeof row?.operation === "string" && typeof row.at === "number" && typeof row.command?.type === "string"
+        const valid = (row: Pending) => typeof row?.operation === "string" && typeof row.playId === "string" && typeof row.at === "number" && typeof row.command?.type === "string"
         return Array.isArray(pending) && Array.isArray(refused) && [...pending, ...refused].every(valid) ? { pending, refused } : EMPTY_QUEUE
     } catch {
         return EMPTY_QUEUE

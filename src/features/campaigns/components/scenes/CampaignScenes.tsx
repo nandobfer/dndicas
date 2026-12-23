@@ -8,6 +8,7 @@ import { cn } from "@/core/utils"
 import { randomId } from "@/lib/random-id"
 import { apiErrorMessage } from "@/lib/api"
 import type { Campaign } from "../../types"
+import { publishText } from "../../scenes/publish"
 import type { Scene } from "../../scenes/schema"
 import { useCampaignScenes, type Command } from "../../hooks/useCampaignScenes"
 import { SceneEditorWindow } from "./SceneEditorWindow"
@@ -45,8 +46,6 @@ export function CampaignScenes({
     const writable = campaign.status === "active"
     function request(scene: Scene, action: "delete" | "activate" | "duplicate") {
         const current = active?.id === scene.id
-        const place = placeOf(scene.id),
-            whole = place && place.floors.length > 1 ? `Todos os andares de “${place.name}” vão juntos para a mesa. ` : ""
         const label = action === "duplicate" ? "Duplicar" : action === "delete" ? "Excluir" : current ? "Publicar alterações" : "Ativar cena"
         const description =
             action === "duplicate"
@@ -55,9 +54,7 @@ export function CampaignScenes({
                   ? current
                       ? "Todos ficarão sem uma cena publicada até a próxima ativação. O mapa continuará na biblioteca."
                       : "O mapa continuará na biblioteca."
-                  : active
-                    ? `${whole}A publicação substituirá “${active.name}” na mesa de todos os participantes.`
-                    : `${whole}Esta cena ficará visível para todos os participantes.`
+                  : publishText(active, placeOf(scene.id))
         fail("")
         ask({
             cmd: { scene, action, operation: randomId(), version: list.data?.version },

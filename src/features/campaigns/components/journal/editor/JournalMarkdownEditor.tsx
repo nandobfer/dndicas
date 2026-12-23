@@ -46,6 +46,8 @@ interface Props {
     compact?: boolean
     /** Entrada dona do texto, para sugerir relações; `false` esconde o recurso. Só o mestre o vê. */
     identify?: IdentifyTarget | false
+    /** Troca o texto por fora do editor: vale a cada objeto novo, junto com `value`. */
+    replace?: { text: string } | null
 }
 
 type Loaded = ComponentType<VisualEditorProps>
@@ -54,14 +56,19 @@ type Loaded = ComponentType<VisualEditorProps>
  * Texto do diário com menções e blocos (DND-125). O editor visual vem sob demanda; se ele não carregar ou não puder
  * representar o texto sem perda, o mesmo Markdown continua editável no campo simples.
  */
-export function JournalMarkdownEditor({ campaignId, id, label, value, onChange, maxLength, mentions, images = NONE, catalogImages, onMention, entryBlocks = false, compact = false, identify }: Props) {
+export function JournalMarkdownEditor({ campaignId, id, label, value, onChange, maxLength, mentions, images = NONE, catalogImages, onMention, entryBlocks = false, compact = false, identify, replace = null }: Props) {
     const canCreate = useJournalMaster() !== null
     const [Visual, setVisual] = useState<Loaded | null>(null)
     const [plain, setPlain] = useState(false)
     const [notice, setNotice] = useState<"load" | "unfit" | null>(null)
     const [learned, setLearned] = useState<readonly JournalMentionDto[]>(NONE)
     const [pictures, setPictures] = useState<Record<string, string>>({})
-    const [incoming, setIncoming] = useState<{ text: string } | null>(null)
+    const [incoming, setIncoming] = useState(replace)
+    const [replaced, setReplaced] = useState(replace)
+    if (replaced !== replace) {
+        setReplaced(replace)
+        setIncoming(replace)
+    }
     /** Tamanho do último texto colado: um longo ganha a oferta de identificar os nomes. */
     const [pasted, setPasted] = useState(0)
     const [missing] = useState(() => (mentions ? missingIn(value, mentions) : new Set<string>()))

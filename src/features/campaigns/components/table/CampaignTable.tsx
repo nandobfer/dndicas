@@ -18,6 +18,7 @@ import { TokenWorkspace } from "../tokens/TokenWorkspace"
 import { TableContext, useTableSession } from "../../table/realtime/session"
 import { PreparationWindow } from "./PreparationWindow"
 import { MediaWindow } from "../media/MediaWindow"
+import { ShieldButton } from "../shield/ShieldButton"
 import { CampaignSound } from "../sound/SoundWindow"
 import { CampaignJournalButton } from "../journal/JournalWindow"
 import { TableCallControls } from "../call/CallControls"
@@ -148,6 +149,7 @@ export default function CampaignTable({
                         )}
                         {owner && (
                             <>
+                                {!table.lost && <ShieldButton campaign={campaign} paused={disconnected} openScript={(script) => prepare("central", { area: "sessoes", script })} />}
                                 <Button size="sm" variant="outline" onClick={() => prepare("central")} disabled={!table.data} aria-haspopup="dialog">
                                     <Compass />
                                     Preparação

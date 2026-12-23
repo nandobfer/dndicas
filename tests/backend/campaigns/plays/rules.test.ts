@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest"
-import { EMPTY_QUEUE, enqueue, preview, readQueue, refuse, settle, type Pending } from "@/features/campaigns/play/queue"
+import { EMPTY_QUEUE, enqueue, preview, queueOf, readQueue, refuse, settle, type Pending } from "@/features/campaigns/play/queue"
 import { applyPlay, emptyPlay, isFresh, nextScene, renew, revisionOf, sameScript } from "@/features/campaigns/play/rules"
 import type { PlayCommand, PlayState } from "@/features/campaigns/play/types"
 import { emptyBlock } from "@/features/campaigns/session-prep/types"
@@ -7,7 +7,7 @@ import { emptyBlock } from "@/features/campaigns/session-prep/types"
 const run = (commands: PlayCommand[], start: PlayState = emptyPlay()) => commands.reduce((state, command, i) => applyPlay(state, command, i + 1), start)
 const goTo = (sceneId: string | null, revision = 0): PlayCommand => ({ type: "current", sceneId, revision })
 const mark = (sceneId: string, value: "done" | "postponed" | "skipped" | null, revision = 0): PlayCommand => ({ type: "scene", sceneId, mark: value, revision })
-const item = (operation: string, command: PlayCommand, at = 1): Pending => ({ operation, at, command })
+const item = (operation: string, command: PlayCommand, at = 1): Pending => ({ operation, playId: "p", at, command })
 
 describe("regras da partida", () => {
     it("conduz as cenas em qualquer ordem e retoma a adiada", () => {
@@ -76,6 +76,27 @@ describe("fila do que ainda não foi salvo", () => {
         const queue = refuse(enqueue(enqueue(EMPTY_QUEUE, item("1", note)), item("2", mark("a", "done"))), "1", "Mudou")
         expect(queue).toEqual({ pending: [item("2", mark("a", "done"))], refused: [{ ...item("1", note), reason: "Mudou" }] })
         expect(settle(queue, "1").refused).toEqual([])
+    })
+
+    it("o que o servidor já aplicou não conta de novo enquanto a confirmação não chega", () => {
+        const queue = enqueue(EMPTY_QUEUE, item("1", goTo("a")))
+        const saved = run([goTo("a")])
+        expect(preview(saved, queue)).toEqual(saved)
+    })
+
+    it("os comandos seguintes do mesmo item esperam com o recusado, sem levar os outros", () => {
+        const queue = [item("1", mark("a", "done")), item("2", mark("b", "done")), item("3", mark("a", null, 1))].reduce(enqueue, EMPTY_QUEUE)
+        const next = refuse(queue, "1", "Mudou")
+        expect(next.pending.map((row) => row.operation)).toEqual(["2"])
+        expect(next.refused.map((row) => row.operation)).toEqual(["1", "3"])
+        expect(refuse(next, "sumiu", "Mudou")).toBe(next)
+    })
+
+    it("a fila guarda mais de uma partida sem misturar", () => {
+        const other = { ...item("2", mark("a", "skipped")), playId: "q" }
+        const queue = enqueue(enqueue(EMPTY_QUEUE, item("1", mark("a", "done"))), other)
+        expect(queueOf(queue, "q").pending).toEqual([other])
+        expect(refuse(queue, "1", "Mudou").pending).toEqual([other])
     })
 
     it("volta do navegador e ignora o que não entende", () => {

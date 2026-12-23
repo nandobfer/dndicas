@@ -1,4 +1,4 @@
-import { createContext, useContext, useEffect, useState, type ReactNode } from "react"
+import { createContext, useContext, useEffect, useRef, useState, type ReactNode } from "react"
 import { useQueryClient } from "@tanstack/react-query"
 import { toast } from "sonner"
 import { createPortal } from "react-dom"
@@ -10,6 +10,7 @@ import { SheetRollContext, SheetRollSuffix, SheetRoll } from "@/features/campaig
 import { SKILL_ATTRIBUTE_MAP } from "@/features/character-sheets/utils/dnd-calculations"
 import { randomId } from "@/lib/random-id"
 import type { ActorView, Choice, Linked, Change } from "../../combat/schema"
+import { onOpenCombat } from "../../combat/open-combat"
 import { abilities } from "../../combat/rolls"
 import type { Action } from "../../table/editor/commands"
 import type { Campaign } from "../../types"
@@ -70,6 +71,11 @@ export function CombatProvider({ campaign, children }: { campaign: Campaign; chi
         return () => withdraw.forEach((undo) => undo())
     }, [available, round])
     useEffect(() => () => closeDock("sheets", "fight"), [])
+    const fight = useRef(() => {})
+    useEffect(() => {
+        fight.current = () => show("fight")
+    })
+    useEffect(() => (available ? onOpenCombat(campaign.id, () => fight.current()) : undefined), [available, campaign.id])
     const current = key && view?.actors.find((a) => a.key === key),
         owner = campaign.me.role === "owner"
     const open = (a: ActorView) => {
