@@ -26,6 +26,8 @@ import { admit } from "@/features/campaigns/server/realtime/room"
 import { controller } from "@/features/hocuspocus/server/controller"
 import { Barriers } from "@/features/campaigns/models/barriers"
 import type { Graph } from "@/features/campaigns/barriers/schema"
+import { tools } from "@/features/campaigns/server/tools"
+import { Assembly, type Batch, type Fragment } from "@/features/campaigns/vision/reconciliation"
 import { Doc } from "yjs"
 import { POST as editTable } from "@/app/api/campaigns/[id]/table/commands/route"
 
@@ -36,7 +38,8 @@ vi.mock("@/lib/storage/s3", () => ({ getFileObject: vi.fn() }))
 vi.mock("@/features/auth/server/actor", () => ({ requirePermissionActor: async () => ({ id: m.actor }) }))
 vi.mock("@/features/perfix/server/access", () => ({
     roleRows: async () => [{ id: "r", ativo: true, permissoes: ["campaigns.play"] }],
-    resolveAccess: async (userId: string) => ({ userId }),
+    resolveAccess: async (userId: string) => ({ userId, realUserId: userId }),
+    requireAccess: async () => ({ userId: m.actor, realUserId: m.actor, viewAsHeader: "none" }),
     requirePermissions: vi.fn(),
 }))
 vi.mock("@/features/auth/auth-options", () => ({ currentSessionVersion: async () => 1 }))
@@ -239,8 +242,8 @@ it("o pet que vai sozinho não tira o herói do jogador, que pode alternar entre
     expect((await as("ana", () => chooseFloor(req("POST", { sceneId: upper }), at()))).status).toBe(200)
     expect((await board("ana", upper)).items.map((t) => t.id)).toEqual([wolf.id])
 })
-it("a troca pelo seletor desliga só o jogador do andar anterior, mesmo com a conexão antiga ainda aberta", async () => {
-    expect((await cross("ana", await addPassage(), [wolf])).status).toBe(200)
+/** Sala real do térreo, com só a conexão de rede simulada. */
+async function openRoom() {
     let receive!: Parameters<typeof controller>[1], close!: () => void
     const doc = new Doc(),
         send = vi.fn(),
@@ -253,15 +256,28 @@ it("a troca pelo seletor desliga só o jogador do andar anterior, mesmo com a co
         return { send, revoke, grant, close: end, doc, flush: async () => {} } as never
     })
     const { accessVersion } = (await CampaignModel.findById(id).lean())!
-    const enter = async (user: string, peer: number) => {
+    for (const [i, user] of ["gm", "ana", "bia"].entries()) {
+        const peer = i + 1
         await admit({ id, sceneId: ground, version, accessVersion }, { id: user, realUserId: user, viewAs: "none", sessionVersion: 1, expires: Date.now() + 600000 }, peer, true)
         receive({ id: String(peer), type: "join", payload: "" })
         await vi.waitFor(() => expect(send).toHaveBeenCalledWith(String(peer), expect.objectContaining({ type: "roster" })))
     }
-    const cursor = (peer: string) => receive({ id: peer, type: "message", payload: JSON.stringify({ type: "cursor", point: { x: 105, y: 105 } }) }),
+    return {
+        send,
+        revoke,
+        message: (peer: string, data: object) => receive({ id: peer, type: "message", payload: JSON.stringify(data) }),
+        close() {
+            close()
+            doc.destroy()
+        },
+    }
+}
+it("a troca pelo seletor desliga só o jogador do andar anterior, mesmo com a conexão antiga ainda aberta", async () => {
+    expect((await cross("ana", await addPassage(), [wolf])).status).toBe(200)
+    const { send, revoke, message, close } = await openRoom()
+    const cursor = (peer: string) => message(peer, { type: "cursor", point: { x: 105, y: 105 } }),
         cursors = () => send.mock.calls.filter(([to, data]) => to === "1" && data.type === "cursor").map(([, data]) => data.id)
     try {
-        for (const [i, user] of ["gm", "ana", "bia"].entries()) await enter(user, i + 1)
         cursor("2")
         await vi.waitFor(() => expect(cursors()).toEqual(["2"]))
         expect((await as("ana", () => chooseFloor(req("POST", { sceneId: upper }), at()))).status).toBe(200)
@@ -275,8 +291,41 @@ it("a troca pelo seletor desliga só o jogador do andar anterior, mesmo com a co
         expect(revoke).toHaveBeenCalledTimes(1)
     } finally {
         close()
-        doc.destroy()
     }
+})
+it("a troca pelo seletor encerra o arrasto e o gesto reservados por HTTP, que não voltam com o jogador", async () => {
+    expect((await cross("ana", await addPassage(), [wolf])).status).toBe(200)
+    const headers = { "If-Match": String(version), "X-Access-Version": String((await CampaignModel.findById(id).lean())!.accessVersion), "X-Scene": ground },
+        cmd = { action: "move", targets: [{ id: lia.id, revision: 1 }], position: { x: 105, y: 175 }, free: false },
+        gestures = { params: Promise.resolve({ id, path: ["gestures"] }) }
+    let sequence = 0
+    const read = async (res: Response) => {
+        expect(res.status).toBe(200)
+        return (await res.json()).data
+    }
+    const drag = async (gesture: string, ticket = "") =>
+        read(
+            await as("ana", () =>
+                tableTokens(req("POST", cmd, { ...headers, "X-Sequence": String(++sequence), "X-Gesture": gesture, "X-Reservation": ticket }), gestures),
+            ),
+        )
+    const tool = async (body: object) => read(await as("ana", () => tools(req("POST", body, headers), gestures)))
+    const point = (session: string, sequence: number) => tool({ session, sequence, visual: { kind: "pointer", at: { x: 105, y: 105 } } })
+    const choose = async (sceneId: string) => expect((await as("ana", () => chooseFloor(req("POST", { sceneId }), at()))).status).toBe(200)
+
+    const running = await drag("start", (await drag("reserve")).ticket),
+        { ticket } = await drag("reserve"),
+        { session } = await tool({ session: "reserve" })
+    expect(running).toMatchObject({ accepted: true })
+    expect(await point(session, 1)).toEqual({ synced: true })
+    await choose(upper)
+    await choose(ground)
+    // A publicação é a mesma: sem a limpeza, as três reservas ainda valeriam.
+    expect(await drag(running.drag)).toMatchObject({ synced: false, rejected: "expired" })
+    expect(await drag("start", ticket)).toEqual({ drag: null, accepted: false })
+    expect(await point(session, 2)).toEqual({ synced: false, rejected: "expired" })
+    expect(await drag("start", (await drag("reserve")).ticket)).toMatchObject({ accepted: true })
+    expect(await point((await tool({ session: "reserve" })).session, 1)).toEqual({ synced: true })
 })
 /** Parede vertical inteira em `x`, com uma porta opcional na altura da escada. */
 async function wall(sceneId: string, x: number, door?: { open: boolean }) {
@@ -306,6 +355,36 @@ it("o alcance é de cada token: parede ou porta fechada separa o herói da escad
     }
     await wall(ground, 160, { open: true })
     expect((await cross("ana", stairs, [lia, wolf])).status).toBe(200)
+})
+it("a porta fechada e reaberta na mesa atualiza o alcance no quadro que o jogador recebe pela sala", async () => {
+    await Tokens.updateOne({ id: wolf.id }, { $set: { "live.position": { x: 245, y: 105 } } })
+    const stairs = await addPassage({ a: { sceneId: ground, x: 180, y: 105 } })
+    await wall(ground, 160, { open: true })
+    const { send, message, close } = await openRoom()
+    /** Último quadro completo entregue à conexão da Ana. */
+    const reach = () => {
+        const assembly = new Assembly()
+        let last: Batch | undefined
+        for (const [to, part] of send.mock.calls) if (to === "2" && part.type === "perspective") last = assembly.append(part as Fragment) ?? last
+        return last?.board.passages?.find((p) => p.id === stairs)?.reach?.toSorted()
+    }
+    const door = async (open: boolean) => {
+        const { live, stamp } = (await Barriers.findOne({ campaignId: id, sceneId: ground }).lean())!,
+            operation = uuid()
+        const graph = { enabled: live!.enabled, vertices: live!.vertices, walls: live!.walls, doors: live!.doors.map((d) => ({ ...d, open })) }
+        message("1", { type: "command", kind: "barriers", operation, cmd: { action: "replace", stamp, graph } })
+        await vi.waitFor(() => expect(send).toHaveBeenCalledWith("1", expect.objectContaining({ type: "ack", operation })))
+    }
+    try {
+        await door(false)
+        expect(reach()).toEqual([wolf.id])
+        await door(true)
+        expect(reach()).toEqual([lia.id, wolf.id].toSorted())
+        await door(false)
+        expect(reach()).toEqual([wolf.id])
+    } finally {
+        close()
+    }
 })
 it("só atravessa quem alcança, controla e enxerga uma passagem aberta e no sentido certo", async () => {
     const stairs = await addPassage()
