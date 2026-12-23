@@ -1,29 +1,43 @@
 import { useEffect, useRef, useSyncExternalStore, type RefObject } from "react"
 import { flushSync } from "react-dom"
 
-let front = false,
-    others = 0
+/** Quem se sobrepõe na mesa: as janelas da preparação, a do som e o Escudo do Mestre. */
+export type WindowGroup = "preparation" | "sound" | "shield"
+/** De trás para a frente. Um grupo sem janela visível fica atrás de todos, e assim não encobre ninguém. */
+let order: WindowGroup[] = ["shield", "sound", "preparation"]
+const visible: Record<WindowGroup, number> = { preparation: 0, sound: 0, shield: 0 }
 type Covered = { root: HTMLElement; title: string; visible: boolean; show: () => void }
 let covered: Covered[] = []
 const listeners = new Set<() => void>()
 const notify = () => {
     for (const listener of listeners) listener()
 }
-/** Quem está à frente quando se sobrepõem: a janela do som ou as da preparação. */
-export const soundFront = {
-    set(next: boolean) {
-        if (front === next) return
-        front = next
-        notify()
-    },
-    /** Uma janela da preparação apareceu à frente. Sem nenhuma aberta, nada encobre o som. */
-    cover() {
-        others++
-        soundFront.set(false)
-        return () => {
-            if (!--others) soundFront.set(true)
-        }
-    },
+const place = (next: WindowGroup[]) => {
+    if (next.join() === order.join()) return
+    order = next
+    notify()
+}
+/** Traz um grupo inteiro à frente: a ordem entre as janelas dele não muda. */
+export const raiseWindows = (group: WindowGroup) => place([...order.filter((other) => other !== group), group])
+
+// Clicar numa janela encoberta também a traz de volta.
+const pick = ({ target }: PointerEvent) => {
+    const group = target instanceof Element && target.closest("[data-glass-window]")?.closest<HTMLElement>("[data-window-group]")?.dataset.windowGroup
+    if (group) raiseWindows(group as WindowGroup)
+}
+const anyVisible = () => Object.values(visible).some(Boolean)
+
+/** Uma janela apareceu à frente. Quando a última do grupo sai, nada dele encobre as outras. */
+export function showWindow(group: WindowGroup) {
+    if (!anyVisible()) document.addEventListener("pointerdown", pick, true)
+    visible[group]++
+    raiseWindows(group)
+    return () => {
+        if (!--visible[group]) place([group, ...order.filter((other) => other !== group)])
+        if (!anyVisible()) document.removeEventListener("pointerdown", pick, true)
+    }
+}
+export const coveredWindows = {
     /** Janela da preparação, aberta ou minimizada, que o som pode encobrir junto com o próprio botão dela. */
     offer(entry: Covered) {
         // Na mesma camada, quem vem depois no DOM fica por cima, em qualquer ordem de registro.
@@ -41,18 +55,15 @@ const subscribe = (listener: () => void) => {
     listeners.add(listener)
     return () => void listeners.delete(listener)
 }
-/**
- * As janelas da preparação trocam de camada juntas, o que mantém a ordem entre elas. A de cima fica em 48: a 49 já é
- * do menu do cabeçalho e da ficha do token.
- */
-export function useWindowLayer(sound = false) {
-    const raised = useSyncExternalStore(
+const LAYERS = ["z-[46]", "z-[47]", "z-[48]"]
+/** A de cima fica em 48: a 49 já é do menu do cabeçalho e da ficha do token. */
+export function useWindowLayer(group: WindowGroup = "preparation") {
+    const at = useSyncExternalStore(
         subscribe,
-        () => front,
-        () => false,
+        () => order.indexOf(group),
+        () => LAYERS.length - 1,
     )
-    const behind = raised !== sound
-    return { behind, layer: behind ? "z-[47]" : "z-[48]" }
+    return { behind: at < LAYERS.length - 1, layer: LAYERS[at]! }
 }
 const none: Covered[] = []
 /** A janela a que o som oferece a volta: a de cima, porque as da preparação vêm à frente juntas. */
@@ -81,14 +92,14 @@ export function useCoverable(root: RefObject<HTMLElement | null>, title: string,
     useEffect(() => {
         const el = root.current
         if (!present || !el) return
-        return soundFront.offer({
+        return coveredWindows.offer({
             root: el,
             title,
             visible: !mini,
             show: () =>
                 reveal(el, () => {
                     latest.current()
-                    soundFront.set(false)
+                    raiseWindows("preparation")
                 }),
         })
     }, [root, title, present, mini])
