@@ -89,8 +89,11 @@ function placeMotivation(body: string, from: string, to: string, shared: boolean
     return present ? body : [body.trim(), motivationText(to, shared)].filter(Boolean).join("\n\n")
 }
 
-/** A ficha por cima do que a entrada já tem: acrescenta texto e completa o que está vazio, sem apagar nada do mestre. */
-export function sheetInput(item: { applied?: Pick<NonNullable<StoredItem["applied"]>, "entryId"> }, content: StructureContent, base: JournalEntryInput, resolve: Resolve, previous: StructureContent | null = null): JournalEntryInput {
+/**
+ * A ficha por cima do que a entrada já tem: acrescenta texto e completa o que está vazio, sem apagar nada do mestre. Com
+ * `forReaders`, é o texto de onde sai a cópia dos jogadores: não é gravado, e o tamanho só é conferido depois de tirar o que é do mestre.
+ */
+export function sheetInput(item: { applied?: Pick<NonNullable<StoredItem["applied"]>, "entryId"> }, content: StructureContent, base: JournalEntryInput, resolve: Resolve, previous: StructureContent | null = null, forReaders = false): JournalEntryInput {
     const { kind } = base
     const details: JournalDetails = { ...emptyDetails(), ...base.details }
     const fill = (field: "motivation" | "reward", value: string) => {
@@ -119,9 +122,9 @@ export function sheetInput(item: { applied?: Pick<NonNullable<StoredItem["applie
     }
     // Apelido vindo de um livro pode ser justamente a identidade escondida: nasce secreto.
     const aliases = mergeAliases(base.aliases, content.aliases.filter((name) => name.trim().length > 1).map((name) => ({ name: name.trim().slice(0, J.alias), secret: true })), base.title).slice(0, J.aliases)
-    if (body.length > J.body) throw longText(content.title, J.body)
-    const parsed = journalEntryInputSchema.safeParse({ ...base, body, aliases, relations: relations.slice(0, J.relations), details: detailsOf(kind, details) })
+    if (!forReaders && body.length > J.body) throw longText(content.title, J.body)
+    const parsed = journalEntryInputSchema.safeParse({ ...base, body: forReaders ? "" : body, aliases, relations: relations.slice(0, J.relations), details: detailsOf(kind, details) })
     if (!parsed.success) throw new DomainError(400, `“${content.title}”: ${parsed.error.issues[0]?.message ?? "confira os dados da ficha."}`)
-    return parsed.data
+    return forReaders ? { ...parsed.data, body: body.trim() } : parsed.data
 }
 const detailText = (content: StructureContent, field: "motivation" | "reward") => (field === "reward" ? content.reward : content.motivation ? plain(content.motivation.text) : "")

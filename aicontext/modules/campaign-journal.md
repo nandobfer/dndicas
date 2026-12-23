@@ -68,8 +68,9 @@ Não existe publicar entrada por entrada. O único controle é **Quem vê** (`vi
   "Jogadores ainda leem o texto anterior" na entrada; não há filtro nem lista disso.
 - **Aprovar uma proposta da estruturação** (`review: true`) vale na hora numa entrada visível, sem os segredos e avisando quem a lê. O retrato
   não muda. Numa entrada pendente, `approvedDraft` (`server/journal/approval.ts`) leva aos jogadores só o que a proposta mudou, por cima do
-  que eles já leem, e ela continua pendente: aprovar não libera o que o mestre não salvou. Se a limpeza recusar, ou se um
-  parágrafo repetido não permitir saber qual trocar, nada chega a eles. O compartilhamento dos detalhes é o da cópia que eles leem
+  que eles já leem, e ela continua pendente: aprovar não libera o que o mestre não salvou. Se a limpeza recusar, se a
+  cópia limpa passar do limite de tamanho ou se não der para saber em que ponto do texto deles a mudança entra (parágrafo repetido,
+  ou a mesma frase em outra seção), nada chega a eles. O compartilhamento dos detalhes é o da cópia que eles leem
   (`publication.sharedFields`), não o marcado depois sem salvar: a proposta é montada também sobre `readersInput`.
 - **Já aconteceu na história** (`happened`, só do mestre): marca própria, independente de quem vê. É o que o
   [plano](campaign-timeline.md) conta como acontecido. Nasce ligada em capítulo, acontecimento e item com cronologia criados no Diário ou vindos da

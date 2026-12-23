@@ -86,7 +86,7 @@ async function linkSheet(viewer: Viewer, item: StoredItem, resolve: Resolve, ses
     const base = inputOf(doc)
     const input = sheetInput(item, effective(item), base, resolve)
     const changed = JSON.stringify(input) !== JSON.stringify(journalEntryInputSchema.parse(base))
-    const change = changed ? await updateEntryIn(viewer, session, applied.entryId, doc.revision, input, { review: sheetInput(item, effective(item), readersInput(doc), resolve), history: doc.revision > 1 || doc.operation !== `structure:${item.id}` }) : null
+    const change = changed ? await updateEntryIn(viewer, session, applied.entryId, doc.revision, input, { review: sheetInput(item, effective(item), readersInput(doc), resolve, null, true), history: doc.revision > 1 || doc.operation !== `structure:${item.id}` }) : null
     await writeItem(viewer.campaignId, { ...item, applied: { ...applied, revision: doc.revision + Number(changed), linked: true } }, session)
     return change && { id: applied.entryId, ...change }
 }
@@ -362,13 +362,13 @@ export async function approveItems(campaignId: string, userId: string, revision:
     }
 }
 
-function updateInput(item: StoredItem, doc: JournalEntryDoc | null, resolve: Resolve, read = inputOf) {
+function updateInput(item: StoredItem, doc: JournalEntryDoc | null, resolve: Resolve, forReaders = false) {
     const previous = effective(item)
     if (!doc) throw new DomainError(409, `A ficha “${previous.title}” não existe mais. Dispense a atualização.`, "NOT_FOUND")
-    const base = read(doc)
+    const base = forReaders ? readersInput(doc) : inputOf(doc)
     const next = updated(item)
     // O nome só acompanha se o mestre não o trocou no diário.
-    return sheetInput(item, next, { ...base, title: base.title === previous.title ? next.title : base.title }, resolve, previous)
+    return sheetInput(item, next, { ...base, title: base.title === previous.title ? next.title : base.title }, resolve, previous, forReaders)
 }
 
 /** Retratos e avisos do que mudou para os jogadores, depois do commit. O mestre é avisado uma vez, no fim da aprovação. */
@@ -390,7 +390,7 @@ async function updateSheets(campaignId: string, userId: string, approval: Approv
             const doc = await entryDoc(viewer.campaignId, item.applied!.entryId, session)
             const input = updateInput(item, doc, resolve)
             const { entryId } = item.applied!
-            changes.push({ id: entryId, ...(await updateEntryIn(viewer, session, entryId, doc!.revision, input, { review: updateInput(item, doc, resolve, readersInput) })) })
+            changes.push({ id: entryId, ...(await updateEntryIn(viewer, session, entryId, doc!.revision, input, { review: updateInput(item, doc, resolve, true) })) })
             await writeItem(viewer.campaignId, { ...approved(item), applied: { ...item.applied!, revision: doc!.revision + 1 } }, session)
         }
         await auditStructure(userId, viewer.campaignId, "ATUALIZAR", { action: "aprovar", operation: approval.id, step: "atualizacoes", items: chosen.length }, session)

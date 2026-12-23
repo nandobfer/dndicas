@@ -1,5 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from "vitest"
 import AuditLog from "@/core/database/audit-log"
+import { JOURNAL_LIMITS } from "@/features/campaigns/journal/constants"
+import { emptyDetails } from "@/features/campaigns/journal/details"
 import { CampaignModel } from "@/features/campaigns/models"
 import { JournalEntries } from "@/features/campaigns/models/journal"
 import { CampaignPlans, CampaignPlanVersions } from "@/features/campaigns/models/plan"
@@ -646,6 +648,47 @@ describe("aprovação", () => {
         expect((await readAsPlayer()).includes("trair")).toBe(true)
     })
 
+    describe("limite de tamanho numa entrada pendente", () => {
+        const plot = `Quer trair o conde. ${"Trama. ".repeat(200)}`.trim()
+        const TEXT = "Sobrinha de o duque."
+        const setup = async (shown: string, draft: string) => {
+            const made = await addEntry({ title: "Mira", body: shown, visibility: party })
+            await JournalEntries.updateOne({ _id: made.id }, { $set: { "draft.body": draft, "draft.details": { ...emptyDetails(), shared: ["motivation"] }, dirty: true } })
+            const { book, note } = await library()
+            const base = story.cast!
+            ai.answers.cast = (prompt) => {
+                const answer = base(prompt) as { sheets: { motivation: unknown }[] }
+                answer.sheets[1]!.motivation = part(plot, [], true)
+                return answer
+            }
+            await run({ materials: [book, note] })
+            return made.id
+        }
+        // O que a aprovação acrescenta ao texto do mestre: o parágrafo e a motivação aberta.
+        const added = `\n\n${TEXT}\n\n**Motivação:** ${plot}`.length
+
+        it("só o bloco privado do texto intermediário passa do limite: a aprovação vale", async () => {
+            const id = await setup("A guia.", "n".repeat(JOURNAL_LIMITS.body - added))
+            await approve(["Mira"])
+            const doc = (await entry(id))!
+            expect(doc.draft.body).toHaveLength(JOURNAL_LIMITS.body)
+            expect(doc).toMatchObject({ dirty: true, publication: { body: `A guia.\n\n${TEXT}` } })
+        })
+        it("um caractere a mais no texto do mestre: a aprovação é recusada, sem gravar", async () => {
+            const id = await setup("A guia.", "n".repeat(JOURNAL_LIMITS.body - added + 1))
+            expect((await approve(["Mira"], 400)).code).toBe("STRUCTURE_TOO_LONG")
+            expect((await entry(id))!.publication!.body).toBe("A guia.")
+        })
+        it("a cópia dos jogadores é que não caberia: a aprovação vale e eles ficam com o texto anterior", async () => {
+            const long = "s".repeat(JOURNAL_LIMITS.body)
+            const id = await setup(long, "A guia.")
+            await approve(["Mira"])
+            const doc = (await entry(id))!
+            expect(doc.draft.body).toContain(TEXT)
+            expect(doc).toMatchObject({ dirty: true, publication: { body: long } })
+        })
+    })
+
     describe("parágrafo repetido numa entrada pendente", () => {
         const OPEN = "A ponte está aberta."
         const CLOSED = "A ponte está fechada."
@@ -674,6 +717,29 @@ describe("aprovação", () => {
         it("sem como saber qual é, os jogadores continuam com o texto anterior", async () => {
             const shown = [OPEN, "Um boato.", OPEN]
             expect(await change(shown, [OPEN, "Outro boato.", OPEN], [OPEN, "Outro boato.", CLOSED])).toEqual(shown)
+        })
+        it("frase única em cada texto, mas em seções diferentes: não mexe na seção errada", async () => {
+            const text = (guards: string, traders: string) => ["## Vigias", guards, "## Mercadores", traders]
+            const shown = text(OPEN, "A ponte está interditada.")
+            expect(await change(shown, text("A ponte foi reaberta.", OPEN), text("A ponte foi reaberta.", CLOSED))).toEqual(shown)
+        })
+        it.each([
+            ["título em negrito", ["**Vigias**", OPEN, "**Mercadores**", "Fim."], ["**Vigias**", "Nada.", "**Mercadores**", OPEN]],
+            ["título que mudou de nome", ["## Vigias", OPEN], ["## Mercadores", OPEN]],
+            ["título repetido", ["## Aviso", OPEN, "## Aviso", "Fim."], ["## Aviso", "Nada.", "## Aviso", OPEN]],
+            ["título na mesma linha do texto", ["## Vigias\nDe noite.", OPEN, "## Mercadores\nDe dia."], ["## Vigias\nDe noite.", "## Mercadores\nDe dia.", OPEN]],
+            ["parágrafo vizinho levado junto", ["## Vigias", "Um boato.", OPEN, "## Mercadores", "Fim."], ["## Vigias", "Nada.", "## Mercadores", "Um boato.", OPEN]],
+        ])("%s: a única frase igual está em outra seção e fica como estava", async (_, shown, draft) => {
+            expect(await change(shown, draft, draft.map((row) => (row === OPEN ? CLOSED : row)))).toEqual(shown)
+        })
+        it("na mesma seção, a frase única é trocada mesmo com o texto em volta ainda não salvo", async () => {
+            const text = (first: string, last: string) => ["## Vigias", first, "## Mercadores", last]
+            expect(await change(text("De noite.", OPEN), text("De dia.", OPEN), text("De dia.", CLOSED))).toEqual(text("De noite.", CLOSED))
+        })
+        it("texto novo numa seção que os jogadores ainda não leem fica com o mestre", async () => {
+            const shown = ["## Vigias", OPEN, "Fim."]
+            const draft = (...extra: string[]) => ["## Vigias", OPEN, "## Traição", ...extra, "Fim."]
+            expect(await change(shown, draft(), draft("O capitão."))).toEqual(shown)
         })
         it("texto novo entra depois do parágrafo certo", async () => {
             const text = (...extra: string[]) => ["## Vigias", OPEN, "## Mercadores", OPEN, ...extra, "Fim."]

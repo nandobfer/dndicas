@@ -5,7 +5,7 @@ import { logger } from "@/lib/logger"
 import { copyFile } from "@/lib/storage/s3"
 import { hideAliases, mentions } from "../../journal/aliases"
 import { canShareDetail, mapDetailTexts, sharedDetails } from "../../journal/details"
-import type { JournalEntryKind } from "../../journal/constants"
+import { JOURNAL_LIMITS, type JournalEntryKind } from "../../journal/constants"
 import { JournalEntries, type JournalEntryContent, type JournalEntryDoc, type JournalPublication } from "../../models/journal"
 import { Characters, Npcs } from "../../models/preparation"
 import { cleanup } from "../covers"
@@ -128,7 +128,8 @@ export async function nextPublication(campaignId: string, before: Before | null,
     const source = pending ? await approvedDraft(campaignId, was!, before!.draft, review, session).catch(unlessRefused) : next.draft
     if (!source) return held
     const content = pending ? await publicContent(campaignId, source, session).catch(unlessRefused) : await publicContent(campaignId, source, session)
-    if (!content) return held
+    // O limite vale para o que os jogadores leem, já sem o que é só do mestre.
+    if (!content || (pending && content.body.length > JOURNAL_LIMITS.body)) return held
     const subject = was && review ? knownSubject(was.subject, next.draft) : was && keepSubject ? was.subject : await subjectCopy(campaignId, next.draft, was?.subject, session)
     const built: JournalPublication = { ...content, kind: pending ? was!.kind : next.kind, subject, sealed: sealedOf(source), sharedFields: pending ? sharedInCopy(was!) : (next.draft.details?.shared ?? []).filter(canShareDetail), version: (old?.version ?? 0) + 1, publishedAt: new Date() }
     // Cópias de antes da DND-153 não dizem de que imagem vieram: o retrato delas não conta como mudança.
