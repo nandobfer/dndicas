@@ -564,16 +564,27 @@ describe("a cena publicada antes da hora (F2)", () => {
             expect((await mine()).map((row) => row.id)).toEqual([token.id])
         })
         it("já vista num encontro resolvido, a cópia espera o próximo encontro da cena que ainda vai usá-la", async () => {
-            const { key, mine } = await pair()
-            await send("reveal", { operation: randomUUID(), keys: [key] }, (await load()).revision)
+            const npc = await addNpc("Varn"), entry = await addEntry({ title: "Varn" })
+            await read(link("npc", npc.id, { id: entry.id, revision: entry.revision }), 201)
+            const encounter = (title: string) => ({ ...emptyBlock("encounter", title), type: "combat", participants: [{ id: randomUUID(), name: "Varn", ref: { type: "entry", id: entry.id }, count: 1, role: "" }] })
+            const add = async (id: string, title: string) => read(script(`${ONE}/blocks`, "POST", { id, sceneId: P("Portão"), index: null, content: encounter(title) }))
+            const mine = async () => (await goblins()).filter((token) => token.kind === "npc" && token.npcId === npc.id)
+            const next = randomUUID()
+            block = randomUUID()
+            const first = block
+            await add(first, "Tocaia")
+            await add(next, "Revanche")
+            for (block of [next, first]) await edit({ type: "scene", sceneId })
+            await appear(sceneId, npc.id, true)
+            await start({ accept: true })
+            await appear(sceneId, npc.id, true)
+            expect((await mine()).map((token) => token.hidden)).toEqual([false])
             await settle("defeated", false)
             await remove((await mine())[0]!)
-            const next = randomUUID(), doc = (await encounters().findOne({ campaignId: world.id }))!, member = (await castMembers().findOne({ _id: key.split(":")[0]! }))!
-            await encounters().insertOne({ ...doc, _id: next, units: [], started: null, outcome: null })
-            await castMembers().updateOne({ _id: member._id }, { $set: { places: [...member.places, { ...member.places.find((place) => place.blockId === block)!, blockId: next }] } })
             await publishScene()
             expect(await mine()).toEqual([])
-            await encounters().deleteOne({ _id: next })
+            const row = ((await read(script(ONE))) as SessionPrepDto).blocks.find((entry) => entry.id === next)!
+            await read(script(`${ONE}/blocks/${next}`, "POST", { type: "remove" }, { rev: row.revision }))
             await publishScene()
             expect(await mine()).toHaveLength(1)
         })
@@ -687,6 +698,81 @@ describe("a cena publicada antes da hora (F2)", () => {
             expect(await names()).toEqual(everyone)
             await connect(sceneId)
             await edit({ type: "scene", sceneId: await makeScene("Ponte") })
+            await publishScene()
+            expect(await names()).toEqual(everyone)
+        })
+    })
+    describe("o texto do encontro mudou e ninguém abriu o Elenco depois (F14)", () => {
+        type Participant = Extract<SessionPrepDto["blocks"][number]["content"], { kind: "encounter" }>["participants"][number]
+        const row = async () => ((await read(script(ONE))) as SessionPrepDto).blocks.find((entry) => entry.id === block)!
+        const command = async (body: object) => read(script(`${ONE}/blocks/${block}`, "POST", body, { rev: (await row()).revision }))
+        async function rewrite(change: (participants: Participant[]) => Participant[]) {
+            const content = (await row()).content as Extract<SessionPrepDto["blocks"][number]["content"], { kind: "encounter" }>
+            await command({ type: "edit", content: { ...content, participants: change(content.participants) } })
+        }
+        const names = async () => (await goblins()).map((token) => token.name).sort()
+        const everyone = ["Goblin 1", "Goblin 2", "Goblin 3", "Goblin 4"]
+        /** O elenco como está guardado: publicar só lê. */
+        const stored = () => castMembers().find({ campaignId: world.id }).sort({ _id: 1 }).toArray()
+        let varn: Participant, npcId = ""
+        /** A cena ligada pelo roteiro, sem plano gravado, e um NPC recorrente que ainda não participa. */
+        beforeEach(async () => {
+            await encounters().deleteMany({})
+            await CampaignPlans.updateOne({ campaignId: world.id }, { $set: { "nodes.$[scene].sceneId": sceneId } }, { arrayFilters: [{ "scene.id": P("Portão") }] })
+            const npc = await addNpc("Varn"), entry = await addEntry({ title: "Varn" })
+            await read(link("npc", npc.id, { id: entry.id, revision: entry.revision }), 201)
+            npcId = npc.id
+            varn = { id: randomUUID(), name: "Varn", ref: { type: "entry", id: entry.id }, count: 1, role: "" }
+        })
+        it.each([
+            ["os goblins", (list: Participant[]) => list.filter((entry) => entry.name === "Varn"), everyone],
+            ["o NPC recorrente", (list: Participant[]) => list.filter((entry) => entry.name !== "Varn"), ["Varn"]],
+        ])("tirar %s do trecho os devolve à publicação, e quem ficou continua reservado", async (_who, keep, shown) => {
+            await rewrite((list) => [...list, varn])
+            await place()
+            await publishScene()
+            expect(await names()).toEqual([])
+            await rewrite(keep)
+            const before = await stored()
+            await publishScene()
+            expect(await names()).toEqual(shown)
+            expect(await stored()).toEqual(before)
+            // Abrir o Elenco depois não muda a resposta.
+            await read(cast(ONE))
+            await publishScene()
+            expect(await names()).toEqual(shown)
+        })
+        it("com o plano já gravado, ou com o participante em preparo, também", async () => {
+            await edit({ type: "scene", sceneId })
+            await place()
+            await castMembers().updateMany({ campaignId: world.id }, { $set: { busy: true } })
+            await rewrite(() => [varn])
+            await publishScene()
+            expect(await names()).toEqual(everyone)
+        })
+        it("quem acabou de entrar no trecho já fica reservado", async () => {
+            const id = "f".repeat(24)
+            await Tokens.create({ campaignId: world.id, sceneId, id, live: null, base: null, draft: newToken({ kind: "npc", npcId, name: "Varn" }, id, 1, cell(1, 1), 1) })
+            await rewrite((list) => [...list, varn])
+            await publishScene()
+            expect(await names()).toEqual([])
+            await rewrite((list) => list.filter((entry) => entry.id !== varn.id))
+            await publishScene()
+            expect(await names()).toEqual(["Varn"])
+        })
+        it("remover o trecho inteiro solta todos", async () => {
+            await place()
+            await command({ type: "remove" })
+            await publishScene()
+            expect(await names()).toEqual(everyone)
+        })
+        it("com a partida aberta, quem a versão em jogo cita continua reservado até ela acabar", async () => {
+            await place()
+            const { play: opened } = (await read(play("", "POST", { sessionId: ONE }), 201)) as { play: { id: string } }
+            await rewrite(() => [varn])
+            await publishScene()
+            expect(await names()).toEqual([])
+            await read(play(`${opened.id}/end`, "POST", {}))
             await publishScene()
             expect(await names()).toEqual(everyone)
         })
