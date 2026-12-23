@@ -2740,7 +2740,8 @@ pelo MCP `dndicas-campanhas` (`/api/mcp/maddox`, contrato em `mcp.md`, guia de u
   (`runInMcpCall`; o job enfileirado por uma ferramenta sai desse contexto). Fora disso, `serverRun()`.
 - **Tarefas** (`maddox_harness_tasks`, `server/harness-tasks.ts`): `runHarnessTask` grava a tarefa (instruções e texto
   do mesmo builder; o `NarratorToolMode` `harness` pede `campaignId` + `taskId` em toda chamada) e espera o resolvedor
-  em memória. Lease de `MADDOX_HARNESS_LEASE_MS` (2 min) no `taskId` (UUID novo a cada arrendamento; com lease
+  em memória, registrado antes da gravação (senão uma consulta no intervalo expiraria a tarefa como órfã). Lease de
+  `MADDOX_HARNESS_LEASE_MS` (2 min) no `taskId` (UUID novo a cada arrendamento; com lease
   valendo, outro terminal recebe `MASTER_TASK_TAKEN`; vencido, volta a `pending` e o antigo recebe `TASK_EXPIRED`).
   Encerradas somem por TTL (7 dias) em `finishedAt`. O envio de uma tarefa de job fica `accepted` (com o resultado) e
   só vira `done` depois de gravado: a narração logo após o `insertMany` do turno do mestre (`confirmHarnessNarration`;

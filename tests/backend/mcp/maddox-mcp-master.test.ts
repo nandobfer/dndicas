@@ -80,7 +80,7 @@ const { CharacterSheet } = await import("@/features/character-sheets/models/char
 const campaigns = await import("@/features/maddox/server/campaigns")
 const game = await import("@/features/maddox/server/game")
 const { waitForCampaignIdle } = await import("@/features/maddox/server/game-live")
-const { resetHarnessWaiters } = await import("@/features/maddox/server/harness-tasks")
+const { leaseNextHarnessTask, resetHarnessWaiters, runHarnessTask, submitHarnessTask } = await import("@/features/maddox/server/harness-tasks")
 const { recoverHarnessTasks } = await import("@/features/maddox/server/harness-recovery")
 const { resetMcpPresence } = await import("@/features/maddox/server/mcp-presence")
 
@@ -402,6 +402,25 @@ describe("tarefa do mestre pelo terminal", () => {
         await waitForCampaignIdle(id)
         const doc = await MaddoxHarnessTaskModel.findOne({ campaignId: id }).lean()
         expect(doc).toMatchObject({ status: "done", result: "A névoa se abre." })
+    })
+
+    it("terminal que consulta assim que a tarefa é gravada a recebe, em vez de expirá-la como órfã", async () => {
+        const id = await harnessTable()
+        const create = MaddoxHarnessTaskModel.create.bind(MaddoxHarnessTaskModel) as (doc: unknown) => Promise<unknown>
+        let leased: Awaited<ReturnType<typeof leaseNextHarnessTask>> = null
+        // A consulta cai exatamente entre a gravação no banco e o retorno dela ao job.
+        const spy = vi.spyOn(MaddoxHarnessTaskModel, "create").mockImplementationOnce((async (doc: unknown) => {
+            const saved = await create(doc)
+            leased = await leaseNextHarnessTask(id)
+            return saved
+        }) as never)
+        const running = runHarnessTask(id, { kind: "narration", jobId: null, turnNumber: 1, title: "Abertura", instructions: "Narre.", prompt: "Comece.", output: "markdown" } as Parameters<typeof runHarnessTask>[1])
+        await vi.waitFor(() => expect(spy).toHaveBeenCalledTimes(1))
+        await spy.mock.results[0]!.value
+        spy.mockRestore()
+        expect(leased).not.toBeNull()
+        await submitHarnessTask(id, leased!["taskId"] as string, "O farol se acende.", "narration")
+        expect(await running).toBe("O farol se acende.")
     })
 
     it("tarefa órfã (sem job vivo, reinício) expira na recuperação; rodar de novo não muda nada", async () => {
