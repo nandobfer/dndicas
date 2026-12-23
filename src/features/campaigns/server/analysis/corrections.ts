@@ -27,7 +27,7 @@ export async function withdrawEntry(viewer: JournalViewer, session: ClientSessio
     const { made, unknown } = (await approvalOf(viewer.campaignId, item, session))!
     if ((unknown || !isIntact(fields.body, made)) && changed !== "keep") throw unknown ? textUnknown() : textChanged()
     const without = (from: EntryFields, was: Contribution | undefined) => (was ? { ...withdraw(from, was), ...(other ? { happened: from.happened, timeline: from.timeline } : {}) } : from)
-    const done = await saveFields(viewer, session, doc, without(fields, made), { source, item: item._id, made: null, edit: (from, was) => ({ entry: without(from, was ?? textIn(from.body, made)), contribution: null }) })
+    const done = await saveFields(viewer, session, doc, without(fields, made), { source, item: item._id, made: null, edit: (from, was) => ({ entry: without(from, was && unknown ? { ...was, text: "" } : was ?? textIn(from.body, made)), contribution: null }) })
     // Quem ainda sustenta a entrada passa a responder por ela: retirado também, ela sai.
     if (untouched && other) await items().updateOne({ _id: other._id }, { $set: { "applied.created": true, "applied.revision": doc.revision + 1 } }, { session })
     return [done]

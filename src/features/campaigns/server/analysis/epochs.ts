@@ -25,14 +25,15 @@ export interface Epoch {
 
 /**
  * Aprovar ou corrigir. Um trecho que o mestre já tinha mudado naquela época fica como está, a menos que ele peça para acrescentar.
- * `approved`: o que a aprovação anterior pôs na entrada, para achar o trecho numa época que não o registrou.
+ * `approved`: o que a aprovação anterior pôs na entrada, para achar o trecho numa época que não o registrou. `unknown`: não se sabe de
+ * quem é o trecho, e ele fica também nas épocas.
  */
 export const editWith =
-    (add: Addition, append = false, approved?: Contribution): Epoch["edit"] =>
+    (add: Addition, append = false, approved?: Contribution, unknown = false): Epoch["edit"] =>
     (fields, known, held) => {
-        const made = known ?? (approved && textIn(fields.body, approved))
+        const made = known && unknown ? { ...known, text: "" } : known ?? (approved && textIn(fields.body, approved))
         if (!made) return contribute(fields, approved ? { ...add, mode: "append" } : add, held)
-        return revise(fields, made, isIntact(fields.body, made) ? add : { ...add, mode: "append", text: append ? add.text : "" }, held)
+        return revise(fields, made, !unknown && isIntact(fields.body, made) ? add : { ...add, mode: "append", text: append ? add.text : "" }, held)
     }
 
 const LAYER = (doc: Pick<JournalEntryDoc, "kind" | "draft" | "happened">, made: MomentLayer["made"]): MomentLayer => {

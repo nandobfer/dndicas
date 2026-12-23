@@ -199,7 +199,7 @@ export async function createEntry(campaignId: string, userId: string, operation:
 }
 
 /** Guarda o texto que vai ser trocado, se ele ainda não for a última versão. A mais antiga sai quando passa do limite. */
-async function keepVersion(viewer: JournalViewer, before: JournalEntryDoc, next: Pick<JournalEntryDoc, "kind" | "draft">, session: ClientSession) {
+async function keepVersion(viewer: JournalViewer, before: JournalEntryDoc, next: Pick<JournalEntryDoc, "kind" | "draft">, session: ClientSession, byReview = false) {
     const key = (kind: JournalEntryKind, content: JournalEntryContent) => contentKey(kind, content, content.subject && subjectKey(content.subject))
     const current = key(before.kind, before.draft)
     if (current === key(next.kind, next.draft)) return
@@ -210,7 +210,7 @@ async function keepVersion(viewer: JournalViewer, before: JournalEntryDoc, next:
     // A versão é do mestre e serve para restaurar: guarda os apelidos secretos, mas não a origem no catálogo.
     const snapshot = { ...before.draft, kind: before.kind }
     delete snapshot.catalog
-    await JournalVersions.create([{ ...filter, version, snapshot, visibility: before.visibility, correction: "", publishedBy: before.updatedBy, publishedAt: before.updatedAt }], { session })
+    await JournalVersions.create([{ ...filter, version, snapshot, visibility: before.visibility, correction: "", publishedBy: before.updatedBy, publishedAt: before.updatedAt, ...(byReview ? { byReview } : {}) }], { session })
     await JournalVersions.deleteMany({ ...filter, version: { $lte: version - JOURNAL_LIMITS.versions } }, { session })
 }
 
@@ -222,10 +222,12 @@ export interface UpdateOptions {
     review?: JournalEntryInput
     /** `false` na segunda passada de uma ficha recém-criada: o texto vazio não vira versão. */
     history?: boolean
+    /** Quem grava é um item da revisão da sessão: a versão guardada registra isso. */
+    byReview?: boolean
 }
 
 /** Atualiza dentro de uma transação do mestre já aberta; a revisão tem de ser a que ele viu. */
-export async function updateEntryIn(viewer: JournalViewer, session: ClientSession, entryId: string, revision: number, input: JournalEntryInput, { review, history = true }: UpdateOptions = {}) {
+export async function updateEntryIn(viewer: JournalViewer, session: ClientSession, entryId: string, revision: number, input: JournalEntryInput, { review, history = true, byReview }: UpdateOptions = {}) {
     const before = await JournalEntries.findOne({ campaignId: viewer.campaignId, _id: entryId, deletedAt: null }).session(session).lean<JournalEntryDoc>()
     if (!before) throw missing()
     if (before.revision !== revision) throw conflict()
@@ -236,7 +238,7 @@ export async function updateEntryIn(viewer: JournalViewer, session: ClientSessio
     // O texto só difere do gravado quando uma motivação longa ainda não pode ficar aberta para os jogadores.
     const approved = review ? { ...content, body: review.body === input.body ? content.body : (await contentFrom(viewer, review, before, session)).content.body, details: detailsOf(review.kind, review.details) } : null
     const { publication, dirty, audience, dropped } = await nextPublication(viewer.campaignId, before, next, session, { review: approved })
-    if (history) await keepVersion(viewer, before, next, session)
+    if (history) await keepVersion(viewer, before, next, session, byReview)
     await closeIfNarrowed(viewer.campaignId, entryId, before, next, session)
     const updated = await JournalEntries.updateOne(
         { _id: entryId, revision },

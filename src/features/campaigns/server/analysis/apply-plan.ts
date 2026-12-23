@@ -14,7 +14,8 @@ import { withdrawEntry } from "./corrections"
 import { effective } from "./dto"
 import { createFrom, EMPTY_ADDITION, entrySources, fieldsOf, liveEntry, nextOrder, saveFields, type Done } from "./entry-fields"
 import { editWith } from "./epochs"
-import { textChanged, type ApplyContext, type OnChanged } from "./proposals"
+import { approvalOf } from "./legacy"
+import { textChanged, textUnknown, type ApplyContext, type OnChanged } from "./proposals"
 
 /**
  * O resultado do roteiro na partida e no plano (DND-132). "Aconteceu" liga o item do plano a uma entrada marcada como acontecida, que é o
@@ -73,17 +74,18 @@ export async function applyPlan(viewer: JournalViewer, session: ClientSession, i
     if (doc) {
         const fields = fieldsOf(doc)
         const own: Addition = { ...EMPTY_ADDITION, sources, happened: true }
-        if (applied?.made?.text) {
-            if (!isIntact(fields.body, applied.made)) {
-                if (!changed) throw textChanged()
+        const { made: was, unknown } = (applied && (await approvalOf(viewer.campaignId, item, session))) || {}
+        if (was && (unknown || was.text)) {
+            if (unknown || !isIntact(fields.body, was)) {
+                if (!changed) throw unknown ? textUnknown() : textChanged()
                 if (changed === "append") own.text = text
             } else own.text = text
         }
-        if (applied?.made?.timeline && fields.timeline) own.timeline = fields.timeline
-        const { entry, contribution } = applied?.made ? revise(fields, applied.made, own) : contribute(fields, own)
+        if (was?.timeline && fields.timeline) own.timeline = fields.timeline
+        const { entry, contribution } = was ? revise(fields, was, own) : contribute(fields, own)
         entryId = String(doc._id)
         const same = JSON.stringify(entry) === JSON.stringify(fields)
-        if (!same) done.push(await saveFields(viewer, session, doc, entry, { source, item: item._id, made: contribution, edit: (was, made, held) => editWith({ ...own, text: made?.text ? text : "" }, changed === "append")(was, made, held) }))
+        if (!same) done.push(await saveFields(viewer, session, doc, entry, { source, item: item._id, made: contribution, edit: (from, made, held) => editWith({ ...own, text: made?.text && !(unknown && changed === "keep") ? text : "" }, changed === "append", undefined, unknown)(from, made, held) }))
         const revision = doc.revision + (same ? 0 : 1)
         set.applied = { entryId, at: Date.now(), made: contribution, title: entry.title, ...(applied?.created ? { created: true, ...(applied.revision === doc.revision ? { revision } : {}) } : { revision }) }
     } else {

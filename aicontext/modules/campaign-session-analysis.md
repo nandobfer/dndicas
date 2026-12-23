@@ -124,11 +124,14 @@ e contexto nunca entram em texto que pode ser publicado. Evidência leva `from` 
 - Trecho que o mestre mudou no diário: 409, e a tela pergunta se mantém o texto dele ou acrescenta a correção.
 - Aprovar uma sessão antiga depois de uma nova não desfaz situação, posse, local, relação nem cronologia que a nova deixou (`later.ts`).
 - Proposta que cita alguém ainda sem entrada guarda a ligação em `waiting`; `links.ts` a completa quando a entrada nasce.
-- O trecho só é reconhecido se aparece uma única vez e num parágrafo inteiro, como a aprovação o grava (`placeOf`). Repetido, ou só no meio
-  de uma frase do mestre, nada é cortado: 409 `TEXT_CHANGED` (`TEXT_UNKNOWN` nas aprovações antigas) e o mestre decide.
+- O trecho só é reconhecido se aparece uma única vez e num parágrafo inteiro, como a aprovação o grava (`placeOf`). Além disso, tem de ser
+  assim em todas as versões salvas desde a aprovação, e no mesmo lugar (`keptPlace`, usado em `legacy.ts`): se já houve uma cópia, se ele
+  sumiu e voltou, se trocou de lado com outro parágrafo, se há um parágrafo novo ou editado logo acima ou se falta histórico, o que está lá pode
+  ser do mestre. O que a própria revisão gravou em volta não conta: a versão guarda `byReview`. Nada é cortado,
+  nem nas épocas: 409 `TEXT_UNKNOWN`, e o mestre decide. Se o trecho não está mais no texto: 409 `TEXT_CHANGED`.
 - Itens aprovados antes da DND-132 não têm a contribuição registrada, e a aprovação antiga não mudava o corpo quando o texto já estava lá.
   `legacy.ts` só atribui o trecho ao item quando a entrada nasceu dele ou quando ele faltava na revisão imediatamente anterior à que a
-  aprovação gravou (`entry.revision` no evento). Proximidade no tempo e fonte em comum não bastam. Sem essa prova, o texto pode ser do mestre: 409 `TEXT_UNKNOWN`, e só sai do diário se ele mesmo apagar.
+  aprovação gravou (`entry.revision` no evento), e se cada gravação desde então guardou versão. Proximidade no tempo e fonte em comum não bastam. Sem essa prova, o texto pode ser do mestre: 409 `TEXT_UNKNOWN`, e só sai do diário se ele mesmo apagar.
 - Toda gravação da revisão passa por `saveFields`, que também atualiza a [época da entrada](campaign-journal.md#na-época--hoje-dnd-132).
   Só a aprovação da proposta comparada com a entrada (`release`) mostra aos jogadores o que estava pendente nela. Ligações completadas,
   roteiro e retirada seguem a DND-153: levam só a própria mudança, e a entrada continua pendente.

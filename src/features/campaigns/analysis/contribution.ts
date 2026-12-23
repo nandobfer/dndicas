@@ -73,6 +73,31 @@ function placeOf(body: string, text: string): number {
     return /(^|\n[ \t]*\n)\s*$/.test(body.slice(0, at)) && /^\s*($|\n[ \t]*\n)/.test(body.slice(at + text.length)) ? at : -1
 }
 
+const blocksOf = (text: string) => text.split(/\n[ \t]*\n/).map((block) => block.trim()).filter(Boolean)
+
+/** Um texto salvo. `own`: quem o gravou foi a própria revisão, que só mexe no que os itens dela acrescentaram. */
+export type Saved = { body: string; own?: boolean }
+
+/**
+ * O trecho é o mesmo do primeiro ao último texto salvo: sempre um só e, a cada salvamento do mestre, no mesmo lugar entre os parágrafos que
+ * ficaram e sem um novo logo acima. Fora disso, o que restou pode ser uma cópia que ele escreveu.
+ */
+export function keptPlace(saved: Saved[], text: string): boolean {
+    let last: { before: string[]; after: string[] } | undefined
+    for (const { body, own } of saved) {
+        const at = placeOf(body, text)
+        if (at < 0) return false
+        const [before, after] = [blocksOf(body.slice(0, at)), blocksOf(body.slice(at + text.length))]
+        const above = before.at(-1)
+        if (last && !own) {
+            const { before: over, after: under } = last
+            if ((above !== undefined && !over.includes(above)) || before.some((block) => under.includes(block)) || after.some((block) => over.includes(block))) return false
+        }
+        last = { before, after }
+    }
+    return true
+}
+
 /**
  * O trecho aprovado num texto que não guardou a contribuição (aprovação de antes da DND-132, ou época em que o item não consta). Só o
  * texto: o que havia antes dele é de outro momento.

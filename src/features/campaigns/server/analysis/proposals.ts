@@ -202,7 +202,7 @@ export async function applyProposal(viewer: JournalViewer, session: ClientSessio
     const again = item.applied?.entryId === String(before._id) ? item.applied : undefined
     const { made, unknown } = (again && (await approvalOf(viewer.campaignId, item, session))) || {}
     // Sem saber de quem é o trecho, manter o texto vale também para as épocas.
-    const edit = editWith({ ...add, ...(unknown && changed === "keep" ? { text: "" } : {}) }, changed === "append", made)
+    const edit = editWith({ ...add, ...(unknown && changed === "keep" ? { text: "" } : {}) }, changed === "append", made, unknown)
     if (made && (unknown || !isIntact(fields.body, made))) {
         if (!changed) throw unknown ? textUnknown() : textChanged()
         // Nenhuma das escolhas apaga o que o mestre escreveu no lugar do trecho.

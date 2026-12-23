@@ -137,6 +137,8 @@ export interface JournalVersionDoc {
     correction: string
     publishedBy: string
     publishedAt: Date
+    /** O salvamento que trocou este texto foi o de um item da revisão da sessão, e não o do mestre no diário. */
+    byReview?: boolean
 }
 
 const version = new Schema<JournalVersionDoc>(
@@ -149,6 +151,7 @@ const version = new Schema<JournalVersionDoc>(
         correction: { type: String, default: "" },
         publishedBy: { type: String, required: true },
         publishedAt: { type: Date, required: true },
+        byReview: { type: Boolean, default: undefined },
     },
     { collection: "campaign_journal_entry_versions", minimize: false },
 )

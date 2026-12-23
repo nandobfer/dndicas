@@ -61,7 +61,7 @@ export async function saveFields(viewer: JournalViewer, session: ClientSession, 
         visibility: { mode: visibility.mode, memberIds: [...visibility.memberIds] },
     })
     const id = String(before._id)
-    const change = await updateEntryIn(viewer, session, id, before.revision, input, release ? {} : { review: reviewOf(before, input) })
+    const change = await updateEntryIn(viewer, session, id, before.revision, input, { byReview: true, ...(release ? {} : { review: reviewOf(before, input) }) })
     // A entrada que nasceu de um item e em que só a revisão mexeu continua sendo dele, e sai com ele.
     await items().updateMany({ campaignId: viewer.campaignId, "applied.entryId": id, "applied.created": true, "applied.revision": before.revision }, { $set: { "applied.revision": before.revision + 1 } }, { session })
     await recordEpoch(viewer.campaignId, id, before, epoch, session)

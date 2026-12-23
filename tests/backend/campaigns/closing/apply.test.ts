@@ -220,6 +220,11 @@ describe("o que a correção e a retirada não podem apagar", () => {
         await post(id, { kind: "edit-proposal", ...refOf(open), content: contentOf(open, over) })
     }
     const change = async (title: string, set: object) => JournalEntries.updateOne({ campaignId: world.id, "draft.title": title, deletedAt: null }, { $set: set, $inc: { revision: 1 } })
+    /** O mestre salva pelo diário, que guarda a versão anterior. */
+    const saveBody = async (body: string, title = "Mirella") => {
+        const { _id, kind, revision, draft } = (await entry(title))!
+        await editEntry(String(_id), revision, { kind, title, body, status: draft.status, sources: [], details: draft.details ?? null, timeline: draft.timeline ?? null })
+    }
     const drop = async (id: string, title: string) => post(id, { kind: "withdraw", ...refOf(find(await view(id), title)) })
 
     it.each([
@@ -261,7 +266,7 @@ describe("o que a correção e a retirada não podem apagar", () => {
         const id = await play()
         await apply(id, "Mirella")
         await items().updateMany({}, { $unset: { "applied.made": 1, "applied.created": 1 } })
-        await change("Mirella", { "draft.body": "Aliada salva pelo grupo.\n\nNota do mestre." })
+        await saveBody("Aliada salva pelo grupo.\n\nNota do mestre.")
         await correct(id, "Mirella", { text })
         const next = `${text}\n\nNota do mestre.`
         expect(find(await view(id), "Mirella").proposal!.applied!.next).toBe(next)
@@ -280,13 +285,68 @@ describe("o que a correção e a retirada não podem apagar", () => {
         await change("Mirella", { "draft.body": text })
         const item = find(await view(id), "Mirella")
         expect(item.proposal!.applied).toMatchObject({ intact: false })
-        expect((await post(id, { kind: "withdraw", ...refOf(item) }, 409)).code).toBe("TEXT_CHANGED")
+        expect((await post(id, { kind: "withdraw", ...refOf(item) }, 409)).code).toBe("TEXT_UNKNOWN")
         await correct(id, "Mirella", { text: "Fugiu da cripta." })
-        expect((await apply(id, "Mirella", {}, 409)).code).toBe("TEXT_CHANGED")
+        expect((await apply(id, "Mirella", {}, 409)).code).toBe("TEXT_UNKNOWN")
         await apply(id, "Mirella", { changed: "append" })
         expect((await entry("Mirella"))!.draft.body).toBe(`${text}\n\nFugiu da cripta.`)
         await drop(id, "Mirella")
         expect((await entry("Mirella"))!.draft.body).toBe(text)
+    })
+
+    /** Como o mestre chega a um texto em que o único trecho igual ao aprovado é dele. */
+    const COPIED: [string, (text: string) => string[]][] = [
+        ["copiou para outro título e apagou o original", (text) => [`Vive em Varn.\n\n${text}\n\n## Relato do vigia\n\n${text}`, `Vive em Varn.\n\n## Relato do vigia\n\n${text}`]],
+        ["apagou o original e o de cima", (text) => [`Vive em Varn.\n\n${text}\n\n## Relato do vigia\n\n${text}`, `## Relato do vigia\n\n${text}`]],
+        ["trocou de título num salvamento só", (text) => [`Vive em Varn.\n\n## Relato do vigia\n\n${text}`]],
+        ["trocou tudo por um relato num salvamento só", (text) => [`## Relato do vigia\n\n${text}`]],
+        ["levou para o começo", (text) => [`${text}\n\nVive em Varn.`]],
+        ["apagou e escreveu de novo", (text) => ["Vive em Varn.", `Vive em Varn.\n\n${text}`]],
+    ]
+
+    it.each(COPIED)("o mestre %s: retirar e corrigir perguntam antes, e o texto dele fica", async (_, steps) => {
+        await addEntry({ title: "Mirella", body: "Vive em Varn." })
+        const id = await play()
+        const target = find(await view(id), "Mirella").proposal!.options.find((option) => option.title === "Mirella")!.id
+        await correct(id, "Mirella", { target })
+        await apply(id, "Mirella")
+        const texts = steps("Aliada salva pelo grupo.")
+        for (const text of texts) await saveBody(text)
+        const item = find(await view(id), "Mirella")
+        expect(item.proposal!.applied).toMatchObject({ intact: false, unknown: true })
+        expect((await post(id, { kind: "withdraw", ...refOf(item) }, 409)).code).toBe("TEXT_UNKNOWN")
+        await correct(id, "Mirella", { target, text: "Fugiu da cripta." })
+        expect((await apply(id, "Mirella", {}, 409)).code).toBe("TEXT_UNKNOWN")
+        await post(id, { kind: "withdraw", ...refOf(find(await view(id), "Mirella")), changed: "keep" })
+        expect((await entry("Mirella"))!.draft).toMatchObject({ body: texts.at(-1), details: null })
+    })
+
+    it("editar em volta do trecho não o torna do mestre", async () => {
+        await addEntry({ title: "Mirella", body: "Vive em Varn." })
+        const id = await play()
+        const target = find(await view(id), "Mirella").proposal!.options.find((option) => option.title === "Mirella")!.id
+        await correct(id, "Mirella", { target })
+        await apply(id, "Mirella")
+        const text = "Aliada salva pelo grupo."
+        for (const body of [`Vive em Varn.\n\n${text}\n\nCanta bem.`, `É ruiva.\n\nVive em Varn.\n\n${text}\n\nCanta mal.`, `Vive em Varn.\n\n${text}\n\n## Medos\n\nO duque.`]) await saveBody(body)
+        expect(find(await view(id), "Mirella").proposal!.applied).toMatchObject({ intact: true })
+        await drop(id, "Mirella")
+        expect((await entry("Mirella"))!.draft.body).toBe("Vive em Varn.\n\n## Medos\n\nO duque.")
+    })
+
+    it("no roteiro também: corrigir não troca a cópia do mestre", async () => {
+        const id = await play()
+        await post(id, { kind: "apply-plan", ...refOf(find(await view(id), "Portão", "plan")), entry: "new" })
+        const text = "O portão foi aberto."
+        const copy = `## Relato do vigia\n\n${text}`
+        for (const body of [`${text}\n\n${copy}`, copy]) await saveBody(body, "Portão")
+        const node = async () => find(await view(id), "Portão", "plan")
+        await post(id, { kind: "reopen", items: [{ id: (await node()).id, revision: (await node()).review!.revision }] })
+        await post(id, { kind: "edit-plan", ...refOf(await node()), content: { title: "Portão", text: "O portão caiu.", outcome: "happened" } })
+        const again = { kind: "apply-plan", entry: String((await entry("Portão"))!._id) }
+        expect((await post(id, { ...again, ...refOf(await node()) }, 409)).code).toBe("TEXT_UNKNOWN")
+        await post(id, { ...again, ...refOf(await node()), changed: "keep" })
+        expect((await entry("Portão"))!.draft.body).toBe(copy)
     })
 
     describe("aprovação antiga, sem registro do que acrescentou", () => {
@@ -307,7 +367,6 @@ describe("o que a correção e a retirada não podem apagar", () => {
             return { id, target }
         }
         const body = async () => (await entry("Mirella"))!.draft.body
-        /** O mestre salva pelo diário, que guarda a versão anterior. */
         const save = async (text: string, sources: object[] = [], over: object = {}) => {
             const { _id, revision, draft } = (await entry("Mirella"))!
             await editEntry(String(_id), revision, { title: "Mirella", body: text, sources, details: draft.details ?? null, ...over })
@@ -375,12 +434,18 @@ describe("o que a correção e a retirada não podem apagar", () => {
             expect(await body()).toBe(repeated)
         })
 
-        it("desfeita a repetição, volta a sair só o trecho dela", async () => {
+        it.each(COPIED)("o mestre %s: o que restou não sai", async (_, steps) => {
             const { id } = await approveOld("Vive em Varn.")
-            await save(`Vive em Varn.\n\n${TEXT}\n\nO vigia repetiu: ${TEXT}`)
-            await save(`Vive em Varn.\n\n${TEXT}\n\nO vigia foi embora.`)
-            await drop(id, "Mirella")
-            expect(await body()).toBe("Vive em Varn.\n\nO vigia foi embora.")
+            const texts = steps(TEXT)
+            for (const text of texts) await save(text)
+            await asksAndKeeps(id, texts.at(-1)!)
+        })
+
+        it("faltando versões depois da aprovação, o texto fica", async () => {
+            const { id } = await approveOld("Vive em Varn.")
+            const copy = `Vive em Varn.\n\n${TEXT}\n\nTeme o duque.`
+            await change("Mirella", { "draft.body": copy })
+            await asksAndKeeps(id, copy)
         })
 
         it("se só restou a frase do mestre que cita o texto, ela não é cortada", async () => {

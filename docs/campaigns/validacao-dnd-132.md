@@ -38,6 +38,7 @@ Cenário: uma partida conduzida pelo Escudo, sem gravação, com resumo do mestr
 - Item aprovado antes da DND-132 cujo texto o mestre já tinha escrito: corrigir ou retirar pergunta antes e mantém o texto, mesmo que ele tenha salvado o
   texto com a mesma fonte segundos antes de aprovar.
 - Trecho aprovado que o mestre repetiu no meio de outra frase da mesma entrada: corrigir ou retirar pergunta antes e não corta nenhum dos dois.
+- Cópia do trecho aprovado em parágrafo próprio, sob outro título, e o original apagado depois: retirar pergunta antes e a cópia fica.
 - Primeiro resultado da análise chegando com o formulário "Registrar um fato" aberto: o texto digitado continua lá.
 
 ## Falta conferir
