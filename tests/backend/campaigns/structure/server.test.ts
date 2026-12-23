@@ -813,6 +813,9 @@ describe("aprovação", () => {
                     ["o título e um parágrafo", ["## Arquivo", NIGHT, DAY], ["## Arquivo antigo", NIGHT, DAY, "Ainda não contei."]],
                     ["o título de cima", ["## Arquivo\n### Turnos", NIGHT, DAY], ["## Arquivo antigo\n### Turnos", NIGHT, DAY]],
                     ["outra seção parecida também", ["## Arquivo", NIGHT, DAY, "## Rondas", DAY, "Um boato."], ["## Arquivo antigo", NIGHT, DAY, "## Rondas antigas", DAY, "Um boato."]],
+                    ["o título, sem uma nota que Rondas também tem", ["## Arquivo", NIGHT, DAY, "Chuva.", "## Rondas", "Chuva.", "Garoa."], ["## Arquivo antigo", NIGHT, DAY, "## Rondas antigas", "Chuva.", "Garoa."]],
+                    ["o título, sem a única nota de Rondas", ["## Arquivo", NIGHT, DAY, "Chuva.", "## Rondas", "Chuva."], ["## Arquivo antigo", NIGHT, DAY, "## Rondas antigas", "Chuva."]],
+                    ["o título, com uma nota que Rondas já tinha", ["## Arquivo", NIGHT, DAY, "## Rondas", "Chuva.", "Garoa."], ["## Arquivo antigo", NIGHT, DAY, "Chuva.", "## Rondas antigas", "Chuva.", "Garoa."]],
                     ["só o subtítulo", ["## Arquivo", "Nota.", "### Turnos", NIGHT, DAY], ["## Arquivo", "Nota.", "### Rondas", NIGHT, DAY]],
                     ["o título e o subtítulo", ["## Arquivo", "Nota.", "### Turnos", NIGHT, DAY], ["## Arquivo antigo", "Nota.", "### Rondas", NIGHT, DAY]],
                 ])("%s: a frase muda e o resto fica com o mestre", async (_, shown, draft) => {

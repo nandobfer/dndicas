@@ -111,9 +111,11 @@ function outlineOf(rows: string[], keys: string[], secrets: string[]): Outline {
 /**
  * Seções que só mudaram de título: o caminho em `to` e o que ela tem em `from`. As duas ficam sob o mesmo título reconhecido (o que não
  * mudou ou o que já foi reconhecido aqui, de cima para baixo) e quem as identifica é o corpo: cada uma é a que mais tem parágrafos da
- * outra, vista dos dois lados, sem empate e sem parágrafo que aponte para uma terceira (blocos podem ter trocado de seção).
+ * outra, vista dos dois lados, sem empate e sem parágrafo que tenha ido para uma terceira (blocos podem ter trocado de seção). O que a
+ * terceira já tinha nos dois textos é só repetição.
  */
 function renamedSections(from: Outline, to: Outline): Map<string, string> {
+    type Body = [path: string, rows: string[]]
     const bodies = ({ keys, titled, sections }: Outline) => {
         const found = new Map<string, string[]>()
         for (const { path, start, end } of sections) {
@@ -130,10 +132,19 @@ function renamedSections(from: Outline, to: Outline): Map<string, string> {
             return at >= 0
         }).length
     }
-    const closest = (rows: string[], others: [string, string[]][]) => {
-        const [first, second] = others.map(([path, body]) => ({ path, body, shared: common(rows, body) })).sort((a, b) => b.shared - a.shared)
+    const ranked = (rows: string[], others: Body[]) => others.map(([path, body]) => ({ path, body, shared: common(rows, body) })).sort((a, b) => b.shared - a.shared)
+    // `peers`: as seções do mesmo texto que `rows`, a de caminho `self`; `others`: as do outro texto.
+    const closest = (self: string, rows: string[], peers: Body[], others: Body[]) => {
+        const [first, second] = ranked(rows, others)
         if (!first || first.shared <= (second?.shared ?? 0)) return null
-        return rows.some((row) => !first.body.includes(row) && others.some(([, body]) => body.includes(row))) ? null : first.path
+        const rest = peers.filter(([path]) => path !== self)
+        const count = (body: string[], row: string) => body.filter((one) => one === row).length
+        const already = (body: string[], row: string) => {
+            const same = ranked(body, rest).filter((one, _, all) => one.shared > 0 && one.shared === all[0]!.shared)
+            return same.length > 0 && same.every((one) => count(one.body, row) >= count(body, row))
+        }
+        const moved = rows.some((row) => !first.body.includes(row) && others.some(([, body]) => body.includes(row) && !already(body, row)))
+        return moved ? null : first.path
     }
     // O próprio caminho e os títulos acima dele, do mais fundo ao mais alto.
     const lineage = (path: string) => {
@@ -150,9 +161,9 @@ function renamedSections(from: Outline, to: Outline): Map<string, string> {
         const above = (path: string) => lineage(path).find((one) => matched.has(one) || (before.has(one) && after.has(one)))
         const aboveNew = (path: string) => lineage(path).map((one) => renamed.get(one) ?? (before.has(one) ? one : undefined)).find((one) => one !== undefined)
         const found = came.filter(([path]) => lineage(path).length === depth).flatMap(([path, rows]) => {
-            const match = closest(rows, gone.filter(([one]) => above(one) === aboveNew(path)))
-            if (match === null) return []
-            return closest(old.get(match)!, came.filter(([one]) => aboveNew(one) === above(match))) === path ? [[path, match] as const] : []
+            const [olds, news] = [gone.filter(([one]) => above(one) === aboveNew(path)), came.filter(([one]) => aboveNew(one) === aboveNew(path))]
+            const match = closest(path, rows, news, olds)
+            return match !== null && closest(match, old.get(match)!, olds, news) === path ? [[path, match] as const] : []
         })
         for (const [path, match] of found) renamed.set(path, match)
     }
