@@ -47,10 +47,13 @@ export function lineMarks(line: CampaignLine, content: Pick<PlanContent, "nodes"
     const folded = new Map<string, string>()
     // A saída de uma bifurcação pode estar dentro de outra, também recolhida.
     const outer = (id: string): string => (folded.has(id) ? outer(folded.get(id)!) : id)
+    // As rotas de uma mesma escolha se recolhem juntas ou não se recolhem: o ponto diz quantas são.
+    const span = new Map<string, number>()
+    for (const { from, end } of line.forks) span.set(from, Math.max(span.get(from) ?? 0, end - line.points.get(from)!.x))
     // Da mais larga à mais estreita: a de dentro some junto com a de fora.
-    for (const fork of [...line.forks].sort((a, b) => b.end - line.points.get(b.from)!.x - (a.end - line.points.get(a.from)!.x))) {
+    for (const fork of [...line.forks].sort((a, b) => span.get(b.from)! - span.get(a.from)!)) {
         const from = line.points.get(fork.from)!
-        if (folded.has(from.id) || (fork.end - from.x) * scale >= gap * 2) continue
+        if (folded.has(from.id) || span.get(from.id)! * scale >= gap * 2) continue
         for (const id of fork.inside) if (!folded.has(id) && id !== current && id !== selected) folded.set(id, from.id)
     }
     const shown = [...line.points.values()]
@@ -97,8 +100,11 @@ export interface LineLabel {
     width: number
 }
 export const LABEL_HEIGHT = 20
-const LABEL = { char: 6.8, pad: 14, min: 40, max: 168, offset: 15, air: 6 }
+const LABEL = { char: 7.2, pad: 16, min: 40, max: 168, offset: 15, air: 6 }
 const DOT = 14
+const NOW_BADGE = 58
+/** Com menos que isto, um nome cortado já não diz nada. */
+const READABLE = 64
 
 /** Rótulos em ordem de importância; só entra o que não encosta em outro rótulo nem num ponto. */
 export function lineLabels(marks: readonly LineMark[], line: CampaignLine, tree: PlanTree, { scale, current, selected }: { scale: number } & LineFocus): LineLabel[] {
@@ -106,32 +112,46 @@ export function lineLabels(marks: readonly LineMark[], line: CampaignLine, tree:
     const taken: Box[] = marks.map((mark) => ({ x: mark.x * scale - DOT, y: mark.lane * LANE - DOT, width: DOT * 2, height: DOT * 2 }))
     const clear = (box: Box) => !taken.some((other) => box.x < other.x + other.width + LABEL.air && other.x < box.x + box.width + LABEL.air && box.y < other.y + other.height && other.y < box.y + box.height)
     const labels: LineLabel[] = []
-    const widthOf = (text: string, extra = 0) => Math.min(LABEL.max, Math.max(LABEL.min, Math.ceil(text.length * LABEL.char + LABEL.pad + extra)))
+    const widthOf = (text: string) => Math.min(LABEL.max, Math.max(LABEL.min, Math.ceil(text.length * LABEL.char + LABEL.pad)))
     const end = line.width * scale
     const place = (id: string, text: string, option: boolean, center: number, tops: readonly number[], width: number) => {
         // Nas pontas o rótulo se encosta na margem em vez de sair da tela.
         const x = Math.min(Math.max(center - width / 2, -44), Math.max(-44, end + 44 - width))
         const y = tops.find((top) => clear({ x, y: top, width, height: LABEL_HEIGHT }))
-        if (y === undefined) return
+        if (y === undefined) return false
         taken.push({ x, y, width, height: LABEL_HEIGHT })
         labels.push({ id, text, option, x, y, width })
+        return true
     }
+    const first = (mark: LineMark) => mark.id === current || mark.id === selected
     const named = (mark: LineMark) => {
         const text = mark.routes ? `${mark.routes} rotas` : mark.items.length > 1 && mark.id !== current && mark.id !== selected ? null : tree.byId.get(mark.id)!.title
-        if (text) place(mark.id, text, false, mark.x * scale, [mark.lane * LANE + LABEL.offset, mark.lane * LANE - LABEL.offset - LABEL_HEIGHT], widthOf(text, mark.id === current ? 58 : 0))
+        if (!text) return
+        const [badge, full] = [mark.id === current ? NOW_BADGE : 0, widthOf(text)]
+        const at = (label: string, width: number) => place(mark.id, label, false, mark.x * scale, [mark.lane * LANE + LABEL.offset, mark.lane * LANE - LABEL.offset - LABEL_HEIGHT], width + badge)
+        if (at(text, full) || !first(mark)) return
+        // Agora e o item aberto se encolhem em vez de sumir; do primeiro sobra ao menos o selo.
+        if (!(full > READABLE && at(text, READABLE)) && badge) at("", 0)
     }
     const points = (mark: LineMark) => line.points.get(mark.id)!
-    const first = (mark: LineMark) => mark.id === current || mark.id === selected
     for (const mark of marks) if (mark.id === current) named(mark)
     for (const mark of marks) if (mark.id === selected && mark.id !== current) named(mark)
     for (const mark of marks) if (!first(mark) && (mark.routes || points(mark).next.length > 1)) named(mark)
     for (const link of line.links) {
-        if (!link.label || link.back) continue
+        if (!link.label) continue
         const [from, to] = [line.points.get(link.from)!, line.points.get(link.to)!]
-        const width = widthOf(link.label)
-        // Fora do trecho reto o nome cairia sobre a curva, ou sobre a rota vizinha.
-        if ((to.x - from.x - link.leave - link.arrive) * scale < Math.min(width, 48)) continue
-        place(link.id, link.label, true, ((from.x + link.leave + to.x - link.arrive) / 2) * scale, [link.lane * LANE - LABEL_HEIGHT / 2, link.lane * LANE - LABEL_HEIGHT - 4], width)
+        if (link.back) {
+            const [full, room] = [widthOf(link.label), (from.x - to.x) * scale]
+            const width = Math.min(full, room)
+            if (width >= Math.min(full, READABLE)) place(link.id, link.label, true, ((from.x + to.x) / 2) * scale, [backLane(line) - LABEL_HEIGHT / 2], width)
+            continue
+        }
+        // Só no trecho reto: fora dele o nome cairia sobre a curva, sobre a rota vizinha ou sobre um ponto.
+        const dot = DOT + LABEL.air + 1
+        const [start, stop] = [(from.x + link.leave) * scale + (link.leave ? 0 : dot), (to.x - link.arrive) * scale - (link.arrive ? 0 : dot)]
+        const full = widthOf(link.label)
+        const width = Math.min(full, stop - start)
+        if (width >= Math.min(full, READABLE)) place(link.id, link.label, true, (start + stop) / 2, [link.lane * LANE - LABEL_HEIGHT / 2], width)
     }
     for (const rank of [0, 1, 2]) for (const mark of marks) if (!first(mark) && !mark.routes && points(mark).next.length < 2 && points(mark).rank === rank) named(mark)
     return labels
@@ -139,19 +159,23 @@ export function lineLabels(marks: readonly LineMark[], line: CampaignLine, tree:
 
 /** Pontos por onde a história já passou, e onde ela está. Numa bifurcação, só o que tem fato publicado conta. */
 export function walkedPoints(line: CampaignLine, tree: PlanTree, stages: ReadonlyMap<string, PlanStage>, current: string | null): Set<string> {
-    const optional = new Set(line.forks.flatMap((fork) => fork.inside))
+    /** Está numa rota de uma escolha feita dentro do item: o item ter acontecido não diz que se passou por ela. */
+    const optional = (id: string, item: string) => line.forks.some((fork) => fork.inside.includes(id) && (fork.from === item || tree.ancestorsOf(fork.from).some((node) => node.id === item)))
     const now = current && line.pointOf(current)
     const own = (id: string) => stages.get(id) === "lived" || id === now
-    return new Set([...line.points.keys()].filter((id) => tree.subtreeOf(id).some((node) => own(node.id)) || (!optional.has(id) && tree.ancestorsOf(id).some((node) => stages.get(node.id) === "lived"))))
+    return new Set([...line.points.keys()].filter((id) => tree.subtreeOf(id).some((node) => own(node.id)) || tree.ancestorsOf(id).some((node) => stages.get(node.id) === "lived" && !optional(id, node.id))))
 }
 
-/** O traçado de uma ligação neste zoom: curva até a faixa dela, reta e curva até o destino. A volta é um arco por baixo. */
+/** Altura por onde passam as voltas: abaixo de todas as faixas e dos rótulos delas. */
+const backLane = (line: Pick<CampaignLine, "lanes">) => line.lanes * LANE + 46
+
+/** O traçado de uma ligação neste zoom: curva até a faixa dela, reta e curva até o destino. A volta passa por baixo de tudo. */
 export function trackPath(link: LineLink, line: CampaignLine, scale: number): string {
     const [from, to] = [line.points.get(link.from)!, line.points.get(link.to)!]
     const [x1, y1, x2, y2] = [from.x * scale, from.lane * LANE, to.x * scale, to.lane * LANE]
     if (link.back) {
-        const bend = Math.max(y1, y2) + Math.min(64, 36 + (x1 - x2) * 0.05)
-        return `M${x1} ${y1}C${x1} ${bend} ${x2} ${bend} ${x2} ${y2 + 14}`
+        const low = backLane(line)
+        return `M${x1} ${y1}C${x1 + 34} ${y1} ${x1 + 34} ${low} ${x1} ${low}L${x2} ${low}C${x2 - 36} ${low} ${x2 - 36} ${y2 + 26} ${x2 - 11} ${y2 + 11}`
     }
     const curve = (a: number, ya: number, b: number, yb: number) => (a === b ? "" : `C${(a + b) / 2} ${ya} ${(a + b) / 2} ${yb} ${b} ${yb}`)
     const [out, back, y] = [(from.x + link.leave) * scale, (to.x - link.arrive) * scale, link.lane * LANE]

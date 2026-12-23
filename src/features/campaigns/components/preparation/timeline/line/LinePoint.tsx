@@ -83,7 +83,7 @@ export const LinePoint = memo(function LinePoint({ mark, label, x, y, descriptio
             {label && (
                 <span aria-hidden className="absolute flex items-center justify-center gap-1 whitespace-nowrap" style={{ left: `calc(50% + ${label.x - x}px)`, top: `calc(50% + ${label.y - y}px)`, width: label.width, height: LABEL_HEIGHT }}>
                     {current && <NowBadge className="text-[10px]" />}
-                    <span className={cn("min-w-0 truncate text-xs [text-shadow:0_1px_3px_#000]", rank === 0 || selected || current ? "font-medium text-white" : "text-white/70")}>{label.text}</span>
+                    {label.text && <span className={cn("min-w-0 truncate rounded bg-black/60 px-1 text-xs", rank === 0 || selected || current ? "font-medium text-white" : "text-white/70")}>{label.text}</span>}
                 </span>
             )}
         </button>

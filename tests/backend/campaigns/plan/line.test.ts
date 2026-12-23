@@ -3,7 +3,7 @@ import type { PlanKind } from "@/features/campaigns/plan/constants"
 import { applyPlan } from "@/features/campaigns/plan/commands"
 import { campaignLine, type CampaignLine } from "@/features/campaigns/plan/line"
 import { clampLine, fitLine, frameLine, LINE_PAD, resizeLine, revealLine, zoomLine, type LineFrame } from "@/features/campaigns/plan/line-camera"
-import { describeMark, LABEL_HEIGHT, LANE, lineDetail, lineLabels, lineMarks, LINE_GAP, linkStages, markOf, neighborMark, previewOf, type LineFocus } from "@/features/campaigns/plan/line-view"
+import { describeMark, LABEL_HEIGHT, LANE, lineDetail, lineLabels, lineMarks, LINE_GAP, linkStages, markOf, neighborMark, previewOf, trackPath, type LineFocus } from "@/features/campaigns/plan/line-view"
 import { stageOf } from "@/features/campaigns/plan/view"
 import { planTree } from "@/features/campaigns/plan/tree"
 import type { PlanContent, PlanNode } from "@/features/campaigns/plan/types"
@@ -243,6 +243,32 @@ describe("Linha: densidade e rótulos", () => {
         }
     })
 
+    it("uma rota curta não se recolhe sozinha: as rotas de uma escolha ficam todas abertas ou todas fechadas", () => {
+        const content = applyPlan(castle(), ["r1", "r2", "r3"].map((name, i) => add(name, "session", "Travessia", {}, 2 + i)).concat(connect("Floresta", "r1"), connect("r1", "r2"), connect("r2", "r3"), connect("r3", "Castelo"), { type: "disconnect", id: P("Floresta>Castelo") }))
+        const line = campaignLine(content)
+        const long = at(line, "Castelo").x - at(line, "Vila").x
+        const short = at(line, "Caverna").x - at(line, "Vila").x
+        const { marks } = viewOf(content, (LINE_GAP.fine * 2 * 1.05) / long)
+        expect(short).toBeLessThan(long / 1.05)
+        expect(marks.map((mark) => mark.id)).toContain(P("Caverna"))
+        expect(marks.every((mark) => mark.routes === null)).toBe(true)
+    })
+
+    it("a volta passa por baixo de todas as faixas e leva o nome dela", () => {
+        const content = applyPlan(castle(), [connect("Trono", "Vila", "Recomeçar")])
+        const { line, labels } = viewOf(content, 16)
+        const low = Math.max(...[...line.points.values()].map((point) => point.lane)) * LANE
+        expect(labels.find((label) => label.text === "Recomeçar")!.y).toBeGreaterThan(low + LABEL_HEIGHT)
+        const path = trackPath(line.links.find((link) => link.back)!, line, 16)
+        expect(Number(/L[\d.]+ ([\d.]+)C/.exec(path)![1])).toBeGreaterThan(low + LABEL_HEIGHT)
+    })
+
+    it("num espaço apertado o Agora se encolhe em vez de sumir", () => {
+        const content = castle()
+        const focus = { current: P("Castelo"), selected: null }
+        for (const scale of [1, 2, 3, 5, 8]) expect(viewOf(content, scale, focus, LINE_GAP.coarse).labels.map((label) => label.id), `zoom ${scale}`).toContain(P("Castelo"))
+    })
+
     it("as opções têm nome quando há espaço", () => {
         expect(viewOf(castle(), 24).labels.filter((label) => label.option).map((label) => label.text)).toEqual(["Pela ponte", "Pela floresta", "Pela caverna"])
     })
@@ -259,6 +285,12 @@ describe("Linha: caminho percorrido", () => {
     it("só a rota com fato publicado é destacada", () => {
         expect(drawn(castle(), ["Vila", "Ponte", "Castelo"])).toEqual(["Vila>Ponte", "Ponte>Castelo"])
         expect(drawn(castle(), ["Vila"])).toEqual([])
+    })
+    it("as cenas de uma sessão vivida contam, mesmo ela estando numa rota; as de uma escolha dentro dela, não", () => {
+        const inRoute = applyPlan(castle(), [add("Emboscada", "scene", "Ponte")])
+        expect(drawn(applyPlan(inRoute, [{ type: "set-current", id: P("Castelo") }]), ["Vila", "Ponte"]).sort()).toEqual(["Emboscada>Castelo", "Ponte>Emboscada", "Vila>Ponte"])
+        const inner = applyPlan(five(), [connect("Cena 1", "Cena 2"), connect("Cena 1", "Cena 3"), connect("Cena 2", "Cena 4"), connect("Cena 3", "Cena 4")])
+        expect(drawn(inner, ["Sessão"])).toEqual(["Sessão>Cena 1", "Cena 4>Cena 5"])
     })
     it("sem saber por qual rota o grupo passou, nenhuma é destacada", () => {
         expect(drawn(castle(), ["Vila", "Castelo"])).toEqual([])

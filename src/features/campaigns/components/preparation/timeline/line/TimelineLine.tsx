@@ -293,7 +293,7 @@ export function TimelineLine({ selected, right, memory, memoryKey, className, ch
                         </div>
                         <div className="absolute left-0 top-0" style={{ transform: `translate(${camera.view.x}px, ${camera.view.y + top}px)` }}>
                             <LineTracks line={line} scale={scale} range={visible} emphasis={emphasis} />
-                            <LineOptions labels={options} />
+                            <LineOptions line={line} labels={options} />
                             {marks.map((item) =>
                                 item.id !== tab && item.id !== anchor && (item.x < from || item.x > to) ? null : (
                                     <LinePoint

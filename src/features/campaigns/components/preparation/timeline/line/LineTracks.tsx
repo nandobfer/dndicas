@@ -51,8 +51,11 @@ export function LineChapters({ line, scale, x, width, height, selected }: { line
     const Icon = PLAN_ICONS.chapter
     const last = Math.max(width, x + line.width * scale + 44)
     return line.chapters.map((chapter) => {
-        const [start, end] = [x + chapter.start * scale - 22, x + chapter.end * scale + 22]
-        const next = Math.min(last, ...line.chapters.filter((other) => other.row === chapter.row && other.start > chapter.start).map((other) => x + other.start * scale - 28))
+        // De longe, a folga em volta dos pontos encolhe para um trecho não invadir o vizinho.
+        const around = line.chapters.filter((other) => other !== chapter && other.row === chapter.row).map((other) => (other.start > chapter.start ? other.start - chapter.end : chapter.start - other.end))
+        const pad = Math.max(2, Math.min(22, (Math.min(...around, 99) * scale) / 2 - 2))
+        const [start, end] = [x + chapter.start * scale - pad, x + chapter.end * scale + pad]
+        const next = Math.min(last, ...line.chapters.filter((other) => other.row === chapter.row && other.start > chapter.start).map((other) => x + other.start * scale - pad - 6))
         if (next < 0 || start > width) return null
         const left = Math.max(start, 6)
         const room = Math.min(next, width - 6) - left
@@ -75,7 +78,7 @@ export function LineChapters({ line, scale, x, width, height, selected }: { line
                             menu(chapter.id, { x: event.clientX, y: event.clientY })
                         }}
                     >
-                        <Icon className="size-3.5 shrink-0 text-primary" aria-hidden />
+                        {room >= 84 && <Icon className="size-3.5 shrink-0 text-primary" aria-hidden />}
                         <span className="min-w-0 truncate">{title}</span>
                     </button>
                 )}
@@ -85,9 +88,12 @@ export function LineChapters({ line, scale, x, width, height, selected }: { line
 }
 
 /** O nome de cada opção, sobre a rota dela. */
-export const LineOptions = memo(function LineOptions({ labels }: { labels: readonly LineLabel[] }) {
+export const LineOptions = memo(function LineOptions({ line, labels }: { line: CampaignLine; labels: readonly LineLabel[] }) {
+    const { filter } = useTimeline()
+    const links = useMemo(() => new Map(line.links.map((link) => [link.id, link])), [line])
+    const kept = (id: string) => !filter || (filter.kept.has(links.get(id)!.from) && filter.kept.has(links.get(id)!.to))
     return labels.map((label) => (
-        <span key={label.id} aria-hidden title={label.text} className="pointer-events-none absolute truncate rounded-full border border-white/15 bg-zinc-900 px-1.5 text-center text-[11px] leading-[18px] text-white/85" style={{ left: label.x, top: label.y, width: label.width, height: LABEL_HEIGHT }}>
+        <span key={label.id} aria-hidden title={label.text} className={cn("pointer-events-none absolute truncate rounded-full border border-white/15 bg-zinc-900 px-1.5 text-center text-[11px] leading-[18px] text-white/85", !kept(label.id) && "opacity-25")} style={{ left: label.x, top: label.y, width: label.width, height: LABEL_HEIGHT }}>
             {label.text}
         </span>
     ))
