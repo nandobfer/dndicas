@@ -777,6 +777,7 @@ describe("aprovação", () => {
                     ["uma terceira seção repete os vizinhos", [...text(chief(), agent()), ...ARCHIVE], [...text(agent(SHUT), chief()), ...ARCHIVE], [...text(agent(SHUT), chief(CLOSED)), ...ARCHIVE]],
                     ["os dois avisos começam e terminam igual", text(sealed("chefe", OPEN), sealed("agente", OPEN)), text(sealed("agente", SHUT), sealed("chefe", OPEN)), text(sealed("agente", SHUT), sealed("chefe", CLOSED))],
                     ["e a frase só existe num dos avisos", text(sealed("chefe", SHUT), sealed("agente", OPEN)), text(sealed("agente", "Nada."), sealed("chefe", OPEN)), text(sealed("agente", "Nada."), sealed("chefe", CLOSED))],
+                    ["a seção tem uma abertura própria", [...text(chief(SHUT), ["Boletim da manhã.", ...agent()]), ...ARCHIVE], [...text(agent("Nada."), ["Boletim da manhã.", ...chief()]), ...ARCHIVE], [...text(agent("Nada."), ["Boletim da manhã.", ...chief(CLOSED)]), ...ARCHIVE]],
                     ["a seção já citava o outro aviso", text(chief(), ["O chefe falou.", ...agent(), "O chefe assinou."]), text(agent(SHUT), ["O chefe falou.", ...chief(), "O chefe assinou."]), text(agent(SHUT), ["O chefe falou.", ...chief(CLOSED), "O chefe assinou."])],
                 ])("%s: o aviso do outro bloco fica como estava", async (_, shown, draft, next) => {
                     expect(await change(shown, draft, next)).toEqual(shown)
@@ -790,6 +791,13 @@ describe("aprovação", () => {
                     const mine = draft(OPEN).includes("Um boato.") ? [OPEN] : readers
                     expect(await change(all(readers, shown), all(mine, draft(OPEN)), all(mine, draft(CLOSED)))).toEqual(all(readers, agent(CLOSED)))
                 })
+            })
+            it.each([
+                ["acima", (near: string, row: string) => ["Boletim da manhã.", near, row]],
+                ["abaixo", (near: string, row: string) => [row, near, "Boletim da manhã."]],
+            ])("vizinho %s trocado por outro que o arquivo repete: a frase muda e a troca fica com o mestre", async (_, traders) => {
+                const all = (near: string, row: string) => ["## Mercadores", ...traders(near, row), "## Arquivo", "De noite.", "De dia."]
+                expect(await change(all("De noite.", OPEN), all("De dia.", OPEN), all("De dia.", CLOSED))).toEqual(all("De noite.", CLOSED))
             })
             it("só um parágrafo vizinho veio de outra seção: a frase muda", async () => {
                 const shown = text(["Um boato.", OPEN], agent())

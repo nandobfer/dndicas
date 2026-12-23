@@ -134,14 +134,15 @@ function gap({ keys, sections }: Outline, start: number, end: number, side: -1 |
 /**
  * O que a sequência de vizinhos do trecho, acima e abaixo e na mesma seção, diz dele no outro texto. Vizinho que também acompanha outra
  * ocorrência do trecho não prova nada: vale o seguinte. `agree` = só acompanha este trecho (`sure`: e não existe em outra seção);
- * `gone` = foi para outra seção; `elsewhere` = lá está mais perto de outra ocorrência do trecho.
+ * `gone` = aqui só existe em outra seção, e a busca só para nele se tiver mudado de lugar (o repetido, que continua lá nos dois textos,
+ * não esconde o vizinho seguinte); `elsewhere` = lá está mais perto de outra ocorrência do trecho.
  */
 function neighbours(from: Passage, to: Passage) {
     const [mine, theirs] = [new Set(from.text.keys), new Set(to.text.keys)]
     const own = from.text.keys.slice(from.start, from.end)
     const aside = ({ text, others, start, end }: Passage, side: -1 | 1, row: string, known: Set<string>) =>
         Math.min(...others.map((other) => gap(text, other, other + end - start, side, row, known)), Infinity)
-    const only = ({ text, section }: Passage, row: string) => text.keys.every((key, i) => key !== row || within(section, i))
+    const outside = ({ text, section }: Passage, row: string) => text.keys.filter((key, i) => key === row && !within(section, i)).length
     const votes = { agree: 0, sure: 0, gone: 0, elsewhere: 0 }
     for (const side of [-1, 1] as const) {
         let agree = 0
@@ -151,10 +152,10 @@ function neighbours(from: Passage, to: Passage) {
             const [here, there] = [gap(to.text, to.start, to.end, side, row, mine), aside(to, side, row, mine)]
             if (there < here) votes.elsewhere++
             if (here === Infinity) votes.gone++
-            if (there < here || here === Infinity) break
-            if (there < Infinity || aside(from, side, row, theirs) < Infinity) continue
+            if (there < here || (here === Infinity && outside(to, row) > outside(from, row))) break
+            if (here === Infinity || there < Infinity || aside(from, side, row, theirs) < Infinity) continue
             agree = 1
-            if (!only(from, row) || !only(to, row)) continue
+            if (outside(from, row) || outside(to, row)) continue
             votes.sure++
             break
         }
