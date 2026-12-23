@@ -2,7 +2,7 @@
 
 Área "Linha do tempo" da [central de preparação](campaign-preparation.md): o roteiro que o mestre planeja, com capítulos, sessões,
 cenas, acontecimentos e marcos, num mapa com zoom semântico, numa linha com ramificações e numa lista equivalente. Só o mestre vê. A geração por IA é da
-[estruturação](campaign-structure.md) (DND-128); a comparação automática entre plano e história é etapa seguinte.
+[estruturação](campaign-structure.md) (DND-128) e da [preparação de capítulos](campaign-chapters.md) (DND-129); a comparação automática entre plano e história é etapa seguinte.
 
 ## Dados
 
@@ -13,6 +13,8 @@ cenas, acontecimentos e marcos, num mapa com zoom semântico, numa linha com ram
 - O `id` de um item (UUID do cliente) é permanente: sobrevive a mover, renomear e restaurar.
 - `story` (DND-128): sinopse, premissa, contexto, tom, conflito e desfechos, com menções do diário, editada por `set-story`. O capítulo tem
   `levels` (faixa de níveis). Plano e versão de antes não têm os campos: são completados na leitura (`contentOf`), sem migração.
+- `brief` no capítulo e `session` na sessão (DND-129): o capítulo aprofundado e o tempo previsto, com o que a sessão cobre. Também são
+  completados na leitura. `pacing` (duração e ritmo preferidos) fica no documento, fora do conteúdo versionado.
 - Hierarquia em `PLAN_PARENTS`, limites em `PLAN_LIMITS` (`plan/constants.ts`).
 
 ## Uma regra só para a tela e o servidor
@@ -81,6 +83,7 @@ toda escrita devolve o plano inteiro.
   faz arrastando existe no menu do item. No toque, arrastar só move a câmera.
 - O menu prende o foco enquanto está aberto: ação que leva o foco a outro lugar passa por `later` em `PlanItemMenu`.
 - URL: `item`, `entidade` e `visao` (`world/links.ts`). O texto por salvar segura o fechamento da janela (`PreparationCloseGuard`).
+- "Preparar capítulos" liga a escolha em lote no mapa, na linha e na lista; o selo do capítulo mostra o andamento e "Aprofundado" (DND-129).
 - "Próxima sessão" na visão geral vem de `nextSession` (`plan/view.ts`).
 
 ### Linha (`timeline/line/`)

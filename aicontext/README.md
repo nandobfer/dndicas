@@ -6,6 +6,7 @@
 - [Materiais da campanha](modules/campaign-materials.md): biblioteca privada do mestre, leitura de livros, áudios e links, pesquisa com a fonte, versões e conflitos (DND-127).
 - [Linha do tempo da campanha](modules/campaign-timeline.md): plano do mestre em mapa, linha e lista, passado confirmado pelo diário, dependências e versões (DND-126, DND-149).
 - [Estruturação da campanha](modules/campaign-structure.md): proposta de história, roteiro e elenco a partir dos materiais e da ideia do mestre, origem de cada trecho, homônimos, aprovação e identificação de nomes (DND-128).
+- [Preparação de capítulos](modules/campaign-chapters.md): um capítulo aprofundado por vez ou em lote, revisão, sessões, impactos e aplicação só no próprio capítulo (DND-129).
 
 - [Sessões gravadas](modules/campaign-recordings.md): captura por microfone, histórico, permissões, reprodução, retenção e transcrição por participante (DND-101).
 

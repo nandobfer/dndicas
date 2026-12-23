@@ -5,7 +5,9 @@ ideia escrita ou dos dois, a IA propõe história, arcos, capítulos, marcos e f
 trecho e aprova o que quiser. Só o mestre vê. Também cuida de "Identificar nomes" no editor do [diário](campaign-journal.md).
 
 **Tudo é proposta até a aprovação.** Nada entra no plano nem no mundo antes dela, e o que entra continua invisível para os jogadores.
-Sessões e cenas detalhadas, históricos, fichas de combate e arte são etapas seguintes.
+Aprofundar cada capítulo e dividi-lo em sessões é a [preparação de capítulos](campaign-chapters.md) (DND-129), que reaproveita a leitura
+(`reading.ts`), a criação de fichas (`sheets.ts`), a fila (`job.ts`), os pedidos (`ai.ts`) e os custos (`costs.ts`) daqui. Cenas, históricos,
+fichas de combate e arte são etapas seguintes.
 
 ## Dados (`models/structure.ts`)
 

@@ -41,7 +41,7 @@ Alterar essas peças exige rodar os testes do Diário Maddox (`tests/frontend/ma
   chega ao jogador ao publicar de novo. O vínculo (`subject`) é só do mestre (DND-124): até a existência da ficha pode revelar
   quem é. O jogador recebe apenas o retrato, em `portraitUrl`, salvo quando o nome da ficha é apelido secreto.
 - `draft.details` / `publication.details` (DND-125): campos próprios por tipo, em `journal/details.ts` (NPC e personagem: local,
-  relação com o grupo, motivação, interpretação; facção: motivação (DND-128); missão: etapas, recompensa; item: raridade, posse; local: mapa; encontro:
+  relação com o grupo, motivação, interpretação; facção: motivação (DND-128); missão: etapas, recompensa, importância (`scope`, DND-129); item: raridade, posse; local: mapa; encontro:
   participantes). Cada campo nasce só do mestre; a publicação leva apenas os que estão em `details.shared`, e o mapa nunca.
 - `refs`: ids das entradas citadas no texto, para a "última aparição".
 - `images`: ids dos anexos e das imagens do texto. A galeria e a contagem do resumo consultam este campo, sem ler o corpo, e conferem
