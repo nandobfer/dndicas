@@ -542,7 +542,7 @@ describe("imagem", () => {
             expect(await routine()).toContain("1 envio(s) abandonado(s) removido(s)")
             expect(files.has(key)).toBe(false)
         })
-        const abandonedMap = async () => {
+        const abandonedMap = async (): Promise<void> => {
             const storageKey = `maps/${op()}`
             files.set(storageKey, Buffer.from("mapa"))
             await MapAssets.create({ campaignId: world.id, operation: op(), createdBy: U.gm, width: 1, height: 1, size: 1, mimeType: "image/png", state: "pending", storageKey, thumbnailKey: storageKey, origin: { source: { source: "media", id: "x" }, edit: NO_EDIT } })
@@ -576,14 +576,50 @@ describe("imagem", () => {
             expect(await routine()).toBe("0 preparação(ões) de lugar retomada(s) · 1 envio(s) abandonado(s) removido(s)")
             expect(files.size).toBe(0)
         })
-        it("a limpeza e a contagem falham: o que ficou continua no aviso", async () => {
+        it.each([
+            ["ambientação", Assets, async (): Promise<void> => void (await abandoned("Solta"))],
+            ["mapa", MapAssets, abandonedMap],
+        ] as const)("a exclusão de %s vale, mas a confirmação se perde: conta como removida ou, sem consulta, como não confirmada", async (_, model, add) => {
+            const Model = model as typeof Assets
+            // O banco aplica a remoção e a resposta não chega.
+            const drop = vi.spyOn(Model.prototype, "deleteOne").mockImplementation(async function (this: { _id: never }) {
+                await Model.collection.deleteOne({ _id: this._id })
+                throw new Error("conexão perdida")
+            } as never)
+            const find = Model.find.bind(Model)
+            const spies = [drop]
+            try {
+                await add()
+                await age(25)
+                expect(await routine()).toBe("0 preparação(ões) de lugar retomada(s) · 1 envio(s) abandonado(s) removido(s)")
+                await add()
+                await age(25)
+                spies.push(
+                    vi.spyOn(Model, "find").mockImplementation(((filter: { _id?: unknown }) => {
+                        if (filter._id) throw new Error("banco fora do ar")
+                        return find(filter as never)
+                    }) as never) as never,
+                )
+                expect(await routine()).toBe("0 preparação(ões) de lugar retomada(s) · 0 envio(s) abandonado(s) removido(s) · 1 exclusão(ões) sem confirmação: a rotina tentará de novo o que ainda existir")
+            } finally {
+                for (const spy of spies) spy.mockRestore()
+            }
+            expect(await routine()).toBe("0 preparação(ões) de lugar retomada(s) · 0 envio(s) abandonado(s) removido(s)")
+            expect(files.size).toBe(0)
+        })
+        it("a limpeza e a consulta falham: o que ficou aparece sem confirmação", async () => {
             await abandoned("Presa")
             await age(25)
-            const spies = [vi.spyOn(Assets, "updateMany").mockRejectedValueOnce(new Error("banco fora do ar")), vi.spyOn(Assets, "countDocuments").mockRejectedValueOnce(new Error("banco fora do ar"))]
+            const find = Assets.find.bind(Assets)
+            const spies = [
+                vi.spyOn(Assets, "updateMany").mockRejectedValueOnce(new Error("banco fora do ar")),
+                vi.spyOn(Assets, "find").mockImplementation(((filter: { _id?: unknown }) => {
+                    if (filter._id) throw new Error("banco fora do ar")
+                    return find(filter as never)
+                }) as never),
+            ]
             try {
-                const text = await routine()
-                expect(text).toContain("0 envio(s) abandonado(s) removido(s) · 1 exclusão(ões) não concluída(s)")
-                expect(text).toContain(uncounted)
+                expect(await routine()).toContain("0 envio(s) abandonado(s) removido(s) · 1 exclusão(ões) sem confirmação")
             } finally {
                 for (const spy of spies) spy.mockRestore()
             }

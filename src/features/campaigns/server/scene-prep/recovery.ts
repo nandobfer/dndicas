@@ -25,19 +25,32 @@ const BATCH = 20
  * Envios em andamento são mais novos que isso, e uma imagem promovida já não está pendente.
  *
  * `failed` é o que foi tentado agora e não saiu; `waiting`, o que não foi tentado: fora do lote ou no prazo da nova tentativa.
+ * `unconfirmed`: a exclusão deu erro e a consulta que diria se ela valeu também.
  * `uncounted`: a contagem do que resta falhou. Não muda o resultado das exclusões.
  */
-export async function cleanPlaces(): Promise<{ removed: number; failed: number; waiting: number; uncounted: boolean }> {
-    const result = { removed: 0, failed: 0, waiting: 0, uncounted: false }
+export async function cleanPlaces(): Promise<{ removed: number; failed: number; waiting: number; unconfirmed: number; uncounted: boolean }> {
+    const result = { removed: 0, failed: 0, waiting: 0, unconfirmed: 0, uncounted: false }
     if (mongoose.connection.readyState !== 1) return result
     const [{ ABANDONED, cleanFiles }, { discardAsset }] = await Promise.all([import("../media/files"), import("../map-assets")])
-    const count = async (query: () => PromiseLike<number>, unknown = 0) => {
+    const lost = (error: unknown) => logger.warn({ module: "campaign-scene-prep", reason: (error as Error)?.name }, "Apuração da limpeza de envios abandonados.")
+    const countWaiting = async (query: () => PromiseLike<number>) => {
         try {
-            return await query()
+            result.waiting += await query()
         } catch (error) {
-            logger.warn({ module: "campaign-scene-prep", reason: (error as Error)?.name }, "Contagem da limpeza de envios abandonados.")
+            lost(error)
             result.uncounted = true
-            return unknown
+        }
+    }
+    // O erro pode vir depois de a exclusão valer no banco: falha é só o registro que ainda está na fila. `queued` diz isso de cada um que existe.
+    const settle = async (tried: number, queued: () => Promise<boolean[]>, ours = true) => {
+        if (!tried) return
+        try {
+            const rows = await queued()
+            result.failed += rows.filter(Boolean).length
+            if (ours) result.removed += tried - rows.length
+        } catch (error) {
+            lost(error)
+            result.unconfirmed += tried
         }
     }
     const old = { createdAt: { $lt: new Date(Date.now() - ABANDONED) } }
@@ -45,16 +58,23 @@ export async function cleanPlaces(): Promise<{ removed: number; failed: number; 
     const images = { "derived.operation": { $exists: true }, $or: [{ status: "pending", ...old }, { status: "cleanup" }] }
     for (const campaignId of await Assets.distinct("campaignId", images)) {
         const mine = new Set((await Assets.find({ ...images, campaignId }).select("_id").lean()).map((row) => String(row._id)))
-        let stopped = false
+        const queued = (ids: string[]) => async () => (await Assets.find({ _id: { $in: ids } }).select("status").lean()).map((row) => row.status !== "ready")
         try {
+            const failed: string[] = []
             // O lote é de toda a biblioteca da campanha: aqui só contam os envios da preparação.
-            for (const { id, removed } of await cleanFiles(campaignId)) if (mine.delete(id)) result[removed ? "removed" : "failed"]++
+            for (const { id, removed } of await cleanFiles(campaignId)) {
+                if (!mine.delete(id)) continue
+                if (removed) result.removed++
+                else failed.push(id)
+            }
+            await settle(failed.length, queued(failed))
+            // Outra limpeza da campanha pode ter apagado algum depois da leitura acima: só conta o que ainda está na fila.
+            await countWaiting(() => Assets.countDocuments({ ...images, _id: { $in: [...mine] } }))
         } catch (error) {
-            stopped = true
             logger.warn({ module: "campaign-scene-prep", campaignId, reason: (error as Error)?.name }, "Limpeza de ambientação abandonada.")
+            // Nada foi tentado aqui: o que já saiu foi obra de outra limpeza.
+            await settle(mine.size, queued([...mine]), false)
         }
-        // Outra limpeza da campanha pode ter apagado algum depois da leitura acima: só conta o que ainda está na fila.
-        result[stopped ? "failed" : "waiting"] += await count(() => Assets.countDocuments({ ...images, _id: { $in: [...mine] } }), stopped ? mine.size : 0)
     }
     const maps = { "origin.source": { $exists: true } }
     const due = await MapAssets.find({ ...maps, $or: [{ state: "pending", ...old }, { state: "cleanup", updatedAt: { $lt: new Date(Date.now() - 600000) } }] }).select("_id").sort({ updatedAt: 1, _id: 1 }).limit(BATCH).lean()
@@ -64,8 +84,8 @@ export async function cleanPlaces(): Promise<{ removed: number; failed: number; 
         if (removed) result.removed++
         else if (removed === false) failed.push(_id)
     }
-    result.failed += failed.length
-    result.waiting += await count(() => MapAssets.countDocuments({ ...maps, _id: { $nin: failed }, $or: [{ state: "pending", ...old }, { state: "cleanup" }] }))
+    await settle(failed.length, async () => (await MapAssets.find({ _id: { $in: failed } }).select("state").lean()).map((row) => row.state !== "ready"))
+    await countWaiting(() => MapAssets.countDocuments({ ...maps, _id: { $nin: failed }, $or: [{ state: "pending", ...old }, { state: "cleanup" }] }))
     return result
 }
 
