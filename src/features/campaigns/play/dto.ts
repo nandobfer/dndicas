@@ -1,0 +1,58 @@
+import type { SessionPrepDto } from "../session-prep/dto"
+import type { Summary } from "../recordings/types"
+import type { SceneMark } from "./constants"
+import type { PlayState } from "./types"
+
+/** O que o Escudo do Mestre recebe (DND-131). Só o mestre lê. */
+export interface PlaySummaryDto {
+    id: string
+    sessionId: string
+    title: string
+    chapter: string
+    status: "open" | "closed"
+    startedAt: number
+    endedAt: number | null
+}
+export interface PlaySessionDto {
+    id: string
+    title: string
+    chapter: { id: string; title: string }
+    lived: boolean
+    scenes: number
+    /** Há algo para ler: cenas ou trechos escritos. */
+    written: boolean
+}
+export interface PlaysDto {
+    campaignId: string
+    canEdit: boolean
+    open: PlaySummaryDto | null
+    /** As encerradas, da mais recente para a mais antiga. */
+    past: PlaySummaryDto[]
+    sessions: PlaySessionDto[]
+}
+
+export type PlayScriptDto = Pick<SessionPrepDto, "blocks" | "entries" | "catalog" | "images" | "catalogImages"> & {
+    session: { id: string; title: string; summary: string; chapter: string }
+    scenes: (Omit<SessionPrepDto["scenes"][number], "played"> & { /** Ligados agora, se ainda existem. */ sceneId: string | null; imageId: string | null })[]
+    /** O que foi feito de cada cena nas partidas anteriores desta sessão. */
+    before: Record<string, { mark: SceneMark; at: number }>
+    /** A partida encerrada mais recente da campanha, para retomar. */
+    previous: (PlaySummaryDto & { postponed: string[]; facts: string[] }) | null
+}
+
+export type PlayRecordingDto = Pick<Summary, "id" | "startedAt" | "endedAt" | "status">
+export interface PlayDto {
+    campaignId: string
+    canEdit: boolean
+    play: PlaySummaryDto
+    state: PlayState
+    script: PlayScriptDto
+    /** Versões do roteiro usadas, com a hora; `null`: a sessão não tinha roteiro. */
+    versions: { version: number | null; at: number }[]
+    /** O roteiro mudou desde a versão usada. */
+    changed: boolean
+    recordings: PlayRecordingDto[]
+    linkable: PlayRecordingDto[]
+}
+/** Resposta de um comando: o que mudou, sem reler o roteiro. */
+export type PlayStateDto = Pick<PlayDto, "play" | "state">

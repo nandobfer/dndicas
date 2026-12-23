@@ -1,0 +1,151 @@
+import { randomUUID } from "node:crypto"
+import type { ClientSession } from "mongoose"
+import { DomainError } from "@/lib/api/route"
+import { CampaignModel } from "../../models"
+import { playNotes, plays, type PlayDoc } from "../../models/plays"
+import { NOTE_KIND_LABELS, PLAY_LIMITS as L } from "../../play/constants"
+import { applyPlay, emptyPlay, isFresh, sameScript } from "../../play/rules"
+import type { PlayCommand } from "../../play/types"
+import { planDocOf } from "../chapters/round"
+import { ownerTransaction } from "../journal/entries"
+import type { JournalViewer } from "../journal/visibility"
+import type { Master } from "../materials/access"
+import { contentOf } from "../plan/plan"
+import { blockMissing, requireSession } from "../session-prep/access"
+import { ensurePrep, loadPrepVersion, readScript, snapshotPrep } from "../session-prep/versions"
+import { loadPlay, noteOf, playClosed, playConflict, playOpen, stateOf } from "./access"
+import { auditPlay, notifyPlay } from "./realtime"
+import { openRecording, requireRecording } from "./recordings"
+
+/**
+ * Comandos da partida (DND-131). Nenhum muda o plano, o diário, a cena da mesa ou a gravação. Cada um lembra a sua operação: repetir o
+ * pedido devolve o estado de agora, sem aplicar de novo.
+ */
+const remember = (operation: string) => ({ $push: { operations: { $each: [operation], $slice: -L.operations } }, $inc: { revision: 1 } })
+
+/** Muda a partida numa transação; `fn` devolve `false` quando não havia o que mudar. */
+async function change(master: Master, id: string, operation: string, audit: Record<string, unknown>, fn: (play: PlayDoc, viewer: JournalViewer, session: ClientSession) => Promise<Partial<PlayDoc> | false>) {
+    const { viewer, changed } = await ownerTransaction(master.campaignId, master.userId, async (viewer, session) => {
+        const play = await loadPlay(viewer.campaignId, id, session)
+        if (play.operations.includes(operation)) return { viewer, changed: false }
+        const $set = await fn(play, viewer, session)
+        if (!$set) return { viewer, changed: false }
+        await plays().updateOne({ _id: id, campaignId: viewer.campaignId }, { ...remember(operation), ...(Object.keys($set).length ? { $set } : {}) }, { session })
+        return { viewer, changed: true }
+    })
+    if (!changed) return
+    await auditPlay(master.userId, id, audit)
+    await notifyPlay(viewer.campaignId, viewer.ownerId)
+}
+
+/** Guarda o roteiro de agora como a versão que a partida usa. Sem nada escrito, não há versão. */
+async function keepScript(viewer: JournalViewer, sessionId: string, session: ClientSession) {
+    const content = contentOf(await planDocOf(viewer.campaignId, session))
+    const node = requireSession(content, sessionId)
+    const script = await readScript(viewer.campaignId, sessionId, content, session)
+    const written = script.scenes.length > 0 || script.blocks.some((block) => !block.removed)
+    return {
+        node,
+        chapter: content.nodes.find((row) => row.id === node.parentId)?.title ?? "",
+        script,
+        save: async () => {
+            if (!written) return null
+            await ensurePrep(viewer.campaignId, viewer.ownerId, sessionId, session)
+            return snapshotPrep(viewer.campaignId, sessionId, "play", script, session)
+        },
+    }
+}
+
+export async function startPlay(master: Master, sessionId: string, operation: string): Promise<string> {
+    const { viewer, id, created } = await ownerTransaction(master.campaignId, master.userId, async (viewer, session) => {
+        const { campaignId } = viewer
+        const known = await plays().findOne({ campaignId, operations: operation }, { session, projection: { _id: 1 } })
+        if (known) return { viewer, id: known._id, created: false }
+        if (await plays().findOne({ campaignId, status: "open" }, { session, projection: { _id: 1 } })) throw playOpen()
+        const { node, chapter, save } = await keepScript(viewer, sessionId, session)
+        // Começar uma gravação também escreve na campanha: as duas coisas ao mesmo tempo se esperam, e o vínculo não se perde.
+        await CampaignModel.updateOne({ _id: campaignId }, { $set: { updatedAt: new Date() } }, { session })
+        const id = randomUUID()
+        const now = Date.now()
+        const { current, scenes, clues } = emptyPlay()
+        await plays().insertOne(
+            { _id: id, campaignId, sessionId, title: node.title, chapter, status: "open", versions: [{ version: await save(), at: now }], current, scenes, clues, recordings: await openRecording(campaignId, session), operations: [operation], revision: 1, startedAt: now, endedAt: null, createdBy: viewer.userId },
+            { session },
+        )
+        return { viewer, id, created: true }
+    }).catch((error: { code?: number }) => {
+        throw error.code === 11000 ? playOpen() : error
+    })
+    if (created) {
+        await auditPlay(master.userId, id, { action: "comecar" })
+        await notifyPlay(viewer.campaignId, viewer.ownerId)
+    }
+    return id
+}
+
+export const endPlay = (master: Master, id: string, operation: string) =>
+    change(master, id, operation, { action: "encerrar" }, async (play) => (play.status === "closed" ? false : { status: "closed", endedAt: Date.now() }))
+
+/** Passa a usar o roteiro como está agora. As marcas ficam, e a versão anterior também. */
+export const adoptScript = (master: Master, id: string, operation: string) =>
+    change(master, id, operation, { action: "usar-roteiro-atual" }, async (play, viewer, session) => {
+        if (play.status === "closed") throw playClosed()
+        const { script, save } = await keepScript(viewer, play.sessionId, session)
+        const used = play.versions.at(-1)!.version
+        if (sameScript(used === null ? { scenes: [], blocks: [] } : await loadPrepVersion(viewer.campaignId, play.sessionId, used, session), script)) return false
+        if (play.versions.length >= L.versions) throw new DomainError(400, "Esta partida já trocou de roteiro vezes demais. Encerre-a e comece outra.", "PLAY_LIMIT")
+        const version = await save()
+        // Uma cena que saiu do roteiro não pode continuar em jogo.
+        const gone = play.current.sceneId && !script.scenes.some((scene) => scene.id === play.current.sceneId)
+        return { versions: [...play.versions, { version, at: Date.now() }], ...(gone ? { current: { sceneId: null, revision: play.current.revision + 1 } } : {}) }
+    })
+
+export const linkRecording = (master: Master, id: string, recordingId: string, operation: string) =>
+    change(master, id, operation, { action: "vincular-gravacao" }, async (play, viewer, session) => {
+        await requireRecording(viewer.campaignId, recordingId, session)
+        if (play.recordings.includes(recordingId)) return false
+        if (play.recordings.length >= L.recordings) throw new DomainError(400, `Uma partida pode ter até ${L.recordings} gravações.`, "PLAY_LIMIT")
+        return { recordings: [...play.recordings, recordingId] }
+    })
+export const unlinkRecording = (master: Master, id: string, recordingId: string, operation: string) =>
+    change(master, id, operation, { action: "desvincular-gravacao" }, async (play) => (play.recordings.includes(recordingId) ? { recordings: play.recordings.filter((row) => row !== recordingId) } : false))
+
+/** Cena em jogo, marca ou pista: o alvo precisa estar no roteiro que a partida usa. */
+async function requireTarget(play: PlayDoc, command: PlayCommand, session: ClientSession) {
+    const scene = "sceneId" in command ? command.sceneId : null
+    const block = command.type === "clue" ? command.blockId : null
+    if (!scene && !block) return
+    const version = play.versions.at(-1)!.version
+    const script = version === null ? { scenes: [], blocks: [] } : await loadPrepVersion(play.campaignId, play.sessionId, version, session)
+    if (scene && !script.scenes.some((row) => row.id === scene)) throw new DomainError(404, "Esta cena não está no roteiro desta partida.", "NOT_FOUND")
+    if (block && !script.blocks.some((row) => row.id === block && !row.removed && row.content.kind === "clue")) throw blockMissing()
+}
+
+const AUDIT = { current: "cena-em-jogo", scene: "marcar-cena", clue: "marcar-pista", "note-add": "registrar", "note-edit": "editar-registro", "note-remove": "excluir-registro" } as const
+
+export const applyToPlay = (master: Master, id: string, operation: string, command: PlayCommand) =>
+    change(master, id, operation, { action: AUDIT[command.type], ...("kind" in command ? { kind: NOTE_KIND_LABELS[command.kind] } : {}) }, async (play, { campaignId }, session) => {
+        const onNote = command.type === "note-add" || command.type === "note-edit" || command.type === "note-remove"
+        // Depois de encerrada, o mestre ainda completa o que anotou; a condução, não.
+        if (play.status === "closed" && !onNote) throw playClosed()
+        const note = onNote ? await playNotes().findOne({ _id: command.id }, { session }) : null
+        if (note && (note.campaignId !== campaignId || note.playId !== id)) throw playConflict()
+        const state = stateOf(play, note && !note.removedAt ? [noteOf(note)] : [])
+        if (command.type === "note-add" ? note : !isFresh(state, command)) throw playConflict()
+        const now = Date.now()
+        if (!onNote) {
+            await requireTarget(play, command, session)
+            const { current, scenes, clues } = applyPlay(state, command, now)
+            return { current, scenes, clues }
+        }
+        if (command.type === "note-add") {
+            // A cena da anotação é só um lembrete de onde o grupo estava: se saiu do roteiro, o texto não se perde.
+            const sceneId = await requireTarget(play, command, session).then(() => command.sceneId, () => null)
+            if ((await playNotes().countDocuments({ campaignId, playId: id, removedAt: null }, { session })) >= L.notes) throw new DomainError(400, `Cada partida guarda até ${L.notes} registros.`, "PLAY_LIMIT")
+            await playNotes().insertOne({ _id: command.id, campaignId, playId: id, kind: command.kind, text: command.text, sceneId, at: now, revision: 1, removedAt: null }, { session })
+        } else {
+            const $set = command.type === "note-edit" ? { kind: command.kind, text: command.text } : { removedAt: now }
+            await playNotes().updateOne({ _id: command.id, campaignId, playId: id }, { $set, $inc: { revision: 1 } }, { session })
+        }
+        return {}
+    })
