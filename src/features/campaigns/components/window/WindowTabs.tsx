@@ -54,7 +54,7 @@ export function WindowTabs<T extends string>({
                 role="tablist"
                 aria-label={label}
                 onKeyDown={walk}
-                className={`grid shrink-0 gap-1 rounded-xl bg-muted p-1 ${wrap ? "grid-cols-2" : "auto-cols-fr grid-flow-col"}`}
+                className={`grid shrink-0 gap-1 rounded-xl bg-muted p-1 ${wrap ? "grid-cols-2" : tabs.length > 3 ? "auto-cols-auto grid-flow-col" : "auto-cols-fr grid-flow-col"}`}
             >
                 {tabs.map((t) => (
                     <button
@@ -68,8 +68,8 @@ export function WindowTabs<T extends string>({
                         onClick={() => onSelect(t.id)}
                         className="flex min-w-0 items-center justify-center gap-1.5 rounded-lg px-2 py-1.5 text-xs font-semibold text-muted-foreground outline-none transition-colors hover:bg-background/60 hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring aria-selected:bg-primary aria-selected:text-primary-foreground"
                     >
-                        {/* Em janela estreita, três abas só cabem inteiras sem o ícone. */}
-                        <t.Icon className={`size-4 shrink-0 ${tabs.length > 2 && !wrap ? "@max-sm:hidden" : ""}`} aria-hidden />
+                        {/* Em janela estreita, três abas ou mais só cabem inteiras sem o ícone. */}
+                        <t.Icon className={`size-4 shrink-0 ${wrap || tabs.length < 3 ? "" : tabs.length > 3 ? "@max-lg:hidden" : "@max-sm:hidden"}`} aria-hidden />
                         <span className="min-w-0 truncate">{t.label}</span>
                         {!!t.badge && <span className="rounded-full bg-background/30 px-1.5 text-[11px] tabular-nums">{t.badge}</span>}
                     </button>

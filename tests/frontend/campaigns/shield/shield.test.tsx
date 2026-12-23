@@ -185,7 +185,7 @@ describe("conduzir", () => {
         expect(screen.queryByText("Concluída")).toBeNull()
     })
 
-    it("registra um fato com Ctrl+Enter e limpa o campo", async () => {
+    it("registra um fato com Ctrl+Enter e recolhe o campo vazio", async () => {
         await openShield()
         fireEvent.click(screen.getByRole("button", { name: /Registrar fato/ }))
         const field = screen.getByLabelText<HTMLTextAreaElement>("Texto do registro")
@@ -193,7 +193,8 @@ describe("conduzir", () => {
         fireEvent.keyDown(field, { key: "Enter", ctrlKey: true })
         await waitFor(() => expect(sent("/p1/notes")).toHaveLength(1))
         expect(sent("/p1/notes")[0].data).toMatchObject({ kind: "fact", text: "O grupo poupou Vela." })
-        expect(field.value).toBe("")
+        fireEvent.click(screen.getByRole("button", { name: /Registrar fato/ }))
+        expect(screen.getByLabelText<HTMLTextAreaElement>("Texto do registro").value).toBe("")
         tab("Registro")
         expect(await screen.findByTestId("shield-note")).toBeTruthy()
     })

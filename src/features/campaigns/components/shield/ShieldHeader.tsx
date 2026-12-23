@@ -1,7 +1,7 @@
 "use client"
 
 import { useEffect, useState } from "react"
-import { CircleAlert, CloudOff, Loader2, Square } from "lucide-react"
+import { CircleAlert, CircleStop, CloudOff, Loader2 } from "lucide-react"
 import { Button } from "@/components/ui/opex/button"
 import { ConfirmDialog } from "@/components/ui/opex/confirm-dialog"
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/core/ui/select"
@@ -68,7 +68,7 @@ export function PlayStatus({ dto, busy, unsent, paused, onEnd }: { dto: PlayDto;
             </div>
             {play.status === "open" && dto.canEdit && (
                 <Button size="sm" variant="ghost" disabled={busy || paused || unsent} onClick={() => end(true)}>
-                    <Square aria-hidden /> Encerrar
+                    <CircleStop aria-hidden /> Encerrar
                 </Button>
             )}
             <ConfirmDialog
@@ -90,12 +90,12 @@ export function SaveStatus({ queue, waiting, retry }: { queue: PlayQueue; waitin
     return (
         <div role="status" className="empty:hidden">
             {count > 0 && waiting ? (
-                <p className="flex flex-wrap items-center gap-2 rounded-lg border border-amber-400/25 bg-amber-500/10 px-3 py-2 text-xs text-amber-100">
+                <p className="flex items-center gap-2 rounded-lg border border-amber-400/25 bg-amber-500/10 px-3 py-2 text-xs text-amber-100">
                     <CloudOff className="size-4 shrink-0" aria-hidden />
                     <span className="mr-auto min-w-0">
                         Aguardando conexão: {plural(count, ["alteração", "alterações"])} por salvar. Continue usando e não feche esta aba do navegador.
                     </span>
-                    <Button size="sm" variant="ghost" onClick={retry}>
+                    <Button size="sm" variant="ghost" className="shrink-0" onClick={retry}>
                         Tentar agora
                     </Button>
                 </p>

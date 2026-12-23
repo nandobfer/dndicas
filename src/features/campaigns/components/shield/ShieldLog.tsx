@@ -65,7 +65,7 @@ function Note({ note, onRemove }: { note: PlayNote; onRemove: () => void }) {
         const text = draft.text.trim()
         return (
             <li className="space-y-2 rounded-lg border border-primary/40 p-2">
-                <OptionTabs aria-label="Tipo do registro" options={NOTE_OPTIONS} value={draft.kind} onChange={(kind) => edit({ ...draft, kind })} />
+                <OptionTabs className="self-start [&>button]:flex-auto" aria-label="Tipo do registro" options={NOTE_OPTIONS} value={draft.kind} onChange={(kind) => edit({ ...draft, kind })} />
                 <JournalMarkdownEditor compact campaignId={campaign.id} id={id} label="Texto do registro" value={draft.text} onChange={(next) => edit({ ...draft, text: next })} maxLength={PLAY_LIMITS.note} mentions={script.entries} identify={false} />
                 <div className="flex justify-end gap-2">
                     <Button size="sm" variant="ghost" onClick={() => edit(null)}>

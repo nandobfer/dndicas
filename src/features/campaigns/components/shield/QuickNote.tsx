@@ -16,7 +16,12 @@ export function QuickNote() {
     const { campaign, script, state, view, set, send } = useShield()
     const { kind, text } = view.draft
     const [open, show] = useState(text !== "")
-    const [replace, reset] = useState<{ text: string } | null>(null)
+    /** Recolhido por ele mesmo, o foco volta para o botão; ao abrir pelo botão, vai para o texto. */
+    const [used, use] = useState(false)
+    const toggle = (next: boolean) => {
+        use(true)
+        show(next)
+    }
     const id = useId()
     const scene = script.scenes.find((row) => row.id === state.current.sceneId)
     const over = text.length > PLAY_LIMITS.note
@@ -25,7 +30,7 @@ export function QuickNote() {
         if (!ready) return
         send({ type: "note-add", id: randomId(), kind, text: text.trim(), sceneId: scene?.id ?? null })
         set({ draft: { kind, text: "" } })
-        reset({ text: "" })
+        toggle(false)
     }
     const keys = (event: KeyboardEvent) => {
         if (event.key !== "Enter" || !(event.ctrlKey || event.metaKey)) return
@@ -35,21 +40,21 @@ export function QuickNote() {
     }
     if (!open)
         return (
-            <Button variant="outline" className="w-full" onClick={() => show(true)}>
+            <Button variant="outline" className="w-full" autoFocus={used} onClick={() => toggle(true)}>
                 <NotebookPen aria-hidden /> Registrar fato ou anotação
             </Button>
         )
     return (
         <div className="w-full space-y-2" onKeyDownCapture={keys}>
             <div className="flex items-center gap-2">
-                <OptionTabs aria-label="Tipo do registro" options={NOTE_OPTIONS} value={kind} onChange={(next) => set({ draft: { kind: next, text } })} />
+                <OptionTabs className="shrink-0 [&>button]:flex-auto" aria-label="Tipo do registro" options={NOTE_OPTIONS} value={kind} onChange={(next) => set({ draft: { kind: next, text } })} />
                 <span className="mr-auto min-w-0 truncate text-xs text-white/60">{scene ? `Em “${scene.title}”` : "Sem cena em jogo"}</span>
-                <Button size="icon" variant="ghost" className="size-9 pointer-coarse:size-11" aria-label="Recolher o registro rápido" onClick={() => show(false)}>
+                <Button size="icon" variant="ghost" className="size-9 pointer-coarse:size-11" aria-label="Recolher o registro rápido" onClick={() => toggle(false)}>
                     <X aria-hidden />
                 </Button>
             </div>
-            <div className="max-h-52 overflow-y-auto glass-scrollbar">
-                <JournalMarkdownEditor compact campaignId={campaign.id} id={id} label="Texto do registro" value={text} onChange={(next) => set({ draft: { kind, text: next } })} maxLength={PLAY_LIMITS.note} mentions={script.entries} identify={false} replace={replace} />
+            <div className="max-h-[min(18rem,40dvh)] overflow-y-auto glass-scrollbar">
+                <JournalMarkdownEditor compact campaignId={campaign.id} id={id} label="Texto do registro" value={text} onChange={(next) => set({ draft: { kind, text: next } })} maxLength={PLAY_LIMITS.note} identify={false} autoFocus={used} />
             </div>
             <div className="flex items-center justify-end gap-2">
                 <p className="mr-auto text-xs text-white/50">{over ? <span className="text-red-300">O texto passou do limite.</span> : "Só você vê. Nada vai para o diário agora."}</p>
