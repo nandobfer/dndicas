@@ -10,6 +10,7 @@ import { withoutJournalLinks } from "../journal/markdown"
 import { contentOf, masterEvidence, masterItem, publicEvidence } from "./dto"
 import { loadExcerpts } from "./excerpts"
 import { laterThan } from "./later"
+import { approvalsOf } from "./legacy"
 import { sensitiveNames } from "./proposals"
 import { loadRecords } from "./records"
 import { canonicalId, loadSource, sharedRecordings, sourceHeads } from "./source"
@@ -74,11 +75,12 @@ export async function readAnalysis(id: string, user: string, target: string, pub
         base.published ? playersOf(viewer.campaignId, user) : [],
         recordings.length > 1 ? analyses().find({ campaignId: viewer.campaignId, _id: { $in: recordings.map((r) => r._id).filter((other) => other !== rid) } }, { projection: { _id: 1 } }).toArray() : [],
     ])
-    const [records, excerpts, later, state] = await Promise.all([
+    const [records, excerpts, later, state, approvals] = await Promise.all([
         rows.length ? loadRecords(viewer.campaignId, rid) : [],
         rows.length ? loadExcerpts(source, rows) : undefined,
         laterThan(source),
         JournalStates.findOne({ campaignId: viewer.campaignId }).lean<JournalStateDoc>(),
+        approvalsOf(viewer.campaignId, rows.filter((row) => row.group === "wiki")),
     ])
     const names = sensitiveNames(records)
     const order = (key: string) => STAGE_ORDER.indexOf(stageKindOf(key))
@@ -107,7 +109,7 @@ export async function readAnalysis(id: string, user: string, target: string, pub
                 ...(s.usage ? { usage: s.usage } : {}),
                 ...(s.code === "quota" ? { next: s.next } : {}),
             })),
-        items: rows.map((item) => masterItem(item, records, names, excerpts, { rows, later, state })),
+        items: rows.map((item) => masterItem(item, records, names, excerpts, { rows, later, state, approvals })),
     }
 }
 

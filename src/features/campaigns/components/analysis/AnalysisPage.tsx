@@ -22,7 +22,7 @@ import { AnalysisPlay } from "./AnalysisPlay"
 import { AnalysisProgress, analysisHeadline } from "./AnalysisProgress"
 import { AnalysisReview, pendingCount } from "./AnalysisReview"
 import { AnalysisSections, FeatSections, RecapSections } from "./AnalysisSections"
-import { FactButton } from "./OutsideStory"
+import { FactButton, FactDialog } from "./OutsideStory"
 
 type Tab = "resumo" | "analise" | "feitos" | "galeria" | "revisao"
 
@@ -37,6 +37,20 @@ function Analysis({ c, rid }: { c: Campaign; rid: string }) {
     const query = useSessionAnalysis(c, rid)
     const command = useAnalysisCommand(c, rid)
     useCampaignRealtime(c.me.userId, c.id)
+    const [tab, setTab] = useState<Tab>("resumo")
+    const [fact, setFact] = useState(false)
+    const a = query.data
+    return (
+        <>
+            <AnalysisView c={c} query={query} command={command} tab={tab} onTab={setTab} onFact={() => setFact(true)} />
+            {a?.owner && c.status === "active" && <FactDialog c={c} rid={a.recordingId} open={fact} onOpenChange={setFact} onDone={() => setTab("revisao")} />}
+        </>
+    )
+}
+
+type ContentProps = { c: Campaign; command: ReturnType<typeof useAnalysisCommand>; tab: Tab; onTab: (tab: Tab) => void; onFact: () => void }
+function AnalysisView({ query, ...props }: ContentProps & { query: ReturnType<typeof useSessionAnalysis> }) {
+    const { c, command } = props
     const a = query.data
     const back = (
         <Link className="text-primary" href={campaignRoutes.detail(c.id)}>
@@ -70,13 +84,12 @@ function Analysis({ c, rid }: { c: Campaign; rid: string }) {
             </GlassCard>
             {a.owner && <AnalysisPlay campaignId={c.id} analysis={a} editable={c.status === "active"} />}
             {a.owner && <AnalysisProgress analysis={a} editable={c.status === "active"} command={command} />}
-            <Content c={c} analysis={a} command={command} />
+            <Content analysis={a} {...props} />
         </main>
     )
 }
 
-function Content({ c, analysis: a, command }: { c: Campaign; analysis: SessionAnalysis; command: ReturnType<typeof useAnalysisCommand> }) {
-    const [tab, setTab] = useState<Tab>("resumo")
+function Content({ c, analysis: a, command, tab, onTab, onFact }: ContentProps & { analysis: SessionAnalysis }) {
     const editable = c.status === "active"
     const of = (group: AnalysisItem["group"]) => a.items.filter((item) => item.group === group)
     const recap = of("recap"),
@@ -88,7 +101,7 @@ function Content({ c, analysis: a, command }: { c: Campaign; analysis: SessionAn
         const running = ACTIVE_ANALYSIS.includes(a.status as AnalysisStatus)
         return (
             <EmptyState icon={ScrollText} title={running ? "A análise está em andamento" : "Nada para mostrar ainda"} description={a.message ?? (a.owner ? "Os resultados aparecem aqui conforme cada etapa termina. Você também pode contar o que aconteceu." : ANALYSIS_PLAYER_MESSAGE)}>
-                {a.owner && editable && <FactButton c={c} rid={a.recordingId} onDone={() => setTab("revisao")} />}
+                {a.owner && editable && <FactButton onClick={onFact} />}
             </EmptyState>
         )
     }
@@ -105,10 +118,10 @@ function Content({ c, analysis: a, command }: { c: Campaign; analysis: SessionAn
         analise: analysis.length || speech ? <AnalysisSections items={analysis} speech={speech} startedAt={a.startedAt} /> : empty("Sem análise desta sessão"),
         feitos: feats.length ? <FeatSections items={feats} startedAt={a.startedAt} /> : empty("Nenhum feito nesta sessão"),
         galeria: highlights.length ? <AnalysisGallery c={c} analysis={a} items={highlights} editable={a.owner && editable} /> : empty("Nenhum destaque nesta sessão"),
-        revisao: <AnalysisReview c={c} analysis={a} editable={editable} command={command} />,
+        revisao: <AnalysisReview c={c} analysis={a} editable={editable} command={command} onFact={onFact} />,
     }
     return (
-        <IntegrationTabs tabs={tabs} active={tab} onSelect={setTab} pendingTab={null} onConfirmDiscard={() => undefined} onCancelDiscard={() => undefined} label="Seções da análise">
+        <IntegrationTabs tabs={tabs} active={tab} onSelect={onTab} pendingTab={null} onConfirmDiscard={() => undefined} onCancelDiscard={() => undefined} label="Seções da análise">
             {views[tab]}
         </IntegrationTabs>
     )

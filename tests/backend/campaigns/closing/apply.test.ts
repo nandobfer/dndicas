@@ -1,7 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from "vitest"
 import type { NextRequest } from "next/server"
 import type { AnalysisItem, BatchResult, SessionAnalysis } from "@/features/campaigns/analysis/types"
-import { JournalEntries, JournalStates } from "@/features/campaigns/models/journal"
+import { JournalEntries, JournalStates, JournalVersions } from "@/features/campaigns/models/journal"
 import { JournalMoments } from "@/features/campaigns/models/journal-moments"
 import { CampaignPlans } from "@/features/campaigns/models/plan"
 import { plays } from "@/features/campaigns/models/plays"
@@ -268,6 +268,53 @@ describe("o que a correção e a retirada não podem apagar", () => {
         await apply(id, "Mirella")
         expect((await entry("Mirella"))!.draft.body).toBe(next)
         expect((await JournalMoments.findOne({ campaignId: world.id, entryId: String((await entry("Mirella"))!._id) }).lean())!.now.draft.body).not.toContain("salva pelo grupo")
+    })
+
+    describe("aprovação antiga, sem registro do que acrescentou", () => {
+        const TEXT = "Aliada salva pelo grupo."
+        /** Aprova numa entrada que o mestre já tinha e deixa os dados como a DND-103 gravava: sem a contribuição e com a gravação como fonte. */
+        const approveOld = async (body: string) => {
+            await addEntry({ title: "Mirella", body })
+            const id = await play()
+            const target = find(await view(id), "Mirella").proposal!.options.find((option) => option.title === "Mirella")!.id
+            await correct(id, "Mirella", { target, mode: "append" })
+            await apply(id, "Mirella")
+            await items().updateMany({}, { $unset: { "applied.made": 1, "applied.created": 1, "applied.revision": 1 } })
+            const sources = [{ kind: "recording", recordingId: id, at: null, lineId: null }]
+            await JournalEntries.updateMany({ "draft.sources.0": { $exists: true } }, { $set: { "draft.sources": sources } })
+            await JournalVersions.updateMany({ "snapshot.sources.0": { $exists: true } }, { $set: { "snapshot.sources": sources } })
+            return { id, target }
+        }
+        const body = async () => (await entry("Mirella"))!.draft.body
+
+        it("o texto que o mestre já tinha escrito não sai ao retirar", async () => {
+            const { id } = await approveOld(TEXT)
+            expect(await body()).toBe(TEXT)
+            const item = find(await view(id), "Mirella")
+            expect(item.proposal!.applied).toMatchObject({ intact: false, unknown: true })
+            expect((await post(id, { kind: "withdraw", ...refOf(item) }, 409)).code).toBe("TEXT_UNKNOWN")
+            expect(await body()).toBe(TEXT)
+            await post(id, { kind: "withdraw", ...refOf(item), changed: "keep" })
+            expect(await body()).toBe(TEXT)
+            expect(find(await view(id), "Mirella").review!.status).toBe("rejected")
+        })
+
+        it("nem ao corrigir: o mestre escolhe, e o texto dele fica", async () => {
+            const { id, target } = await approveOld(TEXT)
+            await correct(id, "Mirella", { target, text: "Fugiu da cripta." })
+            expect((await apply(id, "Mirella", {}, 409)).code).toBe("TEXT_UNKNOWN")
+            expect(await body()).toBe(TEXT)
+            await apply(id, "Mirella", { changed: "append" })
+            expect(await body()).toBe(`${TEXT}\n\nFugiu da cripta.`)
+        })
+
+        it("o trecho que o histórico mostra que ela acrescentou sai sozinho", async () => {
+            const { id } = await approveOld("Vive em Varn.")
+            expect(await body()).toBe(`Vive em Varn.\n\n${TEXT}`)
+            expect(find(await view(id), "Mirella").proposal!.applied).toMatchObject({ intact: true })
+            await drop(id, "Mirella")
+            expect(await body()).toBe("Vive em Varn.")
+        })
     })
 
     it("completar a ligação de outra entrada não leva aos jogadores o que o mestre não salvou nela", async () => {

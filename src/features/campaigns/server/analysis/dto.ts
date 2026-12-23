@@ -6,6 +6,7 @@ import type { Evidence, ItemDoc } from "../../models/session-analysis"
 import { recordingLink } from "../journal/dto"
 import type { Excerpts } from "./excerpts"
 import type { Later } from "./later"
+import type { Approval } from "./legacy"
 import { evidenceKey, recordingOf } from "./source"
 import { nameAlerts, planSuggestions, proposalDto, type SensitiveNames } from "./proposals"
 
@@ -50,6 +51,8 @@ export interface ReviewScope {
     rows: ItemDoc[]
     later: Later
     state: Pick<JournalStateDoc, "draft" | "publication"> | null
+    /** O que cada proposta aprovada pôs no diário. */
+    approvals: Map<string, Approval>
 }
 function planOf(item: ItemDoc, records: WikiRecord[], rows: ItemDoc[]): AnalysisItem["plan"] {
     const { nodeId, kind, outcome, marked } = effective(item) as unknown as PlanReviewContent
@@ -62,7 +65,7 @@ function stateOf({ section }: ItemDoc, { later, state }: ReviewScope): AnalysisI
 
 export function masterItem(item: ItemDoc, records: WikiRecord[], names: SensitiveNames, excerpts: Excerpts | undefined, scope: ReviewScope): AnalysisItem {
     const content = contentOf(effective(item))
-    const wiki = item.group === "wiki" ? proposalDto(item, records, scope.later) : null
+    const wiki = item.group === "wiki" ? proposalDto(item, records, scope.later, scope.approvals.get(item._id)) : null
     const cited = wiki || item.group === "plan" || item.group === "outside" ? [] : nameAlerts([content.title, content.text, content.about, content.reason], names)
     return {
         id: item._id,

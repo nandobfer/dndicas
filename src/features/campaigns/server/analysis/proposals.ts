@@ -3,7 +3,7 @@ import { DomainError } from "@/lib/api/route"
 import type { AnalysisAlert } from "../../analysis/constants"
 import { nameScore, type WikiRecord } from "../../analysis/matching"
 import type { WikiProposal } from "../../analysis/types"
-import { type Addition, contribute, type Contribution, correctedBody, isIntact, revise, textIn } from "../../analysis/contribution"
+import { type Addition, contribute, correctedBody, isIntact, revise } from "../../analysis/contribution"
 import { contradicts, wikiDetailsOf, wikiGroupOf, type WikiContent } from "../../analysis/wiki"
 import { mentions, nameKey } from "../../journal/aliases"
 import { isStoryFact, type JournalEntryKind } from "../../journal/constants"
@@ -15,6 +15,7 @@ import { effective } from "./dto"
 import { createFrom, entrySources, fieldsOf, liveEntry, nextOrder, saveFields, type Done } from "./entry-fields"
 import { editWith } from "./epochs"
 import { laterThan, type Later } from "./later"
+import { approvalOf, type Approval } from "./legacy"
 import { loadRecords, recordOf } from "./records"
 import { evidenceKey, loadSource, type AnalysisSource } from "./source"
 
@@ -38,11 +39,11 @@ export function settleProposal(item: Pick<ItemDoc, "machine" | "edit" | "applied
     return { content, record: undefined, target: twins.length ? null : "new", options: [...options, ...twins] }
 }
 
-export function proposalDto(item: ItemDoc, records: WikiRecord[], later?: Later): { proposal: WikiProposal; alerts: AnalysisAlert[] } {
+export function proposalDto(item: ItemDoc, records: WikiRecord[], later?: Later, approval?: Approval): { proposal: WikiProposal; alerts: AnalysisAlert[] } {
     const { content, record, target, options } = settleProposal(item, records)
     const entry = record?.entry ?? null
     const open = item.status === "pending"
-    const made = item.applied && entry ? madeOf(item, entry.body) : null
+    const { made, unknown } = (item.applied && entry && approval) || {}
     const alerts: AnalysisAlert[] = [
         ...item.alerts.filter((alert) => alert === "evidence" || alert === "private"),
         ...(open && !target ? (["ambiguous"] as const) : []),
@@ -68,7 +69,7 @@ export function proposalDto(item: ItemDoc, records: WikiRecord[], later?: Later)
             }),
             conflict: content.conflict,
             current: entry && record ? { entryId: entry.id, revision: entry.revision, kind: record.kind, title: record.title, body: entry.body, status: entry.status, details: entry.details ?? null, pending: entry.pending, visibility: entry.visibility.mode } : null,
-            applied: item.applied ? { entryId: item.applied.entryId, intact: !entry || !made || isIntact(entry.body, made), created: !!item.applied.created, ...(open && entry && made ? { next: correctedBody(entry.body, made, content) } : {}) } : null,
+            applied: item.applied ? { entryId: item.applied.entryId, intact: !unknown && (!entry || !made || isIntact(entry.body, made)), ...(unknown ? { unknown } : {}), created: !!item.applied.created, ...(open && entry && made ? { next: correctedBody(entry.body, made, unknown ? { ...content, mode: "append" } : content) } : {}) } : null,
             waiting: (item.waiting ?? []).map((link) => link.name),
             locked: entry ? [...(later?.fields.get(entry.id) ?? [])] : [],
         },
@@ -121,6 +122,8 @@ const refuse = (message: string, code?: string) => new DomainError(409, message,
 const stale = () => refuse("O diário mudou desde que você abriu a proposta. Confira a comparação e aprove de novo.", "REVISION_CONFLICT")
 /** O mestre mexeu no trecho depois de aprovar: só ele decide o que fazer com o texto que está lá. */
 export const textChanged = () => refuse("O trecho desta proposta foi alterado no diário. Confira a comparação e escolha o que fazer com ele.", "TEXT_CHANGED")
+/** Aprovação antiga, sem registro do que acrescentou: o texto pode ser do mestre, e nada sai sem ele escolher. */
+export const textUnknown = () => refuse("Este texto está no diário, mas não há registro de que a aprovação o acrescentou. Escolha o que fazer com ele.", "TEXT_UNKNOWN")
 
 /** `keep`: o texto do diário fica como está; `append`: o da proposta entra assim mesmo. */
 export type OnChanged = "keep" | "append"
@@ -153,18 +156,6 @@ function resolveNames(records: WikiRecord[], { relations, details = null }: Pick
     return { relations: linked, details: details && { ...details, holder: target("holder"), location: target("location") }, waiting }
 }
 export const acceptsKind = (field: "holder" | "location", kind: JournalEntryKind) => (DETAIL_TARGET_KINDS[field] as readonly JournalEntryKind[]).includes(kind)
-
-type Approved = Pick<ItemDoc, "machine" | "edit" | "applied">
-/**
- * Aprovação de antes da DND-132, que não guardava o que acrescentou: o trecho da proposta que ainda está no corpo. A edição de agora pode
- * ser só uma parte dele, então vale o maior.
- */
-export function legacyMade(item: Approved, body: string): Contribution | undefined {
-    const [found] = [wikiOf(item), item.machine as unknown as WikiContent].filter(({ text }) => text && body.includes(text)).sort((a, b) => b.text.length - a.text.length)
-    return found && textIn(body, { text: found.text, ...(found.mode === "replace" ? { replaced: "" } : {}) })
-}
-/** O que a aprovação pôs na entrada, cujo texto agora é `body`. */
-export const madeOf = (item: Approved, body: string): Contribution => item.applied?.made ?? legacyMade(item, body) ?? { text: wikiOf(item).text, aliases: [], relations: [], attachments: [], sources: [] }
 
 /** Só troca o título da entrada quando o mestre escreveu outro na proposta. */
 function titleFor(item: ItemDoc, current: string): string | null {
@@ -208,10 +199,11 @@ export async function applyProposal(viewer: JournalViewer, session: ClientSessio
     const fields = fieldsOf(before)
     const held = later.fields.get(String(before._id)) ?? new Set()
     const again = item.applied?.entryId === String(before._id) ? item.applied : undefined
-    const made = again && madeOf(item, fields.body)
-    const edit = editWith({ ...add }, changed === "append", made)
-    if (made && !isIntact(fields.body, made)) {
-        if (!changed) throw textChanged()
+    const { made, unknown } = (again && (await approvalOf(viewer.campaignId, item, session))) || {}
+    // Sem saber de quem é o trecho, manter o texto vale também para as épocas.
+    const edit = editWith({ ...add, ...(unknown && changed === "keep" ? { text: "" } : {}) }, changed === "append", made)
+    if (made && (unknown || !isIntact(fields.body, made))) {
+        if (!changed) throw unknown ? textUnknown() : textChanged()
         // Nenhuma das escolhas apaga o que o mestre escreveu no lugar do trecho.
         Object.assign(add, { mode: "append", ...(changed === "keep" ? { text: "" } : {}) })
     }

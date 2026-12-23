@@ -124,13 +124,15 @@ e contexto nunca entram em texto que pode ser publicado. Evidência leva `from` 
 - Trecho que o mestre mudou no diário: 409, e a tela pergunta se mantém o texto dele ou acrescenta a correção.
 - Aprovar uma sessão antiga depois de uma nova não desfaz situação, posse, local, relação nem cronologia que a nova deixou (`later.ts`).
 - Proposta que cita alguém ainda sem entrada guarda a ligação em `waiting`; `links.ts` a completa quando a entrada nasce.
-- Itens aprovados antes da DND-132 não têm a contribuição por campo: corrigir ou retirar mexe só no texto que ainda for idêntico
-  (`legacyMade`), guardado no item antes de a proposta ser editada.
+- Itens aprovados antes da DND-132 não têm a contribuição registrada, e a aprovação antiga não mudava o corpo quando o texto já estava lá.
+  `legacy.ts` só atribui o trecho ao item quando a entrada nasceu dele ou quando o histórico mostra que o texto entrou na mesma gravação que
+  trouxe as fontes do item. Sem essa prova, o texto pode ser do mestre: 409 `TEXT_UNKNOWN`, e só sai do diário se ele mesmo apagar.
 - Toda gravação da revisão passa por `saveFields`, que também atualiza a [época da entrada](campaign-journal.md#na-época--hoje-dnd-132).
   Só a aprovação da proposta comparada com a entrada (`release`) mostra aos jogadores o que estava pendente nela. Ligações completadas,
   roteiro e retirada seguem a DND-153: levam só a própria mudança, e a entrada continua pendente.
 - Trocar o roteiro ou dizer se a sessão terminou tira a posse da passada em andamento: ela leu a partida de antes, e o que gravasse seria do outro roteiro.
 - O mestre registra um fato mesmo sem nenhum item, sem IA ou com a análise parada: o botão também fica no estado vazio.
+  O formulário (`FactDialog`) fica na página, fora das abas e do estado vazio, para a chegada de um resultado não apagar o que ele digita.
 - `unpublished` e `secret` avisam que o texto cita um NPC que os jogadores ainda não veem ou um apelido secreto. É aviso, não bloqueio.
 - Publicar grava outra versão com o aprovado; editar depois não muda o que está no ar. Trocar quem vê também só vale na
   próxima publicação. Para tirar do ar na hora, use Despublicar.

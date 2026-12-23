@@ -5,8 +5,8 @@ import { AnalysisReview } from "@/features/campaigns/components/analysis/Analysi
 import type { AnalysisItem, SessionAnalysis, WikiProposal } from "@/features/campaigns/analysis/types"
 import type { Campaign } from "@/features/campaigns/types"
 
-const state = vi.hoisted(() => ({ review: vi.fn(), command: vi.fn(), version: vi.fn(), batch: vi.fn(), fact: vi.fn(), resolve: vi.fn(), conflict: null as null | { command: { kind: string } } }))
-vi.mock("@/features/campaigns/hooks/useSessionAnalysis", () => ({ useAnalysisReview: () => ({ pending: false, send: state.review, conflict: state.conflict, resolve: state.resolve }), useBatchApply: () => ({ isPending: false, mutate: state.batch }), useFact: () => ({ isPending: false, mutateAsync: state.fact }), useAnalysisVersion: state.version, useAnalysisImage: () => ({ pending: false, send: vi.fn() }), analysisImageUrl: () => "/img" }))
+const state = vi.hoisted(() => ({ review: vi.fn(), command: vi.fn(), version: vi.fn(), batch: vi.fn(), fact: vi.fn(), resolve: vi.fn(), conflict: null as null | { command: { kind: string }; unknown?: boolean } }))
+vi.mock("@/features/campaigns/hooks/useSessionAnalysis", () => ({ useAnalysisReview: () => ({ pending: false, send: state.review, conflict: state.conflict, resolve: state.resolve }), useBatchApply: () => ({ isPending: false, mutate: state.batch }), useFact: () => ({ isPending: false, mutateAsync: vi.fn() }), useAnalysisVersion: state.version, useAnalysisImage: () => ({ pending: false, send: vi.fn() }), analysisImageUrl: () => "/img" }))
 
 vi.mock("@/components/ui/glass-window", () => ({ GlassWindow: ({ children }: { children: React.ReactNode }) => children }))
 
@@ -45,14 +45,13 @@ const proposal = (over: Partial<WikiProposal> = {}): WikiProposal => ({
 const recap = (id: string, over: Partial<AnalysisItem> = {}): AnalysisItem => ({ id, group: "recap", section: "decision", nature: "ocorreu", content: { text: `Decisão ${id}` }, evidence: [], review: review(), ...over })
 const wiki = (over: Partial<WikiProposal> = {}, r = review({ alerts: ["divergent"] })): AnalysisItem => ({ id: "w", group: "wiki", section: "entry", nature: "ocorreu", content: {}, evidence: [], proposal: proposal(over), review: r })
 const page = (items: AnalysisItem[], over: Partial<SessionAnalysis> = {}, editable = true) => (
-    <AnalysisReview c={c} analysis={{ recordingId: "s", startedAt: 0, owner: true, status: "review", published: 0, revision: 9, items, ...over }} editable={editable} command={{ pending: false, send: state.command }} />
+    <AnalysisReview c={c} analysis={{ recordingId: "s", startedAt: 0, owner: true, status: "review", published: 0, revision: 9, items, ...over }} editable={editable} command={{ pending: false, send: state.command }} onFact={state.fact} />
 )
 const show = (...args: Parameters<typeof page>) => render(page(...args))
 const card = (id: string) => within(screen.getByTestId(`review-item-${id}`))
 
 beforeEach(() => {
     for (const fn of [state.review, state.batch, state.fact, state.resolve]) fn.mockReset()
-    state.fact.mockResolvedValue({ item: "f" })
     state.conflict = null
     state.command.mockReset()
 })
@@ -240,13 +239,7 @@ describe("roteiro, situação e o que ficou fora", () => {
     it("o fato que nenhuma fonte trouxe é registrado à mão", () => {
         show([])
         fireEvent.click(screen.getByRole("button", { name: "Registrar um fato" }))
-        const dialog = within(screen.getByRole("alertdialog"))
-        fireEvent.change(dialog.getByLabelText("Título"), { target: { value: "A aliança" } })
-        fireEvent.click(dialog.getByRole("button", { name: "Registrar" }))
-        expect(state.fact).not.toHaveBeenCalled()
-        fireEvent.change(dialog.getByLabelText("O que aconteceu"), { target: { value: "Mira aceitou." } })
-        fireEvent.click(dialog.getByRole("button", { name: "Registrar" }))
-        expect(state.fact.mock.calls[0]![0]).toMatchObject({ title: "A aliança", text: "Mira aceitou.", kind: "event" })
+        expect(state.fact).toHaveBeenCalledOnce()
     })
 })
 
@@ -283,6 +276,15 @@ describe("corrigir o que já entrou na campanha", () => {
         fireEvent.click(dialog.getByRole("button", { name: "Acrescentar a correção" }))
         fireEvent.click(dialog.getByRole("button", { name: "Aprovar" }))
         expect(state.resolve).toHaveBeenCalledWith("append")
+    })
+
+    it("sem registro de quem escreveu o texto, avisa que ele pode ser do mestre e o mantém", () => {
+        state.conflict = { command: { kind: "withdraw" }, unknown: true }
+        show([wiki({}, review({ status: "approved", written: true }))])
+        const dialog = within(screen.getByRole("alertdialog", { name: "Este texto pode ser seu" }))
+        expect(dialog.getByText(/Ele fica como está/)).toBeTruthy()
+        fireEvent.click(dialog.getByRole("button", { name: "Retirar o resto" }))
+        expect(state.resolve).toHaveBeenCalledWith("keep")
     })
 })
 

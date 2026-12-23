@@ -28,7 +28,7 @@ export const pendingCount = (items: AnalysisItem[]) => items.filter((item) => it
 const isPicked = (item: AnalysisItem) => item.group !== "state" && item.group !== "outside"
 
 /** Revisão da partida (DND-132): história, roteiro, mundo e situação no mesmo lugar, por item ou em conjunto. */
-export function AnalysisReview({ c, analysis: a, editable, command }: { c: Campaign; analysis: SessionAnalysis; editable: boolean; command: ReturnType<typeof useAnalysisCommand> }) {
+export function AnalysisReview({ c, analysis: a, editable, command, onFact }: { c: Campaign; analysis: SessionAnalysis; editable: boolean; command: ReturnType<typeof useAnalysisCommand>; onFact: () => void }) {
     const review = useAnalysisReview(c, a.recordingId)
     const [status, setStatus] = useState<StatusFilter>("pending")
     const [group, setGroup] = useState<ReviewGroup | "all">("all")
@@ -67,7 +67,7 @@ export function AnalysisReview({ c, analysis: a, editable, command }: { c: Campa
                     <CheckboxField checked={flagged} onChange={setFlagged}>
                         Só com alertas
                     </CheckboxField>
-                    {editable && <FactButton c={c} rid={a.recordingId} />}
+                    {editable && <FactButton onClick={onFact} />}
                 </div>
                 {editable && pickable.length > 0 && (
                     <div className="flex flex-wrap items-center gap-2 border-t border-white/10 pt-3">
@@ -141,16 +141,18 @@ export function AnalysisReview({ c, analysis: a, editable, command }: { c: Campa
     )
 }
 
-/** O mestre mudou o trecho no diário depois de aprovar: nada é trocado sem ele escolher. */
+/** O mestre mudou o trecho no diário depois de aprovar, ou pode tê-lo escrito antes: nada é trocado sem ele escolher. */
 function ChangedDialog({ review }: { review: Review }) {
     const [choice, setChoice] = useState<OnChanged>("keep")
     const withdrawing = review.conflict?.command.kind === "withdraw"
+    const unknown = review.conflict?.unknown
+    const reason = unknown ? "Esta aprovação é antiga e não guardou se o texto veio dela ou se você já o tinha escrito." : "Você alterou o texto depois de aprovar."
     return (
         <ConfirmDialog
             open
             onOpenChange={(open) => !open && review.resolve(null)}
-            title="Este trecho mudou no diário"
-            description={withdrawing ? "Você alterou o texto depois de aprovar. O trecho fica como está; situação, relações e marcas que vieram deste item são retiradas." : "Você alterou o texto depois de aprovar. Escolha o que fazer com a correção."}
+            title={unknown ? "Este texto pode ser seu" : "Este trecho mudou no diário"}
+            description={`${reason} ${!withdrawing ? "Escolha o que fazer com a correção." : unknown ? "Ele fica como está. Se não aconteceu, apague-o no diário." : "O trecho fica como está; situação, relações e marcas que vieram deste item são retiradas."}`}
             confirmLabel={withdrawing ? "Retirar o resto" : "Aprovar"}
             pending={review.pending}
             onConfirm={() => review.resolve(withdrawing ? "keep" : choice)}

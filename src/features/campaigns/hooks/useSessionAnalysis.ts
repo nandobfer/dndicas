@@ -84,16 +84,19 @@ function useReviewRefresh(c: Campaign) {
 }
 const WRITES: ReviewCommand["kind"][] = ["apply", "apply-plan", "apply-state", "withdraw"]
 type Changed = Extract<ReviewCommand, { changed?: OnChanged }>
+/** Recusas que pedem a escolha do mestre sobre o trecho. */
+const CHOICES = ["TEXT_CHANGED", "TEXT_UNKNOWN"]
+const asksChoice = (error: unknown) => CHOICES.includes(apiErrorCode(error) ?? "")
 
 export function useAnalysisReview(c: Campaign, rid: string) {
     const refresh = useReviewRefresh(c)
-    /** Comando recusado porque o mestre mudou o trecho no diário: espera ele escolher o que fazer. */
-    const [conflict, setConflict] = useState<{ command: Changed; done?: () => void } | null>(null)
+    /** Comando recusado porque o mestre mudou o trecho no diário, ou pode tê-lo escrito (`unknown`): espera ele escolher o que fazer. */
+    const [conflict, setConflict] = useState<{ command: Changed; unknown: boolean; done?: () => void } | null>(null)
     const mutation = useMutation({
         mutationFn: async (data: ReviewCommand & { operation: string }) => unwrapApi((await api.post<ApiResponse<{ warning: string | null }>>(`${root(c, rid)}/review`, data)).data),
         // A aprovação já foi gravada: o que falhou depois é aviso, não erro.
         onSuccess: ({ warning }) => void (warning && toast.warning(warning)),
-        onError: (e) => void (apiErrorCode(e) !== "TEXT_CHANGED" && toast.error(apiErrorMessage(e, "Não foi possível salvar a revisão."))),
+        onError: (e) => void (!asksChoice(e) && toast.error(apiErrorMessage(e, "Não foi possível salvar a revisão."))),
         onSettled: (_data, _error, { kind }) => refresh(WRITES.includes(kind)),
     })
     const send = (command: ReviewCommand, done?: () => void) =>
@@ -105,7 +108,7 @@ export function useAnalysisReview(c: Campaign, rid: string) {
                     done?.()
                 },
                 onError: (e) => {
-                    if (apiErrorCode(e) === "TEXT_CHANGED") setConflict({ command: command as Changed, done })
+                    if (asksChoice(e)) setConflict({ command: command as Changed, unknown: apiErrorCode(e) === "TEXT_UNKNOWN", done })
                 },
             },
         )

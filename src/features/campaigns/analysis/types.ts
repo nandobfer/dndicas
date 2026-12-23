@@ -53,8 +53,8 @@ export type WikiProposal = Omit<WikiContent, "relations" | "options" | "base"> &
     relations: { name: string; label: string; known: boolean }[]
     options: { id: string; title: string; kind: JournalEntryKind; entry: boolean }[]
     current: { entryId: string; revision: number; kind: JournalEntryKind; title: string; body: string; status: JournalEntryStatus | null; details: WikiDetails | null; pending: boolean; visibility: JournalVisibilityMode } | null
-    /** `intact`: o trecho aprovado continua no diário como entrou. `next`: o texto da entrada depois da correção. */
-    applied: { entryId: string; intact: boolean; created: boolean; next?: string } | null
+    /** `intact`: o trecho aprovado continua no diário como entrou. `unknown`: não há registro de que ele veio da aprovação. `next`: o texto da entrada depois da correção. */
+    applied: { entryId: string; intact: boolean; unknown?: true; created: boolean; next?: string } | null
     /** Nomes citados que ainda não têm entrada: a ligação entra quando a proposta deles for aprovada. */
     waiting: string[]
     /** Campos que uma sessão posterior já mudou: esta não os troca. */

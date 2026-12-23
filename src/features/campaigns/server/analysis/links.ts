@@ -7,7 +7,7 @@ import type { JournalViewer } from "../journal/visibility"
 import { EMPTY_ADDITION, fieldsOf, liveEntry, saveFields, type Done } from "./entry-fields"
 import type { Epoch } from "./epochs"
 import type { Later } from "./later"
-import { acceptsKind, madeOf } from "./proposals"
+import { acceptsKind } from "./proposals"
 
 /** Uma entrada nova pode ser a que outras propostas já aprovadas desta revisão citavam pelo nome: completa a ligação delas (DND-132). */
 export async function completeLinks(viewer: JournalViewer, session: ClientSession, source: Epoch["source"], later: Later, { entryId, names, kind }: { entryId: string; names: string[]; kind: JournalEntryKind }): Promise<Done[]> {
@@ -22,7 +22,7 @@ export async function completeLinks(viewer: JournalViewer, session: ClientSessio
         const target = (field: "holder" | "location") => (found.some((link) => link.field === field) ? entryId : null)
         const add: Addition = { ...EMPTY_ADDITION, relations: found.flatMap((link) => (link.field === "relation" ? [{ entryId, label: link.label }] : [])), details: { holder: target("holder"), location: target("location"), bond: "", steps: [] } }
         const { entry, contribution } = contribute(fieldsOf(doc), add, later.fields.get(applied.entryId))
-        const made = joinContributions(madeOf(item, doc.draft.body), contribution)
+        const made = applied.made ? joinContributions(applied.made, contribution) : contribution
         const edit: Epoch["edit"] = (fields, was, held) => {
             const next = contribute(fields, add, held)
             return { entry: next.entry, contribution: was ? joinContributions(was, next.contribution) : next.contribution }

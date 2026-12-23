@@ -36,63 +36,66 @@ export function HappenedAction({ item, review }: { item: AnalysisItem; review: R
 }
 
 /** Fato escrito pelo mestre: funciona mesmo sem IA, com a análise parada e antes de haver qualquer item. */
-export function FactButton({ c, rid, onDone }: { c: Campaign; rid: string; onDone?: () => void }) {
+export function FactButton({ onClick }: { onClick: () => void }) {
+    return (
+        <Button size="sm" variant="outline" onClick={onClick}>
+            <Plus aria-hidden /> Registrar um fato
+        </Button>
+    )
+}
+
+/** O formulário do fato. Fica na página, fora das abas e do estado vazio: o que a análise traz enquanto isso não o fecha. */
+export function FactDialog({ c, rid, open, onOpenChange, onDone }: { c: Campaign; rid: string; open: boolean; onOpenChange: (open: boolean) => void; onDone: () => void }) {
     const id = useId()
     const fact = useFact(c, rid)
-    const [open, setOpen] = useState(false)
     // Repetir depois de uma falha usa a mesma operação: o fato não entra duas vezes.
     const empty = () => ({ operation: randomId(), title: "", text: "", kind: "event" as JournalEntryKind })
     const [form, setForm] = useState(empty)
     const ready = form.title.trim() && form.text.trim()
     return (
-        <>
-            <Button size="sm" variant="outline" onClick={() => setOpen(true)}>
-                <Plus aria-hidden /> Registrar um fato
-            </Button>
-            <ConfirmDialog
-                open={open}
-                onOpenChange={setOpen}
-                title="Registrar um fato"
-                description="O que aconteceu e nenhuma fonte trouxe. Entra na revisão como proposta."
-                confirmLabel="Registrar"
-                pending={fact.isPending}
-                onConfirm={() => {
-                    if (!ready) return
-                    // A promessa resolve mesmo se o botão sair da tela com a chegada do primeiro item; no erro, o texto digitado fica.
-                    fact.mutateAsync(form).then(() => {
-                        setOpen(false)
-                        setForm(empty())
-                        onDone?.()
-                    }, () => undefined)
-                }}
-            >
-                <div className="space-y-3 text-sm">
-                    <div className="space-y-1">
-                        <span>Tipo</span>
-                        <Select value={form.kind} onValueChange={(kind) => setForm({ ...form, kind: kind as JournalEntryKind })}>
-                            <SelectTrigger aria-label="Tipo do fato">
-                                <SelectValue />
-                            </SelectTrigger>
-                            <SelectContent>
-                                {JOURNAL_PROPOSAL_KINDS.map((kind) => (
-                                    <SelectItem key={kind} value={kind}>
-                                        {JOURNAL_ENTRY_KIND_LABELS[kind]}
-                                    </SelectItem>
-                                ))}
-                            </SelectContent>
-                        </Select>
-                    </div>
-                    <div className="space-y-1">
-                        <label htmlFor={`${id}-title`}>Título</label>
-                        <Input id={`${id}-title`} value={form.title} maxLength={140} onChange={(e) => setForm({ ...form, title: e.target.value })} />
-                    </div>
-                    <div className="space-y-1">
-                        <label htmlFor={`${id}-text`}>O que aconteceu</label>
-                        <Textarea id={`${id}-text`} rows={5} value={form.text} maxLength={6000} onChange={(e) => setForm({ ...form, text: e.target.value })} />
-                    </div>
-                    {!ready && <p className="text-xs text-muted-foreground">Preencha o título e o que aconteceu.</p>}
+        <ConfirmDialog
+            open={open}
+            onOpenChange={onOpenChange}
+            title="Registrar um fato"
+            description="O que aconteceu e nenhuma fonte trouxe. Entra na revisão como proposta."
+            confirmLabel="Registrar"
+            pending={fact.isPending}
+            onConfirm={() => {
+                if (!ready) return
+                // No erro, o texto digitado fica.
+                fact.mutateAsync(form).then(() => {
+                    onOpenChange(false)
+                    setForm(empty())
+                    onDone()
+                }, () => undefined)
+            }}
+        >
+            <div className="space-y-3 text-sm">
+                <div className="space-y-1">
+                    <span>Tipo</span>
+                    <Select value={form.kind} onValueChange={(kind) => setForm({ ...form, kind: kind as JournalEntryKind })}>
+                        <SelectTrigger aria-label="Tipo do fato">
+                            <SelectValue />
+                        </SelectTrigger>
+                        <SelectContent>
+                            {JOURNAL_PROPOSAL_KINDS.map((kind) => (
+                                <SelectItem key={kind} value={kind}>
+                                    {JOURNAL_ENTRY_KIND_LABELS[kind]}
+                                </SelectItem>
+                            ))}
+                        </SelectContent>
+                    </Select>
                 </div>
-            </ConfirmDialog>
-        </>
+                <div className="space-y-1">
+                    <label htmlFor={`${id}-title`}>Título</label>
+                    <Input id={`${id}-title`} value={form.title} maxLength={140} onChange={(e) => setForm({ ...form, title: e.target.value })} />
+                </div>
+                <div className="space-y-1">
+                    <label htmlFor={`${id}-text`}>O que aconteceu</label>
+                    <Textarea id={`${id}-text`} rows={5} value={form.text} maxLength={6000} onChange={(e) => setForm({ ...form, text: e.target.value })} />
+                </div>
+                {!ready && <p className="text-xs text-muted-foreground">Preencha o título e o que aconteceu.</p>}
+            </div>
+        </ConfirmDialog>
     )
 }

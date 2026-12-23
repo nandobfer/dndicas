@@ -50,17 +50,44 @@ const campaign = (status = "active") => ({ id: "c", status, me: { id: "m", userI
 
 beforeEach(() => {
     state.send.mockReset()
+    state.fact.mockReset()
     state.campaign = campaign()
 })
 
 describe("sessão sem nenhum item", () => {
-    const fill = () => {
+    const type = () => {
         fireEvent.click(screen.getByRole("button", { name: "Registrar um fato" }))
         const dialog = within(screen.getByRole("alertdialog"))
         fireEvent.change(dialog.getByLabelText("Título"), { target: { value: "A aliança" } })
         fireEvent.change(dialog.getByLabelText("O que aconteceu"), { target: { value: "Mira aceitou." } })
-        fireEvent.click(dialog.getByRole("button", { name: "Registrar" }))
     }
+    const register = () => fireEvent.click(within(screen.getByRole("alertdialog")).getByRole("button", { name: "Registrar" }))
+    const fill = () => {
+        type()
+        register()
+    }
+
+    it("o primeiro resultado da análise não fecha o formulário nem apaga o que o mestre digitava", async () => {
+        state.fact.mockResolvedValue({ item: "f" })
+        const { rerender } = show(master({ status: "running", items: [] }))
+        type()
+        state.query = { ...state.query, data: master({ status: "running", items }) }
+        rerender(<AnalysisPage rid="s" />)
+        // As abas já tomaram o lugar do estado vazio.
+        expect(screen.getByRole("tab", { name: /Resumo/, hidden: true })).toBeTruthy()
+        register()
+        await act(async () => {})
+        expect(state.fact.mock.calls[0]![0]).toMatchObject({ title: "A aliança", text: "Mira aceitou." })
+        expect(screen.queryByRole("alertdialog")).toBeNull()
+    })
+
+    it("não registra sem dizer o que aconteceu", () => {
+        show(master({ items: [] }))
+        fireEvent.click(screen.getByRole("button", { name: "Registrar um fato" }))
+        fireEvent.change(within(screen.getByRole("alertdialog")).getByLabelText("Título"), { target: { value: "A aliança" } })
+        register()
+        expect(state.fact).not.toHaveBeenCalled()
+    })
 
     it("o mestre registra o primeiro fato e cai na revisão, mesmo sem IA", async () => {
         const fact = item({ id: "f", group: "highlight", section: "highlight", content: { title: "A aliança" }, review: { status: "pending", revision: 1, alerts: [], visibility: { mode: "master", memberIds: [] }, machine: null } })

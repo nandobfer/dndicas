@@ -20,7 +20,7 @@ export const isPublishable = ({ group }: Pick<AnalysisItem, "group">) => group =
 export function batchRefusal(item: AnalysisItem): string | null {
     if (item.group === "state") return "Vale para o grupo todo e é confirmada à parte."
     if (item.group === "outside") return "Ficou fora da história."
-    if (item.proposal?.applied && !item.proposal.applied.intact) return "O trecho mudou no diário."
+    if (item.proposal?.applied && !item.proposal.applied.intact) return item.proposal.applied.unknown ? "O trecho pode ter sido escrito por você." : "O trecho mudou no diário."
     const alert = item.review?.alerts.find((name) => BLOCKING_ALERTS.includes(name))
     return alert ? `${alertLabels[alert]}.` : null
 }
