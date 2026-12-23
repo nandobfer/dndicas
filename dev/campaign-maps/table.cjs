@@ -14,14 +14,16 @@ const combat=process.argv.includes('--combat')
 const checks=process.argv.includes('--checks')
 const vision=process.argv.includes('--vision')
 const battlemaps = process.argv.includes('--battlemaps') && require('./table-battlemaps.cjs')
-const barriers = process.argv.includes("--barriers")||vision||!!battlemaps
-const media = process.argv.includes("--media")
+// --windows: cada janela e painel da mesa, como mestre e jogador, com medidas de layout.
+const windows = process.argv.includes("--windows") && require("./table-windows.cjs")
+const barriers = process.argv.includes("--barriers")||vision||!!battlemaps||!!windows
+const media = process.argv.includes("--media")||!!windows
 const sound = process.argv.includes("--sound") && require("./table-sound.cjs")
 // --touch: mestre no desktop, jogador no celular e jogadora no tablet, com toques reais do Chromium.
-const touch = process.argv.includes("--touch") && require("./table-touch.cjs")
+const touch = windows || (process.argv.includes("--touch") && require("./table-touch.cjs"))
 const editor = touch || sound || media || process.argv.includes("--editor") || dice || combat || checks || barriers
 const live = editor || process.argv.includes("--realtime") ? require("./realtime.cjs") : null
-const out = touch?'docs/campaigns/dnd-106':sound?'docs/campaigns/dnd-105':checks?'docs/campaigns/dnd-104':battlemaps?'docs/campaigns/dnd-99':vision?'docs/campaigns/dnd-96':barriers ? 'docs/campaigns/dnd-95' : combat ? 'docs/campaigns/dnd-92' : dice ? process.env.DICE_OUT || 'docs/campaigns/dnd-91/revisao-visual' : editor
+const out = windows?'docs/campaigns/dnd-148':touch?'docs/campaigns/dnd-106':sound?'docs/campaigns/dnd-105':checks?'docs/campaigns/dnd-104':battlemaps?'docs/campaigns/dnd-99':vision?'docs/campaigns/dnd-96':barriers ? 'docs/campaigns/dnd-95' : combat ? 'docs/campaigns/dnd-92' : dice ? process.env.DICE_OUT || 'docs/campaigns/dnd-91/revisao-visual' : editor
     ? "docs/campaigns/dnd-109"
     : live
       ? "docs/campaigns/dnd-110"
@@ -74,7 +76,7 @@ const lab = {
         if (live) {
             await live.seed(app, id)
             if (sound) await sound.seed(app)
-            if (media) await app.Characters.updateOne({campaignId:id}, {$set:{'sheet.slug':'lia','sheet.userId':'p'}})
+            if (media && !windows) await app.Characters.updateOne({campaignId:id}, {$set:{'sheet.slug':'lia','sheet.userId':'p'}})
             if (vision) await (await import("./table-vision.cjs")).seed(app, id)
             for (const m of members) m.id = String((await app.MemberModel.findOne({ campaignId: id, userId: m.userId }))._id)
         }
@@ -152,6 +154,7 @@ const lab = {
             res.end()
             return true
         }
+        if (windows && section === "recordings") return (windows.recordings({ req, res, url, user }), true)
         const sceneId = section === "scenes" && ["tokens", "barriers"].includes(parts[1]) ? parts[0] : undefined
         const handler =
             battlemaps && section==='battlemaps'?app.battlemapRoute:

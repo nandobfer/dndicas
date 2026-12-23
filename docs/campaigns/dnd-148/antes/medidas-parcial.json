@@ -1,0 +1,40 @@
+{
+ "Combate": {
+  "mestre-desktop": {
+   "semNome": [
+    "<button data-window-action=\"true\" class=\"grid place-items-center rounded-md hover:bg-white/10 text-white/40 ho",
+    "<button data-window-action=\"true\" class=\"grid place-items-center rounded-md hover:bg-red-500/20 text-white/40 "
+   ],
+   "fora": [],
+   "pequenos": [],
+   "larguras": [],
+   "pagina": 0
+  },
+  "jogador-desktop": {
+   "semNome": [
+    "<button data-window-action=\"true\" class=\"grid place-items-center rounded-md hover:bg-white/10 text-white/40 ho",
+    "<button data-window-action=\"true\" class=\"grid place-items-center rounded-md hover:bg-red-500/20 text-white/40 "
+   ],
+   "fora": [],
+   "pequenos": [],
+   "larguras": [],
+   "pagina": 0
+  }
+ },
+ "Medir": {
+  "mestre-desktop": {
+   "semNome": [],
+   "fora": [],
+   "pequenos": [],
+   "larguras": [],
+   "pagina": 0
+  },
+  "jogador-desktop": {
+   "semNome": [],
+   "fora": [],
+   "pequenos": [],
+   "larguras": [],
+   "pagina": 0
+  }
+ }
+}
