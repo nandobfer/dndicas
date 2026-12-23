@@ -34,9 +34,9 @@ export const usePlayScript = (campaignId: string, sessionId: string | null) => u
 function requestOf(command: PlayCommand): { method: string; path: string; data?: unknown; revision?: number } {
     switch (command.type) {
         case "current":
-            return { method: "POST", path: "/current", data: { sceneId: command.sceneId }, revision: command.revision }
+            return { method: "POST", path: "/current", data: { sceneId: command.sceneId, sceneRevision: command.sceneRevision }, revision: command.revision }
         case "scene":
-            return { method: "POST", path: `/scenes/${command.sceneId}`, data: { mark: command.mark }, revision: command.revision }
+            return { method: "POST", path: `/scenes/${command.sceneId}`, data: { mark: command.mark, currentRevision: command.currentRevision }, revision: command.revision }
         case "clue":
             return { method: "POST", path: `/clues/${command.blockId}`, data: { found: command.found, sceneId: command.sceneId }, revision: command.revision }
         case "note-add":
@@ -77,7 +77,8 @@ const hold = async (client: QueryClient, key: readonly unknown[], id: string, an
     const queryKey = [...key, `play:${id}`]
     const reading = client.isFetching({ queryKey }) > 0
     await client.cancelQueries({ queryKey })
-    client.setQueryData<PlayDto>(queryKey, (now) => now && { ...now, ...answer })
+    // A resposta atrasada também não passa por cima do que uma leitura mais nova já trouxe.
+    client.setQueryData<PlayDto>(queryKey, (now) => (now && answer.revision > now.revision ? { ...now, ...answer } : now))
     if (reading) void client.invalidateQueries({ queryKey })
 }
 
@@ -186,7 +187,7 @@ export function usePlayActions(campaignId: string) {
         },
         onSuccess: (dto) => {
             sent.current = undefined
-            client.setQueryData([...key, `play:${dto.play.id}`], dto)
+            client.setQueryData<PlayDto>([...key, `play:${dto.play.id}`], (now) => (now && now.revision > dto.revision ? now : dto))
         },
         onError: (error) => {
             if (!temporary(error)) sent.current = undefined

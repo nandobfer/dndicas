@@ -1,4 +1,5 @@
 import type { PrepBlock } from "../session-prep/types"
+import type { SceneMark } from "./constants"
 import type { PlayCommand, PlayState } from "./types"
 
 /** Regras da partida (DND-131), as mesmas no servidor e na tela: o que está na fila aparece como vai ficar. Módulo puro. */
@@ -12,11 +13,27 @@ export function revisionOf(state: PlayState, command: PlayCommand): number | nul
     if (command.type === "clue") return state.clues[command.blockId]?.revision ?? 0
     return state.notes.find((note) => note.id === command.id)?.revision ?? null
 }
-/** O comando foi feito sobre o que está salvo agora. */
-export const isFresh = (state: PlayState, command: PlayCommand) => command.type === "note-add" || revisionOf(state, command) === command.revision
+/** Revisão da marca que pôr esta cena em jogo tira. */
+const markOf = (state: PlayState, sceneId: string | null) => (sceneId && state.scenes[sceneId]?.mark ? state.scenes[sceneId].revision : null)
+/** Revisão da cena em jogo que marcar esta cena encerra. */
+const endedBy = (state: PlayState, sceneId: string, mark: SceneMark | null) => (mark && state.current.sceneId === sceneId ? state.current.revision : null)
+/** Pôr em jogo e marcar, sobre o que está na tela. */
+export const goTo = (state: PlayState, sceneId: string | null): PlayCommand => ({ type: "current", sceneId, revision: state.current.revision, sceneRevision: markOf(state, sceneId) })
+export const markScene = (state: PlayState, sceneId: string, mark: SceneMark | null): PlayCommand => ({ type: "scene", sceneId, mark, revision: state.scenes[sceneId]?.revision ?? 0, currentRevision: endedBy(state, sceneId, mark) })
+
+/** O comando foi feito sobre o que está salvo agora, incluindo o outro item que ele muda junto. */
+export function isFresh(state: PlayState, command: PlayCommand): boolean {
+    if (command.type === "note-add") return true
+    if (revisionOf(state, command) !== command.revision) return false
+    const other = command.type === "current" ? [markOf(state, command.sceneId), command.sceneRevision] : command.type === "scene" ? [endedBy(state, command.sceneId, command.mark), command.currentRevision] : [null, null]
+    // `null` agora: não há nada para perder no outro item.
+    return other[0] === null || other[0] === other[1]
+}
 /** O mesmo comando, agora sobre o que está salvo; `null`: não há mais onde aplicar. */
 export function renew(state: PlayState, command: PlayCommand): PlayCommand | null {
     if (command.type === "note-add") return command
+    if (command.type === "current") return goTo(state, command.sceneId)
+    if (command.type === "scene") return markScene(state, command.sceneId, command.mark)
     const revision = revisionOf(state, command)
     return revision === null ? null : { ...command, revision }
 }
@@ -52,15 +69,17 @@ export function nextScene(state: PlayState, order: readonly string[]): string | 
 }
 
 interface Script {
+    /** Resumo da sessão no plano, que a retomada mostra. */
+    summary: string
     scenes: readonly { id: string; title: string; summary: string; involved: readonly string[] }[]
     blocks: readonly Pick<PrepBlock, "id" | "sceneId" | "order" | "content" | "removed">[]
 }
 /** O que o mestre lê no roteiro. Trava, sugestão pendente e recurso ligado não o mudam. */
-function readable({ scenes, blocks }: Script) {
+function readable({ summary, scenes, blocks }: Script) {
     const shown = blocks.filter((block) => !block.removed).sort((a, b) => a.order - b.order || (a.id < b.id ? -1 : 1))
-    return JSON.stringify([null, ...scenes.map((scene) => scene.id)].map((place) => {
+    return JSON.stringify([summary, ...[null, ...scenes.map((scene) => scene.id)].map((place) => {
         const scene = scenes.find((row) => row.id === place)
         return [place, scene?.title, scene?.summary, scene?.involved, shown.filter((block) => block.sceneId === place).map((block) => [block.id, block.content])]
-    }))
+    })])
 }
 export const sameScript = (a: Script, b: Script) => readable(a) === readable(b)

@@ -135,7 +135,7 @@ beforeEach(async () => {
     mock.peers.mockResolvedValue([])
 })
 it("entra na partida aberta do Escudo do Mestre, sem que a gravação diga nada sobre ela", async () => {
-    await plays().insertOne({ _id: "p1", campaignId: id, sessionId: "s1", title: "Descida à cripta", chapter: "", status: "open", versions: [{ version: null, at: 1 }], current: { sceneId: null, revision: 0 }, scenes: {}, clues: {}, recordings: [], operations: [], revision: 1, startedAt: 1, endedAt: null, createdBy: "a" })
+    await plays().insertOne({ _id: "p1", campaignId: id, sessionId: "s1", title: "Descida à cripta", chapter: "", status: "open", versions: [{ version: null, at: 1, summary: "" }], current: { sceneId: null, revision: 0 }, scenes: {}, clues: {}, recordings: [], operations: [], revision: 1, startedAt: 1, endedAt: null, createdBy: "a" })
     const input = op()
     const { id: rid } = await execute(id, "a", "start", input)
     await execute(id, "a", "start", input)
@@ -147,7 +147,7 @@ it("entra na partida aberta do Escudo do Mestre, sem que a gravação diga nada 
     expect((await plays().findOne({ _id: "p1" }))!.status).toBe("open")
 })
 it("a gravação que não começa não muda a partida", async () => {
-    await plays().insertOne({ _id: "p2", campaignId: id, sessionId: "s1", title: "", chapter: "", status: "open", versions: [{ version: null, at: 1 }], current: { sceneId: null, revision: 0 }, scenes: {}, clues: {}, recordings: [], operations: [], revision: 1, startedAt: 1, endedAt: null, createdBy: "a" })
+    await plays().insertOne({ _id: "p2", campaignId: id, sessionId: "s1", title: "", chapter: "", status: "open", versions: [{ version: null, at: 1, summary: "" }], current: { sceneId: null, revision: 0 }, scenes: {}, clues: {}, recordings: [], operations: [], revision: 1, startedAt: 1, endedAt: null, createdBy: "a" })
     mock.storage.mockRejectedValueOnce(new Error("fora"))
     await expect(execute(id, "a", "start", op())).rejects.toThrow()
     expect(await plays().findOne({ _id: "p2" })).toMatchObject({ status: "open", recordings: [], revision: 1 })

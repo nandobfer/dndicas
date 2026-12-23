@@ -33,20 +33,27 @@ Abrir combate, pôr token, apresentar imagem e publicar cena são sempre cliques
 - `campaign_play_notes`: fatos e anotações. O `_id` vem de quem escreveu, para repetir o pedido não duplicar. **Nada vai ao diário**: a
   revisão depois da sessão é a etapa que decide isso.
 - **Versão usada**: começar grava uma cópia do roteiro com o motivo `play` em `campaign_session_versions`. A limpeza automática não a
-  apaga, e o escudo lê sempre essa cópia. Se o roteiro mudar, aparece **Usar o roteiro atual**: guarda outra cópia, mantém as marcas e
-  registra o horário das duas.
+  apaga, e o escudo lê sempre essa cópia. O resumo da sessão no plano, que a Retomada mostra, fica guardado em `versions` da partida, com
+  ou sem roteiro. Se o roteiro ou o resumo mudar, aparece **Usar o roteiro atual**: guarda outra cópia, mantém as marcas e registra o
+  horário das duas.
 
 ## Comandos e reconexão
 
 - Cada cena, pista e registro tem a própria revisão (`If-Match`), e cada comando tem um `X-Operation` que pode ser repetido. Dois
   comandos em itens diferentes não brigam; no mesmo item, o atrasado recebe 409.
+- Pôr em jogo pode tirar uma marca, e marcar pode encerrar a cena em jogo: o comando leva no corpo a revisão desse outro item
+  (`sceneRevision` e `currentRevision`; `null`, não havia nada a perder). Monte-os com `goTo` e `markScene` (`play/rules.ts`).
+- As respostas levam a `revision` da partida, e a tela descarta a que chega depois de uma leitura mais nova. No servidor, a partida é lida
+  **antes** dos registros, para a revisão nunca ser mais nova que o conteúdo.
 - `play/rules.ts` é puro e roda nos dois lados: a tela mostra o resultado antes da resposta.
 - `play/queue.ts` guarda em `sessionStorage` o que ainda não foi confirmado e reenvia em ordem. Só marcas e registros entram nela.
   **Ação que muda a mesa nunca entra na fila**: publicar uma cena minutos depois seria uma surpresa para o grupo.
-- O que foi recusado espera o mestre: descartar ou aplicar por cima. Os comandos seguintes sobre o mesmo item esperam junto.
+- O que foi recusado espera o mestre: descartar ou aplicar por cima. Os comandos seguintes sobre os mesmos itens esperam junto.
 - **Encerrar** só libera com tudo salvo. Encerrada, a partida não aceita marcas, mas aceita registros e correções.
 - `paused` (mesa reconectando) bloqueia só o que muda a mesa e o encerramento. A condução continua pela fila.
-- Lugar, aba, rascunho e posição da janela também ficam em `sessionStorage` (`useShieldState`). **Fechar a aba do navegador sem conexão
+- Excluir um registro vale para o que o mestre viu ao abrir a pergunta. A correção em andamento fica em `useShieldState`: se outra janela
+  excluir o registro, o texto continua na tela e pode virar um registro novo.
+- Lugar, aba, rascunhos e posição da janela também ficam em `sessionStorage` (`useShieldState`). **Fechar a aba do navegador sem conexão
   perde o que não foi enviado**; a tela avisa e o navegador pergunta antes.
 
 ## API (`/api/campaigns/[id]/plays/[[...path]]` → `server/plays/route.ts`)
@@ -66,6 +73,7 @@ simulação de usuário recebe 404 e campanha arquivada é só consulta. `campai
 - `ShieldButton` vive em `CampaignTable`, fora da janela: trocar de cena ou fechar o escudo não perde a fila.
 - Abas: **Retomada**, **Cenas**, **Elenco e pistas** e **Registro**. O registro rápido fica no rodapé em todas, com `@` e Ctrl+Enter.
 - A janela divide a tela com a Preparação e o som (`table/window-layer.ts`) e não é `dialog`, para "segure M para falar" continuar valendo.
+- **Abrir combate** restaura a janela de Combate e a traz à frente, mesmo que ela já esteja aberta ou minimizada.
 - **Abrir no Escudo** aparece no roteiro só dentro da mesa (`play/open-shield.ts`).
 
 ## Testes

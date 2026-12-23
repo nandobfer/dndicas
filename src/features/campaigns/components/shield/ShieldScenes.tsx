@@ -5,7 +5,7 @@ import { RarityChip } from "@/features/campaign-shared/components/visuals"
 import { Button } from "@/components/ui/opex/button"
 import { cn } from "@/lib/utils"
 import { SCENE_MARK_LABELS, SCENE_MARKS, type SceneMark } from "../../play/constants"
-import { nextScene } from "../../play/rules"
+import { goTo, markScene, nextScene } from "../../play/rules"
 import { blocksIn, sessionEnds } from "../../session-prep/view"
 import { shortDate } from "../preparation/materials/materials-ui"
 import { JournalBody } from "../journal/JournalBody"
@@ -101,7 +101,7 @@ function SceneReading({ at }: { at: number }) {
     const now = state.scenes[scene.id]
     const playing = state.current.sceneId === scene.id
     const go = (to: number) => set({ sceneId: script.scenes[to]!.id })
-    const mark = (value: SceneMark | null) => send({ type: "scene", sceneId: scene.id, mark: value, revision: now?.revision ?? 0 })
+    const mark = (value: SceneMark | null) => send(markScene(state, scene.id, value))
     return (
         <section aria-label={scene.title} className="space-y-3">
             <div className="flex items-center gap-1">
@@ -134,7 +134,7 @@ function SceneReading({ at }: { at: number }) {
             {running && (
                 <div role="group" aria-label="Andamento da cena" className="flex flex-wrap gap-1.5">
                     {!playing && (
-                        <Button size="sm" onClick={() => send({ type: "current", sceneId: scene.id, revision: state.current.revision })}>
+                        <Button size="sm" onClick={() => send(goTo(state, scene.id))}>
                             <Play aria-hidden /> {now?.mark ? "Retomar cena" : "Pôr em jogo"}
                         </Button>
                     )}

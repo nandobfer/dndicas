@@ -44,6 +44,8 @@ export type PlayRecordingDto = Pick<Summary, "id" | "startedAt" | "endedAt" | "s
 export interface PlayDto {
     campaignId: string
     canEdit: boolean
+    /** Avança a cada mudança da partida: uma resposta atrasada não passa por cima de uma leitura mais nova. */
+    revision: number
     play: PlaySummaryDto
     state: PlayState
     script: PlayScriptDto
@@ -55,4 +57,4 @@ export interface PlayDto {
     linkable: PlayRecordingDto[]
 }
 /** Resposta de um comando: o que mudou, sem reler o roteiro. */
-export type PlayStateDto = Pick<PlayDto, "play" | "state">
+export type PlayStateDto = Pick<PlayDto, "revision" | "play" | "state">

@@ -1,5 +1,7 @@
 /** @vitest-environment happy-dom */
+import { useEffect, type ReactNode } from "react"
 import { beforeEach, describe, expect, it, vi } from "vitest"
+import { useQueryClient, type QueryClient } from "@tanstack/react-query"
 import { act, cleanup, fireEvent, screen, waitFor, within } from "@testing-library/react"
 import { renderWithQueryClient } from "../../test-utils"
 import { P } from "../../../backend/campaigns/plan/build"
@@ -12,7 +14,10 @@ import type { PrepBlockDto } from "@/features/campaigns/session-prep/dto"
 import type { PrepContent } from "@/features/campaigns/session-prep/schema"
 import { emptyBlock } from "@/features/campaigns/session-prep/types"
 import type { Campaign } from "@/features/campaigns/types"
+import { CombatProvider } from "@/features/campaigns/components/combat/CombatProvider"
 import { ShieldButton } from "@/features/campaigns/components/shield/ShieldButton"
+import { DiceContext, type TableDice } from "@/features/campaigns/hooks/useCampaignDice"
+import { campaignPlaysKey } from "@/features/campaigns/hooks/useCampaignPlay"
 
 const http = vi.hoisted(() => ({ get: vi.fn(), request: vi.fn(), post: vi.fn(), patch: vi.fn(), put: vi.fn(), delete: vi.fn() }))
 const table = vi.hoisted(() => ({ save: vi.fn(), active: null as null | { id: string; name: string; revision: number }, toast: { error: vi.fn(), success: vi.fn(), info: vi.fn() } }))
@@ -27,6 +32,8 @@ vi.mock("@/features/campaigns/components/journal/editor/JournalMarkdownEditor", 
 vi.mock("@/features/campaigns/hooks/useCampaignScenes", () => ({
     useCampaignScenes: () => ({ list: { data: { items: [{ id: "cena1", name: "Portão da cripta", revision: 2 }], version: 5, published: [], active: table.active }, lost: false }, save: table.save, locked: false, busy: false }),
 }))
+vi.mock("@/features/campaigns/hooks/useCampaignCombat", () => ({ useCampaignCombat: () => ({ snapshot: { encounter: "e1", status: "ended", round: 0, revision: 1, sequence: 1, actors: [] }, suspended: false, busy: false, send: table.save }) }))
+vi.mock("@/features/campaigns/components/preparation/CampaignPreparation", () => ({ CampaignPreparation: () => null }))
 vi.mock("@/features/campaigns/hooks/useCampaignPlaces", () => ({ useCampaignPlaces: () => ({ items: [], ready: true }) }))
 
 const ok = <T,>(data: T) => ({ data: { success: true, data } })
@@ -63,7 +70,7 @@ let list: PlaysDto
 let play: PlayDto
 let answer: (sent: { method: string; url: string; data?: Record<string, unknown>; headers: Record<string, string> }) => unknown
 const sent = (end: string) => http.request.mock.calls.map(([request]) => request).filter(({ url }) => url === `${path}${end}`)
-const change = (next: Partial<PlayState>) => (play = { ...play, state: { ...play.state, ...next } })
+const change = (next: Partial<PlayState>) => (play = { ...play, revision: play.revision + 1, state: { ...play.state, ...next } })
 
 beforeEach(() => {
     vi.clearAllMocks()
@@ -80,7 +87,7 @@ beforeEach(() => {
             { id: P("Ritual"), title: "Ritual", chapter: { id: P("A cripta"), title: "A cripta" }, lived: false, scenes: 0, written: false },
         ],
     }
-    play = { campaignId: "c1", canEdit: true, play: summaryOf(), state: emptyPlay(), script: script(), versions: [{ version: 3, at }], changed: false, recordings: [], linkable: [] }
+    play = { campaignId: "c1", canEdit: true, revision: 1, play: summaryOf(), state: emptyPlay(), script: script(), versions: [{ version: 3, at }], changed: false, recordings: [], linkable: [] }
     http.get.mockImplementation(async (url: string) => {
         if (url === path) return ok(list)
         if (url === `${path}/p1`) return ok(play)
@@ -97,22 +104,42 @@ beforeEach(() => {
         }
         if (url.endsWith("/end")) {
             list = { ...list, open: null, past: [summaryOf("closed")] }
-            return (play = { ...play, play: summaryOf("closed") })
+            return (play = { ...play, revision: play.revision + 1, play: summaryOf("closed") })
         }
         if (url.endsWith("/current")) change({ current: { sceneId: data!.sceneId as string, revision } as PlayState["current"] })
         if (url.includes("/scenes/")) change({ scenes: { ...play.state.scenes, [id]: { mark: data!.mark as "done", at, revision } } })
         if (url.includes("/clues/")) change({ clues: { ...play.state.clues, [id]: { found: data!.found as boolean, sceneId: null, at, revision } } })
         if (url.endsWith("/notes")) change({ notes: [...play.state.notes, { id: data!.id as string, kind: data!.kind as "fact", text: data!.text as string, sceneId: null, at, revision: 1 }] })
-        return { play: play.play, state: play.state }
+        return { revision: play.revision, play: play.play, state: play.state }
     }
     http.request.mockImplementation(async (request) => ok(answer(request)))
 })
 
 const openScript = vi.fn()
-const mount = () => renderWithQueryClient(<ShieldButton campaign={campaign} paused={false} openScript={openScript} />)
+const cache: { client?: QueryClient } = {}
+function Client() {
+    const client = useQueryClient()
+    useEffect(() => {
+        cache.client = client
+    }, [client])
+    return null
+}
+const mount = (rest?: ReactNode) =>
+    renderWithQueryClient(
+        <>
+            <Client />
+            <ShieldButton campaign={campaign} paused={false} openScript={openScript} />
+            {rest}
+        </>,
+    )
+/** Outra aba mudou a partida, e o aviso chegou a esta. */
+const elsewhere = async (next: Partial<PlayState>) => {
+    change(next)
+    await act(() => cache.client!.invalidateQueries({ queryKey: campaignPlaysKey("u-ana", "c1") }))
+}
 const tab = (name: string) => fireEvent.click(screen.getByRole("tab", { name: new RegExp(name) }))
-const openShield = async () => {
-    const view = mount()
+const openShield = async (rest?: ReactNode) => {
+    const view = mount(rest)
     fireEvent.click(screen.getByRole("button", { name: /Escudo/ }))
     await screen.findByRole("tab", { name: /Cenas/ })
     return view
@@ -173,7 +200,8 @@ describe("conduzir", () => {
         fireEvent.click(within(altar).getByRole("button", { name: "Adiar" }))
         expect(await within(altar).findByText("Adiada")).toBeTruthy()
         await waitFor(() => expect(sent(`/p1/scenes/${P("Altar")}`)).toHaveLength(1))
-        expect(sent("/p1/current")[0]).toMatchObject({ data: { sceneId: P("Altar") }, headers: { "If-Match": "0" } })
+        expect(sent("/p1/current")[0]).toMatchObject({ data: { sceneId: P("Altar"), sceneRevision: null }, headers: { "If-Match": "0" } })
+        expect(sent(`/p1/scenes/${P("Altar")}`)[0].data).toEqual({ mark: "postponed", currentRevision: 1 })
         expect(table.save).not.toHaveBeenCalled()
         expect(table.toast.error).not.toHaveBeenCalled()
     })
@@ -242,6 +270,109 @@ describe("na mesa", () => {
         fireEvent.click(within(portao).getByRole("button", { name: /Abrir combate/ }))
         expect(table.toast.info).toHaveBeenCalled()
         expect(http.request).not.toHaveBeenCalled()
+    })
+})
+
+describe("combate já aberto", () => {
+    it("o pedido traz a janela de volta à frente, mesmo minimizada", async () => {
+        const dice = { enabled: true, to: { visibility: "public" }, destination: { suffix: "" }, sheet: vi.fn() } as unknown as TableDice
+        await openShield(
+            <DiceContext.Provider value={dice}>
+                <CombatProvider campaign={campaign}>{null}</CombatProvider>
+            </DiceContext.Provider>,
+        )
+        const portao = await openScene("Portão")
+        const combat = () => screen.getByText("Sem combate ativo").closest<HTMLElement>("[data-window-group]")!
+        const shield = portao.closest<HTMLElement>("[data-window-group]")!
+        const abrir = () => fireEvent.click(within(portao).getByRole("button", { name: /Abrir combate/ }))
+        abrir()
+        await waitFor(() => expect(combat().className).toContain("z-[48]"))
+        fireEvent.click(within(combat()).getByRole("button", { name: /Minimizar/ }))
+        expect(combat().hidden).toBe(true)
+        abrir()
+        expect(combat().hidden).toBe(false)
+        expect(combat().className).toContain("z-[48]")
+        // Aberta, mas atrás do escudo: o pedido também a traz.
+        fireEvent.pointerDown(portao)
+        expect(shield.className).toContain("z-[48]")
+        abrir()
+        expect(combat().className).toContain("z-[48]")
+        expect(shield.className).not.toContain("z-[48]")
+        expect(table.save).not.toHaveBeenCalled()
+    })
+})
+
+describe("duas abas", () => {
+    const note = { id: "n1", kind: "fact" as const, text: "Vela fugiu.", sceneId: P("Altar"), at, revision: 1 }
+
+    it("excluir vale para o registro que o mestre viu ao abrir a pergunta", async () => {
+        change({ notes: [note] })
+        await openShield()
+        tab("Registro")
+        fireEvent.click(await screen.findByRole("button", { name: /Excluir registro/ }))
+        const dialog = await screen.findByRole("alertdialog")
+        await elsewhere({ notes: [{ ...note, text: "Vela morreu.", revision: 2 }] })
+        expect(await screen.findByText("Vela morreu.")).toBeTruthy()
+        http.request.mockRejectedValueOnce(failure(409, "Isto mudou em outra janela.", "REVISION_CONFLICT"))
+        fireEvent.click(within(dialog).getByRole("button", { name: "Excluir" }))
+        expect(within(await screen.findByRole("alert")).getByText("Isto mudou em outra janela.")).toBeTruthy()
+        expect(sent("/p1/notes/n1")).toEqual([expect.objectContaining({ method: "DELETE", headers: expect.objectContaining({ "If-Match": "1" }) })])
+        expect(screen.getByText("Vela morreu.")).toBeTruthy()
+    })
+
+    it("o registro excluído em outra aba não leva a correção: ela vira um novo", async () => {
+        change({ notes: [note] })
+        await openShield()
+        tab("Registro")
+        fireEvent.click(await screen.findByRole("button", { name: /Editar registro/ }))
+        fireEvent.change(screen.getAllByLabelText("Texto do registro")[0]!, { target: { value: "Vela fugiu ferida." } })
+        // A correção também sobrevive a mudar de aba.
+        tab("Cenas")
+        await elsewhere({ notes: [] })
+        tab("Registro")
+        expect(await screen.findByText(/excluído em outra janela/)).toBeTruthy()
+        expect(screen.getAllByLabelText<HTMLTextAreaElement>("Texto do registro")[0]!.value).toBe("Vela fugiu ferida.")
+        fireEvent.click(screen.getByRole("button", { name: "Guardar como novo registro" }))
+        await waitFor(() => expect(sent("/p1/notes")).toHaveLength(1))
+        expect(sent("/p1/notes")[0].data).toMatchObject({ kind: "fact", text: "Vela fugiu ferida.", sceneId: P("Altar") })
+        expect(sent("/p1/notes")[0].data.id).not.toBe("n1")
+        expect(await screen.findByTestId("shield-note")).toBeTruthy()
+        expect(screen.queryByText(/excluído em outra janela/)).toBeNull()
+    })
+
+    it("a exclusão remota com o editor aberto na tela mantém o texto", async () => {
+        change({ notes: [note] })
+        await openShield()
+        tab("Registro")
+        fireEvent.click(await screen.findByRole("button", { name: /Editar registro/ }))
+        const field = screen.getAllByLabelText<HTMLTextAreaElement>("Texto do registro")[0]!
+        fireEvent.change(field, { target: { value: "Pela metade" } })
+        await elsewhere({ notes: [] })
+        expect(await screen.findByText(/excluído em outra janela/)).toBeTruthy()
+        expect(screen.getAllByLabelText("Texto do registro")[0]).toBe(field)
+        expect(field.value).toBe("Pela metade")
+        fireEvent.click(screen.getByRole("button", { name: "Descartar" }))
+        expect(await screen.findByText(/Nada registrado ainda/)).toBeTruthy()
+        expect(http.request).not.toHaveBeenCalled()
+    })
+
+    it("uma resposta atrasada não desfaz o que uma leitura mais nova trouxe", async () => {
+        await openShield()
+        const altar = await openScene("Altar")
+        let release = () => {}
+        http.request.mockImplementationOnce((request) => {
+            const late = ok(answer(request))
+            return new Promise((resolve) => (release = () => resolve(late)))
+        })
+        fireEvent.click(within(altar).getByRole("button", { name: "Adiar" }))
+        await waitFor(() => expect(http.request).toHaveBeenCalledOnce())
+        await elsewhere({ clues: { [P("anel")]: { found: true, sceneId: null, at, revision: 1 } } })
+        const clue = () => within(altar).getByLabelText<HTMLInputElement>("O grupo descobriu").checked
+        await waitFor(() => expect(clue()).toBe(true))
+        await act(async () => release())
+        await waitFor(() => expect(sessionStorage.getItem("campaigns:play-queue:u-ana:c1")).toBeNull())
+        expect(clue()).toBe(true)
+        expect(within(altar).getByText("Adiada")).toBeTruthy()
     })
 })
 

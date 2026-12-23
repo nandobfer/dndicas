@@ -3,9 +3,12 @@
 import { useCallback, useEffect, useState } from "react"
 import type { WindowLayout } from "@/components/ui/glass-window-bounds"
 import { NOTE_KINDS, type NoteKind } from "../play/constants"
+import type { PlayNote } from "../play/types"
 
 export const SHIELD_TABS = ["resume", "scenes", "cast", "log"] as const
 export type ShieldTab = (typeof SHIELD_TABS)[number]
+/** Correção de um registro ainda não salva, com a revisão que o mestre leu ao começar. */
+export type NoteEdit = PlayNote & { playId: string }
 /** O que o mestre está olhando. Consultar não muda nada na partida nem na mesa. */
 export interface ShieldState {
     open: boolean
@@ -16,9 +19,13 @@ export interface ShieldState {
     sceneId: string | null
     /** Texto do campo rápido ainda não registrado. */
     draft: { kind: NoteKind; text: string }
+    /** Fora da lista de registros: a correção continua aqui se outra janela excluir o registro. */
+    edits: NoteEdit[]
     layout?: WindowLayout
 }
-const START: ShieldState = { open: false, tab: "resume", playId: null, sessionId: null, sceneId: null, draft: { kind: "fact", text: "" } }
+const START: ShieldState = { open: false, tab: "resume", playId: null, sessionId: null, sceneId: null, draft: { kind: "fact", text: "" }, edits: [] }
+
+const validEdit = (edit: NoteEdit) => [edit?.id, edit?.playId, edit?.text].every((value) => typeof value === "string") && NOTE_KINDS.includes(edit.kind) && Number.isFinite(edit.at) && Number.isFinite(edit.revision)
 
 function read(key: string): ShieldState {
     try {
@@ -32,6 +39,7 @@ function read(key: string): ShieldState {
             sessionId: text(value.sessionId),
             sceneId: text(value.sceneId),
             draft: NOTE_KINDS.includes(draft?.kind) && typeof draft.text === "string" ? draft : START.draft,
+            edits: Array.isArray(value.edits) ? value.edits.filter(validEdit) : [],
             ...(Number.isFinite(position?.x) && Number.isFinite(position?.y) && typeof maximized === "boolean" ? { layout: value.layout } : {}),
         }
     } catch {

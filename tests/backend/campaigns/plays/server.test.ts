@@ -49,6 +49,9 @@ const list = () => read(api("")) as Promise<PlaysDto>
 const load = (id: string) => read(api(id)) as Promise<PlayDto>
 const start = (sessionId = S, status = 201, operation = op()) => read(api("", "POST", { sessionId }, { operation }), status) as Promise<PlayDto & { code: string }>
 const send = (path: string, body: unknown, rev = 0, status = 200, operation = op(), method = "POST") => read(api(path, method, body, { rev, operation }), status) as Promise<PlayStateDto & { code: string; error: string }>
+/** `seen`: a revisão do outro item que o comando muda junto. */
+const toPlay = (name: string, seen: number | null = null) => ({ sceneId: P(name), sceneRevision: seen })
+const as = (mark: string | null, seen: number | null = null) => ({ mark, currentRevision: seen })
 const mutate = async (...commands: PlanCommand[]) => {
     const doc = await CampaignPlans.findOne({ campaignId: world.id }).lean<CampaignPlanDoc>()
     await CampaignPlans.updateOne({ campaignId: world.id }, { $set: { ...applyPlan(contentOf(doc), commands) }, $inc: { revision: 1 } })
@@ -101,14 +104,14 @@ describe("consultar e começar", () => {
         expect(script.scenes).toEqual([])
         expect(await sessionPreps().countDocuments({})).toBe(0)
         expect((await send(`${play.id}/notes`, { id: op(), kind: "fact", text: "Aliança com os anões.", sceneId: null })).state.notes).toMatchObject([{ text: "Aliança com os anões." }])
-        await send(`${play.id}/current`, { sceneId: P("Portão") }, 0, 404)
+        await send(`${play.id}/current`, toPlay("Portão"), 0, 404)
     })
 
     it("campanha arquivada só consulta", async () => {
         const { play } = await start()
         await CampaignModel.updateOne({ _id: world.id }, { $set: { status: "archived" } })
         expect(await load(play.id)).toMatchObject({ canEdit: false, play: { status: "open" } })
-        expect((await send(`${play.id}/current`, { sceneId: P("Portão") }, 0, 409)).code).toBe("ARCHIVED")
+        expect((await send(`${play.id}/current`, toPlay("Portão"), 0, 409)).code).toBe("ARCHIVED")
         await read(api(`${play.id}/end`, "POST", {}), 409)
     })
 })
@@ -138,13 +141,32 @@ describe("versão usada", () => {
         const { play } = await start()
         const same = (await read(api(`${play.id}/script`, "POST", {}))) as PlayDto
         expect(same.versions).toHaveLength(1)
-        await send(`${play.id}/scenes/${P("Altar")}`, { mark: "done" })
-        await send(`${play.id}/current`, { sceneId: P("Portão") })
+        await send(`${play.id}/scenes/${P("Altar")}`, as("done"))
+        await send(`${play.id}/current`, toPlay("Portão"))
         await rewrite("Runas apagadas.")
         await mutate(remove("Portão"))
         const next = (await read(api(`${play.id}/script`, "POST", {}))) as PlayDto
         expect(next).toMatchObject({ changed: false, versions: [{ version: 1 }, { version: 2 }], state: { current: { sceneId: null, revision: 2 }, scenes: { [P("Altar")]: { mark: "done" } } } })
         expect(next.script.scenes.map((scene) => scene.title)).toEqual(["Altar", "Fuga"])
+    })
+
+    it("o resumo da sessão também é o da versão, e mudá-lo avisa", async () => {
+        await mutate(update("Descida", { summary: "O grupo desce." }))
+        const { play, script } = await start()
+        expect(script.session.summary).toBe("O grupo desce.")
+        await mutate(update("Descida", { summary: "O grupo sobe." }))
+        expect(await load(play.id)).toMatchObject({ changed: true, script: { session: { summary: "O grupo desce." } } })
+        expect(await read(api(`${play.id}/script`, "POST", {}))).toMatchObject({ changed: false, versions: [{ version: 1 }, { version: 2 }], script: { session: { summary: "O grupo sobe." } } })
+        await mutate(remove("Descida"))
+        expect(await load(play.id)).toMatchObject({ changed: false, script: { session: { summary: "O grupo sobe." } } })
+    })
+
+    it("sem roteiro, o resumo também fica guardado", async () => {
+        await mutate(update("Ritual", { summary: "O culto espera." }))
+        const { play } = await start(P("Ritual"))
+        await mutate(update("Ritual", { summary: "O culto fugiu." }))
+        expect(await load(play.id)).toMatchObject({ changed: true, versions: [{ version: null }], script: { session: { summary: "O culto espera." } } })
+        expect(await read(api(`${play.id}/script`, "POST", {}))).toMatchObject({ changed: false, versions: [{ version: null }, { version: null }], script: { session: { summary: "O culto fugiu." } } })
     })
 
     it("textos são os da versão; ligações e nomes, os de agora", async () => {
@@ -167,23 +189,55 @@ describe("condução", () => {
     it("fora de ordem, com adiar, pular e retomar, e a repetição não aplica duas vezes", async () => {
         const { play } = await start()
         const operation = op()
-        await send(`${play.id}/current`, { sceneId: P("Fuga") }, 0, 200, operation)
-        const again = await send(`${play.id}/current`, { sceneId: P("Fuga") }, 0, 200, operation)
+        await send(`${play.id}/current`, toPlay("Fuga"), 0, 200, operation)
+        const again = await send(`${play.id}/current`, toPlay("Fuga"), 0, 200, operation)
         expect(again.state.current).toEqual({ sceneId: P("Fuga"), revision: 1 })
-        expect((await send(`${play.id}/scenes/${P("Fuga")}`, { mark: "postponed" })).state).toMatchObject({ current: { sceneId: null, revision: 2 }, scenes: { [P("Fuga")]: { mark: "postponed", revision: 1 } } })
-        await send(`${play.id}/scenes/${P("Altar")}`, { mark: "skipped" })
-        expect((await send(`${play.id}/current`, { sceneId: P("Fuga") }, 2)).state).toMatchObject({ current: { sceneId: P("Fuga") }, scenes: { [P("Fuga")]: { mark: null }, [P("Altar")]: { mark: "skipped" } } })
-        expect((await send(`${play.id}/scenes/${P("Altar")}`, { mark: "done" }, 0, 409)).code).toBe("REVISION_CONFLICT")
-        await send(`${play.id}/scenes/${P("nada")}`, { mark: "done" }, 0, 404)
+        expect((await send(`${play.id}/scenes/${P("Fuga")}`, as("postponed", 1))).state).toMatchObject({ current: { sceneId: null, revision: 2 }, scenes: { [P("Fuga")]: { mark: "postponed", revision: 1 } } })
+        await send(`${play.id}/scenes/${P("Altar")}`, as("skipped"))
+        expect((await send(`${play.id}/current`, toPlay("Fuga", 1), 2)).state).toMatchObject({ current: { sceneId: P("Fuga") }, scenes: { [P("Fuga")]: { mark: null }, [P("Altar")]: { mark: "skipped" } } })
+        expect((await send(`${play.id}/scenes/${P("Altar")}`, as("done"), 0, 409)).code).toBe("REVISION_CONFLICT")
+        await send(`${play.id}/scenes/${P("nada")}`, as("done"), 0, 404)
         expect((await send(`${play.id}/clues/${P("anel")}`, { found: true, sceneId: P("Fuga") })).state.clues[P("anel")]).toMatchObject({ found: true, sceneId: P("Fuga") })
         // Só pista se marca como descoberta.
         await send(`${play.id}/clues/${P("runas")}`, { found: true, sceneId: null }, 0, 404)
-        await send(`${play.id}/scenes/${P("Altar")}`, { mark: "outra" }, 1, 400)
+        await send(`${play.id}/scenes/${P("Altar")}`, as("outra"), 1, 400)
+    })
+
+    it("pôr em jogo com atraso não apaga a marca que outra aba salvou", async () => {
+        const { play } = await start()
+        await send(`${play.id}/current`, toPlay("Portão"))
+        // A aba A ficou sem conexão com "pôr Altar em jogo"; a B conclui o Altar, o que não muda a cena em jogo.
+        await send(`${play.id}/scenes/${P("Altar")}`, as("done"))
+        expect((await send(`${play.id}/current`, toPlay("Altar"), 1, 409)).code).toBe("REVISION_CONFLICT")
+        expect((await load(play.id)).state).toMatchObject({ current: { sceneId: P("Portão"), revision: 1 }, scenes: { [P("Altar")]: { mark: "done", revision: 1 } } })
+        // Tendo visto a marca, é retomar. A de uma revisão antiga também é recusada.
+        await send(`${play.id}/scenes/${P("Altar")}`, as("postponed"), 1)
+        await send(`${play.id}/current`, toPlay("Altar", 1), 1, 409)
+        expect((await send(`${play.id}/current`, toPlay("Altar", 2), 1)).state).toMatchObject({ current: { sceneId: P("Altar") }, scenes: { [P("Altar")]: { mark: null } } })
+        await send(`${play.id}/current`, { sceneId: P("Fuga") }, 2, 400)
+    })
+
+    it("marcar com atraso não encerra a cena que outra aba pôs em jogo", async () => {
+        const { play } = await start()
+        await send(`${play.id}/current`, toPlay("Altar"))
+        await send(`${play.id}/scenes/${P("Altar")}`, as("done"), 0, 409)
+        expect((await load(play.id)).state).toMatchObject({ current: { sceneId: P("Altar") }, scenes: {} })
+        // Marcar outra cena não tem nada a ver com a que está em jogo.
+        await send(`${play.id}/scenes/${P("Fuga")}`, as("skipped"))
+        expect((await send(`${play.id}/scenes/${P("Altar")}`, as("done", 1))).state.current.sceneId).toBeNull()
+    })
+
+    it("cada mudança avança a revisão da partida que vai nas respostas", async () => {
+        const { play, revision } = await start()
+        const marked = await send(`${play.id}/scenes/${P("Altar")}`, as("done"))
+        const noted = await send(`${play.id}/notes`, { id: op(), kind: "fact", text: "x", sceneId: null })
+        await ownerTransaction(world.id, U.gm, async (_viewer, session) => linkToOpenPlay(world.id, await recording(), session))
+        expect([revision, marked.revision, noted.revision, (await load(play.id)).revision]).toEqual([1, 2, 3, 4])
     })
 
     it("dois comandos ao mesmo tempo em itens diferentes valem os dois", async () => {
         const { play } = await start()
-        await Promise.all([send(`${play.id}/scenes/${P("Altar")}`, { mark: "done" }), send(`${play.id}/scenes/${P("Fuga")}`, { mark: "skipped" }), send(`${play.id}/notes`, { id: op(), kind: "note", text: "x", sceneId: null })])
+        await Promise.all([send(`${play.id}/scenes/${P("Altar")}`, as("done")), send(`${play.id}/scenes/${P("Fuga")}`, as("skipped")), send(`${play.id}/notes`, { id: op(), kind: "note", text: "x", sceneId: null })])
         expect((await load(play.id)).state).toMatchObject({ scenes: { [P("Altar")]: { mark: "done" }, [P("Fuga")]: { mark: "skipped" } }, notes: [{ text: "x" }] })
     })
 
@@ -207,11 +261,11 @@ describe("condução", () => {
 
     it("encerrada, não conduz mais, mas aceita registros; a próxima mostra o que ficou, sem copiar marcas", async () => {
         const { play } = await start()
-        await send(`${play.id}/scenes/${P("Portão")}`, { mark: "done" })
-        await send(`${play.id}/scenes/${P("Altar")}`, { mark: "postponed" })
+        await send(`${play.id}/scenes/${P("Portão")}`, as("done"))
+        await send(`${play.id}/scenes/${P("Altar")}`, as("postponed"))
         await read(api(`${play.id}/end`, "POST", {}))
         await read(api(`${play.id}/end`, "POST", {}))
-        expect((await send(`${play.id}/scenes/${P("Fuga")}`, { mark: "done" }, 0, 409)).code).toBe("PLAY_CLOSED")
+        expect((await send(`${play.id}/scenes/${P("Fuga")}`, as("done"), 0, 409)).code).toBe("PLAY_CLOSED")
         await send(`${play.id}/notes`, { id: op(), kind: "fact", text: "O duque fugiu.", sceneId: null })
         const next = await start()
         expect(next.state).toEqual({ current: { sceneId: null, revision: 0 }, scenes: {}, clues: {}, notes: [] })
@@ -252,7 +306,7 @@ describe("gravação", () => {
 describe("sigilo", () => {
     it("recusa jogador, ex-mestre, administrador e simulação em toda chamada", async () => {
         const { play } = await start()
-        const attempts: [string, string, unknown?][] = [["", "GET"], [`script?session=${S}`, "GET"], [play.id, "GET"], ["", "POST", { sessionId: S }], [`${play.id}/current`, "POST", { sceneId: null }], [`${play.id}/scenes/${P("Altar")}`, "POST", { mark: "done" }], [`${play.id}/clues/${P("anel")}`, "POST", { found: true, sceneId: null }], [`${play.id}/notes`, "POST", { id: op(), kind: "fact", text: "x", sceneId: null }], [`${play.id}/notes/${op()}`, "PATCH", { kind: "fact", text: "x" }], [`${play.id}/notes/${op()}`, "DELETE"], [`${play.id}/script`, "POST", {}], [`${play.id}/recordings/${op()}`, "POST"], [`${play.id}/recordings/${op()}`, "DELETE"], [`${play.id}/end`, "POST", {}]]
+        const attempts: [string, string, unknown?][] = [["", "GET"], [`script?session=${S}`, "GET"], [play.id, "GET"], ["", "POST", { sessionId: S }], [`${play.id}/current`, "POST", { sceneId: null, sceneRevision: null }], [`${play.id}/scenes/${P("Altar")}`, "POST", as("done")], [`${play.id}/clues/${P("anel")}`, "POST", { found: true, sceneId: null }], [`${play.id}/notes`, "POST", { id: op(), kind: "fact", text: "x", sceneId: null }], [`${play.id}/notes/${op()}`, "PATCH", { kind: "fact", text: "x" }], [`${play.id}/notes/${op()}`, "DELETE"], [`${play.id}/script`, "POST", {}], [`${play.id}/recordings/${op()}`, "POST"], [`${play.id}/recordings/${op()}`, "DELETE"], [`${play.id}/end`, "POST", {}]]
         await MemberModel.updateOne({ campaignId: world.id, userId: U.B }, { $set: { status: "left" } })
         for (const [path, method, data] of attempts) {
             await read(api(path, method, data, { as: U.A }), 403)
@@ -276,7 +330,7 @@ describe("sigilo", () => {
         const warn = vi.spyOn(logger, "warn")
         const { play } = await start()
         await send(`${play.id}/notes`, { id: op(), kind: "fact", text: "SEGREDO do mestre", sceneId: P("Portão") })
-        await send(`${play.id}/scenes/${P("Altar")}`, { mark: "done" })
+        await send(`${play.id}/scenes/${P("Altar")}`, as("done"))
         expect(publish).toHaveBeenCalledTimes(3)
         for (const [channels, event, data] of publish.mock.calls) {
             expect(channels).toEqual([expect.stringContaining(U.gm)])

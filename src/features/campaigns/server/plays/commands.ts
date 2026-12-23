@@ -69,7 +69,7 @@ export async function startPlay(master: Master, sessionId: string, operation: st
         const now = Date.now()
         const { current, scenes, clues } = emptyPlay()
         await plays().insertOne(
-            { _id: id, campaignId, sessionId, title: node.title, chapter, status: "open", versions: [{ version: await save(), at: now }], current, scenes, clues, recordings: await openRecording(campaignId, session), operations: [operation], revision: 1, startedAt: now, endedAt: null, createdBy: viewer.userId },
+            { _id: id, campaignId, sessionId, title: node.title, chapter, status: "open", versions: [{ version: await save(), at: now, summary: node.summary }], current, scenes, clues, recordings: await openRecording(campaignId, session), operations: [operation], revision: 1, startedAt: now, endedAt: null, createdBy: viewer.userId },
             { session },
         )
         return { viewer, id, created: true }
@@ -90,14 +90,14 @@ export const endPlay = (master: Master, id: string, operation: string) =>
 export const adoptScript = (master: Master, id: string, operation: string) =>
     change(master, id, operation, { action: "usar-roteiro-atual" }, async (play, viewer, session) => {
         if (play.status === "closed") throw playClosed()
-        const { script, save } = await keepScript(viewer, play.sessionId, session)
-        const used = play.versions.at(-1)!.version
-        if (sameScript(used === null ? { scenes: [], blocks: [] } : await loadPrepVersion(viewer.campaignId, play.sessionId, used, session), script)) return false
+        const { node, script, save } = await keepScript(viewer, play.sessionId, session)
+        const { version: used, summary } = play.versions.at(-1)!
+        if (sameScript({ ...(used === null ? { scenes: [], blocks: [] } : await loadPrepVersion(viewer.campaignId, play.sessionId, used, session)), summary }, { ...script, summary: node.summary })) return false
         if (play.versions.length >= L.versions) throw new DomainError(400, "Esta partida já trocou de roteiro vezes demais. Encerre-a e comece outra.", "PLAY_LIMIT")
         const version = await save()
         // Uma cena que saiu do roteiro não pode continuar em jogo.
         const gone = play.current.sceneId && !script.scenes.some((scene) => scene.id === play.current.sceneId)
-        return { versions: [...play.versions, { version, at: Date.now() }], ...(gone ? { current: { sceneId: null, revision: play.current.revision + 1 } } : {}) }
+        return { versions: [...play.versions, { version, at: Date.now(), summary: node.summary }], ...(gone ? { current: { sceneId: null, revision: play.current.revision + 1 } } : {}) }
     })
 
 export const linkRecording = (master: Master, id: string, recordingId: string, operation: string) =>

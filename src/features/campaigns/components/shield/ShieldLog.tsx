@@ -5,6 +5,7 @@ import { Disc, FileClock, Link2, NotebookPen, Pencil, Trash2, Unlink } from "luc
 import { Button } from "@/components/ui/opex/button"
 import { ConfirmDialog } from "@/components/ui/opex/confirm-dialog"
 import { OptionTabs } from "@/components/ui/opex/option-tabs"
+import { randomId } from "@/lib/random-id"
 import { NOTE_KIND_LABELS, PLAY_LIMITS } from "../../play/constants"
 import type { PlayRecordingDto } from "../../play/dto"
 import type { PlayNote } from "../../play/types"
@@ -19,17 +20,23 @@ import { useShield } from "./shield-context"
 const dateOf = (at: number) => shortDate(new Date(at).toISOString())
 
 export function ShieldLog({ actions }: { actions: PlayActions }) {
-    const { play, state, send } = useShield()
+    const { play, state, writable, view, set, send } = useShield()
+    /** Como o registro estava ao abrir a pergunta: se outra janela o mudar antes da resposta, o servidor recusa. */
     const [removing, remove] = useState<PlayNote | null>(null)
     if (!play) return <p className="text-sm text-white/60">Comece a partida para registrar fatos e anotações.</p>
-    const notes = [...state.notes].sort((a, b) => b.at - a.at)
+    const playId = play.play.id
+    const edits = new Map(writable ? view.edits.flatMap((edit) => (edit.playId === playId ? [[edit.id, edit]] : [])) : [])
+    const edit = (id: string, next: PlayNote | null) => set({ edits: [...view.edits.filter((row) => row.id !== id), ...(next ? [{ ...next, playId }] : [])] })
+    const saved = new Set(state.notes.map((note) => note.id))
+    // Excluído em outra janela enquanto o mestre o corrigia: a linha fica, com o texto dele.
+    const notes: PlayNote[] = [...state.notes, ...[...edits.values()].filter((row) => !saved.has(row.id))].sort((a, b) => b.at - a.at)
     return (
         <>
-            <WindowSection title="Fatos e anotações" Icon={NotebookPen} aside={notes.length > 0 && <span className="text-xs tabular-nums text-white/60">{notes.length}</span>}>
+            <WindowSection title="Fatos e anotações" Icon={NotebookPen} aside={saved.size > 0 && <span className="text-xs tabular-nums text-white/60">{saved.size}</span>}>
                 {notes.length ? (
                     <ul className="space-y-2">
                         {notes.map((note) => (
-                            <Note key={note.id} note={note} onRemove={() => remove(note)} />
+                            <Note key={note.id} note={note} draft={edits.get(note.id) ?? null} gone={!saved.has(note.id)} edit={(next) => edit(note.id, next)} onRemove={() => remove(note)} />
                         ))}
                     </ul>
                 ) : (
@@ -46,8 +53,7 @@ export function ShieldLog({ actions }: { actions: PlayActions }) {
                 confirmLabel="Excluir"
                 variant="destructive"
                 onConfirm={() => {
-                    const now = state.notes.find((note) => note.id === removing?.id)
-                    if (now) send({ type: "note-remove", id: now.id, revision: now.revision })
+                    if (removing && saved.has(removing.id)) send({ type: "note-remove", id: removing.id, revision: removing.revision })
                     remove(null)
                 }}
             />
@@ -55,31 +61,35 @@ export function ShieldLog({ actions }: { actions: PlayActions }) {
     )
 }
 
-function Note({ note, onRemove }: { note: PlayNote; onRemove: () => void }) {
+function Note({ note, draft, gone, edit, onRemove }: { note: PlayNote; draft: PlayNote | null; /** O registro não existe mais. */ gone: boolean; edit: (next: PlayNote | null) => void; onRemove: () => void }) {
     const { campaign, script, writable, send } = useShield()
-    /** A revisão que o mestre leu ao começar: se outra janela mudar o registro, o texto dele não passa por cima. */
-    const [draft, edit] = useState<PlayNote | null>(null)
     const id = useId()
     const scene = script.scenes.find((row) => row.id === note.sceneId)
     if (draft) {
         const text = draft.text.trim()
         return (
             <li className="space-y-2 rounded-lg border border-primary/40 p-2">
+                {gone && (
+                    <p role="status" className="text-xs text-amber-200">
+                        Este registro foi excluído em outra janela. O seu texto continua aqui e pode virar um registro novo.
+                    </p>
+                )}
                 <OptionTabs className="self-start [&>button]:flex-auto" aria-label="Tipo do registro" options={NOTE_OPTIONS} value={draft.kind} onChange={(kind) => edit({ ...draft, kind })} />
                 <JournalMarkdownEditor compact campaignId={campaign.id} id={id} label="Texto do registro" value={draft.text} onChange={(next) => edit({ ...draft, text: next })} maxLength={PLAY_LIMITS.note} mentions={script.entries} identify={false} />
                 <div className="flex justify-end gap-2">
                     <Button size="sm" variant="ghost" onClick={() => edit(null)}>
-                        Cancelar
+                        {gone ? "Descartar" : "Cancelar"}
                     </Button>
                     <Button
                         size="sm"
                         disabled={!text || text.length > PLAY_LIMITS.note}
                         onClick={() => {
-                            if (text !== note.text || draft.kind !== note.kind) send({ type: "note-edit", id: note.id, kind: draft.kind, text, revision: draft.revision })
+                            if (gone) send({ type: "note-add", id: randomId(), kind: draft.kind, text, sceneId: draft.sceneId })
+                            else if (text !== note.text || draft.kind !== note.kind) send({ type: "note-edit", id: note.id, kind: draft.kind, text, revision: draft.revision })
                             edit(null)
                         }}
                     >
-                        Salvar
+                        {gone ? "Guardar como novo registro" : "Salvar"}
                     </Button>
                 </div>
             </li>

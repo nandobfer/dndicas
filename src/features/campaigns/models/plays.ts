@@ -11,8 +11,8 @@ export type PlayDoc = Pick<PlayState, "current" | "scenes" | "clues"> & {
     title: string
     chapter: string
     status: "open" | "closed"
-    /** Cada versão do roteiro usada; `null`: não havia roteiro. */
-    versions: { version: number | null; at: number }[]
+    /** Cada versão do roteiro usada, com o resumo da sessão no plano; `null`: não havia roteiro. */
+    versions: { version: number | null; at: number; summary: string }[]
     recordings: string[]
     operations: string[]
     revision: number

@@ -52,6 +52,7 @@ interface Script {
     blocks: readonly PrepBlock[]
 }
 const EMPTY: Script = { scenes: [], blocks: [] }
+const summaryOf = (content: PlanContent, sessionId: string) => content.nodes.find((node) => node.id === sessionId && node.kind === "session")?.summary
 
 /** O texto vem do roteiro pedido; nomes, fichas e recursos ligados são os de agora. */
 async function scriptDto(master: Master, content: PlanContent, head: PlayScriptDto["session"], script: Script, { play = null, texts = [] }: { play?: PlayDoc | null; texts?: string[] } = {}): Promise<PlayScriptDto> {
@@ -97,24 +98,28 @@ export async function readCurrentScript(master: Master, sessionId: string): Prom
 
 export async function readPlay(master: Master, id: string): Promise<PlayDto> {
     const { campaignId } = master
-    const [play, plan, notes] = await Promise.all([loadPlay(campaignId, id), planDocOf(campaignId), loadNotes(campaignId, id)])
+    // A partida antes dos registros: a revisão que vai na resposta nunca é mais nova do que o conteúdo.
+    const play = await loadPlay(campaignId, id)
+    const [plan, notes] = await Promise.all([planDocOf(campaignId), loadNotes(campaignId, id)])
     const content = contentOf(plan)
-    const planned = content.nodes.find((node) => node.id === play.sessionId && node.kind === "session")
-    const { version } = play.versions.at(-1)!
-    const [used, now, recordings] = await Promise.all([version === null ? EMPTY : loadPrepVersion(campaignId, play.sessionId, version), planned ? readScript(campaignId, play.sessionId, content) : null, recordingsOf(campaignId, play.recordings)])
+    const planned = summaryOf(content, play.sessionId)
+    const { version, summary } = play.versions.at(-1)!
+    const [used, now, recordings] = await Promise.all([version === null ? EMPTY : loadPrepVersion(campaignId, play.sessionId, version), planned !== undefined ? readScript(campaignId, play.sessionId, content) : null, recordingsOf(campaignId, play.recordings)])
     return {
         campaignId,
         canEdit: master.status === "active",
+        revision: play.revision,
         play: summaryDto(play),
         state: stateOf(play, notes),
-        script: await scriptDto(master, content, { id: play.sessionId, title: play.title, summary: planned?.summary ?? "", chapter: play.chapter }, used, { play, texts: notes.map((note) => note.text) }),
-        versions: play.versions,
-        changed: play.status === "open" && now !== null && !sameScript(used, now),
+        script: await scriptDto(master, content, { id: play.sessionId, title: play.title, summary, chapter: play.chapter }, used, { play, texts: notes.map((note) => note.text) }),
+        versions: play.versions.map(({ version, at }) => ({ version, at })),
+        changed: play.status === "open" && now !== null && !sameScript({ ...used, summary }, { ...now, summary: planned! }),
         ...recordings,
     }
 }
 
 export async function readPlayState(master: Master, id: string): Promise<PlayStateDto> {
-    const [play, notes] = await Promise.all([loadPlay(master.campaignId, id), loadNotes(master.campaignId, id)])
-    return { play: summaryDto(play), state: stateOf(play, notes) }
+    const play = await loadPlay(master.campaignId, id)
+    const notes = await loadNotes(master.campaignId, id)
+    return { revision: play.revision, play: summaryDto(play), state: stateOf(play, notes) }
 }

@@ -18,8 +18,10 @@ export interface PlayState {
 }
 
 export type PlayCommand =
-    | { type: "current"; sceneId: string | null; revision: number }
-    | { type: "scene"; sceneId: string; mark: SceneMark | null; revision: number }
+    /** `sceneRevision`: a da marca que pôr em jogo tira; `null`, a cena não tinha marca. */
+    | { type: "current"; sceneId: string | null; revision: number; sceneRevision: number | null }
+    /** `currentRevision`: a da cena em jogo que a marca encerra; `null`, a cena marcada não estava em jogo. */
+    | { type: "scene"; sceneId: string; mark: SceneMark | null; revision: number; currentRevision: number | null }
     | { type: "clue"; blockId: string; found: boolean; sceneId: string | null; revision: number }
     | { type: "note-add"; id: string; kind: NoteKind; text: string; sceneId: string | null }
     | { type: "note-edit"; id: string; kind: NoteKind; text: string; revision: number }

@@ -53,7 +53,8 @@ export function CombatProvider({ campaign, children }: { campaign: Campaign; chi
         docked = useDock().panel
     const [local, setLocal] = useState<"prepare" | "checks">(),
         [key, select] = useState<string>(),
-        [mode, setMode] = useState<Linked["mode"]>("normal")
+        [mode, setMode] = useState<Linked["mode"]>("normal"),
+        [attention, call] = useState(0)
     const [queue, batch] = useState<{ encounter: string; keys: string[] }>(),
         [adjust, expand] = useState(false)
     // Fichas e Combate também abrem pelo dock da tela pequena, então o estado delas fica com ele.
@@ -62,6 +63,8 @@ export function CombatProvider({ campaign, children }: { campaign: Campaign; chi
         setLocal(isWindow(next) ? undefined : next)
         if (isWindow(next)) showDock(next)
         else showDock()
+        // Pedida de novo, a janela que já está aberta volta à frente, mesmo minimizada.
+        if (next) call((count) => count + 1)
     }
     const available = !!view && !!dice && !suspended,
         round = view?.round ? String(view.round) : ""
@@ -235,6 +238,7 @@ export function CombatProvider({ campaign, children }: { campaign: Campaign; chi
                             key={panel}
                             size={panel === "prepare" ? "preparation" : "panel"}
                             hidden={suspended}
+                            attention={attention}
                             title={{ fight: "Combate", prepare: "Preparação", sheets: "Fichas", checks: "Testes" }[panel]}
                             close={() => show(undefined)}
                         >
