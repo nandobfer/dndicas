@@ -1,4 +1,5 @@
 import { randomUUID } from "node:crypto"
+import { DomainError } from "@/lib/api/route"
 import { logger } from "@/lib/logger"
 import { Shares } from "../../models/media"
 import { MemberModel } from "../../models"
@@ -13,6 +14,7 @@ export async function share(
     body: unknown,
     revision: number,
     operation: string,
+    confirmed = false,
 ) {
     if (!a.owner) throw denied()
     const { campaignId } = a
@@ -22,7 +24,9 @@ export async function share(
         if (row?.operation === operation) return
         if (!create && (!row || row.revokedAt)) throw missing()
         if ((create && row && !row.revokedAt) || (!create && row?.revision !== revision)) throw conflict()
-        await asset(a, create ? key : row!.assetId, session)
+        const file = await asset(a, create ? key : row!.assetId, session)
+        if (action !== "remove" && file.exposure === "master" && !confirmed)
+            throw new DomainError(409, `“${file.name}” está marcada como “Só mestre”. Confirme para mostrar aos jogadores.`, "MASTER_ONLY")
         const previous = row?.recipients.slice() ?? []
         row ??= new Shares({ campaignId, assetId: key, memberId: a.memberId, createdBy: a.userId, revision: 0 })
         if (action === "remove") {

@@ -55,6 +55,7 @@ async function dto(map: Resource & { _id: unknown }, versionId = map.currentVers
         version: v.version,
         grid: v.grid,
         calibrated: v.calibrated,
+        exposure: asset.exposure ?? null,
         width: asset.width,
         height: asset.height,
         image: url + "/image",

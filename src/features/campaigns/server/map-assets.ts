@@ -3,7 +3,7 @@ import { Types } from "mongoose"
 import { DomainError } from "@/lib/api/route"
 import { logger } from "@/lib/logger"
 import { uploadFile, deleteFile, getFileObject } from "@/lib/storage/s3"
-import { MapAssets } from "../models/maps"
+import { MapAssets, type Asset } from "../models/maps"
 import { maxBytes } from "../maps/schema"
 export const UPLOAD_SECONDS = 3600
 const large = () => new DomainError(413, "O limite é 32 MiB, 8.192 px por lado e 32 megapixels.")
@@ -68,20 +68,25 @@ export async function decodeMap(req: Request) {
     }
 }
 // A mudança condicional disputa a mesma escrita que confirma a versão. Nunca apaga um arquivo confirmado.
-export async function discardAsset(id: string) {
+// "stopped": o erro veio antes de tentar apagar. Sem valor, o registro já não era para apagar (confirmado, removido ou em outra limpeza).
+export async function discardAsset(id: string): Promise<"removed" | "failed" | "stopped" | undefined> {
+    let tried = false
     try {
         const row = await MapAssets.findOneAndUpdate(
             { _id: id, $or: [{ state: "pending" }, { state: "cleanup", updatedAt: { $lt: new Date(Date.now() - 600000) } }] },
             { state: "cleanup" },
         )
         if (!row) return
+        tried = true
         const { video } = row
         await Promise.all([row.storageKey, row.thumbnailKey, ...(video ? [video.key, video.upload] : [])].map(deleteFile))
         // O endereço de envio ainda aceita um arquivo atrasado: o registro fica para a próxima limpeza até ele vencer.
-        if (video && Date.now() - row.createdAt.getTime() < UPLOAD_SECONDS * 1000) return
+        if (video && Date.now() - row.createdAt.getTime() < UPLOAD_SECONDS * 1000) return "failed"
         await row.deleteOne()
+        return "removed"
     } catch {
         logger.warn({ assetId: id }, "Limpeza de imagem de mapa pendente")
+        return tried ? "failed" : "stopped"
     }
 }
 export async function sweepAssets(campaignId: string) {
@@ -92,20 +97,21 @@ export async function sweepAssets(campaignId: string) {
     }).limit(5)
     for (const row of stale) await discardAsset(String(row._id))
 }
-export async function stageAsset(req: Request, campaignId: string, createdBy: string, operation: string) {
+export async function stageAsset(req: Request, campaignId: string, createdBy: string, operation: string, origin?: Asset["origin"]) {
     const { bytes, thumbnail, info } = await decodeMap(req)
     await sweepAssets(campaignId)
     const _id = new Types.ObjectId(),
         prefix = `campaigns/${campaignId}/maps/${_id}`
     const row = await MapAssets.create({
-        ...info,
         _id,
+        ...info,
         campaignId,
         createdBy,
         operation,
         state: "pending",
         storageKey: `${prefix}/original`,
         thumbnailKey: `${prefix}/thumbnail`,
+        ...(origin ? { origin } : {}),
     })
     try {
         await uploadFile(row.storageKey, bytes, info.mimeType)

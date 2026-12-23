@@ -20,6 +20,7 @@ export const AI_CONSUMPTION_ORIGIN_LABELS: Record<string, string> = {
     "campaign-chapters": "Estruturador de campanhas — Preparação de capítulos",
     "campaign-sessions": "Estruturador de campanhas — Preparação de sessões",
     "campaign-cast": "Estruturador de campanhas — Elenco da sessão",
+    "campaign-scene-prep": "Battlemaps — Conferência do lugar da cena",
     "entity-understanding": "Entender com IA",
     "entity-import": "Importador 5etools",
     "memory-curator": "Curador de memórias (migração para o Engramind)",

@@ -184,11 +184,14 @@ export async function commandScene(master: Master, sessionId: string, planRevisi
 }
 
 /** Liga à cena uma cena da mesa ou uma imagem que já existe. Nada é ativado nem mostrado aos jogadores. */
-export async function linkResource(master: Master, sessionId: string, planRevision: number, sceneId: string, { kind, id }: { kind: "scene" | "image"; id: string | null }) {
+export const linkResource = (master: Master, sessionId: string, planRevision: number, sceneId: string, { kind, id }: { kind: "scene" | "image"; id: string | null }) =>
+    linkResources(master, sessionId, planRevision, sceneId, kind === "scene" ? { sceneId: id } : { imageId: id })
+/** A cena e a imagem de uma vez, numa só mudança do plano (DND-136). */
+export async function linkResources(master: Master, sessionId: string, planRevision: number, sceneId: string, changes: { sceneId?: string | null; imageId?: string | null }) {
     await editScript(master, sessionId, async (editing) => {
         if (!editing.scenes.some((scene) => scene.id === sceneId)) throw wrong("Esta cena não está mais na sessão.")
-        await changePlan(editing, planRevision, [{ type: "update", id: sceneId, changes: kind === "scene" ? { sceneId: id } : { imageId: id } }])
+        await changePlan(editing, planRevision, [{ type: "update", id: sceneId, changes }])
     })
-    await announce(master, sessionId, "ligar-recurso", { kind, linked: Boolean(id) })
+    await announce(master, sessionId, "ligar-recurso", { kind: Object.keys(changes).map((key) => (key === "sceneId" ? "scene" : "image")).join("+"), linked: Object.values(changes).some(Boolean) })
     await notifyPlan(master.campaignId, master.userId)
 }

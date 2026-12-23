@@ -16,6 +16,7 @@ export const CAMPAIGN_EVENTS = {
     sessionPrep: 'campaigns.session-prep.changed',
     /** Elenco da sessão: fichas, retratos e andamento, só do mestre. */
     cast: 'campaigns.cast.changed',
+    scenePrep: 'campaigns.scene-prep.changed',
     play: 'campaigns.play.changed',
     tools:'campaigns.tools.changed',
     tokens: 'campaigns.tokens.changed',

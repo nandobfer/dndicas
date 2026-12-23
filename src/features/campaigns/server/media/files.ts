@@ -2,6 +2,7 @@ import sharp from "sharp"
 import { Types } from "mongoose"
 import { getFileObject, uploadFile, deleteFile } from "@/lib/storage/s3"
 import { DomainError } from "@/lib/api/route"
+import { logger } from "@/lib/logger"
 import { readLimited } from "@/features/ai/server/image-references"
 import { Assets } from "../../models/media"
 import { decodeToken } from "../token-assets"
@@ -36,15 +37,29 @@ export async function validate(req: Request, portrait: boolean) {
     const thumb = await source.autoOrient().resize(360, 360, { fit: "inside", withoutEnlargement: true }).png().toBuffer()
     return { ...image, width: meta.autoOrient.width, height: meta.pageHeight ?? meta.autoOrient.height, thumb }
 }
+/** Um envio pendente há mais que isto foi abandonado: nenhum em andamento dura tanto. */
+export const ABANDONED = 86400000
+/** Cada registro falha sozinho: fica para outra vez, atrás dos que ainda não foram tentados, e não segura os demais. Devolve o que foi tentado. */
 export async function cleanFiles(campaignId: string) {
-    await Assets.updateMany({ campaignId, status: "pending", createdAt: { $lt: new Date(Date.now() - 86400000) } }, { status: "cleanup" })
-    for (const row of await Assets.find({ campaignId, status: "cleanup" }).limit(10)) {
-        await deleteFile(row.key)
-        if (row.thumbnail) await deleteFile(row.thumbnail)
-        await row.deleteOne()
+    const tried: { id: string; removed: boolean }[] = []
+    await Assets.updateMany({ campaignId, status: "pending", createdAt: { $lt: new Date(Date.now() - ABANDONED) } }, { status: "cleanup" })
+    for (const row of await Assets.find({ campaignId, status: "cleanup" }).sort({ updatedAt: 1, _id: 1 }).limit(10)) {
+        try {
+            await deleteFile(row.key)
+            if (row.thumbnail) await deleteFile(row.thumbnail)
+            await row.deleteOne()
+            tried.push({ id: String(row._id), removed: true })
+        } catch (error) {
+            tried.push({ id: String(row._id), removed: false })
+            logger.warn({ module: "campaign-media", campaignId, assetId: String(row._id), reason: (error as Error)?.name }, "Limpeza de arquivo da biblioteca pendente.")
+            // Só renova `updatedAt`, que decide a ordem da próxima limpeza.
+            await Assets.updateOne({ _id: row._id, status: "cleanup" }, { status: "cleanup" }).catch(() => undefined)
+        }
     }
+    return tried
 }
-export async function store(a: Actor, req: Request, name: string, portrait: boolean, generationId?: string) {
+/** `staged`: fica pendente, fora da biblioteca, até quem pediu promover ou descartar. O registro e os arquivos são só desta tentativa. */
+export async function store(a: Actor, req: Request, name: string, portrait: boolean, generationId?: string, staged?: { derived: unknown }) {
     const { bytes, thumb, ...meta } = await validate(req, portrait || !a.owner)
     const _id = new Types.ObjectId(),
         prefix = `campaigns/${a.campaignId}/media/${_id}`,
@@ -53,6 +68,7 @@ export async function store(a: Actor, req: Request, name: string, portrait: bool
     const row = await Assets.create({
         ...meta,
         _id,
+        ...(staged ? { derived: staged.derived } : {}),
         key,
         thumbnail,
         name,
@@ -68,6 +84,7 @@ export async function store(a: Actor, req: Request, name: string, portrait: bool
     try {
         await uploadFile(key, bytes, meta.mime)
         if (thumb && thumbnail) await uploadFile(thumbnail, thumb, "image/png")
+        if (staged) return String(_id)
         await mutate(a, async (session) => {
             if (generationId) await checkGeneratorAccess(a.userId, session)
             if (!(await Assets.updateOne({ _id, status: "pending" }, { status: "ready" }, { session })).modifiedCount) throw missing()

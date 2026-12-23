@@ -38,7 +38,8 @@ export type ReaderTask =
     | { type: "open"; file: string; kind: ReaderKind }
     /** Páginas de `from` a `to` (PDF); nos outros formatos, as unidades já lidas na abertura. */
     | { type: "read"; from: number; to: number }
-    | { type: "render"; page: number }
+    /** `area`: só um trecho da página, em frações dela; `side`: maior lado do resultado, em pixels. */
+    | { type: "render"; page: number; area?: { x: number; y: number; w: number; h: number }; side?: number }
 export interface ReaderResults {
     open: Opened
     read: ReadUnit[]

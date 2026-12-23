@@ -9,7 +9,7 @@ import { intersects } from "../../battlemaps/validation"
 import { graph as graphSchema, type Graph } from "../../barriers/schema"
 import { validateBarrierGraph } from "../../barriers/graph"
 import { Versions } from "../../models/battlemaps"
-import { MapVersions } from "../../models/maps"
+import { MapAssets, MapVersions } from "../../models/maps"
 import AuditLog from "@/features/perfix/server/audit"
 
 /**
@@ -25,6 +25,9 @@ export async function savedGeometry(
 ): Promise<Graph | undefined> {
     const version = await MapVersions.findOne({ campaignId, _id: mapVersionId }).select("assetId").session(session).lean()
     if (!version?.assetId) return undefined
+    // Versão em que só se cobriu uma área da imagem (DND-136): a geometria aprovada é a da versão de origem.
+    const kept = (await MapAssets.findOne({ campaignId, _id: version.assetId }).select("origin.kept").session(session).lean())?.origin?.kept
+    if (kept && kept !== mapVersionId) return savedGeometry(campaignId, owner, kept, session)
     const filter = { campaignId, owner, "data.versionId": mapVersionId, "data.lastSaved.asset": version.assetId }
     // Cada edição de qualquer rascunho cria um documento novo que herda `lastSaved`: a ordem dos documentos não diz qual
     // salvamento é o mais recente. Desde o DND-117, `savedAt` marca o Salvar mapa efetivo e é posterior a todo salvamento

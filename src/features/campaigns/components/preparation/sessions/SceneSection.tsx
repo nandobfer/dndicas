@@ -1,6 +1,6 @@
 "use client"
 
-import { ArrowDown, ArrowUp, Check, CircleDashed, ExternalLink, Link2, Link2Off, Minus, MoreHorizontal, PencilLine, RefreshCw, Trash2, type LucideIcon } from "lucide-react"
+import { ArrowDown, ArrowUp, Check, CircleDashed, ExternalLink, Link2, Link2Off, MapPinned, Minus, MoreHorizontal, PencilLine, RefreshCw, Trash2, type LucideIcon } from "lucide-react"
 import { GlassDropdownMenu, GlassDropdownMenuContent, GlassDropdownMenuItem, GlassDropdownMenuTrigger } from "@/components/ui/glass-dropdown-menu"
 import { Button } from "@/components/ui/opex/button"
 import { cn } from "@/lib/utils"
@@ -10,6 +10,7 @@ import { readiness, RESOURCE_KIND_LABELS, RESOURCE_STATE_LABELS, type PrepResour
 import { timeText } from "../../../session-prep/timing"
 import { blocksIn } from "../../../session-prep/view"
 import { usePreparationNavigation } from "../preparation-navigation"
+import { PlaceBadge } from "../scene-prep/PlaceBadge"
 import { BlockList } from "./BlockList"
 import { useScript } from "./script-context"
 
@@ -70,8 +71,24 @@ export function SceneSection({ scene, index }: { scene: PrepSceneDto; index: num
                 )}
             </header>
             <BlockList sceneId={scene.id} blocks={blocks} kinds={SCENE_BLOCKS} label={scene.title} played={scene.played} />
+            <ScenePlace scene={scene} own={own} />
             <SceneResources scene={scene} own={own} />
         </section>
+    )
+}
+
+/** O lugar da cena: mapa, ambientação e o que os jogadores podem ver. */
+function ScenePlace({ scene, own }: { scene: PrepSceneDto; own: boolean }) {
+    const { places, openPlace } = useScript()
+    const place = places.get(scene.id)
+    if (!place || (!own && !place.run && !place.linked)) return null
+    return (
+        <div className="flex flex-wrap items-center gap-2">
+            <PlaceBadge place={place} className="min-w-0 flex-1 basis-40" />
+            <Button size="sm" variant="outline" aria-label={`${own ? "Preparar" : "Ver"} o lugar de ${scene.title}`} onClick={() => openPlace(scene.id)}>
+                <MapPinned aria-hidden /> {own ? "Preparar lugar" : "Ver lugar"}
+            </Button>
+        </div>
     )
 }
 

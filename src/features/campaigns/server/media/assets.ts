@@ -6,6 +6,7 @@ import { TokenAssets, Tokens, TokenOps } from "../../models/tokens"
 import { Changes } from "../../models/table-operations"
 import { items as analysisItems, versions as analysisVersions } from "../../models/session-analysis"
 import { title, type Material } from "../../media/schema"
+import type { Exposure } from "../../scene-prep/constants"
 import { DomainError } from "@/lib/api/route"
 import { asset, mutate, denied, conflict, type Actor } from "./access"
 import { cleanFiles } from "./files"
@@ -68,6 +69,7 @@ export async function list(a: Actor, params: URLSearchParams, shared: boolean, k
             origin: r.origin,
             revision: shared ? g!.revision : r.revision,
             createdAt: r.createdAt.toISOString(),
+            ...(owner && r.exposure ? { exposure: r.exposure as Exposure } : {}),
             ...(shared
                 ? { shareId: String(g!._id), presentationId: g!.presentationId, ...(owner ? { recipients: g!.recipients } : {}) }
                 : { portrait: !!r.portrait, inUse: used.has(id) || byId.has(id), ...(owner && g ? { shareId: String(g._id) } : {}) }),

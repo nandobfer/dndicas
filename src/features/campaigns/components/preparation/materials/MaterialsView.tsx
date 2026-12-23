@@ -67,7 +67,7 @@ export function MaterialsView({ campaign, navigation, active }: { campaign: Camp
     return (
         <div className="space-y-4 pt-4">
             {location.material ? (
-                <MaterialViewer key={location.material} campaignId={campaign.id} id={location.material} navigation={navigation} handlers={handlers} actions={actions} />
+                <MaterialViewer key={location.material} campaign={campaign} id={location.material} navigation={navigation} handlers={handlers} actions={actions} />
             ) : (
                 <MaterialsList data={data} query={query} navigation={navigation} active={active} handlers={handlers} uploads={uploads} show={setDialog} onOpen={open} campaignId={campaign.id} />
             )}

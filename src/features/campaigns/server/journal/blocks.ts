@@ -5,6 +5,7 @@ import { bodyImages, hasHiddenMarker, hasRevealable, hiddenCitations, setBlockRe
 import type { JournalBlockAction } from "../../journal/schema"
 import { JournalEntries, type JournalEntryContent, type JournalEntryDoc, type JournalSealed } from "../../models/journal"
 import { missing } from "../access"
+import { requireSharedImages } from "../exposure"
 import { bodyIndex, targetSecrets } from "./dto"
 import { conflict, entryChanged, entryResult, ownerTransaction } from "./entries"
 import { rewriteJournalLinks, unlinkLabels } from "./markdown"
@@ -72,6 +73,7 @@ export async function changeBlock(campaignId: string, userId: string, entryId: s
             const body = maskLabels(visible, await targetSecrets(viewer.campaignId, visible, session))
             const attachments = publicAttachments(publication.sealed.attachments, sealedBody, visible)
             const { search, refs, images } = bodyIndex({ ...publication, body, attachments })
+            await requireSharedImages(viewer.campaignId, images, publication.images, session)
             Object.assign(set, { "publication.body": body, "publication.search": search, "publication.refs": refs, "publication.images": images, "publication.attachments": attachments, "publication.sealed": { ...publication.sealed, body: sealedBody } })
             audience = { kind: "visibility", before: doc.visibility, after: doc.visibility }
         } else if (publication && !pending && draftBody !== null) {

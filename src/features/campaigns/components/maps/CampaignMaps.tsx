@@ -28,6 +28,8 @@ import { randomId } from "@/lib/random-id"
 import { useCampaignMaps } from "../../hooks/useCampaignMaps"
 import type { Campaign } from "../../types"
 import type { MapItem } from "../../maps/schema"
+import { CorrectMapDialog } from "../preparation/scene-prep/CorrectMapDialog"
+import { ExposureChip } from "../preparation/scene-prep/ExposureReview"
 import { MapUploadDialog } from "./MapUploadDialog"
 import { CardMenuTrigger } from "../preparation/CardMenuTrigger"
 import { PreparationThumbnail } from "../preparation/PreparationThumbnail"
@@ -58,6 +60,7 @@ export function CampaignMaps({ campaign, paused, visible }: { campaign: Campaign
         { list, busy, page } = lib
     const [editing, open] = useState<{ map: MapItem; view: boolean }>(),
         [battle, prepare] = useState<{ mapId: string; versionId: string } | null>(),
+        [correcting, correct] = useState<MapItem>(),
         [upload, send] = useState<{ map?: MapItem }>(),
         [confirm, ask] = useState<{ map: MapItem; action: keyof typeof labels; operation: string }>(),
         [error, fail] = useState(""),
@@ -246,6 +249,7 @@ export function CampaignMaps({ campaign, paused, visible }: { campaign: Campaign
                                                                     <DropdownMenuItem onSelect={() => open({ map, view: true })}>
                                                                         Visualizar
                                                                     </DropdownMenuItem>
+                                                                    <DropdownMenuItem onSelect={() => correct(map)}>Corrigir imagem · Quem pode ver</DropdownMenuItem>
                                                                     <DropdownMenuItem onSelect={() => send({ map })}>Substituir arquivo</DropdownMenuItem>
                                                                 </>
                                                             )}
@@ -270,6 +274,7 @@ export function CampaignMaps({ campaign, paused, visible }: { campaign: Campaign
                                                 <h3 className="line-clamp-2 break-words font-semibold leading-snug" title={map.name}>
                                                     {map.name}
                                                 </h3>
+                                                <ExposureChip exposure={map.exposure} className="self-start" />
                                                 <ul className="space-y-1 text-xs text-white/70">
                                                     <li className="flex items-center gap-1.5">
                                                         <Ruler className="size-3.5 shrink-0 text-white/45" aria-hidden />
@@ -347,6 +352,7 @@ export function CampaignMaps({ campaign, paused, visible }: { campaign: Campaign
                     }
                 />
             )}
+            {correcting && <CorrectMapDialog campaignId={campaign.id} map={correcting} onClose={() => correct(undefined)} />}
             {upload && (
                 <MapUploadDialog {...upload} save={lib.save} busy={busy} cancel={lib.cancel} close={() => send(undefined)} done={done} />
             )}

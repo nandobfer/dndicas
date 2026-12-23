@@ -3,6 +3,7 @@
 import { createContext, useContext } from "react"
 import type { SessionPrepActions } from "../../../hooks/useCampaignSessionPrep"
 import type { JournalMentionDto } from "../../../journal/types"
+import type { PlaceDto } from "../../../scene-prep/dto"
 import type { PrepBlockDto, SessionPrepDto } from "../../../session-prep/dto"
 import type { PrepContent } from "../../../session-prep/schema"
 
@@ -52,6 +53,9 @@ export interface ScriptScope {
     /** Por que um trecho não foi salvo. */
     errors: ReadonlyMap<string, string>
     ask: (dialog: ScriptDialog) => void
+    /** Lugar de cada cena (DND-136); ausente enquanto carrega. */
+    places: ReadonlyMap<string, PlaceDto>
+    openPlace: (sceneId: string) => void
     /** Leva a uma cena ou trecho da página. */
     show: (id: string) => void
 }

@@ -12,6 +12,7 @@ import {
     CAMPAIGN_MATERIALS_JOB_ID,
     CAMPAIGN_CHAPTERS_JOB_ID,
     CAMPAIGN_CAST_JOB_ID, CAMPAIGN_SESSIONS_JOB_ID,
+    CAMPAIGN_SCENE_PREP_JOB_ID,
     CAMPAIGN_STRUCTURE_JOB_ID,
     ENGRAMIND_CAMPAIGN_SYNC_JOB_ID,
     INTEGRATION_IDS,
@@ -59,6 +60,12 @@ const APP_JOBS: Readonly<Record<string, InternalJobRunner>> = {
     [CAMPAIGN_CHAPTERS_JOB_ID]: async () => `${await (await import("@/features/campaigns/server/chapters/recovery")).recoverChapters()} preparação(ões) de capítulo retomada(s)`,
     [CAMPAIGN_CAST_JOB_ID]: async () => `${await (await import("@/features/campaigns/server/cast/recovery")).recoverCast()} participante(s) do elenco retomado(s)`,
     [CAMPAIGN_SESSIONS_JOB_ID]: async () => `${await (await import("@/features/campaigns/server/session-prep/recovery")).recoverPreps()} preparação(ões) de sessão retomada(s)`,
+    [CAMPAIGN_SCENE_PREP_JOB_ID]: async () => {
+        const { cleanPlaces, recoverPlaces } = await import("@/features/campaigns/server/scene-prep/recovery")
+        const resumed = await recoverPlaces()
+        const { failed, removed, waiting, unconfirmed, uncounted, stopped } = await cleanPlaces()
+        return `${resumed} preparação(ões) de lugar retomada(s) · ${removed} envio(s) abandonado(s) removido(s)${failed ? ` · ${failed} exclusão(ões) não concluída(s): a rotina tentará de novo; se repetir, confira o armazenamento` : ""}${unconfirmed ? ` · ${unconfirmed} exclusão(ões) sem confirmação: a rotina tentará de novo o que ainda existir` : ""}${waiting ? ` · ${waiting} aguardando a próxima passada` : ""}${uncounted ? " · não foi possível contar o que ainda aguarda; a rotina confere de novo na próxima passada" : ""}${stopped ? " · parte da limpeza não começou por falha no banco; a rotina tentará de novo" : ""}`
+    },
     [ENGRAMIND_CAMPAIGN_SYNC_JOB_ID]: async () => (await import("@/features/engramind/server/campaign-sync")).syncCampaignMemories("system:cron"),
 }
 
