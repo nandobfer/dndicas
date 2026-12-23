@@ -6,7 +6,8 @@ import type { PlayState } from "./types"
 /** O que o Escudo do Mestre recebe (DND-131). Só o mestre lê. */
 export interface PlaySummaryDto {
     id: string
-    sessionId: string
+    /** `null`: o que se jogou não estava no plano. */
+    sessionId: string | null
     title: string
     chapter: string
     status: "open" | "closed"
@@ -32,7 +33,7 @@ export interface PlaysDto {
 }
 
 export type PlayScriptDto = Pick<SessionPrepDto, "blocks" | "entries" | "catalog" | "images" | "catalogImages"> & {
-    session: { id: string; title: string; summary: string; chapter: string }
+    session: { id: string | null; title: string; summary: string; chapter: string }
     scenes: (Omit<SessionPrepDto["scenes"][number], "played"> & { /** Ligados agora, se ainda existem. */ sceneId: string | null; imageId: string | null })[]
     /** O que foi feito de cada cena nas partidas anteriores desta sessão. */
     before: Record<string, { mark: SceneMark; at: number }>

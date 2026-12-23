@@ -43,11 +43,13 @@ export function ShieldScenes() {
 function SceneList() {
     const { script, state, set, openScript } = useShield()
     const { end } = sessionEnds(script.blocks)
+    const sessionId = script.session.id
+    if (sessionId === null) return <p className="rounded-xl border border-dashed border-white/15 p-4 text-sm text-white/70">Esta sessão não estava no plano, então não há roteiro para mostrar.</p>
     if (!script.scenes.length && !end.length)
         return (
             <div className="space-y-3 rounded-xl border border-dashed border-white/15 p-4 text-sm text-white/70">
                 <p>Esta sessão ainda não tem cenas no roteiro. Você pode começar a partida assim mesmo e registrar o que acontecer.</p>
-                <Button size="sm" variant="outline" onClick={() => openScript(script.session.id)}>
+                <Button size="sm" variant="outline" onClick={() => openScript(sessionId)}>
                     Abrir na preparação
                 </Button>
             </div>

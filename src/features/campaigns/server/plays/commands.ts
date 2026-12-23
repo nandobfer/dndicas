@@ -12,8 +12,8 @@ import type { JournalViewer } from "../journal/visibility"
 import type { Master } from "../materials/access"
 import { contentOf } from "../plan/plan"
 import { blockMissing, requireSession } from "../session-prep/access"
-import { ensurePrep, loadPrepVersion, readScript, snapshotPrep } from "../session-prep/versions"
-import { loadPlay, noteOf, playClosed, playConflict, playOpen, stateOf } from "./access"
+import { ensurePrep, readScript, snapshotPrep } from "../session-prep/versions"
+import { loadPlay, noteOf, playClosed, playConflict, playOpen, stateOf, usedScript } from "./access"
 import { auditPlay, notifyPlay } from "./realtime"
 import { openRecording, requireRecording } from "./recordings"
 
@@ -89,10 +89,11 @@ export const endPlay = (master: Master, id: string, operation: string) =>
 /** Passa a usar o roteiro como está agora. As marcas ficam, e a versão anterior também. */
 export const adoptScript = (master: Master, id: string, operation: string) =>
     change(master, id, operation, { action: "usar-roteiro-atual" }, async (play, viewer, session) => {
-        if (play.status === "closed") throw playClosed()
+        // Só a partida registrada depois fica fora do plano, e ela já nasce encerrada.
+        if (play.status === "closed" || play.sessionId === null) throw playClosed()
         const { node, script, save } = await keepScript(viewer, play.sessionId, session)
-        const { version: used, summary } = play.versions.at(-1)!
-        if (sameScript({ ...(used === null ? { scenes: [], blocks: [] } : await loadPrepVersion(viewer.campaignId, play.sessionId, used, session)), summary }, { ...script, summary: node.summary })) return false
+        const { summary } = play.versions.at(-1)!
+        if (sameScript({ ...(await usedScript(play, session)), summary }, { ...script, summary: node.summary })) return false
         if (play.versions.length >= L.versions) throw new DomainError(400, "Esta partida já trocou de roteiro vezes demais. Encerre-a e comece outra.", "PLAY_LIMIT")
         const version = await save()
         // Uma cena que saiu do roteiro não pode continuar em jogo.
@@ -115,8 +116,7 @@ async function requireTarget(play: PlayDoc, command: PlayCommand, session: Clien
     const scene = "sceneId" in command ? command.sceneId : null
     const block = command.type === "clue" ? command.blockId : null
     if (!scene && !block) return
-    const version = play.versions.at(-1)!.version
-    const script = version === null ? { scenes: [], blocks: [] } : await loadPrepVersion(play.campaignId, play.sessionId, version, session)
+    const script = await usedScript(play, session)
     if (scene && !script.scenes.some((row) => row.id === scene)) throw new DomainError(404, "Esta cena não está no roteiro desta partida.", "NOT_FOUND")
     if (block && !script.blocks.some((row) => row.id === block && !row.removed && row.content.kind === "clue")) throw blockMissing()
 }

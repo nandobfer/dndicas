@@ -1,12 +1,16 @@
 import mongoose from "mongoose"
+import type { PlayClosing, PlayOrigin } from "../play/closing"
 import type { NoteKind } from "../play/constants"
 import type { PlayState } from "../play/types"
 
-/** Partidas conduzidas pelo Escudo do Mestre (DND-131), só do mestre. Uma aberta por campanha. */
+/** Sessões jogadas, conduzidas pelo Escudo do Mestre (DND-131) ou registradas depois (DND-132). Só do mestre. Uma aberta por campanha. */
 export type PlayDoc = Pick<PlayState, "current" | "scenes" | "clues"> & {
     _id: string
     campaignId: string
-    sessionId: string
+    /** Sessão do plano; `null`: o que se jogou não estava planejado. */
+    sessionId: string | null
+    /** Ausente nas partidas de antes da DND-132, todas do Escudo. */
+    origin?: PlayOrigin
     /** Copiados no começo: a partida continua legível se a sessão sair do plano. */
     title: string
     chapter: string
@@ -14,6 +18,10 @@ export type PlayDoc = Pick<PlayState, "current" | "scenes" | "clues"> & {
     /** Cada versão do roteiro usada, com o resumo da sessão no plano; `null`: não havia roteiro. */
     versions: { version: number | null; at: number; summary: string }[]
     recordings: string[]
+    /** O que o mestre entregou à revisão. Ausente até ele preencher. */
+    closing?: PlayClosing
+    /** Análise desta partida, fixada na primeira vez: trocar as gravações não troca a revisão. */
+    analysisId?: string
     operations: string[]
     revision: number
     startedAt: number
@@ -41,6 +49,8 @@ export async function playIndexes() {
     await Promise.all([
         plays().createIndex({ campaignId: 1 }, { unique: true, partialFilterExpression: { status: "open" }, name: "one_open_play" }),
         plays().createIndex({ campaignId: 1, startedAt: -1 }),
+        plays().createIndex({ campaignId: 1, recordings: 1 }),
+        plays().createIndex({ analysisId: 1 }, { unique: true, partialFilterExpression: { analysisId: { $exists: true } }, name: "one_play_per_analysis" }),
         playNotes().createIndex({ campaignId: 1, playId: 1, at: 1 }),
     ])
 }

@@ -2,6 +2,9 @@ import type { ClientSession } from "mongoose"
 import { DomainError } from "@/lib/api/route"
 import { playNotes, plays, type PlayDoc, type PlayNoteDoc } from "../../models/plays"
 import type { PlayNote, PlayState } from "../../play/types"
+import type { SessionVersionDoc } from "../../models/session-prep"
+import type { PrepBlock } from "../../session-prep/types"
+import { loadPrepVersion } from "../session-prep/versions"
 
 export const playMissing = () => new DomainError(404, "Partida não encontrada.", "NOT_FOUND")
 export const playConflict = () => new DomainError(409, "Isto mudou em outra janela. Confira como está agora e tente de novo.", "REVISION_CONFLICT")
@@ -12,6 +15,15 @@ export async function loadPlay(campaignId: string, id: string, session?: ClientS
     const play = await plays().findOne({ _id: id, campaignId }, { session })
     if (!play) throw playMissing()
     return play
+}
+export interface UsedScript {
+    scenes: SessionVersionDoc["scenes"]
+    blocks: readonly PrepBlock[]
+}
+/** O roteiro que a partida usou por último; vazio quando não havia roteiro ou a sessão não estava no plano. */
+export async function usedScript(play: Pick<PlayDoc, "campaignId" | "sessionId" | "versions">, session?: ClientSession): Promise<UsedScript> {
+    const version = play.versions.at(-1)?.version ?? null
+    return version === null || play.sessionId === null ? { scenes: [], blocks: [] } : loadPrepVersion(play.campaignId, play.sessionId, version, session)
 }
 export const noteOf = ({ _id: id, kind, text, sceneId, at, revision }: PlayNoteDoc): PlayNote => ({ id, kind, text, sceneId, at, revision })
 export async function loadNotes(campaignId: string, playId: string): Promise<PlayNote[]> {

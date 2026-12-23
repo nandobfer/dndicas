@@ -110,6 +110,7 @@ function ShieldBody({ campaign, paused, view, set, queue, openScript, canEdit, b
         return { operation: item.operation, text: commandText(command, script), reason: item.reason, again: next && (running || (shield.writable && "id" in next)) ? again : null, discard: () => queue.discard(item.operation) }
     })
     const start = async () => {
+        if (script.session.id === null) return
         const started = await actions.run({ type: "start", sessionId: script.session.id })
         if (started) set({ playId: null, sessionId: null })
     }

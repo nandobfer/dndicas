@@ -29,7 +29,8 @@ type Scene = PlayScriptDto["scenes"][number]
 export function SceneActions({ scene }: { scene: Scene }) {
     const { campaign, script, paused, openScript } = useShield()
     const encounter = hasEncounter(script.blocks, scene.id)
-    const prepare = !scene.sceneId || !scene.imageId
+    const sessionId = script.session.id
+    const prepare = sessionId !== null && (!scene.sceneId || !scene.imageId)
     return (
         <WindowSection title="Na mesa" Icon={Presentation}>
             <div className="flex flex-wrap items-center gap-1.5">
@@ -41,7 +42,7 @@ export function SceneActions({ scene }: { scene: Scene }) {
                     </Button>
                 )}
                 {prepare && (
-                    <Button size="sm" variant="ghost" onClick={() => openScript(script.session.id)}>
+                    <Button size="sm" variant="ghost" onClick={() => openScript(sessionId)}>
                         {scene.sceneId ? "Ligar imagem" : scene.imageId ? "Ligar cena da mesa" : "Ligar cena ou imagem"}
                     </Button>
                 )}
