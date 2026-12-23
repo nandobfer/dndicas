@@ -40,6 +40,7 @@ exports.seed = async (app, id) => {
     stop = () => app.invalidateRooms()
     await require("./tokens.cjs").seed(app, id)
     character = String((await app.Characters.findOne({ campaignId: id }))._id)
+    if (process.argv.includes("--windows")) return require("./table-windows.cjs").seed(app, id)
     if(process.argv.includes('--checks'))await require('./table-checks.cjs').seed(app,id)
     if(process.argv.includes('--combat'))await require('./table-combat.cjs').seed(app,id)
     if (process.argv.includes("--touch")) await require("./table-touch.cjs").seed(app, id)
@@ -55,7 +56,7 @@ exports.access = async (req, res, app, id, user) => {
     const { sceneId, version, accessVersion, clientId, cursor } = JSON.parse(data)
     const grant = await app.admit(
         { id, sceneId, version, accessVersion },
-        { id: user, realUserId: user, viewAs: "none", expires: Date.now() + (["--vision", "--touch", "--floors"].some((flag) => process.argv.includes(flag)) ? 300000 : 60000) },
+        { id: user, realUserId: user, viewAs: "none", expires: Date.now() + (["--vision", "--touch", "--floors", "--windows"].some((flag) => process.argv.includes(flag)) ? 300000 : 60000) },
         clientId,
         cursor,
     )
@@ -86,6 +87,7 @@ exports.run = async ({ pages, route, base, out, command, scene,mapId,mapVersionI
         position: { x: 385, y: 455 },
         free: false,
     })
+    if (process.argv.includes("--windows")) return require("./table-windows.cjs").run({ pages, route, base, out, command, scene })
     if(process.argv.includes('--combat'))return require('./table-combat.cjs').run({pages,route,base,out,command,scene})
     if (process.argv.includes("--vision")) return (await import("./table-vision.cjs")).run({ pages, route, base, out, command, scene })
     if (process.argv.includes('--barriers')) return require('./table-barriers.cjs').run({pages,route,base,out,command,scene,mapId,mapVersionId})

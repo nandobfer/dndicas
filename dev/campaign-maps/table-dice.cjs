@@ -237,11 +237,13 @@ exports.run = async ({ pages, route, base, out, command, mapId, mapVersionId }) 
         }
     })
     await q.goto(route)
+    // Em tela estreita quem abre os dados é a barra de navegação.
+    await press(q, "Dados")
     await press(q, "Histórico de dados")
     await q.locator("[data-roll]").nth(1).waitFor()
     assert.equal(await q.locator("[data-launch]").count(), 0)
     await shot(q, "historico")
-    await press(q, "Fechar")
+    await press(q, "Fechar histórico")
     await press(q, "Adicionar d4")
     for (const width of [360, 390, 460]) {
         await q.setViewportSize({ width, height: width === 460 ? 550 : 844 })
@@ -302,7 +304,7 @@ exports.run = async ({ pages, route, base, out, command, mapId, mapVersionId }) 
     await p.locator("[data-roll]").nth(7).waitFor()
     const results = (await history(p)).map((x) => x.result)
     assert.equal(results.length, 8)
-    await press(p, "Fechar")
+    await press(p, "Fechar histórico")
     for (const die of ["d4", "d6", "d8", "d10", "d12", "d20", "d100"]) {
         await p.locator("[data-launch]").waitFor({ state: "detached" })
         await press(p, "Adicionar " + die)

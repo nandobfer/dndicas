@@ -3,6 +3,7 @@
 import * as React from "react"
 import { motion, useDragControls } from "framer-motion"
 import { X, GripHorizontal, Maximize2, Minus } from "lucide-react"
+import { WindowMotion } from "@/components/motion/window-motion"
 import { GlassCard } from "./glass-card"
 import { cn } from "@/core/utils"
 import { renderEntity } from "@/features/rules/components/entity-renderers"
@@ -245,9 +246,12 @@ export function GlassWindow({
     }
 
     return (
+        <WindowMotion>
         <motion.div
             ref={windowRef}
             data-glass-window
+            role="group"
+            aria-label={title}
             drag={isDesktopWindow ? "x" : false}
             dragControls={dragControls}
             dragListener={false}
@@ -335,26 +339,30 @@ export function GlassWindow({
                     </div>
                     <div className={cn("flex items-center gap-1 shrink-0", isMobileMinimized ? "ml-0" : "ml-2")}>
                         <button 
+                            type="button"
                             data-window-action
+                            aria-label={`${isMinimized ? "Restaurar" : "Minimizar"} janela ${title}`}
                             onClick={(e) => {
                                 e.stopPropagation();
                                 onMinimize();
                             }}
                             className={cn(
-                                "grid place-items-center rounded-md hover:bg-white/10 text-white/40 hover:text-white transition-colors",
+                                "grid place-items-center rounded-md hover:bg-white/10 text-white/40 hover:text-white transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:text-white",
                                 isMobileMinimized ? "p-0.5" : "p-1"
                             )}
                         >
                             {isMinimized ? <Maximize2 className={cn(isMobileMinimized ? "w-3 h-3" : "w-3.5 h-3.5")} /> : <Minus className="w-3.5 h-3.5" />}
                         </button>
                         <button 
+                            type="button"
                             data-window-action
+                            aria-label={`Fechar janela ${title}`}
                             onClick={(e) => {
                                 e.stopPropagation();
                                 onClose();
                             }}
                             className={cn(
-                                "grid place-items-center rounded-md hover:bg-red-500/20 text-white/40 hover:text-red-400 transition-colors",
+                                "grid place-items-center rounded-md hover:bg-red-500/20 text-white/40 hover:text-red-400 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:text-white",
                                 isMobileMinimized ? "p-0.5" : "p-1"
                             )}
                         >
@@ -395,5 +403,6 @@ export function GlassWindow({
                 )}
             </GlassCard>
         </motion.div>
+        </WindowMotion>
     )
 }

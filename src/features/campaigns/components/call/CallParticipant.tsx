@@ -1,11 +1,11 @@
 import { useLayoutEffect, useRef, type ReactNode } from "react"
-import { AudioLines, MicOff, Ellipsis, Crown } from "lucide-react"
+import { ArrowUpToLine, AudioLines, Crown, Ellipsis, MicOff, Volume2, VolumeX } from "lucide-react"
 import type { Track } from "livekit-client"
 import { StaticMemberAvatar } from "@/features/campaign-shared/components/visuals"
 import { Popover, PopoverContent, PopoverTrigger } from "@/core/ui/popover"
 import { GlassCard } from "@/components/ui/glass-card"
 import { Button } from "@/components/ui/opex/button"
-import { Slider } from "@/components/ui/opex/slider"
+import { SliderField } from "../window"
 import { useCall, type Person } from "./CampaignCallProvider"
 function Video({ track }: { track: Track }) {
     const ref = useRef<HTMLVideoElement>(null)
@@ -30,17 +30,31 @@ export function ParticipantMenu({ person: { peer, member }, table }: { person: P
                     <Ellipsis />
                 </Button>
             </PopoverTrigger>
-            <PopoverContent className="grid w-60 gap-3 text-sm" collisionPadding={8}>
-                <strong className="truncate">{member.name}</strong>
+            <PopoverContent className="grid max-h-[var(--radix-popover-content-available-height)] w-64 gap-3 overflow-y-auto text-sm" collisionPadding={8}>
+                <div className="flex min-w-0 items-center gap-2">
+                    <StaticMemberAvatar name={member.name} color={member.primaryColor} imageUrl={member.avatarUrl} className="size-7" />
+                    <strong className="truncate" title={member.name}>
+                        {member.name}
+                    </strong>
+                </div>
                 {!peer.local && (
                     <>
-                        Volume · {volume}%
-                        <Slider aria-label={`Volume de ${member.name}`} value={volume} onChange={adjust} min={0} max={100} />
-                        <Button size="sm" variant="outline" onClick={() => adjust(volume ? 0 : 100)}>
+                        <SliderField
+                            label="Volume só para mim"
+                            name={`Volume de ${member.name}`}
+                            value={volume}
+                            max={100}
+                            step={1}
+                            format={(v) => `${v}%`}
+                            set={adjust}
+                        />
+                        <Button type="button" size="sm" variant="outline" onClick={() => adjust(volume ? 0 : 100)}>
+                            {volume ? <VolumeX aria-hidden /> : <Volume2 aria-hidden />}
                             {volume ? "Silenciar para mim" : "Voltar a ouvir"}
                         </Button>
                         {campaign.me.role === "owner" && member.role === "player" && (
-                            <Button size="sm" variant="destructive" disabled={!peer.mic} onClick={() => void mute(id)}>
+                            <Button type="button" size="sm" variant="destructive" disabled={!peer.mic} onClick={() => void mute(id)}>
+                                <MicOff aria-hidden />
                                 Silenciar microfone
                             </Button>
                         )}
@@ -48,6 +62,7 @@ export function ParticipantMenu({ person: { peer, member }, table }: { person: P
                 )}
                 {table && (
                     <Button
+                        type="button"
                         size="sm"
                         variant="outline"
                         onClick={() =>
@@ -59,6 +74,7 @@ export function ParticipantMenu({ person: { peer, member }, table }: { person: P
                             })
                         }
                     >
+                        <ArrowUpToLine aria-hidden />
                         Mover para o início
                     </Button>
                 )}

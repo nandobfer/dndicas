@@ -154,13 +154,14 @@ export function useCampaignDrawings(c: Campaign, sceneId: string, publication: n
         error: query.isError,
         refresh,
         realtimeOffline: false,
-        commit(cmd: Command) {
+        /** A promessa termina junto com o pedido, sem rejeitar: a falha já aparece em `failed`. */
+        async commit(cmd: Command) {
             if (blocked) return
             // A autoria do desenho segue o token ativo no momento da criação.
             if (cmd.action === "create" && room?.acting && !cmd.as) cmd = { ...cmd, as: room.acting }
             const tempId = cmd.action === "create" ? randomId() : undefined
             const finish = cmd.action === "create" ? room?.finalizePreview() : undefined
-            mutation.mutate({ cmd, tempId, operation: randomId(), finish })
+            await mutation.mutateAsync({ cmd, tempId, operation: randomId(), finish }).catch(() => undefined)
         },
     }
 }

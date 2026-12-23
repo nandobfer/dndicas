@@ -9,10 +9,9 @@ import { changes, draftErrors, savedLight, savedSight, type Patch } from "../../
 import { leaders, membersOf } from "../../tokens/groups"
 import { LightSettings, SightSettings, useLightOutline, type PreviewOptions } from "../vision/TokenLightSettings"
 import { ImageSourcePicker } from "../media/ImageSourcePicker"
-import { InspectorSection, SwitchRow } from "./InspectorSection"
+import { SwitchRow, TokenFields, UnitField, WindowSection } from "../window"
 import { TokenFramingEditor } from "./TokenFramingEditor"
 import { titles } from "./TokenLayers"
-import { UnitField } from "./UnitField"
 
 const orders = [
     { direction: "front", label: "Trazer à frente", Icon: ArrowUpToLine },
@@ -36,12 +35,19 @@ type Props = {
 }
 
 export function TokenInspector(props: Props) {
+    return (
+        <TokenFields.Provider value>
+            <Inspector {...props} />
+        </TokenFields.Provider>
+    )
+}
+function Inspector(props: Props) {
     const t = props.items[0]
     if (props.owner) return <OwnerInspector {...props} />
     return props.items.length === 1 && t.canFrame ? (
-        <InspectorSection title="Imagem" Icon={ImageIcon}>
+        <WindowSection title="Imagem" Icon={ImageIcon}>
             <Framing item={t} commit={props.commit} />
-        </InspectorSection>
+        </WindowSection>
     ) : null
 }
 
@@ -98,7 +104,7 @@ function OwnerInspector({ campaign, unit = "m", responsible, preview, items, sce
                 </p>
             ))}
             {single && (
-                <InspectorSection title="Geral" Icon={Tag}>
+                <WindowSection title="Geral" Icon={Tag}>
                     <Field id="token-name" label="Nome" error={errors.name}>
                         <Input
                             id="token-name"
@@ -108,9 +114,9 @@ function OwnerInspector({ campaign, unit = "m", responsible, preview, items, sce
                             onChange={(e) => set({ name: e.target.value })}
                         />
                     </Field>
-                </InspectorSection>
+                </WindowSection>
             )}
-            <InspectorSection title="Imagem" Icon={ImageIcon}>
+            <WindowSection title="Imagem" Icon={ImageIcon}>
                 {single && campaign && t.kind === "image" && (
                     <fieldset disabled={dirty} className={dirty ? "opacity-50" : undefined}>
                         <ImageSourcePicker
@@ -144,9 +150,9 @@ function OwnerInspector({ campaign, unit = "m", responsible, preview, items, sce
                         <Framing item={t} commit={commit} disabled={dirty} />
                     </>
                 )}
-            </InspectorSection>
+            </WindowSection>
             {single && (
-                <InspectorSection title="Tamanho, rotação e elevação" Icon={Scaling}>
+                <WindowSection title="Tamanho, rotação e elevação" Icon={Scaling}>
                     <div className="grid grid-cols-2 gap-3">
                         <UnitField
                             label="Largura"
@@ -177,10 +183,10 @@ function OwnerInspector({ campaign, unit = "m", responsible, preview, items, sce
                             set={(elevation) => set({ elevation })}
                         />
                     </div>
-                </InspectorSection>
+                </WindowSection>
             )}
             {(single || !pseudo) && (
-                <InspectorSection title={pseudo ? "Ordem" : single ? "Camada e ordem" : "Camada"} Icon={Layers}>
+                <WindowSection title={pseudo ? "Ordem" : single ? "Camada e ordem" : "Camada"} Icon={Layers}>
                     {!pseudo && (
                         <>
                             <OptionTabs
@@ -214,12 +220,12 @@ function OwnerInspector({ campaign, unit = "m", responsible, preview, items, sce
                             {waiting}
                         </>
                     )}
-                </InspectorSection>
+                </WindowSection>
             )}
-            <InspectorSection title={pseudo ? "Trava" : "Visibilidade e trava"} Icon={Eye}>
+            <WindowSection title={pseudo ? "Trava" : "Visibilidade e trava"} Icon={Eye}>
                 {!pseudo && <SwitchRow label="Oculto dos jogadores" {...flag("hidden")} />}
                 <SwitchRow label="Bloqueado" {...flag("locked")} />
-            </InspectorSection>
+            </WindowSection>
             {single && (
                 <LightSettings value={light} saved={initial.light} set={(light) => set({ light })} unit={unit} errors={errors} />
             )}
@@ -235,7 +241,7 @@ function OwnerInspector({ campaign, unit = "m", responsible, preview, items, sce
                     responsible={responsible}
                 />
             )}
-            <InspectorSection title="Ações" Icon={Wrench}>
+            <WindowSection title="Ações" Icon={Wrench}>
                 <div className="flex flex-wrap gap-2">
                     <Button
                         type="button"
@@ -253,7 +259,7 @@ function OwnerInspector({ campaign, unit = "m", responsible, preview, items, sce
                     </Button>
                 </div>
                 {waiting}
-            </InspectorSection>
+            </WindowSection>
             <div className="sticky -bottom-2 z-10 -mx-2 -mb-2 flex items-center justify-end gap-2 border-t border-white/10 bg-popover/95 p-2 backdrop-blur-xl">
                 <span role="status" className="mr-auto text-xs text-muted-foreground">
                     {invalid ? "Corrija os campos destacados." : dirty ? "Alterações não aplicadas." : ""}

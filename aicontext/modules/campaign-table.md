@@ -40,7 +40,7 @@ Os gestos estão em [ferramentas](campaign-tools.md#toque-dnd-106). Aqui fica a 
 
 - **Formato:** compacto abaixo de 768 px de largura ou 500 px de altura. `useTableLayout` informa `compact`, `side` (deitado, dock na lateral), `touch` (último contato com o dedo) e `large` (alvos de 44 px; não volta atrás na visita). `COMPACT_QUERY` repete as medidas do bloco "mesa" de `globals.css`: mude os dois juntos. Só classes mudam. Não monte outra árvore para o celular: girar o aparelho perderia seleção, câmera e gesto.
 - **`useTableShell`** (só em `CampaignTable`) publica na raiz do documento os atributos `data-table-*` que o CSS lê e os limpa ao sair da mesa.
-- **Dock** (`TableDock`, estado em `table/dock.ts`): Ferramentas, Fichas, Combate, Dados e Chamada, com um painel por vez. `offerDock` anuncia o que existe nesta mesa; o que não foi anunciado não ganha botão. `sheets` e `fight` são as janelas do `CombatProvider`; os demais abrem acima do dock. Painel novo entra em `DockPanel` e usa `data-table-panel`.
+- **Dock** (`TableDock`, estado em `table/dock.ts`): Ferramentas, Fichas, Combate, Dados e Chamada, com um painel por vez. `offerDock` anuncia o que existe nesta mesa; o que não foi anunciado não ganha botão. `sheets` e `fight` são as janelas do `CombatProvider`; os demais abrem acima do dock. Painel novo entra em `DockPanel` e usa `data-table-panel`. O de opções não é escondido pelo CSS: o `ToolPanel` lê o dock e sai com transição, sem desmontar.
 - **Medidas:** `--table-dock`, `--table-below` e `--table-side` guardam o espaço do dock. Elemento fixo novo sobre o mapa usa essas variáveis e `--safe-*`, nunca um número próprio. Os FABs globais sobem acima do dock e somem com painel ou teclado aberto.
 - **Cabeçalho compacto:** voltar, cena, participantes (nome, cor e presença) e **Mais**, que mostra os mesmos controles do desktop. Mantenha os nós `campaign-combat-controls` e `campaign-history-controls`, que recebem portais.
 - **Faixa de modo** (`TableModeBar`): ferramenta ativa, **Livre**, **Múltipla** e só as ações do momento. Aparece no compacto e no toque.
@@ -52,6 +52,8 @@ Os gestos estão em [ferramentas](campaign-tools.md#toque-dnd-106). Aqui fica a 
 ## Preparação e publicação
 
 O cabeçalho do mestre tem **Preparação** ([central](campaign-preparation.md), volta onde parou) e **Cenas** (a mesma janela, direto em Cenas). Se a janela já está aberta ou minimizada, os botões a trazem de volta sem remontar (`attention` no `PreparationWindow`).
+
+As janelas e os painéis da mesa usam as [peças comuns](../use-componentes-ui.md) de `components/window/` (DND-148). O tamanho vem de `size` em `PreparationWindow`; perda de acesso ou reconexão tira a janela da tela sem transição. Veja a [validação](../../docs/campaigns/validacao-dnd-148.md).
 
 Se as revisões divergirem, `active` traz nome da cena, nome e versão do mapa e miniatura da publicação em separado dos itens em preparação. O editor registra a confirmação de descarte na janela pai durante toda a montagem, inclusive minimizado. Mantenha estáveis as referências de `initialPosition` para preservar a posição após arraste.
 

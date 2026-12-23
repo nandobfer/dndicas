@@ -203,6 +203,13 @@ describe("revisão", () => {
         expect(screen.queryByRole("button", { name: /Ações de/ })).toBeNull()
     })
 
+    it("a proposta não tem a visualização Linha: o endereço dela abre o padrão", async () => {
+        show("area=estruturar&aba=linha&visao=linha")
+        const tab = await review()
+        await waitFor(() => expect(document.querySelectorAll("[data-plan-row]")).toHaveLength(2))
+        expect(tab.queryByRole("button", { name: "Linha" })).toBeNull()
+    })
+
     it("busca e tipo filtram o elenco", async () => {
         show("area=estruturar&aba=elenco")
         const tab = await review()

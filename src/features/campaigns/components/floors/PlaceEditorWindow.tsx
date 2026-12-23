@@ -21,7 +21,7 @@ import {
 import type { CampaignPlaces } from "../../hooks/useCampaignPlaces"
 import type { Scene } from "../../scenes/schema"
 import { PreparationCloseGuard, PreparationWindow } from "../table/PreparationWindow"
-import { UnitField } from "../tokens/UnitField"
+import { UnitField } from "../window"
 import { PassageForm } from "./PassageForm"
 
 const units = [

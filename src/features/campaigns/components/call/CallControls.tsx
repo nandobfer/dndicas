@@ -1,4 +1,5 @@
 import { useContext, useEffect, useState } from "react"
+import { AnimatePresence } from "framer-motion"
 import { Phone, PhoneOff, Video, VideoOff, Settings2, Headphones, PanelTopClose, PanelTopOpen } from "lucide-react"
 import { Button } from "@/components/ui/opex/button"
 import { CallContext, useCall } from "./CampaignCallProvider"
@@ -62,6 +63,8 @@ export function CallControls({ compact = false }: { compact?: boolean }) {
                                 variant="outline"
                                 title="Configurar chamada"
                                 aria-label="Configurar chamada"
+                                aria-haspopup="dialog"
+                                aria-expanded={settings}
                                 onClick={() => {
                                     open(true)
                                     closeDock("call")
@@ -76,7 +79,9 @@ export function CallControls({ compact = false }: { compact?: boolean }) {
                                     Ouvir chamada
                                 </Button>
                             )}
-                            {settings && <CallSettingsWindow close={() => open(false)} table={compact} />}
+                            <AnimatePresence>
+                                {settings && <CallSettingsWindow key="settings" close={() => open(false)} table={compact} />}
+                            </AnimatePresence>
                         </>
                     )}
                     <Button
@@ -95,7 +100,7 @@ export function CallControls({ compact = false }: { compact?: boolean }) {
                 </>
             )}
             {c.error && (!settings || !me) && (
-                <p role="alert" className="max-w-xs text-xs text-destructive">
+                <p role="alert" className="max-w-xs text-xs text-red-300">
                     {c.error}
                 </p>
             )}

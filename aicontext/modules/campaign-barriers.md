@@ -41,6 +41,10 @@ Movimento recusado pela parede também é silencioso (DND-114). `checkMovement` 
 
 `campaigns.play`, vínculo ativo e campanha ativa são necessários. Só o proprietário com papel `owner` edita e reposiciona através de paredes. **Permitir que jogadores abram e fechem portas** começa desligado. A interação exige porta conhecida, destrancada, personagem ou NPC visível com `canMove`, a até uma célula da borda ao vão, sem outra parede no caminho. O servidor relê a ficha de controle do token e confere sua revisão.
 
+### Painel (DND-148)
+
+`BarrierTools` agrupa ferramenta, porta selecionada, permissão dos jogadores e battlemap, com desfazer, refazer e remover no rodapé. **Posição** e **Largura do vão** são enviadas ao sair do campo; uma mudança recebida durante a digitação não apaga o texto. A Preparação e o battlemap usam o mesmo componente.
+
 ### Portas ocultas e menu de contexto (DND-119)
 
 - `projectBarriers` decide as portas por destinatário: o mestre recebe todas (inclusive secretas, com a opção ligada ou não); o jogador recebe só as não secretas e **nenhuma** quando **Permitir que jogadores abram e fechem portas** está desmarcada (`enabled: false`). Vale para `GET table/barriers`, quadro HTTP de tokens, sala (`roomScene`, inclusive "Ver como") e a checagem prévia do `operate`, que responde o mesmo 409 de porta inexistente. Ligar ou desligar a opção muda o carimbo e os quadros se refazem sem recarregar. Visão e movimento continuam no grafo privado: porta oculta fechada bloqueia, aberta libera.

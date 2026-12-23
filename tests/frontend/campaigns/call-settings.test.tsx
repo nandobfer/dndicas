@@ -1,0 +1,66 @@
+/** @vitest-environment happy-dom */
+import { expect, it, vi } from "vitest"
+import { fireEvent, render, screen, within } from "@testing-library/react"
+import { CallContext } from "@/features/campaigns/components/call/CampaignCallProvider"
+import { CallSettingsWindow } from "@/features/campaigns/components/call/CallSettingsWindow"
+
+type State = NonNullable<React.ContextType<typeof CallContext>>
+const member = (id: string, name: string, role: string) => ({ id, name, role, primaryColor: "#fff" })
+function setup({ role = "owner", ...extra }: { role?: string } & Record<string, unknown> = {}) {
+    const fns = { changeOnly: vi.fn(), changePtt: vi.fn(), set: vi.fn(), mute: vi.fn(), select: vi.fn() }
+    const state = {
+        ...fns,
+        campaign: { me: { id: "m", role } },
+        prefs: { volume: {}, order: ["p"], positions: { p: {} }, small: {}, hidden: true },
+        people: [
+            { peer: { local: true, mic: true }, member: member("m", "Ana", role) },
+            { peer: { local: false, mic: true }, member: member("p", "Bia", "player") },
+        ],
+        devices: { devices: [], pending: false, outputSelection: false, selected: () => undefined, select: fns.select },
+        busy: false,
+        only: false,
+        ptt: false,
+        error: "",
+        ...extra,
+    }
+    const close = vi.fn()
+    render(
+        <CallContext.Provider value={state as unknown as State}>
+            <CallSettingsWindow close={close} table />
+        </CallContext.Provider>,
+    )
+    return { ...fns, close, window: within(screen.getByRole("dialog", { name: "Configurações da chamada" })) }
+}
+
+it("reúne dispositivos, modo e participantes, com os mesmos comandos de antes", () => {
+    const { window, changeOnly, changePtt, set, mute } = setup()
+    expect(window.getByRole("combobox", { name: "Microfone" })).toBeDisabled()
+    expect(window.getAllByText("Sem dispositivo autorizado")).toHaveLength(2)
+    expect(window.getByText("Este navegador usa a saída de áudio do sistema.")).toBeTruthy()
+    fireEvent.click(window.getByRole("switch", { name: "Somente áudio" }))
+    expect(changeOnly).toHaveBeenCalledOnce()
+    fireEvent.click(window.getByRole("switch", { name: "Push-to-talk" }))
+    expect(changePtt).toHaveBeenCalledOnce()
+    fireEvent.click(window.getByRole("button", { name: "Reorganizar vídeos" }))
+    expect(set).toHaveBeenLastCalledWith(expect.objectContaining({ order: [], positions: {}, hidden: false, small: {} }))
+    fireEvent.click(window.getByRole("button", { name: "Opções de Bia" }))
+    fireEvent.click(screen.getByRole("button", { name: "Silenciar microfone" }))
+    expect(mute).toHaveBeenCalledWith("p")
+})
+it("o jogador ajusta só o próprio volume e não silencia o microfone de ninguém", () => {
+    const { window, set } = setup({ role: "player" })
+    fireEvent.click(window.getByRole("button", { name: "Opções de Bia" }))
+    expect(screen.queryByRole("button", { name: "Silenciar microfone" })).toBeNull()
+    fireEvent.click(screen.getByRole("button", { name: "Silenciar para mim" }))
+    expect(set).toHaveBeenLastCalledWith(expect.objectContaining({ volume: { p: 0 } }))
+})
+it("Esc fecha o menu do participante antes da janela, e o erro aparece dentro dela", () => {
+    const { window, close } = setup({ error: "Microfone negado." })
+    expect(window.getByRole("alert")).toHaveTextContent("Microfone negado.")
+    fireEvent.click(window.getByRole("button", { name: "Opções de Bia" }))
+    fireEvent.keyDown(screen.getByRole("button", { name: "Silenciar para mim" }), { key: "Escape" })
+    expect(close).not.toHaveBeenCalled()
+    expect(screen.queryByRole("button", { name: "Silenciar para mim" })).toBeNull()
+    fireEvent.keyDown(window.getByRole("switch", { name: "Somente áudio" }), { key: "Escape" })
+    expect(close).toHaveBeenCalledOnce()
+})

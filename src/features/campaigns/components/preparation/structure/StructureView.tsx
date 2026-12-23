@@ -220,6 +220,8 @@ function Review({ campaign, navigation: { location, go }, focused, onUpdate }: {
     const item = location.proposal ? items.get(location.proposal) : undefined
     const section: StructureSection = location.section ?? (item ? sectionOf(item.kind) : "historia")
     const selected = item?.id ?? null
+    // A proposta só tem mapa e lista: `visao=linha` é da linha do tempo.
+    const view = location.view === "linha" ? null : location.view
     const close = () => {
         const from = selected
         open(null)
@@ -243,7 +245,7 @@ function Review({ campaign, navigation: { location, go }, focused, onUpdate }: {
                 <div className={cn("grid items-start gap-3", wide && item && "grid-cols-[minmax(0,1fr)_24rem]")}>
                     <div className="min-w-0" hidden={!wide && Boolean(item)}>
                         {section === "historia" && <StoryTab selected={selected} />}
-                        {section === "linha" && <RouteTab campaign={campaign} mode={location.view ?? (wide ? "mapa" : "lista")} onMode={(view) => go({ view })} selected={selected} />}
+                        {section === "linha" && <RouteTab campaign={campaign} mode={view ?? (wide ? "mapa" : "lista")} onMode={(view) => go({ view })} selected={selected} />}
                         {section === "elenco" && <CastTab selected={selected} />}
                         {section === "decisoes" && <DecisionsTab onUpdate={onUpdate} />}
                     </div>

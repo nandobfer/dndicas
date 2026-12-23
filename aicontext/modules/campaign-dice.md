@@ -22,6 +22,8 @@ O seletor exibe as sete miniaturas do [motor](dice-roller.md) com a cor atual do
 
 A barra começa recolhida no FAB sempre que a mesa abre, sem tomar o foco da página.
 
+O painel do histórico (DND-148) fica à direita do palco com o cabeçalho das demais janelas. Se a atualização falhar com rolagens na tela, elas continuam e o aviso aparece acima, com nova tentativa.
+
 Recolhida, a barra some e o próprio `DiceRollerFab` aparece no `GlobalFabGroup`, na ordem escolhida pela pessoa. `TableDiceBar` registra `expand` e `shown` em `dice-roller/components/table-dice-fab.ts` (`registerTableDice`); enquanto houver registro, o FAB chama `expand` em vez de abrir a janela do roller. A barra cresce do centro do FAB e volta a ele, medido na hora, em qualquer ordem dos botões. O foco vai para **Recolher dados** ao expandir e para o FAB ao recolher. Expandir ou desmontar a barra apaga o registro. Não crie outro botão de dados para a mesa.
 
 A barra abre no canto inferior direito, acima dos botões flutuantes (`--dice-bottom`), crescendo a partir do canto. Rolagem pendente e erro com **Tentar novamente** continuam visíveis com a barra recolhida.

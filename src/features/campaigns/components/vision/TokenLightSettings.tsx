@@ -15,8 +15,7 @@ import { presets, sightPresets } from "../../vision/presets"
 import { light, sight, type Light, type Sight } from "../../vision/schema"
 import type { View } from "../../tokens/schema"
 import { same, switchLight, switchSight } from "../../tokens/inspector-draft"
-import { InspectorSection, SwitchRow } from "../tokens/InspectorSection"
-import { UnitField } from "../tokens/UnitField"
+import { SwitchRow, UnitField, WindowSection } from "../window"
 export function Toggle({ value, set, label }: { value: boolean; set: (v: boolean) => void; label: string }) {
     return (
         <label className="flex items-center gap-2">
@@ -106,7 +105,7 @@ export function LightSettings({
 }) {
     const color = useId()
     return (
-        <InspectorSection
+        <WindowSection
             title="Luz"
             Icon={Lightbulb}
             toggle={{ label: "Emitir luz", value: l.enabled, set: (enabled) => set(switchLight(l, saved, enabled)) }}
@@ -184,7 +183,7 @@ export function LightSettings({
                 active={(v) => same(v, l)}
                 choose={set}
             />
-        </InspectorSection>
+        </WindowSection>
     )
 }
 
@@ -209,7 +208,7 @@ export function SightSettings({
     responsible?: string
 }) {
     return (
-        <InspectorSection
+        <WindowSection
             title="Visão"
             Icon={Eye}
             toggle={{ label: "Visão habilitada", value: s.enabled, set: (enabled) => set(switchSight(s, saved, enabled)) }}
@@ -271,6 +270,6 @@ export function SightSettings({
                 active={(v) => s.enabled && s.range === v.range && s.dark === v.dark}
                 choose={(v) => set({ ...s, ...v, enabled: true })}
             />
-        </InspectorSection>
+        </WindowSection>
     )
 }

@@ -20,6 +20,10 @@ Na mesa publicada (DND-113), `TableSession` mantém a perspectiva apresentada du
 
 `light` e `sight` ficam no token. Alcances usam a unidade da cena, com `grid.size / grid.distance` mesmo sem grade; penumbra é uma extensão. Direção soma a rotação. A visão comum padrão alcança 60 unidades; `dark` vale zero até ser configurado. `suspended` interrompe a contribuição sem apagar os valores. `member` do NPC só vale enquanto coincidir com o delegado atual. Permitir movimento não concede visão. A união compartilhada usa fontes públicas elegíveis de membros vinculados, mesmo offline.
 
+### Painel (DND-148)
+
+`VisionTools` guarda no rascunho só os campos mexidos e aplica sobre o ambiente mais recente. **Aplicar** mantém o painel aberto. Se for recusado, o que mudou durante o envio continua no rascunho, e o resto é comparado com o ambiente mais recente, não com o do clique. Editar um campo nunca tira outro do rascunho. Com rascunho, **Ver como**, **Adicionar luz invisível** e a lista de fontes ficam desabilitados com o motivo escrito, porque saem do painel. Iluminação e névoa abrem num contêiner dentro do palco (`host`), ao lado da barra; não volte a usar portal no `body`.
+
 ## Projeção
 
 `server/vision-projection.ts` usa vínculos em lote e segmentos sólidos da T12. `vision/geometry.ts` intersecta raios para pontos e limita os pixels de cada linha por semiplanos de sombra. `vision/perception.ts` resolve alcance, abertura, contribuição luminosa e visão no escuro. O centro determina a percepção do ocupante. O próprio personagem público fica identificável mesmo no escuro. Sem observadores, a região fica coberta.

@@ -1,0 +1,1254 @@
+{
+ "Som": {
+  "mestre-desktop": {
+   "semNome": [
+    "<button data-window-action=\"true\" class=\"grid place-items-center rounded-md hover:bg-white/10 text-white/40 ho",
+    "<button data-window-action=\"true\" class=\"grid place-items-center rounded-md hover:bg-red-500/20 text-white/40 "
+   ],
+   "fora": [],
+   "pequenos": [],
+   "larguras": [],
+   "pagina": 0
+  },
+  "jogador-desktop": {
+   "semNome": [
+    "<button data-window-action=\"true\" class=\"grid place-items-center rounded-md hover:bg-white/10 text-white/40 ho",
+    "<button data-window-action=\"true\" class=\"grid place-items-center rounded-md hover:bg-red-500/20 text-white/40 "
+   ],
+   "fora": [],
+   "pequenos": [],
+   "larguras": [],
+   "pagina": 0
+  },
+  "mestre-celular": {
+   "semNome": [
+    "<button data-window-action=\"true\" class=\"grid place-items-center rounded-md hover:bg-white/10 text-white/40 ho",
+    "<button data-window-action=\"true\" class=\"grid place-items-center rounded-md hover:bg-red-500/20 text-white/40 "
+   ],
+   "fora": [
+    "Repetir Música",
+    "Repetir Ambiente",
+    "Ajustar só para você",
+    "Efeitos",
+    "Buscar no acervo",
+    "Ambiente",
+    "Categoria",
+    "Tocar Bosque de Vidro em Música",
+    "Tocar Folhas e Riacho em Ambiente",
+    "Tocar Além das Colinas em Música",
+    "Tocar Brisa na Estrada em Ambiente",
+    "Tocar Coroa das Neves em Música",
+    "Tocar Ventos dos Cumes em Ambiente",
+    "Tocar Sob as Brasas em Música",
+    "Tocar Noite ao Redor do Fogo em Ambiente",
+    "Tocar O Velho Moinho em Música",
+    "Tocar Manhã na Vila em Ambiente",
+    "Tocar Mil Telhados em Música",
+    "Tocar Feira da Praça em Ambiente",
+    "Tocar O Javali e a Lua em Música",
+    "Tocar Salão da Taverna em Ambiente",
+    "Tocar O Conselho da Coroa em Música",
+    "Tocar Corredores da Corte em Ambiente",
+    "Tocar Lago sem Sol em Música",
+    "Tocar Água na Gruta em Ambiente",
+    "Tocar A Última Grade em Música",
+    "Tocar Ferro e Pedra em Ambiente",
+    "Tocar Liturgia das Cinzas em Música",
+    "Tocar Ecos da Cripta em Ambiente",
+    "Tocar O Caminho de Âmbar em Música",
+    "Tocar Chuva nas Ruínas em Ambiente",
+    "Tocar Ao Fio da Espada em Música",
+    "Tocar Estandartes em Chamas em Música",
+    "Tocar O Trono do Fim em Música"
+   ],
+   "pequenos": [],
+   "larguras": [
+    "div 439 > 372"
+   ],
+   "pagina": 0
+  },
+  "jogador-celular": {
+   "semNome": [
+    "<button data-window-action=\"true\" class=\"grid place-items-center rounded-md hover:bg-white/10 text-white/40 ho",
+    "<button data-window-action=\"true\" class=\"grid place-items-center rounded-md hover:bg-red-500/20 text-white/40 "
+   ],
+   "fora": [],
+   "pequenos": [],
+   "larguras": [],
+   "pagina": 0
+  }
+ },
+ "Som efeitos": {
+  "mestre-desktop": {
+   "semNome": [
+    "<button data-window-action=\"true\" class=\"grid place-items-center rounded-md hover:bg-white/10 text-white/40 ho",
+    "<button data-window-action=\"true\" class=\"grid place-items-center rounded-md hover:bg-red-500/20 text-white/40 "
+   ],
+   "fora": [],
+   "pequenos": [],
+   "larguras": [],
+   "pagina": 0
+  },
+  "mestre-celular": {
+   "semNome": [
+    "<button data-window-action=\"true\" class=\"grid place-items-center rounded-md hover:bg-white/10 text-white/40 ho",
+    "<button data-window-action=\"true\" class=\"grid place-items-center rounded-md hover:bg-red-500/20 text-white/40 "
+   ],
+   "fora": [],
+   "pequenos": [],
+   "larguras": [],
+   "pagina": 0
+  }
+ },
+ "Testes": {
+  "mestre-desktop": {
+   "semNome": [
+    "<button data-window-action=\"true\" class=\"grid place-items-center rounded-md hover:bg-white/10 text-white/40 ho",
+    "<button data-window-action=\"true\" class=\"grid place-items-center rounded-md hover:bg-red-500/20 text-white/40 "
+   ],
+   "fora": [],
+   "pequenos": [],
+   "larguras": [],
+   "pagina": 0
+  },
+  "mestre-celular": {
+   "semNome": [
+    "<button data-window-action=\"true\" class=\"grid place-items-center rounded-md hover:bg-white/10 text-white/40 ho",
+    "<button data-window-action=\"true\" class=\"grid place-items-center rounded-md hover:bg-red-500/20 text-white/40 "
+   ],
+   "fora": [],
+   "pequenos": [],
+   "larguras": [],
+   "pagina": 0
+  }
+ },
+ "Combate": {
+  "mestre-desktop": {
+   "semNome": [
+    "<button data-window-action=\"true\" class=\"grid place-items-center rounded-md hover:bg-white/10 text-white/40 ho",
+    "<button data-window-action=\"true\" class=\"grid place-items-center rounded-md hover:bg-red-500/20 text-white/40 "
+   ],
+   "fora": [],
+   "pequenos": [],
+   "larguras": [],
+   "pagina": 0
+  },
+  "jogador-desktop": {
+   "semNome": [
+    "<button data-window-action=\"true\" class=\"grid place-items-center rounded-md hover:bg-white/10 text-white/40 ho",
+    "<button data-window-action=\"true\" class=\"grid place-items-center rounded-md hover:bg-red-500/20 text-white/40 "
+   ],
+   "fora": [],
+   "pequenos": [],
+   "larguras": [],
+   "pagina": 0
+  },
+  "mestre-celular": {
+   "semNome": [
+    "<button data-window-action=\"true\" class=\"grid place-items-center rounded-md hover:bg-white/10 text-white/40 ho",
+    "<button data-window-action=\"true\" class=\"grid place-items-center rounded-md hover:bg-red-500/20 text-white/40 "
+   ],
+   "fora": [],
+   "pequenos": [],
+   "larguras": [],
+   "pagina": 0
+  },
+  "jogador-celular": {
+   "semNome": [
+    "<button data-window-action=\"true\" class=\"grid place-items-center rounded-md hover:bg-white/10 text-white/40 ho",
+    "<button data-window-action=\"true\" class=\"grid place-items-center rounded-md hover:bg-red-500/20 text-white/40 "
+   ],
+   "fora": [],
+   "pequenos": [],
+   "larguras": [],
+   "pagina": 0
+  }
+ },
+ "Fichas": {
+  "mestre-desktop": {
+   "semNome": [
+    "<button data-window-action=\"true\" class=\"grid place-items-center rounded-md hover:bg-white/10 text-white/40 ho",
+    "<button data-window-action=\"true\" class=\"grid place-items-center rounded-md hover:bg-red-500/20 text-white/40 "
+   ],
+   "fora": [],
+   "pequenos": [],
+   "larguras": [],
+   "pagina": 0
+  },
+  "jogador-desktop": {
+   "semNome": [
+    "<button data-window-action=\"true\" class=\"grid place-items-center rounded-md hover:bg-white/10 text-white/40 ho",
+    "<button data-window-action=\"true\" class=\"grid place-items-center rounded-md hover:bg-red-500/20 text-white/40 "
+   ],
+   "fora": [],
+   "pequenos": [],
+   "larguras": [],
+   "pagina": 0
+  },
+  "mestre-celular": {
+   "semNome": [
+    "<button data-window-action=\"true\" class=\"grid place-items-center rounded-md hover:bg-white/10 text-white/40 ho",
+    "<button data-window-action=\"true\" class=\"grid place-items-center rounded-md hover:bg-red-500/20 text-white/40 "
+   ],
+   "fora": [],
+   "pequenos": [],
+   "larguras": [],
+   "pagina": 0
+  },
+  "jogador-celular": {
+   "semNome": [
+    "<button data-window-action=\"true\" class=\"grid place-items-center rounded-md hover:bg-white/10 text-white/40 ho",
+    "<button data-window-action=\"true\" class=\"grid place-items-center rounded-md hover:bg-red-500/20 text-white/40 "
+   ],
+   "fora": [],
+   "pequenos": [],
+   "larguras": [],
+   "pagina": 0
+  }
+ },
+ "Fichas NPCs": {
+  "mestre-desktop": {
+   "semNome": [
+    "<button data-window-action=\"true\" class=\"grid place-items-center rounded-md hover:bg-white/10 text-white/40 ho",
+    "<button data-window-action=\"true\" class=\"grid place-items-center rounded-md hover:bg-red-500/20 text-white/40 "
+   ],
+   "fora": [],
+   "pequenos": [],
+   "larguras": [],
+   "pagina": 0
+  },
+  "mestre-celular": {
+   "semNome": [
+    "<button data-window-action=\"true\" class=\"grid place-items-center rounded-md hover:bg-white/10 text-white/40 ho",
+    "<button data-window-action=\"true\" class=\"grid place-items-center rounded-md hover:bg-red-500/20 text-white/40 "
+   ],
+   "fora": [],
+   "pequenos": [],
+   "larguras": [],
+   "pagina": 0
+  }
+ },
+ "Ficha aberta": {
+  "mestre-desktop": {
+   "semNome": [
+    "<button data-window-action=\"true\" class=\"grid place-items-center rounded-md hover:bg-white/10 text-white/40 ho",
+    "<button data-window-action=\"true\" class=\"grid place-items-center rounded-md hover:bg-red-500/20 text-white/40 ",
+    "<button data-window-action=\"true\" class=\"grid place-items-center rounded-md hover:bg-white/10 text-white/40 ho",
+    "<button data-window-action=\"true\" class=\"grid place-items-center rounded-md hover:bg-red-500/20 text-white/40 ",
+    "<button type=\"button\" class=\"p-1 rounded-full transition-colors text-white/40 flex-shrink-0 hover:bg-white/10 ",
+    "<input class=\"w-full bg-transparent py-1 outline-none placeholder:text-white/20 tracking-tight transition-all ",
+    "<button type=\"button\" class=\"p-1 rounded-full transition-colors text-white/40 flex-shrink-0 hover:bg-white/10 ",
+    "<button type=\"button\" class=\"p-1 rounded-full transition-colors text-white/40 flex-shrink-0 hover:bg-white/10 ",
+    "<button type=\"button\" class=\"p-1 rounded-full transition-colors text-white/40 flex-shrink-0 hover:bg-white/10 ",
+    "<button type=\"button\" class=\"p-1 rounded-full transition-colors text-white/40 flex-shrink-0 hover:bg-white/10 ",
+    "<input class=\"w-full bg-transparent px-2 py-1 outline-none placeholder:text-white/20 tracking-tight transition",
+    "<button type=\"button\" class=\"p-1 rounded-full transition-colors text-white/40 flex-shrink-0 hover:bg-white/10 ",
+    "<button type=\"button\" class=\"p-1 rounded-full transition-colors text-white/40 flex-shrink-0 hover:bg-white/10 ",
+    "<input class=\"w-full bg-transparent px-2 py-1 outline-none placeholder:text-white/20 tracking-tight transition",
+    "<button type=\"button\" class=\"p-1 rounded-full transition-colors text-white/40 flex-shrink-0 hover:bg-white/10 ",
+    "<button type=\"button\" class=\"p-1 rounded-full transition-colors text-white/40 flex-shrink-0 hover:bg-white/10 ",
+    "<button type=\"button\" class=\"p-1 rounded-full transition-colors text-white/40 flex-shrink-0 hover:bg-white/10 ",
+    "<button type=\"button\" class=\"p-1 rounded-full transition-colors text-white/40 flex-shrink-0 hover:bg-white/10 ",
+    "<input class=\"w-full bg-transparent px-2 py-1 outline-none placeholder:text-white/20 tracking-tight transition",
+    "<button type=\"button\" class=\"p-1 rounded-full transition-colors text-white/40 flex-shrink-0 hover:bg-white/10 ",
+    "<button class=\"w-3 h-3 border border-white/30 rotate-45 transition-all rounded-sm cursor-pointer bg-transparen",
+    "<button class=\"w-3 h-3 border border-white/30 rotate-45 transition-all rounded-sm cursor-pointer bg-transparen",
+    "<button class=\"w-3 h-3 border border-white/30 rotate-45 transition-all rounded-sm cursor-pointer bg-transparen",
+    "<button class=\"w-3 h-3 border border-white/30 rotate-45 transition-all rounded-sm cursor-pointer bg-transparen",
+    "<button class=\"w-3 h-3 border border-white/30 rotate-45 transition-all rounded-sm cursor-pointer bg-transparen",
+    "<button class=\"w-3 h-3 border border-white/30 rotate-45 transition-all rounded-sm cursor-pointer bg-transparen",
+    "<button type=\"button\" class=\"p-1 rounded-full transition-colors text-white/40 flex-shrink-0 hover:bg-white/10 ",
+    "<input class=\"w-full bg-transparent px-2 py-1 outline-none placeholder:text-white/20 tracking-tight transition",
+    "<button type=\"button\" class=\"p-1 rounded-full transition-colors text-white/40 flex-shrink-0 hover:bg-white/10 ",
+    "<button type=\"button\" role=\"checkbox\" aria-checked=\"false\" class=\"relative rounded-full border border-white/20",
+    "<button type=\"button\" class=\"p-1 rounded-full transition-colors text-white/40 flex-shrink-0 hover:bg-white/10 ",
+    "<input class=\"w-full bg-transparent px-2 py-1 outline-none placeholder:text-white/20 tracking-tight transition",
+    "<button type=\"button\" class=\"p-1 rounded-full transition-colors text-white/40 flex-shrink-0 hover:bg-white/10 ",
+    "<button type=\"button\" role=\"checkbox\" aria-checked=\"false\" class=\"relative rounded-full border border-white/20",
+    "<button type=\"button\" class=\"p-1 rounded-full transition-colors text-white/40 flex-shrink-0 hover:bg-white/10 ",
+    "<input class=\"w-full bg-transparent px-2 py-1 outline-none placeholder:text-white/20 tracking-tight transition",
+    "<button type=\"button\" class=\"p-1 rounded-full transition-colors text-white/40 flex-shrink-0 hover:bg-white/10 ",
+    "<button type=\"button\" role=\"checkbox\" aria-checked=\"false\" class=\"relative rounded-full border border-white/20",
+    "<button type=\"button\" class=\"p-1 rounded-full transition-colors text-white/40 flex-shrink-0 hover:bg-white/10 ",
+    "<input class=\"w-full bg-transparent px-2 py-1 outline-none placeholder:text-white/20 tracking-tight transition",
+    "<button type=\"button\" class=\"p-1 rounded-full transition-colors text-white/40 flex-shrink-0 hover:bg-white/10 ",
+    "<button type=\"button\" role=\"checkbox\" aria-checked=\"false\" class=\"relative rounded-full border border-white/20",
+    "<button type=\"button\" class=\"p-1 rounded-full transition-colors text-white/40 flex-shrink-0 hover:bg-white/10 ",
+    "<input class=\"w-full bg-transparent px-2 py-1 outline-none placeholder:text-white/20 tracking-tight transition",
+    "<button type=\"button\" class=\"p-1 rounded-full transition-colors text-white/40 flex-shrink-0 hover:bg-white/10 ",
+    "<button type=\"button\" role=\"checkbox\" aria-checked=\"false\" class=\"relative rounded-full border border-white/20",
+    "<button type=\"button\" class=\"p-1 rounded-full transition-colors text-white/40 flex-shrink-0 hover:bg-white/10 ",
+    "<input class=\"w-full bg-transparent px-2 py-1 outline-none placeholder:text-white/20 tracking-tight transition",
+    "<button type=\"button\" class=\"p-1 rounded-full transition-colors text-white/40 flex-shrink-0 hover:bg-white/10 ",
+    "<button type=\"button\" role=\"checkbox\" aria-checked=\"false\" class=\"relative rounded-full border border-white/20",
+    "<button type=\"button\" class=\"text-red-400/30 hover:text-red-400 transition-colors flex-shrink-0 flex items-cen",
+    "<button class=\"inline-flex items-center justify-center gap-2 whitespace-nowrap font-medium transition-colors f",
+    "<button class=\"inline-flex items-center justify-center gap-2 whitespace-nowrap font-medium transition-colors f",
+    "<button class=\"inline-flex items-center justify-center gap-2 whitespace-nowrap font-medium transition-colors f",
+    "<button class=\"inline-flex items-center justify-center gap-2 whitespace-nowrap font-medium transition-colors f",
+    "<button class=\"inline-flex items-center justify-center gap-2 whitespace-nowrap font-medium transition-colors f",
+    "<button class=\"inline-flex items-center justify-center gap-2 whitespace-nowrap font-medium transition-colors f",
+    "<button class=\"inline-flex items-center justify-center gap-2 whitespace-nowrap font-medium transition-colors f",
+    "<button class=\"inline-flex items-center justify-center gap-2 whitespace-nowrap font-medium transition-colors f",
+    "<button class=\"inline-flex items-center justify-center gap-2 whitespace-nowrap font-medium transition-colors f",
+    "<button class=\"inline-flex items-center justify-center gap-2 whitespace-nowrap font-medium transition-colors f",
+    "<button class=\"inline-flex items-center justify-center gap-2 whitespace-nowrap font-medium transition-colors f",
+    "<button class=\"inline-flex items-center justify-center gap-2 whitespace-nowrap font-medium transition-colors f",
+    "<button class=\"inline-flex items-center justify-center gap-2 whitespace-nowrap font-medium transition-colors f",
+    "<button class=\"inline-flex items-center justify-center gap-2 whitespace-nowrap font-medium transition-colors f",
+    "<button class=\"inline-flex items-center justify-center gap-2 whitespace-nowrap font-medium transition-colors f",
+    "<button class=\"inline-flex items-center justify-center gap-2 whitespace-nowrap font-medium transition-colors f",
+    "<button class=\"inline-flex items-center justify-center gap-2 whitespace-nowrap font-medium transition-colors f",
+    "<button class=\"inline-flex items-center justify-center gap-2 whitespace-nowrap font-medium transition-colors f",
+    "<button class=\"inline-flex items-center justify-center gap-2 whitespace-nowrap font-medium transition-colors f",
+    "<button class=\"inline-flex items-center justify-center gap-2 whitespace-nowrap font-medium transition-colors f",
+    "<button class=\"inline-flex items-center justify-center gap-2 whitespace-nowrap font-medium transition-colors f",
+    "<button type=\"button\" class=\"p-1 rounded-full transition-colors text-white/40 flex-shrink-0 hover:bg-white/10 ",
+    "<input class=\"w-full bg-transparent px-2 py-1 outline-none placeholder:text-white/20 tracking-tight transition",
+    "<button type=\"button\" class=\"p-1 rounded-full transition-colors text-white/40 flex-shrink-0 hover:bg-white/10 ",
+    "<button type=\"button\" class=\"p-1 rounded-full transition-colors text-white/40 flex-shrink-0 hover:bg-white/10 ",
+    "<input class=\"w-full bg-transparent px-2 py-1 outline-none placeholder:text-white/20 tracking-tight transition",
+    "<button type=\"button\" class=\"p-1 rounded-full transition-colors text-white/40 flex-shrink-0 hover:bg-white/10 ",
+    "<button type=\"button\" class=\"p-1 rounded-full transition-colors text-white/40 flex-shrink-0 hover:bg-white/10 ",
+    "<input class=\"w-full bg-transparent px-2 py-1 outline-none placeholder:text-white/20 tracking-tight transition",
+    "<button type=\"button\" class=\"p-1 rounded-full transition-colors text-white/40 flex-shrink-0 hover:bg-white/10 ",
+    "<button type=\"button\" class=\"p-1 rounded-full transition-colors text-white/40 flex-shrink-0 hover:bg-white/10 ",
+    "<input class=\"w-full bg-transparent px-2 py-1 outline-none placeholder:text-white/20 tracking-tight transition",
+    "<button type=\"button\" class=\"p-1 rounded-full transition-colors text-white/40 flex-shrink-0 hover:bg-white/10 ",
+    "<button type=\"button\" class=\"p-1 rounded-full transition-colors text-white/40 flex-shrink-0 hover:bg-white/10 ",
+    "<input class=\"w-full bg-transparent px-2 py-1 outline-none placeholder:text-white/20 tracking-tight transition",
+    "<button type=\"button\" class=\"p-1 rounded-full transition-colors text-white/40 flex-shrink-0 hover:bg-white/10 ",
+    "<button class=\"inline-flex items-center justify-center gap-2 whitespace-nowrap font-medium transition-colors f",
+    "<button class=\"inline-flex items-center justify-center gap-2 whitespace-nowrap font-medium transition-colors f",
+    "<button class=\"inline-flex items-center justify-center gap-2 whitespace-nowrap font-medium transition-colors f",
+    "<button class=\"inline-flex items-center justify-center gap-2 whitespace-nowrap font-medium transition-colors f",
+    "<button class=\"inline-flex items-center justify-center gap-2 whitespace-nowrap font-medium transition-colors f",
+    "<button class=\"inline-flex items-center justify-center gap-2 whitespace-nowrap font-medium transition-colors f",
+    "<button class=\"inline-flex items-center justify-center gap-2 whitespace-nowrap font-medium transition-colors f",
+    "<button class=\"inline-flex items-center justify-center gap-2 whitespace-nowrap font-medium transition-colors f",
+    "<button class=\"inline-flex items-center justify-center gap-2 whitespace-nowrap font-medium transition-colors f",
+    "<button class=\"inline-flex items-center justify-center gap-2 whitespace-nowrap font-medium transition-colors f",
+    "<button class=\"inline-flex items-center justify-center gap-2 whitespace-nowrap font-medium transition-colors f",
+    "<button class=\"inline-flex items-center justify-center gap-2 whitespace-nowrap font-medium transition-colors f",
+    "<button class=\"inline-flex items-center justify-center gap-2 whitespace-nowrap font-medium transition-colors f",
+    "<button class=\"inline-flex items-center justify-center gap-2 whitespace-nowrap font-medium transition-colors f",
+    "<button class=\"inline-flex items-center justify-center gap-2 whitespace-nowrap font-medium transition-colors f",
+    "<button class=\"inline-flex items-center justify-center gap-2 whitespace-nowrap font-medium transition-colors f",
+    "<button class=\"inline-flex items-center justify-center gap-2 whitespace-nowrap font-medium transition-colors f",
+    "<button class=\"inline-flex items-center justify-center gap-2 whitespace-nowrap font-medium transition-colors f",
+    "<button class=\"inline-flex items-center justify-center gap-2 whitespace-nowrap font-medium transition-colors f",
+    "<button class=\"inline-flex items-center justify-center gap-2 whitespace-nowrap font-medium transition-colors f",
+    "<button class=\"inline-flex items-center justify-center gap-2 whitespace-nowrap font-medium transition-colors f"
+   ],
+   "fora": [],
+   "pequenos": [],
+   "larguras": [],
+   "pagina": 0
+  },
+  "jogador-desktop": {
+   "semNome": [
+    "<button data-window-action=\"true\" class=\"grid place-items-center rounded-md hover:bg-white/10 text-white/40 ho",
+    "<button data-window-action=\"true\" class=\"grid place-items-center rounded-md hover:bg-red-500/20 text-white/40 ",
+    "<button data-window-action=\"true\" class=\"grid place-items-center rounded-md hover:bg-white/10 text-white/40 ho",
+    "<button data-window-action=\"true\" class=\"grid place-items-center rounded-md hover:bg-red-500/20 text-white/40 ",
+    "<button type=\"button\" class=\"p-1 rounded-full transition-colors text-white/40 flex-shrink-0 hover:bg-white/10 ",
+    "<input class=\"w-full bg-transparent py-1 outline-none placeholder:text-white/20 tracking-tight transition-all ",
+    "<button type=\"button\" class=\"p-1 rounded-full transition-colors text-white/40 flex-shrink-0 hover:bg-white/10 ",
+    "<button type=\"button\" class=\"p-1 rounded-full transition-colors text-white/40 flex-shrink-0 hover:bg-white/10 ",
+    "<button type=\"button\" class=\"p-1 rounded-full transition-colors text-white/40 flex-shrink-0 hover:bg-white/10 ",
+    "<button type=\"button\" class=\"p-1 rounded-full transition-colors text-white/40 flex-shrink-0 hover:bg-white/10 ",
+    "<input class=\"w-full bg-transparent px-2 py-1 outline-none placeholder:text-white/20 tracking-tight transition",
+    "<button type=\"button\" class=\"p-1 rounded-full transition-colors text-white/40 flex-shrink-0 hover:bg-white/10 ",
+    "<button type=\"button\" class=\"p-1 rounded-full transition-colors text-white/40 flex-shrink-0 hover:bg-white/10 ",
+    "<input class=\"w-full bg-transparent px-2 py-1 outline-none placeholder:text-white/20 tracking-tight transition",
+    "<button type=\"button\" class=\"p-1 rounded-full transition-colors text-white/40 flex-shrink-0 hover:bg-white/10 ",
+    "<button type=\"button\" class=\"p-1 rounded-full transition-colors text-white/40 flex-shrink-0 hover:bg-white/10 ",
+    "<button type=\"button\" class=\"p-1 rounded-full transition-colors text-white/40 flex-shrink-0 hover:bg-white/10 ",
+    "<button type=\"button\" class=\"p-1 rounded-full transition-colors text-white/40 flex-shrink-0 hover:bg-white/10 ",
+    "<input class=\"w-full bg-transparent px-2 py-1 outline-none placeholder:text-white/20 tracking-tight transition",
+    "<button type=\"button\" class=\"p-1 rounded-full transition-colors text-white/40 flex-shrink-0 hover:bg-white/10 ",
+    "<button class=\"w-3 h-3 border border-white/30 rotate-45 transition-all rounded-sm cursor-pointer bg-transparen",
+    "<button class=\"w-3 h-3 border border-white/30 rotate-45 transition-all rounded-sm cursor-pointer bg-transparen",
+    "<button class=\"w-3 h-3 border border-white/30 rotate-45 transition-all rounded-sm cursor-pointer bg-transparen",
+    "<button class=\"w-3 h-3 border border-white/30 rotate-45 transition-all rounded-sm cursor-pointer bg-transparen",
+    "<button class=\"w-3 h-3 border border-white/30 rotate-45 transition-all rounded-sm cursor-pointer bg-transparen",
+    "<button class=\"w-3 h-3 border border-white/30 rotate-45 transition-all rounded-sm cursor-pointer bg-transparen",
+    "<button type=\"button\" class=\"p-1 rounded-full transition-colors text-white/40 flex-shrink-0 hover:bg-white/10 ",
+    "<input class=\"w-full bg-transparent px-2 py-1 outline-none placeholder:text-white/20 tracking-tight transition",
+    "<button type=\"button\" class=\"p-1 rounded-full transition-colors text-white/40 flex-shrink-0 hover:bg-white/10 ",
+    "<button type=\"button\" role=\"checkbox\" aria-checked=\"false\" class=\"relative rounded-full border border-white/20",
+    "<button type=\"button\" class=\"p-1 rounded-full transition-colors text-white/40 flex-shrink-0 hover:bg-white/10 ",
+    "<input class=\"w-full bg-transparent px-2 py-1 outline-none placeholder:text-white/20 tracking-tight transition",
+    "<button type=\"button\" class=\"p-1 rounded-full transition-colors text-white/40 flex-shrink-0 hover:bg-white/10 ",
+    "<button type=\"button\" role=\"checkbox\" aria-checked=\"false\" class=\"relative rounded-full border border-white/20",
+    "<button type=\"button\" class=\"p-1 rounded-full transition-colors text-white/40 flex-shrink-0 hover:bg-white/10 ",
+    "<input class=\"w-full bg-transparent px-2 py-1 outline-none placeholder:text-white/20 tracking-tight transition",
+    "<button type=\"button\" class=\"p-1 rounded-full transition-colors text-white/40 flex-shrink-0 hover:bg-white/10 ",
+    "<button type=\"button\" role=\"checkbox\" aria-checked=\"false\" class=\"relative rounded-full border border-white/20",
+    "<button type=\"button\" class=\"p-1 rounded-full transition-colors text-white/40 flex-shrink-0 hover:bg-white/10 ",
+    "<input class=\"w-full bg-transparent px-2 py-1 outline-none placeholder:text-white/20 tracking-tight transition",
+    "<button type=\"button\" class=\"p-1 rounded-full transition-colors text-white/40 flex-shrink-0 hover:bg-white/10 ",
+    "<button type=\"button\" role=\"checkbox\" aria-checked=\"false\" class=\"relative rounded-full border border-white/20",
+    "<button type=\"button\" class=\"p-1 rounded-full transition-colors text-white/40 flex-shrink-0 hover:bg-white/10 ",
+    "<input class=\"w-full bg-transparent px-2 py-1 outline-none placeholder:text-white/20 tracking-tight transition",
+    "<button type=\"button\" class=\"p-1 rounded-full transition-colors text-white/40 flex-shrink-0 hover:bg-white/10 ",
+    "<button type=\"button\" role=\"checkbox\" aria-checked=\"false\" class=\"relative rounded-full border border-white/20",
+    "<button type=\"button\" class=\"p-1 rounded-full transition-colors text-white/40 flex-shrink-0 hover:bg-white/10 ",
+    "<input class=\"w-full bg-transparent px-2 py-1 outline-none placeholder:text-white/20 tracking-tight transition",
+    "<button type=\"button\" class=\"p-1 rounded-full transition-colors text-white/40 flex-shrink-0 hover:bg-white/10 ",
+    "<button type=\"button\" role=\"checkbox\" aria-checked=\"false\" class=\"relative rounded-full border border-white/20",
+    "<button type=\"button\" class=\"text-red-400/30 hover:text-red-400 transition-colors flex-shrink-0 flex items-cen",
+    "<button class=\"inline-flex items-center justify-center gap-2 whitespace-nowrap font-medium transition-colors f",
+    "<button class=\"inline-flex items-center justify-center gap-2 whitespace-nowrap font-medium transition-colors f",
+    "<button class=\"inline-flex items-center justify-center gap-2 whitespace-nowrap font-medium transition-colors f",
+    "<button class=\"inline-flex items-center justify-center gap-2 whitespace-nowrap font-medium transition-colors f",
+    "<button class=\"inline-flex items-center justify-center gap-2 whitespace-nowrap font-medium transition-colors f",
+    "<button class=\"inline-flex items-center justify-center gap-2 whitespace-nowrap font-medium transition-colors f",
+    "<button class=\"inline-flex items-center justify-center gap-2 whitespace-nowrap font-medium transition-colors f",
+    "<button class=\"inline-flex items-center justify-center gap-2 whitespace-nowrap font-medium transition-colors f",
+    "<button class=\"inline-flex items-center justify-center gap-2 whitespace-nowrap font-medium transition-colors f",
+    "<button class=\"inline-flex items-center justify-center gap-2 whitespace-nowrap font-medium transition-colors f",
+    "<button class=\"inline-flex items-center justify-center gap-2 whitespace-nowrap font-medium transition-colors f",
+    "<button class=\"inline-flex items-center justify-center gap-2 whitespace-nowrap font-medium transition-colors f",
+    "<button class=\"inline-flex items-center justify-center gap-2 whitespace-nowrap font-medium transition-colors f",
+    "<button class=\"inline-flex items-center justify-center gap-2 whitespace-nowrap font-medium transition-colors f",
+    "<button class=\"inline-flex items-center justify-center gap-2 whitespace-nowrap font-medium transition-colors f",
+    "<button class=\"inline-flex items-center justify-center gap-2 whitespace-nowrap font-medium transition-colors f",
+    "<button class=\"inline-flex items-center justify-center gap-2 whitespace-nowrap font-medium transition-colors f",
+    "<button class=\"inline-flex items-center justify-center gap-2 whitespace-nowrap font-medium transition-colors f",
+    "<button class=\"inline-flex items-center justify-center gap-2 whitespace-nowrap font-medium transition-colors f",
+    "<button class=\"inline-flex items-center justify-center gap-2 whitespace-nowrap font-medium transition-colors f",
+    "<button class=\"inline-flex items-center justify-center gap-2 whitespace-nowrap font-medium transition-colors f",
+    "<button type=\"button\" class=\"p-1 rounded-full transition-colors text-white/40 flex-shrink-0 hover:bg-white/10 ",
+    "<input class=\"w-full bg-transparent px-2 py-1 outline-none placeholder:text-white/20 tracking-tight transition",
+    "<button type=\"button\" class=\"p-1 rounded-full transition-colors text-white/40 flex-shrink-0 hover:bg-white/10 ",
+    "<button type=\"button\" class=\"p-1 rounded-full transition-colors text-white/40 flex-shrink-0 hover:bg-white/10 ",
+    "<input class=\"w-full bg-transparent px-2 py-1 outline-none placeholder:text-white/20 tracking-tight transition",
+    "<button type=\"button\" class=\"p-1 rounded-full transition-colors text-white/40 flex-shrink-0 hover:bg-white/10 ",
+    "<button type=\"button\" class=\"p-1 rounded-full transition-colors text-white/40 flex-shrink-0 hover:bg-white/10 ",
+    "<input class=\"w-full bg-transparent px-2 py-1 outline-none placeholder:text-white/20 tracking-tight transition",
+    "<button type=\"button\" class=\"p-1 rounded-full transition-colors text-white/40 flex-shrink-0 hover:bg-white/10 ",
+    "<button type=\"button\" class=\"p-1 rounded-full transition-colors text-white/40 flex-shrink-0 hover:bg-white/10 ",
+    "<input class=\"w-full bg-transparent px-2 py-1 outline-none placeholder:text-white/20 tracking-tight transition",
+    "<button type=\"button\" class=\"p-1 rounded-full transition-colors text-white/40 flex-shrink-0 hover:bg-white/10 ",
+    "<button type=\"button\" class=\"p-1 rounded-full transition-colors text-white/40 flex-shrink-0 hover:bg-white/10 ",
+    "<input class=\"w-full bg-transparent px-2 py-1 outline-none placeholder:text-white/20 tracking-tight transition",
+    "<button type=\"button\" class=\"p-1 rounded-full transition-colors text-white/40 flex-shrink-0 hover:bg-white/10 ",
+    "<button class=\"inline-flex items-center justify-center gap-2 whitespace-nowrap font-medium transition-colors f",
+    "<button class=\"inline-flex items-center justify-center gap-2 whitespace-nowrap font-medium transition-colors f",
+    "<button class=\"inline-flex items-center justify-center gap-2 whitespace-nowrap font-medium transition-colors f",
+    "<button class=\"inline-flex items-center justify-center gap-2 whitespace-nowrap font-medium transition-colors f",
+    "<button class=\"inline-flex items-center justify-center gap-2 whitespace-nowrap font-medium transition-colors f",
+    "<button class=\"inline-flex items-center justify-center gap-2 whitespace-nowrap font-medium transition-colors f",
+    "<button class=\"inline-flex items-center justify-center gap-2 whitespace-nowrap font-medium transition-colors f",
+    "<button class=\"inline-flex items-center justify-center gap-2 whitespace-nowrap font-medium transition-colors f",
+    "<button class=\"inline-flex items-center justify-center gap-2 whitespace-nowrap font-medium transition-colors f",
+    "<button class=\"inline-flex items-center justify-center gap-2 whitespace-nowrap font-medium transition-colors f",
+    "<button class=\"inline-flex items-center justify-center gap-2 whitespace-nowrap font-medium transition-colors f",
+    "<button class=\"inline-flex items-center justify-center gap-2 whitespace-nowrap font-medium transition-colors f",
+    "<button class=\"inline-flex items-center justify-center gap-2 whitespace-nowrap font-medium transition-colors f",
+    "<button class=\"inline-flex items-center justify-center gap-2 whitespace-nowrap font-medium transition-colors f",
+    "<button class=\"inline-flex items-center justify-center gap-2 whitespace-nowrap font-medium transition-colors f",
+    "<button class=\"inline-flex items-center justify-center gap-2 whitespace-nowrap font-medium transition-colors f",
+    "<button class=\"inline-flex items-center justify-center gap-2 whitespace-nowrap font-medium transition-colors f",
+    "<button class=\"inline-flex items-center justify-center gap-2 whitespace-nowrap font-medium transition-colors f",
+    "<button class=\"inline-flex items-center justify-center gap-2 whitespace-nowrap font-medium transition-colors f",
+    "<button class=\"inline-flex items-center justify-center gap-2 whitespace-nowrap font-medium transition-colors f",
+    "<button class=\"inline-flex items-center justify-center gap-2 whitespace-nowrap font-medium transition-colors f"
+   ],
+   "fora": [],
+   "pequenos": [],
+   "larguras": [],
+   "pagina": 0
+  },
+  "mestre-celular": {
+   "semNome": [
+    "<button data-window-action=\"true\" class=\"grid place-items-center rounded-md hover:bg-white/10 text-white/40 ho",
+    "<button data-window-action=\"true\" class=\"grid place-items-center rounded-md hover:bg-red-500/20 text-white/40 ",
+    "<button type=\"button\" class=\"p-1 rounded-full transition-colors text-white/40 flex-shrink-0 hover:bg-white/10 ",
+    "<input class=\"w-full bg-transparent py-1 outline-none placeholder:text-white/20 tracking-tight transition-all ",
+    "<button type=\"button\" class=\"p-1 rounded-full transition-colors text-white/40 flex-shrink-0 hover:bg-white/10 ",
+    "<button type=\"button\" class=\"p-1 rounded-full transition-colors text-white/40 flex-shrink-0 hover:bg-white/10 ",
+    "<button type=\"button\" class=\"p-1 rounded-full transition-colors text-white/40 flex-shrink-0 hover:bg-white/10 ",
+    "<button type=\"button\" class=\"p-1 rounded-full transition-colors text-white/40 flex-shrink-0 hover:bg-white/10 ",
+    "<input class=\"w-full bg-transparent px-2 py-1 outline-none placeholder:text-white/20 tracking-tight transition",
+    "<button type=\"button\" class=\"p-1 rounded-full transition-colors text-white/40 flex-shrink-0 hover:bg-white/10 ",
+    "<button type=\"button\" class=\"p-1 rounded-full transition-colors text-white/40 flex-shrink-0 hover:bg-white/10 ",
+    "<input class=\"w-full bg-transparent px-2 py-1 outline-none placeholder:text-white/20 tracking-tight transition",
+    "<button type=\"button\" class=\"p-1 rounded-full transition-colors text-white/40 flex-shrink-0 hover:bg-white/10 ",
+    "<button type=\"button\" class=\"p-1 rounded-full transition-colors text-white/40 flex-shrink-0 hover:bg-white/10 ",
+    "<button type=\"button\" class=\"p-1 rounded-full transition-colors text-white/40 flex-shrink-0 hover:bg-white/10 ",
+    "<button type=\"button\" class=\"p-1 rounded-full transition-colors text-white/40 flex-shrink-0 hover:bg-white/10 ",
+    "<input class=\"w-full bg-transparent px-2 py-1 outline-none placeholder:text-white/20 tracking-tight transition",
+    "<button type=\"button\" class=\"p-1 rounded-full transition-colors text-white/40 flex-shrink-0 hover:bg-white/10 ",
+    "<button class=\"w-3 h-3 border border-white/30 rotate-45 transition-all rounded-sm cursor-pointer bg-transparen",
+    "<button class=\"w-3 h-3 border border-white/30 rotate-45 transition-all rounded-sm cursor-pointer bg-transparen",
+    "<button class=\"w-3 h-3 border border-white/30 rotate-45 transition-all rounded-sm cursor-pointer bg-transparen",
+    "<button class=\"w-3 h-3 border border-white/30 rotate-45 transition-all rounded-sm cursor-pointer bg-transparen",
+    "<button class=\"w-3 h-3 border border-white/30 rotate-45 transition-all rounded-sm cursor-pointer bg-transparen",
+    "<button class=\"w-3 h-3 border border-white/30 rotate-45 transition-all rounded-sm cursor-pointer bg-transparen",
+    "<button type=\"button\" class=\"p-1 rounded-full transition-colors text-white/40 flex-shrink-0 hover:bg-white/10 ",
+    "<input class=\"w-full bg-transparent px-2 py-1 outline-none placeholder:text-white/20 tracking-tight transition",
+    "<button type=\"button\" class=\"p-1 rounded-full transition-colors text-white/40 flex-shrink-0 hover:bg-white/10 ",
+    "<button type=\"button\" role=\"checkbox\" aria-checked=\"false\" class=\"relative rounded-full border border-white/20",
+    "<button type=\"button\" class=\"p-1 rounded-full transition-colors text-white/40 flex-shrink-0 hover:bg-white/10 ",
+    "<input class=\"w-full bg-transparent px-2 py-1 outline-none placeholder:text-white/20 tracking-tight transition",
+    "<button type=\"button\" class=\"p-1 rounded-full transition-colors text-white/40 flex-shrink-0 hover:bg-white/10 ",
+    "<button type=\"button\" role=\"checkbox\" aria-checked=\"false\" class=\"relative rounded-full border border-white/20",
+    "<button type=\"button\" class=\"p-1 rounded-full transition-colors text-white/40 flex-shrink-0 hover:bg-white/10 ",
+    "<input class=\"w-full bg-transparent px-2 py-1 outline-none placeholder:text-white/20 tracking-tight transition",
+    "<button type=\"button\" class=\"p-1 rounded-full transition-colors text-white/40 flex-shrink-0 hover:bg-white/10 ",
+    "<button type=\"button\" role=\"checkbox\" aria-checked=\"false\" class=\"relative rounded-full border border-white/20",
+    "<button type=\"button\" class=\"p-1 rounded-full transition-colors text-white/40 flex-shrink-0 hover:bg-white/10 ",
+    "<input class=\"w-full bg-transparent px-2 py-1 outline-none placeholder:text-white/20 tracking-tight transition",
+    "<button type=\"button\" class=\"p-1 rounded-full transition-colors text-white/40 flex-shrink-0 hover:bg-white/10 ",
+    "<button type=\"button\" role=\"checkbox\" aria-checked=\"false\" class=\"relative rounded-full border border-white/20",
+    "<button type=\"button\" class=\"p-1 rounded-full transition-colors text-white/40 flex-shrink-0 hover:bg-white/10 ",
+    "<input class=\"w-full bg-transparent px-2 py-1 outline-none placeholder:text-white/20 tracking-tight transition",
+    "<button type=\"button\" class=\"p-1 rounded-full transition-colors text-white/40 flex-shrink-0 hover:bg-white/10 ",
+    "<button type=\"button\" role=\"checkbox\" aria-checked=\"false\" class=\"relative rounded-full border border-white/20",
+    "<button type=\"button\" class=\"p-1 rounded-full transition-colors text-white/40 flex-shrink-0 hover:bg-white/10 ",
+    "<input class=\"w-full bg-transparent px-2 py-1 outline-none placeholder:text-white/20 tracking-tight transition",
+    "<button type=\"button\" class=\"p-1 rounded-full transition-colors text-white/40 flex-shrink-0 hover:bg-white/10 ",
+    "<button type=\"button\" role=\"checkbox\" aria-checked=\"false\" class=\"relative rounded-full border border-white/20",
+    "<button type=\"button\" class=\"text-red-400/30 hover:text-red-400 transition-colors flex-shrink-0 flex items-cen",
+    "<button class=\"inline-flex items-center justify-center gap-2 whitespace-nowrap font-medium transition-colors f",
+    "<button class=\"inline-flex items-center justify-center gap-2 whitespace-nowrap font-medium transition-colors f",
+    "<button class=\"inline-flex items-center justify-center gap-2 whitespace-nowrap font-medium transition-colors f",
+    "<button class=\"inline-flex items-center justify-center gap-2 whitespace-nowrap font-medium transition-colors f",
+    "<button class=\"inline-flex items-center justify-center gap-2 whitespace-nowrap font-medium transition-colors f",
+    "<button class=\"inline-flex items-center justify-center gap-2 whitespace-nowrap font-medium transition-colors f",
+    "<button class=\"inline-flex items-center justify-center gap-2 whitespace-nowrap font-medium transition-colors f",
+    "<button class=\"inline-flex items-center justify-center gap-2 whitespace-nowrap font-medium transition-colors f",
+    "<button class=\"inline-flex items-center justify-center gap-2 whitespace-nowrap font-medium transition-colors f",
+    "<button class=\"inline-flex items-center justify-center gap-2 whitespace-nowrap font-medium transition-colors f",
+    "<button class=\"inline-flex items-center justify-center gap-2 whitespace-nowrap font-medium transition-colors f",
+    "<button class=\"inline-flex items-center justify-center gap-2 whitespace-nowrap font-medium transition-colors f",
+    "<button class=\"inline-flex items-center justify-center gap-2 whitespace-nowrap font-medium transition-colors f",
+    "<button class=\"inline-flex items-center justify-center gap-2 whitespace-nowrap font-medium transition-colors f",
+    "<button class=\"inline-flex items-center justify-center gap-2 whitespace-nowrap font-medium transition-colors f",
+    "<button class=\"inline-flex items-center justify-center gap-2 whitespace-nowrap font-medium transition-colors f",
+    "<button class=\"inline-flex items-center justify-center gap-2 whitespace-nowrap font-medium transition-colors f",
+    "<button class=\"inline-flex items-center justify-center gap-2 whitespace-nowrap font-medium transition-colors f",
+    "<button class=\"inline-flex items-center justify-center gap-2 whitespace-nowrap font-medium transition-colors f",
+    "<button class=\"inline-flex items-center justify-center gap-2 whitespace-nowrap font-medium transition-colors f",
+    "<button class=\"inline-flex items-center justify-center gap-2 whitespace-nowrap font-medium transition-colors f",
+    "<button type=\"button\" class=\"p-1 rounded-full transition-colors text-white/40 flex-shrink-0 hover:bg-white/10 ",
+    "<input class=\"w-full bg-transparent px-2 py-1 outline-none placeholder:text-white/20 tracking-tight transition",
+    "<button type=\"button\" class=\"p-1 rounded-full transition-colors text-white/40 flex-shrink-0 hover:bg-white/10 ",
+    "<button type=\"button\" class=\"p-1 rounded-full transition-colors text-white/40 flex-shrink-0 hover:bg-white/10 ",
+    "<input class=\"w-full bg-transparent px-2 py-1 outline-none placeholder:text-white/20 tracking-tight transition",
+    "<button type=\"button\" class=\"p-1 rounded-full transition-colors text-white/40 flex-shrink-0 hover:bg-white/10 ",
+    "<button type=\"button\" class=\"p-1 rounded-full transition-colors text-white/40 flex-shrink-0 hover:bg-white/10 ",
+    "<input class=\"w-full bg-transparent px-2 py-1 outline-none placeholder:text-white/20 tracking-tight transition",
+    "<button type=\"button\" class=\"p-1 rounded-full transition-colors text-white/40 flex-shrink-0 hover:bg-white/10 ",
+    "<button type=\"button\" class=\"p-1 rounded-full transition-colors text-white/40 flex-shrink-0 hover:bg-white/10 ",
+    "<input class=\"w-full bg-transparent px-2 py-1 outline-none placeholder:text-white/20 tracking-tight transition",
+    "<button type=\"button\" class=\"p-1 rounded-full transition-colors text-white/40 flex-shrink-0 hover:bg-white/10 ",
+    "<button type=\"button\" class=\"p-1 rounded-full transition-colors text-white/40 flex-shrink-0 hover:bg-white/10 ",
+    "<input class=\"w-full bg-transparent px-2 py-1 outline-none placeholder:text-white/20 tracking-tight transition",
+    "<button type=\"button\" class=\"p-1 rounded-full transition-colors text-white/40 flex-shrink-0 hover:bg-white/10 ",
+    "<button class=\"inline-flex items-center justify-center gap-2 whitespace-nowrap font-medium transition-colors f",
+    "<button class=\"inline-flex items-center justify-center gap-2 whitespace-nowrap font-medium transition-colors f",
+    "<button class=\"inline-flex items-center justify-center gap-2 whitespace-nowrap font-medium transition-colors f",
+    "<button class=\"inline-flex items-center justify-center gap-2 whitespace-nowrap font-medium transition-colors f",
+    "<button class=\"inline-flex items-center justify-center gap-2 whitespace-nowrap font-medium transition-colors f",
+    "<button class=\"inline-flex items-center justify-center gap-2 whitespace-nowrap font-medium transition-colors f",
+    "<button class=\"inline-flex items-center justify-center gap-2 whitespace-nowrap font-medium transition-colors f",
+    "<button class=\"inline-flex items-center justify-center gap-2 whitespace-nowrap font-medium transition-colors f",
+    "<button class=\"inline-flex items-center justify-center gap-2 whitespace-nowrap font-medium transition-colors f",
+    "<button class=\"inline-flex items-center justify-center gap-2 whitespace-nowrap font-medium transition-colors f",
+    "<button class=\"inline-flex items-center justify-center gap-2 whitespace-nowrap font-medium transition-colors f",
+    "<button class=\"inline-flex items-center justify-center gap-2 whitespace-nowrap font-medium transition-colors f",
+    "<button class=\"inline-flex items-center justify-center gap-2 whitespace-nowrap font-medium transition-colors f",
+    "<button class=\"inline-flex items-center justify-center gap-2 whitespace-nowrap font-medium transition-colors f",
+    "<button class=\"inline-flex items-center justify-center gap-2 whitespace-nowrap font-medium transition-colors f",
+    "<button class=\"inline-flex items-center justify-center gap-2 whitespace-nowrap font-medium transition-colors f",
+    "<button class=\"inline-flex items-center justify-center gap-2 whitespace-nowrap font-medium transition-colors f",
+    "<button class=\"inline-flex items-center justify-center gap-2 whitespace-nowrap font-medium transition-colors f",
+    "<button class=\"inline-flex items-center justify-center gap-2 whitespace-nowrap font-medium transition-colors f",
+    "<button class=\"inline-flex items-center justify-center gap-2 whitespace-nowrap font-medium transition-colors f",
+    "<button class=\"inline-flex items-center justify-center gap-2 whitespace-nowrap font-medium transition-colors f"
+   ],
+   "fora": [
+    "Exaustão nível 6",
+    null
+   ],
+   "pequenos": [],
+   "larguras": [
+    "div 434 > 372"
+   ],
+   "pagina": 0
+  },
+  "jogador-celular": {
+   "semNome": [
+    "<button data-window-action=\"true\" class=\"grid place-items-center rounded-md hover:bg-white/10 text-white/40 ho",
+    "<button data-window-action=\"true\" class=\"grid place-items-center rounded-md hover:bg-red-500/20 text-white/40 ",
+    "<button type=\"button\" class=\"p-1 rounded-full transition-colors text-white/40 flex-shrink-0 hover:bg-white/10 ",
+    "<input class=\"w-full bg-transparent py-1 outline-none placeholder:text-white/20 tracking-tight transition-all ",
+    "<button type=\"button\" class=\"p-1 rounded-full transition-colors text-white/40 flex-shrink-0 hover:bg-white/10 ",
+    "<button type=\"button\" class=\"p-1 rounded-full transition-colors text-white/40 flex-shrink-0 hover:bg-white/10 ",
+    "<button type=\"button\" class=\"p-1 rounded-full transition-colors text-white/40 flex-shrink-0 hover:bg-white/10 ",
+    "<button type=\"button\" class=\"p-1 rounded-full transition-colors text-white/40 flex-shrink-0 hover:bg-white/10 ",
+    "<input class=\"w-full bg-transparent px-2 py-1 outline-none placeholder:text-white/20 tracking-tight transition",
+    "<button type=\"button\" class=\"p-1 rounded-full transition-colors text-white/40 flex-shrink-0 hover:bg-white/10 ",
+    "<button type=\"button\" class=\"p-1 rounded-full transition-colors text-white/40 flex-shrink-0 hover:bg-white/10 ",
+    "<input class=\"w-full bg-transparent px-2 py-1 outline-none placeholder:text-white/20 tracking-tight transition",
+    "<button type=\"button\" class=\"p-1 rounded-full transition-colors text-white/40 flex-shrink-0 hover:bg-white/10 ",
+    "<button type=\"button\" class=\"p-1 rounded-full transition-colors text-white/40 flex-shrink-0 hover:bg-white/10 ",
+    "<button type=\"button\" class=\"p-1 rounded-full transition-colors text-white/40 flex-shrink-0 hover:bg-white/10 ",
+    "<button type=\"button\" class=\"p-1 rounded-full transition-colors text-white/40 flex-shrink-0 hover:bg-white/10 ",
+    "<input class=\"w-full bg-transparent px-2 py-1 outline-none placeholder:text-white/20 tracking-tight transition",
+    "<button type=\"button\" class=\"p-1 rounded-full transition-colors text-white/40 flex-shrink-0 hover:bg-white/10 ",
+    "<button class=\"w-3 h-3 border border-white/30 rotate-45 transition-all rounded-sm cursor-pointer bg-transparen",
+    "<button class=\"w-3 h-3 border border-white/30 rotate-45 transition-all rounded-sm cursor-pointer bg-transparen",
+    "<button class=\"w-3 h-3 border border-white/30 rotate-45 transition-all rounded-sm cursor-pointer bg-transparen",
+    "<button class=\"w-3 h-3 border border-white/30 rotate-45 transition-all rounded-sm cursor-pointer bg-transparen",
+    "<button class=\"w-3 h-3 border border-white/30 rotate-45 transition-all rounded-sm cursor-pointer bg-transparen",
+    "<button class=\"w-3 h-3 border border-white/30 rotate-45 transition-all rounded-sm cursor-pointer bg-transparen",
+    "<button type=\"button\" class=\"p-1 rounded-full transition-colors text-white/40 flex-shrink-0 hover:bg-white/10 ",
+    "<input class=\"w-full bg-transparent px-2 py-1 outline-none placeholder:text-white/20 tracking-tight transition",
+    "<button type=\"button\" class=\"p-1 rounded-full transition-colors text-white/40 flex-shrink-0 hover:bg-white/10 ",
+    "<button type=\"button\" role=\"checkbox\" aria-checked=\"false\" class=\"relative rounded-full border border-white/20",
+    "<button type=\"button\" class=\"p-1 rounded-full transition-colors text-white/40 flex-shrink-0 hover:bg-white/10 ",
+    "<input class=\"w-full bg-transparent px-2 py-1 outline-none placeholder:text-white/20 tracking-tight transition",
+    "<button type=\"button\" class=\"p-1 rounded-full transition-colors text-white/40 flex-shrink-0 hover:bg-white/10 ",
+    "<button type=\"button\" role=\"checkbox\" aria-checked=\"false\" class=\"relative rounded-full border border-white/20",
+    "<button type=\"button\" class=\"p-1 rounded-full transition-colors text-white/40 flex-shrink-0 hover:bg-white/10 ",
+    "<input class=\"w-full bg-transparent px-2 py-1 outline-none placeholder:text-white/20 tracking-tight transition",
+    "<button type=\"button\" class=\"p-1 rounded-full transition-colors text-white/40 flex-shrink-0 hover:bg-white/10 ",
+    "<button type=\"button\" role=\"checkbox\" aria-checked=\"false\" class=\"relative rounded-full border border-white/20",
+    "<button type=\"button\" class=\"p-1 rounded-full transition-colors text-white/40 flex-shrink-0 hover:bg-white/10 ",
+    "<input class=\"w-full bg-transparent px-2 py-1 outline-none placeholder:text-white/20 tracking-tight transition",
+    "<button type=\"button\" class=\"p-1 rounded-full transition-colors text-white/40 flex-shrink-0 hover:bg-white/10 ",
+    "<button type=\"button\" role=\"checkbox\" aria-checked=\"false\" class=\"relative rounded-full border border-white/20",
+    "<button type=\"button\" class=\"p-1 rounded-full transition-colors text-white/40 flex-shrink-0 hover:bg-white/10 ",
+    "<input class=\"w-full bg-transparent px-2 py-1 outline-none placeholder:text-white/20 tracking-tight transition",
+    "<button type=\"button\" class=\"p-1 rounded-full transition-colors text-white/40 flex-shrink-0 hover:bg-white/10 ",
+    "<button type=\"button\" role=\"checkbox\" aria-checked=\"false\" class=\"relative rounded-full border border-white/20",
+    "<button type=\"button\" class=\"p-1 rounded-full transition-colors text-white/40 flex-shrink-0 hover:bg-white/10 ",
+    "<input class=\"w-full bg-transparent px-2 py-1 outline-none placeholder:text-white/20 tracking-tight transition",
+    "<button type=\"button\" class=\"p-1 rounded-full transition-colors text-white/40 flex-shrink-0 hover:bg-white/10 ",
+    "<button type=\"button\" role=\"checkbox\" aria-checked=\"false\" class=\"relative rounded-full border border-white/20",
+    "<button type=\"button\" class=\"text-red-400/30 hover:text-red-400 transition-colors flex-shrink-0 flex items-cen",
+    "<button class=\"inline-flex items-center justify-center gap-2 whitespace-nowrap font-medium transition-colors f",
+    "<button class=\"inline-flex items-center justify-center gap-2 whitespace-nowrap font-medium transition-colors f",
+    "<button class=\"inline-flex items-center justify-center gap-2 whitespace-nowrap font-medium transition-colors f",
+    "<button class=\"inline-flex items-center justify-center gap-2 whitespace-nowrap font-medium transition-colors f",
+    "<button class=\"inline-flex items-center justify-center gap-2 whitespace-nowrap font-medium transition-colors f",
+    "<button class=\"inline-flex items-center justify-center gap-2 whitespace-nowrap font-medium transition-colors f",
+    "<button class=\"inline-flex items-center justify-center gap-2 whitespace-nowrap font-medium transition-colors f",
+    "<button class=\"inline-flex items-center justify-center gap-2 whitespace-nowrap font-medium transition-colors f",
+    "<button class=\"inline-flex items-center justify-center gap-2 whitespace-nowrap font-medium transition-colors f",
+    "<button class=\"inline-flex items-center justify-center gap-2 whitespace-nowrap font-medium transition-colors f",
+    "<button class=\"inline-flex items-center justify-center gap-2 whitespace-nowrap font-medium transition-colors f",
+    "<button class=\"inline-flex items-center justify-center gap-2 whitespace-nowrap font-medium transition-colors f",
+    "<button class=\"inline-flex items-center justify-center gap-2 whitespace-nowrap font-medium transition-colors f",
+    "<button class=\"inline-flex items-center justify-center gap-2 whitespace-nowrap font-medium transition-colors f",
+    "<button class=\"inline-flex items-center justify-center gap-2 whitespace-nowrap font-medium transition-colors f",
+    "<button class=\"inline-flex items-center justify-center gap-2 whitespace-nowrap font-medium transition-colors f",
+    "<button class=\"inline-flex items-center justify-center gap-2 whitespace-nowrap font-medium transition-colors f",
+    "<button class=\"inline-flex items-center justify-center gap-2 whitespace-nowrap font-medium transition-colors f",
+    "<button class=\"inline-flex items-center justify-center gap-2 whitespace-nowrap font-medium transition-colors f",
+    "<button class=\"inline-flex items-center justify-center gap-2 whitespace-nowrap font-medium transition-colors f",
+    "<button class=\"inline-flex items-center justify-center gap-2 whitespace-nowrap font-medium transition-colors f",
+    "<button type=\"button\" class=\"p-1 rounded-full transition-colors text-white/40 flex-shrink-0 hover:bg-white/10 ",
+    "<input class=\"w-full bg-transparent px-2 py-1 outline-none placeholder:text-white/20 tracking-tight transition",
+    "<button type=\"button\" class=\"p-1 rounded-full transition-colors text-white/40 flex-shrink-0 hover:bg-white/10 ",
+    "<button type=\"button\" class=\"p-1 rounded-full transition-colors text-white/40 flex-shrink-0 hover:bg-white/10 ",
+    "<input class=\"w-full bg-transparent px-2 py-1 outline-none placeholder:text-white/20 tracking-tight transition",
+    "<button type=\"button\" class=\"p-1 rounded-full transition-colors text-white/40 flex-shrink-0 hover:bg-white/10 ",
+    "<button type=\"button\" class=\"p-1 rounded-full transition-colors text-white/40 flex-shrink-0 hover:bg-white/10 ",
+    "<input class=\"w-full bg-transparent px-2 py-1 outline-none placeholder:text-white/20 tracking-tight transition",
+    "<button type=\"button\" class=\"p-1 rounded-full transition-colors text-white/40 flex-shrink-0 hover:bg-white/10 ",
+    "<button type=\"button\" class=\"p-1 rounded-full transition-colors text-white/40 flex-shrink-0 hover:bg-white/10 ",
+    "<input class=\"w-full bg-transparent px-2 py-1 outline-none placeholder:text-white/20 tracking-tight transition",
+    "<button type=\"button\" class=\"p-1 rounded-full transition-colors text-white/40 flex-shrink-0 hover:bg-white/10 ",
+    "<button type=\"button\" class=\"p-1 rounded-full transition-colors text-white/40 flex-shrink-0 hover:bg-white/10 ",
+    "<input class=\"w-full bg-transparent px-2 py-1 outline-none placeholder:text-white/20 tracking-tight transition",
+    "<button type=\"button\" class=\"p-1 rounded-full transition-colors text-white/40 flex-shrink-0 hover:bg-white/10 ",
+    "<button class=\"inline-flex items-center justify-center gap-2 whitespace-nowrap font-medium transition-colors f",
+    "<button class=\"inline-flex items-center justify-center gap-2 whitespace-nowrap font-medium transition-colors f",
+    "<button class=\"inline-flex items-center justify-center gap-2 whitespace-nowrap font-medium transition-colors f",
+    "<button class=\"inline-flex items-center justify-center gap-2 whitespace-nowrap font-medium transition-colors f",
+    "<button class=\"inline-flex items-center justify-center gap-2 whitespace-nowrap font-medium transition-colors f",
+    "<button class=\"inline-flex items-center justify-center gap-2 whitespace-nowrap font-medium transition-colors f",
+    "<button class=\"inline-flex items-center justify-center gap-2 whitespace-nowrap font-medium transition-colors f",
+    "<button class=\"inline-flex items-center justify-center gap-2 whitespace-nowrap font-medium transition-colors f",
+    "<button class=\"inline-flex items-center justify-center gap-2 whitespace-nowrap font-medium transition-colors f",
+    "<button class=\"inline-flex items-center justify-center gap-2 whitespace-nowrap font-medium transition-colors f",
+    "<button class=\"inline-flex items-center justify-center gap-2 whitespace-nowrap font-medium transition-colors f",
+    "<button class=\"inline-flex items-center justify-center gap-2 whitespace-nowrap font-medium transition-colors f",
+    "<button class=\"inline-flex items-center justify-center gap-2 whitespace-nowrap font-medium transition-colors f",
+    "<button class=\"inline-flex items-center justify-center gap-2 whitespace-nowrap font-medium transition-colors f",
+    "<button class=\"inline-flex items-center justify-center gap-2 whitespace-nowrap font-medium transition-colors f",
+    "<button class=\"inline-flex items-center justify-center gap-2 whitespace-nowrap font-medium transition-colors f",
+    "<button class=\"inline-flex items-center justify-center gap-2 whitespace-nowrap font-medium transition-colors f",
+    "<button class=\"inline-flex items-center justify-center gap-2 whitespace-nowrap font-medium transition-colors f",
+    "<button class=\"inline-flex items-center justify-center gap-2 whitespace-nowrap font-medium transition-colors f",
+    "<button class=\"inline-flex items-center justify-center gap-2 whitespace-nowrap font-medium transition-colors f",
+    "<button class=\"inline-flex items-center justify-center gap-2 whitespace-nowrap font-medium transition-colors f"
+   ],
+   "fora": [
+    "Exaustão nível 6",
+    null
+   ],
+   "pequenos": [],
+   "larguras": [
+    "div 434 > 372"
+   ],
+   "pagina": 0
+  }
+ },
+ "Biblioteca": {
+  "mestre-desktop": {
+   "semNome": [
+    "<button data-window-action=\"true\" class=\"grid place-items-center rounded-md hover:bg-white/10 text-white/40 ho",
+    "<button data-window-action=\"true\" class=\"grid place-items-center rounded-md hover:bg-red-500/20 text-white/40 "
+   ],
+   "fora": [],
+   "pequenos": [],
+   "larguras": [],
+   "pagina": 0
+  },
+  "jogador-desktop": {
+   "semNome": [
+    "<button data-window-action=\"true\" class=\"grid place-items-center rounded-md hover:bg-white/10 text-white/40 ho",
+    "<button data-window-action=\"true\" class=\"grid place-items-center rounded-md hover:bg-red-500/20 text-white/40 "
+   ],
+   "fora": [],
+   "pequenos": [],
+   "larguras": [],
+   "pagina": 0
+  },
+  "mestre-celular": {
+   "semNome": [
+    "<button data-window-action=\"true\" class=\"grid place-items-center rounded-md hover:bg-white/10 text-white/40 ho",
+    "<button data-window-action=\"true\" class=\"grid place-items-center rounded-md hover:bg-red-500/20 text-white/40 "
+   ],
+   "fora": [],
+   "pequenos": [],
+   "larguras": [],
+   "pagina": 0
+  },
+  "jogador-celular": {
+   "semNome": [
+    "<button data-window-action=\"true\" class=\"grid place-items-center rounded-md hover:bg-white/10 text-white/40 ho",
+    "<button data-window-action=\"true\" class=\"grid place-items-center rounded-md hover:bg-red-500/20 text-white/40 "
+   ],
+   "fora": [],
+   "pequenos": [],
+   "larguras": [],
+   "pagina": 0
+  }
+ },
+ "Biblioteca IA": {
+  "mestre-desktop": {
+   "semNome": [
+    "<button data-window-action=\"true\" class=\"grid place-items-center rounded-md hover:bg-white/10 text-white/40 ho",
+    "<button data-window-action=\"true\" class=\"grid place-items-center rounded-md hover:bg-red-500/20 text-white/40 "
+   ],
+   "fora": [],
+   "pequenos": [],
+   "larguras": [],
+   "pagina": 0
+  },
+  "jogador-desktop": {
+   "falha": "locator.click: Timeout 9000ms exceeded."
+  },
+  "mestre-celular": {
+   "semNome": [
+    "<button data-window-action=\"true\" class=\"grid place-items-center rounded-md hover:bg-white/10 text-white/40 ho",
+    "<button data-window-action=\"true\" class=\"grid place-items-center rounded-md hover:bg-red-500/20 text-white/40 "
+   ],
+   "fora": [],
+   "pequenos": [],
+   "larguras": [],
+   "pagina": 0
+  },
+  "jogador-celular": {
+   "falha": "locator.tap: Timeout 9000ms exceeded."
+  }
+ },
+ "Gravação": {
+  "mestre-desktop": {
+   "semNome": [
+    "<button data-window-action=\"true\" class=\"grid place-items-center rounded-md hover:bg-white/10 text-white/40 ho",
+    "<button data-window-action=\"true\" class=\"grid place-items-center rounded-md hover:bg-red-500/20 text-white/40 "
+   ],
+   "fora": [],
+   "pequenos": [],
+   "larguras": [],
+   "pagina": 0
+  },
+  "jogador-desktop": {
+   "semNome": [
+    "<button data-window-action=\"true\" class=\"grid place-items-center rounded-md hover:bg-white/10 text-white/40 ho",
+    "<button data-window-action=\"true\" class=\"grid place-items-center rounded-md hover:bg-red-500/20 text-white/40 "
+   ],
+   "fora": [],
+   "pequenos": [],
+   "larguras": [],
+   "pagina": 0
+  },
+  "mestre-celular": {
+   "semNome": [
+    "<button data-window-action=\"true\" class=\"grid place-items-center rounded-md hover:bg-white/10 text-white/40 ho",
+    "<button data-window-action=\"true\" class=\"grid place-items-center rounded-md hover:bg-red-500/20 text-white/40 "
+   ],
+   "fora": [],
+   "pequenos": [],
+   "larguras": [],
+   "pagina": 0
+  },
+  "jogador-celular": {
+   "semNome": [
+    "<button data-window-action=\"true\" class=\"grid place-items-center rounded-md hover:bg-white/10 text-white/40 ho",
+    "<button data-window-action=\"true\" class=\"grid place-items-center rounded-md hover:bg-red-500/20 text-white/40 "
+   ],
+   "fora": [],
+   "pequenos": [],
+   "larguras": [],
+   "pagina": 0
+  }
+ },
+ "Sessões gravadas": {
+  "mestre-desktop": {
+   "semNome": [
+    "<button data-window-action=\"true\" class=\"grid place-items-center rounded-md hover:bg-white/10 text-white/40 ho",
+    "<button data-window-action=\"true\" class=\"grid place-items-center rounded-md hover:bg-red-500/20 text-white/40 ",
+    "<button data-window-action=\"true\" class=\"grid place-items-center rounded-md hover:bg-white/10 text-white/40 ho",
+    "<button data-window-action=\"true\" class=\"grid place-items-center rounded-md hover:bg-red-500/20 text-white/40 "
+   ],
+   "fora": [],
+   "pequenos": [],
+   "larguras": [],
+   "pagina": 0
+  },
+  "jogador-desktop": {
+   "semNome": [
+    "<button data-window-action=\"true\" class=\"grid place-items-center rounded-md hover:bg-white/10 text-white/40 ho",
+    "<button data-window-action=\"true\" class=\"grid place-items-center rounded-md hover:bg-red-500/20 text-white/40 ",
+    "<button data-window-action=\"true\" class=\"grid place-items-center rounded-md hover:bg-white/10 text-white/40 ho",
+    "<button data-window-action=\"true\" class=\"grid place-items-center rounded-md hover:bg-red-500/20 text-white/40 "
+   ],
+   "fora": [],
+   "pequenos": [],
+   "larguras": [],
+   "pagina": 0
+  },
+  "mestre-celular": {
+   "semNome": [
+    "<button data-window-action=\"true\" class=\"grid place-items-center rounded-md hover:bg-white/10 text-white/40 ho",
+    "<button data-window-action=\"true\" class=\"grid place-items-center rounded-md hover:bg-red-500/20 text-white/40 ",
+    "<button data-window-action=\"true\" class=\"grid place-items-center rounded-md hover:bg-white/10 text-white/40 ho",
+    "<button data-window-action=\"true\" class=\"grid place-items-center rounded-md hover:bg-red-500/20 text-white/40 "
+   ],
+   "fora": [],
+   "pequenos": [
+    "Abrir sessão 113×32",
+    "Abrir sessão 113×32"
+   ],
+   "larguras": [],
+   "pagina": 0
+  },
+  "jogador-celular": {
+   "semNome": [
+    "<button data-window-action=\"true\" class=\"grid place-items-center rounded-md hover:bg-white/10 text-white/40 ho",
+    "<button data-window-action=\"true\" class=\"grid place-items-center rounded-md hover:bg-red-500/20 text-white/40 ",
+    "<button data-window-action=\"true\" class=\"grid place-items-center rounded-md hover:bg-white/10 text-white/40 ho",
+    "<button data-window-action=\"true\" class=\"grid place-items-center rounded-md hover:bg-red-500/20 text-white/40 "
+   ],
+   "fora": [],
+   "pequenos": [
+    "Abrir sessão 113×32"
+   ],
+   "larguras": [],
+   "pagina": 0
+  }
+ },
+ "Histórico": {
+  "mestre-desktop": {
+   "semNome": [],
+   "fora": [],
+   "pequenos": [],
+   "larguras": [],
+   "pagina": 0
+  },
+  "jogador-desktop": {
+   "semNome": [],
+   "fora": [],
+   "pequenos": [],
+   "larguras": [],
+   "pagina": 0
+  },
+  "mestre-celular": {
+   "semNome": [],
+   "fora": [],
+   "pequenos": [],
+   "larguras": [],
+   "pagina": 0
+  },
+  "jogador-celular": {
+   "semNome": [],
+   "fora": [],
+   "pequenos": [],
+   "larguras": [],
+   "pagina": 0
+  }
+ },
+ "Preparação": {
+  "mestre-desktop": {
+   "semNome": [
+    "<button data-window-action=\"true\" class=\"grid place-items-center rounded-md hover:bg-white/10 text-white/40 ho",
+    "<button data-window-action=\"true\" class=\"grid place-items-center rounded-md hover:bg-red-500/20 text-white/40 "
+   ],
+   "fora": [],
+   "pequenos": [],
+   "larguras": [],
+   "pagina": 0
+  },
+  "mestre-celular": {
+   "semNome": [
+    "<button data-window-action=\"true\" class=\"grid place-items-center rounded-md hover:bg-white/10 text-white/40 ho",
+    "<button data-window-action=\"true\" class=\"grid place-items-center rounded-md hover:bg-red-500/20 text-white/40 "
+   ],
+   "fora": [],
+   "pequenos": [],
+   "larguras": [],
+   "pagina": 0
+  }
+ },
+ "Qualidade": {
+  "mestre-desktop": {
+   "semNome": [],
+   "fora": [],
+   "pequenos": [],
+   "larguras": [],
+   "pagina": 0
+  },
+  "jogador-desktop": {
+   "semNome": [],
+   "fora": [],
+   "pequenos": [],
+   "larguras": [],
+   "pagina": 0
+  },
+  "mestre-celular": {
+   "semNome": [],
+   "fora": [],
+   "pequenos": [],
+   "larguras": [],
+   "pagina": 0
+  },
+  "jogador-celular": {
+   "semNome": [],
+   "fora": [],
+   "pequenos": [],
+   "larguras": [],
+   "pagina": 0
+  }
+ },
+ "Participantes": {
+  "mestre-desktop": {
+   "falha": "locator.click: Timeout 9000ms exceeded."
+  },
+  "jogador-desktop": {
+   "falha": "locator.click: Timeout 9000ms exceeded."
+  },
+  "mestre-celular": {
+   "semNome": [],
+   "fora": [],
+   "pequenos": [],
+   "larguras": [],
+   "pagina": 0
+  },
+  "jogador-celular": {
+   "semNome": [],
+   "fora": [],
+   "pequenos": [],
+   "larguras": [],
+   "pagina": 0
+  }
+ },
+ "Medir": {
+  "mestre-desktop": {
+   "semNome": [],
+   "fora": [],
+   "pequenos": [],
+   "larguras": [],
+   "pagina": 0
+  },
+  "jogador-desktop": {
+   "semNome": [],
+   "fora": [],
+   "pequenos": [],
+   "larguras": [],
+   "pagina": 0
+  },
+  "mestre-celular": {
+   "semNome": [],
+   "fora": [],
+   "pequenos": [],
+   "larguras": [],
+   "pagina": 0
+  },
+  "jogador-celular": {
+   "semNome": [],
+   "fora": [],
+   "pequenos": [],
+   "larguras": [],
+   "pagina": 0
+  }
+ },
+ "Desenhar": {
+  "mestre-desktop": {
+   "semNome": [],
+   "fora": [],
+   "pequenos": [],
+   "larguras": [],
+   "pagina": 0
+  },
+  "jogador-desktop": {
+   "semNome": [],
+   "fora": [],
+   "pequenos": [],
+   "larguras": [],
+   "pagina": 0
+  },
+  "mestre-celular": {
+   "semNome": [],
+   "fora": [],
+   "pequenos": [],
+   "larguras": [],
+   "pagina": 0
+  },
+  "jogador-celular": {
+   "semNome": [],
+   "fora": [],
+   "pequenos": [],
+   "larguras": [],
+   "pagina": 0
+  }
+ },
+ "Texto": {
+  "mestre-desktop": {
+   "semNome": [],
+   "fora": [],
+   "pequenos": [],
+   "larguras": [],
+   "pagina": 0
+  },
+  "jogador-desktop": {
+   "semNome": [],
+   "fora": [],
+   "pequenos": [],
+   "larguras": [],
+   "pagina": 0
+  },
+  "mestre-celular": {
+   "semNome": [],
+   "fora": [],
+   "pequenos": [],
+   "larguras": [],
+   "pagina": 0
+  },
+  "jogador-celular": {
+   "semNome": [],
+   "fora": [],
+   "pequenos": [],
+   "larguras": [],
+   "pagina": 0
+  }
+ },
+ "Edição de desenhos": {
+  "mestre-desktop": {
+   "semNome": [],
+   "fora": [],
+   "pequenos": [],
+   "larguras": [],
+   "pagina": 0
+  },
+  "jogador-desktop": {
+   "semNome": [],
+   "fora": [],
+   "pequenos": [],
+   "larguras": [],
+   "pagina": 0
+  },
+  "mestre-celular": {
+   "falha": "locator.tap: Timeout 9000ms exceeded."
+  },
+  "jogador-celular": {
+   "falha": "locator.tap: Timeout 9000ms exceeded."
+  }
+ },
+ "Iluminação": {
+  "mestre-desktop": {
+   "semNome": [],
+   "fora": [],
+   "pequenos": [],
+   "larguras": [],
+   "pagina": 0
+  },
+  "mestre-celular": {
+   "semNome": [],
+   "fora": [],
+   "pequenos": [],
+   "larguras": [],
+   "pagina": 0
+  }
+ },
+ "Névoa": {
+  "mestre-desktop": {
+   "falha": "locator.click: Timeout 9000ms exceeded."
+  },
+  "mestre-celular": {
+   "falha": "locator.tap: Timeout 9000ms exceeded."
+  }
+ },
+ "Paredes": {
+  "mestre-desktop": {
+   "semNome": [],
+   "fora": [],
+   "pequenos": [],
+   "larguras": [],
+   "pagina": 0
+  },
+  "mestre-celular": {
+   "semNome": [],
+   "fora": [],
+   "pequenos": [],
+   "larguras": [],
+   "pagina": 0
+  }
+ },
+ "Camadas": {
+  "mestre-desktop": {
+   "semNome": [
+    "<button data-window-action=\"true\" class=\"grid place-items-center rounded-md hover:bg-white/10 text-white/40 ho",
+    "<button data-window-action=\"true\" class=\"grid place-items-center rounded-md hover:bg-red-500/20 text-white/40 "
+   ],
+   "fora": [],
+   "pequenos": [],
+   "larguras": [],
+   "pagina": 0
+  },
+  "jogador-desktop": {
+   "semNome": [
+    "<button data-window-action=\"true\" class=\"grid place-items-center rounded-md hover:bg-white/10 text-white/40 ho",
+    "<button data-window-action=\"true\" class=\"grid place-items-center rounded-md hover:bg-red-500/20 text-white/40 "
+   ],
+   "fora": [],
+   "pequenos": [],
+   "larguras": [],
+   "pagina": 0
+  },
+  "mestre-celular": {
+   "semNome": [
+    "<button data-window-action=\"true\" class=\"grid place-items-center rounded-md hover:bg-white/10 text-white/40 ho",
+    "<button data-window-action=\"true\" class=\"grid place-items-center rounded-md hover:bg-red-500/20 text-white/40 "
+   ],
+   "fora": [],
+   "pequenos": [],
+   "larguras": [],
+   "pagina": 0
+  },
+  "jogador-celular": {
+   "semNome": [
+    "<button data-window-action=\"true\" class=\"grid place-items-center rounded-md hover:bg-white/10 text-white/40 ho",
+    "<button data-window-action=\"true\" class=\"grid place-items-center rounded-md hover:bg-red-500/20 text-white/40 "
+   ],
+   "fora": [],
+   "pequenos": [],
+   "larguras": [],
+   "pagina": 0
+  }
+ },
+ "Biblioteca de tokens": {
+  "mestre-desktop": {
+   "semNome": [
+    "<button data-window-action=\"true\" class=\"grid place-items-center rounded-md hover:bg-white/10 text-white/40 ho",
+    "<button data-window-action=\"true\" class=\"grid place-items-center rounded-md hover:bg-red-500/20 text-white/40 "
+   ],
+   "fora": [],
+   "pequenos": [],
+   "larguras": [],
+   "pagina": 0
+  },
+  "mestre-celular": {
+   "semNome": [
+    "<button data-window-action=\"true\" class=\"grid place-items-center rounded-md hover:bg-white/10 text-white/40 ho",
+    "<button data-window-action=\"true\" class=\"grid place-items-center rounded-md hover:bg-red-500/20 text-white/40 "
+   ],
+   "fora": [],
+   "pequenos": [],
+   "larguras": [],
+   "pagina": 0
+  }
+ },
+ "Dados": {
+  "mestre-desktop": {
+   "falha": "locator.click: Timeout 9000ms exceeded."
+  },
+  "jogador-desktop": {
+   "falha": "locator.click: Timeout 9000ms exceeded."
+  },
+  "mestre-celular": {
+   "semNome": [],
+   "fora": [],
+   "pequenos": [],
+   "larguras": [],
+   "pagina": 0
+  },
+  "jogador-celular": {
+   "semNome": [],
+   "fora": [],
+   "pequenos": [],
+   "larguras": [],
+   "pagina": 0
+  }
+ },
+ "Chamada": {
+  "mestre-desktop": {
+   "semNome": [
+    "<button data-window-action=\"true\" class=\"grid place-items-center rounded-md hover:bg-white/10 text-white/40 ho",
+    "<button data-window-action=\"true\" class=\"grid place-items-center rounded-md hover:bg-red-500/20 text-white/40 "
+   ],
+   "fora": [],
+   "pequenos": [],
+   "larguras": [],
+   "pagina": 0
+  },
+  "jogador-desktop": {
+   "semNome": [
+    "<button data-window-action=\"true\" class=\"grid place-items-center rounded-md hover:bg-white/10 text-white/40 ho",
+    "<button data-window-action=\"true\" class=\"grid place-items-center rounded-md hover:bg-red-500/20 text-white/40 "
+   ],
+   "fora": [],
+   "pequenos": [],
+   "larguras": [],
+   "pagina": 0
+  },
+  "mestre-celular": {
+   "semNome": [
+    "<button data-window-action=\"true\" class=\"grid place-items-center rounded-md hover:bg-white/10 text-white/40 ho",
+    "<button data-window-action=\"true\" class=\"grid place-items-center rounded-md hover:bg-red-500/20 text-white/40 "
+   ],
+   "fora": [],
+   "pequenos": [],
+   "larguras": [],
+   "pagina": 0
+  },
+  "jogador-celular": {
+   "semNome": [
+    "<button data-window-action=\"true\" class=\"grid place-items-center rounded-md hover:bg-white/10 text-white/40 ho",
+    "<button data-window-action=\"true\" class=\"grid place-items-center rounded-md hover:bg-red-500/20 text-white/40 "
+   ],
+   "fora": [],
+   "pequenos": [],
+   "larguras": [],
+   "pagina": 0
+  }
+ }
+}

@@ -5,6 +5,7 @@ import { PreparationWindow } from "../table/PreparationWindow"
 import { base, readMedia, useMediaEvent } from "../../hooks/useCampaignMedia"
 import type { Campaign } from "../../types"
 import type { Material, Presentation } from "../../media/schema"
+import { WindowError, WindowSkeleton } from "../window"
 import { PdfViewer } from "./PdfViewer"
 export function MediaViewer({ campaign, item, close }: { campaign: Campaign; item: Material | Presentation; close: () => void }) {
     const share = item.shareId,
@@ -69,20 +70,33 @@ export function MediaViewer({ campaign, item, close }: { campaign: Campaign; ite
     }, [item, root])
     return (
         <PreparationWindow editor title={current?.name ?? "Material"} close={close}>
-            <div className="h-full space-y-3 overflow-auto p-4">
-                {share && <p>Compartilhado pelo mestre</p>}
-                <div className="flex gap-2">
-                    <Button onClick={() => set(Math.max(25, zoom - 25))}>−</Button>
-                    <Button onClick={() => set(100)}>Ajustar à janela</Button>
-                    <Button onClick={() => set(Math.min(400, zoom + 25))}>+</Button>
+            <div className="flex h-full flex-col gap-3 text-sm">
+                <div className="flex shrink-0 flex-wrap items-center gap-2">
+                    {share && <p className="mr-auto text-xs text-muted-foreground">Compartilhado pelo mestre</p>}
+                    <div role="group" aria-label="Zoom" className="ml-auto flex items-center gap-1">
+                        <Button type="button" size="sm" variant="outline" aria-label="Diminuir zoom" disabled={zoom <= 25} onClick={() => set(Math.max(25, zoom - 25))}>
+                            −
+                        </Button>
+                        <span aria-live="polite" className="w-12 text-center text-xs tabular-nums">
+                            {zoom}%
+                        </span>
+                        <Button type="button" size="sm" variant="outline" aria-label="Aumentar zoom" disabled={zoom >= 400} onClick={() => set(Math.min(400, zoom + 25))}>
+                            +
+                        </Button>
+                        <Button type="button" size="sm" variant="ghost" onClick={() => set(100)}>
+                            Ajustar à janela
+                        </Button>
+                    </div>
                 </div>
-                {current ? (
-                    <Content key={current.id} url={`${root}/${current.id}/file`} mime={current.mime} zoom={zoom} />
-                ) : error ? (
-                    <p role="alert">Exibição suspensa. Aguardando confirmação de acesso…</p>
-                ) : (
-                    "Carregando…"
-                )}
+                <div className="min-h-0 flex-1 overflow-auto rounded-xl border border-white/10 bg-black/20">
+                    {current ? (
+                        <Content key={current.id} url={`${root}/${current.id}/file`} mime={current.mime} zoom={zoom} />
+                    ) : error ? (
+                        <WindowError>Exibição suspensa. Aguardando confirmação de acesso…</WindowError>
+                    ) : (
+                        <WindowSkeleton label="Carregando material…" rows={1} className="h-64" />
+                    )}
+                </div>
             </div>
         </PreparationWindow>
     )
@@ -108,11 +122,11 @@ function Content({ url, mime, zoom }: { url: string; mime: string; zoom: number 
             if (local) URL.revokeObjectURL(local)
         }
     }, [url, mime])
-    if (error) return <p role="alert">Falha ao abrir. Feche e tente novamente.</p>
-    if (data === undefined) return <p>Carregando…</p>
+    if (error) return <WindowError>Falha ao abrir. Feche e tente novamente.</WindowError>
+    if (data === undefined) return <WindowSkeleton label="Carregando material…" rows={1} className="h-64" />
     if (data instanceof Blob) return <PdfViewer blob={data} zoom={zoom} />
     return mime === "text/plain" ? (
-        <pre className="whitespace-pre-wrap break-words" style={{ fontSize: zoom + "%" }}>
+        <pre className="whitespace-pre-wrap break-words p-3" style={{ fontSize: zoom + "%" }}>
             {data}
         </pre>
     ) : (

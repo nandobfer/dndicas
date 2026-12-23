@@ -1,3 +1,4 @@
+import { AnimatePresence } from "framer-motion"
 import { useTableEditor } from "../../hooks/useTableEditor"
 import { BrickWall } from "lucide-react"
 import { useLayoutEffect } from "react"
@@ -121,6 +122,9 @@ function Session({
         [preview, show] = useState<string>(),
         [confirm, ask] = useState<Command>(),
         [mini, minimize] = useState(false),
+        // Raiz do palco: recebe `--toolbar-space` da barra, então é onde os painéis dela abrem.
+        [panels, hostPanels] = useState<HTMLDivElement | null>(null),
+        [lighting, light] = useState<"vision" | "fog">(),
         [drawingConfirm, setDrawingConfirm] = useState<
             { kind: "delete"; item: Drawing } | { kind: "clear-own"; revision: number } | { kind: "clear-all"; revision: number } | null
         >(null),
@@ -437,13 +441,18 @@ function Session({
               : selected.length > 1
                 ? `${selected.length} selecionados`
                 : t?.name
+    const showLighting = (which: "vision" | "fog") => (open: boolean) =>
+        light((now) => (open ? which : now === which ? undefined : now))
     const wallButton = owner && data?.barriers?.graph && (
         <>
-            {room && control && !editingWalls && <FogTools key={tools.mode} room={room} control={control} map={map} board={data} onDraft={tools.setTouchDraft} />}
+            {room && control && <FogTools mode={tools.mode} available={!editingWalls} host={panels} open={lighting === "fog"} show={showLighting("fog")} room={room} control={control} map={map} board={data} onDraft={tools.setTouchDraft} />}
             <VisionTools
+                host={panels}
+                open={lighting === "vision"}
+                show={showLighting("vision")}
                 board={data}
                 campaign={campaign}
-                save={(ambient) => barriers.mutate({ action: "ambient", stamp: data.barriers!.stamp, ambient })}
+                save={(ambient) => barriers.mutateAsync({ action: "ambient", stamp: data.barriers!.stamp, ambient })}
                 inspect={(id) => {
                     select([id])
                     open("inspect")
@@ -504,9 +513,11 @@ function Session({
         notices.push(error ? "Tokens indisponíveis. Reconectando…" : "Sincronização lenta. Aguardando atualização.")
     return (
         <div
+            ref={hostPanels}
             className="relative flex min-h-48 min-w-0 flex-1"
             onClick={(e) => {
-                if (!draft && e.target instanceof Element && e.target.closest('section[aria-label^="Opções"] button')) table.focus()
+                // Só com mouse ou toque (`detail` conta os cliques): pelo teclado, o foco continua no painel.
+                if (!draft && e.detail && e.target instanceof Element && e.target.closest("[data-returns-focus] button")) table.focus()
             }}
             onDragOver={(e) => {
                 if (owner) e.preventDefault()
@@ -601,7 +612,7 @@ function Session({
             )}
             {control && data?.barriers && (
                 <BarrierTools
-                    key={`${map.id}:${editingWalls}`}
+                    key={map.id}
                     control={control}
                     grid={map.grid}
                     view={preparation ? { ...data.barriers, pending: preparation.pending } : data.barriers}
@@ -665,90 +676,99 @@ function Session({
                         undo={table.common[4].run}
                         redo={table.common[5].run}
                     />
-                    {tools.mode === "measure" && (
-                        <MeasurementOptions
-                            snap={snap}
-                            options={tools.options}
-                            grid={map.grid}
-                            onChange={tools.setOptions}
-                            pinned={tools.pinned}
-                            onPin={tools.setPinned}
-                        />
-                    )}
-                    {(tools.mode === "draw" || tools.mode === "text" || tools.mode === "note") && (
-                        <DrawingOptions
-                            snap={snap}
-                            mode={tools.mode}
-                            drawKind={tools.drawKind}
-                            style={tools.style}
-                            onKind={(kind: DrawKind) => tools.setDrawKind(kind)}
-                            onChange={tools.setStyle}
-                        />
-                    )}
-                    {tools.mode === "edit" && (
-                        <DrawingInspector
-                            items={drawings.items}
-                            selectedId={tools.selectedDrawingId}
-                            members={campaign.members}
-                            memberId={campaign.me.id}
-                            owner={owner}
-                            disabled={blocked || moving}
-                            onSelect={tools.setSelectedDrawingId}
-                            onEdit={(item: Drawing, shape: Shape) =>
-                                drawings.commit({
-                                    action: "edit",
-                                    id: item.id,
-                                    revision: item.revision,
-                                    shape,
-                                })
-                            }
-                            onEditText={(item: Drawing) =>
-                                setEditor({
-                                    kind: item.shape.kind === "note" ? "note" : "text",
-                                    at: item.shape.points[0],
-                                    editing: item,
-                                    initial: item.shape.text,
-                                })
-                            }
-                            onDelete={(item: Drawing) => setDrawingConfirm({ kind: "delete", item })}
-                            onClearOwn={() =>
-                                setDrawingConfirm({
-                                    kind: "clear-own",
-                                    revision: drawings.revision,
-                                })
-                            }
-                            onClearAll={() =>
-                                setDrawingConfirm({
-                                    kind: "clear-all",
-                                    revision: drawings.revision,
-                                })
-                            }
-                        />
-                    )}
-                    {editor && (
-                        <AnnotationEditor
-                            editor={editor}
-                            saving={drawings.blocked}
-                            onCancel={() => {
-                                setEditor(null)
-                                table.focus()
-                            }}
-                            onSave={(text) => {
-                                if (editor.editing) {
+                    <AnimatePresence>
+                        {tools.mode === "measure" && (
+                            <MeasurementOptions
+                                key="measure"
+                                snap={snap}
+                                options={tools.options}
+                                grid={map.grid}
+                                onChange={tools.setOptions}
+                                pinned={tools.pinned}
+                                onPin={tools.setPinned}
+                            />
+                        )}
+                        {(tools.mode === "draw" || tools.mode === "text" || tools.mode === "note") && (
+                            <DrawingOptions
+                                key="draw"
+                                snap={snap}
+                                mode={tools.mode}
+                                drawKind={tools.drawKind}
+                                style={tools.style}
+                                onKind={(kind: DrawKind) => tools.setDrawKind(kind)}
+                                onChange={tools.setStyle}
+                            />
+                        )}
+                        {tools.mode === "edit" && (
+                            <DrawingInspector
+                                key="edit"
+                                items={drawings.items}
+                                selectedId={tools.selectedDrawingId}
+                                members={campaign.members}
+                                memberId={campaign.me.id}
+                                owner={owner}
+                                disabled={blocked || moving}
+                                unit={map.grid.unit}
+                                onSelect={tools.setSelectedDrawingId}
+                                onEdit={(item: Drawing, shape: Shape) =>
                                     drawings.commit({
                                         action: "edit",
-                                        id: editor.editing.id,
-                                        revision: editor.editing.revision,
-                                        shape: { ...editor.editing.shape, text },
+                                        id: item.id,
+                                        revision: item.revision,
+                                        shape,
                                     })
-                                } else {
-                                    const shape = newShape(editor.kind, [editor.at], tools.style, text)
-                                    if (shape) drawings.commit({ action: "create", shape })
                                 }
-                                setEditor(null)
-                            }}
-                        />
-                    )}
+                                onEditText={(item: Drawing) =>
+                                    setEditor({
+                                        kind: item.shape.kind === "note" ? "note" : "text",
+                                        at: item.shape.points[0],
+                                        editing: item,
+                                        initial: item.shape.text,
+                                    })
+                                }
+                                onDelete={(item: Drawing) => setDrawingConfirm({ kind: "delete", item })}
+                                onClearOwn={() =>
+                                    setDrawingConfirm({
+                                        kind: "clear-own",
+                                        revision: drawings.revision,
+                                    })
+                                }
+                                onClearAll={() =>
+                                    setDrawingConfirm({
+                                        kind: "clear-all",
+                                        revision: drawings.revision,
+                                    })
+                                }
+                            />
+                        )}
+                    </AnimatePresence>
+                    <AnimatePresence>
+                        {editor && (
+                            <AnnotationEditor
+                                key={`${editor.kind}:${editor.at.x}:${editor.at.y}`}
+                                editor={editor}
+                                saving={drawings.blocked}
+                                onCancel={() => {
+                                    setEditor(null)
+                                    table.focus()
+                                }}
+                                onSave={(text) => {
+                                    if (editor.editing) {
+                                        drawings.commit({
+                                            action: "edit",
+                                            id: editor.editing.id,
+                                            revision: editor.editing.revision,
+                                            shape: { ...editor.editing.shape, text },
+                                        })
+                                    } else {
+                                        const shape = newShape(editor.kind, [editor.at], tools.style, text)
+                                        if (shape) drawings.commit({ action: "create", shape })
+                                    }
+                                    setEditor(null)
+                                }}
+                            />
+                        )}
+                    </AnimatePresence>
                     {drawings.failed && (
                         <div role="alert" className="absolute bottom-[calc(var(--table-mode,0px)_+_3rem)] left-2 z-30 rounded-lg bg-slate-950 p-2 text-white">
                             Alteração não confirmada.
