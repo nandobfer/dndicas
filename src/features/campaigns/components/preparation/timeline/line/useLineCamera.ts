@@ -18,15 +18,27 @@ export interface LineCamera {
     frame: LineFrame
     /** Último item aberto: um item criado agora ainda não tem lugar anterior para a câmera seguir. */
     focus: string | null
+    /** Onde o mestre deixou a linha antes de abrir o painel, com a tela de então: fechar volta aqui. Navegar o troca. */
+    home: { view: LineViewport; frame: LineFrame } | null
 }
 type Change = (camera: LineCamera) => LineViewport
+
+const same = (a: LineViewport, b: LineViewport, room = 1) => Math.abs(a.x - b.x) < room && Math.abs(a.y - b.y) < room && a.scale === b.scale
+/** Um arraste lento anda menos de um pixel por vez, e ainda é o mestre navegando. */
+const STILL = 1e-3
+const resized = (before: LineFrame, after: LineFrame) => before.width !== after.width || before.height !== after.height
 
 function adjust(camera: LineCamera, line: CampaignLine, frame: LineFrame, selected: string | null, cursor: string | null): LineCamera {
     const { frame: old } = camera
     let { view } = camera
-    if (camera.line !== line) view = followLine(view, camera.line, line, old, [selected, camera.focus, cursor])
-    if (old.width !== frame.width || old.height !== frame.height) view = resizeLine(view, old, frame, lineExtent(line))
-    return { view, line, frame, focus: selected ?? camera.focus }
+    let home = camera.home ?? (selected ? { view, frame: old } : null)
+    if (camera.line !== line) {
+        const focus = [selected, camera.focus, cursor]
+        view = followLine(view, camera.line, line, old, focus)
+        home = home && { ...home, view: followLine(home.view, camera.line, line, home.frame, focus) }
+    }
+    if (resized(old, frame)) view = resizeLine(view, old, frame, lineExtent(line))
+    return { view, line, frame, focus: selected ?? camera.focus, home }
 }
 
 /**
@@ -38,11 +50,11 @@ export function useLineCamera({ line, size, right, selected, cursor, memory, mem
     const [camera, setCamera] = useState<LineCamera | null>(null)
     let now = camera
     if (size) {
-        const same = now && now.line === line && now.frame.width === size.width && now.frame.height === size.height && now.frame.right === right && (!selected || now.focus === selected)
-        if (!same) {
+        const current = now && now.line === line && now.frame.width === size.width && now.frame.height === size.height && now.frame.right === right && (!selected || (now.focus === selected && now.home))
+        if (!current) {
             const frame = { ...size, right }
             const before = now ?? memory.get(memoryKey)
-            now = before ? adjust(before, line, frame, selected, cursor) : { view: fitLine(lineExtent(line), frame), line, frame, focus: selected }
+            now = before ? adjust(before, line, frame, selected, cursor) : { view: fitLine(lineExtent(line), frame), line, frame, focus: selected, home: null }
             setCamera(now)
         }
     }
@@ -55,18 +67,23 @@ export function useLineCamera({ line, size, right, selected, cursor, memory, mem
     const running = useRef(0)
     const stop = useCallback(() => cancelAnimationFrame(running.current), [])
     useEffect(() => stop, [stop, line, size])
+    /** O item aberto que a câmera mantém à vista, até o mestre navegar. */
+    const holding = useRef<string | null>(null)
+    /** `own`: a câmera se ajusta sozinha. Senão é o mestre navegando, e o trecho de antes do painel deixa de valer. */
     const move = useCallback(
-        (change: Change, duration = 0) => {
+        (change: Change, duration = 0, own = false) => {
             stop()
             const start = live.current
             if (!start) return
-            if (!duration || still) return setCamera((before) => before && { ...before, view: change(before) })
             const [from, to] = [start.view, change(start)]
+            if (!own && !same(from, to, STILL)) holding.current = null
+            const put = (before: LineCamera, view: LineViewport): LineCamera => ({ ...before, view, home: own || same(before.view, view, STILL) ? before.home : null })
+            if (!duration || still) return setCamera((before) => before && put(before, change(before)))
             let began: number | null = null
             const step = (time: number) => {
                 began ??= time
                 const progress = (time - began) / duration
-                setCamera((before) => before && { ...before, view: tweenLine(from, to, progress) })
+                setCamera((before) => before && put(before, tweenLine(from, to, progress)))
                 if (progress < 1) running.current = requestAnimationFrame(step)
             }
             running.current = requestAnimationFrame(step)
@@ -93,25 +110,36 @@ export function useLineCamera({ line, size, right, selected, cursor, memory, mem
         return frameLine(Math.min(...columns), Math.max(...columns), (Math.min(...rows) + Math.max(...rows)) / 2, lineExtent(line), frame)
     }, FOCUS_MS), [move])
 
-    const shifted = useRef<{ from: LineViewport; to: LineViewport } | null>(null)
+    const settle = useCallback(
+        (id: string | null) => {
+            const at = live.current
+            if (!at) return
+            const extent = lineExtent(at.line)
+            const place = linePlace(at.line, id)
+            let to = at.view
+            if (place) to = revealLine(at.view, place, extent, at.frame, COVERED)
+            else if (!id) {
+                // Sem o painel as margens são outras: a linha volta a elas mesmo que não haja o que desfazer.
+                const { view, frame } = at.home ?? at
+                to = clampLine(resized(frame, at.frame) ? resizeLine(view, frame, at.frame, extent) : view, extent, at.frame)
+            }
+            if (!same(to, at.view)) move(() => to, REVEAL_MS, true)
+        },
+        [move],
+    )
     const ready = now !== null
     useEffect(() => {
-        const at = live.current
-        if (!ready || !at) return
-        const same = (a: LineViewport, b: LineViewport) => Math.abs(a.x - b.x) < 1 && Math.abs(a.y - b.y) < 1 && a.scale === b.scale
-        const known = shifted.current && same(shifted.current.to, at.view) ? shifted.current : null
-        shifted.current = null
-        if (!selected) {
-            // Sem o painel as margens são outras: a linha volta a elas mesmo que não haja o que desfazer.
-            const to = clampLine((known ?? { from: at.view }).from, lineExtent(at.line), at.frame)
-            if (!same(to, at.view)) move(() => to, REVEAL_MS)
-            return
-        }
-        const place = linePlace(at.line, selected)
-        const to = place ? revealLine(at.view, place, lineExtent(at.line), at.frame, COVERED) : at.view
-        if (to !== at.view) move(() => to, REVEAL_MS)
-        if (known || to !== at.view) shifted.current = { from: known?.from ?? at.view, to }
-    }, [ready, selected, right, move])
+        holding.current = selected
+        if (ready) settle(selected)
+    }, [ready, selected, right, settle])
+    // Em tela estreita o painel muda a altura da linha, e a medida nova só chega depois de ele abrir ou fechar.
+    useEffect(() => {
+        if (!selected || holding.current === selected) settle(selected)
+    }, [size, selected, settle])
+    // Uma resposta do servidor interrompe a volta ao trecho: ela recomeça no plano novo.
+    useEffect(() => {
+        if (!selected) settle(null)
+    }, [line, selected, settle])
 
     return { camera: now, pan, zoom, fit, reveal, center, frameItems, stop }
 }

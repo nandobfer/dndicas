@@ -23,6 +23,7 @@ Cenários: uma campanha de 20 itens (três rotas, reencontro no castelo, marco c
 | Ponte, floresta e caverna, cada uma em um capítulo | Três rotas independentes; só ponte e floresta chegam ao castelo |
 | Tab depois de arrastar para longe do Agora | Entra em um ponto à vista, com a prévia, sem mover a câmera |
 | Abrir e fechar o detalhe com deslocamento só vertical | Volta ao mesmo trecho |
+| O mesmo em tela estreita, onde o painel tira altura da linha | O ponto aberto fica à vista e fechar volta ao mesmo trecho, em 390, 520 e 768 px, com e sem movimento reduzido, também fechando no meio da animação |
 | Prévia de sessão com cinco cenas | As cenas aparecem ligadas na ordem |
 
 Tempo de quadro com 600 itens, em três medições no computador de desenvolvimento:

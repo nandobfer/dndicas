@@ -98,6 +98,8 @@ Uma linha só, que se abre em rotas e volta a ser uma nos reencontros. É só le
 - Prévia (`LinePreview`): passar o mouse abre e sair fecha; clicar, tocar ou Enter fixa. Mostra três filhos ligados na ordem e "Ver mais", ou as rotas
   de uma escolha. Fica dentro da superfície, sem portal, para não disputar camada nem Esc com a janela da mesa.
 - Câmera: a primeira abertura mostra a campanha inteira; trocar de modo e voltar devolve o mesmo trecho; editar não reenquadra.
+  O trecho de antes do painel fica guardado com a tela de então (`home` em `useLineCamera`), porque em tela estreita o painel muda a
+  altura da linha; navegar o descarta.
 - O Tab entra sempre por um ponto do trecho à vista, sem mover a câmera.
 - Teclado: ← → ponto, ↑ ↓ rota vizinha, Enter fixa a prévia, Esc fecha, M ou Shift+F10 menu, + − 0 câmera.
 - A revisão da [estruturação](campaign-structure.md) só tem mapa e lista: ali, `visao=linha` vale como o padrão.

@@ -30,6 +30,18 @@ let server: CampaignPlanDto
 let location: PreparationLocation
 let width: number
 let height: number
+/** Avisa que o tamanho mudou: o happy-dom não mede nada. */
+const watchers = new Set<() => void>()
+class Observer {
+    constructor(private readonly run: () => void) {}
+    observe = () => void watchers.add(this.run)
+    unobserve = () => {}
+    disconnect = () => void watchers.delete(this.run)
+}
+const resizeTo = (next: number) => {
+    height = next
+    for (const run of [...watchers]) run()
+}
 const serve = (content: PlanContent) => (server = { ...server, ...content, issues: planIssues(content) })
 
 /** Uma sessão com cinco cenas; depois dela, ponte ou floresta até o castelo, e uma caverna sem volta. */
@@ -59,6 +71,8 @@ beforeEach(() => {
     flowState.transform = [0, 0, 1]
     width = 1200
     height = 600
+    watchers.clear()
+    vi.stubGlobal("ResizeObserver", Observer)
     vi.spyOn(HTMLElement.prototype, "clientWidth", "get").mockImplementation(() => width)
     vi.spyOn(HTMLElement.prototype, "clientHeight", "get").mockImplementation(() => height)
     server = { ...plan(), campaignId: "c1", revision: 4, canEdit: true, originalVersion: 1, facts: [], entries: [{ id: E(1), kind: "npc", title: "Bartolomeu", portraitUrl: null } as CampaignPlanDto["entries"][number]], scenes: [], images: [], issues: [] }
@@ -450,6 +464,75 @@ describe("Linha — câmera e continuidade", () => {
         expect(camera().slice(0, 2)).toEqual(before.slice(0, 2))
         fireEvent.click(screen.getByRole("button", { name: "Fechar detalhes" }))
         await waitFor(() => expect(camera()).toEqual(before))
+    })
+
+    describe("em tela estreita, com o painel tirando altura da linha", () => {
+        const [TALL, SHORT] = [600, 300]
+        const rows = Array.from({ length: 10 }, (_, n) => `r${n}`)
+        const lowest = () => [...rows].sort((a, b) => heightOf(a) - heightOf(b)).at(-1)!
+        const settled = () => act(() => new Promise((done) => setTimeout(done, 300)))
+        /** Perto o bastante para as faixas passarem da altura, com a última rota junto da borda de baixo. */
+        const approach = async () => {
+            width = 700
+            serve(tenRoutes())
+            await open()
+            wheel(-2000, 350)
+            slide(350 - (Number(surface().dataset.x) + Number.parseFloat(point("r5").style.left)), 0)
+            slide(0, TALL - 40 - heightOf(lowest()))
+            return { low: lowest(), before: camera() }
+        }
+        const show = (name: string) => {
+            tap(name)
+            return inside().getByRole("button", { name })
+        }
+
+        it.each([
+            ["a medida chega junto", (press: () => void, next: number) => act(() => { press(); resizeTo(next) })],
+            ["a medida chega no meio da animação", (press: () => void, next: number) => { press(); act(() => resizeTo(next)) }],
+            ["a medida chega depois da animação", async (press: () => void, next: number) => { press(); await settled(); act(() => resizeTo(next)) }],
+        ])("fechar o detalhe devolve o mesmo trecho: %s", async (_, change) => {
+            const { low, before } = await approach()
+            const item = show(low)
+            await change(() => fireEvent.click(item), SHORT)
+            await waitFor(() => expect(heightOf(low), "o item aberto aparece na linha mais baixa").toBeCloseTo(SHORT - 24, 3))
+            await change(() => fireEvent.click(screen.getByRole("button", { name: "Fechar detalhes" })), TALL)
+            await settled()
+            expect(camera()).toEqual(before)
+        })
+
+        it("um arraste lento, de menos de um pixel por vez, também é navegar", async () => {
+            const { low, before } = await approach()
+            fireEvent.click(show(low))
+            await settled()
+            const target = screen.getByRole("application")
+            const pointer = { button: 0, isPrimary: true, pointerId: 1, pointerType: "touch" }
+            fireEvent.pointerDown(target, { ...pointer, clientX: 0, clientY: 0 })
+            for (let y = 6; y <= 40; y += 0.5) fireEvent.pointerMove(target, { ...pointer, clientX: 0, clientY: y })
+            fireEvent.pointerUp(target, { ...pointer, clientX: 0, clientY: 40 })
+            const mine = camera()
+            expect(Number(mine[2])).toBeCloseTo(Number(before[2]) + 40, 3)
+            fireEvent.click(screen.getByRole("button", { name: "Fechar detalhes" }))
+            await settled()
+            expect(camera()).toEqual(mine)
+        })
+
+        it("quem navegou com o detalhe aberto continua onde está, mesmo que a altura mude de novo", async () => {
+            const { low, before } = await approach()
+            const item = show(low)
+            fireEvent.click(item)
+            act(() => resizeTo(SHORT))
+            await waitFor(() => expect(heightOf(low)).toBeCloseTo(SHORT - 24, 3))
+            slide(0, 200)
+            const mine = heightOf(low) - SHORT / 2
+            act(() => resizeTo(SHORT + 20))
+            await settled()
+            expect(heightOf(low) - (SHORT + 20) / 2, "a altura não puxa a linha de volta ao item").toBeCloseTo(mine, 3)
+            fireEvent.click(screen.getByRole("button", { name: "Fechar detalhes" }))
+            act(() => resizeTo(TALL))
+            await settled()
+            expect(heightOf(low) - TALL / 2).toBeCloseTo(mine, 3)
+            expect(camera()).not.toEqual(before)
+        })
     })
 
     it("editar não reenquadra: o item aberto fica no mesmo lugar da tela", async () => {
