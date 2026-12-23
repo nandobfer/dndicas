@@ -58,8 +58,8 @@ export type ChapterPrepDoc = {
     /** Algum deles falhou ou foi parado: este seguiu só com a estrutura. */
     alone: string[]
     context: ChapterContext | null
-    /** A proposta no início da rodada. `out`: o mestre recusou ou tirou do plano; só serve para não voltar. */
-    known: { id: string; kind: ChapterPartKind; section: PlanSection | null; title: string; target: string | null; out: boolean }[]
+    /** A proposta no início da rodada. `out`: recusado, tirado do plano ou já jogado; só serve para não voltar. */
+    known: { id: string; kind: ChapterPartKind; section: PlanSection | null; title: string; target: string | null; /** Ficha aplicada. */ entryId: string | null; out: boolean }[]
     progress: { stage: ChapterStage; done: number; total: number }
     gaps: { materialId: string; parts: number }[]
     trimmed: number

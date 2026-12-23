@@ -21,7 +21,7 @@ export interface JournalMentionOption extends JournalMentionDto {
 
 export type JournalParticipantDto = { count: number } & ({ entry: JournalMentionDto } | { monster: { id: string; name: string } })
 
-export interface JournalDetailsDto extends Pick<JournalDetails, "bond" | "motivation" | "roleplay" | "steps" | "reward" | "rarity"> {
+export interface JournalDetailsDto extends Pick<JournalDetails, "bond" | "motivation" | "roleplay" | "steps" | "reward" | "scope" | "rarity"> {
     location: JournalMentionDto | null
     holder: JournalMentionDto | null
     /** Só para o mestre. */

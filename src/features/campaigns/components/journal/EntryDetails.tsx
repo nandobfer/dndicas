@@ -4,7 +4,7 @@ import type { ReactNode } from "react"
 import { CircleCheck, Circle, EyeOff } from "lucide-react"
 import { MentionChip } from "@/features/rules/components/mention-badge"
 import { cn } from "@/lib/utils"
-import { canShareDetail, JOURNAL_DETAIL_FIELDS, JOURNAL_DETAIL_LABELS, type JournalDetailField } from "../../journal/details"
+import { canShareDetail, JOURNAL_DETAIL_FIELDS, JOURNAL_DETAIL_LABELS, QUEST_SCOPE_LABELS, type JournalDetailField } from "../../journal/details"
 import type { JournalDetailsDto, JournalMentionDto } from "../../journal/types"
 import { CatalogMentionBadge } from "./entity/CatalogMentionBadge"
 import { JournalMentionsProvider } from "./entity/entity-context"
@@ -32,6 +32,7 @@ export function EntryDetails({ campaignId, details, catalogImages, className }: 
             </ul>
         ),
         reward: details.reward && <Text>{details.reward}</Text>,
+        scope: details.scope && <Text>{QUEST_SCOPE_LABELS[details.scope]}</Text>,
         rarity: details.rarity && <Text>{details.rarity}</Text>,
         holder: details.holder && badge(details.holder),
         map: details.map && <Text>{details.map.name}</Text>,

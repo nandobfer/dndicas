@@ -13,6 +13,7 @@ import { SoundStates, SoundTracks } from "@/features/campaigns/models/sound"
 import { analysisIndexes } from "@/features/campaigns/models/session-analysis"
 import { materialIndexes } from "@/features/campaigns/models/materials"
 import { structureIndexes } from "@/features/campaigns/models/structure"
+import { chapterIndexes } from "@/features/campaigns/models/chapters"
 import { CampaignPlans, CampaignPlanVersions } from "@/features/campaigns/models/plan"
 import { JournalEntries, JournalNotes, JournalStates, JournalVersions } from "@/features/campaigns/models/journal"
 
@@ -45,7 +46,7 @@ export async function ensureCampaignIndexes(): Promise<void> {
         CampaignPlans.createIndexes(), CampaignPlanVersions.createIndexes(),
         SoundStates.createIndexes(), SoundTracks.createIndexes(),
         CombatFacts.createIndexes(), analysisIndexes(),
-        materialIndexes(), structureIndexes(),
+        materialIndexes(), structureIndexes(), chapterIndexes(),
     ])
 }
 import { Barriers } from "@/features/campaigns/models/barriers"

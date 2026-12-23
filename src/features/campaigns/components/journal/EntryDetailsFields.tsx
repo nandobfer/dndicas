@@ -7,12 +7,13 @@ import { Button } from "@/components/ui/opex/button"
 import { Input } from "@/components/ui/opex/input"
 import { Label } from "@/components/ui/opex/label"
 import { Textarea } from "@/components/ui/opex/textarea"
+import { GlassSelector } from "@/components/ui/glass-selector"
 import { Checkbox } from "@/core/ui/checkbox"
 import { parseMentionHref } from "@/features/opex-agent/mentions"
 import { MentionChip } from "@/features/rules/components/mention-badge"
 import { cn } from "@/lib/utils"
 import { JOURNAL_ENTRY_KIND_LABELS, type JournalEntryKind } from "../../journal/constants"
-import { canShareDetail, DETAIL_TARGET_KINDS, detailFieldsOf, JOURNAL_DETAIL_LABELS, JOURNAL_DETAIL_LIMITS as L, type JournalDetailField, type JournalDetails } from "../../journal/details"
+import { canShareDetail, DETAIL_TARGET_KINDS, detailFieldsOf, JOURNAL_DETAIL_LABELS, JOURNAL_DETAIL_LIMITS as L, QUEST_SCOPE_LABELS, QUEST_SCOPES, type JournalDetailField, type JournalDetails, type QuestScope } from "../../journal/details"
 import type { CarriedMention } from "../../journal/entity-visuals"
 import type { JournalMentionDto } from "../../journal/types"
 import { useMapSearch } from "../../hooks/useJournalMentions"
@@ -218,6 +219,16 @@ export function EntryDetailsFields({ campaignId, kind, self, value, onChange, on
         motivation: () => text("motivation"),
         roleplay: () => text("roleplay"),
         reward: () => text("reward"),
+        scope: () => (
+            <GlassSelector<QuestScope>
+                size="sm"
+                allowDeselect
+                layoutId="journal-detail-scope"
+                value={value.scope ?? undefined}
+                onChange={(scope) => onChange({ scope: (Array.isArray(scope) ? scope[0] : scope) || null })}
+                options={QUEST_SCOPES.map((scope) => ({ value: scope, label: QUEST_SCOPE_LABELS[scope] }))}
+            />
+        ),
         rarity: () => <Input id="journal-detail-rarity" maxLength={L.short} value={value.rarity} onChange={(event) => onChange({ rarity: event.target.value })} />,
         steps,
         map: () => <MapField campaignId={campaignId} value={value.map} name={mapName} onChange={(map) => onChange({ map })} />,

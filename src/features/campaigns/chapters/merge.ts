@@ -20,7 +20,7 @@ export interface PartDraft {
 }
 
 /** Seções com um texto só; as demais têm vários blocos, reconhecidos pelo nome. */
-const SINGLE: ReadonlySet<string> = new Set<PlanSection>(["opening", "success", "failure"])
+const SINGLE: ReadonlySet<string> = new Set<PlanSection>(["opening", "success", "failure", "future"])
 
 export const matchParts = (parts: readonly ChapterPart[], drafts: readonly PartDraft[]) => matchDrafts(parts, drafts, (section) => SINGLE.has(section))
 

@@ -1,0 +1,68 @@
+import type { ClientSession } from "mongoose"
+import mongoose from "mongoose"
+import { adoptParts } from "../../chapters/adopt"
+import { mergePart, mergeParts, type PartDraft } from "../../chapters/merge"
+import { closestOption, settleOptions, withSuggestions } from "../../chapters/options"
+import { openSessions, placesOf, unitsOf } from "../../chapters/preview"
+import { draftSessions, fitSessions, heldUnits, orderUnits, type SessionUnit } from "../../chapters/sessions"
+import type { PlanPacing, SessionDraft, SessionOption } from "../../chapters/types"
+import { CampaignPlans, type CampaignPlanDoc } from "../../models/plan"
+import type { PlanContent } from "../../plan/types"
+import { randomUUID } from "node:crypto"
+import { contentOf } from "../plan/plan"
+import { commit, type ChapterJob } from "./job"
+import { loadParts, storeParts, type StoredPart } from "./parts"
+import { newPartId, type Generated } from "./stages"
+
+/** Junta o resultado da IA com a proposta como ela está agora (DND-129): o que o mestre decidiu enquanto ela corria continua valendo. */
+
+export const planDocOf = (campaignId: string, session?: ClientSession) => CampaignPlans.findOne({ campaignId }).session(session ?? null).lean<CampaignPlanDoc>()
+
+/** As sessões do plano que a preparação pode reorganizar. */
+export const sessionsIn = (content: PlanContent, chapterId: string): SessionDraft[] => openSessions(content, chapterId).map((node) => ({ id: node.id, title: node.title, summary: node.summary, covers: (node.session?.covers ?? []).map((cover) => cover.id) }))
+
+export const currentUnits = (parts: readonly StoredPart[], content: PlanContent, chapterId: string): SessionUnit[] => orderUnits(unitsOf(parts, placesOf(parts, content, chapterId)))
+
+/** As divisões que o mestre mexeu e a do plano, com o que existe agora. */
+export function refitOptions(options: readonly SessionOption[], chosen: string | null, units: readonly SessionUnit[], pacing: PlanPacing): { options: SessionOption[]; chosen: string | null } {
+    const byId = new Map(units.map((unit) => [unit.id, unit]))
+    const fitted = options.flatMap((option): SessionOption[] => {
+        const sessions = fitSessions(option.sessions, units)
+        return sessions.length ? [{ ...option, sessions: draftSessions(sessions.map((session) => session.covers), option.sessions, sessions, byId, randomUUID) }] : []
+    })
+    return { options: fitted, chosen: fitted.some((option) => option.id === chosen) ? chosen : closestOption(fitted, units, pacing) }
+}
+
+export async function saveRound(job: ChapterJob, generated: Generated) {
+    const { campaignId, _id: chapterId, config } = job.doc
+    await mongoose.connection.transaction(async (session) => {
+        const content = contentOf(await planDocOf(campaignId, session))
+        const held = heldUnits(content, chapterId)
+        const before = adoptParts(await loadParts(campaignId, chapterId, session), content, chapterId)
+        // `mergeParts` devolve as próprias partes, com `applied` junto.
+        const parts = mergeParts(before, generated.drafts, (draft) => draft.id ?? newPartId(draft.kind), held) as StoredPart[]
+        const units = currentUnits(parts, content, chapterId)
+        const existing = sessionsIn(content, chapterId)
+        const suggested = settleOptions(generated.divisions, existing, units, randomUUID)
+        const mine = job.doc.options.filter((option) => option.origin === "mine")
+        const current: SessionOption[] = existing.length ? [{ id: randomUUID(), origin: "current", sessions: existing }] : []
+        const kept = refitOptions([...current, ...mine], job.doc.chosen, units, config).options
+        await commit(
+            job,
+            { state: "ready", attempts: 0, gaps: generated.gaps, trimmed: generated.trimmed, told: generated.told, finishedAt: Date.now(), ...withSuggestions(kept, job.doc.chosen, suggested, units, config) },
+            { unset: ["failure", "redo"], bump: true, session },
+        )
+        await storeParts(campaignId, chapterId, parts, session)
+    })
+}
+
+export async function saveRedo(job: ChapterJob, id: string, draft: PartDraft) {
+    const { campaignId, _id: chapterId, config } = job.doc
+    await mongoose.connection.transaction(async (session) => {
+        const content = contentOf(await planDocOf(campaignId, session))
+        const held = heldUnits(content, chapterId)
+        const parts = (await loadParts(campaignId, chapterId, session)).map((part): StoredPart => (part.id === id ? mergePart(part, draft, held) : part))
+        await commit(job, { state: "ready", attempts: 0, finishedAt: Date.now(), ...refitOptions(job.doc.options, job.doc.chosen, currentUnits(parts, content, chapterId), config) }, { unset: ["failure", "redo"], bump: true, session })
+        await storeParts(campaignId, chapterId, parts, session)
+    })
+}

@@ -69,7 +69,7 @@ export function nameScore(name: string, record: Pick<WikiRecord, "names">): numb
 
 /** Registro certo, `new` ou, com mais de um provável, `null` e as opções para o mestre. */
 export type Resolution = { target: string | null; options: string[] }
-export function resolveTarget(input: { name: string; aliases: string[]; claimed: string | null }, records: WikiRecord[]): Resolution {
+export function resolveTarget(input: { name: string; aliases: string[]; claimed: string | null }, records: readonly Pick<WikiRecord, "id" | "names">[]): Resolution {
     const scored = records.map((record) => ({ id: record.id, score: nameScore(input.name, record) }))
     const likely = scored.filter((row) => row.score > 0).sort((a, b) => b.score - a.score)
     // Outro nome para a mesma pessoa é afirmação do modelo: entra como opção, nunca decide.
