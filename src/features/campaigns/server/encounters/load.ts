@@ -1,0 +1,227 @@
+import type { ClientSession } from "mongoose"
+import { getMonsterXp } from "@/features/monsters/utils/monster-calculations"
+import { resolveBlockingSegments } from "../../barriers/geometry"
+import { spatialIndex } from "../../barriers/collision"
+import { tokenSide } from "../../cast/token-size"
+import type { Fight } from "../../combat/schema"
+import { emptyFight } from "../../combat/rules"
+import { distinct, emptyPlan } from "../../encounters/lineup"
+import { checkPlacement, isProblem, type Issue, type Piece, type Walls } from "../../encounters/placement"
+import type { Hero, Unit } from "../../encounters/types"
+import type { Dimensions, Grid } from "../../maps/schema"
+import { CampaignModel, MemberModel } from "../../models"
+import { castMembers, type CastMemberDoc } from "../../models/cast"
+import { Combats } from "../../models/combats"
+import { encounters, type EncounterDoc } from "../../models/encounters"
+import { MapAssets, MapVersions } from "../../models/maps"
+import { Characters, Npcs } from "../../models/preparation"
+import { Scenes } from "../../models/scenes"
+import { sessionBlocks } from "../../models/session-prep"
+import { Tokens, type Row } from "../../models/tokens"
+import type { PlanNode } from "../../plan/types"
+import type { PrepContentOf } from "../../session-prep/schema"
+import type { Token } from "../../tokens/schema"
+import { visible } from "../../tokens/permissions"
+import { loadBarriers } from "../barrier-scenes"
+import { syncCast } from "../cast/sync"
+import { userLabels } from "../dto"
+import { floorsOf, type Floor } from "../floors/access"
+import type { Master } from "../materials/access"
+import { blockMissing } from "../session-prep/access"
+
+/** Junta roteiro, elenco, plano e mesa de um encontro (DND-137). A mesma leitura serve à tela e à transação de início. */
+
+type Session = ClientSession | null
+export interface Script {
+    content: PrepContentOf<"encounter">
+    place: { id: string; title: string } | null
+    /** Cena da mesa ligada à cena do roteiro. */
+    sceneId: string | null
+    members: CastMemberDoc[]
+    linked: Set<string>
+}
+/** Confere o elenco com o roteiro antes de tudo: quem entrou ou saiu do bloco já aparece certo aqui. */
+export async function readEncounterScript(master: Master, sessionId: string, blockId: string): Promise<Script> {
+    const { members, scenes } = await syncCast(master, sessionId)
+    const block = await sessionBlocks().findOne({ _id: blockId, campaignId: master.campaignId, removed: { $ne: true } })
+    const scene = scenes.find((row) => row.id === block?.sceneId)
+    if (!block || block.content.kind !== "encounter" || (block.sceneId ? !scene : block.sessionId !== sessionId)) throw blockMissing()
+    return {
+        content: block.content,
+        place: scene ? { id: scene.id, title: scene.title } : null,
+        sceneId: scene?.sceneId ?? null,
+        members: members.filter((doc) => doc.places.some((place) => place.blockId === blockId && place.kind === "encounter")),
+        linked: new Set(scenes.flatMap((row: PlanNode) => row.sceneId ?? [])),
+    }
+}
+
+export interface SceneState extends Dimensions {
+    id: string
+    name: string
+    grid: Grid
+    mapId: string
+    mapVersionId: string
+    floor: Floor | null
+    mapKey: string
+    walls: Walls
+    rows: Row[]
+}
+const mapKeyOf = (sceneId: string, mapVersionId: string, { size, x, y, rotation }: Grid) => [sceneId, mapVersionId, size, x, y, rotation].join(":")
+
+async function loadScene(campaignId: string, sceneId: string, floors: readonly Floor[], session: Session): Promise<SceneState | null> {
+    const scene = await Scenes.findOne({ campaignId, _id: sceneId }).session(session).lean()
+    if (!scene) return null
+    const floor = floors.find((row) => row.sceneId === sceneId) ?? null
+    // Na mesa vale o que foi publicado; fora dela, o que a cena vai publicar.
+    const { mapId, mapVersionId, grid } = floor ?? scene
+    const version = await MapVersions.findOne({ campaignId, _id: mapVersionId }).select({ assetId: 1 }).session(session).lean()
+    const map = version && (await MapAssets.findOne({ campaignId, _id: version.assetId }).select({ width: 1, height: 1 }).session(session).lean())
+    if (!map) return null
+    const barriers = await loadBarriers({ campaignId, sceneId }, session ?? undefined)
+    const segments = resolveBlockingSegments(floor ? barriers.live : (barriers.draft ?? barriers.live))
+    const rows = await Tokens.find({ campaignId, sceneId }).select("id live base draft").session(session).lean<Row[]>()
+    return { id: sceneId, name: scene.name, width: map.width, height: map.height, grid, mapId, mapVersionId, floor, mapKey: mapKeyOf(sceneId, mapVersionId, grid), walls: segments.length ? spatialIndex(segments) : null, rows }
+}
+
+const refOf = (token: Token | null | undefined) => (token?.kind === "npc" ? `npc:${token.npcId}` : token?.kind === "character" ? `character:${token.characterId}` : null)
+/** O token de cada ficha na cena: o da mesa e, sem ele, o que só está na preparação. */
+function tokensOf(rows: readonly Row[]) {
+    const live = new Map<string, Token>(), draft = new Map<string, Token>()
+    for (const row of rows) {
+        const key = refOf(row.live)
+        if (key && !live.has(key)) live.set(key, row.live!)
+        const next = row.live ? null : refOf(row.draft)
+        if (next && !draft.has(next)) draft.set(next, row.draft!)
+    }
+    return { live, draft }
+}
+
+export interface EncounterState {
+    doc: EncounterDoc
+    fresh: boolean
+    units: Unit[]
+    heroes: Hero[]
+    /** Nome do token de cada criatura, como o Elenco o põe na cena. */
+    labels: Map<string, string>
+    /** Fichas de um jogador: a iniciativa é dele. */
+    delegated: Set<string>
+    scene: SceneState | null
+    lost: boolean
+    floors: Floor[]
+    fight: Fight
+}
+export async function loadEncounter(master: Master, sessionId: string, blockId: string, script: Script, session: Session = null): Promise<EncounterState> {
+    const { campaignId } = master
+    const stored = await encounters().findOne({ _id: blockId, campaignId }, session ? { session } : {})
+    const doc: EncounterDoc = stored ?? { _id: blockId, campaignId, sessionId, revision: 0, ...emptyPlan(script.sceneId), started: null, outcome: null, runs: [], updatedAt: 0 }
+    const campaign = await CampaignModel.findById(campaignId).select("table").session(session).lean()
+    const floors = campaign ? floorsOf(campaign) : []
+    const scene = doc.sceneId ? await loadScene(campaignId, doc.sceneId, floors, session) : null
+    const { live, draft } = tokensOf(scene?.rows ?? [])
+    // Quem está em outro andar da mesa já está em jogo: não ganha um segundo token.
+    const others = floors.filter((row) => row.sceneId !== doc.sceneId).map((row) => row.sceneId)
+    const elsewhere = new Set((others.length && scene?.floor ? await Tokens.find({ campaignId, sceneId: { $in: others } }).select("live").session(session).lean<Row[]>() : []).flatMap((row) => refOf(row.live) ?? []))
+
+    // Na transação valem as vagas de agora, e não as lidas antes dela.
+    const cast = session ? await castMembers().find({ campaignId, _id: { $in: script.members.map((member) => member._id) } }, { session }).sort({ order: 1, _id: 1 }).toArray() : script.members
+    const slots = cast.flatMap((member) => member.slots.map((slot) => ({ member, slot })))
+    const npcs = new Map(
+        (await Npcs.find({ campaignId, active: true, _id: { $in: slots.flatMap(({ slot }) => slot.npcId ?? []) } }).select("statBlock hpCurrent hpMax conditions controllerMemberId sourceKind sourceId").session(session).lean()).map((row) => [String(row._id), row]),
+    )
+    const plans = new Map(doc.units.map((row) => [row.key, row]))
+    const labels = new Map<string, string>()
+    const delegated = new Set<string>()
+    const units = slots.map(({ member, slot }): Unit => {
+        const key = `${member._id}:${slot.n}`
+        const npc = slot.npcId ? npcs.get(slot.npcId) : undefined
+        const block = (npc?.statBlock ?? {}) as { name?: string; size?: string; challengeRating?: unknown; experienceOverride?: number }
+        const plan = plans.get(key)
+        plans.delete(key)
+        const total = member.slots.length
+        const name = block.name || (total > 1 ? `${member.name} ${slot.n}` : member.name)
+        labels.set(key, (member.token.name ? (total > 1 ? `${member.token.name} ${slot.n}` : member.token.name) : name).slice(0, 120))
+        if (npc?.controllerMemberId) delegated.add(key)
+        const cr = block.challengeRating === undefined || block.challengeRating === "" ? null : String(block.challengeRating)
+        const mark = npc && `npc:${slot.npcId}`
+        const token = mark ? live.get(mark) : undefined, prepared = mark ? draft.get(mark) : undefined
+        const own = token ?? prepared
+        return {
+            key,
+            castId: member._id,
+            slot: slot.n,
+            name,
+            npcId: npc ? slot.npcId : null,
+            listed: member.listed,
+            out: plan?.out ?? false,
+            waveId: plan?.waveId ?? null,
+            side: plan?.side ?? (npc?.controllerMemberId ? "ally" : "enemy"),
+            hidden: plan?.hidden ?? prepared?.hidden ?? member.token.hidden,
+            // Na mesa vale onde a ficha está; na preparação, o que o mestre marcou para o encontro.
+            position: token?.position ?? plan?.position ?? prepared?.position ?? null,
+            size: own?.size.width ?? member.token.side ?? tokenSide(block.size),
+            kin: npc?.sourceKind === "monster" && npc.sourceId ? `monster:${npc.sourceId}` : `cast:${member._id}`,
+            cr,
+            xp: cr === null ? null : typeof block.experienceOverride === "number" ? block.experienceOverride : getMonsterXp(cr) || null,
+            hp: npc ? { current: npc.hpCurrent, max: npc.hpMax } : null,
+            conditions: npc?.conditions ?? [],
+            lit: !!own?.light?.enabled,
+            tokenId: token?.id ?? null,
+            draftId: prepared?.id ?? null,
+            veiled: !!token && !visible(token),
+            elsewhere: !token && !!mark && elsewhere.has(mark),
+        }
+    })
+    // Saiu do roteiro ou perdeu a vaga: fora da conta, sem perder o que o mestre marcou.
+    for (const plan of plans.values()) {
+        const [castId, slot] = plan.key.split(":") as [string, string]
+        units.push({ key: plan.key, castId, slot: Number(slot), name: plan.name, npcId: null, listed: false, out: plan.out, waveId: plan.waveId, side: plan.side ?? "enemy", hidden: plan.hidden ?? true, position: null, size: 1, kin: `cast:${castId}`, cr: null, xp: null, hp: null, conditions: [], lit: false, tokenId: null, draftId: null, veiled: false, elsewhere: false })
+    }
+
+    const members = await MemberModel.find({ campaignId, status: "joined" }).select("userId").session(session).lean()
+    const owners = new Map(members.map((row) => [String(row._id), row.userId]))
+    const people = session ? null : await userLabels([...owners.values()])
+    const characters = await Characters.find({ campaignId, active: true, memberId: { $in: [...owners.keys()] } }).select("memberId conditions sheet.name sheet.level sheet.hpMax sheet.hpCurrent sheet.exhaustion").sort({ _id: 1 }).session(session).lean()
+    const heroes = characters.map((row): Hero => {
+        const id = String(row._id), mark = `character:${id}`
+        const plan = doc.party.find((entry) => entry.characterId === id)
+        const token = live.get(mark), prepared = draft.get(mark)
+        const { name, level, hpMax, hpCurrent, exhaustion } = row.sheet
+        return {
+            characterId: id,
+            name: name || "Personagem sem nome",
+            owner: people?.get(owners.get(row.memberId)!)?.name ?? null,
+            level: level ?? null,
+            out: plan?.out ?? false,
+            hp: hpMax && hpCurrent != null ? { current: hpCurrent, max: hpMax } : null,
+            exhaustion: exhaustion ?? 0,
+            conditions: row.conditions ?? [],
+            position: token?.position ?? plan?.position ?? prepared?.position ?? null,
+            tokenId: token?.id ?? null,
+            draftId: prepared?.id ?? null,
+            elsewhere: !token && elsewhere.has(mark),
+        }
+    })
+
+    const fight = (await Combats.findOne({ campaignId }).session(session).lean())?.fight ?? emptyFight()
+    return { doc, fresh: !stored, units, heroes, labels, delegated, scene, lost: !!doc.sceneId && !scene, floors, fight }
+}
+
+/** Confere estas criaturas e estes personagens entre si e com as outras criaturas que já ocupam o mapa. */
+export function issuesOf(units: readonly Unit[], heroes: readonly Hero[], { scene, doc, ...all }: Pick<EncounterState, "scene" | "doc" | "units" | "heroes">): Issue[] {
+    if (!scene) return []
+    const own = new Set([...all.units, ...all.heroes].flatMap((row) => row.tokenId ?? row.draftId ?? []))
+    const strangers = scene.rows.flatMap((row): Piece[] => {
+        const token = scene.floor || row.draft === undefined ? row.live : row.draft
+        return !token || own.has(token.id) || (token.kind !== "npc" && token.kind !== "character") ? [] : [{ key: `token:${token.id}`, name: token.name, position: token.position, size: token.size.width, hero: false, hidden: !visible(token), lit: false }]
+    })
+    const party = heroes.flatMap((row): Piece[] => (row.out || !row.position ? [] : [{ key: row.characterId, name: row.name, position: row.position, size: 1, hero: true, hidden: false, lit: false }]))
+    const foes = distinct(units).flatMap((row): Piece[] => (!row.listed || row.out || !row.position ? [] : [{ key: row.key, name: row.name, position: row.position, size: row.size, hero: false, hidden: row.tokenId ? row.veiled : row.hidden, lit: row.lit }]))
+    return checkPlacement({ pieces: [...strangers, ...party, ...foes], areas: doc.areas, map: scene, walls: scene.walls }).filter((issue) => !issue.key.startsWith("token:"))
+}
+/** Problemas de quem ainda vai para a mesa: quem já está nela não impede o pedido. */
+export function problemsOf(entering: readonly Unit[], heroes: readonly Hero[], state: EncounterState) {
+    const fresh = new Set([...entering.filter((unit) => !unit.tokenId).map((unit) => unit.key), ...heroes.filter((hero) => !hero.tokenId).map((hero) => hero.characterId)])
+    const present = state.units.filter((unit) => unit.tokenId && !entering.some((row) => row.key === unit.key))
+    return issuesOf([...present, ...entering], state.heroes.filter((hero) => hero.tokenId || heroes.includes(hero)), state).filter((issue) => isProblem(issue) && fresh.has(issue.key))
+}
+export const isMine = (doc: Pick<EncounterDoc, "started">, fight: Fight) => fight.status !== "ended" && doc.started?.combat === fight.encounter

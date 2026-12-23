@@ -1,0 +1,101 @@
+import { overlaps, restsOnWall, type spatialIndex } from "../barriers/collision"
+import { rotate, worldToGrid, type Point } from "../maps/geometry"
+import type { Dimensions, Grid } from "../maps/schema"
+import { clusterPositions } from "../tokens/arrange"
+import { snapTokenPosition } from "../tokens/geometry"
+import type { Segment } from "../barriers/schema"
+import type { Area } from "./schema"
+
+/** Conferência das posições do encontro no mapa. Não decide nada: aponta, e o mestre resolve. Módulo puro. */
+export type Walls = ReturnType<typeof spatialIndex> | null
+export interface Piece {
+    key: string
+    name: string
+    position: Point
+    /** Lado, em casas. */
+    size: number
+    hero: boolean
+    hidden: boolean
+    lit: boolean
+}
+export const PROBLEMS = ["outside", "wall", "overlap"] as const
+export const CAUTIONS = ["offgrid", "obstacle", "hazard", "blocked", "exposed", "lit"] as const
+export type IssueKind = (typeof PROBLEMS)[number] | (typeof CAUTIONS)[number]
+export interface Issue {
+    kind: IssueKind
+    key: string
+    name: string
+    /** Com quem se sobrepõe ou em que área está. */
+    other?: string
+}
+export const isProblem = (issue: Issue) => (PROBLEMS as readonly string[]).includes(issue.kind)
+
+const EDGE = 1e-6
+/** Canto a canto não é sobreposição: a folga absorve só o arredondamento. */
+const apart = (a: Piece, b: Piece, grid: Grid) => {
+    const from = worldToGrid(grid, a.position), to = worldToGrid(grid, b.position), reach = (a.size + b.size) / 2 - 1e-3
+    return Math.abs(from.x - to.x) >= reach || Math.abs(from.y - to.y) >= reach
+}
+/** Cantos do quadrado que o token ocupa, na rotação da grade. */
+function corners(piece: Piece, grid: Grid) {
+    const half = (piece.size * grid.size) / 2
+    return [[-1, -1], [1, -1], [1, 1], [-1, 1]].map(([x, y]) => {
+        const offset = rotate({ x: x! * half, y: y! * half }, grid.rotation)
+        return { x: piece.position.x + offset.x, y: piece.position.y + offset.y }
+    })
+}
+const cross = (o: Point, a: Point, b: Point) => (a.x - o.x) * (b.y - o.y) - (a.y - o.y) * (b.x - o.x)
+const crosses = (a: Point, b: Point, wall: Segment) => {
+    const d1 = cross(a, b, wall.a), d2 = cross(a, b, wall.b), d3 = cross(wall.a, wall.b, a), d4 = cross(wall.a, wall.b, b)
+    return d1 * d2 <= 0 && d3 * d4 <= 0 && (d1 !== 0 || d2 !== 0)
+}
+export function clearLine(from: Point, to: Point, walls: Walls) {
+    if (!walls) return true
+    const bounds = { left: Math.min(from.x, to.x), right: Math.max(from.x, to.x), top: Math.min(from.y, to.y), bottom: Math.max(from.y, to.y) }
+    return !overlaps(walls, bounds, (wall) => crosses(from, to, wall))
+}
+/** Alguma parte da criatura aparece de algum dos pontos: o centro ou o meio de um lado. */
+function seen(piece: Piece, from: readonly Point[], grid: Grid, walls: Walls) {
+    const half = piece.size * grid.size * 0.45
+    const targets = [[0, 0], [half, 0], [-half, 0], [0, half], [0, -half]].map(([x, y]) => ({ x: piece.position.x + x!, y: piece.position.y + y! }))
+    return from.some((eye) => targets.some((target) => clearLine(eye, target, walls)))
+}
+export const centerOf = (area: Area): Point => ({ x: area.at.x + area.width / 2, y: area.at.y + area.height / 2 })
+const inside = (area: Area, p: Point) => p.x > area.at.x && p.x < area.at.x + area.width && p.y > area.at.y && p.y < area.at.y + area.height
+
+export function checkPlacement({ pieces, areas, map, walls }: { pieces: readonly Piece[]; areas: readonly Area[]; map: Dimensions & { grid: Grid }; walls: Walls }): Issue[] {
+    const { grid } = map
+    const issues: Issue[] = []
+    // De onde o grupo olha: os personagens já posicionados ou, sem eles, a entrada marcada.
+    const heroes = pieces.filter((piece) => piece.hero).map((piece) => piece.position)
+    const eyes = heroes.length ? heroes : areas.filter((area) => area.kind === "party").map(centerOf)
+    pieces.forEach((piece, i) => {
+        const add = (kind: IssueKind, other?: string) => issues.push({ kind, key: piece.key, name: piece.name, ...(other ? { other } : {}) })
+        if (corners(piece, grid).some((p) => p.x < -EDGE * grid.size || p.y < -EDGE * grid.size || p.x > map.width + EDGE * grid.size || p.y > map.height + EDGE * grid.size)) add("outside")
+        if (walls && restsOnWall({ position: piece.position, rotation: grid.rotation, circle: true, size: { width: piece.size, height: piece.size } }, grid.size, walls)) add("wall")
+        // Uma vez por par, no segundo da lista.
+        const other = pieces.slice(0, i).find((before) => !apart(before, piece, grid))
+        if (other) add("overlap", other.name)
+        if (grid.enabled && grid.snap) {
+            const at = snapTokenPosition(grid, piece.position, { width: piece.size, height: piece.size }, false)
+            if (Math.hypot(at.x - piece.position.x, at.y - piece.position.y) > grid.size * 0.05) add("offgrid")
+        }
+        for (const area of areas) if ((area.kind === "obstacle" || area.kind === "hazard") && inside(area, piece.position)) add(area.kind, area.name || undefined)
+        if (piece.hero || !eyes.length) return
+        const visible = seen(piece, eyes, grid, walls)
+        if (piece.hidden && visible) add("exposed")
+        if (!piece.hidden && !visible) add("blocked")
+        if (piece.hidden && piece.lit) add("lit")
+    })
+    return issues
+}
+
+/** Onde pôr quem ainda não tem lugar: juntos em volta do ponto, inteiros dentro do mapa. */
+export function spread(sizes: readonly number[], map: Dimensions & { grid: Grid }, center: Point): Point[] {
+    if (!sizes.length) return []
+    return clusterPositions(sizes, map.grid, center).map((p, i) => {
+        const half = (sizes[i]! * map.grid.size) / 2
+        const fit = (value: number, max: number) => (max < half * 2 ? max / 2 : Math.min(max - half, Math.max(half, value)))
+        return { x: fit(p.x, map.width), y: fit(p.y, map.height) }
+    })
+}

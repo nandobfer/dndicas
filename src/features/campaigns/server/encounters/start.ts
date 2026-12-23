@@ -1,0 +1,246 @@
+import { randomUUID } from "node:crypto"
+import { Types, type ClientSession } from "mongoose"
+import { rollDice } from "@/features/dice-roller/server/dice-engine"
+import type { Monster } from "@/features/monsters/types/monsters.types"
+import { DomainError } from "@/lib/api/route"
+import { compose } from "../../combat/rolls"
+import { step } from "../../combat/rules"
+import type { Fight } from "../../combat/schema"
+import { ENCOUNTER_LIMITS as L, type InitiativeMode } from "../../encounters/constants"
+import { distinct, entered, fights, inWave } from "../../encounters/lineup"
+import { centerOf, spread } from "../../encounters/placement"
+import type { RevealInput, StartInput, WaveRunInput } from "../../encounters/schema"
+import type { Hero, Run, RunResult, Unit } from "../../encounters/types"
+import type { Point } from "../../maps/geometry"
+import { CampaignModel } from "../../models"
+import { Npcs } from "../../models/preparation"
+import { Scenes } from "../../models/scenes"
+import { TokenOps, Tokens } from "../../models/tokens"
+import { newToken, type Token } from "../../tokens/schema"
+import { missing } from "../access"
+import { saveFight } from "../combat"
+import { roster } from "../combat-dto"
+import { refreshCombat } from "../combat-refresh"
+import { exploreActive } from "../exploration"
+import { advance, sequenceOf } from "../floors/access"
+import { ownerTransaction } from "../journal/entries"
+import type { Master } from "../materials/access"
+import { notifyScenes } from "../table-realtime"
+import { invalidatePreviews, notifyTokens } from "../token-realtime"
+import { encounterConflict, saveEncounter } from "./commands"
+import { isMine, loadEncounter, problemsOf, readEncounterScript, type EncounterState } from "./load"
+import { auditEncounter, notifyEncounters } from "./realtime"
+
+/**
+ * O que leva o encontro para a mesa (DND-137): iniciar, chamar um reforço e revelar. Cada pedido é uma transação só, com o identificador
+ * dele: repetido, devolve a primeira resposta. Só entra o que falta; quem já está na mesa não muda de lugar, de PV nem de condição.
+ */
+const refuse = (code: string, message: string, status = 409) => new DomainError(status, message, code)
+
+interface Lineup {
+    units: Unit[]
+    heroes: Hero[]
+    /** Onde reunir quem ainda não tem lugar. */
+    center: Point | null
+}
+type Live = EncounterState & { scene: NonNullable<EncounterState["scene"]> & { floor: NonNullable<NonNullable<EncounterState["scene"]>["floor"]> } }
+
+function requireLive(state: EncounterState): asserts state is Live {
+    if (!state.scene) throw refuse("SCENE_MISSING", "Escolha a cena do encontro antes de iniciar.", 400)
+    if (!state.scene.floor) throw refuse("SCENE_NOT_LIVE", "Leve a cena do encontro para a mesa antes de iniciar.")
+}
+/** Publica o token que só existia na preparação e cria os que faltam. */
+async function bring(state: Live, { units, heroes, center }: Lineup, userId: string, session: ClientSession) {
+    const { campaignId } = state.doc
+    const campaign = await CampaignModel.findById(campaignId).session(session)
+    const scene = await Scenes.findOne({ campaignId, _id: state.scene.id }).session(session)
+    if (!campaign || !scene) throw missing()
+    const absent = { units: distinct(units).filter((unit) => !unit.tokenId && !unit.elsewhere), heroes: heroes.filter((hero) => !hero.tokenId && !hero.elsewhere) }
+    const party = state.doc.areas.find((area) => area.kind === "party")
+    const middle = { x: state.scene.width / 2, y: state.scene.height / 2 }
+    const spots = new Map<string, Point>()
+    const gather = (rows: { key: string; size: number; position: Point | null }[], at: Point) => {
+        const lost = rows.filter((row) => !row.position)
+        spread(lost.map((row) => row.size), state.scene, at).forEach((spot, i) => spots.set(lost[i]!.key, spot))
+        for (const row of rows) if (row.position) spots.set(row.key, row.position)
+    }
+    const foes = absent.units.map(({ key, size, position }) => ({ key, size, position }))
+    const group = absent.heroes.map(({ characterId, position }) => ({ key: characterId, size: 1, position }))
+    // Sem entrada marcada, todos se reúnem num monte só: dois montes no mesmo ponto ficariam um sobre o outro.
+    if (party && !center) {
+        gather(group, centerOf(party))
+        gather(foes, middle)
+    } else gather([...group, ...foes], center ?? middle)
+
+    advance(campaign, state.scene.id)
+    const sequence = sequenceOf(campaign, state.scene.id)
+    let order = Math.max(0, ...state.scene.rows.flatMap((row) => row.live?.order ?? []))
+    const drafts = new Map(state.scene.rows.flatMap((row) => (row.draft && !row.live ? [[row.id, row.draft] as const] : [])))
+    const tokens: Token[] = []
+    const add = (key: string, draftId: string | null, fresh: () => Token, patch: Partial<Token>) => {
+        const draft = draftId ? drafts.get(draftId) : undefined
+        tokens.push({ ...(draft ?? { ...fresh(), order: ++order }), ...patch, position: spots.get(key)!, revision: sequence } as Token)
+    }
+    const id = () => String(new Types.ObjectId())
+    for (const hero of absent.heroes) add(hero.characterId, hero.draftId, () => newToken({ kind: "character", characterId: hero.characterId, name: hero.name.slice(0, 120) }, id(), sequence, middle, 0), { hidden: false })
+    for (const unit of absent.units)
+        add(unit.key, unit.draftId, () => ({ ...newToken({ kind: "npc", npcId: unit.npcId!, name: state.labels.get(unit.key)! }, id(), sequence, middle, 0), size: { width: unit.size, height: unit.size } }), { hidden: unit.hidden })
+    const published = tokens.filter((token) => drafts.has(token.id)).map((token) => token.id)
+    if (tokens.length) {
+        const scope = { campaignId, sceneId: state.scene.id }
+        await Tokens.bulkWrite(tokens.map((token) => ({ updateOne: { filter: { ...scope, id: token.id }, update: { $set: { live: token }, $unset: { draft: 1, base: 1 } }, upsert: true } })), { session })
+        scene.tokenRevision = sequence
+        if (published.length) {
+            // A preparação da cena perdeu estes tokens: o Desfazer de lá não pode trazê-los de volta por cima da mesa.
+            await TokenOps.updateMany({ ...scope, draft: true, state: { $ne: "done" }, "changes.id": { $in: published } }, { $set: { state: "done", changes: [] } }, { session })
+            scene.revision++
+            scene.updatedBy = userId
+        }
+        await scene.save({ session, timestamps: false })
+    }
+    return { campaign, sequence, created: tokens.length - published.length, published: published.length, reused: distinct(units).length + heroes.length - tokens.length, tokens }
+}
+
+/** Uma rolagem serve a todas as criaturas iguais, como na regra; quem chega depois age junto com as iguais que já estão na luta. */
+async function rollInitiative(fight: Fight, added: readonly Unit[], state: EncounterState, mode: InitiativeMode, dex: Map<string, number>, session: ClientSession) {
+    const rolling = added.filter((unit) => !state.delegated.has(unit.key))
+    if (!rolling.length) return
+    const sheets = new Map((await Npcs.find({ campaignId: state.doc.campaignId, _id: { $in: rolling.map((unit) => unit.npcId) } }).select("statBlock").session(session).lean()).map((row) => [String(row._id), row.statBlock as unknown as Monster]))
+    const totals = new Map<string, number>()
+    if (mode === "group")
+        for (const unit of state.units) {
+            const total = unit.npcId ? fight.slots.find((slot) => slot.key === `npc:${unit.npcId}`)?.total : null
+            if (total != null && !totals.has(unit.kin)) totals.set(unit.kin, total)
+        }
+    for (const unit of rolling) {
+        const key = `npc:${unit.npcId}`
+        let total = mode === "group" ? totals.get(unit.kin) : undefined
+        if (total === undefined) {
+            const roll = compose({ operation: randomUUID(), key, revision: 1, mode: "normal", roll: "initiative" }, { monster: sheets.get(unit.npcId!)! })
+            if (!roll) continue
+            total = Math.max(-999, Math.min(999, rollDice(roll.formula).total))
+            totals.set(unit.kin, total)
+        }
+        step(fight, { action: "initiative", key, total }, dex, "")
+    }
+}
+
+/** Repetido, o pedido devolve a primeira resposta sem tocar em nada. */
+const answered = (state: EncounterState, operation: string, kind: Run["kind"]) => {
+    const run = state.doc.runs.find((row) => row.operation === operation)
+    if (run && run.kind !== kind) throw encounterConflict()
+    return run?.result ?? null
+}
+const remember = (runs: readonly Run[], run: Run) => [...runs, run].slice(-L.runs)
+
+type Done = { result: RunResult; repeat: boolean; sceneId?: string; sequence?: number; published?: boolean }
+async function finish(master: Master, blockId: string, action: string, done: Done) {
+    if (done.repeat) return done.result
+    const { campaignId, userId } = master
+    await auditEncounter(userId, blockId, { action, ...done.result })
+    invalidatePreviews(campaignId, done.sequence!, done.sceneId)
+    // A ordem de combate é da mesa toda, em qualquer andar.
+    await notifyTokens(campaignId)
+    refreshCombat(campaignId)
+    if (done.published) await notifyScenes(campaignId, userId)
+    await notifyEncounters(campaignId, userId)
+    return done.result
+}
+
+export async function startEncounter(master: Master, sessionId: string, blockId: string, revision: number, input: StartInput) {
+    const script = await readEncounterScript(master, sessionId, blockId)
+    const done = await ownerTransaction(master.campaignId, master.userId, async ({ campaignId, userId }, session): Promise<Done> => {
+        const state = await loadEncounter(master, sessionId, blockId, script, session)
+        const old = answered(state, input.operation, "start")
+        if (old) return { result: old, repeat: true }
+        if (state.doc.revision !== revision) throw encounterConflict()
+        requireLive(state)
+        const units = entered(state.units, state.doc.waves).filter((unit) => unit.npcId)
+        const heroes = state.heroes.filter((hero) => !hero.out)
+        if (!units.length) throw refuse("NOTHING_TO_DO", "Prepare as fichas das criaturas no Elenco antes de iniciar.", 400)
+        if (state.fight.status !== "ended" && !isMine(state.doc, state.fight) && !input.join) throw refuse("COMBAT_OPEN", "Já existe um combate em andamento. Escolha entrar nele ou encerre-o na mesa.")
+        if (!input.accept && problemsOf(units, heroes, state).length) throw refuse("PLACEMENT", "Há criaturas em posições impossíveis. Confira o mapa ou inicie assim mesmo.")
+
+        const moved = await bring(state, { units, heroes, center: null }, userId, session)
+        // Lida depois dos tokens: é a mesma lista que a janela de combate usa.
+        const { fight, dex } = await roster(campaignId, state.scene.id, session)
+        if (fight.status === "ended") step(fight, { action: "create" }, dex, randomUUID())
+        const benched = new Set(input.benched)
+        for (const hero of heroes) if (!benched.has(`character:${hero.characterId}`)) step(fight, { action: "add", key: `character:${hero.characterId}` }, dex, "")
+        const fighters = distinct(units).filter((unit) => fights(unit) && !benched.has(`npc:${unit.npcId}`))
+        const added = fighters.filter((unit) => step(fight, { action: "add", key: `npc:${unit.npcId}` }, dex, ""))
+        await rollInitiative(fight, added, state, state.doc.initiative, dex, session)
+        await saveFight(campaignId, fight, userId, session)
+        moved.campaign.revision++
+        await moved.campaign.save({ session, timestamps: false })
+        if (moved.tokens.length) await exploreActive(campaignId, state.scene.floor, session)
+        const result = { created: moved.created, published: moved.published, reused: moved.reused, combatants: fight.slots.length }
+        await saveEncounter({ ...state.doc, started: { combat: fight.encounter, sceneId: state.scene.id, at: new Date() }, outcome: null, runs: remember(state.doc.runs, { operation: input.operation, kind: "start", result }) }, session)
+        return { result, repeat: false, sceneId: state.scene.id, sequence: moved.sequence, published: moved.published > 0 }
+    })
+    return finish(master, blockId, "iniciar", done)
+}
+
+export async function applyWave(master: Master, sessionId: string, blockId: string, revision: number, input: WaveRunInput) {
+    const script = await readEncounterScript(master, sessionId, blockId)
+    const done = await ownerTransaction(master.campaignId, master.userId, async ({ campaignId, userId }, session): Promise<Done> => {
+        const state = await loadEncounter(master, sessionId, blockId, script, session)
+        const old = answered(state, input.operation, "wave")
+        if (old) return { result: old, repeat: true }
+        if (state.doc.revision !== revision) throw encounterConflict()
+        const wave = state.doc.waves.find((row) => row.id === input.waveId)
+        if (!wave) throw refuse("NOT_FOUND", "Este reforço não existe mais.", 404)
+        if (wave.appliedAt) throw refuse("WAVE_APPLIED", "Este reforço já entrou em cena.")
+        if (state.doc.outcome || !isMine(state.doc, state.fight)) throw refuse("NOT_STARTED", "Inicie o encontro antes de chamar reforços.")
+        requireLive(state)
+        const units = inWave(state.units, wave.id).filter((unit) => unit.npcId)
+        if (!units.length) throw refuse("NOTHING_TO_DO", "Este reforço ainda não tem criaturas com ficha.", 400)
+        if (!input.accept && problemsOf(units, [], state).length) throw refuse("PLACEMENT", "Há criaturas em posições impossíveis. Confira o mapa ou chame assim mesmo.")
+        const entry = state.doc.areas.find((area) => area.id === wave.entryId)
+        const moved = await bring(state, { units, heroes: [], center: entry ? centerOf(entry) : null }, userId, session)
+        const { fight, dex } = await roster(campaignId, state.scene.id, session)
+        const added = distinct(units).filter((unit) => fights(unit) && step(fight, { action: "add", key: `npc:${unit.npcId}` }, dex, ""))
+        await rollInitiative(fight, added, state, state.doc.initiative, dex, session)
+        if (added.length) await saveFight(campaignId, fight, userId, session)
+        moved.campaign.revision++
+        await moved.campaign.save({ session, timestamps: false })
+        if (moved.tokens.length) await exploreActive(campaignId, state.scene.floor, session)
+        const result = { created: moved.created, published: moved.published, reused: moved.reused, combatants: fight.slots.length }
+        const waves = state.doc.waves.map((row) => (row.id === wave.id ? { ...row, appliedAt: new Date() } : row))
+        await saveEncounter({ ...state.doc, waves, runs: remember(state.doc.runs, { operation: input.operation, kind: "wave", result }) }, session)
+        return { result, repeat: false, sceneId: state.scene.id, sequence: moved.sequence, published: moved.published > 0 }
+    })
+    return finish(master, blockId, "reforco", done)
+}
+
+/** Mostra aos jogadores as criaturas escondidas que já estão na mesa. */
+export async function revealUnits(master: Master, sessionId: string, blockId: string, revision: number, input: RevealInput) {
+    const script = await readEncounterScript(master, sessionId, blockId)
+    const done = await ownerTransaction(master.campaignId, master.userId, async ({ campaignId }, session): Promise<Done> => {
+        const state = await loadEncounter(master, sessionId, blockId, script, session)
+        const old = answered(state, input.operation, "reveal")
+        if (old) return { result: old, repeat: true }
+        if (state.doc.revision !== revision) throw encounterConflict()
+        requireLive(state)
+        const ids = state.units.filter((unit) => input.keys.includes(unit.key) && unit.tokenId && unit.veiled).map((unit) => unit.tokenId!)
+        if (!ids.length) throw refuse("NOTHING_TO_DO", "Estas criaturas já estão à vista.", 400)
+        const campaign = await CampaignModel.findById(campaignId).session(session)
+        if (!campaign) throw missing()
+        advance(campaign, state.scene.id)
+        await campaign.save({ session, timestamps: false })
+        const sequence = sequenceOf(campaign, state.scene.id)
+        const scope = { campaignId, sceneId: state.scene.id }
+        for (const row of state.scene.rows) {
+            if (!row.live || !ids.includes(row.id)) continue
+            // A camada do mestre também esconde: revelar leva o token para a das criaturas.
+            const live = { ...row.live, hidden: false, layer: row.live.layer === "master" ? ("creatures" as const) : row.live.layer, revision: sequence }
+            await Tokens.updateOne({ ...scope, id: row.id }, { $set: { live } }, { session })
+        }
+        await Scenes.updateOne({ campaignId, _id: state.scene.id }, { $set: { tokenRevision: sequence } }, { session, timestamps: false })
+        await exploreActive(campaignId, state.scene.floor, session)
+        const result = { created: 0, published: 0, reused: ids.length, combatants: state.fight.slots.length }
+        await saveEncounter({ ...state.doc, runs: remember(state.doc.runs, { operation: input.operation, kind: "reveal", result }) }, session)
+        return { result, repeat: false, sceneId: state.scene.id, sequence }
+    })
+    return finish(master, blockId, "revelar", done)
+}
