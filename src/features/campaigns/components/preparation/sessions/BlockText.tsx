@@ -3,16 +3,17 @@
 import type { ReactNode } from "react"
 import { MentionChip } from "@/features/rules/components/mention-badge"
 import { cn } from "@/lib/utils"
-import { PREP_ALERT_TEXT, catalogKey, isMissing, tracedField } from "../../../session-prep/view"
+import { PREP_ALERT_TEXT, catalogKey, isMissing, sharedOrigin, tracedField } from "../../../session-prep/view"
 import { SCENE_TYPE_LABELS } from "../../../session-prep/constants"
 import type { SessionPrepDto } from "../../../session-prep/dto"
 import type { PrepContent, PrepRef } from "../../../session-prep/schema"
 import { fieldsOf, fieldValue, type PrepTrace } from "../../../session-prep/types"
+import type { Segment } from "../../../structure/types"
 import { timeText } from "../../../session-prep/timing"
 import { CatalogMentionBadge } from "../../journal/entity/CatalogMentionBadge"
 import { JournalMentionBadge } from "../../journal/entity/JournalMentionBadge"
 import { JournalBody } from "../../journal/JournalBody"
-import { Segments } from "../structure/ProposalText"
+import { OriginBadge, ProposalText, Segments } from "../structure/ProposalText"
 
 export type Known = Pick<SessionPrepDto, "campaignId" | "entries" | "catalog"> & { scenes: readonly { id: string; title: string }[] }
 
@@ -47,15 +48,24 @@ export function RefBadge({ name, value, known }: { name: string; value: PrepRef 
 }
 
 /** O texto de um campo: com a origem de cada trecho enquanto é o da IA, e como o mestre o deixou depois disso. */
-function FieldText({ field, value, trace, known }: { field: string; value: string; trace: readonly PrepTrace[]; known: Known }) {
+function FieldText({ field, value, trace, known, plain }: { field: string; value: string; trace: readonly PrepTrace[]; known: Known; plain?: boolean }) {
     const segments = tracedField(trace, field, value)
-    if (segments) return <Segments segments={segments} />
+    if (segments) return plain ? <Plain segments={segments} /> : <Segments segments={segments} />
     return (
         <JournalBody campaignId={known.campaignId} mentions={known.entries}>
             {value}
         </JournalBody>
     )
 }
+
+/** Só os textos: a origem, igual em todos, aparece uma vez no fim do trecho. */
+const Plain = ({ segments }: { segments: readonly Segment[] }) => (
+    <div className="space-y-2">
+        {segments.map((segment, i) => (
+            <ProposalText key={i}>{segment.text}</ProposalText>
+        ))}
+    </div>
+)
 
 function Part({ label, children }: { label: string; children: ReactNode }) {
     return (
@@ -68,10 +78,11 @@ function Part({ label, children }: { label: string; children: ReactNode }) {
 
 /** Conteúdo de um trecho, só para ler: no roteiro, na sugestão ao lado e nas versões. */
 export function BlockText({ content, trace, known }: { content: PrepContent; trace: readonly PrepTrace[]; known: Known }) {
+    const shared = sharedOrigin(content, trace)
     const rowTrace = (field: string, text: string) => trace.filter((row) => row.field === field && row.text === text)
     const row = (field: string, text: string) => {
         const own = rowTrace(field, text)
-        return own.length ? <Segments segments={own} /> : <FieldText field="" value={text} trace={[]} known={known} />
+        return own.length ? (shared ? <Plain segments={own} /> : <Segments segments={own} />) : <FieldText field="" value={text} trace={[]} known={known} />
     }
     const fields = fieldsOf(content.kind).filter(({ key }) => fieldValue(content, key).trim())
     return (
@@ -93,10 +104,10 @@ export function BlockText({ content, trace, known }: { content: PrepContent; tra
             {fields.map(({ key, label }) =>
                 fieldsOf(content.kind).length > 1 ? (
                     <Part key={key} label={label}>
-                        <FieldText field={key} value={fieldValue(content, key)} trace={trace} known={known} />
+                        <FieldText field={key} value={fieldValue(content, key)} trace={trace} known={known} plain={Boolean(shared)} />
                     </Part>
                 ) : (
-                    <FieldText key={key} field={key} value={fieldValue(content, key)} trace={trace} known={known} />
+                    <FieldText key={key} field={key} value={fieldValue(content, key)} trace={trace} known={known} plain={Boolean(shared)} />
                 ),
             )}
             {content.kind === "clue" && content.ways.length > 0 && (
@@ -143,6 +154,7 @@ export function BlockText({ content, trace, known }: { content: PrepContent; tra
                     {[SCENE_TYPE_LABELS[content.type], content.required ? "obrigatória" : "opcional", content.minutes ? timeText(content.minutes) : "sem duração"].join(" · ")}
                 </p>
             )}
+            {shared && <OriginBadge segment={shared} />}
         </div>
     )
 }

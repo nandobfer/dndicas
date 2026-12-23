@@ -6,8 +6,8 @@ trecho e aprova o que quiser. Só o mestre vê. Também cuida de "Identificar no
 
 **Tudo é proposta até a aprovação.** Nada entra no plano nem no mundo antes dela, e o que entra continua invisível para os jogadores.
 Aprofundar cada capítulo e dividi-lo em sessões é a [preparação de capítulos](campaign-chapters.md) (DND-129), que reaproveita a leitura
-(`reading.ts`), a criação de fichas (`sheets.ts`), a fila (`job.ts`), os pedidos (`ai.ts`) e os custos (`costs.ts`) daqui. Cenas, históricos,
-fichas de combate e arte são etapas seguintes.
+(`reading.ts`), a criação de fichas (`sheets.ts`), a fila (`job.ts`), os pedidos (`ai.ts`) e os custos (`costs.ts`) daqui. As cenas são da
+[preparação de sessões](campaign-sessions.md) (DND-130). Históricos, fichas de combate e arte são etapas seguintes.
 
 ## Dados (`models/structure.ts`)
 
@@ -22,6 +22,7 @@ fichas de combate e arte são etapas seguintes.
   item do plano com **esse mesmo id**, então os links da proposta já são os finais e repetir não duplica.
 - `revision` avança a cada decisão do mestre e a cada rodada concluída, e vai no `If-Match`. `generation` avança a cada início, parada
   ou retomada: a resposta de uma geração anterior nunca é gravada. `round` só avança quando o mestre começa, atualiza ou refaz um item.
+- As regras da casa ficam no plano (`campaign_plans.houseRules`) e valem para as três preparações.
 - História e níveis ficam no plano: `PlanContent.story` e `levels` do capítulo ([linha do tempo](campaign-timeline.md)).
 
 ## Regras puras (`structure/`)

@@ -22,7 +22,7 @@ import { emptyBlock } from "@/features/campaigns/session-prep/types"
 import { MonsterModel } from "@/features/monsters/models/monster"
 import { AiConsumption } from "@/lib/db/models/AiConsumption"
 import { add, P, plan, remove, update } from "../plan/build"
-import { addMaterial } from "../structure/mocks"
+import { addMaterial, BOOK } from "../structure/mocks"
 import { addEntry, caller, op, publishEntry, read, setupWorld, world, type Handler } from "../world/fixture"
 import { audit, publish, state, U } from "../world/mocks"
 import { agent, ai, block, calls, promptsOf, resetPreps, sessionOf, story } from "./mocks"
@@ -386,6 +386,35 @@ describe("um trecho de cada vez", () => {
         const rest = (dto: SessionPrepDto) => dto.blocks.filter((row) => row.sceneId !== sceneIn(first, "encontro").id)
         expect(rest(second)).toEqual(rest(first))
         expect(second.scenes.map((row) => row.title)).toEqual(first.scenes.map((row) => row.title))
+    })
+
+    it("refazer sem orientação escreve de novo todas as vezes, mesmo com o pedido igual", async () => {
+        await seed()
+        const scene = sceneIn(await run(), "desvio").id
+        const textOf = (dto: SessionPrepDto) => dto.blocks.find((row) => row.sceneId === scene && row.content.kind === "development")!.content
+        for (const take of [2, 3]) {
+            ai.take = take
+            await post("rewrite", { mode: "redo", target: { type: "scene", id: scene }, guidance: "" })
+            await work()
+            expect(textOf(await load())).toMatchObject({ text: expect.stringContaining(`(${take})`) })
+        }
+    })
+
+    it("preparar de novo sem mudar nada escreve de novo, sem pagar a leitura outra vez", async () => {
+        const book = await addMaterial(world.id, "Livro", BOOK)
+        await seed()
+        const again = async (take: number) => {
+            ai.take = take
+            ai.generate.mockClear()
+            const { run: before } = await load()
+            return run([ONE], { sessions: [{ id: ONE, revision: before?.revision ?? 0, scopes: [{ materialId: book, from: 1, to: 1 }] }] })
+        }
+        await again(1)
+        for (const take of [2, 3]) {
+            const dto = await again(take)
+            expect(blockIn(dto, "opening").content.text).toContain(`(${take})`)
+            expect(calls()).not.toContain("read")
+        }
     })
 
     it("aprofunda, pede alternativa e refaz; trecho travado recusa", async () => {

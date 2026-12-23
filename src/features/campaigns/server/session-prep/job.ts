@@ -32,6 +32,9 @@ export async function progress(job: PrepJob, stage: PrepStage, done: number, tot
     await notifyPreps(job.doc.campaignId, job.doc.ownerId)
 }
 
+/** Ler e conferir as fontes dá sempre no mesmo; já "Refazer" sem orientação repete o pedido e precisa de um texto novo. */
+const FRESH: ReadonlySet<PrepStage> = new Set(["outline", "scene", "frame"])
+
 /** Paga cada pedido uma vez. A sessão, a rodada e a etapa vão na chave do gasto, e o custo os lê de volta. */
 export const asks =
     (job: PrepJob): RunStage<PrepStage> =>
@@ -44,6 +47,7 @@ export const asks =
                 signal: job.signal,
                 origin: "campaign-sessions",
                 round: `${job.doc._id}:${job.doc.round}`,
+                fresh: FRESH,
                 keyOf: (name, hash) => `sessions:${job.doc._id}:${job.doc.round}:${name}:${hash}:${job.claim}`,
                 owns: async () => Boolean(await sessionPreps().findOne(owned(job), { projection: { _id: 1 } })),
                 settled: () => commit(job, { attempts: 0 }),

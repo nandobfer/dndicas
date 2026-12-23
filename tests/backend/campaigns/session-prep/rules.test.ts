@@ -4,6 +4,7 @@ import type { PrepContent } from "@/features/campaigns/session-prep/schema"
 import { spotlightOf } from "@/features/campaigns/session-prep/spotlight"
 import { timingOf, timingWarning } from "@/features/campaigns/session-prep/timing"
 import { emptyBlock, independentRoutes, isBlank, type BlockDraft, type PrepBlock } from "@/features/campaigns/session-prep/types"
+import { sharedOrigin } from "@/features/campaigns/session-prep/view"
 
 const SESSION = "s1"
 const block = (id: string, content: PrepContent, over: Partial<PrepBlock> = {}): PrepBlock => ({ id, sessionId: SESSION, sceneId: "a", order: 0, content, trace: [], alerts: [], edited: false, locked: false, removed: false, suggestion: null, revision: 1, ...over })
@@ -105,5 +106,18 @@ describe("pistas e blocos vazios", () => {
     it("o ritmo vale pela duração, mesmo sem texto", () => {
         expect(isBlank(emptyBlock("aloud"))).toBe(true)
         expect(isBlank(emptyBlock("pace"))).toBe(false)
+    })
+})
+
+describe("origem do trecho", () => {
+    const trace = (field: string, value: string, origin: "ai" | "master" = "ai") => ({ field, text: value, origin, sources: [] })
+    const mira = { ...emptyBlock("npc", "Mira"), objective: "Fugir.", knows: "A senha." } as PrepContent
+    it("aparece uma vez quando todos os textos vieram do mesmo lugar", () => {
+        expect(sharedOrigin(mira, [trace("objective", "Fugir."), trace("knows", "A senha.")])?.origin).toBe("ai")
+    })
+    it("fica em cada texto quando as origens diferem ou o mestre mudou algum", () => {
+        expect(sharedOrigin(mira, [trace("objective", "Fugir."), trace("knows", "A senha.", "master")])).toBeNull()
+        expect(sharedOrigin(mira, [trace("objective", "Fugir."), trace("knows", "Nada.")])).toBeNull()
+        expect(sharedOrigin(mira, [])).toBeNull()
     })
 })

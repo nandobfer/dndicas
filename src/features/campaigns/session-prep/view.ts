@@ -38,10 +38,26 @@ export function tracedField(trace: readonly PrepTrace[], field: string, value: s
     const own = trace.filter((row) => row.field === field)
     return own.length && own.map((row) => row.text).join("\n\n") === value ? own : null
 }
+/** Textos em linhas próprias: as formas de descobrir uma pista e os testes de um encontro. */
+const rowsOf = (content: PrepContent) => (content.kind === "clue" ? content.ways.map(({ text }) => ({ field: "ways", text })) : content.kind === "encounter" ? content.checks.map(({ text }) => ({ field: "checks", text })) : [])
+
+/** A origem do trecho inteiro, quando todos os textos dele ainda são os da IA e vieram do mesmo lugar; senão, nulo. */
+export function sharedOrigin(content: PrepContent, trace: readonly PrepTrace[]): PrepTrace | null {
+    const fields = fieldsOf(content.kind)
+        .map(({ key }) => ({ key, value: fieldValue(content, key) }))
+        .filter(({ value }) => value.trim())
+        .map(({ key, value }) => tracedField(trace, key, value))
+    const rows = rowsOf(content).map((row) => trace.filter((own) => own.field === row.field && own.text === row.text))
+    const all = [...fields, ...rows]
+    if (!all.length || all.some((own) => !own?.length)) return null
+    const [first, ...others] = all.flatMap((own) => own ?? [])
+    const from = ({ origin, sources }: PrepTrace) => JSON.stringify([origin, sources])
+    return first && others.every((row) => from(row) === from(first)) ? first : null
+}
 /** O que a IA havia escrito e o mestre mudou, para conferir as fontes. */
 export const changedTraces = (content: PrepContent, trace: readonly PrepTrace[]) => {
     const live = new Set(fieldsOf(content.kind).filter(({ key }) => tracedField(trace, key, fieldValue(content, key))).map(({ key }) => key))
-    const rows = content.kind === "clue" ? content.ways.map((way) => way.text) : content.kind === "encounter" ? content.checks.map((check) => check.text) : []
+    const rows = rowsOf(content).map((row) => row.text)
     return trace.filter((row) => !live.has(row.field) && !rows.includes(row.text))
 }
 

@@ -292,7 +292,7 @@ function SceneIndex({ dto: { scenes, blocks }, editable, wide, onShow, onMove, o
                                 {handle}
                                 <button type="button" onClick={() => onShow(scene.id)} className="flex min-h-8 min-w-0 flex-1 items-center gap-1.5 rounded-lg px-2 py-1 text-left text-sm text-white/80 outline-none hover:bg-white/10 hover:text-white focus-visible:ring-2 focus-visible:ring-primary/60 pointer-coarse:min-h-11">
                                     <span className="text-white/50">{i + 1}.</span>
-                                    <span className="min-w-0 flex-1 truncate">{scene.title}</span>
+                                    <span className="line-clamp-2 min-w-0 flex-1 break-words">{scene.title}</span>
                                     {minutes.has(scene.id) && <span className="shrink-0 text-[11px] text-white/50">{timeText(minutes.get(scene.id)!)}</span>}
                                 </button>
                             </div>
