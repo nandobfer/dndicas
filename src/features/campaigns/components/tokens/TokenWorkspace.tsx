@@ -5,6 +5,8 @@ import { useLayoutEffect } from "react"
 import { useRoom } from "../../table/realtime/session"
 import { mountVision } from "../../vision/renderer"
 import { presets } from "../../vision/presets"
+import { decodeWalls } from "../../vision/scene"
+import { spatialIndex } from "../../barriers/collision"
 import { VisionTools } from "../vision/VisionTools"
 import { FogTools } from "../vision/FogTools"
 import { BarrierTools } from "../barriers/BarrierTools"
@@ -13,7 +15,7 @@ import { usePendingPreparation, useCampaignBarriers, type BarrierSaved } from ".
 import { tokenRef } from "../../table/editor/selection"
 import { useActingToken } from "../../hooks/useActingToken"
 import { TableContextMenu } from "../tools/TableContextMenu"
-import { useContext, useEffect, useRef, useState, type MouseEvent, type RefObject } from "react"
+import { useContext, useEffect, useMemo, useRef, useState, type MouseEvent, type RefObject } from "react"
 import { PreparationVisible } from "../table/PreparationWindow"
 import type { Camera, Point } from "../../maps/geometry"
 import { createPortal } from "react-dom"
@@ -342,12 +344,15 @@ function Session({
         else return false
         return true
     }
+    const segments = data?.vision?.walls,
+        walls = useMemo(() => (owner || !segments ? undefined : spatialIndex(decodeWalls(segments))), [owner, segments])
     const positions = useTokenInteraction(
         control,
         {
             owner,
             selected,
             stamp: data?.barriers?.stamp,
+            walls,
             draft,
             privateTool: draft || editingWalls,
             warnPath: () => toast.warning("Movimento longo demais. Faça o percurso em etapas."),

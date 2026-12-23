@@ -16,11 +16,14 @@ import {
     touchToken,
     transformLabel,
 } from "./geometry"
+import { validPrefix, type spatialIndex } from "../barriers/collision"
 import { followers, leaders } from "./groups"
 import { newToken, references, type Command, type Origin, type Transform, type View } from "./schema"
 export type Actions = {
     draft?: boolean
     stamp?: string
+    /** Paredes e portas fechadas do andar, já indexadas. Ausentes para o mestre. */
+    walls?: ReturnType<typeof spatialIndex>
     privateTool?: boolean
     warnPath?: () => void
     editor?: Editor
@@ -44,6 +47,8 @@ export function tokenTool(read: () => Actions, paint: () => void, zoom: () => nu
         path: Point[] = [],
         accepted = 0,
         blocked = false,
+        /** O ponteiro está além de uma parede conhecida. */
+        walled = false,
         full = false,
         // Depois de uma recusa, o token fica no último ponto aceito até a sala liberar um trecho novo.
         held = false,
@@ -80,6 +85,7 @@ export function tokenTool(read: () => Actions, paint: () => void, zoom: () => nu
         state.ruler = undefined
         state.hint = undefined
         blocked = false
+        walled = false
         held = false
         approved = undefined
         following = []
@@ -100,12 +106,23 @@ export function tokenTool(read: () => Actions, paint: () => void, zoom: () => nu
     // Os tokens pegos e os demais membros visíveis dos grupos deles, com o mesmo deslocamento.
     const carry = (delta: Point) =>
         [...group, ...followers(read().items, group)].map((t) => ({ ...t, position: add(t.position, delta) }))
-    /** Parada na parede: o encaixe pode cair de volta na célula de origem, e aí vale o ponto aceito como está. */
-    function stopped(free: boolean) {
+    /** A sala confere o mesmo trecho; aqui o token (e a visão dele) para na parede sem esperar a resposta. */
+    function clear(tokens: View[], from: Point, to: Point) {
+        const { walls, owner, grid } = read()
+        return !walls || !stamp || owner || validPrefix(tokens, [to], grid.size, walls, from) === 1
+    }
+    /**
+     * Parada na parede depois de `count` pontos: o encaixe pode cair de volta na célula de origem ou do outro lado da
+     * parede, e aí vale o ponto aceito como está.
+     */
+    function stopped(free: boolean, count = accepted) {
         const t = group[0],
-            position = add(t.position, path[accepted - 1]),
+            offset = path[count - 1],
+            position = add(t.position, offset),
             end = snapTokenPosition(read().grid, position, t.size, free)
-        return sameDrop(t, read().grid, end, free) ? { position, end: position, raw: true } : { position, end, raw: false }
+        return sameDrop(t, read().grid, end, free) || !clear(group, offset, add(end, t.position, -1))
+            ? { position, end: position, raw: true }
+            : { position, end, raw: false }
     }
     function ruler() {
         const t = mixed ? (mixed.click ? undefined : mixed.group[0]) : mode === "move" && cmd ? group[0] : undefined
@@ -181,19 +198,22 @@ export function tokenTool(read: () => Actions, paint: () => void, zoom: () => nu
             const t = group[0]
             if (mode === "box") state.box = [start, p]
             if (mode === "move" && (cmd || Math.hypot(p.x - start.x, p.y - start.y) * zoom() > 3)) {
-                const position = add(t.position, add(p, start, -1))
+                let position = add(t.position, add(p, start, -1))
                 if (stamp && !a.owner) {
                     if (path.length >= 900) {
                         if (!full) a.warnPath?.()
                         full = true
                         return
                     }
-                    if (e.type !== "pointerup" || !blocked) path.push(add(position, t.position, -1))
+                    const last = path.at(-1) ?? { x: 0, y: 0 }
+                    walled = !clear(group, last, add(position, t.position, -1))
+                    if (walled) position = add(t.position, last)
+                    else if (e.type !== "pointerup" || !blocked) path.push(add(position, t.position, -1))
                     if (e.type !== "pointerup") blocked = false
                     following = carry(add(position, t.position, -1))
                     if (!held) state.local = following
                 } else state.local = carry(add(position, t.position, -1))
-                goal = snapTokenPosition(a.grid, position, t.size, free)
+                goal = !walled ? snapTokenPosition(a.grid, position, t.size, free) : path.length ? stopped(free, path.length).end : t.position
                 state.destination = carry(add(goal, t.position, -1))
                 cmd = { action: "move", position, free, targets: references(group), ...(stamp ? { stamp, path: [...path] } : {}) }
                 if (e.type !== "pointerup") a.send({ ...cmd, free: true })
@@ -263,6 +283,7 @@ export function tokenTool(read: () => Actions, paint: () => void, zoom: () => nu
             path = []
             accepted = 0
             blocked = false
+            walled = false
             full = false
             mode = "click"
             cmd = undefined
@@ -290,7 +311,7 @@ export function tokenTool(read: () => Actions, paint: () => void, zoom: () => nu
             const drag = e.intent === "drag",
                 multiple = e.ctrlKey || e.metaKey
             if (a.editor) {
-                mixed = beginSelection(a.editor, a.items, a.grid, p, zoom(), multiple && !drag, stamp, a.owner, e.intent)
+                mixed = beginSelection(a.editor, a.items, a.grid, p, zoom(), multiple && !drag, stamp, a.owner, e.intent, clear)
                 if (mixed) return true
             }
             const reach = TOUCH_REACH / zoom()
@@ -342,11 +363,12 @@ export function tokenTool(read: () => Actions, paint: () => void, zoom: () => nu
                 if (start && Math.hypot(p.x - start.x, p.y - start.y) * zoom() > 3)
                     a.editor.select(marquee(a.items, a.editor.items, a.grid, ...state.box))
             } else if (state.box) a.select(tokensInSelection(a.items, ...state.box, a.grid.size).map((t) => t.id))
-            if (cmd?.action === "move" && (blocked || full)) {
-                if (blocked && !full && accepted && !a.blocked) {
+            if (cmd?.action === "move" && (blocked || full || walled)) {
+                const count = blocked ? accepted : path.length
+                if (!full && count && !a.blocked) {
                     const origin = group[0].position,
-                        { position, end, raw } = stopped(cmd.free)
-                    const truncated = { ...cmd, position, path: path.slice(0, accepted) }
+                        { position, end, raw } = stopped(cmd.free, count)
+                    const truncated = { ...cmd, position, path: path.slice(0, count) }
                     if (!raw) a.commit(truncated, end)
                     else if (position.x !== origin.x || position.y !== origin.y) a.commit({ ...truncated, free: true }, position)
                 }

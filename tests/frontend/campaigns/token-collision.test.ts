@@ -8,6 +8,7 @@ import { PendingMoves } from "@/features/campaigns/table/realtime/pending"
 import { TableSession } from "@/features/campaigns/table/realtime/session"
 import { QueryClient } from "@tanstack/react-query"
 import type { Campaign } from "@/features/campaigns/types"
+import { spatialIndex } from "@/features/campaigns/barriers/collision"
 import { newShape } from "@/features/campaigns/drawings/geometry"
 
 const t = {
@@ -16,9 +17,12 @@ const t = {
     canMove: true,
     canFrame: false,
 }
-function setup(editor?: import("@/features/campaigns/table/editor/interaction").Editor) {
+/** Parede vertical de `y` entre 0 e 100; o token de 70 encosta nela com o centro em `x - 35`. */
+const wall = (x: number) => spatialIndex([{ a: { x, y: 0 }, b: { x, y: 100 } }])
+function setup(editor?: import("@/features/campaigns/table/editor/interaction").Editor, walls?: ReturnType<typeof wall>) {
     const actions = {
         editor,
+        walls,
         stamp: "inicial",
         items: [t],
         selected: [t],
@@ -120,7 +124,7 @@ it("descarta a segunda obstrução do caminho anterior sem perder o desvio autor
     tool.finish({ x: 180, y: 210 }, new PointerEvent("pointerup"))
     expect(actions.commit.mock.calls[0][0].path[1]).toEqual({ x: 20, y: 170 })
 })
-function mixedSetup() {
+function mixedSetup(walls?: ReturnType<typeof wall>) {
     const preview = vi.fn(),
         commit = vi.fn()
     const gesture = setup({
@@ -147,7 +151,7 @@ function mixedSetup() {
         busy: false,
         snap: "center",
         warn: vi.fn(),
-    })
+    }, walls)
     return { ...gesture, preview, commit }
 }
 it.each([0, 3])("mantém a seleção mista unida ao voltar à origem com autorização anterior em trânsito (%i px)", (offset) => {
@@ -382,4 +386,61 @@ it("uma resposta tardia não revela uma porta novamente nem antecipa a posição
         free: true,
     })
     expect(pending?.items[0].position).toEqual(t.position)
+})
+it("para na parede conhecida sem esperar a sala e segue quando o ponteiro a contorna", () => {
+    const { actions, move, state } = setup(undefined, wall(200))
+    const at = () => state.local[0].position
+    move(150, 40)
+    expect(at()).toEqual({ x: 145, y: 35 })
+    move(300, 40)
+    expect(at()).toEqual({ x: 145, y: 35 })
+    // Direto do ponto parado, o trecho ainda cruza a parede; por baixo dela, não.
+    move(300, 60)
+    expect(at()).toEqual({ x: 145, y: 35 })
+    move(150, 250)
+    move(300, 250)
+    expect(at()).toEqual({ x: 295, y: 245 })
+    expect(actions.send.mock.calls.at(-1)?.[0].path).toEqual([
+        { x: 110, y: 0 },
+        { x: 110, y: 210 },
+        { x: 260, y: 210 },
+    ])
+})
+it.each([
+    ["encaixado antes da parede", 125, false, 105],
+    ["livre", 145, true, 145],
+    // O encaixe em 175 cruzaria a parede em 200: vale o ponto parado.
+    ["quando o encaixe cairia do outro lado", 145, false, 145],
+])("soltar contra a parede grava o último ponto válido: %s", (_, stop, shiftKey, destination) => {
+    const { actions, move, tool } = setup(undefined, wall(200))
+    move(stop + 5, 40)
+    move(300, 40)
+    tool.finish({ x: 300, y: 40 }, new PointerEvent("pointerup", { shiftKey }))
+    expect(actions.commit).toHaveBeenCalledOnce()
+    expect(actions.commit.mock.calls[0]).toEqual([
+        expect.objectContaining({ position: { x: stop, y: 35 }, path: [{ x: stop - 35, y: 0 }] }),
+        { x: destination, y: 35 },
+    ])
+})
+it("não grava quando a parede barra o token já na origem", () => {
+    const { actions, move, tool, state } = setup(undefined, wall(75))
+    move(300, 40)
+    expect(state.local[0].position).toEqual(t.position)
+    tool.finish({ x: 300, y: 40 }, new PointerEvent("pointerup", { shiftKey: true }))
+    expect(actions.commit).not.toHaveBeenCalled()
+})
+it("a parede para a seleção mista inteira, e a soltura grava token e desenho no último ponto válido", () => {
+    const { move, state, preview, tool, commit } = mixedSetup(wall(200))
+    const at = () => [state.local[0].position.x, preview.mock.calls.at(-1)?.[0][0].shape.points[0].x]
+    move(150, 40)
+    move(300, 40)
+    expect(at()).toEqual([145, 110])
+    tool.finish({ x: 300, y: 40 }, new PointerEvent("pointerup", { shiftKey: true }))
+    expect(commit).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ delta: { x: 110, y: 0 }, path: [{ x: 110, y: 0 }] }))
+})
+it("o mestre atravessa a parede", () => {
+    const { actions, move, state } = setup(undefined, wall(200))
+    actions.owner = true
+    move(300, 40)
+    expect(state.local[0].position.x).toBe(295)
 })
