@@ -1,7 +1,9 @@
+import { overlaps, spatialIndex } from "../barriers/collision"
 import type { Segment } from "../barriers/schema"
 import type { Drawing } from "../drawings/schema"
 import type { Point } from "../maps/geometry"
 import type { View } from "../tokens/schema"
+import { ray } from "./geometry"
 import { normal, type Ambient, type Light, type Sight, type Vision } from "./schema"
 
 /** Parede ou porta fechada, só com as coordenadas: `[ax, ay, bx, by]`. Não informa quais são portas secretas. */
@@ -31,6 +33,18 @@ type Emitter = { id: string; groupId?: string; position: Point; rotation: number
 
 export const encodeWalls = (segments: Segment[]) => segments.map(({ a, b }): Wall => [a.x, a.y, b.x, b.y])
 export const decodeWalls = (walls: Wall[]) => walls.map(([ax, ay, bx, by]): Segment => ({ a: { x: ax, y: ay }, b: { x: bx, y: by } }))
+/** Informa se a linha reta entre dois pontos encosta em alguma parede. */
+export function wallTest(walls: Wall[]) {
+    const tree = spatialIndex(decodeWalls(walls))
+    return (a: Point, b: Point) => {
+        const dx = b.x - a.x,
+            dy = b.y - a.y,
+            distance = Math.hypot(dx, dy)
+        if (!distance) return false
+        const bounds = { left: Math.min(a.x, b.x), right: Math.max(a.x, b.x), top: Math.min(a.y, b.y), bottom: Math.max(a.y, b.y) }
+        return overlaps(tree, bounds, (s) => ray(a, dx / distance, dy / distance, s) <= distance)
+    }
+}
 
 /** Luz acesa do token. Fonte apagada, sem intensidade ou de ficha ausente não existe para o jogador. */
 export const litLamp = (t: Pick<Emitter, "light" | "missing">) => (t.light?.enabled && t.light.intensity && !t.missing ? t.light : undefined)

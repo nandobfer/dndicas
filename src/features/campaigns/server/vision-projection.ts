@@ -145,6 +145,8 @@ export function projectScene(list: Token[], access: Awaited<ReturnType<typeof to
             ...v,
             ...shared,
             during,
+            /** Alguma dessas posições ainda é da revisão atual do token, ou seja, o arraste não foi gravado. */
+            holds: (moves: Move[]) => moves.some((m) => byId.get(m.id)?.revision === m.revision),
             // Identidade privada, estável durante deslocamentos do mesmo observador.
             observerIds: owner
                 ? ""

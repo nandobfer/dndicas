@@ -17,7 +17,7 @@ import { newToken, type Board, type View } from "@/features/campaigns/tokens/sch
 import type { Campaign } from "@/features/campaigns/types"
 import { fragments } from "@/features/campaigns/vision/reconciliation"
 import { mountVision } from "@/features/campaigns/vision/renderer"
-import type { Glimpse, SceneSource } from "@/features/campaigns/vision/scene"
+import type { Glimpse, SceneSource, Wall } from "@/features/campaigns/vision/scene"
 import { daylight } from "@/features/campaigns/vision/schema"
 import { grid, size } from "../../backend/campaigns/light-scenes"
 vi.mock("@/lib/api", () => ({ api: {} }))
@@ -50,7 +50,7 @@ const blank = () =>
     }) as unknown as CanvasRenderingContext2D
 type Layer = (ctx: CanvasRenderingContext2D, frame: Frame) => void
 
-function table(items: View[], sources: SceneSource[] = [eye]) {
+function table(items: View[], sources: SceneSource[] = [eye], walls: Wall[] = []) {
     const layers = new Map<string, Set<Layer>>(),
         tools: Tool[] = [],
         client = new QueryClient(),
@@ -66,7 +66,7 @@ function table(items: View[], sources: SceneSource[] = [eye]) {
         revision: 1,
         conflicts: [],
         items,
-        vision: { shared: false, empty: false, walls: [], scene: { ambient: { ...daylight, level: "dark" }, sources } },
+        vision: { shared: false, empty: false, walls, scene: { ambient: { ...daylight, level: "dark" }, sources } },
     }
     const control = {
         element: () => element,
@@ -214,6 +214,53 @@ it("leva o token e a luz de outra pessoa de um quadro ao seguinte em 65 ms, sem 
     invalidate.mockClear()
     expect(seen()).toEqual([110, 100])
     expect(invalidate).not.toHaveBeenCalled()
+})
+
+const torch = { bright: 5, dim: 5, angle: 360, direction: 0, intensity: 1, color: "#ffffff" }
+
+it("não leva token nem luz em linha reta através de uma parede", () => {
+    const lamp = { key: "k-luz", position: { x: 100, y: 100 }, rotation: 0, light: torch }
+    // A sala aceitou o contorno da ponta de baixo da parede, em y = 120.
+    const { room, receive, paint } = table([hero(), token("aliado", 110, { kind: "character", self: true } as Partial<View>)], [eye, lamp], [[115, 0, 115, 120]])
+    const step = (x: number, y: number) =>
+        receive(move({ items: [{ id: "aliado", revision: 1, position: { x, y } }], sources: [{ key: "k-luz", position: { x, y } }] }))
+    const seen = () => [paint().find(([id]) => id === "aliado")![1], Math.round(room.movedSources().get("k-luz")!.x)]
+    step(120, 100)
+    expect(seen()).toEqual([120, 120])
+    // Do mesmo lado, o movimento continua suave.
+    step(146, 100)
+    expect(seen()).toEqual([120, 120])
+    vi.advanceTimersByTime(32.5)
+    expect(seen()).toEqual([133, 133])
+})
+
+it("a luz continua do ponto em que o token estava quando ele sai da visão, e o token do ponto da luz quando volta", () => {
+    const { room, receive, paint } = table([hero(), token("inimigo", 110)], [eye, { key: "k-inimigo", id: "inimigo", position: { x: 110, y: 100 }, rotation: 0, light: torch }])
+    const light = () => (paint(), Math.round(room.movedSources().get("k-inimigo")!.x))
+    receive(move({ items: [{ id: "inimigo", revision: 1, position: { x: 140, y: 100 } }] }))
+    vi.advanceTimersByTime(65)
+    const leave = { gone: ["inimigo"], sources: [{ key: "k-inimigo", position: { x: 166, y: 100 } }] }
+    receive(move(leave))
+    expect(light()).toBe(140)
+    vi.advanceTimersByTime(32.5)
+    expect(light()).toBe(153)
+    receive(move({ items: [{ id: "inimigo", revision: 1, position: { x: 140, y: 100 } }] }))
+    expect(paint().find(([id]) => id === "inimigo")).toEqual(["inimigo", 153])
+})
+
+it("o lote que grava a soltura encerra a luz anônima daquele arraste e preserva a dos outros", () => {
+    const lamp = (key: string, x: number) => ({ key, position: { x, y: 100 }, rotation: 0, light: torch })
+    const { room, receive, cached } = table([hero()], [eye, lamp("k-a", 100), lamp("k-b", 200)])
+    receive(move({ sources: [{ key: "k-a", position: { x: 133, y: 100 } }] }))
+    receive(move({ member: "q", session: "h", sources: [{ key: "k-b", position: { x: 220, y: 100 } }] }))
+    vi.advanceTimersByTime(65)
+    const board = cached()
+    const next = { ...board, revision: 2, vision: { ...board.vision!, scene: { ...board.vision!.scene!, sources: [eye, lamp("k-a", 140), lamp("k-b", 200)] } } }
+    fragments({ board: next, revision: 2, ended: ["g"] }, 2).forEach(receive)
+    // Até o Canvas aplicar o lote, tudo fica onde estava; depois, a posição gravada vale no mesmo quadro.
+    expect([...room.movedSources().keys()]).toEqual(["k-a", "k-b"])
+    room.rendered(cached())
+    expect([...room.movedSources().keys()]).toEqual(["k-b"])
 })
 
 it("o token que sai da visão no arraste de outra pessoa some, em vez de voltar à origem", () => {

@@ -1,9 +1,13 @@
+import type { validPrefix } from "../../barriers/collision"
 import type { Point } from "../../maps/geometry"
 
 export type Lead = { id: string; position: Point }
 /** `lead`: token pego que conduz este acompanhante do grupo. */
 export type Dragged = { id: string; revision: number; position: Point; lead?: Lead }
-export type Drag = { connection: string; session: string; moved: Dragged[] }
+/** Tokens pegos, na posição gravada, e o caminho já aceito pela sala, até a posição atual. */
+export type Route = { group: Parameters<typeof validPrefix>[0]; path: Point[] }
+/** `route`: só nos arrastes de jogador. O mestre atravessa paredes. */
+export type Drag = { connection: string; session: string; moved: Dragged[]; route?: Route }
 /** Arrastes já validados pela sala, um por membro. Só em memória: uma posição intermediária nunca é gravada. */
 export class Drags {
     private current = new Map<string, Drag>()

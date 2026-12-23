@@ -15,7 +15,7 @@ import type { DiceEvent } from "../../dice/schema"
 import type { PlaybackEvent, PlaybackRequest, MapPlaybackView } from "../../maps/playback"
 import type { SoundEvent, SoundRequest } from "../../sound/schema"
 import { Assembly, mergeMemory, type Fragment } from "../../vision/reconciliation"
-import { mergeScene, type Glimpse, type SourceMove } from "../../vision/scene"
+import { mergeScene, wallTest, type Glimpse, type SourceMove, type Wall } from "../../vision/scene"
 import { Doc, applyUpdate } from "yjs"
 import { MOVE_BLOCKED, MoveBlocked, isMoveBlockedResponse } from "../../barriers/blocked"
 
@@ -327,19 +327,39 @@ export class TableSession {
         for (const { sources } of this.motion()) for (const s of sources ?? []) if (!moved.has(s.key)) moved.set(s.key, s.position)
         return moved
     }
+    private barriers?: { walls: Wall[]; crosses: ReturnType<typeof wallTest> }
+    private crosses(a: Point, b: Point) {
+        const { walls } = this.scenery
+        if (!walls?.length) return false
+        if (this.barriers?.walls !== walls) this.barriers = { walls, crosses: wallTest(walls) }
+        return this.barriers.crosses(a, b)
+    }
     /** De onde cada item parte: o ponto em que está na tela agora ou, no início do gesto, a posição confirmada. */
     private origins(items: Preview["items"], sources: SourceMove[] | undefined, now: number) {
         const from = new Map<string, Point>(),
             motion = this.motion(now),
-            shown = [...(this.client.getQueryData<Board>(this.key)?.items ?? []), ...(this.glimpse?.items ?? [])]
+            shown = [...(this.client.getQueryData<Board>(this.key)?.items ?? []), ...(this.glimpse?.items ?? [])],
+            lamps = this.scenery.scene?.sources ?? []
+        const token = (id?: string) => (id ? motion.flatMap((f) => f.items).find((t) => t.id === id)?.position : undefined),
+            lamp = (key?: string) => (key ? motion.flatMap((f) => f.sources ?? []).find((s) => s.key === key)?.position : undefined),
+            gone = new Set(motion.flatMap((f) => f.gone ?? []))
         const start = (id: string, to: Point, at?: Point) => {
-            if (at && (at.x !== to.x || at.y !== to.y)) from.set(id, at)
+            // A sala validou o caminho, não a reta entre dois quadros: se ela cruza uma parede, o item vai direto ao destino.
+            if (at && (at.x !== to.x || at.y !== to.y) && !this.crosses(at, to)) from.set(id, at)
         }
+        // Ao sair da visão, o token passa a andar só como fonte anônima; ao voltar, retoma como token. A posição é uma só.
         // Pelas alças, posição e tamanho mudam juntos: suavizar só um deles deslocaria o canto oposto.
         for (const { id, position, size } of items)
-            if (!size) start(id, position, [...motion.flatMap((f) => f.items), ...shown].find((t) => t.id === id)?.position)
-        for (const { key, position } of sources ?? [])
-            start(key, position, [...motion.flatMap((f) => f.sources ?? []), ...(this.scenery.scene?.sources ?? [])].find((s) => s.key === key)?.position)
+            if (!size)
+                start(
+                    id,
+                    position,
+                    token(id) ?? lamp(lamps.find((s) => s.id === id)?.key) ?? (gone.has(id) ? undefined : shown.find((t) => t.id === id)?.position),
+                )
+        for (const { key, position } of sources ?? []) {
+            const known = lamps.find((s) => s.key === key)
+            start(key, position, lamp(key) ?? token(known?.id) ?? known?.position)
+        }
         return from
     }
     /** O Canvas passou a desenhar `board`: o quadro anterior e o que estava revelado nele podem sair juntos. */
@@ -501,7 +521,10 @@ export class TableSession {
             this.nextGlimpse = batch.glimpse
             const current = [...board.items, ...(batch.glimpse?.items ?? [])]
             for (const [member, { frame }] of this.moves)
-                if (frame.items.length && !frame.items.some((ref) => current.some((t) => t.id === ref.id && t.revision <= ref.revision)))
+                if (
+                    batch.ended?.includes(frame.session) ||
+                    (frame.items.length && !frame.items.some((ref) => current.some((t) => t.id === ref.id && t.revision <= ref.revision)))
+                )
                     this.moves.delete(member)
             this.cursors.clear()
             this.visual?.()

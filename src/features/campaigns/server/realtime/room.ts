@@ -17,7 +17,7 @@ import { departures, shareTable, tableListeners, type TableNotice } from "../flo
 import { tokenService } from "../tokens"
 import { drawingService } from "../drawings"
 import { Gestures, advance, cutTrail, packet, staleCut } from "./gestures"
-import { Drags, type Lead } from "./drags"
+import { Drags, type Lead, type Route } from "./drags"
 import { reveal } from "./glimpses"
 import type { Board, View } from "../../tokens/schema"
 import type { Drawing } from "../../drawings/schema"
@@ -47,7 +47,8 @@ type Scope = { id: string; sceneId: string; version: number; accessVersion: numb
 /** Intervalo mínimo entre duas buscas do que os arrastes em curso revelam. */
 const GLIMPSE_INTERVAL = 100
 type Peer = {
-    gesturesSeen?: Map<string, string>
+    /** Gesto que este destinatário acompanha de cada membro. `drag`: arraste de tokens, que um lote pode encerrar. */
+    gesturesSeen?: Map<string, { session: string; drag: boolean }>
     /** Percepção com os arrastes em curso, refeita quando a perspectiva ou algum arraste muda. */
     sight?: { base: Perspective; version: number; view: Sight }
     /** O que este destinatário recebeu por causa de um arraste ainda não gravado. */
@@ -152,8 +153,16 @@ async function open(s: Scope, first: Identity, remove: () => void) {
         if (stamp === next) return
         const row = await readBarrierGeometry({ campaignId: s.id, sceneId: s.sceneId })
         if (row.stamp !== next) throw missing()
-        solid = spatialIndex(row.segments)
+        if (setGeometry(next, row.segments)) lookSoon()
+    }
+    /**
+     * Troca as paredes da colisão e confere de novo o caminho de cada arraste de jogador. O que não passa mais deixa de
+     * valer na hora, sem esperar o cancelamento. Informa se algum saiu.
+     */
+    function setGeometry(next: string, segments: Parameters<typeof spatialIndex>[0]) {
+        solid = spatialIndex(segments)
         stamp = next
+        return drags.prune((_, { route }) => !route || validPrefix(route.group, route.path, scale, solid) === route.path.length)
     }
     const peers = new Map<string, Peer>(),
         gestures = new Gestures(),
@@ -545,10 +554,30 @@ async function open(s: Scope, first: Identity, remove: () => void) {
         const ends = p.heldEnds
         p.heldEnds = undefined
         for (const [member, end] of ends ?? []) {
-            if (p.gesturesSeen?.get(member) !== end.session) continue
+            if (p.gesturesSeen?.get(member)?.session !== end.session) continue
             p.gesturesSeen.delete(member)
             link.send(id, { type: "frame", member, session: end.session, sequence: end.sequence })
         }
+    }
+    /**
+     * Gestos que o lote substitui para este destinatário. Um arraste ainda em curso continua acompanhado e recebe o
+     * próprio encerramento depois. Devolve as sessões dos arrastes que terminam no lote.
+     */
+    function endGestures(p: Peer) {
+        const ended: string[] = []
+        for (const [member, { session, drag }] of p.gesturesSeen ?? []) {
+            const current = drags.get(member)
+            if (
+                current?.session === session &&
+                (p.perspective
+                    ? p.perspective.holds(current.moved)
+                    : current.moved.some((m) => p.board.items.some((t) => t.id === m.id && t.revision === m.revision)))
+            )
+                continue
+            p.gesturesSeen!.delete(member)
+            if (drag) ended.push(session)
+        }
+        return ended
     }
     async function verify(p: Peer) {
         const current = await check(s, p.actor)
@@ -720,7 +749,7 @@ async function open(s: Scope, first: Identity, remove: () => void) {
             return sendGlimpse(id, p, glimpse)
         p.glimpse = glimpse
         const generation = ++p.generation
-        p.gesturesSeen?.clear()
+        const ended = endGestures(p)
         const batch = {
             replace,
             board: {
@@ -736,6 +765,7 @@ async function open(s: Scope, first: Identity, remove: () => void) {
             revoked,
             document,
             glimpse: p.glimpse,
+            ...(ended.length ? { ended } : {}),
             operation,
             revision: Number(meta.get("revision")),
         }
@@ -1000,10 +1030,8 @@ async function open(s: Scope, first: Identity, remove: () => void) {
                 }
                 if (result.refreshTokens || result.refreshBarriers || result.moved?.length || result.updates?.length) {
                     const spatial = result.refreshTokens || result.refreshBarriers || result.moved?.length
-                    if (scene && scene.stamp !== stamp) {
-                        solid = spatialIndex(scene.segments)
-                        stamp = scene.stamp
-                    }
+                    // Antes de montar qualquer perspectiva: nenhuma pode partir de um arraste que a parede nova barraria.
+                    if (scene && scene.stamp !== stamp) setGeometry(scene.stamp, scene.segments)
                     // Preencha o cache antes de o mestre consultar as fontes ausentes e o combate consumir as mesmas vistas.
                     if (scene)
                         for (const q of peers.values()) if (valid(q) && q.perspective) scene.previous.set(q.as ?? q.member, q.perspective)
@@ -1085,6 +1113,7 @@ async function open(s: Scope, first: Identity, remove: () => void) {
         let moved: Position[] | undefined
         // Quem conduz cada acompanhante fica fora de `moved`, cujos itens são enviados aos observadores.
         const leads = new Map<string, Lead>()
+        let route: Route | undefined
         if (value && "action" in value && value.action === "transform") {
             // Alças de tamanho e rotação: só o mestre, sobre a revisão atual; luz e colisão esperam a soltura.
             if (!p.owner || p.as) return
@@ -1098,7 +1127,7 @@ async function open(s: Scope, first: Identity, remove: () => void) {
             )
             if (targets.length !== value.targets.length) return
             const group = leaders(targets)
-            const delta = add(value.position, group[0].position, -1)
+            let delta = add(value.position, group[0].position, -1)
             const gesture = gestures.current.get(p.member)!,
                 frame = m.type === "frame" ? m : undefined
             if (!p.owner && staleCut(gesture, frame?.cut)) return
@@ -1118,10 +1147,12 @@ async function open(s: Scope, first: Identity, remove: () => void) {
                 if (verdict.blocked) {
                     const { count, tip } = gesture.trail!
                     link.send(id, { type: "obstructed", session: m.session, sequence: m.sequence, count, delta: count ? tip : undefined })
-                    return
-                }
-                link.send(id, { type: "allowed", session: m.session, sequence: m.sequence, delta, count: gesture.trail!.count })
+                    if (!count && !drags.get(p.member)) return
+                    // Quem arrasta volta à última ponta aceita: a percepção e a tela dos demais voltam junto.
+                    delta = tip
+                } else link.send(id, { type: "allowed", session: m.session, sequence: m.sequence, delta, count: gesture.trail!.count })
             }
+            if (!p.owner) route = { group, path: [...((stamp && gesture.trail?.path) || []), delta] }
             const place = (t: Position) => ({ id: t.id, revision: t.revision, position: add(t.position, delta) })
             moved = group.map(place)
             // O quadro do jogador não traz os membros ocultos: eles vêm da perspectiva, que só existe no servidor.
@@ -1134,14 +1165,14 @@ async function open(s: Scope, first: Identity, remove: () => void) {
         const dragging = moved && value && "action" in value && value.action === "move"
         // O revelado sai antes do quadro: ele traz o token que o quadro move e, no fim, some antes de voltar à origem.
         if (dragging) {
-            drags.set(p.member, { connection: id, session: m.session, moved: moved!.map((t) => ({ ...t, lead: leads.get(t.id) })) })
+            drags.set(p.member, { connection: id, session: m.session, moved: moved!.map((t) => ({ ...t, lead: leads.get(t.id) })), route })
             lookSoon()
         } else if (!value && drags.end(p.member)) look()
         for (const [peer, q] of peers) {
             if (!valid(q) || q.member === p.member) continue
             if (q.revalidating) {
                 // O encerramento de um gesto que este destinatário já vê espera a aprovação; o resto não sai.
-                const shown = !value && q.gesturesSeen?.get(p.member)
+                const shown = !value && q.gesturesSeen?.get(p.member)?.session
                 if (shown) (q.heldEnds ??= new Map()).set(p.member, { session: shown, sequence: m.sequence })
                 continue
             }
@@ -1161,14 +1192,14 @@ async function open(s: Scope, first: Identity, remove: () => void) {
             let session = m.session
             if (!value || !shows) {
                 // Outra aba pode ter substituído o gesto sem ficar visível para este destinatário.
-                const shown = q.gesturesSeen?.get(p.member)
+                const shown = q.gesturesSeen?.get(p.member)?.session
                 if (!shown) continue
                 session = shown
                 q.gesturesSeen?.delete(p.member)
             }
             const from = sight(p)
             if (value && "kind" in value && ((view && !visibleVisual(view, value)) || (from && !visibleVisual(from, value)))) continue
-            if (!pulse && value && shows) (q.gesturesSeen ??= new Map()).set(p.member, session)
+            if (!pulse && value && shows) (q.gesturesSeen ??= new Map()).set(p.member, { session, drag: !!dragging })
             const name = gestures.current.get(p.member)?.name
             link.send(peer, {
                 type: "frame",

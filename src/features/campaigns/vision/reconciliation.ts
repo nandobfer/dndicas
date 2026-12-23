@@ -20,6 +20,8 @@ export type Batch = {
     revision: number
     /** Substitui o que estava revelado: o lote vale também para os arrastes em curso. */
     glimpse?: Glimpse
+    /** Sessões dos arrastes que terminam neste lote: gravados ou desfeitos por uma mudança nas paredes. */
+    ended?: string[]
 }
 export type Fragment = { type: "perspective"; generation: number; index: number; total: number; chunk: string }
 export function fragments(batch: Batch, generation: number) {

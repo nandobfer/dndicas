@@ -22,6 +22,8 @@ let reveal = false
 let unseenMove = false
 // Com a soltura, o jogador perde o único token pelo qual enxerga.
 let blinded = false
+// O token "b" fica do outro lado da parede, fora da visão confirmada do jogador.
+let beyond = false
 let stamp = "opaque"
 import { Doc, applyUpdate, encodeStateAsUpdate } from "yjs"
 import { newShape } from "@/features/campaigns/drawings/geometry"
@@ -120,20 +122,24 @@ vi.mock("@/features/campaigns/server/tokens", () => ({
                           {
                               ...t,
                               id: "b".repeat(24),
-                              revision: 1,
-                              position: torches === "scout" ? { x: 600, y: 10 } : { x: 9, y: 10 },
+                              revision: secret() && moved ? 2 : 1,
+                              position: torches === "scout" ? { x: 600, y: 10 } : secret() && moved ? { x: 35, y: 35 } : { x: 9, y: 10 },
                               light: torches !== "dark" && torches !== "scout" ? { ...light, intensity: secret() ? hiddenIntensity : 1 } : undefined,
                               groupId: grouped(),
                           },
                       ]
-                    : [t, ...(reveal && moved ? [{ ...t, id: "b".repeat(24), revision: 1, position: { x: 9, y: 10 } }] : [])],
+                    : [
+                          t,
+                          ...(reveal && moved ? [{ ...t, id: "b".repeat(24), revision: 1, position: { x: 9, y: 10 } }] : []),
+                          ...(beyond ? [{ ...t, id: "b".repeat(24), revision: 1, position: { x: 300, y: -600 } }] : []),
+                      ],
                 (token) => ({
                     view: { ...token, color: "#ffffff", canMove: true, canFrame: true },
                     key: undefined,
                     asset: undefined,
                     public: secret() ? token.id.startsWith("c") : torches !== "group" || token.id === t.id,
                     missing: false,
-                    responsible: blinded && moved ? undefined : token.id.startsWith(secret() ? "c" : "a") ? "p" : torches === "scout" ? undefined : "novo",
+                    responsible: blinded && moved ? undefined : token.id.startsWith(secret() ? "c" : "a") ? "p" : torches === "scout" || beyond ? undefined : "novo",
                 }),
                 torches
                     ? { ...emptyGraph(), ambient: { ...daylight, shared: true, level: torches === "pair" ? "bright" : "dark" } }
@@ -208,6 +214,7 @@ beforeEach(() => {
     reveal = false
     unseenMove = false
     blinded = false
+    beyond = false
     stamp = "opaque"
     enemy = false
     campaignRevision = 1
@@ -466,6 +473,38 @@ it("uma mudança na mesa durante o arraste leva no próprio lote o que já estav
     message("2", { type: "cancel", session, sequence: 2 })
     await vi.waitFor(() => expect(send).toHaveBeenCalledWith("2", expect.objectContaining({ type: "ack" })))
     expect(batchTo("2")).not.toHaveProperty("glimpse")
+})
+it("a soltura encerra no próprio lote a luz oculta que o jogador acompanhava", async () => {
+    const { reserve, move } = await torchRoom("hidden")
+    const session = await reserve("1")
+    move("1", session, 21, 1)
+    await vi.waitFor(() => expect(framesTo("2")).toHaveLength(1))
+    expect(framesTo("2")[0]).toMatchObject({ items: [], sources: [{ key: expect.any(String) }] })
+    const { key, position } = framesTo("2")[0].sources[0]
+    send.mockClear()
+    const operation = crypto.randomUUID()
+    message("1", { type: "command", kind: "tokens", operation, cmd: { action: "move", free: false, position: { x: 21, y: 5 }, targets: [{ id: hero, revision: 1 }] } })
+    message("1", { type: "cancel", session, sequence: 2 })
+    await vi.waitFor(() => expect(send).toHaveBeenCalledWith("1", expect.objectContaining({ type: "ack", operation })))
+    const { ended, board } = batchTo("2")
+    expect(ended).toEqual([session])
+    // A grade encaixou a tocha fora do último ponto livre: a posição do lote é a que vale.
+    const settled = board.vision.scene.sources.find((s: { key: string }) => s.key === key).position
+    expect(settled).toEqual({ x: 35, y: 35 })
+    expect(settled).not.toEqual(position)
+    expect(framesTo("2")).toEqual([])
+})
+it("um lote no meio do arraste não o encerra, e o cancelamento seguinte ainda chega", async () => {
+    const { reserve, move } = await torchRoom("scout")
+    const session = await reserve("2")
+    move("2", session, 21, 1)
+    await vi.waitFor(() => expect(framesTo("3")).toHaveLength(1))
+    send.mockClear()
+    message("1", { type: "command", kind: "drawings", operation: crypto.randomUUID(), cmd: { action: "create", shape: line(20) } })
+    await vi.waitFor(() => expect(send).toHaveBeenCalledWith("1", expect.objectContaining({ type: "ack" })))
+    expect(batchTo("3")).not.toHaveProperty("ended")
+    message("2", { type: "cancel", session, sequence: 2 })
+    await vi.waitFor(() => expect(framesTo("3")).toEqual([expect.objectContaining({ session, items: undefined })]))
 })
 it("o token que o mestre arrasta para dentro da visão chega antes do quadro dele e some antes do encerramento", async () => {
     const { reserve } = await torchRoom("scout")
@@ -907,7 +946,8 @@ it("protege o segredo nos lotes do quadro, bloqueia prévia atravessando parede 
     await vi.waitFor(() =>
         expect(send).toHaveBeenCalledWith("2", expect.objectContaining({ type: "obstructed", count: 1, delta: { x: 60, y: 0 } })),
     )
-    expect(send).not.toHaveBeenCalledWith("1", expect.objectContaining({ type: "frame" }))
+    // O mestre vê o token no último ponto aceito, como quem arrasta, e nunca depois da parede.
+    expect(framesTo("1").map((m) => m.items.map((t: { position: object }) => t.position))).toEqual([[{ x: 61, y: 2 }]])
     expect(encodeStateAsUpdate(doc)).toEqual(before)
     expect(readBarrierGeometry).toHaveBeenCalledOnce()
 })
@@ -986,6 +1026,49 @@ it("valida só o trecho novo a partir do último ponto aceito e responde com con
     } finally {
         clock.mockRestore()
     }
+})
+it.each([true, false])("uma mudança nas paredes durante o arraste confere o caminho de novo (porta fechada=%s)", async (shut) => {
+    beyond = true
+    // Parede longa, com o vão da porta entre y = -140 e y = 210.
+    const base = corridor(true)
+    geometry = {
+        ...base,
+        vertices: base.vertices.map((v, i) => ({ ...v, y: i ? 700 : -700 })),
+        doors: base.doors.map((d) => ({ ...d, start: 0.4, end: 0.65 })),
+    }
+    vi.mocked(readBarrierGeometry).mockImplementation(async () => ({ graph: geometry!, stamp, segments: resolveBlockingSegments(geometry!) }))
+    await joined()
+    await admit(scope, actor("novo"), 3, true)
+    receive({ id: "3", type: "join", payload: "" })
+    await vi.waitFor(() => expect(send).toHaveBeenCalledWith("3", expect.objectContaining({ type: "roster" })))
+    message("2", { type: "reserve", order: 1, requestId: crypto.randomUUID() })
+    await vi.waitFor(() => expect(send).toHaveBeenCalledWith("2", expect.objectContaining({ type: "reserved" })))
+    const session = send.mock.calls.find(([, m]) => m.type === "reserved")![1].session
+    const drag = (sequence: number) =>
+        message("2", {
+            type: "frame",
+            session,
+            sequence,
+            value: { action: "move", free: true, stamp: "opaque", targets: [{ id: hero, revision: 1 }], path: [{ x: 200, y: 0 }], position: { x: 201, y: 2 } },
+        })
+    drag(1)
+    await vi.waitFor(() => expect(glimpsesTo("2").at(-1)?.items).toMatchObject([{ id: foe }]))
+    expect(framesTo("3")).toHaveLength(1)
+    geometry = { ...geometry, doors: geometry.doors.map((d) => ({ ...d, open: !shut, secret: true })) }
+    stamp = "outra"
+    send.mockClear()
+    const operation = crypto.randomUUID()
+    message("1", { type: "command", kind: "barriers", operation, cmd: { action: "replace", stamp: "opaque", graph: geometry } })
+    await vi.waitFor(() => expect(send).toHaveBeenCalledWith("1", expect.objectContaining({ type: "ack", operation })))
+    if (!shut) return expect(batchTo("2").glimpse.items).toMatchObject([{ id: foe }])
+    expect(batchTo("2")).not.toHaveProperty("glimpse")
+    expect(batchTo("3").ended).toEqual([session])
+    // Um quadro ainda com as paredes antigas é recusado e não traz de volta o que estava do outro lado.
+    await pause()
+    drag(2)
+    await vi.waitFor(() => expect(send).toHaveBeenCalledWith("2", expect.objectContaining({ type: "obstructed", session, sequence: 2 })))
+    await new Promise((r) => setTimeout(r, 150))
+    expect(JSON.stringify(send.mock.calls.filter(([id]) => id === "2"))).not.toContain(foe)
 })
 /** Com o quadro novo já lido, deixa sem resposta a conferência de acesso de uma pessoa: a entrega a ela fica parada. */
 function holdAccess(member: string) {
