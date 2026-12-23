@@ -160,10 +160,8 @@ export function CombatProvider({ campaign, children }: { campaign: Campaign; chi
             <WindowSection title="Rolagens" Icon={Dices}>
                 {rollable(current) ? (
                     <>
-                        <div className="grid items-start gap-3 @xl:grid-cols-2">
-                            {dice && <RollDestination d={dice} />}
-                            <IconOptions label="Vantagem nas rolagens" value={mode} onChange={setMode} options={modes} />
-                        </div>
+                        {dice && <RollDestination d={dice} />}
+                        <IconOptions label="Vantagem nas rolagens" value={mode} onChange={setMode} options={modes} />
                         <p className="flex items-center gap-2 text-xs">
                             Iniciativa <SheetRoll label="iniciativa" roll="initiative" />
                         </p>

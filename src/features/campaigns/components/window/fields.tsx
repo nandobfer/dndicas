@@ -254,7 +254,7 @@ export function ColorField({
         custom = !colors.some(([color]) => color === shown.toLowerCase())
     return (
         <div role="group" aria-labelledby={id} className="space-y-1.5">
-            <span id={id} className="text-xs font-semibold">
+            <span id={id} className="block text-xs font-semibold">
                 {label}
             </span>
             <div className="flex flex-wrap items-center gap-2">

@@ -164,7 +164,11 @@ export function CombatantRow({ row: a, player, place, owner, joinable, busy, rol
             </div>
             {(a.hp || a.ca != null || place) && (
                 <div className="flex flex-wrap items-center gap-2">
-                    {a.hp && <HpSummary {...a.hp} testId={`pv-${a.id}`} />}
+                    {a.hp && (
+                        <div className="min-w-0 max-w-56 flex-1 basis-28">
+                            <HpSummary {...a.hp} testId={`pv-${a.id}`} />
+                        </div>
+                    )}
                     {a.ca != null && <ArmorClassBadge value={a.ca} />}
                     {place && (
                         <div className="ml-auto flex shrink-0">

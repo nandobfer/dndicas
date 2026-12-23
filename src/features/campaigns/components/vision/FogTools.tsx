@@ -114,7 +114,7 @@ export function FogTools({ host, open, show, ...props }: FogProps & { host: HTML
                                 />
                                 <IconOptions<FogShape["kind"]>
                                     label="Formato"
-                                    className="grid-cols-[repeat(auto-fit,minmax(5.5rem,1fr))]"
+                                    className="grid-cols-[repeat(auto-fit,minmax(7rem,1fr))]"
                                     value={kind}
                                     options={[
                                         { label: "Pincel", value: "brush", Icon: Brush },

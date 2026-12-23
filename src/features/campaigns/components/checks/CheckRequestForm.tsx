@@ -266,28 +266,26 @@ export function CheckRequestForm({
                     onChange={(e) => explain(e.target.value)}
                 />
             </WindowSection>
-            <div className="mt-auto">
-                <WindowFooter
-                    sticky
-                    status={
-                        refused ? (
-                            <span className="text-red-300">O pedido não foi aceito. Nada foi apagado.</span>
-                        ) : disabled ? (
-                            "Aguardando a conexão com a mesa."
-                        ) : candidates.length ? (
-                            error
-                        ) : (
-                            ""
-                        )
-                    }
-                >
-                    {/* Continua ativo durante o envio, para não perder o foco: `send` ignora o segundo clique. */}
-                    <Button type="submit" size="sm" disabled={disabled || !!error} aria-busy={sending}>
-                        {sending ? <Loader2 className="animate-spin" aria-hidden /> : <Dices aria-hidden />}
-                        {sending ? "Enviando…" : "Pedir teste"}
-                    </Button>
-                </WindowFooter>
-            </div>
+            <WindowFooter
+                sticky
+                status={
+                    refused ? (
+                        <span className="text-red-300">O pedido não foi aceito. Nada foi apagado.</span>
+                    ) : disabled ? (
+                        "Aguardando a conexão com a mesa."
+                    ) : candidates.length ? (
+                        error
+                    ) : (
+                        ""
+                    )
+                }
+            >
+                {/* Continua ativo durante o envio, para não perder o foco: `send` ignora o segundo clique. */}
+                <Button type="submit" size="sm" disabled={disabled || !!error} aria-busy={sending}>
+                    {sending ? <Loader2 className="animate-spin" aria-hidden /> : <Dices aria-hidden />}
+                    {sending ? "Enviando…" : "Pedir teste"}
+                </Button>
+            </WindowFooter>
         </form>
     )
 }

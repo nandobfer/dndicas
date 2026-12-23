@@ -90,27 +90,25 @@ function List({ campaign: c }: { campaign: Campaign }) {
                                 {r.uncertainGap && <p className="text-amber-300">Lacuna indeterminada</p>}
                             </div>
                             <Button asChild size="sm" variant="outline">
-                                <Link href={campaignRoutes.recording(c.id, r.id)}>Abrir sessão</Link>
+                                <Link data-touch-target href={campaignRoutes.recording(c.id, r.id)}>Abrir sessão</Link>
                             </Button>
                         </li>
                     ))}
                 </ul>
             </WindowState>
             {!!(before || data?.next) && (
-                <div className="mt-auto">
-                    <WindowFooter sticky>
-                        {before && (
-                            <Button type="button" size="sm" variant="outline" onClick={() => set(pages.slice(0, -1))}>
-                                Anterior
-                            </Button>
-                        )}
-                        {data?.next && (
-                            <Button type="button" size="sm" variant="outline" onClick={() => set([...pages, data.next!])}>
-                                Próxima
-                            </Button>
-                        )}
-                    </WindowFooter>
-                </div>
+                <WindowFooter sticky>
+                    {before && (
+                        <Button type="button" size="sm" variant="outline" onClick={() => set(pages.slice(0, -1))}>
+                            Anterior
+                        </Button>
+                    )}
+                    {data?.next && (
+                        <Button type="button" size="sm" variant="outline" onClick={() => set([...pages, data.next!])}>
+                            Próxima
+                        </Button>
+                    )}
+                </WindowFooter>
             )}
         </>
     )

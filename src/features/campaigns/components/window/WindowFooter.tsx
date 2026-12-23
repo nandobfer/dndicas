@@ -3,7 +3,10 @@ import { Loader2 } from "lucide-react"
 import { Button } from "@/components/ui/opex/button"
 import { cn } from "@/core/utils"
 
-/** Rodapé sempre à vista. Na `GlassWindow`, que tem rolagem e margem próprias, ele gruda na base com `sticky`. */
+/**
+ * Rodapé sempre à vista. Na `GlassWindow`, que tem rolagem e margem próprias, ele gruda na base com
+ * `sticky`: precisa ser filho direto da coluna que rola, porque uma `div` em volta anula o efeito.
+ */
 export function WindowFooter({
     sticky,
     start,
@@ -20,7 +23,7 @@ export function WindowFooter({
         <div
             className={cn(
                 "flex shrink-0 flex-wrap items-center justify-end gap-2 border-t border-white/10 bg-popover/95 p-2 backdrop-blur-xl",
-                sticky && "sticky -bottom-4 z-10 -mx-4 -mb-4 px-4 py-3",
+                sticky && "sticky -bottom-4 z-10 -mx-4 -mb-4 mt-auto px-4 py-3",
             )}
         >
             {start}

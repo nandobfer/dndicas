@@ -213,17 +213,15 @@ export function Panel({
                                     A sessão começa privada para o mestre.
                                 </p>
                             )}
-                            <div className="mt-auto">
-                                <WindowFooter sticky>
-                                    <Button type="button" size="sm" variant="ghost" onClick={close}>
-                                        Cancelar
-                                    </Button>
-                                    <CommandButton type="submit" busy={busy}>
-                                        {pending && <Loader2 className="animate-spin" aria-hidden />}
-                                        {dialog}
-                                    </CommandButton>
-                                </WindowFooter>
-                            </div>
+                            <WindowFooter sticky>
+                                <Button type="button" size="sm" variant="ghost" onClick={close}>
+                                    Cancelar
+                                </Button>
+                                <CommandButton type="submit" busy={busy}>
+                                    {pending && <Loader2 className="animate-spin" aria-hidden />}
+                                    {dialog}
+                                </CommandButton>
+                            </WindowFooter>
                         </form>
                     </TableWindow>
                 )}
