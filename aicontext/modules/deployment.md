@@ -34,8 +34,11 @@ token em `/home/burgos/github-runner/runner.env`, 600). Runner fora do ar = o jo
 ele voltar (Levantar/Redeploy no Opex). O job `Promote latest` roda depois num runner do GitHub,
 para as credenciais do Docker Hub não irem ao servidor.
 
-`scripts/deploy-production.sh` usa o Compose e `.env` já instalados em `DEPLOY_PATH` (padrão
-`/home/dndicas`); alterações nesses arquivos precisam ser aplicadas à parte. O script baixa por
+O job entra em `DEPLOY_PATH` (`/home/dndicas`) e chama `scripts/deploy-production.sh` do checkout com
+o digest e o caminho absoluto de `$GITHUB_WORKSPACE/deploy/docker-compose.production.yaml`. O script
+confere a leitura dos dois arquivos e define `COMPOSE_FILE` para `config`, `up` e `ps`: primeiro
+`$DEPLOY_PATH/docker-compose.yaml` (base, `.env` e caminhos relativos do servidor), depois o overlay
+da revisão publicada. Falha de leitura ou de configuração interrompe o deploy antes do pull. O script baixa por
 digest, aponta o alias local `nandoburgos/dndicas:latest` usado pelo Compose para a imagem baixada,
 recria `dndicas` sem build nem outro pull e confere o ID da imagem do container. Exige HTTP 200
 em `http://127.0.0.1:4005/` (30 tentativas, até 5 s por requisição, intervalo de 3 s).
@@ -44,11 +47,16 @@ o job falha sem rollback automático: confira o container e seus logs antes de i
 
 ## Prometheus em produção
 
-O Compose base também atende prévias. Só em produção, sobreponha `deploy/docker-compose.production.yaml`
-ao Compose já instalado (incorpore os dois blocos `networks` ao arquivo do host se ele já tiver um
-override). O serviço `dndicas` mantém as redes existentes e entra também na rede externa
-`prometheus-network`. O deploy por digest não copia essa configuração. Confira `docker compose config`:
-a única porta publicada continua sendo a da aplicação. O alvo interno é `http://dndicas:9464/metrics`.
+O deploy da `main` aplica o overlay automaticamente, sem copiar arquivos para o host. O serviço
+`dndicas` mantém as redes da base e entra também na rede externa `prometheus-network`. A única porta
+publicada continua sendo a da aplicação. O alvo interno é `http://dndicas:9464/metrics`. As prévias
+continuam usando apenas a base. Uma recriação manual por fora do workflow precisa indicar os dois
+arquivos na mesma ordem para manter essa rede.
+
+O estágio final do Dockerfile não herda `NEXT_PUBLIC_APP_URL` do build. O overlay repassa ao processo
+`COMPOSE_PROJECT_NAME` e `NEXT_PUBLIC_APP_URL` (valor do ambiente ou `.env`; se vazio ou ausente, usa
+`https://dndicas.com.br`). A verificação lê o ambiente do processo em runtime. Uma origem explícita
+divergente desliga a telemetria.
 
 `instrumentation.ts` inicia o servidor no processo Node apenas com a identidade de produção confirmada
 (`NODE_ENV=production`, projeto Compose `dndicas`, `NEXT_PUBLIC_APP_URL` com origem `https://dndicas.com.br`,

@@ -22,6 +22,17 @@ it("reutiliza a configuração da central e respeita a desativação", async () 
     await expect(getAnalyticsConfig()).resolves.toBeNull()
 })
 
+it("consulta a URL do processo em cada leitura da configuração", async () => {
+    vi.stubEnv("NEXT_PUBLIC_APP_URL", undefined)
+    await expect(getAnalyticsConfig()).resolves.toBeNull()
+    vi.stubEnv("NEXT_PUBLIC_APP_URL", "https://dndicas.com.br")
+    config.mockResolvedValueOnce({ ...site, active: true })
+    await expect(getAnalyticsConfig()).resolves.toEqual(site)
+    vi.stubEnv("NEXT_PUBLIC_APP_URL", "https://preview.example.org")
+    await expect(getAnalyticsConfig()).resolves.toBeNull()
+    expect(config).toHaveBeenCalledOnce()
+})
+
 it.each([
     { NODE_ENV: "development" },
     { COMPOSE_PROJECT_NAME: "outra" },

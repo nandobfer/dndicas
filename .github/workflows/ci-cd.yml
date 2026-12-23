@@ -4,7 +4,7 @@ name: CI/CD
 # Localmente, a IA roda só os testes afetados pela mudança (AGENTS.md, seção 5).
 # CD roda apenas para a main: o build corre em paralelo com o CI e publica a imagem no Docker Hub
 # só com a tag do commit; o deploy espera os shards, o typecheck e o build verdes, recria o serviço
-# no servidor por SSH com o digest dessa imagem e, só após HTTP 200, a promove a `latest`.
+# no runner do servidor com o digest dessa imagem e, só após HTTP 200, a promove a `latest`.
 on:
   push:
     branches: [main]
@@ -147,7 +147,7 @@ jobs:
         run: |
           [[ $DIGEST =~ ^sha256:[0-9a-f]{64}$ ]] || exit 1
           cd "$DEPLOY_PATH"
-          bash -s -- "$DIGEST" < "$GITHUB_WORKSPACE/scripts/deploy-production.sh"
+          bash "$GITHUB_WORKSPACE/scripts/deploy-production.sh" "$DIGEST" "$GITHUB_WORKSPACE/deploy/docker-compose.production.yaml"
 
   promote:
     name: Promote latest
