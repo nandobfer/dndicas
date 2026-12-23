@@ -58,7 +58,7 @@ function applyBoard(board: DrawingBoard, cmd: Command, memberId: string, tempId?
     }
 }
 
-export function useCampaignDrawings(c: Campaign, publication: number, draft: boolean, paused: boolean, created?: (id: string) => void) {
+export function useCampaignDrawings(c: Campaign, sceneId: string, publication: number, draft: boolean, paused: boolean, created?: (id: string) => void) {
     const room = useRoom()
     const section = "table",
         url = `/campaigns/${c.id}/${section}/drawings`,
@@ -66,7 +66,7 @@ export function useCampaignDrawings(c: Campaign, publication: number, draft: boo
         user = c.me.userId,
         id = c.id,
         memberId = c.me.id
-    const key = ["campaigns", user, id, "drawings", section, publication]
+    const key = ["campaigns", user, id, "drawings", section, sceneId, publication]
     const refresh = useCallback(() => {
         void client.invalidateQueries({
             queryKey: ["campaigns", user, id, "drawings"],
@@ -75,7 +75,7 @@ export function useCampaignDrawings(c: Campaign, publication: number, draft: boo
     const query = useQuery({
         queryKey: key,
         enabled: !draft && !room?.ready,
-        queryFn: async ({ signal }) => unwrapApi((await api.get<ApiResponse<DrawingBoard>>(url, { signal })).data),
+        queryFn: async ({ signal }) => unwrapApi((await api.get<ApiResponse<DrawingBoard>>(url, { signal, headers: { "X-Scene": sceneId } })).data),
         gcTime: 0,
         refetchInterval: room?.ready ? false : 15000,
         refetchOnReconnect: "always",
@@ -104,7 +104,7 @@ export function useCampaignDrawings(c: Campaign, publication: number, draft: boo
                 : unwrapApi(
                       (
                           await api.post<ApiResponse<DrawingResult>>(url + "/commands", cmd, {
-                              headers: { "X-Operation": operation, "If-Match": publication, "X-Access-Version": c.accessVersion },
+                              headers: { "X-Operation": operation, "If-Match": publication, "X-Access-Version": c.accessVersion, "X-Scene": sceneId },
                           })
                       ).data,
                   ),

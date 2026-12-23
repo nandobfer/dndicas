@@ -77,6 +77,7 @@ export function useToolRealtime({
         headers = {
             "If-Match": String(publication),
             "X-Access-Version": String(accessVersion),
+            "X-Scene": sceneId,
         }
     const room = useRoom()
     const available = !room && isPusherClientAvailable()

@@ -159,7 +159,7 @@ function Session({
     // A autoria das ações segue o token selecionado; cada pedido congela o valor do seu início.
     useActingToken(room, tools.selection, tools.mode)
     const sessionPaused = paused || !visible || !!watch,
-        drawings = useCampaignDrawings(campaign, publication ?? 0, draft, sessionPaused, (id) => {
+        drawings = useCampaignDrawings(campaign, map.id, publication ?? 0, draft, sessionPaused, (id) => {
             tools.setMode("select")
             tools.setSelectedDrawingId(id)
             control?.focus()

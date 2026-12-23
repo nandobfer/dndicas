@@ -63,7 +63,7 @@ export function useCampaignCombat() {
         let timer: ReturnType<typeof setTimeout> | undefined
         async function reconcile() {
             try {
-                const r = await api.get(url, { signal: abort.signal })
+                const r = await api.get(url, { signal: abort.signal, headers: { "X-Scene": room?.sceneId } })
                 if (!abort.signal.aborted && r.data.data?.actors) accept(r.data.data)
             } catch (error) {
                 if (abort.signal.aborted) return

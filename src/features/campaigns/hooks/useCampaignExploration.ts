@@ -68,6 +68,7 @@ export function useCampaignExploration(
             .get(`${room.base}/exploration`, {
                 signal: abort.signal,
                 params: { version: room.version, as },
+                headers: { "X-Scene": room.sceneId },
             })
             .then(({ data }) => {
                 if (!abort.signal.aborted) {

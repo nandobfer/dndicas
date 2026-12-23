@@ -13,6 +13,7 @@ import { resolveAccess, requirePermissions } from "@/features/perfix/server/acce
 import { currentSessionVersion } from "@/features/auth/auth-options"
 import { requireActiveCampaign, requireCampaignMember, missing } from "../access"
 import { requireFloor, sequenceOf } from "../floors/access"
+import { shareTable, tableListeners, type TableNotice } from "../floors/hub"
 import { tokenService } from "../tokens"
 import { drawingService } from "../drawings"
 import { Gestures, advance, cutTrail, packet, staleCut } from "./gestures"
@@ -199,6 +200,17 @@ async function open(s: Scope, first: Identity, remove: () => void) {
     }
     function refresh(id: string) {
         if (!closed && s.id === id) chain = chain.then(() => distribute()).catch(() => link.close())
+    }
+    /** Outros andares da mesma campanha: a luta é uma só, e cada sala a projeta para quem está nela. */
+    function refreshElsewhere() {
+        for (const listener of listeners) if (listener !== refresh) listener(s.id)
+    }
+    /** Rolagem ou teste gravado em outro andar. */
+    const relayed = (notice: TableNotice) => {
+        if (closed || notice.campaignId !== s.id) return
+        chain = chain
+            .then(() => (notice.kind === "roll" ? announce("", notice.saved) : informCheck(notice.change, "")))
+            .catch((err: unknown) => log.warn({ err }, "campaign.floors.relay-failed"))
     }
     const present: Parameters<typeof presentations.add>[0]=(campaignId,message)=>{
       if(closed||campaignId!==s.id)return
@@ -424,6 +436,7 @@ async function open(s: Scope, first: Identity, remove: () => void) {
             presentations.delete(present)
             soundListeners.delete(hear)
             playbackListeners.delete(play)
+            tableListeners.delete(relayed)
             clearInterval(lifetime.timer)
             tiles.dispose()
             remove()
@@ -1004,6 +1017,7 @@ async function open(s: Scope, first: Identity, remove: () => void) {
                 return
             }
             await distribute()
+            refreshElsewhere()
             await verify(p)
             if (!closed && valid(p)) link.send(id, { type: "combat-ack", operation, revision: confirmed })
             return
@@ -1022,8 +1036,12 @@ async function open(s: Scope, first: Identity, remove: () => void) {
                 return
             }
             // Fora da pública nada mudou para os demais: nenhum aviso acompanha a rolagem.
-            if (kind === "sheet-roll" && (saved.visibility ?? "public") === "public") await distribute()
+            if (kind === "sheet-roll" && (saved.visibility ?? "public") === "public") {
+                await distribute()
+                refreshElsewhere()
+            }
             await announce(id, saved, operation)
+            if (!saved.repeated) shareTable({ campaignId: s.id, kind: "roll", saved }, relayed)
             return
         }
         if (m.type === "check-open" || m.type === "check-cancel" || m.type === "check-roll" || m.type === "check-dismiss") {
@@ -1040,8 +1058,11 @@ async function open(s: Scope, first: Identity, remove: () => void) {
                 else link.close()
                 return
             }
+            const informed = change ?? { campaignId: s.id, check: (m as { check: string }).check, members: [p.member] }
             if (saved) await announce(id, saved)
-            await informCheck(change ?? { campaignId: s.id, check: (m as { check: string }).check, members: [p.member] }, id)
+            await informCheck(informed, id)
+            if (saved && !saved.repeated) shareTable({ campaignId: s.id, kind: "roll", saved }, relayed)
+            shareTable({ campaignId: s.id, kind: "check", change: informed }, relayed)
             if (!closed && peers.get(id) === p && valid(p)) link.send(id, { type: "check-ack", operation })
             return
         }
@@ -1120,6 +1141,7 @@ async function open(s: Scope, first: Identity, remove: () => void) {
                     ]
                     void Promise.all(readies).then(() => settle?.())
                     await Promise.all(rebuilds)
+                    if (result.refreshTokens) refreshElsewhere()
                 }
                 link.send(id, {
                     type: "ack",
@@ -1264,6 +1286,7 @@ async function open(s: Scope, first: Identity, remove: () => void) {
     presentations.add(present)
     soundListeners.add(hear)
     playbackListeners.add(play)
+    tableListeners.add(relayed)
     lifetime.timer = setInterval(() => {
         if (peers.size) idle = Date.now()
         if (Date.now() - idle > 35000) link.close()

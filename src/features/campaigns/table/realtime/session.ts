@@ -214,7 +214,7 @@ export class TableSession {
         const prefix = ["campaigns", campaign.me.userId, campaign.id]
         this.base = `/campaigns/${campaign.id}/table`
         this.key = [...prefix, "tokens", "table", sceneId, version]
-        this.drawingKey = [...prefix, "drawings", "table", version]
+        this.drawingKey = [...prefix, "drawings", "table", sceneId, version]
     }
     send(data: unknown) {
         this.provider?.sendStateless(JSON.stringify(data))
@@ -694,6 +694,7 @@ export class TableSession {
                                 "X-Operation": operation,
                                 "If-Match": this.version,
                                 "X-Access-Version": this.campaign.accessVersion,
+                                "X-Scene": this.sceneId,
                             },
                         },
                     )
@@ -795,6 +796,8 @@ export class TableSession {
                     // antes de conservar uma projeção durante a reconexão.
                     void this.client.invalidateQueries({ queryKey: this.key })
                     void this.client.invalidateQueries({ queryKey: this.drawingKey })
+                    // A sala também encerra quem mudou de andar: a mesa informa a cena atual.
+                    void this.client.invalidateQueries({ queryKey: ["campaigns", this.campaign.me.userId, this.campaign.id, "table"] })
                     void this.client.invalidateQueries({ queryKey: ["campaigns", this.campaign.me.userId, this.campaign.id, "rolls"] })
                 }
                 this.disconnect()

@@ -80,7 +80,7 @@ export function useCampaignTokens(
     const query = useQuery({
         queryKey: key,
         enabled: !room?.ready,
-        queryFn: async ({ signal }) => unwrapApi((await api.get<ApiResponse<Board>>(url, { signal })).data),
+        queryFn: async ({ signal }) => unwrapApi((await api.get<ApiResponse<Board>>(url, { signal, headers: draft ? undefined : { "X-Scene": sceneId } })).data),
         gcTime: 0,
         refetchInterval: room?.ready ? false : 15000,
         refetchOnReconnect: "always",
@@ -108,7 +108,7 @@ export function useCampaignTokens(
                         headers: {
                             "X-Operation": randomId(),
                             "If-Match": version,
-                            ...(!draft ? { "X-Access-Version": c.accessVersion } : {}),
+                            ...(!draft ? { "X-Access-Version": c.accessVersion, "X-Scene": sceneId } : {}),
                         },
                     })
                 ).data,
