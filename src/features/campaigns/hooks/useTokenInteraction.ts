@@ -1,17 +1,18 @@
-import { useLayoutEffect, useRef } from "react"
+import { useLayoutEffect, useRef, type RefObject } from "react"
 import { toast } from "sonner"
 import type { Control } from "../components/maps/MapViewport"
 import { tokenTool, type Actions } from "../tokens/interaction"
 import { imagePool } from "../tokens/animation"
 import { drawGestureHint, drawGroupMember, drawSelection, drawToken, inView } from "../tokens/renderer"
-import { projected } from "../tokens/reconciliation"
+import { drawnTokens } from "../tokens/reconciliation"
+import type { View } from "../tokens/schema"
 import { membersOf } from "../tokens/groups"
 import type { Preview } from "../server/token-realtime"
 import { useRoom, interpolate } from "../table/realtime/session"
 import { visible } from "../tokens/permissions"
 import { drawVisual } from "../tools/renderer"
 import { initialOptions } from "../tools/measurements"
-export function useTokenInteraction(control: Control | null, actions: Actions, frames: Preview[]) {
+export function useTokenInteraction(control: Control | null, actions: Actions, frames: Preview[], vision?: RefObject<{ conceals?: (t: View, provisional: boolean) => boolean } | null>) {
     const connected = useRoom(),
         room = actions.draft ? null : connected
     const latest = useRef({ actions, frames }),
@@ -33,27 +34,36 @@ export function useTokenInteraction(control: Control | null, actions: Actions, f
             pool = imagePool(control.invalidate, () => toast.warning("Imagem indisponível. Reabra a cena para tentar novamente."))
         active.current = tool
         const { state } = tool
-        const items = () => [
-            ...projected(latest.current.actions.items, room?.frames() ?? latest.current.frames).map(
-                (t) => state.local.find((i) => i.id === t.id) ?? t,
-            ),
-            ...state.local.filter((t) => t.id === "preview"),
-        ]
+        const placed = (local: View[]) => drawnTokens(latest.current.actions.items, room?.motion() ?? latest.current.frames, local, room?.glimpse)
+        const items = () => [...placed(state.local), ...state.local.filter((t) => t.id === "preview")]
+        /** Durante um arraste, some na hora quem saiu da visão. O que o próprio jogador arrasta continua visível. */
+        const shown = () => {
+            const known = new Set(latest.current.actions.items.map((t) => t.id))
+            return items().filter((t) => state.local.includes(t) || !vision?.current?.conceals?.(t, !known.has(t.id)))
+        }
         // A luz do mestre não acompanha a forma provisória das alças; a prévia do arraste continua.
-        positions.current = () => (tool.handles() ? projected(latest.current.actions.items, room?.frames() ?? latest.current.frames) : items())
+        positions.current = () => (tool.handles() ? placed([]) : items())
         const remove = control.addTool ? control.addTool(tool.tool) : control.registerTool(tool.tool)
         const layers = (["objects", "tokens"] as const).map((slot) =>
             control.register(slot, (ctx, f) => {
-                const visible = items().filter((t) => inView(t, f))
-                if (slot === "objects") pool.retain(new Set(items().flatMap((t) => (t.image ? [t.image] : []))))
+                const visible = shown().filter((t) => inView(t, f))
+                if (slot === "objects")
+                    pool.retain(new Set([...latest.current.actions.items, ...items()].flatMap((t) => (t.image ? [t.image] : []))))
                 for (const t of visible)
                     if ((slot === "objects") === (t.layer === "decoration" || t.layer === "objects"))
                         drawToken(ctx, t, f, pool, room?.indicators?.get(t.id))
             }),
         )
+        if (room)
+            layers.push(
+                // Primeira camada do quadro: fixa o instante usado pela luz e pelos tokens.
+                control.register("terrain", () => {
+                    if (room.beginFrame()) control.invalidate()
+                }),
+            )
         layers.push(
             control.register("self", (ctx, f) => {
-                for (const t of items()) if (t.self && inView(t, f)) drawToken(ctx, t, f, pool, room?.indicators?.get(t.id))
+                for (const t of shown()) if (t.self && inView(t, f)) drawToken(ctx, t, f, pool, room?.indicators?.get(t.id))
             }),
         )
         const selection = control.register("selection", (ctx, f) => {
@@ -63,11 +73,11 @@ export function useTokenInteraction(control: Control | null, actions: Actions, f
             ctx.setLineDash([5 / f.camera.zoom, 4 / f.camera.zoom])
             for (const t of state.destination) drawSelection(ctx, t, f, false)
             ctx.restore()
-            const shown = items()
+            const drawn = shown()
             if (owner)
-                for (const t of new Set(shown.filter((t) => selected.some((s) => s.id === t.id)).flatMap((t) => membersOf(shown, t))))
+                for (const t of new Set(drawn.filter((t) => selected.some((s) => s.id === t.id)).flatMap((t) => membersOf(drawn, t))))
                     drawGroupMember(ctx, t, f)
-            for (const t of shown)
+            for (const t of drawn)
                 if (selected.some((s) => s.id === t.id))
                     drawSelection(ctx, t, f, owner && (editor?.refs.length ?? selected.length) === 1 && !t.locked)
             if (state.ruler)
@@ -96,19 +106,19 @@ export function useTokenInteraction(control: Control | null, actions: Actions, f
         window.addEventListener("keyup", modifier)
         window.addEventListener("blur", blur)
         // O dedo não paira: sem cursor permanente na tela dos outros. O de um mouse usado antes sai uma vez.
-        let shown = false
+        let published = false
         const pointer = (e: PointerEvent) => {
             if (!room) return
             if (e.pointerType === "touch") {
-                if (shown) room.cursor(null)
-                shown = false
+                if (published) room.cursor(null)
+                published = false
                 return
             }
             const a = latest.current.actions
             if (a.privateTool) return
             const privateAction = a.owner && (a.placing || a.selected.some((t) => !visible(t)) || state.local.some((t) => !visible(t)))
             const point = privateAction || e.type === "pointerleave" || a.blocked ? null : control.toWorldClient(e.clientX, e.clientY)
-            shown = !!point
+            published = !!point
             room.cursor(point)
         }
         if (room) {

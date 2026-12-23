@@ -2,6 +2,8 @@ import type { Board, View, Command } from "./schema"
 import { add } from "../maps/geometry"
 import { followers } from "./groups"
 import type { Preview } from "../server/token-realtime"
+import type { Glimpse } from "../vision/scene"
+import { resolveTokenOrder } from "./geometry"
 export function latestBoard(prev: Board | undefined, next: Board) {
     if (prev?.vision && (prev.sequence ?? 0) > (next.sequence ?? 0)) return prev
     if (prev?.vision?.tiles && !next.vision?.tiles && prev.sequence === next.sequence) return prev
@@ -17,6 +19,23 @@ export function projected(items: View[], events: Preview[]) {
         if (!target) return t
         const { size, rotation } = target
         return { ...t, position: target.position, ...(size ? { size } : {}), ...(rotation !== undefined ? { rotation } : {}) }
+    })
+}
+/** Tokens como aparecem no Canvas: os do quadro, os revelados e os arrastes em curso. Nada disto entra no cache. */
+export function drawnTokens(items: View[], frames: (Preview & { gone?: string[] })[], local: View[], glimpse?: Glimpse) {
+    const known = new Set(items.map((t) => t.id)),
+        revealed = glimpse?.items.filter((t) => !known.has(t.id)) ?? [],
+        gone = new Set(frames.flatMap((f) => f.gone ?? []))
+    const all = projected(revealed.length ? [...items, ...revealed].sort(resolveTokenOrder) : items, frames).flatMap((t) => {
+        const dragged = local.find((i) => i.id === t.id)
+        return dragged ?? (gone.has(t.id) ? [] : t)
+    })
+    if (!revealed.some((t) => t.lead)) return all
+    // O acompanhante revelado segue quem o conduz no gesto deste jogador, que não recebe os próprios quadros.
+    return all.map((t) => {
+        const lead = revealed.find((r) => r.id === t.id)?.lead,
+            leader = lead && all.find((other) => other.id === lead.id)
+        return leader ? { ...t, position: add(leader.position, lead.offset) } : t
     })
 }
 const geometric = ["size", "rotation", "position"]

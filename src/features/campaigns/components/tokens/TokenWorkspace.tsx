@@ -150,6 +150,7 @@ function Session({
     const barriers = useCampaignBarriers(campaign, map.id, draft, publication, saved)
     const {
         data,
+        board,
         blocked: tokenBlocked,
         moving,
         error,
@@ -346,6 +347,7 @@ function Session({
     }
     const segments = data?.vision?.walls,
         walls = useMemo(() => (owner || !segments ? undefined : spatialIndex(decodeWalls(segments))), [owner, segments])
+    const vision = useRef<ReturnType<typeof mountVision> | null>(null)
     const positions = useTokenInteraction(
         control,
         {
@@ -371,11 +373,11 @@ function Session({
             send: tokenRealtime.send,
         },
         tokenRealtime.frames,
+        vision,
     )
     const graph = data?.barriers?.graph,
         view = data?.vision,
         hasVision = !!view
-    const vision = useRef<ReturnType<typeof mountVision> | null>(null)
     const admission = room?.admission
     const switching = room?.switching || room?.ready === false
     useLayoutEffect(() => {
@@ -411,10 +413,8 @@ function Session({
             control.invalidate()
         }
     }, [control, passages, switching, owner])
-    const revision = data?.revision
-    useLayoutEffect(() => {
-        if (revision !== undefined) room?.renderedTokens(revision)
-    }, [room, revision])
+    // Depois dos efeitos que entregam tokens e visão ao Canvas: daqui em diante ele pinta este quadro.
+    useLayoutEffect(() => room?.rendered(board), [room, board])
     /** Menu do botão direito e do toque longo na preparação: abre o painel do token sob o ponto. */
     function inspectAt(p: Point | undefined, touch = false) {
         const hit = p && (touch ? touchToken(items, p, map.grid.size, TOUCH_REACH / control!.camera().zoom) : hitTestToken(items, p, map.grid.size))

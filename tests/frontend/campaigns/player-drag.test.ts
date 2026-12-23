@@ -1,0 +1,262 @@
+/** @vitest-environment happy-dom */
+import { createElement, type ReactNode } from "react"
+import { renderHook } from "@testing-library/react"
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query"
+import { afterEach, beforeEach, expect, it, vi } from "vitest"
+import type { Control } from "@/features/campaigns/components/maps/MapViewport"
+import * as drawingRenderer from "@/features/campaigns/drawings/renderer"
+import { newShape } from "@/features/campaigns/drawings/geometry"
+import type { Drawing } from "@/features/campaigns/drawings/schema"
+import { useTableToolCanvas, useTableTools } from "@/features/campaigns/hooks/useTableTools"
+import { useTokenInteraction } from "@/features/campaigns/hooks/useTokenInteraction"
+import type { Frame } from "@/features/campaigns/maps/renderer"
+import { TableContext, TableSession } from "@/features/campaigns/table/realtime/session"
+import type { Actions } from "@/features/campaigns/tokens/interaction"
+import * as renderer from "@/features/campaigns/tokens/renderer"
+import { newToken, type Board, type View } from "@/features/campaigns/tokens/schema"
+import type { Campaign } from "@/features/campaigns/types"
+import { fragments } from "@/features/campaigns/vision/reconciliation"
+import { mountVision } from "@/features/campaigns/vision/renderer"
+import type { Glimpse, SceneSource } from "@/features/campaigns/vision/scene"
+import { daylight } from "@/features/campaigns/vision/schema"
+import { grid, size } from "../../backend/campaigns/light-scenes"
+vi.mock("@/lib/api", () => ({ api: {} }))
+vi.mock("@/features/campaigns/tokens/renderer", { spy: true })
+vi.mock("@/features/campaigns/drawings/renderer", { spy: true })
+
+const token = (id: string, x: number, patch: Partial<View> = {}): View => ({
+    ...newToken({ kind: "npc", name: id, npcId: "n" }, id, 1, { x, y: 100 }, 1),
+    color: "#ffffff",
+    canMove: false,
+    canFrame: false,
+    ...patch,
+})
+const hero = (patch: Partial<View> = {}) => token("hero", 100, { kind: "character", canMove: true, order: 5, ...patch } as Partial<View>)
+/** O herói enxerga 50 pixels ao redor, no escuro e sem nenhuma luz. */
+const eye: SceneSource = { key: "k-hero", id: "hero", position: { x: 100, y: 100 }, rotation: 0, sight: { range: 40, dark: 5, angle: 360, direction: 0 } }
+const drawing = (id: string): Drawing => ({
+    id,
+    revision: 1,
+    author: "x",
+    shape: newShape("line", [
+        { x: 300, y: 100 },
+        { x: 320, y: 100 },
+    ])!,
+})
+const viewport = { camera: { x: 0, y: 0, zoom: 1 }, view: size, map: size, grid } as Frame
+const blank = () =>
+    new Proxy({} as Record<string, unknown>, {
+        get: (state, key: string) => (key in state ? state[key] : () => ({ width: 1 })),
+    }) as unknown as CanvasRenderingContext2D
+type Layer = (ctx: CanvasRenderingContext2D, frame: Frame) => void
+
+function table(items: View[], sources: SceneSource[] = [eye]) {
+    const layers = new Map<string, Set<Layer>>(),
+        tools: Tool[] = [],
+        client = new QueryClient(),
+        campaign = { id: "c", me: { id: "j", userId: "u", role: "player" }, members: [] } as unknown as Campaign,
+        room = new TableSession(campaign, "s", 1, client, vi.fn()),
+        map = document.createElement("img"),
+        element = document.createElement("canvas"),
+        invalidate = vi.fn()
+    room.ready = true
+    const receive = (m: object) => room.receive(m as Parameters<TableSession["receive"]>[0])
+    const board: Board = {
+        version: 1,
+        revision: 1,
+        conflicts: [],
+        items,
+        vision: { shared: false, empty: false, walls: [], scene: { ambient: { ...daylight, level: "dark" }, sources } },
+    }
+    const control = {
+        element: () => element,
+        addTool: (tool: Tool) => {
+            tools.push(tool)
+            return () => {}
+        },
+        register: (slot: string, draw: Layer) => {
+            const set = layers.get(slot) ?? new Set<Layer>()
+            layers.set(slot, set.add(draw))
+            return () => set.delete(draw)
+        },
+        camera: () => viewport.camera,
+        toWorldClient: (x: number, y: number) => ({ x, y }),
+        invalidate,
+        cancel: vi.fn(),
+        source: () => map,
+        still: () => map,
+    } as unknown as Control
+    fragments({ board, revision: 1, removed: [] }, 1).forEach(receive)
+    const vision: { current: ReturnType<typeof mountVision> | null } = { current: null }
+    const actions = {
+        items,
+        selected: [],
+        grid,
+        owner: false,
+        blocked: false,
+        pan: false,
+        select: vi.fn(),
+        send: vi.fn(),
+        commit: vi.fn(),
+        escape: vi.fn(),
+        shortcut: vi.fn(),
+    } as unknown as Actions
+    const wrapper = ({ children }: { children: ReactNode }) =>
+        createElement(QueryClientProvider, { client }, createElement(TableContext.Provider, { value: room }, children))
+    const hook = renderHook(() => useTokenInteraction(control, actions, [], vision), { wrapper })
+    vision.current = mountVision(control, undefined, grid, size.width, size.height, () => hook.result.current.current?.() ?? [], room)
+    vision.current.update(board.vision)
+    /** Pinta um quadro e devolve os tokens desenhados, na ordem, com a posição de cada um. */
+    function paint() {
+        const drawn = vi.mocked(renderer.drawToken)
+        drawn.mockClear()
+        for (const slot of ["terrain", "objects", "tokens"]) for (const layer of layers.get(slot) ?? []) layer(blank(), viewport)
+        return drawn.mock.calls.map(([, t]) => [t.id, Math.round(t.position.x)])
+    }
+    return { room, receive, client, control, layers, tool: tools[0], paint, wrapper, invalidate, cached: () => client.getQueryData<Board>(room.key)! }
+}
+type Tool = Parameters<Control["registerTool"]>[0]
+const event = (type: string) => new PointerEvent(type)
+const reveal = (glimpse: Glimpse) => ({ type: "glimpse", first: true, last: true, chunk: JSON.stringify(glimpse) })
+const nothing = reveal({ items: [], drawings: [] })
+const move = (patch: object) => ({ type: "frame", member: "p", session: "g", sequence: 1, items: [], ...patch })
+
+beforeEach(() => {
+    vi.useFakeTimers({ toFake: ["Date"], now: 1_000_000 })
+    vi.stubGlobal("ImageData", class {})
+    vi.spyOn(HTMLCanvasElement.prototype, "getContext").mockImplementation((() => blank()) as never)
+    vi.mocked(renderer.drawToken).mockImplementation(() => {})
+    vi.mocked(drawingRenderer.drawDrawings).mockImplementation(() => {})
+})
+afterEach(() => {
+    vi.useRealTimers()
+    vi.restoreAllMocks()
+    vi.unstubAllGlobals()
+})
+
+it("esconde no mesmo quadro quem saiu da visão do token arrastado e devolve ao cancelar, sem mensagem da sala", () => {
+    const { tool, paint } = table([token("inimigo", 130), hero()])
+    expect(paint()).toEqual([
+        ["inimigo", 130],
+        ["hero", 100],
+    ])
+    tool.start({ x: 100, y: 100 }, event("pointerdown"))
+    tool.move({ x: 300, y: 100 }, event("pointermove"))
+    expect(paint()).toEqual([["hero", 300]])
+    tool.cancel!()
+    expect(paint()).toEqual([
+        ["inimigo", 130],
+        ["hero", 100],
+    ])
+})
+
+it("com tudo parado, vale a lista da sala mesmo onde o navegador não vê", () => {
+    expect(table([token("borda", 300), hero()]).paint()).toEqual([
+        ["borda", 300],
+        ["hero", 100],
+    ])
+})
+
+it("mantém na tela o personagem do próprio jogador levado para o escuro por outra pessoa", () => {
+    const own = hero({ self: true } as Partial<View>)
+    const { receive, paint } = table([own, token("inimigo", 130)], [eye])
+    receive(move({ items: [{ id: "hero", revision: 1, position: { x: 300, y: 100 } }] }))
+    vi.advanceTimersByTime(100)
+    expect(paint()).toEqual([["hero", 300]])
+})
+
+it("desenha o token revelado na ordem da mesa, fora do quadro em cache, e o retira quando a sala avisa", () => {
+    const { tool, receive, paint, cached } = table([hero()])
+    tool.start({ x: 100, y: 100 }, event("pointerdown"))
+    tool.move({ x: 280, y: 100 }, event("pointermove"))
+    receive(reveal({ items: [token("orc", 300)], drawings: [] }))
+    expect(paint()).toEqual([
+        ["orc", 300],
+        ["hero", 280],
+    ])
+    expect(cached().items.map((t) => t.id)).toEqual(["hero"])
+    // Voltar esconde antes do aviso; o aviso retira de vez.
+    tool.move({ x: 100, y: 100 }, event("pointermove"))
+    expect(paint()).toEqual([["hero", 100]])
+    tool.move({ x: 280, y: 100 }, event("pointermove"))
+    receive(nothing)
+    expect(paint()).toEqual([["hero", 280]])
+})
+
+it("o acompanhante revelado segue o token que o conduz", () => {
+    const { tool, receive, paint } = table([hero()])
+    tool.start({ x: 100, y: 100 }, event("pointerdown"))
+    tool.move({ x: 200, y: 100 }, event("pointermove"))
+    receive(reveal({ items: [{ ...token("lobo", 230), lead: { id: "hero", offset: { x: 30, y: 0 } } }], drawings: [] }))
+    tool.move({ x: 260, y: 100 }, event("pointermove"))
+    expect(paint()).toEqual([
+        ["lobo", 290],
+        ["hero", 260],
+    ])
+})
+
+it("leva o token e a luz de outra pessoa de um quadro ao seguinte em 65 ms, sem saltar", () => {
+    const lamp = { key: "k-luz", position: { x: 100, y: 100 }, rotation: 0, light: { bright: 5, dim: 5, angle: 360, direction: 0, intensity: 1, color: "#ffffff" } }
+    const { room, receive, paint, invalidate } = table([hero(), token("inimigo", 110)], [eye, lamp])
+    const step = (x: number) =>
+        receive(move({ items: [{ id: "inimigo", revision: 1, position: { x: x + 10, y: 100 } }], sources: [{ key: "k-luz", position: { x, y: 100 } }] }))
+    const seen = () => [paint().find(([id]) => id === "inimigo")![1], Math.round(room.movedSources().get("k-luz")!.x)]
+    step(126)
+    expect(seen()).toEqual([110, 100])
+    vi.advanceTimersByTime(32.5)
+    invalidate.mockClear()
+    expect(seen()).toEqual([123, 113])
+    expect(invalidate).toHaveBeenCalled()
+    // O quadro seguinte parte do ponto em que cada um está na tela.
+    step(100)
+    expect(seen()).toEqual([123, 113])
+    vi.advanceTimersByTime(65)
+    invalidate.mockClear()
+    expect(seen()).toEqual([110, 100])
+    expect(invalidate).not.toHaveBeenCalled()
+})
+
+it("o token que sai da visão no arraste de outra pessoa some, em vez de voltar à origem", () => {
+    const { receive, paint } = table([hero(), token("inimigo", 130)])
+    receive(move({ gone: ["inimigo"], sources: [{ key: "k-inimigo", position: { x: 300, y: 100 } }] }))
+    expect(paint()).toEqual([["hero", 100]])
+    receive({ type: "frame", member: "p", session: "g", sequence: 2 })
+    expect(paint()).toEqual([
+        ["inimigo", 130],
+        ["hero", 100],
+    ].reverse())
+})
+
+it("pinta o desenho revelado sem acrescentá-lo à lista de desenhos", () => {
+    const { control, wrapper, receive, layers } = table([hero()])
+    const saved = { items: [drawing("a")], blocked: false }
+    type Args = Parameters<typeof useTableToolCanvas>[0]
+    renderHook(
+        () =>
+            useTableToolCanvas({
+                control,
+                campaign: { me: { id: "j" }, members: [] } as unknown as Campaign,
+                map: { grid } as Args["map"],
+                publication: 1,
+                draft: false,
+                paused: false,
+                tools: useTableTools(false, "#fff"),
+                drawings: saved as unknown as Args["drawings"],
+                realtime: { frames: [] } as unknown as Args["realtime"],
+                onOpenEditor: vi.fn(),
+            }),
+        { wrapper },
+    )
+    const painted = () => {
+        const draw = vi.mocked(drawingRenderer.drawDrawings)
+        draw.mockClear()
+        for (const layer of layers.get("tools")!) layer(blank(), viewport)
+        return draw.mock.calls.flatMap(([, list]) => list.map((d) => d.id))
+    }
+    expect(painted()).toEqual(["a"])
+    receive(reveal({ items: [], drawings: [drawing("a"), drawing("b")] }))
+    expect(painted()).toEqual(["a", "b"])
+    expect(saved.items).toHaveLength(1)
+    receive(nothing)
+    expect(painted()).toEqual(["a"])
+})

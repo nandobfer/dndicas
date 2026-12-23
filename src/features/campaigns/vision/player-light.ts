@@ -61,6 +61,7 @@ export function playerLight({ grid, width, height, items, moved }: Options) {
         tint = "",
         active: Field[] = [],
         eyes: Field[] = [],
+        displaced = false,
         base = 0,
         tone = [0, 0, 0]
     const near = (list: Field[], pick: "light" | "sight", rect: Rect) => list.filter((f) => f[pick] && touches(f[pick], rect))
@@ -104,10 +105,13 @@ export function playerLight({ grid, width, height, items, moved }: Options) {
             sources = vision?.scene?.sources ?? [],
             keys = new Set(sources.map((s) => s.key))
         for (const key of fields.keys()) if (!keys.has(key)) fields.delete(key)
+        displaced = false
         const all = sources.map((s) => {
             const { position, rotation } = locate(s, drawn, shifts),
                 signature = JSON.stringify([position.x, position.y, rotation, s.light, s.sight]),
                 before = fields.get(s.key)
+            // Tolerância: a posição de quem é conduzido vem de uma soma.
+            displaced ||= rotation !== s.rotation || Math.hypot(position.x - s.position.x, position.y - s.position.y) > 1e-6
             if (before?.signature === signature && before.tree === tree) return before
             const at = { position, rotation },
                 light = s.light && lightField(at, s.light, tree, unit),
@@ -138,6 +142,8 @@ export function playerLight({ grid, width, height, items, moved }: Options) {
         paint: surface.update,
         pixels,
         sees: (p: Point) => !!sampler(viewOf(eyes, active))(p),
+        /** Alguma fonte aparece fora da posição confirmada. Com tudo parado, vale a lista de tokens do servidor. */
+        moving: () => displaced,
         release() {
             surface.release()
             fields.clear()

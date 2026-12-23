@@ -3,146 +3,133 @@ import { expect, it, vi } from "vitest"
 import { QueryClient } from "@tanstack/react-query"
 import { Doc, encodeStateAsUpdate } from "yjs"
 import { TableSession } from "@/features/campaigns/table/realtime/session"
-import { fragments } from "@/features/campaigns/vision/reconciliation"
+import { fragments, type Batch } from "@/features/campaigns/vision/reconciliation"
+import type { Vision } from "@/features/campaigns/vision/schema"
 import type { Campaign } from "@/features/campaigns/types"
 import { newToken, type Board } from "@/features/campaigns/tokens/schema"
-import { projected } from "@/features/campaigns/tokens/reconciliation"
+import { drawnTokens } from "@/features/campaigns/tokens/reconciliation"
 vi.mock("@/lib/api", () => ({ api: {} }))
-it("revoga só o ocupante sem cobrir ou decodificar de novo o terreno autorizado", async () => {
-    const client = new QueryClient()
-    const session = new TableSession({ id: "c", me: { userId: "p", role: "player" } } as Campaign, "scene", 1, client, vi.fn())
-    const decode = vi
-        .spyOn(HTMLImageElement.prototype, "decode")
-        .mockResolvedValueOnce(undefined)
-        .mockReturnValue(new Promise(() => {}))
-    const receive = (m: object) => session.receive(m as Parameters<TableSession["receive"]>[0])
-    const enemy = {
-        ...newToken({ kind: "npc", name: "Inimigo", npcId: "n" }, "a", 1, { x: 35, y: 35 }, 1),
-        color: "#fff",
-        canFrame: false,
-        canMove: false,
-    }
-    const board: Board = {
-        version: 1,
-        revision: 1,
-        conflicts: [],
-        items: [enemy],
-        vision: { shared: false, empty: false, tiles: { "0:0": "webp" } },
-    }
-    try {
-        session.ready = true
-        fragments({ board, revision: 1, removed: [] }, 1).forEach(receive)
-        await vi.waitFor(() => expect(client.getQueryData<Board>(session.key)?.items).toHaveLength(1))
-        const img = session.terrain.mask("0:0", "webp")
-        expect(img).toBeDefined()
-        fragments(
-            {
-                board: {
-                    ...board,
-                    items: [],
-                    revision: 2,
-                    vision: { ...board.vision!, tiles: {} },
-                },
-                revision: 2,
-                removed: [],
-                revoked: ["a"],
-                order: [],
-            },
-            2,
-        ).forEach(receive)
-        expect(client.getQueryData<Board>(session.key)?.items).toEqual([])
-        expect(session.switching).toBe(false)
-        expect(session.terrain.mask("0:0", "webp")).toBe(img)
-        expect(decode).toHaveBeenCalledOnce()
-    } finally {
-        decode.mockRestore()
-        session.disconnect()
-        client.clear()
-    }
+const token = (id: string, x: number, revision = 1): Board["items"][number] => ({
+    ...newToken({ kind: "character", characterId: id, name: id }, id, revision, { x, y: 35 }, 1),
+    color: "#fff",
+    canFrame: false,
+    canMove: false,
 })
-it.each(["confirmar", "cancelar", "revogar", "trocar"])("observador durante a decodificação: %s", async (action) => {
-    const client = new QueryClient()
-    const session = new TableSession({ id: "c", me: { userId: "m", role: "owner" } } as Campaign, "scene", 1, client, vi.fn())
+const walls: [number, number, number, number][] = [[0, 0, 0, 70]]
+function observer(role: "owner" | "player" = "player") {
+    const client = new QueryClient(),
+        session = new TableSession({ id: "c", me: { userId: "p", role } } as Campaign, "scene", 1, client, vi.fn())
     session.ready = true
     const receive = (m: object) => session.receive(m as Parameters<TableSession["receive"]>[0])
-    const token = {
-        ...newToken({ kind: "character", characterId: "a", name: "Lia" }, "a", 1, { x: 35, y: 35 }, 1),
-        color: "#fff",
-        canFrame: false,
-        canMove: false,
+    let generation = 0
+    const publish = (items: Board["items"], patch: Partial<Batch> = {}, vision: Partial<Vision> = {}) => {
+        const revision = ++generation
+        const board: Board = { version: 1, revision, conflicts: [], items, vision: { shared: true, empty: false, ...vision } }
+        fragments({ board, revision, removed: [], ...patch }, revision).forEach(receive)
+        return client.getQueryData<Board>(session.key)!
     }
-    const board: Board = {
-        version: 1,
-        revision: 1,
-        conflicts: [],
-        items: [token],
-        vision: { shared: true, empty: false, tiles: {} },
+    const drag = (revision: number, x: number, id = "g") =>
+        receive({ type: "frame", member: "p", session: id, sequence: 1, items: [{ id: "a", revision, position: { x, y: 35 } }], gone: ["b"] })
+    /** Onde o Canvas pinta cada token, dado o quadro que ele já aplicou. */
+    const painted = (board: Board) => {
+        session.beginFrame(Date.now() + 1000)
+        return Object.fromEntries(drawnTokens(board.items, session.motion(), [], session.glimpse).map((t) => [t.id, t.position.x]))
     }
-    fragments({ board, revision: 1, removed: [] }, 1).forEach(receive)
-    const x = () => projected(client.getQueryData<Board>(session.key)!.items, session.frames())[0]?.position.x
-    receive({
-        type: "frame",
-        member: "p",
-        sequence: 1,
-        items: [{ id: "a", revision: 1, position: { x: 99, y: 35 } }],
-    })
-    session.terrainPreview = { at: Date.now(), parts: [{ x: 0, y: 0, w: 256, h: 256 }] }
-    expect(x()).toBe(99)
-    session.bindCanvas(vi.fn())
-    const decoding = Promise.withResolvers<void>()
-    const decode = vi.spyOn(HTMLImageElement.prototype, "decode").mockReturnValue(decoding.promise)
-    try {
-        const revoked = action === "revogar"
-        const next = {
-            ...board,
-            revision: 2,
-            items: revoked ? [] : [{ ...token, revision: 2, position: { x: 105, y: 35 } }],
-            vision: { ...board.vision!, tiles: { "0:0": "webp" } },
-        }
-        fragments(
-            {
-                board: next,
-                revision: 2,
-                removed: [],
-                revoked: revoked ? ["a"] : [],
-            },
-            2,
-        ).forEach(receive)
-        expect(decode).toHaveBeenCalledOnce()
-        if (action === "trocar") session.observe("outro")
-        if (action === "cancelar") {
-            receive({ type: "frame", member: "p", sequence: 2 })
-            receive({
-                type: "terrain-preview",
-                first: true,
-                last: true,
-                chunk: "{}",
-            })
-        }
-        if (action === "confirmar") {
-            expect(x()).toBe(99)
-            expect(session.terrainPreview).toBeDefined()
-        } else {
-            expect(session.frames()).toHaveLength(0)
-            expect(session.terrainPreview).toBeUndefined()
-        }
-        decoding.resolve()
-        await new Promise((resolve) => setTimeout(resolve))
-        if (action === "confirmar") {
-            await vi.waitFor(() => expect(x()).toBe(105))
-            expect(projected(board.items, session.frames())[0].position.x).toBe(99)
-            session.renderedTokens(2)
-        }
-        await vi.waitFor(() => expect(x()).toBe(revoked ? undefined : action === "trocar" ? 35 : 105))
-        expect(session.frames()).toHaveLength(0)
-        expect(session.terrainPreview).toBeUndefined()
-    } finally {
-        decode.mockRestore()
+    const end = () => {
         session.disconnect()
         client.clear()
     }
+    return { client, session, receive, publish, drag, painted, end }
+}
+it("revoga só o ocupante sem cobrir a mesa nem perder as paredes já recebidas", () => {
+    const { client, session, publish, end } = observer()
+    publish([token("a", 35)], {}, { walls })
+    const kept = client.getQueryData<Board>(session.key)!.vision!.walls
+    expect(kept).toEqual(walls)
+    const next = publish([], { revoked: ["a"], order: [] })
+    expect(next.items).toEqual([])
+    expect(next.vision!.walls).toBe(kept)
+    expect(session.switching).toBe(false)
+    end()
 })
-it("remove pixels, ocupantes e desenhos na mesma geração e rejeita o lote revogado", () => {
+it.each<[string, Record<string, number>]>([
+    ["soltar", { a: 105, b: 70 }],
+    ["recusar", { a: 35, b: 70 }],
+    ["arrastar de novo", { a: 161 }],
+    ["revogar", { b: 70 }],
+])("mantém o quadro anterior até o Canvas aplicar o novo: %s", (action, after) => {
+    const { session, publish, drag, painted, end } = observer()
+    session.bindCanvas(vi.fn())
+    const first = publish([token("a", 35), token("b", 70)])
+    session.rendered(first)
+    drag(1, 99)
+    expect(painted(first)).toEqual({ a: 99 })
+    const revoked = action === "revogar",
+        refused = action === "recusar"
+    if (refused) session.receive({ type: "frame", member: "p", session: "g", sequence: 2 } as never)
+    const next = revoked
+        ? publish([], { revoked: ["a"], order: ["b"] })
+        : refused
+          ? first
+          : publish([token("a", 105, 2)], { order: ["a", "b"] })
+    if (action === "arrastar de novo") drag(2, 161, "h")
+    // Uma recusa não traz quadro novo: a posição confirmada volta na hora.
+    if (!refused) expect(painted(first)).toEqual({ a: 99 })
+    session.rendered(first)
+    if (!refused) expect(painted(first)).toEqual({ a: 99 })
+    session.rendered(next)
+    expect(painted(next)).toEqual(after)
+    end()
+})
+it("solta o quadro retido no prazo se o Canvas nunca aplicar o novo", () => {
+    vi.useFakeTimers({ toFake: ["Date"] })
+    try {
+        const { session, publish, drag, end } = observer()
+        session.bindCanvas(vi.fn())
+        session.rendered(publish([token("a", 35)]))
+        drag(1, 99)
+        publish([token("a", 105, 2)])
+        vi.advanceTimersByTime(1400)
+        session.tick()
+        expect(session.frames()).toHaveLength(1)
+        vi.advanceTimersByTime(200)
+        session.tick()
+        expect(session.frames()).toHaveLength(0)
+        end()
+    } finally {
+        vi.useRealTimers()
+    }
+})
+it.each(["trocar de observador", "cobrir", "reconectar"])("não deixa arraste, luz nem revelado da perspectiva anterior: %s", (action) => {
+    const { session, receive, publish, drag, end } = observer("owner")
+    session.bindCanvas(vi.fn())
+    session.rendered(publish([token("a", 35)]))
+    drag(1, 99)
+    publish([token("a", 105, 2)])
+    receive({ type: "glimpse", first: true, last: true, chunk: JSON.stringify({ items: [token("c", 10)], drawings: [] }) })
+    if (action === "trocar de observador") session.observe("outro")
+    else if (action === "cobrir") receive({ type: "cover" })
+    else session.disconnect()
+    expect(session.frames()).toEqual([])
+    expect(session.glimpse).toBeUndefined()
+    end()
+})
+it("o revelado que chega durante a espera entra só com o quadro novo", () => {
+    const { session, receive, publish, painted, end } = observer()
+    session.bindCanvas(vi.fn())
+    const first = publish([token("a", 35)])
+    session.rendered(first)
+    const reveal = (items: Board["items"]) => receive({ type: "glimpse", first: true, last: true, chunk: JSON.stringify({ items, drawings: [] }) })
+    reveal([token("c", 200)])
+    // O token revelado passa a fazer parte do quadro na soltura: não pode sumir entre um e outro.
+    const next = publish([token("a", 180, 2), token("c", 200)])
+    reveal([])
+    expect(painted(first)).toEqual({ a: 35, c: 200 })
+    session.rendered(next)
+    expect(painted(next)).toEqual({ a: 180, c: 200 })
+    end()
+})
+it("remove paredes, ocupantes e desenhos na mesma geração e rejeita o lote revogado", () => {
     const client = new QueryClient()
     const session = new TableSession({ id: "c", me: { userId: "m", role: "owner" } } as Campaign, "scene", 1, client, vi.fn())
     const receive = (m: object) => session.receive(m as Parameters<TableSession["receive"]>[0])
@@ -160,7 +147,7 @@ it("remove pixels, ocupantes e desenhos na mesma geração e rejeita o lote revo
             vision: {
                 shared: open,
                 empty: !open,
-                tiles: open ? { "0:0": "privado".repeat(3000) } : {},
+                walls: open ? Array.from({ length: 3000 }, () => [7, 7, 7, 7] as const).map((w) => [...w]) : [],
             },
         }
         return fragments(
@@ -170,12 +157,11 @@ it("remove pixels, ocupantes e desenhos na mesma geração e rejeita o lote revo
                 order: open ? ["privado"] : [],
                 revoked: open ? [] : ["privado"],
                 document,
-                removed: open ? [] : ["0:0"],
+                removed: [],
             },
             open ? 1 : 2,
         )
     }
-    const prepare = vi.spyOn(session.terrain, "prepare").mockImplementation((_tiles, publish) => publish())
     const old = batch(true)
     receive(old[0])
     expect(session.switching).toBe(true)
@@ -183,14 +169,15 @@ it("remove pixels, ocupantes e desenhos na mesma geração e rejeita o lote revo
     old.slice(1).forEach(receive)
     const state = () => JSON.stringify([client.getQueryData(session.key), client.getQueryData(session.drawingKey)])
     expect(state()).toContain("privado")
+    expect(state()).toContain("7,7,7,7")
     const next = old.map((m) => ({ ...m, generation: 2 }))
     receive(next[0])
     expect(session.switching).toBe(false)
     next.slice(1).forEach(receive)
-    expect(prepare).toHaveBeenCalledTimes(2)
     batch(false).forEach((m) => receive({ ...m, generation: 3 }))
     old.forEach(receive)
     expect(state()).not.toContain("privado")
+    expect(state()).not.toContain("7,7,7,7")
     expect(session.switching).toBe(false)
     session.disconnect()
     client.clear()

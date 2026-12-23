@@ -1171,14 +1171,16 @@ async function open(s: Scope, first: Identity, remove: () => void) {
                 continue
             }
             const view = sight(q)
-            const known = moved && allowedPositions([...(q.shown ?? q).board.items, ...(q.glimpse?.items ?? [])], moved)
+            const confirmed = (q.shown ?? q).board.items,
+                known = moved && allowedPositions([...confirmed, ...(q.glimpse?.items ?? [])], moved)
             const items = view ? known?.filter((t) => view.shows(t.id, t.position)) : known
             const unseen = (t: Position) => !items!.some((i) => i.id === t.id)
             // Um token que sai da visão some até o fim do gesto; a luz dele, ou a de um token oculto, segue sem identificação.
+            // A de um token só revelado também: a cena confirmada do destinatário não liga essa luz ao token.
             const gone = dragging && view ? known!.filter(unseen).map((t) => t.id) : [],
                 sources =
                     dragging && view
-                        ? moved!.filter((t) => unseen(t) && view.emits(t.id)).map((t) => ({ key: sourceKey(t.id), position: t.position }))
+                        ? moved!.filter((t) => (unseen(t) || !confirmed.some((i) => i.id === t.id)) && view.emits(t.id)).map((t) => ({ key: sourceKey(t.id), position: t.position }))
                         : []
             const shows = !items || items.length || gone.length || sources.length
             let session = m.session

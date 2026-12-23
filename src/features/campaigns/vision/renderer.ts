@@ -86,7 +86,7 @@ function masterLight(control: Control, graph: Graph, grid: Grid, width: number, 
 }
 /** Luz, visão e cobertura do jogador, calculadas a cada quadro na posição em que os tokens aparecem. */
 function mountPlayer(control: Control, grid: Grid, width: number, height: number, items: () => View[], room: TableSession | null) {
-    const light = playerLight({ grid, width, height, items })
+    const light = playerLight({ grid, width, height, items, moved: () => room?.movedSources() })
     const memory = room ? memoryLayer(room, control.invalidate, { width, height }, control.still) : undefined
     /** Lembranças já pintadas na cobertura, por bloco. */
     const painted = new Map<string, HTMLCanvasElement>()
@@ -132,6 +132,11 @@ function mountPlayer(control: Control, grid: Grid, width: number, height: number
             memory?.update(next?.memory, room?.observing)
             control.invalidate()
         },
+        /**
+         * O token saiu da visão neste quadro. Quem só foi revelado pelo arraste (`provisional`) não consta da lista da sala.
+         * O personagem do próprio jogador aparece mesmo no escuro, como na regra do servidor.
+         */
+        conceals: (t: View, provisional: boolean) => !!vision?.scene && (provisional || light.moving()) && !(t.kind === "character" && t.self) && !light.sees(t.position),
         destroy() {
             off()
             end()
@@ -148,7 +153,7 @@ export function mountVision(
     height: number,
     items: () => View[],
     room: TableSession | null,
-): { destroy: () => void; update: (vision?: Vision) => void } {
+): { destroy: () => void; update: (vision?: Vision) => void; conceals?: (t: View, provisional: boolean) => boolean } {
     if (graph) return masterLight(control, graph, grid, width, height, items)
     return mountPlayer(control, grid, width, height, items, room)
 }

@@ -10,7 +10,9 @@ import CampaignTable from "@/features/campaigns/components/table/CampaignTable"
 import { TokenWorkspace } from "@/features/campaigns/components/tokens/TokenWorkspace"
 import { TableContext, TableSession } from "@/features/campaigns/table/realtime/session"
 import { fragments } from "@/features/campaigns/vision/reconciliation"
-import { projected } from "@/features/campaigns/tokens/reconciliation"
+import { drawnTokens } from "@/features/campaigns/tokens/reconciliation"
+import { useTokenInteraction } from "@/features/campaigns/hooks/useTokenInteraction"
+import type { Glimpse } from "@/features/campaigns/vision/scene"
 import type { Board } from "@/features/campaigns/tokens/schema"
 import { initialGrid } from "@/features/campaigns/maps/schema"
 import { emptyGraph } from "@/features/campaigns/barriers/schema"
@@ -74,35 +76,40 @@ vi.mock("@/features/campaigns/components/maps/MapViewport", () => ({
     },
 }))
 const board = (version: number) => ({ data: { version, revision: version, items: [], conflicts: [] } })
-it.each(["sem arraste", "novo arraste", "novo arraste com luz", "cancelar", "cancelar com luz"])("aplica a perspectiva do observador no Canvas: %s", async (scenario) => {
-    const again = scenario !== "sem arraste"
-    const nextLight = scenario.endsWith("com luz")
-    const cancel = scenario.startsWith("cancelar")
+it.each(["sem arraste", "novo arraste", "cancelar", "porta aberta"])("troca quadro, arraste, luz e revelados juntos no Canvas: %s", async (scenario) => {
     const client = new QueryClient()
     const observer = { ...campaign, me: { ...campaign.me, role: "player" as const } }
     const room = new TableSession(observer, scene.id, 1, client, vi.fn())
     room.ready = true
     room.bindCanvas(vi.fn())
     const receive = (m: object) => room.receive(m as Parameters<TableSession["receive"]>[0])
-    const publish = (revision: number, x: number, tiles: Record<string, string>) => {
-        const token = {
-            ...newToken({ kind: "character", characterId: "a", name: "Lia" }, "a", 1, { x, y: 35 }, 1),
-            revision, color: "#ffffff", canFrame: false, canMove: false,
-        }
-        const board: Board = { version: 1, revision, conflicts: [], items: [token], vision: { shared: true, empty: false, tiles } }
-        fragments({ board, revision, removed: [] }, revision).forEach(receive)
-    }
-    const frame = (revision: number, x: number) => receive({
-        type: "frame", member: "p", session: `drag-${revision}`, sequence: 1, items: [{ id: "a", revision, position: { x, y: 35 } }],
+    const token = (id: string, x: number, revision = 1): Board["items"][number] => ({
+        ...newToken({ kind: "character", characterId: id, name: id }, id, revision, { x, y: 35 }, 1),
+        color: "#ffffff", canFrame: false, canMove: false,
     })
-    const x = () => projected(client.getQueryData<Board>(room.key)!.items, room.frames())[0].position.x
-    const decoding = Promise.withResolvers<void>()
-    const decode = vi.spyOn(HTMLImageElement.prototype, "decode").mockReturnValueOnce(decoding.promise).mockResolvedValue(undefined)
-    const drawImage = vi.fn()
+    let generation = 0
+    const publish = (revision: number, x: number, walls: [number, number, number, number][], glimpse?: Glimpse) => {
+        const board: Board = { version: 1, revision, conflicts: [], items: [token("a", x, revision)], vision: { shared: true, empty: false, walls } }
+        fragments({ board, revision, removed: [], glimpse }, ++generation).forEach(receive)
+    }
+    const drag = (revision: number, x: number, light: number) => receive({
+        type: "frame", member: "p", session: `drag-${revision}`, sequence: 1,
+        items: [{ id: "a", revision, position: { x, y: 35 } }], sources: [{ key: "tocha", position: { x: light, y: 35 } }],
+    })
+    // O que o Canvas pinta: os tokens que o React já entregou a ele, com os arrastes e os revelados da sessão.
+    const painted = () => {
+        const later = Date.now() + 1000
+        room.beginFrame(later)
+        const { items } = vi.mocked(useTokenInteraction).mock.lastCall![1]
+        return {
+            tokens: Object.fromEntries(drawnTokens(items, room.motion(), [], room.glimpse).map((t) => [t.id, t.position.x])),
+            light: room.movedSources().get("tocha")?.x,
+        }
+    }
     const context = vi.spyOn(HTMLCanvasElement.prototype, "getContext").mockReturnValue({
-        drawImage, clearRect: vi.fn(), fillRect: vi.fn(),
+        drawImage: vi.fn(), clearRect: vi.fn(), fillRect: vi.fn(),
     } as unknown as CanvasRenderingContext2D)
-    publish(1, 35, {})
+    publish(1, 35, [])
     try {
         const view = render(
             <QueryClientProvider client={client}>
@@ -111,38 +118,28 @@ it.each(["sem arraste", "novo arraste", "novo arraste com luz", "cancelar", "can
                 </TableContext.Provider>
             </QueryClientProvider>,
         )
-        frame(1, 99)
-        const light = { at: Date.now(), parts: [{ x: 0, y: 0, w: 256, h: 256 }] }
-        room.terrainPreview = light
-        publish(2, 105, { "0:0": "webp" })
-        expect(decode).toHaveBeenCalledOnce()
-        if (again) frame(2, 161)
-        if (nextLight) {
-            await act(async () => {
-                receive({ type: "terrain-preview", first: true, last: true, chunk: JSON.stringify({ "256:0": { r: [256, 0, 40, 30], d: "nova" } }) })
-            })
-            expect(decode).toHaveBeenCalledTimes(2)
-        }
-        if (cancel) {
-            if (nextLight) {
-                receive({ type: "terrain-preview", first: true, last: true, chunk: "{}" })
-                expect(room.terrainPreview).toBe(light)
-            }
-            receive({ type: "frame", member: "p", session: "drag-2", sequence: 2 })
-            expect(room.frames()).toHaveLength(1)
-        }
-        expect(x()).toBe(99)
-        expect(room.terrainPreview).toBe(light)
-        await act(async () => decoding.resolve())
-        await waitFor(() => expect(room.terrainPreview).not.toBe(light))
-        if (nextLight && !cancel) expect(room.terrainPreview?.parts).toMatchObject([{ x: 256, y: 0, w: 40, h: 30 }])
-        else expect(room.terrainPreview).toBeUndefined()
-        expect(x()).toBe(again && !cancel ? 161 : 105)
-        expect(room.frames()).toHaveLength(again && !cancel ? 1 : 0)
+        drag(1, 99, 120)
+        receive({ type: "glimpse", first: true, last: true, chunk: JSON.stringify({ items: [token("b", 200)], drawings: [] }) })
+        const before = { tokens: { a: 99, b: 200 }, light: 120 }
+        expect(painted()).toEqual(before)
+        const door = scenario === "porta aberta"
+        // Uma porta aberta não muda a revisão dos tokens, e o que já estava revelado continua.
+        if (door) publish(1, 35, [[0, 0, 0, 70]], { items: [token("b", 200)], drawings: [] })
+        else publish(2, 105, [])
+        if (scenario === "novo arraste" || scenario === "cancelar") drag(2, 161, 180)
+        if (scenario === "cancelar") receive({ type: "frame", member: "p", session: "drag-2", sequence: 2 })
+        // O React ainda não entregou o quadro novo: nada do anterior pode sair antes.
+        expect(painted()).toEqual(before)
+        await act(async () => {
+            await vi.waitFor(() => expect(vi.mocked(useTokenInteraction).mock.lastCall![1].items[0]).toMatchObject(door ? { revision: 1 } : { revision: 2 }))
+        })
+        await waitFor(() => expect(painted()).toEqual(
+            door ? before : scenario === "novo arraste" ? { tokens: { a: 161 }, light: 180 } : { tokens: { a: 105 }, light: undefined },
+        ))
+        if (door) await waitFor(() => expect(room.frames()).toHaveLength(1))
         view.unmount()
     } finally {
         context.mockRestore()
-        decode.mockRestore()
         room.disconnect()
         client.clear()
     }

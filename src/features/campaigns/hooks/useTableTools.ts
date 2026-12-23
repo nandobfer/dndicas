@@ -14,6 +14,7 @@ import { initialOptions, type MeasureMode } from "../tools/measurements"
 import type { Draft, Modifiers } from "../table/touch"
 import type { Options } from "../tools/schema"
 import type { useToolRealtime } from "./useToolRealtime"
+import { useRoom } from "../table/realtime/session"
 import type { useCampaignDrawings } from "./useCampaignDrawings"
 
 const noModifiers: Modifiers = { free: false, multiple: false }
@@ -122,6 +123,7 @@ export function useTableToolCanvas({
     onOpenEditor: (kind: "text" | "note", at: { x: number; y: number }) => void
     onFocusFail?: () => void
 }) {
+    const room = useRoom()
     const active = useRef<ReturnType<typeof createToolInteraction> | null>(null)
     const [editOverride, setEditOverride] = useState<{ id: string; shape: Shape } | undefined>()
     const latest = useRef({
@@ -133,6 +135,7 @@ export function useTableToolCanvas({
         tools,
         drawings,
         realtime,
+        room,
         editOverride,
         onOpenEditor,
         onFocusFail,
@@ -146,6 +149,7 @@ export function useTableToolCanvas({
         tools,
         drawings,
         realtime,
+        room,
         editOverride,
         onOpenEditor,
         onFocusFail,
@@ -239,8 +243,10 @@ export function useTableToolCanvas({
         cancelOnBlock()
         const full = control.register("tools", (ctx, frame) => {
                 const l = latest.current,
-                    override = editOverrideRef.current
-                for (const item of l.drawings.items) {
+                    override = editOverrideRef.current,
+                    known = new Set(l.drawings.items.map((d) => d.id))
+                // Os revelados por um arraste em curso só são pintados: não entram na lista nem na seleção.
+                for (const item of [...l.drawings.items, ...(l.room?.glimpse?.drawings.filter((d) => !known.has(d.id)) ?? [])]) {
                     const shape = override?.id === item.id ? override.shape : item.shape
                     if (shape.kind === "measure" && shape.options) {
                         drawVisual(
