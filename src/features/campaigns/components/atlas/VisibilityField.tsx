@@ -16,8 +16,10 @@ export function VisibilityField({ value, members, disabled, onChange, label = "Q
     return (
         <div role="group" aria-label={label} className="space-y-1.5">
             <p className="text-xs font-semibold text-white/50">{label}</p>
+            {/* Botões separados, e não um grupo de rádio: a escolha é gravada na hora, e a seta do teclado revelaria o item sem querer. */}
             <GlassSelector
-                options={JOURNAL_VISIBILITY_MODES.map((item) => ({ value: item, label: JOURNAL_VISIBILITY_LABELS[item] }))}
+                fullWidth
+                options={JOURNAL_VISIBILITY_MODES.map((item) => ({ value: item, label: <span className="block py-1 text-xs">{JOURNAL_VISIBILITY_LABELS[item]}</span>, activeColor: "bg-primary" }))}
                 value={mode}
                 disabled={disabled}
                 size="sm"

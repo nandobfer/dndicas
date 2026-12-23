@@ -55,6 +55,8 @@ export function drawAtlas(ctx: CanvasRenderingContext2D, { camera }: Pick<Frame,
             stroke(mark.color, chosen ? 5 : 3, [1, 7])
         }
     }
+    /** Quantas rotas já numeraram cada parada: os números de rotas diferentes se empilham. */
+    const stacked = new Map<string, number>()
     for (const route of routes) {
         // Percorrida: contínua. Planejada: tracejada. A cor nunca é a única pista.
         const dash = route.kind === "planned" ? [10, 8] : []
@@ -69,8 +71,11 @@ export function drawAtlas(ctx: CanvasRenderingContext2D, { camera }: Pick<Frame,
             const { x, y } = worldToScreen(camera, stop.point)
             const text = stopNumbers(stop.numbers)
             const width = Math.max(18, ctx.measureText(text).width + 10)
-            // Ao lado do ponto do lugar, que fica por cima.
-            const [left, top] = [x + 12, y - 28]
+            const spot = `${stop.point.x},${stop.point.y}`
+            const level = stacked.get(spot) ?? 0
+            stacked.set(spot, level + 1)
+            // Acima do ponto do lugar, que é HTML e cobriria o número.
+            const [left, top] = [x - width / 2, y - 47 - level * 21]
             ctx.beginPath()
             ctx.roundRect(left, top, width, 18, 9)
             ctx.fillStyle = "rgba(2,6,23,.9)"

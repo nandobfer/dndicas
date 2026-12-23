@@ -181,6 +181,14 @@ describe("navegar pelo atlas", () => {
         expect(await pinOf("Vallaki")).toBeTruthy()
     })
 
+    it("no celular, trocar para a lista fecha o cartão que a cobriria", async () => {
+        renderWithQueryClient(<JournalAtlas campaignId="c1" />)
+        fireEvent.click(await pinOf("Vallaki"))
+        await screen.findByRole("complementary", { name: "Cartão do lugar" })
+        fireEvent.click(screen.getByRole("radio", { name: "Lista" }))
+        await waitFor(() => expect(screen.queryByRole("complementary", { name: "Cartão do lugar" })).toBeNull())
+    })
+
     it("com o mapa indisponível, a lista e os cartões continuam", async () => {
         fail[`/campaigns/c1/atlas/nodes/${ID(1)}`] = failure(500, "falhou")
         renderWithQueryClient(<JournalAtlas campaignId="c1" />)

@@ -1,6 +1,6 @@
 "use client"
 
-import { useEffect, useMemo, type ReactNode } from "react"
+import { useEffect, useMemo, useRef, type ReactNode } from "react"
 import { DoorOpen, MapPin, X } from "lucide-react"
 import { ErrorState } from "@/components/feedback/ErrorState"
 import { Button } from "@/components/ui/opex/button"
@@ -114,8 +114,12 @@ function CardContent({ campaignId, card, place, places, current, onShow, onOpen 
 
 /** Moldura do cartão e do painel de rotas: ao lado do mapa no computador, folha inferior no celular. Nunca bloqueia o mapa. */
 export function AtlasAside({ label, title, subtitle, onClose, children }: { label: string; title: string; subtitle?: string; onClose: () => void; children: ReactNode }) {
+    const root = useRef<HTMLElement>(null)
     // Ao fechar, o teclado volta para o ponto ou o lugar que abriu.
     useEffect(() => {
+        // No celular, a folha inferior pode abrir abaixo da dobra.
+        const box = root.current?.getBoundingClientRect()
+        if (box && box.bottom - window.innerHeight > box.height / 2) root.current?.scrollIntoView({ block: "nearest" })
         const origin = document.activeElement
         return () => {
             setTimeout(() => {
@@ -125,6 +129,7 @@ export function AtlasAside({ label, title, subtitle, onClose, children }: { labe
     }, [])
     return (
         <aside
+            ref={root}
             aria-label={label}
             onKeyDown={(event) => {
                 // Um diálogo aberto daqui sobe o evento pelo React, mas não está no cartão.

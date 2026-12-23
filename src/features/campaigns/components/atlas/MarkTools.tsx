@@ -1,5 +1,6 @@
 "use client"
 
+import { useEffect, useRef } from "react"
 import { Crosshair, Loader2, Undo2 } from "lucide-react"
 import { Button } from "@/components/ui/opex/button"
 import { Input } from "@/components/ui/opex/input"
@@ -23,10 +24,15 @@ export function DraftBar({ campaignId, draft, job, busy, onJob, onColor, onCente
     const single = draft.shape === "point" || draft.shape === "label"
     const enough = draft.points.length >= (job.type === "trace" ? 1 : MARK_MIN_POINTS[draft.shape])
     const named = job.type !== "mark" || !!job.entry || !!job.label.trim() || !single
+    // A barra empurra o mapa para baixo: sem rolar, o toque caía fora da tela no celular.
+    const root = useRef<HTMLElement>(null)
+    useEffect(() => {
+        root.current?.scrollIntoView({ block: "start" })
+    }, [])
     return (
-        <section aria-label="Desenho em andamento" className="space-y-2 rounded-xl border border-primary/40 bg-primary/10 p-3 text-sm">
+        <section ref={root} aria-label="Desenho em andamento" className="scroll-mt-20 space-y-2 rounded-xl border border-primary/40 bg-primary/10 p-3 text-sm">
             <p className="text-white/90" role="status">
-                {job.type === "trace" ? "Toque nos pontos por onde o grupo passou entre as duas paradas." : job.type === "place" ? `Toque onde fica ${job.name}.` : HINTS[draft.shape]} No teclado: setas movem o mapa e Enter marca o centro.
+                {job.type === "trace" ? "Toque nos pontos por onde o grupo passou entre as duas paradas." : job.type === "place" ? `Toque onde fica ${job.name}.` : HINTS[draft.shape]} <span className="pointer-coarse:hidden">No teclado: setas movem o mapa e Enter marca o centro.</span>
             </p>
             {job.type === "mark" && (
                 <div className="grid gap-2 sm:grid-cols-2">

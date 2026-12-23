@@ -287,7 +287,13 @@ export function AtlasView({ campaignId, as = null, location, onGo, editor }: { c
                         { value: "list", label: "Lista" },
                     ]}
                     value={mode}
-                    onChange={setMode}
+                    onChange={(next) => {
+                        setMode(next)
+                        // A folha do cartão cobriria a lista.
+                        if (next !== "list") return
+                        setRouting(false)
+                        close()
+                    }}
                 />
                 {current && (
                     <Button

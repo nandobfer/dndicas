@@ -1,9 +1,9 @@
 "use client"
 
 import { useEffect, useImperativeHandle, useMemo, useRef, type Ref } from "react"
-import { DoorOpen, Minus, Spline, Square, TriangleAlert } from "lucide-react"
+import { DoorOpen, MapPin, Spline, Square, TriangleAlert } from "lucide-react"
 import { cn } from "@/lib/utils"
-import { MARK_SHAPE_LABELS } from "../../atlas/constants"
+import { MARK_SHAPE_LABELS, type MarkShape } from "../../atlas/constants"
 import { anchorOf, visibleLabels } from "../../atlas/geometry"
 import type { AtlasMarkDto } from "../../atlas/types"
 import { KIND_ICONS } from "../../journal/entity-visuals"
@@ -15,9 +15,10 @@ export interface PinsHandle {
 }
 
 /** Largura aproximada do rótulo: medir 300 deles a cada quadro travaria o celular. */
-const labelBox = (title: string, x: number, y: number) => {
-    const width = Math.min(150, title.length * 6.6 + 14)
-    return { x: x - width / 2, y: y + 18, width, height: 18 }
+const labelBox = (shape: MarkShape, title: string, x: number, y: number) => {
+    const width = Math.min(150, title.length * (shape === "label" ? 8 : 6.6) + 14)
+    // O rótulo solto fica sobre o próprio ponto; os outros, abaixo do botão.
+    return { x: x - width / 2, y: shape === "label" ? y - 9 : y + 18, width, height: 18 }
 }
 
 /** O botão diz o que é, o nome e, para o mestre, o que os jogadores não veem. */
@@ -33,12 +34,12 @@ export function AtlasPins({ marks, selected, inside, disabled, onSelect, ref }: 
     // O escolhido e os lugares com mapa têm prioridade no espaço dos rótulos.
     const ranked = useMemo(() => {
         const rank = (mark: AtlasMarkDto) => (mark.id === selected ? 0 : mark.entryId && inside.has(mark.entryId) ? 1 : 2)
-        return [...marks].sort((a, b) => rank(a) - rank(b)).map((mark) => ({ id: mark.id, title: mark.title, at: anchorOf(mark.shape, mark.points) }))
+        return [...marks].sort((a, b) => rank(a) - rank(b)).map((mark) => ({ id: mark.id, shape: mark.shape, title: mark.title, at: anchorOf(mark.shape, mark.points) }))
     }, [marks, selected, inside])
     const place = (camera: Camera) => {
         last.current = camera
-        const spots = ranked.map(({ id, title, at }) => ({ id, title, at: worldToScreen(camera, at) }))
-        const shown = visibleLabels(spots.map(({ title, at }) => labelBox(title, at.x, at.y)))
+        const spots = ranked.map(({ at, ...mark }) => ({ ...mark, at: worldToScreen(camera, at) }))
+        const shown = visibleLabels(spots.map(({ shape, title, at }) => labelBox(shape, title, at.x, at.y)))
         spots.forEach(({ id, at }, i) => {
             const button = buttons.current.get(id)
             if (!button) return
@@ -53,7 +54,7 @@ export function AtlasPins({ marks, selected, inside, disabled, onSelect, ref }: 
     return (
         <ul aria-label="Itens do mapa" className={cn("absolute inset-0 list-none", disabled && "opacity-50")}>
             {marks.map((mark) => {
-                const Icon = mark.kind ? KIND_ICONS[mark.kind] : mark.shape === "area" ? Square : mark.shape === "path" ? Spline : Minus
+                const Icon = mark.kind ? KIND_ICONS[mark.kind] : mark.shape === "area" ? Square : mark.shape === "path" ? Spline : MapPin
                 const chosen = mark.id === selected
                 const warned = mark.master && (mark.master.missing || mark.master.entryHidden || mark.master.placeHidden)
                 return (
