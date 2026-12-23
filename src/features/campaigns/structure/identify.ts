@@ -35,3 +35,17 @@ export function linkMentions(text: string, picks: readonly { text: string; href:
     for (const span of spans.sort((a, b) => b.start - a.start)) out = out.slice(0, span.start) + span.value + out.slice(span.end)
     return { text: out, linked: spans.length }
 }
+
+/** O texto em partes que cabem numa análise, sem cortar parágrafos quando dá. */
+export function identifyParts(text: string, max: number): string[] {
+    const parts: string[] = []
+    let rest = text
+    while (rest.length > max) {
+        const line = rest.lastIndexOf("\n", max - 1)
+        const cut = line > max / 2 ? line + 1 : max
+        parts.push(rest.slice(0, cut))
+        rest = rest.slice(cut)
+    }
+    parts.push(rest)
+    return parts.filter((part) => part.trim())
+}

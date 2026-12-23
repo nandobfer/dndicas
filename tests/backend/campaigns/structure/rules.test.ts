@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest"
+import { identifyParts, linkMentions, occurrences } from "@/features/campaigns/structure/identify"
 import { mergeStructure, type StructureDraft } from "@/features/campaigns/structure/merge"
 import { previewApproval } from "@/features/campaigns/structure/preview"
 import { editedSegment, settleSegment, verifyQuote, type Passage } from "@/features/campaigns/structure/provenance"
@@ -124,5 +125,28 @@ describe("prévia da aprovação", () => {
     it("aprovado e rejeitado não entram de novo", () => {
         const settled = items.map((row) => (row.id === "npc" ? { ...row, status: "rejected" as const } : row.id === "cap" ? { ...row, status: "approved" as const } : row))
         expect(previewApproval(["marco", "cap"], settled).ids).toEqual(["marco", "antes"])
+    })
+})
+
+describe("vínculos num texto existente", () => {
+    const duke = { text: "Duque", href: "#diario:npc:a" }
+    const varn = { text: "Duque Varn", href: "#diario:npc:b" }
+    it("só palavras inteiras, e o nome maior ganha do menor", () => {
+        expect(linkMentions("Duque Varn e o Duque. Duquesa não.", [duke, varn])).toEqual({ text: "[Duque Varn](#diario:npc:b) e o [Duque](#diario:npc:a). Duquesa não.", linked: 2 })
+    })
+    it("links, imagens, código e endereços que já existem não são tocados", () => {
+        const text = "[Duque](#diario:npc:z) ![Duque](x.png) `Duque` https://a.b/Duque\n```\nDuque\n```"
+        expect(linkMentions(text, [duke])).toEqual({ text, linked: 0 })
+    })
+    it("trecho que mudou enquanto a análise rodava fica como está", () => {
+        expect(linkMentions("O barão chegou.", [duke])).toEqual({ text: "O barão chegou.", linked: 0 })
+        expect(occurrences("Duque", "")).toEqual([])
+    })
+    it("texto longo é dividido entre parágrafos sem perder nada", () => {
+        const text = `${"a".repeat(70)}\n${"b".repeat(70)}\n${"c".repeat(150)}`
+        const parts = identifyParts(text, 100)
+        expect(parts.join("")).toBe(text)
+        expect(parts.every((part) => part.length <= 100)).toBe(true)
+        expect(parts[0]).toBe(`${"a".repeat(70)}\n`)
     })
 })

@@ -286,7 +286,7 @@ export function ProposalFields({ item, form, picked, onChange }: { item: Structu
     const fid = (field: string) => `proposal-${field}-${item.id}`
     const names = [...mentions, ...picked]
     const nameOf = (id: string) => known.get(id)?.title ?? picked.find((entry) => entry.id === id)?.title ?? items.get(id)?.content.title ?? "Item removido"
-    const editor = (id: string, label: string, value: string, set: (text: string) => void, max: number = L.segment, compact = true) => <JournalMarkdownEditor campaignId={campaignId} id={fid(id)} label={label} value={value} maxLength={max} mentions={names} compact={compact} onChange={set} />
+    const editor = (id: string, label: string, value: string, set: (text: string) => void, max: number = L.segment, compact = true) => <JournalMarkdownEditor campaignId={campaignId} id={fid(id)} label={label} value={value} maxLength={max} mentions={names} compact={compact} identify={false} onChange={set} />
     const render = (field: FieldName): ReactNode => {
         const label = STRUCTURE_FIELD_LABELS[field]
         switch (field) {
