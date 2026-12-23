@@ -36,8 +36,10 @@ export async function validate(req: Request, portrait: boolean) {
     const thumb = await source.autoOrient().resize(360, 360, { fit: "inside", withoutEnlargement: true }).png().toBuffer()
     return { ...image, width: meta.autoOrient.width, height: meta.pageHeight ?? meta.autoOrient.height, thumb }
 }
+/** Um envio pendente há mais que isto foi abandonado: nenhum em andamento dura tanto. */
+export const ABANDONED = 86400000
 export async function cleanFiles(campaignId: string) {
-    await Assets.updateMany({ campaignId, status: "pending", createdAt: { $lt: new Date(Date.now() - 86400000) } }, { status: "cleanup" })
+    await Assets.updateMany({ campaignId, status: "pending", createdAt: { $lt: new Date(Date.now() - ABANDONED) } }, { status: "cleanup" })
     for (const row of await Assets.find({ campaignId, status: "cleanup" }).limit(10)) {
         await deleteFile(row.key)
         if (row.thumbnail) await deleteFile(row.thumbnail)

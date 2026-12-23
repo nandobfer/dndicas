@@ -56,6 +56,8 @@ maps.index({ campaignId: 1, operation: 1 }, { unique: true })
 versions.index({ campaignId: 1, operation: 1 }, { unique: true })
 versions.index({ campaignId: 1, mapId: 1, version: 1 }, { unique: true })
 assets.index({ campaignId: 1, state: 1, createdAt: 1 })
+/** A rotina de 1 minuto procura os envios abandonados da preparação de lugares em todas as campanhas. */
+assets.index({ state: 1, createdAt: 1 }, { partialFilterExpression: { "origin.source": { $exists: true } } })
 export const Maps = (models.CampaignMap as Model<Resource>) || model("CampaignMap", maps)
 export const MapVersions = (models.CampaignMapVersion as Model<Version>) || model("CampaignMapVersion", versions)
 export const MapAssets = (models.CampaignMapAsset as Model<Asset>) || model("CampaignMapAsset", assets)

@@ -92,29 +92,22 @@ export async function sweepAssets(campaignId: string) {
     }).limit(5)
     for (const row of stale) await discardAsset(String(row._id))
 }
-/** `fixed`: identidade que a retomada repete; o mesmo pedido grava sempre no mesmo arquivo e nunca cria outro. */
-export async function stageAsset(req: Request, campaignId: string, createdBy: string, operation: string, fixed?: { _id: Types.ObjectId } & Pick<Asset, "origin">) {
-    if (fixed) {
-        const ready = await MapAssets.findOne({ _id: fixed._id, campaignId, state: "ready" })
-        if (ready) return ready
-    }
+export async function stageAsset(req: Request, campaignId: string, createdBy: string, operation: string, origin?: Asset["origin"]) {
     const { bytes, thumbnail, info } = await decodeMap(req)
     await sweepAssets(campaignId)
-    const _id = fixed?._id ?? new Types.ObjectId(),
+    const _id = new Types.ObjectId(),
         prefix = `campaigns/${campaignId}/maps/${_id}`
-    const data = {
+    const row = await MapAssets.create({
+        _id,
         ...info,
         campaignId,
         createdBy,
         operation,
-        state: "pending" as const,
+        state: "pending",
         storageKey: `${prefix}/original`,
         thumbnailKey: `${prefix}/thumbnail`,
-        ...(fixed?.origin ? { origin: fixed.origin } : {}),
-    }
-    const row = fixed
-        ? (await MapAssets.findOneAndUpdate({ _id, state: { $ne: "ready" } }, { $set: data }, { upsert: true, returnDocument: "after" }))!
-        : await MapAssets.create({ _id, ...data })
+        ...(origin ? { origin } : {}),
+    })
     try {
         await uploadFile(row.storageKey, bytes, info.mimeType)
         await uploadFile(row.thumbnailKey, thumbnail, "image/webp")

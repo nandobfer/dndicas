@@ -29,6 +29,8 @@ const assets = new Schema(
 )
 assets.index({ campaignId: 1, status: 1, memberId: 1, createdAt: -1 })
 assets.index({ campaignId: 1, status: 1, origin: 1, mime: 1, createdAt: -1 })
+/** A rotina de 1 minuto procura os envios abandonados da preparação de lugares em todas as campanhas. */
+assets.index({ status: 1, createdAt: 1 }, { partialFilterExpression: { "derived.operation": { $exists: true } } })
 const shares = new Schema(
     { ...common, assetId: text, title: text, recipients: [String], operation: text, presentationId: text, revokedAt: Date, mode: String },
     { timestamps: true, collection: "campaign_media_shares" },

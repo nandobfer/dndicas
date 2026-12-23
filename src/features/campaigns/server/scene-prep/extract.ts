@@ -1,9 +1,8 @@
-import { createHash } from "node:crypto"
 import { createWriteStream } from "node:fs"
 import { Readable } from "node:stream"
 import { pipeline } from "node:stream/promises"
 import type { ReadableStream as WebStream } from "node:stream/web"
-import mongoose, { Types, type ClientSession } from "mongoose"
+import mongoose, { type ClientSession } from "mongoose"
 import sharp, { type OverlayOptions, type Sharp } from "sharp"
 import { DomainError } from "@/lib/api/route"
 import { getFileObject, storageErrorInfo } from "@/lib/storage/s3"
@@ -17,7 +16,7 @@ import { PLACE_LIMITS as L, type PlaceFailure } from "../../scene-prep/constants
 import { pixels, turned, unturned, within } from "../../scene-prep/edit"
 import type { Cover, ImageEdit, PlaceSource } from "../../scene-prep/schema"
 import { requireCampaignOwner } from "../access"
-import { stageAsset } from "../map-assets"
+import { discardAsset, stageAsset } from "../map-assets"
 import { snapshot } from "../maps"
 import { downloadVersion } from "../materials/files"
 import { LISTED, resolveMaterial } from "../materials/queries"
@@ -43,8 +42,6 @@ export function placeFailure(error: unknown): { code: PlaceFailure; final: boole
     return { code: "internal", final: false }
 }
 
-/** Identidade que a retomada repete: o mesmo pedido aponta sempre para o mesmo arquivo. */
-export const fixedId = (campaignId: string, operation: string) => new Types.ObjectId(createHash("sha256").update(`${campaignId}\0${operation}`).digest("hex").slice(0, 24))
 
 /** Arquivo original já no disco. `pdf`: a página é desenhada só na área pedida. */
 export interface OpenSource {
@@ -212,7 +209,7 @@ interface MapInput {
     conclude?: (map: StoredMap, session?: ClientSession) => Promise<void>
 }
 type StoredMap = { mapId: string; versionId: string }
-/** Guarda a imagem como mapa, uma vez por operação: a retomada devolve a versão que já existe. */
+/** Guarda a imagem como mapa, uma vez por operação: a retomada devolve a versão que já existe. O arquivo é só desta tentativa. */
 export async function storeMap({ campaignId, userId, operation, drawn, name, origin, mapId, lineage, secret, guess, conclude }: MapInput): Promise<StoredMap & { created: boolean }> {
     const known = await MapVersions.findOne({ campaignId, operation }).lean()
     if (known) {
@@ -220,43 +217,48 @@ export async function storeMap({ campaignId, userId, operation, drawn, name, ori
         await conclude?.(stored)
         return { ...stored, created: false }
     }
-    const staged = await stageAsset(upload(drawn), campaignId, userId, operation, { _id: fixedId(campaignId, operation), origin: { ...origin, ...(lineage ? { kept: lineage } : {}) } })
-    return mongoose.connection.transaction(async (session) => {
-        const campaign = await requireCampaignOwner(campaignId, userId, session)
-        const again = await MapVersions.findOne({ campaignId, operation }).session(session).lean()
-        if (again) {
-            const stored = { mapId: again.mapId, versionId: String(again._id) }
+    const staged = await stageAsset(upload(drawn), campaignId, userId, operation, { ...origin, ...(lineage ? { kept: lineage } : {}) })
+    try {
+        return await mongoose.connection.transaction(async (session) => {
+            const campaign = await requireCampaignOwner(campaignId, userId, session)
+            const again = await MapVersions.findOne({ campaignId, operation }).session(session).lean()
+            if (again) {
+                const stored = { mapId: again.mapId, versionId: String(again._id) }
+                await conclude?.(stored, session)
+                return { ...stored, created: false }
+            }
+            // Disputa a mesma escrita das outras mudanças de mapa e do arquivamento.
+            campaign.revision++
+            await campaign.save({ session })
+            const found = mapId ? await Maps.findOne({ campaignId, _id: mapId, status: "active" }).session(session) : null
+            // O mapa que veio de uma página foi arquivado depois: a imagem nova nasce em outro.
+            const map = found ?? (mapId && origin.source.source === "map" ? null : new Maps({ campaignId, operation, createdBy: userId, status: "active", revision: 0, name }))
+            if (!map) throw new PlaceError("missing")
+            let grid: Grid = guess ? { ...initialGrid, ...guess } : initialGrid
+            let calibrated = false
+            if (lineage && found) {
+                const base = await snapshot(campaignId, String(map._id), lineage, session)
+                const now = await snapshot(campaignId, String(map._id), map.currentVersionId, session)
+                // Se o mestre recalibrou depois sem trocar a imagem, vale a calibração mais recente.
+                const { v, asset } = now.v.assetId === base.v.assetId ? now : base
+                if (asset.width !== staged.width || asset.height !== staged.height) throw new PlaceError("internal")
+                ;({ grid, calibrated } = v)
+            }
+            const claimed = await MapAssets.updateOne({ _id: staged._id, campaignId, state: "pending" }, { state: "ready", ...(secret ? { exposure: "master" } : {}) }, { session })
+            if (!claimed.modifiedCount) throw new PlaceError("internal", false)
+            map.revision++
+            map.updatedBy = userId
+            const version = await new MapVersions({ operation, command: "scene-prep", campaignId, createdBy: userId, mapId: String(map._id), assetId: String(staged._id), version: map.revision, grid, calibrated }).save({ session })
+            map.currentVersionId = String(version._id)
+            await map.save({ session })
+            const stored = { mapId: String(map._id), versionId: map.currentVersionId }
             await conclude?.(stored, session)
-            return { ...stored, created: false }
-        }
-        // Disputa a mesma escrita das outras mudanças de mapa e do arquivamento.
-        campaign.revision++
-        await campaign.save({ session })
-        const found = mapId ? await Maps.findOne({ campaignId, _id: mapId, status: "active" }).session(session) : null
-        // O mapa que veio de uma página foi arquivado depois: a imagem nova nasce em outro.
-        const map = found ?? (mapId && origin.source.source === "map" ? null : new Maps({ campaignId, operation, createdBy: userId, status: "active", revision: 0, name }))
-        if (!map) throw new PlaceError("missing")
-        let grid: Grid = guess ? { ...initialGrid, ...guess } : initialGrid
-        let calibrated = false
-        if (lineage && found) {
-            const base = await snapshot(campaignId, String(map._id), lineage, session)
-            const now = await snapshot(campaignId, String(map._id), map.currentVersionId, session)
-            // Se o mestre recalibrou depois sem trocar a imagem, vale a calibração mais recente.
-            const { v, asset } = now.v.assetId === base.v.assetId ? now : base
-            if (asset.width !== staged.width || asset.height !== staged.height) throw new PlaceError("internal")
-            ;({ grid, calibrated } = v)
-        }
-        const claimed = await MapAssets.updateOne({ _id: staged._id, campaignId, state: "pending" }, { state: "ready", ...(secret ? { exposure: "master" } : {}) }, { session })
-        if (!claimed.modifiedCount && staged.state !== "ready") throw new PlaceError("internal", false)
-        map.revision++
-        map.updatedBy = userId
-        const version = await new MapVersions({ operation, command: "scene-prep", campaignId, createdBy: userId, mapId: String(map._id), assetId: String(staged._id), version: map.revision, grid, calibrated }).save({ session })
-        map.currentVersionId = String(version._id)
-        await map.save({ session })
-        const stored = { mapId: String(map._id), versionId: map.currentVersionId }
-        await conclude?.(stored, session)
-        return { ...stored, created: true }
-    })
+            return { ...stored, created: true }
+        })
+    } finally {
+        // Sem efeito se a versão foi gravada: só alcança um arquivo ainda pendente.
+        await discardAsset(String(staged._id))
+    }
 }
 
 /**

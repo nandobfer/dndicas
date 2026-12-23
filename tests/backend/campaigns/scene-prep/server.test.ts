@@ -29,11 +29,17 @@ import { AiConsumption } from "@/lib/db/models/AiConsumption"
 import { NextRequest } from "next/server"
 import { corridor } from "../barrier-fixture"
 import { pdf } from "../materials/files"
-import { files } from "../materials/mocks"
+import { files, store } from "../materials/mocks"
 import { add, P, plan } from "../plan/build"
 import { addEntry, caller, editEntry, happen, journal, op, party, read, setupWorld, world, type Handler } from "../world/fixture"
 import { state, U } from "../world/mocks"
+import { CAMPAIGN_SCENE_PREP_JOB_ID } from "@/lib/integrations/catalog"
 
+const routines = vi.hoisted(() => ({}) as Record<string, () => Promise<unknown>>)
+vi.mock("@nandobfer/integracoes/crons/server", async (original) => {
+    const mod = await original<typeof import("@nandobfer/integracoes/crons/server")>()
+    return { ...mod, cronsServer: (options: Parameters<typeof mod.cronsServer>[0]) => (Object.assign(routines, options?.jobs), mod.cronsServer(options)) }
+})
 const ai = vi.hoisted(() => ({ available: true, price: 0.01 as number | null, generate: vi.fn() }))
 vi.mock("@/lib/db", async () => (await import("../world/mocks")).db)
 vi.mock("@/core/database/db", async () => (await import("../world/mocks")).coreDb)
@@ -241,7 +247,6 @@ describe("imagem", () => {
         }
         /** O armazenamento recusa os arquivos cuja chave casa. */
         const refuse = async (match: (key: string) => boolean) => {
-            const { store } = await import("../materials/mocks")
             const save = store.uploadFile.getMockImplementation()!
             store.uploadFile.mockImplementation(async (key, body) => {
                 if (match(key)) throw new Error("armazenamento fora do ar")
@@ -267,7 +272,6 @@ describe("imagem", () => {
             const source = await addImage("Masmorra")
             const map = await accepted(source)
             await post("choose", { kind: "map", source, edit: { ...NO_EDIT, area: { ...area, w: 0.25 } }, name: "Troca" })
-            const { store } = await import("../materials/mocks")
             const save = store.uploadFile.getMockImplementation()!
             store.uploadFile.mockImplementationOnce(async (key, body) => {
                 await post("cancel")
@@ -324,7 +328,6 @@ describe("imagem", () => {
             await accepted(source)
             const keys = [...files.keys()].filter((key) => key.includes("media")).sort()
             await post("choose", { kind: "ambience", source, edit: { ...NO_EDIT, area }, name: "Troca" })
-            const { store } = await import("../materials/mocks")
             const save = store.uploadFile.getMockImplementation()!
             store.uploadFile.mockImplementation(async (key, body) => {
                 if (key.endsWith(part)) {
@@ -347,7 +350,6 @@ describe("imagem", () => {
             await accepted(source)
             const keys = [...files.keys()].filter((key) => key.includes("media")).sort()
             await post("choose", { kind: "ambience", source, edit: { ...NO_EDIT, area }, name: "Troca" })
-            const { store } = await import("../materials/mocks")
             const save = store.uploadFile.getMockImplementation()!
             const sent: string[] = []
             store.uploadFile.mockImplementation(async (key, body) => {
@@ -401,6 +403,9 @@ describe("imagem", () => {
                 expect((await sharp(Buffer.from(await response.arrayBuffer())).metadata()).width).toBeGreaterThan(0)
             }
             expect([...files.keys()].filter((key) => key.includes("/media/"))).toHaveLength(2)
+            // O mapa também: só o arquivo da versão que ficou.
+            expect([...files.keys()].filter((key) => key.includes("/maps/"))).toHaveLength(2)
+            expect(await MapAssets.countDocuments({ campaignId: world.id })).toBe(1)
             expect(await MapVersions.countDocuments({ campaignId: world.id })).toBe(1)
         })
         it("a ambientação de uma origem “Só mestre” entra na biblioteca já marcada", async () => {
@@ -422,6 +427,77 @@ describe("imagem", () => {
             const { run } = await place()
             expect(run!.image).toMatchObject({ state: "done", map: { id: map.id, version: 2, replacedBy: null, exposure: null }, asset: { exposure: null } })
             expect(await MapVersions.countDocuments({ mapId: map.id })).toBe(2)
+            expect(await Assets.countDocuments({ campaignId: world.id })).toBe(2)
+        })
+    })
+    describe("envios abandonados", () => {
+        const area = { x: 0, y: 0, w: 0.5, h: 1 }
+        const stored = () => [...files.keys()].filter((key) => /campaigns\/.*\/(media|maps)\//.test(key)).sort()
+        const routine = async () => {
+            await import("@/features/integrations/registry/server")
+            return routines[CAMPAIGN_SCENE_PREP_JOB_ID]!()
+        }
+        const age = async (hours: number) => {
+            const at = new Date(Date.now() - hours * 3600000)
+            await Assets.collection.updateMany({ campaignId: world.id, status: "pending" }, { $set: { createdAt: at } })
+            await MapAssets.collection.updateMany({ campaignId: world.id, state: "pending" }, { $set: { updatedAt: at, createdAt: at } })
+        }
+        /** O processo morre depois de enviar a ambientação e o mapa, antes da miniatura dele: nada dele roda mais, nem a limpeza da própria tentativa. */
+        const crash = async () => {
+            const save = store.uploadFile.getMockImplementation()!
+            vi.resetModules()
+            const dead = await import("@/features/campaigns/server/scene-prep/worker")
+            const died = new Promise<void>((done) => {
+                store.uploadFile.mockImplementation(async (key, body) => {
+                    if (!key.includes("/maps/") || !key.endsWith("thumbnail")) return save(key, body)
+                    done()
+                    return new Promise<undefined>(() => undefined)
+                })
+            })
+            void dead.sweepPlaces({ schedule: false })
+            await died
+            store.uploadFile.mockImplementation(save)
+            vi.resetModules()
+            await scenePreps().updateOne({ _id: CRYPT }, { $set: { until: 0, next: 0 } })
+        }
+        it("a retomada conclui antes de um dia, e a rotina apaga depois só o que a queda deixou", async () => {
+            const source = await addImage("Masmorra")
+            await start()
+            await work()
+            await post("choose", { kind: "both", source, edit: { ...NO_EDIT, area }, name: "Cripta" })
+            await crash()
+            await work()
+            const { run } = await place()
+            expect(run).toMatchObject({ running: false, image: { state: "done" } })
+            const kept = [source.id, run!.image.asset!.id].sort()
+            const [lost] = await Assets.find({ campaignId: world.id, status: "pending" }).lean()
+            const [map] = await MapAssets.find({ campaignId: world.id, state: "pending" }).lean()
+            const all = stored()
+            const left = [lost!.key, lost!.thumbnail!, map!.storageKey]
+            expect(all).toEqual(expect.arrayContaining(left))
+            // Ainda pode ser um envio em andamento.
+            await age(23)
+            expect(await routine()).toContain("0 envio(s) abandonado(s) removido(s)")
+            expect(stored()).toEqual(all)
+            // Nenhuma outra operação de mídia: só a rotina.
+            await age(25)
+            expect(await routine()).toBe("0 preparação(ões) de lugar retomada(s) · 2 envio(s) abandonado(s) removido(s)")
+            expect((await Assets.find({ campaignId: world.id }).lean()).map((row) => String(row._id)).sort()).toEqual(kept)
+            expect(stored()).toEqual(all.filter((key) => !left.includes(key)))
+            expect((await MapAssets.find({ campaignId: world.id }).lean()).map((row) => row.state)).toEqual(["ready"])
+            expect((await media(`${run!.image.asset!.id}/file`)).status).toBe(200)
+        })
+        it("o armazenamento recusa: a rotina avisa e termina na próxima vez", async () => {
+            const source = await addImage("Masmorra")
+            await start()
+            await work()
+            await post("choose", { kind: "both", source, edit: { ...NO_EDIT, area }, name: "Cripta" })
+            await crash()
+            await work()
+            await age(25)
+            store.deleteFile.mockRejectedValueOnce(new Error("armazenamento fora do ar"))
+            expect(await routine()).toContain("1 envio(s) abandonado(s) removido(s) · 1 ficou(aram) para a próxima passada")
+            expect(await routine()).toContain("1 envio(s) abandonado(s) removido(s)")
             expect(await Assets.countDocuments({ campaignId: world.id })).toBe(2)
         })
     })

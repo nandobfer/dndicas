@@ -36,9 +36,11 @@ As medidas de recorte e cobertura são **frações da imagem inteira já girada*
 - O mapa só ganha a versão nova, e a ambientação só entra na biblioteca, quando a troca termina: os arquivos são enviados antes como
   pendentes e promovidos na mesma transação que conclui o lugar (`conclude` no worker). Uma troca que falha ou é parada não muda a imagem
   atual do mapa nem aparece na biblioteca. A imagem da biblioteca usada inteira como origem nunca é apagada.
-- Cada tentativa envia a ambientação com registro e chaves próprios, e só ela os descarta (`discardImage`), depois que o envio terminou. Assim,
+- Cada tentativa envia a ambientação e o arquivo do mapa com registro e chaves próprios, e só ela os descarta (`discardImage`, `discardAsset`), depois que o envio terminou. Assim,
   uma passada que perdeu a posse não apaga a imagem que outra concluiu, e o registro existe enquanto um arquivo ainda pode chegar. Parar não
-  apaga arquivos: a passada em andamento percebe e limpa o que enviou. Se o servidor cair, a limpeza de pendentes apaga em um dia.
+  apaga arquivos: a passada em andamento percebe e limpa o que enviou. Se o servidor cair, a rotina de 1 minuto
+  apaga o que ficou pendente há mais de um dia (`cleanPlaces`: ambientação e arquivo de mapa), sem depender de outro envio na campanha, e
+  informa no resultado o que removeu e o que não conseguiu. Os envios em andamento e as imagens promovidas ficam.
 - `inspect.ts` usa a etapa "Detecção e conferência" do agente [Battlemaps](campaign-battlemaps.md): uma chamada por imagem, com o teto que o
   mestre autorizou para o lote. Consumo na origem `campaign-scene-prep`.
 - `link.ts` cria a cena privada e a liga ao roteiro em uma mudança do plano. Exige imagem conferida e grade calibrada. Se o roteiro já usa
