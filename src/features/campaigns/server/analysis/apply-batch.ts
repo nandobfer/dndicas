@@ -1,7 +1,7 @@
 import { z } from "zod"
 import { DomainError } from "@/lib/api/route"
 import { logger } from "@/lib/logger"
-import { alertLabels, type AnalysisAlert } from "../../analysis/constants"
+import { alertLabels, BLOCKING_ALERTS } from "../../analysis/constants"
 import { planReviewOf } from "./apply-plan"
 import type { BatchResult } from "../../analysis/types"
 import { items, type ItemDoc } from "../../models/session-analysis"
@@ -19,7 +19,6 @@ export const batchCommand = z.strictObject({
     /** `entry`: revisão da entrada que o mestre comparou; `null` para uma entrada nova. */
     items: z.array(z.strictObject({ id: z.uuid(), revision: z.int().positive(), entry: z.int().positive().nullable().default(null) })).min(1).max(200),
 })
-const BLOCKING: AnalysisAlert[] = ["evidence", "ambiguous", "divergent", "changed", "private"]
 /** O diário primeiro: o roteiro se liga ao que ele acabou de receber. */
 const ORDER: Partial<Record<ItemDoc["group"], number>> = { wiki: 0, plan: 1 }
 
@@ -36,7 +35,7 @@ export async function applyBatch(id: string, user: string, rid: string, input: z
             if (item.group === "outside") throw new DomainError(409, "O que ficou fora da história não é aprovado.")
             const records = item.group === "wiki" || item.group === "plan" ? await loadRecords(campaignId, rid) : []
             const alerts = item.group === "wiki" ? proposalDto(item, records).alerts : item.alerts
-            const blocked = item.status === "pending" && alerts.find((alert) => BLOCKING.includes(alert))
+            const blocked = item.status === "pending" && alerts.find((alert) => BLOCKING_ALERTS.includes(alert))
             if (blocked) throw new DomainError(409, `${alertLabels[blocked]}. Confira esta proposta sozinha.`)
             if (item.group === "wiki") await reviewItems(id, user, rid, { ...one, kind: "apply", entry: ref.entry })
             else if (item.group === "plan") {

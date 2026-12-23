@@ -79,6 +79,7 @@ export function masterItem(item: ItemDoc, records: WikiRecord[], names: Sensitiv
         ...(item.became ? { became: item.became } : {}),
         review: {
             status: item.status,
+            ...(item.applied || item.linked || item.marked || item.stated ? { written: true } : {}),
             revision: item.revision,
             alerts: wiki ? wiki.alerts : [...item.alerts, ...cited],
             visibility: { mode: item.visibility.mode, memberIds: item.visibility.memberIds },

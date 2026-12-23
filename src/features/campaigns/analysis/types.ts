@@ -42,8 +42,8 @@ export type AnalysisItem = {
     state?: { current: string; draft: string; late: boolean }
     /** Fora da história: a proposta criada por "Isto aconteceu". */
     became?: string
-    /** Só para o mestre. */
-    review?: { status: ItemStatus; revision: number; alerts: AnalysisAlert[]; visibility: { mode: JournalVisibilityMode; memberIds: string[] }; machine: AnalysisContent | null }
+    /** Só para o mestre. `written`: já entrou na campanha (diário, roteiro ou situação), e recusar passa a ser retirar. */
+    review?: { written?: boolean; status: ItemStatus; revision: number; alerts: AnalysisAlert[]; visibility: { mode: JournalVisibilityMode; memberIds: string[] }; machine: AnalysisContent | null }
 }
 /** Aprovação em conjunto: o que entrou e o que ficou, com o motivo. */
 export type BatchResult = { applied: string[]; left: { id: string; reason: string }[] }
@@ -53,8 +53,8 @@ export type WikiProposal = Omit<WikiContent, "relations" | "options" | "base"> &
     relations: { name: string; label: string; known: boolean }[]
     options: { id: string; title: string; kind: JournalEntryKind; entry: boolean }[]
     current: { entryId: string; revision: number; kind: JournalEntryKind; title: string; body: string; status: JournalEntryStatus | null; details: WikiDetails | null; pending: boolean; visibility: JournalVisibilityMode } | null
-    /** `intact`: o trecho aprovado continua no diário como entrou. */
-    applied: { entryId: string; intact: boolean; created: boolean } | null
+    /** `intact`: o trecho aprovado continua no diário como entrou. `next`: o texto da entrada depois da correção. */
+    applied: { entryId: string; intact: boolean; created: boolean; next?: string } | null
     /** Nomes citados que ainda não têm entrada: a ligação entra quando a proposta deles for aprovada. */
     waiting: string[]
     /** Campos que uma sessão posterior já mudou: esta não os troca. */
@@ -105,8 +105,8 @@ export type SessionAnalysis = {
     /** A partida que a análise descreve (DND-132); `null`: gravação solta. */
     play?: { id: string; title: string; chapter: string; planned: boolean; open: boolean; endedAt: number | null } | null
     recordings?: { id: string; startedAt: number; endedAt: number }[]
-    /** Análises que outras gravações desta partida já tinham antes do vínculo. */
     /** Revisão da situação atual, para aprovar os campos dela. */
     stateRevision?: number
+    /** Análises que outras gravações desta partida já tinham antes do vínculo. */
     others?: { recordingId: string; startedAt: number }[]
 }

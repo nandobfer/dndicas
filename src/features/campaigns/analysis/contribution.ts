@@ -171,3 +171,11 @@ export function revise(entry: EntryFields, made: Contribution, add: Addition, lo
     const { entry: next, contribution } = contribute(bare, { ...add, text: "" }, held)
     return { entry: { ...next, body: entry.body.slice(0, at) + add.text + entry.body.slice(at + made.text.length) }, contribution: { ...contribution, text: add.text } }
 }
+
+/** O texto da entrada depois de trocar a contribuição pela proposta corrigida, para o mestre comparar antes. */
+export const correctedBody = (body: string, made: Contribution, { mode, text }: Pick<Addition, "mode" | "text">) =>
+    revise(
+        { kind: "event", title: "", body, status: null, aliases: [], relations: [], attachments: [], sources: [], timeline: null, details: null, happened: false },
+        made,
+        { title: null, mode, text, status: null, aliases: [], relations: [], attachments: [], sources: [], timeline: null, details: null, happened: false },
+    ).entry.body

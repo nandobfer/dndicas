@@ -3,7 +3,7 @@ import { DomainError } from "@/lib/api/route"
 import type { AnalysisAlert } from "../../analysis/constants"
 import { nameScore, type WikiRecord } from "../../analysis/matching"
 import type { WikiProposal } from "../../analysis/types"
-import { contribute, isIntact, revise, type Addition, type Contribution } from "../../analysis/contribution"
+import { type Addition, contribute, type Contribution, correctedBody, isIntact, revise } from "../../analysis/contribution"
 import { contradicts, wikiDetailsOf, wikiGroupOf, type WikiContent } from "../../analysis/wiki"
 import { mentions, nameKey } from "../../journal/aliases"
 import { isStoryFact, type JournalEntryKind } from "../../journal/constants"
@@ -67,7 +67,7 @@ export function proposalDto(item: ItemDoc, records: WikiRecord[], later?: Later)
             }),
             conflict: content.conflict,
             current: entry && record ? { entryId: entry.id, revision: entry.revision, kind: record.kind, title: record.title, body: entry.body, status: entry.status, details: entry.details ?? null, pending: entry.pending, visibility: entry.visibility.mode } : null,
-            applied: item.applied ? { entryId: item.applied.entryId, intact: !entry || isIntact(entry.body, madeOf(item)), created: !!item.applied.created } : null,
+            applied: item.applied ? { entryId: item.applied.entryId, intact: !entry || isIntact(entry.body, madeOf(item)), created: !!item.applied.created, ...(open && entry ? { next: correctedBody(entry.body, madeOf(item), content) } : {}) } : null,
             waiting: (item.waiting ?? []).map((link) => link.name),
             locked: entry ? [...(later?.fields.get(entry.id) ?? [])] : [],
         },

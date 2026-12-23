@@ -90,5 +90,7 @@ export const alertLabels = {
     private: "Baseado em anotação privada",
 } as const
 export type AnalysisAlert = keyof typeof alertLabels
+/** Pedem uma decisão: a proposta com um destes só é aprovada sozinha. */
+export const BLOCKING_ALERTS: AnalysisAlert[] = ["evidence", "ambiguous", "divergent", "changed", "private"]
 
 export const ANALYSIS_PLAYER_MESSAGE = "A análise desta sessão ainda não foi publicada."

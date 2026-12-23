@@ -9,34 +9,39 @@ import { Button } from "@/components/ui/opex/button"
 import { ConfirmDialog } from "@/components/ui/opex/confirm-dialog"
 import { Checkbox } from "@/core/ui/checkbox"
 import { ACTIVE_ANALYSIS, type AnalysisStatus, type ItemStatus } from "../../analysis/constants"
+import { isPublishable, REVIEW_GROUPS, reviewGroupOf, reviewGroups, type ReviewGroup } from "../../analysis/review-groups"
 import type { AnalysisItem, SessionAnalysis } from "../../analysis/types"
-import { useAnalysisReview, type useAnalysisCommand } from "../../hooks/useSessionAnalysis"
+import { useAnalysisReview, type OnChanged, type useAnalysisCommand } from "../../hooks/useSessionAnalysis"
 import type { Campaign } from "../../types"
 import { AnalysisHistory, versionContents } from "./AnalysisHistory"
-import { ReviewItem } from "./ReviewItem"
+import { BatchApplyDialog } from "./BatchApplyDialog"
+import { FactButton } from "./OutsideStory"
+import { ReviewItem, type Review } from "./ReviewItem"
+import { StateApply } from "./StateReview"
 import { VisibilityDialog } from "./VisibilityDialog"
 
-type Group = AnalysisItem["group"]
-const groupLabels: Record<Group, string> = { wiki: "Diário", recap: "Resumo", analysis: "Análise", feat: "Feitos", highlight: "Destaques", plan: "Roteiro", state: "Situação atual", outside: "Fora da história" }
-const GROUPS = Object.keys(groupLabels) as Group[]
+const itemLabels: Record<AnalysisItem["group"], string> = { wiki: "Diário", recap: "Resumo", analysis: "Análise", feat: "Feitos", highlight: "Destaques", plan: "Roteiro", state: "Situação atual", outside: "Fora da história" }
 type StatusFilter = ItemStatus | "all"
 const statusFilters: { value: StatusFilter; label: string }[] = [{ value: "pending", label: "Pendentes" }, { value: "approved", label: "Aprovados" }, { value: "rejected", label: "Rejeitados" }, { value: "all", label: "Todos" }]
-export const pendingCount = (items: AnalysisItem[]) => items.filter((item) => item.review?.status === "pending").length
+export const pendingCount = (items: AnalysisItem[]) => items.filter((item) => item.review?.status === "pending" && item.group !== "outside").length
+const isPicked = (item: AnalysisItem) => item.group !== "state" && item.group !== "outside"
 
-/** Revisão do mestre (DND-103): por item ou em lote. As propostas para o diário são aprovadas uma a uma, com a comparação. */
+/** Revisão da partida (DND-132): história, roteiro, mundo e situação no mesmo lugar, por item ou em conjunto. */
 export function AnalysisReview({ c, analysis: a, editable, command }: { c: Campaign; analysis: SessionAnalysis; editable: boolean; command: ReturnType<typeof useAnalysisCommand> }) {
     const review = useAnalysisReview(c, a.recordingId)
     const [status, setStatus] = useState<StatusFilter>("pending")
-    const [group, setGroup] = useState<Group | "all">("all")
+    const [group, setGroup] = useState<ReviewGroup | "all">("all")
     const [flagged, setFlagged] = useState(false)
     const [picked, setPicked] = useState<string[]>([])
+    const [batch, setBatch] = useState<AnalysisItem[] | null>(null)
     const [sharing, setSharing] = useState<AnalysisItem[] | null>(null)
     const items = a.items.filter((item) => item.review)
-    const list = GROUPS.flatMap((g) => items.filter((item) => item.group === g)).filter((item) => (status === "all" || item.review!.status === status) && (group === "all" || item.group === group) && (!flagged || item.review!.alerts.length > 0))
+    const list = REVIEW_GROUPS.flatMap((g) => items.filter((item) => reviewGroupOf(item) === g)).filter((item) => (status === "all" || item.review!.status === status) && (group === "all" ? status !== "pending" || item.group !== "outside" : reviewGroupOf(item) === group) && (!flagged || item.review!.alerts.length > 0))
     // Só age sobre o que está na tela: o item que saiu do filtro não segue escolhido às escondidas.
-    const chosen = list.filter((item) => picked.includes(item.id))
+    const pickable = list.filter(isPicked)
+    const chosen = pickable.filter((item) => picked.includes(item.id))
     const pending = chosen.filter((item) => item.review!.status === "pending")
-    const approvable = pending.filter((item) => item.group !== "wiki")
+    const rejectable = pending.filter((item) => !item.review!.written)
     const refs = (rows: AnalysisItem[]) => rows.map((item) => ({ id: item.id, revision: item.review!.revision }))
     const clear = () => setPicked([])
     return (
@@ -52,33 +57,37 @@ export function AnalysisReview({ c, analysis: a, editable, command }: { c: Campa
                         className="max-w-full flex-wrap"
                         size="sm"
                         layoutId="analysis-review-group"
-                        options={[{ value: "all", label: "Tudo" }, ...GROUPS.map((value) => ({ value: value as string, label: `${groupLabels[value]} (${pendingCount(items.filter((item) => item.group === value))})` }))]}
+                        options={[{ value: "all", label: "Tudo" }, ...REVIEW_GROUPS.map((value) => ({ value: value as string, label: `${reviewGroups[value]} (${items.filter((item) => reviewGroupOf(item) === value && item.review!.status === "pending" && !item.became).length})` }))]}
                         value={group as string}
-                        onChange={(value) => setGroup(value as Group | "all")}
+                        onChange={(value) => setGroup(value as ReviewGroup | "all")}
                     />
                 </div>
-                <label className="flex items-center gap-2 text-sm">
-                    <Checkbox checked={flagged} onCheckedChange={setFlagged} aria-label="Só com alertas" /> Só com alertas
-                </label>
-                {editable && list.length > 0 && (
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                    <label className="flex items-center gap-2 text-sm">
+                        <Checkbox checked={flagged} onCheckedChange={setFlagged} aria-label="Só com alertas" /> Só com alertas
+                    </label>
+                    {editable && <FactButton c={c} rid={a.recordingId} />}
+                </div>
+                {editable && pickable.length > 0 && (
                     <div className="flex flex-wrap items-center gap-2 border-t border-white/10 pt-3">
                         <label className="flex items-center gap-2 text-sm">
-                            <Checkbox checked={chosen.length === list.length} onCheckedChange={(on) => setPicked(on ? list.map((item) => item.id) : [])} aria-label="Selecionar todos" />
-                            {chosen.length ? `${chosen.length} de ${list.length}` : "Selecionar todos"}
+                            <Checkbox checked={chosen.length === pickable.length} onCheckedChange={(on) => setPicked(on ? pickable.map((item) => item.id) : [])} aria-label="Selecionar todos" />
+                            {chosen.length ? `${chosen.length} de ${pickable.length}` : "Selecionar todos"}
                         </label>
-                        <Button size="sm" disabled={review.pending || !approvable.length} onClick={() => review.send({ kind: "approve", items: refs(approvable) }, clear)}>
-                            Aprovar ({approvable.length})
+                        <Button size="sm" disabled={review.pending || !pending.length} onClick={() => setBatch(pending)}>
+                            Aprovar ({pending.length})
                         </Button>
-                        <Button size="sm" variant="outline" disabled={review.pending || !pending.length} onClick={() => review.send({ kind: "reject", items: refs(pending) }, clear)}>
-                            Rejeitar ({pending.length})
+                        <Button size="sm" variant="outline" disabled={review.pending || !rejectable.length} onClick={() => review.send({ kind: "reject", items: refs(rejectable) }, clear)}>
+                            Rejeitar ({rejectable.length})
                         </Button>
                         <Button size="sm" variant="outline" disabled={review.pending || !chosen.length} onClick={() => setSharing(chosen)}>
                             Quem vê
                         </Button>
-                        {pending.length > approvable.length && <p className="w-full text-xs text-muted-foreground">As propostas para o diário são aprovadas uma a uma, depois de conferir a comparação.</p>}
                     </div>
                 )}
             </GlassCard>
+            {group === "outside" && <p className="text-sm text-muted-foreground">Planos, hipóteses e conversas que a análise não tratou como acontecimento. Se algum aconteceu de fato, leve-o para a história.</p>}
+            {editable && (group === "state" || group === "all") && <StateApply analysis={a} items={items.filter((item) => item.group === "state")} review={review} />}
             {list.length ? (
                 <ul className="space-y-3" aria-label="Itens em revisão">
                     {list.map((item) => (
@@ -87,11 +96,11 @@ export function AnalysisReview({ c, analysis: a, editable, command }: { c: Campa
                                 c={c}
                                 analysis={a}
                                 item={item}
-                                label={groupLabels[item.group]}
+                                label={itemLabels[item.group]}
                                 editable={editable}
                                 review={review}
                                 picked={picked.includes(item.id)}
-                                onPick={(on) => setPicked(on ? [...picked, item.id] : picked.filter((id) => id !== item.id))}
+                                onPick={isPicked(item) ? (on) => setPicked(on ? [...picked, item.id] : picked.filter((id) => id !== item.id)) : undefined}
                                 onShare={() => setSharing([item])}
                             />
                         </li>
@@ -100,6 +109,18 @@ export function AnalysisReview({ c, analysis: a, editable, command }: { c: Campa
             ) : (
                 <EmptyState icon={ClipboardCheck} title={status === "pending" ? "Nada pendente aqui" : "Nenhum item com esses filtros"} />
             )}
+            {batch && (
+                <BatchApplyDialog
+                    c={c}
+                    rid={a.recordingId}
+                    items={batch}
+                    onClose={() => {
+                        setBatch(null)
+                        clear()
+                    }}
+                />
+            )}
+            {review.conflict && <ChangedDialog review={review} />}
             {sharing && (
                 <VisibilityDialog
                     members={c.members.filter((m) => m.role === "player")}
@@ -119,13 +140,36 @@ export function AnalysisReview({ c, analysis: a, editable, command }: { c: Campa
     )
 }
 
+/** O mestre mudou o trecho no diário depois de aprovar: nada é trocado sem ele escolher. */
+function ChangedDialog({ review }: { review: Review }) {
+    const [choice, setChoice] = useState<OnChanged>("keep")
+    const withdrawing = review.conflict?.command.kind === "withdraw"
+    return (
+        <ConfirmDialog
+            open
+            onOpenChange={(open) => !open && review.resolve(null)}
+            title="Este trecho mudou no diário"
+            description={withdrawing ? "Você alterou o texto depois de aprovar. O trecho fica como está; situação, relações e marcas que vieram deste item são retiradas." : "Você alterou o texto depois de aprovar. Escolha o que fazer com a correção."}
+            confirmLabel={withdrawing ? "Retirar o resto" : "Aprovar"}
+            pending={review.pending}
+            onConfirm={() => review.resolve(withdrawing ? "keep" : choice)}
+        >
+            {!withdrawing && (
+                <div role="group" aria-label="O que fazer com o trecho">
+                    <GlassSelector className="max-w-full flex-wrap" size="sm" layoutId="analysis-changed" options={[{ value: "keep", label: "Manter o texto do diário" }, { value: "append", label: "Acrescentar a correção" }]} value={choice} onChange={(value) => setChoice(value as OnChanged)} />
+                </div>
+            )}
+        </ConfirmDialog>
+    )
+}
+
 /** O que está no ar e o que a próxima publicação leva. */
 function Publication({ analysis: a, editable, command }: { analysis: SessionAnalysis; editable: boolean; command: ReturnType<typeof useAnalysisCommand> }) {
     const [confirm, setConfirm] = useState<"publish" | "unpublish" | null>(null)
     const revision = a.revision ?? 0
-    const approved = a.items.filter((item) => item.group !== "wiki" && item.review?.status === "approved")
+    const approved = a.items.filter((item) => isPublishable(item) && item.review?.status === "approved")
     const shown = approved.filter((item) => item.review!.visibility.mode !== "master")
-    const pending = pendingCount(a.items.filter((item) => item.group !== "wiki"))
+    const pending = pendingCount(a.items.filter(isPublishable))
     const risky = shown.filter((item) => item.review!.alerts.length)
     const live = a.versions?.find((version) => version.live)
     const leaving = Object.values(live?.seen ?? {}).reduce((sum, count) => sum + count, 0)

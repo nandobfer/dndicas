@@ -1,12 +1,12 @@
 /** @vitest-environment happy-dom */
 import { beforeEach, describe, expect, it, vi } from "vitest"
-import { cleanup, fireEvent, render, screen, within } from "@testing-library/react"
+import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react"
 import { AnalysisReview } from "@/features/campaigns/components/analysis/AnalysisReview"
 import type { AnalysisItem, SessionAnalysis, WikiProposal } from "@/features/campaigns/analysis/types"
 import type { Campaign } from "@/features/campaigns/types"
 
-const state = vi.hoisted(() => ({ review: vi.fn(), command: vi.fn(), version: vi.fn() }))
-vi.mock("@/features/campaigns/hooks/useSessionAnalysis", () => ({ useAnalysisReview: () => ({ pending: false, send: state.review }), useAnalysisVersion: state.version, useAnalysisImage: () => ({ pending: false, send: vi.fn() }), analysisImageUrl: () => "/img" }))
+const state = vi.hoisted(() => ({ review: vi.fn(), command: vi.fn(), version: vi.fn(), batch: vi.fn(), fact: vi.fn(), resolve: vi.fn(), conflict: null as null | { command: { kind: string } } }))
+vi.mock("@/features/campaigns/hooks/useSessionAnalysis", () => ({ useAnalysisReview: () => ({ pending: false, send: state.review, conflict: state.conflict, resolve: state.resolve }), useBatchApply: () => ({ isPending: false, mutate: state.batch }), useFact: () => ({ isPending: false, mutate: state.fact }), useAnalysisVersion: state.version, useAnalysisImage: () => ({ pending: false, send: vi.fn() }), analysisImageUrl: () => "/img" }))
 
 vi.mock("@/components/ui/glass-window", () => ({ GlassWindow: ({ children }: { children: React.ReactNode }) => children }))
 
@@ -49,7 +49,8 @@ const show = (items: AnalysisItem[], over: Partial<SessionAnalysis> = {}, editab
 const card = (id: string) => within(screen.getByTestId(`review-item-${id}`))
 
 beforeEach(() => {
-    state.review.mockReset()
+    for (const fn of [state.review, state.batch, state.fact, state.resolve]) fn.mockReset()
+    state.conflict = null
     state.command.mockReset()
 })
 
@@ -63,7 +64,7 @@ describe("propostas para o diário", () => {
         expect(next.getByText("O duque morreu.").getAttribute("data-diff")).toBe("same")
         expect(card("w").getByText("Diverge do diário")).toBeTruthy()
         expect(card("w").getByText("Situação: Morto → Vivo")).toBeTruthy()
-        expect(card("w").getByText(/a relação fica de fora: Mira/)).toBeTruthy()
+        expect(card("w").getByText(/A relação entra quando houver uma entrada para: Mira/)).toBeTruthy()
         fireEvent.click(card("w").getByRole("button", { name: "Aprovar" }))
         fireEvent.click(within(screen.getByRole("alertdialog")).getByRole("button", { name: "Aprovar" }))
         expect(state.review).toHaveBeenCalledWith({ kind: "apply", item: "w", revision: 2, entry: 5 }, expect.any(Function))
@@ -109,6 +110,7 @@ describe("propostas para o diário", () => {
                     { name: "Mira", label: "" },
                 ],
                 timeline: null,
+                details: null,
                 attachments: [],
                 mode: "append",
                 target: `entry:${"a".repeat(24)}`,
@@ -118,12 +120,31 @@ describe("propostas para o diário", () => {
 })
 
 describe("revisão em lote", () => {
-    it("aprova o escolhido, menos as propostas do diário", () => {
-        show([wiki(), recap("1"), recap("2")])
+    it("confirma o conjunto dizendo quem passa a ler, e deixa de fora o que pede decisão", () => {
+        show([wiki(), wiki({ title: "Torre", kind: "location", target: "new", current: null, conflict: undefined }, review()), recap("1")].map((item, i) => ({ ...item, id: ["w", "t", "1"][i]! })))
         fireEvent.click(screen.getByRole("checkbox", { name: "Selecionar todos" }))
-        expect(screen.getByText(/são aprovadas uma a uma/)).toBeTruthy()
+        fireEvent.click(screen.getByRole("button", { name: "Aprovar (3)" }))
+        expect(state.batch).not.toHaveBeenCalled()
+        const dialog = within(screen.getByRole("alertdialog", { name: "Aprovar 2 itens?" }))
+        expect(within(dialog.getByRole("region", { name: "Só mestre" })).getByText("Torre")).toBeTruthy()
+        expect(within(dialog.getByRole("region", { name: "Vai na próxima publicação da análise" })).getByText("Decisão 1")).toBeTruthy()
+        expect(dialog.getByRole("region", { name: "Ficam de fora" }).textContent).toMatch(/Duque Varn.*Diverge do diário/)
+        fireEvent.click(dialog.getByRole("button", { name: "Aprovar" }))
+        expect(state.batch.mock.calls[0]![0].items).toEqual([{ id: "1", revision: 2, entry: null }, { id: "t", revision: 2, entry: null }])
+    })
+
+    it("mostra o que ficou, com o motivo; repetir depois de uma falha usa a mesma operação", () => {
+        show([recap("1"), recap("2")])
+        fireEvent.click(screen.getByRole("checkbox", { name: "Selecionar todos" }))
         fireEvent.click(screen.getByRole("button", { name: "Aprovar (2)" }))
-        expect(state.review.mock.calls[0]![0]).toEqual({ kind: "approve", items: [{ id: "1", revision: 2 }, { id: "2", revision: 2 }] })
+        const approve = () => fireEvent.click(within(screen.getByRole("alertdialog")).getByRole("button", { name: "Aprovar" }))
+        approve()
+        approve()
+        const [first, second] = state.batch.mock.calls
+        expect(second![0].operation).toBe(first![0].operation)
+        act(() => second![1].onSuccess({ applied: ["1"], left: [{ id: "2", reason: "Este item mudou. Confira de novo." }] }))
+        expect(screen.getByRole("alertdialog", { name: "1 de 2 aprovados" })).toBeTruthy()
+        expect(screen.getByRole("status").textContent).toBe("Decisão 2 · Este item mudou. Confira de novo.")
     })
 
     it("define quem vê e exige ao menos um destinatário", () => {
@@ -148,7 +169,7 @@ describe("revisão em lote", () => {
         fireEvent.click(screen.getByRole("checkbox", { name: "Só com alertas" }))
         fireEvent.click(screen.getByRole("button", { name: "Rejeitados" }))
         fireEvent.click(card("3").getByRole("button", { name: "Reabrir" }))
-        expect(state.review).toHaveBeenCalledWith({ kind: "reopen", items: [{ id: "3", revision: 2 }] })
+        expect(state.review).toHaveBeenCalledWith({ kind: "reopen", items: [{ id: "3", revision: 2 }] }, expect.any(Function))
     })
 
     it("o feito calculado não se edita; o texto corrigido guarda o original", () => {
@@ -160,6 +181,90 @@ describe("revisão em lote", () => {
         expect(card("e").getByText("Original")).toBeTruthy()
         fireEvent.click(card("e").getByRole("button", { name: "Desfazer minhas edições" }))
         expect(state.review).toHaveBeenCalledWith({ kind: "restore", item: "e", revision: 2 })
+    })
+})
+
+describe("roteiro, situação e o que ficou fora", () => {
+    const scene = (over: Partial<NonNullable<AnalysisItem["plan"]>> = {}, r = review()): AnalysisItem => ({ id: "p", group: "plan", section: "scene", nature: "ocorreu", content: { title: "Emboscada na ponte", text: "O grupo venceu." }, evidence: [], plan: { nodeId: "n1", kind: "scene", outcome: "happened", marked: false, entryId: null, suggestions: [{ entryId: "e".repeat(24), title: "A ponte" }], ...over }, review: r })
+    const field = (id: string, section: string, over: Partial<NonNullable<AnalysisItem["state"]>> = {}): AnalysisItem => ({ id, group: "state", section, nature: "ocorreu", content: { text: `Novo ${id}` }, evidence: [], state: { current: "Antes", draft: "Antes", late: false, ...over }, review: review() })
+
+    it("“Aconteceu” pergunta qual entrada conta; “Adiada” fica só na partida", () => {
+        show([scene()])
+        expect(within(card("p").getByRole("region", { name: "Na sessão" })).getByText("Aconteceu")).toBeTruthy()
+        fireEvent.click(card("p").getByRole("button", { name: "Aprovar" }))
+        expect(state.review).not.toHaveBeenCalled()
+        fireEvent.click(within(screen.getByRole("alertdialog")).getByRole("button", { name: "Aprovar" }))
+        expect(state.review.mock.calls[0]![0]).toEqual({ kind: "apply-plan", item: "p", revision: 2, entry: "e".repeat(24) })
+        cleanup()
+        show([scene({ outcome: "postponed" })])
+        fireEvent.click(card("p").getByRole("button", { name: "Aprovar" }))
+        expect(state.review.mock.calls[1]![0]).toEqual({ kind: "apply-plan", item: "p", revision: 2, entry: "none" })
+    })
+
+    it("sem registro não vira “não aconteceu”, e o mestre troca o resultado", () => {
+        show([scene({ outcome: "unknown", suggestions: [] })])
+        expect(card("p").getByText(/Não quer dizer que não aconteceu/)).toBeTruthy()
+        fireEvent.click(card("p").getByRole("button", { name: "Editar" }))
+        fireEvent.click(card("p").getByRole("button", { name: "Pulada" }))
+        fireEvent.click(card("p").getByRole("button", { name: "Salvar edição" }))
+        expect(state.review.mock.calls[0]![0]).toMatchObject({ kind: "edit-plan", content: { outcome: "skipped" } })
+    })
+
+    it("a situação é confirmada de uma vez, sem o campo que uma sessão posterior já mudou", () => {
+        show([field("s1", "scene"), field("s2", "location", { late: true })], { stateRevision: 7 })
+        expect(card("s2").getByText(/Uma sessão posterior já mudou este campo/)).toBeTruthy()
+        expect(screen.queryByRole("checkbox", { name: "Selecionar todos" })).toBeNull()
+        fireEvent.click(screen.getByRole("button", { name: "Atualizar a situação (1)" }))
+        const dialog = within(screen.getByRole("alertdialog"))
+        expect(dialog.getByText("Cena: Novo s1")).toBeTruthy()
+        fireEvent.click(dialog.getByRole("button", { name: "Atualizar" }))
+        expect(state.review.mock.calls[0]![0]).toEqual({ kind: "apply-state", items: [{ id: "s1", revision: 2 }], state: 7 })
+    })
+
+    it("o que ficou fora da história só aparece no próprio grupo e vira proposta com um título", () => {
+        show([recap("1"), { id: "o", group: "outside", section: "plan", nature: "intencao", content: { text: "Vou atacar amanhã." }, evidence: [], review: review() }])
+        expect(screen.queryByTestId("review-item-o")).toBeNull()
+        fireEvent.click(screen.getByRole("button", { name: "Fora da história (1)" }))
+        fireEvent.click(card("o").getByRole("button", { name: "Isto aconteceu" }))
+        const dialog = within(screen.getByRole("alertdialog"))
+        fireEvent.click(dialog.getByRole("button", { name: "Criar proposta" }))
+        expect(state.review).not.toHaveBeenCalled()
+        fireEvent.change(dialog.getByLabelText("Título do acontecimento"), { target: { value: "O ataque" } })
+        fireEvent.click(dialog.getByRole("button", { name: "Criar proposta" }))
+        expect(state.review.mock.calls[0]![0]).toEqual({ kind: "happened", item: "o", revision: 2, title: "O ataque" })
+    })
+
+    it("o fato que nenhuma fonte trouxe é registrado à mão", () => {
+        show([])
+        fireEvent.click(screen.getByRole("button", { name: "Registrar um fato" }))
+        const dialog = within(screen.getByRole("alertdialog"))
+        fireEvent.change(dialog.getByLabelText("Título"), { target: { value: "A aliança" } })
+        fireEvent.click(dialog.getByRole("button", { name: "Registrar" }))
+        expect(state.fact).not.toHaveBeenCalled()
+        fireEvent.change(dialog.getByLabelText("O que aconteceu"), { target: { value: "Mira aceitou." } })
+        fireEvent.click(dialog.getByRole("button", { name: "Registrar" }))
+        expect(state.fact.mock.calls[0]![0]).toMatchObject({ title: "A aliança", text: "Mira aceitou.", kind: "event" })
+    })
+})
+
+describe("corrigir o que já entrou na campanha", () => {
+    it("corrige sem rejeitar e retira só depois de confirmar", () => {
+        show([wiki({}, review({ status: "approved", written: true }))])
+        fireEvent.click(screen.getByRole("button", { name: "Aprovados" }))
+        expect(card("w").getByRole("button", { name: "Corrigir" })).toBeTruthy()
+        fireEvent.click(card("w").getByRole("button", { name: "Isto não aconteceu" }))
+        expect(state.review).not.toHaveBeenCalled()
+        fireEvent.click(within(screen.getByRole("alertdialog")).getByRole("button", { name: "Retirar" }))
+        expect(state.review.mock.calls[0]![0]).toEqual({ kind: "withdraw", item: "w", revision: 2 })
+    })
+
+    it("trecho que o mestre mudou no diário não é trocado sem ele escolher", () => {
+        state.conflict = { command: { kind: "apply" } }
+        show([wiki()])
+        const dialog = within(screen.getByRole("alertdialog", { name: "Este trecho mudou no diário" }))
+        fireEvent.click(dialog.getByRole("button", { name: "Acrescentar a correção" }))
+        fireEvent.click(dialog.getByRole("button", { name: "Aprovar" }))
+        expect(state.resolve).toHaveBeenCalledWith("append")
     })
 })
 
