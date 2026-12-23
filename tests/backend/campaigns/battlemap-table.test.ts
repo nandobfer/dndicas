@@ -40,7 +40,7 @@ vi.mock("@/features/perfix/server/access", () => ({
     resolveAccess: async (userId: string) => ({ userId, allowed: true }),
     requirePermissions: vi.fn(),
 }))
-vi.mock("@/features/campaigns/server/table-realtime", () => ({ authorizedUsers: async () => ["gm", "p"], notifyScenes: vi.fn() }))
+vi.mock("@/features/campaigns/server/table-realtime", () => ({ authorizedUsers: async () => ["gm", "p"], floorUsers: async () => ["gm", "p"], notifyScenes: vi.fn() }))
 vi.mock("@/lib/storage/s3", () => ({
     uploadFile: async (key: string, b: Buffer) => m.files.set(key, b),
     getFileObject: async (key: string) => ({ body: m.files.get(key) }),

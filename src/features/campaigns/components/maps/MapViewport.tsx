@@ -19,6 +19,7 @@ export function MapViewport({
     ready,
     autoFocus = false,
     dice,
+    veiled = false,
 }: {
     map: Preview
     tool: Tool
@@ -31,9 +32,12 @@ export function MapViewport({
     onControl?: (control: Control | null) => void
     autoFocus?: boolean
     dice?: React.ReactNode
+    /** O mapa só aparece sob a máscara de luz recebida da sala. */
+    veiled?: boolean
     ready: (loaded: boolean) => void
 }) {
     const canvas = useRef<HTMLCanvasElement>(null),
+        back = useRef<HTMLCanvasElement>(null),
         [retry, again] = useState(0),
         [state, update] = useState("loading")
     const inputs = useRef({ grid, tool })
@@ -77,6 +81,7 @@ export function MapViewport({
                         update(available ? "ready" : "failed")
                         ready(available)
                     },
+                    { back: back.current, veiled },
                 )
                 notify.current?.(control.current)
                 ready(true)
@@ -96,9 +101,10 @@ export function MapViewport({
             control.current = null
             img.removeAttribute("src")
         }
-    }, [autoFocus, camera, change, control, coords, zoom, width, height, image, retry, ready])
+    }, [autoFocus, camera, change, control, coords, zoom, width, height, image, retry, ready, veiled])
     return (
         <div className="relative min-w-0 flex-1 overflow-hidden rounded-xl bg-slate-950">
+            <canvas key={`map-${retry}`} ref={back} aria-hidden data-map-ground className="pointer-events-none absolute inset-0 size-full" />
             <canvas
                 key={retry}
                 ref={canvas}

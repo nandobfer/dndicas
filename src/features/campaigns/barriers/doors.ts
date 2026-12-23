@@ -65,7 +65,8 @@ export function doorReach(g: Graph, d: Door, size: number, projected?: Segment):
         return clear(token, hit.point, blocking)
     }
 }
-function clear(token: Shape, target: Point, blocking: ReturnType<typeof resolveBlockingSegments>) {
+/** Nenhum segmento bloqueador entre o centro do token e o alvo. O próprio alvo pode estar sobre uma parede. */
+export function clear(token: Pick<Shape, "position">, target: Point, blocking: Segment[]) {
     const p = token.position,
         v = diff(target, p),
         normal = { x: -v.y, y: v.x }

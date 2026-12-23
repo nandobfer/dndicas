@@ -33,7 +33,7 @@ it("revoga só o ocupante sem cobrir ou decodificar de novo o terreno autorizado
         session.ready = true
         fragments({ board, revision: 1, removed: [] }, 1).forEach(receive)
         await vi.waitFor(() => expect(client.getQueryData<Board>(session.key)?.items).toHaveLength(1))
-        const img = session.terrain.image("0:0", "webp")
+        const img = session.terrain.mask("0:0", "webp")
         expect(img).toBeDefined()
         fragments(
             {
@@ -52,7 +52,7 @@ it("revoga só o ocupante sem cobrir ou decodificar de novo o terreno autorizado
         ).forEach(receive)
         expect(client.getQueryData<Board>(session.key)?.items).toEqual([])
         expect(session.switching).toBe(false)
-        expect(session.terrain.image("0:0", "webp")).toBe(img)
+        expect(session.terrain.mask("0:0", "webp")).toBe(img)
         expect(decode).toHaveBeenCalledOnce()
     } finally {
         decode.mockRestore()
@@ -127,16 +127,15 @@ it.each(["confirmar", "cancelar", "revogar", "trocar"])("observador durante a de
             expect(session.terrainPreview).toBeUndefined()
         }
         decoding.resolve()
-        await decoding.promise
-        await Promise.resolve()
+        await new Promise((resolve) => setTimeout(resolve))
         if (action === "confirmar") {
+            await vi.waitFor(() => expect(x()).toBe(105))
             expect(projected(board.items, session.frames())[0].position.x).toBe(99)
-            expect(x()).toBe(105)
             session.renderedTokens(2)
         }
+        await vi.waitFor(() => expect(x()).toBe(revoked ? undefined : action === "trocar" ? 35 : 105))
         expect(session.frames()).toHaveLength(0)
         expect(session.terrainPreview).toBeUndefined()
-        expect(x()).toBe(revoked ? undefined : action === "trocar" ? 35 : 105)
     } finally {
         decode.mockRestore()
         session.disconnect()

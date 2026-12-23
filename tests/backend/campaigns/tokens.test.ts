@@ -52,7 +52,7 @@ vi.mock("@/features/perfix/server/access", () => ({
         if (!access.allowed || key !== "campaigns.play") throw new DomainError(403, "Acesso negado")
     },
 }))
-vi.mock("@/features/campaigns/server/table-realtime", () => ({ authorizedUsers: async () => ["gm", "p"], notifyScenes: vi.fn() }))
+vi.mock("@/features/campaigns/server/table-realtime", () => ({ authorizedUsers: async () => ["gm", "p"], floorUsers: async () => ["gm", "p"], notifyScenes: vi.fn() }))
 let db: MongoMemoryReplSet, id: string, sceneId: string, npcId: string
 const point = { x: 35, y: 35 },
     position = { x: 106, y: 164 },
@@ -683,7 +683,7 @@ it("recupera por UUID o mesmo comando WebSocket atrasado depois do fechamento da
         expect(post).toHaveBeenCalledWith(
             `${room.base}/tokens/commands`,
             packet.cmd,
-            expect.objectContaining({ headers: { "X-Operation": operation, "If-Match": 1, "X-Access-Version": 1 } }),
+            expect.objectContaining({ headers: { "X-Operation": operation, "If-Match": 1, "X-Access-Version": 1, "X-Scene": sceneId } }),
         )
         const board = await read()
         expect(board.items[0].position).toEqual(point)

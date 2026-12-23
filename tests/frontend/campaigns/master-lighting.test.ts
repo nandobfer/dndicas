@@ -8,7 +8,7 @@ import { newToken, type View } from "@/features/campaigns/tokens/schema"
 import { masterFloor, masterTile } from "@/features/campaigns/vision/master-light"
 import { perception } from "@/features/campaigns/vision/perception"
 import { mountVision } from "@/features/campaigns/vision/renderer"
-import { cropRaw } from "@/features/campaigns/server/vision-raster"
+import { maskRaw } from "@/features/campaigns/server/vision-raster"
 import { daylight, normal, type Ambient, type Light } from "@/features/campaigns/vision/schema"
 
 const grid = { ...initialGrid, size: 50, distance: 5, enabled: true, opacity: 1 }
@@ -59,6 +59,8 @@ function mount(ambient: Ambient | undefined, items: View[], [width, height] = [1
             return () => layers.delete(slot)
         },
         invalidate: vi.fn(),
+        source: () => undefined,
+        still: () => undefined,
     } as unknown as Control
     const vision = mountVision(control, ambient && graph(ambient), grid, width, height, () => items, null)
     return { layers, vision, control }
@@ -311,7 +313,7 @@ it("não gasta um quadro de luz em plena luz branca e sem fontes acesas", () => 
     expect(calls).toEqual([])
 })
 
-it("o jogador continua só com o recorte do servidor e a máscara", () => {
+it("o jogador tem só o mapa sob a luz recebida e a máscara", () => {
     expect([...mount(undefined, []).layers.keys()]).toEqual(["terrain", "mask"])
 })
 
@@ -343,11 +345,10 @@ it.each([
             "20,20": [77, 62, 48, 255],
         },
     ],
-])("os pixels entregues ao jogador não mudam com ambiente em %s", (_, level, expected) => {
+])("a máscara aplicada ao mapa dá os mesmos pixels do recorte antigo com ambiente em %s", (_, level, expected) => {
     const width = 400,
         height = 200,
-        data = new Uint8Array(width * height * 3)
-    for (let i = 0; i < data.length; i += 3) data.set([200, 150, 100], i)
+        map = [200, 150, 100]
     const at = (id: string, x: number, y: number, light?: Light) => ({ ...token(light), id, position: { x, y }, public: true })
     const observer = {
         ...at("1", 100, 100),
@@ -366,12 +367,19 @@ it.each([
         { level, shared: false, color: "#ccddff", intensity: 1 },
         "j",
     )
-    const crop = cropRaw({ data, info: { width, height } }, view, [0, 0, width, height]).data
-    const pixels = Object.keys(expected).map((key) => {
-        const [x, y] = key.split(",").map(Number)
-        return [key, [...crop.subarray((y * width + x) * 4, (y * width + x) * 4 + 4)]]
-    })
-    expect(Object.fromEntries(pixels)).toEqual(expected)
+    const { data, night } = maskRaw(view, [0, 0, width, height])
+    for (const [key, rgba] of Object.entries(expected)) {
+        const [x, y] = key.split(",").map(Number),
+            i = (y * width + x) * 4
+        expect(data[i + 3]).toBe(rgba[3])
+        if (!rgba[3]) continue
+        // A mesma conta do Canvas: `color` com preto deixa só a luminância; `multiply` aplica a luz.
+        const gray = map[0] * 0.3 + map[1] * 0.59 + map[2] * 0.11
+        map.forEach((c, k) => {
+            const lit = ((night?.[i + 3] ? gray : c) * data[i + k]) / 255
+            expect(Math.abs(lit - rgba[k]), `${key} canal ${k}`).toBeLessThanOrEqual(1)
+        })
+    }
 })
 
 it("a máscara do jogador cobre as entidades: terreno, tokens e só então o que está oculto", () => {
@@ -386,7 +394,8 @@ it("a máscara do jogador cobre as entidades: terreno, tokens e só então o que
             order.push(slot)
             draw(target, f)
         })
-    mountVision({ register, invalidate: vi.fn() } as unknown as Control, undefined, grid, 1000, 1000, () => [], null)
+    const image = document.createElement("img")
+    mountVision({ register, invalidate: vi.fn(), source: () => image, still: () => image } as unknown as Control, undefined, grid, 1000, 1000, () => [], null)
     calls = []
     renderer.draw(frame)
     expect(order).toEqual(["terrain", "tokens", "mask"])

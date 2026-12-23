@@ -74,7 +74,7 @@ async function persistJoin(token: string, userId: string) {
             const primaryColor = CAMPAIGN_COLORS.reduce((best, color) => (count(color) < count(best) ? color : best))
             await new MemberModel({ campaignId, userId, role: "player", primaryColor, invitedBy: campaign.ownerId }).save({ session })
         }
-        await (await import("./exploration")).exploreActive(campaignId, campaign.table?.activeScene, session)
+        await (await import("./exploration")).exploreFloors(campaign, session)
         return { campaignId, joined: true }
     })
 }

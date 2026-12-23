@@ -79,6 +79,8 @@ export type ActorView = {
     spell?: string
     initiative?: number | null
     active: boolean
+    /** Andar de quem não está neste mapa; só o mestre recebe. */
+    floor?: string
     ca?: number | string
 }
 export type Snapshot = {

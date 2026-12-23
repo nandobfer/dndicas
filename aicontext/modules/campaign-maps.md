@@ -20,6 +20,17 @@ Toda mutação usa `X-Operation` (UUID de `randomId` mantido na repetição) e, 
 
 `server/map-assets.ts`: PNG/JPEG/WebP estáticos, até 32 MiB, 8192 por lado e 32 milhões de pixels; dimensão após orientação EXIF. O proxy passante do Next exclui o caminho de mapas para evitar a cópia limitada do corpo. Sharp gera WebP de até 512 × 384; original intacto. Objetos privados `campaigns/<id>/maps/<assetId>/{original,thumbnail}`. A operação é consultada antes do upload e dentro da transação serializada pela escrita na campanha. Tentativas simultâneas podem preparar arquivos distintos; só a vencedora confirma o asset. Compensação disputa `pending` com a confirmação `ready`. No próximo upload da campanha, recuperar até cinco sobras de mais de 24 h. Nunca apagar assets confirmados. Índices em `ensureCampaignIndexes`.
 
+## Mapas em vídeo (DND-107)
+
+`image` continua existindo em todo mapa: num vídeo, é a imagem estática do instante escolhido pelo mestre, usada em miniaturas, lembranças, IA e como reserva. `video` é opcional.
+
+- **Envio:** `POST /maps/videos` reserva um endereço de envio direto ao armazenamento, sem passar pelo limite de corpo do nginx e do Next. Depois, criar ou substituir o mapa informa o envio e o instante da imagem estática. Limites em `VIDEO_LIMITS`: MP4 (H.264) ou WebM (VP8/VP9), 100 MB, 4.096 px por lado, 60 quadros por segundo e 5 minutos.
+- **Tratamento** (`server/map-video.ts`): confere o conteúdo com `ffprobe`, tira o áudio **sem recodificar** e gera a imagem estática. Arquivo inválido é apagado; falha do armazenamento preserva o envio para repetir. Precisa de `ffmpeg` e `ffprobe`, que já estão na imagem de produção. Sem eles, só o vídeo fica indisponível (503).
+- **Reprodução** (`maps/playback.ts`, `server/map-playback.ts`, `campaign_map_playbacks`): estado por cena, com revisão própria e UUID. Não toca em `campaign.revision`: pausar não pode cancelar um arraste. Publicar começa tocando em repetição.
+- **Sincronia:** cada tela calcula a posição pelo relógio do servidor. O relógio é medido por ida e volta, e uma medida pior nunca troca a melhor (`betterClock`). Desvio acima de `PLAYBACK_DRIFT` (400 ms) salta; abaixo, a velocidade varia até 10% até alcançar.
+- **Imagem estática no lugar do vídeo:** qualidade Baixa, “reduzir movimento” do sistema, escolha do aparelho ou falha de reprodução. A escolha explícita vale mais que a do sistema e não afeta os outros.
+- **Entrega na mesa:** `GET /table/video/:version`. Só o estado passa pelo WebSocket; o arquivo sai por HTTP.
+
 ## Integração da mesa (T04)
 
 O editor envia só os campos alterados. Para concluir sem ajustar a grade padrão, marcar **Confirmar calibração atual** antes de salvar. Entradas inválidas ficam no rascunho mesmo ao minimizar e bloqueiam botão e atalho. Em 409, **Recarregar sem perder rascunho** consulta o detalhe, carrega a imagem atual e deixa comparar a grade salva com a local. **Usar revisão atual e manter rascunho** adota a revisão e preserva as edições locais. O mestre ainda precisa salvar. Uma falha de rede conserva a operação; ao mudar a revisão a operação é renovada.

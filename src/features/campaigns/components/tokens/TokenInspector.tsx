@@ -152,7 +152,7 @@ function OwnerInspector({ campaign, unit = "m", responsible, preview, items, sce
                 )}
             </WindowSection>
             {single && (
-                <WindowSection title="Tamanho e rotação" Icon={Scaling}>
+                <WindowSection title="Tamanho, rotação e elevação" Icon={Scaling}>
                     <div className="grid grid-cols-2 gap-3">
                         <UnitField
                             label="Largura"
@@ -174,6 +174,13 @@ function OwnerInspector({ campaign, unit = "m", responsible, preview, items, sce
                             value={draft.rotation ?? t.rotation}
                             error={errors.rotation}
                             set={(rotation) => set({ rotation })}
+                        />
+                        <UnitField
+                            label="Elevação"
+                            unit={unit === "ft" ? "pés" : "m"}
+                            value={draft.elevation ?? t.elevation ?? 0}
+                            error={errors.elevation}
+                            set={(elevation) => set({ elevation })}
                         />
                     </div>
                 </WindowSection>

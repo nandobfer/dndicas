@@ -12,6 +12,8 @@ import { gridSchema, type Grid, type MapItem } from "../../maps/schema"
 import type { Camera } from "../../maps/geometry"
 import type { Tool } from "../../maps/renderer"
 import { MapViewport, type Control } from "./MapViewport"
+import { MapVideoControls } from "./MapVideoControls"
+import { useLocalPlayback } from "../../hooks/useMapPlayback"
 import { GridSettings } from "./GridSettings"
 import { useCompactWindows } from "../../hooks/useTableShell"
 import { soundFront, useCoverable, useWindowLayer } from "../table/window-layer"
@@ -68,6 +70,15 @@ export default function MapEditorWindow({
         [loading, load] = useState(false),
         [loaded, ready] = useState(false),
         [compare, showCurrent] = useState(false)
+    const [attached, attach] = useState<Control | null>(null)
+    const playback = useLocalPlayback(attached, (current ?? base).video)
+    const mount = useCallback(
+        (next: Control | null) => {
+            attach(next)
+            onControl?.(next)
+        },
+        [onControl],
+    )
     const invalidFields = Object.keys(invalid)
     const changed = JSON.stringify(grid) !== JSON.stringify(base.grid)
     const dirty = name !== base.name || changed || approve || invalidFields.length > 0
@@ -225,6 +236,7 @@ export default function MapEditorWindow({
                             >
                                 <Scan />
                             </Button>
+                            {displayed.video && <MapVideoControls playback={playback} commands />}
                             <Button variant="ghost" size="sm" aria-label="Desfazer" disabled={busy || !history.index} onClick={() => step(-1)}>
                                 <Undo2 />
                             </Button>
@@ -257,7 +269,7 @@ export default function MapEditorWindow({
                                     grid={compare && current ? current.grid : grid}
                                     tool={compare ? "move" : tool}
                                     ready={ready}
-                                    onControl={onControl}
+                                    onControl={mount}
                                     change={change}
                                     camera={camera}
                                     control={control}

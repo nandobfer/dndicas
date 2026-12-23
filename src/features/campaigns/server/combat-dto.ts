@@ -12,6 +12,7 @@ import { visible } from "../tokens/permissions"
 import { characterAccess } from "./characters"
 import { npcAccess } from "./npcs"
 import { missing, requireCampaignMember, requireActiveCampaign } from "./access"
+import { floorAt, floorsOf, requireFloor, sequenceOf } from "./floors/access"
 
 import type { RoomScene } from "./realtime/vision-scene"
 export async function roster(campaignId: string, sceneId: string, session: ClientSession, scene?: RoomScene) {
@@ -45,12 +46,25 @@ export async function roster(campaignId: string, sceneId: string, session: Clien
     const dex = new Map<string, number>()
     for (const c of chars) dex.set(`character:${c._id}`, c.sheet.dexterity ?? 10)
     for (const n of npcs) dex.set(`npc:${n._id}`, n.statBlock.attributes?.dexterity ?? 10)
-    const active = scene
-        ? undefined
-        : (await CampaignModel.findById(campaignId).select("table").session(session).lean())?.table?.activeScene
-    const vision =
-        scene?.view ?? (active?.sceneId === sceneId ? await readVision({ campaignId, sceneId }, active.grid, session) : undefined)
-    return { fight, dex, links, chars, npcs, vision }
+    const campaign = await CampaignModel.findById(campaignId).select("table").session(session).lean(),
+        floors = campaign ? floorsOf(campaign) : [],
+        active = floors.find((f) => f.sceneId === sceneId)
+    const vision = scene?.view ?? (active ? await readVision({ campaignId, sceneId }, active.grid, session) : undefined)
+    // O mestre acompanha a luta inteira: quem está em outro andar aparece com o nome dele.
+    const elsewhere = new Map<string, string>()
+    if (floors.length > 1)
+        for (const { sceneId: at, live: t } of await Tokens.find({
+            campaignId,
+            sceneId: { $in: floors.map((f) => f.sceneId).filter((id) => id !== sceneId) },
+            "live.kind": { $in: ["character", "npc"] },
+        })
+            .select("sceneId live")
+            .session(session)
+            .lean()) {
+            const key = t?.kind === "character" ? `character:${t.characterId}` : t?.kind === "npc" ? `npc:${t.npcId}` : undefined
+            if (key && !links.has(key)) elsewhere.set(key, floors.find((f) => f.sceneId === at)?.label ?? "Outro andar")
+        }
+    return { fight, dex, links, chars, npcs, vision, elsewhere }
 }
 export function project(data: Awaited<ReturnType<typeof roster>>, memberId: string, owner: boolean, sequence: number): Snapshot {
     const { fight, links, chars, npcs } = data
@@ -94,6 +108,7 @@ export function project(data: Awaited<ReturnType<typeof roster>>, memberId: stri
             row.image = char ? (doc.sheet.photo ?? undefined) : block.image
             row.ca = char ? computeSheetArmorClass(doc.sheet as ArmorClassSheet, doc.items as ArmorClassItem[]) : block.armorClass
             if (!char) row.number = doc.instanceNumber
+            if (owner && data.elsewhere.has(key)) row.floor = data.elsewhere.get(key)
         }
         rows.set(key, row)
     }
@@ -116,13 +131,12 @@ export function project(data: Awaited<ReturnType<typeof roster>>, memberId: stri
         actors: [...ordered, ...rows.values()],
     }
 }
-export async function snapshot(id: string, userId: string) {
+export async function snapshot(id: string, userId: string, sceneId?: string) {
     await requireCampaignMember(id, userId)
     return mongoose.connection.transaction(async (session) => {
         const { campaign, member } = await requireCampaignMember(id, userId, session)
         requireActiveCampaign(campaign.status)
-        const scene = campaign.table?.activeScene?.sceneId
-        if (!scene) throw missing()
+        const { sceneId: scene } = await requireFloor(campaign, member, sceneId, session)
         return project(
             await roster(String(campaign._id), scene, session),
             String(member._id),
@@ -141,13 +155,10 @@ export async function roomProjection(
     return mongoose.connection.transaction(async (session) => {
         const { campaign } = await requireCampaignMember(scope.id, userId, session)
         requireActiveCampaign(campaign.status)
-        if (
-            campaign.accessVersion !== scope.accessVersion ||
-            campaign.table?.version !== scope.version ||
-            campaign.table.activeScene?.sceneId !== scope.sceneId
-        )
+        if (campaign.accessVersion !== scope.accessVersion || campaign.table?.version !== scope.version || !floorAt(campaign, scope.sceneId))
             throw missing()
-        const data = await roster(String(campaign._id), scope.sceneId, session, scene?.sequence === campaign.revision ? scene : undefined)
+        const current = scene?.sequence === sequenceOf(campaign, scope.sceneId) ? scene : undefined
+        const data = await roster(String(campaign._id), scope.sceneId, session, current)
         return (member: string, owner: boolean) => project(data, member, owner, campaign.revision)
     })
 }

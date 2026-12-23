@@ -1,3 +1,4 @@
+import { elevationLabel } from "../floors/schema"
 import { portraitInitials } from "@/features/campaign-shared/components/visuals"
 import type { Frame } from "../maps/renderer"
 import type { View } from "./schema"
@@ -53,6 +54,18 @@ export function drawToken(ctx: CanvasRenderingContext2D, t: View, f: Frame, pool
     }
     ctx.restore()
     if(actor&&!t.missing)drawCombat(ctx,actor,w,h,u,t.circle,t.rotation)
+    if (t.elevation) {
+        const text = elevationLabel(t.elevation, f.grid.unit)
+        ctx.font = `700 ${11 * u}px sans-serif`
+        ctx.textAlign = "center"
+        ctx.textBaseline = "middle"
+        const wide = ctx.measureText(text).width + 8 * u
+        ctx.fillStyle = "#0b1223e6"
+        ctx.fillRect(w / 2 - wide / 2, h / 2 - 9 * u, wide, 16 * u)
+        ctx.fillStyle = "#7dd3fc"
+        ctx.fillText(text, w / 2, h / 2 - u)
+        ctx.textBaseline = "alphabetic"
+    }
     if (t.layer === "creatures" || secret || t.locked || t.missing) {
         ctx.textAlign = "center"
         ctx.font = `600 ${12 * u}px sans-serif`

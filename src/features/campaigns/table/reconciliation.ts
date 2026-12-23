@@ -4,13 +4,15 @@ import { CAMPAIGN_EVENTS } from "../constants"
 import type { Table } from "../scenes/schema"
 
 export function latestTable(previous: Table | undefined, next: Table) {
-    return previous && previous.version >= next.version ? previous : next
+    if (!previous || previous.version < next.version) return next
+    // A mesma publicação pode trocar de cena: o participante mudou de andar.
+    return previous.version === next.version && previous.activeScene?.id !== next.activeScene?.id ? next : previous
 }
 export function bindTable(channel: ReturnType<typeof acquireChannel>, client: QueryClient, user: string) {
     const pending = new Map<string, number>()
     let disposed = false
     const scenes = ({ campaignId }: { campaignId: string }) => {
-        void client.invalidateQueries({ queryKey: ["campaigns", user, campaignId, "scenes"] })
+        for (const section of ["scenes", "places"]) void client.invalidateQueries({ queryKey: ["campaigns", user, campaignId, section] })
     }
     const table = ({ campaignId, version }: { campaignId: string; version: number }) => {
         const queryKey = ["campaigns", user, campaignId, "table"]
@@ -23,11 +25,22 @@ export function bindTable(channel: ReturnType<typeof acquireChannel>, client: Qu
             if (pending.get(campaignId) === version) pending.delete(campaignId)
         })
     }
+    /** Alguém mudou de andar ou de situação numa passagem: uma leitura anterior ao aviso não pode voltar ao andar antigo. */
+    const floors = async ({ campaignId }: { campaignId: string }) => {
+        for (const section of ["table", "floors"]) {
+            const queryKey = ["campaigns", user, campaignId, section]
+            await client.cancelQueries({ queryKey })
+            if (disposed) return
+            void client.invalidateQueries({ queryKey })
+        }
+    }
+    channel.bind(CAMPAIGN_EVENTS.floors, floors)
     channel.bind(CAMPAIGN_EVENTS.scenes, scenes)
     channel.bind(CAMPAIGN_EVENTS.table, table)
     return () => {
         disposed = true
         pending.clear()
+        channel.unbind(CAMPAIGN_EVENTS.floors, floors)
         channel.unbind(CAMPAIGN_EVENTS.scenes, scenes)
         channel.unbind(CAMPAIGN_EVENTS.table, table)
     }

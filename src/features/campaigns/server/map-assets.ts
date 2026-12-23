@@ -5,9 +5,10 @@ import { logger } from "@/lib/logger"
 import { uploadFile, deleteFile, getFileObject } from "@/lib/storage/s3"
 import { MapAssets } from "../models/maps"
 import { maxBytes } from "../maps/schema"
+export const UPLOAD_SECONDS = 3600
 const large = () => new DomainError(413, "O limite é 32 MiB, 8.192 px por lado e 32 megapixels.")
 const invalid = () => new DomainError(415, "Escolha uma imagem estática válida em PNG, JPEG ou WebP.")
-const unavailable = () => new DomainError(502, "Armazenamento indisponível. Tente novamente.")
+export const unavailable = () => new DomainError(502, "Armazenamento indisponível. Tente novamente.")
 export async function readAsset(key: string) {
     try {
         const { body } = await getFileObject(key)
@@ -74,20 +75,26 @@ export async function discardAsset(id: string) {
             { state: "cleanup" },
         )
         if (!row) return
-        await Promise.all([deleteFile(row.storageKey), deleteFile(row.thumbnailKey)])
+        const { video } = row
+        await Promise.all([row.storageKey, row.thumbnailKey, ...(video ? [video.key, video.upload] : [])].map(deleteFile))
+        // O endereço de envio ainda aceita um arquivo atrasado: o registro fica para a próxima limpeza até ele vencer.
+        if (video && Date.now() - row.createdAt.getTime() < UPLOAD_SECONDS * 1000) return
         await row.deleteOne()
     } catch {
         logger.warn({ assetId: id }, "Limpeza de imagem de mapa pendente")
     }
 }
-export async function stageAsset(req: Request, campaignId: string, createdBy: string, operation: string) {
-    const { bytes, thumbnail, info } = await decodeMap(req)
+export async function sweepAssets(campaignId: string) {
     const stale = await MapAssets.find({
         campaignId,
         state: { $in: ["pending", "cleanup"] },
         createdAt: { $lt: new Date(Date.now() - 86400000) },
     }).limit(5)
     for (const row of stale) await discardAsset(String(row._id))
+}
+export async function stageAsset(req: Request, campaignId: string, createdBy: string, operation: string) {
+    const { bytes, thumbnail, info } = await decodeMap(req)
+    await sweepAssets(campaignId)
     const _id = new Types.ObjectId(),
         prefix = `campaigns/${campaignId}/maps/${_id}`
     const row = await MapAssets.create({

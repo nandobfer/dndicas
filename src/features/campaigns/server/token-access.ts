@@ -15,6 +15,8 @@ export async function tokenAccess(
     session: ClientSession,
     path: string,
     version: number,
+    /** Só na mesa com andares: a imagem é pedida no andar em que o token aparece. */
+    sceneId?: string,
 ) {
     const members = await MemberModel.find({ campaignId, status: "joined" }).session(session).lean()
     const colors = new Map(members.map((m) => [String(m._id), m.primaryColor])),
@@ -70,6 +72,7 @@ export async function tokenAccess(
             revision,
             framing,
             kind,
+            ...(t.elevation ? { elevation: t.elevation } : {}),
             ...(t.groupId ? { groupId: t.groupId } : {}),
             color: colors.get(char?.memberId ?? npc?.controllerMemberId ?? "") ?? fallback,
             ...capabilities(
@@ -81,7 +84,7 @@ export async function tokenAccess(
             ...(master ? { missing } : {}),
             ...(key
                 ? {
-                      image: withBasePath(`${path}/${id}/image?v=${version}&r=${char?.revision ?? npc?.revision ?? revision}`),
+                      image: withBasePath(`${path}/${id}/image?v=${version}&r=${char?.revision ?? npc?.revision ?? revision}${sceneId ? `&scene=${sceneId}` : ""}`),
                       gif: asset?.mime === "image/gif",
                   }
                 : {}),

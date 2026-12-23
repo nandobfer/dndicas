@@ -14,11 +14,13 @@ export type Effects = {
     blur: boolean
     /** Rolagem com animação 3D. Sem ela, o resultado aparece na hora, como em "reduzir movimento". */
     dice: boolean
+    /** Mapa em vídeo. Sem ele, vale a imagem estática. */
+    video: boolean
 }
 const levels: Record<Exclude<Quality, "auto">, Effects> = {
-    high: { blur: true, dice: true },
-    medium: { density: 1.5, blur: false, dice: true },
-    low: { density: 1, blur: false, dice: false },
+    high: { blur: true, dice: true, video: true },
+    medium: { density: 1.5, blur: false, dice: true, video: true },
+    low: { density: 1, blur: false, dice: false, video: false },
 }
 type Device = { coarse: boolean; memory?: number; cores?: number }
 /** Automática: aparelho de toque modesto fica na Média; os demais, na Alta. A Baixa só vale quando escolhida. */

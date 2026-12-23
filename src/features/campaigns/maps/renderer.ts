@@ -1,4 +1,5 @@
 import type { Dimensions, Grid } from "./schema"
+import type { MapSource } from "../vision/light-mask"
 import {
     add,
     cellAtPoint,
@@ -27,9 +28,19 @@ export type Frame = {
 // A luz do mestre (`vision`) altera só o mapa: grade, tokens e marcações ficam por cima dela.
 const order = ["terrain", "vision", "objects", "tokens", "tools", "selection", "mask", "self"] as const
 type Layer = (ctx: CanvasRenderingContext2D, frame: Frame) => void
+/** Camadas do mapa. As demais (grade, tokens e ferramentas) ficam no Canvas da frente e não dependem do vídeo. */
+const ground = ["terrain", "vision"] as const
+export type RendererOptions = {
+    /** Canvas do mapa e da luz, atrás do principal. Sem ele, tudo é desenhado no principal. */
+    back?: HTMLCanvasElement | null
+    /** O mapa só aparece pela camada de visão: nada é desenhado antes de a máscara chegar. */
+    veiled?: boolean
+}
 export interface Renderer {
     draw: (frame: Frame) => void
-    load: (image: HTMLImageElement) => void
+    /** Redesenha só o mapa e a luz (quadro novo do vídeo). */
+    drawBack: (frame: Frame) => void
+    load: (image: MapSource) => void
     register: (slot: (typeof order)[number], layer: Layer) => () => void
     destroy: () => void
 }
@@ -124,11 +135,46 @@ function guides(ctx: CanvasRenderingContext2D, { camera: c, grid: g, tool, map, 
         if (h.kind !== "origin") ctx.fillText(h.kind === "rotate" ? "Girar" : `${h.count}`, h.at.x + 12, h.at.y + 5)
     }
 }
-export function createRenderer(canvas: HTMLCanvasElement): Renderer {
-    const ctx = canvas.getContext("2d")
-    if (!ctx) throw Error("Canvas indisponível")
-    let image: HTMLImageElement | undefined
+export function createRenderer(canvas: HTMLCanvasElement, { back, veiled }: RendererOptions = {}): Renderer {
+    const front = canvas.getContext("2d"),
+        behind = back?.getContext("2d", { alpha: false })
+    if (!front || (back && !behind)) throw Error("Canvas indisponível")
+    let image: MapSource | undefined
     const layers = new Map<string, Set<Layer>>()
+    /** Ajusta a resolução interna e devolve o contexto na escala da câmera. */
+    function prepare(ctx: CanvasRenderingContext2D, { camera: c, view: v, density }: Frame, opaque: boolean) {
+        const target = ctx.canvas ?? canvas,
+            d = Math.min(devicePixelRatio || 1, density ?? Infinity, Math.sqrt(16000000 / (v.width * v.height)))
+        const w = Math.round(v.width * d),
+            h = Math.round(v.height * d)
+        if (target.width !== w || target.height !== h) {
+            target.width = w
+            target.height = h
+        }
+        ctx.setTransform(d, 0, 0, d, 0, 0)
+        if (opaque) {
+            ctx.fillStyle = "#0b1322"
+            ctx.fillRect(0, 0, v.width, v.height)
+        } else ctx.clearRect(0, 0, v.width, v.height)
+        ctx.save()
+        ctx.translate(c.x, c.y)
+        ctx.scale(c.zoom, c.zoom)
+    }
+    function paint(ctx: CanvasRenderingContext2D, frame: Frame, slots: readonly (typeof order)[number][]) {
+        for (const slot of slots) {
+            if (slot === "objects") drawGrid(ctx, frame)
+            for (const layer of layers.get(slot) ?? []) {
+                ctx.save()
+                layer(ctx, frame)
+                ctx.restore()
+            }
+        }
+    }
+    function map(ctx: CanvasRenderingContext2D, frame: Frame) {
+        prepare(ctx, frame, true)
+        if (image && !veiled) ctx.drawImage(image, 0, 0, frame.map.width, frame.map.height)
+        paint(ctx, frame, ground)
+    }
     return {
         load(img) {
             image = img
@@ -143,40 +189,30 @@ export function createRenderer(canvas: HTMLCanvasElement): Renderer {
             image = undefined
             layers.clear()
             canvas.width = canvas.height = 1
+            if (back) back.width = back.height = 1
+        },
+        drawBack(frame) {
+            if (!behind) return this.draw(frame)
+            map(behind, frame)
+            behind.restore()
         },
         draw(frame) {
-            const { camera: c, map: m, view: v } = frame,
-                d = Math.min(devicePixelRatio || 1, frame.density ?? Infinity, Math.sqrt(16000000 / (v.width * v.height)))
-            const w = Math.round(v.width * d),
-                h = Math.round(v.height * d)
-            if (canvas.width !== w || canvas.height !== h) {
-                canvas.width = w
-                canvas.height = h
-            }
-            ctx.setTransform(d, 0, 0, d, 0, 0)
-            ctx.fillStyle = "#0b1322"
-            ctx.fillRect(0, 0, v.width, v.height)
-            ctx.save()
-            ctx.translate(c.x, c.y)
-            ctx.scale(c.zoom, c.zoom)
-            if (image) ctx.drawImage(image, 0, 0, m.width, m.height)
-            for (const slot of order) {
-                if (slot === "objects") drawGrid(ctx, frame)
-                for (const layer of layers.get(slot) ?? []) {
-                    ctx.save()
-                    layer(ctx, frame)
-                    ctx.restore()
-                }
-            }
+            const { camera: c, map: m } = frame
+            if (behind) {
+                map(behind, frame)
+                behind.restore()
+                prepare(front, frame, false)
+            } else map(front, frame)
+            paint(front, frame, order.slice(ground.length))
             if (frame.selected) {
-                ctx.lineWidth = 2 / c.zoom
-                ctx.strokeStyle = "#60a5fa"
-                ctx.strokeRect(0, 0, m.width, m.height)
+                front.lineWidth = 2 / c.zoom
+                front.strokeStyle = "#60a5fa"
+                front.strokeRect(0, 0, m.width, m.height)
             }
-            ctx.restore()
-            ctx.save()
-            guides(ctx, frame)
-            ctx.restore()
+            front.restore()
+            front.save()
+            guides(front, frame)
+            front.restore()
         },
     }
 }

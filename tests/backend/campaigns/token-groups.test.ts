@@ -30,7 +30,7 @@ vi.mock("@/features/perfix/server/access", () => ({
     resolveAccess: async () => ({ userId: m.actor }),
     requirePermissions: vi.fn(),
 }))
-vi.mock("@/features/campaigns/server/table-realtime", () => ({ authorizedUsers: async () => ["gm", "p"], notifyScenes: vi.fn() }))
+vi.mock("@/features/campaigns/server/table-realtime", () => ({ authorizedUsers: async () => ["gm", "p"], floorUsers: async () => ["gm", "p"], notifyScenes: vi.fn() }))
 let db: MongoMemoryReplSet, id: string, sceneId: string, npcId: string, responsible: string
 const oid = () => String(new mongoose.Types.ObjectId())
 beforeAll(async () => {

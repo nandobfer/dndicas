@@ -29,6 +29,7 @@ vi.mock("@/lib/db", () => ({ recordAudit: m.audit, dbConnect: vi.fn() }))
 vi.mock("@/lib/pusher/channels", () => ({ publishToChannels: m.publish }))
 vi.mock("@/features/campaigns/server/table-realtime", () => ({
     authorizedUsers: async () => ["gm", "p", "q"],
+    floorUsers: async () => ["gm", "p", "q"],
     notifyScenes: vi.fn(),
 }))
 vi.mock("@/features/auth/server/actor", () => ({

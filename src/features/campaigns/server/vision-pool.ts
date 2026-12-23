@@ -1,7 +1,6 @@
 import { Worker } from "node:worker_threads"
 import { availableParallelism } from "node:os"
 import { logger } from "@/lib/logger"
-import type { RasterImage } from "./vision-raster"
 import { runVisionTask, type VisionResult, type VisionTask, type WorkerReply, type WorkerRequest } from "./vision-worker"
 
 /** Prévia de luz passa na frente dos blocos da reconstrução. */
@@ -18,16 +17,13 @@ type Slot = {
     worker: Worker
     /** Só depois do `ready` do módulo: o evento `online` sai antes de o worker carregar as dependências. */
     online: boolean
-    loaded: string[]
     job?: Job & { seq: number; timer: ReturnType<typeof setTimeout> }
     lost(error: unknown): void
 }
-export type VisionPoolOptions = { size?: number; timeoutMs?: number; imagesPerWorker?: number }
+export type VisionPoolOptions = { size?: number; timeoutMs?: number }
 
 /** Tempo máximo de uma tarefa: passado o limite, o worker é encerrado e recriado. */
 export const VISION_TASK_TIMEOUT_MS = 20000
-/** Snapshots de mapa mantidos por worker; o mais antigo sai e volta a ser enviado se for pedido. */
-export const VISION_IMAGES_PER_WORKER = 8
 /** Workers padrão: até 2, deixando ao menos um núcleo para o Next. `VISION_POOL_SIZE` sobrescreve (0 = no processo). */
 export function defaultVisionPoolSize() {
     const configured = Number(process.env.VISION_POOL_SIZE)
@@ -35,9 +31,8 @@ export function defaultVisionPoolSize() {
     return Math.max(1, Math.min(2, availableParallelism() - 1))
 }
 
-function createPool({ size = defaultVisionPoolSize(), timeoutMs = VISION_TASK_TIMEOUT_MS, imagesPerWorker = VISION_IMAGES_PER_WORKER }: VisionPoolOptions) {
-    const images = new Map<string, RasterImage>(),
-        ids = new WeakMap<object, string>(),
+function createPool({ size = defaultVisionPoolSize(), timeoutMs = VISION_TASK_TIMEOUT_MS }: VisionPoolOptions) {
+    const rooms = new Set<string>(),
         previews: Job[] = [],
         tiles: Job[] = [],
         slots: Slot[] = []
@@ -68,7 +63,7 @@ function createPool({ size = defaultVisionPoolSize(), timeoutMs = VISION_TASK_TI
             return fallback(error)
         }
         worker.unref()
-        const slot: Slot = { worker, online: false, loaded: [], lost: () => {} }
+        const slot: Slot = { worker, online: false, lost: () => {} }
         slots.push(slot)
         worker.on("message", (reply: WorkerReply) => {
             if (reply.type === "ready") {
@@ -119,31 +114,17 @@ function createPool({ size = defaultVisionPoolSize(), timeoutMs = VISION_TASK_TI
         started = true
         for (let i = 0; i < size && !inline; i++) spawn()
     }
-    function load(slot: Slot, id: string) {
-        const at = slot.loaded.indexOf(id)
-        if (at >= 0) {
-            slot.loaded.splice(at, 1)
-            slot.loaded.push(id)
-            return
-        }
-        const image = images.get(id)!
-        const message: WorkerRequest = { type: "image", id, data: image.data, width: image.info.width, height: image.info.height }
-        slot.worker.postMessage(message)
-        slot.loaded.push(id)
-        while (slot.loaded.length > imagesPerWorker) slot.worker.postMessage({ type: "forget", id: slot.loaded.shift()! } satisfies WorkerRequest)
-    }
     function dispatch() {
         if (inline) return
         for (const slot of slots) {
             if (slot.job) continue
             let job = previews.shift() ?? tiles.shift()
-            // Tarefa de imagem já liberada não ocupa o slot: segue até uma executável ou o fim da fila.
-            while (job && !images.has(job.task.image)) {
-                job.reject(Error("imagem liberada"))
+            // Tarefa de sala já encerrada não ocupa o slot: segue até uma executável ou o fim da fila.
+            while (job && !rooms.has(job.task.room)) {
+                job.reject(Error("sala encerrada"))
                 job = previews.shift() ?? tiles.shift()
             }
             if (!job) return
-            load(slot, job.task.image)
             const queued = performance.now() - job.enqueued
             const id = ++seq
             const timer = setTimeout(() => {
@@ -169,39 +150,28 @@ function createPool({ size = defaultVisionPoolSize(), timeoutMs = VISION_TASK_TI
         }
     }
     function runLocal(job: Job) {
-        const image = images.get(job.task.image)
-        if (!image) return job.reject(Error("imagem liberada"))
+        if (!rooms.has(job.task.room)) return job.reject(Error("sala encerrada"))
         const queueMs = performance.now() - job.enqueued
-        runVisionTask(job.task, image).then(
+        runVisionTask(job.task).then(
             (result) => job.resolve({ result, queueMs, mode: "process" }),
             (error: unknown) => job.reject(error instanceof Error ? error : Error("falha")),
         )
     }
     return {
-        /** Registra o snapshot uma vez, em memória compartilhada entre a sala e os workers. */
-        register(image: RasterImage) {
-            const known = ids.get(image)
-            if (known && images.has(known)) return known
-            if (!(image.data.buffer instanceof SharedArrayBuffer)) Object.assign(image, { data: shared(image.data) })
+        /** Identifica a sala: as tarefas dela saem da fila juntas no encerramento. */
+        register() {
             const id = `${++counter}`
-            images.set(id, image)
-            ids.set(image, id)
+            rooms.add(id)
             return id
         },
         release(id: string) {
-            if (!images.delete(id)) return
+            if (!rooms.delete(id)) return
             // As tarefas da sala fechada saem da fila na hora, sem esperar um slot livre.
             for (const list of [previews, tiles])
                 for (const job of list.splice(0)) {
-                    if (job.task.image === id) job.reject(Error("imagem liberada"))
+                    if (job.task.room === id) job.reject(Error("sala encerrada"))
                     else list.push(job)
                 }
-            for (const slot of slots) {
-                const at = slot.loaded.indexOf(id)
-                if (at < 0) continue
-                slot.loaded.splice(at, 1)
-                slot.worker.postMessage({ type: "forget", id } satisfies WorkerRequest)
-            }
         },
         run<T extends VisionResult>(task: VisionTask, priority: VisionPriority, transfer: ArrayBuffer[] = []) {
             return new Promise<VisionRun<T>>((resolve, reject) => {
@@ -230,13 +200,6 @@ function createPool({ size = defaultVisionPoolSize(), timeoutMs = VISION_TASK_TI
             )
         },
     }
-}
-/** Copia os pixels uma única vez para memória compartilhada, sem duplicar por worker. */
-export function shared(data: Uint8Array) {
-    const buffer = new SharedArrayBuffer(data.byteLength),
-        view = Buffer.from(buffer)
-    view.set(data)
-    return view
 }
 export type VisionPool = ReturnType<typeof createPool>
 const global = globalThis as typeof globalThis & { __campaignVisionPool?: VisionPool }

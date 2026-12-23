@@ -1,7 +1,9 @@
-type Tiles = Record<string, string>
-type Part = { data: string; img: HTMLImageElement }
+import { decodeMask, type LightMask } from "./light-mask"
 
-/** Só a sessão atual pode publicar um conjunto completo de recortes. */
+type Tiles = Record<string, string>
+type Part = { data: string; mask?: LightMask }
+
+/** Só a sessão atual pode publicar um conjunto completo de máscaras de luz. */
 export class TerrainFrame {
     private epoch = 0
     private parts = new Map<string, Part>()
@@ -17,10 +19,9 @@ export class TerrainFrame {
             const cached = this.parts.get(key)
             if (cached?.data === data) next.set(key, cached)
             else {
-                const img = new Image()
-                img.src = "data:image/webp;base64," + data
-                next.set(key, { data, img })
-                pending.push(img.decode())
+                const part: Part = { data }
+                next.set(key, part)
+                pending.push(decodeMask(data).then((mask) => void (part.mask = mask)))
             }
         }
         const apply = () => {
@@ -35,8 +36,8 @@ export class TerrainFrame {
             failed()
         })
     }
-    image(key: string, data: string | undefined) {
+    mask(key: string, data: string | undefined) {
         const part = this.parts.get(key)
-        return part && part.data === data ? part.img : undefined
+        return part && part.data === data ? part.mask : undefined
     }
 }

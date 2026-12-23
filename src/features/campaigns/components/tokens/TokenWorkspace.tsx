@@ -3,7 +3,7 @@ import { useTableEditor } from "../../hooks/useTableEditor"
 import { BrickWall } from "lucide-react"
 import { useLayoutEffect } from "react"
 import { useRoom } from "../../table/realtime/session"
-import { mountVision, blankMap } from "../../vision/renderer"
+import { mountVision } from "../../vision/renderer"
 import { presets } from "../../vision/presets"
 import { VisionTools } from "../vision/VisionTools"
 import { FogTools } from "../vision/FogTools"
@@ -35,6 +35,8 @@ import { hitTestToken, touchToken } from "../../tokens/geometry"
 import { TOUCH_REACH } from "../../table/touch"
 import { TokenToolbar, type Panel } from "./TokenToolbar"
 import { useTableLayout } from "../../hooks/useTableLayout"
+import { useLocalPlayback, useMapPlayback } from "../../hooks/useMapPlayback"
+import { MapVideoControls } from "../maps/MapVideoControls"
 import { useQuality } from "../../table/quality"
 import { closeDock, isWindow, useDock } from "../../table/dock"
 import { TableModeBar } from "../table/TableModeBar"
@@ -51,6 +53,9 @@ import type { Drawing, Shape } from "../../drawings/schema"
 import { TokenLibrary } from "./TokenLibrary"
 import { TokenLayers } from "./TokenLayers"
 import { TokenInspector } from "./TokenInspector"
+import { PassageBar } from "../floors/PassageBar"
+import { drawPassage } from "../../floors/view"
+import type { CampaignFloors } from "../../hooks/useCampaignFloors"
 function clearPlacement(ref: RefObject<Point | undefined>) {
     ref.current = undefined
 }
@@ -95,6 +100,8 @@ function Session({
     draft = false,
     paused,
     saved,
+    floors,
+    observe,
 }: {
     campaign: Campaign
     camera: RefObject<Camera | null>
@@ -104,6 +111,9 @@ function Session({
     draft?: boolean
     paused: boolean
     saved?: BarrierSaved
+    floors?: CampaignFloors
+    /** "Ver como" que também alcança quem está em outro andar. */
+    observe?: (member: string) => void
 }) {
     const [control, attach] = useState<Control | null>(null),
         [pan, mode] = useState(false),
@@ -155,11 +165,13 @@ function Session({
         selected = items.filter((t) => tools.selection.some((r) => r.type === "token" && r.id === t.id)),
         targets = references(selected),
         t = selected[0]
+    const tablePlayback = useMapPlayback({ campaignId: campaign.id, sceneId: map.id, video: draft ? undefined : map.video, control, room, paused }),
+        playback = useLocalPlayback(control, map.video, draft ? undefined : tablePlayback)
     const preparation = usePendingPreparation(campaign, map.id, owner && !draft && editingWalls)
     // A autoria das ações segue o token selecionado; cada pedido congela o valor do seu início.
     useActingToken(room, tools.selection, tools.mode)
     const sessionPaused = paused || !visible || !!watch,
-        drawings = useCampaignDrawings(campaign, publication ?? 0, draft, sessionPaused, (id) => {
+        drawings = useCampaignDrawings(campaign, map.id, publication ?? 0, draft, sessionPaused, (id) => {
             tools.setMode("select")
             tools.setSelectedDrawingId(id)
             control?.focus()
@@ -195,6 +207,8 @@ function Session({
             realtime.end({ kind: "ping", at })
         },
         focus: (at) => void realtime.sendFocus(at),
+        floors: floors?.state?.floors.filter((f) => f.id !== map.id),
+        transfer: (tokens, to) => floors?.send({ action: "transfer", to, tokens }),
         doors:
             data?.barriers && !(draft && editingWalls)
                 ? {
@@ -378,6 +392,20 @@ function Session({
     useLayoutEffect(() => {
         vision.current?.update(tiles, data?.vision?.memory)
     }, [tiles, data?.vision?.memory, graph, control, map.grid, map.width, map.height, positions, hasVision, room, watch, admission, switching])
+    const passages = data?.passages
+    useEffect(() => {
+        if (!control || !passages?.length || switching) return
+        const reached = (id: string) => !!passages.find((p) => p.id === id)?.reach.length
+        // Abaixo das criaturas: quem está sobre a passagem continua visível.
+        const off = control.register("objects", (ctx, f) => {
+            for (const p of passages) drawPassage(ctx, p, f, !owner && reached(p.id))
+        })
+        control.invalidate()
+        return () => {
+            off()
+            control.invalidate()
+        }
+    }, [control, passages, switching, owner])
     const revision = data?.revision
     useLayoutEffect(() => {
         if (revision !== undefined) room?.renderedTokens(revision)
@@ -433,7 +461,8 @@ function Session({
                     room
                         ? (id) => {
                               escape()
-                              room.observe(id)
+                              if (observe) observe(id)
+                              else room.observe(id)
                           }
                         : undefined
                 }
@@ -552,9 +581,11 @@ function Session({
                 />
             )}
             <SceneViewport
-                map={owner || draft ? map : { ...map, image: blankMap }}
+                map={map}
+                veiled={!owner && !draft}
                 onControl={attach}
                 retained={camera}
+                extra={map.video && <MapVideoControls playback={playback} commands={draft || owner} />}
                 dice={
                     !draft && (
                         <>
@@ -796,6 +827,17 @@ function Session({
                             })
                         setDrawingConfirm(null)
                     }}
+                />
+            )}
+            {floors && control && !watch && !placing && !editingWalls && !switching && (
+                <PassageBar
+                    passages={passages}
+                    items={items}
+                    selection={tools.selection.flatMap((r) => (r.type === "token" ? [r.id] : []))}
+                    owner={owner}
+                    memberId={campaign.me.id}
+                    disabled={blocked || moving || paused}
+                    floors={floors}
                 />
             )}
             {placing && (

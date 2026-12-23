@@ -15,6 +15,7 @@ import { Tokens } from "../models/tokens"
 import { visible } from "../tokens/permissions"
 import type { Token } from "../tokens/schema"
 import { missing, requireActiveCampaign, requireCampaignMember } from "./access"
+import { requireFloor } from "./floors/access"
 import { canReadRoll, type RollReader } from "./dice-access"
 import { publicRoll } from "./dice-dto"
 import { forbidden, invalid } from "./preparation"
@@ -34,12 +35,9 @@ async function master(scope: Scope, actor: Actor, session: ClientSession) {
     const { campaign, member } = await requireCampaignMember(scope.id, actor.id, session)
     requireActiveCampaign(campaign.status)
     if (campaign.ownerId !== actor.id || member.role !== "owner") throw forbidden()
-    if (
-        campaign.accessVersion !== scope.accessVersion ||
-        campaign.table?.version !== scope.version ||
-        campaign.table.activeScene?.sceneId !== scope.sceneId
-    )
+    if (campaign.accessVersion !== scope.accessVersion || campaign.table?.version !== scope.version)
         throw conflict()
+    await requireFloor(campaign, member, scope.sceneId, session)
     return String(campaign._id)
 }
 /** A auditoria não registra a dificuldade, nem que ela existe. */

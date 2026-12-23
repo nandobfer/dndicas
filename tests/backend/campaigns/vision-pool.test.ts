@@ -26,10 +26,9 @@ const local = vi.hoisted(() => vi.fn(async () => ({ kind: "tiles", tiles: ["loca
 vi.mock("@/features/campaigns/server/vision-worker", () => ({ runVisionTask: local }))
 vi.mock("@/lib/logger", () => ({ logger: { error: vi.fn() } }))
 
-const image = () => ({ data: new Uint8Array(12), info: { width: 2, height: 2 } })
 const scene = { base: 1, tone: [1, 1, 1], observers: [], lights: [] }
-const tiles = (id: string): VisionTask => ({ kind: "tiles", image: id, scene, rects: [[0, 0, 2, 2]], prepared: [undefined] })
-const preview = (id: string): VisionTask => ({ kind: "preview", image: id, scene, next: scene, rect: [0, 0, 2, 2], step: 2 })
+const tiles = (id: string): VisionTask => ({ kind: "tiles", room: id, scene, rects: [[0, 0, 2, 2]], prepared: [undefined] })
+const preview = (id: string): VisionTask => ({ kind: "preview", room: id, scene, next: scene, rect: [0, 0, 2, 2], step: 2 })
 const tasks = (w: Fake) => w.sent().filter((m) => m.type === "task") as Extract<WorkerRequest, { type: "task" }>[]
 function reply(w: Fake, kind: "tiles" | "preview" = "tiles") {
     const seq = tasks(w).at(-1)!.seq
@@ -47,10 +46,10 @@ afterEach(async () => {
     vi.useRealTimers()
 })
 
-it("põe a prévia de luz na frente dos blocos e registra a imagem uma vez por worker", async () => {
+it("põe a prévia de luz na frente dos blocos e não envia o mapa ao worker", async () => {
     const pool = await configureVisionPool({ size: 1 })
-    const id = pool.register(image())
-    expect(pool.register(image())).not.toBe(id)
+    const id = pool.register()
+    expect(pool.register()).not.toBe(id)
     const first = pool.run(tiles(id), "tiles")
     const second = pool.run(tiles(id), "tiles")
     const light = pool.run(preview(id), "preview")
@@ -64,18 +63,15 @@ it("põe a prévia de luz na frente dos blocos e registra a imagem uma vez por w
     expect(await light).toMatchObject({ mode: "worker" })
     reply(w)
     await second
-    expect(w.sent().filter((m) => m.type === "image")).toHaveLength(1)
-    const loaded = w.sent().find((m) => m.type === "image") as Extract<WorkerRequest, { type: "image" }>
-    expect(loaded.data.buffer).toBeInstanceOf(SharedArrayBuffer)
+    expect(w.sent().every((m) => m.type === "task")).toBe(true)
     pool.release(id)
-    expect(w.sent().at(-1)).toEqual({ type: "forget", id })
-    await expect(pool.run(tiles(id), "tiles")).rejects.toThrow("imagem liberada")
+    await expect(pool.run(tiles(id), "tiles")).rejects.toThrow("sala encerrada")
 })
 
 it("encerra o worker que estoura o tempo, rejeita a tarefa e segue com um novo", async () => {
     vi.useFakeTimers()
     const pool = await configureVisionPool({ size: 1, timeoutMs: 50 })
-    const id = pool.register(image())
+    const id = pool.register()
     const stuck = pool.run(tiles(id), "tiles")
     workers[0].emit("message", { type: "ready" })
     const failed = expect(stuck).rejects.toThrow("tempo esgotado")
@@ -87,13 +83,11 @@ it("encerra o worker que estoura o tempo, rejeita a tarefa e segue com um novo",
     workers[1].emit("message", { type: "ready" })
     reply(workers[1])
     expect((await next).result).toMatchObject({ tiles: ["ok"] })
-    // O snapshot é reenviado ao worker novo.
-    expect(workers[1].sent().filter((m) => m.type === "image")).toHaveLength(1)
 })
 
 it("rejeita a tarefa de um worker que cai em execução e recria o worker", async () => {
     const pool = await configureVisionPool({ size: 1 })
-    const id = pool.register(image())
+    const id = pool.register()
     const job = pool.run(tiles(id), "tiles")
     workers[0].emit("message", { type: "ready" })
     workers[0].emit("error", Error("falhou"))
@@ -104,7 +98,7 @@ it("rejeita a tarefa de um worker que cai em execução e recria o worker", asyn
 
 it("sem worker disponível, avisa uma vez e roda no processo sem perder a tarefa", async () => {
     const pool = await configureVisionPool({ size: 1 })
-    const id = pool.register(image())
+    const id = pool.register()
     const job = pool.run(tiles(id), "tiles")
     workers[0].emit("error", Error("módulo ausente"))
     workers[1].emit("error", Error("módulo ausente"))
@@ -117,7 +111,7 @@ it("sem worker disponível, avisa uma vez e roda no processo sem perder a tarefa
 
 it("worker que sobe mas falha ao carregar o módulo não recebe a tarefa: cai para o processo", async () => {
     const pool = await configureVisionPool({ size: 1 })
-    const id = pool.register(image())
+    const id = pool.register()
     const job = pool.run(tiles(id), "tiles")
     for (const i of [0, 1]) {
         // A thread sobe (`online`), mas a importação de uma dependência falha antes do `ready`.
@@ -131,7 +125,7 @@ it("worker que sobe mas falha ao carregar o módulo não recebe a tarefa: cai pa
 it("worker que nunca confirma o módulo conta como falha de carga, sem rejeitar a tarefa", async () => {
     vi.useFakeTimers()
     const pool = await configureVisionPool({ size: 1, timeoutMs: 50 })
-    const id = pool.register(image())
+    const id = pool.register()
     const job = pool.run(tiles(id), "tiles")
     await vi.advanceTimersByTimeAsync(60)
     await vi.advanceTimersByTimeAsync(60)
@@ -140,25 +134,25 @@ it("worker que nunca confirma o módulo conta como falha de carga, sem rejeitar 
 
 it("ao fechar uma sala, descarta as tarefas dela e não trava a fila de outra sala", async () => {
     const pool = await configureVisionPool({ size: 2 })
-    const closed = pool.register(image()),
-        open = pool.register(image())
+    const closed = pool.register(),
+        open = pool.register()
     const running = [pool.run(tiles(closed), "tiles"), pool.run(tiles(closed), "tiles")]
     const queued = Array.from({ length: 5 }, () => pool.run(tiles(closed), "tiles"))
     const other = pool.run(tiles(open), "tiles")
     for (const w of workers) w.emit("message", { type: "ready" })
     pool.release(closed)
-    for (const job of queued) await expect(job).rejects.toThrow("imagem liberada")
+    for (const job of queued) await expect(job).rejects.toThrow("sala encerrada")
     // Os dois workers terminam as tarefas da sala fechada e o próximo lote é o da outra sala.
     for (const w of workers) reply(w)
     await Promise.all(running)
-    const w = workers.find((x) => tasks(x).at(-1)?.task.image === open)!
+    const w = workers.find((x) => tasks(x).at(-1)?.task.room === open)!
     reply(w)
     expect((await other).result).toMatchObject({ tiles: ["ok"] })
 })
 
 it("com tamanho zero roda tudo no processo", async () => {
     const pool = await configureVisionPool({ size: 0 })
-    const id = pool.register(image())
+    const id = pool.register()
     expect(await pool.run(preview(id), "preview")).toMatchObject({ mode: "process" })
     expect(workers).toHaveLength(0)
     expect(local).toHaveBeenCalledOnce()

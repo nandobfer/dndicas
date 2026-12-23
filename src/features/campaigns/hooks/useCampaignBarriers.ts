@@ -19,7 +19,7 @@ export function usePendingPreparation(c: Campaign, sceneId: string, enabled: boo
         enabled,
         retry: false,
         queryFn: async () => {
-            const res = await api.get<{ data: Projection }>(`/campaigns/${c.id}/table/barriers`)
+            const res = await api.get<{ data: Projection }>(`/campaigns/${c.id}/table/barriers`, { headers: { "X-Scene": sceneId } })
             return { pending: !!res.data.data.pending, stamp: res.data.data.stamp }
         },
     })
@@ -38,7 +38,7 @@ export function useCampaignBarriers(c: Campaign, id: string, draft: boolean, ver
             if (room && !draft) return void (await room.command(cmd.action === "ambient" ? "vision" : "barriers", cmd, operation))
             const path = draft ? `scenes/${id}/barriers` : "table"
             const res = await api.post(`/campaigns/${c.id}/${path}/commands`, draft ? cmd : { kind: "barriers", cmd }, {
-                headers: { "If-Match": version, "X-Operation": operation, "X-Access-Version": c.accessVersion },
+                headers: { "If-Match": version, "X-Operation": operation, "X-Access-Version": c.accessVersion, ...(draft ? {} : { "X-Scene": id }) },
             })
             if (draft) await saved?.(version, res.data.data.sceneRevision, cmd.action === "discard")
         },

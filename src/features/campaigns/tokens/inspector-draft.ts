@@ -27,7 +27,13 @@ export function same(a: unknown, b: unknown) {
 /** Só o que muda em pelo menos um dos tokens: campo devolvido ao valor salvo sai do comando. */
 export function changes(draft: Patch, items: View[], unit: "m" | "ft"): Patch {
     const saved = (t: View, key: string) =>
-        key === "light" ? savedLight(t, unit) : key === "sight" ? savedSight(t) : t[key as keyof View]
+        key === "light"
+            ? savedLight(t, unit)
+            : key === "sight"
+              ? savedSight(t)
+              : key === "elevation"
+                ? (t.elevation ?? 0)
+                : t[key as keyof View]
     return Object.fromEntries(
         Object.entries(draft).filter(([key, value]) => items.some((t) => !same(saved(t, key), value))),
     )

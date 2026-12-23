@@ -1,5 +1,5 @@
 import { Schema, model, models, type Model } from "mongoose"
-import type { Grid, Dimensions } from "../maps/schema"
+import type { Grid, Dimensions, VideoType } from "../maps/schema"
 type Entry = { campaignId: string; createdAt: Date; createdBy: string; operation: string }
 export type Resource = Entry & {
     name: string
@@ -9,12 +9,26 @@ export type Resource = Entry & {
     updatedAt: Date
     status: "active" | "archived"
 }
+/** Vídeo do mapa. `storageKey` guarda a imagem estática, então quem só lê imagem não precisa conhecê-lo. */
+export type AssetVideo = {
+    key: string
+    /** Onde o navegador grava. O endereço de envio nunca aponta para o arquivo que a mesa lê. */
+    upload: string
+    /** Tamanho reservado, conferido contra o que chegou. */
+    declared: number
+    type: VideoType
+    size?: number
+    durationMs?: number
+    /** Processamento em curso até este instante: dois pedidos nunca tratam o mesmo envio. */
+    until?: number
+}
 type Version = Entry & { mapId: string; assetId: string; version: number; grid: Grid; calibrated: boolean; command: string }
 export type Asset = Entry & { updatedAt: Date } & Dimensions & {
         storageKey: string
         thumbnailKey: string
         mimeType: string
         size: number
+        video?: AssetVideo
         state: "pending" | "ready" | "cleanup"
     }
 const shared = { campaignId: { type: String, required: true }, createdBy: String, operation: { type: String, required: true } }
@@ -27,7 +41,7 @@ const versions = new Schema<Version>(
     { timestamps: true, collection: "campaign_map_versions" },
 )
 const assets = new Schema<Asset>(
-    { ...shared, width: Number, height: Number, size: Number, mimeType: String, storageKey: String, thumbnailKey: String, state: String },
+    { ...shared, width: Number, height: Number, size: Number, mimeType: String, storageKey: String, thumbnailKey: String, video: Schema.Types.Mixed, state: String },
     { timestamps: true, collection: "campaign_map_assets" },
 )
 maps.index({ campaignId: 1, status: 1, updatedAt: -1 })

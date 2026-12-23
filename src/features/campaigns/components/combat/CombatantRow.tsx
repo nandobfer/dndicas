@@ -130,7 +130,9 @@ export function CombatantRow({ row: a, player, place, owner, joinable, busy, rol
                         <strong className="block truncate text-sm">{name}</strong>
                     )}
                     <span className="block text-xs text-slate-200">
-                        {[a.active && "Vez atual", player, !a.public && "Sem token público", place?.tied && "Empate"].filter(Boolean).join(" · ")}
+                        {[a.active && "Vez atual", player, a.floor && `Em ${a.floor}`, !a.public && "Sem token público", place?.tied && "Empate"]
+                            .filter(Boolean)
+                            .join(" · ")}
                     </span>
                 </div>
                 {key && (

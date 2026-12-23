@@ -43,6 +43,9 @@ export function useTableEditor(
         token: (cmd: Command) => void
         ping: (p: Point) => void
         focus: (p: Point) => void
+        /** Outros andares na mesa, para o mestre levar a seleção direto. */
+        floors?: { id: string; name: string }[]
+        transfer?: (tokens: { id: string; revision: number }[], to: string) => void
         /** Portas da projeção atual: alvo do menu de contexto, com prioridade sobre tokens e desenhos (DND-119). */
         doors?: {
             at: (p: Point, zoom: number, touch?: boolean) => Portal | undefined
@@ -248,6 +251,11 @@ export function useTableEditor(
             }
             if (tokens.some((x) => membersOf(items, x).length))
                 options.push({ label: "Desagrupar", run: () => actions.token({ action: "ungroup", targets }) })
+            if (actions.floors?.length && !ds.length)
+                options.push({
+                    label: "Levar para o andar",
+                    children: actions.floors.map((f) => ({ label: f.name, run: () => actions.transfer?.(targets, f.id) })),
+                })
         }
         if (refs.length && !editable) options.push({ label: "Sem permissão para editar a seleção" })
     }

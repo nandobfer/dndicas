@@ -17,7 +17,8 @@ exports.preview = async function (css, table) {
         port: 0,
         directory: join(dir, "storage"),
         silent: true,
-        configureBuckets: [{ name: "mapas" }],
+        // O navegador envia o vídeo direto ao armazenamento, em outra porta.
+        configureBuckets: [{ name: "mapas", configs: ['<CORSConfiguration><CORSRule><AllowedOrigin>*</AllowedOrigin><AllowedMethod>PUT</AllowedMethod><AllowedHeader>*</AllowedHeader></CORSRule></CORSConfiguration>'] }],
     })
     let db, server
     async function close() {

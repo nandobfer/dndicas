@@ -16,14 +16,16 @@ const vision=process.argv.includes('--vision')
 const battlemaps = process.argv.includes('--battlemaps') && require('./table-battlemaps.cjs')
 // --windows: cada janela e painel da mesa, como mestre e jogador, com medidas de layout.
 const windows = process.argv.includes("--windows") && require("./table-windows.cjs")
-const barriers = process.argv.includes("--barriers")||vision||!!battlemaps||!!windows
+const barriers = process.argv.includes("--barriers")||vision||!!battlemaps||!!windows||process.argv.includes('--floors')
 const media = process.argv.includes("--media")||!!windows
 const sound = process.argv.includes("--sound") && require("./table-sound.cjs")
 // --touch: mestre no desktop, jogador no celular e jogadora no tablet, com toques reais do Chromium.
 const touch = windows || (process.argv.includes("--touch") && require("./table-touch.cjs"))
-const editor = touch || sound || media || process.argv.includes("--editor") || dice || combat || checks || barriers
+// --floors: mapa em vídeo, dois andares e a travessia, com ffmpeg de verdade no PATH.
+const floors = process.argv.includes("--floors") && require("./table-floors.cjs")
+const editor = floors || touch || sound || media || process.argv.includes("--editor") || dice || combat || checks || barriers
 const live = editor || process.argv.includes("--realtime") ? require("./realtime.cjs") : null
-const out = windows?'docs/campaigns/dnd-148':touch?'docs/campaigns/dnd-106':sound?'docs/campaigns/dnd-105':checks?'docs/campaigns/dnd-104':battlemaps?'docs/campaigns/dnd-99':vision?'docs/campaigns/dnd-96':barriers ? 'docs/campaigns/dnd-95' : combat ? 'docs/campaigns/dnd-92' : dice ? process.env.DICE_OUT || 'docs/campaigns/dnd-91/revisao-visual' : editor
+const out = floors?'docs/campaigns/dnd-107':windows?'docs/campaigns/dnd-148':touch?'docs/campaigns/dnd-106':sound?'docs/campaigns/dnd-105':checks?'docs/campaigns/dnd-104':battlemaps?'docs/campaigns/dnd-99':vision?'docs/campaigns/dnd-96':barriers ? 'docs/campaigns/dnd-95' : combat ? 'docs/campaigns/dnd-92' : dice ? process.env.DICE_OUT || 'docs/campaigns/dnd-91/revisao-visual' : editor
     ? "docs/campaigns/dnd-109"
     : live
       ? "docs/campaigns/dnd-110"
@@ -76,6 +78,7 @@ const lab = {
         if (live) {
             await live.seed(app, id)
             if (sound) await sound.seed(app)
+            if (floors) floors.seed(app, id)
             if (media && !windows) await app.Characters.updateOne({campaignId:id}, {$set:{'sheet.slug':'lia','sheet.userId':'p'}})
             if (vision) await (await import("./table-vision.cjs")).seed(app, id)
             for (const m of members) m.id = String((await app.MemberModel.findOne({ campaignId: id, userId: m.userId }))._id)
@@ -157,6 +160,11 @@ const lab = {
         if (windows && section === "recordings") return (windows.recordings({ req, res, url, user }), true)
         const sceneId = section === "scenes" && ["tokens", "barriers"].includes(parts[1]) ? parts[0] : undefined
         const handler =
+            section === "places" ? app.placeRoute :
+            section === "table" && parts[0] === "floor" ? app.floorRoute :
+            section === "table" && parts[0] === "transitions" ? app.transitionRoute :
+            section === "table" && parts[0] === "playback" ? app.playbackRoute :
+            section === "table" && parts[0] === "video" ? app.videoRoute :
             battlemaps && section==='battlemaps'?app.battlemapRoute:
             live && section === 'sound' ? app.soundRoute :
             touch?.media && section === 'call' ? (req.method === 'POST' ? app.callAdmit : app.callRoster) :
@@ -224,6 +232,8 @@ if (live) {
     lab.exports += `;export * from '@/features/campaigns/server/realtime/room';export * from '@/features/hocuspocus/server/lifecycle'`
     lab.fixtures["@/features/auth/auth-options"] = "export const currentSessionVersion=async()=>0,authOptions={}"
 }
+if (live) lab.exports += `;export {placeRoute} from '@/features/campaigns/server/floors/places';export {floorRoute,transitionRoute} from '@/features/campaigns/server/floors/route';export {playbackRoute} from '@/features/campaigns/server/map-playback'`
+if (floors) lab.exports += `;export * from '@/features/campaigns/models/floors'`
 if (live) lab.exports += `;export {soundRoute} from '@/features/campaigns/server/sound/route'`
 if (touch?.media) {
     lab.exports += `;export {GET as callRoster,POST as callAdmit} from '@/app/api/campaigns/[id]/call/access/route'`
