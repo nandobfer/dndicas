@@ -710,7 +710,6 @@ async function open(s: Scope, first: Identity, remove: () => void) {
             previous.vision?.as !== board.vision.as ||
             visible.length !== p.visibleDrawings?.length ||
             visible.some((d, i) => p.visibleDrawings?.[i] !== d)
-        const lostDrawing = changed && p.visibleDrawings?.some((old) => !visible.some((d) => d.id === old.id))
         p.visibleDrawings = visible
         const document = changed ? encodeDrawings(visible) : undefined
         // Um arraste em curso continua revelando o mesmo, agora sobre o estado novo.
@@ -761,13 +760,8 @@ async function open(s: Scope, first: Identity, remove: () => void) {
         if (
             previous &&
             p.perspective &&
-            (previous.barriers?.stamp !== board.barriers?.stamp ||
-                previous.vision?.memory?.scope !== board.vision.memory?.scope ||
-                oldView?.observerIds !== p.perspective.observerIds ||
-                lostDrawing ||
-                // A saída isolada de um ocupante é aplicada no lote, sem invalidar o terreno.
-                (revoked.length && (removed.length || Object.keys(diff).length)) ||
-                previous.vision?.empty !== board.vision.empty)
+            // O navegador troca luz, tokens e desenhos juntos: só cobre quem passa a ver por outros olhos ou deixa de ver.
+            (oldView?.observerIds !== p.perspective.observerIds || (board.vision.empty && !previous.vision?.empty))
         )
             link.send(id, { type: "cover" })
         const sending = performance.now()

@@ -20,6 +20,9 @@ let observerMoves = false
 let reveal = false
 // O movimento gravado afeta só um token fora da visão: o quadro projetado aos jogadores não muda.
 let unseenMove = false
+// Com a soltura, o jogador perde o único token pelo qual enxerga.
+let blinded = false
+let stamp = "opaque"
 import { Doc, applyUpdate, encodeStateAsUpdate } from "yjs"
 import { newShape } from "@/features/campaigns/drawings/geometry"
 import { initialOptions } from "@/features/campaigns/tools/measurements"
@@ -137,7 +140,7 @@ vi.mock("@/features/campaigns/server/tokens", () => ({
                     asset: undefined,
                     public: secret() ? token.id.startsWith("c") : torches !== "group" || token.id === t.id,
                     missing: false,
-                    responsible: token.id.startsWith(secret() ? "c" : "a") ? "p" : torches === "scout" ? undefined : "novo",
+                    responsible: blinded && moved ? undefined : token.id.startsWith(secret() ? "c" : "a") ? "p" : torches === "scout" ? undefined : "novo",
                 }),
                 torches
                     ? { ...emptyGraph(), ambient: { ...daylight, shared: true, level: torches === "pair" ? "bright" : "dark" } }
@@ -164,7 +167,7 @@ vi.mock("@/features/campaigns/server/tokens", () => ({
                         ? [{ id: "b".repeat(24), position: { x: 9, y: 10 }, canMove: true, revision: 1, groupId: actor.id === "gm" ? grouped() : undefined }]
                         : []),
                 ],
-                barriers: geometry ? projectBarriers(geometry, "opaque", actor.id === "gm") : undefined,
+                barriers: geometry ? projectBarriers(geometry, stamp, actor.id === "gm") : undefined,
             },
         })
     },
@@ -211,6 +214,8 @@ beforeEach(() => {
     observerMoves = false
     reveal = false
     unseenMove = false
+    blinded = false
+    stamp = "opaque"
     enemy = false
     campaignRevision = 1
     torches = false
@@ -1281,7 +1286,7 @@ it("esconde e devolve as portas ao jogador conectado quando o mestre alterna a o
 })
 it("entrega a cena de luz ao jogador na entrada e, ao abrir a porta, reenvia só as paredes", async () => {
     geometry = corridor(false, true)
-    vi.mocked(readBarrierGeometry).mockImplementation(async () => ({ graph: geometry!, stamp: "opaque", segments: resolveBlockingSegments(geometry!) }))
+    vi.mocked(readBarrierGeometry).mockImplementation(async () => ({ graph: geometry!, stamp, segments: resolveBlockingSegments(geometry!) }))
     const vision = (id: string) =>
         JSON.parse(
             send.mock.calls
@@ -1298,6 +1303,7 @@ it("entrega a cena de luz ao jogador na entrada e, ao abrir a porta, reenvia só
     // O mestre calcula com o próprio quadro: não recebe a cena do jogador.
     expect(JSON.stringify(send.mock.calls.filter(([id]) => id === "1"))).not.toContain('\\"scene\\"')
     geometry = { ...geometry, doors: geometry.doors.map((d) => ({ ...d, open: true })) }
+    stamp = "aberta"
     send.mockClear()
     const operation = crypto.randomUUID()
     message("1", { type: "command", kind: "barriers", operation, cmd: { action: "replace", stamp: "opaque", graph: geometry } })
@@ -1305,6 +1311,23 @@ it("entrega a cena de luz ao jogador na entrada e, ao abrir a porta, reenvia só
     const second = vision("2")
     expect(second.walls).not.toEqual(first.walls)
     expect(second).not.toHaveProperty("scene")
+    // O jogador continua vendo pelos mesmos olhos: a mesa não pisca.
+    expect(send).not.toHaveBeenCalledWith("2", expect.objectContaining({ type: "cover" }))
+})
+it("cobre a mesa antes do quadro novo quando o jogador perde os olhos pelos quais via", async () => {
+    blinded = true
+    await joined()
+    send.mockClear()
+    message("1", {
+        type: "command",
+        kind: "tokens",
+        operation: crypto.randomUUID(),
+        cmd: { action: "move", free: true, position: { x: 21, y: 5 }, targets: [{ id: hero, revision: 1 }] },
+    })
+    await vi.waitFor(() => expect(send).toHaveBeenCalledWith("2", expect.objectContaining({ type: "perspective" })))
+    const types = send.mock.calls.filter(([id]) => id === "2").map(([, m]) => m.type)
+    expect(types.filter((t) => t === "cover")).toHaveLength(1)
+    expect(types.indexOf("cover")).toBeLessThan(types.indexOf("perspective"))
 })
 it("retira o adversário sem enviar cobertura se o terreno continua autorizado", async () => {
     enemy = true
