@@ -795,6 +795,23 @@ describe("levar à cena", () => {
             expect(await sheets()).toHaveLength(1)
         })
     })
+    it("quem saiu do roteiro depois da confirmação é conflito, e quem ficou vai à cena no pedido seguinte", async () => {
+        const [a, b] = [await addNpc("Tobias"), await addNpc("Ruivo")]
+        const block = await write("Portão", fight(1, "Tobias"))
+        await write("Fosso", fight(1, "Ruivo"))
+        for (const [name, npc] of [["Tobias", a], ["Ruivo", b]] as const) await on(of(await load(), name), "update", { sheet: { kind: "linked", npcId: npc.id } })
+        const shown = (await load()).members
+        expect(shown).toHaveLength(2)
+        const { revision } = ((await read(script(ONE))) as SessionPrepDto).blocks.find((row) => row.id === block)!
+        await read(script(`${ONE}/blocks/${block}`, "POST", { type: "remove" }, { rev: revision }))
+        const sceneId = await scene()
+        expect(await read(api(`${ONE}/place`, "POST", { sceneId, items: seen(...shown) }), 409)).toMatchObject({ code: "REVISION_CONFLICT" })
+        expect(await Tokens.countDocuments({ sceneId })).toBe(0)
+        const { members } = await load()
+        expect(members.map((row) => row.name)).toEqual(["Ruivo"])
+        expect(await read(api(`${ONE}/place`, "POST", { sceneId, items: seen(...members) }))).toMatchObject({ placed: 1 })
+        expect((await Tokens.find({ sceneId }).lean()).map((row) => row.draft)).toMatchObject([{ npcId: b.id }])
+    })
     it("recusa cena de outra campanha e quem ainda não tem ficha", async () => {
         await write("Portão", guide)
         const mira = of(await load(), "Mira")

@@ -391,9 +391,8 @@ export async function placeCast(master: Master, sessionId: string, { sceneId, it
     const { members: docs } = await syncCast(master, sessionId)
     const seen = new Map(confirmed.map((item) => [item.id, item.revision]))
     const chosen = docs.filter((doc) => seen.has(doc._id))
-    if (chosen.length !== seen.size) throw missing()
-    // O roteiro pode ter trocado a pessoa da linha: só vai à cena quem o mestre viu ao confirmar.
-    if (chosen.some((doc) => doc.revision !== seen.get(doc._id))) throw conflict()
+    // O roteiro pode ter tirado alguém ou trocado a pessoa da linha: só vai à cena quem o mestre viu ao confirmar.
+    if (chosen.length !== seen.size || chosen.some((doc) => doc.revision !== seen.get(doc._id))) throw conflict()
     const slots = chosen.flatMap((doc) => doc.slots.filter((slot) => slot.state === "ready").map((slot) => ({ doc, slot })))
     if (!slots.length) throw new DomainError(400, "Prepare as fichas antes de levar o elenco à cena.", "NOTHING_TO_DO")
     if (slots.length > CAST_LIMITS.place) throw new DomainError(400, `Leve até ${CAST_LIMITS.place} fichas por vez.`, "CAST_LIMIT")

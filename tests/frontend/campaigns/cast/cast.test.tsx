@@ -263,6 +263,22 @@ describe("levar à cena", () => {
         await waitFor(() => expect(screen.queryByTestId("cast-place")).toBeNull())
         expect(sent("place")).toEqual([{ body: { sceneId: "c-1", items: [{ id: "goblin", revision: 2 }] }, seen: undefined }])
     })
+    it("se alguém saiu do roteiro, fecha e reabre só com quem ficou", async () => {
+        const ruivo = member("Ruivo", { sheets: [sheet(1, { npcId: "r1" })] })
+        dto = { ...dto, members: [...dto.members, ruivo] }
+        await show()
+        const confirm = async () => {
+            fireEvent.click(screen.getByRole("button", { name: "Levar à cena…" }))
+            fireEvent.click(within(await screen.findByTestId("cast-place")).getByRole("button", { name: "Levar à cena" }))
+            await waitFor(() => expect(screen.queryByTestId("cast-place")).toBeNull())
+        }
+        dto = { ...dto, members: dto.members.filter((row) => row.id !== "ruivo") }
+        rejects = [refused(409, "O elenco mudou em outra janela.", "REVISION_CONFLICT")]
+        await confirm()
+        await waitFor(() => expect(card("Ruivo")).toBeUndefined())
+        await confirm()
+        expect(sent("place").map(({ body }) => (body as { items: { id: string }[] }).items.map((item) => item.id))).toEqual([["goblin", "ruivo"], ["goblin"]])
+    })
 })
 
 describe("situação e endereço", () => {

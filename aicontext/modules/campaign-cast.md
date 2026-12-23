@@ -62,7 +62,7 @@ cena. Posicionar o encontro e balancear o combate são etapas seguintes.
     deixou.
   - A imagem do catálogo só é sugerida ou aceita quando a criatura tem retrato. Sem ele, o participante entra em "Gerar as que faltam".
 - `placeCast` leva os tokens agrupados ao centro do mapa, num passo de desfazer só. Quem já está na cena é pulado. O pedido leva a
-  revisão de cada um: se o elenco mudou depois que o diálogo abriu, responde 409 sem criar token, e o mestre confirma de novo.
+  revisão de cada um: se o elenco mudou ou alguém saiu do roteiro depois que o diálogo abriu, responde 409 sem criar token, e o mestre confirma de novo.
 - A linha que passa a ser de outra pessoa perde os ajustes feitos para a anterior (imagem, token, controle e orientação). Se a troca
   acontece entre a confirmação e o preparo, ele responde 409: ficha nova, sobretudo pela IA, só com o plano que o mestre viu.
 - Rotina `campaign-cast-recovery` (1 min), subida do servidor e leitura da tela retomam o que parou.
