@@ -65,7 +65,7 @@ const audit = (page) =>
     page.evaluate(() => {
         const found = { semNome: [], fora: [], pequenos: [], larguras: [], cortados: [], rodapes: [] }
         const large = document.documentElement.hasAttribute("data-table-large")
-        const roots = [...document.querySelectorAll("[data-glass-window], [data-table-tool-panel], [data-radix-popper-content-wrapper], section[data-table-panel-of], aside[aria-label]")].filter((el) =>
+        const roots = [...document.querySelectorAll("[data-glass-window], [data-table-tool-panel], [data-radix-popper-content-wrapper], section[data-table-panel-of], aside[aria-label], [data-table-annotation], [data-destination]")].filter((el) =>
             el.checkVisibility({ visibilityProperty: true, opacityProperty: true }),
         )
         for (const root of roots) {
@@ -211,6 +211,15 @@ exports.run = async ({ pages, route, base, out, command, scene }) => {
                 ["Medir", () => tool("Medir")],
                 ["Desenhar", () => tool("Desenhar")],
                 ["Texto", () => tool("Texto")],
+                [
+                    "Editor de texto",
+                    async () => {
+                        await tool("Texto", false)
+                        const at = compact ? { x: 195, y: 420 } : { x: 760, y: 470 }
+                        await (touch ? page.touchscreen.tap(at.x, at.y) : page.mouse.click(at.x, at.y))
+                        await page.getByRole("dialog", { name: "Inserir texto no mapa" }).waitFor()
+                    },
+                ],
                 ["Edição de desenhos", () => tool("Selecionar desenhos", "Lista")],
                 ["Iluminação", () => tool("Iluminação e visão", false), owner],
                 ["Névoa", async () => (await fog(true), tool("Névoa de guerra", false)), owner, () => fog(false)],

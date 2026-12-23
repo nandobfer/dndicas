@@ -106,8 +106,8 @@ exports.run = async ({ pages, base, out }) => {
         await shot("medicoes")
         await shot("zoom", player)
         for (const [mx, my] of [
-            [102, 175],
-            [1230, 175],
+            [102, 180],
+            [1230, 180],
             [1280, 732],
             [85, 732],
         ]) {

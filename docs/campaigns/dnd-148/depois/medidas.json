@@ -356,6 +356,7 @@
     "<input class=\"w-full bg-transparent px-2 py-1 outline-none placeholder:text-white/20 tracking-tight transition",
     "<button type=\"button\" class=\"p-1 rounded-full transition-colors text-white/40 flex-shrink-0 hover:bg-white/10 ",
     "<button type=\"button\" role=\"checkbox\" aria-checked=\"false\" class=\"relative rounded-full border border-white/20",
+    "<button type=\"button\" class=\"text-red-400/30 hover:text-red-400 transition-colors flex-shrink-0 flex items-cen",
     "<button class=\"inline-flex items-center justify-center gap-2 whitespace-nowrap font-medium transition-colors f",
     "<button class=\"inline-flex items-center justify-center gap-2 whitespace-nowrap font-medium transition-colors f",
     "<button class=\"inline-flex items-center justify-center gap-2 whitespace-nowrap font-medium transition-colors f",
@@ -469,6 +470,7 @@
     "<input class=\"w-full bg-transparent px-2 py-1 outline-none placeholder:text-white/20 tracking-tight transition",
     "<button type=\"button\" class=\"p-1 rounded-full transition-colors text-white/40 flex-shrink-0 hover:bg-white/10 ",
     "<button type=\"button\" role=\"checkbox\" aria-checked=\"false\" class=\"relative rounded-full border border-white/20",
+    "<button type=\"button\" class=\"text-red-400/30 hover:text-red-400 transition-colors flex-shrink-0 flex items-cen",
     "<button class=\"inline-flex items-center justify-center gap-2 whitespace-nowrap font-medium transition-colors f",
     "<button class=\"inline-flex items-center justify-center gap-2 whitespace-nowrap font-medium transition-colors f",
     "<button class=\"inline-flex items-center justify-center gap-2 whitespace-nowrap font-medium transition-colors f",
@@ -587,6 +589,7 @@
     "<input class=\"w-full bg-transparent px-2 py-1 outline-none placeholder:text-white/20 tracking-tight transition",
     "<button type=\"button\" class=\"p-1 rounded-full transition-colors text-white/40 flex-shrink-0 hover:bg-white/10 ",
     "<button type=\"button\" role=\"checkbox\" aria-checked=\"false\" class=\"relative rounded-full border border-white/20",
+    "<button type=\"button\" class=\"text-red-400/30 hover:text-red-400 transition-colors flex-shrink-0 flex items-cen",
     "<button class=\"inline-flex items-center justify-center gap-2 whitespace-nowrap font-medium transition-colors f",
     "<button class=\"inline-flex items-center justify-center gap-2 whitespace-nowrap font-medium transition-colors f",
     "<button class=\"inline-flex items-center justify-center gap-2 whitespace-nowrap font-medium transition-colors f",
@@ -965,6 +968,44 @@
   }
  },
  "Texto": {
+  "mestre-desktop": {
+   "semNome": [],
+   "fora": [],
+   "pequenos": [],
+   "larguras": [],
+   "cortados": [],
+   "rodapes": [],
+   "pagina": 0
+  },
+  "jogador-desktop": {
+   "semNome": [],
+   "fora": [],
+   "pequenos": [],
+   "larguras": [],
+   "cortados": [],
+   "rodapes": [],
+   "pagina": 0
+  },
+  "mestre-celular": {
+   "semNome": [],
+   "fora": [],
+   "pequenos": [],
+   "larguras": [],
+   "cortados": [],
+   "rodapes": [],
+   "pagina": 0
+  },
+  "jogador-celular": {
+   "semNome": [],
+   "fora": [],
+   "pequenos": [],
+   "larguras": [],
+   "cortados": [],
+   "rodapes": [],
+   "pagina": 0
+  }
+ },
+ "Editor de texto": {
   "mestre-desktop": {
    "semNome": [],
    "fora": [],

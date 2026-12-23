@@ -14,15 +14,16 @@ Mudou a organização e a aparência. API, permissões, regras de jogo e o que o
 | **Ficha aberta pela mesa** | Dano, Cura, atuais, máximo e temporários; condições; concentração; destino; modo; iniciativa e salvaguardas do NPC | Barra da mesa em Ajustar PV, Condições e concentração, e Rolagens. A ficha em si não mudou | Tudo | A própria ficha |
 | **Biblioteca** | Seções, envio, Gerar com IA, busca, tipo, origem, ordem, páginas, prévia, Ampliar, Apresentar, Gerenciar acesso, Renomear, Excluir, Posicionar na mesa | Filtros compactos; estados de carga, vazio e erro comuns | Tudo | Os próprios retratos e o que foi compartilhado |
 | **Apresentar e visualizador** | Título, todos ou selecionados, salvar, apresentar de novo, revogar; zoom | Grupos, e confirmação do app no lugar de `window.confirm`; zoom com nomes acessíveis | Apresenta | Vê |
-| **Gravação** | Iniciar, Pausar, Retomar, Marcar momento, Encerrar; sessões gravadas, páginas e Abrir sessão | Estado e tempo em destaque → ações → sessões. Iniciar não fecha mais a janela | Tudo | Consulta |
+| **Gravação** | Iniciar, Pausar, Retomar, Marcar momento, Encerrar; sessões gravadas, páginas e Abrir sessão | Estado e tempo em destaque → ações → sessões. Iniciar não fecha mais a janela, e ela abre mesmo sem a primeira resposta do servidor, com Tentar novamente na falha | Tudo | Consulta |
 | **Chamada** | Microfone, câmera, saída, Somente áudio, Push-to-talk, Reorganizar vídeos | Dispositivos → Como participar → Participantes | Tudo e silenciar o microfone de alguém | Tudo, menos silenciar o microfone de alguém |
 | **Menu do participante** | Volume, Silenciar para mim, Mover para o início | Ações com ícone; a do mestre separada | Com a ação do mestre | Sem ela |
 | **Histórico de rolagens** | Fechar, Esc, Tentar novamente, Carregar anteriores | Moldura comum à direita do mapa | Igual | Igual |
-| **Dados** | d4 a d100, contagem, limite de 20; nome, valor, sinal, valores prontos, Esc e Enter | Mesmo lugar, campos comuns no modificador | Igual | Igual |
+| **Dados** | d4 a d100, contagem, limite de 20; nome, valor, sinal, valores prontos, Esc e Enter | Mesmo lugar. Os sete dados ficam sempre à vista, em uma fila ou duas, sem rolagem lateral; campos comuns no modificador | Igual | Igual |
 | **Iluminação** | Nível, intensidade, cor, visão compartilhada, névoa manual, exploração, Ver como, luz invisível, fontes | Luz ambiente → Visão dos jogadores → Névoa de guerra → Fontes na cena, com Descartar e Aplicar no rodapé. Aplicar mantém o painel aberto | Tudo | Não abre |
 | **Névoa** | De quem, revelar e ocultar, formato, raio, Concluir polígono, reiniciar para quem | Edição manual → Reiniciar exploração, separado | Tudo | Não abre |
 | **Paredes** | Cinco modos, portas pelos jogadores, aberta, trancada e secreta, posição e largura do vão, Desfazer, Refazer, Remover, paredes do battlemap | Ferramenta → Propriedades da porta → Permissões → Battlemap | Tudo | Só opera portas conhecidas |
-| **Desenho, texto e nota** | Formas e atalhos, oito cores e cor livre, espessura, opacidade, preenchimento, tamanho do texto, encaixe | Forma → Aparência → Encaixe | Igual | Igual |
+| **Desenho, texto e nota** | Formas e atalhos, oito cores e cor livre, espessura, opacidade, preenchimento, tamanho do texto, encaixe | Forma → Aparência → Encaixe. Espessura e opacidade têm ajuste rápido e campo de valor exato | Igual | Igual |
+| **Editor de texto e nota no mapa** | Texto simples até 2.000 caracteres, Salvar texto, Cancelar, Ctrl+Enter, Esc, foco inicial | Moldura comum dos painéis, com título, contagem e ações no rodapé, no mesmo lugar do mapa | Igual | Igual |
 | **Edição de desenhos** | Lista, todos os campos, rotação, Reduzir, Ampliar, Editar texto, Remover, limpar | Lista → Aparência → Ações, com as limpezas separadas | Limpa os de todos | Limpa os próprios |
 | **Medição** | Tipos, manter como desenho, abertura, alcance, largura, encaixe | Tipo → Dimensões → Resultado → Encaixe | Igual | Igual |
 | **Camadas e biblioteca de tokens** | Camadas, Oculto, Bloqueado, Sem vínculo; quatro origens, busca, arrastar, envio | Um grupo por camada; origens em abas com ícone | Vê a camada Mestre | Não recebe a camada Mestre; não abre a biblioteca |
@@ -31,7 +32,7 @@ Mudou a organização e a aparência. API, permissões, regras de jogo e o que o
 
 Em 22/12/2026, com Chromium real, banco e armazenamento descartáveis e um Hocuspocus próprio do laboratório. Identidade, Pusher e as sessões gravadas são simulados.
 
-O roteiro `--windows` abre cada janela como mestre e como jogador, em 1366×768 e em 390×844 com toque, tira a captura e mede a tela. Foram 86 combinações de janela, papel e tela, e todas abriram.
+O roteiro `--windows` abre cada janela como mestre e como jogador, em 1366×768 e em 390×844 com toque, tira a captura e mede a tela. Foram 90 combinações de janela, papel e tela, e todas abriram.
 
 | Medida (fora do bloco da ficha) | Antes | Depois |
 |---|---|---|
@@ -42,13 +43,13 @@ O roteiro `--windows` abre cada janela como mestre e como jogador, em 1366×768 
 | Rótulos de aba cortados | não medido | 0 |
 | Rodapé que sai da vista ao rolar | não medido | 0 |
 
-Os números de antes são um piso: dez combinações não abriram naquela rodada, por falha do roteiro ou porque o controle não existe naquele caso. Por isso as capturas de antes de Névoa, Dados no desktop e Edição de desenhos no celular mostram a mesa sem o painel.
+Os números de antes são um piso: dez combinações não abriram naquela rodada, por falha do roteiro ou porque o controle não existe naquele caso. Por isso as capturas de antes de Névoa e Edição de desenhos no celular mostram a mesa sem o painel. As de Dados no desktop e do editor de texto foram tiradas depois, ainda com o código antigo dos dois, e não entram nos números de antes.
 
 Capturas: [antes](dnd-148/antes) · [depois](dnd-148/depois). Números: [antes](dnd-148/antes/medidas.json) · [depois](dnd-148/depois/medidas.json).
 
 ### Roteiros funcionais
 
-Todos terminaram sem falha nesta branch, no mesmo laboratório.
+Todos terminaram sem falha nesta branch, no mesmo laboratório. Depois das correções da revisão foram repetidos, também sem falha, menos `--sound`: a janela de Som não mudou nessas correções, e ficou coberta só pelos testes de tela.
 
 | Roteiro | O que confirma |
 |---|---|
@@ -64,7 +65,7 @@ Todos terminaram sem falha nesta branch, no mesmo laboratório.
 
 Os oito primeiros precisaram de ajuste. Parte foi por esta mudança: controles que trocaram de nome ou de lugar. O resto já estava desatualizado: na `main`, `--combat`, `--barriers`, `--sound`, `--editor` e `--media` param nos mesmos pontos, e `--checks` e `--dice` não acham a barra de dados, que hoje começa recolhida.
 
-Alguns limites de tempo dos roteiros oscilam com a máquina carregada. `--media` falhou duas vezes, porque uma geração simulada ainda não tinha terminado, e passou na seguinte sem alteração.
+Alguns limites de tempo dos roteiros oscilam com a máquina carregada. `--media` falhou duas vezes, porque uma geração simulada ainda não tinha terminado, e passou na seguinte sem alteração. Em `--editor`, dois cliques foram descidos em 5 px: o aviso de falha da gravação, agora maior no cabeçalho do laboratório, desceu a borda do mapa em 2 px.
 
 No `--sound`, o acervo foi trocado por tons sintéticos com a duração do catálogo, e o `ffprobe` por um leitor de WAV. As faixas reais e a conferência de MP3 e M4A não foram exercitadas aqui.
 
@@ -75,6 +76,19 @@ No `--sound`, o acervo foi trocado por tons sintéticos com a duração do catá
 - O rótulo de cor encostava nas amostras em Iluminação.
 - **Abrir sessão** tinha 32 px de altura no toque.
 - "Retângulo" quebrava no meio da palavra no painel de Névoa do celular.
+
+## Correções da revisão
+
+- A iniciativa confirmada durante outro comando sai com o valor confirmado, mesmo que o texto mude na espera.
+- Em Iluminação, desfazer uma mudança tira o campo do rascunho, e ele volta a acompanhar o que outra aba aplicar.
+- Espessura e opacidade voltaram a aceitar valores entre os passos do controle, como 2,5 px e 33%.
+- Os painéis do mapa saem com transição, sem foco nem clique. Ao perder o acesso, somem na hora.
+- O editor de texto do mapa e o seletor de dados entraram no padrão comum e no roteiro de capturas.
+- A janela de Gravação abre durante a consulta e na falha, com nova tentativa.
+- A janela do token recuperou a cor de erro e o rótulo sem clique originais.
+- O indicador de Carregar anteriores para de girar com movimento reduzido.
+
+A saída animada e os dois estados do movimento reduzido são verificados em `tests/frontend/campaigns/table-panels-motion.test.tsx`; a captura é estática e não os mostra.
 
 ## Reprodução
 
