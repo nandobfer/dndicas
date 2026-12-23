@@ -391,6 +391,20 @@ describe("a cena publicada antes da hora (F2)", () => {
         await read(cast(`${ONE}/${row!.id}/update`, "POST", { token: { name: null, side: null, hidden: false } }, { rev: row!.revision }))
         await read(cast(`${ONE}/place`, "POST", { sceneId, items: (await members()).map(({ id, revision }) => ({ id, revision })) }))
     }
+    /** Um comando do mestre direto na mesa, fora das ações do encontro. */
+    async function onTable(command: (target: { id: string; revision: number }) => object, token: { id: string; revision: number }, floor?: string) {
+        const version = (await CampaignModel.findById(world.id).lean())!.table!.version
+        await tokenService(false, { id: world.id, path: ["commands"] }, { method: "POST", headers: new Headers({ "If-Match": String(version), "X-Operation": randomUUID(), ...(floor ? { "X-Scene": floor } : {}) }), url: "https://local.invalid", json: async () => command({ id: token.id, revision: token.revision }) }, { id: U.gm })
+    }
+    const hide = (hidden: boolean, token: { id: string; revision: number }, floor?: string) => onTable((target) => ({ action: "edit", targets: [target], patch: { hidden } }), token, floor)
+    /** Põe um sótão na mesa, junto da cena do encontro. */
+    async function upstairs() {
+        const attic = await makeScene("Sótão")
+        const { table } = (await CampaignModel.findById(world.id).lean())!
+        const ground = table!.activeScene!, { name, mapId, mapVersionId, grid } = (await Scenes.findById(attic).lean())!
+        await CampaignModel.updateOne({ _id: world.id }, { $set: { "table.floors": [{ ...ground, label: "Térreo", elevation: 0 }, { ...ground, sceneId: attic, name, mapId, mapVersionId, grid, label: "Sótão", elevation: 3 }] } })
+        return { attic, table }
+    }
     it("publicar não mostra a emboscada nem o reforço; cada um entra na sua hora, com o mesmo token", async () => {
         const { keys, wave } = await stage()
         await edit({ type: "units", keys: [keys[2]!], patch: { hidden: true } })
@@ -460,13 +474,7 @@ describe("a cena publicada antes da hora (F2)", () => {
             const mine = async () => (await goblins()).filter((token) => token.kind === "npc" && token.npcId === npcId)
             return { key: keys[0]!, mine }
         }
-        /** Um comando do mestre direto na mesa, fora das ações do encontro. */
-        async function onTable(command: (target: { id: string; revision: number }) => object, token: { id: string; revision: number }) {
-            const version = (await CampaignModel.findById(world.id).lean())!.table!.version
-            await tokenService(false, { id: world.id, path: ["commands"] }, { method: "POST", headers: new Headers({ "If-Match": String(version), "X-Operation": randomUUID() }), url: "https://local.invalid", json: async () => command({ id: token.id, revision: token.revision }) }, { id: U.gm })
-        }
         const remove = (token: { id: string; revision: number }) => onTable((target) => ({ action: "delete", targets: [target] }), token)
-        const hide = (hidden: boolean, token: { id: string; revision: number }) => onTable((target) => ({ action: "edit", targets: [target], patch: { hidden } }), token)
 
         it("remover da mesa o token oculto não a solta, nem depois de levar o encontro para outra cena", async () => {
             const { mine } = await pair()
@@ -551,7 +559,7 @@ describe("a cena publicada antes da hora (F2)", () => {
             const token = (await mine())[0]!
             // Outro encontro, já resolvido, em que a mesma ficha apareceu com outro token.
             const doc = (await encounters().findOne({ campaignId: world.id }))!
-            await encounters().insertOne({ ...doc, _id: randomUUID(), units: [], started: { ...doc.started!, tokens: [{ id: "f".repeat(24), npcId, sceneId, seen: true }] } })
+            await encounters().insertOne({ ...doc, _id: randomUUID(), units: [], started: { ...doc.started!, tokens: [{ id: "f".repeat(24), npcId, sceneId, floorId: sceneId, seen: true }] } })
             await publishScene()
             expect((await mine()).map((row) => row.id)).toEqual([token.id])
         })
@@ -572,10 +580,7 @@ describe("a cena publicada antes da hora (F2)", () => {
         it("com andares, só conta à vista na cena em que ela entrou, inclusive ao voltar pela troca de andar (F11)", async () => {
             const { mine } = await pair()
             const npcId = (await load()).units[0]!.npcId!
-            const attic = await makeScene("Sótão")
-            const { table } = (await CampaignModel.findById(world.id).lean())!
-            const ground = table!.activeScene!, { name, mapId, mapVersionId, grid } = (await Scenes.findById(attic).lean())!
-            await CampaignModel.updateOne({ _id: world.id }, { $set: { "table.floors": [{ ...ground, label: "Térreo", elevation: 0 }, { ...ground, sceneId: attic, name, mapId, mapVersionId, grid, label: "Sótão", elevation: 3 }] } })
+            const { attic, table } = await upstairs()
             const token = (await mine())[0]!
             const transfer = async (from: string, to: string) => {
                 const { id, revision } = (await live(from)).find((row) => row.id === token.id)!
@@ -584,9 +589,106 @@ describe("a cena publicada antes da hora (F2)", () => {
             const seen = async () => (await encounters().findOne({ campaignId: world.id }))!.started!.tokens.find((row) => row.npcId === npcId)
             await transfer(sceneId, attic)
             await Tokens.updateOne({ id: token.id }, { $set: { "live.hidden": false } })
-            expect(await seen()).toEqual({ id: token.id, npcId, sceneId, seen: false })
+            expect(await seen()).toEqual({ id: token.id, npcId, sceneId, floorId: sceneId, seen: false })
             await transfer(attic, sceneId)
-            expect(await seen()).toEqual({ id: token.id, npcId, sceneId, seen: true })
+            expect(await seen()).toEqual({ id: token.id, npcId, sceneId, floorId: sceneId, seen: true })
+        })
+    })
+    describe("quem já estava em outro andar e foi reaproveitado (F13)", () => {
+        /** A ficha do primeiro goblin já tem um token no sótão, e uma cópia espera na preparação da cena do encontro. */
+        async function above(hidden: boolean) {
+            const { keys } = await stage()
+            await edit({ type: "units", keys: [keys[0]!], patch: { hidden: true } })
+            await place()
+            const npcId = (await load()).units[0]!.npcId!
+            const { attic } = await upstairs()
+            const put = async (x: number) => {
+                const token = { ...newToken({ kind: "npc", npcId, name: "Goblin 1" }, new Types.ObjectId().toString(), 1, cell(x, 4), x), hidden }
+                await Tokens.create({ campaignId: world.id, sceneId: attic, id: token.id, live: token })
+                return token.id
+            }
+            const show = async (id: string) => hide(false, (await live(attic)).find((token) => token.id === id)!, attic)
+            const entry = async () => (await encounters().findOne({ campaignId: world.id }))!.started!.tokens.filter((row) => row.npcId === npcId)
+            return { attic, npcId, reused: await put(4), put, show, entry }
+        }
+        it("revelado no andar dele, conta como visto; outra aparição da ficha ali, não", async () => {
+            const { attic, npcId, reused, put, show, entry } = await above(true)
+            const other = await put(8)
+            await start()
+            expect(await entry()).toEqual([{ id: reused, npcId, sceneId, floorId: attic, seen: false }])
+            await show(other)
+            expect(await entry()).toMatchObject([{ id: reused, seen: false }])
+            await show(reused)
+            expect(await entry()).toEqual([{ id: reused, npcId, sceneId, floorId: attic, seen: true }])
+            // Visto e resolvido: a cópia da cena do encontro volta à publicação normal.
+            const mine = async () => (await goblins()).filter((token) => token.kind === "npc" && token.npcId === npcId)
+            await publishScene()
+            expect(await mine()).toEqual([])
+            await settle("defeated", false)
+            await publishScene()
+            expect(await mine()).toHaveLength(1)
+        })
+        it("já à vista no andar dele ao iniciar, entra como visto", async () => {
+            const { attic, npcId, reused, entry } = await above(false)
+            await start()
+            expect(await entry()).toEqual([{ id: reused, npcId, sceneId, floorId: attic, seen: true }])
+        })
+    })
+    describe("antes de o mestre gravar qualquer coisa no encontro (F12)", () => {
+        /** Liga a cena da mesa à cena do roteiro, como o preparo do lugar faz. */
+        const connect = (id: string | null) => CampaignPlans.updateOne({ campaignId: world.id }, { $set: { "nodes.$[scene].sceneId": id } }, { arrayFilters: [{ "scene.id": P("Portão") }] })
+        const names = async () => (await goblins()).map((token) => token.name).sort()
+        const everyone = ["Goblin 1", "Goblin 2", "Goblin 3", "Goblin 4"]
+        beforeEach(async () => {
+            await encounters().deleteMany({})
+        })
+        it("publicar, ver como jogador e duplicar já não entregam a emboscada, e iniciar a leva para a mesa", async () => {
+            await connect(sceneId)
+            await place()
+            expect(await encounters().countDocuments({})).toBe(0)
+            state.user = U.gm
+            const preview = await scenePreviewRoute(new NextRequest(`http://localhost/?x=${cell(5, 5).x}&y=${cell(5, 5).y}`), { params: Promise.resolve({ id: world.id, sceneId }) })
+            expect(await preview.text()).not.toContain("Goblin")
+            const { revision } = (await Scenes.findById(sceneId).lean())!
+            const copy = await runSceneCommand({ campaignId: world.id, actor: U.gm, action: "duplicate", target: sceneId, revision, expected: "0", operation: randomUUID() })
+            expect((await live(copy.id)).map((token) => token.hidden)).toEqual([true, true, true, true])
+            for (let i = 0; i < 2; i++) await publishScene()
+            expect(await names()).toEqual([])
+            expect(JSON.stringify(await board())).not.toContain("Goblin")
+            await start({ accept: true })
+            expect(await names()).toEqual(everyone)
+        })
+        it("o plano gravado antes de a cena ser ligada também reserva os seus", async () => {
+            await edit({ type: "settings", terrain: "enemies" })
+            expect((await load()).scene).toBeNull()
+            await connect(sceneId)
+            await place()
+            await publishScene()
+            expect(await names()).toEqual([])
+        })
+        it("vale a versão em jogo, mesmo que o trecho saia do roteiro; encerrada a partida, a publicação volta ao normal", async () => {
+            await connect(sceneId)
+            await place()
+            const { play: opened } = (await read(play("", "POST", { sessionId: ONE }), 201)) as { play: { id: string } }
+            const row = ((await read(script(ONE))) as SessionPrepDto).blocks.find((entry) => entry.id === block)!
+            await read(script(`${ONE}/blocks/${block}`, "POST", { type: "remove" }, { rev: row.revision }))
+            await read(cast(ONE))
+            await publishScene()
+            expect(await names()).toEqual([])
+            await read(play(`${opened.id}/end`, "POST", {}))
+            await read(cast(ONE))
+            await publishScene()
+            expect(await names()).toEqual(everyone)
+        })
+        it("cena que o roteiro não liga ao encontro, ou encontro que o mestre levou para outra, publica normalmente", async () => {
+            await connect(await makeScene("Estrada"))
+            await place()
+            await publishScene()
+            expect(await names()).toEqual(everyone)
+            await connect(sceneId)
+            await edit({ type: "scene", sceneId: await makeScene("Ponte") })
+            await publishScene()
+            expect(await names()).toEqual(everyone)
         })
     })
     it("a prévia como jogador e a cópia da cena também não entregam ninguém", async () => {

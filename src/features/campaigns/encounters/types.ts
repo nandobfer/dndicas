@@ -40,9 +40,11 @@ export interface Started {
 export interface EnteredToken {
     id: string
     npcId: string
-    /** Cena em que o encontro entrou. */
+    /** Cena em que o encontro entrou: é nela que as cópias da ficha ficam reservadas. */
     sceneId: string
-    /** Este token já ficou à vista nesta cena, mesmo que tenha sido escondido ou removido depois. */
+    /** Andar em que o token estava ao entrar. Só difere da cena para quem já estava em outro andar e foi reaproveitado. */
+    floorId: string
+    /** Este token já ficou à vista no andar dele ou na cena do encontro, mesmo que tenha sido escondido ou removido depois. */
     seen: boolean
 }
 /** Resposta de um pedido já atendido: repetir devolve a mesma. */

@@ -28,7 +28,7 @@ import { invalidatePreviews, notifyTokens } from "../token-realtime"
 import { encounterConflict, saveEncounter } from "./commands"
 import { arrivalOf, isMine, loadEncounter, readEncounterScript, type Arrival, type EncounterState } from "./load"
 import { auditEncounter, notifyEncounters } from "./realtime"
-import { enterTokens, markSeen } from "./seen"
+import { enterTokens, markEntered, markSeen } from "./seen"
 
 /**
  * O que leva o encontro para a mesa (DND-137): iniciar, chamar um reforço e revelar. Cada pedido é uma transação só, com o identificador
@@ -166,7 +166,7 @@ export async function startEncounter(master: Master, sessionId: string, blockId:
         const joined = foreign || (isMine(state.doc, state.fight) && !!started?.joined)
         const tokens = await enter(state, units, session)
         await saveEncounter({ ...state.doc, started: { combat: fight.encounter, joined, tokens, at: new Date() }, outcome: null, runs: remember(state.doc.runs, { operation: input.operation, kind: "start", result }) }, session)
-        await markSeen(campaignId, state.scene.id, tokens.map((token) => token.id), session)
+        await markEntered(campaignId, tokens, state.floors.map((floor) => floor.sceneId), session)
         return { result, repeat: false, sceneId: state.scene.id, sequence: moved.sequence, published: moved.published > 0 }
     })
     return finish(master, blockId, "iniciar", done)
@@ -204,7 +204,7 @@ export async function applyWave(master: Master, sessionId: string, blockId: stri
         const waves = state.doc.waves.map((row) => (row.id === wave.id ? { ...row, appliedAt: new Date() } : row))
         const tokens = await enter(state, units, session)
         await saveEncounter({ ...state.doc, started: { ...state.doc.started!, tokens }, waves, runs: remember(state.doc.runs, { operation: input.operation, kind: "wave", result }) }, session)
-        await markSeen(campaignId, state.scene.id, tokens.map((token) => token.id), session)
+        await markEntered(campaignId, tokens, state.floors.map((floor) => floor.sceneId), session)
         return { result, repeat: false, sceneId: state.scene.id, sequence: moved.sequence, published: moved.published > 0 }
     })
     return finish(master, blockId, "reforco", done)

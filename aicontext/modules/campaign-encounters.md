@@ -77,11 +77,15 @@ Iniciar e chamar reforço são **uma transação só** (`start.ts`):
   ser chamado, nem como oculto.
 - **Publicar a cena não mostra quem está reservado** (`reserved.ts`): fichas de um encontro desta cena que ainda não foram para a mesa
   continuam na preparação, mesmo que "Levar à cena" as tenha criado visíveis. Vale para publicar, duplicar e para a prévia como jogador.
+  **Não depende de plano gravado**: sem documento em `campaign_encounters`, ou com a cena ainda vazia nele, vale a cena da mesa ligada à
+  cena do roteiro, no roteiro de agora e na versão em jogo (`linkedHere`), a mesma que `loadEncounter` propõe.
   `started.tokens` guarda o token com que cada ficha entrou e a cena, e esse token é liberado; **outra cópia da mesma ficha, só na
   preparação, continua nela**. As cópias voltam à publicação normal quando o encontro é resolvido **e** aquele token já ficou à vista
   naquela cena. Quem ficou fora do encontro e quem um jogador controla seguem a publicação normal, e o token que já estava à vista numa
   cena em jogo não some ao publicar de novo.
-- `started.tokens[].seen` é a prova dessa revelação, por **token e cena de entrada**. A mesma ficha à vista em outra cena, com outro token
+- `started.tokens[].seen` é a prova dessa revelação, por **token e cena de entrada**. `sceneId` é a cena do encontro, onde as cópias ficam
+  reservadas; `floorId` é o andar em que o token estava ao entrar, diferente só para quem foi reaproveitado de outro andar. Ficar à vista
+  em qualquer um dos dois conta. A mesma ficha à vista em outra cena, com outro token
   ou em outro encontro não conta: cada encontro responde pelo próprio registro. `markSeen` (`seen.ts`) o grava na mesma transação de tudo
   que pode mostrar um token: iniciar, reforço, revelar, comandos da mesa (inclusive desfazer), troca de andar e publicar a cena. Esconder
   ou remover o token depois não muda o registro. A cena gravada mantém a proteção onde o encontro já entrou, mesmo que o plano mude de
