@@ -17,9 +17,9 @@ export function QuickNote() {
     const { kind, text } = view.draft
     const [open, show] = useState(text !== "")
     /** Recolhido por ele mesmo, o foco volta para o botão; ao abrir pelo botão, vai para o texto. */
-    const [used, use] = useState(false)
+    const [used, setUsed] = useState(false)
     const toggle = (next: boolean) => {
-        use(true)
+        setUsed(true)
         show(next)
     }
     const id = useId()
