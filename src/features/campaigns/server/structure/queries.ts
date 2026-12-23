@@ -8,6 +8,7 @@ import { effective, type Segment, type StructureContent } from "../../structure/
 import { loadRecords } from "../analysis/records"
 import { journalLinkTargets } from "../journal/markdown"
 import type { Master } from "../materials/access"
+import { houseRulesOf } from "../plan/house-rules"
 import { excerptOf } from "../world/records"
 import { stageId } from "./ai"
 import { loadBlocks, loadSources } from "./blocks"
@@ -69,9 +70,10 @@ export async function sourcesDto(campaignId: string, refs: { materialId: string;
 
 async function runDto(doc: StructureDoc): Promise<StructureRunDto> {
     const { config } = doc
-    const [docs, cost] = await Promise.all([
+    const [docs, cost, houseRules] = await Promise.all([
         materials().find({ campaignId: doc._id, _id: { $in: config.materials.map((row) => row.materialId) } }, { projection: { title: 1, current: 1 } }).toArray(),
         paidRows(ORIGIN, doc._id).then((rows) => costDto(rows, doc.round ?? 0, STRUCTURE_STAGES)),
+        houseRulesOf(doc._id),
     ])
     const byId = new Map(docs.map((row) => [row._id, row]))
     const iso = (at: number | undefined) => (at ? new Date(at).toISOString() : null)
@@ -79,7 +81,7 @@ async function runDto(doc: StructureDoc): Promise<StructureRunDto> {
         revision: doc.revision,
         state: doc.state,
         failure: doc.state === "failed" && doc.failure ? STRUCTURE_FAILURES[doc.failure] : null,
-        config: { materials: config.materials.map((row) => row.materialId).filter((id) => byId.has(id)), idea: config.idea, houseRules: config.houseRules, freedom: config.freedom, levels: config.levels, chapters: config.chapters },
+        config: { materials: config.materials.map((row) => row.materialId).filter((id) => byId.has(id)), idea: config.idea, houseRules, freedom: config.freedom, levels: config.levels, chapters: config.chapters },
         progress: doc.progress,
         redoing: doc.state === "running" ? (doc.redo?.item ?? null) : null,
         gaps: doc.gaps.map((gap) => ({ ...gap, title: byId.get(gap.materialId)?.title ?? "Material excluído" })),

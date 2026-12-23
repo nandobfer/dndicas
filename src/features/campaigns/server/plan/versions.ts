@@ -21,7 +21,10 @@ export async function snapshot(viewer: Pick<JournalViewer, "campaignId" | "userI
     const { campaignId } = viewer
     const counts: Partial<Record<PlanKind, number>> = {}
     for (const node of content.nodes) counts[node.kind] = (counts[node.kind] ?? 0) + 1
-    await CampaignPlanVersions.create([{ campaignId, version, kind, name, content, counts, createdBy: viewer.userId, createdAt: new Date() }], { session })
+    // A cópia é sempre do plano de agora, então as uniões dele são as dela. Plano que ainda não tem o campo nunca uniu
+    // sessões com roteiro: grava nenhuma, que é diferente de não saber.
+    const joins = (await CampaignPlans.findOne({ campaignId }).select({ joins: 1 }).session(session).lean<Pick<CampaignPlanDoc, "joins">>())?.joins ?? {}
+    await CampaignPlanVersions.create([{ campaignId, version, kind, name, content, joins, counts, createdBy: viewer.userId, createdAt: new Date() }], { session })
     if (kind === "auto" || kind === "restore") {
         const old = await CampaignPlanVersions.find({ campaignId, kind: { $in: ["auto", "restore"] } }).sort({ version: -1 }).skip(PLAN_LIMITS.autoVersions).select({ _id: 1 }).session(session).lean()
         if (old.length) await CampaignPlanVersions.deleteMany({ _id: { $in: old.map((row) => row._id) } }, { session })
@@ -92,7 +95,8 @@ export async function restoreVersion(campaignId: string, userId: string, revisio
         if (doc.revision !== revision) throw planConflict()
         const today = contentOf(doc)
         const lastVersion = await snapshot(viewer, doc.lastVersion + 1, "restore", today, session)
-        await storePlan(viewer, doc, restoredContent(today, saved.content), { operation, lastVersion }, session)
+        const content = restoredContent(today, saved.content)
+        await storePlan(viewer, doc, content, { operation, lastVersion, joins: saved.joins }, session)
         return { viewer, done: true }
     })
     if (done) {

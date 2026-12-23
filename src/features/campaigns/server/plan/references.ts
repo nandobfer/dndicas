@@ -36,6 +36,15 @@ export async function checkReferences(campaignId: string, before: PlanContent, a
     if (images.length && (await Assets.countDocuments({ campaignId, status: "ready", mime: /^image\//, _id: { $in: images } }).session(session)) !== images.length) throw invalid("Esta imagem não está mais na biblioteca da campanha.")
 }
 
+/** Destas cenas da mesa e imagens, as que ainda existem na campanha. */
+export async function aliveResources(campaignId: string, { scenes, images }: Record<"scenes" | "images", readonly string[]>, session: ClientSession): Promise<Set<string>> {
+    const [tables, pictures] = [
+        scenes.length ? await Scenes.find({ campaignId, _id: { $in: scenes } }).select({ _id: 1 }).session(session).lean() : [],
+        images.length ? await Assets.find({ campaignId, status: "ready", mime: /^image\//, _id: { $in: images } }).select({ _id: 1 }).session(session).lean() : [],
+    ]
+    return new Set([...tables, ...pictures].map((row) => String(row._id)))
+}
+
 export async function readReferences(viewer: JournalViewer, content: Pick<PlanContent, "nodes" | "story">, facts: readonly PlanFactDto[] = []): Promise<Pick<CampaignPlanDto, "entries" | "scenes" | "images">> {
     const { campaignId } = viewer
     const ids = idsOf(content)

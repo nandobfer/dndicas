@@ -61,11 +61,11 @@ beforeEach(() => {
 
 const editorOf = (id: string) => (document.getElementById(id) as HTMLElement & { editor: Editor }).editor
 let text = ""
-function Field({ initial = "", entryBlocks = false }: { initial?: string; entryBlocks?: boolean }) {
+function Field({ initial = "", entryBlocks = false }: { initial?: string; entryBlocks?: boolean | "images" }) {
     const [value, setValue] = useState(initial)
     return <JournalMarkdownEditor campaignId="c1" id="campo" label="Texto" value={value} maxLength={200} entryBlocks={entryBlocks} onChange={(next) => setValue((text = next))} />
 }
-async function open(initial = "", entryBlocks = false) {
+async function open(initial = "", entryBlocks: boolean | "images" = false) {
     text = initial
     renderWithQueryClient(
         <JournalMasterProvider summary={summary}>
@@ -249,6 +249,16 @@ describe("editor visual", () => {
         await open("> [!segredo] Traição\n> Ele mente.")
         expect(screen.queryByRole("button", { name: "Imagens" })).toBeNull()
         expect(screen.getByRole("alert").textContent).toContain("só funcionam nas entradas")
+    })
+
+    it("nos roteiros oferece imagens e cartões, sem os blocos do que revelar", async () => {
+        await open("Texto", "images")
+        expect(screen.getByRole("button", { name: "Imagens" })).toBeTruthy()
+        fireEvent.pointerDown(screen.getByRole("button", { name: "Inserir bloco" }), { button: 0, pointerType: "mouse" })
+        expect(await screen.findByRole("menuitem", { name: "Cartões" })).toBeTruthy()
+        expect(screen.queryByRole("menuitem", { name: "Revelar depois" })).toBeNull()
+        fireEvent.keyDown(screen.getByRole("menu"), { key: "Escape" })
+        await waitFor(() => expect(screen.queryByRole("menu")).toBeNull())
     })
 
     it("passar do limite avisa contando os links", async () => {

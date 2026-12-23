@@ -14,8 +14,8 @@ import { notifyStructure } from "./realtime"
 export interface Ask {
     settings: CampaignStructurerSettings
     userId: string
-    /** Identificar nomes e preparar capítulos têm as suas: o gasto da proposta soma só `campaign-structure`. */
-    origin: "campaign-structure" | "campaign-entity-linking" | "campaign-chapters"
+    /** Identificar nomes e preparar capítulos ou sessões têm as suas: o gasto da proposta soma só `campaign-structure`. */
+    origin: "campaign-structure" | "campaign-entity-linking" | "campaign-chapters" | "campaign-sessions"
     subject: string
     key: string
     signal: AbortSignal
@@ -68,6 +68,8 @@ export interface StageJob<S extends string> {
     origin: Ask["origin"]
     /** Rodada em que uma etapa concluída vale até o fim, mesmo que as instruções do agente mudem antes da retomada. */
     round?: string
+    /** Etapas que escrevem de novo a cada rodada: a resposta de outra rodada não serve, mesmo que o pedido seja igual. */
+    fresh?: ReadonlySet<S>
     /** O registro de consumo é comum a todos os agentes: a rodada e a etapa de cada chamada vão na chave, e o custo as lê de volta. */
     keyOf: (stage: S, hash: string) => string
     owns: () => Promise<boolean>
@@ -88,9 +90,9 @@ async function clearance<S extends string>(job: StageJob<S>) {
 
 export const stageId = (campaignId: string, stage: string, { instructions, prompt }: StageRequest) => `${campaignId}:${sha256(stage, "\0", instructions, "\0", prompt)}`
 
-/** Resposta de uma etapa. O mesmo pedido, com o mesmo conteúdo, nunca é pago duas vezes nesta campanha. */
+/** Resposta de uma etapa. O mesmo pedido, com o mesmo conteúdo, nunca é pago duas vezes nesta campanha (nas etapas `fresh`, na mesma rodada). */
 export async function payStage<S extends string, T extends z.ZodType>(job: StageJob<S>, stage: S, schema: T, request: StageRequest): Promise<z.infer<T>> {
-    const id = stageId(job.campaignId, stage, request)
+    const id = stageId(job.campaignId, job.round && job.fresh?.has(stage) ? `${stage}:${job.round}` : stage, request)
     // Sem as instruções na chave: na mesma rodada, a etapa e o pedido dizem qual é a resposta.
     const bound = job.round && `${job.campaignId}:${job.round}:${sha256(stage, "\0", request.prompt)}`
     const binding = bound ? { $addToSet: { rounds: bound } } : {}

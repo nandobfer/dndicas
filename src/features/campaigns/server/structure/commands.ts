@@ -10,6 +10,7 @@ import { effective, type StructureContent } from "../../structure/types"
 import { loadRecords, recordOf } from "../analysis/records"
 import { requireWritable, type Master } from "../materials/access"
 import { instance } from "../materials/uploads"
+import { setHouseRules } from "../plan/house-rules"
 import { structureConflict, structureMissing, structureRunning } from "./access"
 import { loadItems, settleItem, writeItem, type StoredItem } from "./items"
 import { configOf } from "./queries"
@@ -47,6 +48,7 @@ export async function startStructure(master: Master, revision: number, input: St
         const saved = await structures().updateOne({ _id: campaignId, revision, state: { $ne: "running" } }, { $set: { ...begin(), instance: instance(), ownerId: userId, config, known }, $inc: { revision: 1, generation: 1, round: 1 }, $unset: { failure: 1, redo: 1, claim: 1, until: 1, reviewedAt: 1 } })
         if (!saved.matchedCount) throw structureConflict()
     }
+    await setHouseRules(campaignId, config.houseRules)
     wakeStructure()
     await announce(master, "iniciar", { materials: config.materials.length, idea: config.idea.length > 0, freedom: config.freedom })
 }

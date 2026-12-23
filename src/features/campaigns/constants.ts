@@ -13,6 +13,7 @@ export const CAMPAIGN_EVENTS = {
     materials: 'campaigns.materials.changed',
     structure: 'campaigns.structure.changed',
     chapters: 'campaigns.chapters.changed',
+    sessionPrep: 'campaigns.session-prep.changed',
     tools:'campaigns.tools.changed',
     tokens: 'campaigns.tokens.changed',
     preview: 'campaigns.tokens.preview',

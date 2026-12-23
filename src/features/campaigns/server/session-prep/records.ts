@@ -1,0 +1,82 @@
+import { randomUUID } from "node:crypto"
+import { resolveTarget } from "../../analysis/matching"
+import { nameKey } from "../../journal/aliases"
+import { catalogKindOf, JOURNAL_LIMITS as J, type JournalEntryKind } from "../../journal/constants"
+import { emptyDetails } from "../../journal/details"
+import { journalEntryInputSchema, type JournalEntryInput } from "../../journal/schema"
+import type { PrepContent, PrepRef, RecordsInput } from "../../session-prep/schema"
+import { fieldsOf, fieldValue, type PrepBlock } from "../../session-prep/types"
+import { recordOf, loadRecords } from "../analysis/records"
+import { createEntryIn, entryCreated } from "../journal/entries"
+import type { Master } from "../materials/access"
+import { blockMissing } from "./access"
+import { storePrepBlocks } from "./blocks"
+import { announce } from "./commands"
+import { editScript } from "./edit"
+import { existingEntries } from "./versions"
+
+/** Fichas no diário para o que o roteiro cita (DND-130). Só quando o mestre pede, sempre como "Só mestre" e sem repetir quem já existe. */
+
+interface Wanted {
+    kind: JournalEntryKind
+    name: string
+    ref: PrepRef | null
+    /** Texto e dados que a ficha nova recebe. */
+    fill: Partial<JournalEntryInput>
+}
+const bodyOf = (content: PrepContent) => fieldsOf(content.kind).flatMap(({ key, label }) => (fieldValue(content, key) ? [`**${label}:**${/^[>|#]/.test(fieldValue(content, key)) ? "\n\n" : " "}${fieldValue(content, key)}`] : [])).join("\n\n")
+const encounterDetails = (content: Extract<PrepContent, { kind: "encounter" }>) => ({
+    ...emptyDetails(),
+    participants: [...new Map(content.participants.flatMap(({ ref, count }) => (ref && (ref.type === "entry" || ref.kind === "monster") ? [[ref.id, { kind: ref.type === "entry" ? ("entry" as const) : ("monster" as const), id: ref.id, count }] as const] : []))).values()],
+})
+
+function wantedIn({ content }: PrepBlock, rowId: string | null): Wanted {
+    if (rowId) {
+        const row = content.kind === "encounter" ? content.participants.find((other) => other.id === rowId) : content.kind === "reward" ? content.items.find((other) => other.id === rowId) : undefined
+        if (!row) throw blockMissing()
+        return { kind: content.kind === "encounter" ? "npc" : "item", name: row.name, ref: row.ref, fill: {} }
+    }
+    if (content.kind !== "npc" && content.kind !== "clue" && content.kind !== "encounter") throw blockMissing()
+    return { kind: content.kind, name: content.title, ref: content.ref, fill: { body: bodyOf(content), ...(content.kind === "encounter" ? { details: encounterDetails(content) } : {}) } }
+}
+
+/** A mesma pessoa, criatura ou coisa em todo o roteiro passa a apontar para a ficha. */
+function linkedTo(content: PrepContent, { kind, name, ref }: Wanted, entryId: string): PrepContent {
+    const same = (other: { name: string; ref: PrepRef | null }) => nameKey(other.name) === nameKey(name) && (other.ref?.id ?? null) === (ref?.id ?? null)
+    const entry: PrepRef = { type: "entry", id: entryId }
+    if (content.kind === kind && "ref" in content && same({ name: content.title, ref: content.ref })) return { ...content, ref: entry }
+    if (kind === "npc" && content.kind === "encounter" && content.participants.some(same)) return { ...content, participants: content.participants.map((row) => (same(row) ? { ...row, ref: entry } : row)) }
+    if (kind === "item" && content.kind === "reward" && content.items.some(same)) return { ...content, items: content.items.map((row) => (same(row) ? { ...row, ref: entry } : row)) }
+    return content
+}
+
+export async function createRecords(master: Master, sessionId: string, { items }: RecordsInput) {
+    const { viewer, created } = await editScript(master, sessionId, async ({ viewer, session, blocks }) => {
+        const created: string[] = []
+        let next = [...blocks]
+        for (const { blockId, rowId } of items) {
+            const block = next.find((row) => row.id === blockId && !row.removed)
+            if (!block) throw blockMissing()
+            const wanted = wantedIn(block, rowId)
+            // Outra linha igual, criada um passo antes ou em outra janela.
+            if (wanted.ref?.type === "entry" && (await existingEntries(viewer.campaignId, [wanted.ref.id], session)).size) continue
+            const records = await loadRecords(viewer.campaignId, null, session)
+            const people = wanted.kind === "npc"
+            const known = records.filter((record) => record.kind === wanted.kind || (people && record.kind === "character"))
+            const { target } = resolveTarget({ name: wanted.name, aliases: [], claimed: null }, known.map((record) => ({ id: record.id, names: record.names })))
+            const record = target && target !== "new" ? recordOf(records, target) : undefined
+            let entryId = record?.entry?.id
+            if (!entryId) {
+                const catalog = wanted.ref?.type === "catalog" && catalogKindOf(wanted.kind) === wanted.ref.kind ? { kind: wanted.ref.kind, id: wanted.ref.id } : null
+                const input = journalEntryInputSchema.parse({ kind: record?.kind ?? wanted.kind, title: wanted.name.slice(0, J.title), subject: record?.subject ?? null, catalog, ...wanted.fill })
+                entryId = (await createEntryIn(viewer, session, `session-prep:${randomUUID()}`, input)).id
+                created.push(entryId)
+            }
+            next = next.map((row) => ({ ...row, content: linkedTo(row.content, wanted, entryId) }))
+        }
+        await storePrepBlocks(viewer.campaignId, blocks, next, session)
+        return { viewer, created }
+    })
+    for (const id of created) await entryCreated(viewer, id)
+    await announce(master, sessionId, "criar-fichas", { asked: items.length, created: created.length })
+}

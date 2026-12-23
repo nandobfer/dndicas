@@ -3,7 +3,7 @@
  * responde com `[[N1]]` ou `[[N1|o duque]]`. O servidor confere cada um e só então monta o link real. Módulo puro.
  */
 
-const PREFIXES = { npc: "N", character: "P", location: "L", faction: "F", item: "I", quest: "Q", chapter: "C", arc: "A", milestone: "K", catalog: "G", clue: "V", secret: "Z", encounter: "B", situation: "T", revelation: "R", session: "J" } as const
+const PREFIXES = { npc: "N", character: "P", location: "L", faction: "F", item: "I", quest: "Q", chapter: "C", arc: "A", milestone: "K", catalog: "G", clue: "V", secret: "Z", encounter: "B", situation: "T", revelation: "R", session: "J", scene: "S", block: "X" } as const
 export type RefKind = keyof typeof PREFIXES
 
 export interface RefTarget {
@@ -21,8 +21,8 @@ export interface RefBook {
     rows: { code: string; target: RefTarget }[]
 }
 
-/** Tipos que só a preparação de capítulos usa (DND-129). */
-export const REF_LABELS = { character: "Personagem", catalog: "Catálogo", clue: "Pista", secret: "Segredo", encounter: "Encontro", situation: "Situação", revelation: "Descoberta", session: "Sessão" } as const satisfies Partial<Record<RefKind, string>>
+/** Tipos que só as preparações de capítulos (DND-129) e de sessões (DND-130) usam. */
+export const REF_LABELS = { character: "Personagem", catalog: "Catálogo", clue: "Pista", secret: "Segredo", encounter: "Encontro", situation: "Situação", revelation: "Descoberta", session: "Sessão", scene: "Cena", block: "Trecho" } as const satisfies Partial<Record<RefKind, string>>
 
 export function refBook(targets: readonly RefTarget[]): RefBook {
     const byCode = new Map<string, RefTarget>()

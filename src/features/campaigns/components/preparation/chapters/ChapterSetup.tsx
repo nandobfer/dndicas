@@ -1,34 +1,26 @@
 "use client"
 
 import { useEffect, useId, useState } from "react"
-import { AlertTriangle, Loader2, Plus, Sparkles, X } from "lucide-react"
+import { AlertTriangle, Loader2, Sparkles } from "lucide-react"
 import { GlassModal, GlassModalContent, GlassModalDescription, GlassModalFooter, GlassModalHeader, GlassModalTitle } from "@/components/ui/glass-modal"
 import { Button } from "@/components/ui/opex/button"
-import { Input } from "@/components/ui/opex/input"
 import { Label } from "@/components/ui/opex/label"
 import { OptionTabs } from "@/components/ui/opex/option-tabs"
 import { Textarea } from "@/components/ui/opex/textarea"
-import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/core/ui/select"
 import { CHAPTER_LIMITS as L } from "../../../chapters/constants"
-import type { ChapterEstimateDto, ChaptersDto, ScopeDto } from "../../../chapters/dto"
+import type { ChaptersDto } from "../../../chapters/dto"
 import { chapterStartSchema, type ChapterStartInput, type ScopeInput } from "../../../chapters/schema"
 import type { PlanPacing } from "../../../chapters/types"
 import { useChaptersEstimate, type ChapterActions } from "../../../hooks/useCampaignChapters"
-import { useMaterials } from "../../../hooks/useCampaignMaterials"
 import { STRUCTURE_FREEDOM_LABELS, STRUCTURE_FREEDOMS, type StructureFreedom } from "../../../structure/constants"
 import { costText, plural } from "../materials/materials-ui"
 import { useTimeline, useTimelineChapters } from "../timeline/timeline-context"
 import { PacingFields } from "./PacingFields"
+import { FREEDOM_HINTS, SourceRow } from "./SourceRow"
 
-const FREEDOM_HINTS: Record<StructureFreedom, string> = {
-    faithful: "Só usa o que está no trecho das fontes e no seu plano. O que faltar fica em branco.",
-    balanced: "Segue as fontes e completa as lacunas. O que a IA inventar vem marcado.",
-    free: "Usa as fontes como inspiração e inventa à vontade. Tudo o que for novo vem marcado.",
-}
+const SOURCE_TEXTS = { none: "Este capítulo não cita nenhum material: a IA parte do seu plano e da orientação.", reset: "Usar o que o capítulo cita" }
 /** Espera o mestre parar de mexer antes de recalcular. */
 const SETTLE_MS = 400
-
-const pagesText = ({ from, to }: Pick<ScopeDto, "from" | "to">) => (from === to ? `página ${from}` : `páginas ${from} a ${to}`)
 
 /** O que preparar e como (DND-129). Um capítulo ou vários: cada um tem a sua preparação e as suas fontes. */
 export function ChapterSetup({ campaignId, ids, chapters, actions, freedom: initial = "balanced", guidance: before = "", onStarted, onClose }: { campaignId: string; ids: readonly string[]; chapters: ChaptersDto; actions: ChapterActions; freedom?: StructureFreedom; guidance?: string; onStarted: (ids: readonly string[]) => void; onClose: () => void }) {
@@ -86,8 +78,9 @@ export function ChapterSetup({ campaignId, ids, chapters, actions, freedom: init
                         <h3 className="text-sm font-medium text-white">Trecho das fontes</h3>
                         <ul className="space-y-2">
                             {alive.map((id) => (
-                                <ChapterRow
+                                <SourceRow
                                     key={id}
+                                    texts={SOURCE_TEXTS}
                                     campaignId={campaignId}
                                     title={tree.byId.get(id)!.title}
                                     estimate={estimate.data?.chapters.find((row) => row.id === id)}
@@ -141,92 +134,5 @@ export function ChapterSetup({ campaignId, ids, chapters, actions, freedom: init
                 </GlassModalFooter>
             </GlassModalContent>
         </GlassModal>
-    )
-}
-
-function ChapterRow({ campaignId, title, estimate, scopes, onScopes, onRemove }: { campaignId: string; title: string; estimate: ChapterEstimateDto["chapters"][number] | undefined; scopes: readonly ScopeInput[] | null; onScopes: (scopes: readonly ScopeInput[] | null) => void; onRemove?: () => void }) {
-    const shown = estimate?.scopes ?? []
-    return (
-        <li className="space-y-2 rounded-xl border border-white/10 p-3 text-sm">
-            <div className="flex items-start gap-2">
-                <p className="min-w-0 flex-1 break-words font-medium text-white">{title}</p>
-                {estimate && estimate.usd !== null && <span className="shrink-0 text-xs text-white/50">{costText(estimate.usd)}</span>}
-                {onRemove && (
-                    <Button size="icon" variant="ghost" className="-my-1 size-8 pointer-coarse:size-10" aria-label={`Tirar “${title}”`} onClick={onRemove}>
-                        <X aria-hidden />
-                    </Button>
-                )}
-            </div>
-            {estimate?.warning && (
-                <p className="flex items-start gap-1.5 text-xs text-amber-200">
-                    <AlertTriangle className="mt-px size-3.5 shrink-0" aria-hidden /> {estimate.warning}
-                </p>
-            )}
-            {scopes ? (
-                <ScopeFields campaignId={campaignId} title={title} scopes={scopes} onChange={onScopes} onReset={() => onScopes(null)} />
-            ) : (
-                <div className="flex flex-wrap items-center gap-2 text-xs text-white/70">
-                    <span className="min-w-0 flex-1">{!estimate ? "Procurando o trecho…" : shown.length ? shown.map((row) => `${row.title}, ${pagesText(row)}`).join(" · ") : "Este capítulo não cita nenhum material: a IA parte do seu plano e da orientação."}</span>
-                    {estimate && (
-                        <Button size="sm" variant="ghost" aria-label={`Corrigir o trecho de “${title}”`} onClick={() => onScopes(shown.map(({ materialId, from, to }) => ({ materialId, from, to })))}>
-                            Corrigir
-                        </Button>
-                    )}
-                </div>
-            )}
-        </li>
-    )
-}
-
-function ScopeFields({ campaignId, title, scopes, onChange, onReset }: { campaignId: string; title: string; scopes: readonly ScopeInput[]; onChange: (scopes: readonly ScopeInput[]) => void; onReset: () => void }) {
-    const library = useMaterials(campaignId, true)
-    const readable = (library.data?.items ?? []).filter(({ current }) => current.counts.done > 0)
-    const put = (at: number, change: Partial<ScopeInput>) => onChange(scopes.map((row, i) => (i === at ? { ...row, ...change } : row)))
-    const page = (value: string) => Math.max(1, Math.trunc(Number(value)) || 1)
-    return (
-        <div className="space-y-2">
-            {scopes.map((row, i) => (
-                <div key={i} role="group" aria-label={`Trecho ${i + 1} de “${title}”`} className="flex flex-wrap items-center gap-2 text-xs text-white/60">
-                    <div className="min-w-40 flex-1">
-                        <Select value={row.materialId} onValueChange={(materialId) => put(i, { materialId, from: 1, to: Math.min(L.pages, readable.find((item) => item.id === materialId)?.current.counts.total ?? 1) || 1 })}>
-                            <SelectTrigger aria-label="Material">
-                                <SelectValue placeholder="Escolha um material" />
-                            </SelectTrigger>
-                            <SelectContent>
-                                {readable.map((item) => (
-                                    <SelectItem key={item.id} value={item.id}>
-                                        {item.title}
-                                    </SelectItem>
-                                ))}
-                            </SelectContent>
-                        </Select>
-                    </div>
-                    <label className="flex items-center gap-1.5">
-                        da página <Input type="number" inputMode="numeric" min={1} className="h-9 w-20" aria-label="Primeira página" value={row.from} onChange={(event) => put(i, { from: page(event.target.value) })} />
-                    </label>
-                    <label className="flex items-center gap-1.5">
-                        à <Input type="number" inputMode="numeric" min={1} className="h-9 w-20" aria-label="Última página" value={row.to} onChange={(event) => put(i, { to: page(event.target.value) })} />
-                    </label>
-                    <Button size="icon" variant="ghost" className="size-8 pointer-coarse:size-10" aria-label={`Tirar o trecho ${i + 1}`} onClick={() => onChange(scopes.filter((_, at) => at !== i))}>
-                        <X aria-hidden />
-                    </Button>
-                </div>
-            ))}
-            {scopes.some((row) => row.from > row.to || row.to - row.from >= L.pages) && (
-                <p role="alert" className="text-xs text-amber-200">
-                    Cada trecho vai da primeira à última página e tem até {L.pages} páginas.
-                </p>
-            )}
-            <div className="flex flex-wrap gap-2">
-                {scopes.length < L.scopes && readable.length > 0 && (
-                    <Button size="sm" variant="outline" onClick={() => onChange([...scopes, { materialId: readable[0]!.id, from: 1, to: Math.max(1, Math.min(L.pages, readable[0]!.current.counts.total)) }])}>
-                        <Plus aria-hidden /> Trecho
-                    </Button>
-                )}
-                <Button size="sm" variant="ghost" onClick={onReset}>
-                    Usar o que o capítulo cita
-                </Button>
-            </div>
-        </div>
     )
 }

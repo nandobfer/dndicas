@@ -1,7 +1,7 @@
 "use client"
 import { useId, useLayoutEffect, useRef, useState, lazy, Suspense } from "react"
 import { MotionConfig } from "framer-motion"
-import { Compass, FileStack, Globe2, Layers, Route, Users, Shield, Sparkles, Map as MapIcon } from "lucide-react"
+import { ClipboardList, Compass, FileStack, Globe2, Layers, Route, Users, Shield, Sparkles, Map as MapIcon } from "lucide-react"
 import { CampaignMaps } from "../maps/CampaignMaps"
 import { IntegrationTabs } from "@/features/integrations/components/tabs/IntegrationTabs"
 import type { Campaign } from "../../types"
@@ -19,6 +19,7 @@ import { WorldView } from "./world/WorldView"
 import { TimelineSkeleton } from "./timeline/TimelineSkeleton"
 import { MaterialsSkeleton } from "./materials/MaterialsSkeletons"
 import { StructureSkeleton } from "./structure/StructureSkeletons"
+import { SessionsSkeleton } from "./sessions/SessionsSkeleton"
 
 const Scenes = lazy(() => import("../scenes/CampaignScenes").then((m) => ({ default: m.CampaignScenes })))
 
@@ -28,9 +29,12 @@ const Materials = lazy(() => import("./materials/MaterialsView").then((m) => ({ 
 
 const Structure = lazy(() => import("./structure/StructureView").then((m) => ({ default: m.StructureView })))
 
+const Sessions = lazy(() => import("./sessions/SessionsView").then((m) => ({ default: m.SessionsView })))
+
 const AREA_TABS: Record<PreparationArea, PreparationTab> = {
     "visao-geral": "overview",
     "linha-do-tempo": "timeline",
+    sessoes: "sessions",
     mundo: "world",
     materiais: "materials",
     estruturar: "structure",
@@ -47,7 +51,7 @@ const TAB_AREAS = Object.fromEntries(Object.entries(AREA_TABS).map(([area, tab])
  * filtros, página, prévia e janelas abertas. O `IntegrationTabs` é só a barra: o painel dele recria o conteúdo a cada
  * troca, por isso fica vazio e oculto, e o conteúdo mora nos `PreparationPanel`.
  *
- * Com `navigation` (página e janela da mesa, só para o mestre) ela vira a central: ganha "Visão geral", "Linha do tempo", "Mundo", "Materiais" e "Estruturar", e a posição
+ * Com `navigation` (página e janela da mesa, só para o mestre) ela vira a central: ganha "Visão geral", "Linha do tempo", "Sessões", "Mundo", "Materiais" e "Estruturar", e a posição
  * vem de fora. Sem ela (lobby e combate), continua com as abas de sempre e estado próprio.
  */
 export function CampaignPreparation({
@@ -98,6 +102,7 @@ export function CampaignPreparation({
                                 ? [
                                       { id: "overview" as const, label: "Visão geral", icon: Compass },
                                       { id: "timeline" as const, label: "Linha do tempo", icon: Route },
+                                      { id: "sessions" as const, label: "Sessões", icon: ClipboardList },
                                       { id: "world" as const, label: "Mundo", icon: Globe2 },
                                       { id: "materials" as const, label: "Materiais", icon: FileStack },
                                       { id: "structure" as const, label: "Estruturar", icon: Sparkles },
@@ -128,6 +133,13 @@ export function CampaignPreparation({
                     <PreparationPanel scope={scope} id="timeline" active={tab === "timeline"}>
                         <Suspense fallback={<TimelineSkeleton />}>
                             <Timeline campaign={campaign} navigation={central} active={tab === "timeline"} />
+                        </Suspense>
+                    </PreparationPanel>
+                )}
+                {central && mounted("sessions") && (
+                    <PreparationPanel scope={scope} id="sessions" active={tab === "sessions"}>
+                        <Suspense fallback={<SessionsSkeleton />}>
+                            <Sessions campaign={campaign} navigation={central} active={tab === "sessions"} />
                         </Suspense>
                     </PreparationPanel>
                 )}

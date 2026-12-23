@@ -335,7 +335,7 @@ export function absorbCommands(content: PlanContent, first: PlanNode, second: Pl
                 session: a || b ? { minutes, size: minutes ? sizeOf(minutes) : resized(bigger, 1), covers } : null,
             },
         },
-        { type: "remove", id: second.id },
+        { type: "remove", id: second.id, into: first.id },
     ]
 }
 

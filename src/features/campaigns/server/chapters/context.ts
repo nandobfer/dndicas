@@ -30,11 +30,11 @@ const SIZE = { happened: 14_000, plan: 14_000, master: 14_000, story: 10_000 }
 const RECORDS = 60
 export const CHAPTER_RECORDS: ReadonlySet<string> = new Set(["npc", "character", "faction", "location", "item", "quest", "clue", "secret", "encounter"])
 
-const clean = (text: string) => withoutJournalLinks(text).replace(/\s+/g, " ").trim()
-const cut = (text: string, max: number) => (text.length > max ? `${text.slice(0, max).trimEnd()}…` : text)
-const rows = (list: (string | false | null | undefined)[]) => list.filter(Boolean).join("\n")
+export const clean = (text: string) => withoutJournalLinks(text).replace(/\s+/g, " ").trim()
+export const cut = (text: string, max: number) => (text.length > max ? `${text.slice(0, max).trimEnd()}…` : text)
+export const rows = (list: (string | false | null | undefined)[]) => list.filter(Boolean).join("\n")
 /** Linhas inteiras até o limite. `last`: guarda as do fim, que são as mais recentes. */
-function fitRows(list: readonly string[], max: number, last = false) {
+export function fitRows(list: readonly string[], max: number, last = false) {
     let left = max
     const kept: string[] = []
     for (const row of last ? [...list].reverse() : list) {
@@ -46,7 +46,7 @@ function fitRows(list: readonly string[], max: number, last = false) {
 }
 
 const STATE_LABELS: Record<keyof JournalStateFields, string> = { scene: "Cena", location: "Onde", situation: "Situação", pendingDecision: "Decisão em aberto" }
-const stateText = (state: JournalStateFields | null | undefined) => rows((Object.keys(STATE_LABELS) as (keyof JournalStateFields)[]).map((key) => state?.[key]?.trim() && `${STATE_LABELS[key]}: ${clean(state[key])}`))
+export const stateText = (state: JournalStateFields | null | undefined) => rows((Object.keys(STATE_LABELS) as (keyof JournalStateFields)[]).map((key) => state?.[key]?.trim() && `${STATE_LABELS[key]}: ${clean(state[key])}`))
 
 export async function partyOf(campaignId: string): Promise<{ name: string; className: string; level: number }[]> {
     const docs = await Characters.find({ campaignId, active: true }).select("sheet.name sheet.class sheet.level").sort({ _id: 1 }).lean()
@@ -59,7 +59,7 @@ const partLine = (part: StoredPart) => {
     const texts = [content.segments, content.ways, content.conditions, content.choices, content.consequences].flat().map((row) => clean(row.text))
     return `${part.section ? PLAN_SECTION_LABELS[part.section] : CHAPTER_PART_LABELS[part.kind]} — ${content.title}: ${cut(texts.join(" "), 900)}`
 }
-const nodeLine = (node: PlanNode, max = 600) => `${PLAN_KIND_LABELS[node.kind]} — ${node.title}${node.summary ? `: ${cut(clean(node.summary), max)}` : ""}`
+export const nodeLine = (node: PlanNode, max = 600) => `${PLAN_KIND_LABELS[node.kind]} — ${node.title}${node.summary ? `: ${cut(clean(node.summary), max)}` : ""}`
 
 export async function buildContext(doc: ChapterPrepDoc, settings: CampaignStructurerSettings): Promise<{ context: ChapterContext; known: ChapterPrepDoc["known"] }> {
     const { campaignId, _id: chapterId } = doc
@@ -128,6 +128,6 @@ export async function buildContext(doc: ChapterPrepDoc, settings: CampaignStruct
             entryId: part.applied?.entryId ?? null,
             out: part.status === "rejected" || held.has(part.id) || places.get(part.id) === "removed",
         })),
-        context: { ...context, sources: await freezeSources(doc, settings, context) },
+        context: { ...context, sources: await freezeSources(doc, settings, [context.chapter.title, ...context.records.map((record) => record.title)]) },
     }
 }
