@@ -19,7 +19,7 @@ const rim = 0.1
 const hold = (near: number, edge: number, limit: number) => Math.min(edge, 1, Math.max(0, near / (limit * 0.25) - 3))
 
 /**
- * Fatores RGBA (0 a 255) que multiplicam um recorte do mapa do mestre. Usa a mesma mistura do jogador (`cropRaw`):
+ * Fatores RGBA (0 a 255) que multiplicam um recorte do mapa do mestre. Usa a mesma mistura do jogador (`maskRaw`):
  * cor média ponderada × maior potência, sem clarear luzes fracas. O piso vale fora das luzes e entra só na orla,
  * onde a queda da luz fica abaixo dele ou o raio termina: sem isso, haveria um anel mais escuro que o mapa em volta.
  */

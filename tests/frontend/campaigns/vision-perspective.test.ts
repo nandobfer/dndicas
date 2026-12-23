@@ -129,13 +129,13 @@ it.each(["confirmar", "cancelar", "revogar", "trocar"])("observador durante a de
         decoding.resolve()
         await new Promise((resolve) => setTimeout(resolve))
         if (action === "confirmar") {
+            await vi.waitFor(() => expect(x()).toBe(105))
             expect(projected(board.items, session.frames())[0].position.x).toBe(99)
-            expect(x()).toBe(105)
             session.renderedTokens(2)
         }
+        await vi.waitFor(() => expect(x()).toBe(revoked ? undefined : action === "trocar" ? 35 : 105))
         expect(session.frames()).toHaveLength(0)
         expect(session.terrainPreview).toBeUndefined()
-        expect(x()).toBe(revoked ? undefined : action === "trocar" ? 35 : 105)
     } finally {
         decode.mockRestore()
         session.disconnect()

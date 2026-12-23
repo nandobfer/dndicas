@@ -23,7 +23,7 @@ type Job = { id: string; key: string; rect: Rect; near: LightSource[] }
 /** Trecho do mapa coberto pelo Canvas de luz, em blocos inteiros. Cada pixel do Canvas vale `scale` pixels do mapa. */
 type Region = { rect: Rect; scale: number }
 
-/** Luz do mestre: calculada por blocos do mapa e aplicada de uma vez com `multiply`, como no recorte do jogador (`cropRaw`). */
+/** Luz do mestre: calculada por blocos do mapa e aplicada de uma vez com `multiply`, como na máscara do jogador (`shade`). */
 function masterLight(control: Control, graph: Graph, grid: Grid, width: number, height: number, items: () => View[]) {
     const ambient = graph.ambient ?? daylight,
         floor = masterFloor(ambient),

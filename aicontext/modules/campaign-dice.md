@@ -43,7 +43,7 @@ O nome gravado em `author.name` sai de `resolveActing` (`server/acting.ts`), nun
 - mestre sem token, com vários tokens ou com token não público (oculto, camada do mestre, pseudo-token): `mestre`, em minúsculas;
 - mestre com token público: nome do token;
 - jogador com NPC público delegado com `permissions.move` (mesmo travado): nome do NPC;
-- demais casos do jogador: o token do próprio personagem na cena ativa, senão o personagem ativo mais antigo (`sheet.name`), senão o nome da conta;
+- demais casos do jogador: o token do próprio personagem no [andar](campaign-floors.md) em que ele está, senão o personagem ativo mais antigo (`sheet.name`), senão o nome da conta;
 - rolagem de ficha (`sheet-roll`): o nome da criatura da própria rolagem.
 
 A visão dinâmica não filtra o nome: só o token público dá nome, e todos veem o mesmo. `memberId`, cor e auditoria continuam pelo vínculo; a auditoria registra `as` e o nome. Rolagens antigas mantêm o nome da conta.

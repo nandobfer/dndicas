@@ -2,6 +2,8 @@
 
 `combat-dto` filtra representações e iniciativa pela [visão do membro](campaign-vision.md). Permissões de leitura de ficha continuam independentes.
 
+A luta é da mesa inteira, mesmo com vários [andares](campaign-floors.md): trocar de andar não mexe em iniciativa, PV nem condições. Só o mestre recebe `floor`, o nome do andar de quem está em outro mapa.
+
 Em uma cena publicada, **Fichas** abre as instâncias autorizadas. **Combate** acompanha a montagem e a rodada. O mestre pode adicionar, remover, ordenar por iniciativa ou arrastar e usar as setas. A vez é informativa. As regras vivem em `src/features/campaigns/combat/`.
 
 ## Estado e escrita

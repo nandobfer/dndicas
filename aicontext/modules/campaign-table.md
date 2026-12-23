@@ -6,7 +6,9 @@ Na preparação, [Battlemaps](campaign-battlemaps.md) parte das barreiras privad
 
 O [som da mesa](campaign-sound.md) também vive em `CampaignTable`, fora da cena: fechar a janela ou trocar de cena não o interrompe.
 
-Desde a DND-96 a imagem publicada para jogadores é recortada pelo servidor. Consulte [visão](campaign-vision.md) antes de alterar a entrega do mapa, os caches e o Canvas.
+Desde a DND-107 o arquivo do mapa vai inteiro a todos os participantes, e o navegador aplica a luz. Consulte [visão](campaign-vision.md) antes de alterar a entrega do mapa, os caches e o Canvas.
+
+Uma mesa pode ter vários [andares](campaign-floors.md) publicados ao mesmo tempo. `activeScene` é só o andar inicial: use `requireFloor` para saber de qual cena é um pedido, e inclua a cena nas chaves de cache do cliente.
 
 Desde a DND-97, `commitTable` também registra a [exploração](campaign-exploration.md) após alterações espaciais, dentro da transação. A ação `exploration` tem recuperação por UUID e fica fora da pilha reversível.
 
@@ -57,7 +59,7 @@ Se as revisões divergirem, `active` traz nome da cena, nome e versão do mapa e
 
 Envie UUID em `X-Operation`, revisão do item em `If-Match` e `X-Table-Version` na ativação e exclusão. `X-Revision` retorna a revisão da cena. Conflito 409 exige revisão humana do rascunho. `campaign_scene_operations` registra a combinação campanha/operação e o resultado, inclusive de exclusão. A transação escreve `campaign.revision` para serializar com as demais mutações. Auditoria e notificações acontecem após a confirmação.
 
-`campaign_scenes` guarda as preparações. A mesa lê a cópia em `campaign.table.activeScene`, com `version` crescente; campo ausente equivale à mesa vazia v0. `GET /table` expõe por lista permitida o nome, id da cena, grade, dimensões, URL e `imageRevision` (versão pública da última troca de imagem ou cena). `GET /table/image/:version` verifica a versão atual e o vínculo antes e depois de abrir o objeto. Não repasse IDs da biblioteca, chaves de storage ou dados de preparação a jogadores.
+`campaign_scenes` guarda as preparações. A mesa lê a cópia em `campaign.table` (`activeScene` e, num lugar com vários andares, `floors[]`), com `version` crescente; campo ausente equivale à mesa vazia v0. `GET /table` expõe por lista permitida o nome, id da cena, grade, dimensões, URL e `imageRevision` (versão pública da última troca de imagem ou cena). `GET /table/image/:version` e `GET /table/video/:version` verificam a versão atual, o andar e o vínculo antes e depois de abrir o objeto. A resposta fica no cache privado do navegador, que confere o acesso a cada uso (`ETag`, 304). Não repasse IDs da biblioteca, chaves de storage ou dados de preparação a jogadores.
 
 ## Sincronização e presença
 

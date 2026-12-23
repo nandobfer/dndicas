@@ -24,7 +24,8 @@
 - [Pedidos de teste](modules/campaign-checks.md): o mestre pede perícia, atributo ou salvaguarda aos jogadores na mesa.
 - [Ferramentas da mesa de campanhas humanas](modules/campaign-tools.md): gestos, medições, desenhos e foco da câmera.
 - [Paredes e portas por cena](modules/campaign-barriers.md): edição privada e publicada, colisão contínua, trajetória de grupos e sigilo.
-- [Iluminação e visão](modules/campaign-vision.md): percepção, fontes privadas, recorte do mapa e entrega por conexão.
+- [Iluminação e visão](modules/campaign-vision.md): percepção, fontes privadas, máscara de luz e entrega por conexão.
+- [Andares e passagens](modules/campaign-floors.md): lugares com vários andares, travessia de tokens, pedidos ao mestre e salas por andar (DND-107).
 - [Névoa e exploração](modules/campaign-exploration.md): memória por perspectiva, ferramentas do mestre e fragmentos protegidos.
 
 Esta pasta contém documentação estruturada para desenvolvimento assistido por inteligência artificial no Dungeons & Dicas.
@@ -127,7 +128,7 @@ Arquivos:
 - **[maddox.md](./modules/maddox.md)**: Agente Maddox e a fundação das Campanhas Maddox (modelos, configuração, roteiros de entrevista, sessões do OpenCode)
 - **[campaigns.md](./modules/campaigns.md)**: campanhas com mestre humano, lobby, participantes, cores, convites e presença versionada (`/campanhas`).
 - **[campaign-media.md](./modules/campaign-media.md)**: biblioteca privada, retratos, geração, cotas, concessões e apresentações dirigidas.
-- **[campaign-maps.md](./modules/campaign-maps.md)**: biblioteca privada, versões, Canvas 2D e calibração da grade.
+- **[campaign-maps.md](./modules/campaign-maps.md)**: biblioteca privada, versões, mapas em vídeo, Canvas 2D e calibração da grade.
 - **[campaign-battlemaps.md](./modules/campaign-battlemaps.md)**: planta, arte, detecção, revisão, cotas e aplicação à preparação privada.
 - **[campaign-table.md](./modules/campaign-table.md)**: cenas privadas, publicação, mesa, presença e extensões do Canvas.
 - **[campaign-tokens.md](./modules/campaign-tokens.md)**: tokens, camadas, permissões de movimento, gestos, arquivos e histórico da mesa.
