@@ -410,11 +410,10 @@ html[data-table-compact] [data-table-panel-of=tools] > button {
 }
 html[data-table-compact] [data-table-panel-of=tools] > button::after { content: attr(aria-label); font-size: .625rem; line-height: 1.1; }
 html[data-table-compact] [data-table-panel-of=tools] > button::before { display: none; }
-/* Painéis fixos das ferramentas do mestre (luz e névoa). */
-[data-table-tool-panel] { padding-bottom: calc(1rem + var(--keyboard, 0px)); }
+/* Painéis das ferramentas do mestre (luz e névoa): presos ao mapa, acima da faixa de modo e do teclado. */
 html[data-table-compact] [data-table-tool-panel] {
-  top: auto; right: calc(var(--safe-right) + .5rem); left: calc(var(--table-aside) + .5rem); width: auto;
-  bottom: calc(var(--table-below) + var(--table-mode) + .5rem); max-height: 45dvh;
+  top: auto; right: .5rem; left: .5rem; width: auto;
+  bottom: calc(max(0px, var(--keyboard, 0px) - var(--table-below)) + var(--table-mode) + .5rem); max-height: 45dvh;
 }
 html[data-table-compact] .safe-window-layer { left: var(--table-aside); bottom: max(var(--table-below), var(--keyboard, 0px)); }
 html[data-table-compact] .safe-window-layer > button { margin-bottom: var(--table-mode); }
@@ -432,6 +431,12 @@ html[data-table-compact] .safe-floating { right: calc(.5rem + var(--safe-right))
 html[data-table-compact]:is([data-table-panel], [data-table-keyboard]) .safe-floating { display: none; }
 html[data-table-large] [data-table-annotation] {
   position: fixed; bottom: max(var(--keyboard, 0px) + .5rem, var(--table-below, var(--safe-bottom)) + var(--table-mode, 0px) + .5rem);
+}
+/* Movimento reduzido: as animações do Motion já param no componente; aqui param as de CSS. */
+@media (prefers-reduced-motion: reduce) {
+  :is([data-glass-window], [data-table-tool-panel], [data-table-panel-of]) :is(*, ::before, ::after) {
+    animation-duration: 1ms !important; animation-iteration-count: 1 !important; transition-duration: 1ms !important;
+  }
 }
 /* Alvos de 44 px. Marcadores de lista e caixas ficam do tamanho normal, com o rótulo inteiro como alvo. */
 html[data-table-large] :is([data-campaign-table], [data-touch-targets], [data-table-tool-panel]) button:not([role=checkbox], [role=switch], [role=slider], [data-small-target]),

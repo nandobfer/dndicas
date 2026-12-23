@@ -111,6 +111,9 @@ function Session({
         [preview, show] = useState<string>(),
         [confirm, ask] = useState<Command>(),
         [mini, minimize] = useState(false),
+        // Raiz do palco: recebe `--toolbar-space` da barra, então é onde os painéis dela abrem.
+        [panels, hostPanels] = useState<HTMLDivElement | null>(null),
+        [lighting, light] = useState<"vision" | "fog">(),
         [drawingConfirm, setDrawingConfirm] = useState<
             { kind: "delete"; item: Drawing } | { kind: "clear-own"; revision: number } | { kind: "clear-all"; revision: number } | null
         >(null),
@@ -409,13 +412,18 @@ function Session({
               : selected.length > 1
                 ? `${selected.length} selecionados`
                 : t?.name
+    const showLighting = (which: "vision" | "fog") => (open: boolean) =>
+        light((now) => (open ? which : now === which ? undefined : now))
     const wallButton = owner && data?.barriers?.graph && (
         <>
-            {room && control && !editingWalls && <FogTools key={tools.mode} room={room} control={control} map={map} board={data} onDraft={tools.setTouchDraft} />}
+            {room && control && !editingWalls && <FogTools key={tools.mode} host={panels} open={lighting === "fog"} show={showLighting("fog")} room={room} control={control} map={map} board={data} onDraft={tools.setTouchDraft} />}
             <VisionTools
+                host={panels}
+                open={lighting === "vision"}
+                show={showLighting("vision")}
                 board={data}
                 campaign={campaign}
-                save={(ambient) => barriers.mutate({ action: "ambient", stamp: data.barriers!.stamp, ambient })}
+                save={(ambient) => barriers.mutateAsync({ action: "ambient", stamp: data.barriers!.stamp, ambient })}
                 inspect={(id) => {
                     select([id])
                     open("inspect")
@@ -475,9 +483,11 @@ function Session({
         notices.push(error ? "Tokens indisponíveis. Reconectando…" : "Sincronização lenta. Aguardando atualização.")
     return (
         <div
+            ref={hostPanels}
             className="relative flex min-h-48 min-w-0 flex-1"
             onClick={(e) => {
-                if (!draft && e.target instanceof Element && e.target.closest('section[aria-label^="Opções"] button')) table.focus()
+                // Só com mouse ou toque (`detail` conta os cliques): pelo teclado, o foco continua no painel.
+                if (!draft && e.detail && e.target instanceof Element && e.target.closest("[data-returns-focus] button")) table.focus()
             }}
             onDragOver={(e) => {
                 if (owner) e.preventDefault()
@@ -662,6 +672,7 @@ function Session({
                             memberId={campaign.me.id}
                             owner={owner}
                             disabled={blocked || moving}
+                            unit={map.grid.unit}
                             onSelect={tools.setSelectedDrawingId}
                             onEdit={(item: Drawing, shape: Shape) =>
                                 drawings.commit({

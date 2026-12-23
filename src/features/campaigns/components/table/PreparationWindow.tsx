@@ -1,11 +1,22 @@
 import { createContext, useContext, useEffect, useRef, useState, type ReactNode, type RefObject } from "react"
 import { createPortal } from "react-dom"
+import { useIsPresent } from "framer-motion"
 import { GlassWindow } from "@/components/ui/glass-window"
 import { Button } from "@/components/ui/opex/button"
 import { useCompactWindows } from "../../hooks/useTableShell"
 import { reveal, soundFront, useCoverable, useCovered, useWindowLayer } from "./window-layer"
 
+// Constantes de módulo: o `GlassWindow` reposiciona a janela quando a referência da posição muda.
 const positions = { editor: { x: 72, y: 0 }, preparation: { x: 8, y: 0 } }
+const sizes = {
+    wide: { width: "min(1440px,94vw)", min: 360 },
+    editor: { width: "min(820px,88vw)", min: 360 },
+    preparation: { width: "min(720px,90vw)", min: 360 },
+    /** Janelas de comando da mesa: estreitas, para o centro do mapa ficar livre. */
+    panel: { width: "min(440px,92vw)", min: 320 },
+    library: { width: "min(640px,92vw)", min: 320 },
+    sound: { width: "min(460px,92vw)", min: 320 },
+}
 type CloseGuard = (close: () => void) => void
 export const PreparationCloseGuard = createContext<RefObject<CloseGuard | null> | null>(null)
 export const PreparationVisible = createContext(true)
@@ -17,6 +28,7 @@ export function PreparationWindow({
     editor = false,
     wide = false,
     compact = false,
+    size = wide ? "wide" : compact ? "sound" : editor ? "editor" : "preparation",
     hidden = false,
     attention = 0,
 }: {
@@ -27,6 +39,7 @@ export function PreparationWindow({
     wide?: boolean
     /** Janela auxiliar estreita, no canto, para deixar o centro do mapa livre. */
     compact?: boolean
+    size?: keyof typeof sizes
     hidden?: boolean
     /** Muda quando alguém pede a janela de novo: ela volta à frente e, minimizada, reabre com tudo o que estava aberto. */
     attention?: number
@@ -37,7 +50,9 @@ export function PreparationWindow({
         answer(attention)
         minimize(false)
     }
-    const present = useContext(PreparationVisible) && !hidden,
+    // Dentro de `AnimatePresence`, a janela ainda está na tela enquanto sai: já não recebe foco nem ponteiro e libera a camada.
+    const leaving = !useIsPresent()
+    const present = useContext(PreparationVisible) && !hidden && !leaving,
         visible = present && !mini
     const guard = useRef<CloseGuard | null>(null)
     const root = useRef<HTMLDivElement>(null)
@@ -59,10 +74,18 @@ export function PreparationWindow({
             soundFront.set(false)
         }
     }, [visible, compact, attention])
+    // Quem fecha a janela de dentro dela volta ao controle que a abriu, em vez de perder o foco para a página.
+    const opener = useRef<Element | null>(null)
+    useEffect(() => {
+        opener.current ??= document.activeElement
+        const el = root.current
+        if (leaving && el?.contains(document.activeElement) && opener.current instanceof HTMLElement)
+            opener.current.focus({ preventScroll: true })
+    }, [leaving])
     useCoverable(root, title, present && !compact, mini, () => minimize(false))
     return createPortal(
         <>
-            <div ref={root} data-touch-targets hidden={hidden || mini} className={`safe-window-layer pointer-events-none fixed inset-0 ${layer}`}>
+            <div ref={root} inert={leaving} data-touch-targets hidden={hidden || mini} className={`safe-window-layer pointer-events-none fixed inset-0 ${layer}`}>
                 <GlassWindow
                     docked={docked}
                     id={wide ? "battlemap-editor" : compact ? "sound" : editor ? "scene-editor" : "preparation"}
@@ -72,11 +95,8 @@ export function PreparationWindow({
                     onFocus={() => {}}
                     zIndex={1}
                     initialPosition={editor ? positions.editor : positions.preparation}
-                    initialSize={{
-                        width: wide ? "min(1440px,94vw)" : compact ? "min(460px,92vw)" : editor ? "min(820px,88vw)" : "min(720px,90vw)",
-                        height: wide ? "90dvh" : "min(780px, calc(100dvh - 6rem))",
-                    }}
-                    minSize={{ width: compact ? 320 : 360, height: 300 }}
+                    initialSize={{ width: sizes[size].width, height: wide ? "90dvh" : "min(780px, calc(100dvh - 6rem))" }}
+                    minSize={{ width: sizes[size].min, height: 300 }}
                 >
                     <PreparationVisible.Provider value={visible}>
                         <PreparationCloseGuard.Provider value={guard}>
@@ -100,7 +120,7 @@ export function PreparationWindow({
                 </GlassWindow>
             </div>
             {/* A preparação pode encobrir até o botão do cabeçalho: o do som fica sempre por cima. */}
-            {(mini || (compact && behind)) && (
+            {!leaving && (mini || (compact && behind)) && (
                 <div hidden={hidden} className={`safe-window-layer pointer-events-none fixed inset-0 ${compact ? "z-[49]" : "z-[48]"}`}>
                     <Button
                         className={`pointer-events-auto absolute left-3 max-w-[85vw] truncate ${compact ? "bottom-28" : editor ? "bottom-16" : "bottom-4"}`}

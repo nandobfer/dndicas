@@ -4,12 +4,26 @@ import type { LucideIcon } from "lucide-react"
 import { Switch } from "@/components/ui/opex/switch"
 
 /** Linha com rótulo e interruptor; `hint` explica o estado ou o efeito. */
-export function SwitchRow({ label, hint, value, set }: { label: string; hint?: string; value: boolean; set: (v: boolean) => void }) {
+export function SwitchRow({
+    label,
+    hint,
+    value,
+    set,
+    disabled,
+}: {
+    label: string
+    hint?: ReactNode
+    value: boolean
+    set: (v: boolean) => void
+    disabled?: boolean
+}) {
     const id = useId()
     return (
         <div className="flex items-center justify-between gap-3">
             <div className="min-w-0 text-xs">
-                <span>{label}</span>
+                <label htmlFor={`${id}-switch`} className={disabled ? "opacity-60" : "cursor-pointer"}>
+                    {label}
+                </label>
                 {hint && (
                     <p id={id} className="text-muted-foreground">
                         {hint}
@@ -17,10 +31,12 @@ export function SwitchRow({ label, hint, value, set }: { label: string; hint?: s
                 )}
             </div>
             <Switch
+                id={`${id}-switch`}
                 role="switch"
                 aria-label={label}
                 aria-describedby={hint ? id : undefined}
                 checked={value}
+                disabled={disabled}
                 onCheckedChange={set}
             />
         </div>
@@ -28,20 +44,23 @@ export function SwitchRow({ label, hint, value, set }: { label: string; hint?: s
 }
 
 /**
- * Grupo da janela de propriedades. Com `toggle`, o interruptor fica no cabeçalho e `details` só aparece ligado;
+ * Grupo das janelas da mesa. Com `toggle`, o interruptor fica no cabeçalho e `details` só aparece ligado;
  * `children` continua sempre visível.
  */
-export function InspectorSection({
+export function WindowSection({
     title,
     Icon,
     toggle,
     details,
+    aside,
     children,
 }: {
     title: string
     Icon: LucideIcon
-    toggle?: { label: string; value: boolean; set: (v: boolean) => void }
+    toggle?: { label: string; value: boolean; set: (v: boolean) => void; disabled?: boolean }
     details?: ReactNode
+    /** Contagem, estado ou ação curta à direita do título. */
+    aside?: ReactNode
     children?: ReactNode
 }) {
     const id = useId(),
@@ -50,10 +69,19 @@ export function InspectorSection({
         <section aria-labelledby={id} className="rounded-xl border border-white/10 bg-white/5 p-3">
             <div className="flex min-h-6 items-center gap-2">
                 <Icon className="size-4 shrink-0 text-primary" aria-hidden />
-                <h3 id={id} className="mr-auto text-sm font-semibold">
+                <h3 id={id} className="mr-auto min-w-0 text-sm font-semibold">
                     {title}
                 </h3>
-                {toggle && <Switch role="switch" aria-label={toggle.label} checked={toggle.value} onCheckedChange={toggle.set} />}
+                {aside}
+                {toggle && (
+                    <Switch
+                        role="switch"
+                        aria-label={toggle.label}
+                        checked={toggle.value}
+                        disabled={toggle.disabled}
+                        onCheckedChange={toggle.set}
+                    />
+                )}
             </div>
             {children && <div className="mt-3 space-y-3">{children}</div>}
             <AnimatePresence initial={false}>
