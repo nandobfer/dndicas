@@ -86,7 +86,7 @@ function table(items: View[], sources: SceneSource[] = [eye]) {
         source: () => map,
         still: () => map,
     } as unknown as Control
-    fragments({ board, revision: 1, removed: [] }, 1).forEach(receive)
+    fragments({ board, revision: 1 }, 1).forEach(receive)
     const vision: { current: ReturnType<typeof mountVision> | null } = { current: null }
     const actions = {
         items,

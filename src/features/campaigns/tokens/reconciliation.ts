@@ -6,7 +6,7 @@ import type { Glimpse } from "../vision/scene"
 import { resolveTokenOrder } from "./geometry"
 export function latestBoard(prev: Board | undefined, next: Board) {
     if (prev?.vision && (prev.sequence ?? 0) > (next.sequence ?? 0)) return prev
-    if (prev?.vision?.tiles && !next.vision?.tiles && prev.sequence === next.sequence) return prev
+    if (prev?.vision?.live && !next.vision?.live && prev.sequence === next.sequence) return prev
     if (prev && prev.revision > next.revision) return prev
     return prev && (prev.sequence ?? 0) > (next.sequence ?? 0)
         ? { ...next, barriers: prev.barriers, sequence: prev.sequence, undo: prev.undo, redo: prev.redo }

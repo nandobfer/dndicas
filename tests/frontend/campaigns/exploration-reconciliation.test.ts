@@ -27,7 +27,6 @@ it("cobre antes do primeiro fragmento e ignora a observação anterior", () => {
         fragments(
             {
                 revision: 1,
-                removed: [],
                 board: {
                     version: 1,
                     items: [],

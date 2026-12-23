@@ -1,6 +1,5 @@
 import { lightChannels, reduced, type LightSource, type Raster, type Rect } from "./light-channels"
 
-export type Prepared = { mask: Uint8Array; channels: Float32Array }
 /** O que a máscara de luz lê de uma perspectiva: a da sala, para a exploração, ou a montada no navegador do jogador. */
 export type RasterView = {
     base: number
@@ -8,7 +7,7 @@ export type RasterView = {
     observers: { raster: Raster; dark?: number }[]
     lights: LightSource[]
 }
-export function rasterVisibility(view: RasterView, rect: Rect, step = 1): Prepared {
+export function rasterVisibility(view: RasterView, rect: Rect, step = 1) {
     const [x, y, width, height] = rect,
         size = reduced(rect, step),
         n = size.width * size.height,
@@ -35,22 +34,19 @@ export const NIGHT_FACTOR = 0.45
 /**
  * Máscara de luz da perspectiva, sem nenhum pixel do mapa: RGB é o fator que multiplica o mapa, alfa separa o que é
  * visto (255) do que não é (0). `night` marca os pontos sem luz alcançados só pela visão no escuro.
- * Com `allowed`, só os pontos opacos da máscara confirmada (mesma grade) podem aparecer.
  */
-export function maskRaw(view: RasterView, rect: Rect, step = 1, allowed?: ArrayLike<number>, prepared?: Prepared) {
+export function maskRaw(view: RasterView, rect: Rect, step = 1) {
     const size = reduced(rect, step)
-    const { mask, channels } = prepared ?? rasterVisibility(view, rect, step)
+    const { mask, channels } = rasterVisibility(view, rect, step)
     const data = new Uint8ClampedArray(size.width * size.height * 4),
         { base, tone } = view
-    let any = false,
-        night: Uint8ClampedArray<ArrayBuffer> | undefined
+    let night: Uint8ClampedArray<ArrayBuffer> | undefined
     for (let index = 0; index < mask.length; index++) {
         const m = mask[index],
             offset = index * 5,
             end = index * 4
-        if (!m || (allowed && !allowed[end + 3])) continue
+        if (!m) continue
         const weight = channels[offset + 3] + base
-        any = true
         if (!weight) {
             data[end] = data[end + 1] = data[end + 2] = Math.round(NIGHT_FACTOR * 255)
             night ??= new Uint8ClampedArray(data.length)
@@ -61,5 +57,5 @@ export function maskRaw(view: RasterView, rect: Rect, step = 1, allowed?: ArrayL
         }
         data[end + 3] = 255
     }
-    return { any, data, night, ...size }
+    return { data, night, ...size }
 }

@@ -14,7 +14,6 @@ export type Batch = {
     replace?: boolean
     board: Board
     document?: string
-    removed: string[]
     order?: string[]
     revoked?: string[]
     operation?: string

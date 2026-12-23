@@ -25,7 +25,7 @@ function observer(role: "owner" | "player" = "player") {
     const publish = (items: Board["items"], patch: Partial<Batch> = {}, vision: Partial<Vision> = {}) => {
         const revision = ++generation
         const board: Board = { version: 1, revision, conflicts: [], items, vision: { shared: true, empty: false, ...vision } }
-        fragments({ board, revision, removed: [], ...patch }, revision).forEach(receive)
+        fragments({ board, revision, ...patch }, revision).forEach(receive)
         return client.getQueryData<Board>(session.key)!
     }
     const drag = (revision: number, x: number, id = "g") =>
@@ -157,7 +157,6 @@ it("remove paredes, ocupantes e desenhos na mesma geração e rejeita o lote rev
                 order: open ? ["privado"] : [],
                 revoked: open ? [] : ["privado"],
                 document,
-                removed: [],
             },
             open ? 1 : 2,
         )

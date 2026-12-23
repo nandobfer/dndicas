@@ -36,7 +36,8 @@ export type Vision = {
     empty: boolean
     ambient?: Ambient
     as?: string
-    tiles?: Record<string, string>
+    /** Quadro entregue pela sala. Uma resposta HTTP da mesma revisão não o substitui. */
+    live?: true
     missing?: string[]
     memory?: import("../exploration/schema").Manifest
     fogRevision?: number

@@ -1,5 +1,4 @@
 import { edit } from "../../table/editor/schema"
-import { tileCache, type VisionMetrics } from "../vision-assets"
 import { loggerFor } from "@/lib/logger"
 import { visibleVisual, visibleShape, type Perspective, type Sight } from "../vision-projection"
 import { fragments, memoryDelta } from "../../vision/reconciliation"
@@ -62,14 +61,13 @@ type Peer = {
     cursorSequence?: number
     generation: number
     cursor: boolean
-    tiles?: Record<string, string>
     actor: Identity
     member: string
     owner: boolean
     active: boolean
     until: number
     board: Board
-    /** Quadro já calculado da reconstrução em curso, antes dos recortes: os quadros de movimento validam e filtram por ele. */
+    /** Quadro já calculado da reconstrução em curso, antes da segunda conferência do acesso: os quadros de movimento validam e filtram por ele. */
     spatial?: Board
     /**
      * Quadro e perspectiva autorizados para repassar gestos enquanto uma reconstrução está em curso:
@@ -87,13 +85,10 @@ type Peer = {
     diceSince: number
 }
 type Position = Pick<View, "id" | "position" | "revision"> & Partial<Pick<View, "size" | "rotation">>
-function metrics(): VisionMetrics {
-    return { rasterMs: 0, encodeMs: 0, queueMs: 0, tiles: 0, rendered: 0, cached: 0, pixels: 0, step: 1, mode: "process" }
-}
 const round = (ms: number) => Math.round(ms * 100) / 100
-/** Medição de uma atualização de luz ou reconstrução: só tempos e contagens, nunca o conteúdo do mapa. */
-function measurement(m: VisionMetrics & Record<string, number | string | undefined>) {
-    return Object.fromEntries(Object.entries(m).map(([k, v]) => [k, typeof v === "number" && k.endsWith("Ms") ? round(v) : v]))
+/** Medição de uma reconstrução: só tempos e contagens, nunca o conteúdo do mapa. */
+function measurement(m: Record<string, number | undefined>) {
+    return Object.fromEntries(Object.entries(m).map(([k, v]) => [k, v !== undefined && k.endsWith("Ms") ? round(v) : v]))
 }
 async function check(s: Scope, a: Identity) {
     if (a.expires <= Date.now() || (await currentSessionVersion(a.realUserId)) !== (a.sessionVersion ?? 0)) throw missing()
@@ -332,11 +327,10 @@ async function open(s: Scope, first: Identity, remove: () => void) {
         pending = 0,
         spatialWrites = 0,
         // Comandos e trocas de perspectiva cujo estado espacial ainda não foi aplicado. Diferente de `spatialWrites`,
-        // não espera os recortes: os quadros de movimento só aguardam o estado de colisão confirmado.
+        // não espera a entrega: os quadros de movimento só aguardam o estado de colisão confirmado.
         settling = 0,
         chain = Promise.resolve(),
         bytes = 0
-    const tiles = tileCache(s.id)
     const waiting: [{ type: string; id: string }, ReturnType<typeof packet.parse>][] = []
     function releaseFrames() {
         for (const [event, message] of waiting.splice(0)) {
@@ -367,7 +361,7 @@ async function open(s: Scope, first: Identity, remove: () => void) {
                 // A soltura envia comando e logo em seguida encerra o mesmo gesto.
                 // Só esse encerramento aguarda a publicação (ou recusa) do comando.
                 // Os quadros validam pelo estado de colisão confirmado: não esperam a reconstrução de quem entra
-                // nem os recortes. Com comando ou troca de perspectiva ainda sem estado espacial aplicado, o
+                // nem a entrega dela. Com comando ou troca de perspectiva ainda sem estado espacial aplicado, o
                 // contexto pode mudar e o quadro espera só essa aplicação (`settling`), não a fila inteira.
                 if (message.type === "sound") {
                     const request = message
@@ -446,7 +440,6 @@ async function open(s: Scope, first: Identity, remove: () => void) {
             departures.delete(depart)
             clearInterval(lifetime.timer)
             clearTimeout(looking)
-            tiles.dispose()
             remove()
         },
     )
@@ -622,7 +615,7 @@ async function open(s: Scope, first: Identity, remove: () => void) {
         }
         return entry
     }
-    /** `ready`: chamado quando o quadro autoritativo do destinatário está calculado, antes de esperar os recortes. */
+    /** `ready`: chamado quando o quadro autoritativo do destinatário está calculado, antes das esperas até o envio. */
     async function rebuild(id: string, p: Peer, operation?: string, scene?: RoomScene, drawingSequence?: number, ready?: () => void) {
         p.names?.clear()
         const previous = p.generation ? p.board : undefined
@@ -681,8 +674,6 @@ async function open(s: Scope, first: Identity, remove: () => void) {
         if (board.vision && p.perspective && drawingSequence === undefined)
             Object.assign(board.vision, { scene: p.perspective.scene(sourceKey), walls: p.perspective.walls() })
         const sameScope = previous && previous.vision?.as === board.vision?.as && oldView?.scopeKey === p.perspective?.scopeKey
-        const measured = metrics()
-        const next = sameScope && p.tiles ? p.tiles : p.perspective && p.map ? await tiles(p.perspective, p.map, measured) : {}
         const { revision: sequence } = await verify(p)
         if (
             closed ||
@@ -698,9 +689,6 @@ async function open(s: Scope, first: Identity, remove: () => void) {
         if (p.spatial === board) p.spatial = undefined
         p.shown = undefined
         if (!board.vision) return deliver(id, p)
-        const removed = Object.keys(p.tiles ?? {}).filter((k) => !next[k])
-        const diff = Object.fromEntries(Object.entries(next).filter(([k, v]) => p.tiles?.[k] !== v))
-        p.tiles = next
         const visible =
             sameScope && !operation && p.visibleDrawings
                 ? p.visibleDrawings
@@ -724,8 +712,6 @@ async function open(s: Scope, first: Identity, remove: () => void) {
             !changed &&
             !items.length &&
             !revoked.length &&
-            !removed.length &&
-            !Object.keys(diff).length &&
             JSON.stringify(previous.barriers) === JSON.stringify(board.barriers) &&
             JSON.stringify(previous.vision) === JSON.stringify(board.vision) &&
             JSON.stringify(previous.passages) === JSON.stringify(board.passages) &&
@@ -744,10 +730,8 @@ async function open(s: Scope, first: Identity, remove: () => void) {
                     ...board.vision,
                     memory: memoryDelta(replace ? undefined : previous?.vision?.memory, board.vision.memory),
                     ...sceneDelta(replace ? undefined : previous?.vision, board.vision),
-                    tiles: replace ? next : diff,
                 },
             },
-            removed,
             order,
             revoked,
             document,
@@ -755,7 +739,6 @@ async function open(s: Scope, first: Identity, remove: () => void) {
             operation,
             revision: Number(meta.get("revision")),
         }
-        const sentTiles = batch.board.vision.tiles
         const chunks = fragments(batch, generation)
         if (
             previous &&
@@ -769,8 +752,6 @@ async function open(s: Scope, first: Identity, remove: () => void) {
         const sendMs = performance.now() - sending
         log.info(
             measurement({
-                ...measured,
-                tiles: Object.keys(sentTiles).length,
                 totalMs: performance.now() - started,
                 perspectiveMs: p.perspective?.calculationMs,
                 objects: p.perspective?.objects,
@@ -1026,7 +1007,7 @@ async function open(s: Scope, first: Identity, remove: () => void) {
                     // Preencha o cache antes de o mestre consultar as fontes ausentes e o combate consumir as mesmas vistas.
                     if (scene)
                         for (const q of peers.values()) if (valid(q) && q.perspective) scene.previous.set(q.as ?? q.member, q.perspective)
-                    // Os quadros de movimento seguem assim que todo destinatário tem o quadro novo, sem esperar os recortes.
+                    // Os quadros de movimento seguem assim que todo destinatário tem o quadro novo, sem esperar a entrega.
                     const readies: Promise<void>[] = []
                     const staged = (run: (ready: () => void) => Promise<void>) => {
                         const ready = Promise.withResolvers<void>()

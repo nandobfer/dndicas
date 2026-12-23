@@ -44,7 +44,6 @@ const permission = vi.hoisted(() => vi.fn())
 vi.mock("@/features/auth/server/actor", () => ({ requirePermissionActor: permission }))
 vi.mock("@/features/auth/auth-options", () => ({ currentSessionVersion: async () => 1 }))
 vi.mock("@/features/hocuspocus/server/controller", () => ({ controller: vi.fn() }))
-vi.mock("@/features/campaigns/server/vision-assets", () => ({ tileCache: () => Object.assign(async () => ({}), { dispose() {} }) }))
 const snapshotAccess = vi.hoisted(() => vi.fn())
 vi.mock("@/features/perfix/server/access", () => ({
     requireAccess: async (key: string) => ({ userId: (await permission(key)).id }),

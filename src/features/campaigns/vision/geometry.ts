@@ -32,12 +32,7 @@ export function field(origin: Point, radius: number, direction: number, angle: n
             walls.push(s)
         return false
     })
-    return fieldOf(origin, radius, direction, angle, walls)
-}
-/** Mesmo campo a partir das paredes já filtradas pelo raio (por exemplo, recebidas de outra thread). */
-export function fieldOf(origin: Point, radius: number, direction: number, angle: number, walls: Segment[]) {
-    const { x, y } = origin,
-        start = direction * rad,
+    const start = direction * rad,
         half = (angle * rad) / 2,
         cos = Math.cos(start),
         sin = Math.sin(start),
@@ -148,19 +143,9 @@ export function fieldOf(origin: Point, radius: number, direction: number, angle:
             }
         }
     }
-    // Só segmentos entre a origem e o retângulo podem afetar os raios deste recorte.
-    function blockers(left: number, top: number, size: number) {
-        return walls.filter(
-            ({ a, b }) =>
-                Math.max(a.x, b.x) >= Math.min(x, left) &&
-                Math.min(a.x, b.x) <= Math.max(x, left + size) &&
-                Math.max(a.y, b.y) >= Math.min(y, top) &&
-                Math.min(a.y, b.y) <= Math.max(y, top + size),
-        )
-    }
-    // Função, e não campo: fica fora do JSON das chaves de escopo e de bloco.
+    // Função, e não campo: fica fora do JSON da chave de escopo.
     const segments = () => walls
-    return { origin, radius, distance, polygon, raster, direction, angle, blockers, segments }
+    return { origin, radius, distance, polygon, raster, direction, angle, segments }
 }
 /** Pixel inteiro amostrado pela posição reduzida `index` (o último fica dentro do recorte). */
 export function sample(index: number, step: number, size: number) {

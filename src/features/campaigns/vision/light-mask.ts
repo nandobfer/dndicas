@@ -3,25 +3,12 @@ import type { Rect } from "./light-channels"
 
 /** O mapa desenhado sob a luz: imagem estática ou vídeo, sempre inteiro. */
 export type MapSource = HTMLImageElement | HTMLVideoElement
-/** Máscara recebida: `light` multiplica o mapa e o alfa dela é o que se vê; `night` marca os pontos sem cor. */
-export type LightMask = { light: HTMLImageElement; night?: HTMLImageElement }
 
 /** Cor do que não é visto. */
 export const VEIL = "#060811"
 /** Lembrança: mapa sem cor, a 31% da claridade, sobre um tom frio. */
 const memoryTone = [14, 18, 28]
 
-const decode = async (data: string) => {
-    const img = new Image()
-    img.src = "data:image/webp;base64," + data
-    await img.decode()
-    return img
-}
-/** Aceita `luz` ou `luz.escuro`, como a sala envia. */
-export async function decodeMask(data: string): Promise<LightMask> {
-    const [light, night] = await Promise.all(data.split(".").map(decode))
-    return { light, night }
-}
 export function context(canvas: HTMLCanvasElement) {
     return canvas.getContext("2d")!
 }

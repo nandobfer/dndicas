@@ -90,10 +90,7 @@ export function projectScene(list: Token[], access: Awaited<ReturnType<typeof to
         const overlaps = (l: (typeof v.lights)[number]) =>
             v.observers.some((o) => Math.hypot(o.origin.x - l.origin.x, o.origin.y - l.origin.y) <= o.radius + l.radius)
         const lights = v.lights.filter(overlaps)
-        const geometryKey = JSON.stringify(
-            [...v.observers, ...lights].map((o) => o.blockers(o.origin.x - o.radius, o.origin.y - o.radius, 2 * o.radius)),
-        )
-        const scopeKey = JSON.stringify([v.base, v.tone, v.observers, lights, geometryKey])
+        const scopeKey = JSON.stringify([v.base, v.tone, v.observers, lights, [...v.observers, ...lights].map((o) => o.segments())])
         const observes = (t: (typeof sources)[number]) => !owner && eligible(t, member, ambient.shared)
         const shared = {
             /** O token aparece para o destinatário com o centro em `position`. */
@@ -172,7 +169,6 @@ export function projectScene(list: Token[], access: Awaited<ReturnType<typeof to
             scopeKey,
             grid,
             ambient,
-            geometryKey,
             calculationMs: performance.now() - started,
             objects: reuse ? 0 : sources.length + v.lights.length + v.observers.length,
         }

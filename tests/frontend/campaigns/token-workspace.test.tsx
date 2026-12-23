@@ -90,7 +90,7 @@ it.each(["sem arraste", "novo arraste", "cancelar", "porta aberta"])("troca quad
     let generation = 0
     const publish = (revision: number, x: number, walls: [number, number, number, number][], glimpse?: Glimpse) => {
         const board: Board = { version: 1, revision, conflicts: [], items: [token("a", x, revision)], vision: { shared: true, empty: false, walls } }
-        fragments({ board, revision, removed: [], glimpse }, ++generation).forEach(receive)
+        fragments({ board, revision, glimpse }, ++generation).forEach(receive)
     }
     const drag = (revision: number, x: number, light: number) => receive({
         type: "frame", member: "p", session: `drag-${revision}`, sequence: 1,
@@ -162,8 +162,8 @@ describe("menu de contexto da porta na mesa publicada (DND-119)", () => {
         let revision = 0
         const publish = (barriers: Board["barriers"], items: Board["items"] = [lia()]) => {
             revision++
-            const board: Board = { version: 1, revision, conflicts: [], items, vision: { shared: true, empty: false, tiles: {} }, barriers }
-            for (const m of fragments({ board, revision, removed: [], replace: true }, revision))
+            const board: Board = { version: 1, revision, conflicts: [], items, vision: { shared: true, empty: false }, barriers }
+            for (const m of fragments({ board, revision, replace: true }, revision))
                 act(() => room.receive(m as unknown as Parameters<TableSession["receive"]>[0]))
         }
         const context = vi.spyOn(HTMLCanvasElement.prototype, "getContext").mockReturnValue({

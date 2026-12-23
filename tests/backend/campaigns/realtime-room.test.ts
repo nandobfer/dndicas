@@ -14,7 +14,7 @@ import { validPrefix } from "@/features/campaigns/barriers/collision"
 let geometry: ReturnType<typeof corridor> | undefined
 let campaignRevision = 1
 let moved = false
-// Com a soltura, o observador projetado também anda: a perspectiva muda e a reconstrução recorta blocos novos.
+// Com a soltura, o observador projetado também anda: a perspectiva muda e o jogador recebe um quadro novo.
 let observerMoves = false
 // Com a soltura, o token "b" entra na visão de todos os jogadores.
 let reveal = false
@@ -48,10 +48,6 @@ let hiddenIntensity = 1
 const secret = () => torches === "hidden"
 const grouped = () => (torches === "group" || secret() ? "g" : undefined)
 let enemy = false
-const rasterize = vi.fn(async (..._: unknown[]): Promise<Record<string, string>> => ({}))
-vi.mock("@/features/campaigns/server/vision-assets", () => ({
-    tileCache: () => Object.assign((...args: unknown[]) => rasterize(...args), { dispose() {} }),
-}))
 import { controller } from "@/features/hocuspocus/server/controller"
 import { currentSessionVersion } from "@/features/auth/auth-options"
 import { requirePermissions } from "@/features/perfix/server/access"
@@ -994,42 +990,52 @@ it("valida só o trecho novo a partir do último ponto aceito e responde com con
         clock.mockRestore()
     }
 })
-it("responde aos quadros de movimento enquanto a reconstrução de quem entra espera os recortes", async () => {
+/** Com o quadro novo já lido, deixa sem resposta a conferência de acesso de uma pessoa: a entrega a ela fica parada. */
+function holdAccess(member: string) {
+    const pending = Promise.withResolvers<number>(),
+        held = vi.fn(() => pending.promise)
+    reading.mockClear()
+    vi.mocked(currentSessionVersion).mockImplementation(async (userId) => (userId === member && reading.mock.calls.length ? held() : 1))
+    return { ...pending, held }
+}
+it("responde aos quadros de movimento enquanto a reconstrução de quem entra espera a conferência do acesso", async () => {
     const { step, clock } = await corridorGesture()
-    const pending = Promise.withResolvers<Record<string, string>>()
-    rasterize.mockImplementation(() => pending.promise)
+    const pending = holdAccess("novo")
     try {
         await admit(scope, actor("novo"), 3, true)
         receive({ id: "3", type: "join", payload: "" })
-        await vi.waitFor(() => expect(rasterize).toHaveBeenCalled())
+        await vi.waitFor(() => expect(pending.held).toHaveBeenCalled())
         expect(await step([10, 20])).toMatchObject({ type: "allowed", count: 2 })
         expect(await step([30], 2)).toMatchObject({ type: "allowed", count: 3 })
         expect(send).not.toHaveBeenCalledWith("3", expect.objectContaining({ type: "roster" }))
-        pending.resolve({})
+        pending.resolve(1)
         await vi.waitFor(() => expect(send).toHaveBeenCalledWith("3", expect.objectContaining({ type: "roster" })))
     } finally {
         clock.mockRestore()
-        rasterize.mockReset().mockImplementation(async () => ({}))
+        pending.resolve(1)
+        vi.mocked(currentSessionVersion).mockImplementation(async () => 1)
     }
 })
-it("responde a um segundo arraste enquanto a reconstrução de uma soltura espera os recortes", async () => {
+it("responde a um segundo arraste enquanto a reconstrução de uma soltura espera a conferência do acesso", async () => {
     const { clock } = await corridorGesture()
-    const pending = Promise.withResolvers<Record<string, string>>()
+    await admit(scope, actor("novo"), 3, true)
+    receive({ id: "3", type: "join", payload: "" })
+    await vi.waitFor(() => expect(send).toHaveBeenCalledWith("3", expect.objectContaining({ type: "roster" })))
     observerMoves = true
+    const pending = holdAccess("novo")
     try {
         message("2", { type: "reserve", order: 2, requestId: crypto.randomUUID() })
         await vi.waitFor(() => expect(send.mock.calls.filter(([id, m]) => id === "2" && m.type === "reserved")).toHaveLength(2))
         const session = send.mock.calls.filter(([id, m]) => id === "2" && m.type === "reserved").at(-1)![1].session
-        rasterize.mockClear().mockImplementation(() => pending.promise)
         const operation = crypto.randomUUID()
-        // O mestre solta um token: a soltura reconstrói a visão do jogador e os recortes ficam pendurados.
+        // O mestre solta um token: a soltura refaz a visão de todos e a de "novo" fica pendurada.
         message("1", {
             type: "command",
             kind: "tokens",
             operation,
             cmd: { action: "move", free: true, position: { x: 21, y: 5 }, targets: [{ id: "a".repeat(24), revision: 1 }] },
         })
-        await vi.waitFor(() => expect(rasterize).toHaveBeenCalled())
+        await vi.waitFor(() => expect(pending.held).toHaveBeenCalled())
         // Outro comando chega e espera na fila atrás da reconstrução: ele ainda não mudou nada e não segura os quadros.
         const queued = crypto.randomUUID()
         message("1", {
@@ -1051,20 +1057,21 @@ it("responde a um segundo arraste enquanto a reconstrução de uma soltura esper
                 position: { x: 31, y: 5 },
             },
         })
-        // O quadro valida pela revisão nova já aplicada, sem esperar os recortes nem o fim do comando.
+        // O quadro valida pela revisão nova já aplicada, sem esperar a entrega nem o fim do comando.
         await vi.waitFor(() =>
             expect(send).toHaveBeenCalledWith("2", expect.objectContaining({ type: "allowed", session, sequence: 1, count: 1 })),
         )
         expect(send).not.toHaveBeenCalledWith("1", expect.objectContaining({ type: "ack", operation }))
-        pending.resolve({})
+        pending.resolve(1)
         await vi.waitFor(() => expect(send).toHaveBeenCalledWith("1", expect.objectContaining({ type: "ack", operation })))
         await vi.waitFor(() => expect(send).toHaveBeenCalledWith("1", expect.objectContaining({ type: "ack", operation: queued })))
     } finally {
         clock.mockRestore()
-        rasterize.mockReset().mockImplementation(async () => ({}))
+        pending.resolve(1)
+        vi.mocked(currentSessionVersion).mockImplementation(async () => 1)
     }
 })
-it("não repassa gestos pela perspectiva nova a quem perdeu o acesso enquanto os recortes estão pendentes", async () => {
+it("não repassa gestos pela perspectiva nova a quem perdeu o acesso enquanto a revalidação está pendente", async () => {
     reveal = true
     observerMoves = true
     await joined()
@@ -1074,20 +1081,17 @@ it("não repassa gestos pela perspectiva nova a quem perdeu o acesso enquanto os
     message("1", { type: "reserve", order: 1, requestId: crypto.randomUUID() })
     await vi.waitFor(() => expect(send).toHaveBeenCalledWith("1", expect.objectContaining({ type: "reserved" })))
     const session = send.mock.calls.filter(([id, m]) => id === "1" && m.type === "reserved").at(-1)![1].session
-    const pending = Promise.withResolvers<Record<string, string>>()
-    rasterize.mockClear().mockImplementation(() => pending.promise)
     // A sessão de "novo" é revogada depois da entrada: a checagem em cache ainda o aceitaria e a nova ainda não respondeu.
-    const revoked = Promise.withResolvers<number>()
-    vi.mocked(currentSessionVersion).mockImplementation(async (userId) => (userId === "novo" ? revoked.promise : 1))
+    const revoked = holdAccess("novo")
     try {
-        // A soltura torna o token "b" visível na perspectiva nova; os recortes ficam pendurados.
+        // A soltura torna o token "b" visível na perspectiva nova; a revalidação de "novo" fica pendurada.
         message("1", {
             type: "command",
             kind: "tokens",
             operation: crypto.randomUUID(),
             cmd: { action: "move", free: true, position: { x: 21, y: 5 }, targets: [{ id: "a".repeat(24), revision: 1 }] },
         })
-        await vi.waitFor(() => expect(rasterize).toHaveBeenCalled())
+        await vi.waitFor(() => expect(revoked.held).toHaveBeenCalled())
         message("1", {
             type: "frame",
             session,
@@ -1114,16 +1118,14 @@ it("não repassa gestos pela perspectiva nova a quem perdeu o acesso enquanto os
             expect.objectContaining({ id: "a".repeat(24), revision: 2 }),
         ])
         expect(send).not.toHaveBeenCalledWith("3", expect.objectContaining({ type: "frame" }))
-        // A revalidação recusa: nada da perspectiva nova chega a "novo", nem depois dos recortes.
+        // A revalidação recusa: nada da perspectiva nova chega a "novo".
         revoked.resolve(2)
-        pending.resolve({})
         await new Promise((r) => setTimeout(r, 50))
         expect(send).not.toHaveBeenCalledWith("3", expect.objectContaining({ type: "frame" }))
         expect(JSON.stringify(send.mock.calls.filter(([id]) => id === "3"))).not.toContain("b".repeat(24))
     } finally {
-        pending.resolve({})
+        revoked.resolve(2)
         vi.mocked(currentSessionVersion).mockImplementation(async () => 1)
-        rasterize.mockReset().mockImplementation(async () => ({}))
     }
 })
 it("entrega após a revalidação o cancelamento de um gesto já exibido, mesmo sem lote novo", async () => {
@@ -1147,7 +1149,6 @@ it("entrega após a revalidação o cancelamento de um gesto já exibido, mesmo 
     unseenMove = true
     const approved = Promise.withResolvers<number>()
     vi.mocked(currentSessionVersion).mockClear().mockImplementation(async (userId) => (userId === "p" ? approved.promise : 1))
-    rasterize.mockClear()
     const operation = crypto.randomUUID()
     const sentToPlayer = send.mock.calls.filter(([id]) => id === "2").length
     try {
@@ -1165,7 +1166,6 @@ it("entrega após a revalidação o cancelamento de um gesto já exibido, mesmo 
         approved.resolve(1)
         await vi.waitFor(() => expect(send).toHaveBeenCalledWith("3", expect.objectContaining({ type: "ack", operation })))
         // A reconstrução não enviou lote nem perspectiva: só o encerramento da sessão cancelada chegou.
-        expect(rasterize).not.toHaveBeenCalled()
         expect(send.mock.calls.filter(([id]) => id === "2").slice(sentToPlayer)).toEqual([
             ["2", { type: "frame", member: "gm", session, sequence: 2 }],
         ])
@@ -1240,25 +1240,6 @@ it("o encerramento da prévia de tamanho espera o commit do edit da soltura", as
     const ack = send.mock.calls.findIndex(([id, m]) => id === "1" && m.type === "ack" && m.operation === operation)
     await vi.waitFor(() => expect(ends()).toHaveLength(1))
     expect(send.mock.calls.indexOf(ends()[0])).toBeGreaterThan(ack)
-})
-it("conta no log todos os blocos do lote completo na troca de perspectiva", async () => {
-    rasterize.mockImplementation(async () => ({ "0:0": "x", "1:0": "y" }))
-    try {
-        await joined()
-        const rebuilt = async (member: string) => {
-            logged.mockClear()
-            message("1", { type: "observe", member: member.padStart(24, "0") })
-            await vi.waitFor(() => expect(logged).toHaveBeenCalledWith(expect.anything(), "campaign.vision.rebuild"))
-            return logged.mock.calls.find(([, msg]) => msg === "campaign.vision.rebuild")![0]
-        }
-        expect((await rebuilt("a")).tiles).toBe(2)
-        // Outro jogador com os mesmos fragmentos: o lote reenvia todos os blocos e o log conta todos.
-        const line = await rebuilt("b")
-        expect(send.mock.calls.filter(([id, m]) => id === "1" && m.type === "perspective").length).toBeGreaterThan(0)
-        expect(line.tiles).toBe(2)
-    } finally {
-        rasterize.mockReset().mockImplementation(async () => ({}))
-    }
 })
 it("esconde e devolve as portas ao jogador conectado quando o mestre alterna a operação pelos jogadores (DND-119)", async () => {
     geometry = corridor()

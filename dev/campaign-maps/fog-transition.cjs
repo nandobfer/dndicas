@@ -5,7 +5,7 @@ module.exports = async ({ gm, p, base, out, a, other, manifest, packet, wire }) 
         report = { http: [], batches: [] }
     let phase = "troca",
         parts = []
-    const old = new Set(Object.values(wire[1].tiles))
+    const old = new Set(wire[1].vision.scene.sources.filter((s) => s.sight).map((s) => s.key))
     assert(old.size)
     p.on("response", (r) => {
         const path = new URL(r.url()).pathname.split("/").at(-1)
@@ -19,11 +19,11 @@ module.exports = async ({ gm, p, base, out, a, other, manifest, packet, wire }) 
             if (parts.length !== m.total) return
             const { board } = JSON.parse(parts.join(""))
             parts = []
-            const tiles = Object.values(board.vision.tiles)
+            const eyes = board.vision.scene?.sources.filter((s) => s.sight) ?? []
             report.batches.push({
                 phase,
-                tiles: tiles.length,
-                reused: tiles.filter((t) => old.has(t)).length,
+                eyes: eyes.length,
+                reused: eyes.filter((s) => old.has(s.key)).length,
                 lia: board.items.some((t) => t.name === "Lia"),
                 ada: board.items.some((t) => t.name === "Ada"),
             })

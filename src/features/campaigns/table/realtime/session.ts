@@ -478,7 +478,7 @@ export class TableSession {
             this.memory = mergeMemory(batch.replace ? undefined : this.memory, board.vision?.memory)
             if (board.vision && this.memory) board.vision.memory = this.memory
             this.scenery = mergeScene(batch.replace ? undefined : this.scenery, board.vision)
-            if (board.vision) Object.assign(board.vision, this.scenery)
+            if (board.vision) Object.assign(board.vision, this.scenery, { live: true })
             for (const id of batch.revoked ?? []) this.occupants.delete(id)
             for (const item of board.items) this.occupants.set(item.id, item)
             if (batch.order) board.items = batch.order.flatMap((id) => this.occupants.get(id) ?? [])
