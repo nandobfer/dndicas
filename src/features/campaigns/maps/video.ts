@@ -1,5 +1,5 @@
 import type { Control } from "../components/maps/MapViewport"
-import { PLAYBACK_DRIFT, playbackPosition, settlePlayback, type MapPlayback } from "./playback"
+import { catchUpRate, PLAYBACK_DRIFT, playbackPosition, settlePlayback, type MapPlayback } from "./playback"
 
 /** `loading`: a imagem estática segue na tela até o primeiro quadro. `blocked`: o navegador espera um toque. */
 export type VideoStatus = "loading" | "ready" | "blocked" | "failed"
@@ -49,9 +49,12 @@ export function playMap(
             // O último instante não tem quadro em todos os navegadores.
             target = Math.min(playbackPosition(current, now), Math.max(0, video.duration * 1000 - 1) || Infinity)
         video.loop = current.loop
-        const apart = Math.abs(video.currentTime * 1000 - target),
-            gap = playing && current.loop ? Math.min(apart, current.durationMs - apart) : apart
-        if (!video.seeking && gap > (playing ? PLAYBACK_DRIFT : STILL_DRIFT)) video.currentTime = target / 1000
+        let behind = target - video.currentTime * 1000
+        // Perto da emenda da repetição, o caminho mais curto passa por ela.
+        if (playing && current.loop && Math.abs(behind) > current.durationMs / 2) behind -= Math.sign(behind) * current.durationMs
+        const jump = !video.seeking && Math.abs(behind) > (playing ? PLAYBACK_DRIFT : STILL_DRIFT)
+        if (jump) video.currentTime = target / 1000
+        video.playbackRate = playing && !jump && !video.seeking ? catchUpRate(behind) : 1
         // Aba oculta não gasta bateria; ao voltar, a posição é refeita pelo relógio da mesa.
         if (!playing || document.hidden) return video.pause()
         if (video.paused)

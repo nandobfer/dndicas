@@ -110,7 +110,7 @@ export default function CampaignTable({
                 </div>
                 <FloorSwitcher campaign={campaign} floors={floors} />
                 {compact && reconnecting}
-                <TableParticipants campaign={campaign} room={room} presence={presence} compact={compact} />
+                <TableParticipants campaign={campaign} room={room} presence={presence} compact={compact} floors={!!scene?.floor} />
                 <div className="ml-auto flex max-w-full flex-wrap items-center justify-end gap-1 max-sm:[&_button]:px-1.5">
                     {compact && (
                         <Button size="sm" variant={more ? "default" : "ghost"} aria-label="Mais opções da mesa" aria-expanded={more} onClick={() => toggleDock("more")}>

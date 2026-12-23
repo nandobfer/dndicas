@@ -392,7 +392,8 @@ function Session({
     useEffect(() => {
         if (!control || !passages?.length || switching) return
         const reached = (id: string) => !!passages.find((p) => p.id === id)?.reach.length
-        const off = control.register("tokens", (ctx, f) => {
+        // Abaixo das criaturas: quem está sobre a passagem continua visível.
+        const off = control.register("objects", (ctx, f) => {
             for (const p of passages) drawPassage(ctx, p, f, !owner && reached(p.id))
         })
         control.invalidate()

@@ -56,12 +56,12 @@ export function PassageBar({
                     return (
                         <Button
                             key={passage.id}
-                            className="pointer-events-auto min-h-11 max-w-full shadow-xl"
+                            className="pointer-events-auto h-auto min-h-11 max-w-full whitespace-normal shadow-xl"
                             disabled={disabled || busy || (passage.locked && !owner)}
                             onClick={() => (near.length === 1 ? go(passage.id, [near[0].id]) : pick({ passage: passage.id, ids: chosen }))}
                         >
                             <Icon aria-hidden />
-                            <span className="truncate">
+                            <span className="line-clamp-2 break-words text-left">
                                 {passage.locked && !owner ? `${passage.name} · Trancada` : crossLabel(passage, owner)}
                             </span>
                         </Button>

@@ -7,11 +7,13 @@ import type { Control } from "../components/maps/MapViewport"
 import type { MapVideo } from "../maps/schema"
 import {
     applyPlayback,
+    betterClock,
     initialPlayback,
     latestPlayback,
     type MapPlaybackView,
     type PlaybackCommand,
     type PlaybackRequest,
+    type ServerClock,
     type SyncedPlayback,
 } from "../maps/playback"
 import { playMap, type VideoStatus } from "../maps/video"
@@ -19,6 +21,8 @@ import type { TableSession } from "../table/realtime/session"
 import { useQuality } from "../table/quality"
 
 const LOST = "Não foi possível confirmar com a mesa. Tente novamente."
+/** O relógio é medido algumas vezes: durante a carga da mesa, a primeira resposta costuma atrasar. */
+const MEASURES = [0, 1500, 5000]
 const KEY = "dndicas:campaign-map-still"
 const listeners = new Set<() => void>()
 const subscribe = (notify: () => void) => {
@@ -113,11 +117,13 @@ export function useMapPlayback({
     const latest = useRef<SyncedPlayback>(undefined),
         session = useRef(room),
         sending = useRef(false)
+    const clock = useRef<ServerClock>(undefined)
     const receive = useCallback(
-        (view: MapPlaybackView, sentAt = Date.now(), readAt = Date.now()) => {
+        (view: MapPlaybackView, readAt = Date.now(), sentAt?: number) => {
             if (view.sceneId !== sceneId) return
-            // Relógio do servidor no meio do trajeto: a mesa inteira calcula o mesmo quadro.
-            latest.current = latestPlayback(latest.current, { ...view, offset: view.now - (sentAt + readAt) / 2 })
+            // Pelo relógio do servidor, a mesa inteira calcula o mesmo quadro.
+            clock.current = betterClock(clock.current, view.now, readAt, sentAt)
+            latest.current = latestPlayback(latest.current, { ...view, offset: clock.current.offset })
             setState(latest.current)
         },
         [sceneId],
@@ -126,7 +132,7 @@ export function useMapPlayback({
         try {
             const sentAt = Date.now(),
                 { data } = await api.get<{ data: MapPlaybackView | null }>(path, { params: { scene: sceneId } })
-            if (data.data) receive(data.data, sentAt)
+            if (data.data) receive(data.data, Date.now(), sentAt)
         } catch {
             /* A reconexão ou o próximo aviso lê de novo. */
         }
@@ -135,17 +141,22 @@ export function useMapPlayback({
         session.current = room
         if (!room || !enabled) return
         const last = room.playbackState
-        if (last) receive(last.state, last.at, last.at)
+        if (last) receive(last.state, last.at)
         return listen(room, (view) => receive(view))
     }, [room, enabled, receive])
     const live = !!room?.ready
     useEffect(() => {
-        if (enabled && !paused && !live) void refresh()
+        if (!enabled || paused) return
+        const timers = MEASURES.map((delay) => setTimeout(() => void refresh(), delay))
+        return () => timers.forEach(clearTimeout)
     }, [enabled, paused, live, refresh])
     useEffect(() => {
         if (!enabled) return
         const back = () => {
-            if (!document.hidden) void refresh()
+            if (document.hidden) return
+            // O relógio do aparelho pode ter mudado enquanto ele dormia.
+            clock.current = undefined
+            void refresh()
         }
         const notice = (event: Event) => {
             const detail = (event as CustomEvent<{ campaignId?: string; sceneId?: string; revision?: number }>).detail
@@ -176,7 +187,8 @@ export function useMapPlayback({
                 if (reply?.error) return fail(reply.error)
                 // A sala não respondeu ou não sabe se gravou: o mesmo pedido, por HTTP, não vale duas vezes.
                 const sentAt = Date.now()
-                receive((await api.post<{ data: { state: MapPlaybackView } }>(path, request)).data.data.state, sentAt)
+                const { data } = await api.post<{ data: { state: MapPlaybackView } }>(path, request)
+                receive(data.data.state, Date.now(), sentAt)
             } catch (failure) {
                 const details = isAxiosError(failure)
                     ? (failure.response?.data as { details?: { state?: MapPlaybackView } } | undefined)?.details

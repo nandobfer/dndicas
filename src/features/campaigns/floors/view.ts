@@ -53,8 +53,9 @@ export function drawPassage(
         ctx.setLineDash([])
         ctx.strokeStyle = "#0b1223"
         const text = (p.name || PASSAGE_LABELS[p.kind]) + (p.locked ? " · Trancada" : "") + (p.secret ? " · Secreta" : "")
-        ctx.strokeText(text, 0, r + 10 * u, 180 * u)
-        ctx.fillText(text, 0, r + 10 * u, 180 * u)
+        // O nome dos tokens fica embaixo deles; o da passagem, em cima.
+        ctx.strokeText(text, 0, -r - 10 * u, 180 * u)
+        ctx.fillText(text, 0, -r - 10 * u, 180 * u)
     }
     ctx.restore()
 }

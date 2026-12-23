@@ -111,8 +111,11 @@ export async function requireFloor(campaign: Campaign, member: Member, wanted?: 
 export async function seatedAt(campaign: Campaign, sceneId: string, session: ClientSession | null = null) {
     if (!multi(campaign)) return
     const members = await MemberModel.find({ campaignId: campaign._id, status: "joined" }).select("userId role").session(session).lean()
-    const seats = await Promise.all(members.map((m) => seating(campaign, m as unknown as Member, session)))
-    return members.filter((_, i) => seats[i]?.current.sceneId === sceneId).map((m) => ({ id: String(m._id), userId: m.userId }))
+    const seated: { id: string; userId: string }[] = []
+    // Uma transação não aceita consultas em paralelo.
+    for (const m of members)
+        if ((await seating(campaign, m as unknown as Member, session))?.current.sceneId === sceneId) seated.push({ id: String(m._id), userId: m.userId })
+    return seated
 }
 /** A publicação continua a mesma e nada mudou neste andar desde `sequence`. */
 export async function unchanged(filter: Record<string, unknown>, sceneId: string, sequence: number) {

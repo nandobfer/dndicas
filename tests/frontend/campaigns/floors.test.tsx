@@ -8,6 +8,7 @@ import { FloorRequests } from "@/features/campaigns/components/floors/FloorReque
 import { FloorSwitcher } from "@/features/campaigns/components/floors/FloorSwitcher"
 import { PassageBar } from "@/features/campaigns/components/floors/PassageBar"
 import { PlaceEditorWindow } from "@/features/campaigns/components/floors/PlaceEditorWindow"
+import { TableParticipants } from "@/features/campaigns/components/table/TableParticipants"
 import { elevationLabel, type FloorState, type PassageView, type Place } from "@/features/campaigns/floors/schema"
 import { crossings, crossLabel } from "@/features/campaigns/floors/view"
 import { useCampaignFloors, type CampaignFloors } from "@/features/campaigns/hooks/useCampaignFloors"
@@ -305,4 +306,19 @@ it("a elevação do token é número com sinal e voltar a zero não vira altera�
     expect([elevationLabel(3, "m"), elevationLabel(-1.5, "ft"), elevationLabel(0, "m")]).toEqual(["+3 m", "−1,5 pés", "0 m"])
     expect(changes({ elevation: 0 }, items, "m")).toEqual({})
     expect(changes({ elevation: 3 }, items, "m")).toEqual({ elevation: 3 })
+})
+
+describe("presença entre andares", () => {
+    const people = { ...master, members: [{ id: "gm", userId: "u", name: "Lia" }, { id: "p1", userId: "u1", name: "Ana" }] } as unknown as Campaign,
+        room = { ready: true, members: new Map([[1, "gm"]]) } as never,
+        presence = { version: 4, online: ["u", "u1"], table: ["u", "u1"] }
+    it("mostra na mesa quem está em outro andar", () => {
+        render(<TableParticipants campaign={people} room={room} presence={presence} compact={false} floors />)
+        expect(screen.getAllByText("Na mesa")).toHaveLength(2)
+    })
+    it("com uma cena só, a sala decide quem está na mesa", () => {
+        render(<TableParticipants campaign={people} room={room} presence={presence} compact={false} />)
+        expect(screen.getAllByText("Na mesa")).toHaveLength(1)
+        expect(screen.getByText("No lobby")).toBeTruthy()
+    })
 })

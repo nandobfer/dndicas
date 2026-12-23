@@ -35,6 +35,8 @@ export type PlaybackEvent =
 
 /** Desvio entre o vídeo local e o da mesa que vale um salto: abaixo dele, o salto apareceria mais que a diferença. */
 export const PLAYBACK_DRIFT = 400
+/** Abaixo do salto, o vídeo anda até 10% mais rápido ou mais devagar até alcançar a mesa. `behind` é o atraso em ms. */
+export const catchUpRate = (behind: number) => (Math.abs(behind) < 30 ? 1 : 1 + Math.max(-0.1, Math.min(0.1, behind / 3000)))
 
 /** Mapa recém-publicado: toca em repetição a partir da publicação, sem ninguém gravar nada. */
 export const initialPlayback = (durationMs: number, startedAt: number, revision = 0): MapPlayback => ({
@@ -79,4 +81,15 @@ export type SyncedPlayback = MapPlaybackView & { offset: number }
 export function latestPlayback(previous: SyncedPlayback | undefined, next: SyncedPlayback) {
     const same = previous?.sceneId === next.sceneId && previous.mapVersionId === next.mapVersionId
     return same && previous.revision > next.revision ? previous : next
+}
+
+/** Diferença para o relógio do servidor. `error` é o maior engano possível, em ms. */
+export type ServerClock = { offset: number; error: number }
+/**
+ * Num pedido com resposta, o engano é no máximo metade da ida e volta. Um aviso da sala não diz quanto demorou a chegar:
+ * vale só até a primeira medida, e uma medida pior nunca troca a melhor.
+ */
+export function betterClock(previous: ServerClock | undefined, now: number, readAt: number, sentAt?: number): ServerClock {
+    const next = sentAt === undefined ? { offset: now - readAt, error: Infinity } : { offset: now - (sentAt + readAt) / 2, error: (readAt - sentAt) / 2 }
+    return previous && previous.error < next.error ? previous : next
 }

@@ -1,6 +1,6 @@
 /** @vitest-environment happy-dom */
 import { afterEach, beforeEach, expect, it, vi } from "vitest"
-import { initialPlayback, applyPlayback } from "@/features/campaigns/maps/playback"
+import { betterClock, initialPlayback, applyPlayback } from "@/features/campaigns/maps/playback"
 import { playMap, type VideoStatus } from "@/features/campaigns/maps/video"
 
 const image = new Image()
@@ -65,6 +65,26 @@ it("desvio pequeno não salta, nem na virada da repetição", async () => {
     expect(video.currentTime).toBeCloseTo(1.1)
     player.destroy()
 })
+it("alcança a mesa pela velocidade quando o atraso não vale um salto", async () => {
+    const player = await open()
+    video.dispatchEvent(new Event("loadeddata"))
+    const at = (time: number, startedAt = 97_000) => {
+        video.currentTime = time
+        player.apply({ ...state, startedAt })
+        return video.playbackRate
+    }
+    // A mesa está em 3 s.
+    expect(at(2.76)).toBeCloseTo(1.08)
+    expect(at(3.24)).toBeCloseTo(0.92)
+    expect(at(2.65)).toBeCloseTo(1.1)
+    expect(at(2.99)).toBe(1)
+    // Mesa em 0,1 s, vídeo ainda no fim da volta anterior: está atrasado, não adiantado.
+    expect(at(9.86, 99_900)).toBeCloseTo(1.08)
+    video.currentTime = 2.76
+    player.apply({ ...applyPlayback(state, { action: "pause" }, 100_000), offset: 0 })
+    expect(video.playbackRate).toBe(1)
+    player.destroy()
+})
 it("falha no arquivo ou no codec volta à imagem estática", async () => {
     const broken = await open(async () => Promise.reject(Error("rede")))
     expect(statuses).toEqual(["failed"])
@@ -101,4 +121,15 @@ it("aba oculta pausa e volta na posição da mesa", async () => {
     document.dispatchEvent(new Event("visibilitychange"))
     expect([video.currentTime, playing]).toEqual([5, true])
     player.destroy()
+})
+it("o relógio da mesa fica com a medida mais precisa e ignora o atraso dos avisos", () => {
+    // Servidor 1000 ms à frente. O aviso levou 600 ms para chegar.
+    let clock = betterClock(undefined, 11_000, 10_600)
+    expect(clock.offset).toBe(400)
+    clock = betterClock(clock, 11_100, 10_200, 10_000)
+    expect(clock).toEqual({ offset: 1000, error: 100 })
+    // Nem outro aviso atrasado nem uma resposta lenta pioram a medida.
+    expect(betterClock(clock, 12_000, 11_900)).toBe(clock)
+    expect(betterClock(clock, 12_000, 13_000, 11_000)).toBe(clock)
+    expect(betterClock(clock, 13_020, 12_040, 12_000).error).toBe(20)
 })

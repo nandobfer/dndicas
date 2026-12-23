@@ -23,7 +23,7 @@ const conflict = () => new DomainError(409, "O lugar mudou. Confira a versão at
 const invalid = (message = "Confira os dados do lugar.") => new DomainError(400, message)
 
 /** Personagens com token em mais de um andar do lugar: a troca deles é recusada na chegada. */
-async function repeatedIn(campaignId: string, floors: { sceneId: string }[], session: ClientSession | null) {
+async function repeatedIn(campaignId: string, floors: { sceneId: string }[], session: ClientSession | null = null) {
     const rows = await Tokens.find({ campaignId, sceneId: { $in: floors.map((f) => f.sceneId) }, "live.kind": "character" })
         .select("sceneId live")
         .session(session)
@@ -53,9 +53,9 @@ const passageDto = ({ _id, kind, name, mode, direction, locked, secret, a, b, re
     b: { sceneId: b.sceneId, x: b.x, y: b.y },
     revision,
 })
-async function read(campaignId: string, session: ClientSession | null = null) {
-    const places = await Places.find({ campaignId }).sort({ name: 1, _id: 1 }).session(session).lean(),
-        passages = await Passages.find({ campaignId }).sort({ _id: 1 }).session(session).lean()
+async function read(campaignId: string) {
+    const places = await Places.find({ campaignId }).sort({ name: 1, _id: 1 }).lean(),
+        passages = await Passages.find({ campaignId }).sort({ _id: 1 }).lean()
     return Promise.all(
         (places as Stored<PlaceRow>[]).map(
             async (p): Promise<Place> => ({
@@ -65,7 +65,7 @@ async function read(campaignId: string, session: ClientSession | null = null) {
                 unit: p.unit,
                 floors: p.floors.map(({ sceneId, name, elevation }) => ({ sceneId, name, elevation })),
                 passages: (passages as Stored<PassageRow>[]).filter((i) => i.placeId === String(p._id)).map(passageDto),
-                repeated: await repeatedIn(campaignId, p.floors, session),
+                repeated: await repeatedIn(campaignId, p.floors),
             }),
         ),
     )

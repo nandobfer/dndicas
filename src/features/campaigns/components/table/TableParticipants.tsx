@@ -5,8 +5,23 @@ import { toggleDock, useDock } from "../../table/dock"
 import type { TableSession } from "../../table/realtime/session"
 import type { Campaign } from "../../types"
 
-/** Nome, cor e presença de cada pessoa. Em tela pequena vira um botão com os avatares, que abre a mesma lista. */
-export function TableParticipants({ campaign, room, presence, compact }: { campaign: Campaign; room?: TableSession | null; presence: ReturnType<typeof useCampaignPresence>; compact: boolean }) {
+/**
+ * Nome, cor e presença de cada pessoa. Em tela pequena vira um botão com os avatares, que abre a mesma lista.
+ * A sala só conhece quem está no andar: com vários, quem falta nela pode estar na mesa em outro.
+ */
+export function TableParticipants({
+    campaign,
+    room,
+    presence,
+    compact,
+    floors = false,
+}: {
+    campaign: Campaign
+    room?: TableSession | null
+    presence: ReturnType<typeof useCampaignPresence>
+    compact: boolean
+    floors?: boolean
+}) {
     const open = useDock().panel === "people",
         { members } = campaign
     return (
@@ -36,7 +51,7 @@ export function TableParticipants({ campaign, room, presence, compact }: { campa
                             <p style={{ color: m.primaryColor }}>{m.name}</p>
                             {room?.ready && Array.from(room.members.values()).includes(m.id)
                                 ? "Na mesa"
-                                : presenceLabel(room?.ready && presence ? { ...presence, table: [] } : presence, m.userId)}
+                                : presenceLabel(room?.ready && presence && !floors ? { ...presence, table: [] } : presence, m.userId)}
                         </div>
                     </div>
                 ))}
