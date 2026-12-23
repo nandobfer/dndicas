@@ -82,6 +82,15 @@ describe("consultar e começar", () => {
         expect((await CampaignModel.findById(world.id).lean()) as object).not.toHaveProperty("activeSceneId", expect.any(String))
     })
 
+    it("a sessão só aparece como já vivida quando a entrada ligada está marcada no diário", async () => {
+        const entry = await addEntry({ title: "A descida", kind: "event" })
+        await CampaignPlans.updateOne({ campaignId: world.id, "nodes.id": S }, { $set: { "nodes.$.entryId": entry.id } })
+        const lived = async () => (await list()).sessions.find((session) => session.id === S)!.lived
+        expect(await lived()).toBe(false)
+        await JournalEntries.updateOne({ _id: entry.id }, { $set: { happened: true } })
+        expect(await lived()).toBe(true)
+    })
+
     it("há uma partida aberta por campanha, e repetir o pedido devolve a mesma", async () => {
         const operation = op()
         const answers = await Promise.all([api("", "POST", { sessionId: S }), api("", "POST", { sessionId: P("Ritual") })])
