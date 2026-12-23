@@ -354,6 +354,36 @@ button {
   background: rgba(255, 255, 255, 0.2);
 }
 
+/* Publicadas pela `GlassWindow`. Sem herança, arrastar não recalcula o estilo do conteúdo. */
+@property --window-top { syntax: "<length>"; inherits: false; initial-value: 64px; }
+@property --window-y { syntax: "<length>"; inherits: false; initial-value: 64px; }
+@property --window-lift-y { syntax: "<length>"; inherits: false; initial-value: 0px; }
+@property --window-lift-height { syntax: "<length>"; inherits: false; initial-value: 0px; }
+
+/* Janela glass: a rolagem termina antes da alça do canto inferior direito. */
+[data-window-scroll]::-webkit-scrollbar-track { margin-bottom: 1.25rem; }
+/*
+ * O Firefox não encurta a trilha: lá a rolagem recua 3 px da borda da janela (1 px é a borda do card), acompanha a curva
+ * do canto (raio de 12 px), e a alça ocupa só essa faixa. As marcas dos cantos ficam dentro dela.
+ */
+@supports not selector(::-webkit-scrollbar) {
+  [data-window-scroll] { margin: 0 2px 2px 0; clip-path: inset(0 round 0 0 9px 0); }
+  [data-window-mark] { bottom: 0; }
+  [data-window-mark=se] { right: 0; border-bottom-right-radius: 11px; }
+  [data-window-mark=sw] { left: 0; border-bottom-left-radius: 11px; }
+  [data-window-resize=se] {
+    --arm: calc(100% + var(--out, -.375rem) - 3px);
+    --curve: calc(var(--arm) - 9px);
+    clip-path: polygon(
+      var(--arm) 0, 100% 0, 100% 100%, 0 100%, 0 var(--arm), var(--curve) var(--arm),
+      calc(var(--curve) + 3.44px) calc(var(--curve) + 8.31px),
+      calc(var(--curve) + 6.36px) calc(var(--curve) + 6.36px),
+      calc(var(--curve) + 8.31px) calc(var(--curve) + 3.44px),
+      var(--arm) var(--curve)
+    );
+  }
+}
+
 /*
  * Mesa das campanhas em telas pequenas e de toque. Os atributos ficam no <html> porque as janelas saem em portal
  * (veja `useTableShell`); sem eles, nada aqui se aplica e o desktop segue igual.
@@ -416,7 +446,16 @@ html[data-table-compact] [data-table-tool-panel] {
 }
 html[data-table-compact] .safe-window-layer { left: var(--table-aside); bottom: max(var(--table-below), var(--keyboard, 0px)); }
 html[data-table-compact] .safe-window-layer > button { margin-bottom: var(--table-mode); }
-html[data-table-keyboard]:not([data-table-compact]) [data-glass-window] { max-height: calc(100dvh - 4rem - var(--keyboard, 0px)) !important; }
+/* Com o teclado aberto, a janela encolhe e sobe só o bastante para caber acima dele. O % do `translate` é a altura dela. */
+html[data-table-keyboard]:not([data-table-compact]) [data-glass-window] {
+  max-height: calc(100dvh - var(--window-top) - var(--keyboard, 0px)) !important;
+  translate: 0 min(0px, 100dvh - var(--keyboard, 0px) - var(--window-y) - 100%);
+}
+/* Movida ou redimensionada com o teclado aberto: topo e altura próprios, que deixam de valer quando ele fecha. */
+html[data-table-keyboard]:not([data-table-compact]) [data-window-lifted] {
+  height: var(--window-lift-height) !important;
+  translate: 0 calc(min(var(--window-lift-y), 100dvh - var(--keyboard, 0px) - 100%) - var(--window-y));
+}
 /* Vídeos entre o cabeçalho e a faixa de modo, sem cobrir o zoom. */
 html[data-table-compact] [data-call-overlay] { left: .5rem; right: 4rem; bottom: calc(var(--table-dock) + var(--table-mode) + .5rem); }
 html[data-table-compact=side] [data-call-overlay] { left: calc(var(--table-dock) + .5rem); bottom: calc(var(--table-mode) + .5rem); }
@@ -443,7 +482,17 @@ html[data-table-large] [data-campaign-table] a[data-touch-link],
 html[data-table-large] :is([data-window-action], [data-touch-target]),
 html[data-table-large] [role=menuitem] { min-width: 2.75rem; min-height: 2.75rem; }
 html[data-table-large] :is([data-campaign-table], [data-touch-targets], [data-table-tool-panel]) :is(label:has([role=checkbox], [role=switch]), input:not([type=range])) { min-height: 2.75rem; }
-html[data-table-large] [data-window-resize] { width: 2.25rem; height: 2.25rem; }
+/* Alças no toque: crescem para fora da janela, para não cobrir os botões do título nem os do rodapé. */
+html[data-table-large] [data-window-resize] { --out: -1.25rem; }
+html[data-table-large] :is([data-window-resize=n], [data-window-resize=s]) { height: 1.375rem; }
+html[data-table-large] :is([data-window-resize=e], [data-window-resize=w]) { width: 1.375rem; }
+html[data-table-large] :is([data-window-resize=ne], [data-window-resize=nw], [data-window-resize=se], [data-window-resize=sw]) { width: 2.25rem; height: 2.25rem; }
+html[data-table-large] :is([data-window-resize=ne], [data-window-resize=nw]) { --out: -1.75rem; }
+html[data-table-large] :is([data-window-resize=se], [data-window-resize=sw]) { --out: -1rem; }
+html[data-table-large] [data-window-resize^=n] { top: var(--out); }
+html[data-table-large] [data-window-resize^=s] { bottom: var(--out); }
+html[data-table-large] :is([data-window-resize=e], [data-window-resize=ne], [data-window-resize=se]) { right: var(--out); }
+html[data-table-large] :is([data-window-resize=w], [data-window-resize=nw], [data-window-resize=sw]) { left: var(--out); }
 /* Abaixo de 16 px o iOS amplia a página ao focar o campo. */
 html[data-table-large] :is([data-campaign-table], [data-glass-window], [data-table-tool-panel], [role=dialog]) :is(input, textarea, select, [contenteditable=true]) { font-size: 1rem; }
 /* O menu abre já no contato e bloqueia a página: o clique do mesmo toque não pode cair no controle que está atrás. */

@@ -4,6 +4,7 @@ import { createPortal } from "react-dom"
 import { AnimatePresence } from "framer-motion"
 import { LibraryBig } from "lucide-react"
 import { GlassWindow } from "@/components/ui/glass-window"
+import { WINDOW_OPEN_TOP } from "@/components/ui/glass-window-bounds"
 import { Button } from "@/components/ui/opex/button"
 import type { Campaign } from "../../types"
 import { campaignRoutes } from "../../routes"
@@ -11,6 +12,8 @@ import { useCompactWindows } from "../../hooks/useTableShell"
 import { useRecordings } from "../../hooks/useRecordings"
 import { clock, labels, media, type Summary } from "../../recordings/types"
 import { TableWindow, WindowFooter, WindowSkeleton, WindowState } from "../window"
+const position = { x: 0, y: WINDOW_OPEN_TOP }
+
 /** Janela das páginas de sessão e de análise, que ficam fora da mesa. Na mesa, use `TableWindow`. */
 export function WindowBox({ title, close, children }: { title: string; close: () => void; children: ReactNode }) {
     const docked = useCompactWindows()
@@ -31,7 +34,7 @@ export function WindowBox({ title, close, children }: { title: string; close: ()
                 onMinimize={close}
                 onFocus={() => {}}
                 zIndex={1}
-                initialPosition={{ x: 0, y: 0 }}
+                initialPosition={position}
                 initialSize={{ width: "min(520px,94vw)", height: "min(425px,82dvh)" }}
                 minSize={{ width: 280, height: 200 }}
             >
