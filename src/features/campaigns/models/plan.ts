@@ -19,6 +19,8 @@ export interface CampaignPlanDoc extends StoredPlanContent {
     updatedBy: string
     /** Quanto o grupo costuma jogar (DND-129): preferência do mestre, fora das versões do plano. */
     pacing?: PlanPacing | null
+    /** Regras da casa (DND-130), fora das versões. Ausente: valem as da estruturação. */
+    houseRules?: string
 }
 
 const content = {
@@ -40,6 +42,7 @@ const plan = new Schema<CampaignPlanDoc>(
         editedAt: { type: Date, required: true },
         updatedBy: { type: String, required: true },
         pacing: { type: Schema.Types.Mixed },
+        houseRules: { type: String },
     },
     { timestamps: true, collection: "campaign_plans", minimize: false },
 )

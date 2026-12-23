@@ -1,0 +1,114 @@
+import { nameKey } from "../journal/aliases"
+import { keepClauses } from "../structure/merge"
+import { isTextBlock, type PrepBlockKind } from "./constants"
+import type { PrepContent } from "./schema"
+import { sameRef, type BlockDraft, type PrepBlock, type PrepSuggestion } from "./types"
+
+/**
+ * O que acontece com cada bloco quando a sessão, ou uma cena dela, é preparada de novo (DND-130): o intocado é trocado, o que o
+ * mestre escreveu ganha uma sugestão ao lado, o bloqueado não muda e o removido não volta. Módulo puro.
+ */
+
+/** Um só por lugar; os demais são reconhecidos pelo código da IA, pelo registro ou pelo nome. */
+const SINGLE: ReadonlySet<PrepBlockKind> = new Set(["recap", "resume", "opening", "aloud", "development", "notes", "pace"])
+/** Aparecem uma vez na sessão, mesmo que o mestre os leve para outra cena. Um NPC pode estar em várias. */
+const UNIQUE: ReadonlySet<PrepBlockKind> = new Set(["clue", "encounter", "reward"])
+
+const refOf = (content: PrepContent) => ("ref" in content ? content.ref : null)
+const alike = (a: PrepContent, b: PrepContent) => {
+    const [x, y] = [refOf(a), refOf(b)]
+    if (x && y) return sameRef(x, y)
+    return Boolean(a.title && b.title) && nameKey(a.title) === nameKey(b.title)
+}
+
+/** Qual bloco cada rascunho atualiza. */
+export function matchBlocks(blocks: readonly PrepBlock[], drafts: readonly BlockDraft[]): (PrepBlock | null)[] {
+    const free = new Map(blocks.map((block) => [block.id, block]))
+    const take = (block: PrepBlock | undefined) => {
+        if (block) free.delete(block.id)
+        return block ?? null
+    }
+    // Primeiro todos os códigos: um nome parecido não pode tomar o bloco que outro rascunho cita.
+    const claimed = drafts.map((draft) => {
+        const block = draft.is ? free.get(draft.is) : undefined
+        return take(block?.content.kind === draft.content.kind ? block : undefined)
+    })
+    return drafts.map((draft, i) => {
+        if (claimed[i]) return claimed[i]
+        const { kind } = draft.content
+        const peers = [...free.values()].filter((block) => block.content.kind === kind)
+        const here = peers.filter((block) => block.sceneId === draft.sceneId)
+        if (SINGLE.has(kind)) return take(here[0])
+        const near = here.filter((block) => alike(block.content, draft.content))
+        const found = near.length || !UNIQUE.has(kind) ? near : peers.filter((block) => alike(block.content, draft.content))
+        return take(found.length === 1 ? found[0] : undefined)
+    })
+}
+
+/** As linhas de mesmo texto ou nome mantêm o id: só o que mudou de fato é novidade. */
+export function keepRows<T extends PrepContent>(before: PrepContent, after: T): T {
+    if (before.kind !== after.kind) return after
+    const named = <R extends { id: string; name: string }>(old: readonly R[], next: readonly R[]) => {
+        const kept = keepClauses(old.map((row) => ({ id: row.id, text: row.name })), next.map((row) => ({ id: row.id, text: row.name })))
+        return next.map((row, i) => ({ ...row, id: kept[i]!.id }))
+    }
+    if (before.kind === "clue" && after.kind === "clue") return { ...after, ways: keepClauses(before.ways, after.ways) }
+    if (before.kind === "encounter" && after.kind === "encounter") return { ...after, participants: named(before.participants, after.participants), checks: keepClauses(before.checks, after.checks) }
+    if (before.kind === "reward" && after.kind === "reward") return { ...after, items: named(before.items, after.items) }
+    return after
+}
+
+/** Compara pelo valor: a ordem das chaves muda ao passar pelo banco. */
+function canonical(value: unknown): unknown {
+    if (Array.isArray(value)) return value.map(canonical)
+    if (value && typeof value === "object") return Object.fromEntries(Object.entries(value).sort(([a], [b]) => (a < b ? -1 : 1)).map(([key, item]) => [key, canonical(item)]))
+    return value
+}
+export const sameContent = (a: PrepContent, b: PrepContent) => JSON.stringify(canonical(a)) === JSON.stringify(canonical(b))
+
+export const suggested = (block: PrepBlock, draft: Pick<BlockDraft, "content" | "trace" | "alerts">, reason: PrepSuggestion["reason"]): PrepBlock => {
+    const content = keepRows(block.content, draft.content)
+    return sameContent(block.content, content) ? block : { ...block, suggestion: { content, trace: draft.trace, alerts: draft.alerts, reason } }
+}
+
+export function mergeBlock(block: PrepBlock, draft: BlockDraft, reason: PrepSuggestion["reason"] = "update"): PrepBlock {
+    if (block.locked || block.removed) return block
+    if (block.edited) return suggested(block, draft, reason)
+    return { ...block, content: keepRows(block.content, draft.content), trace: draft.trace, alerts: draft.alerts, suggestion: null }
+}
+
+/**
+ * Os blocos depois de uma rodada. `known`: os que existiam quando ela começou; o que o mestre criou ou mudou de lá para cá está em
+ * `edited` e fica. A ordem dos que já existiam é a que ele deixou; os novos entram depois do vizinho que a IA pôs antes deles.
+ */
+export function mergeBlocks(blocks: readonly PrepBlock[], drafts: readonly BlockDraft[], create: () => string, sessionId: string): PrepBlock[] {
+    const matches = matchBlocks(blocks, drafts)
+    const seen = new Set(matches.flatMap((block) => (block ? [block.id] : [])))
+    const kept = blocks.filter((block) => seen.has(block.id) || block.edited || block.locked || block.removed)
+    const updates = new Map(matches.flatMap((block, i) => (block ? [[block.id, mergeBlock(block, drafts[i]!)] as const] : [])))
+    const places = new Map<string | null, PrepBlock[]>()
+    for (const block of [...kept].sort((a, b) => a.order - b.order)) places.set(block.sceneId, [...(places.get(block.sceneId) ?? []), updates.get(block.id) ?? block])
+    const last = new Map<string | null, string>()
+    drafts.forEach((draft, i) => {
+        const match = matches[i]
+        if (match) {
+            last.set(match.sceneId, match.id)
+            return
+        }
+        const list = places.get(draft.sceneId) ?? []
+        const previous = last.get(draft.sceneId)
+        const added: PrepBlock = { id: create(), sessionId, sceneId: draft.sceneId, order: 0, content: draft.content, trace: draft.trace, alerts: draft.alerts, edited: false, locked: false, removed: false, suggestion: null, revision: 1 }
+        list.splice(previous ? list.findIndex((block) => block.id === previous) + 1 : list.length, 0, added)
+        places.set(draft.sceneId, list)
+        last.set(draft.sceneId, added.id)
+    })
+    return [...places.values()].flatMap((list) => list.map((block, order) => ({ ...block, order })))
+}
+
+/** Aprofundar acrescenta: o texto do mestre continua inteiro, e o novo vem depois. */
+export function deepened(before: PrepContent, after: PrepContent, max: number): PrepContent {
+    if (!isTextBlock(before.kind) || !("text" in before) || !("text" in after)) return after
+    if (after.text.includes(before.text.trim()) || !before.text.trim()) return { ...before, text: after.text }
+    const text = `${before.text.trimEnd()}\n\n${after.text}`
+    return { ...before, text: text.length > max ? after.text : text }
+}
