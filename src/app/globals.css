@@ -383,7 +383,7 @@ html[data-table-compact=side] [data-campaign-table] { padding: 0 0 0 var(--table
 html[data-table-compact] [data-table-header] {
   flex-wrap: nowrap; gap: .25rem; padding: 0 .25rem; border-width: 0 0 1px; border-radius: 0; backdrop-filter: none;
 }
-/* Um painel por vez, acima do dock e da faixa de modo. */
+/* Um painel por vez, acima do dock e da faixa de modo. O de opções (`ToolPanel`) se esconde sozinho, com transição. */
 html[data-table-compact] [data-table-panel-of] {
   position: absolute; z-index: 40; right: .5rem; bottom: calc(var(--table-mode) + .5rem); left: .5rem; top: auto;
   width: auto; max-width: none; max-height: min(24rem, max(50%, 12rem)); overflow: auto; overscroll-behavior: contain;
@@ -395,7 +395,6 @@ html[data-table-compact] [data-table-header] [data-table-panel-of] {
 }
 html[data-table-compact=side] [data-table-header] [data-table-panel-of] { left: calc(var(--table-dock) + .5rem); bottom: calc(var(--table-mode) + .5rem); }
 html[data-table-compact]:not([data-table-panel=tools]) [data-table-panel-of=tools],
-html[data-table-compact]:not([data-table-panel=options]) [data-table-panel-of=options],
 html[data-table-compact]:not([data-table-panel=call]) [data-table-panel-of=call],
 html[data-table-compact]:not([data-table-panel=more]) [data-table-panel-of=more],
 html[data-table-compact]:not([data-table-panel=people]) [data-table-panel-of=people] { display: none; }

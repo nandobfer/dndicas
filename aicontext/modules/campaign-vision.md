@@ -22,7 +22,7 @@ Na mesa publicada (DND-113), `TableSession` mantém a perspectiva apresentada du
 
 ### Painel (DND-148)
 
-`VisionTools` guarda no rascunho só os campos mexidos e aplica sobre o ambiente mais recente. **Aplicar** mantém o painel aberto. Com rascunho, **Ver como**, **Adicionar luz invisível** e a lista de fontes ficam desabilitados com o motivo escrito, porque saem do painel. Iluminação e névoa abrem num contêiner dentro do palco (`host`), ao lado da barra; não volte a usar portal no `body`.
+`VisionTools` guarda no rascunho só os campos mexidos e aplica sobre o ambiente mais recente. **Aplicar** mantém o painel aberto. Se for recusado, o que mudou durante o envio continua no rascunho, e o resto é comparado com o ambiente mais recente, não com o do clique. Com rascunho, **Ver como**, **Adicionar luz invisível** e a lista de fontes ficam desabilitados com o motivo escrito, porque saem do painel. Iluminação e névoa abrem num contêiner dentro do palco (`host`), ao lado da barra; não volte a usar portal no `body`.
 
 ## Projeção
 

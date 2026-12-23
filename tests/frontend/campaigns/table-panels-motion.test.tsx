@@ -2,12 +2,16 @@
 // Liga as animações do Framer Motion (em JS) só neste arquivo, para observar o painel em saída. O resto da suíte roda com
 // `skipAnimations`.
 import { afterEach, beforeEach, expect, it, vi } from "vitest"
-import { cleanup, render, screen, waitFor } from "@testing-library/react"
+import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react"
 import { AnimatePresence, MotionGlobalConfig } from "framer-motion"
 import { Brush } from "lucide-react"
 import { ToolPanel } from "@/features/campaigns/components/window"
 import { VisionTools } from "@/features/campaigns/components/vision/VisionTools"
 import { TableDiceHistory } from "@/features/campaigns/components/dice/TableDiceHistory"
+import { TableModeBar } from "@/features/campaigns/components/table/TableModeBar"
+import { COMPACT_QUERY } from "@/features/campaigns/hooks/useTableLayout"
+import { markTable, showDock } from "@/features/campaigns/table/dock"
+import type { TableTools } from "@/features/campaigns/hooks/useTableTools"
 import type { TableDice } from "@/features/campaigns/hooks/useCampaignDice"
 import type { Board } from "@/features/campaigns/tokens/schema"
 import type { Campaign } from "@/features/campaigns/types"
@@ -24,6 +28,11 @@ afterEach(() => {
     cleanup()
     MotionGlobalConfig.skipAnimations = true
     motion.reduced = false
+    act(() => {
+        showDock()
+        markTable(false)
+    })
+    vi.unstubAllGlobals()
 })
 const tool = (open: boolean) => (
     <AnimatePresence>
@@ -77,4 +86,70 @@ it.each([false, true])("ao carregar mais rolagens, o indicador só gira sem movi
     const more = screen.getByRole("button", { name: /Carregar anteriores/ })
     expect(more.querySelectorAll("svg")).toHaveLength(1)
     expect(more.querySelectorAll(".animate-spin")).toHaveLength(reduced ? 0 : 1)
+})
+
+/** Celular com a ferramenta de desenho ativa: a faixa de modo e o painel de opções reais. */
+function phone() {
+    vi.stubGlobal("matchMedia", (query: string) => ({ matches: query === COMPACT_QUERY, addEventListener: vi.fn(), removeEventListener: vi.fn() }))
+    act(() => markTable(true))
+    const tools = { mode: "draw", drawKind: "line", modifiers: {}, setModifiers: vi.fn() } as unknown as TableTools
+    const ui = (active: boolean) => (
+        <>
+            <AnimatePresence>
+                {active && (
+                    <ToolPanel key="draw" title="Desenho" Icon={Brush}>
+                        <input aria-label="Valor" />
+                    </ToolPanel>
+                )}
+            </AnimatePresence>
+            <TableModeBar {...{ tools, walls: false, compact: true, draft: false, grid: true, selected: 0, disabled: false }} />
+        </>
+    )
+    const { rerender } = render(ui(true))
+    const options = screen.getByRole("button", { name: "Opções" })
+    return { panel: find("Desenho") as HTMLElement, toggle: () => fireEvent.click(options), options, leave: () => rerender(ui(false)) }
+}
+it("o botão Opções do celular fecha o painel com transição e mantém a ferramenta e o que foi digitado", async () => {
+    const { panel, toggle, options } = phone()
+    expect(panel).toHaveStyle({ display: "none" })
+    expect(panel).toHaveAttribute("inert")
+    toggle()
+    await waitFor(() => expect(panel).toHaveStyle({ opacity: "1", display: "flex" }))
+    expect(panel).not.toHaveAttribute("inert")
+    const field = panel.querySelector("input")!
+    fireEvent.change(field, { target: { value: "2,5" } })
+    toggle()
+    // Ainda desenhado, já sem foco nem clique.
+    expect(panel).toHaveAttribute("inert")
+    expect(panel).toHaveStyle({ display: "flex" })
+    expect(options).toHaveAttribute("aria-expanded", "false")
+    await waitFor(() => expect(panel).toHaveStyle({ opacity: "0", display: "none" }))
+    expect(screen.getByRole("status")).toHaveTextContent("Desenhar")
+    toggle()
+    await waitFor(() => expect(panel).toHaveStyle({ opacity: "1", display: "flex" }))
+    expect(find("Desenho")).toBe(panel)
+    expect(field).toHaveValue("2,5")
+})
+it("trocar de ferramenta com as opções abertas no celular também sai com transição", async () => {
+    const { panel, toggle, leave } = phone()
+    toggle()
+    await waitFor(() => expect(panel).toHaveStyle({ opacity: "1", display: "flex" }))
+    leave()
+    await new Promise(requestAnimationFrame)
+    expect(panel).toBeInTheDocument()
+    expect(panel).toHaveStyle({ display: "flex" })
+    await waitFor(() => expect(panel).not.toBeInTheDocument())
+})
+it("com movimento reduzido, o painel do dock abre e fecha sem transição", async () => {
+    motion.reduced = true
+    const { panel, toggle } = phone(),
+        seen = new Set<string>()
+    const watch = new MutationObserver(() => seen.add(panel.style.opacity))
+    watch.observe(panel, { attributes: true })
+    toggle()
+    await waitFor(() => expect(panel).toHaveStyle({ opacity: "1", display: "flex" }))
+    toggle()
+    await waitFor(() => expect(panel).toHaveStyle({ opacity: "0", display: "none" }))
+    watch.disconnect()
+    expect([...seen].filter((v) => v !== "0" && v !== "1")).toEqual([])
 })

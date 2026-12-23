@@ -4,10 +4,12 @@ import { X, type LucideIcon } from "lucide-react"
 import { Button } from "@/components/ui/opex/button"
 import { WindowMotion } from "@/components/motion/window-motion"
 import { cn } from "@/core/utils"
+import { useTableLayout } from "../../hooks/useTableLayout"
+import { useDock } from "../../table/dock"
 
 /**
  * Moldura única dos painéis presos ao mapa. À esquerda, ao lado da barra de ferramentas; à direita, o histórico.
- * - `dock="options"`: opções da ferramenta em uso; em tela pequena, abrem pelo dock.
+ * - `dock="options"`: opções da ferramenta em uso; em tela pequena, abrem e fecham pelo dock, sem desmontar.
  * - `dock="tool"`: painel aberto por uma ferramenta do mestre; em tela pequena, fica acima da faixa de modo.
  * - `returnsFocus`: clicar numa opção com o mouse ou o dedo devolve o foco ao mapa, para os atalhos seguirem valendo.
  * - `dock="annotation"`: editor de texto do mapa, um diálogo que sobe com o teclado virtual.
@@ -40,19 +42,25 @@ export function ToolPanel({
     onKeyDown?: KeyboardEventHandler
     children: ReactNode
 }) {
+    const { compact } = useTableLayout(),
+        { panel, table } = useDock(),
+        docked = dock === "options",
+        shown = !docked || !compact || !table || panel === "options"
     const leaving = !useIsPresent(),
-        away = { opacity: 0, x: side === "left" ? -8 : 8 }
+        away = { opacity: 0, x: side === "left" ? -8 : 8 },
+        // O Motion só aplica `display: none` ao terminar a transição.
+        display = docked ? { display: shown ? "flex" : "none" } : {}
     return (
         <WindowMotion>
             <motion.section
-                inert={leaving}
-                initial={away}
-                animate={{ opacity: 1, x: 0 }}
-                exit={away}
+                inert={leaving || !shown}
+                initial={{ ...away, ...display }}
+                animate={{ ...(shown ? { opacity: 1, x: 0 } : away), ...display }}
+                exit={{ ...away, ...display }}
                 transition={{ duration: 0.15, ease: "easeOut" }}
                 role={dock === "annotation" ? "dialog" : undefined}
                 aria-label={label}
-                data-table-panel-of={dock === "options" ? "options" : undefined}
+                data-table-panel-of={docked ? "options" : undefined}
                 data-table-tool-panel={dock === "tool" ? "" : undefined}
                 data-table-annotation={dock === "annotation" ? "" : undefined}
                 data-returns-focus={returnsFocus ? "" : undefined}

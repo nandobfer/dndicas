@@ -100,6 +100,37 @@ it("o que a pessoa desfez sai do rascunho e acompanha a mudança feita em outra 
     await act(async () => fireEvent.click(panel.getByRole("button", { name: "Aplicar" })))
     expect(save).toHaveBeenCalledExactlyOnceWith({ ...ambient, shared: true, manualFog: true })
 })
+it.each(["antes", "depois"])("aplicar recusado mantém o que foi mexido na espera, com a mudança da outra aba chegando %s da recusa", async (order) => {
+    const { panel, save, update } = lighting()
+    let refuse = (_: Error) => {}
+    save.mockImplementationOnce(() => new Promise<void>((_, reject) => (refuse = reject)))
+    const shared = panel.getByRole("switch", { name: "Visão compartilhada" }),
+        apply = panel.getByRole("button", { name: "Aplicar" })
+    fireEvent.click(shared)
+    fireEvent.click(apply)
+    expect(save).toHaveBeenCalledExactlyOnceWith({ ...ambient, shared: true })
+    fireEvent.click(shared)
+    if (order === "antes") update({ shared: true })
+    await act(async () => refuse(new Error()))
+    if (order === "depois") update({ shared: true })
+    expect(shared).not.toBeChecked()
+    expect(apply).toBeEnabled()
+    await act(async () => fireEvent.click(apply))
+    expect(save).toHaveBeenLastCalledWith({ ...ambient, shared: false })
+})
+it("aplicar recusado porque a outra aba já fez a mesma mudança não deixa rascunho", async () => {
+    const { panel, save, update } = lighting()
+    let refuse = (_: Error) => {}
+    save.mockImplementationOnce(() => new Promise<void>((_, reject) => (refuse = reject)))
+    const shared = panel.getByRole("switch", { name: "Visão compartilhada" })
+    fireEvent.click(shared)
+    fireEvent.click(panel.getByRole("button", { name: "Aplicar" }))
+    update({ shared: true })
+    await act(async () => refuse(new Error()))
+    expect(panel.getByRole("button", { name: "Aplicar" })).toBeDisabled()
+    update({ shared: false })
+    expect(shared).not.toBeChecked()
+})
 it("espessura e opacidade aceitam valores exatos entre os passos do controle", () => {
     const onChange = vi.fn()
     render(<DrawingOptions mode="draw" drawKind="line" style={{ color: "#ffffff", stroke: 4, opacity: 1, fill: false, font: 16, rotation: 0 }} onKind={vi.fn()} onChange={onChange} />)

@@ -731,7 +731,7 @@ peças de `src/features/campaigns/components/window/`, sem moldura, rodapé ou c
 |---|---|
 | `PreparationWindow` (`size`) | Janela que participa da pilha da Preparação e do som (`table/window-layer.ts`) |
 | `TableWindow` | Janela pequena fora dessa pilha: chamada, gravação e confirmação aberta de dentro de outra (`front`) |
-| `ToolPanel` | Painel preso ao mapa, ao lado da barra de ferramentas |
+| `ToolPanel` | Painel preso ao mapa, ao lado da barra de ferramentas. Em tela pequena, o de opções abre e fecha pelo dock com transição, sem desmontar |
 | `WindowSection` | Grupo com ícone, título e, se for o caso, interruptor que mostra e esconde os detalhes |
 | `SwitchRow`, `UnitField`, `TextField`, `SliderField`, `ExactSliderField`, `ColorField`, `IconOptions`, `PresetField`, `SearchField` | Campos com rótulo, unidade, ajuda e erro ligados ao controle |
 | `WindowTabs` | Abas dentro da janela, na cor primária e com setas do teclado |

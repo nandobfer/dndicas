@@ -87,8 +87,12 @@ No `--sound`, o acervo foi trocado por tons sintéticos com a duração do catá
 - A janela de Gravação abre durante a consulta e na falha, com nova tentativa.
 - A janela do token recuperou a cor de erro e o rótulo sem clique originais.
 - O indicador de Carregar anteriores para de girar com movimento reduzido.
+- No celular, o botão **Opções** fecha o painel da ferramenta com transição, sem trocar de ferramenta nem perder o que foi digitado.
+- Quando Aplicar a iluminação é recusado, o que mudou durante o envio continua no rascunho.
 
 A saída animada e os dois estados do movimento reduzido são verificados em `tests/frontend/campaigns/table-panels-motion.test.tsx`; a captura é estática e não os mostra.
+
+O fechamento pelo botão **Opções** também foi medido quadro a quadro no Chromium, em `table-touch.cjs`: 8 quadros intermediários antes de sumir, com o painel montado. Esse roteiro oscilou com a máquina carregada: em quatro execuções alternadas de cada lado, passou uma vez com a correção e uma vez sem ela, e parou em pontos variados.
 
 ## Reprodução
 

@@ -1,4 +1,4 @@
-import { useRef, useState } from "react"
+import { useLayoutEffect, useRef, useState } from "react"
 import { createPortal } from "react-dom"
 import { AnimatePresence } from "framer-motion"
 import { ChevronRight, Eye, EyeOff, Lightbulb, LightbulbOff, Sun, Users } from "lucide-react"
@@ -21,6 +21,10 @@ const tones = [
 /** Deixa no rascunho só o que difere do salvo: o que a pessoa desfez volta a acompanhar as mudanças dos outros. */
 const pending = (draft: Partial<Ambient>, saved: Ambient) =>
     Object.fromEntries(Object.entries(draft).filter(([key, v]) => (v ?? false) !== (saved[key as keyof Ambient] ?? false))) as Partial<Ambient>
+
+/** O que mudou depois do envio: não depende do resultado dele. */
+const since = (draft: Partial<Ambient>, sent: Partial<Ambient>) =>
+    Object.fromEntries(Object.entries(draft).filter(([key, v]) => v !== sent[key as keyof Ambient])) as Partial<Ambient>
 
 export function VisionTools({
     board,
@@ -109,7 +113,11 @@ function VisionPanel({
         [busy, wait] = useState(false),
         [error, fail] = useState("")
     const saved = board.vision?.ambient ?? daylight,
-        value = { ...saved, ...draft }
+        value = { ...saved, ...draft },
+        latest = useRef(saved)
+    useLayoutEffect(() => {
+        latest.current = saved
+    }, [saved])
     const dirty = Object.keys(pending(draft, saved)).length > 0
     const set = (patch: Partial<Ambient>) => {
         fail("")
@@ -123,10 +131,11 @@ function VisionPanel({
         try {
             await save({ ...saved, ...sent })
             // Mudanças feitas durante o envio continuam no rascunho.
-            update((now) => Object.fromEntries(Object.entries(now).filter(([key, v]) => v !== sent[key as keyof Ambient])))
+            update((now) => since(now, sent))
         } catch {
             fail("Não foi possível aplicar. Tente novamente.")
-            update((now) => pending(now, saved))
+            // Elas também sobrevivem à recusa, mesmo iguais ao salvo: a mudança que a causou pode ainda não ter chegado aqui.
+            update((now) => ({ ...pending(now, latest.current), ...since(now, sent) }))
         } finally {
             wait(false)
         }
