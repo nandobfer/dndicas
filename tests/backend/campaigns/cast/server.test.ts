@@ -435,7 +435,7 @@ describe("levar à cena", () => {
         const mira = of(await load(), "Mira")
         await read(api(`${ONE}/place`, "POST", { sceneId: await scene(), members: [mira.id] }), 400)
         await run([mira])
-        const foreign = String((await Scenes.create({ campaignId: world.other, createdBy: U.gm, operation: randomUUID(), name: "Fora", mapId: "a", mapVersionId: "b", grid: initialGrid, revision: 1 }))._id)
+        const foreign = String((await Scenes.create({ campaignId: world.other, createdBy: U.gm, name: "Fora", mapId: "a", mapVersionId: "b", grid: initialGrid, revision: 1 }))._id)
         await read(api(`${ONE}/place`, "POST", { sceneId: foreign, members: [mira.id] }), 400)
         expect(await Tokens.countDocuments()).toBe(0)
     })

@@ -1,0 +1,75 @@
+# Módulo: Elenco da sessão (DND-135)
+
+"Elenco da mesa", dentro do [roteiro da sessão](campaign-sessions.md): quem o roteiro cita ganha ficha, retrato e token. O mestre confere,
+ajusta, vê o custo e só então prepara. Só o mestre vê. Usa a fila, as origens e o agente da [estruturação](campaign-structure.md).
+
+São duas perguntas separadas, cada uma com o seu selo na tela: **de onde vem a ficha** (a que já existe, catálogo, variante ou própria) e
+**quem é** (só neste encontro, grupo ou recorrente).
+
+**Nada aparece aos jogadores sozinho.** As fichas nascem em NPCs da campanha, visíveis só para o mestre, e os tokens entram no rascunho da
+cena. Posicionar o encontro e balancear o combate são etapas seguintes.
+
+## Dados
+
+| Onde | O que é |
+|---|---|
+| `campaign_cast_members` (`models/cast.ts`) | Um por participante da sessão: lugares no roteiro, escolhas, vagas, estado da ficha e do retrato, `written` (a ficha como foi escrita), origens, posse na fila e `revision` |
+| `campaign_npcs` | As fichas. Cada vaga do grupo é uma ficha com PV, condições e revisão próprios |
+| Diário | O registro da pessoa recorrente, ligado à ficha na mesma transação que a cria |
+
+- Uma **vaga** é um lugar no grupo ("Goblin 2"). A operação `cast:<participante>:<vaga>:<tentativa>` cai no índice único das fichas: repetir
+  o pedido ou retomar a fila nunca cria duas.
+- `server/npc-create.ts` cria ficha e troca retrato para a tela de NPCs e para o elenco. Não duplique essa lógica.
+
+## Regras puras (`cast/`)
+
+- `match.ts`
+  - A mesma pessoa em várias cenas é um participante só. Cada linha de encontro sem registro é um grupo à parte: os goblins da cena 1 não
+    são os da cena 4.
+  - Quem já tem ficha usa a ficha **como está**, com PV, condições, retrato e permissões. Nada é copiado.
+  - Empate de pessoa ou de criatura é decisão do mestre. O participante fica fora do lote e não trava os outros.
+  - Registro com quantidade maior que 1 vira grupo: cita o registro, mas não o liga, porque ele só aceita uma ficha.
+  - Personagem de jogador não entra no elenco.
+- `fitSlots`: a vaga que o mestre removeu continua contando e só volta com "Criar de novo". Diminuir a quantidade só retira sozinho quem está
+  intacto e fora de qualquer cena (`isIntact`).
+- `merge.ts`: refazer troca só o que continua como foi escrito. O que o mestre mudou fica, com a versão nova como sugestão. PV, condições,
+  nome e retrato não mudam.
+- `checks.ts`: contas que não fecham viram aviso, nunca erro. `trace.ts`: a origem de cada parte é decidida no servidor.
+- `token-size.ts`: lado do token pelo tamanho da criatura, de 0,5 a 5 casas. O mestre pode mudar.
+
+## Servidor (`server/cast/`)
+
+- `sync.ts` compara o elenco com o roteiro em toda leitura, sem IA e sem custo. Quem saiu do roteiro some, menos se já tem ficha: aí aparece
+  em "Fora do roteiro". O participante em preparo só acompanha o roteiro quando termina. Campanha arquivada não grava nada.
+- `worker.ts`: até 3 participantes ao mesmo tempo. Cada um anda, falha e é retomado sozinho: primeiro a ficha, depois o retrato.
+- `sheets.ts`: catálogo não chama a IA. Variante e ficha própria fazem um pedido por participante, validado por `createMonsterSchema`.
+- `images.ts`: a falha do retrato nunca desfaz a ficha.
+  - Um grupo gasta uma geração, com um arquivo por ficha, porque remover a ficha apaga o arquivo dela.
+  - O que falhou antes do envio ao provedor repete sozinho. Depois do envio, só com o clique do mestre, porque pode ter sido cobrado.
+  - Com a cota esgotada, o retrato espera e a tela diz quando continua. O retrato que o mestre trocou nunca é substituído.
+- `placeCast` leva os tokens agrupados ao centro do mapa, num passo de desfazer só. Quem já está na cena é pulado.
+- Rotina `campaign-cast-recovery` (1 min), subida do servidor e leitura da tela retomam o que parou.
+- Consumo: origem `campaign-cast`, com o agente `campaign-structurer`.
+
+## API (`/api/campaigns/[id]/cast/[[...path]]` → `server/cast/route.ts`)
+
+`GET :sessao`, `POST :sessao/estimate`, `prepare`, `place` e `:sessao/:participante/` + `update`, `cancel`, `rewrite`, `renew`, `suggestion`
+ou `review`. `If-Match` leva a revisão do participante; `prepare` leva a de cada um no corpo. `cancel` não exige revisão.
+
+## Acesso e sigilo
+
+- Sem chave nova no [Perfix](perfix.md): `campaigns.play`, vínculo ativo e propriedade da campanha em toda chamada. Simulação de usuário
+  recebe 404 e campanha arquivada é só consulta.
+- **"O que sabe" e "O que esconde" não vão para a IA nem para a ficha**: ficam nas anotações do mestre, porque o jogador com leitura vê a
+  descrição. A tela avisa disso ao dar a ficha a um jogador.
+- `campaigns.cast.changed` vai só ao canal do mestre, com `{ campaignId }`. Auditoria e logs levam ação, contagens e códigos, nunca textos.
+
+## Tela (`components/preparation/cast/`)
+
+- Endereço: `area=sessoes&roteiro=<id>&elenco=mesa`. Entrada em "Recursos da mesa", no roteiro.
+- Grupos: precisa de escolha, falta preparar, com falha, prontos e fora do roteiro. "Preparar" e "Levar à cena" valem para os escolhidos ou,
+  sem escolha, para todos os que podem.
+
+## Testes
+
+`tests/backend/campaigns/cast/` (regras e servidor, com IA, imagem, S3 e Pusher simulados) e `tests/frontend/campaigns/cast/`.

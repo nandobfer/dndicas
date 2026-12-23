@@ -56,7 +56,8 @@ export function useCastActions(campaignId: string, sessionId: string) {
     })
     const send = async (path: string, body?: unknown, seen?: number, done?: (data: CastDto | CastPlacedDto) => void): Promise<CastResult> => {
         try {
-            done?.(await mutateAsync({ path, body, seen }))
+            const data = await mutateAsync({ path, body, seen })
+            done?.(data)
             return "saved"
         } catch (error) {
             toast.error(apiErrorMessage(error, "Não foi possível concluir. Tente de novo."))
