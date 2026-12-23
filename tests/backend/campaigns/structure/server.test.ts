@@ -813,6 +813,8 @@ describe("aprovação", () => {
                     ["o título e um parágrafo", ["## Arquivo", NIGHT, DAY], ["## Arquivo antigo", NIGHT, DAY, "Ainda não contei."]],
                     ["o título de cima", ["## Arquivo\n### Turnos", NIGHT, DAY], ["## Arquivo antigo\n### Turnos", NIGHT, DAY]],
                     ["outra seção parecida também", ["## Arquivo", NIGHT, DAY, "## Rondas", DAY, "Um boato."], ["## Arquivo antigo", NIGHT, DAY, "## Rondas antigas", DAY, "Um boato."]],
+                    ["só o subtítulo", ["## Arquivo", "Nota.", "### Turnos", NIGHT, DAY], ["## Arquivo", "Nota.", "### Rondas", NIGHT, DAY]],
+                    ["o título e o subtítulo", ["## Arquivo", "Nota.", "### Turnos", NIGHT, DAY], ["## Arquivo antigo", "Nota.", "### Rondas", NIGHT, DAY]],
                 ])("%s: a frase muda e o resto fica com o mestre", async (_, shown, draft) => {
                     const all = (archive: string[], near: string, row: string) => ["## Mercadores", "Boletim da manhã.", near, row, ...archive]
                     expect(await change(all(shown, NIGHT, OPEN), all(draft, DAY, OPEN), all(draft, DAY, CLOSED))).toEqual(all(shown, NIGHT, CLOSED))
@@ -824,6 +826,22 @@ describe("aprovação", () => {
                     const shown = [...text(["O agente falou.", "Nada."], ["Boletim da manhã.", "O chefe falou.", OPEN]), "## Arquivo", "O chefe falou.", ...rest]
                     const draft = (row: string) => [...text(["O chefe falou.", "Nada."], ["Boletim da manhã.", "O agente falou.", row]), "## Arquivo antigo", "O agente falou.", ...rest]
                     expect(await change(shown, draft(OPEN), draft(CLOSED))).toEqual(shown)
+                })
+                const AGENT = ["O agente falou.", "O agente assinou."]
+                const CHIEF = ["O chefe falou.", "O chefe assinou."]
+                const sub = (heads: string[], first: string[], second: string[]) => [heads[0]!, "Nota dos vigias.", ...first, heads[1]!, "Nota do arquivo.", ...second]
+                const under = (heads: string[], subs: string[], first: string[], second: string[]) => sub(heads, [subs[0]!, ...first], [subs[1]!, ...second])
+                const [KEPT, OLD] = [["## Vigias", "## Arquivo"], ["## Vigias antigos", "## Arquivo antigo"]]
+                const [SUBS, NEWS] = [["### Ronda", "### Recorte"], ["### Ronda nova", "### Recorte novo"]]
+                it.each([
+                    ["de subseções, com a nota de cada uma", under(KEPT, SUBS, ["Fixa dos vigias.", ...AGENT], ["Fixa do arquivo.", ...CHIEF]), under(KEPT, NEWS, ["Fixa dos vigias.", ...CHIEF], ["Fixa do arquivo.", ...AGENT])],
+                    ["de subseções, sem nota nelas", under(KEPT, SUBS, AGENT, CHIEF), under(KEPT, NEWS, CHIEF, AGENT)],
+                    ["de subseções, com os títulos de cima também renomeados", under(KEPT, SUBS, AGENT, CHIEF), under(OLD, NEWS, CHIEF, AGENT)],
+                    ["de seções sem título acima", sub(KEPT, AGENT, CHIEF), sub(OLD, CHIEF, AGENT)],
+                ])("blocos trocados %s: o aviso do outro bloco fica como estava", async (_, shown, draft) => {
+                    const all = (who: string, row: string, rest: string[]) => ["## Mercadores", "Boletim da manhã.", `O ${who} falou.`, row, ...rest]
+                    const readers = all("chefe", OPEN, shown)
+                    expect(await change(readers, all("agente", OPEN, draft), all("agente", CLOSED, draft))).toEqual(readers)
                 })
             })
             it("só um parágrafo vizinho veio de outra seção: a frase muda", async () => {

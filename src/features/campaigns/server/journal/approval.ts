@@ -109,8 +109,9 @@ function outlineOf(rows: string[], keys: string[], secrets: string[]): Outline {
 }
 
 /**
- * Seções que só mudaram de título: o caminho em `to` e o que ela tem em `from`. Quem as identifica é o corpo: cada uma é a que mais tem
- * parágrafos da outra, sem empate e vista dos dois lados.
+ * Seções que só mudaram de título: o caminho em `to` e o que ela tem em `from`. As duas ficam sob o mesmo título reconhecido (o que não
+ * mudou ou o que já foi reconhecido aqui, de cima para baixo) e quem as identifica é o corpo: cada uma é a que mais tem parágrafos da
+ * outra, vista dos dois lados, sem empate e sem parágrafo que aponte para uma terceira (blocos podem ter trocado de seção).
  */
 function renamedSections(from: Outline, to: Outline): Map<string, string> {
     const bodies = ({ keys, titled, sections }: Outline) => {
@@ -130,15 +131,32 @@ function renamedSections(from: Outline, to: Outline): Map<string, string> {
         }).length
     }
     const closest = (rows: string[], others: [string, string[]][]) => {
-        const [first, second] = others.map(([path, body]) => ({ path, shared: common(rows, body) })).sort((a, b) => b.shared - a.shared)
-        return first && first.shared > (second?.shared ?? 0) ? first.path : null
+        const [first, second] = others.map(([path, body]) => ({ path, body, shared: common(rows, body) })).sort((a, b) => b.shared - a.shared)
+        if (!first || first.shared <= (second?.shared ?? 0)) return null
+        return rows.some((row) => !first.body.includes(row) && others.some(([, body]) => body.includes(row))) ? null : first.path
+    }
+    // O próprio caminho e os títulos acima dele, do mais fundo ao mais alto.
+    const lineage = (path: string) => {
+        const titles = JSON.parse(path) as unknown[]
+        return titles.map((_, i) => JSON.stringify(titles.slice(0, titles.length - i)))
     }
     const [old, now] = [bodies(from), bodies(to)]
-    const [gone, came] = [[...old].filter(([path]) => !now.has(path)), [...now].filter(([path]) => !old.has(path))]
-    return new Map(came.flatMap(([path, rows]) => {
-        const match = closest(rows, gone)
-        return match !== null && closest(old.get(match)!, came) === path ? [[path, match] as [string, string]] : []
-    }))
+    const [before, after] = [old, now].map((found) => new Set([...found.keys()].flatMap(lineage))) as [Set<string>, Set<string>]
+    const gone = [...old].filter(([path]) => !now.has(path))
+    const came = [...now].filter(([path]) => !old.has(path))
+    const renamed = new Map<string, string>()
+    for (const depth of [...new Set(came.map(([path]) => lineage(path).length))].sort((a, b) => a - b)) {
+        const matched = new Set(renamed.values())
+        const above = (path: string) => lineage(path).find((one) => matched.has(one) || (before.has(one) && after.has(one)))
+        const aboveNew = (path: string) => lineage(path).map((one) => renamed.get(one) ?? (before.has(one) ? one : undefined)).find((one) => one !== undefined)
+        const found = came.filter(([path]) => lineage(path).length === depth).flatMap(([path, rows]) => {
+            const match = closest(rows, gone.filter(([one]) => above(one) === aboveNew(path)))
+            if (match === null) return []
+            return closest(old.get(match)!, came.filter(([one]) => aboveNew(one) === above(match))) === path ? [[path, match] as const] : []
+        })
+        for (const [path, match] of found) renamed.set(path, match)
+    }
+    return renamed
 }
 
 /** Um trecho num dos textos: onde está, a seção dele e as outras ocorrências, fora da seção. */
