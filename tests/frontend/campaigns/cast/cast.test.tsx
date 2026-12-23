@@ -1,6 +1,7 @@
 /** @vitest-environment happy-dom */
 import { beforeEach, describe, expect, it, vi } from "vitest"
-import { fireEvent, screen, waitFor, within } from "@testing-library/react"
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query"
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react"
 import { renderWithQueryClient } from "../../test-utils"
 import type { CastDto, CastEstimateDto, CastMemberDto, CastSheetDto } from "@/features/campaigns/cast/dto"
 import { castStatus } from "@/features/campaigns/cast/view"
@@ -247,7 +248,20 @@ describe("levar à cena", () => {
         expect(dialog.getByText(/1 já está nela e é pulado/)).toBeTruthy()
         expect(dialog.getByText(/Esta cena está aberta na mesa/)).toBeTruthy()
         fireEvent.click(dialog.getByRole("button", { name: "Levar à cena" }))
-        await waitFor(() => expect(sent("place")).toEqual([{ body: { sceneId: "c-1", members: ["goblin"] }, seen: undefined }]))
+        await waitFor(() => expect(sent("place")).toEqual([{ body: { sceneId: "c-1", items: [{ id: "goblin", revision: 2 }] }, seen: undefined }]))
+    })
+    it("confirma quem estava na tela ao abrir e, no conflito, volta ao elenco", async () => {
+        const client = new QueryClient()
+        render(<CastPage campaign={campaign} navigation={navigation} sessionId="s1" title="Descida" />, { wrapper: ({ children }) => <QueryClientProvider client={client}>{children}</QueryClientProvider> })
+        await screen.findByText("Elenco da mesa")
+        fireEvent.click(screen.getByRole("button", { name: "Levar à cena…" }))
+        const dialog = within(await screen.findByTestId("cast-place"))
+        dto = { ...dto, members: dto.members.map((row) => ({ ...row, revision: 9 })) }
+        await act(() => client.invalidateQueries())
+        rejects = [refused(409, "O elenco mudou em outra janela.", "REVISION_CONFLICT")]
+        fireEvent.click(dialog.getByRole("button", { name: "Levar à cena" }))
+        await waitFor(() => expect(screen.queryByTestId("cast-place")).toBeNull())
+        expect(sent("place")).toEqual([{ body: { sceneId: "c-1", items: [{ id: "goblin", revision: 2 }] }, seen: undefined }])
     })
 })
 

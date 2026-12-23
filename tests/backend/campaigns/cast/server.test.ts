@@ -651,6 +651,7 @@ describe("retrato", () => {
 })
 
 describe("levar à cena", () => {
+    const seen = (...rows: CastMemberDto[]) => rows.map(({ id, revision }) => ({ id, revision }))
     const scene = async () => {
         const entry = { campaignId: world.id, operation: randomUUID(), createdBy: U.gm }
         const asset = await MapAssets.create({ ...entry, width: 1400, height: 1000, state: "ready", storageKey: "mapa", mimeType: "image/png" })
@@ -664,7 +665,7 @@ describe("levar à cena", () => {
         await write("Portão", fight(2, "Ogro"))
         const ogre = of(await run((await load()).members), "Ogro")
         publish.mockClear()
-        const place = () => read(api(`${ONE}/place`, "POST", { sceneId, members: [ogre.id] })) as Promise<{ placed: number; skipped: number; cast: CastDto }>
+        const place = () => read(api(`${ONE}/place`, "POST", { sceneId, items: seen(ogre) })) as Promise<{ placed: number; skipped: number; cast: CastDto }>
         expect(await place()).toMatchObject({ placed: 2, skipped: 0 })
         const rows = await Tokens.find({ sceneId }).lean()
         expect(rows.every((row) => !row.live)).toBe(true)
@@ -697,7 +698,7 @@ describe("levar à cena", () => {
         }
         const placed = async (dto: CastDto) => {
             const sceneId = await scene()
-            await read(api(`${ONE}/place`, "POST", { sceneId, members: [line(dto).id] }))
+            await read(api(`${ONE}/place`, "POST", { sceneId, items: seen(line(dto)) }))
             return (await Tokens.find({ sceneId }).lean()).map((row) => String((row.draft as unknown as { npcId: string }).npcId))
         }
 
@@ -713,6 +714,44 @@ describe("levar à cena", () => {
             expect(line(dto)).toMatchObject({ entry: { id: b.entry }, sheet: { choice: { kind: "linked", npcId: b.npc } }, sheets: [{ npcId: b.npc }] })
             expect(await placed(dto)).toEqual([b.npc])
             expect(await Npcs.findById(other.id).lean()).toEqual(untouched)
+        })
+        it("a confirmação antiga não leva o outro NPC nem os ajustes de token do primeiro", async () => {
+            const other = await addNpc("Tobias")
+            const b = await known()
+            const block = await write("Fosso", fight(1, "Tobias"))
+            const chosen = line(await on(line(await load()), "update", { sheet: { kind: "linked", npcId: other.id } }))
+            const shown = line(await on(chosen, "update", { token: { name: "Encapuzado", side: 2, hidden: false } }))
+            await relink(block, b.entry)
+            const sceneId = await scene()
+            const place = (row: CastMemberDto, status = 200) => read(api(`${ONE}/place`, "POST", { sceneId, items: seen(row) }), status)
+            expect(await place(shown, 409)).toMatchObject({ code: "REVISION_CONFLICT" })
+            // Continua recusando depois que o elenco já se atualizou.
+            const now = line(await load())
+            await place(shown, 409)
+            expect(await Tokens.countDocuments({ sceneId })).toBe(0)
+            expect(now).toMatchObject({ id: shown.id, token: { name: null, side: null, hidden: true }, sheets: [{ npcId: b.npc }] })
+            await place(now)
+            expect((await Tokens.find({ sceneId }).lean()).map((row) => row.draft)).toMatchObject([{ npcId: b.npc, name: "Tobias", hidden: true }])
+        })
+        it("a ficha escolhida que passa a ser de outro registro não vira ficha nova da IA sem outra confirmação", async () => {
+            const [b, c] = [await addEntry({ title: "Tobias" }), await addEntry({ title: "Ruivo" })]
+            const a = await addNpc("Capitão Ruivo")
+            const block = await write("Fosso", fight(1, "Tobias"))
+            await on(line(await load()), "update", { sheet: { kind: "linked", npcId: a.id } })
+            await relink(block, b.id)
+            const confirmed = line(await load())
+            expect(await read(api(`${ONE}/estimate`, "POST", { items: seen(confirmed), images: "none" }))).toMatchObject({ sheets: 0, writes: 0, records: 1 })
+            await read(link("npc", a.id, { id: c.id, revision: c.revision }), 201)
+            writer.generate.mockClear()
+            expect(await prepare([confirmed], "none", 409)).toMatchObject({ code: "REVISION_CONFLICT" })
+            await work()
+            expect(writer.generate).not.toHaveBeenCalled()
+            expect((await JournalEntries.findById(b.id).lean())!.draft.subject ?? null).toBeNull()
+            expect(await castMembers().countDocuments({ campaignId: world.id, busy: true })).toBe(0)
+            expect(await sheets()).toHaveLength(1)
+            const now = line(await load())
+            expect(now).toMatchObject({ entry: { id: b.id }, sheet: { choice: { kind: "ai" } }, sheets: [{ npcId: null, state: "pending" }] })
+            expect(await read(api(`${ONE}/estimate`, "POST", { items: seen(now), images: "none" }))).toMatchObject({ sheets: 1, writes: 1 })
         })
         it("a ficha que o elenco criou para a linha fica guardada fora da lista", async () => {
             const b = await known()
@@ -759,10 +798,10 @@ describe("levar à cena", () => {
     it("recusa cena de outra campanha e quem ainda não tem ficha", async () => {
         await write("Portão", guide)
         const mira = of(await load(), "Mira")
-        await read(api(`${ONE}/place`, "POST", { sceneId: await scene(), members: [mira.id] }), 400)
+        await read(api(`${ONE}/place`, "POST", { sceneId: await scene(), items: seen(of(await load(), "Mira")) }), 400)
         await run([mira])
         const foreign = String((await Scenes.create({ campaignId: world.other, createdBy: U.gm, name: "Fora", mapId: "a", mapVersionId: "b", grid: initialGrid, revision: 1 }))._id)
-        await read(api(`${ONE}/place`, "POST", { sceneId: foreign, members: [mira.id] }), 400)
+        await read(api(`${ONE}/place`, "POST", { sceneId: foreign, items: seen(of(await load(), "Mira")) }), 400)
         expect(await Tokens.countDocuments()).toBe(0)
     })
 })

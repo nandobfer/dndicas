@@ -10,14 +10,18 @@ import type { CastActions } from "../../../hooks/useCampaignCast"
 import { plural } from "../materials/materials-ui"
 
 /** Os tokens entram no rascunho da cena; posicionar é na mesa. */
-export function CastPlaceDialog({ scenes, members, actions, onClose }: { scenes: CastDto["scenes"]; members: readonly CastMemberDto[]; actions: CastActions; onClose: () => void }) {
+export function CastPlaceDialog({ scenes, members: listed, actions, onClose }: { scenes: CastDto["scenes"]; members: readonly CastMemberDto[]; actions: CastActions; onClose: () => void }) {
+    // Quem o mestre viu ao abrir: se o elenco mudar por baixo, o servidor recusa em vez de levar um homônimo.
+    const [members] = useState(listed)
     const [sceneId, setSceneId] = useState(scenes[0]?.id ?? "")
     const scene = scenes.find((row) => row.id === sceneId)
     const ready = members.flatMap((member) => member.sheets.filter((sheet) => sheet.state === "ready"))
     const there = ready.filter((sheet) => sheet.scenes.includes(sceneId)).length
     const visible = members.filter((member) => !member.token.hidden)
     const send = async () => {
-        if ((await actions.place(sceneId, members.map((member) => member.id))) === "saved") onClose()
+        const result = await actions.place({ sceneId, items: members.map(({ id, revision }) => ({ id, revision })) })
+        // No conflito, o mestre volta ao elenco para ver quem é quem antes de confirmar de novo.
+        if (result !== "failed") onClose()
     }
     return (
         <GlassModal open onOpenChange={(open) => !open && !actions.busy && onClose()}>

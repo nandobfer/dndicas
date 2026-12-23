@@ -6,7 +6,7 @@ import { useAuth } from "@/core/hooks/useAuth"
 import { api, apiErrorCode, apiErrorMessage, unwrapApi } from "@/lib/api"
 import type { ApiResponse } from "@/lib/types/api"
 import type { CastDto, CastEstimateDto, CastPlacedDto } from "../cast/dto"
-import type { CastPrepareInput, CastUpdateInput } from "../cast/schema"
+import type { CastPlaceInput, CastPrepareInput, CastUpdateInput } from "../cast/schema"
 import type { SheetChoice } from "../cast/types"
 import { campaignSessionPrepKey } from "./useCampaignSessionPrep"
 
@@ -74,8 +74,8 @@ export function useCastActions(campaignId: string, sessionId: string) {
         renew: ({ id, revision }: Seen, slot: number) => send(`${id}/renew`, { slot }, revision),
         suggestion: ({ id, revision }: Seen, accept: boolean) => send(`${id}/suggestion`, { accept }, revision),
         review: ({ id, revision }: Seen) => send(`${id}/review`, undefined, revision),
-        place: (sceneId: string, members: string[]) =>
-            send("place", { sceneId, members }, undefined, (data) => {
+        place: (input: CastPlaceInput) =>
+            send("place", input, undefined, (data) => {
                 if (!("cast" in data)) return
                 const { placed, skipped } = data
                 toast.success(placed ? `${placed} ${placed === 1 ? "token foi" : "tokens foram"} para o rascunho da cena.${skipped ? ` ${skipped} já ${skipped === 1 ? "estava" : "estavam"} nela.` : ""}` : "Todos já estavam nesta cena.")

@@ -4,7 +4,7 @@ import { loadCampaignStructurer, structurerAvailability } from "@/features/ai/se
 import { DomainError } from "@/lib/api/route"
 import { recordAudit } from "@/lib/db"
 import { fitSlots, isIntact, matchSeed, sameSeed, seedsOf } from "../../cast/match"
-import type { CastPrepareInput, CastUpdateInput } from "../../cast/schema"
+import type { CastPlaceInput, CastPrepareInput, CastUpdateInput } from "../../cast/schema"
 import { CAST_LIMITS, type PrepareImages } from "../../cast/constants"
 import type { CastSlot } from "../../cast/types"
 import { CampaignModel, MemberModel } from "../../models"
@@ -129,8 +129,8 @@ export async function prepareCast(master: Master, sessionId: string, { items, im
         if (wanted.some(({ doc }) => !sameSeed(doc, seeds.get(doc.key)))) throw rewritten()
         let stored = 0
         for (const { doc: seen } of wanted) {
-            // O registro ganhou outra ficha enquanto isso: o elenco separa as duas na próxima leitura.
-            if (ownSheets(seen) && foreignSheet(seen, world.records)) throw conflict()
+            // A ficha da linha, criada aqui ou escolhida, passou a ser de outra pessoa: trocar por outra é uma nova confirmação.
+            if (foreignSheet(seen, world.records)) throw conflict()
             const person = recognize(seen, world)
             if (!person) continue
             const doc = settleMember(person, world)
@@ -386,11 +386,14 @@ export async function reviewCast(master: Master, sessionId: string, id: string, 
 /* ------------------------------------------------------------------ levar à cena */
 
 /** Tokens no rascunho da cena, num passo só de desfazer. Quem já está nela é pulado, e os jogadores só veem depois de publicar. */
-export async function placeCast(master: Master, sessionId: string, { sceneId, members }: { sceneId: string; members: string[] }) {
+export async function placeCast(master: Master, sessionId: string, { sceneId, items: confirmed }: CastPlaceInput) {
     const { campaignId, userId } = master
     const { members: docs } = await syncCast(master, sessionId)
-    const chosen = docs.filter((doc) => members.includes(doc._id))
-    if (chosen.length !== members.length) throw missing()
+    const seen = new Map(confirmed.map((item) => [item.id, item.revision]))
+    const chosen = docs.filter((doc) => seen.has(doc._id))
+    if (chosen.length !== seen.size) throw missing()
+    // O roteiro pode ter trocado a pessoa da linha: só vai à cena quem o mestre viu ao confirmar.
+    if (chosen.some((doc) => doc.revision !== seen.get(doc._id))) throw conflict()
     const slots = chosen.flatMap((doc) => doc.slots.filter((slot) => slot.state === "ready").map((slot) => ({ doc, slot })))
     if (!slots.length) throw new DomainError(400, "Prepare as fichas antes de levar o elenco à cena.", "NOTHING_TO_DO")
     if (slots.length > CAST_LIMITS.place) throw new DomainError(400, `Leve até ${CAST_LIMITS.place} fichas por vez.`, "CAST_LIMIT")

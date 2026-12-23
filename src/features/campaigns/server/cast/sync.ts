@@ -80,6 +80,12 @@ function suggestedImage(doc: Pick<CastMemberDoc, "name" | "entryId" | "sheet">, 
     return { kind: doc.sheet.choice?.kind === "catalog" && catalogPortrait(doc, stock) ? "catalog" : "none", assetId: null }
 }
 
+/** Imagem, token e controle antes de qualquer decisão do mestre. */
+const undecided = (attempt = 1): Pick<CastMemberDoc, "image" | "token" | "control"> => ({
+    image: { kind: "none", chosen: false, assetId: null, prompt: "", attempt, retryAt: null, state: "idle", failure: null },
+    token: { name: null, side: null, hidden: true },
+    control: { memberId: null, permissions: { read: false, edit: false, move: false } },
+})
 const fresh = (campaignId: string, ownerId: string, sessionId: string, seed: CastSeed): CastMemberDoc => ({
     _id: randomUUID(),
     campaignId,
@@ -105,9 +111,7 @@ const fresh = (campaignId: string, ownerId: string, sessionId: string, seed: Cas
     issued: 0,
     hp: "average",
     sheet: { choice: null, guidance: "", task: null, state: "idle", failure: null },
-    image: { kind: "none", chosen: false, assetId: null, prompt: "", attempt: 1, retryAt: null, state: "idle", failure: null },
-    token: { name: null, side: null, hidden: true },
-    control: { memberId: null, permissions: { read: false, edit: false, move: false } },
+    ...undecided(),
     written: null,
     trace: [],
     warnings: [],
@@ -158,9 +162,10 @@ function cited(before: CastMemberDoc, seed: CastSeed, records: readonly CastReco
 export function recognize(before: CastMemberDoc, stock: Pick<CastStock, "records" | "creatures">): CastMemberDoc | null {
     const { choice } = before.sheet
     if (choice?.kind === "linked" && foreignSheet(before, stock.records)) {
-        // A ficha escolhida antes continua em NPCs; aqui vale a do registro, ou a que falta criar para ele.
+        // A ficha escolhida antes continua em NPCs; aqui vale a do registro, ou a que falta criar para ele. O que o mestre ajustou era
+        // para a outra pessoa: o nome, a visibilidade e o acesso dela não passam para esta.
         const match = matchSeed({ ...seedOf(before), ref: { type: "entry", id: before.entryId! } }, stock.records, stock.creatures)
-        return match && { ...before, ...match, chosen: false, owes: false, slots: [], written: null, trace: [], warnings: [], suggestion: null, review: false, sheet: { ...before.sheet, choice: match.choice, state: "idle", failure: null, task: null } }
+        return match && { ...before, ...undecided(before.image.attempt + 1), ...match, chosen: false, owes: false, slots: [], written: null, trace: [], warnings: [], suggestion: null, review: false, sheet: { ...before.sheet, guidance: "", choice: match.choice, state: "idle", failure: null, task: null } }
     }
     if (choice?.kind === "linked") {
         const record = before.entryId ? undefined : stock.records.find((row) => row.npcId === choice.npcId && row.entryId)

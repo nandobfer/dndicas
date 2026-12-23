@@ -12,12 +12,15 @@ export const sheetChoiceSchema = z.discriminatedUnion("kind", [
     z.strictObject({ kind: z.enum(["catalog", "variant"]), id: objectId }),
     z.strictObject({ kind: z.literal("ai") }),
 ])
-export const castPrepareSchema = z.strictObject({
-    items: z
+/** Participantes com a revisão que o mestre viu ao confirmar. */
+const seenItems = (none: string, many: string) =>
+    z
         .array(z.strictObject({ id: z.uuid(), revision }))
-        .min(1, "Escolha quem preparar.")
-        .max(L.batch, `Prepare até ${L.batch} participantes por vez.`)
-        .refine((rows) => new Set(rows.map((row) => row.id)).size === rows.length, "O mesmo participante veio duas vezes."),
+        .min(1, none)
+        .max(L.batch, many)
+        .refine((rows) => new Set(rows.map((row) => row.id)).size === rows.length, "O mesmo participante veio duas vezes.")
+export const castPrepareSchema = z.strictObject({
+    items: seenItems("Escolha quem preparar.", `Prepare até ${L.batch} participantes por vez.`),
     images: z.enum(PREPARE_IMAGES),
 })
 export type CastPrepareInput = z.infer<typeof castPrepareSchema>
@@ -47,7 +50,8 @@ export type CastUpdateInput = z.infer<typeof castUpdateSchema>
 export const castRewriteSchema = z.strictObject({ guidance, sheet: z.discriminatedUnion("kind", [sheetChoiceSchema.options[1], sheetChoiceSchema.options[2]]).optional() })
 export const castRenewSchema = z.strictObject({ slot: z.number().int().min(1) })
 export const castSuggestionSchema = z.strictObject({ accept: z.boolean() })
-export const castPlaceSchema = z.strictObject({ sceneId: objectId, members: z.array(z.uuid()).min(1, "Escolha quem levar à cena.").max(L.batch) })
+export const castPlaceSchema = z.strictObject({ sceneId: objectId, items: seenItems("Escolha quem levar à cena.", `Leve até ${L.batch} participantes por vez.`) })
+export type CastPlaceInput = z.infer<typeof castPlaceSchema>
 
 /* ------------------------------------------------------------------ o que a IA devolve */
 
