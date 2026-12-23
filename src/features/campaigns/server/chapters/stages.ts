@@ -196,8 +196,9 @@ export async function prepare(job: ChapterJob): Promise<Generated> {
     const push = (kind: ChapterPartKind, from: RefBook, build: (write: Writer) => PartContent, over: Partial<PartDraft> = {}) => {
         const write = writer(reading, from)
         const content = build(write)
-        // Bloco sem nada aproveitável não ocupa lugar na revisão.
-        if (kind === "block" && !content.segments.length && !content.ways.length) return
+        // Bloco sem nada aproveitável não ocupa lugar na revisão; no modo Fiel, nem um marco que só tem nome.
+        const bare = !content.segments.length && !content.ways.length
+        if (bare && (kind === "block" || (kind === "milestone" && config.freedom === "faithful" && ![content.conditions, content.choices, content.consequences].some((rows) => rows.length)))) return
         drafts.push(draftOf(kind, content, { ...over, alerts: write.alerts() }))
     }
     /** O id definitivo de cada bloco de uma seção: o que ele atualiza ou um novo. */
@@ -306,6 +307,13 @@ export async function prepare(job: ChapterJob): Promise<Generated> {
             next: only(resolver(stage, ["chapter", "milestone"], titles), (id) => ids.includes(id) || chapterIds.has(id) || inPlan.has(id)),
         }), { id: self })
     })
+    // Nada depende nem leva a algo que ficou de fora.
+    const settledIds = new Set(drafts.map((draft) => draft.id))
+    const gone = new Set([...situationIds, ...ids].filter((id) => !settledIds.has(id)))
+    for (const { content } of drafts) {
+        content.requires = content.requires.filter((id) => !gone.has(id))
+        content.choices = content.choices.map((choice) => (choice.target && gone.has(choice.target) ? { ...choice, target: null } : choice))
+    }
     for (const section of ["success", "failure", "future"] as const) push("block", stage, (write) => ({ ...emptyPart(""), segments: blockText(write, routes[section]) }), { section })
     const impacts = routes.impacts.flatMap((row) => {
         const id = stage.get(codeIn(row.chapter))?.id

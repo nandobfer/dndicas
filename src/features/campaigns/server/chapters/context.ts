@@ -1,6 +1,4 @@
 import { CHAPTER_PART_LABELS } from "../../chapters/constants"
-import { adoptParts } from "../../chapters/adopt"
-import { placesOf } from "../../chapters/preview"
 import { heldUnits, isLived } from "../../chapters/sessions"
 import { effectivePart } from "../../chapters/types"
 import { relevantRecords } from "../../analysis/matching"
@@ -20,6 +18,7 @@ import { contentOf } from "../plan/plan"
 import { StageError } from "../structure/job"
 import { excerptOf } from "../world/records"
 import { loadParts, type StoredPart } from "./parts"
+import { partsNow } from "./state"
 
 /**
  * O que a IA sabe da campanha ao preparar um capítulo (DND-129), separado por quanto vale: o que aconteceu, a situação de agora, o
@@ -74,8 +73,8 @@ export async function buildContext(doc: ChapterPrepDoc): Promise<{ context: Chap
     const chapter = tree.byId.get(chapterId)
     if (chapter?.kind !== "chapter" || chapter.entryId) throw new StageError("access", true)
     const facts = await readFacts(campaignId, content)
-    const parts = adoptParts(stored, content, chapterId) as StoredPart[]
-    const places = placesOf(parts, content, chapterId)
+    // O texto que o mestre mudou no plano é o que a IA lê, e não o que a preparação tinha escrito.
+    const { parts, places } = partsNow(stored, content, chapterId)
     const held = heldUnits(content, chapterId)
     const inside = tree.subtreeOf(chapterId).slice(1)
 

@@ -3,7 +3,7 @@ import mongoose from "mongoose"
 import { mergePart, mergeParts, type PartDraft } from "../../chapters/merge"
 import { closestOption, settleOptions, withSuggestions } from "../../chapters/options"
 import { openSessions, placesOf, unitsOf } from "../../chapters/preview"
-import { draftSessions, fitSessions, heldUnits, orderUnits, type SessionUnit } from "../../chapters/sessions"
+import { draftSessions, fitSessions, heldUnits, orderUnits, sessionUnits, type SessionUnit } from "../../chapters/sessions"
 import type { PlanPacing, SessionDraft, SessionOption } from "../../chapters/types"
 import { CampaignPlans, type CampaignPlanDoc } from "../../models/plan"
 import type { PlanContent } from "../../plan/types"
@@ -18,8 +18,8 @@ import { newPartId, type Generated } from "./stages"
 
 export const planDocOf = (campaignId: string, session?: ClientSession) => CampaignPlans.findOne({ campaignId }).session(session ?? null).lean<CampaignPlanDoc>()
 
-/** As sessões do plano que a preparação pode reorganizar. */
-export const sessionsIn = (content: PlanContent, chapterId: string): SessionDraft[] => openSessions(content, chapterId).map((node) => ({ id: node.id, title: node.title, summary: node.summary, covers: (node.session?.covers ?? []).map((cover) => cover.id) }))
+/** As sessões do plano que a preparação pode reorganizar, com o que o mestre pôs em cada uma. */
+export const sessionsIn = (content: PlanContent, chapterId: string): SessionDraft[] => openSessions(content, chapterId).map((node) => ({ id: node.id, title: node.title, summary: node.summary, covers: sessionUnits(content, node.id).map((unit) => unit.id) }))
 
 export const currentUnits = (parts: readonly StoredPart[], content: PlanContent, chapterId: string): SessionUnit[] => orderUnits(unitsOf(parts, placesOf(parts, content, chapterId)))
 
