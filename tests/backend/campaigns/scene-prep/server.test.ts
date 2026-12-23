@@ -1,0 +1,412 @@
+import { createHash, randomUUID } from "node:crypto"
+import sharp from "sharp"
+import { beforeAll, beforeEach, describe, expect, it, vi } from "vitest"
+import type { Graph } from "@/features/campaigns/barriers/schema"
+import { initialGrid } from "@/features/campaigns/maps/schema"
+import { CampaignModel } from "@/features/campaigns/models"
+import { Barriers } from "@/features/campaigns/models/barriers"
+import { Maps, MapAssets, MapVersions } from "@/features/campaigns/models/maps"
+import { materials, parts, versions, type MaterialDoc, type PartDoc, type VersionDoc } from "@/features/campaigns/models/materials"
+import { Assets } from "@/features/campaigns/models/media"
+import { CampaignPlans, type CampaignPlanDoc } from "@/features/campaigns/models/plan"
+import { placeAnswers, scenePreps } from "@/features/campaigns/models/scene-prep"
+import { Scenes } from "@/features/campaigns/models/scenes"
+import { sessionBlocks, sessionPreps, sessionVersions } from "@/features/campaigns/models/session-prep"
+import type { PlaceDto, PlacesDto, ScenePreviewDto } from "@/features/campaigns/scene-prep/dto"
+import { NO_EDIT, type ImageEdit, type PlaceSource } from "@/features/campaigns/scene-prep/schema"
+import { mediaRoute } from "@/features/campaigns/server/media/route"
+import { instance } from "@/features/campaigns/server/materials/uploads"
+import { recoverPlaces } from "@/features/campaigns/server/scene-prep/recovery"
+import { scenePrepRoute } from "@/features/campaigns/server/scene-prep/route"
+import { holdPlaceWorker } from "@/features/campaigns/server/scene-prep/wake"
+import { sweepPlaces } from "@/features/campaigns/server/scene-prep/worker"
+import { scenePreviewRoute } from "@/features/campaigns/server/scene-preview"
+import { sceneRoute } from "@/features/campaigns/server/scenes"
+import { AiConsumption } from "@/lib/db/models/AiConsumption"
+import { NextRequest } from "next/server"
+import { corridor } from "../barrier-fixture"
+import { pdf } from "../materials/files"
+import { files } from "../materials/mocks"
+import { add, P, plan } from "../plan/build"
+import { caller, op, read, setupWorld, world, type Handler } from "../world/fixture"
+import { state, U } from "../world/mocks"
+
+const ai = vi.hoisted(() => ({ available: true, price: 0.01 as number | null, generate: vi.fn() }))
+vi.mock("@/lib/db", async () => (await import("../world/mocks")).db)
+vi.mock("@/core/database/db", async () => (await import("../world/mocks")).coreDb)
+vi.mock("@/lib/pusher/channels", async () => (await import("../world/mocks")).pusher)
+vi.mock("@/lib/storage/s3", async () => ({ ...(await import("../materials/mocks")).store, storageErrorInfo: (error: unknown) => ({ kind: (error as Error)?.constructor?.name === "NotFound" ? "not_found" : "unknown" }) }))
+vi.mock("@/features/auth/server/actor", async () => (await import("../world/mocks")).actor)
+vi.mock("@/lib/ai/stream", () => ({ generateAiText: ai.generate }))
+vi.mock("@/features/ai/server/battlemaps", () => ({ loadBattlemap: async () => ({ settings: { vision: { enabled: true, provider: "openai", model: "olho", instructions: "Confira.", maxOutputTokens: 2000 } } }) }))
+vi.mock("@/features/ai/server/settings", async (original) => ({ ...(await original<object>()), availability: async () => ({ available: ai.available, reason: null }) }))
+vi.mock("@/features/campaigns/server/structure/costs", async (original) => ({ ...(await original<object>()), priceOf: async (_settings: unknown, groups: unknown[]) => groups.map(() => ai.price) }))
+vi.mock("@/features/campaigns/server/table-realtime", async (original) => ({ ...(await original<object>()), authorizedUsers: async () => Object.values((await import("../world/mocks")).U) }))
+
+setupWorld()
+beforeAll(() => {
+    process.env.MATERIAL_READER_INLINE = "1"
+})
+const [NIGHT, CRYPT, TOWER] = ["Noite 1", "A cripta do duque", "A torre submersa"].map(P) as [string, string, string]
+beforeEach(async () => {
+    files.clear()
+    holdPlaceWorker(true)
+    Object.assign(ai, { available: true, price: 0.01 })
+    ai.generate.mockReset()
+    ai.generate.mockImplementation(async ({ dispatch }: { dispatch: () => Promise<void> }) => {
+        await dispatch()
+        return { text: JSON.stringify({ map: [100, 100, 900, 900], grid: { size: 100, x: 0, y: 0 }, findings: [{ kind: "secret-door", text: "Porta secreta", area: [500, 500, 600, 600] }] }) }
+    })
+    await Promise.all([sessionPreps().deleteMany({}), sessionBlocks().deleteMany({}), sessionVersions().deleteMany({}), scenePreps().deleteMany({}), placeAnswers().deleteMany({}), materials().deleteMany({}), versions().deleteMany({}), parts().deleteMany({}), CampaignPlans.deleteMany({}), AiConsumption.deleteMany({})])
+    const content = plan(add("Capítulo", "chapter"), add("Noite 1", "session", "Capítulo"), add("A cripta do duque", "scene", "Noite 1", { summary: "O túmulo antigo guarda o duque." }), add("A torre submersa", "scene", "Noite 1", { summary: "Uma torre no fundo do lago." }))
+    await CampaignPlans.create({ campaignId: world.id, ...content, revision: 1, editedAt: new Date(), updatedBy: U.gm })
+})
+
+const api = caller("scene-prep", scenePrepRoute as unknown as Handler)
+const media = caller("media", mediaRoute as unknown as Handler)
+const load = () => read(api(`sessions/${NIGHT}`)) as Promise<PlacesDto>
+const place = async (id = CRYPT) => (await load()).places.find((row) => row.id === id)!
+const work = async () => {
+    for (let i = 0; i < 12 && (await scenePreps().countDocuments({ "tasks.0": { $exists: true } })); i++) {
+        await scenePreps().updateMany({}, { $set: { next: 0 } })
+        await sweepPlaces({ schedule: false })
+    }
+}
+const start = (scenes = [CRYPT], limitUsd: number | null = null, status = 202) => read(api("start", "POST", { sessionId: NIGHT, scenes, limitUsd }), status)
+const post = async (action: string, data: unknown = {}, status = 202, id = CRYPT) => read(api(`${id}/${action}`, "POST", data, { rev: (await place(id)).run?.revision ?? 1 }), status)
+const choose = async (kind: string, source: PlaceSource, edit: ImageEdit = NO_EDIT, id = CRYPT) => {
+    await post("choose", { kind, source, edit, name: "Cripta" }, 202, id)
+    await work()
+    return place(id)
+}
+
+/** Metade esquerda vermelha e direita azul, com um quadrado preto no meio da esquerda. */
+const drawing = (width = 400, height = 200) =>
+    sharp({ create: { width, height, channels: 3, background: "#ff0000" } })
+        .composite([
+            { input: { create: { width: width / 2, height, channels: 3, background: "#0000ff" } }, left: width / 2, top: 0 },
+            { input: { create: { width: 40, height: 40, channels: 3, background: "#000000" } }, left: 80, top: 80 },
+        ])
+        .png()
+        .toBuffer()
+async function addMap(name: string, over: { calibrated?: boolean; exposure?: "master" | "players"; campaignId?: string } = {}) {
+    const entry = { campaignId: over.campaignId ?? world.id, operation: op(), createdBy: U.gm }
+    const key = `maps/${op()}`
+    files.set(key, await drawing())
+    const asset = await MapAssets.create({ ...entry, width: 400, height: 200, size: 1, state: "ready", storageKey: key, thumbnailKey: key, mimeType: "image/png", ...(over.exposure ? { exposure: over.exposure } : {}) })
+    const map = new Maps({ ...entry, status: "active", name, revision: 1 })
+    const version = await MapVersions.create({ ...entry, command: "upload", mapId: String(map._id), version: 1, assetId: String(asset._id), grid: { ...initialGrid, size: 40 }, calibrated: over.calibrated ?? true })
+    map.currentVersionId = String(version._id)
+    await map.save()
+    return { source: "map" as const, id: String(map._id), versionId: String(version._id) }
+}
+async function addImage(name: string, over: Record<string, unknown> = {}) {
+    const key = `media/${op()}`
+    files.set(key, await drawing())
+    return { source: "media" as const, id: String((await Assets.create({ campaignId: world.id, memberId: "m", createdBy: U.gm, name, mime: "image/png", size: 1, key, origin: "upload", status: "ready", ...over }))._id) }
+}
+async function addBook(title: string, description: string) {
+    const [id, version, now, body] = [randomUUID() as string, randomUUID() as string, Date.now(), pdf([{ lines: [[20, "Planta da cripta"]] } as never, { lines: [[12, "Outra"]] } as never])]
+    files.set(`books/${version}`, body)
+    await materials().insertOne({ _id: id, campaignId: world.id, createdBy: U.gm, title, folder: "", category: "adventure", categoryBy: "master", priority: "normal", priorityBy: "master", current: 1, latest: 1, revision: 1, createdAt: now, updatedAt: now } as MaterialDoc)
+    await versions().insertOne({ _id: version, instance: instance(), campaignId: world.id, material: id, version: 1, kind: "pdf", mime: "application/pdf", key: `books/${version}`, size: body.length, hash: createHash("sha256").update(body).digest("hex"), state: "ready", total: 2, counts: { total: 2, done: 2 }, createdAt: now, updatedAt: now } as unknown as VersionDoc)
+    await parts().insertOne({ _id: `${version}:1`, campaignId: world.id, version, n: 1, kind: "page", label: "Página 1", text: "", fold: "", names: [], headings: [], tables: [], visual: { description, map: true }, state: "done", attempts: 0, next: 0, updatedAt: now } as unknown as PartDoc)
+    return { source: "material" as const, id, version: 1, page: 1 }
+}
+const bytesOf = async (mapId: string) => {
+    const map = await Maps.findById(mapId).lean()
+    const version = await MapVersions.findById(map!.currentVersionId).lean()
+    const asset = (await MapAssets.findById(version!.assetId).lean())!
+    return { asset, version: version!, file: files.get(asset.storageKey)! }
+}
+const pixel = async (file: Buffer, x: number, y: number) => [...(await sharp(file).extract({ left: x, top: y, width: 1, height: 1 }).removeAlpha().raw().toBuffer())]
+const calibrate = (mapId: string) => MapVersions.updateMany({ mapId }, { $set: { calibrated: true } })
+const review = (exposure = "players") => post("review", { exposure, findings: [] })
+const sceneApi = async (path: string, method: string, version: number, revision: number, confirm = false) =>
+    sceneRoute(new NextRequest("http://localhost/", { method, headers: { "X-Operation": op(), "If-Match": String(revision), "X-Table-Version": String(version), ...(confirm ? { "X-Confirm-Exposure": "true" } : {}) } }), { params: Promise.resolve({ id: world.id, path: path.split("/") }) as Promise<{ id: string }> })
+
+describe("origem", () => {
+    it("acha mapa, página do material e imagem pelo que a cena conta, sem chamar a IA", async () => {
+        await addMap("Cripta do duque")
+        await addMap("Mercado")
+        await addBook("A maldição", "Planta da cripta com o túmulo antigo do duque")
+        await addImage("Cripta do duque")
+        await start()
+        await work()
+        const { run } = await place()
+        expect(run!.origin.state).toBe("waiting")
+        expect(run!.origin.candidates.map((row) => [row.source.source, row.name])).toEqual([["map", "Cripta do duque"], ["material", "A maldição"], ["media", "Cripta do duque"]])
+        expect(ai.generate).not.toHaveBeenCalled()
+    })
+    it("recusa a origem de outra campanha", async () => {
+        const foreign = await addMap("Cripta", { campaignId: world.other })
+        await start()
+        await work()
+        await post("choose", { kind: "map", source: foreign, edit: NO_EDIT, name: "x" }, 404)
+        expect((await place()).run!.source).toBeNull()
+    })
+    it("“Não precisa” encerra sem criar nada", async () => {
+        await start()
+        await work()
+        await post("choose", { kind: "none" })
+        expect((await place()).run).toMatchObject({ kind: "none", running: false })
+        expect(await Scenes.countDocuments({ campaignId: world.id })).toBe(0)
+    })
+})
+
+describe("imagem", () => {
+    it("recorta e gira a partir do original, e o mapa novo pede calibração", async () => {
+        const source = await addImage("Planta")
+        await start()
+        await work()
+        const { run } = await choose("map", source, { rotation: 90, area: { x: 0, y: 0, w: 1, h: 0.5 }, covers: [] })
+        expect(run!.image).toMatchObject({ state: "done", map: { width: 200, height: 200, calibrated: false } })
+        const { file } = await bytesOf(run!.image.map!.id)
+        // No sentido horário, a metade de cima é a esquerda de antes: vermelha.
+        const [r, , b] = await pixel(file, 10, 10)
+        expect(r!).toBeGreaterThan(200)
+        expect(b!).toBeLessThan(60)
+    })
+    it("usa a página do PDF pedida", async () => {
+        const source = await addBook("Livro", "Mapa da cripta")
+        await start()
+        await work()
+        const { run } = await choose("both", source)
+        expect(run!.image.state).toBe("done")
+        expect(run!.image.map!.width).toBeGreaterThan(500)
+        expect(run!.image.asset).toMatchObject({ exposure: null })
+    })
+    it("cobrir um mapa mantém a grade e apaga o que estava embaixo", async () => {
+        const source = await addMap("Cripta")
+        await start()
+        await work()
+        const { run } = await choose("map", source, { ...NO_EDIT, covers: [{ mode: "fill", area: { x: 0.19, y: 0.38, w: 0.12, h: 0.24 } }] })
+        expect(run!.image.map).toMatchObject({ id: source.id, calibrated: true, version: 2 })
+        const { file, version } = await bytesOf(source.id)
+        expect(version.grid.size).toBe(40)
+        const [r, , b] = await pixel(file, 100, 100)
+        expect(r!).toBeGreaterThan(200)
+        expect(b!).toBeLessThan(60)
+    })
+    it("a retomada não cria outro mapa nem outra imagem", async () => {
+        const source = await addImage("Planta")
+        await start()
+        await work()
+        const edit = { ...NO_EDIT, area: { x: 0, y: 0, w: 0.5, h: 1 } }
+        await choose("both", source, edit)
+        const before = [await Maps.countDocuments({ campaignId: world.id }), await Assets.countDocuments({ campaignId: world.id }), await MapVersions.countDocuments({ campaignId: world.id })]
+        // O servidor caiu depois de gravar e antes de anotar: a posse venceu e a parte continua na fila.
+        await scenePreps().updateOne({ _id: CRYPT }, { $set: { tasks: ["image"], "image.state": "queued", claim: "morto", until: Date.now() - 1, next: 0 } })
+        expect(await recoverPlaces()).toBe(1)
+        await vi.waitFor(async () => expect((await place()).run).toMatchObject({ running: false, image: { state: "done" } }))
+        expect([await Maps.countDocuments({ campaignId: world.id }), await Assets.countDocuments({ campaignId: world.id }), await MapVersions.countDocuments({ campaignId: world.id })]).toEqual(before)
+    })
+    it("a falha de uma cena não segura a outra, e só ela é refeita", async () => {
+        const [lost, good] = [await addImage("Perdida"), await addImage("Boa")]
+        const { key } = (await Assets.findById(lost.id).lean())!
+        const kept = files.get(key)!
+        files.delete(key)
+        await start([CRYPT, TOWER])
+        await work()
+        const edit = { ...NO_EDIT, rotation: 180 as const }
+        await choose("map", lost, edit)
+        await choose("map", good, edit, TOWER)
+        expect((await place()).run!.image).toMatchObject({ state: "failed", failure: expect.stringContaining("não está mais disponível") })
+        const other = (await place(TOWER)).run!
+        expect(other.image.state).toBe("done")
+        files.set(key, kept)
+        await post("retry")
+        await work()
+        expect((await place()).run!.image.state).toBe("done")
+        expect((await place(TOWER)).run!.revision).toBe(other.revision)
+    })
+    it("recusa a escolha feita sobre uma versão antiga", async () => {
+        const source = await addImage("Planta")
+        await start()
+        await work()
+        await read(api(`${CRYPT}/choose`, "POST", { kind: "map", source, edit: NO_EDIT, name: "x" }, { rev: 99 }), 409)
+    })
+})
+
+describe("conferência por IA", () => {
+    it("só chama com custo autorizado, uma vez por imagem, e nada é aplicado sozinho", async () => {
+        const source = await addMap("Cripta do duque")
+        await start([CRYPT], 1)
+        await work()
+        const { run } = await place()
+        expect(ai.generate).toHaveBeenCalledTimes(1)
+        expect(run!.inspection).toMatchObject({ state: "done", grid: true, findings: [{ kind: "secret-door", text: "Porta secreta" }] })
+        expect(run).toMatchObject({ kind: null, source: null, review: { findings: [] } })
+        expect((await bytesOf(source.id)).asset.exposure).toBeUndefined()
+        await start([CRYPT], 1)
+        await work()
+        expect(ai.generate).toHaveBeenCalledTimes(1)
+    })
+    it("o lote para no teto", async () => {
+        await addMap("Cripta do duque")
+        await addMap("Torre submersa")
+        await start([CRYPT, TOWER], 0.015)
+        await work()
+        const states = (await load()).places.map((row) => row.run!.inspection!.state).sort()
+        expect(states).toEqual(["done", "failed"])
+    })
+    it("uma chamada enviada e interrompida não se repete sozinha", async () => {
+        await addMap("Cripta do duque")
+        ai.generate.mockImplementation(async ({ dispatch }: { dispatch: () => Promise<void> }) => {
+            await dispatch()
+            throw new Error("segredo do provedor")
+        })
+        await start([CRYPT], 1)
+        await work()
+        await work()
+        const { run } = await place()
+        expect(ai.generate).toHaveBeenCalledTimes(1)
+        expect(run!.inspection).toMatchObject({ state: "failed", failure: expect.stringContaining("pode ter sido cobrada") })
+        expect(JSON.stringify(run)).not.toContain("segredo do provedor")
+    })
+    it("sem imagem não há chamada, e desligada recusa o pedido", async () => {
+        await start([CRYPT], 1)
+        await work()
+        expect(ai.generate).not.toHaveBeenCalled()
+        ai.available = false
+        expect((await start([CRYPT], 1, 409)).code).toBe("AI_UNAVAILABLE")
+    })
+})
+
+describe("jogadores", () => {
+    it("o mapa “Só mestre” só é publicado com confirmação", async () => {
+        const source = await addMap("Cripta", { exposure: "master" })
+        const scene = await Scenes.create({ campaignId: world.id, createdBy: U.gm, name: "Cripta", mapId: source.id, mapVersionId: source.versionId, grid: { ...initialGrid, size: 40 }, revision: 1 })
+        state.user = U.gm
+        const refused = await sceneApi(`${scene._id}/activate`, "POST", 0, 1)
+        expect(refused.status).toBe(409)
+        expect((await refused.json()).code).toBe("MASTER_ONLY")
+        expect((await CampaignModel.findById(world.id).lean())!.table?.activeScene ?? null).toBeNull()
+        expect((await sceneApi(`${scene._id}/activate`, "POST", 0, 1, true)).status).toBe(200)
+    })
+    it("a imagem “Só mestre” não é compartilhada sem confirmação", async () => {
+        const { id } = await addImage("Segredo", { exposure: "master", revision: 1 })
+        expect((await read(media(`${id}/shares`, "POST", { recipients: "all" }), 409)).code).toBe("MASTER_ONLY")
+    })
+    it("a decisão vale para o mapa e para a imagem do lugar, e o recorte de um segredo nasce “Só mestre”", async () => {
+        const secret = await addMap("Cripta", { exposure: "master" })
+        await start()
+        await work()
+        const { run } = await choose("both", secret, { ...NO_EDIT, area: { x: 0, y: 0, w: 0.5, h: 1 } })
+        expect([run!.image.map!.exposure, run!.image.asset!.exposure]).toEqual(["master", "master"])
+        await review("players")
+        const after = (await place()).run!
+        expect([after.image.map!.exposure, after.image.asset!.exposure]).toEqual(["players", "players"])
+        // A imagem de onde o recorte saiu continua como estava.
+        const original = await MapVersions.findById(secret.versionId).lean()
+        expect((await MapAssets.findById(original!.assetId).lean())!.exposure).toBe("master")
+    })
+    it("quem joga não lê nem muda a preparação", async () => {
+        await start()
+        await read(api(`sessions/${NIGHT}`, "GET", undefined, { as: U.A }), 403)
+        await read(api("start", "POST", { sessionId: NIGHT, scenes: [CRYPT], limitUsd: null }, { as: U.A }), 403)
+    })
+})
+
+describe("vínculo", () => {
+    const ready = async (kind = "map") => {
+        const source = await addMap("Cripta")
+        await start()
+        await work()
+        await choose(kind, source)
+        return source
+    }
+    it("exige conferência e calibração, cria a cena privada e não muda a mesa", async () => {
+        const source = await addMap("Cripta", { calibrated: false })
+        await start()
+        await work()
+        await choose("both", source)
+        expect((await post("link", { name: "Cripta" }, 409)).code).toBe("UNCHECKED")
+        await review()
+        expect((await post("link", { name: "Cripta" }, 409)).code).toBe("UNCALIBRATED")
+        await calibrate(source.id)
+        await post("link", { name: "Cripta" })
+        const row = await place()
+        expect(row.linked).toMatchObject({ name: "Cripta", mapVersionId: source.versionId, live: false })
+        expect(row.imageId).toBe(row.run!.image.asset!.id)
+        expect((await CampaignModel.findById(world.id).lean())!.table?.activeScene ?? null).toBeNull()
+    })
+    it("ligar duas vezes não cria duas cenas", async () => {
+        await ready()
+        await review()
+        await post("link", { name: "Cripta" })
+        await post("link", { name: "Cripta" })
+        expect(await Scenes.countDocuments({ campaignId: world.id })).toBe(1)
+        const doc = await CampaignPlans.findOne({ campaignId: world.id }).lean<CampaignPlanDoc>()
+        expect(doc!.revision).toBe(2)
+    })
+    it("só ambientação liga a imagem e nenhuma cena", async () => {
+        await ready("ambience")
+        await review()
+        await post("link", { name: "Cripta" })
+        expect(await place()).toMatchObject({ linked: null, imageId: expect.any(String) })
+        expect(await Scenes.countDocuments({ campaignId: world.id })).toBe(0)
+    })
+    it("cobrir depois leva as paredes da mesma cena, sem mexer na publicada", async () => {
+        const source = await ready()
+        await review()
+        await post("link", { name: "Cripta" })
+        const { linked } = (await place()) as PlaceDto & { linked: { id: string } }
+        const graph: Graph = corridor()
+        await Barriers.updateOne({ campaignId: world.id, sceneId: linked.id }, { $set: { live: graph, stamp: "a" } }, { upsert: true })
+        const covers = [{ mode: "blur" as const, area: { x: 0.2, y: 0.4, w: 0.1, h: 0.2 } }]
+        await choose("map", source, { ...NO_EDIT, covers })
+        await review()
+        await post("link", { name: "Cripta" })
+        const after = await place()
+        expect(after.linked).toMatchObject({ id: linked.id, walls: 1, doors: 1, mapVersionId: after.run!.image.map!.versionId })
+        expect(await Scenes.countDocuments({ campaignId: world.id })).toBe(1)
+        expect((await Barriers.findOne({ campaignId: world.id, sceneId: linked.id }).lean())!.live.walls).toHaveLength(1)
+    })
+    it("outra cena já ligada só é trocada com confirmação, e continua existindo", async () => {
+        const source = await ready()
+        await review()
+        await post("link", { name: "Cripta" })
+        const first = (await place()).linked!.id
+        const other = await addMap("Outra planta", { exposure: "players" })
+        expect(other.id).not.toBe(source.id)
+        await choose("map", other)
+        expect((await post("link", { name: "Nova" }, 409)).code).toBe("SCENE_LINKED")
+        await post("link", { name: "Nova", replace: true })
+        expect((await place()).linked!.id).not.toBe(first)
+        expect(await Scenes.exists({ _id: first })).toBeTruthy()
+    })
+})
+
+describe("prévia como jogador", () => {
+    const preview = async (sceneId: string, query: string, as = U.gm) => {
+        state.user = as
+        return scenePreviewRoute(new NextRequest(`http://localhost/?${query}`), { params: Promise.resolve({ id: world.id, sceneId }) })
+    }
+    const prepare = async (graph: Graph) => {
+        const source = await addMap("Cripta")
+        const scene = await Scenes.create({ campaignId: world.id, createdBy: U.gm, name: "Cripta", mapId: source.id, mapVersionId: source.versionId, grid: { ...initialGrid, size: 70 }, revision: 1 })
+        await Barriers.create({ campaignId: world.id, sceneId: String(scene._id), live: { enabled: true, vertices: [], walls: [], doors: [] }, draft: graph, stamp: "a", draftStamp: "b" })
+        return String(scene._id)
+    }
+    it("usa as paredes do rascunho, esconde a porta secreta e não grava nada", async () => {
+        const id = await prepare(corridor(false, true))
+        const before = JSON.stringify([await Barriers.find({ sceneId: id }).lean(), await Scenes.findById(id).lean()])
+        const res = await preview(id, "x=35&y=35")
+        const body = await res.json()
+        expect(res.status, JSON.stringify(body)).toBe(200)
+        const data = body.data as ScenePreviewDto
+        expect(data.vision.empty).toBe(false)
+        expect(data.vision.walls!.length).toBeGreaterThan(0)
+        expect(data.doors).toEqual([])
+        expect(JSON.stringify(data)).not.toMatch(/secret|"draft"/)
+        expect(data.members.map((row) => row.id).sort()).toEqual([world.a, world.b].sort())
+        expect(JSON.stringify([await Barriers.find({ sceneId: id }).lean(), await Scenes.findById(id).lean()])).toBe(before)
+    })
+    it("mostra a porta comum e é só do mestre", async () => {
+        const id = await prepare(corridor())
+        expect((await (await preview(id, "x=35&y=35")).json()).data.doors).toHaveLength(1)
+        expect((await preview(id, "x=35&y=35", U.A)).status).toBe(403)
+        expect((await preview(id, "x=35")).status).toBe(400)
+    })
+})
