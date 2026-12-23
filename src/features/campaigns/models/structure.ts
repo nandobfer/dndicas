@@ -61,7 +61,8 @@ export type StageDoc = {
     /** `<campanha>:<hash do pedido>`. */
     _id: string
     campaignId: string
-    stage: StructureStage
+    /** Etapa da estruturação (DND-128) ou da preparação de um capítulo (DND-129). */
+    stage: string
     output: unknown
     updatedAt: number
 }

@@ -3,11 +3,10 @@ import mongoose from "mongoose"
 import { loadCampaignStructurer } from "@/features/ai/server/campaign-structurer"
 import { logger } from "@/lib/logger"
 import { identifications, structures, structureStages, type StructureDoc } from "../../models/structure"
-import type { StructureFailure } from "../../structure/constants"
 import { instance } from "../materials/uploads"
 import { runIdentification } from "./identify"
 import { loadItems, saveRedo, saveRound } from "./items"
-import { commit, LEASE, LostLease, StageError, type Job } from "./job"
+import { backoff, commit, failureOf, free, LEASE, leased, LostLease, type Job } from "./job"
 import { notifyStructure } from "./realtime"
 import { generate, regenerate } from "./stages"
 import { wakeStructure } from "./wake"
@@ -16,14 +15,11 @@ import { wakeStructure } from "./wake"
  * Worker da estruturação (DND-128), no molde dos materiais: fila no Mongo, posse de 60 s renovada a cada 15 s e espera
  * crescente. A unidade de retomada é o pedido à IA: o que já foi respondido fica guardado e não é pago de novo.
  */
-const RENEW = 15000
 const ROUNDS = 2
 const TEXTS = 2
 /** Respostas guardadas para refazer sem pagar; depois disso, saem. */
 const KEEP = 30 * 86400_000
 const running = { rounds: 0, texts: 0 }
-const backoff = (attempts: number) => Math.min(60000, 2000 * 2 ** Math.max(0, attempts))
-const free = (now: number) => ({ next: { $lte: now }, $or: [{ until: { $exists: false } }, { until: { $lte: now } }] })
 
 export async function sweepStructures(options: { schedule?: boolean } = {}) {
     if (mongoose.connection.readyState !== 1) return
@@ -49,26 +45,6 @@ async function take(lane: keyof typeof running, max: number, claim: () => Promis
         jobs.push(work().finally(() => void running[lane]--))
     }
     return jobs
-}
-
-/** Mantém a posse enquanto `run` trabalha; o sinal cai quando outra passada, ou o mestre, a toma. */
-async function leased(renew: () => Promise<{ matchedCount: number }>, run: (signal: AbortSignal) => Promise<void>) {
-    const lease = new AbortController()
-    const timer = setInterval(
-        () =>
-            void renew()
-                .then((result) => {
-                    if (!result.matchedCount) lease.abort()
-                })
-                .catch(() => {}),
-        RENEW,
-    )
-    timer.unref?.()
-    try {
-        await run(lease.signal)
-    } finally {
-        clearInterval(timer)
-    }
 }
 
 async function round() {
@@ -117,7 +93,6 @@ async function fail(job: Job, error: unknown) {
     if (!final && attempts < job.settings.attempts) return commit(job, { attempts, next: Date.now() + backoff(attempts) })
     await commit(job, { attempts, state: "failed", failure: code, finishedAt: Date.now() }, { bump: true })
 }
-const failureOf = (error: unknown): { code: StructureFailure; final: boolean } => (error instanceof StageError ? error : { code: "internal", final: false })
 
 async function text() {
     const now = Date.now()

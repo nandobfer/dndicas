@@ -5,6 +5,10 @@ import { structures, type StructureDoc } from "../../models/structure"
 
 /** Uma passada do worker sobre a estruturação de uma campanha, enquanto a posse e a geração forem dela. */
 export const LEASE = 60000
+const RENEW = 15000
+export const backoff = (attempts: number) => Math.min(60000, 2000 * 2 ** Math.max(0, attempts))
+/** Pronto para uma passada: chegou a hora e ninguém o tem. */
+export const free = (now: number) => ({ next: { $lte: now }, $or: [{ until: { $exists: false } }, { until: { $lte: now } }] })
 export class LostLease extends Error {}
 /** `final`: tentar de novo sozinho não muda nada. */
 export class StageError extends Error {
@@ -13,6 +17,27 @@ export class StageError extends Error {
         readonly final = false,
     ) {
         super(code)
+    }
+}
+export const failureOf = (error: unknown): { code: StructureFailure; final: boolean } => (error instanceof StageError ? error : { code: "internal", final: false })
+
+/** Mantém a posse enquanto `run` trabalha; o sinal cai quando outra passada, ou o mestre, a toma. */
+export async function leased(renew: () => Promise<{ matchedCount: number }>, run: (signal: AbortSignal) => Promise<void>) {
+    const lease = new AbortController()
+    const timer = setInterval(
+        () =>
+            void renew()
+                .then((result) => {
+                    if (!result.matchedCount) lease.abort()
+                })
+                .catch(() => {}),
+        RENEW,
+    )
+    timer.unref?.()
+    try {
+        await run(lease.signal)
+    } finally {
+        clearInterval(timer)
     }
 }
 

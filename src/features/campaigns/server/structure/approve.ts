@@ -1,11 +1,8 @@
 import { randomUUID } from "node:crypto"
 import type { ClientSession } from "mongoose"
 import { DomainError } from "@/lib/api/route"
-import { mergeAliases, nameKey } from "../../journal/aliases"
 import { JOURNAL_LIMITS as J, type JournalEntryKind } from "../../journal/constants"
-import { detailsOf, emptyDetails, JOURNAL_DETAIL_LIMITS as D, type JournalDetails } from "../../journal/details"
-import { entryLink } from "../../journal/links"
-import { journalEntryInputSchema, type JournalEntryInput } from "../../journal/schema"
+import { journalEntryInputSchema } from "../../journal/schema"
 import { JournalEntries, type JournalEntryDoc } from "../../models/journal"
 import { CampaignPlans, type CampaignPlanDoc } from "../../models/plan"
 import { structures } from "../../models/structure"
@@ -16,12 +13,10 @@ import { EMPTY_STORY, storyOrNull } from "../../plan/story"
 import type { PlanContent, PlanNode } from "../../plan/types"
 import { isSheet } from "../../structure/constants"
 import { approvalList, arcColor } from "../../structure/preview"
-import { effective, updated, type Clause, type Segment, type StructureContent } from "../../structure/types"
+import { effective, updated, type Clause, type StructureContent } from "../../structure/types"
 import { loadRecords, recordOf } from "../analysis/records"
 import { createEntryIn, ownerTransaction, updateEntryIn } from "../journal/entries"
-import { journalLinkTargets, rewriteJournalLinks, withoutJournalLinks } from "../journal/markdown"
 import { notifyJournal } from "../journal/realtime"
-import { subjectRef } from "../journal/subjects"
 import type { JournalViewer } from "../journal/visibility"
 import { contentOf, storePlan } from "../plan/plan"
 import { notifyPlan } from "../plan/realtime"
@@ -30,6 +25,7 @@ import { snapshot } from "../plan/versions"
 import { structureConflict } from "./access"
 import { loadItems, settleItem, writeItem, type StoredItem } from "./items"
 import { auditStructure, notifyStructure } from "./realtime"
+import { inputOf, linked, linksIn, longText, plain, sheetInput, textOf, type Resolve } from "./sheets"
 
 /**
  * Aprovação (DND-128): as fichas viram rascunhos do diário só do mestre, e a história e o roteiro entram no plano. As fichas vão
@@ -40,11 +36,6 @@ import { auditStructure, notifyStructure } from "./realtime"
 const BATCH = 10
 type Viewer = JournalViewer
 
-const longText = (title: string, max: number) => new DomainError(400, `O texto de “${title}” passou de ${max} caracteres. Encurte antes de aprovar.`, "STRUCTURE_TOO_LONG")
-const textOf = (segments: readonly Segment[]) => segments.map((segment) => segment.text).join("\n\n")
-
-/** Id da proposta → entrada que existe hoje. O que não foi aprovado, ou foi excluído, não tem destino. */
-type Resolve = (id: string) => { id: string; kind: JournalEntryKind } | null
 async function resolver(campaignId: string, items: readonly StoredItem[], session: ClientSession): Promise<Resolve> {
     const byId = new Map(items.map((item) => [item.id, item]))
     const wanted = new Set<string>()
@@ -65,81 +56,10 @@ async function resolver(campaignId: string, items: readonly StoredItem[], sessio
     }
 }
 
-const linksIn = (text: string) => journalLinkTargets(text).flatMap((target) => ("entryId" in target ? [target.entryId] : []))
 const texts = (content: StructureContent) => [...content.segments, ...content.conditions, ...content.choices, ...content.consequences, ...(content.motivation ? [content.motivation] : [])].map((row) => row.text)
 const citedBy = (content: StructureContent) => [...new Set([...content.involved, ...content.relations.map((row) => row.id), ...(content.location ? [content.location] : []), ...texts(content).flatMap(linksIn)])]
 
-const linked = (text: string, resolve: Resolve) =>
-    rewriteJournalLinks(text, (target) => {
-        const entry = "entryId" in target ? resolve(target.entryId) : null
-        return entry && entryLink(entry.kind, entry.id)
-    })
-const plain = (text: string) => withoutJournalLinks(text).trim()
-
 /* ------------------------------------------------------------------ fichas */
-
-const inputOf = (doc: JournalEntryDoc): JournalEntryInput => {
-    const { draft } = doc
-    return {
-        kind: doc.kind,
-        status: draft.status ?? null,
-        title: draft.title,
-        body: draft.body,
-        tags: [...draft.tags],
-        aliases: (draft.aliases ?? []).map(({ name, secret }) => ({ name, secret })),
-        relations: draft.relations.map((row) => ({ entryId: row.entryId, label: row.label ?? "" })),
-        attachments: [...draft.attachments],
-        subject: draft.subject ? subjectRef(draft.subject) : null,
-        catalog: draft.catalog ? { kind: draft.catalog.kind, id: draft.catalog.id } : null,
-        sources: draft.sources.map((row) => ({ kind: "recording" as const, recordingId: row.recordingId, at: row.at ?? null, lineId: row.lineId ?? null })),
-        timeline: draft.timeline ? { order: draft.timeline.order, label: draft.timeline.label ?? "" } : null,
-        details: draft.details ?? null,
-        visibility: { mode: doc.visibility.mode, memberIds: [...doc.visibility.memberIds] },
-    }
-}
-
-/** Troca um texto que já está na entrada, mesmo que alguns nomes dele ainda não fossem links; `null` se o mestre o mudou. */
-function swapParagraphs(body: string, from: string, to: string): string | null {
-    if (!from) return null
-    const [rows, wanted] = [body.split("\n\n"), from.split("\n\n").map(plain)]
-    const at = rows.findIndex((_, i) => wanted.every((text, j) => rows[i + j] !== undefined && plain(rows[i + j]!) === text))
-    return at < 0 ? null : [...rows.slice(0, at), ...(to ? [to] : []), ...rows.slice(at + wanted.length)].join("\n\n")
-}
-
-/** A ficha por cima do que a entrada já tem: acrescenta texto e completa o que está vazio, sem apagar nada do mestre. */
-function sheetInput(item: StoredItem, content: StructureContent, base: JournalEntryInput, resolve: Resolve, previous: StructureContent | null = null): JournalEntryInput {
-    const { kind } = base
-    const details: JournalDetails = { ...emptyDetails(), ...base.details }
-    const fill = (field: "motivation" | "reward", value: string) => {
-        if (value && (!details[field] || (previous && details[field] === detailText(previous, field)))) details[field] = value
-    }
-    const motivation = detailText(content, "motivation")
-    // O campo é curto; uma motivação longa continua inteira no texto.
-    const long = motivation.length > D.text
-    fill("motivation", long ? "" : motivation)
-    fill("reward", content.reward)
-    if (content.steps.length && (!details.steps.length || (previous && previous.steps.join("\n") === details.steps.map((step) => step.text).join("\n")))) details.steps = content.steps.map((text) => ({ text, done: false }))
-    const place = content.location && resolve(content.location)
-    if (place && place.kind === "location" && !details.location) details.location = place.id
-
-    const render = (value: StructureContent) => linked([textOf(value.segments), long && value.motivation ? `**Motivação:** ${value.motivation.text}` : ""].filter(Boolean).join("\n\n"), resolve)
-    const text = render(content)
-    const present = !text || nameKey(plain(base.body)).includes(nameKey(plain(text)))
-    const body = swapParagraphs(base.body, render(previous ?? content), text) ?? (present ? base.body : [base.body.trim(), text].filter(Boolean).join("\n\n"))
-
-    const relations = [...base.relations]
-    for (const row of content.relations) {
-        const entry = resolve(row.id)
-        if (entry && entry.id !== item.applied?.entryId && !relations.some((other) => other.entryId === entry.id)) relations.push({ entryId: entry.id, label: row.label })
-    }
-    // Apelido vindo de um livro pode ser justamente a identidade escondida: nasce secreto.
-    const aliases = mergeAliases(base.aliases, content.aliases.filter((name) => name.trim().length > 1).map((name) => ({ name: name.trim().slice(0, J.alias), secret: true })), base.title).slice(0, J.aliases)
-    if (body.length > J.body) throw longText(content.title, J.body)
-    const parsed = journalEntryInputSchema.safeParse({ ...base, body, aliases, relations: relations.slice(0, J.relations), details: detailsOf(kind, details) })
-    if (!parsed.success) throw new DomainError(400, `“${content.title}”: ${parsed.error.issues[0]?.message ?? "confira os dados da ficha."}`)
-    return parsed.data
-}
-const detailText = (content: StructureContent, field: "motivation" | "reward") => (field === "reward" ? content.reward : content.motivation ? plain(content.motivation.text) : "")
 
 const entryDoc = (campaignId: string, id: string, session: ClientSession) => JournalEntries.findOne({ campaignId, _id: id, deletedAt: null }).session(session).lean<JournalEntryDoc>()
 
