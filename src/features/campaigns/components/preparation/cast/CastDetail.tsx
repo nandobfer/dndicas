@@ -63,7 +63,7 @@ export function CastDetail({ campaign, dto, member, editable, actions, onPrepare
 /* ------------------------------------------------------------------ ficha */
 
 function SheetPart({ actions, ai, ...part }: PartProps & { actions: CastActions; ai: CastDto["ai"] }) {
-    const { campaign, member, editable, busy, save } = part
+    const { campaign, member, editable, busy } = part
     const [viewing, view] = useState<CastSheetDto | null>(null)
     const own = hasOwnSheets(member)
     const extra = member.sheets.filter((sheet) => sheet.state === "ready").length - member.count

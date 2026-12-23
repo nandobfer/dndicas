@@ -135,7 +135,11 @@ export function fitSlots(slots: readonly CastSlot[], count: number): { slots: Ca
     const kept = [...slots]
     let surplus = kept.length - count
     // Primeiro as que nunca viraram ficha.
-    for (let i = kept.length - 1; i >= 0 && surplus > 0; i--) if (kept[i]!.state !== "ready") (kept.splice(i, 1), surplus--)
+    for (let i = kept.length - 1; i >= 0 && surplus > 0; i--) {
+        if (kept[i]!.state === "ready") continue
+        kept.splice(i, 1)
+        surplus--
+    }
     let next = Math.max(0, ...slots.map((slot) => slot.n))
     while (kept.length < count) kept.push(emptySlot(++next))
     return { slots: kept, extra: Math.max(0, surplus) }

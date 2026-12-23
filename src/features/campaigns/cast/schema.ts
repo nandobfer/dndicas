@@ -60,6 +60,12 @@ function plain(value: unknown): unknown {
     if (!value || typeof value !== "object") return value
     return Object.fromEntries(Object.entries(value).flatMap(([key, item]) => (item === null ? [] : [[key, plain(item)]])))
 }
+/** "27 (5d8 + 5)", como nos livros: o app calcula só com os dados; o número escrito serve para conferir a conta. */
+const LIFE = /^\s*(\d+)\s*\(([^()]*\d\s*d\s*\d[^()]*)\)\s*$/i
+const lifeOf = (input: unknown) => {
+    const formula = (input as { sheet?: { hitPointsFormula?: unknown } } | null)?.sheet?.hitPointsFormula
+    return typeof formula === "string" ? LIFE.exec(formula) : null
+}
 /** O que não estraga a ficha é só descartado: um dano em formato estranho continua escrito na descrição. */
 function tidy(input: unknown): unknown {
     const sheet = plain(input)
@@ -74,6 +80,8 @@ function tidy(input: unknown): unknown {
             return npcParamSchema.safeParse(item).success ? [item] : []
         })
     }
+    const life = lifeOf({ sheet: out })
+    if (life) out.hitPointsFormula = life[2]!.trim()
     return { ...out, name: "Ficha", source: "Campanha", image: "", status: "active" }
 }
 /** Sem os números básicos não há ficha: melhor recusar do que preencher com 10. */
@@ -83,7 +91,9 @@ const essential = z.looseObject({
     hitPointsFormula: z.string().min(1),
     challengeRating: z.string().min(1),
 })
-export const castSheetOutput = z.object({
+const sheetAnswer = z.object({
+    /** PV que veio escrito ao lado dos dados. */
+    life: z.number().nullable(),
     sheet: essential.transform(tidy).pipe(createMonsterSchema),
     origins: z
         .array(z.object({ field: z.string().max(60), label: z.string().max(120).nullish(), from: z.string().max(20), quote: z.string().max(1200) }).nullable().catch(null))
@@ -92,4 +102,5 @@ export const castSheetOutput = z.object({
         .default([])
         .transform((rows) => rows.flatMap((row) => row ?? [])),
 })
+export const castSheetOutput = z.preprocess((input) => (input && typeof input === "object" ? { ...input, life: Number(lifeOf(input)?.[1] ?? NaN) || null } : input), sheetAnswer)
 export type CastSheetOutput = z.infer<typeof castSheetOutput>

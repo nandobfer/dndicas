@@ -117,8 +117,8 @@ async function write(job: CastJob): Promise<Written> {
         instructions: sheetInstructions(job.settings.structurer.instructions),
         prompt: sheetPrompt({ name: doc.name, group: doc.slots.length > 1, script: publicScript(blocks, doc.name, rows), guidance, base: base && stats, party: await partyText(doc.campaignId), round: doc.round }, passages),
     }
-    const { sheet, origins } = await asks(job)("sheet", castSheetOutput, request)
-    return { block: { ...sheet, name: doc.name, image: "" } as unknown as StatBlock, trace: traceSheet(sheet, origins, passages, base && stats), warnings: sheetWarnings(sheet), review: true }
+    const { sheet, origins, life } = await asks(job)("sheet", castSheetOutput, request)
+    return { block: { ...sheet, name: doc.name, image: "" } as unknown as StatBlock, trace: traceSheet(sheet, origins, passages, base && stats), warnings: sheetWarnings(sheet, life), review: true }
 }
 /** Falha que só o mestre resolve, fora das que a estruturação já conhece. */
 export class CastError extends Error {

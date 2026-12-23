@@ -7,13 +7,12 @@ import { CAST_LIMITS } from "./constants"
 type Block = z.infer<typeof createMonsterSchema>
 
 /** Contas que não fecham na ficha escrita. São avisos para o mestre conferir, nunca um erro. Módulo puro. */
-export function sheetWarnings(block: Block): string[] {
+export function sheetWarnings(block: Block, life: number | null = null): string[] {
     const out: string[] = []
     const { hitPointsFormula: formula, attributes, challengeRating } = block
     const average = getMonsterHitPointAverage(formula)
-    const written = /^\s*(\d+)\s*\(/.exec(formula)?.[1]
     if (average === null && !/^\s*\d+\s*$/.test(formula)) out.push("A fórmula de PV não dá para calcular. Confira a vida.")
-    else if (average !== null && written && Math.abs(Number(written) - Math.floor(average)) > 1) out.push(`O PV escrito (${written}) não bate com a média da fórmula (${Math.floor(average)}).`)
+    else if (average !== null && life !== null && Math.abs(life - average) > 1) out.push(`O PV escrito (${life}) não bate com a média da fórmula (${average}).`)
     const dice = /(\d+)\s*d\s*\d+(?:\s*([+-])\s*(\d+))?/i.exec(formula)
     if (dice) {
         const bonus = dice[3] ? Number(dice[3]) * (dice[2] === "-" ? -1 : 1) : 0
