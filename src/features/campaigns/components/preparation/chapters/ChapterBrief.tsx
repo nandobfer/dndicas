@@ -101,12 +101,21 @@ function Entry({ id, known }: { id: string; known: ChapterBriefProps["known"] })
 function BlockText({ block, known, onEdit }: { block: PlanBlock; known: ChapterBriefProps["known"]; onEdit?: () => void }) {
     const { campaign } = useTimelineActions()
     const mentions = [...known.values()]
+    /** Quem participa já se apresenta pela menção; um trecho sem título começa no texto. */
+    const title = block.entryId && known.get(block.entryId)?.title === block.title ? "" : block.title
+    const body = block.text && (
+        <JournalBody campaignId={campaign.id} mentions={mentions}>
+            {block.text}
+        </JournalBody>
+    )
+    const headed = Boolean(title || block.entryId)
     return (
         <div className="space-y-2">
             <div className="flex items-start gap-2">
                 <div className="min-w-0 flex-1 space-y-1">
-                    {block.title && <p className="break-words font-medium text-white">{block.title}</p>}
+                    {title && <p className="break-words font-medium text-white">{title}</p>}
                     {block.entryId && <Entry id={block.entryId} known={known} />}
+                    {!headed && body}
                 </div>
                 {onEdit && (
                     <Button type="button" size="icon" variant="ghost" className="-my-1 size-8 pointer-coarse:size-10" aria-label={`Editar “${nameOf(block)}”`} onClick={onEdit}>
@@ -114,11 +123,7 @@ function BlockText({ block, known, onEdit }: { block: PlanBlock; known: ChapterB
                     </Button>
                 )}
             </div>
-            {block.text && (
-                <JournalBody campaignId={campaign.id} mentions={mentions}>
-                    {block.text}
-                </JournalBody>
-            )}
+            {headed && body}
             {block.ways.length > 0 && (
                 <div className="space-y-1">
                     <p className="text-xs text-white/55">{block.section === "revelation" ? "Formas de descobrir" : "Abordagens"}</p>
@@ -128,7 +133,7 @@ function BlockText({ block, known, onEdit }: { block: PlanBlock; known: ChapterB
                                 <JournalBody campaignId={campaign.id} mentions={mentions}>
                                     {way.text}
                                 </JournalBody>
-                                {way.entryId && <Entry id={way.entryId} known={known} />}
+                                {way.entryId && !way.text.includes(way.entryId) && <Entry id={way.entryId} known={known} />}
                             </li>
                         ))}
                     </ul>
@@ -276,17 +281,19 @@ function SessionsDialog({ chapter, onClose }: { chapter: PlanNode; onClose: () =
                     <GlassModalTitle>Sessões de “{chapter.title}”</GlassModalTitle>
                     <GlassModalDescription>{editable ? "Una, divida ou mude a ordem. Os marcos acompanham a sessão deles." : "O que cada sessão prevê."}</GlassModalDescription>
                 </GlassModalHeader>
-                <SessionBoard
-                    sessions={sessions}
-                    target={target}
-                    editable={editable}
-                    busy={busy}
-                    onMerge={merge}
-                    onSplit={(id, at) => act(() => splitCommands(content, id, at, { id: randomId(), title: `${tree.byId.get(id)!.title.slice(0, PLAN_LIMITS.title - 15)} (continuação)` }))}
-                    onMove={move}
-                    onOpen={show}
-                    onEdit={show}
-                />
+                <div className="mt-4">
+                    <SessionBoard
+                        sessions={sessions}
+                        target={target}
+                        editable={editable}
+                        busy={busy}
+                        onMerge={merge}
+                        onSplit={(id, at) => act(() => splitCommands(content, id, at, { id: randomId(), title: `${tree.byId.get(id)!.title.slice(0, PLAN_LIMITS.title - 15)} (continuação)` }))}
+                        onMove={move}
+                        onOpen={show}
+                        onEdit={show}
+                    />
+                </div>
             </GlassModalContent>
         </GlassModal>
     )

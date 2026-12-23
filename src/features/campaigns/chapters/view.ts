@@ -1,5 +1,5 @@
 import type { JournalMentionDto } from "../journal/types"
-import { PLAN_SECTION_LABELS } from "../plan/constants"
+import { PLAN_SECTION_LABELS, type PlanSection } from "../plan/constants"
 import type { PlanTree } from "../plan/tree"
 import type { PlanNode } from "../plan/types"
 import type { StructureContent } from "../structure/types"
@@ -13,6 +13,9 @@ import type { PartContent } from "./types"
 /** O que a revisão de um capítulo mostra e o que o mestre pode mudar nela (DND-129). Módulo puro. */
 
 export const CHAPTER_TAB_LABELS: Record<ChapterTab, string> = { situacoes: "Situações", elenco: "Elenco e pistas", sessoes: "Sessões", impactos: "Impactos" }
+
+/** Uma parte só: a seção é plural, a parte não. */
+const ONE: Record<PlanSection, string> = { ...PLAN_SECTION_LABELS, goal: "Objetivo", conflict: "Conflito", situation: "Situação", role: "Papel no capítulo", revelation: "Descoberta" }
 
 export type PartField = Exclude<keyof PartContent, "order" | "stop" | "levels" | "arcs">
 /** Os campos da estruturação e os que só existem aqui. */
@@ -92,9 +95,9 @@ const HIDDEN: readonly string[] = ["order", "stop", "levels", "arcs"]
 export const differing = (a: PartContent, b: PartContent) => (Object.keys(a) as (keyof PartContent)[]).filter((key): key is PartField => !HIDDEN.includes(key) && JSON.stringify(a[key]) !== JSON.stringify(b[key]))
 
 export function partTitle({ kind, section, content }: Pick<ChapterPartDto, "kind" | "section" | "content">): string {
-    return content.title || (kind === "block" && section ? PLAN_SECTION_LABELS[section] : CHAPTER_PART_LABELS[kind])
+    return content.title || (kind === "block" && section ? ONE[section] : CHAPTER_PART_LABELS[kind])
 }
-export const partKindLabel = ({ kind, section }: Pick<ChapterPartDto, "kind" | "section">) => (kind === "block" && section ? PLAN_SECTION_LABELS[section] : CHAPTER_PART_LABELS[kind])
+export const partKindLabel = ({ kind, section }: Pick<ChapterPartDto, "kind" | "section">) => (kind === "block" && section ? ONE[section] : CHAPTER_PART_LABELS[kind])
 
 /** A aba da revisão em que a parte mora. */
 export const tabOf = ({ kind, section }: Pick<ChapterPartDto, "kind" | "section">): ChapterTab => (isCast(kind) || section === "role" ? "elenco" : "situacoes")

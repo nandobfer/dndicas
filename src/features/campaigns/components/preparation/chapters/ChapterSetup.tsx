@@ -68,7 +68,7 @@ export function ChapterSetup({ campaignId, ids, chapters, actions, freedom: init
                     <GlassModalTitle>{one ? `Preparar “${one}”` : `Preparar ${plural(alive.length, ["capítulo", "capítulos"])}`}</GlassModalTitle>
                     <GlassModalDescription>A IA propõe situações, elenco, pistas, marcos e sessões. Você revisa antes de qualquer coisa entrar no plano.</GlassModalDescription>
                 </GlassModalHeader>
-                <div className="space-y-5">
+                <div className="mt-4 space-y-5">
                     {chapters.ai.reason && (
                         <p className="flex items-start gap-2 rounded-xl border border-amber-400/25 bg-amber-500/10 p-3 text-sm text-amber-100">
                             <AlertTriangle className="mt-0.5 size-4 shrink-0" aria-hidden /> {chapters.ai.reason}

@@ -1,7 +1,7 @@
 "use client"
 
 import { useState, type ReactNode } from "react"
-import { ArrowRight, Milestone, SearchX, TriangleAlert, Users, Waypoints } from "lucide-react"
+import { ArrowRight, Flag, SearchX, TriangleAlert, Users, Waypoints } from "lucide-react"
 import { EmptyState } from "@/components/ui/empty-state"
 import { GlassSelector } from "@/components/ui/glass-selector"
 import { Button } from "@/components/ui/opex/button"
@@ -33,11 +33,11 @@ const byOrder = (a: ChapterPartDto, b: ChapterPartDto) => a.content.order - b.co
 const opener = "min-w-0 break-words rounded text-left font-semibold text-white outline-none underline-offset-2 hover:underline focus-visible:ring-2 focus-visible:ring-primary/60"
 const shell = (part: ChapterPartDto, selected: string | null) => cn("rounded-2xl border bg-white/[0.03]", selected === part.id ? "border-primary/60" : "border-white/10", (part.status === "rejected" || part.place === "removed") && "opacity-55")
 
-function OpenPart({ part, children }: { part: ChapterPartDto; children?: ReactNode }) {
+function OpenPart({ part, label }: { part: ChapterPartDto; label?: string }) {
     const { open } = useChapter()
     return (
         <button type="button" data-part={part.id} className={opener} onClick={() => open(part.id)}>
-            {children ?? partTitle(part)}
+            {label ?? partTitle(part)}
         </button>
     )
 }
@@ -49,7 +49,7 @@ function MilestoneCard({ part, selected }: { part: ChapterPartDto; selected: str
     return (
         <article aria-label={`Marco: ${partTitle(part)}`} className={cn("space-y-2 rounded-xl border border-primary/25 bg-primary/5 p-3", selected === part.id && "border-primary/70", (part.status === "rejected" || part.place === "removed") && "opacity-55")}>
             <header className="flex flex-wrap items-center gap-2 text-sm">
-                <Milestone className="size-4 shrink-0 text-primary" aria-hidden />
+                <Flag className="size-4 shrink-0 text-primary" aria-hidden />
                 <h5 className="mr-auto min-w-0">
                     <OpenPart part={part} />
                 </h5>
@@ -73,18 +73,37 @@ function MilestoneCard({ part, selected }: { part: ChapterPartDto; selected: str
 }
 
 function BlockCard({ part, selected, children }: { part: ChapterPartDto; selected: string | null; children?: ReactNode }) {
+    const { open } = useChapter()
     const { ways } = part.content
     const named = Boolean(part.content.title)
     return (
         <article aria-label={partTitle(part)} className={cn("space-y-3 p-4", shell(part, selected))}>
-            <header className="flex flex-wrap items-center gap-2">
-                <h4 className="mr-auto min-w-0">
-                    <OpenPart part={part}>{named ? undefined : "Abrir este trecho"}</OpenPart>
-                </h4>
-                <PartBadge part={part} />
-            </header>
-            <PartAlerts part={part} />
-            <Segments segments={part.content.segments} />
+            {named ? (
+                <>
+                    <header className="flex flex-wrap items-center gap-2">
+                        <h4 className="mr-auto min-w-0">
+                            <OpenPart part={part} />
+                        </h4>
+                        <PartBadge part={part} />
+                    </header>
+                    <PartAlerts part={part} />
+                    <Segments segments={part.content.segments} />
+                </>
+            ) : (
+                // Sem nome próprio (situação inicial, desfechos): o título da seção já diz o que é.
+                <>
+                    <PartAlerts part={part} />
+                    <div className="flex items-start gap-3">
+                        <div className="min-w-0 flex-1">
+                            <Segments segments={part.content.segments} />
+                        </div>
+                        <PartBadge part={part} />
+                        <Button type="button" variant="ghost" size="sm" className="-my-1" data-part={part.id} aria-label={`Abrir ${partTitle(part)}`} onClick={() => open(part.id)}>
+                            Abrir
+                        </Button>
+                    </div>
+                </>
+            )}
             {ways.length > 0 && (
                 <div className="space-y-1.5 border-t border-white/10 pt-3">
                     <p className="text-xs font-semibold text-white/70">{part.section === "revelation" ? "Formas de descobrir" : "Abordagens possíveis"}</p>
@@ -92,7 +111,7 @@ function BlockCard({ part, selected, children }: { part: ChapterPartDto; selecte
                         {ways.map((way) => (
                             <li key={way.id} className="border-l-2 border-white/15 pl-3">
                                 <SegmentView segment={way} />
-                                {way.entry && (
+                                {way.entry && !way.text.includes(way.entry) && (
                                     <span className="flex flex-wrap items-center gap-1 text-xs text-white/60">
                                         Por meio de <ProposalMention id={way.entry} />
                                     </span>
@@ -237,7 +256,7 @@ export function CastTab({ selected }: { selected: string | null }) {
                                 </div>
                                 <p className="line-clamp-3 text-xs leading-relaxed text-white/65">{plainText(part.content.segments)}</p>
                                 <div className="text-xs">
-                                    <OpenPart part={part}>Abrir o papel dele</OpenPart>
+                                    <OpenPart part={part} label="Abrir o papel dele" />
                                 </div>
                             </li>
                         ))}
