@@ -2,7 +2,7 @@ import { z } from "zod"
 import { graph, type Graph, type Segment } from "../barriers/schema"
 import { objectId } from "../scenes/schema"
 import type { Grid, Dimensions } from "../maps/schema"
-import { environment } from "./environment"
+import { DEFAULT_ENVIRONMENT, environment } from "./environment"
 
 const label = z.string().trim().min(1).max(120),
     side = z.int().min(2).max(120)
@@ -19,6 +19,7 @@ export const setup = z.strictObject({
     unit: z.enum(["m", "ft"]),
 })
 export type Setup = z.infer<typeof setup>
+export const BLANK_SETUP = { name: "", description: "", style: "", environment: DEFAULT_ENVIRONMENT, columns: 40, rows: 30, unit: "m", distance: 1.5 } satisfies Setup
 /** O que o mestre ainda pode ajustar no pedido depois de criar o rascunho; as dimensões já definiram a grade. */
 export const brief = setup.pick({ description: true, style: true, environment: true }).required({ environment: true })
 export type Brief = z.infer<typeof brief>

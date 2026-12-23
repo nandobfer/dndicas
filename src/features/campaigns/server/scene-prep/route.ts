@@ -4,11 +4,13 @@ import { DomainError, withRoute } from "@/lib/api/route"
 import { ok } from "@/lib/api/responses"
 import { logger } from "@/lib/logger"
 import { CAMPAIGNS_PLAY_PERMISSION } from "../../constants"
+import { placeRequest } from "../../scene-prep/description"
 import { chooseSchema, correctSchema, estimateSchema, exposureSchema, inspectSchema, linkSchema, reviewSchema, sourceSchema, startSchema } from "../../scene-prep/schema"
 import { objectId } from "../../scenes/schema"
 import { missing } from "../access"
 import { loadMaster, requireWritable } from "../materials/access"
 import { cancelPlace, choosePlace, correctMap, inspectPlace, retryPlace, reviewPlace, setExposure, startPlaces } from "./commands"
+import { generateDescription, readDescription, saveDescription, stopDescription } from "./describe"
 import { linkPlace, scenesUsing } from "./link"
 import { estimatePlaces, readPlaces, sourcePicture } from "./queries"
 
@@ -42,6 +44,7 @@ export const scenePrepRoute = withRoute<{ id: string }>(async ({ req, params }) 
                 return new Response(new Uint8Array(picture), { headers: { ...headers, "Content-Type": "image/jpeg", "X-Content-Type-Options": "nosniff" } })
             }
             if (first === "maps" && second && third === "scenes") return reply(await scenesUsing(master.campaignId, objectId.parse(second), objectId.parse(query.get("version"))))
+            if (first && second === "description" && !third) return reply(await readDescription(master, uuid.parse(first)))
             if (first !== "sessions" || !second || third) throw missing()
             await import("./recovery").then(({ resumePlaces }) => resumePlaces(master.campaignId))
             return reply(await readPlaces(master, uuid.parse(second)))
@@ -57,6 +60,15 @@ export const scenePrepRoute = withRoute<{ id: string }>(async ({ req, params }) 
             return reply(await readPlaces(master, input.sessionId), 202)
         }
         if (first === "maps" && third === "correct") return reply(await correctMap(master, objectId.parse(second), uuid.parse(req.headers.get("X-Operation")), correctSchema.parse(await body())))
+        if (second === "description" && third) {
+            const scene = uuid.parse(first)
+            const seen = () => z.coerce.number().int().min(0).parse(req.headers.get("If-Match") ?? undefined)
+            if (third === "save") await saveDescription(master, scene, seen(), placeRequest.parse(await body()))
+            else if (third === "generate") await generateDescription(master, scene, seen(), uuid.parse(req.headers.get("X-Operation")))
+            else if (third === "stop") await stopDescription(master, scene)
+            else throw missing()
+            return reply(await readDescription(master, scene), third === "generate" ? 202 : 200)
+        }
         if (third) throw missing()
         const id = uuid.parse(first)
         const seen = () => (req.headers.has("If-Match") ? revision() : null)
