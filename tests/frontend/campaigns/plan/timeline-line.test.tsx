@@ -326,8 +326,9 @@ describe("Linha — câmera e continuidade", () => {
         fireEvent.click(inside().getByRole("button", { name: "Encontro" }))
         expect(camera()).toEqual(before)
         fireEvent.click(screen.getByRole("button", { name: "Fechar detalhes" }))
+        fireEvent.click(inside().getByRole("button", { name: "Fechar prévia" }))
         const showCastle = () => {
-            tap("Castelo")
+            if (!preview()) tap("Castelo")
             fireEvent.click(inside().getByRole("button", { name: "Castelo" }))
         }
         showCastle()
@@ -355,9 +356,9 @@ describe("Linha — câmera e continuidade", () => {
         })
         fireEvent.click(await screen.findByRole("menuitem", { name: "Adicionar cena" }))
         await waitFor(() => expect(http.post).toHaveBeenCalledOnce())
-        fireEvent.click(await screen.findByRole("button", { name: "Fechar detalhes" }))
+        expect(await screen.findByLabelText("Título")).toHaveProperty("value", "Nova cena")
         expect(surface().dataset.scale).toBe(scale)
-        await waitFor(() => expect(place()).toBeCloseTo(before, 0))
+        expect(place()).toBeCloseTo(before, 0)
     })
 
     it("o padrão por espaço não mudou: Mapa no largo, Lista no estreito", async () => {

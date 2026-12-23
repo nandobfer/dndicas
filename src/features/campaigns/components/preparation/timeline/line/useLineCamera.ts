@@ -16,16 +16,17 @@ export interface LineCamera {
     view: LineViewport
     line: CampaignLine
     frame: LineFrame
+    /** Último item aberto: um item criado agora ainda não tem lugar anterior para a câmera seguir. */
+    focus: string | null
 }
 type Change = (camera: LineCamera) => LineViewport
 
-function adjust(camera: LineCamera, line: CampaignLine, frame: LineFrame, focus: readonly (string | null)[]): LineCamera {
+function adjust(camera: LineCamera, line: CampaignLine, frame: LineFrame, selected: string | null, cursor: string | null): LineCamera {
     const { frame: old } = camera
     let { view } = camera
-    if (camera.line !== line) view = followLine(view, camera.line, line, old, focus)
+    if (camera.line !== line) view = followLine(view, camera.line, line, old, [selected, camera.focus, cursor])
     if (old.width !== frame.width || old.height !== frame.height) view = resizeLine(view, old, frame, lineExtent(line))
-    else if (old.right > frame.right) view = clampLine(view, lineExtent(line), frame)
-    return { view, line, frame }
+    return { view, line, frame, focus: selected ?? camera.focus }
 }
 
 /**
@@ -37,11 +38,11 @@ export function useLineCamera({ line, size, right, selected, cursor, memory, mem
     const [camera, setCamera] = useState<LineCamera | null>(null)
     let now = camera
     if (size) {
-        const same = now && now.line === line && now.frame.width === size.width && now.frame.height === size.height && now.frame.right === right
+        const same = now && now.line === line && now.frame.width === size.width && now.frame.height === size.height && now.frame.right === right && (!selected || now.focus === selected)
         if (!same) {
             const frame = { ...size, right }
             const before = now ?? memory.get(memoryKey)
-            now = before ? adjust(before, line, frame, [selected, cursor]) : { view: fitLine(lineExtent(line), frame), line, frame }
+            now = before ? adjust(before, line, frame, selected, cursor) : { view: fitLine(lineExtent(line), frame), line, frame, focus: selected }
             setCamera(now)
         }
     }
@@ -98,11 +99,12 @@ export function useLineCamera({ line, size, right, selected, cursor, memory, mem
         const at = live.current
         if (!ready || !at) return
         const same = (a: LineViewport, b: LineViewport) => Math.abs(a.x - b.x) < 1 && a.scale === b.scale
-        // Sem o painel a margem é outra, e a linha pode já ter voltado um pouco sozinha.
-        const known = shifted.current && [shifted.current.to, clampLine(shifted.current.to, lineExtent(at.line), at.frame)].some((view) => same(view, at.view)) ? shifted.current : null
+        const known = shifted.current && same(shifted.current.to, at.view) ? shifted.current : null
         shifted.current = null
         if (!selected) {
-            if (known) move(({ line, frame }) => clampLine(known.from, lineExtent(line), frame), REVEAL_MS)
+            // Sem o painel as margens são outras: a linha volta a elas mesmo que não haja o que desfazer.
+            const to = clampLine((known ?? { from: at.view }).from, lineExtent(at.line), at.frame)
+            if (!same(to, at.view)) move(() => to, REVEAL_MS)
             return
         }
         const place = linePlace(at.line, selected)
