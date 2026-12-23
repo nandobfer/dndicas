@@ -296,7 +296,7 @@ function Timeline({ campaign, navigation, data, plan, active }: { campaign: Camp
                 fail(node.id, null)
             }}
             onClose={close}
-            className={mode !== "lista" && wide ? "absolute inset-y-2 right-2 z-20 w-96 shadow-2xl" : wide ? "sticky top-2 max-h-[80dvh]" : ""}
+            className={mode !== "lista" && wide ? "absolute inset-y-2 right-2 z-20 w-96 shadow-2xl" : wide ? "sticky top-[calc(var(--site-header-bottom,0px)_+_0.5rem)] max-h-[80dvh]" : ""}
         />
     )
 

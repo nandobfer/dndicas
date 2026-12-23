@@ -27,7 +27,7 @@ export function PickBar({ onCancel }: { onCancel: () => void }) {
     if (!chapters?.picking) return null
     const ids = [...chapters.picking]
     return (
-        <section aria-label="Escolher capítulos para preparar" className="sticky top-2 z-30 flex flex-wrap items-center gap-2 rounded-xl border border-primary/50 bg-zinc-950/95 px-3 py-2 text-sm text-white">
+        <section aria-label="Escolher capítulos para preparar" className="sticky top-[calc(var(--site-header-bottom,0px)_+_0.5rem)] z-30 flex flex-wrap items-center gap-2 rounded-xl border border-primary/50 bg-zinc-950/95 px-3 py-2 text-sm text-white">
             <p role="status" className="min-w-0 flex-1 basis-52">
                 {ids.length ? `${plural(ids.length, ["capítulo escolhido", "capítulos escolhidos"])} de até ${CHAPTER_LIMITS.batch}.` : "Clique nos capítulos que você quer preparar."}
             </p>

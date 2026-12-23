@@ -27,7 +27,7 @@ export function CampaignChatHeader({ campaignId, color, icon: Icon, title, subti
     return (
         <header
             data-testid="campaign-chat-header"
-            className={cn("sticky top-0 z-20 shrink-0 overflow-hidden rounded-xl border border-white/10 bg-background/80 p-3 backdrop-blur-md", className)}
+            className={cn("sticky top-[var(--site-header-bottom,0px)] z-20 shrink-0 overflow-hidden rounded-xl border border-white/10 bg-background/80 p-3 backdrop-blur-md", className)}
             style={{ backgroundImage: `radial-gradient(circle at 10% 0%, ${color}40, transparent 60%)`, boxShadow: `inset 3px 0 0 ${color}` }}
         >
             <div className="flex flex-wrap items-center gap-x-3 gap-y-2">

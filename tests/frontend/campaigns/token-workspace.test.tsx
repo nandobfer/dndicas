@@ -579,8 +579,8 @@ it("a mesa ocupa a área útil sem reservar espaço para o cabeçalho do site", 
         </QueryClientProvider>,
     )
     const table = screen.getByRole("link", { name: "Voltar ao lobby" }).closest("section")!
-    expect(table).toHaveClass("h-[calc(var(--safe-height)_-_2rem_-_var(--view-as-banner-height,0px)_-_var(--legal-notice-height,0px))]")
-    expect(table).toHaveClass("lg:h-[calc(var(--safe-height)_-_3rem_-_var(--view-as-banner-height,0px)_-_var(--legal-notice-height,0px))]")
+    expect(table).toHaveClass("h-[calc(var(--safe-height)_-_var(--site-header-height,0px)_-_2rem_-_var(--view-as-banner-height,0px)_-_var(--legal-notice-height,0px))]")
+    expect(table).toHaveClass("lg:h-[calc(var(--safe-height)_-_var(--site-header-height,0px)_-_3rem_-_var(--view-as-banner-height,0px)_-_var(--legal-notice-height,0px))]")
 })
 it("reinicia a sessão de gestos conservando a câmera apenas na mesma imagem", () => {
     get.mockResolvedValue(board(2))

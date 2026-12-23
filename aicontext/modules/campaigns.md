@@ -20,7 +20,7 @@ Os [tokens de cena](campaign-tokens.md) usam a instância da campanha e a cor at
 
 O lobby e a [mesa](campaign-table.md) compartilham `CampaignPage`. O parâmetro `mesa=1` entra na mesa de uma campanha ativa. Sair para o lobby libera a presença específica da mesa; apenas a ação de desvinculação altera o membro. A quarta aba da preparação, Cenas, pertence ao mestre.
 
-Em `/campanhas/[id]`, o lobby e a mesa usam a navegação da própria campanha. O dashboard oculta o cabeçalho e o rodapé do site e libera o espaço do cabeçalho. A mesa desconta da altura da tela apenas o padding do conteúdo e as faixas de simulação e termos quando visíveis (`campaign-shared/layout.ts`). A lista e os convites mantêm a navegação do site.
+Só a mesa (`/campanhas/[id]?mesa=1`) oculta o cabeçalho e o rodapé do site e libera o espaço do cabeçalho (`isCampaignTable`). O lobby, a Preparação, o Diário e as sessões mostram a navegação do site, como a lista e os convites. Nelas, o layout publica `--site-header-height` e `--site-header-bottom`: altura de tela cheia e elemento `sticky` da página descontam essas variáveis (com `0px` de reserva), para nada ficar atrás do cabeçalho. A mesa desconta da altura da tela apenas o padding do conteúdo e as faixas de simulação e termos quando visíveis (`campaign-shared/layout.ts`).
 
 ## Preparação no lobby
 
