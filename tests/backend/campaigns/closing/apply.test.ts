@@ -294,10 +294,15 @@ describe("o que a correção e a retirada não podem apagar", () => {
         expect((await entry("Mirella"))!.draft.body).toBe(text)
     })
 
-    /** O mestre só repete um separador do outro lado do trecho, que continua onde estava. */
+    /** Há um separador igual dos dois lados do trecho, que continua onde estava. */
     const REPEATED: [string, string, (text: string) => string][] = [
         ["abaixo", "## Registro da sessão\n\n---\n\nRelato do vigia.", (text) => `## Registro da sessão\n\n---\n\nRelato do vigia.${text}\n\n---\n\n## Cenas adiadas\n\nA torre.`],
-        ["acima", "Relato do vigia.", (text) => `## Registro da sessão\n\n---\n\nRelato do vigia.${text}\n\n---\n\nA torre.`],
+        ["dos dois lados", "## Registro da sessão\n\nChove.\n\n---\n\nRelato do vigia.", (text) => `## Registro da sessão\n\nChove muito.\n\n---\n\nRelato do vigia.${text}\n\n---\n\nA torre.`],
+    ]
+    /** Num salvamento só, o mestre leva o parágrafo de cima e o trecho para outra parte da entrada; o que vem abaixo não muda. */
+    const RETOLD = (inserted: string, below: string): [(text: string) => string[], string] => [
+        (text) => [`## Registro\n\nRelato do vigia.\n\n${text}\n\n${below}`, `## Registro\n\n${inserted}\n\nRelato do vigia.\n\n${text}\n\n${below}`],
+        "## Registro\n\nRelato do vigia.",
     ]
     const VIGIA = "## Relato do vigia\n\nO vigia chegou."
     /** Como o mestre chega a um texto em que o único trecho igual ao aprovado é dele. */
@@ -305,6 +310,10 @@ describe("o que a correção e a retirada não podem apagar", () => {
         ["copiou para uma seção que já existia e apagou a original", (text) => [`${VIGIA}\n\n${text}`], `${VIGIA}\n\n## Registro da sessão`],
         ["copiou para baixo de outro separador igual", (text) => [`Vive em Varn.\n\n---\n\n${text}`], "Vive em Varn.\n\n---\n\nTeme o duque.\n\n---"],
         ["copiou para uma seção nova de mesmo título, antes da original", (text) => [`## Registro da sessão\n\n${text}\n\n## Registro da sessão`], "## Registro da sessão"],
+        ["recontou em seção nova com o título de outra que ficou abaixo", ...RETOLD("## Cenas adiadas", "## Cenas adiadas\n\nA torre.")],
+        ["recontou em seção nova de título inédito", ...RETOLD("## Segunda noite", "## Cenas adiadas\n\nA torre.")],
+        ["recontou em seção nova com o título da original", ...RETOLD("## Registro", "## Cenas adiadas\n\nA torre.")],
+        ["recontou depois de um separador igual ao que ficou abaixo", ...RETOLD("---", "---\n\nA torre.")],
         ["passou para baixo um parágrafo que estava acima", (text) => [`Teme o duque.\n\nVive em Varn.\n\n${text}\n\nCanta bem.`], "Canta bem.\n\nTeme o duque.\n\nVive em Varn."],
         ["apagou o de cima, onde podia estar o original", (text) => [text]],
         ["copiou para outro título e apagou o original", (text) => [`Vive em Varn.\n\n${text}\n\n## Relato do vigia\n\n${text}`, `Vive em Varn.\n\n## Relato do vigia\n\n${text}`]],

@@ -126,7 +126,7 @@ e contexto nunca entram em texto que pode ser publicado. Evidência leva `from` 
 - Proposta que cita alguém ainda sem entrada guarda a ligação em `waiting`; `links.ts` a completa quando a entrada nasce.
 - O trecho só é reconhecido se aparece uma única vez e num parágrafo inteiro, como a aprovação o grava (`placeOf`). Além disso, tem de ser
   assim em todas as versões salvas desde a aprovação, e no mesmo lugar (`keptPlace`, usado em `legacy.ts`): se já houve uma cópia, se ele
-  sumiu e voltou, se trocou de lado com outro parágrafo (repetir um separador do outro lado não conta), se o parágrafo logo acima mudou, saiu ou se repete no texto ou se falta histórico, o que está lá pode
+  sumiu e voltou, se foi para outra seção (outro título acima dele), se um parágrafo ou título de um lado dele antes estava do outro (separador `---` só conta se o mestre pôs ou tirou um igual acima do trecho), se o parágrafo logo acima mudou, saiu ou se repete no texto ou se falta histórico, o que está lá pode
   ser do mestre. O que a própria revisão gravou em volta não conta: a versão guarda `byReview`. Nada é cortado,
   nem nas épocas: 409 `TEXT_UNKNOWN`, e o mestre decide. Se o trecho não está mais no texto: 409 `TEXT_CHANGED`.
 - Itens aprovados antes da DND-132 não têm a contribuição registrada, e a aprovação antiga não mudava o corpo quando o texto já estava lá.

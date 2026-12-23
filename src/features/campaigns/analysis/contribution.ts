@@ -75,12 +75,17 @@ function placeOf(body: string, text: string): number {
 
 const blocksOf = (text: string) => text.split(/\n[ \t]*\n/).map((block) => block.trim()).filter(Boolean)
 
+/** Separador que só enfeita o texto (`---`, `***`, `___`). */
+const RULE = /^([-*_])([ \t]*\1){2,}$/
+/** O título da seção em que o texto depois destes blocos está. */
+const sectionOf = (blocks: string[]) => blocks.filter((block) => /^#{1,6}\s/.test(block)).at(-1)
+
 /** Um texto salvo. `own`: quem o gravou foi a própria revisão, que só mexe no que os itens dela acrescentaram. */
 export type Saved = { body: string; own?: boolean }
 
 /**
- * O trecho é o mesmo do primeiro ao último texto salvo: sempre um só e, a cada salvamento do mestre, logo abaixo do mesmo parágrafo e sem
- * trocar de lado com os que ficaram. Se o de cima mudou, saiu ou se repete no texto, o que restou pode ser uma cópia que ele escreveu.
+ * O trecho é o mesmo do primeiro ao último texto salvo: sempre um só e, a cada salvamento do mestre, na mesma seção, logo abaixo do mesmo
+ * parágrafo e sem um bloco de um lado que antes estava do outro. Fora disso, o que restou pode ser uma cópia que ele escreveu.
  */
 export function keptPlace(saved: Saved[], text: string): boolean {
     let last: { before: string[]; after: string[]; all: string } | undefined
@@ -94,12 +99,15 @@ export function keptPlace(saved: Saved[], text: string): boolean {
             const above = before.at(-1)
             const count = (blocks: string[], wanted?: string) => blocks.filter((block) => block === wanted).length
             const single = (blocks: string[]) => count(blocks, above) === 1
-            // Repetir um separador do outro lado não é troca: ele tem de sair de um lado e aparecer no outro.
-            const moved = (from: string[], left: string[], to: string[], now: string[]) => from.some((block) => count(left, block) < count(from, block) && count(now, block) > count(to, block))
+            const section = sectionOf(before)
+            // Um separador se repete à toa: só pesa se o mestre pôs ou tirou um igual acima do trecho.
+            const crossed = (now: string[], other: string[]) => now.some((block) => other.includes(block) && !(RULE.test(block) && count(before, block) === count(over, block)))
             if (above !== over.at(-1)) return false
             // Sem nada acima, o trecho abre o texto antes e depois.
             if (above !== undefined && (!single([...before, ...after]) || !single([...over, ...under]))) return false
-            if (moved(over, before, under, after) || moved(under, after, over, before)) return false
+            // Outra seção em volta dele, mesmo com o parágrafo de cima levado junto, pode ser um relato novo do mestre.
+            if (section !== sectionOf(over) || count(before, section) !== count(over, section)) return false
+            if (crossed(before, under) || crossed(after, over)) return false
         }
         last = { before, after, all }
     }
