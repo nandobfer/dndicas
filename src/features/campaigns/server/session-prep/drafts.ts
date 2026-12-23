@@ -11,7 +11,7 @@ import type { AiSegment } from "../../structure/schema"
 import { fitSegments } from "../chapters/stages"
 import { loadRecords } from "../analysis/records"
 import { catalogByName } from "../journal/catalog"
-import { writer, type Reading, type Writer } from "../structure/reading"
+import { writer, type Reading } from "../structure/reading"
 
 /** Da resposta da IA para o bloco do roteiro (DND-130), com origem, links e referências conferidos aqui. */
 

@@ -190,7 +190,7 @@ export function BlockEditor({ id, draft, current }: { id: string; draft: ScriptD
                     </details>
                 </div>
             )}
-            <BlockFields id={id} content={draft.content} known={known} onChange={change} />
+            <BlockFields id={id} content={draft.content} known={known} onChange={change} onMention={(entry) => setDraft(id, (now) => ({ ...now, picked: [...now.picked, entry] }))} />
             {error && (
                 <p role="alert" className="rounded-lg border border-amber-400/25 bg-amber-500/10 p-2 text-sm text-amber-100">
                     {error}

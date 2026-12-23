@@ -22,7 +22,7 @@ import type { PreparationNavigation } from "../preparation-navigation"
 import { useUnsavedGuard } from "../useUnsavedGuard"
 import { LostDrafts } from "./LostDrafts"
 import { PreparedMark, PrepRun } from "./PrepRun"
-import type { ScriptDraft } from "./script-context"
+import type { ScriptDraft, SetDraft } from "./script-context"
 import { ScriptPage } from "./ScriptPage"
 import { SessionSetup } from "./SessionSetup"
 import { SessionsSkeleton } from "./SessionsSkeleton"
@@ -35,9 +35,12 @@ export function SessionsView({ campaign, navigation, active }: { campaign: Campa
     const [setup, setSetup] = useState<{ ids: readonly string[]; before?: SessionPrepDto["config"] } | null>(null)
     const [picking, setPicking] = useState<ReadonlySet<string> | null>(null)
     const [leaving, setLeaving] = useUnsavedGuard(drafts.size > 0)
-    const setDraft = useCallback(
-        (id: string, draft: ScriptDraft | null) =>
+    const setDraft = useCallback<SetDraft>(
+        (id, next) =>
             setDrafts((before) => {
+                const now = before.get(id)
+                if (typeof next === "function" && !now) return before
+                const draft = typeof next === "function" ? next(now!) : next
                 const map = new Map(before)
                 if (draft) map.set(id, draft)
                 else map.delete(id)

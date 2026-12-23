@@ -28,7 +28,7 @@ import { LostDrafts } from "./LostDrafts"
 import { PreparedMark, PrepRun } from "./PrepRun"
 import { SceneSection } from "./SceneSection"
 import { ScriptDialogs } from "./script-dialogs"
-import { ScriptProvider, type ScriptDialog, type ScriptDraft, type ScriptScope } from "./script-context"
+import { ScriptProvider, type ScriptDialog, type ScriptDraft, type ScriptScope, type SetDraft } from "./script-context"
 import { ScriptSide } from "./ScriptSide"
 import { SceneBones, ScriptSkeleton } from "./SessionsSkeleton"
 import { SortableItem, SortableList } from "./sortable"
@@ -46,7 +46,7 @@ export interface ScriptPageProps {
     list: SessionPrepsDto
     actions: SessionPrepActions
     drafts: ReadonlyMap<string, ScriptDraft>
-    setDraft: (id: string, draft: ScriptDraft | null) => void
+    setDraft: SetDraft
     /** Um rascunho foi salvo; o que mudou nele enquanto isso continua por salvar. */
     onSaved: (id: string, sent: ScriptDraft) => void
     onPrepare: (before?: SessionPrepDto["config"]) => void

@@ -2,7 +2,7 @@
 
 import { useState, type ReactNode } from "react"
 import Link from "next/link"
-import { ArrowRight, BookMarked, CalendarDays, Compass, Globe2, Layers, Mic, Route, Send, TriangleAlert, type LucideIcon } from "lucide-react"
+import { ArrowRight, BookMarked, CalendarDays, ClipboardList, Compass, Globe2, Layers, Mic, Route, Send, TriangleAlert, type LucideIcon } from "lucide-react"
 import { Button } from "@/components/ui/opex/button"
 import { JOURNAL_ENTRY_KIND_LABELS, type JournalEntryKind } from "../../../journal/constants"
 import { useCampaignJournalSummary } from "../../../hooks/useCampaignJournal"
@@ -207,6 +207,9 @@ function NextSession({ data, navigation }: { data: PreparationOverviewDto; navig
                     </button>
                     <p className="text-xs text-white/50">{[next.chapter, next.prepared ? "Preparada" : "Ainda não preparada"].filter(Boolean).join(" · ")}</p>
                     {next.summary && <p className="line-clamp-3 text-sm text-white/70">{next.summary}</p>}
+                    <Button size="sm" variant="outline" className="mt-2" onClick={() => navigation.go({ area: "sessoes", script: next.id })}>
+                        <ClipboardList aria-hidden /> Abrir roteiro
+                    </Button>
                 </div>
             ) : failed.includes("plan") ? (
                 <p className="text-sm text-white/60">Não foi possível consultar.</p>

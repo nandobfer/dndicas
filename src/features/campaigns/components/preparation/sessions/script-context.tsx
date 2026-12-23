@@ -21,6 +21,9 @@ export interface ScriptDraft {
     names: Readonly<Record<string, string>>
 }
 
+/** Nulo descarta; a função muda o que estiver lá na hora. */
+export type SetDraft = (id: string, draft: ScriptDraft | null | ((now: ScriptDraft) => ScriptDraft)) => void
+
 export type ScriptDialog =
     | { type: "rewrite"; mode: "redo" | "deepen" | "alternative"; target: { type: "scene" | "block"; id: string }; title: string }
     | { type: "scene"; id: string | null }
@@ -39,7 +42,7 @@ export interface ScriptScope {
     running: boolean
     actions: SessionPrepActions
     drafts: ReadonlyMap<string, ScriptDraft>
-    setDraft: (id: string, draft: ScriptDraft | null) => void
+    setDraft: SetDraft
     /** Trecho sendo salvo agora. */
     sending: string | null
     save: (id: string) => void

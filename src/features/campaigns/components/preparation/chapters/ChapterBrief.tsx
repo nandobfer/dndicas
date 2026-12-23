@@ -1,7 +1,7 @@
 "use client"
 
 import { useState } from "react"
-import { CalendarRange, Flag, PencilLine, Plus, Sparkles, X } from "lucide-react"
+import { CalendarRange, ClipboardList, Flag, PencilLine, Plus, Sparkles, X } from "lucide-react"
 import { toast } from "sonner"
 import { GlassModal, GlassModalContent, GlassModalDescription, GlassModalHeader, GlassModalTitle } from "@/components/ui/glass-modal"
 import { Button } from "@/components/ui/opex/button"
@@ -18,6 +18,7 @@ import type { PlanContent, PlanNode } from "../../../plan/types"
 import { JournalMarkdownEditor } from "../../journal/editor/JournalMarkdownEditor"
 import { JournalMentionBadge } from "../../journal/entity/JournalMentionBadge"
 import { JournalBody } from "../../journal/JournalBody"
+import { usePreparationNavigation } from "../preparation-navigation"
 import { useTimeline, useTimelineActions, useTimelineChapters } from "../timeline/timeline-context"
 import { Section } from "../timeline/timeline-ui"
 import { SessionBoard, type BoardSession } from "./SessionBoard"
@@ -184,6 +185,17 @@ function BlockFields({ block, known, onChange, onRemove, onClose }: { block: Pla
                 </Button>
             </div>
         </div>
+    )
+}
+
+/** Leva ao roteiro da sessão, na área Sessões (DND-130). */
+export function OpenScript({ sessionId }: { sessionId: string }) {
+    const navigation = usePreparationNavigation()
+    if (!navigation) return null
+    return (
+        <Button type="button" size="sm" variant="outline" onClick={() => navigation.go({ area: "sessoes", script: sessionId })}>
+            <ClipboardList aria-hidden /> Abrir roteiro
+        </Button>
     )
 }
 
