@@ -1,7 +1,7 @@
 import type { PlanContent } from "../plan/types"
 import type { ArcDto, ArcsDto, ArcStepDto, ClockDto } from "./dto"
 import { ARC_LIMITS as L } from "./constants"
-import { clockState } from "./clocks"
+import { decidedEvents, runClock } from "./clocks"
 import { playsSince } from "./propose"
 import type { StoryInput, StoryMove } from "./types"
 
@@ -45,8 +45,9 @@ export function readArcs(content: Pick<PlanContent, "arcs" | "nodes">, { moves, 
 
 export const readClocks = ({ clocks, moves }: Pick<StoryInput, "clocks" | "moves">): ClockDto[] =>
     clocks.map((clock) => {
-        const { value, completedAt } = clockState(clock, moves)
-        return { ...clock, value, completedAt }
+        const events = decidedEvents(clock, moves)
+        const { value, completedAt } = runClock(clock, events)
+        return { ...clock, value, completedAt, events }
     })
 
 /** O que o resumo da Visão geral conta. */

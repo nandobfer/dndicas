@@ -31,6 +31,8 @@ export type StoryMoveDoc = Stored<StoryMove> & {
     updatedBy: string
     /** O movimento que o trouxe junto: desfeito aquele, este também sai. */
     parent?: string
+    /** Só num avanço por fato: o texto e o gatilho como a IA os leu. Diz se uma releitura derruba a base da decisão. */
+    read?: { fact: string; trigger: string }
     /** O tempo que a decisão trocou, para poder desfazer. `was` nulo: o trecho nasceu dela. */
     span?: { id: string; revision: number; was: { hours: number | null; certainty: Certainty } | null }
 }
@@ -69,7 +71,7 @@ type Read = { _id: string; campaignId: string; createdAt: number }
 export type ArcReadingDoc = Read &
     (
         | { kind: "time"; playId: string; stamp: string; /** O texto não fala de tempo. */ none: boolean; hours: number | null; certainty: Certainty; factId: string | null; quote: string; why: string; confidence: Confidence }
-        | { kind: "trigger"; clockId: string; triggerId: string; factId: string; quote: string; why: string; confidence: Confidence }
+        | { kind: "trigger"; clockId: string; triggerId: string; factId: string; stamp: string; /** `triggerStamp` do gatilho lido. */ trigger: string; quote: string; why: string; confidence: Confidence }
         /** Fato já lido diante destes gatilhos, tenha servido ou não. */
         | { kind: "seen"; factId: string; stamp: string; triggers: string[] }
         | { kind: "ideas"; arcId: string; items: { id: string; text: string }[] }

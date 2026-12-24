@@ -5,6 +5,7 @@ import type { StructureFailure } from "../structure/constants"
 import type { CostDto } from "../structure/dto"
 import type { StoryCalendar } from "./calendar"
 import type { ArcKind, ArcOutcome, ArcRunState, ArcStage } from "./constants"
+import type { ClockEvent } from "./clocks"
 import type { Clock, Proposal, StoryDate, StoryMove, TimeSpan } from "./types"
 
 /** O que a área "Arcos e tempo" recebe (DND-141). Só o mestre lê. Módulo puro. */
@@ -24,7 +25,10 @@ export type ArcDto = Required<Omit<PlanArc, "steps" | "kind">> & {
     /** Itens do plano que fazem parte dele. */
     items: number
 }
-export type ClockDto = Clock & { value: number; completedAt: number | null }
+/** `events`: as decisões que valem, para a tela fazer a mesma conta do servidor ao escolher várias propostas. */
+export type ClockDto = Clock & { value: number; completedAt: number | null; events: ClockEvent[] }
+/** `version`: o que o mestre viu. Decidir leva a versão, e o servidor recusa se a conta, a evidência ou o efeito mudaram. */
+export type ProposalDto = Proposal & { version: string }
 export type SpanDto = TimeSpan & { from: number; to: number }
 export interface StoryPlayDto {
     id: string
@@ -55,7 +59,7 @@ export interface ArcsDto {
     clocks: ClockDto[]
     spans: SpanDto[]
     dates: StoryDate[]
-    proposals: Proposal[]
+    proposals: ProposalDto[]
     /** As últimas decisões, da mais nova para a mais antiga, com as desfeitas. */
     moves: StoryMove[]
     /** Entradas do diário citadas em qualquer parte. */

@@ -6,9 +6,9 @@ import { ArrowRight, CircleCheck, Clock3, History, Loader2, Quote, Sparkles, Und
 import { Button } from "@/components/ui/opex/button"
 import { durationText } from "../../../arcs/calendar"
 import { ARC_FAILURES, ARC_OUTCOME_LABELS, ARC_STAGE_LABELS } from "../../../arcs/constants"
-import type { SpanDto } from "../../../arcs/dto"
+import type { ProposalDto, SpanDto } from "../../../arcs/dto"
 import { spanTitle } from "../../../arcs/agenda"
-import { conflictOf, moveText } from "../../../arcs/propose"
+import { completionEffects, conflictOf, moveText, outcomeOf } from "../../../arcs/propose"
 import type { Confidence, Proposal, StoryMove } from "../../../arcs/types"
 import { CheckboxField } from "../../CheckboxField"
 import { PreparationState } from "../PreparationState"
@@ -24,16 +24,17 @@ const HISTORY = 20
 /** O que espera a decisão do mestre e o que ele já decidiu. */
 export function ReviewView() {
     const { data, actions, editable } = useArcs()
+    // Guarda a versão, e não a chave: uma proposta que muda depois de escolhida sai da escolha.
     const [chosen, setChosen] = useState<ReadonlySet<string>>(new Set())
     const { proposals } = data
     const unknown = data.spans.filter((span) => span.hours === null)
-    const selected = proposals.filter((row) => chosen.has(row.key) && !needsAnswer(row))
+    const selected = proposals.filter((row) => chosen.has(row.version) && !needsAnswer(row))
     const conflict = conflictOf(selected)
-    const pick = (key: string, on: boolean) =>
+    const pick = (version: string, on: boolean) =>
         setChosen((now) => {
             const next = new Set(now)
-            if (on) next.add(key)
-            else next.delete(key)
+            if (on) next.add(version)
+            else next.delete(version)
             return next
         })
     return (
@@ -48,9 +49,10 @@ export function ReviewView() {
                     <Button size="sm" variant="ghost" onClick={() => setChosen(new Set())}>
                         Limpar
                     </Button>
-                    <Button size="sm" disabled={actions.pending || Boolean(conflict)} onClick={() => void actions.run({ method: "post", path: "review", body: { action: "accept", keys: selected.map((row) => row.key) } }).then((saved) => saved && setChosen(new Set()))}>
+                    <Button size="sm" disabled={actions.pending || Boolean(conflict)} onClick={() => void actions.run({ method: "post", path: "review", body: { action: "accept", proposals: selected.map(seenOf) } }).then((saved) => saved && setChosen(new Set()))}>
                         Aceitar escolhidas
                     </Button>
+                    {!conflict && <Together selected={selected} />}
                 </div>
             )}
             <PreparationState status={proposals.length ? "ready" : "empty"} loading={null} empty={{ icon: CircleCheck, title: "Nada para revisar.", description: "Quando o tempo passar ou um fato mover um relógio, a proposta aparece aqui." }}>
@@ -58,7 +60,7 @@ export function ReviewView() {
                     <AnimatePresence initial={false}>
                         {proposals.map((proposal) => (
                             <motion.li key={proposal.key} layout="position" initial={{ opacity: 0, y: 8 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0, x: 24 }} transition={{ duration: 0.2, ease: "easeOut" }}>
-                                <ProposalCard proposal={proposal} chosen={chosen.has(proposal.key)} onChoose={(on) => pick(proposal.key, on)} />
+                                <ProposalCard proposal={proposal} chosen={chosen.has(proposal.version)} onChoose={(on) => pick(proposal.version, on)} />
                             </motion.li>
                         ))}
                     </AnimatePresence>
@@ -69,10 +71,33 @@ export function ReviewView() {
     )
 }
 
+/** O que a decisão leva: qual é a proposta e o que o mestre viu nela. */
+const seenOf = ({ key, version }: ProposalDto) => ({ key, version })
+
+/** Como cada relógio fica com exatamente as propostas escolhidas. */
+function Together({ selected }: { selected: readonly ProposalDto[] }) {
+    const { data } = useArcs()
+    const rows = data.clocks.flatMap((clock) => {
+        const own = selected.filter((row) => row.clockId === clock.id)
+        return own.length ? [{ clock, ...outcomeOf(clock, clock.events, own) }] : []
+    })
+    if (!rows.length) return null
+    return (
+        <ul aria-label="Resultado da escolha" className="w-full space-y-0.5 text-xs tabular-nums text-white/70">
+            {rows.map(({ clock, from, to, completes }) => (
+                <li key={clock.id} className="break-words">
+                    {clock.title}: {from} <ArrowRight className="inline size-3" aria-label="para" /> {to} de {clock.segments}
+                    {completes && <span className="text-amber-100"> · {completionEffects(clock, data.clocks).join(" ")}</span>}
+                </li>
+            ))}
+        </ul>
+    )
+}
+
 /** Sem dizer quanto tempo passou, não dá para aceitar direto. */
 const needsAnswer = (proposal: Proposal) => proposal.kind === "time" && proposal.hours === null
 
-function ProposalCard({ proposal, chosen, onChoose }: { proposal: Proposal; chosen: boolean; onChoose: (on: boolean) => void }) {
+function ProposalCard({ proposal, chosen, onChoose }: { proposal: ProposalDto; chosen: boolean; onChoose: (on: boolean) => void }) {
     const { data, arcs, actions, editable, date } = useArcs()
     const [open, setOpen] = useState<"edit" | "postpone" | null>(null)
     const clock = data.clocks.find((row) => row.id === proposal.clockId)
@@ -80,7 +105,7 @@ function ProposalCard({ proposal, chosen, onChoose }: { proposal: Proposal; chos
     const time = proposal.kind === "time"
     const title = time ? (data.plays.find((play) => play.id === proposal.playId)?.title ?? "Sessão") : (clock?.title ?? "Relógio")
     const headline = time ? (proposal.hours === null ? "Quanto tempo passou nesta sessão?" : `Passaram ${durationText(proposal.hours)} nesta sessão`) : proposal.kind === "deadline" ? "O prazo venceu" : proposal.kind === "revert" ? `Correção: ${moveText(proposal.delta || proposal.to - proposal.from)}` : `O relógio ${moveText(proposal.delta)}`
-    const send = (body: { action: "accept"; keys: string[] } | { action: "dismiss"; key: string }) => void actions.run({ method: "post", path: "review", body })
+    const send = (body: { action: "accept"; proposals: ReturnType<typeof seenOf>[] } | ({ action: "dismiss" } & ReturnType<typeof seenOf>)) => void actions.run({ method: "post", path: "review", body })
     return (
         <article aria-label={`${headline}: ${title}`} data-testid="arc-proposal" className="space-y-3 rounded-xl border border-white/10 bg-white/[0.03] p-3 text-sm">
             <div className="flex items-start gap-3">
@@ -141,7 +166,7 @@ function ProposalCard({ proposal, chosen, onChoose }: { proposal: Proposal; chos
                         </Button>
                     ) : (
                         <>
-                            <Button size="sm" disabled={actions.pending} onClick={() => send({ action: "accept", keys: [proposal.key] })}>
+                            <Button size="sm" disabled={actions.pending} onClick={() => send({ action: "accept", proposals: [seenOf(proposal)] })}>
                                 Aceitar
                             </Button>
                             <Button size="sm" variant="outline" disabled={actions.pending} onClick={() => setOpen("edit")}>
@@ -154,7 +179,7 @@ function ProposalCard({ proposal, chosen, onChoose }: { proposal: Proposal; chos
                             Adiar
                         </Button>
                     )}
-                    <Button size="sm" variant="ghost" disabled={actions.pending} onClick={() => send({ action: "dismiss", key: proposal.key })}>
+                    <Button size="sm" variant="ghost" disabled={actions.pending} onClick={() => send({ action: "dismiss", ...seenOf(proposal) })}>
                         Descartar
                     </Button>
                 </div>
@@ -165,22 +190,54 @@ function ProposalCard({ proposal, chosen, onChoose }: { proposal: Proposal; chos
     )
 }
 
-function TimeDialog({ proposal, title, onClose }: { proposal: Proposal; title: string; onClose: () => void }) {
+/** Uma janela aberta decide sobre o que mostrava ao abrir. Se a proposta muda, o mestre confere a atual antes, sem perder o que escreveu. */
+function useSeen(proposal: ProposalDto) {
+    const { data } = useArcs()
+    const [seen, see] = useState(proposal)
+    const changed = seen.version !== proposal.version
+    const segments = data.clocks.find((row) => row.id === proposal.clockId)?.segments
+    return {
+        seen: seenOf(seen),
+        stale: changed ? "Confira a proposta atual." : null,
+        notice: changed && (
+            <div role="alert" className="space-y-2 rounded-lg border border-amber-400/25 bg-amber-500/10 px-3 py-2 text-xs text-amber-50">
+                <p className="break-words">
+                    Esta proposta mudou enquanto a janela estava aberta. Agora: {proposal.why}
+                    {proposal.kind === "time" ? proposal.hours !== null && ` Tempo lido: ${durationText(proposal.hours)}.` : ` O relógio vai de ${proposal.from} para ${proposal.to} de ${segments}.`}
+                </p>
+                {proposal.quote && <p className="break-words">“{proposal.quote}”</p>}
+                {proposal.effects.map((effect) => (
+                    <p key={effect} className="break-words">
+                        {effect}
+                    </p>
+                ))}
+                <Button type="button" size="sm" variant="outline" onClick={() => see(proposal)}>
+                    Conferi, continuar
+                </Button>
+            </div>
+        ),
+    }
+}
+
+function TimeDialog({ proposal, title, onClose }: { proposal: ProposalDto; title: string; onClose: () => void }) {
     const { actions } = useArcs()
+    const { seen, stale, notice } = useSeen(proposal)
     const { form, set, dirty } = useForm(() => ({ hours: proposal.hours }))
     return (
-        <FormDialog title="Quanto tempo passou?" description={title} dirty={dirty} pending={actions.pending} problem={form.hours === null ? "Informe o tempo." : null} submit="Salvar" onSubmit={() => actions.run({ method: "post", path: "review", body: { action: "edit", key: proposal.key, hours: form.hours! } })} onClose={onClose}>
+        <FormDialog title="Quanto tempo passou?" description={title} dirty={dirty} pending={actions.pending} problem={stale ?? (form.hours === null ? "Informe o tempo." : null)} submit="Salvar" onSubmit={() => actions.run({ method: "post", path: "review", body: { action: "edit", ...seen, hours: form.hours! } })} onClose={onClose}>
+            {notice}
             <DurationField label="Tempo na história" value={form.hours} onChange={(hours) => set({ hours })} />
         </FormDialog>
     )
 }
 
-function AdjustDialog({ proposal, title, segments, onClose }: { proposal: Proposal; title: string; segments: number; onClose: () => void }) {
+function AdjustDialog({ proposal, title, segments, onClose }: { proposal: ProposalDto; title: string; segments: number; onClose: () => void }) {
     const { actions, arcs } = useArcs()
+    const { seen, stale, notice } = useSeen(proposal)
     const fixed = proposal.kind !== "move"
     const { form, set, dirty } = useForm(() => ({ delta: proposal.delta, note: "", entry: null as EntryDraft, step: null as string | null }))
     const steps = (proposal.arcId ? arcs.get(proposal.arcId)?.steps : undefined)?.filter((step) => !step.reached) ?? []
-    const problem = draftProblem(form.entry) ?? (form.step && !form.entry && !proposal.factId ? "Para alcançar um marco, registre no diário o que aconteceu." : null)
+    const problem = stale ?? draftProblem(form.entry) ?? (form.step && !form.entry && !proposal.factId ? "Para alcançar um marco, registre no diário o que aconteceu." : null)
     return (
         <FormDialog
             title={title}
@@ -189,9 +246,10 @@ function AdjustDialog({ proposal, title, segments, onClose }: { proposal: Propos
             pending={actions.pending}
             problem={problem}
             submit="Aceitar"
-            onSubmit={() => actions.run({ method: "post", path: "review", body: { action: "edit", key: proposal.key, ...(fixed ? {} : { delta: form.delta }), note: form.note.trim(), ...draftOf(form.entry), ...(form.step ? { stepId: form.step } : {}) } })}
+            onSubmit={() => actions.run({ method: "post", path: "review", body: { action: "edit", ...seen, ...(fixed ? {} : { delta: form.delta }), note: form.note.trim(), ...draftOf(form.entry), ...(form.step ? { stepId: form.step } : {}) } })}
             onClose={onClose}
         >
+            {notice}
             {!fixed && <StepField label="Este relógio" value={form.delta} max={segments} onChange={(delta) => set({ delta })} />}
             <JournalDraft value={form.entry} suggestion={proposal.completes ? `${title}: completou` : title} onChange={(entry) => set({ entry })} />
             {proposal.kind !== "revert" && steps.length > 0 && <OptionalSelect label="Marco alcançado" value={form.step} none="Nenhum" options={steps} onChange={(step) => set({ step })} />}
@@ -200,11 +258,13 @@ function AdjustDialog({ proposal, title, segments, onClose }: { proposal: Propos
     )
 }
 
-function PostponeDialog({ proposal, title, onClose }: { proposal: Proposal; title: string; onClose: () => void }) {
+function PostponeDialog({ proposal, title, onClose }: { proposal: ProposalDto; title: string; onClose: () => void }) {
     const { actions } = useArcs()
+    const { seen, stale, notice } = useSeen(proposal)
     const { form, set, dirty } = useForm(() => ({ hours: 24 as number | null }))
     return (
-        <FormDialog title={`Adiar “${title}”`} description="A proposta volta quando este tempo passar na história." dirty={dirty} pending={actions.pending} problem={form.hours === null ? "Informe o tempo." : null} submit="Adiar" onSubmit={() => actions.run({ method: "post", path: "review", body: { action: "postpone", key: proposal.key, hours: form.hours! } })} onClose={onClose}>
+        <FormDialog title={`Adiar “${title}”`} description="A proposta volta quando este tempo passar na história." dirty={dirty} pending={actions.pending} problem={stale ?? (form.hours === null ? "Informe o tempo." : null)} submit="Adiar" onSubmit={() => actions.run({ method: "post", path: "review", body: { action: "postpone", ...seen, hours: form.hours! } })} onClose={onClose}>
+            {notice}
             <DurationField label="Voltar depois de" value={form.hours} onChange={(hours) => set({ hours })} />
         </FormDialog>
     )

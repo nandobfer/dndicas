@@ -107,6 +107,7 @@ export interface HappenedFact {
     id: string
     title: string
     createdAt: number
+    revision: number
 }
 export interface StoryPlay {
     id: string
@@ -121,7 +122,8 @@ export interface StoryInput {
     moves: readonly StoryMove[]
     facts: ReadonlyMap<string, HappenedFact>
     plays: readonly StoryPlay[]
-    readings: { triggers: readonly TriggerReading[]; times: readonly TimeReading[] }
+    /** `unmatched`: o texto do fato mudou, já foi relido e não atende mais ao gatilho que moveu o relógio. Uma releitura pendente não entra aqui. */
+    readings: { triggers: readonly TriggerReading[]; times: readonly TimeReading[]; unmatched: readonly Pick<TriggerReading, "triggerId" | "factId">[] }
 }
 
 export type ProposalKind = "move" | "deadline" | "revert" | "time"
@@ -138,7 +140,7 @@ export interface Proposal {
     moveId: string | null
     delta: number
     at: number
-    /** Segmentos preenchidos antes e depois. */
+    /** Segmentos preenchidos antes e depois de aceitar só esta. Várias juntas: `outcomeOf`. */
     from: number
     to: number
     completes: boolean

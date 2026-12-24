@@ -24,9 +24,15 @@ plano ligados. Trocar o calendário mostra antes como a data atual e os eventos 
   valendo, por índice único: reprocessar ou clicar duas vezes não avança em dobro.
 - Gatilhos: a cada tanto tempo, um fato descrito em texto ou outro relógio completar. O de tempo conta só o que passar depois que ele nasceu. O de fato ignora o
   que já tinha acontecido (`known`). Datas iguais seguem a ordem das vezes.
-- Se a causa some (tempo corrigido, fato desmarcado, entrada excluída), o que já foi aceito propõe o **recuo** (`revert:`). Nada recua sozinho.
+- **A prévia é o resultado.** Cada proposta mostra o que acontece ao aceitar só ela; várias juntas mostram a conta do conjunto escolhido (`outcomeOf`, a mesma
+  na tela e no servidor). Nunca mostre um antes e depois que conte com propostas não escolhidas.
+- Se a causa some (tempo corrigido, prazo que deixou de vencer, fato desmarcado, reescrito ou excluído), o que já foi aceito propõe o **recuo** (`revert:`).
+  Nada recua sozinho. Um fato reescrito só derruba a decisão depois de **relido** sem atender ao gatilho (`readings.unmatched`): a decisão guarda em `read` o
+  texto e o gatilho lidos, e a releitura pendente não muda nada.
 - O que passa do limite do relógio não vira proposta. Um relógio completo não anda, só recua.
 - `conflictOf` diz o que não pode ser aceito junto. O servidor confere de novo.
+- Decidir leva a `key` e a `version` (`openProposals`): a chave diz qual é a decisão, e a versão, o que o mestre viu. Se a conta, a evidência ou o efeito
+  mudaram, a resposta é 409 `PROPOSAL_GONE`; uma janela aberta mantém o texto e pede nova conferência.
 
 ## Dados (`models/arcs.ts`)
 
@@ -40,7 +46,8 @@ plano ligados. Trocar o calendário mostra antes como a data atual e os eventos 
 | `campaign_arc_runs` | Fila da leitura da IA, com posse e geração |
 | `campaign_arc_readings` | O que a IA leu, com o `stamp` do texto |
 
-Toda gravação passa por `writeStory` (`server/arcs/write.ts`): transação, `X-Operation` repetível e auditoria. Aceitar grava, juntos, a decisão, o marco e a entrada
+Toda gravação passa por `writeStory` (`server/arcs/write.ts`): transação, `X-Operation` repetível e auditoria **na mesma transação**,
+uma por operação: sem o registro, a mudança não vale. Aceitar grava, juntos, a decisão, o marco e a entrada
 no diário, se o mestre pediu uma. A entrada nasce "Só mestre", acontecida e com a data da história, e não dispara os gatilhos do relógio que a criou.
 Desfazer reverte o relógio, o tempo e o marco; a entrada do diário continua lá, para o mestre decidir.
 
@@ -51,6 +58,7 @@ atende a um gatilho, sempre com o trecho. Trecho que não está no texto derruba
 
 - `factsChanged`/`entryFactChanged` (`server/facts-changed.ts`) são o **aviso único** de que a história mudou: alimentam a leitura daqui e a das
   [divergências](campaign-divergences.md). Um novo leitor de fatos entra ali.
+- As partidas são lidas em lotes, cada um gravado antes do seguinte, e a leitura só se diz atualizada depois de cobrir todas.
 - A leitura espera os fatos pararem de mudar. Campanha que nunca usou o tempo nem os relógios não gasta nada. Dá para desligar em Revisar.
 - Sem IA, calendário, relógios por tempo, prazos e movimentos à mão continuam.
 - "Sugerir participação" devolve ideias que só entram no arco quando o mestre guarda.
@@ -58,6 +66,7 @@ atende a um gatilho, sempre com o trecho. Trecho que não está no texto derruba
 ## Quem mais usa
 
 - [Encerramento da partida](campaign-shield.md#encerrar-e-registrar-dnd-132): "Quanto tempo passou na história?" (`elapsed`). Ausente, não mexe; nulo, apaga.
+  Vai com `elapsedRevision`, a revisão do trecho que o mestre via (nula: não havia): o calendário corrige o mesmo trecho sem mudar a revisão do encerramento.
 - `arcsContext` entra nos pedidos de [capítulos](campaign-chapters.md) e [sessões](campaign-sessions.md) como intenção secreta. A recapitulação lida para o grupo
   **não** recebe esse bloco.
 - A Visão geral da Preparação mostra a data atual e o que falta revisar.

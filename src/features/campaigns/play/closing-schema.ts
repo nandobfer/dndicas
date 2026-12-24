@@ -5,7 +5,7 @@ import { CLOSING_LIMITS as L } from "./closing"
 /** Corpo dos comandos do encerramento (DND-132). A revisão do encerramento vai em `If-Match` e a operação, em `X-Operation`. */
 const ids = (id: z.ZodType<string>, max: number) => z.array(id).max(max).transform((list) => [...new Set(list)])
 
-export const closingSchema = z.strictObject({
+const fields = z.strictObject({
     summary: z.string().trim().max(L.summary, `O resumo pode ter até ${L.summary} caracteres.`),
     notes: ids(z.uuid(), L.notes),
     without: ids(z.uuid(), L.notes),
@@ -13,7 +13,10 @@ export const closingSchema = z.strictObject({
     finished: z.boolean().nullable(),
     /** Quanto tempo passou na história, em horas (DND-141). Nulo: não se sabe. Ausente: fica como está. */
     elapsed: z.number().int().min(1).max(ARC_LIMITS.hours).nullable().optional(),
+    /** A revisão do tempo que o mestre via (`ClosingDto.elapsedRevision`): vai sempre com `elapsed`. */
+    elapsedRevision: z.number().int().min(1).nullable().optional(),
 })
+export const closingSchema = fields.refine((value) => value.elapsed === undefined || value.elapsedRevision !== undefined, { path: ["elapsedRevision"], message: "Recarregue a página para informar quanto tempo passou." })
 export type ClosingInput = z.infer<typeof closingSchema>
 
 /** Sessão jogada sem o Escudo, ou em outro dia. `sessionId` nulo: não estava no plano. */
@@ -24,9 +27,9 @@ export const manualPlaySchema = z
         startedAt: z.number().int().positive(),
         endedAt: z.number().int().positive(),
         recordings: ids(z.uuid(), 20).default([]),
-        summary: closingSchema.shape.summary.default(""),
-        finished: closingSchema.shape.finished.default(null),
-        elapsed: closingSchema.shape.elapsed,
+        summary: fields.shape.summary.default(""),
+        finished: fields.shape.finished.default(null),
+        elapsed: fields.shape.elapsed,
     })
     .refine((value) => value.sessionId !== null || value.title.length > 0, { path: ["title"], message: "Dê um título à sessão." })
     .refine((value) => value.endedAt >= value.startedAt, { path: ["endedAt"], message: "O fim da sessão precisa ser depois do começo." })

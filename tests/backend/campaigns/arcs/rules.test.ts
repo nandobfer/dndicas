@@ -1,8 +1,8 @@
 import { describe, expect, it } from "vitest"
 import { agendaOf, monthOf } from "@/features/campaigns/arcs/agenda"
 import { CALENDAR_PRESETS, certainDate, dateText, durationText, hoursOf, isDate, momentOf, stepPeriod, storyDate, type StoryCalendar } from "@/features/campaigns/arcs/calendar"
-import { clockState } from "@/features/campaigns/arcs/clocks"
-import { conflictOf, propose } from "@/features/campaigns/arcs/propose"
+import { clockState, decidedEvents } from "@/features/campaigns/arcs/clocks"
+import { completionEffects, conflictOf, outcomeOf, propose } from "@/features/campaigns/arcs/propose"
 import { calendarSchema, storyDateSchema } from "@/features/campaigns/arcs/schema"
 import type { Clock, Proposal, StoryInput, StoryMove, TimeSpan, Trigger } from "@/features/campaigns/arcs/types"
 
@@ -73,7 +73,7 @@ describe("calendário", () => {
 
 const span = (order: number, hours: number | null, over: Partial<TimeSpan> = {}): TimeSpan => ({ id: `s${order}`, kind: "travel", title: "", hours, certainty: "exact", note: "", playId: null, playedAt: null, entryId: null, routeId: null, order, revision: 1, updatedAt: 0, ...over })
 const clock = (id: string, triggers: Trigger[], over: Partial<Clock> = {}): Clock => ({ id, arcId: null, title: id, note: "", segments: 4, effect: "", deadline: null, triggers, revision: 1, createdAt: 0, ...over })
-const input = (over: Partial<StoryInput>): StoryInput => ({ clocks: [], spans: [], dates: [], moves: [], facts: new Map(), plays: [], readings: { triggers: [], times: [] }, ...over })
+const input = (over: Partial<StoryInput>): StoryInput => ({ clocks: [], spans: [], dates: [], moves: [], facts: new Map(), plays: [], readings: { triggers: [], times: [], unmatched: [] }, ...over })
 let made = 0
 const decide = (row: Proposal, over: Partial<StoryMove> = {}): StoryMove => ({ id: `m${++made}`, key: row.key, source: row.source, verdict: "accepted", clockId: row.clockId, arcId: null, stepId: null, triggerId: row.triggerId, unit: row.unit, factId: row.factId, delta: row.delta, at: row.at, until: null, note: "", entryId: null, outcome: null, createdAt: made, active: true, ...over })
 const undo = (moves: readonly StoryMove[], id: string) => moves.map((move) => (move.id === id ? { ...move, active: false } : move))
@@ -86,7 +86,7 @@ describe("relógios", () => {
     it("o ritual do plano: viajar, repetir, corrigir e somar um dia", () => {
         const trip = input({ clocks: [ritual], spans: [span(1, 4 * DAY)] })
         const first = propose(trip)
-        expect(brief(first)).toEqual([["move", 1, 0, 1, 2], ["move", 2, 1, 2, 4]])
+        expect(brief(first)).toEqual([["move", 1, 0, 1, 2], ["move", 2, 0, 1, 4]])
         expect(first[0]!.why).toBe("Passaram 4 dias desde que o gatilho começou a contar. A cada 2 dias, avança 1 segmento: esta é a 1ª vez.")
         let moves = first.map((row) => decide(row))
         expect(value(moves)).toBe(2)
@@ -133,8 +133,10 @@ describe("relógios", () => {
     it("não passa do limite e só propõe a conclusão uma vez", () => {
         const rows = propose(input({ clocks: [{ ...ritual, effect: "O portal abre." }], spans: [span(1, 40 * DAY)] }))
         expect(rows).toHaveLength(4)
-        expect(rows.map((row) => row.completes)).toEqual([false, false, false, true])
-        expect(rows[3]!.effects).toEqual(["Completa o relógio: O portal abre."])
+        expect(rows.map((row) => row.completes)).toEqual([false, false, false, false])
+        expect(outcomeOf(ritual, [], rows)).toEqual({ from: 0, to: 4, completes: true })
+        const [last] = propose(input({ clocks: [{ ...ritual, effect: "O portal abre." }], spans: [span(1, 40 * DAY)], moves: rows.slice(0, 3).map((row) => decide(row)) }))
+        expect(last).toMatchObject({ from: 3, to: 4, completes: true, effects: ["Completa o relógio: O portal abre."] })
         const moves = rows.map((row) => decide(row))
         expect(propose(input({ clocks: [ritual], spans: [span(1, 90 * DAY)], moves }))).toEqual([])
     })
@@ -142,7 +144,7 @@ describe("relógios", () => {
     it("gatilhos que coincidem aparecem em ordem de data, cada um com a sua explicação", () => {
         const both = clock("Cerco", [every2, { id: "r", kind: "time", every: 3 * DAY, step: -1, since: 0, at: 0 }])
         const rows = propose(input({ clocks: [both], spans: [span(1, 6 * DAY)] }))
-        expect(brief(rows)).toEqual([["move", 1, 0, 1, 2], ["move", 1, 1, 0, 3], ["move", 2, 0, 1, 4], ["move", 2, 1, 0, 6], ["move", 3, 0, 1, 6]])
+        expect(brief(rows)).toEqual([["move", 1, 0, 1, 2], ["move", 1, 0, 0, 3], ["move", 2, 0, 1, 4], ["move", 2, 0, 0, 6], ["move", 3, 0, 1, 6]])
         expect(rows[1]!.why).toContain("recua 1 segmento")
         expect(conflictOf(rows)).toMatch(/opostas/)
         expect(conflictOf(rows.filter((row) => row.delta > 0))).toBeNull()
@@ -168,11 +170,36 @@ describe("relógios", () => {
         expect(propose(input({ clocks: [late], spans: [span(1, 9 * DAY)], moves: [decide(row!)] }))).toEqual([])
     })
 
+    it("a prévia de cada proposta é a de aceitar só ela; a do conjunto é a do conjunto", () => {
+        const short = clock("Curto", [every2], { segments: 2 })
+        const base = input({ clocks: [short], spans: [span(1, 4 * DAY)] })
+        const rows = propose(base)
+        const second = rows[1]!
+        expect(second).toMatchObject({ from: 0, to: 1, completes: false, effects: [] })
+        const moves = [decide(second)]
+        expect(clockState(short, moves)).toMatchObject({ value: 1, completedAt: null })
+        expect(outcomeOf(short, [], rows)).toEqual({ from: 0, to: 2, completes: true })
+        // A outra passa a completar, porque a segunda já vale.
+        expect(propose({ ...base, moves })).toMatchObject([{ unit: 1, from: 1, to: 2, completes: true }])
+        expect(outcomeOf(short, decidedEvents(short, moves), propose({ ...base, moves }))).toEqual({ from: 1, to: 2, completes: true })
+    })
+
+    it("prazo aceito que deixou de vencer propõe a correção; trocar o prazo depois, não", () => {
+        const late = clock("Eclipse", [], { deadline: 3 * DAY })
+        const trip = (hours: number, moves: StoryMove[] = [], over: Partial<Clock> = {}) => propose(input({ clocks: [{ ...late, ...over }], spans: [span(1, hours)], moves }))
+        const moves = [decide(trip(4 * DAY)[0]!)]
+        expect(trip(3 * DAY, moves)).toEqual([])
+        const [back] = trip(2 * DAY, moves)
+        expect(back).toMatchObject({ kind: "revert", moveId: moves[0]!.id, from: 4, to: 0 })
+        expect(trip(4 * DAY, moves, { deadline: 9 * DAY })).toEqual([])
+        expect(trip(4 * DAY, undo(moves, moves[0]!.id))).toMatchObject([{ kind: "deadline" }])
+    })
+
     it("um relógio que completa move outro, e a correção volta em cadeia", () => {
         const war = clock("Guerra", [{ id: "g", kind: "clock", clockId: "Ritual", step: 2 }])
         const base = input({ clocks: [ritual, war], spans: [span(1, 8 * DAY)] })
         const first = propose(base)
-        expect(first.at(-1)!.effects).toContain("Pode mover “Guerra”.")
+        expect(completionEffects(ritual, base.clocks)).toContain("Pode mover “Guerra”.")
         const filled = first.map((row) => decide(row))
         const [next] = propose({ ...base, moves: filled })
         expect(next).toMatchObject({ source: "clock", clockId: "Guerra", from: 0, to: 2, at: 8 * DAY })
@@ -184,20 +211,24 @@ describe("relógios", () => {
 describe("fatos e leituras", () => {
     const spy: Trigger = { id: "f", kind: "fact", text: "O grupo ajuda a facção rival", step: 1, known: ["antigo"] }
     const guild = clock("Guilda", [spy])
-    const fact = (id: string) => [id, { id, title: id, createdAt: 1 }] as const
+    const fact = (id: string) => [id, { id, title: id, createdAt: 1, revision: 1 }] as const
     const seen = (factId: string) => ({ clockId: "Guilda", triggerId: "f", factId, quote: "Entregaram o mapa.", why: "O grupo ajudou os rivais.", confidence: "sure" as const })
 
     it("só um fato novo e ainda confirmado move o relógio; desmarcado, propõe o recuo", () => {
-        const base = input({ clocks: [guild], facts: new Map([fact("novo"), fact("antigo")]), readings: { triggers: [seen("novo"), seen("antigo"), seen("sumiu")], times: [] } })
+        const base = input({ clocks: [guild], facts: new Map([fact("novo"), fact("antigo")]), readings: { triggers: [seen("novo"), seen("antigo"), seen("sumiu")], times: [], unmatched: [] } })
         const rows = propose(base)
         expect(rows.map((row) => [row.factId, row.quote])).toEqual([["novo", "Entregaram o mapa."]])
         const moves = [decide(rows[0]!)]
         expect(propose({ ...base, moves })).toEqual([])
         expect(propose({ ...base, facts: new Map(), moves })).toMatchObject([{ kind: "revert", from: 1, to: 0 }])
+        // Relido e sem correspondência, também; a releitura que ainda não terminou não derruba nada.
+        const gone = { triggers: [], times: [] }
+        expect(propose({ ...base, moves, readings: { ...gone, unmatched: [] } })).toEqual([])
+        expect(propose({ ...base, moves, readings: { ...gone, unmatched: [{ triggerId: "f", factId: "novo" }] } })).toMatchObject([{ kind: "revert", from: 1, to: 0 }])
     })
 
     it("a entrada escrita por um relógio não move ele mesmo", () => {
-        const base = input({ clocks: [guild], facts: new Map([fact("dele")]), readings: { triggers: [seen("dele")], times: [] } })
+        const base = input({ clocks: [guild], facts: new Map([fact("dele")]), readings: { triggers: [seen("dele")], times: [], unmatched: [] } })
         const own = decide({ ...propose(base)[0]!, key: "manual:1", source: "manual", factId: null }, { entryId: "dele" })
         expect(propose({ ...base, moves: [own] })).toEqual([])
     })
@@ -205,7 +236,7 @@ describe("fatos e leituras", () => {
     it("o tempo lido numa sessão vira proposta; se ela já tem tempo, vira correção, nunca soma", () => {
         const plays = [{ id: "p1", title: "Noite 1", startedAt: 1 }]
         const read = { playId: "p1", hours: 4 * DAY, certainty: "approximate" as const, factId: null, quote: "Quatro dias depois…", why: "A viagem levou quatro dias.", confidence: "sure" as const, createdAt: 10 }
-        const base = input({ plays, readings: { triggers: [], times: [read] } })
+        const base = input({ plays, readings: { triggers: [], times: [read], unmatched: [] } })
         expect(propose(base)).toMatchObject([{ kind: "time", hours: 96, current: null }])
         const held = (hours: number | null, updatedAt: number) => propose({ ...base, spans: [span(1, hours, { playId: "p1", updatedAt })] })
         expect(held(96, 0)).toEqual([])

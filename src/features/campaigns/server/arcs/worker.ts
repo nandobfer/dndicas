@@ -89,7 +89,7 @@ async function run(job: ArcJob) {
     }
     const happened = await loadFacts(doc._id)
     if (doc.read) {
-        await save(job, await readTimes(job, story, happened))
+        for await (const rows of readTimes(job, story, happened)) await save(job, rows)
         const { hits, seen, rewritten } = await readTriggers(job, story, happened)
         // Um fato reescrito é lido de novo: o que se achou no texto antigo sai junto.
         await save(job, [...hits, ...seen], { kind: "trigger", factId: { $in: rewritten } })

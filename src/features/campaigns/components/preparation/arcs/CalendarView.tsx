@@ -42,7 +42,7 @@ export function CalendarView({ nodes }: { nodes: readonly PlanNode[] }) {
                     </Button>
                 </div>
             )}
-            {calendar ? <Month key={data.now} calendar={calendar} /> : <p className="rounded-xl border border-white/10 bg-white/[0.03] p-4 text-sm text-white/70">Sem calendário, o tempo é contado em dias desde o começo da campanha. Tudo funciona assim. Com um calendário, as datas ganham dia, mês e ano.</p>}
+            {calendar ? <Month key={`${data.calendar.revision}:${data.now}`} calendar={calendar} /> : <p className="rounded-xl border border-white/10 bg-white/[0.03] p-4 text-sm text-white/70">Sem calendário, o tempo é contado em dias desde o começo da campanha. Tudo funciona assim. Com um calendário, as datas ganham dia, mês e ano.</p>}
             <div className="grid items-start gap-4 lg:grid-cols-2">
                 <Records title="Tempo que passou" empty="Nenhum tempo registrado ainda.">
                     {[...data.spans].reverse().map((span) => (

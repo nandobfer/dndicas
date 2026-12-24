@@ -70,13 +70,20 @@ export async function putPlayTime(campaignId: string, playId: string, id: string
     return { id: known._id, revision: known.revision + 1, was: { hours: known.hours, certainty: known.certainty } }
 }
 
-/** "Quanto tempo passou na história?" do encerramento. Vazio tira o que havia; o mesmo valor não muda nada. */
-export async function closePlayTime(campaignId: string, playId: string, id: string, hours: number | null, session: ClientSession): Promise<boolean> {
+/**
+ * "Quanto tempo passou na história?" do encerramento. Vazio tira o que havia; o mesmo valor não muda nada. `seen`: a revisão do trecho que o
+ * mestre via (nula: não havia), porque ele também se corrige no calendário, sem mudar a revisão do encerramento.
+ */
+export async function closePlayTime(campaignId: string, playId: string, id: string, hours: number | null, seen: number | null, session: ClientSession): Promise<boolean> {
     const known = await timeSpans().findOne({ campaignId, playId }, { session })
     if ((known?.hours ?? null) === hours) return false
+    if ((known?.revision ?? null) !== seen) throw new DomainError(409, "O tempo desta sessão mudou em outra janela. Confira qual vale antes de salvar.", "REVISION_CONFLICT")
     const order = await advance(campaignId, session)
     if (hours === null) await timeSpans().deleteOne({ _id: known!._id }, { session })
     else await putPlayTime(campaignId, playId, id, order, hours, "exact", session)
     return true
 }
-export const playTime = async (campaignId: string, playId: string): Promise<number | null> => (await timeSpans().findOne({ campaignId, playId }, { projection: { hours: 1 } }))?.hours ?? null
+export async function playTime(campaignId: string, playId: string): Promise<{ elapsed: number | null; elapsedRevision: number | null }> {
+    const span = await timeSpans().findOne({ campaignId, playId }, { projection: { hours: 1, revision: 1 } })
+    return { elapsed: span?.hours ?? null, elapsedRevision: span?.revision ?? null }
+}

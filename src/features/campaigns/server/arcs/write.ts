@@ -8,7 +8,7 @@ import { plays } from "../../models/plays"
 import { ownerTransaction } from "../journal/entries"
 import type { JournalViewer } from "../journal/visibility"
 import type { Master } from "../materials/access"
-import { auditArcs, notifyArcs } from "./realtime"
+import { auditStory, notifyArcs } from "./realtime"
 
 /** Toda gravação de arcos e tempo passa por aqui (DND-141): dono, transação, pedido repetido, auditoria e aviso. */
 const OPERATIONS = 60
@@ -37,13 +37,15 @@ export async function writeStory(master: Master, operation: string, audit: Recor
     const result = await ownerTransaction(campaignId, userId, async (viewer, session) => {
         if (await storyTimes().findOne({ _id: campaignId, operations: operation }, { session, projection: { _id: 1 } })) return null
         const seq = await advance(campaignId, session, operation)
-        return { viewer, done: (await fn({ viewer, session, seq })) ?? [] }
+        const done = (await fn({ viewer, session, seq })) ?? []
+        // O pedido repetido para acima: uma operação, um evento.
+        await auditStory(userId, campaignId, { ...audit, operation }, session)
+        return { viewer, done }
     }).catch((error: { code?: number }) => {
         throw error.code === 11000 ? arcConflict() : error
     })
     if (!result) return
     for (const run of result.done) await run()
-    await auditArcs(userId, campaignId, audit)
     await notifyArcs(campaignId, result.viewer.ownerId)
 }
 

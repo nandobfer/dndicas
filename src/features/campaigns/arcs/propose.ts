@@ -56,15 +56,35 @@ function candidatesOf(clock: Clock, input: StoryInput, now: number, taken: Reado
     return out
 }
 
+/** Como o relógio fica se exatamente estas propostas forem aceitas: a conta da tela é a mesma do servidor. */
+export function outcomeOf(clock: Pick<Clock, "segments">, decided: readonly ClockEvent[], chosen: readonly Proposal[]): Pick<Proposal, "from" | "to" | "completes"> {
+    const gone = new Set(chosen.flatMap((row) => (row.kind === "revert" && row.moveId ? [row.moveId] : [])))
+    // Entre datas iguais, uma decisão nova vem depois das que já valiam.
+    const added = chosen.flatMap((row): ClockEvent[] => (row.kind === "move" || row.kind === "deadline" ? [{ key: row.key, at: row.at, rank: rankOf(row.source), order: row.unit ?? Number.MAX_SAFE_INTEGER, delta: row.delta, decided: true }] : []))
+    const from = runClock(clock, decided).value
+    const to = runClock(clock, [...decided.filter((event) => !event.moveId || !gone.has(event.moveId)), ...added]).value
+    return { from, to, completes: to === clock.segments && from < clock.segments }
+}
+/** O que mais acontece quando um relógio completa. */
+export const completionEffects = (clock: Pick<Clock, "id" | "effect">, clocks: readonly Pick<Clock, "id" | "title" | "triggers">[]) => [
+    clock.effect ? `Completa o relógio: ${clock.effect}` : "Completa o relógio.",
+    ...clocks.filter((other) => other.id !== clock.id && other.triggers.some((trigger) => trigger.kind === "clock" && trigger.clockId === clock.id)).map((other) => `Pode mover “${other.title}”.`),
+]
+
 /** Por que um movimento aceito perdeu a base. Nulo: continua valendo. */
-function lost(move: StoryMove, trigger: Trigger | undefined, input: StoryInput): string | null {
+function lost(move: StoryMove, trigger: Trigger | undefined, input: StoryInput, now: number): string | null {
+    // O prazo aceito é o da decisão: outro prazo marcado depois não a muda.
+    if (move.source === "deadline") return now < move.at ? "O tempo foi corrigido: o prazo que completou o relógio ainda não venceu." : null
     // Gatilho trocado ou apagado: o que já foi aceito com ele fica como está.
     if (!trigger) return null
     if (trigger.kind === "time" && move.unit !== null) {
         const due = dueUnits(trigger, input.spans)
         return due < move.unit ? `O tempo foi corrigido: agora o gatilho venceu ${due} ${due === 1 ? "vez" : "vezes"}, e a ${move.unit}ª já estava contada.` : null
     }
-    if (trigger.kind === "fact" && move.factId) return input.facts.has(move.factId) ? null : "O fato que moveu o relógio não está mais marcado como acontecido no diário."
+    if (trigger.kind === "fact" && move.factId) {
+        if (!input.facts.has(move.factId)) return "O fato que moveu o relógio não está mais marcado como acontecido no diário."
+        return input.readings.unmatched.some((row) => row.triggerId === trigger.id && row.factId === move.factId) ? "O texto do fato mudou e, lido de novo, não atende mais ao gatilho." : null
+    }
     if (trigger.kind === "clock") {
         const other = input.clocks.find((row) => row.id === trigger.clockId)
         return other && clockState(other, input.moves).completedAt === null ? `“${other.title}” não está mais completo.` : null
@@ -74,36 +94,32 @@ function lost(move: StoryMove, trigger: Trigger | undefined, input: StoryInput):
 
 function revertsOf(clock: Clock, input: StoryInput, now: number, taken: ReadonlySet<string>): Proposal[] {
     const triggers = new Map(clock.triggers.map((trigger) => [trigger.id, trigger]))
-    const wrong = input.moves
+    const decided = decidedEvents(clock, input.moves)
+    return input.moves
         .filter((move) => move.active && move.verdict === "accepted" && move.clockId === clock.id && !taken.has(`revert:${move.id}`))
         .flatMap((move) => {
-            const why = lost(move, triggers.get(move.triggerId ?? ""), input)
+            const why = lost(move, triggers.get(move.triggerId ?? ""), input, now)
             return why ? [{ move, why }] : []
         })
         .sort((a, b) => (b.move.unit ?? 0) - (a.move.unit ?? 0) || b.move.at - a.move.at)
-    let events = decidedEvents(clock, input.moves)
-    let from = runClock(clock, events).value
-    return wrong.map(({ move, why }) => {
-        events = events.filter((event) => event.key !== move.key)
-        const to = runClock(clock, events).value
-        const proposal: Proposal = { ...NONE, key: `revert:${move.id}`, kind: "revert", source: "revert", clockId: clock.id, arcId: clock.arcId, moveId: move.id, delta: to - from, at: now, from, to, completes: false, why, effects: move.entryId ? ["A entrada do diário deste movimento continua lá. Confira se ela ainda vale."] : [] }
-        from = to
-        return proposal
-    })
+        .map(({ move, why }) => {
+            const row: Proposal = { ...NONE, key: `revert:${move.id}`, kind: "revert", source: "revert", clockId: clock.id, arcId: clock.arcId, moveId: move.id, delta: 0, at: now, from: 0, to: 0, completes: false, why, effects: move.entryId ? ["A entrada do diário deste movimento continua lá. Confira se ela ainda vale."] : [] }
+            const { from, to } = outcomeOf(clock, decided, [row])
+            return { ...row, delta: to - from, from, to }
+        })
 }
 
 function clockProposals(clock: Clock, input: StoryInput, now: number, taken: ReadonlySet<string>): Proposal[] {
     const candidates = candidatesOf(clock, input, now, taken)
-    const { steps } = runClock(clock, [...decidedEvents(clock, input.moves), ...candidates])
-    const followers = input.clocks.filter((other) => other.id !== clock.id && other.triggers.some((trigger) => trigger.kind === "clock" && trigger.clockId === clock.id))
+    const decided = decidedEvents(clock, input.moves)
+    const { steps } = runClock(clock, [...decided, ...candidates])
     return candidates.flatMap((candidate): Proposal[] => {
-        const step = steps.get(candidate.key)
         // Fora do limite, ele não muda nada: não há o que decidir.
-        if (!step) return []
+        if (!steps.has(candidate.key)) return []
         const { rank: _rank, order: _order, decided: _decided, ...rest } = candidate
-        const completes = step.to === clock.segments
-        const effects = completes ? [...(clock.effect ? [`Completa o relógio: ${clock.effect}`] : ["Completa o relógio."]), ...followers.map((other) => `Pode mover “${other.title}”.`)] : []
-        return [{ ...NONE, ...rest, clockId: clock.id, arcId: clock.arcId, from: step.from, to: step.to, completes, effects }]
+        const row: Proposal = { ...NONE, ...rest, clockId: clock.id, arcId: clock.arcId, from: 0, to: 0, completes: false }
+        const outcome = outcomeOf(clock, decided, [row])
+        return [{ ...row, ...outcome, effects: outcome.completes ? completionEffects(clock, input.clocks) : [] }]
     })
 }
 

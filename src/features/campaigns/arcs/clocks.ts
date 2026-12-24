@@ -33,11 +33,13 @@ export interface ClockEvent {
     delta: number
     /** Decisão já tomada. As outras só contam se mudarem algo. */
     decided: boolean
+    /** A decisão, quando já tomada. */
+    moveId?: string
 }
 const RANKS: Partial<Record<StoryMove["source"], number>> = { time: 0, fact: 1, clock: 2, deadline: 3 }
 export const rankOf = (source: StoryMove["source"]) => RANKS[source] ?? 4
 export const decidedEvents = (clock: Pick<Clock, "id">, moves: readonly StoryMove[]): ClockEvent[] =>
-    moves.flatMap((move) => (move.active && move.verdict === "accepted" && move.clockId === clock.id && move.source !== "revert" ? [{ key: move.key, at: move.at, rank: rankOf(move.source), order: move.unit ?? move.createdAt, delta: move.delta, decided: true }] : []))
+    moves.flatMap((move) => (move.active && move.verdict === "accepted" && move.clockId === clock.id && move.source !== "revert" ? [{ key: move.key, at: move.at, rank: rankOf(move.source), order: move.unit ?? move.createdAt, delta: move.delta, decided: true, moveId: move.id }] : []))
 
 export const byStory = (a: ClockEvent, b: ClockEvent) => a.at - b.at || a.rank - b.rank || a.order - b.order || (a.key < b.key ? -1 : a.key > b.key ? 1 : 0)
 

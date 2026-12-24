@@ -6,18 +6,16 @@ import { sourceSession } from "../../journal/sources"
 import { arcReadings, type ArcReadingDoc } from "../../models/arcs"
 import { JournalEntries, type JournalEntryDoc } from "../../models/journal"
 import { playNotes, plays, type PlayDoc } from "../../models/plays"
-import { withoutJournalLinks } from "../journal/markdown"
 import { asks, progress, type ArcJob } from "./job"
 import { hitInstructions, hitPrompt, ideasInstructions, ideasPrompt, timeInstructions, timePrompt } from "./prompts"
 import { newIdeas } from "./queue"
-import { stampOf, triggerStamp, type Story } from "./source"
+import { factStamp, plain, stampOf, triggerStamp, type Story } from "./source"
 
 /** Etapas da leitura (DND-141): quanto tempo passou, que fatos movem relógios e como o grupo pode participar. Nada é gravado aqui. */
 type Fresh<K extends ArcReadingDoc["kind"]> = Extract<ArcReadingDoc, { kind: K }>
 type Fact = { id: string; title: string; text: string; sessions: Set<string> }
 
 const cut = (text: string, max: number) => (text.length > max ? `${text.slice(0, max - 1)}…` : text)
-const plain = (text: string) => withoutJournalLinks(text).trim()
 const same = (text: string) => plain(text).normalize("NFKD").replace(/\p{M}/gu, "").replace(/[“”„"'’‘*_]/g, "").replace(/\s+/g, " ").toLowerCase().trim()
 /** O trecho está mesmo no texto? Reticências e aspas da IA não contam. */
 export function quoted(quote: string, text: string) {
@@ -59,17 +57,24 @@ export function hoursIn(unit: TimeUnit, calendar: StoryCalendar | null): number 
     return days * HOURS_IN_DAY
 }
 
-export async function readTimes(job: ArcJob, story: Story, facts: readonly Fact[]): Promise<Fresh<"time">[]> {
+/** Um lote por vez, até cobrir todas as partidas: cada um é gravado antes do seguinte. */
+export async function* readTimes(job: ArcJob, story: Story, facts: readonly Fact[]): AsyncGenerator<Fresh<"time">[]> {
     const campaignId = story.campaignId
     const known = new Map((await arcReadings().find({ campaignId, kind: "time" }).toArray()).flatMap((row) => (row.kind === "time" ? [[row.playId, row] as const] : [])))
     const timed = new Set(story.spans.flatMap((span) => (span.playId && span.hours !== null ? [span.playId] : [])))
     const rows = (await tellings(campaignId, facts))
         // O tempo que o mestre já disse dispensa a leitura; se ele veio de uma, um texto novo é lido de novo.
         .filter(({ play, text, stamp }) => text && known.get(play._id)?.stamp !== stamp && (!timed.has(play._id) || known.has(play._id)))
-        .slice(0, L.readPlays)
-        .map((row, i) => ({ ...row, code: `S${i + 1}` }))
-    if (!rows.length) return []
-    await progress(job, "time", 0, 1)
+    const batches = Array.from({ length: Math.ceil(rows.length / L.readPlays) }, (_, i) => rows.slice(i * L.readPlays, (i + 1) * L.readPlays).map((row, j) => ({ ...row, code: `S${j + 1}` })))
+    for (const [index, batch] of batches.entries()) {
+        await progress(job, "time", index, batches.length)
+        yield await readTimeBatch(job, story, batch)
+    }
+}
+
+type Telling = Awaited<ReturnType<typeof tellings>>[number]
+async function readTimeBatch(job: ArcJob, story: Story, rows: readonly (Telling & { code: string })[]): Promise<Fresh<"time">[]> {
+    const { campaignId } = story
     const { sessions } = await asks(job)("time", timeAnswerSchema, { instructions: timeInstructions(job.settings.structurer.instructions), prompt: timePrompt(rows.map(({ code, play, text }) => ({ code, title: play.title, text }))) })
     return rows.map(({ code, play, text, own, stamp }): Fresh<"time"> => {
         const said = sessions.find((row) => row.session.trim().toUpperCase() === code)
@@ -100,7 +105,7 @@ export async function readTriggers(job: ArcJob, story: Story, facts: readonly Fa
     const known = new Map((await arcReadings().find({ campaignId, kind: "seen" }).toArray()).flatMap((row) => (row.kind === "seen" ? [[row.factId, row] as const] : [])))
     const old = triggers.map(({ trigger }) => new Set(trigger.known))
     const pending = facts.flatMap((fact) => {
-        const stamp = stampOf(fact.title, fact.text)
+        const stamp = factStamp(fact.title, fact.text)
         const row = known.get(fact.id)
         const read = new Set(row?.stamp === stamp ? row.triggers : [])
         const missing = triggers.filter((item, i) => !read.has(item.stamp) && !old[i]!.has(fact.id))
@@ -121,7 +126,7 @@ export async function readTriggers(job: ArcJob, story: Story, facts: readonly Fa
             const row = rows.find(({ code }) => code === hit.fact.trim().toUpperCase())
             const to = asked.find(({ code }) => code === hit.trigger.trim().toUpperCase())
             if (!row || !to || !row.missing.some((item) => item.trigger.id === to.trigger.id) || !quoted(hit.quote, `${row.fact.title}. ${row.fact.text}`)) continue
-            hits.push({ _id: `${campaignId}:trigger:${to.trigger.id}:${row.fact.id}`, campaignId, createdAt: Date.now(), kind: "trigger", clockId: to.clock.id, triggerId: to.trigger.id, factId: row.fact.id, quote: hit.quote, why: hit.why, confidence: hit.confidence })
+            hits.push({ _id: `${campaignId}:trigger:${to.trigger.id}:${row.fact.id}`, campaignId, createdAt: Date.now(), kind: "trigger", clockId: to.clock.id, triggerId: to.trigger.id, factId: row.fact.id, stamp: row.stamp, trigger: to.stamp, quote: hit.quote, why: hit.why, confidence: hit.confidence })
         }
         seen.push(...rows.map(({ fact, stamp, read }) => ({ _id: `${campaignId}:seen:${fact.id}`, campaignId, createdAt: Date.now(), kind: "seen" as const, factId: fact.id, stamp, triggers: [...new Set([...read, ...triggers.map((item) => item.stamp)])] })))
     }

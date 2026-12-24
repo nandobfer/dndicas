@@ -1,6 +1,7 @@
 /** @vitest-environment happy-dom */
 import { useLayoutEffect, useState } from "react"
 import { beforeEach, describe, expect, it, vi } from "vitest"
+import { useQueryClient, type QueryClient } from "@tanstack/react-query"
 import { fireEvent, screen, waitFor, within } from "@testing-library/react"
 import { renderWithQueryClient } from "../../test-utils"
 import { CALENDAR_PRESETS } from "@/features/campaigns/arcs/calendar"
@@ -33,7 +34,7 @@ const span = (hours: number | null, over: Partial<TimeSpan> = {}): TimeSpan => (
 
 /** A resposta de `/arcs` com as regras de verdade por trás. */
 function area(over: Partial<StoryInput> = {}, extra: Partial<ArcsDto> = {}): ArcsDto {
-    const story: StoryInput = { clocks: [], spans: [], dates: [], moves: [], facts: new Map(), plays: [], readings: { triggers: [], times: [] }, ...over }
+    const story: StoryInput = { clocks: [], spans: [], dates: [], moves: [], facts: new Map(), plays: [], readings: { triggers: [], times: [], unmatched: [] }, ...over }
     return {
         campaignId: "c1",
         canEdit: true,
@@ -44,7 +45,7 @@ function area(over: Partial<StoryInput> = {}, extra: Partial<ArcsDto> = {}): Arc
         clocks: readClocks(story),
         spans: walk(story.spans).map(({ span: row, from, to }) => ({ ...row, from, to })),
         dates: [...story.dates],
-        proposals: propose(story),
+        proposals: propose(story).map((row) => ({ ...row, version: JSON.stringify([row.key, row.delta, row.from]) })),
         moves: [...story.moves],
         entries: [...story.facts.values()].map(({ id, title }) => ({ id, title, kind: "event" as const, status: null, portraitUrl: null })),
         nodes: [],
@@ -64,10 +65,13 @@ beforeEach(() => {
 })
 
 let place: PreparationLocation
+let client: QueryClient
 function Host({ start, status = "active" }: { start: Partial<PreparationLocation>; status?: Campaign["status"] }) {
     const [location, setLocation] = useState<PreparationLocation>({ ...PREPARATION_START, area: "arcos-e-tempo", ...start })
+    const queries = useQueryClient()
     useLayoutEffect(() => {
         place = location
+        client = queries
     })
     const navigation = { location, go: (next: Partial<PreparationLocation>) => setLocation((now) => ({ ...now, ...next })) } as unknown as PreparationNavigation
     return <ArcsView campaign={{ ...campaign, status }} navigation={navigation} active />
@@ -120,12 +124,13 @@ describe("revisar", () => {
         const cards = await screen.findAllByTestId("arc-proposal")
         expect(cards).toHaveLength(2)
         expect(within(cards[0]!).getByRole("img", { name: "0 de 4 segmentos, vai para 1" })).toBeTruthy()
-        expect(within(cards[1]!).getByRole("img", { name: "1 de 4 segmentos, vai para 2" })).toBeTruthy()
+        expect(within(cards[1]!).getByRole("img", { name: "0 de 4 segmentos, vai para 1" })).toBeTruthy()
         for (const box of screen.getAllByRole("checkbox", { name: /Escolher/ })) fireEvent.click(box)
         expect(screen.getByText("2 propostas escolhidas")).toBeTruthy()
+        expect(screen.getByRole("list", { name: "Resultado da escolha" }).textContent).toContain("O ritual: 0  2 de 4")
         click("Aceitar escolhidas")
         await waitFor(() => expect(sent()).toHaveLength(1))
-        expect(sent()[0]).toMatchObject({ method: "post", url: "/campaigns/c1/arcs/review", data: { action: "accept", keys: dto.proposals.map((row) => row.key) } })
+        expect(sent()[0]).toMatchObject({ method: "post", url: "/campaigns/c1/arcs/review", data: { action: "accept", proposals: dto.proposals.map(({ key, version }) => ({ key, version })) } })
     })
 
     it("ajustar leva o avanço, a anotação e a entrada do diário", async () => {
@@ -137,8 +142,25 @@ describe("revisar", () => {
         fireEvent.change(within(dialog).getByLabelText("Título da entrada"), { target: { value: "As tochas acenderam" } })
         fireEvent.click(within(dialog).getByRole("button", { name: "Aceitar" }))
         await waitFor(() => expect(sent()).toHaveLength(1))
-        expect(sent()[0].data).toEqual({ action: "edit", key: dto.proposals[0]!.key, delta: 1, note: "", entry: { title: "As tochas acenderam", body: "" } })
+        expect(sent()[0].data).toEqual({ action: "edit", key: dto.proposals[0]!.key, version: dto.proposals[0]!.version, delta: 1, note: "", entry: { title: "As tochas acenderam", body: "" } })
         await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull())
+    })
+
+    it("a proposta que muda com a janela aberta pede nova conferência, sem perder o texto", async () => {
+        const at = (step: number) => area({ clocks: [clock({ triggers: [{ id: P("tempo"), kind: "time", every: 2 * DAY, step, since: 0, at: 0 }] })], spans: [span(2 * DAY)] })
+        dto = at(1)
+        open({ arcs: "revisar" })
+        fireEvent.click(await screen.findByRole("button", { name: "Ajustar e registrar" }))
+        const dialog = await screen.findByRole("dialog")
+        fireEvent.change(within(dialog).getByLabelText("Anotação"), { target: { value: "Sacrifício" } })
+        dto = at(2)
+        await client.invalidateQueries()
+        const notice = await within(dialog).findByRole("alert")
+        expect(notice.textContent).toContain("O relógio vai de 0 para 2 de 4.")
+        expect(within(dialog).getByRole<HTMLButtonElement>("button", { name: "Aceitar" }).disabled).toBe(true)
+        fireEvent.click(within(notice).getByRole("button", { name: "Conferi, continuar" }))
+        fireEvent.click(within(dialog).getByRole("button", { name: "Aceitar" }))
+        await waitFor(() => expect(sent()[0]?.data).toMatchObject({ action: "edit", version: dto.proposals[0]!.version, note: "Sacrifício" }))
     })
 
     it("falha ao aceitar mantém a proposta na tela", async () => {
@@ -163,8 +185,8 @@ describe("revisar", () => {
     })
 
     it("um avanço por fato mostra o trecho que o justifica", async () => {
-        const facts = new Map([[FACT, { id: FACT, title: "O grupo ajudou os rivais", createdAt: 10 }]])
-        dto = area({ clocks: [clock({ triggers: [{ id: P("fato"), kind: "fact", text: "O grupo ajuda a facção rival", step: 1, known: [] }] })], facts, readings: { times: [], triggers: [{ clockId: P("ritual"), triggerId: P("fato"), factId: FACT, quote: "entregaram as armas aos rivais", why: "As armas foram para a facção rival.", confidence: "likely" }] } })
+        const facts = new Map([[FACT, { id: FACT, title: "O grupo ajudou os rivais", createdAt: 10, revision: 1 }]])
+        dto = area({ clocks: [clock({ triggers: [{ id: P("fato"), kind: "fact", text: "O grupo ajuda a facção rival", step: 1, known: [] }] })], facts, readings: { unmatched: [], times: [], triggers: [{ clockId: P("ritual"), triggerId: P("fato"), factId: FACT, quote: "entregaram as armas aos rivais", why: "As armas foram para a facção rival.", confidence: "likely" }] } })
         open({ arcs: "revisar" })
         const card = await screen.findByTestId("arc-proposal")
         expect(card.textContent).toContain("entregaram as armas aos rivais")
@@ -211,8 +233,21 @@ describe("relógios e calendário", () => {
         expect(month.textContent).toContain("Nada marcado neste mês.")
     })
 
+    it("tirar o mês que está aberto não derruba o calendário", async () => {
+        const calendar = CALENDAR_PRESETS[0]!.calendar
+        dto = area({ spans: [span(4 * DAY)] }, { calendar: { value: calendar, revision: 1 } })
+        open({ arcs: "calendario" })
+        const month = await screen.findByRole("region", { name: "Calendário" })
+        fireEvent.click(within(month).getByRole("button", { name: "Mês anterior" }))
+        expect(month.textContent).toContain("Mês 12, 0")
+        dto = { ...dto, calendar: { value: { ...calendar, periods: calendar.periods.slice(0, 11) }, revision: 2 } }
+        await client.invalidateQueries()
+        await waitFor(() => expect(screen.getByRole("region", { name: "Calendário" }).textContent).toContain("Mês 1, 1"))
+        expect(screen.getByRole("button", { name: /data atual/ })).toBeTruthy()
+    })
+
     it("um evento do calendário abre a entrada do diário e o item do plano", async () => {
-        dto = area({ facts: new Map([[FACT, { id: FACT, title: "O céu escureceu", createdAt: 1 }]]), dates: [{ id: P("eclipse"), title: "Eclipse", start: 9 * DAY, end: null, certainty: "exact", note: "", entryId: FACT, nodeId: P("cena"), revision: 1 }] }, { calendar: { value: CALENDAR_PRESETS[0]!.calendar, revision: 1 }, nodes: [{ id: P("cena"), title: "A noite sem lua" }] })
+        dto = area({ facts: new Map([[FACT, { id: FACT, title: "O céu escureceu", createdAt: 1, revision: 1 }]]), dates: [{ id: P("eclipse"), title: "Eclipse", start: 9 * DAY, end: null, certainty: "exact", note: "", entryId: FACT, nodeId: P("cena"), revision: 1 }] }, { calendar: { value: CALENDAR_PRESETS[0]!.calendar, revision: 1 }, nodes: [{ id: P("cena"), title: "A noite sem lua" }] })
         open({ arcs: "calendario" })
         const month = await screen.findByRole("region", { name: "Calendário" })
         fireEvent.click(within(month).getByRole("button", { name: "10, Eclipse" }))

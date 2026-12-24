@@ -104,7 +104,7 @@ export async function startPlay(master: Master, sessionId: string, operation: st
 export async function endPlay(master: Master, id: string, operation: string, closing?: ClosingInput) {
     await change(master, id, operation, { action: "encerrar" }, async (play, viewer, session) => {
         if (play.status === "closed") return false
-        if (closing?.elapsed !== undefined) await closePlayTime(viewer.campaignId, id, operation, closing.elapsed, session)
+        if (closing?.elapsed !== undefined) await closePlayTime(viewer.campaignId, id, operation, closing.elapsed, closing.elapsedRevision ?? null, session)
         return { status: "closed", endedAt: Date.now(), analyze: randomUUID(), ...(closing ? { closing: await closingOf(viewer, play, closing, session) } : {}) }
     })
     if (closing?.elapsed !== undefined) await notifyArcs(master.campaignId, master.userId)

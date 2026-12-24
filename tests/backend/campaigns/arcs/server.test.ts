@@ -19,6 +19,7 @@ import { holdArcWorker } from "@/features/campaigns/server/arcs/wake"
 import { sweepArcs } from "@/features/campaigns/server/arcs/worker"
 import { holdDivergenceWorker } from "@/features/campaigns/server/divergence/wake"
 import { playsRoute } from "@/features/campaigns/server/plays/route"
+import { withAuditOrigin } from "@/lib/db/audit-origin"
 import { AiConsumption } from "@/lib/db/models/AiConsumption"
 import { resetChapters } from "../chapters/mocks"
 import { add, P, plan } from "../plan/build"
@@ -61,7 +62,8 @@ const put = (path: string, data: unknown, rev: number | null = null, status = 20
 const spanOf = (hours: number | null, over: object = {}) => ({ kind: "travel", title: "Viagem", hours, certainty: "exact", note: "", playId: null, entryId: null, routeId: null, ...over })
 const every2 = () => ({ id: randomUUID(), kind: "time", every: 2 * DAY, step: 1 })
 const clockOf = (triggers: object[], over: object = {}) => ({ arcId: ARC, title: "Ritual", note: "", segments: 4, effect: "O portal abre.", deadline: null, triggers, ...over })
-const accept = (dto: ArcsDto, over: object = {}) => post("review", { action: "accept", keys: dto.proposals.map((row) => row.key) }, 200, over)
+const seen = ({ key, version }: ArcsDto["proposals"][number]) => ({ key, version })
+const accept = (dto: ArcsDto, over: object = {}, status = 200) => post("review", { action: "accept", proposals: dto.proposals.map(seen) }, status, over)
 const values = (dto: ArcsDto) => dto.clocks.map((clock) => clock.value)
 
 async function ritual(hours = 4 * DAY) {
@@ -72,7 +74,7 @@ async function ritual(hours = 4 * DAY) {
 }
 async function play(summary = "", elapsed?: number | null) {
     const { play: made } = (await read(playApi("", "POST", { sessionId: P("Noite 1") }), 201)) as { play: { id: string } }
-    await read(playApi(`${made.id}/end`, "POST", { closing: { summary, notes: [], without: [], shared: [], finished: null, ...(elapsed === undefined ? {} : { elapsed }) } }))
+    await read(playApi(`${made.id}/end`, "POST", { closing: { summary, notes: [], without: [], shared: [], finished: null, ...(elapsed === undefined ? {} : { elapsed, elapsedRevision: null }) } }))
     return made.id
 }
 const analyze = async () => post("analyze", {}, 202, { rev: (await load()).run.revision })
@@ -107,7 +109,9 @@ describe("acesso", () => {
         const events = publish.mock.calls.filter(([, name]) => name === "campaigns.arcs.changed")
         expect(events.length).toBeGreaterThan(0)
         for (const [channels, , payload] of events) expect([channels, payload]).toEqual([[expect.stringContaining(U.gm)], { campaignId: world.id }])
-        expect(JSON.stringify(audit.mock.calls)).not.toMatch(/Ritual|portal|Viagem/)
+        const rows = await AuditLog.find({ collectionName: "ArcosCampanha" }).lean()
+        expect(rows).toHaveLength(3)
+        expect(JSON.stringify([rows, audit.mock.calls])).not.toMatch(/Ritual|portal|Viagem/)
         expect(JSON.stringify(publish.mock.calls)).not.toMatch(/Ritual|portal|Viagem/)
     })
 })
@@ -116,13 +120,13 @@ describe("o ritual, à mão", () => {
     it("propõe, aceita, não repete, corrige, soma e desfaz", async () => {
         const { span, dto } = await ritual()
         expect(dto.now).toBe(4 * DAY)
-        expect(dto.proposals.map((row) => [row.from, row.to])).toEqual([[0, 1], [1, 2]])
+        expect(dto.proposals.map((row) => [row.from, row.to])).toEqual([[0, 1], [0, 1]])
         const operation = op()
         const done = await accept(dto, { operation })
         expect([values(done), done.proposals]).toEqual([[2], []])
         // O mesmo pedido e o mesmo clique em outra janela não avançam em dobro.
         expect(values(await accept(dto, { operation }))).toEqual([2])
-        expect((await post("review", { action: "accept", keys: [dto.proposals[0]!.key] }, 409)).code).toBe("PROPOSAL_GONE")
+        expect((await post("review", { action: "accept", proposals: [seen(dto.proposals[0]!)] }, 409)).code).toBe("PROPOSAL_GONE")
 
         const short = await put(`spans/${span}`, spanOf(3 * DAY), 1)
         expect(short.proposals).toMatchObject([{ kind: "revert", from: 2, to: 1 }])
@@ -139,17 +143,69 @@ describe("o ritual, à mão", () => {
 
     it("duas janelas aceitam juntas: só uma vale", async () => {
         const { dto } = await ritual()
-        const keys = dto.proposals.map((row) => row.key)
-        const results = await Promise.all([api("review", "POST", { action: "accept", keys }), api("review", "POST", { action: "accept", keys })])
+        const proposals = dto.proposals.map(seen)
+        const results = await Promise.all([api("review", "POST", { action: "accept", proposals }), api("review", "POST", { action: "accept", proposals })])
         expect(results.map((row) => row.status).sort()).toEqual([200, 409])
         expect(values(await load())).toEqual([2])
         expect(await storyMoves().countDocuments({ active: true })).toBe(2)
     })
 
+    it("aceitar só a segunda proposta dá o que ela mostrava", async () => {
+        await put(`clocks/${randomUUID()}`, clockOf([every2()], { segments: 2 }))
+        const dto = await put(`spans/${randomUUID()}`, spanOf(4 * DAY))
+        const second = dto.proposals[1]!
+        expect(second).toMatchObject({ unit: 2, from: 0, to: 1, completes: false, effects: [] })
+        const done = await post("review", { action: "accept", proposals: [seen(second)] })
+        expect(done.clocks[0]).toMatchObject({ value: 1, completedAt: null })
+        expect(done.proposals).toMatchObject([{ unit: 1, from: 1, to: 2, completes: true, effects: ["Completa o relógio: O portal abre."] }])
+    })
+
+    it("uma proposta que mudou desde que o mestre a viu é recusada, em qualquer decisão", async () => {
+        const { clock, dto } = await ritual(2 * DAY)
+        const old = seen(dto.proposals[0]!)
+        const [trigger] = dto.clocks[0]!.triggers
+        const now = await put(`clocks/${clock}`, clockOf([{ ...every2(), id: trigger!.id, step: 2 }]), 1)
+        expect(now.proposals).toMatchObject([{ key: old.key, delta: 2 }])
+        for (const decision of [{ action: "accept", proposals: [old] }, { action: "edit", ...old }, { action: "dismiss", ...old }, { action: "postpone", ...old, hours: DAY }]) expect((await post("review", decision, 409)).code).toBe("PROPOSAL_GONE")
+        expect(await storyMoves().countDocuments({})).toBe(0)
+        // A mesma conta com outra repercussão também é outra proposta.
+        const effect = await put(`clocks/${clock}`, clockOf([{ ...every2(), id: trigger!.id, step: 2 }], { effect: "A lua cai." }), 2)
+        await accept(now, {}, 409)
+        expect(values(await accept(effect))).toEqual([2])
+    })
+
+    it("a decisão e a auditoria entram juntas, uma vez por pedido", async () => {
+        const { dto } = await ritual(2 * DAY)
+        const entry = { title: "O céu escureceu", body: "" }
+        const decision = { action: "edit", ...seen(dto.proposals[0]!), entry }
+        const spy = vi.spyOn(AuditLog, "create").mockRejectedValue(new Error("fora do ar"))
+        await post("review", decision, 502)
+        spy.mockRestore()
+        expect([await storyMoves().countDocuments({}), await JournalEntries.countDocuments({})]).toEqual([0, 0])
+        const operation = op()
+        const both = await Promise.all([api("review", "POST", decision, { operation }), api("review", "POST", decision, { operation })])
+        expect(both.map((row) => row.status)).toEqual([200, 200])
+        expect(values(await load())).toEqual([1])
+        expect(await AuditLog.countDocuments({ collectionName: "ArcosCampanha", "details.depois.operation": operation })).toBe(1)
+        // A origem do pedido continua na trilha.
+        await withAuditOrigin({ via: "mcp", token: "dndicas_mcp_…abcd" }, () => put(`spans/${randomUUID()}`, spanOf(DAY)))
+        expect(await AuditLog.countDocuments({ collectionName: "ArcosCampanha", "details.depois.via": "mcp" })).toBe(1)
+    })
+
+    it("prazo aceito volta atrás quando o tempo é corrigido para antes dele", async () => {
+        await put(`clocks/${randomUUID()}`, clockOf([], { deadline: 3 * DAY }))
+        const span = randomUUID()
+        expect(values(await accept(await put(`spans/${span}`, spanOf(4 * DAY))))).toEqual([4])
+        const short = await put(`spans/${span}`, spanOf(2 * DAY), 1)
+        expect(short.proposals).toMatchObject([{ kind: "revert", from: 4, to: 0 }])
+        const back = await accept(short)
+        expect([values(back), back.proposals]).toEqual([[0], []])
+    })
+
     it("edita com entrada no diário e marco: nasce só do mestre, com a data da história, e tudo é desfeito junto", async () => {
         await put("calendar", CALENDAR_PRESETS[0]!.calendar, 0)
         const { dto } = await ritual(2 * DAY)
-        const done = await post("review", { action: "edit", key: dto.proposals[0]!.key, delta: 3, note: "Sacrifício", entry: { title: "O céu escureceu", body: "Ninguém viu quem foi." }, stepId: P("marco") })
+        const done = await post("review", { action: "edit", ...seen(dto.proposals[0]!), delta: 3, note: "Sacrifício", entry: { title: "O céu escureceu", body: "Ninguém viu quem foi." }, stepId: P("marco") })
         expect(values(done)).toEqual([3])
         const entry = await JournalEntries.findOne({ campaignId: world.id }).lean()
         expect(entry).toMatchObject({ happened: true, publication: null, visibility: { mode: "master" }, draft: { title: "O céu escureceu", timeline: { label: expect.stringContaining("3 de Mês 1") } } })
@@ -165,7 +221,7 @@ describe("o ritual, à mão", () => {
     it("se o diário falha, o relógio não anda", async () => {
         const { dto } = await ritual(2 * DAY)
         const spy = vi.spyOn(JournalEntries, "create").mockRejectedValue(new Error("Ritual secreto"))
-        const failed = await post("review", { action: "edit", key: dto.proposals[0]!.key, entry: { title: "X", body: "" } }, 502)
+        const failed = await post("review", { action: "edit", ...seen(dto.proposals[0]!), entry: { title: "X", body: "" } }, 502)
         spy.mockRestore()
         expect(JSON.stringify(failed)).not.toContain("secreto")
         expect(values(await load())).toEqual([0])
@@ -175,8 +231,8 @@ describe("o ritual, à mão", () => {
     it("descarta e adia", async () => {
         const { dto } = await ritual()
         const [one, two] = dto.proposals
-        await post("review", { action: "dismiss", key: one!.key })
-        const later = await post("review", { action: "postpone", key: two!.key, hours: 2 * DAY })
+        await post("review", { action: "dismiss", ...seen(one!) })
+        const later = await post("review", { action: "postpone", ...seen(two!), hours: 2 * DAY })
         expect([values(later), later.proposals]).toEqual([[0], []])
         const back = await put(`spans/${randomUUID()}`, spanOf(2 * DAY))
         expect(back.proposals.map((row) => row.unit)).toEqual([2, 3])
@@ -239,15 +295,29 @@ describe("tempo no encerramento", () => {
         const dto = await load()
         expect(dto.spans).toMatchObject([{ playId: id, hours: 2 * DAY, kind: "session" }])
         expect(dto.proposals).toHaveLength(1)
-        const closing = (await read(playApi(`${id}/closing`))) as { elapsed: number; closing: { revision: number } }
+        const closing = (await read(playApi(`${id}/closing`))) as { elapsed: number; elapsedRevision: number; closing: { revision: number } }
         expect(closing.elapsed).toBe(2 * DAY)
         const save = (elapsed: object, rev: number) => read(playApi(`${id}/closing`, "POST", { summary: "Viajaram.", notes: [], without: [], shared: [], finished: null, ...elapsed }, { rev })) as Promise<typeof closing>
         const kept = await save({}, closing.closing.revision)
         expect(kept.elapsed).toBe(2 * DAY)
-        const longer = await save({ elapsed: 4 * DAY }, kept.closing.revision)
+        const longer = await save({ elapsed: 4 * DAY, elapsedRevision: kept.elapsedRevision }, kept.closing.revision)
         expect((await load()).now).toBe(4 * DAY)
-        await save({ elapsed: null }, longer.closing.revision)
+        await save({ elapsed: null, elapsedRevision: longer.elapsedRevision }, longer.closing.revision)
         expect((await load()).spans).toEqual([])
+    })
+
+    it("não sobrescreve a correção feita no calendário, nem um tempo que ele não viu", async () => {
+        const id = await play("Viajaram.", 4 * DAY)
+        const open = (await read(playApi(`${id}/closing`))) as { elapsedRevision: number; closing: { revision: number } }
+        const [span] = (await load()).spans
+        await put(`spans/${span!.id}`, spanOf(3 * DAY, { kind: "session", playId: id }), span!.revision)
+        const save = (over: object, status: number) => read(playApi(`${id}/closing`, "POST", { summary: "Viajaram.", notes: [], without: [], shared: [], finished: null, elapsed: 2 * DAY, ...over }, { rev: open.closing.revision }), status) as Promise<{ code: string }>
+        expect((await save({ elapsedRevision: open.elapsedRevision }, 409)).code).toBe("REVISION_CONFLICT")
+        await save({ elapsedRevision: null }, 409)
+        await save({}, 400)
+        expect((await load()).now).toBe(3 * DAY)
+        await save({ elapsedRevision: open.elapsedRevision + 1 }, 200)
+        expect((await load()).now).toBe(2 * DAY)
     })
 })
 
@@ -273,6 +343,16 @@ describe("leitura da IA", () => {
         expect([undone.now, undone.proposals.map((row) => row.kind)]).toEqual([0, ["time"]])
     })
 
+    it("lê todas as sessões, em lotes, antes de se dizer atualizada", async () => {
+        for (let i = 0; i < 13; i++) await play(`Passaram dois dias na noite ${i}.`)
+        ai.answers.time = (prompt) => ({ sessions: [...new Set(prompt.match(/\bS\d+\b/g))].map((session) => ({ session, parts: [{ count: 2, unit: "day", approximate: false, quote: "Passaram dois dias" }], why: "O resumo conta.", confidence: "sure" })) })
+        await analyze()
+        const dto = await sweep()
+        expect(calls()).toEqual(["time", "time"])
+        expect(dto.run).toMatchObject({ state: "ready", pending: false })
+        expect(new Set(dto.proposals.map((row) => row.playId)).size).toBe(13)
+    })
+
     it("trecho que não está no texto não vale, e tempo sem número vira pergunta", async () => {
         await play("Dias depois, o frio chegou.")
         ai.answers.time = days(4, "quatro luas inteiras")
@@ -283,8 +363,8 @@ describe("leitura da IA", () => {
         await analyze()
         const [row] = (await sweep()).proposals
         expect(row).toMatchObject({ kind: "time", hours: null })
-        await post("review", { action: "accept", keys: [row!.key] }, 400)
-        expect((await post("review", { action: "edit", key: row!.key, hours: 3 * DAY })).now).toBe(72)
+        await post("review", { action: "accept", proposals: [seen(row!)] }, 400)
+        expect((await post("review", { action: "edit", ...seen(row!), hours: 3 * DAY })).now).toBe(72)
     })
 
     it("um fato novo dispara o gatilho; reescrito, é lido de novo; desmarcado, propõe o recuo", async () => {
@@ -307,9 +387,15 @@ describe("leitura da IA", () => {
         expect((await load()).proposals).toEqual([])
         ai.answers.triggers = () => ({ hits: [] })
         await editEntry(entry.id, now, { kind: "event", title: "O mapa", body: "Queimaram o mapa." })
+        // Enquanto a IA não relê, a decisão continua de pé.
+        const waiting = await load()
+        expect([values(waiting), waiting.proposals]).toEqual([[1], []])
         await analyze()
-        await sweep()
+        const reread = await sweep()
         expect(await arcReadings().countDocuments({ kind: "trigger" })).toBe(0)
+        expect(reread.proposals).toMatchObject([{ kind: "revert", from: 1, to: 0, why: expect.stringContaining("lido de novo") }])
+        const back = await accept(reread)
+        expect([values(back), back.proposals]).toEqual([[0], []])
     })
 
     it("IA indisponível ou com resposta inválida não grava nada, e o uso manual continua", async () => {

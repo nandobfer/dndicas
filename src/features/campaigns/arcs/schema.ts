@@ -67,11 +67,13 @@ export const clockSchema = z.strictObject({
 const journalEntry = z.strictObject({ title, body: text })
 /** Chave de uma proposta: `<origem>:…`. O servidor confere se ela ainda existe. */
 const key = z.string().min(1).max(200)
+/** O que o mestre viu ao decidir (`ProposalDto.version`). */
+const seen = { key, version: z.string().min(1).max(64) }
 export const reviewSchema = z.discriminatedUnion("action", [
-    z.strictObject({ action: z.literal("accept"), keys: z.array(key).min(1).max(L.review) }),
+    z.strictObject({ action: z.literal("accept"), proposals: z.array(z.strictObject(seen)).min(1).max(L.review) }),
     z.strictObject({
         action: z.literal("edit"),
-        key,
+        ...seen,
         delta: step.optional(),
         /** O tempo de uma sessão corrigido pelo mestre. */
         hours: duration.optional(),
@@ -80,8 +82,8 @@ export const reviewSchema = z.discriminatedUnion("action", [
         /** Marco do arco que isto alcança. */
         stepId: id.optional(),
     }),
-    z.strictObject({ action: z.literal("dismiss"), key }),
-    z.strictObject({ action: z.literal("postpone"), key, hours: duration }),
+    z.strictObject({ action: z.literal("dismiss"), ...seen }),
+    z.strictObject({ action: z.literal("postpone"), ...seen, hours: duration }),
     z.strictObject({ action: z.literal("undo"), moveId: id }),
 ])
 /** Mover à mão, por algo que o sistema não viu. */

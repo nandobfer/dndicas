@@ -1,8 +1,8 @@
 import { randomUUID } from "node:crypto"
 import { DomainError } from "@/lib/api/route"
 import { durationText, storyDate } from "../../arcs/calendar"
-import { elapsed } from "../../arcs/clocks"
-import { conflictOf, propose } from "../../arcs/propose"
+import { decidedEvents, elapsed } from "../../arcs/clocks"
+import { conflictOf, outcomeOf } from "../../arcs/propose"
 import type { ArcOutcomeInput, ArcStepInput, ManualMoveInput, ReviewInput } from "../../arcs/schema"
 import type { Proposal, StoryMove } from "../../arcs/types"
 import { JOURNAL_LIMITS } from "../../journal/constants"
@@ -13,7 +13,7 @@ import { factsChanged } from "../facts-changed"
 import { createEntryIn, entryCreated } from "../journal/entries"
 import type { Master } from "../materials/access"
 import { putPlayTime } from "./calendar"
-import { loadStory, type Story } from "./source"
+import { loadStory, openProposals, type Story } from "./source"
 import { arcConflict, arcGone, writeStory, type Writing } from "./write"
 
 /**
@@ -64,7 +64,8 @@ async function accept(writing: Writing, story: Story, proposal: Proposal, operat
     }
     const entryId = edit.entry ? await writeEntry(writing, story, operation, at, edit.entry, done) : null
     if (proposal.kind === "revert") await storyMoves().updateOne({ _id: proposal.moveId!, campaignId: viewer.campaignId }, { $set: { active: false } }, { session })
-    const move = await decide(writing, blank(viewer, { ...base, entryId, delta: proposal.kind === "revert" ? proposal.delta : (edit.delta ?? proposal.delta) }))
+    const reading = source === "fact" ? story.readings.triggers.find((row) => row.clockId === clockId && row.triggerId === triggerId && row.factId === factId) : undefined
+    const move = await decide(writing, blank(viewer, { ...base, ...(reading ? { read: { fact: reading.stamp, trigger: reading.trigger } } : {}), entryId, delta: proposal.kind === "revert" ? proposal.delta : (edit.delta ?? proposal.delta) }))
     if (edit.stepId) await reachStep(writing, story, arcId, edit.stepId, entryId ?? factId, at, move._id)
 }
 
@@ -91,26 +92,32 @@ export async function review(master: Master, operation: string, input: ReviewInp
     await writeStory(master, operation, { action: `revisao-${input.action}`, ...(input.action === "undo" ? { id: input.moveId } : {}) }, async (writing) => {
         if (input.action === "undo") return void (await undo(writing, input.moveId))
         const story = await loadStory(master.campaignId, writing.session)
-        const open = new Map(propose(story).map((row) => [row.key, row]))
-        const find = (key: string) => open.get(key) ?? raise(gone())
+        const open = new Map(openProposals(story).map((row) => [row.key, row]))
+        const find = ({ key, version }: { key: string; version: string }) => {
+            const row = open.get(key)
+            if (row?.version !== version) throw gone()
+            return row
+        }
         const done: Done = []
         if (input.action === "accept") {
-            const chosen = [...new Set(input.keys)].map(find)
+            const chosen = [...new Map(input.proposals.map((row) => [row.key, row])).values()].map(find)
             const conflict = conflictOf(chosen)
             if (conflict) throw new DomainError(409, conflict, "PROPOSALS_CONFLICT")
-            for (const proposal of chosen) await accept(writing, story, proposal, operation, {}, done)
+            for (const [index, proposal] of chosen.entries()) {
+                const clock = proposal.kind === "revert" && story.clocks.find((row) => row.id === proposal.clockId)
+                // Várias correções juntas: o histórico guarda o que cada uma tirou de fato.
+                const until = (count: number) => (clock ? outcomeOf(clock, decidedEvents(clock, story.moves), chosen.slice(0, count).filter((row) => row.clockId === clock.id)).to : 0)
+                await accept(writing, story, clock ? { ...proposal, delta: until(index + 1) - until(index) } : proposal, operation, {}, done)
+            }
         } else if (input.action === "edit") {
-            await accept(writing, story, find(input.key), operation, input, done)
+            await accept(writing, story, find(input), operation, input, done)
         } else {
-            const { key, source, clockId, arcId, triggerId, unit, factId, delta, at } = find(input.key)
+            const { key, source, clockId, arcId, triggerId, unit, factId, delta, at } = find(input)
             const until = input.action === "postpone" ? elapsed(story.spans) + input.hours : null
             await decide(writing, blank(writing.viewer, { key, source, clockId, arcId, triggerId, unit, factId, delta, at, until, verdict: input.action === "postpone" ? "postponed" : "dismissed", note: until === null ? "" : `Adiada por ${durationText(until - elapsed(story.spans))}.` }))
         }
         return done
     })
-}
-const raise = (error: Error): never => {
-    throw error
 }
 
 /** O mestre move um relógio por algo que o sistema não viu. */

@@ -2,7 +2,6 @@ import { loadCampaignStructurer, structurerAvailability } from "@/features/ai/se
 import { ARC_LIMITS as L } from "../../arcs/constants"
 import { elapsed, walk } from "../../arcs/clocks"
 import type { ArcRunDto, ArcsDto } from "../../arcs/dto"
-import { propose } from "../../arcs/propose"
 import { readArcs, readClocks } from "../../arcs/view"
 import { AtlasJourneys } from "../../models/atlas"
 import { arcRuns } from "../../models/arcs"
@@ -12,7 +11,7 @@ import { mentionDtos } from "../journal/dto"
 import { loadViewer } from "../journal/visibility"
 import type { Master } from "../materials/access"
 import { costSum, paidRows } from "../structure/costs"
-import { hasReading, loadStory, readingHash, type Story } from "./source"
+import { hasReading, loadStory, openProposals, readingHash, type Story } from "./source"
 
 /** Leitura da área "Arcos e tempo" (DND-141): as propostas são refeitas a cada vez, e nada é gravado. */
 const MOVES = 200
@@ -47,7 +46,7 @@ export async function readArcsArea(master: Master): Promise<ArcsDto> {
     ])
     const { content, revision } = story.plan
     const arcs = readArcs(content, story)
-    const proposals = propose(story)
+    const proposals = openProposals(story)
     const moves = [...story.moves].reverse().slice(0, MOVES)
     const cited = new Set(
         [
