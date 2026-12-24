@@ -12,6 +12,7 @@ import { TableContext, TableSession } from "@/features/campaigns/table/realtime/
 import { newToken, type Board, type View } from "@/features/campaigns/tokens/schema"
 import { fragments } from "@/features/campaigns/vision/reconciliation"
 import type { SceneView } from "@/features/campaigns/vision/scene"
+import type { Scene } from "@/features/campaigns/scenes/schema"
 import type { Campaign } from "@/features/campaigns/types"
 
 const m = vi.hoisted(() => ({
@@ -63,9 +64,13 @@ vi.mock("@/features/campaigns/components/maps/MapViewport", () => ({
     },
 }))
 const campaign = { id: "c", me: { id: "m", role: "owner", userId: "u" }, members: [] } as unknown as Campaign
-const scene = {
+const scene: Scene = {
+    state: "ready",
+    missing: [],
+    pending: null,
+    live: null,
     id: "s", name: "Torre", revision: 2, width: 600, height: 400, mapId: "a", mapName: "Planta", mapVersion: 1,
-    mapVersionId: "v1", grid: initialGrid, thumbnail: "/thumb", image: "/map", imageRevision: 1,
+    mapVersionId: "v1", grid: initialGrid, thumbnail: "/thumb", image: "/map",
 }
 const token = (id: string, x: number, patch: Partial<View> = {}) =>
     ({

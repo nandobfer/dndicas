@@ -70,7 +70,7 @@ export function PrepareAllDialog({ dto, item, actions, onClose }: { dto: ReadyDt
             <GlassModalContent size="xl" data-testid="ready-prepare">
                 <GlassModalHeader>
                     <GlassModalTitle>{item ? `Preparar ${item.name}` : "Preparar tudo para jogar"}</GlassModalTitle>
-                    <GlassModalDescription>Cuida só do que falta. O que está pronto ou aprovado não é refeito, e nada é publicado nem revelado aos jogadores.</GlassModalDescription>
+                    <GlassModalDescription>Cuida só do que falta. O que está pronto ou aprovado não é refeito, e nada é revelado aos jogadores.</GlassModalDescription>
                 </GlassModalHeader>
                 <div className="mt-4 max-h-[60dvh] space-y-4 overflow-y-auto pr-1 text-sm">
                     <div className="space-y-1.5">

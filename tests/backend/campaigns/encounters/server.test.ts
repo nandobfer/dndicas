@@ -40,6 +40,7 @@ import { emptyBlock } from "@/features/campaigns/session-prep/types"
 import { newToken } from "@/features/campaigns/tokens/schema"
 import { MonsterModel } from "@/features/monsters/models/monster"
 import { resetCast } from "../cast/mocks"
+import { offTable } from "../legacy-draft"
 import { add, P, plan } from "../plan/build"
 import { resetPreps } from "../session-prep/mocks"
 import { addEntry, addNpc, caller, link, read, setupWorld, world, type Handler } from "../world/fixture"
@@ -75,11 +76,12 @@ const fight = async () => (await Combats.findOne({ campaignId: world.id }).lean(
 const live = async (id = sceneId) => (await Tokens.find({ campaignId: world.id, sceneId: id }).lean()).flatMap((row) => row.live ?? [])
 const callWave = async (waveId: string, over: object = {}, status = 200) => send("wave", { operation: randomUUID(), seen: (await load()).stamps.waves[waveId] ?? NEVER, waveId, accept: false, ...over }, (await load()).revision, status) as Promise<EncounterRunDto & { code: string }>
 const settle = async (kind: string | null, endCombat: boolean, status = 200) => send("outcome", { outcome: kind && { kind, note: "Deram o mapa." }, endCombat }, (await load()).revision, status) as Promise<EncounterDto & { code: string }>
-/** A publicação de verdade, a mesma que o Escudo e a biblioteca de cenas pedem. */
+/** Leva à mesa o que está guardado na cena: ao ativá-la ou, se ela já está lá, com "Aplicar na mesa" (DND-159). */
 async function publishScene(id = sceneId) {
     const { revision } = (await Scenes.findById(id).lean())!
-    const version = (await CampaignModel.findById(world.id).lean())!.table?.version ?? 0
-    await runSceneCommand({ campaignId: world.id, actor: U.gm, action: "activate", target: id, revision, expected: String(version), operation: randomUUID() })
+    const table = (await CampaignModel.findById(world.id).lean())!.table, version = table?.version ?? 0
+    const there = [table?.activeScene, ...(table?.floors ?? [])].some((floor) => floor?.sceneId === id)
+    await runSceneCommand({ campaignId: world.id, actor: U.gm, action: there ? "apply" : "activate", target: id, revision, expected: String(version), operation: randomUUID() })
 }
 /** O que um jogador recebe da mesa. */
 const board = async (user = U.A) => (await (await tokenService(false, { id: world.id, path: [] }, { method: "GET", headers: new Headers(), url: "https://local.invalid", json: async () => null }, { id: user })).json()) as object
@@ -406,7 +408,7 @@ describe("a cena publicada antes da hora (F2)", () => {
         const members = async () => ((await read(cast(ONE))) as CastDto).members
         const [row] = await members()
         await read(cast(`${ONE}/${row!.id}/update`, "POST", { token: { name: null, side: null, hidden: false } }, { rev: row!.revision }))
-        await read(cast(`${ONE}/place`, "POST", { sceneId, items: (await members()).map(({ id, revision }) => ({ id, revision })) }))
+        await read(cast(`${ONE}/place`, "POST", { sceneId, live: true, items: (await members()).map(({ id, revision }) => ({ id, revision })) }))
     }
     /** Um comando do mestre direto na mesa, fora das ações do encontro. */
     async function onTable(command: (target: { id: string; revision: number }) => object, token: { id: string; revision: number }, floor?: string) {
@@ -452,7 +454,7 @@ describe("a cena publicada antes da hora (F2)", () => {
         const copies = async () => (await Tokens.find({ sceneId }).lean()).filter((row) => [row.live, row.draft].some((token) => token?.kind === "npc" && token.npcId === npcId))
         const { id, draft } = (await copies())[0]!
         const headers = new Headers({ "If-Match": String((await Scenes.findById(sceneId).lean())!.revision), "X-Operation": randomUUID() })
-        await tokenService(true, { id: world.id, sceneId, path: ["commands"] }, { method: "POST", headers, url: "https://local.invalid", json: async () => ({ action: "duplicate", targets: [{ id, revision: draft!.revision }] }) }, { id: U.gm })
+        await offTable(world.id, () => tokenService(true, { id: world.id, sceneId, path: ["commands"] }, { method: "POST", headers, url: "https://local.invalid", json: async () => ({ action: "duplicate", targets: [{ id, revision: draft!.revision }] }) }, { id: U.gm }))
         expect((await copies()).map((row) => row.draft!.hidden)).toEqual([false, false])
 
         await publishScene()
@@ -486,7 +488,7 @@ describe("a cena publicada antes da hora (F2)", () => {
             const { npcId } = (await load()).units[0]!
             const { id, draft } = (await Tokens.find({ sceneId, "draft.npcId": npcId }).lean())[0]!
             const headers = new Headers({ "If-Match": String((await Scenes.findById(sceneId).lean())!.revision), "X-Operation": randomUUID() })
-            await tokenService(true, { id: world.id, sceneId, path: ["commands"] }, { method: "POST", headers, url: "https://local.invalid", json: async () => ({ action: "duplicate", targets: [{ id, revision: draft!.revision }] }) }, { id: U.gm })
+            await offTable(world.id, () => tokenService(true, { id: world.id, sceneId, path: ["commands"] }, { method: "POST", headers, url: "https://local.invalid", json: async () => ({ action: "duplicate", targets: [{ id, revision: draft!.revision }] }) }, { id: U.gm }))
             await start()
             const mine = async () => (await goblins()).filter((token) => token.kind === "npc" && token.npcId === npcId)
             return { key: keys[0]!, mine }
@@ -837,6 +839,7 @@ describe("a cena publicada antes da hora (F2)", () => {
                 await Tokens.create({ campaignId: world.id, sceneId: floor, id, live: null, base: null, draft: newToken({ kind: "npc", npcId, name: `Goblin ${i + 1}` }, id, 1, cell(i, 1), 1) })
             }
         await Places.create({ campaignId: world.id, name: "Casa", unit: "m", revision: 1, operation: randomUUID(), floors: [{ sceneId, name: "Térreo", elevation: 0 }, { sceneId: attic, name: "Sótão", elevation: 3 }] })
+        await CampaignModel.updateOne({ _id: world.id }, { $unset: { table: 1 } })
         const find = vi.spyOn(JournalEntries, "find")
         await publishScene()
         const queries = find.mock.results.map(({ value }) => value as ReturnType<typeof JournalEntries.find>)
@@ -871,6 +874,18 @@ describe("a cena publicada antes da hora (F2)", () => {
         await Npcs.updateOne({ _id: (await load()).units[1]!.npcId }, { controllerMemberId: world.a })
         await publishScene()
         expect((await goblins()).map((token) => token.name).sort()).toEqual(["Goblin 1", "Goblin 2"])
+    })
+    it("levar à cena da mesa põe em jogo só quem nenhum encontro reserva, e pede para o mestre ver isso antes", async () => {
+        const { keys } = await stage()
+        await edit({ type: "units", keys: [keys[0]!], patch: { out: true } })
+        const { members } = (await read(cast(ONE))) as CastDto
+        const items = members.map(({ id, revision }) => ({ id, revision }))
+        expect(await read(cast(`${ONE}/place`, "POST", { sceneId, items }), 409)).toMatchObject({ code: "SCENE_ON_TABLE" })
+        expect(await Tokens.countDocuments({ sceneId })).toBe(0)
+        expect(await read(cast(`${ONE}/place`, "POST", { sceneId, items, live: true }))).toMatchObject({ placed: 4, held: 3 })
+        expect((await goblins()).map((token) => token.name)).toEqual(["Goblin 1"])
+        expect((await Tokens.find({ sceneId, live: null }).lean()).map((row) => row.draft!.name).sort()).toEqual(["Goblin 2", "Goblin 3", "Goblin 4"])
+        expect(JSON.stringify(await board())).not.toMatch(/Goblin [234]/)
     })
 })
 
@@ -987,8 +1002,9 @@ describe("a confirmação vale para o que a janela mostrou (F5)", () => {
         const old = await load()
         await wallAt(cell(11, 0).x, "2")
         expect(await start({ accept: true, seen: old.stamps.start }, 409, old.revision)).toMatchObject({ code: "CONFIRMATION_CHANGED" })
-        // As mesmas criaturas, mas a cena foi publicada de novo.
+        // As mesmas criaturas, mas a cena saiu da mesa e voltou.
         const now = await load()
+        await publishScene(await makeScene("Estrada"))
         await publishScene()
         expect(await start({ accept: true, seen: now.stamps.start }, 409, now.revision)).toMatchObject({ code: "CONFIRMATION_CHANGED" })
         await start({ accept: true })

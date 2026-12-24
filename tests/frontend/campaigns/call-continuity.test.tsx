@@ -95,7 +95,7 @@ it("preserva uma sala e o mesmo áudio entre lobby, mesa vazia e retorno", async
         preserved()
     }
     v.rerender(await page(true))
-    await screen.findByText("Aguardando uma cena.")
+    await screen.findByText("Aguardando uma cena")
     expect(mocks.stop).not.toHaveBeenCalled()
     fireEvent.click(screen.getByRole("button", { name: "Recolher vídeos" }))
     expect(document.querySelector("audio")).toBe(audio)
@@ -117,7 +117,7 @@ it("preserva uma sala e o mesmo áudio entre lobby, mesa vazia e retorno", async
     expect(mocks.click).toHaveBeenCalledTimes(2)
     published = false
     v.rerender(await page(true))
-    expect(screen.getByText("Aguardando uma cena.")).toBeTruthy()
+    expect(screen.getByText("Aguardando uma cena")).toBeTruthy()
     preserved()
     v.rerender(await page())
     preserved()

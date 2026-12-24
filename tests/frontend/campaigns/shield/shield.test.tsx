@@ -14,6 +14,8 @@ import type { PrepBlockDto } from "@/features/campaigns/session-prep/dto"
 import type { PrepContent } from "@/features/campaigns/session-prep/schema"
 import { emptyBlock } from "@/features/campaigns/session-prep/types"
 import type { Campaign } from "@/features/campaigns/types"
+import { initialGrid } from "@/features/campaigns/maps/schema"
+import type { Library, Scene } from "@/features/campaigns/scenes/schema"
 import { CombatProvider } from "@/features/campaigns/components/combat/CombatProvider"
 import { ShieldButton } from "@/features/campaigns/components/shield/ShieldButton"
 import { PreparationWindow } from "@/features/campaigns/components/table/PreparationWindow"
@@ -21,7 +23,7 @@ import { DiceContext, type TableDice } from "@/features/campaigns/hooks/useCampa
 import { campaignPlaysKey } from "@/features/campaigns/hooks/useCampaignPlay"
 
 const http = vi.hoisted(() => ({ get: vi.fn(), request: vi.fn(), post: vi.fn(), patch: vi.fn(), put: vi.fn(), delete: vi.fn() }))
-const table = vi.hoisted(() => ({ save: vi.fn(), active: null as null | { id: string; name: string; revision: number }, toast: { error: vi.fn(), success: vi.fn(), info: vi.fn() } }))
+const table = vi.hoisted(() => ({ save: vi.fn(), library: undefined as Library | undefined, paused: false, toast: { error: vi.fn(), success: vi.fn(), info: vi.fn() } }))
 vi.mock("sonner", () => ({ toast: table.toast }))
 vi.mock("next/navigation", () => ({ useRouter: () => ({ push: vi.fn(), replace: vi.fn() }), usePathname: () => "/", useSearchParams: () => new URLSearchParams() }))
 vi.mock("@/core/hooks/useAuth", () => ({ useAuth: () => ({ userId: "u-ana", isSignedIn: true, isLoaded: true, can: () => true }) }))
@@ -31,11 +33,12 @@ vi.mock("@/features/campaigns/components/journal/editor/JournalMarkdownEditor", 
     JournalMarkdownEditor: ({ label, value, onChange }: { label: string; value: string; onChange: (text: string) => void }) => <textarea aria-label={label} value={value} onChange={(event) => onChange(event.target.value)} />,
 }))
 vi.mock("@/features/campaigns/hooks/useCampaignScenes", () => ({
-    useCampaignScenes: () => ({ list: { data: { items: [{ id: "cena1", name: "Portão da cripta", revision: 2 }], version: 5, published: [], active: table.active }, lost: false }, save: table.save, locked: false, busy: false }),
+    useCampaignScenes: () => ({ list: { data: table.library, paused: table.paused, lost: false, refetch: async () => ({ data: table.library }) }, save: table.save, locked: table.paused || !table.library, busy: false }),
 }))
 vi.mock("@/features/campaigns/hooks/useCampaignCombat", () => ({ useCampaignCombat: () => ({ snapshot: { encounter: "e1", status: "ended", round: 0, revision: 1, sequence: 1, actors: [] }, suspended: false, busy: false, send: table.save }) }))
 vi.mock("@/features/campaigns/components/preparation/CampaignPreparation", () => ({ CampaignPreparation: () => null }))
-vi.mock("@/features/campaigns/hooks/useCampaignPlaces", () => ({ useCampaignPlaces: () => ({ items: [], ready: true }) }))
+vi.mock("@/features/campaigns/hooks/useCampaignPlaces", () => ({ useCampaignPlaces: () => ({ items: [], ready: true, refetch: async () => ({ data: [] }) }) }))
+vi.mock("@/lib/observability/umami", () => ({ trackCampaignAction: vi.fn() }))
 
 const ok = <T,>(data: T) => ({ data: { success: true, data } })
 const failure = (status: number, error: string, code: string) => Object.assign(new Error(error), { isAxiosError: true, response: { status, data: { success: false, error, code } } })
@@ -47,10 +50,10 @@ const S = P("Descida")
 const at = Date.parse("2026-12-23T18:00:00Z")
 
 const block = (name: string, scene: string | null, content: PrepContent): PrepBlockDto => ({ id: P(name), sceneId: scene && P(scene), order: 0, content, trace: [], alerts: [], edited: false, locked: false, suggestion: null, revision: 1 })
-const scene = (name: string, over = {}) => ({ id: P(name), title: name, summary: "", involved: [], resources: [], sceneId: null, imageId: null, ...over })
+const scene = (name: string, over = {}) => ({ id: P(name), title: name, summary: "", involved: [], resources: [], sceneId: null, imageId: null, link: "none" as const, ...over })
 const script = (): PlayScriptDto => ({
     session: { id: S, title: "Descida", summary: "O grupo desce.", chapter: "A cripta" },
-    scenes: [scene("Portão", { sceneId: "cena1" }), scene("Altar"), scene("Fuga")],
+    scenes: [scene("Portão", { sceneId: "cena1", link: "linked" }), scene("Altar"), scene("Fuga")],
     before: { [P("Fuga")]: { mark: "done", at: Date.parse("2026-12-16T18:00:00Z") } },
     previous: { id: "p0", sessionId: P("Chegada"), title: "Chegada", chapter: "A cripta", status: "closed", startedAt: at - 9e8, endedAt: at - 8e8, postponed: ["A taverna"], facts: ["O prefeito mentiu."] },
     blocks: [
@@ -65,6 +68,13 @@ const script = (): PlayScriptDto => ({
     images: [],
     catalogImages: {},
 })
+const mapped = (id: string, name: string, over: Partial<Scene> = {}): Scene => ({ id, name, mapId: "m", mapVersionId: `v-${id}`, revision: 2, mapName: `Mapa ${name}`, mapVersion: 1, thumbnail: "/t", image: "/i", width: 100, height: 100, grid: initialGrid, state: "ready", missing: [], pending: null, live: null, ...over })
+const library = (...items: Scene[]): Library => {
+    const active = items.find((row) => row.state === "active") ?? null
+    return { items, broken: [], version: 5, published: active ? [active.id] : [], active }
+}
+const gate = (over: Partial<Scene> = {}) => mapped("cena1", "Portão da cripta", over)
+const vila = (over: Partial<Scene> = {}) => mapped("vila", "Vila", { state: "active", ...over })
 const summaryOf = (status: "open" | "closed" = "open") => ({ id: "p1", sessionId: S, title: "Descida", chapter: "A cripta", status, startedAt: at, endedAt: status === "open" ? null : at + 1 })
 
 const closing = (): ClosingDto => ({
@@ -91,7 +101,8 @@ const change = (next: Partial<PlayState>) => (play = { ...play, revision: play.r
 beforeEach(() => {
     vi.clearAllMocks()
     sessionStorage.clear()
-    table.active = null
+    table.library = library(gate(), vila())
+    table.paused = false
     table.save.mockResolvedValue(undefined)
     list = {
         campaignId: "c1",
@@ -109,6 +120,7 @@ beforeEach(() => {
         if (url === `${path}/p1`) return ok(play)
         if (url === `${path}/p1/closing`) return ok(closing())
         if (url.startsWith(`${path}/script`)) return ok(url.endsWith(S) ? script() : { ...script(), session: { ...script().session, id: P("Ritual"), title: "Ritual" }, scenes: [], blocks: [] })
+        if (url === "/campaigns/c1/scenes") return ok(table.library)
         if (url.endsWith("/journal")) return ok({ campaignId: "c1", name: "Brumas", color: "#fff", status: "active", canEdit: true, myMemberId: "m1", counts: {}, state: {}, activeQuests: [], members: [] })
         // As ações do encontro têm testes próprios (encounters.test.tsx).
         if (url.includes("/encounters/")) throw failure(404, "Não encontrado.", "NOT_FOUND")
@@ -133,9 +145,17 @@ beforeEach(() => {
         return { revision: play.revision, play: play.play, state: play.state }
     }
     http.request.mockImplementation(async (request) => ok(answer(request)))
+    // O servidor: a partida e a mesa mudam juntas.
+    http.post.mockImplementation(async (url: string, data: Record<string, unknown>, { headers }: { headers: Record<string, string> }) => {
+        show()
+        return ok(url.endsWith("/activate") ? null : answer({ method: "POST", url, data, headers }))
+    })
 })
+/** A mesa passa a mostrar o Portão. */
+const show = () => (table.library = { ...library(gate({ state: "active" }), vila({ state: "ready" })), version: 6 })
 
 const openScript = vi.fn()
+const openScenes = vi.fn()
 const cache: { client?: QueryClient } = {}
 function Client() {
     const client = useQueryClient()
@@ -144,11 +164,11 @@ function Client() {
     }, [client])
     return null
 }
-const mount = (rest?: ReactNode) =>
+const mount = (rest?: ReactNode, paused = false) =>
     renderWithQueryClient(
         <>
             <Client />
-            <ShieldButton campaign={campaign} paused={false} openScript={openScript} />
+            <ShieldButton campaign={campaign} paused={paused} openScript={openScript} openScenes={openScenes} />
             {rest}
         </>,
     )
@@ -158,8 +178,8 @@ const elsewhere = async (next: Partial<PlayState>) => {
     await act(() => cache.client!.invalidateQueries({ queryKey: campaignPlaysKey("u-ana", "c1") }))
 }
 const tab = (name: string) => fireEvent.click(screen.getByRole("tab", { name: new RegExp(name) }))
-const openShield = async (rest?: ReactNode) => {
-    const view = mount(rest)
+const openShield = async (rest?: ReactNode, paused = false) => {
+    const view = mount(rest, paused)
     fireEvent.click(screen.getByRole("button", { name: /Escudo/ }))
     await screen.findByRole("tab", { name: /Cenas/ })
     return view
@@ -212,7 +232,7 @@ describe("consultar", () => {
 })
 
 describe("conduzir", () => {
-    it("põe em jogo fora de ordem, adia e retoma, sem publicar cena", async () => {
+    it("sem mapa ligado, põe em jogo fora de ordem e adia, sem mexer na mesa", async () => {
         await openShield()
         const altar = await openScene("Altar")
         fireEvent.click(within(altar).getByRole("button", { name: /Pôr em jogo/ }))
@@ -222,7 +242,8 @@ describe("conduzir", () => {
         await waitFor(() => expect(sent(`/p1/scenes/${P("Altar")}`)).toHaveLength(1))
         expect(sent("/p1/current")[0]).toMatchObject({ data: { sceneId: P("Altar"), sceneRevision: null }, headers: { "If-Match": "0" } })
         expect(sent(`/p1/scenes/${P("Altar")}`)[0].data).toEqual({ mark: "postponed", currentRevision: 1 })
-        expect(table.save).not.toHaveBeenCalled()
+        expect(within(altar).getByText(/não tem mapa ligado/)).toBeTruthy()
+        expect(http.post).not.toHaveBeenCalled()
         expect(table.toast.error).not.toHaveBeenCalled()
     })
 
@@ -315,14 +336,152 @@ describe("conduzir", () => {
 })
 
 describe("na mesa", () => {
-    it("publicar a cena pede confirmação antes", async () => {
+    const current = `${path}/p1/current`
+    const posts = (url: string) => http.post.mock.calls.filter(([to]) => to === url)
+    const press = (region: HTMLElement) => within(region).getByRole<HTMLButtonElement>("button", { name: /Pôr em jogo|Retomar cena/ })
+
+    /** O aviso da ativação, com o texto dado. */
+    const refusal = async (region: HTMLElement, text: string | RegExp) => within((await within(region).findByText(text)).closest<HTMLElement>("[role=alert]")!)
+    const retry = (region: HTMLElement) => within(region).queryByRole("button", { name: "Tentar de novo" })
+
+    it("um toque põe a cena e o mapa em jogo, sem diálogo e sem outro passo", async () => {
         await openShield()
         const portao = await openScene("Portão")
-        fireEvent.click(within(portao).getByRole("button", { name: /Publicar na mesa/ }))
-        const dialog = await screen.findByRole("alertdialog")
-        expect(table.save).not.toHaveBeenCalled()
-        fireEvent.click(within(dialog).getByRole("button", { name: "Publicar" }))
-        await waitFor(() => expect(table.save).toHaveBeenCalledWith(expect.objectContaining({ action: "activate", version: 5, scene: expect.objectContaining({ id: "cena1" }) })))
+        expect(within(portao).getByText("A mesa mostra “Vila”.")).toBeTruthy()
+        fireEvent.click(press(portao))
+        expect(screen.queryByRole("alertdialog")).toBeNull()
+        expect(await within(portao).findByText("Em jogo")).toBeTruthy()
+        expect(await within(portao).findByText("Os jogadores estão vendo “Portão da cripta”.")).toBeTruthy()
+        expect(posts(current)).toEqual([[current, { sceneId: P("Portão"), sceneRevision: null, activate: { tableVersion: 5 } }, { headers: { "X-Operation": expect.any(String), "If-Match": "0" } }]])
+        // Fora da fila: um pedido que troca o mapa nunca é reenviado depois.
+        expect(http.request).not.toHaveBeenCalled()
+        expect(within(portao).queryByRole("button", { name: /Publicar|Mostrar este mapa/ })).toBeNull()
+        await waitFor(() => expect(within(portao).getByRole("status")).toHaveFocus())
+    })
+
+    it("um toque duplo faz um pedido só", async () => {
+        let release = () => {}
+        const server = http.post.getMockImplementation()!
+        http.post.mockImplementationOnce(async (...request) => {
+            await new Promise<void>((done) => (release = done))
+            return server(...request)
+        })
+        await openShield()
+        const portao = await openScene("Portão")
+        const button = press(portao)
+        fireEvent.click(button)
+        fireEvent.click(button)
+        expect(await within(portao).findByText("Levando “Portão da cripta” para a mesa…")).toBeTruthy()
+        expect(button.disabled).toBe(true)
+        await act(async () => release())
+        expect(await within(portao).findByText("Em jogo")).toBeTruthy()
+        expect(posts(current)).toHaveLength(1)
+    })
+
+    it("retomar uma cena adiada também leva o mapa dela", async () => {
+        change({ scenes: { [P("Portão")]: { mark: "postponed", at, revision: 3 } } })
+        await openShield()
+        const portao = await openScene("Portão")
+        fireEvent.click(within(portao).getByRole("button", { name: "Retomar cena" }))
+        await waitFor(() => expect(posts(current)[0]?.[1]).toMatchObject({ sceneRevision: 3, activate: { tableVersion: 5 } }))
+    })
+
+    it("mapa “Só mestre” pergunta antes, e voltar não muda nada", async () => {
+        table.library = library(gate({ exposure: "master" }), vila())
+        await openShield()
+        const portao = await openScene("Portão")
+        fireEvent.click(press(portao))
+        fireEvent.click(within(await screen.findByRole("alertdialog")).getByRole("button", { name: "Voltar" }))
+        await waitFor(() => expect(screen.queryByRole("alertdialog")).toBeNull())
+        expect(http.post).not.toHaveBeenCalled()
+        fireEvent.click(press(portao))
+        const dialog = within(await screen.findByRole("alertdialog"))
+        fireEvent.click(dialog.getByRole("checkbox", { name: /mesmo assim/ }))
+        fireEvent.click(dialog.getByRole("button", { name: "Ativar cena" }))
+        await waitFor(() => expect(posts(current)[0]?.[1]).toMatchObject({ activate: { tableVersion: 5, confirmed: true, publication: "cena1:v-cena1:master" } }))
+    })
+
+    it("mapa que não está pronto explica o motivo, e a cena pode ser conduzida sem ele", async () => {
+        table.library = library(gate({ state: "pending", missing: [{ reason: "grid", sceneId: "cena1" }] }), vila())
+        await openShield()
+        const portao = await openScene("Portão")
+        expect(within(portao).getByText(/a grade do mapa ainda não foi calibrada/i)).toBeTruthy()
+        expect(within(portao).queryByRole("button", { name: /Pôr em jogo/ })).toBeNull()
+        fireEvent.click(within(portao).getByRole("button", { name: "Resolver em Cenas" }))
+        expect(openScenes).toHaveBeenCalledOnce()
+        fireEvent.click(within(portao).getByRole("button", { name: "Conduzir sem trocar o mapa" }))
+        expect(await within(portao).findByText("Em jogo")).toBeTruthy()
+        expect(http.post).not.toHaveBeenCalled()
+        await waitFor(() => expect(sent("/p1/current")[0]?.data).toEqual({ sceneId: P("Portão"), sceneRevision: null }))
+    })
+
+    it("mapa excluído não se confunde com cena sem mapa", async () => {
+        play.script.scenes[0] = { ...play.script.scenes[0]!, sceneId: null, link: "lost" }
+        await openShield()
+        const portao = await openScene("Portão")
+        expect(within(portao).getByText("O mapa ligado a esta cena foi excluído.")).toBeTruthy()
+        fireEvent.click(within(portao).getByRole("button", { name: /Ligar mapa/ }))
+        expect(openScript).toHaveBeenCalledWith(S)
+    })
+
+    it("com a mesa em outro mapa, avisa e oferece mostrar o desta cena", async () => {
+        change({ current: { sceneId: P("Portão"), revision: 1 } as PlayState["current"] })
+        await openShield()
+        const portao = await openScene("Portão")
+        expect(within(portao).getByText("A mesa mostra “Vila”.")).toBeTruthy()
+        fireEvent.click(within(portao).getByRole("button", { name: /Mostrar este mapa/ }))
+        await waitFor(() => expect(posts("/campaigns/c1/scenes/cena1/activate")[0]?.[2]).toMatchObject({ headers: { "If-Match": 2, "X-Table-Version": 5 } }))
+        expect(posts(current)).toHaveLength(0)
+    })
+
+    it("a recusa mostra o motivo e não põe a cena em jogo", async () => {
+        http.post.mockRejectedValueOnce(failure(409, "A mesa mudou em outra janela.", "TABLE_CHANGED"))
+        await openShield()
+        const portao = await openScene("Portão")
+        fireEvent.click(press(portao))
+        const alert = await refusal(portao, "A mesa mudou em outra janela.")
+        expect(within(portao).queryByText("Em jogo")).toBeNull()
+        fireEvent.click(alert.getByRole("button", { name: "Tentar de novo" }))
+        expect(await within(portao).findByText("Em jogo")).toBeTruthy()
+        const [first, second] = posts(current).map(([, , config]) => config.headers["X-Operation"])
+        expect(second).not.toBe(first)
+        expect(retry(portao)).toBeNull()
+    })
+
+    it("sem resposta, confere a mesa antes de falar em erro", async () => {
+        http.post.mockImplementationOnce(async (url: string, data: Record<string, unknown>, { headers }: { headers: Record<string, string> }) => {
+            show()
+            answer({ method: "POST", url, data, headers })
+            throw offline()
+        })
+        await openShield()
+        const portao = await openScene("Portão")
+        fireEvent.click(press(portao))
+        expect(await within(portao).findByText("Em jogo")).toBeTruthy()
+        expect(retry(portao)).toBeNull()
+        expect(posts(current)).toHaveLength(1)
+    })
+
+    it("se o pedido não chegou, diz que nada mudou e repete com o mesmo identificador", async () => {
+        http.post.mockRejectedValueOnce(offline())
+        await openShield()
+        const portao = await openScene("Portão")
+        fireEvent.click(press(portao))
+        const alert = await refusal(portao, /nada mudou/)
+        fireEvent.click(alert.getByRole("button", { name: "Tentar de novo" }))
+        expect(await within(portao).findByText("Em jogo")).toBeTruthy()
+        const [first, second] = posts(current).map(([, , config]) => config.headers["X-Operation"])
+        expect(second).toBe(first)
+    })
+
+    it("sem conexão com a mesa, não troca o mapa: só conduz a cena", async () => {
+        table.paused = true
+        await openShield(undefined, true)
+        const portao = await openScene("Portão")
+        expect(press(portao).disabled).toBe(true)
+        fireEvent.click(within(portao).getByRole("button", { name: "Conduzir sem trocar o mapa" }))
+        expect(await within(portao).findByText("Em jogo")).toBeTruthy()
+        expect(http.post).not.toHaveBeenCalled()
     })
 
     it("o combate abre a janela dele, sem começar", async () => {

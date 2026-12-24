@@ -1,7 +1,7 @@
 import { createHash } from "node:crypto"
 import mongoose from "mongoose"
 import { DomainError } from "@/lib/api/route"
-import { MemberModel } from "../../models"
+import { CampaignModel, MemberModel } from "../../models"
 import { Maps, MapAssets, MapVersions } from "../../models/maps"
 import { Assets } from "../../models/media"
 import { SceneOperations, Scenes } from "../../models/scenes"
@@ -14,6 +14,7 @@ import type { LinkInput } from "../../scene-prep/schema"
 import { missing, requireCampaignOwner } from "../access"
 import { liveSceneMeter } from "../attempt-meter"
 import { requestDistribution } from "../cast/distribution/request"
+import { floorAt } from "../floors/access"
 import type { Master } from "../materials/access"
 import { snapshot } from "../maps"
 import { announceEdit } from "../scene-notice"
@@ -140,5 +141,6 @@ export async function scenesUsing(campaignId: string, mapId: string, versionId: 
     const { asset } = await snapshot(campaignId, mapId, versionId)
     const versions = await MapVersions.find({ campaignId, mapId, assetId: String(asset._id) }).select("_id").lean()
     const rows = await Scenes.find({ campaignId, mapVersionId: { $in: versions.map((row) => String(row._id)) } }).select("name").sort({ updatedAt: -1 }).limit(50).lean()
-    return rows.map((row) => ({ id: String(row._id), name: row.name }))
+    const table = (await CampaignModel.findById(campaignId).select("table").lean())?.table
+    return rows.map((row) => ({ id: String(row._id), name: row.name, onTable: !!table && !!floorAt({ table }, String(row._id)) }))
 }

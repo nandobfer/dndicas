@@ -67,7 +67,7 @@ export function ScenePreview({ campaignId, scene, center }: { campaignId: string
             <p className="text-xs text-white/60">A luz e a visão são as da mesa. Nada do que você testa aqui é gravado nem aparece para os jogadores.</p>
             {data.exposure !== "players" && (
                 <p className="flex items-start gap-2 text-xs text-amber-200">
-                    <TriangleAlert className="size-4 shrink-0" aria-hidden /> {data.exposure === "master" ? "Este mapa está marcado como “Só mestre”: publicar pede a sua confirmação." : "Ninguém conferiu se há segredos impressos neste mapa."}
+                    <TriangleAlert className="size-4 shrink-0" aria-hidden /> {data.exposure === "master" ? "Este mapa está marcado como “Só mestre”: ativar a cena pede a sua confirmação." : "Ninguém conferiu se há segredos impressos neste mapa."}
                 </p>
             )}
         </section>

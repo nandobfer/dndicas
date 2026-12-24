@@ -136,10 +136,10 @@ it.each([false, true])("com carimbo vazio não abre o descarte ao entrar no edit
 it("a mesa publicada n\u00e3o oferece descarte e avisa s\u00f3 o mestre da prepara\u00e7\u00e3o pendente", () => {
     setup(true, 35, true, false, true, { draft: false, view: { conflict: true, pending: true } })
     expect(screen.queryByText("Descartar rascunho")).toBeNull()
-    expect(screen.getByRole("status").textContent).toContain("Publicar altera\u00e7\u00f5es")
+    expect(screen.getByRole("status").textContent).toContain("Altera\u00e7\u00f5es fora da mesa")
     cleanup()
     setup(true, 35, true, false, false, { draft: false })
-    expect(screen.queryByText(/prepara\u00e7\u00e3o privada nesta cena/)).toBeNull()
+    expect(screen.queryByText(/guarda altera\u00e7\u00f5es/)).toBeNull()
 })
 it("descarte confirmado envia uma \u00fanica vez, reabre e n\u00e3o deixa camada bloqueando a p\u00e1gina", async () => {
     const { send, unmount } = setup(true, 35, true, false, true)

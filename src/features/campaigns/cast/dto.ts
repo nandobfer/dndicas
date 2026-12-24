@@ -76,4 +76,6 @@ export interface CastPlacedDto {
     cast: CastDto
     placed: number
     skipped: number
+    /** Levados à cena da mesa, mas reservados por um encontro: continuam na preparação dele. */
+    held: number
 }

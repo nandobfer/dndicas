@@ -37,6 +37,7 @@ interface Props {
     set: SetShield
     queue: PlayQueueControl
     openScript: (sessionId: string) => void
+    openScenes: () => void
 }
 
 const ShieldSkeleton = () => (
@@ -87,7 +88,7 @@ export function ShieldWindow(props: Props) {
     )
 }
 
-function ShieldBody({ campaign, paused, view, set, queue, openScript, canEdit, busyElsewhere, dto, script }: Props & { canEdit: boolean; busyElsewhere: boolean; dto: PlayDto | null; script: PlayScriptDto }) {
+function ShieldBody({ campaign, paused, view, set, queue, openScript, openScenes, canEdit, busyElsewhere, dto, script }: Props & { canEdit: boolean; busyElsewhere: boolean; dto: PlayDto | null; script: PlayScriptDto }) {
     const actions = usePlayActions(campaign.id)
     const id = dto?.play.id ?? null
     const own = useMemo(() => queueOf(queue.queue, id ?? ""), [queue.queue, id])
@@ -97,7 +98,7 @@ function ShieldBody({ campaign, paused, view, set, queue, openScript, canEdit, b
         if (id) queue.add(id, command)
     }
     const running = canEdit && dto?.play.status === "open"
-    const shield: Shield = { campaign, script, play: dto, state, running, writable: canEdit && dto !== null, paused, view, set, send, openScript }
+    const shield: Shield = { campaign, script, play: dto, state, running, writable: canEdit && dto !== null, paused, unsent: own.pending.length > 0, view, set, send, openScript, openScenes }
 
     const refused = own.refused.map((item: Refused) => {
         const { command } = item
@@ -156,7 +157,7 @@ function ShieldBody({ campaign, paused, view, set, queue, openScript, canEdit, b
             {running ? (
                 <WindowFooter sticky>{tab(<QuickNote />)}</WindowFooter>
             ) : canEdit && !dto ? (
-                <WindowFooter sticky status={busyElsewhere ? "Encerre a partida em andamento para começar outra." : "Não publica cena, não grava e não muda o plano."}>
+                <WindowFooter sticky status={busyElsewhere ? "Encerre a partida em andamento para começar outra." : "Não troca o mapa da mesa, não grava e não muda o plano."}>
                     <Button disabled={actions.busy || paused || busyElsewhere} onClick={() => void start()}>
                         <Play aria-hidden /> Começar partida
                     </Button>

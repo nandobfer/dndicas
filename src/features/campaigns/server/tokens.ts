@@ -200,7 +200,8 @@ export async function tokenService(
         }
         const stack = draft && !onTable ? await history(filter, session) : { stack: [], undo: undefined, redo: undefined }
         if (!cmd) {
-            const top = draft ? stack : await tableStack({ ...scope, actor, memberId, realUserId, version }, session)
+            // Desfazer uma edição da cena em jogo é o mesmo passo, feito na mesa ou em Cenas.
+            const top = draft && !onTable ? stack : await tableStack({ ...scope, actor, memberId, realUserId, version: onTable ? campaign.table!.version : version }, session)
             const board: Board = {
                 vision: {
                     shared: vision.ambient.shared,

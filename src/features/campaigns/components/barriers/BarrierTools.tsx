@@ -42,6 +42,7 @@ export function BarrierTools({
     available,
     geometryOnly = false,
     draft = false,
+    live = false,
     working = false,
     onDraft,
 }: {
@@ -61,6 +62,8 @@ export function BarrierTools({
     geometryOnly?: boolean
     /** Preparação privada: só nela existe rascunho a descartar ou geometria do battlemap a mesclar. */
     draft?: boolean
+    /** A cena do editor está na mesa: o que for salvo vale na hora. */
+    live?: boolean
     /** Um comando das barreiras aguarda o servidor. */
     working?: boolean
     /** Parede traçada no toque, para a faixa de modo. Passe uma função estável. */
@@ -249,7 +252,7 @@ export function BarrierTools({
                         >
                             {!draft && view.pending && (
                                 <p role="status" className="rounded-xl border border-amber-400/30 bg-amber-500/15 p-3 text-xs text-amber-200">
-                                    Há preparação privada nesta cena. Os jogadores só a veem depois de <strong>Publicar alterações</strong> em Cenas.
+                                    Esta cena guarda alterações que os jogadores não veem. Confira <strong>Alterações fora da mesa</strong> em Cenas.
                                 </p>
                             )}
                             {draft && (view.conflict || view.pendingMap) && (
@@ -325,8 +328,8 @@ export function BarrierTools({
                             {draft && view.battlemap && (
                                 <WindowSection title="Battlemap" Icon={MapIcon}>
                                     <p className="text-xs text-muted-foreground">
-                                        Este mapa tem paredes e portas aprovadas no battlemap. Elas entram mescladas com os ajustes da cena, como
-                                        preparação privada.
+                                        Este mapa tem paredes e portas aprovadas no battlemap. Elas entram mescladas com os ajustes da cena,{" "}
+                                        {live ? "e valem na mesa na hora." : "como preparação privada."}
                                     </p>
                                     <Button size="sm" className="w-full" disabled={disabled || working} onClick={() => send({ action: "battlemap", stamp })}>
                                         {working && <Loader2 className="animate-spin" aria-hidden />}

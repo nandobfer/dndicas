@@ -17,6 +17,7 @@ import { references, type Board, type Token } from "@/features/campaigns/tokens/
 import { normal } from "@/features/campaigns/vision/schema"
 import { logger } from "@/lib/logger"
 import { corridor } from "./barrier-fixture"
+import { offTable } from "./legacy-draft"
 const m = vi.hoisted(() => ({ actor: "gm", publish: vi.fn() }))
 vi.mock("@/lib/db", () => ({ dbConnect: vi.fn(), recordAudit: vi.fn() }))
 vi.mock("@/lib/pusher/channels", () => ({ publishToChannels: m.publish }))
@@ -269,12 +270,13 @@ it("recusa jogador, marcador privado, camada Mestre, token sem vínculo e escopo
     }
     expect(await hidden()).toEqual(before)
 })
-it("a preparação e a mesa publicada não mudam a visibilidade uma da outra", async () => {
+it("um rascunho guardado e a mesa não mudam a visibilidade um do outro", async () => {
     await add("Pet", 35)
-    const draft = async (value: boolean) => {
-        const board = await read(true)
-        await ok(show("single", value, board.items[0]), { draft: true, version: board.version })
-    }
+    const draft = (value: boolean) =>
+        offTable(id, async () => {
+            const board = await read(true)
+            await ok(show("single", value, board.items[0]), { draft: true, version: board.version })
+        })
     await draft(true)
     expect(await hidden("draft")).toEqual({ Pet: true })
     expect(await hidden()).toEqual({ Pet: false })
@@ -355,8 +357,10 @@ it("registra cada tentativa uma vez, sem dados da mesa, na mesa e na preparaçã
     m.actor = "p"
     expect((await call(show("selection", false, now))).status).not.toBe(200)
     m.actor = "gm"
-    const board = await read(true)
-    await ok(show("single", !board.items[0].hidden, board.items[0]), { draft: true, version: board.version })
+    await offTable(id, async () => {
+        const board = await read(true)
+        await ok(show("single", !board.items[0].hidden, board.items[0]), { draft: true, version: board.version })
+    })
     await ok({ action: "edit", targets: refs(now), patch: { locked: true } })
     expect(rows().map((row) => row.result)).toEqual(["success", "conflict", expect.stringMatching(/refused|conflict/), "success"])
     const text = JSON.stringify(rows())

@@ -1,5 +1,5 @@
 import { useState } from "react"
-import { AlertTriangle, EyeOff } from "lucide-react"
+import { AlertTriangle, Eye, EyeOff } from "lucide-react"
 import { Button } from "@/components/ui/opex/button"
 import { Switch } from "@/components/ui/opex/switch"
 import { Label } from "@/components/ui/opex/label"
@@ -8,15 +8,18 @@ import type { Draft } from "../../battlemaps/schema"
 import type { Workspace } from "../../hooks/useCampaignBattlemaps"
 import { reconcile } from "../../battlemaps/reconciliation"
 import { confirmations } from "./battlemap-confirmations"
+import { publicationStamp } from "../../scenes/publish"
+import { isOnTable } from "../../scenes/view"
 import type { Ask } from "./BattlemapConfirm"
 
-/** Aplicação do mapa salvo como preparação privada de uma cena nova ou existente (DND-115: sem caixas nativas). */
+/** Aplicação do mapa salvo a uma cena: privada nas guardadas, na hora na que está na mesa (DND-115, DND-159). */
 export function BattlemapApply({ w, d, ask }: { w: Workspace; d: Draft; ask: Ask }) {
     const scene = w.scenes.find((s) => s.id === w.target),
         g = d.current.graph,
         old = w.view?.graph
     const [overwrite, choose] = useState("")
     const replace = !!scene && (scene.mapVersionId !== d.versionId || overwrite === scene.id)
+    const live = !!scene && isOnTable(scene)
     const summary = old && reconcile(old, g, replace)
     const changed = scene && scene.id === d.scene && w.view && (scene.revision !== d.sceneRevision || w.view.stamp !== d.stamp)
     return (
@@ -26,8 +29,8 @@ export function BattlemapApply({ w, d, ask }: { w: Workspace; d: Draft; ask: Ask
                     Aplicar à cena
                 </h3>
                 <p className="flex items-center gap-1.5 text-xs text-muted-foreground">
-                    <EyeOff className="h-3.5 w-3.5" aria-hidden /> Preparação privada: os jogadores só veem depois da publicação, feita na
-                    biblioteca de cenas.
+                    {live ? <Eye className="h-3.5 w-3.5 text-amber-300" aria-hidden /> : <EyeOff className="h-3.5 w-3.5" aria-hidden />}
+                    {live ? "Na mesa: o que você aplicar aparece para o grupo na hora." : "Preparação privada: os jogadores só veem quando você ativar a cena."}
                 </p>
             </div>
             <GlassSelector
@@ -59,7 +62,7 @@ export function BattlemapApply({ w, d, ask }: { w: Workspace; d: Draft; ask: Ask
             {replace && scene && (
                 <p role="status" className="flex items-start gap-2 text-sm text-amber-300">
                     <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" aria-hidden />
-                    Substituir {old?.walls.length ?? 0} paredes e {old?.doors.length ?? 0} portas da preparação.{" "}
+                    Substituir {old?.walls.length ?? 0} paredes e {old?.doors.length ?? 0} portas {live ? "da mesa" : "da preparação"}.{" "}
                     {scene.mapVersionId !== d.versionId ? "O mapa e a escala também serão substituídos." : ""}
                 </p>
             )}
@@ -96,20 +99,26 @@ export function BattlemapApply({ w, d, ask }: { w: Workspace; d: Draft; ask: Ask
                                 walls: old?.walls.length,
                                 doors: old?.doors.length,
                                 summary: scene && summary ? summary : undefined,
+                                live,
                             }),
-                            (o) =>
-                            w.run(
-                                "apply",
-                                { name: d.settings.name, sceneId: scene?.id, revision: scene?.revision, stamp: scene ? w.view?.stamp : undefined, replace },
-                                o,
-                            ),
+                            (o) => {
+                                const input = { name: d.settings.name, sceneId: scene?.id, revision: scene?.revision, stamp: scene ? w.view?.stamp : undefined, replace, live }
+                                w.run("apply", input, {
+                                    onSuccess: o.onSuccess,
+                                    onError: (message, code) => {
+                                        if (code !== "MASTER_ONLY" || !scene || !d.versionId) return o.onError(message)
+                                        const publication = publicationStamp([{ id: scene.id, mapVersionId: d.versionId, exposure: "master" }])
+                                        ask(confirmations.expose(message), (again) => w.run("apply", { ...input, confirmed: true, publication }, again))
+                                    },
+                                })
+                            },
                         )
                     }
                 >
-                    {replace ? "Substituir preparação" : "Aplicar como preparação privada"}
+                    {live ? (replace ? "Substituir na mesa" : "Aplicar na mesa") : replace ? "Substituir preparação" : "Aplicar como preparação privada"}
                 </Button>
             </div>
-            {d.scene && <p className="text-xs text-muted-foreground">Preparação vinculada à revisão {d.sceneRevision}. Publique pela biblioteca de cenas.</p>}
+            {d.scene && <p className="text-xs text-muted-foreground">Vinculado à revisão {d.sceneRevision} da cena.{live ? "" : " Ative-a em Cenas ou no Escudo quando quiser mostrá-la."}</p>}
         </section>
     )
 }

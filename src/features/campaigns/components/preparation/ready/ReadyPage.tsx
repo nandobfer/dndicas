@@ -156,7 +156,7 @@ function Ready({ campaign, navigation, dto, refreshing, stale }: { campaign: Cam
                 open={opening}
                 onOpenChange={setOpening}
                 title={attention.length ? "Abrir a mesa com pendências?" : "Abrir a mesa?"}
-                description={`${attention.length ? `Ainda há ${plural(attention.length, ["item", "itens"])} por resolver. ` : ""}A mesa abre com o Escudo nesta sessão. Nenhuma cena é publicada, nenhum documento é revelado e a partida só começa quando você pedir.`}
+                description={`${attention.length ? `Ainda há ${plural(attention.length, ["item", "itens"])} por resolver. ` : ""}A mesa abre com o Escudo nesta sessão. O mapa da mesa não muda, nenhum documento é revelado e a partida só começa quando você pedir.`}
                 items={attention.map((item) => `${item.name}: ${READY_STATE_LABELS[item.state].toLowerCase()}`)}
                 confirmLabel="Abrir a mesa"
                 onConfirm={openTable}

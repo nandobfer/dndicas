@@ -41,12 +41,12 @@ export function usePlaceEstimate(campaignId: string, scenes: readonly string[]) 
     })
 }
 
-/** Cenas privadas que usam a mesma imagem do mapa. */
+/** Cenas que usam a mesma imagem do mapa. */
 export function useScenesUsing(campaignId: string, mapId: string, versionId: string) {
     const { userId } = useAuth()
     return useQuery({
         queryKey: [...campaignScenePrepKey(userId, campaignId), "using", mapId, versionId],
-        queryFn: async ({ signal }) => unwrapApi((await api.get<ApiResponse<{ id: string; name: string }[]>>(`${pathOf(campaignId)}/maps/${mapId}/scenes`, { params: { version: versionId }, signal })).data),
+        queryFn: async ({ signal }) => unwrapApi((await api.get<ApiResponse<{ id: string; name: string; onTable: boolean }[]>>(`${pathOf(campaignId)}/maps/${mapId}/scenes`, { params: { version: versionId }, signal })).data),
         retry: false,
     })
 }
@@ -89,7 +89,7 @@ export function usePlaceActions(campaignId: string) {
         retry: (id: string, revision: number) => send({ path: `${id}/retry`, revision }),
         cancel: (id: string, revision: number) => send({ path: `${id}/cancel`, revision }),
         review: (id: string, revision: number, input: ReviewInput) => send({ path: `${id}/review`, body: input, revision }),
-        link: (id: string, revision: number, input: LinkInput) => send({ path: `${id}/link`, body: input, revision }, ["SCENE_LINKED"]),
+        link: (id: string, revision: number, input: LinkInput) => send({ path: `${id}/link`, body: input, revision }, ["SCENE_LINKED", "MASTER_ONLY"]),
         expose: (input: ExposureInput) => send<ExposureDto>({ path: "exposure", body: input }),
         correct: (mapId: string, operation: string, input: CorrectInput) => send<CorrectionDto>({ path: `maps/${mapId}/correct`, body: input, operation }),
     }

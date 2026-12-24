@@ -55,13 +55,16 @@ export function useCampaignTokens(
     publication: number,
     paused: boolean,
     saved?: (from: number, to: number) => void,
+    /** Versão da mesa quando o editor de Cenas está com uma cena que está na mesa: a leitura continua sendo a dele, e o que ele salva vale na hora. */
+    live?: number,
 ) {
     const section = draft ? `scenes/${sceneId}` : "table",
         url = `/campaigns/${c.id}/${section}/tokens`,
+        onTable = !draft || live !== undefined,
         client = useQueryClient(),
         user = c.me.userId,
         id = c.id
-    const key = ["campaigns", user, id, "tokens", section, sceneId, publication]
+    const key = ["campaigns", user, id, "tokens", section, sceneId, publication, ...(draft && onTable ? ["live"] : [])]
     const connected = useRoom(),
         room = draft ? null : connected,
         [, changed] = useReducer((n) => n + 1, 0)
@@ -120,11 +123,11 @@ export function useCampaignTokens(
             }
             const result = unwrapApi(
                 (
-                    await api.post<ApiResponse<{ synced: boolean; sceneRevision?: number }>>(url + "/commands", cmd, {
+                    await api.post<ApiResponse<{ synced: boolean; sceneRevision?: number }>>(`/campaigns/${c.id}/${onTable ? "table" : section}/tokens/commands`, cmd, {
                         headers: {
                             "X-Operation": randomId(),
-                            "If-Match": version,
-                            ...(!draft ? { "X-Access-Version": c.accessVersion, "X-Scene": sceneId } : {}),
+                            "If-Match": live ?? version,
+                            ...(onTable ? { "X-Access-Version": c.accessVersion, "X-Scene": sceneId } : {}),
                         },
                     })
                 ).data,
@@ -154,7 +157,7 @@ export function useCampaignTokens(
                 )
             }
             if (!draft) await client.invalidateQueries({ queryKey: ["campaigns", user, id, "drawings", "table"] })
-            await client.invalidateQueries({ queryKey: key })
+            await client.invalidateQueries({ queryKey: draft && onTable ? ["campaigns", user, id, "tokens"] : key })
             if (draft) await client.invalidateQueries({ queryKey: ["campaigns", user, id, "scenes"] })
         },
     })
@@ -171,7 +174,7 @@ export function useCampaignTokens(
         error: query.isError,
         commit: (cmd: Command, destination?: Board["items"][number]["position"]) => {
             if (blocked) return
-            if (!draft && (cmd.action === "undo" || cmd.action === "redo")) cmd = { ...cmd, stamp: data?.barriers?.stamp }
+            if (onTable && (cmd.action === "undo" || cmd.action === "redo")) cmd = { ...cmd, stamp: data?.barriers?.stamp }
             if (queue && (cmd.action === "move" || isTransformEdit(cmd))) queue.push(cmd, destination, projected)
             else if (!queue?.entries.length) mutation.mutate(cmd)
         },
