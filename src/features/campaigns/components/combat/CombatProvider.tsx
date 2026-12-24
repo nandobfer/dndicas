@@ -151,14 +151,15 @@ export function CombatProvider({ campaign, children }: { campaign: Campaign; chi
                 expand(true)
                 run()
             }
-            if (a.edit) items.push({ label: "Ajustar PV", run: edit }, { label: "Condições e concentração", run: edit })
+            const combat: Action[] = a.edit ? [{ label: "Ajustar PV", run: edit }, { label: "Condições e concentração", run: edit }] : []
             if (owner && view?.status !== "ended")
-                items.push({
+                combat.push({
                     label: a.initiative === undefined ? "Adicionar ao combate" : "Remover do combate",
                     run: () => {
                         void send({ action: a.initiative === undefined ? "add" : "remove", key: a.key! })
                     },
                 })
+            if (combat.length) items.push({ label: "Combate", children: combat })
         }
         return items
     }

@@ -75,6 +75,12 @@ vi.mock("@/features/campaigns/components/maps/MapViewport", () => ({
         return <canvas aria-label={map.image} data-cell={map.grid.size} />
     },
 }))
+/** O canvas do controle entra na tela ao lado do mapa: é nele que o botão direito abre o menu. */
+function mapCanvas(label: string) {
+    const canvas = elements.at(-1)!
+    screen.getByLabelText(label).after(canvas)
+    return canvas
+}
 const board = (version: number) => ({ data: { version, revision: version, items: [], conflicts: [] } })
 it.each(["sem arraste", "novo arraste", "cancelar", "porta aberta"])("troca quadro, arraste, luz e revelados juntos no Canvas: %s", async (scenario) => {
     const client = new QueryClient()
@@ -485,9 +491,11 @@ it("preserva o campo local ao sincronizar a grade e oculta o portal ao minimizar
     fireEvent.click(screen.getByText(/Restaurar · Preparando/))
     expect(screen.getByText("Decoração").closest("[hidden]")).toBeNull()
     fireEvent.click(screen.getByText("Lobo"))
-    // Sem botão flutuante no token: as propriedades abrem pelo botão direito.
+    // Sem botão flutuante no token: as propriedades abrem pelo menu do botão direito.
     expect(screen.queryByRole("button", { name: /^(Propriedades|Enquadrar)$/ })).toBeNull()
-    fireEvent.contextMenu(screen.getByLabelText("/novo"))
+    fireEvent.contextMenu(mapCanvas("/novo"))
+    fireEvent.click(await screen.findByRole("menuitem", { name: "Propriedades" }))
+    await screen.findByRole("slider")
     for (let n = 0; n < 2; n++) fireEvent.keyDown(screen.getByRole("slider"), { key: "PageUp" })
     fireEvent.change(screen.getByDisplayValue("Lobo"), { target: { value: "Lobo cinza" } })
     fireEvent.click(screen.getByText("Preparando: Local").closest("[data-glass-window]")!.querySelector("button:has(.lucide-minus)")!)
@@ -520,7 +528,8 @@ it("remove o token da preparação sem confirmação e fecha as propriedades", a
     await waitFor(() => expect(screen.getByLabelText("Camadas")).toBeEnabled())
     fireEvent.click(screen.getByLabelText("Camadas"))
     fireEvent.click(screen.getByText("Lobo"))
-    fireEvent.contextMenu(screen.getByLabelText("/map"))
+    fireEvent.contextMenu(mapCanvas("/map"))
+    fireEvent.click(await screen.findByRole("menuitem", { name: "Propriedades" }))
     fireEvent.click(await screen.findByRole("button", { name: "Remover" }))
     expect(screen.queryByRole("alertdialog")).toBeNull()
     await waitFor(() => expect(post).toHaveBeenCalledOnce())

@@ -54,6 +54,10 @@ export function pendingBoard(board: Board | undefined, cmd?: Command, destinatio
             items: board.items.map((t) => (t.id === ref.id && t.revision === ref.revision ? { ...t, ...cmd.patch } : t)),
         }
     }
+    if (board && cmd?.action === "visibility") {
+        const changing = (t: View) => cmd.targets.some((ref) => ref.id === t.id && ref.revision === t.revision)
+        return { ...board, items: board.items.map((t) => (t.hidden !== cmd.hidden && changing(t) ? { ...t, hidden: cmd.hidden } : t)) }
+    }
     if (!board || cmd?.action !== "move") return board
     if (cmd.stamp !== undefined && (cmd.stamp !== board.barriers?.stamp || (!!cmd.stamp && !board.barriers.graph && !destination))) return board
     const group = cmd.targets.map((ref) => board.items.find((t) => t.id === ref.id && t.revision === ref.revision && t.canMove))

@@ -29,6 +29,8 @@ export type Actions = {
     editor?: Editor
     items: View[]
     selected: View[]
+    /** Tokens da ação em foco no menu de contexto. */
+    affected?: string[]
     grid: Grid
     owner: boolean
     blocked: boolean
