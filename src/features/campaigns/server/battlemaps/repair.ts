@@ -1,6 +1,6 @@
 import { isDeepStrictEqual as same } from "node:util"
 import { isFree } from "../../battlemaps/plan-v2"
-import { describeProblem, PlanError, ruleOf, type Problem } from "../../battlemaps/problems"
+import { ACCESS_KINDS, describeProblem, PlanError, ruleOf, type Problem } from "../../battlemaps/problems"
 import type { Draft } from "../../battlemaps/schema"
 import { STAGE_TIMEOUT } from "../../battlemaps/stages"
 import { planPrompt } from "./prompts"
@@ -72,7 +72,7 @@ function sameOpening(a: unknown, b: unknown) {
  * Acessos não têm nome, e a posição na lista muda quando a resposta omite um. Um acesso que o erro não apontou só corresponde ao mesmo vão;
  * perto não basta, ou outra porta secreta tomaria o lugar da que foi omitida. Com mais de um candidato, nenhum serve.
  */
-function pairAccesses(before: unknown[], after: unknown[], asked: ReadonlySet<number>) {
+function pairAccesses(before: unknown[], after: unknown[], asked: ReadonlySet<number>, proven: ReadonlySet<number>) {
     const free = new Set(after.keys()),
         found = new Map<number, number>()
     const take = (test: (a: unknown, b: unknown, i: number, j: number) => boolean) =>
@@ -85,9 +85,32 @@ function pairAccesses(before: unknown[], after: unknown[], asked: ReadonlySet<nu
     const open = before.flatMap((a, i) => (found.has(i) ? [] : [...free].filter((j) => sameOpening(a, after[j])).map((j) => ({ i, j }))))
     for (const { i, j } of open) if (!asked.has(i) && open.every((row) => (row.i === i) === (row.j === j)) && free.delete(j)) found.set(i, j)
     take((a, b, i) => asked.has(i) && twin(a, b))
-    take((_a, _b, i, j) => asked.has(i) && i === j && before.length === after.length)
-    take((a, b, i) => asked.has(i) && near(boxOf(a), boxOf(b)))
+    // A IA não foi avisada do erro de um comprovado: um de outro tipo é outro acesso, a não ser que o tipo é que esteja errado.
+    const may = (a: unknown, b: unknown, i: number) => asked.has(i) && (!proven.has(i) || !isItem(a) || !ACCESS_KINDS.some((kind) => kind === a.kind) || (isItem(b) && a.kind === b.kind))
+    take((a, b, i, j) => may(a, b, i) && i === j && before.length === after.length)
+    take((a, b, i) => may(a, b, i) && near(boxOf(a), boxOf(b)))
     return { found, extra: [...free].map((j) => after[j]) }
+}
+/**
+ * Acessos, por índice na candidata, que já estavam errados nela: um erro anterior (o formato de outra lista, por exemplo) escondia o deles.
+ * O formato e a posição fora do mapa dependem só do acesso. Os outros motivos só provam isso com tudo o que os decide igual ao da
+ * candidata; senão, foi a mescla que tirou a parede dele.
+ */
+function alreadyWrong(found: readonly Problem[], candidate: Item, plan: Item, origins: readonly (number | null)[]) {
+    const [was, now] = [candidate.accesses, plan.accesses]
+    if (!Array.isArray(was) || !Array.isArray(now)) return []
+    const kept = (list: List, only: (row: unknown) => boolean = () => true) => {
+        const [a, b] = [candidate[list] ?? [], plan[list] ?? []]
+        return Array.isArray(a) && Array.isArray(b) && same(a.filter(only), b.filter(only))
+    }
+    const ground = (["floors", "solids", "paths"] as const).every((list) => kept(list)) && kept("features", (row) => linked("features", row)),
+        all = ground && kept("barriers") && kept("accesses")
+    return found.flatMap(({ phase, path, reason }) => {
+        const index = /^accesses\[(\d+)\]/.exec(path)?.[1],
+            i = index === undefined ? null : origins[+index]
+        if (i === null || i === undefined || !same(was[i], now[+index!])) return []
+        return phase === "format" || reason === "range" || (reason === "access" || reason === "outside" ? ground : all) ? [i] : []
+    })
 }
 /** Até onde a correção pode ir: só os elementos apontados; com acréscimos para ligar; com os vizinhos deles, menos os acessos. */
 const REACHES = ["pointed", "added", "linked"] as const
@@ -130,9 +153,11 @@ export async function amend<T>(candidate: unknown, answer: unknown, problems: re
     release(problems)
     /**
      * Só o erro original permite tirar ou trocar um acesso. Um reprovado durante a mescla fica como estava, e a planta não vale: a parede
-     * dele pode ter sumido, e nada comprova que outro vão por perto liga os mesmos espaços.
+     * dele pode ter sumido, e nada comprova que outro vão por perto liga os mesmos espaços. A exceção é o que comprovadamente já estava
+     * errado na candidata (`proven`): esse pode ser corrigido, mas não sai.
      */
-    const asked = new Set(pointed.get("accesses"))
+    const asked = new Set(pointed.get("accesses")),
+        proven = new Set<number>()
     const merge = (reach: (typeof REACHES)[number]) => {
         const boxes = LISTS.flatMap((list) => [...pointed.get(list)!].map((i) => boxOf(rows(candidate, list)[i]))),
             origins = new Map<List, (number | null)[]>()
@@ -146,14 +171,14 @@ export async function amend<T>(candidate: unknown, answer: unknown, problems: re
                     return [list, Array.isArray(candidate[list]) ? candidate[list] : (answer[list] ?? candidate[list])]
                 }
                 if (whole.has(list) && !keeping) return [list, (origins.set(list, after.map(() => null)), after)]
-                const { found, extra } = list === "accesses" ? pairAccesses(before, after, asked) : pair(before, after),
+                const { found, extra } = list === "accesses" ? pairAccesses(before, after, asked, proven) : pair(before, after),
                     result: unknown[] = [],
                     from: (number | null)[] = []
                 before.forEach((row, i) => {
                     const own = list === "accesses" ? asked : pointed.get(list)!,
                         free = own.has(i) || (reach === "linked" && linked(list, row) && boxes.some((box) => near(box, boxOf(row))))
                     // Com a lista inteira apontada, um acesso só muda para o mesmo vão: omitido pela resposta, fica como estava.
-                    const next = !free && !keeping ? row : found.has(i) ? after[found.get(i)!] : keeping ? row : extra.shift()
+                    const next = !free && !keeping ? row : found.has(i) ? after[found.get(i)!] : keeping || (list === "accesses" && proven.has(i)) ? row : extra.shift()
                     if (next === undefined) return
                     result.push(next)
                     from.push(i)
@@ -178,6 +203,7 @@ export async function amend<T>(candidate: unknown, answer: unknown, problems: re
             } catch (error) {
                 if (!(error instanceof PlanError)) throw error
                 again = release(error.problems, origins)
+                for (const i of alreadyWrong(error.problems, candidate, plan, origins.get("accesses")!)) if (!asked.has(i)) again = !!(asked.add(i) && proven.add(i))
             }
         }
     // Reprovada por si só, vale o erro dela. Aprovada, só passou por mexer no que estava certo.

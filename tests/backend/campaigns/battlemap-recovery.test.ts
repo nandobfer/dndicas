@@ -290,6 +290,41 @@ describe("a correção não troca o que estava certo", () => {
         })
         expect(plan.accesses).toEqual(accesses)
     })
+    describe("um acesso que já estava errado, escondido por um erro de formato em outra lista", () => {
+        const cave = { floors: [{ shape: "rect", name: "Gruta", natural: true, x: 0, y: 2, w: 10, h: 8 }], accesses: [{ kind: "stairs", x: 7, y: 6 }, { kind: "mouth", x: 0, y: 6, width: 2 }] },
+            at = (x: number, y: number) => ({ ...cave, accesses: [cave.accesses[0]!, { ...cave.accesses[1]!, x, y }] })
+        it.each([
+            ["fora do mapa", at(-0.6, 6)],
+            ["longe de qualquer parede", at(4, 6)],
+            ["com um tipo que não existe, além do limite de erros listados", { ...cave, accesses: [cave.accesses[0]!, { kind: "portal", x: 0, y: 6, width: 2 }], solids: [1, 2, 3, 4, 5] }],
+        ])("%s: a correção vale", async (_name, first) => {
+            replies({ ...first, barriers: "nenhuma" }, { ...cave, solids: [], barriers: [] })
+            const d = await generate(await start(), "plan", { repair: true })
+            expect(d.failure).toBeUndefined()
+            expect(d.current.plan).toMatchObject(cave)
+            expect(m.generate).toHaveBeenCalledTimes(2)
+        })
+        it.each([
+            ["omitido", [cave.accesses[0]!]],
+            ["trocado por outro tipo", [cave.accesses[0]!, { kind: "secret", x: 0, y: 6, width: 2 }]],
+        ])("%s pela resposta, a correção é recusada", async (_name, accesses) => {
+            replies({ ...at(-0.6, 6), barriers: "nenhuma" }, { ...cave, accesses, barriers: [] })
+            const d = await generate(await start(), "plan", { repair: true })
+            expect(d.failure).toMatchObject({ stage: "plan", code: "invalid", repaired: true })
+        })
+        it("se é o piso corrigido que tira a parede dele, continua protegido", async () => {
+            const [b, c] = [{ shape: "rect", name: "B", x: 6, y: 7.3, w: 5, h: 5 }, { shape: "rect", name: "C", x: 6, y: 2, w: 5, h: 5.3 }],
+                a = { shape: "rect", name: "A", x: 1, y: 6.5, w: 5, h: 3 },
+                secret = { kind: "secret", x: 6, y: 5, width: 1 },
+                others = [{ kind: "door", x: 6, y: 8.4, width: 1 }, { kind: "door", x: 9.5, y: 7.3, width: 1 }, { kind: "stairs", x: 3, y: 8 }],
+                answer = { floors: [a, b, c], accesses: [{ ...secret, x: 7.2, y: 7.3 }, ...others] }
+            replies({ floors: [{ ...a, y: 2, h: "alta" }, b, c], accesses: [secret, ...others] }, answer)
+            const d = await generate(await start(), "plan", { repair: true })
+            expect(d.failure).toMatchObject({ stage: "plan", code: "invalid", repaired: true })
+            replies(answer)
+            expect((await generate(d, "plan")).failure).toBeUndefined()
+        })
+    })
     it("sem índice apontado, um acesso omitido também fica", async () => {
         const row = { floors: [], accesses: [{ kind: "secret", x: 2, y: 2 }, { kind: "door", x: 3, y: 2 }] },
             seen: unknown[] = []
