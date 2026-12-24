@@ -12,6 +12,7 @@ export const CAMPAIGN_EVENTS = {
     plan: 'campaigns.plan.changed',
     materials: 'campaigns.materials.changed',
     structure: 'campaigns.structure.changed',
+    history: 'campaigns.history.changed',
     chapters: 'campaigns.chapters.changed',
     sessionPrep: 'campaigns.session-prep.changed',
     /** Elenco da sessão: fichas, retratos e andamento, só do mestre. */

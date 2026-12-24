@@ -79,13 +79,14 @@ const applied = (content: PlanContent, commands: PlanCommand[]) => {
  * Edição dentro de uma transação do mestre já aberta: guarda a versão de antes, confere as referências e grava. `operation` com o mesmo valor
  * da última gravação não guarda outra cópia: uma revisão inteira gasta uma versão, e não uma por item.
  */
-export async function editPlanIn(viewer: Pick<JournalViewer, "campaignId" | "userId">, doc: CampaignPlanDoc, commands: PlanCommand[], operation: string, session: ClientSession): Promise<number> {
+export async function editPlanIn(viewer: Pick<JournalViewer, "campaignId" | "userId">, doc: CampaignPlanDoc, commands: PlanCommand[], operation: string, session: ClientSession, copy: "auto" | "import" = "auto"): Promise<number> {
     const before = contentOf(doc)
     const after = applied(before, commands)
     await checkReferences(viewer.campaignId, before, after, session)
     let { lastVersion, originalVersion } = doc
     if (originalVersion === null && commands.some(marks)) originalVersion = lastVersion = await snapshot(viewer, lastVersion + 1, "original", before, session)
-    else if (doc.lastOperation !== operation) lastVersion = await snapshot(viewer, lastVersion + 1, "auto", before, session)
+    // A de antes da reconstrução (DND-145) não sai na limpeza das automáticas.
+    else if (copy === "import" || doc.lastOperation !== operation) lastVersion = await snapshot(viewer, lastVersion + 1, copy, before, session)
     await storePlan(viewer, doc, after, { operation, lastVersion, originalVersion, joined: joinsOf(commands) }, session)
     return doc.revision + 1
 }

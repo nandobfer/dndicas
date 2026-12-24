@@ -1,6 +1,7 @@
 import type { ClientSession } from "mongoose"
 import { SINGLE_FIELDS, type SingleField } from "../../analysis/contribution"
 import { items, type ItemDoc } from "../../models/session-analysis"
+import { historyTimeline } from "../history/order"
 import { sourceHeads, type AnalysisSource } from "./source"
 
 /**
@@ -30,5 +31,7 @@ export async function laterThan({ id, campaignId, startedAt }: Pick<AnalysisSour
         for (const field of SINGLE_FIELDS) if (applied.made[field]) held.add(field)
         later.fields.set(applied.entryId, held)
     }
+    // O que foi importado do histórico (DND-145) de sessões posteriores também já está na cronologia.
+    for (const row of await historyTimeline(campaignId, session)) if (row.at > startedAt) later.timeline.push(row.entryId)
     return later
 }

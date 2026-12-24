@@ -5,6 +5,7 @@ import type { JournalEntryKind } from "../../journal/constants"
 import { journalEntryInputSchema, type JournalEntryInput } from "../../journal/schema"
 import { sourceOf } from "../../journal/sources"
 import { JournalEntries, type JournalEntryDoc, type JournalSource } from "../../models/journal"
+import { historyItems } from "../../models/history"
 import { items, type Applied, type Evidence, type ItemDoc } from "../../models/session-analysis"
 import { createEntryIn, entryCreated, entryUpdated, updateEntryIn } from "../journal/entries"
 import { subjectRef } from "../journal/subjects"
@@ -34,7 +35,7 @@ export const fieldsOf = ({ kind, draft, happened }: Pick<JournalEntryDoc, "kind"
     happened: happened ?? false,
 })
 
-const parsed = (input: Record<string, unknown>): JournalEntryInput => {
+export const parsed = (input: Record<string, unknown>): JournalEntryInput => {
     const result = journalEntryInputSchema.safeParse(input)
     if (!result.success) throw new DomainError(400, result.error.issues[0]?.message ?? "Proposta inválida.")
     return result.data
@@ -48,10 +49,10 @@ function reviewOf(before: JournalEntryDoc, input: JournalEntryInput): JournalEnt
 }
 
 /**
- * Grava os campos numa entrada que já existe, sem mexer em quem a vê, e a época da sessão junto. `release`: o mestre comparou esta
+ * Grava os campos numa entrada que já existe, sem mexer em quem a vê, e a época da sessão junto (`null`: não há uma, DND-145). `release`: o mestre comparou esta
  * entrada e foi avisado de que os jogadores passam a ler o texto de agora, inclusive o que estava pendente.
  */
-export async function saveFields(viewer: JournalViewer, session: ClientSession, before: JournalEntryDoc, fields: EntryFields, epoch: Epoch, { release = false } = {}): Promise<Done> {
+export async function saveFields(viewer: JournalViewer, session: ClientSession, before: JournalEntryDoc, fields: EntryFields, epoch: Epoch | null, { release = false } = {}): Promise<Done> {
     const { draft, visibility } = before
     const input = parsed({
         ...fields,
@@ -64,7 +65,8 @@ export async function saveFields(viewer: JournalViewer, session: ClientSession, 
     const change = await updateEntryIn(viewer, session, id, before.revision, input, { byReview: true, ...(release ? {} : { review: reviewOf(before, input) }) })
     // A entrada que nasceu de um item e em que só a revisão mexeu continua sendo dele, e sai com ele.
     await items().updateMany({ campaignId: viewer.campaignId, "applied.entryId": id, "applied.created": true, "applied.revision": before.revision }, { $set: { "applied.revision": before.revision + 1 } }, { session })
-    await recordEpoch(viewer.campaignId, id, before, epoch, session)
+    await historyItems().updateMany({ campaignId: viewer.campaignId, "applied.entry.id": id, "applied.entry.created": true, "applied.entry.revision": before.revision }, { $set: { "applied.entry.revision": before.revision + 1 } }, { session })
+    if (epoch) await recordEpoch(viewer.campaignId, id, before, epoch, session)
     return () => entryUpdated(viewer, id, change)
 }
 

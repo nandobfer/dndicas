@@ -48,6 +48,23 @@ export async function setStateField(viewer: Pick<JournalViewer, "campaignId" | "
     else await JournalStates.updateOne({ campaignId, revision: doc.revision }, { $set: change, $inc: { revision: 1 } }, { session })
     return now
 }
+/** Muda só o rascunho do mestre (DND-145): o grupo continua lendo a situação que já lia. Devolve o que havia antes. */
+export async function setStateDraft(viewer: Pick<JournalViewer, "campaignId" | "userId">, session: ClientSession, next: (now: JournalStateFields) => Partial<JournalStateFields>): Promise<JournalStateFields> {
+    const { campaignId, userId } = viewer
+    const doc = await JournalStates.findOne({ campaignId }).session(session).lean<JournalStateDoc>()
+    const now = fields(doc?.draft)
+    const draft = { ...now, ...next(now) }
+    const published = fields(doc?.publication)
+    const change = { draft, dirty: KEYS.some((key) => draft[key] !== published[key]), updatedBy: userId }
+    if (!doc) await JournalStates.create([{ campaignId, ...change, publication: null, revision: 1 }], { session })
+    else await JournalStates.updateOne({ campaignId, revision: doc.revision }, { $set: change, $inc: { revision: 1 } }, { session })
+    return now
+}
+export async function stateDrafted(viewer: JournalViewer) {
+    await recordAudit({ userId: viewer.userId, entidade: "EstadoDiarioCampanha", entidadeId: viewer.campaignId, acao: "ATUALIZAR", depois: { action: "editar" } })
+    await notifyJournal(viewer.campaignId, viewer.ownerId, { kind: "owner" })
+}
+
 /** Auditoria e aviso, depois do commit. */
 export async function stateChanged(viewer: JournalViewer) {
     await recordAudit({ userId: viewer.userId, entidade: "EstadoDiarioCampanha", entidadeId: viewer.campaignId, acao: "PUBLICAR", depois: { action: "publicar" } })

@@ -31,9 +31,9 @@ export const SESSION_SIZES = ["short", "medium", "long"] as const
 export type SessionSize = (typeof SESSION_SIZES)[number]
 export const SESSION_SIZE_LABELS: Record<SessionSize, string> = { short: "Curta", medium: "Média", long: "Longa" }
 
-export const PLAN_VERSION_KINDS = ["original", "manual", "auto", "restore"] as const
+export const PLAN_VERSION_KINDS = ["original", "manual", "auto", "restore", "import"] as const
 export type PlanVersionKind = (typeof PLAN_VERSION_KINDS)[number]
-export const PLAN_VERSION_LABELS: Record<PlanVersionKind, string> = { original: "Plano original", manual: "Versão salva", auto: "Cópia automática", restore: "Antes de restaurar" }
+export const PLAN_VERSION_LABELS: Record<PlanVersionKind, string> = { original: "Plano original", manual: "Versão salva", auto: "Cópia automática", restore: "Antes de restaurar", import: "Antes da reconstrução" }
 
 export const PLAN_LIMITS = {
     nodes: 600,
