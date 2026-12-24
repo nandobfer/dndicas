@@ -38,8 +38,9 @@ planejado por conta própria.
   veio dela aparece sem título, texto nem citação (aviso `hidden`) e não pode ser aprovado nem editado (`SOURCE_HIDDEN`) até uma nova leitura das fontes,
   que esquece o que só ela contava. O que já foi aprovado fica, sem a citação.
   - Cada item guarda em `machine.notes` as notas de onde saiu, **mesmo quando a citação não foi encontrada nelas**. Só o servidor usa: não vai no DTO.
+    Numa sessão, conta também a nota que só disse a data.
   - Se outra fonte ainda conta o item, sai o texto que o mestre escreveu em cima da nota e ficam as outras escolhas dele: sessão, quem participa, item do
-    plano, tipo, data e ordem.
+    plano, tipo, data e ordem. Da data fica só a parte entendida (`bareWhen`), sem o texto que ele tenha escrito em volta.
 - Fonte que sumiu ou deixou de ser acessível fica de fora e é contada (`missing`); página não lida aparece em `gaps`.
 
 ## Regras puras (`history/`)
@@ -62,7 +63,7 @@ A citação é conferida no texto da fonte. Uma data só vale se estiver escrita
 
 | Item | Nova rodada |
 |---|---|
-| Aberto | Acompanha a proposta nova; o que o mestre escreveu ou escolheu fica por cima. Se a sessão que ele escolheu saiu da proposta, volta o aviso `session` |
+| Aberto | Acompanha a proposta nova; o que o mestre escreveu ou escolheu fica por cima. Se a sessão que ele escolheu saiu da proposta, fica o aviso `lost-session` e ele só é aprovado depois de nova escolha, mesmo que as fontes sugiram outra |
 | Aberto que saiu das fontes | Some, a menos que o mestre tenha mexido nele (aviso `gone`) |
 | Aprovado | Ganha `update` só se cita outro trecho. A mesma fonte com outras palavras não é novidade |
 | Rejeitado, ponto atual aprovado | Não muda |

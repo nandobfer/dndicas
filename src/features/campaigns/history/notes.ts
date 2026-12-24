@@ -1,3 +1,4 @@
+import { bareWhen } from "./chronology"
 import { EMPTY_CONTENT, type HistoryContent, type HistoryItem, type HistorySide, type HistorySource } from "./types"
 
 /**
@@ -40,11 +41,12 @@ export function veilNotes(item: HistoryItem, items: readonly HistoryItem[], gone
     return { ...next, edit: null, options: [], machine: { ...EMPTY_CONTENT, title: HIDDEN_TITLE, order, play, session, node, entity, when: item.kind === "session" ? { precision: "unknown", text: "" } : null, sides: sides && [blank(0), blank(1)] } }
 }
 
-/** Escolhas do mestre que não repetem o que a nota dizia: continuam valendo se outra fonte ainda contar o item. */
+/** Escolhas do mestre que não repetem o que a nota dizia: continuam valendo se outra fonte ainda contar o item. Da data fica só ela, sem o texto em volta. */
 const DECISIONS: readonly (keyof HistoryContent)[] = ["session", "involved", "node", "entity", "when", "at", "order"]
 function decisionsOf(edit: HistoryItem["edit"]): HistoryItem["edit"] {
-    const kept = Object.entries(edit ?? {}).filter(([key]) => DECISIONS.includes(key as keyof HistoryContent))
-    return kept.length ? Object.fromEntries(kept) : null
+    const kept: Partial<HistoryContent> = Object.fromEntries(Object.entries(edit ?? {}).filter(([key]) => DECISIONS.includes(key as keyof HistoryContent)))
+    if (kept.when) kept.when = bareWhen(kept.when)
+    return Object.keys(kept).length ? kept : null
 }
 
 /** Antes de uma rodada nova: sai o que foi escrito ou respondido em cima da nota, e ficam as outras escolhas do mestre. `lost`: o que só fica se as outras fontes ainda o contarem. */

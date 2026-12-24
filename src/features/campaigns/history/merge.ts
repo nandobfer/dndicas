@@ -52,14 +52,14 @@ const remap = (content: HistoryContent, idOf: (key: string) => string | null): H
     ],
 })
 
-/** A sessão que o mestre escolheu saiu da proposta: volta a valer a das fontes, com o aviso para ele conferir. */
+/** A sessão que o mestre escolheu saiu da proposta: a das fontes é só sugestão, e o item espera ele escolher de novo. */
 function cleanEdit({ edit, alerts }: HistoryItem, alive: (id: string) => boolean): Partial<HistoryItem> {
     if (!edit) return {}
     const { session, ...rest } = edit
     const lost = Boolean(session && !alive(session))
     if (!lost && (edit.involved ?? []).every(alive)) return {}
     const next = { ...(lost ? rest : edit), ...(edit.involved ? { involved: edit.involved.filter(alive) } : {}) }
-    return { edit: Object.keys(next).length ? next : null, ...(lost && !alerts.includes("session") ? { alerts: [...alerts, "session"] } : {}) }
+    return { edit: Object.keys(next).length ? next : null, ...(lost && !alerts.includes("lost-session") ? { alerts: [...alerts, "lost-session"] } : {}) }
 }
 
 export interface Merged {
@@ -94,7 +94,9 @@ export function mergeHistory(stored: readonly HistoryItem[], drafts: readonly Hi
             return fresh ? { ...item, update: { machine: settled, sources: draft.sources }, revision: item.revision + 1 } : item
         }
         // Continua aberto: a proposta é a nova, e o que o mestre escreveu ou escolheu fica por cima.
-        return { ...item, ...proposal, status: draft.known ? "known" : item.status === "known" ? "pending" : item.status, target: item.chosen ? item.target : draft.target && targetOf(draft.target), revision: item.revision + 1 }
+        // A escolha que se perdeu numa rodada anterior continua pedida até ele responder.
+        const alerts = item.alerts.includes("lost-session") && item.edit?.session === undefined ? [...draft.alerts, "lost-session" as const] : draft.alerts
+        return { ...item, ...proposal, alerts, status: draft.known ? "known" : item.status === "known" ? "pending" : item.status, target: item.chosen ? item.target : draft.target && targetOf(draft.target), revision: item.revision + 1 }
     })
     const removed: string[] = []
     const kept = stored.flatMap((item): HistoryItem[] => {

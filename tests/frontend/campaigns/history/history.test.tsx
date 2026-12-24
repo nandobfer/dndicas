@@ -352,6 +352,22 @@ describe("o que não pode ser aprovado agora", () => {
         expect(box.getByRole("combobox", { name: "Sessão em que aconteceu" }).textContent).toContain("Escolha")
     })
 
+    it("se a sessão escolhida saiu da proposta, a das fontes é só sugestão, e escolhê-la conta como resposta", async () => {
+        patch(FALL, { alerts: ["lost-session"] })
+        show(`area=historico&proposta=${FALL}`)
+        const box = await panel()
+        expect((box.getByRole("button", { name: "Aprovar" }) as HTMLButtonElement).disabled).toBe(true)
+        expect(box.getByText(/A sessão que você tinha escolhido saiu da proposta/)).toBeTruthy()
+        expect(box.getByText(/Falta escolher\. Sugestão:/)).toBeTruthy()
+        click(box, "Editar")
+        const field = box.getByRole("combobox", { name: "Sessão em que aconteceu" })
+        expect(field.textContent).toContain("Escolha")
+        fireEvent.click(field)
+        fireEvent.click(await screen.findByRole("option", { name: /A chegada/ }))
+        click(box, "Salvar")
+        await waitFor(() => expect(sent("commands")[0]!.body).toMatchObject({ type: "edit", changes: { session: NIGHT } }))
+    })
+
     it("o que veio de uma nota indisponível diz o motivo e só pode ser rejeitado", async () => {
         patch(FALL, { alerts: ["hidden"], sources: [], machine: { ...EMPTY_CONTENT, title: "Nota indisponível" } })
         show(`area=historico&proposta=${FALL}`)

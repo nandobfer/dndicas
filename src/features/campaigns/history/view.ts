@@ -22,9 +22,12 @@ export function lostTo<T extends Item>(item: Pick<Item, "id">, items: readonly T
 }
 export const LOST = "Você respondeu que o outro lado desta contradição é que vale. Mude a resposta antes de trazer este de volta."
 /** A sessão que o mestre escolheu responde o aviso sobre ela. */
-export const alertsOf = ({ alerts, edit }: Pick<Item, "alerts" | "edit">): HistoryAlert[] => alerts.filter((alert) => alert !== "session" || edit?.session === undefined)
-/** Os trechos citados são de sessões diferentes: o mestre escolhe uma, ou diz que fica sem sessão. */
-export const needsSession = (item: Pick<Item, "kind" | "machine" | "alerts" | "edit">) => item.kind === "event" && item.machine.session === null && alertsOf(item).includes("session")
+export const alertsOf = ({ alerts, edit }: Pick<Item, "alerts" | "edit">): HistoryAlert[] => alerts.filter((alert) => (alert !== "session" && alert !== "lost-session") || edit?.session === undefined)
+/** Os trechos citados são de sessões diferentes, ou a que o mestre escolheu saiu da proposta: ele escolhe uma, ou diz que fica sem sessão. */
+export const needsSession = (item: Pick<Item, "kind" | "machine" | "alerts" | "edit">) => {
+    const alerts = alertsOf(item)
+    return item.kind === "event" && (alerts.includes("lost-session") || (item.machine.session === null && alerts.includes("session")))
+}
 export const mustBeUncertain = (item: Pick<Item, "id">, items: readonly Item[]) => conflictsOf(item, items).some((row) => row.choice === "unsure")
 
 /** Pede uma resposta do mestre antes de entrar: é o que a aba "Decisões" mostra. */
@@ -52,7 +55,7 @@ export function withNeeded(ids: readonly string[], items: readonly Item[]): stri
         if (!asked && (isUndecided(item) || (item.kind === "entity" && item.certainty === "unknown"))) return
         const { session, involved } = effective(item)
         const pointed = targetItem(item.target)
-        for (const before of [...(session ? [session] : []), ...involved, ...(pointed ? [pointed] : [])]) add(before, false)
+        for (const before of [...(session && !needsSession(item) ? [session] : []), ...involved, ...(pointed ? [pointed] : [])]) add(before, false)
         all.add(id)
     }
     for (const id of ids) add(id, true)

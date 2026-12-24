@@ -1,10 +1,10 @@
 import { describe, expect, it } from "vitest"
-import { placeSessions, readDate } from "@/features/campaigns/history/chronology"
+import { bareWhen, placeSessions, readDate } from "@/features/campaigns/history/chronology"
 import { settleIdentities, type Named } from "@/features/campaigns/history/identity"
 import { mergeHistory } from "@/features/campaigns/history/merge"
 import { forgetNotes, veilNotes } from "@/features/campaigns/history/notes"
 import { EMPTY_CONTENT, type HistoryContent, type HistoryDraft, type HistoryItem, type HistorySource } from "@/features/campaigns/history/types"
-import { certaintyOf, isBatchable, lostTo, nextPlanned, sessionPlaces, withNeeded } from "@/features/campaigns/history/view"
+import { certaintyOf, isBatchable, lostTo, needsSession, nextPlanned, sessionPlaces, withNeeded } from "@/features/campaigns/history/view"
 import { playDate, playOf, publicWhen } from "@/features/campaigns/play/when"
 
 const DAY = 86_400_000
@@ -32,6 +32,23 @@ describe("datas", () => {
         ["", "unknown", null],
     ])("%s é %s", (text, precision, expected) => {
         expect(readDate(text, now)).toMatchObject({ when: { precision, text }, at: expected })
+    })
+
+    it.each([
+        ["12/03/2024, quando o Duque confessou", "12/03/2024"],
+        ["o Duque confessou em 5 de março de 2024", "05/03/2024"],
+        ["março de 2024, na confissão", "março de 2024"],
+        ["a confissão do verão de 2024", "verão de 2024"],
+        ["início de 2024, na confissão", "início de 2024"],
+        ["meados de 2024, na confissão", "meados de 2024"],
+        ["fim de 2023, na confissão", "fim de 2023"],
+        ["a confissão de 2023", "2023"],
+        ["quando o Duque confessou", ""],
+    ])("de “%s” fica só a data, lida do mesmo jeito", (text, bare) => {
+        const before = readDate(text, now)
+        const when = bareWhen(before.when)
+        expect(when).toEqual({ precision: before.when.precision, text: bare })
+        expect(readDate(when.text, now)).toMatchObject({ at: before.at, slack: before.slack })
     })
 
     it("sem data nenhuma, a ordem basta: tudo no passado e crescente", () => {
@@ -154,8 +171,24 @@ describe("nova rodada", () => {
         const stored = [item("s", { kind: "session" }), item("e", { edit: { session: "s", title: "Do mestre" } })]
         const { items, removed } = mergeHistory(stored, [draft("e")], ids())
         expect(removed).toEqual(["s"])
-        expect(items).toMatchObject([{ id: "e", edit: { title: "Do mestre" }, alerts: ["session"] }])
+        expect(items).toMatchObject([{ id: "e", edit: { title: "Do mestre" }, alerts: ["lost-session"] }])
         expect(items[0]!.edit).not.toHaveProperty("session")
+    })
+
+    it("a sessão que as fontes sugerem não toma o lugar da escolhida, nem numa rodada seguinte", () => {
+        const drafts = [draft("b", { kind: "session" }), draft("e", { machine: content({ title: "e", session: "b" }) })]
+        const first = mergeHistory([item("s", { kind: "session" }), item("e", { edit: { session: "s" } })], drafts, ids()).items
+        const again = mergeHistory(first, drafts, ids()).items
+        for (const rows of [first, again]) {
+            const event = rows.find((row) => row.id === "e")!
+            expect(event).toMatchObject({ alerts: ["lost-session"], machine: { session: rows[0]!.id } })
+            expect([needsSession(event), isBatchable(event, rows)]).toEqual([true, false])
+            // A sugestão também não entra de carona.
+            expect(withNeeded(["e"], rows)).toEqual(["e"])
+        }
+        const answered = again.map((row) => (row.id === "e" ? { ...row, edit: { session: again[0]!.id } } : row))
+        expect(needsSession(answered.find((row) => row.id === "e")!)).toBe(false)
+        expect(mergeHistory(answered, drafts, ids()).items.find((row) => row.id === "e")!.alerts).toEqual([])
     })
 
     it("atualização que não sabe a sessão mantém a que o mestre aprovou", () => {

@@ -58,6 +58,19 @@ export function readDate(value: string, now: number): ReadDate {
     return year ? about(Number(year[1]), 6, 200) : unknown(text)
 }
 
+/** Mês em que cada época do ano é lida, para escrevê-la de volta. */
+const SEASON_LABELS: Record<number, string> = { 0: "verão", 1: "início", 3: "outono", 5: "meados", 6: "inverno", 9: "primavera", 10: "fim" }
+/** Só a data que foi entendida no texto, escrita de um jeito que `readDate` lê igual: o resto do texto não vai junto. */
+export function bareWhen({ precision, text }: PlayWhen): PlayWhen {
+    const { at, slack } = readDate(text, Infinity)
+    if (precision === "unknown" || at === null) return { precision: "unknown", text: "" }
+    const date = new Date(at)
+    const year = date.getUTCFullYear()
+    if (precision === "day") return { precision, text: date.toLocaleDateString("pt-BR", { timeZone: "UTC" }) }
+    const part = slack === 16 * DAY ? date.toLocaleDateString("pt-BR", { month: "long", timeZone: "UTC" }) : slack === 75 * DAY ? SEASON_LABELS[date.getUTCMonth()] : undefined
+    return { precision, text: part ? `${part} de ${year}` : String(year) }
+}
+
 /** `fixed`: a partida existe ou o dia é certo. */
 export interface Placed {
     at: number | null

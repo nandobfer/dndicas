@@ -114,7 +114,7 @@ async function applyOne(viewer: JournalViewer, session: ClientSession, id: strin
     }
     if (item.kind === "contradiction") throw refuse("Diga qual dos lados vale.")
     if (!update && isUndecided(item)) throw refuse("Diga primeiro a quem ou a que este item se refere.", "UNDECIDED")
-    if (!update && needsSession(item)) throw refuse("As fontes apontam para sessões diferentes. Escolha a sessão, ou “Sem sessão definida”, antes de aprovar.", "SESSION_UNDECIDED")
+    if (needsSession(item)) throw refuse(update ? "A sessão que você tinha escolhido saiu da proposta. Retire este item e escolha outra antes de aprovar de novo." : "Falta dizer em qual sessão isto aconteceu. Escolha uma, ou “Sem sessão definida”, antes de aprovar.", "SESSION_UNDECIDED")
     const uncertain = wish || mustBeUncertain(item, items) || Boolean(update && item.applied?.uncertain)
     if (!uncertain && !update && conflictsOf(item, items).some((row) => row.choice === null)) throw refuse("Há uma contradição sem resposta sobre isto. Resolva-a, ou aprove como não confirmado.", "CONTRADICTION")
 

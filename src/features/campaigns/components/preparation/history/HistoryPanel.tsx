@@ -166,7 +166,7 @@ function Links({ item }: { item: HistoryItemDto }) {
     return (
         <dl className="space-y-3">
             {item.kind === "session" && line("Data", sessionDate(item, dto.sessions))}
-            {item.kind === "event" && line("Sessão", night ? link(night) : needsSession(item) ? "Falta escolher" : "Sem sessão definida")}
+            {item.kind === "event" && line("Sessão", needsSession(item) ? <>Falta escolher{night && <>. Sugestão: {link(night)}</>}</> : night ? link(night) : "Sem sessão definida")}
             {item.kind === "entity" && line("Tipo", JOURNAL_ENTRY_KIND_LABELS[now.entity ?? "npc"])}
             {names.length > 0 && line("Quem participa", names.map(link))}
             {node && line("No plano", node.title)}

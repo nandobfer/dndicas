@@ -40,7 +40,7 @@ export interface SessionRow {
     title: string
     summary: string
     facts: HistoryFact[]
-    /** Notas de onde o título e o resumo saíram. */
+    /** Notas de onde o título, o resumo e a data saíram. */
     notes: string[]
     date: ReadDate | null
     order: number
@@ -78,7 +78,7 @@ export function composeSessions(outline: OutlineOutput, facts: readonly HistoryF
             if (!rows.includes(played)) rows.push(played)
         } else if (own.length) {
             count++
-            rows.push({ key: `session:${count}`, code: `J${count}`, play: null, title: session.title || `Sessão ${rows.length + 1}`, summary: session.summary, facts: own, notes: notesOf(cited), date, order: 0 })
+            rows.push({ key: `session:${count}`, code: `J${count}`, play: null, title: session.title || `Sessão ${rows.length + 1}`, summary: session.summary, facts: own, notes: notesOf(fact?.when ? [...cited, fact] : cited), date, order: 0 })
         }
     }
     const all = [...rows, ...known.filter((row) => !rows.includes(row))].map((row) => ({ row, at: row.play?.startedAt ?? row.date?.at ?? null, fixed: row.play !== null || row.date?.when.precision === "day" }))
