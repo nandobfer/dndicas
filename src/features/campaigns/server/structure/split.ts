@@ -107,28 +107,60 @@ function joined(item: Row, piece: Row): Row | null {
     }
     return out
 }
-const adds = (row: Row, earlier: readonly Row[]) => !earlier.some((item) => same(joined(item, row), item) || same(item, row))
+/** O item que este repete por inteiro. */
+const repeated = (row: Row, earlier: readonly Row[]) => earlier.find((item) => same(joined(item, row), item) || same(item, row))
 /** Um texto pode continuar no pedido seguinte: vai também onde ele parou. */
 const partOf = (value: unknown) => (isText(value) ? (value.text.length > BRIEF * 2 ? `${value.text.slice(0, BRIEF)} […] ${value.text.slice(-BRIEF)}` : value.text) : briefOf(value))
 /** Tamanhos do começo de cada entrada antiga, quando o histórico não cabe inteiro. */
 const SHORTER = [60, 30]
+/** `pinned`: entradas que a IA repetiu por não as ver, e que por isso vão inteiras. `hidden`: as que ficaram fora deste pedido ou pela metade. */
+interface Memory {
+    pinned: ReadonlySet<string>
+    hidden: Set<string>
+}
 /** O que já foi escrito, no espaço dado: das entradas antigas basta o começo ou, no limite, quantas são. A última fica como está, porque diz de onde continuar. */
-function recent(rows: readonly string[], room: number, gap: number): string[] {
+function recent(rows: readonly string[], room: number, gap: number, { pinned, hidden }: Memory, idOf = (row: string) => row): string[] {
     const size = (list: readonly string[]) => list.reduce((sum, row) => sum + row.length + gap, 0)
     if (size(rows) <= room) return [...rows]
-    const last = rows.at(-1)!
-    let old = rows.slice(0, -1)
-    for (const width of SHORTER) {
-        old = rows.slice(0, -1).map((row) => (row.length > width ? `${row.slice(0, width)}…` : row))
-        if (size([...old, last]) <= room) return [...old, last]
+    const end = rows.length - 1
+    const last = rows[end]!
+    const isPinned = (row: string) => pinned.has(idOf(row))
+    const shown = (list: string[]) => {
+        const whole = new Set(list)
+        for (const row of rows) if (!whole.has(row)) hidden.add(idOf(row))
+        return list
     }
-    const note = (count: number) => `(${count} anteriores já escritos; siga a partir do último)`
+    let old: string[] = []
+    for (const width of SHORTER) {
+        old = rows.slice(0, end).map((row) => (row.length > width && !isPinned(row) ? `${row.slice(0, width)}…` : row))
+        if (size([...old, last]) <= room) return shown([...old, last])
+    }
+    const note = (count: number) => `(${count} anteriores já escritos e fora desta lista; siga na ordem, a partir do último)`
     let left = room - size([note(rows.length), last])
-    let from = old.length
-    while (from > 0 && old[from - 1]!.length + gap <= left) left -= old[--from]!.length + gap
-    return [...(from ? [note(from)] : []), ...old.slice(from), left < 0 ? last.slice(Math.min(-1, -(last.length + left))) : last]
+    const kept = new Set<number>()
+    const keep = (i: number) => {
+        if (old[i]!.length + gap > left) return false
+        left -= old[i]!.length + gap
+        kept.add(i)
+        return true
+    }
+    // Primeiro as que a IA já repetiu, da última vez para trás; depois as mais novas.
+    const again = [...pinned]
+    const indexes = old.map((_, i) => i).reverse()
+    indexes.filter((i) => isPinned(rows[i]!)).sort((a, b) => again.indexOf(idOf(rows[b]!)) - again.indexOf(idOf(rows[a]!))).forEach(keep)
+    for (const i of indexes) if (!kept.has(i) && !isPinned(rows[i]!) && !keep(i)) break
+    const out = old.length - kept.size
+    return shown([...(out ? [note(out)] : []), ...old.filter((_, i) => kept.has(i)), left < 0 ? last.slice(Math.min(-1, -(last.length + left))) : last])
 }
-function writtenOf(item: Row, room = Infinity): string {
+/** Uma entrada de uma lista do item incompleto. */
+const entryId = (key: string, entry: string) => `${key}\0${entry}`
+/** As entradas do item que o pedaço repete. */
+const repeatedIn = (item: Row, piece: Row) =>
+    Object.entries(piece).flatMap(([key, value]) => {
+        const old = item[key]
+        return Array.isArray(old) && Array.isArray(value) ? old.filter((one) => value.some((row) => same(one, row) || echoes(one, row))).map((one) => entryId(key, partOf(one))) : []
+    })
+function writtenOf(item: Row, memory: Memory, room = Infinity): string {
     const name = briefOf(item)
     const fields = Object.entries(item).filter(([, value]) => typeof value === "object" && !isEmpty(value))
     const lists = fields.flatMap(([key, value]) => (Array.isArray(value) ? [{ key, rows: value.map(partOf) }] : []))
@@ -136,7 +168,7 @@ function writtenOf(item: Row, room = Infinity): string {
     const shown = new Map<string, string>()
     // As listas curtas ficam inteiras e as longas dividem o que sobra.
     for (const [i, { key, rows }] of [...lists].sort((a, b) => a.rows.join().length - b.rows.join().length).entries()) {
-        const text = recent(rows, Math.floor(left / (lists.length - i)), 2).join("; ")
+        const text = recent(rows, Math.floor(left / (lists.length - i)), 2, memory, (row) => entryId(key, row)).join("; ")
         left -= text.length
         shown.set(key, text)
     }
@@ -151,40 +183,64 @@ const PORTIONS: readonly Size[] = [
     { items: 1, piece: { rows: 4, chars: 600 } },
     { items: 1, piece: { rows: 1, chars: 300 } },
 ]
+interface Portions {
+    ask: (size: Size, open: Row | null, divisible: boolean) => Promise<{ rows: Row[]; hidden: ReadonlySet<string> }>
+    /** Já tem o que veio antes. */
+    out: Row[]
+    wrote: (row: Row) => void
+    /** Como o item aparece em <ja_escritos>. */
+    label: (row: Row) => string
+    /** Mostra estas entradas nos próximos pedidos. Falso: já tinham voltado desde a última novidade, e não cabem todas. */
+    recall: (entries: readonly string[]) => boolean
+    /** Veio algo novo. */
+    moved: () => void
+}
 /**
- * Uma lista que não cabe nem sozinha, com um fato só: vem aos poucos, cada vez menos por pedido, até acabar. `out` já tem o que veio antes.
+ * Uma lista que não cabe nem sozinha, com um fato só: vem aos poucos, cada vez menos por pedido, até acabar.
  * Não há teto de pedidos: cada um diminui o tamanho, traz algo novo ou encerra o item, e o segundo seguido sem novidade encerra a lista.
+ * Repetir o que estava fora do pedido não encerra nada: a IA não tinha como saber. Ela passa a ver a entrada e responde de novo.
  */
-async function inPortions(ask: (size: Size, open: Row | null, divisible: boolean) => Promise<Row[]>, out: Row[], wrote: (row: Row) => void): Promise<void> {
+async function inPortions({ ask, out, wrote, label, recall, moved }: Portions): Promise<void> {
     let level = 0
     /** O item que ainda pode ter mais; sempre o último de `out`. */
     let open: Row | null = null
     for (;;) {
         const size = PORTIONS[level]!
         const smaller = level < PORTIONS.length - 1
-        let rows: Row[]
+        let answer: Awaited<ReturnType<Portions["ask"]>>
         try {
-            rows = await ask(size, open, smaller)
+            answer = await ask(size, open, smaller)
         } catch (error) {
             if (!oversized(error) || !smaller) throw error
             level++
             continue
         }
         let news = false
-        for (const row of rows) {
+        const again: string[] = []
+        for (const row of answer.rows) {
             const whole: Row | null = open && joined(open, row)
             if (whole) {
+                again.push(...repeatedIn(open!, row))
                 news ||= !same(whole, open)
                 out[out.length - 1] = open = whole
-            } else if (adds(row, out)) {
+                continue
+            }
+            const old = repeated(row, out)
+            if (old) again.push(label(old))
+            else {
                 out.push(row)
                 wrote(row)
                 if (size.piece) open = row
                 news = true
             }
         }
+        const unseen = again.filter((entry) => answer.hidden.has(entry))
+        if (news) moved()
+        const recalled = recall(unseen)
         // Só para quando um pedido não traz nada novo: vir menos do que cabia não quer dizer que acabou.
-        if (news) continue
+        if (news || recalled) continue
+        // Não dá para saber se a lista acabou: melhor parar com o motivo do que seguir sem o resto.
+        if (unseen.length) throw new StageError("size", true)
         if (!open) return
         // Este item acabou; ainda pode haver outros.
         open = null
@@ -205,27 +261,52 @@ export interface SliceSpec<T, F> {
  */
 export async function inSlices<T extends object, F>(keys: readonly (keyof T & string)[], { facts, total, earlier = [], request, send }: SliceSpec<T, F>): Promise<T> {
     const done = [...earlier]
-    const ask = (rows: readonly F[], only: readonly string[], divisible: boolean, size: Size | null = null, open: Row | null = null) => {
+    const pinned = new Set<string>()
+    /** O que voltou desde a última novidade. */
+    const tried = new Set<string>()
+    const recall = (entries: readonly string[]) => {
+        const fresh = entries.filter((entry) => !tried.has(entry))
+        for (const entry of fresh) {
+            tried.add(entry)
+            pinned.delete(entry)
+            pinned.add(entry)
+        }
+        return fresh.length > 0
+    }
+    const ask = async (rows: readonly F[], only: readonly string[], divisible: boolean, size: Size | null = null, open: Row | null = null) => {
         const sliceOf = (done: readonly string[], text: string | null): Slice => ({ only, done, divisible, portion: size && { ...size, open: text } })
         const roomIn = (slice: Slice) => {
             const { instructions, prompt } = request([...rows], slice)
             return total - instructions.length - prompt.length
         }
-        let slice = sliceOf([...done], open && writtenOf(open))
+        const memory: Memory = { pinned, hidden: new Set() }
+        let slice = sliceOf([...done], open && writtenOf(open, memory))
         if (roomIn(slice) < 0 && (done.length || open)) {
             const room = roomIn(sliceOf(done.length ? ["-"] : [], open && "-"))
             const listed = done.reduce((sum, row) => sum + row.length + 1, 0)
-            const text = open && writtenOf(open, Math.max(Math.floor(room / 2), room - listed))
-            slice = sliceOf(done.length ? recent(done, room - (text?.length ?? 0), 1) : [], text)
+            const text = open && writtenOf(open, memory, Math.max(Math.floor(room / 2), room - listed))
+            slice = sliceOf(done.length ? recent(done, room - (text?.length ?? 0), 1, memory) : [], text)
         }
-        return send({ ...request([...rows], slice), divisible }, slice)
+        return { answer: await send({ ...request([...rows], slice), divisible }, slice), hidden: memory.hidden }
     }
     const out = Object.fromEntries(keys.map((key) => [key, [] as Row[]]))
+    const label = (key: string) => (row: Row) => `${key}: ${briefOf(row)}`
     const wrote = (key: string) => (row: Row) => {
-        if (briefOf(row)) done.push(`${key}: ${briefOf(row)}`)
+        if (briefOf(row)) done.push(label(key)(row))
     }
-    const write = async (only: readonly (keyof T & string)[], rows: readonly F[], divisible: boolean) => {
-        const answer = await ask(rows, only.length === keys.length ? [] : only, divisible)
+    /** O que já foi escrito com o mesmo nome; quem pediu antes pode ter posto os códigos ao lado dele. */
+    const written = (key: string, row: Row) => done.find((entry) => entry === label(key)(row) || entry.startsWith(`${label(key)(row)} (`))
+    const write = async (only: readonly (keyof T & string)[], rows: readonly F[], divisible: boolean): Promise<void> => {
+        const { answer, hidden } = await ask(rows, only.length === keys.length ? [] : only, divisible)
+        const old = only.flatMap((key) => (answer[key] as Row[]).map((row) => written(key, row)))
+        const unseen = old.flatMap((entry) => (entry && hidden.has(entry) ? [entry] : []))
+        if (unseen.length && old.every(Boolean)) {
+            // Só trouxe o que não via: responde de novo, agora vendo.
+            if (recall(unseen)) return write(only, rows, divisible)
+            // Quem continua a lista tomaria a repetição pelo fim dela.
+            if (earlier.length) throw new StageError("size", true)
+        }
+        tried.clear()
         for (const key of only) {
             const news = answer[key] as Row[]
             out[key]!.push(...news)
@@ -241,7 +322,17 @@ export async function inSlices<T extends object, F>(keys: readonly (keyof T & st
                 } catch (error) {
                     if (more || !oversized(error)) throw error
                     const key = only[0]!
-                    await inPortions(async (size, open, divisible) => (await ask(rows, only, divisible, size, open))[key] as Row[], out[key]!, wrote(key))
+                    await inPortions({
+                        ask: async (size, open, divisible) => {
+                            const { answer, hidden } = await ask(rows, only, divisible, size, open)
+                            return { rows: answer[key] as Row[], hidden }
+                        },
+                        out: out[key]!,
+                        wrote: wrote(key),
+                        label: label(key),
+                        recall,
+                        moved: () => tried.clear(),
+                    })
                 }
             })
     })
