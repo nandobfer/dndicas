@@ -49,8 +49,10 @@ const NO_VERB = "(?:[a-z]*mente|ainda|agora|hoje|sempre|ontem|noite|tarde|madrug
 const VERB = `(?!zz|${NO_VERB}|${MOVES}\\b)(?:[a-z]{2,}(?:[aei]|ou|eu|iu)|ve|le|ri|faz|traz|diz|tem|quer|poe|mantem|contem|conduz|produz|seduz|desfaz|fez|trouxe|pos|viu|deu)(?:-(?:se|lhes?|l?[oa]s?|n[oa]s?))?\\b`
 /** O que o mesmo sujeito ainda faz depois de um "e" ou de uma vírgula: "bate na porta", "chama Tobias", mas não "padre Tobias recebe". */
 const ALSO = `${MANNER}(?:${VERB}(?!\\s+${NAME}\\s+(?!(?:e|ou|mas|em|a|ao|aos|com|para|por|ate|de|d[ao]|n[ao]s?|pel[ao]s?|sobre|sob|quando|sem|entre)\\b)[a-z])|(?!${MOVES})(?!(?:cheg|entr|surg|aparec|vi)[aei]?ndo)[a-z]{2,}ndo\\b(?!\\s+${NAME}\\s+[a-z])|${MOVES}(?:-se)?(?=\\s*,|\\s+(?:n[ao]s?|em|ao|aos|de|d[ao]|com|para|por|pel[ao]|entre|sobre|sob|diante|perto|junto|e|quando|a\\s+(?:zz|quem|cada|tod|el[ea]|noite|meia|[a-z]+r\\b))(?![a-z]*zz)))`
+/** O que se guarda ou se leva. Um objeto não fala nem muda o sujeito: "protege o relicário e a espada antiga e revela". */
+const OBJECT = "(?:espada|adaga|faca|punhal|machado|martelo|arco|flecha|lanca|escudo|elmo|armadura|coroa|diadema|cetro|cajado|varinha|relicario|reliquia|calice|taca|cofre|bau|caixa|altar|estatua|trono|cristal|gema|pedra|orbe|esfera|artefato|tesouro|ouro|prata|emblema|enigma|brasao|retrato|quadro|espelho|manto|capa|tunica|pocao|frasco|vaso|urna|sacola|bolsa|moeda|runa|lampiao|lanterna)s?"
 /** "para Ana e Tobias e conta": uma palavra só, sem verbo próprio. */
-const ITEM = "(?:[ao]s?\\s+|uma?\\s+)?[a-z]+(?=\\s+(?:e|ou|mas)\\s)"
+const ITEM = `(?:[ao]s?\\s+|uma?\\s+)?(?:[a-z]+(?=\\s+(?:e|ou|mas)\\s)|(?:${OBJECT}|${THING})(?:\\s+(?:de\\s+)?[a-z]+)?(?=\\s+(?:e|ou|mas)\\s|\\s*,))`
 /** Um comentário entre vírgulas: ", preso na torre,". */
 const ASIDE = "(?:[a-z]+[ai]d[oa]|pres[oa]|palid[oa]|n[ao]s?|em|ao|a noite|de|com|entre|sob|sobre|diante|perto|junto)\\b(?:\\s+[a-z]+){0,3}\\s*,"
 /**
@@ -129,21 +131,37 @@ const SPEAKS = any([says("@")])
 const GOES_ON = new RegExp(`^(?:mas |porem )?(?:el[ea]|[ao] (?:${GHOST}|${BODY}|${VISION}))(?:${NEXT}|${THEN})|^(?:mas |porem )?(?:eh|foi|sera) el[ea] ${WHO}`)
 /** O mesmo, dizendo de quem fala: "O fantasma conta…". */
 const NAMED = new RegExp(`^(?:mas |porem )?[ao] (?:${GHOST}|${BODY}|${VISION})\\b`)
-const PERSON = "alguem|guardas?|homem|mulher|velh[oa]|menin[oa]|garot[oa]|moc[oa]|rapaz|jovem|crianca|senhora?|soldad[oa]|capita|capitao|rei|rainha|principe|princesa|nobre|lorde|barao|baronesa|conde|condessa|duque|duquesa|prefeit[oa]|juiz|juiza|chefe|lider|mestre|mestra|dono|dona|padre|madre|monge|monja|sacerdote|sacerdotisa|clerig[oa]|abade|mag[oa]|brux[oa]|feiticeir[oa]|bard[oa]|druid[oa]|ladrao|ladra|assassin[oa]|cacador|cacadora|pescador|pescadora|mercador|mercadora|vendedor|vendedora|ferreir[oa]|taverneir[oa]|taberneir[oa]|estalajadeir[oa]|coveir[oa]|cavaleir[oa]|barqueir[oa]|marinheir[oa]|curandeir[oa]|cozinheir[oa]|herdeir[oa]|escudeir[oa]|prisioneir[oa]|carcereir[oa]|conselheir[oa]|mensageir[oa]|escriba|bibliotecari[oa]|irma|irmao|pai|mae|filh[oa]|marido|espos[oa]|viuv[oa]|vizinh[oa]|amig[oa]|ti[oa]|prim[oa]|av[o]|net[oa]|sobrinh[oa]|serv[oa]|criad[oa]|ajudante|aprendiz|aldeao|aldea|cultista|informante|testemunha|elf[oa]|anao|ana|orc|goblin|gnomo|estranh[oa]|desconhecid[oa]|rival|inimig[oa]|alia[dt][oa]"
+const PERSON = "alguem|guardas?|homem|mulher|menin[oa]|garot[oa]|moc[oa]|rapaz|jovem|crianca|senhora?|soldad[oa]|capita|capitao|rei|rainha|principe|princesa|nobre|lorde|barao|baronesa|conde|condessa|duque|duquesa|prefeit[oa]|juiz|juiza|chefe|lider|mestre|mestra|dono|dona|padre|madre|monge|monja|sacerdote|sacerdotisa|clerig[oa]|abade|mag[oa]|brux[oa]|feiticeir[oa]|bard[oa]|druid[oa]|ladrao|ladra|assassin[oa]|cacador|cacadora|pescador|pescadora|mercador|mercadora|vendedor|vendedora|ferreir[oa]|taverneir[oa]|taberneir[oa]|estalajadeir[oa]|coveir[oa]|cavaleir[oa]|barqueir[oa]|marinheir[oa]|curandeir[oa]|cozinheir[oa]|herdeir[oa]|escudeir[oa]|prisioneir[oa]|carcereir[oa]|conselheir[oa]|mensageir[oa]|escriba|bibliotecari[oa]|irma|irmao|pai|mae|filh[oa]|marido|espos[oa]|viuv[oa]|vizinh[oa]|amig[oa]|ti[oa]|prim[oa]|av[o]|net[oa]|sobrinh[oa]|serv[oa]|criad[oa]|ajudante|aprendiz|aldeao|aldea|cultista|informante|testemunha|elf[oa]|anao|ana|orc|goblin|gnomo|estranh[oa]|desconhecid[oa]|rival|inimig[oa]|alia[dt][oa]"
+/** "O velho" é alguém; "a harpa velha" e "o velho mapa", não. */
+const ELDER = `(?<=\\b(?:[ao]|aos?|uma?|d[ao]|n[ao]|pel[ao]|seu|sua|outr[oa]|ess[ea]|aquel[ea])\\s)velh[oa](?!\\s+(?:${OBJECT}|${THING})\\b)`
 /** Quem mais "ele" ou "ela" pode ser. Lugar não conta: "aparece em Valen", "assombra a torre de Valen", "assombra a Torre Negra". */
 const PLACE = "(?:torre|cidade|vila|aldeia|floresta|bosque|reino|porto|ruinas|castelo|templo|mansao|ponte|cemiterio|rio|cais|praca|montanha|ilha|vale|estrada|fortaleza)"
-const OTHER = new RegExp(`(?<!\\b(?:(?:em|n[ao]s?|pel[ao]s?|${PLACE}(?:\\s+d[aeo]s?)?|(?:assombr|habit|rond|percorr|atravess)[a-z]+(?:\\s+[ao]s?)?)\\s+(?:zz[a-z]+\\s+)*))\\bzz([a-z]+)|\\b(${PERSON})\\b`, "g")
+const OTHER = new RegExp(`(?<!\\b(?:(?:em|n[ao]s?|pel[ao]s?|${PLACE}(?:\\s+d[aeo]s?)?|${OBJECT}|${THING}|(?:assombr|habit|rond|percorr|atravess)[a-z]+(?:\\s+[ao]s?)?)\\s+(?:zz[a-z]+\\s+)*))\\bzz([a-z]+)|(?<!\\b(?:${OBJECT}|${THING})\\s+)\\b(${PERSON}|${ELDER})\\b`, "g")
 /** Cenário que age sozinho e a quem "ele" não se refere: "e o chão treme". */
 const SCENERY = "grupo|chao|vento|ar|frio|calor|silencio|tempo|ceu|sol|lua|sino|teto|fogo|noite|dia|manha|nevoa|neblina|chuva|tempestade|luz|sombra|porta|janela|parede|vela|tocha|lareira|agua|terra|sala|casa|temperatura|escuridao"
-/** Outra oração com sujeito próprio, mesmo sem nome conhecido: "mas o forasteiro recebe o grupo". */
-const OTHERS = new RegExp(`(?:\\b(?:e|mas|ou|onde|enquanto|porque)|,)\\s+${MANNER}(?:o|a|uma?|seu|sua|ess[ea]|aquel[ea]|outr[oa])\\s+(?!(?:${SCENERY}|${PLACE})\\b)[a-z]+(?:\\s+(?:d[aeo]s?\\s+)?[a-z]+)?\\s+${MANNER}(?:${VERB}|${MOVES}\\b)`)
+/** Uma palavra do sujeito, e não a que liga outra coisa a ele: "a espada na pedra", "o anel que brilha". */
+const WORD = "(?!(?:que|quem|onde|como|e|ou|mas|com|sem|em|n[ao]s?|[ao]s?|aos?|d[aeo]s?|pel[ao]s?|para|por|sobre|sob|entre|contra)\\b)[a-z]+"
+const SUBJECT = `(?!(?:${SCENERY}|${PLACE}|${OBJECT}|${THING})\\b)${WORD}(?:\\s+${WORD})?`
+/** Terminam em "e" como um verbo, mas descrevem: "o livro verde". */
+const TRAIT = "(?:[a-z]*(?:nte|stre|ense|ebre)|verde|grande|enorme|forte|leve|triste|alegre|nobre|pobre|doce|breve|livre|suave|rude|firme)\\b"
+/** Só pode ser ação: pela forma, pelo lugar que ocupa ou por ter um objeto depois. "Antiga", em "a espada antiga", não é. */
+const ACTION = `${MANNER}(?:${MOVES}\\b|(?:receb|atend|acolh|encontr|serv|trabalh|procur|observ|conhec|sab|chor|convers|fal)(?:e|a|ia|eu|ou|ava)\\b|(?=[a-z]+(?:e|ou|eu|iu)\\b)(?!${TRAIT})${VERB}|${VERB}(?=\\s+(?:os?|as|uma?|seus?|suas?|voces?|tudo|a\\s+(?!zz))\\b))`
+const CLAUSE = "(?:\\b(?:e|mas|ou|onde|enquanto|porque)|,)\\s+"
+/**
+ * Outra oração com sujeito próprio, mesmo sem nome conhecido: "mas o forasteiro recebe o grupo". Só concorre com o "ele" ou "ela" do mesmo gênero, e depois
+ * de "o poeta" uma palavra em "a" já é ação, porque não concordaria com ele.
+ */
+const OTHERS = {
+    he: new RegExp(`${CLAUSE}${MANNER}(?:o|um|seu|este|esse|aquele|outro)\\s+${SUBJECT}(?:(?:\\s+d[aeo]s?\\s+${WORD})?\\s+${ACTION}|\\s+${MANNER}(?!${TRAIT}|(?:${OBJECT}|mapas?)\\b)${VERB})`),
+    she: new RegExp(`${CLAUSE}${MANNER}(?:a|uma|sua|esta|essa|aquela|outra)\\s+${SUBJECT}(?:\\s+d[aeo]s?\\s+${WORD})?\\s+${ACTION}`),
+}
 /** "Tobias viu o fantasma de @": o nome que abre a frase não chega marcado. */
 const FIRST = new RegExp(`^(?!(?:se|caso|como|[aeo]|os|as|um|n[ao]s?|em|d[aeo]s?|pel[ao]s?|aos?|com|sem|sob|depois|entao|assim)\\b|${NO_VERB})([a-z]+)\\s+${MANNER}${VERB}`)
 /** O artigo diz o gênero; a última letra, não ("Luca", "o druida"). Antes de um nome, "a" pode ser só preposição: "conta a Luca". */
 const HE = /\b(?:o|ao|d?[oe]ste|d?esse|d?aquele|do|no|pelo|um|seu|meu|outro) $/
 const SHE_IS = /\b(?:d?esta|d?essa|d?aquela|da|na|pela|uma|sua|minha|outra|dona) $/
 /** Sem artigo que o negue, qualquer pessoa citada pode ser o "ele" ou "ela" da frase seguinte. */
-const rival = (row: string, she: boolean) => OTHERS.test(row) || FIRST.test(row) || [...row.matchAll(OTHER)].some(({ 2: person, index }) => {
+const rival = (row: string, she: boolean) => OTHERS[she ? "she" : "he"].test(row) || FIRST.test(row) || [...row.matchAll(OTHER)].some(({ 2: person, index }) => {
     const before = row.slice(0, index)
     return !(she ? HE.test(before) : SHE_IS.test(before) || (person && /\b(?:a|da|na|pela|uma) (?:[a-z]+ )?$/.test(before)))
 })
@@ -167,6 +185,9 @@ const ALIVE = /@[^.;]*\b(?:pessoalmente|em pessoa)\b/
 
 /** Maiúscula no meio da frase que não faz um nome: "o Grupo", "o Fantasma", "a Torre". */
 const COMMON = new RegExp(`^(?:[aoe]|eh|${GHOST}|${VISION}|${BODY}|${UNDEAD}|${THING}|${PLACE}|grupo|personagens|aventureiros|jogadores|noite|taverna|el[ea]|se|quando|quem|que|n[ao]|em|mas)$`)
+/** "A Espada" é o objeto; "Cristal", sem artigo, pode ser alguém. */
+const CALLED = new RegExp(`^(?:${OBJECT}|${SCENERY})$`)
+const AFTER_ARTICLE = /(?<!\p{L})(?:[ao]s?|uma?|d[ao]s?|n[ao]s?|sua|seu)\s+$/iu
 const LINK = /\[([^\]]*)\]\([^()\s]+(?:\s+"[^"]*")?\)/g
 /** A frase com `@` no lugar da pessoa. Um link para outro registro nunca é ela, mesmo com o mesmo nome. */
 function marked(sentence: string, entry: Pick<Entry, "id" | "title" | "aliases">): string {
@@ -184,7 +205,10 @@ function marked(sentence: string, entry: Pick<Entry, "id" | "title" | "aliases">
             }
             return out + text.slice(from)
         }, own)
-    const proper = named.normalize("NFC").replace(/["“”'*_]/g, "").replace(/(?<=[\p{L}@,]\s+)\p{Lu}\p{Ll}+/gu, (word) => (COMMON.test(foldAccents(word)) ? word : `zz${word}`))
+    const proper = named.normalize("NFC").replace(/["“”'*_]/g, "").replace(/(?<=[\p{L}@,]\s+)\p{Lu}\p{Ll}+/gu, (word, at: number, all: string) => {
+        const plain = foldAccents(word)
+        return COMMON.test(plain) || (CALLED.test(plain) && AFTER_ARTICLE.test(all.slice(0, at))) ? word : `zz${word}`
+    })
     return foldAccents(proper.replace(/(?<!\p{L})é(?!\p{L})/giu, "eh")).replace(/\s+/g, " ").replace(CONDITION, "").replace(/,\s*que\b[^,.;]*,/g, "").replace(CONTRAST, "").trim()
 }
 
