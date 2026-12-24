@@ -889,12 +889,13 @@ it("entrega cada pedido de teste só ao mestre e aos jogadores chamados, cada um
     expect(send.mock.calls.some(([id]) => id === "3")).toBe(false)
     send.mockClear()
     // Teste às cegas: quem rolou recebe a confirmação e nenhum resultado, em nenhuma das abas.
-    commit.mockResolvedValueOnce({ entry: { result: { rollId: "cega", total: 987 } }, repeated: false, visibility: "secret" })
+    // Total longo: um número curto pode aparecer por acaso no UUID da operação.
+    commit.mockResolvedValueOnce({ entry: { result: { rollId: "cega", total: 987654321 } }, repeated: false, visibility: "secret" })
     const answer = { type: "check-roll", operation: crypto.randomUUID(), check }
     message("2", answer)
     await answered(answer.operation)
     expect(received("dice-result")).toEqual(["1"])
-    expect(JSON.stringify(send.mock.calls.filter(([id]) => id !== "1"))).not.toContain("987")
+    expect(JSON.stringify(send.mock.calls.filter(([id]) => id !== "1"))).not.toContain("987654321")
     expect(states()).toEqual([["1", "mestre"], ["2", "p"], ["4", "p"]])
     expect(send.mock.calls.some(([id]) => id === "3")).toBe(false)
 })

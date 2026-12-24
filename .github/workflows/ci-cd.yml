@@ -71,6 +71,11 @@ jobs:
       - name: Instalar dependências
         run: pnpm install --frozen-lockfile
 
+      - name: Gerar os tipos das rotas
+        # Sem eles o `tsc` não confere os handlers contra o caminho da rota, e o erro só aparece no
+        # `next build`, que roda depois do merge.
+        run: pnpm exec next typegen
+
       - name: Rodar o TypeScript
         # O projeto precisa de cerca de 4,5 GB, acima do limite padrão do Node no runner.
         env:

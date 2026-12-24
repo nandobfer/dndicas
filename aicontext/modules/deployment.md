@@ -6,6 +6,10 @@ Docker Hub; essa tag não é usada pelo servidor. `Deploy production` espera os 
 e o build verdes, recebe o digest do build, recusa revisões superadas da `main` e usa o grupo
 `deploy-production` para serializar a troca do container.
 
+O job TypeScript roda `next typegen` antes do `tsc --noEmit`: sem os tipos gerados em `.next/types`, o `tsc` não confere os
+handlers contra o caminho da rota, e o PR passa verde com um erro que só derruba o `next build` da `main`. Para reproduzir
+localmente, rode os dois na mesma ordem. Rota com `[[...path]]` declara o parâmetro: `withRoute<{ path?: string[] }>`.
+
 O build de produção usa Turbopack (`next build`), o mesmo compilador do `next dev`, e **exige Next 16.5 ou mais novo**: no
 16.4.5 a compilação passava de 13 GB e o runner do GitHub (16 GB) matava o processo (`Killed`, `cannot allocate memory`).
 Medição de 23/12/2026 no runner, com a memória da máquina inteira: 16.5.3 com Turbopack, ~9,1 GB e 181 s; 16.5.3 com

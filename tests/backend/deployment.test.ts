@@ -109,6 +109,12 @@ describe('publicação do Dndicas', () => {
         expect(dockerfile).toMatch(/^RUN pnpm run build && rm -rf \.next\/cache$/m);
     });
 
+    it('gera os tipos das rotas antes do TypeScript, para o PR acusar o que derrubaria o build', () => {
+        const workflow = readFileSync('.github/workflows/ci-cd.yml', 'utf8');
+        const typecheck = workflow.split('\n  typecheck:\n')[1].split('\n  build:\n')[0];
+        expect(typecheck).toMatch(/run: pnpm exec next typegen[\s\S]*run: pnpm exec tsc --noEmit/);
+    });
+
     it('faz o deploy no runner do servidor, sem SSH, e só promove latest depois dele', () => {
         const workflow = readFileSync('.github/workflows/ci-cd.yml', 'utf8');
         const [build, rest] = workflow.split('\n  deploy:\n');
