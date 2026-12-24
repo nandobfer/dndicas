@@ -3,7 +3,7 @@ import { getMonsterXp } from "@/features/monsters/utils/monster-calculations"
 import { nameScore } from "../../analysis/matching"
 import { partyBudget, rate } from "../../encounters/difficulty"
 import { IMPROVISATION_LIMITS as L } from "../../improvisation/constants"
-import { citedEntries } from "../../improvisation/rules"
+import { citedEntries, shownIn } from "../../improvisation/rules"
 import type { ImprovisationPlace, ImprovisedRecord } from "../../improvisation/schema"
 import type { EncounterEstimate, ImprovisationDto, ImprovisationMatch, ImprovisationPreviewDto, ImprovisationsDto } from "../../improvisation/types"
 import { MemberModel } from "../../models"
@@ -22,6 +22,7 @@ import { contentOf } from "../plan/plan"
 import { hasHappened, type LivedEntries } from "../../plan/view"
 import { isPlayed } from "../session-prep/access"
 import { scenesOf } from "../session-prep/blocks"
+import { citedIn } from "../session-prep/queries"
 import { loadImprovisation } from "./drafts"
 
 /** Leituras dos improvisos (DND-144), sempre do mestre. */
@@ -82,28 +83,42 @@ export async function improvisationDtos(master: Master, docs: readonly Improvisa
     if (!docs.length) return []
     const { campaignId } = master
     const content = contentOf(await planDocOf(campaignId))
-    const ids = [...new Set(docs.flatMap((doc) => [...citedEntries(doc.content), ...(doc.result?.entries.map((row) => row.entryId) ?? [])]))]
-    const [lived, entries, estimates] = await Promise.all([
+    const shown = docs.map((doc) => ({ ...shownIn(doc.content), entries: [...citedEntries(doc.content), ...(doc.result?.entries.map((row) => row.entryId) ?? [])] }))
+    const [lived, cited, estimates] = await Promise.all([
         livedEntries(campaignId, content),
-        ids.length ? JournalEntries.find({ campaignId, deletedAt: null, _id: { $in: ids } }).select({ kind: 1, "draft.title": 1 }).lean<Pick<JournalEntryDoc, "_id" | "kind" | "draft">[]>() : [],
+        citedIn(
+            master,
+            shown.flatMap((row) => row.texts),
+            shown.flatMap((row) => row.refs),
+            shown.flatMap((row) => row.entries),
+        ),
         estimateEncounters(campaignId, docs.flatMap((doc) => doc.content.blocks.flatMap((block) => (block.content.kind === "encounter" ? [{ blockId: block.id, participants: block.content.participants }] : [])))),
     ])
-    const names = Object.fromEntries(entries.map((row) => [String(row._id), { title: row.draft.title, kind: row.kind }]))
-    return docs.map((doc) => ({
-        id: doc._id,
-        campaignId,
-        kind: doc.kind,
-        status: doc.status,
-        revision: doc.revision,
-        canEdit: master.status === "active" && doc.status === "draft",
-        place: placeDto(content, lived, doc.place),
-        content: doc.content,
-        names: Object.fromEntries([...citedEntries(doc.content), ...(doc.result?.entries.map((row) => row.entryId) ?? [])].flatMap((id) => (names[id] ? [[id, names[id]]] : []))),
-        estimates: estimates.filter((row) => doc.content.blocks.some((block) => block.id === row.blockId)),
-        result: doc.result,
-        createdAt: new Date(doc.createdAt).toISOString(),
-        updatedAt: new Date(doc.updatedAt).toISOString(),
-    }))
+    return docs.map((doc, at) => {
+        // Uma leitura só para a lista; cada cartão leva o que ele cita.
+        const used = JSON.stringify([shown[at], doc.content])
+        const only = (rows: Record<string, string>) => Object.fromEntries(Object.entries(rows).filter(([key]) => used.includes(key.slice(key.indexOf(":") + 1))))
+        const place = placeDto(content, lived, doc.place)
+        return {
+            id: doc._id,
+            campaignId,
+            kind: doc.kind,
+            status: doc.status,
+            revision: doc.revision,
+            canEdit: master.status === "active" && doc.status === "draft",
+            place,
+            content: doc.content,
+            scenes: place ? scenesOf(content, place.sessionId).map(({ id, title }) => ({ id, title })) : [],
+            entries: cited.entries.filter((entry) => used.includes(entry.id)),
+            catalog: only(cited.catalog),
+            images: cited.images.filter((image) => used.includes(image.id)),
+            catalogImages: only(cited.catalogImages),
+            estimates: estimates.filter((row) => doc.content.blocks.some((block) => block.id === row.blockId)),
+            result: doc.result,
+            createdAt: new Date(doc.createdAt).toISOString(),
+            updatedAt: new Date(doc.updatedAt).toISOString(),
+        }
+    })
 }
 export const readImprovisation = async (master: Master, id: string): Promise<ImprovisationDto> => (await improvisationDtos(master, [await loadImprovisation(master.campaignId, id)]))[0]!
 

@@ -159,6 +159,7 @@ export type SendOpexMessageInput = z.infer<typeof sendOpexMessageSchema>
 export const createOpexSessionSchema = z.object({
     text: messageText.min(1, "Escreva uma mensagem").optional(),
     campaignId: campaignContext,
+    focus: opexFocusSchema.default([]),
 })
 
 export const updateOpexSessionSchema = z

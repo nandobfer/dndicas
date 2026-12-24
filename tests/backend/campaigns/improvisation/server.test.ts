@@ -70,7 +70,7 @@ describe("rascunho", () => {
         const before = await written()
         const { draft, city } = await shop()
         expect(await written()).toEqual([before[0] + 1, before[1]])
-        expect(await get(draft._id)).toMatchObject({ status: "draft", canEdit: true, place: { sessionTitle: "Descida", sceneTitle: "Portão", open: true }, names: { [city.id]: { title: "Vallaki", kind: "location" } } })
+        expect(await get(draft._id)).toMatchObject({ status: "draft", canEdit: true, place: { sessionTitle: "Descida", sceneTitle: "Portão", open: true }, entries: [{ id: city.id, title: "Vallaki", kind: "location" }] })
         for (const path of ["", draft._id, `${draft._id}/preview`]) await read(api(path, "GET", undefined, { as: U.A }), 403)
         await read(api(draft._id, "GET", undefined, { as: U.admin }), 404)
         await read(api(draft._id, "GET", undefined, { campaign: world.other }), 404)

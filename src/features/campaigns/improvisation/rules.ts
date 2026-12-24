@@ -1,8 +1,8 @@
 import { MENTION_HREF_PREFIX } from "@/features/opex-agent/mentions"
 import { entryLink } from "../journal/links"
 import { fitsPlace, PREP_LIMITS } from "../session-prep/constants"
-import type { PrepContent } from "../session-prep/schema"
-import { refsOf } from "../session-prep/types"
+import type { PrepContent, PrepRef } from "../session-prep/schema"
+import { refsOf, textsOf } from "../session-prep/types"
 import type { ImprovisationKind } from "./constants"
 import type { ImprovisationContent, ImprovisationEdit, ImprovisedRecord, StockRow } from "./schema"
 
@@ -59,6 +59,15 @@ export function citedEntries({ records, blocks }: Pick<ImprovisationContent, "re
 /** Definições do catálogo citadas, na forma que `catalogNames` recebe. */
 export function citedCatalog({ records, blocks }: Pick<ImprovisationContent, "records" | "blocks">): { kind: "monster" | "item"; id: string }[] {
     return [...records.flatMap((record) => record.stock.flatMap((row) => (row.itemId ? [{ kind: "item" as const, id: row.itemId }] : []))), ...blocks.flatMap((block) => refsOf(block.content).flatMap((ref) => (ref.type === "catalog" ? [{ kind: ref.kind, id: ref.id }] : [])))]
+}
+
+/** Tudo o que aparece no cartão: os textos e as referências, inclusive as do trecho que vai ser trocado. */
+export function shownIn({ records, blocks }: Pick<ImprovisationContent, "records" | "blocks">): { texts: string[]; refs: PrepRef[] } {
+    const contents = blocks.flatMap((block) => [block.content, ...(block.replaces ? [block.replaces.before] : [])])
+    return {
+        texts: [...records.flatMap((record) => [record.text, record.secret]), ...contents.flatMap(textsOf)].filter(Boolean),
+        refs: [...contents.flatMap(refsOf), ...records.flatMap((record) => record.stock.flatMap((row): PrepRef[] => (row.itemId ? [{ type: "catalog", kind: "item", id: row.itemId }] : [])))],
+    }
 }
 
 /** Onde o trecho fica: na cena quando o tipo cabe nela; senão, na sessão. */

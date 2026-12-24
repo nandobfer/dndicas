@@ -1,6 +1,7 @@
 "use client"
 
-import { useRef } from "react"
+import { useEffect, useRef } from "react"
+import type { OpexComposeRequest } from "../../compose"
 import { useOpexView } from "../../hooks/useOpexSettings"
 import { useCreateOpexSession } from "../../hooks/useOpexSessions"
 import { useOpexUploads } from "../../hooks/useOpexUploads"
@@ -14,7 +15,7 @@ import { OpexUnavailable } from "./OpexChat"
  * Nova sessão ainda não criada: a primeira mensagem cria a sessão e abre a aba dela. Anexar um
  * arquivo também cria a sessão na hora (o envio precisa dela); o texto digitado vai junto para a aba.
  */
-export function OpexDraftChat({ onCreated }: { onCreated: (sessionId: string, draftText?: string) => void }) {
+export function OpexDraftChat({ onCreated, request, onRequestTaken }: { onCreated: (sessionId: string, draftText?: string) => void; request?: OpexComposeRequest | null; onRequestTaken?: () => void }) {
     const view = useOpexView()
     const create = useCreateOpexSession()
     const uploads = useOpexUploads(null)
@@ -23,11 +24,27 @@ export function OpexDraftChat({ onCreated }: { onCreated: (sessionId: string, dr
     const disabledReason = availability && !availability.available ? (availability.reason ?? "O Agente Opex não está disponível") : null
     const limits = view.data?.files ?? DEFAULT_OPEX_AGENT_SETTINGS.files
 
-    const start = (text: string) => create.mutate(text, { onSuccess: ({ session }) => onCreated(session.id) })
+    const start = (text: string, focus?: OpexComposeRequest["focus"]) =>
+        create.mutate(
+            { text, focus },
+            {
+                onSuccess: ({ session }) => onCreated(session.id),
+                // O que a pessoa escreveu ou pediu volta ao campo para ela tentar de novo.
+                onError: () => composerRef.current?.getText() || composerRef.current?.setText(text),
+            },
+        )
+    const taken = useRef<OpexComposeRequest | null>(null)
+    useEffect(() => {
+        if (!request || !view.data || taken.current === request) return
+        taken.current = request
+        onRequestTaken?.()
+        if (disabledReason || create.isPending) composerRef.current?.setText(request.text)
+        else start(request.text, request.focus)
+    })
     const attach = (files: File[]) => {
         if (create.isPending) return
         const draftText = composerRef.current?.getText() ?? ""
-        create.mutate(undefined, {
+        create.mutate({}, {
             onSuccess: ({ session }) => {
                 uploads.enqueue(session.id, files, limits)
                 onCreated(session.id, draftText)
@@ -38,10 +55,10 @@ export function OpexDraftChat({ onCreated }: { onCreated: (sessionId: string, dr
     return (
         <OpexDropZone onFiles={attach} disabled={Boolean(disabledReason)}>
             {disabledReason && <OpexUnavailable reason={disabledReason} />}
-            <OpexEmptyChat onPick={start} disabled={Boolean(disabledReason) || create.isPending} />
+            <OpexEmptyChat onPick={(text) => start(text)} disabled={Boolean(disabledReason) || create.isPending} />
             <OpexComposer
                 ref={composerRef}
-                onSend={start}
+                onSend={(text) => start(text)}
                 attachments={{ items: [], onFiles: attach, onRetry: () => undefined, onRemove: () => undefined }}
                 onStop={() => undefined}
                 running={false}

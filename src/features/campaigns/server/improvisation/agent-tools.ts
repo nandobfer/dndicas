@@ -356,7 +356,7 @@ const incorporateTool = defineTool({
         return {
             ...draftView(dto),
             registros: result.entries.flatMap(({ entryId, created }) => {
-                const entry = dto.names[entryId]
+                const entry = dto.entries.find((row) => row.id === entryId)
                 return entry ? [{ titulo: entry.title, link: entryLink(entry.kind, entryId), novo: created }] : []
             }),
             ...(result.play === "updated" ? { partida: "O Escudo já mostra o roteiro novo." } : {}),

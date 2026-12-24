@@ -1,6 +1,6 @@
 "use client"
 
-import { useRef } from "react"
+import { useEffect, useRef } from "react"
 import Link from "next/link"
 import { AnimatePresence, motion } from "framer-motion"
 import { Settings2, WifiOff } from "lucide-react"
@@ -9,6 +9,7 @@ import { Skeleton } from "@/components/ui/opex/skeleton"
 import { ErrorState } from "@/components/feedback/ErrorState"
 import { ReplyTargetProvider } from "@/components/agent-reply/ReplyTargetProvider"
 import { apiErrorMessage } from "@/lib/api"
+import type { OpexComposeRequest } from "../../compose"
 import { useOpexView } from "../../hooks/useOpexSettings"
 import { useOpexScope, OPEX_SETTINGS_PAGE_HREF } from "../OpexScopeProvider"
 import { useDecideOpexAction, useInterruptOpex, useOpexSession, useSendOpexMessage } from "../../hooks/useOpexSessions"
@@ -41,7 +42,7 @@ export function OpexUnavailable({ reason }: { reason: string }) {
 }
 
 /** Sessão aberta: mensagens gravadas + resposta ao vivo + campo de mensagem. */
-export function OpexChat({ sessionId, initialText }: { sessionId: string; initialText?: string }) {
+export function OpexChat({ sessionId, initialText, request, onRequestTaken }: { sessionId: string; initialText?: string; request?: OpexComposeRequest | null; onRequestTaken?: () => void }) {
     const view = useOpexView()
     const query = useOpexSession(sessionId)
     const stream = useOpexStream(sessionId)
@@ -55,6 +56,18 @@ export function OpexChat({ sessionId, initialText }: { sessionId: string; initia
     const availability = view.data?.availability
     const disabledReason = availability && !availability.available ? (availability.reason ?? "O Agente Opex não está disponível") : null
     const running = stream.live !== null || (stream.status ?? query.data?.session.status) === "running" || send.isPending
+
+    const loaded = Boolean(query.data && view.data)
+    const taken = useRef<OpexComposeRequest | null>(null)
+    useEffect(() => {
+        if (!request || !loaded || taken.current === request) return
+        taken.current = request
+        onRequestTaken?.()
+        // Com uma resposta em andamento, o pedido espera no campo: enviar agora seria recusado.
+        const restore = () => composerRef.current?.setText([composerRef.current.getText().trim(), request.text].filter(Boolean).join("\n\n"))
+        if (disabledReason || running) restore()
+        else send.mutate({ text: request.text, focus: request.focus }, { onError: restore })
+    })
 
     if (query.isLoading) {
         return (

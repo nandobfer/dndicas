@@ -11,6 +11,8 @@ import { acquireChannel, isPusherClientAvailable, releaseChannel } from "@/lib/p
 import { OPEX_SESSION_DELETED_EVENT, OPEX_SESSION_UPDATED_EVENT } from "../constants"
 import type { OpexConfirmationDto, OpexFileDto, OpexMessageDto, OpexSessionDetailDto, OpexSessionDto } from "../types"
 import { useOpexScope } from "../components/OpexScopeProvider"
+import { focusInput, mergeFocus, type OpexFocusItem } from "../focus"
+import { useOpexFocus } from "./useOpexFocus"
 
 /**
  * Consultas e mutações das sessões do Agente Opex. Tudo passa pelo escopo da interface: o dono usa
@@ -46,12 +48,20 @@ function patchSessionInList(list: OpexSessionDto[] | undefined, session: OpexSes
     return [...next].sort((a, b) => b.lastMessageAt.localeCompare(a.lastMessageAt))
 }
 
+/** O foco da mensagem: o de quem pediu primeiro, depois o que está aberto na tela. Fora de uma campanha não vai nada. */
+function useMessageFocus() {
+    const { campaignId } = useOpexScope()
+    const open = useOpexFocus(campaignId)
+    return (asked: readonly OpexFocusItem[] = []) => (campaignId ? focusInput(mergeFocus([asked, open])) : [])
+}
+
 export function useCreateOpexSession() {
     const queryClient = useQueryClient()
     const { http, apiBase, queryPrefix, campaignId } = useOpexScope()
+    const focusOf = useMessageFocus()
     return useMutation({
-        mutationFn: async (text?: string) =>
-            unwrapApi((await http.post<ApiResponse<{ session: OpexSessionDto; message: OpexMessageDto | null }>>(`${apiBase}/sessions`, text ? { text, campaignId } : {})).data),
+        mutationFn: async ({ text, focus }: { text?: string; focus?: readonly OpexFocusItem[] } = {}) =>
+            unwrapApi((await http.post<ApiResponse<{ session: OpexSessionDto; message: OpexMessageDto | null }>>(`${apiBase}/sessions`, text ? { text, campaignId, focus: focusOf(focus) } : {})).data),
         onSuccess: ({ session, message }) => {
             queryClient.setQueryData<OpexSessionDto[]>(opexSessionsKey(queryPrefix), (list) => patchSessionInList(list, message ? { ...session, status: "running", messageCount: 2 } : session))
             queryClient.setQueryData<OpexSessionDetailDto>(opexSessionKey(queryPrefix, session.id), { session: message ? { ...session, status: "running" } : session, messages: message ? [message] : [] })
@@ -65,6 +75,8 @@ const OPTIMISTIC_PREFIX = "optimistic-"
 export interface OpexSendInput {
     text: string
     files?: OpexFileDto[]
+    /** De onde veio o pedido, além do que está aberto na tela. */
+    focus?: readonly OpexFocusItem[]
 }
 
 /** Envia a mensagem com resposta otimista: aparece na hora e some (com toast) se falhar. */
@@ -72,9 +84,10 @@ export function useSendOpexMessage(sessionId: string) {
     const queryClient = useQueryClient()
     const { http, apiBase, queryPrefix, campaignId } = useOpexScope()
     const key = opexSessionKey(queryPrefix, sessionId)
+    const focusOf = useMessageFocus()
     return useMutation({
-        mutationFn: async ({ text, files = [] }: OpexSendInput) =>
-            unwrapApi((await http.post<ApiResponse<OpexMessageDto>>(`${apiBase}/sessions/${sessionId}/messages`, { text, fileIds: files.map((file) => file.id), campaignId })).data),
+        mutationFn: async ({ text, files = [], focus }: OpexSendInput) =>
+            unwrapApi((await http.post<ApiResponse<OpexMessageDto>>(`${apiBase}/sessions/${sessionId}/messages`, { text, fileIds: files.map((file) => file.id), campaignId, focus: focusOf(focus) })).data),
         onMutate: async ({ text, files = [] }) => {
             await queryClient.cancelQueries({ queryKey: key })
             const previous = queryClient.getQueryData<OpexSessionDetailDto>(key)

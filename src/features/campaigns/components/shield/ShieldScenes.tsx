@@ -10,6 +10,7 @@ import { blocksIn, sessionEnds } from "../../session-prep/view"
 import { shortDate } from "../preparation/materials/materials-ui"
 import { JournalBody } from "../journal/JournalBody"
 import { SceneActions } from "./SceneActions"
+import { SceneImprovisations } from "./SceneImprovisations"
 import { ShieldBlock } from "./ShieldBlock"
 import { useShield } from "./shield-context"
 
@@ -153,6 +154,7 @@ function SceneReading({ at }: { at: number }) {
                 </div>
             )}
             {play?.play.status !== "closed" && <SceneActions key={scene.id} scene={scene} />}
+            {play?.play.status !== "closed" && <SceneImprovisations key={`improvisations-${scene.id}`} scene={scene} />}
             {blocks.length ? blocks.map((block) => <ShieldBlock key={block.id} block={block} />) : <p className="text-sm text-white/60">Nada escrito para esta cena.</p>}
         </section>
     )

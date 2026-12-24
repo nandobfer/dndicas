@@ -1,5 +1,6 @@
 import type { Rating } from "../encounters/constants"
 import type { JournalEntryKind } from "../journal/constants"
+import type { SessionPrepDto } from "../session-prep/dto"
 import type { ImprovisationKind, ImprovisationStatus } from "./constants"
 import type { ImprovisationContent, ImprovisationDestination, ImprovisationPlace } from "./schema"
 
@@ -34,17 +35,17 @@ export interface ImprovisationMatch {
     options: { entryId: string; title: string; kind: JournalEntryKind }[]
 }
 
-export interface ImprovisationDto {
+/** Leva também o que os textos citam, na forma que o roteiro já usa para mostrar um trecho. O que foi excluído não vem. */
+export interface ImprovisationDto extends Pick<SessionPrepDto, "campaignId" | "entries" | "catalog" | "images" | "catalogImages"> {
     id: string
-    campaignId: string
     kind: ImprovisationKind
     status: ImprovisationStatus
     revision: number
     canEdit: boolean
     place: (ImprovisationPlace & { sessionTitle: string; sceneTitle: string | null; /** A cena ainda aceita mudanças. */ open: boolean }) | null
     content: ImprovisationContent
-    /** Título e tipo de cada entrada do diário citada; ausente, ela não existe mais. */
-    names: Record<string, { title: string; kind: JournalEntryKind }>
+    /** Cenas da sessão em que ele nasceu. */
+    scenes: { id: string; title: string }[]
     estimates: EncounterEstimate[]
     result: ImprovisationResult | null
     createdAt: string

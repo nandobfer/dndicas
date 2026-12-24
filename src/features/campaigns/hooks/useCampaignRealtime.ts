@@ -21,6 +21,7 @@ import { campaignCastKey } from "./useCampaignCast"
 import { campaignEncountersKey } from "./useCampaignEncounters"
 import { campaignReadyKey } from "./useCampaignReady"
 import { campaignRewardsKey } from "./useCampaignRewards"
+import { campaignImprovisationsKey } from "./useImprovisations"
 import { preparationOverviewKey } from "./useCampaignWorld"
 
 export function useCampaignRealtime(userId: string | null | undefined, id?: string) {
@@ -187,6 +188,12 @@ export function useCampaignRealtime(userId: string | null | undefined, id?: stri
             void client.invalidateQueries({ queryKey: campaignRewardsKey(userId, campaignId) })
         }
         rewardEvents.forEach((event) => channel.bind(event, rewards))
+        // O cartão de um improviso mostra a cena, os registros e as criaturas que ele cita.
+        const improvisationEvents = [CAMPAIGN_EVENTS.improvisations, CAMPAIGN_EVENTS.sessionPrep, CAMPAIGN_EVENTS.plan, CAMPAIGN_EVENTS.journal]
+        const improvisations = ({ campaignId }: { campaignId: string }) => {
+            void client.invalidateQueries({ queryKey: campaignImprovisationsKey(userId, campaignId) })
+        }
+        improvisationEvents.forEach((event) => channel.bind(event, improvisations))
         const received = () => {
             toast.info("Você recebeu algo novo na ficha.")
         }
@@ -249,6 +256,7 @@ export function useCampaignRealtime(userId: string | null | undefined, id?: stri
             reconcileEvents.forEach((event) => channel.unbind(event, reconcile))
             readyEvents.forEach((event) => channel.unbind(event, ready))
             rewardEvents.forEach((event) => channel.unbind(event, rewards))
+            improvisationEvents.forEach((event) => channel.unbind(event, improvisations))
             channel.unbind(CAMPAIGN_EVENTS.received, received)
             overviewEvents.forEach((event) => channel.unbind(event, overview))
             planEvents.forEach((event) => channel.unbind(event, plan))

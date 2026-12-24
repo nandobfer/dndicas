@@ -5,6 +5,7 @@ import { AnimatePresence, motion } from "framer-motion"
 import { Bot, History, Maximize2, MessageSquarePlus, Minimize2, X } from "lucide-react"
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "@/components/ui/opex/tooltip"
 import { cn } from "@/lib/utils"
+import type { OpexComposeRequest } from "../compose"
 import { useOpexView } from "../hooks/useOpexSettings"
 import { useOpexSessions } from "../hooks/useOpexSessions"
 import { OPEX_DRAFT_TAB, useOpexTabs } from "../hooks/useOpexTabs"
@@ -20,10 +21,13 @@ interface OpexPanelProps {
     /** Sessão a ativar ao abrir (ex.: "Abrir sessão" de um job). */
     focusSessionId?: string | null
     onFocused?: () => void
+    /** Pedido vindo de outra parte da tela: vai na conversa aberta. */
+    request?: OpexComposeRequest | null
+    onRequestTaken?: () => void
 }
 
 /** Conteúdo do popover: cabeçalho, abas das sessões, lista de sessões e o chat da aba ativa. */
-export function OpexPanel({ maximized, onToggleMaximize, onClose, focusSessionId, onFocused }: OpexPanelProps) {
+export function OpexPanel({ maximized, onToggleMaximize, onClose, focusSessionId, onFocused, request, onRequestTaken }: OpexPanelProps) {
     const sessions = useOpexSessions()
     const view = useOpexView()
     const { tabs, ready, open, close, activate, startDraft } = useOpexTabs(sessions.data)
@@ -86,13 +90,15 @@ export function OpexPanel({ maximized, onToggleMaximize, onClose, focusSessionId
                     <motion.div key={active} initial={{ opacity: 0, x: 10 }} animate={{ opacity: 1, x: 0 }} exit={{ opacity: 0, x: -10 }} transition={{ duration: 0.16 }} className="flex min-h-0 flex-1 flex-col">
                         {!ready ? null : active === OPEX_DRAFT_TAB ? (
                             <OpexDraftChat
+                                request={request}
+                                onRequestTaken={onRequestTaken}
                                 onCreated={(sessionId, text) => {
                                     if (text) setHandoff({ sessionId, text })
                                     open(sessionId)
                                 }}
                             />
                         ) : (
-                            <OpexChat sessionId={active} initialText={handoff?.sessionId === active ? handoff.text : undefined} />
+                            <OpexChat sessionId={active} initialText={handoff?.sessionId === active ? handoff.text : undefined} request={request} onRequestTaken={onRequestTaken} />
                         )}
                     </motion.div>
                 </AnimatePresence>
