@@ -72,8 +72,8 @@ export type ArcReadingDoc = Read &
     (
         | { kind: "time"; playId: string; stamp: string; /** O texto não fala de tempo. */ none: boolean; hours: number | null; certainty: Certainty; factId: string | null; quote: string; why: string; confidence: Confidence }
         | { kind: "trigger"; clockId: string; triggerId: string; factId: string; stamp: string; /** `triggerStamp` do gatilho lido. */ trigger: string; quote: string; why: string; confidence: Confidence }
-        /** Fato já lido diante destes gatilhos, tenha servido ou não. */
-        | { kind: "seen"; factId: string; stamp: string; triggers: string[] }
+        /** Fato já lido diante destes gatilhos, tenha servido ou não. `open`: a IA disse que servia, mas o trecho não confere. Falta reler. */
+        | { kind: "seen"; factId: string; stamp: string; triggers: string[]; open?: string[] }
         | { kind: "ideas"; arcId: string; items: { id: string; text: string }[] }
     )
 

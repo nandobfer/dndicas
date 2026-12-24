@@ -13,10 +13,10 @@ const fields = z.strictObject({
     finished: z.boolean().nullable(),
     /** Quanto tempo passou na história, em horas (DND-141). Nulo: não se sabe. Ausente: fica como está. */
     elapsed: z.number().int().min(1).max(ARC_LIMITS.hours).nullable().optional(),
-    /** A revisão do tempo que o mestre via (`ClosingDto.elapsedRevision`): vai sempre com `elapsed`. */
-    elapsedRevision: z.number().int().min(1).nullable().optional(),
+    /** A versão do tempo que o mestre via (`ClosingDto.elapsedVersion`): vai sempre com `elapsed`. */
+    elapsedVersion: z.string().min(1).max(80).nullable().optional(),
 })
-export const closingSchema = fields.refine((value) => value.elapsed === undefined || value.elapsedRevision !== undefined, { path: ["elapsedRevision"], message: "Recarregue a página para informar quanto tempo passou." })
+export const closingSchema = fields.refine((value) => value.elapsed === undefined || value.elapsedVersion !== undefined, { path: ["elapsedVersion"], message: "Recarregue a página para informar quanto tempo passou." })
 export type ClosingInput = z.infer<typeof closingSchema>
 
 /** Sessão jogada sem o Escudo, ou em outro dia. `sessionId` nulo: não estava no plano. */

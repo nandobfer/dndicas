@@ -74,7 +74,7 @@ async function ritual(hours = 4 * DAY) {
 }
 async function play(summary = "", elapsed?: number | null) {
     const { play: made } = (await read(playApi("", "POST", { sessionId: P("Noite 1") }), 201)) as { play: { id: string } }
-    await read(playApi(`${made.id}/end`, "POST", { closing: { summary, notes: [], without: [], shared: [], finished: null, ...(elapsed === undefined ? {} : { elapsed, elapsedRevision: null }) } }))
+    await read(playApi(`${made.id}/end`, "POST", { closing: { summary, notes: [], without: [], shared: [], finished: null, ...(elapsed === undefined ? {} : { elapsed, elapsedVersion: null }) } }))
     return made.id
 }
 const analyze = async () => post("analyze", {}, 202, { rev: (await load()).run.revision })
@@ -172,6 +172,22 @@ describe("o ritual, à mão", () => {
         const effect = await put(`clocks/${clock}`, clockOf([{ ...every2(), id: trigger!.id, step: 2 }], { effect: "A lua cai." }), 2)
         await accept(now, {}, 409)
         expect(values(await accept(effect))).toEqual([2])
+    })
+
+    it("outro calendário muda a data que vai para o diário: a proposta antiga é recusada", async () => {
+        const calendar = CALENDAR_PRESETS[0]!.calendar
+        await put("calendar", calendar, 0)
+        const { dto } = await ritual(2 * DAY)
+        const decide = (row: (typeof dto.proposals)[number], status?: number) => post("review", { action: "edit", ...seen(row), entry: { title: "O céu escureceu", body: "" } }, status)
+        // O nome do calendário não aparece na data: nada a conferir de novo.
+        const named = await put("calendar", { ...calendar, name: "Outro nome" }, 1)
+        expect(seen(named.proposals[0]!)).toEqual(seen(dto.proposals[0]!))
+        const now = await put("calendar", { ...calendar, start: { ...calendar.start, day: 11 } }, 2)
+        expect(now.proposals).toMatchObject([{ key: dto.proposals[0]!.key, at: dto.proposals[0]!.at }])
+        expect((await decide(dto.proposals[0]!, 409)).code).toBe("PROPOSAL_GONE")
+        expect(await JournalEntries.countDocuments({})).toBe(0)
+        await decide(now.proposals[0]!)
+        expect(await JournalEntries.findOne({ campaignId: world.id }).lean()).toMatchObject({ draft: { timeline: { label: expect.stringContaining("13 de Mês 1") } } })
     })
 
     it("a decisão e a auditoria entram juntas, uma vez por pedido", async () => {
@@ -295,29 +311,41 @@ describe("tempo no encerramento", () => {
         const dto = await load()
         expect(dto.spans).toMatchObject([{ playId: id, hours: 2 * DAY, kind: "session" }])
         expect(dto.proposals).toHaveLength(1)
-        const closing = (await read(playApi(`${id}/closing`))) as { elapsed: number; elapsedRevision: number; closing: { revision: number } }
+        const closing = (await read(playApi(`${id}/closing`))) as { elapsed: number; elapsedVersion: string; closing: { revision: number } }
         expect(closing.elapsed).toBe(2 * DAY)
         const save = (elapsed: object, rev: number) => read(playApi(`${id}/closing`, "POST", { summary: "Viajaram.", notes: [], without: [], shared: [], finished: null, ...elapsed }, { rev })) as Promise<typeof closing>
         const kept = await save({}, closing.closing.revision)
         expect(kept.elapsed).toBe(2 * DAY)
-        const longer = await save({ elapsed: 4 * DAY, elapsedRevision: kept.elapsedRevision }, kept.closing.revision)
+        const longer = await save({ elapsed: 4 * DAY, elapsedVersion: kept.elapsedVersion }, kept.closing.revision)
         expect((await load()).now).toBe(4 * DAY)
-        await save({ elapsed: null, elapsedRevision: longer.elapsedRevision }, longer.closing.revision)
+        await save({ elapsed: null, elapsedVersion: longer.elapsedVersion }, longer.closing.revision)
         expect((await load()).spans).toEqual([])
     })
 
     it("não sobrescreve a correção feita no calendário, nem um tempo que ele não viu", async () => {
         const id = await play("Viajaram.", 4 * DAY)
-        const open = (await read(playApi(`${id}/closing`))) as { elapsedRevision: number; closing: { revision: number } }
+        const open = (await read(playApi(`${id}/closing`))) as { elapsedVersion: string; closing: { revision: number } }
         const [span] = (await load()).spans
         await put(`spans/${span!.id}`, spanOf(3 * DAY, { kind: "session", playId: id }), span!.revision)
         const save = (over: object, status: number) => read(playApi(`${id}/closing`, "POST", { summary: "Viajaram.", notes: [], without: [], shared: [], finished: null, elapsed: 2 * DAY, ...over }, { rev: open.closing.revision }), status) as Promise<{ code: string }>
-        expect((await save({ elapsedRevision: open.elapsedRevision }, 409)).code).toBe("REVISION_CONFLICT")
-        await save({ elapsedRevision: null }, 409)
+        expect((await save({ elapsedVersion: open.elapsedVersion }, 409)).code).toBe("REVISION_CONFLICT")
+        await save({ elapsedVersion: null }, 409)
         await save({}, 400)
         expect((await load()).now).toBe(3 * DAY)
-        await save({ elapsedRevision: open.elapsedRevision + 1 }, 200)
+        await save({ elapsedVersion: `${span!.id}:${span!.revision + 1}` }, 200)
         expect((await load()).now).toBe(2 * DAY)
+    })
+
+    it("um trecho excluído e registrado de novo não é o que o formulário antigo viu", async () => {
+        const id = await play("Viajaram.", 4 * DAY)
+        const open = (await read(playApi(`${id}/closing`))) as { elapsedVersion: string; closing: { revision: number } }
+        const [span] = (await load()).spans
+        await read(api(`spans/${span!.id}`, "DELETE", undefined, { rev: span!.revision }))
+        const again = await put(`spans/${randomUUID()}`, spanOf(3 * DAY, { kind: "session", playId: id }))
+        expect(again.spans[0]!.revision).toBe(span!.revision)
+        const old = { summary: "Viajaram.", notes: [], without: [], shared: [], finished: null, elapsed: 2 * DAY, elapsedVersion: open.elapsedVersion }
+        expect(((await read(playApi(`${id}/closing`, "POST", old, { rev: open.closing.revision }), 409)) as { code: string }).code).toBe("REVISION_CONFLICT")
+        expect((await load()).now).toBe(3 * DAY)
     })
 })
 
@@ -396,6 +424,49 @@ describe("leitura da IA", () => {
         expect(reread.proposals).toMatchObject([{ kind: "revert", from: 1, to: 0, why: expect.stringContaining("lido de novo") }])
         const back = await accept(reread)
         expect([values(back), back.proposals]).toEqual([[0], []])
+    })
+
+    it("um acerto com trecho que não confere fica em aberto: não propõe recuo e é perguntado de novo", async () => {
+        await put(`clocks/${randomUUID()}`, clockOf([{ id: randomUUID(), kind: "fact", text: "O grupo ajuda o culto", step: 1 }]))
+        const entry = await addEntry({ kind: "event", title: "O mapa", body: "Entregaram o mapa ao culto." })
+        const { revision } = await happen(entry.id, entry.revision)
+        const hit = (quote: string) => () => ({ hits: [{ fact: "F1", trigger: "G1", quote, why: "Ajudaram.", confidence: "sure" }] })
+        const again = async () => {
+            await analyze()
+            return sweep()
+        }
+        ai.answers.triggers = hit("Entregaram o mapa ao culto")
+        expect(values(await accept(await again()))).toEqual([1])
+        await editEntry(entry.id, revision, { kind: "event", title: "O mapa", body: "O mapa foi dado ao culto pelo grupo." })
+        ai.answers.triggers = hit("o grupo deu o mapa")
+        const doubtful = await again()
+        expect([values(doubtful), doubtful.proposals]).toEqual([[1], []])
+        expect(doubtful.run).toMatchObject({ state: "ready", pending: true })
+        // A mesma pergunta não reaproveita a resposta sem comprovação.
+        ai.answers.triggers = hit("O mapa foi dado ao culto")
+        const sure = await again()
+        expect(calls()).toEqual(["triggers", "triggers", "triggers"])
+        expect([values(sure), sure.proposals, sure.run.pending]).toEqual([[1], [], false])
+        await again()
+        expect(calls()).toHaveLength(3)
+    })
+
+    it("depois de um trecho que não confere, uma resposta sem acerto propõe o recuo", async () => {
+        await put(`clocks/${randomUUID()}`, clockOf([{ id: randomUUID(), kind: "fact", text: "O grupo ajuda o culto", step: 1 }]))
+        const entry = await addEntry({ kind: "event", title: "O mapa", body: "Entregaram o mapa ao culto." })
+        const { revision } = await happen(entry.id, entry.revision)
+        for (const [quote, body] of [["Entregaram o mapa ao culto", "Queimaram o mapa do culto."], ["um trecho inventado", null]] as const) {
+            ai.answers.triggers = () => ({ hits: [{ fact: "F1", trigger: "G1", quote, why: "Ajudaram.", confidence: "sure" }] })
+            await analyze()
+            const dto = await sweep()
+            if (body) {
+                await accept(dto)
+                await editEntry(entry.id, revision, { kind: "event", title: "O mapa", body })
+            } else expect(dto.proposals).toEqual([])
+        }
+        ai.answers.triggers = () => ({ hits: [] })
+        await analyze()
+        expect(await sweep()).toMatchObject({ proposals: [{ kind: "revert", from: 1, to: 0 }], run: { pending: false } })
     })
 
     it("IA indisponível ou com resposta inválida não grava nada, e o uso manual continua", async () => {

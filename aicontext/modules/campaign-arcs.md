@@ -32,7 +32,7 @@ plano ligados. Trocar o calendário mostra antes como a data atual e os eventos 
 - O que passa do limite do relógio não vira proposta. Um relógio completo não anda, só recua.
 - `conflictOf` diz o que não pode ser aceito junto. O servidor confere de novo.
 - Decidir leva a `key` e a `version` (`openProposals`): a chave diz qual é a decisão, e a versão, o que o mestre viu. Se a conta, a evidência ou o efeito
-  mudaram, a resposta é 409 `PROPOSAL_GONE`; uma janela aberta mantém o texto e pede nova conferência.
+  mudaram, ou se outro calendário passou a escrever outra data (é ela que vai para o diário), a resposta é 409 `PROPOSAL_GONE`; uma janela aberta mantém o texto e pede nova conferência.
 
 ## Dados (`models/arcs.ts`)
 
@@ -54,7 +54,9 @@ Desfazer reverte o relógio, o tempo e o marco; a entrada do diário continua l�
 ## IA
 
 Usa o Estruturador de campanhas e a origem de consumo `campaign-arcs`. **A IA lê e o código calcula**: ela diz quanto tempo o texto conta e se um fato
-atende a um gatilho, sempre com o trecho. Trecho que não está no texto derruba a leitura. Ela não vê nem move o valor dos relógios.
+atende a um gatilho, sempre com o trecho. Trecho que não está no texto derruba a leitura, mas não prova o contrário: o par
+fato–gatilho fica em aberto (`open` na leitura `seen`), a tela diz que há algo sem confirmar, e a próxima leitura pergunta de novo sem reaproveitar a
+resposta guardada. Só uma resposta sem acerto para o par conta como "não atende" e pode propor o recuo. Ela não vê nem move o valor dos relógios.
 
 - `factsChanged`/`entryFactChanged` (`server/facts-changed.ts`) são o **aviso único** de que a história mudou: alimentam a leitura daqui e a das
   [divergências](campaign-divergences.md). Um novo leitor de fatos entra ali.
@@ -66,7 +68,8 @@ atende a um gatilho, sempre com o trecho. Trecho que não está no texto derruba
 ## Quem mais usa
 
 - [Encerramento da partida](campaign-shield.md#encerrar-e-registrar-dnd-132): "Quanto tempo passou na história?" (`elapsed`). Ausente, não mexe; nulo, apaga.
-  Vai com `elapsedRevision`, a revisão do trecho que o mestre via (nula: não havia): o calendário corrige o mesmo trecho sem mudar a revisão do encerramento.
+  Vai com `elapsedVersion`, o id e a revisão do trecho que o mestre via (nula: não havia): o calendário corrige o trecho, ou o exclui e registra outro,
+  sem mudar a revisão do encerramento. Só a revisão não basta: um trecho novo recomeça na 1.
 - `arcsContext` entra nos pedidos de [capítulos](campaign-chapters.md) e [sessões](campaign-sessions.md) como intenção secreta. A recapitulação lida para o grupo
   **não** recebe esse bloco.
 - A Visão geral da Preparação mostra a data atual e o que falta revisar.

@@ -43,7 +43,7 @@ export interface ArcRunDto {
     failure: StructureFailure | null
     progress: { stage: ArcStage; done: number; total: number } | null
     finishedAt: number | null
-    /** Há algo que a IA ainda não leu. */
+    /** Há algo que a IA ainda não leu ou não conseguiu confirmar. */
     pending: boolean
     available: boolean
     cost: CostDto

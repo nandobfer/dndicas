@@ -98,10 +98,11 @@ async function readTimeBatch(job: ArcJob, story: Story, rows: readonly (Telling 
     })
 }
 
-export async function readTriggers(job: ArcJob, story: Story, facts: readonly Fact[]): Promise<{ hits: Fresh<"trigger">[]; seen: Fresh<"seen">[]; rewritten: string[] }> {
+/** `open`: sobrou um par em que a IA viu um acerto sem um trecho que o comprove. Ele não conta como lido, nem a favor nem contra. */
+export async function readTriggers(job: ArcJob, story: Story, facts: readonly Fact[]): Promise<{ hits: Fresh<"trigger">[]; seen: Fresh<"seen">[]; rewritten: string[]; open: boolean }> {
     const campaignId = story.campaignId
     const triggers = story.clocks.flatMap((clock) => clock.triggers.flatMap((trigger) => (trigger.kind === "fact" ? [{ clock, trigger: trigger as FactTrigger, stamp: triggerStamp(trigger) }] : [])))
-    if (!triggers.length) return { hits: [], seen: [], rewritten: [] }
+    if (!triggers.length) return { hits: [], seen: [], rewritten: [], open: false }
     const known = new Map((await arcReadings().find({ campaignId, kind: "seen" }).toArray()).flatMap((row) => (row.kind === "seen" ? [[row.factId, row] as const] : [])))
     const old = triggers.map(({ trigger }) => new Set(trigger.known))
     const pending = facts.flatMap((fact) => {
@@ -109,7 +110,8 @@ export async function readTriggers(job: ArcJob, story: Story, facts: readonly Fa
         const row = known.get(fact.id)
         const read = new Set(row?.stamp === stamp ? row.triggers : [])
         const missing = triggers.filter((item, i) => !read.has(item.stamp) && !old[i]!.has(fact.id))
-        return missing.length ? [{ fact, stamp, missing, read }] : []
+        const again = row?.stamp === stamp && missing.some((item) => row.open?.includes(item.stamp))
+        return missing.length ? [{ fact, stamp, missing, read, again }] : []
     })
     const batches = Array.from({ length: Math.ceil(pending.length / L.readFacts) }, (_, i) => pending.slice(i * L.readFacts, (i + 1) * L.readFacts))
     const hits: Fresh<"trigger">[] = []
@@ -118,19 +120,31 @@ export async function readTriggers(job: ArcJob, story: Story, facts: readonly Fa
         await progress(job, "triggers", index, batches.length)
         const asked = triggers.filter((item) => batch.some((row) => row.missing.includes(item))).map((item, i) => ({ ...item, code: `G${i + 1}` }))
         const rows = batch.map((row, i) => ({ ...row, code: `F${i + 1}` }))
-        const answer = await asks(job)("triggers", hitAnswerSchema, {
+        // Reler um par em aberto é um pedido novo: a resposta guardada traria o mesmo trecho errado.
+        const answer = await asks(job, batch.some((row) => row.again) ? `again:${job.doc.round}` : undefined)("triggers", hitAnswerSchema, {
             instructions: hitInstructions(job.settings.structurer.instructions),
             prompt: hitPrompt(asked.map(({ code, clock, trigger }) => ({ code, clock: clock.title, text: trigger.text })), rows.map(({ code, fact }) => ({ code, title: fact.title, text: cut(fact.text, 2000) }))),
         })
+        const doubts: { factId: string; trigger: string }[] = []
         for (const hit of answer.hits) {
             const row = rows.find(({ code }) => code === hit.fact.trim().toUpperCase())
             const to = asked.find(({ code }) => code === hit.trigger.trim().toUpperCase())
-            if (!row || !to || !row.missing.some((item) => item.trigger.id === to.trigger.id) || !quoted(hit.quote, `${row.fact.title}. ${row.fact.text}`)) continue
+            if (!row || !to || !row.missing.some((item) => item.trigger.id === to.trigger.id)) continue
+            if (!quoted(hit.quote, `${row.fact.title}. ${row.fact.text}`)) {
+                doubts.push({ factId: row.fact.id, trigger: to.stamp })
+                continue
+            }
             hits.push({ _id: `${campaignId}:trigger:${to.trigger.id}:${row.fact.id}`, campaignId, createdAt: Date.now(), kind: "trigger", clockId: to.clock.id, triggerId: to.trigger.id, factId: row.fact.id, stamp: row.stamp, trigger: to.stamp, quote: hit.quote, why: hit.why, confidence: hit.confidence })
         }
-        seen.push(...rows.map(({ fact, stamp, read }) => ({ _id: `${campaignId}:seen:${fact.id}`, campaignId, createdAt: Date.now(), kind: "seen" as const, factId: fact.id, stamp, triggers: [...new Set([...read, ...triggers.map((item) => item.stamp)])] })))
+        seen.push(
+            ...rows.map(({ fact, stamp, read }) => {
+                const open = [...new Set(doubts.flatMap((doubt) => (doubt.factId === fact.id && !hits.some((hit) => hit.factId === fact.id && hit.trigger === doubt.trigger) ? [doubt.trigger] : [])))]
+                const done = triggers.flatMap((item) => (open.includes(item.stamp) ? [] : [item.stamp]))
+                return { _id: `${campaignId}:seen:${fact.id}`, campaignId, createdAt: Date.now(), kind: "seen" as const, factId: fact.id, stamp, triggers: [...new Set([...read, ...done])], open }
+            }),
+        )
     }
-    return { hits: [...new Map(hits.map((hit) => [hit._id, hit])).values()], seen, rewritten: seen.flatMap((row) => (known.has(row.factId) && known.get(row.factId)!.stamp !== row.stamp ? [row.factId] : [])) }
+    return { hits: [...new Map(hits.map((hit) => [hit._id, hit])).values()], seen, rewritten: seen.flatMap((row) => (known.has(row.factId) && known.get(row.factId)!.stamp !== row.stamp ? [row.factId] : [])), open: seen.some((row) => row.open?.length) }
 }
 
 export async function readIdeas(job: ArcJob, story: Story, facts: readonly Fact[], { arcId, asked }: { arcId: string; asked: string }): Promise<Fresh<"ideas"> | null> {

@@ -87,7 +87,7 @@ export async function saveClosing(master: Master, id: string, input: ClosingInpu
         const before = play.closing ?? emptyClosing()
         if (before.revision !== revision) throw playConflict()
         const closing = await closingOf(viewer, play, input, session)
-        if (input.elapsed !== undefined) await closePlayTime(viewer.campaignId, id, operation, input.elapsed, input.elapsedRevision ?? null, session)
+        if (input.elapsed !== undefined) await closePlayTime(viewer.campaignId, id, operation, input.elapsed, input.elapsedVersion ?? null, session)
         // Dizer se a sessão terminou não muda o que a análise lê, só a comparação com o roteiro.
         if (play.status === "closed" && before.finished !== closing.finished) await redoPlan(play, session)
         return { closing, ...(play.status === "closed" && !awaitsRequest(play) && read(before) !== read(closing) ? { analyze: randomUUID() } : {}) }

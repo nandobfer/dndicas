@@ -192,7 +192,7 @@ function ProposalCard({ proposal, chosen, onChoose }: { proposal: ProposalDto; c
 
 /** Uma janela aberta decide sobre o que mostrava ao abrir. Se a proposta muda, o mestre confere a atual antes, sem perder o que escreveu. */
 function useSeen(proposal: ProposalDto) {
-    const { data } = useArcs()
+    const { data, date } = useArcs()
     const [seen, see] = useState(proposal)
     const changed = seen.version !== proposal.version
     const segments = data.clocks.find((row) => row.id === proposal.clockId)?.segments
@@ -203,7 +203,7 @@ function useSeen(proposal: ProposalDto) {
             <div role="alert" className="space-y-2 rounded-lg border border-amber-400/25 bg-amber-500/10 px-3 py-2 text-xs text-amber-50">
                 <p className="break-words">
                     Esta proposta mudou enquanto a janela estava aberta. Agora: {proposal.why}
-                    {proposal.kind === "time" ? proposal.hours !== null && ` Tempo lido: ${durationText(proposal.hours)}.` : ` O relógio vai de ${proposal.from} para ${proposal.to} de ${segments}.`}
+                    {proposal.kind === "time" ? proposal.hours !== null && ` Tempo lido: ${durationText(proposal.hours)}.` : ` O relógio vai de ${proposal.from} para ${proposal.to} de ${segments}.`} Data na história: {date(proposal.at)}.
                 </p>
                 {proposal.quote && <p className="break-words">“{proposal.quote}”</p>}
                 {proposal.effects.map((effect) => (
@@ -309,7 +309,7 @@ function ReadingStatus() {
             : run.failure
               ? ARC_FAILURES[run.failure]
               : run.pending
-                ? "Há fatos que a IA ainda não leu."
+                ? "Há fatos que a IA ainda não leu ou não conseguiu confirmar."
                 : run.finishedAt
                   ? `Última leitura da IA em ${new Date(run.finishedAt).toLocaleString("pt-BR", { dateStyle: "short", timeStyle: "short" })}.`
                   : "A IA ainda não leu esta história. O avanço por tempo não depende dela."

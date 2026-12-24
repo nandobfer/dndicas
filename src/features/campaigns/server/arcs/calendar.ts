@@ -58,6 +58,9 @@ export async function removeDate(master: Master, id: string, revision: number, o
     })
 }
 
+/** Qual trecho e em que revisão: excluído e registrado de novo, ele recomeça na revisão 1. */
+export const spanVersion = (id: string, revision: number) => `${id}:${revision}`
+
 export type SpanChange = { id: string; revision: number; was: { hours: number | null; certainty: Certainty } | null }
 /** Troca o tempo de uma sessão, ou o cria. Dentro da transação de quem chama, com a contagem já avançada. */
 export async function putPlayTime(campaignId: string, playId: string, id: string, order: number, hours: number, certainty: Certainty, session: ClientSession): Promise<SpanChange> {
@@ -71,19 +74,19 @@ export async function putPlayTime(campaignId: string, playId: string, id: string
 }
 
 /**
- * "Quanto tempo passou na história?" do encerramento. Vazio tira o que havia; o mesmo valor não muda nada. `seen`: a revisão do trecho que o
+ * "Quanto tempo passou na história?" do encerramento. Vazio tira o que havia; o mesmo valor não muda nada. `seen`: a versão do trecho que o
  * mestre via (nula: não havia), porque ele também se corrige no calendário, sem mudar a revisão do encerramento.
  */
-export async function closePlayTime(campaignId: string, playId: string, id: string, hours: number | null, seen: number | null, session: ClientSession): Promise<boolean> {
+export async function closePlayTime(campaignId: string, playId: string, id: string, hours: number | null, seen: string | null, session: ClientSession): Promise<boolean> {
     const known = await timeSpans().findOne({ campaignId, playId }, { session })
     if ((known?.hours ?? null) === hours) return false
-    if ((known?.revision ?? null) !== seen) throw new DomainError(409, "O tempo desta sessão mudou em outra janela. Confira qual vale antes de salvar.", "REVISION_CONFLICT")
+    if ((known ? spanVersion(known._id, known.revision) : null) !== seen) throw new DomainError(409, "O tempo desta sessão mudou em outra janela. Confira qual vale antes de salvar.", "REVISION_CONFLICT")
     const order = await advance(campaignId, session)
     if (hours === null) await timeSpans().deleteOne({ _id: known!._id }, { session })
     else await putPlayTime(campaignId, playId, id, order, hours, "exact", session)
     return true
 }
-export async function playTime(campaignId: string, playId: string): Promise<{ elapsed: number | null; elapsedRevision: number | null }> {
+export async function playTime(campaignId: string, playId: string): Promise<{ elapsed: number | null; elapsedVersion: string | null }> {
     const span = await timeSpans().findOne({ campaignId, playId }, { projection: { hours: 1, revision: 1 } })
-    return { elapsed: span?.hours ?? null, elapsedRevision: span?.revision ?? null }
+    return { elapsed: span?.hours ?? null, elapsedVersion: span ? spanVersion(span._id, span.revision) : null }
 }

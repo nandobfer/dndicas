@@ -1,4 +1,5 @@
 import type { ClientSession } from "mongoose"
+import { storyDate } from "../../arcs/calendar"
 import { decidedEvents } from "../../arcs/clocks"
 import type { ProposalDto } from "../../arcs/dto"
 import { completionEffects, propose } from "../../arcs/propose"
@@ -12,6 +13,7 @@ import { playOf, type PlayWhen } from "../../play/when"
 import { withoutJournalLinks } from "../journal/markdown"
 import { sha256 } from "../materials/job"
 import { contentOf } from "../plan/plan"
+import { spanVersion } from "./calendar"
 
 /** O que as regras de arcos e relógios leem (DND-141). Só lê: as propostas são refeitas a partir daqui, a cada vez. */
 export const stampOf = (...parts: unknown[]) => sha256(JSON.stringify(parts)).slice(0, 16)
@@ -118,12 +120,14 @@ export const hasReading = ({ facts, plays, clocks }: Pick<Story, "facts" | "play
 
 /**
  * As propostas com a versão do que o mestre vê: a proposta, a evidência e tudo o que entra na conta do relógio. A `key` diz qual é a
- * decisão e não muda; a versão diz se ela ainda é a mesma que ele conferiu, sozinha ou junto com outras.
+ * decisão e não muda; a versão diz se ela ainda é a mesma que ele conferiu, sozinha ou junto com outras. A data vai por extenso, como ele a
+ * lê e como entra no diário: outro calendário muda a data sem mudar a hora.
  */
 export function openProposals(story: Story): ProposalDto[] {
     return propose(story).map((row) => {
         const clock = story.clocks.find(({ id }) => id === row.clockId)
-        const basis = clock ? [clock.segments, decidedEvents(clock, story.moves), completionEffects(clock, story.clocks)] : [story.spans.find((span) => span.playId === row.playId)?.revision ?? null]
-        return { ...row, version: stampOf(row, basis, story.facts.get(row.factId ?? "")?.revision ?? null) }
+        const span = story.spans.find(({ playId }) => playId === row.playId)
+        const basis = clock ? [clock.segments, decidedEvents(clock, story.moves), completionEffects(clock, story.clocks)] : [span ? spanVersion(span.id, span.revision) : null]
+        return { ...row, version: stampOf(row, storyDate(story.time.calendar, row.at), basis, story.facts.get(row.factId ?? "")?.revision ?? null) }
     })
 }

@@ -163,6 +163,21 @@ describe("revisar", () => {
         await waitFor(() => expect(sent()[0]?.data).toMatchObject({ action: "edit", version: dto.proposals[0]!.version, note: "Sacrifício" }))
     })
 
+    it("a reconferência mostra a data nova quando o calendário muda", async () => {
+        const calendar = CALENDAR_PRESETS[0]!.calendar
+        const at = (day: number): ArcsDto => {
+            const next = area({ clocks: [clock()], spans: [span(2 * DAY)] }, { calendar: { value: { ...calendar, start: { ...calendar.start, day } }, revision: day } })
+            return { ...next, proposals: next.proposals.map((row) => ({ ...row, version: `dia-${day}` })) }
+        }
+        dto = at(1)
+        open({ arcs: "revisar" })
+        fireEvent.click(await screen.findByRole("button", { name: "Ajustar e registrar" }))
+        const dialog = await screen.findByRole("dialog")
+        dto = at(11)
+        await client.invalidateQueries()
+        expect((await within(dialog).findByRole("alert")).textContent).toContain("Data na história: 13 de Mês 1 de 1.")
+    })
+
     it("falha ao aceitar mantém a proposta na tela", async () => {
         dto = area({ clocks: [clock()], spans: [span(2 * DAY)] })
         http.request.mockRejectedValue(new Error("rede"))

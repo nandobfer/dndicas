@@ -88,15 +88,18 @@ async function run(job: ArcJob) {
         await commit(job, { state: "running" })
     }
     const happened = await loadFacts(doc._id)
+    let open = false
     if (doc.read) {
         for await (const rows of readTimes(job, story, happened)) await save(job, rows)
-        const { hits, seen, rewritten } = await readTriggers(job, story, happened)
+        const { hits, seen, rewritten, open: doubtful } = await readTriggers(job, story, happened)
+        open = doubtful
         // Um fato reescrito é lido de novo: o que se achou no texto antigo sai junto.
         await save(job, [...hits, ...seen], { kind: "trigger", factId: { $in: rewritten } })
     }
     const ideas = doc.ideas && (await readIdeas(job, story, happened, doc.ideas))
     if (ideas) await save(job, [ideas])
-    await commit(job, { state: "ready", read: false, ideas: null, ...(doc.read ? { facts } : {}), attempts: 0, finishedAt: Date.now() }, { bump: true })
+    // Com algo em aberto, a leitura não se diz atualizada: a tela avisa, e a próxima lê de novo.
+    await commit(job, { state: "ready", read: false, ideas: null, ...(doc.read ? { facts: open ? `${facts}:open` : facts } : {}), attempts: 0, finishedAt: Date.now() }, { bump: true })
 }
 
 /** Repetir só ajuda quando o motivo é passageiro; o que já foi respondido continua guardado. */

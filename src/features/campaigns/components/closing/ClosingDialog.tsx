@@ -105,7 +105,7 @@ export function ClosingDialog({ campaignId, playId, newTab, ending = false, onCl
 }
 
 const inputOf = ({ summary, notes, without, shared, finished }: ClosingDto["closing"], elapsed: number | null): ClosingInput => ({ summary, notes, without, shared, finished, elapsed })
-const baseOf = ({ closing, elapsed, elapsedRevision }: ClosingDto) => ({ ...closing, elapsed, elapsedRevision })
+const baseOf = ({ closing, elapsed, elapsedVersion }: ClosingDto) => ({ ...closing, elapsed, elapsedVersion })
 const NO_PLAN = "none"
 
 const same = (a: ClosingInput, b: ClosingInput) => JSON.stringify(a) === JSON.stringify(b)
@@ -125,12 +125,12 @@ function ClosingForm({ campaignId, dto, newTab, ending, onGuard, onClose }: { ca
     const synced = same(value, inputOf(dto.closing, dto.elapsed))
     // Um tempo que o mestre não tocou aqui segue o que o calendário disser, e não há o que decidir.
     const timed = value.elapsed !== base.elapsed
-    const behind = !saved && !busy && !synced && (dto.closing.revision !== base.revision || (timed && dto.elapsedRevision !== base.elapsedRevision))
+    const behind = !saved && !busy && !synced && (dto.closing.revision !== base.revision || (timed && dto.elapsedVersion !== base.elapsedVersion))
 
     const submit = () => {
         const onSuccess = () => setSaved(true)
         // O tempo também se corrige em Arcos e tempo: só vai quando mudou aqui.
-        const input: ClosingInput = timed ? { ...value, elapsedRevision: base.elapsedRevision } : { ...value, elapsed: undefined }
+        const input: ClosingInput = timed ? { ...value, elapsedVersion: base.elapsedVersion } : { ...value, elapsed: undefined }
         if (ending && dto.play.status === "open") actions.mutate({ type: "end", id, input }, { onSuccess })
         else actions.mutate({ type: "save", id, input, revision: synced ? dto.closing.revision : base.revision }, { onSuccess })
     }
