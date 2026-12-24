@@ -23,7 +23,7 @@ import { playsRoute } from "@/features/campaigns/server/plays/route"
 import { AiConsumption } from "@/lib/db/models/AiConsumption"
 import { add, all, connect, P, plan } from "../plan/build"
 import { resetChapters } from "../chapters/mocks"
-import { addEntry, caller, op, read, setupWorld, world, type Handler } from "../world/fixture"
+import { addEntry, caller, editEntry, happen, journal, op, read, setupWorld, world, type Handler } from "../world/fixture"
 import { audit, publish, state, U } from "../world/mocks"
 import { agent, ai, calls, factCode, itemCode, promptsOf } from "./mocks"
 
@@ -145,6 +145,34 @@ describe("regras na leitura", () => {
     it("proposta ainda não aprovada não conta", async () => {
         await told(await play(), "skipped", "Emboscada de Brakka", { status: "pending" as never })
         expect((await load()).divergences).toEqual([])
+    })
+
+    it("o acontecimento desmarcado ou excluído no diário deixa de contar, e a IA é avisada", async () => {
+        const id = await play()
+        const entry = await addEntry({ kind: "event", title: "Rendição", happened: true })
+        await told(id, "happened", "Rendição", { applied: { entryId: entry.id, revision: 1, at: T } as never })
+        expect(row(await load(), "anticipation")).toBeTruthy()
+        const { revision } = await happen(entry.id, entry.revision, false)
+        const off = await load()
+        expect(row(off, "anticipation")).toBeUndefined()
+        expect(off.run.state).toBe("waiting")
+
+        await divergenceRuns().deleteMany({})
+        await editEntry(entry.id, revision, { kind: "event", title: "Rendição", happened: true })
+        const on = await load()
+        expect(row(on, "anticipation")).toBeTruthy()
+        expect(on.run.state).toBe("waiting")
+
+        await divergenceRuns().deleteMany({})
+        // Mudar só o texto não muda o fato, e uma entrada que não conta fato nenhum não interessa.
+        await editEntry(entry.id, revision + 1, { kind: "event", title: "Rendição", body: "Outro texto.", happened: true })
+        const loose = await addEntry({ kind: "event", title: "Festa", happened: true })
+        await happen(loose.id, loose.revision, false)
+        expect(await divergenceRuns().countDocuments({})).toBe(0)
+        await read(journal(`entries/${entry.id}`, "DELETE", undefined, { rev: revision + 2 }))
+        const gone = await load()
+        expect(row(gone, "anticipation")).toBeUndefined()
+        expect(gone.run.state).toBe("waiting")
     })
 
     it("a situação que mudou numa sessão vira mudança do mundo, com as duas pontas", async () => {

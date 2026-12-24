@@ -98,6 +98,17 @@ function changesOf({ entryId, session, now, before }: Moment, names: ReadonlyMap
     })
 }
 
+/** Depois da revisão, o mestre pode excluir a entrada que conta o fato ou desmarcar "Já aconteceu": ele deixa de contar. */
+async function stillHappened(campaignId: string, reviewed: readonly Reviewed[]): Promise<Reviewed[]> {
+    const entryOf = (item: Reviewed) => (item.group === "plan" ? item.applied?.entryId : undefined)
+    const ids = [...new Set(reviewed.flatMap((item) => entryOf(item) ?? []))]
+    const live = new Set(ids.length ? (await JournalEntries.distinct("_id", { campaignId, deletedAt: null, happened: true, _id: { $in: ids } })).map(String) : [])
+    return reviewed.filter((item) => {
+        const entryId = entryOf(item)
+        return !entryId || live.has(entryId)
+    })
+}
+
 const dayOf = (at: number) => new Intl.DateTimeFormat("pt-BR", { timeZone: "America/Sao_Paulo", dateStyle: "short" }).format(at)
 
 export interface DivergenceSource extends DivergenceInput {
@@ -125,7 +136,7 @@ export async function loadDivergenceSource(campaignId: string): Promise<Divergen
     const analyses = new Map(list.flatMap((play) => (play.analysisId ? [play.analysisId] : [play._id, ...play.recordings]).map((id) => [id, play] as const)))
     const loose = [...new Set(moments.flatMap((row) => (analyses.has(row.session) ? [] : [row.session])))]
     const ids = [...new Set(moments.flatMap((row) => [row.entryId, ...detailed(row.now), ...(row.before ? detailed(row.before) : [])]))]
-    const [pieces, lived, plans, reviewed, entries, heads] = await Promise.all([
+    const [pieces, lived, plans, approved, entries, heads] = await Promise.all([
         loadPieces(campaignId, current),
         livedEntries(campaignId, current),
         usedPlans(campaignId, list, doc?.originalVersion ?? null),
@@ -136,6 +147,7 @@ export async function loadDivergenceSource(campaignId: string): Promise<Divergen
         JournalEntries.find({ campaignId, deletedAt: null, _id: { $in: ids } }).select({ "draft.title": 1 }).lean<{ _id: unknown; draft: { title: string } }[]>(),
         sourceHeads(campaignId, loose),
     ])
+    const reviewed = await stillHappened(campaignId, approved)
     const names = new Map(entries.map((row) => [String(row._id), row.draft.title]))
     const pieceById = new Map(pieces.map((piece) => [piece.id, piece]))
     const reviewedOf = Map.groupBy(reviewed, (item) => analyses.get(item.session)?._id ?? item.session)

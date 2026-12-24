@@ -3,6 +3,7 @@ import { DomainError } from "@/lib/api/route"
 import { logger } from "@/lib/logger"
 import { DIVERGENCE_LIMITS as L } from "../../divergence/constants"
 import { divergenceRuns, type DivergenceRunDoc } from "../../models/divergences"
+import { items } from "../../models/session-analysis"
 import { ownerTransaction } from "../journal/entries"
 import type { Master } from "../materials/access"
 import { instance } from "../materials/uploads"
@@ -69,4 +70,12 @@ export async function factsChanged(campaignId: string, ownerId: string) {
     } catch {
         logger.warn({ campaignId }, "Análise de divergências não agendada.")
     }
+}
+
+/** O mestre excluiu uma entrada do diário ou mudou se ela já aconteceu: só interessa se uma revisão a usa para contar um fato. */
+export async function entryFactChanged(campaignId: string, ownerId: string, entryId: string) {
+    const used = await items()
+        .findOne({ campaignId, "applied.entryId": entryId }, { projection: { _id: 1 } })
+        .catch(() => null)
+    if (used) await factsChanged(campaignId, ownerId)
 }

@@ -16,6 +16,7 @@ import type { JournalEntryInput } from "../../journal/schema"
 import type { JournalEntryDraftDto, JournalEntryPage, JournalVersionDto } from "../../journal/types"
 import { missing, requireActiveCampaign } from "../access"
 import { cleanup } from "../covers"
+import { entryFactChanged } from "../divergence/queue"
 import { catalogNames } from "./catalog"
 import { bodyIndex, entryDraftDto, entryDtos } from "./dto"
 import { normalizeBody } from "./mentions"
@@ -246,7 +247,7 @@ export async function updateEntryIn(viewer: JournalViewer, session: ClientSessio
         { session },
     )
     if (!updated.modifiedCount) throw conflict()
-    return { visibility, audience, dropped, removed }
+    return { visibility, audience, dropped, removed, remarked: input.happened !== undefined && input.happened !== (before.happened ?? false) }
 }
 
 /** Retrato, auditoria e aviso da edição, depois do commit. */
@@ -260,6 +261,7 @@ export async function updateEntry(campaignId: string, userId: string, entryId: s
     if (!mongoose.isObjectIdOrHexString(entryId)) throw missing()
     const { viewer, change } = await ownerTransaction(campaignId, userId, async (viewer, session) => ({ viewer, change: await updateEntryIn(viewer, session, entryId, revision, input) }))
     await entryUpdated(viewer, entryId, change)
+    if (change.remarked) await entryFactChanged(campaignId, viewer.ownerId, entryId)
     return withRemoved(await entryResult(campaignId, userId, entryId), change.removed)
 }
 
@@ -281,6 +283,7 @@ export async function setHappened(campaignId: string, userId: string, entryId: s
         return viewer
     })
     await entryChanged(viewer, entryId, happened ? "aconteceu" : "nao-aconteceu", { kind: "owner" })
+    await entryFactChanged(campaignId, viewer.ownerId, entryId)
     return entryResult(campaignId, userId, entryId)
 }
 
@@ -304,6 +307,7 @@ export async function deleteEntry(campaignId: string, userId: string, entryId: s
     if (!mongoose.isObjectIdOrHexString(entryId)) throw missing()
     const { viewer, doc } = await ownerTransaction(campaignId, userId, async (viewer, session) => ({ viewer, doc: await deleteEntryIn(viewer, session, entryId, revision) }))
     await entryDeleted(viewer, doc)
+    await entryFactChanged(campaignId, viewer.ownerId, entryId)
     return null
 }
 
