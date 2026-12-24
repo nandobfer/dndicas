@@ -1,0 +1,213 @@
+import type { Token } from "../../tokens/schema"
+import { newToken } from "../../tokens/schema"
+import type { Point } from "../../maps/geometry"
+import type { Note, Reason, Situation } from "./constants"
+import { shareTokens } from "./resolve"
+import type { Body, Survey } from "./spots"
+import { emptyRecord, type Occurrence, type OccurrenceRecord, type Outcome, type Placed, type Proposal } from "./types"
+
+/**
+ * O que muda no rascunho de uma cena para ela seguir o roteiro. O token diferente do que gravamos é do mestre e fica como está; o que
+ * sumiu, ele tirou e não volta. Repetir com o mesmo estado não muda nada. Módulo puro.
+ */
+
+export interface SceneToken {
+    id: string
+    /** Já está na mesa publicada: nunca muda por aqui. */
+    live: boolean
+    /** Como está na preparação; nulo, removido nela. */
+    value: Token | null
+    conflict: boolean
+}
+export interface SceneInput {
+    sceneId: string
+    survey: Survey | null
+    tokens: readonly SceneToken[]
+    /** Todas as ocorrências da sessão: as de outra cena dizem o que saiu daqui. */
+    occurrences: readonly Occurrence[]
+    records: ReadonlyMap<string, OccurrenceRecord>
+    /** Nada é gravado, e por quê. */
+    blocked: Extract<Reason, "open" | "playing" | "played"> | null
+    /** O mestre pediu para voltar ao automático: o token dele deixa de valer como ajuste. */
+    renew?: ReadonlySet<string>
+    newId: () => string
+    /** Lado do token que já existe, em casas. */
+    sideOf: (token: Token) => number
+}
+export interface TokenChange {
+    id: string
+    before: Token | null
+    after: Token | null
+}
+export interface ScenePlan {
+    changes: TokenChange[]
+    outcomes: Outcome[]
+    /** Só os que mudaram. */
+    records: OccurrenceRecord[]
+}
+
+const stable = (value: unknown): unknown =>
+    Array.isArray(value) ? value.map(stable) : value && typeof value === "object" ? Object.fromEntries(Object.entries(value).filter(([, row]) => row !== undefined).sort(([a], [b]) => (a < b ? -1 : 1)).map(([key, row]) => [key, stable(row)])) : value
+/** Retrato do token. A revisão muda ao publicar e a ordem, ao mexer em outro: nenhuma delas é ajuste. */
+export function imprintOf(token: Token): string {
+    const { revision: _revision, order: _order, ...rest } = token
+    return JSON.stringify(stable(rest))
+}
+
+const absent = (presence: Proposal["presence"]): presence is "cited" | "away" => presence === "cited" || presence === "away"
+
+export function arrangeScene({ sceneId, survey, tokens, occurrences, records, blocked, renew = new Set(), newId, sideOf }: SceneInput): ScenePlan {
+    const changes: TokenChange[] = []
+    const outcomes: Outcome[] = []
+    const next = new Map<string, OccurrenceRecord>()
+    const recordOf = (key: string) => next.get(key) ?? records.get(key) ?? emptyRecord(key)
+    const save = (record: OccurrenceRecord) => void next.set(record.key, record)
+    const now = new Map(tokens.map((row) => [row.id, row]))
+    const sheetOf = ({ value }: SceneToken) => (value?.kind === "npc" ? value.npcId : null)
+    const byId = (id: string | undefined) => (id === undefined ? undefined : now.get(id))
+    const intact = (row: SceneToken | undefined, placed: Placed | undefined) => !!row?.value && !row.live && !row.conflict && !!placed && imprintOf(row.value) === placed.imprint
+    const write = (row: SceneToken | undefined, after: Token | null) => {
+        const id = after?.id ?? row!.id
+        changes.push({ id, before: row?.value ?? null, after })
+        now.set(id, { id, live: false, value: after, conflict: false })
+    }
+    const bodies = (except?: string): Body[] =>
+        [...now.values()].flatMap(({ id, value }) => (value && id !== except && (value.kind === "npc" || value.kind === "character") ? [{ position: value.position, size: sideOf(value), shape: value }] : []))
+
+    const groups = shareTokens(occurrences).filter((group) => group[0]!.sceneId === sceneId)
+    const here = new Set(groups.flatMap((group) => (group[0]!.npcId ? [group[0]!.npcId] : [])))
+
+    // Primeiro quem saiu: o lugar dele já conta como livre.
+    const left = new Set<string>()
+    for (const before of records.values()) {
+        const stays = occurrences.find((row) => row.key === before.key)
+        const gone = before.placed.filter((row) => row.sceneId === sceneId && !(stays?.sceneId === sceneId && stays.npcId === row.npcId))
+        if (!gone.length || blocked) continue
+        const record = { ...recordOf(before.key) }
+        for (const placed of gone) {
+            const row = byId(placed.tokenId)
+            // Ele já tinha tirado: continua fora no mapa novo.
+            if (!row?.value) record.decision ??= "out"
+            else if (intact(row, placed) && !here.has(placed.npcId)) write(row, null)
+            else if (!here.has(placed.npcId)) left.add(before.key)
+        }
+        record.placed = record.placed.filter((row) => !gone.includes(row))
+        save(record)
+    }
+
+    for (const group of groups) {
+        const say = (situation: Situation, reason: Reason | null = null, tokenId: string | null = null, notes: readonly Note[] = []) => {
+            for (const row of group) outcomes.push({ key: row.key, situation, reason, tokenId, notes: [...notes, ...(row.speaks && row.encounterId ? ["reserved" as const] : []), ...(left.has(row.key) ? ["left" as const] : [])] })
+        }
+        const reads = group.map((row) => recordOf(row.key))
+        const placed = reads.flatMap((row) => row.placed).find((row) => row.sceneId === sceneId && row.npcId === group[0]!.npcId)
+        const found = group[0]!.npcId ? ([...now.values()].find((row) => row.id === placed?.tokenId && row.value) ?? [...now.values()].find((row) => sheetOf(row) === group[0]!.npcId)) : undefined
+        if (found?.live) {
+            say("present", null, found.id)
+            continue
+        }
+        if (found?.conflict) {
+            say("review", "conflict", found.id)
+            continue
+        }
+        const renewed = group.some((row) => renew.has(row.key))
+        const mine = renewed ? !!found : intact(found, placed)
+        const proposalOf = (row: Occurrence) => {
+            const { proposal } = recordOf(row.key)
+            return proposal?.sceneId === sceneId ? proposal : null
+        }
+        // Quem ainda pede o token neste mapa. O encontro vale mais que a IA; o mestre, mais que os dois.
+        const verdicts = group.map((row) => {
+            const { decision } = recordOf(row.key), proposal = proposalOf(row)
+            if (decision === "out") return { row, no: { situation: "out", reason: "master" } as const }
+            if (row.held && !(row.held.situation === "out" && decision === "in")) return { row, no: row.held }
+            if (decision !== "in" && !row.encounterId && proposal?.sure && absent(proposal.presence)) return { row, no: { situation: "out", reason: proposal.presence } as const }
+            return { row, no: null }
+        })
+        const wanted = verdicts.find(({ no }) => !no)
+        const clearPlaced = () => {
+            for (const row of group) {
+                const record = recordOf(row.key)
+                if (record.placed.some((item) => item.sceneId === sceneId)) save({ ...record, placed: record.placed.filter((item) => item.sceneId !== sceneId) })
+            }
+        }
+        if (!wanted) {
+            const { situation, reason } = verdicts[0]!.no!
+            if (!found?.value) say(situation, reason)
+            else if (mine && !blocked) {
+                write(found, null)
+                clearPlaced()
+                say(situation, reason)
+            } else say(mine ? "placed" : "present", null, found.id)
+            continue
+        }
+        const lead = wanted.row, proposal = proposalOf(lead), decision = recordOf(lead.key).decision
+        if (!found && placed && decision !== "in" && !renewed) {
+            say("out", "removed")
+            continue
+        }
+        if (found && !mine) {
+            say("present", null, found.id)
+            continue
+        }
+        if (blocked) {
+            if (found) say("placed", null, found.id)
+            else say("review", blocked)
+            continue
+        }
+        const notes: Note[] = []
+        if (proposal && !proposal.sure && !lead.encounterId) {
+            if (found) say("review", "unsure", found.id)
+            else say("review", "unsure")
+            continue
+        }
+        if (!survey) {
+            say("review", "grid", found?.id ?? null)
+            continue
+        }
+        if (!lead.encounterId && !proposal) notes.push("script")
+        const side = found?.value ? sideOf(found.value) : lead.side
+        const others = bodies(found?.id)
+        const body = (position: Point): Body => ({ position, size: side })
+        const fresh = proposal && placed?.proposal !== proposal.id
+        const settle = (): Point | null => {
+            if (lead.mark) {
+                const free = survey.fits(body(lead.mark.position), others)
+                if (free || lead.mark.checked) {
+                    if (!free) notes.push("tight")
+                    return lead.mark.position
+                }
+            }
+            // Já está bem posto e nada novo foi pedido: fica.
+            if (found?.value && !fresh && !renewed && survey.fits(body(found.value.position), others)) return found.value.position
+            if (proposal?.position) {
+                const near = survey.fits(body(proposal.position), others) ? proposal.position : survey.nearest(proposal.position, side, others, true)
+                if (near) return near
+            }
+            return survey.nearest(lead.entry ?? survey.middle, side, others)
+        }
+        const position = settle()
+        if (!position) {
+            say("review", "space", found?.id ?? null)
+            continue
+        }
+        // As regras do encontro prevalecem sobre a proposta.
+        const hidden = lead.encounterId || !proposal ? lead.hidden : proposal.hidden || proposal.presence === "later"
+        const order = 1 + Math.max(0, ...[...now.values()].map(({ value }) => value?.order ?? 0))
+        const after: Token = found?.value ? { ...found.value, position, hidden } : { ...newToken({ kind: "npc", npcId: lead.npcId!, name: lead.name }, newId(), 1, position, order), size: { width: lead.side, height: lead.side }, hidden }
+        const imprint = imprintOf(after)
+        if (!found?.value || imprintOf(found.value) !== imprint) write(found, after)
+        const mark: Placed = { sceneId, tokenId: after.id, npcId: lead.npcId!, imprint, proposal: proposal?.id ?? null }
+        if (!placed || placed.imprint !== imprint || placed.proposal !== mark.proposal || placed.tokenId !== mark.tokenId) {
+            clearPlaced()
+            const record = recordOf(lead.key)
+            save({ ...record, placed: [...record.placed, mark] })
+        }
+        say("placed", null, after.id, notes)
+    }
+    return { changes, outcomes, records: [...next.values()] }
+}
+
+/** Quem não tem cena da mesa: o motivo já veio do roteiro. */
+export const outcomesWithoutScene = (occurrences: readonly Occurrence[], records: ReadonlyMap<string, OccurrenceRecord>): Outcome[] =>
+    occurrences.flatMap((row) => (row.sceneId || !row.held ? [] : [{ key: row.key, tokenId: null, notes: [], ...(records.get(row.key)?.decision === "out" ? { situation: "out" as const, reason: "master" as const } : row.held) }]))

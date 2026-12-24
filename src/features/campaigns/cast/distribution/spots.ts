@@ -1,0 +1,163 @@
+import { restsOnWall } from "../../barriers/collision"
+import { isOpen } from "../../battlemaps/environment"
+import { BUILT, occupancy, ROCK } from "../../battlemaps/open-plan"
+import type { Layout } from "../../battlemaps/schema"
+import { apart, clearLine, type Piece, type Walls } from "../../encounters/placement"
+import type { Area } from "../../encounters/schema"
+import { gridToWorld, worldToGrid, type Point } from "../../maps/geometry"
+import type { Dimensions, Grid } from "../../maps/schema"
+import { DISTRIBUTION_LIMITS as L } from "./constants"
+
+/** Em que casas alguém cabe num mapa. Não inventa nada: só usa paredes, planta e áreas que existem. Módulo puro. */
+
+export interface Terrain extends Dimensions {
+    grid: Grid
+    /** Paredes inteiras, com os vãos das portas fechados: ninguém é posto em cima de uma porta. */
+    solid: Walls
+    /** As mesmas paredes com todas as portas abertas: por onde dá para chegar. */
+    passable: Walls
+    /** Planta salva do battlemap, na grade em que foi feita. */
+    plan: { layout: Layout; grid: Grid; columns: number; rows: number } | null
+    areas: readonly Area[]
+}
+export type Body = Pick<Piece, "position" | "size" | "shape">
+
+interface Cell {
+    x: number
+    y: number
+    center: Point
+    /** Dá para ficar de pé aqui. */
+    floor: boolean
+    /** Só por pedido: água, perigo ou entrada do grupo. */
+    avoid: boolean
+    /** Trechos ligados com as portas abertas e, em `room`, com elas fechadas. */
+    zone: number
+    room: number
+}
+export interface Survey {
+    /** Parte do mapa com planta conhecida: as salas têm nome. */
+    planned: boolean
+    fits: (body: Body, others: readonly Body[]) => boolean
+    /**
+     * Casa livre mais próxima. Com `near`, só na mesma sala e a até `L.nudge` casas; sem ele, só onde a entrada alcança e fora do que é
+     * melhor evitar.
+     */
+    nearest: (at: Point, size: number, others: readonly Body[], near?: boolean) => Point | null
+    middle: Point
+}
+
+const covers = ({ x, y, w, h }: { x: number; y: number; w: number; h: number }, p: Point) => p.x > x && p.x < x + w && p.y > y && p.y < y + h
+const inside = ({ at, width, height }: Area, p: Point) => covers({ x: at.x, y: at.y, w: width, h: height }, p)
+const piece = (body: Body): Piece => ({ key: "", name: "", hero: false, hidden: false, lit: false, ...body })
+
+/** Nulo: a grade tem casas demais para conferir. */
+export function surveyTerrain({ grid, width, height, solid, passable, plan, areas }: Terrain): Survey | null {
+    const corners = [{ x: 0, y: 0 }, { x: width, y: 0 }, { x: 0, y: height }, { x: width, y: height }].map((p) => worldToGrid(grid, p))
+    const [left, top] = [Math.floor(Math.min(...corners.map((p) => p.x))), Math.floor(Math.min(...corners.map((p) => p.y)))]
+    const [right, bottom] = [Math.ceil(Math.max(...corners.map((p) => p.x))), Math.ceil(Math.max(...corners.map((p) => p.y)))]
+    if ((right - left) * (bottom - top) > L.cells) return null
+
+    const at = plan && occupancy(plan.layout, plan.columns, plan.rows)
+    const closed = plan && !isOpen(plan.layout.environment)
+    const features = plan?.layout.features ?? []
+    const cells = new Map<string, Cell>()
+    const id = (x: number, y: number) => `${x}:${y}`
+    const within = (p: Point) => p.x >= 0 && p.y >= 0 && p.x <= width && p.y <= height
+    for (let y = top; y < bottom; y++)
+        for (let x = left; x < right; x++) {
+            const center = gridToWorld(grid, { x: x + 0.5, y: y + 0.5 })
+            if (!within(center)) continue
+            const drawn = plan && worldToGrid(plan.grid, center)
+            const ground = at && drawn ? at(Math.floor(drawn.x), Math.floor(drawn.y)) : 0
+            const over = drawn ? features.filter((row) => covers(row, drawn)).map((row) => row.kind) : []
+            const marked = areas.filter((area) => inside(area, center)).map((area) => area.kind)
+            cells.set(id(x, y), {
+                x,
+                y,
+                center,
+                floor: ground !== BUILT && ground !== ROCK && (!closed || !at || ground >= 0) && !over.includes("object") && !marked.includes("obstacle"),
+                avoid: over.includes("water") || marked.includes("hazard") || marked.includes("party"),
+                zone: -1,
+                room: -1,
+            })
+        }
+
+    const spreadOver = (walls: Walls, label: "zone" | "room") => {
+        const sizes: number[] = []
+        for (const start of cells.values()) {
+            if (!start.floor || start[label] >= 0) continue
+            const mark = sizes.length, queue = [start]
+            start[label] = mark
+            for (const cell of queue)
+                for (const [dx, dy] of [[1, 0], [-1, 0], [0, 1], [0, -1]] as const) {
+                    const next = cells.get(id(cell.x + dx, cell.y + dy))
+                    if (!next?.floor || next[label] >= 0 || !clearLine(cell.center, next.center, walls)) continue
+                    next[label] = mark
+                    queue.push(next)
+                }
+            sizes.push(queue.length)
+        }
+        return sizes
+    }
+    const zones = spreadOver(passable, "zone")
+    spreadOver(solid, "room")
+    const cellAt = (p: Point) => {
+        const q = worldToGrid(grid, p)
+        return cells.get(id(Math.floor(q.x + 1e-9), Math.floor(q.y + 1e-9)))
+    }
+    // Por onde o grupo entra: a área marcada ou as entradas da planta. Sem nenhuma, vale o maior trecho ligado.
+    const doors = areas.filter((area) => area.kind === "party").map((area) => ({ x: area.at.x + area.width / 2, y: area.at.y + area.height / 2 }))
+    if (plan && !doors.length)
+        for (const { kind, axis, x, y, width: span } of plan.layout.openings) {
+            if (kind !== "entry") continue
+            // Os dois lados do vão: só um deles é chão.
+            for (const side of [-0.5, 0.5]) doors.push(gridToWorld(plan.grid, axis === "x" ? { x: x + span / 2, y: y + side } : { x: x + side, y: y + span / 2 }))
+        }
+    const reached = new Set(doors.flatMap((p) => cellAt(p)?.zone ?? []).filter((zone) => zone >= 0))
+    if (!reached.size && zones.length) reached.add(zones.indexOf(Math.max(...zones)))
+
+    /** As casas que o token cobre, com o centro dele; nulo se alguma não serve. */
+    const block = (corner: Point, side: number): Cell[] | null => {
+        const out: Cell[] = []
+        for (let y = 0; y < side; y++)
+            for (let x = 0; x < side; x++) {
+                const cell = cells.get(id(corner.x + x, corner.y + y))
+                if (!cell?.floor || (out[0] && cell.room !== out[0].room)) return null
+                out.push(cell)
+            }
+        return out
+    }
+    const sideOf = (size: number) => Math.max(1, Math.ceil(size - 1e-9))
+    const cornerOf = (p: Point, side: number) => {
+        const q = worldToGrid(grid, p)
+        return { x: Math.round(q.x - side / 2), y: Math.round(q.y - side / 2) }
+    }
+    const clear = (body: Body, others: readonly Body[]) =>
+        !(solid && restsOnWall({ ...(body.shape ?? { rotation: grid.rotation, circle: true, size: { width: body.size, height: body.size } }), position: body.position }, grid.size, solid)) &&
+        others.every((other) => apart(piece(other), piece(body), grid))
+    const fits = (body: Body, others: readonly Body[]) => {
+        const side = sideOf(body.size)
+        return !!block(cornerOf(body.position, side), side) && clear(body, others)
+    }
+    const nearest: Survey["nearest"] = (p, size, others, near = false) => {
+        const side = sideOf(size), from = worldToGrid(grid, p), home = near ? cellAt(p)?.room : undefined
+        const options: { corner: Point; far: number }[] = []
+        for (const { x, y, floor } of cells.values()) {
+            if (!floor) continue
+            const [dx, dy] = [x + side / 2 - from.x, y + side / 2 - from.y]
+            if (near && Math.max(Math.abs(dx), Math.abs(dy)) > L.nudge + 0.5) continue
+            options.push({ corner: { x, y }, far: Math.hypot(dx, dy) })
+        }
+        options.sort((a, b) => a.far - b.far || a.corner.y - b.corner.y || a.corner.x - b.corner.x)
+        for (const { corner } of options) {
+            const under = block(corner, side)
+            if (!under) continue
+            // Um pedido sobre a parede não tem sala: vale a mais próxima.
+            if (near ? home !== undefined && home >= 0 && under[0]!.room !== home : under.some((cell) => cell.avoid || !reached.has(cell.zone))) continue
+            const position = gridToWorld(grid, { x: corner.x + side / 2, y: corner.y + side / 2 })
+            if (clear({ position, size }, others)) return position
+        }
+        return null
+    }
+    return { planned: !!at, fits, nearest, middle: { x: width / 2, y: height / 2 } }
+}
