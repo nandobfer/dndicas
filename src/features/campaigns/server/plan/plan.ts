@@ -20,7 +20,7 @@ import { snapshot } from "./versions"
 
 export const planConflict = () => new DomainError(409, "O plano mudou em outra aba. Confira o plano atual antes de salvar.", "REVISION_CONFLICT")
 /** O plano é um documento só, e o MongoDB recusa mais de 16 MB: folga para o plano e a cópia dele. */
-const MAX_BYTES = 6_000_000
+const MAX_BYTES = 8_000_000
 
 export const contentOf = (doc: StoredPlanContent | null | undefined): PlanContent => (doc ? completePlan(doc) : EMPTY_PLAN)
 

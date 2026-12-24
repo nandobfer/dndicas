@@ -319,10 +319,11 @@ describe("capítulo aprofundado (DND-129)", () => {
 
     it("quarenta capítulos cheios cabem no plano, e o texto de cada um tem limite", async () => {
         const names = Array.from({ length: 40 }, (_, i) => `cheio-${i}`)
-        const full = PLAN_LIMITS.brief / PLAN_LIMITS.blocks
+        // Metade no texto do bloco, metade na abordagem: a quantidade máxima de blocos com o texto máximo do capítulo.
+        const half = Math.floor(PLAN_LIMITS.brief / PLAN_LIMITS.blocks / 2)
         expect((await edit(0, [add("demais", "chapter", null, { brief: brief("demais", PLAN_LIMITS.blocks, words(PLAN_LIMITS.block)).map((row, i) => ({ ...row, ways: Array.from({ length: PLAN_LIMITS.ways }, (_, n) => ({ id: P(`way-${i}-${n}`), text: words(PLAN_LIMITS.way), entryId: null })) })) })], 400)).code).toBe("PLAN_LIMIT")
-        const text = words(Math.min(full, PLAN_LIMITS.block))
-        const ways = (name: string, i: number) => [{ id: P(`${name}-w${i}`), text: words(PLAN_LIMITS.way), entryId: null }]
+        const text = words(half)
+        const ways = (name: string, i: number) => [{ id: P(`${name}-w${i}`), text, entryId: null }]
         let rev = 0
         for (const name of names) await edit(rev++, [add(name, "chapter", null, { brief: brief(name, PLAN_LIMITS.blocks, text).map((row, i) => ({ ...row, ways: ways(name, i) })) })])
         expect((await load()).nodes).toHaveLength(40)
