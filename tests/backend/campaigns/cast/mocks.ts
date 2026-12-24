@@ -1,6 +1,7 @@
 import { vi } from "vitest"
 import type { GenerateDndImageInput } from "@/features/ai/server/image-generator"
 import { AiConsumption } from "@/lib/db/models/AiConsumption"
+import { DomainError } from "@/lib/api/route"
 import { storage } from "../world/mocks"
 
 const spend = (dedupKey: string, { origin, subject }: { origin: string; subject: string }, costUsd: number | null) =>
@@ -24,8 +25,8 @@ export const stream = { generateAiText: writer.generate }
 
 export const image = {
     available: true,
-    /** `before`: cai sem chegar a enviar; `after`: cai depois do envio; `storage`: a imagem chega e não é guardada; `limit`: o provedor recusa por limite. */
-    fail: null as "before" | "after" | "storage" | "limit" | null,
+    /** `before`: cai sem chegar a enviar; `after`: cai depois do envio; `oversize`: a imagem passa de 5 MB; `storage`: a imagem chega e não é guardada; `limit`: o provedor recusa por limite. */
+    fail: null as "before" | "after" | "oversize" | "storage" | "limit" | null,
     png: Buffer.alloc(0),
     generate: vi.fn(async (input: GenerateDndImageInput) => {
         const job = input.privateGeneration!
@@ -33,6 +34,7 @@ export const image = {
         await job.dispatch()
         if (image.fail === "limit") throw Object.assign(new Error("conta-privada"), { status: 429 })
         if (image.fail === "after") throw new Error("rede")
+        if (image.fail === "oversize") throw new DomainError(422, "A imagem gerada excedeu o limite de 5MB.", "AI_IMAGE_TOO_LARGE")
         if (image.fail === "storage") storage.uploadFile.mockRejectedValueOnce(new Error("rede"))
         await spend(job.dedupKey, { origin: "campaign-image", subject: String(input.consumptionSubject) }, 0.05)
         await job.save({ buffer: image.png, mimeType: "image/png", durationMs: 1, referencesUsed: 0, responseId: "x" })

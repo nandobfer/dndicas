@@ -320,6 +320,7 @@ it("guarda a causa de cada falha e permite contar as do provedor sem ler mensage
     type Send = NonNullable<GenerateDndImageInput["privateGeneration"]>
     const image = { buffer: png, mimeType: "image/png", durationMs: 2, referencesUsed: 0 }
     const { AiProviderError } = await import("@/lib/ai/errors")
+    const { GeneratedImageTooLargeError } = await vi.importActual<typeof import("@/features/ai/server/image-generator")>("@/features/ai/server/image-generator")
     const cases: [string, boolean, (job: Send) => Promise<unknown>][] = [
         ["provider", true, async (job) => (await job.dispatch(), Promise.reject(new AiProviderError("HTTP 503 conta-privada")))],
         ["provider", true, async (job) => (await job.dispatch(), Promise.reject(new TypeError("fetch failed conta-privada")))],
@@ -328,7 +329,9 @@ it("guarda a causa de cada falha e permite contar as do provedor sem ler mensage
         ["local", false, () => Promise.reject(Error("conta-privada"))],
         // O armazenamento também pode responder 429: não é limite do provedor de IA.
         ["local", true, async (job) => (await job.dispatch(), m.upload.mockRejectedValueOnce(Object.assign(Error("conta-privada"), { status: 429 })), job.save(image))],
-        ["local", true, async (job) => (await job.dispatch(), Promise.reject(new DomainError(422, "A imagem gerada excedeu o limite de 5MB.")))],
+        // O gerador real recusa a imagem antes de chamar `save`.
+        ["oversize", true, async (job) => (await job.dispatch(), Promise.reject(new GeneratedImageTooLargeError()))],
+        ["local", true, async (job) => (await job.dispatch(), Promise.reject(new DomainError(409, "Outra recusa nossa.")))],
     ]
     for (const [cause, counts, fail] of cases) {
         m.generate.mockImplementationOnce(({ privateGeneration: job }: GenerateDndImageInput) => fail(job!))
@@ -345,7 +348,7 @@ it("guarda a causa de cada falha e permite contar as do provedor sem ler mensage
     await Jobs.create({ campaignId: id, createdBy: "gm", memberId: queued.memberId, operation: "caiu", request: JSON.stringify(input), status: "running", dispatched: true, startedAt: new Date(0) })
     await data(call("generations"))
     const totals = await Jobs.aggregate([{ $match: { campaignId: id, status: "failed", createdAt: { $gte: new Date(Date.now() - 86400000) } } }, { $group: { _id: "$cause", total: { $sum: 1 } } }])
-    expect(Object.fromEntries(totals.map((row) => [row._id, row.total]))).toEqual({ provider: 2, limit: 1, config: 2, local: 3, interrupted: 1 })
+    expect(Object.fromEntries(totals.map((row) => [row._id, row.total]))).toEqual({ provider: 2, limit: 1, config: 2, oversize: 1, local: 3, interrupted: 1 })
 })
 it("deduplica o mesmo UUID, sem devolver prompt nem chave, e aceita pedidos simultâneos", async () => {
     const operation = crypto.randomUUID(),

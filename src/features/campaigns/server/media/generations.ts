@@ -153,8 +153,8 @@ type Phase = "local" | "config" | "provider"
 function causeOf(error: unknown, phase: Phase): ImageCause {
     if (phase === "local") return "local"
     if (providerLimited(error)) return "limit"
-    // Recusa nossa depois da resposta, como a imagem grande demais, não é falha do provedor.
-    if (phase === "provider") return error instanceof DomainError ? "local" : "provider"
+    // Recusa nossa depois da resposta não é falha do provedor.
+    if (phase === "provider") return !(error instanceof DomainError) ? "provider" : error.code === "AI_IMAGE_TOO_LARGE" ? "oversize" : "local"
     return error instanceof DomainError || error instanceof AiProviderError ? "config" : "local"
 }
 async function run(j: Row) {

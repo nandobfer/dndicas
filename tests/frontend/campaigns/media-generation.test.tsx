@@ -82,6 +82,7 @@ it.each([
     ["limit", true, /limite de uso ou plano/],
     ["provider", true, /provedor de imagens falhou.*cobrada/],
     ["config", false, /indisponível ou mudou\. Nada foi enviado/],
+    ["oversize", true, /limite de 5 MB.*descartada.*cobrada/],
     ["local", true, /não pôde ser guardada.*cobrada/],
     ["interrupted", true, /interrompida depois do envio.*cobrada/],
     [undefined, true, /^Falhou\./],
