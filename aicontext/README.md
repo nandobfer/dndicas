@@ -5,6 +5,7 @@
 - [Preparação da campanha](modules/campaign-preparation.md): central do mestre com visão geral e mundo da campanha, vínculo entre registro, ficha e catálogo, e sigilo da preparação (DND-124).
 - [Materiais da campanha](modules/campaign-materials.md): biblioteca privada do mestre, leitura de livros, áudios e links, pesquisa com a fonte, versões e conflitos (DND-127).
 - [Linha do tempo da campanha](modules/campaign-timeline.md): plano do mestre em mapa, linha e lista, passado confirmado pelo diário, dependências e versões (DND-126, DND-149).
+- [Divergências entre plano e história](modules/campaign-divergences.md): o que mudou de rumo, com causa, fonte e efeito, e a comparação entre original, vivido e atual (DND-133).
 - [Estruturação da campanha](modules/campaign-structure.md): proposta de história, roteiro e elenco a partir dos materiais e da ideia do mestre, origem de cada trecho, homônimos, aprovação e identificação de nomes (DND-128).
 - [Preparação de capítulos](modules/campaign-chapters.md): um capítulo aprofundado por vez ou em lote, revisão, sessões, impactos e aplicação só no próprio capítulo (DND-129).
 - [Preparação de sessões](modules/campaign-sessions.md): roteiro de cada sessão com começo, cenas e fim, preparo em lote, edição e reordenação, trechos refeitos ou travados, recursos da mesa e versões (DND-130).
