@@ -19,6 +19,7 @@
 - [Recompensas e documentos](modules/campaign-rewards.md): entrega com posse única refletida na ficha, transferir e desfazer, e documentos revelados por destinatário (DND-138).
 - [Conferência da sessão](modules/campaign-ready.md): o que está pronto, falta ou mudou, e "Preparar tudo para jogar" com custo, teto, retomada e abertura explícita da mesa (DND-138).
 - [Atlas da campanha](modules/campaign-atlas.md): mapas do mundo ao interior de uma construção ligados aos locais do diário, rotas percorridas e planejadas, e o que cada jogador recebe (DND-140).
+- [Rede de relacionamentos](modules/campaign-network.md): vínculos entre os registros do diário, com natureza, contexto, história por sessão e o que cada jogador recebe (DND-139).
 - [Montagem do atlas pela IA](modules/campaign-atlas-assembly.md): lugares, hierarquia, mapas dos materiais, pontos e itinerário a partir do que já foi aprovado, sem desfazer o que o mestre decidiu (DND-155).
 - [Escudo do Mestre](modules/campaign-shield.md): janela privada da mesa para conduzir a sessão preparada, partida, marcas, registro rápido, reconexão e vínculo com a gravação (DND-131).
 

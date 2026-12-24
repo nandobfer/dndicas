@@ -2,6 +2,7 @@ import { z } from "zod"
 import { nameKey } from "./aliases"
 import { hasHiddenMarker } from "./blocks"
 import { journalDetailsSchema } from "./details"
+import { RELATION_TYPES, relationKey, relationOf } from "./relations"
 import { JOURNAL_CATALOG_KINDS, JOURNAL_ENTRY_KINDS, JOURNAL_BEING_STATUSES, JOURNAL_LIMITS as L, JOURNAL_QUEST_STATUSES, JOURNAL_VISIBILITY_MODES, catalogKindOf, statusesOf } from "./constants"
 
 /** Sempre em minúsculas, como o banco devolve: ids são comparados como texto. */
@@ -22,6 +23,20 @@ export const journalSourceSchema = z.discriminatedUnion("kind", [
     z.strictObject({ kind: z.literal("play"), playId: uuidLike, at: sourceAt, lineId: z.null().default(null) }),
 ])
 
+/** Identidade escolhida por quem cria: repetir o pedido não duplica a relação. */
+export const relationIdSchema = z.string().regex(/^[a-z0-9-]{8,64}$/i, "Identificador inválido.").toLowerCase()
+export const relationFields = {
+    label: text(L.relationLabel).default(""),
+    type: z.enum(RELATION_TYPES).nullish(),
+    mutual: z.boolean().nullish(),
+    context: text(L.relationContext).nullish(),
+    doubtful: z.boolean().nullish(),
+    hidden: z.boolean().nullish(),
+    since: journalSourceSchema.nullish(),
+    until: journalSourceSchema.nullish(),
+}
+const journalRelationSchema = z.strictObject({ entryId: objectId, id: relationIdSchema.nullish(), ...relationFields }).transform(relationOf)
+
 export const journalEntryInputSchema = z
     .strictObject({
         kind: z.enum(JOURNAL_ENTRY_KINDS),
@@ -30,7 +45,7 @@ export const journalEntryInputSchema = z
         body: text(L.body).default(""),
         tags: z.array(text(L.tag).min(1)).max(L.tags).default([]),
         aliases: z.array(z.strictObject({ name: text(L.alias).min(2, "Use ao menos 2 caracteres no apelido."), secret: z.boolean().default(true) })).max(L.aliases).default([]),
-        relations: z.array(z.strictObject({ entryId: objectId, label: text(L.relationLabel).default("") })).max(L.relations).default([]),
+        relations: z.array(journalRelationSchema).max(L.relations, `Cada registro aceita até ${L.relations} relações.`).default([]),
         attachments: z.array(objectId).max(L.attachments).default([]),
         subject: z.strictObject({ kind: z.enum(["character", "npc"]), id: objectId }).nullable().default(null),
         catalog: z.strictObject({ kind: z.enum(JOURNAL_CATALOG_KINDS), id: objectId }).nullable().default(null),
@@ -46,6 +61,7 @@ export const journalEntryInputSchema = z
         if (value.catalog && catalogKindOf(value.kind) !== value.catalog.kind) ctx.addIssue({ code: "custom", path: ["catalog"], message: "Esta origem no catálogo não combina com o tipo." })
         if (value.visibility.mode === "members" && value.visibility.memberIds.length === 0) ctx.addIssue({ code: "custom", path: ["visibility"], message: "Escolha ao menos um destinatário." })
         if (new Set(value.aliases.map((alias) => nameKey(alias.name))).size !== value.aliases.length) ctx.addIssue({ code: "custom", path: ["aliases"], message: "Há apelidos repetidos." })
+        if (new Set(value.relations.map(relationKey)).size !== value.relations.length) ctx.addIssue({ code: "custom", path: ["relations"], message: "Há relações repetidas." })
     })
 export type JournalEntryInput = z.infer<typeof journalEntryInputSchema>
 

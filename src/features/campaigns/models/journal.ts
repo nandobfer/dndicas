@@ -1,5 +1,6 @@
 import { Schema, model, models, type Model } from "mongoose"
 import type { JournalAlias } from "../journal/aliases"
+import type { JournalRelation } from "../journal/relations"
 import type { JournalDetailField, JournalDetails } from "../journal/details"
 import type { JournalCatalogKind, JournalEntryKind, JournalEntryStatus, JournalVisibilityMode } from "../journal/constants"
 
@@ -21,7 +22,7 @@ export interface JournalEntryContent {
     tags: string[]
     /** Ausente nas entradas anteriores à DND-103. Na publicação nunca há secretos. */
     aliases?: JournalAlias[]
-    relations: { entryId: string; label: string }[]
+    relations: JournalRelation[]
     attachments: string[]
     /** `name`, `portraitKey` e `portraitSource` (a imagem de onde a cópia saiu) só existem na publicação. */
     subject: { kind: "character" | "npc"; id: string; name?: string; portraitKey?: string | null; portraitSource?: string | null } | null
@@ -79,16 +80,21 @@ export interface JournalEntryDoc {
     updatedAt: Date
 }
 
+const sourceFields = { _id: false, kind: String, recordingId: String, playId: String, at: Number, lineId: String }
 const content = {
     status: { type: String, default: null },
     title: { type: String, required: true },
     body: { type: String, default: "" },
     tags: { type: [String], default: [] },
     aliases: { type: [{ _id: false, name: String, secret: Boolean }], default: [] },
-    relations: { type: [{ _id: false, entryId: String, label: String }], default: [] },
+    // Sem valor padrão nos campos da DND-139: o que não foi escrito fica ausente.
+    relations: {
+        type: [{ _id: false, entryId: String, label: String, id: String, type: { type: String }, mutual: Boolean, context: String, doubtful: Boolean, hidden: Boolean, since: { type: sourceFields, default: undefined }, until: { type: sourceFields, default: undefined } }],
+        default: [],
+    },
     attachments: { type: [String], default: [] },
     subject: { type: { _id: false, kind: String, id: String, name: String, portraitKey: String, portraitSource: String }, default: null },
-    sources: { type: [{ _id: false, kind: String, recordingId: String, playId: String, at: Number, lineId: String }], default: [] },
+    sources: { type: [sourceFields], default: [] },
     timeline: { type: { _id: false, order: Number, label: String }, default: null },
     details: { type: Schema.Types.Mixed, default: null },
     // Sem valor padrão: a migração `journal-entry-refs` preenche o que falta.

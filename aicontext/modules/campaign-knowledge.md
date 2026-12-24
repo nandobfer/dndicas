@@ -60,7 +60,7 @@ título.
 
 ## Tempo real
 
-`notifyJournal` avisa só quem foi afetado. `revoked` faz a tela descartar Diário, análises e Atlas antes de reler; `news` mostra "Há algo novo no seu
+`notifyJournal` avisa só quem foi afetado. `revoked` faz a tela descartar Diário, análises, Atlas e Rede antes de reler; `news` mostra "Há algo novo no seu
 diário.". Nenhum traz id, título ou nome, e quem perde uma informação não vê mensagem nenhuma. Novidade só vai para quem tem vínculo, conta ativa e
 `campaigns.play`; quem perdeu a permissão com a tela aberta recebe apenas a ordem de descartar.
 
@@ -82,7 +82,7 @@ compartilhada) descarta o que estava na tela antes da releitura.
 
 ## Ver como jogador
 
-`?as=<vínculo>` nas leituras do Diário, das Sessões (análise) e do Atlas (`server/journal/view-as.ts`). Só o dono, só leitura: escrever com `as` responde 400. É
+`?as=<vínculo>` nas leituras do Diário, das Sessões (análise), do Atlas e da [Rede](campaign-network.md) (`server/journal/view-as.ts`). Só o dono, só leitura: escrever com `as` responde 400. É
 a mesma função que atende o jogador, com uma diferença: das notas, entram só as compartilhadas com o mestre. Quem está com a conta desativada ou sem
 `campaigns.play` não lê nada, então não é oferecido e a visão dele responde 404. Ele continua entre os destinatários, para o mestre poder retirar.
 

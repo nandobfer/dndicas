@@ -5,6 +5,7 @@ import { foldAccents } from "@/features/campaign-shared/journal/search"
 import { nameScore } from "../../analysis/matching"
 import { catalogKindOf, type JournalCatalogKind } from "../../journal/constants"
 import { nameKey } from "../../journal/aliases"
+import { relationText } from "../../journal/relations"
 import { JournalEntries, type JournalEntryDoc } from "../../models/journal"
 import { Characters, Npcs } from "../../models/preparation"
 import { WORLD_KINDS, WORLD_LIMITS, type WorldKind } from "../../world/constants"
@@ -90,7 +91,7 @@ async function recordDtos(viewer: JournalViewer, docs: JournalEntryDoc[]): Promi
             catalog: origin ? { ...origin, name: names.get(key(origin.kind, origin.id))?.name ?? null } : null,
             sheet: found ? { kind: found.kind, id: found.id, name: found.name, revision: found.revision, instanceNumber: found.instanceNumber } : null,
             sheetRemoved: Boolean(subject && !found),
-            removedRelations: doc.draft.relations.flatMap((relation) => (alive.has(relation.entryId) ? [] : [{ entryId: relation.entryId, label: relation.label ?? "" }])),
+            removedRelations: doc.draft.relations.flatMap((relation) => (alive.has(relation.entryId) ? [] : [{ entryId: relation.entryId, label: relationText({ type: relation.type, label: relation.label ?? "" }) }])),
             duplicates: subject ? twins.flatMap((row) => (row.draft.subject && subjectKey(row.draft.subject) === subjectKey(subject) && String(row._id) !== entry.id ? [{ id: String(row._id), title: row.draft.title }] : [])) : [],
         }
     })
@@ -130,7 +131,7 @@ export async function getRecord(viewer: JournalViewer, id: string): Promise<Worl
             .limit(100)
             .lean(),
     ])
-    return { ...record!, incoming: sources.map((row) => ({ entryId: String(row._id), kind: row.kind, title: row.draft.title, label: row.draft.relations.find((relation) => relation.entryId === id)?.label ?? "" })) }
+    return { ...record!, incoming: sources.map((row) => ({ entryId: String(row._id), kind: row.kind, title: row.draft.title, label: row.draft.relations.flatMap((relation) => (relation.entryId === id && !relation.until ? relationText({ type: relation.type, label: relation.label ?? "" }) || [] : [])).join(" · ") })) }
 }
 
 interface Named {

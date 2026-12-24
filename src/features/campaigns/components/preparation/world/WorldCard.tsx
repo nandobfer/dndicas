@@ -3,6 +3,7 @@
 import { FileUser, Library, Link2, TriangleAlert } from "lucide-react"
 import { RarityChip } from "@/features/campaign-shared/components/visuals"
 import { rarityColors } from "@/lib/config/colors"
+import { relationText } from "../../../journal/relations"
 import { JOURNAL_ENTRY_KIND_LABELS, JOURNAL_VISIBILITY_LABELS } from "../../../journal/constants"
 import type { WorldRecordDto } from "../../../world/types"
 import { KIND_ICONS } from "../../journal/JournalEntryList"
@@ -70,7 +71,7 @@ export function WorldCard({ record, onOpen }: { record: WorldRecordDto; onOpen: 
                         <span className="line-clamp-2 min-w-0 break-words">
                             {entry.relations
                                 .slice(0, RELATIONS_SHOWN)
-                                .map((relation) => (relation.label ? `${relation.label}: ${relation.title}` : relation.title))
+                                .map((relation) => [relationText(relation), relation.title].filter(Boolean).join(": "))
                                 .join(" · ")}
                             {entry.relations.length > RELATIONS_SHOWN && ` · +${entry.relations.length - RELATIONS_SHOWN}`}
                         </span>

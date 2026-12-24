@@ -8,6 +8,7 @@ import { contradicts, wikiDetailsOf, wikiGroupOf, type WikiContent } from "../..
 import { mentions, nameKey } from "../../journal/aliases"
 import { isStoryFact, type JournalEntryKind } from "../../journal/constants"
 import { DETAIL_TARGET_KINDS } from "../../journal/details"
+import type { JournalSource } from "../../models/journal"
 import type { Applied, ItemDoc, Waiting } from "../../models/session-analysis"
 import { missing } from "../access"
 import type { JournalViewer } from "../journal/visibility"
@@ -58,7 +59,7 @@ export function proposalDto(item: ItemDoc, records: WikiRecord[], later?: Later,
             text: content.text,
             status: content.status,
             aliases: content.aliases.map(({ name, secret }) => ({ name, secret })),
-            relations: content.relations.map(({ name, label }) => ({ name, label, known: !!entryNamed(records, name) })),
+            relations: content.relations.map(({ name, label, type }) => ({ name, label, ...(type ? { type } : {}), known: !!entryNamed(records, name) })),
             timeline: content.timeline ? { order: content.timeline.order, label: content.timeline.label } : null,
             details: content.details ?? null,
             attachments: [...content.attachments],
@@ -140,12 +141,14 @@ export const applyContext = async (viewer: Pick<JournalViewer, "campaignId">, se
 }
 
 /** Os nomes citados, trocados pelas entradas. O que ainda não tem entrada fica à espera de uma proposta desta revisão. */
-function resolveNames(records: WikiRecord[], { relations, details = null }: Pick<WikiContent, "relations" | "details">, self: string | undefined) {
+function resolveNames(records: WikiRecord[], { relations, details = null }: Pick<WikiContent, "relations" | "details">, self: string | undefined, since: JournalSource | undefined) {
     const waiting: Waiting[] = []
-    const linked = relations.flatMap(({ name, label }) => {
+    const linked = relations.flatMap(({ name, label, type }) => {
+        // Começou na sessão que está sendo revisada.
+        const extra = { ...(type ? { type } : {}), ...(since ? { since } : {}) }
         const id = entryNamed(records, name)?.entry?.id
-        if (!id) waiting.push({ field: "relation", name, label })
-        return id && id !== self ? [{ entryId: id, label }] : []
+        if (!id) waiting.push({ field: "relation", name, label, ...extra })
+        return id && id !== self ? [{ entryId: id, label, ...extra }] : []
     })
     const target = (field: "holder" | "location") => {
         const name = details?.[field]
@@ -175,7 +178,8 @@ export async function applyProposal(viewer: JournalViewer, session: ClientSessio
     if ((record?.entry?.revision ?? null) !== seen) throw stale()
     const before = record?.entry ? await liveEntry(viewer.campaignId, record.entry.id, session) : null
     if (record?.entry && !before) throw missing()
-    const { relations, details, waiting } = resolveNames(records, content, record?.entry?.id)
+    const sources = entrySources(source, item.evidence)
+    const { relations, details, waiting } = resolveNames(records, content, record?.entry?.id, sources[0])
     const kind = before?.kind ?? content.kind
     const timed = content.timeline && !before?.draft.timeline ? { order: content.timeline.order ?? (await nextOrder(viewer.campaignId, later, session)), label: content.timeline.label } : null
     const add: Addition = {
@@ -186,7 +190,7 @@ export async function applyProposal(viewer: JournalViewer, session: ClientSessio
         aliases: content.aliases,
         relations,
         attachments: content.attachments,
-        sources: entrySources(source, item.evidence),
+        sources,
         timeline: timed,
         details: details && wikiDetailsOf(kind, details),
         // Veio do que foi jogado; o que não é acontecimento mantém a marca que tinha.

@@ -5,6 +5,7 @@ import { logger } from "@/lib/logger"
 import { copyFile } from "@/lib/storage/s3"
 import { hideAliases, mentions } from "../../journal/aliases"
 import { canShareDetail, mapDetailTexts, sharedDetails } from "../../journal/details"
+import { relationKey, relationOf } from "../../journal/relations"
 import { JOURNAL_LIMITS, type JournalEntryKind } from "../../journal/constants"
 import { JournalEntries, type JournalEntryContent, type JournalEntryDoc, type JournalPublication } from "../../models/journal"
 import { Characters, Npcs } from "../../models/preparation"
@@ -13,7 +14,7 @@ import { requireSharedImages } from "../exposure"
 import { approvedDraft, sharedInCopy } from "./approval"
 import { maskLabels, publicAttachments, publicText, sealedOf, secretNames } from "./blocks"
 import { bodyIndex, targetSecrets } from "./dto"
-import { withoutJournalLinks } from "./markdown"
+import { plainJournalText, withoutJournalLinks } from "./markdown"
 import { notifyJournal, type JournalAudience } from "./realtime"
 import { subjectKey } from "./subjects"
 import { publicOf } from "./visibility"
@@ -79,18 +80,22 @@ async function publicContent(campaignId: string, draft: JournalEntryContent, ses
     const secrets = secretNames(draft)
     if (secrets.some((name) => mentions(draft.title, name))) throw new DomainError(400, "O título contém um apelido secreto. Mude o título ou o apelido, ou deixe a entrada só para o mestre.", "INVALID_REFERENCE")
     const hide = (text: string) => hideAliases(text, secrets)
+    // Texto simples: um link colado ali não pode levar o destino.
+    const plain = (text: string) => withoutJournalLinks(publicText(text, secrets))
     const visible = publicText(draft.body, secrets)
     const details = sharedDetails(draft.details)
-    const body = maskLabels(visible, await targetSecrets(campaignId, visible, session))
+    const open = draft.relations.flatMap((relation) => (relation.hidden ? [] : [{ ...relation, label: hide(relation.label ?? ""), context: publicText(relation.context ?? "", secrets) }]))
+    const theirs = await targetSecrets(campaignId, [visible, ...open.flatMap(({ label, context }) => [label, context])], session)
+    const body = maskLabels(visible, theirs)
     const base = {
         title: draft.title,
         body,
         attachments: publicAttachments(draft.attachments, draft.body, body),
         tags: draft.tags.filter((tag) => hide(tag) === tag),
         aliases,
-        // Os detalhes são texto simples: um link colado ali não pode levar o destino.
-        details: details && mapDetailTexts(details, (text) => withoutJournalLinks(publicText(text, secrets))),
-        relations: draft.relations.map((relation) => ({ entryId: relation.entryId, label: hide(relation.label ?? "") })),
+        details: details && mapDetailTexts(details, plain),
+        // O contexto guarda os links, como o corpo: a leitura confere de novo os apelidos de quem ele cita e só então os retira.
+        relations: open.map((relation) => relationOf({ ...relation, label: plainJournalText(maskLabels(relation.label, theirs)), context: maskLabels(relation.context, theirs) })),
     }
     return {
         ...draft,
@@ -111,6 +116,15 @@ const unlessRefused = (error: unknown): null => {
     throw error
 }
 
+/** A cópia que os jogadores já tinham, sem as relações que esta gravação ocultou ou excluiu: a recusa do texto não pode segurá-las. */
+function heldCopy(was: JournalPublication, before: Before, next: JournalEntryContent): PublicCopy {
+    const open = new Set(next.relations.flatMap((relation) => (relation.hidden ? [] : [relationKey(relation)])))
+    const lost = new Set(before.draft.relations.map(relationKey).filter((key) => !open.has(key)))
+    const relations = was.relations.filter((relation) => !lost.has(relationKey(relation)))
+    if (relations.length === was.relations.length) return { publication: was, dirty: true, audience: { kind: "owner" }, dropped: null }
+    return { publication: { ...was, relations, version: was.version + 1, publishedAt: new Date() }, dirty: true, audience: { kind: "visibility", before: before.visibility, after: before.visibility }, dropped: null }
+}
+
 const sameReaders = (a: Before["visibility"], b: Before["visibility"]) => a.mode === b.mode && [...a.memberIds].sort().join() === [...b.memberIds].sort().join()
 
 /**
@@ -125,7 +139,7 @@ export async function nextPublication(campaignId: string, before: Before | null,
     if (next.visibility.mode === "master") return { publication: null, dirty: false, audience: was ? { kind: "visibility", before: before!.visibility, after: null } : { kind: "owner" }, dropped: droppedBy(null) }
 
     const pending = review !== null && Boolean(was && before!.dirty)
-    const held: PublicCopy = { publication: was, dirty: true, audience: { kind: "owner" }, dropped: null }
+    const held = was && before ? heldCopy(was, before, next.draft) : { publication: null, dirty: true, audience: { kind: "owner" as const }, dropped: null }
     const source = pending ? await approvedDraft(campaignId, was!, before!.draft, review, session).catch(unlessRefused) : next.draft
     if (!source) return held
     const readable = async () => {

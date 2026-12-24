@@ -2,6 +2,7 @@ import { z } from "zod"
 import { analysisSections, recapSections, NATURES, type AnalysisSection, type RecapSection } from "./constants"
 import { JOURNAL_LIMITS, JOURNAL_PROPOSAL_KINDS } from "../journal/constants"
 import { JOURNAL_DETAIL_LIMITS } from "../journal/details"
+import { isRelationType } from "../journal/relations"
 
 /** Respostas da IA na análise (DND-103). Item fora do formato é descartado; resposta sem JSON utilizável é inválida. */
 const text = (max: number) => z.string().trim().min(1).transform((value) => value.slice(0, max))
@@ -35,7 +36,7 @@ const wikiItem = z.object({
     aliases: z.array(z.string().trim().min(2).max(JOURNAL_LIMITS.alias)).max(8).default([]),
     text: text(4000),
     status: optional(20),
-    relations: z.array(z.object({ name: text(JOURNAL_LIMITS.title), label: optional(JOURNAL_LIMITS.relationLabel).transform((value) => value ?? "") })).max(12).default([]),
+    relations: z.array(z.object({ name: text(JOURNAL_LIMITS.title), label: optional(JOURNAL_LIMITS.relationLabel).transform((value) => value ?? ""), type: z.unknown().optional() }).transform(({ name, label, type }) => ({ name, label, ...(isRelationType(type) ? { type } : {}) }))).max(12).default([]),
     timeline: optional(JOURNAL_LIMITS.timelineLabel),
     conflict: optional(600),
     /** Com quem o item ficou e onde a pessoa está: pelo nome, que o servidor resolve. */

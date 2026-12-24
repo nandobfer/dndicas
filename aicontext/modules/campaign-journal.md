@@ -41,6 +41,7 @@ Alterar essas peças exige rodar os testes do Diário Maddox (`tests/frontend/ma
 - `draft.details` / `publication.details` (DND-125): campos próprios por tipo, em `journal/details.ts` (NPC e personagem: local,
   relação com o grupo, motivação, interpretação; facção: motivação (DND-128); missão: etapas, recompensa, importância (`scope`, DND-129); item: raridade, posse; local: mapa; encontro:
   participantes). Cada campo nasce só do mestre; a cópia dos jogadores leva apenas os que estão em `details.shared`, e o mapa nunca.
+- `draft.relations` (DND-139): além do destino e do rótulo, natureza, contexto, sessões e "Só mestre". Copie sempre com `relationOf`; veja a [rede](campaign-network.md).
 - `refs`: ids das entradas citadas no texto, para a "última aparição".
 - `images`: ids dos anexos e das imagens do texto. A galeria e a contagem do resumo consultam este campo, sem ler o corpo, e conferem
   na biblioteca quais são imagens prontas da campanha. Quem grava corpo ou anexos grava também `bodyIndex` (`search`, `refs`,
@@ -180,7 +181,7 @@ informação recebe `news`, que só mostra "Há algo novo no seu diário.". Nenh
 - Página `/campanhas/[id]/diario` (`JournalPage.tsx`, URL compartilhável) e janela de vidro (`JournalWindow.tsx`) no lobby
   (`CampaignPage`) e no cabeçalho da mesa (`CampaignTable`). A janela navega em estado local e volta à aba padrão ao fechar.
 - Abas (`CAMPAIGN_JOURNAL_TABS`, primeira = padrão; `parseJournalTab` cai no padrão para valor desconhecido): Capítulos,
-  Cronologia ([sessão por sessão](campaign-knowledge.md)), Galeria, Personagens, NPCs, Locais, Facções, Missões, Itens, [Atlas](campaign-atlas.md), Anotações (evento/relação/referência/pista/segredo), Minhas
+  Cronologia ([sessão por sessão](campaign-knowledge.md)), Galeria, Personagens, NPCs, Locais, Facções, Missões, Itens, [Atlas](campaign-atlas.md), [Rede](campaign-network.md), Anotações (evento/relação/referência/pista/segredo), Minhas
   notas (Notas para o mestre), Sessões (análises publicadas, feitos e ganchos, DND-103). Situação atual e missões ativas no painel lateral.
 - Mestre: `JournalEntryEditor` (`GlassModal`, `GlassSelector` de visibilidade, `Checkbox` por jogador, relações, anexos,
   fontes, cronologia), 409 mantém o texto e oferece "Usar a versão atual como base", descarte pede confirmação. "Salvar" vale na hora e a

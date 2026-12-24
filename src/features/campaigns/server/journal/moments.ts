@@ -3,6 +3,7 @@ import { DomainError } from "@/lib/api/route"
 import { hideAliases, mentions, nameKey } from "../../journal/aliases"
 import { withoutHiddenBlocks } from "../../journal/blocks"
 import { detailTexts, hasDetail, mapDetailTexts } from "../../journal/details"
+import { relationKey } from "../../journal/relations"
 import type { JournalEntryDto, JournalMomentsDto } from "../../journal/types"
 import { JournalEntries, type JournalEntryDoc, type JournalPublication } from "../../models/journal"
 import { publicWhen, type PlayWhen } from "../../play/when"
@@ -34,7 +35,7 @@ function hiddenRows(body: string): Set<string> {
 }
 type Shown = Pick<JournalEntryDoc, "draft" | "visibility">
 
-/** O mestre passou a esconder algo que alguém podia ler: quem vê, um apelido, um detalhe ou um trecho. */
+/** O mestre passou a esconder algo que alguém podia ler: quem vê, um apelido, um detalhe, uma relação ou um trecho. */
 export async function closeIfNarrowed(campaignId: string, entryId: string, before: Shown, next: Shown, session: ClientSession): Promise<void> {
     const seen = before.visibility
     const sees = next.visibility
@@ -44,7 +45,9 @@ export async function closeIfNarrowed(campaignId: string, entryId: string, befor
     const kept = new Set(next.draft.details?.shared ?? [])
     const details = before.draft.details
     const unshared = details?.shared.some((field) => !kept.has(field) && hasDetail(details, field))
-    if (lost || secret || unshared) return void (await closeMoments(campaignId, entryId, session))
+    const open = new Set(before.draft.relations.flatMap((relation) => (relation.hidden ? [] : [relationKey(relation)])))
+    const hushed = next.draft.relations.some((relation) => relation.hidden && open.has(relationKey(relation)))
+    if (lost || secret || unshared || hushed) return void (await closeMoments(campaignId, entryId, session))
     const already = hiddenRows(before.draft.body)
     const hidden = [...hiddenRows(next.draft.body)].filter((row) => !already.has(row))
     if (!hidden.length) return
@@ -62,7 +65,7 @@ function todayRules(publication: JournalPublication, secrets: string[]): Journal
             body: publicText(publication.body, secrets),
             tags: publication.tags.filter((tag) => hide(tag) === tag),
             aliases: (publication.aliases ?? []).filter((alias) => !alias.secret && !secrets.some((name) => mentions(alias.name, name))),
-            relations: publication.relations.map((relation) => ({ ...relation, label: hide(relation.label ?? "") })),
+            relations: publication.relations.map((relation) => ({ ...relation, label: hide(relation.label ?? ""), context: hide(relation.context ?? "") })),
             timeline: publication.timeline && { ...publication.timeline, label: hide(publication.timeline.label ?? "") },
             details: publication.details && detailTexts(publication.details).length ? mapDetailTexts(publication.details, hide) : publication.details,
         }

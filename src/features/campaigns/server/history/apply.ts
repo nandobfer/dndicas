@@ -290,7 +290,7 @@ async function applyEvent(run: Run, before: HistoryApplied | null) {
     const relations = content.involved.flatMap((id) => {
         const who = items.find((row) => row.id === id)
         const entryId = who?.applied?.entry?.id ?? (who?.target ? recordOf(records, who.target)?.entry?.id : undefined)
-        return entryId && entryId !== record?.entry?.id ? [{ entryId, label: "" }] : []
+        return entryId && entryId !== record?.entry?.id ? [{ entryId, label: "", ...(play ? { since: { kind: "play" as const, playId: play._id, at: null, lineId: null } } : {}) }] : []
     })
     const order = play ? await orderOf(campaignId, play, content.order, session) : null
     await contributeTo(run, before, { entryId: record?.entry?.id ?? null, kind: "event" }, {

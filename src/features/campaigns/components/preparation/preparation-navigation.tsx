@@ -2,6 +2,7 @@
 
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from "react"
 import { useSearchParams } from "next/navigation"
+import { isNetworkStep } from "../../network/links"
 import { parsePreparation, preparationQuery, type PreparationLocation } from "../../world/links"
 
 /** Onde o mestre está na central de preparação (DND-124): na URL da página ou guardado por sessão na janela da mesa. */
@@ -22,7 +23,7 @@ export const movePreparation = (before: PreparationLocation, change: Partial<Pre
 
 /**
  * O estado é local e a URL o acompanha (a History API do navegador, que o Next integra): a tela responde na hora e a busca
- * não disputa com uma navegação pendente. Trocar de área, de registro, de item do plano ou da proposta, dos ajustes, de lugar num material ou de mapa no atlas cria um passo no histórico; filtros, não.
+ * não disputa com uma navegação pendente. Trocar de área, de registro, de item do plano ou da proposta, dos ajustes, de lugar num material de mapa no atlas ou de lugar na rede cria um passo no histórico; filtros, não.
  */
 export function useUrlPreparationNavigation(): PreparationNavigation {
     const params = useSearchParams()
@@ -44,7 +45,7 @@ export function useUrlPreparationNavigation(): PreparationNavigation {
             const query = preparationQuery(next)
             if (query === preparationQuery(before)) return
             const url = `${window.location.pathname}${query ? `?${query}` : ""}`
-            const step = (["area", "record", "item", "material", "version", "place", "proposal", "prep", "adjust", "script", "cast", "castScenes", "ready", "encounter", "atlas"] as const).some((field) => next[field] !== before[field])
+            const step = (["area", "record", "item", "material", "version", "place", "proposal", "prep", "adjust", "script", "cast", "castScenes", "ready", "encounter", "atlas"] as const).some((field) => next[field] !== before[field]) || isNetworkStep(before.network, next.network)
             if (step && !replace) window.history.pushState(null, "", url)
             else window.history.replaceState(null, "", url)
             show(next)

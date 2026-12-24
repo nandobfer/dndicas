@@ -2,6 +2,7 @@
 import { act, fireEvent, screen, waitFor, within } from "@testing-library/react"
 import { toast } from "sonner"
 import { beforeEach, describe, expect, it, vi } from "vitest"
+import { useQuery } from "@tanstack/react-query"
 import { renderWithQueryClient } from "../../test-utils"
 import type { EntryKnowledgeDto, JournalKnowledgeDto, MasterKnowledgeDto } from "@/features/campaigns/journal/knowledge"
 import type { ChronologyDto, ChronologyEventDto, JournalEntryDto, JournalSummaryDto } from "@/features/campaigns/journal/types"
@@ -261,6 +262,19 @@ describe("jogador", () => {
         act(() => pusher.handlers.get(CAMPAIGN_EVENTS.journal)!.forEach((fn) => fn({ campaignId: "c1", revoked: true })))
         await waitFor(() => expect(document.body.textContent).not.toContain("trai o grupo"))
         expect(toast.info).not.toHaveBeenCalled()
+    })
+
+    it("perder o acesso descarta também a rede guardada, mesmo se a nova leitura falhar", async () => {
+        const read = vi.fn<() => Promise<string>>().mockResolvedValueOnce("Mirella na rede").mockRejectedValue(failure(503))
+        const Lobby = () => {
+            useCampaignRealtime("u1", "c1")
+            const network = useQuery({ queryKey: ["campaigns", "u1", "c1", "network", "me", "now"], queryFn: read, retry: false })
+            return <p>{network.data}</p>
+        }
+        renderWithQueryClient(<Lobby />)
+        expect(await screen.findByText("Mirella na rede")).toBeTruthy()
+        act(() => pusher.handlers.get(CAMPAIGN_EVENTS.journal)!.forEach((fn) => fn({ campaignId: "c1", revoked: true })))
+        await waitFor(() => expect(screen.queryByText("Mirella na rede")).toBeNull())
     })
 
     it("uma novidade avisa sem título nem nome", async () => {

@@ -4,11 +4,12 @@ Mapas do mundo ao interior de uma construção, ligados aos locais do [diário](
 [central de preparação](campaign-preparation.md); cada jogador explora na aba **Atlas** do diário só o que foi revelado a ele. A IA pode preenchê-lo: veja a
 [montagem do atlas](campaign-atlas-assembly.md).
 
-Fora daqui: calendário e passagem de tempo, cálculo de distância ou de rota, névoa pintada e rede de relações.
+Fora daqui: calendário e passagem de tempo, cálculo de distância ou de rota, névoa pintada e a [rede de relacionamentos](campaign-network.md).
 
 ## Dados
 
 O lugar **é** a entrada `location` do diário: nome, texto, relações e "Quem vê" da entrada ficam lá. O atlas guarda só a geografia.
+O papel de alguém no lugar é uma relação com identidade própria (`placeRole`, em `journal/relations.ts`): os outros vínculos do par, como uma dívida, não são tocados.
 
 | Coleção (`models/atlas.ts`) | O que é |
 |---|---|

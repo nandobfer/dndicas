@@ -1,5 +1,6 @@
 import type { ClientSession } from "mongoose"
 import { JOURNAL_DETAIL_LABELS } from "../../journal/details"
+import { relationKey, relationText } from "../../journal/relations"
 import { JOURNAL_STATUS_LABELS } from "../../journal/constants"
 import { divergenceDecisions, divergenceReadings, type DivergenceDecisionDoc, type DivergenceReadingDoc } from "../../models/divergences"
 import { JournalEntries } from "../../models/journal"
@@ -115,7 +116,7 @@ function slotsOf({ draft }: Pick<MomentLayer, "draft">, names: ReadonlyMap<strin
         { slot: "location", kind: "world", label: JOURNAL_DETAIL_LABELS.location, value: name(details?.location) },
         { slot: "holder", kind: "world", label: JOURNAL_DETAIL_LABELS.holder, value: name(details?.holder) },
         { slot: "bond", kind: "relation", label: JOURNAL_DETAIL_LABELS.bond, value: details?.bond ?? "" },
-        ...relations.map((row): Slot => ({ slot: `relation-${row.entryId}`, kind: "relation", label: `Relação com ${name(row.entryId)}`, value: row.label || "ligação sem descrição" })),
+        ...relations.map((row): Slot => ({ slot: `relation-${relationKey(row)}`, kind: "relation", label: `Relação com ${name(row.entryId)}`, value: `${relationText({ type: row.type, label: row.label ?? "" }) || "ligação sem descrição"}${row.until ? " (encerrada)" : ""}` })),
     ]
 }
 

@@ -42,7 +42,7 @@ export async function loadPlaces(campaignId: string, session?: ClientSession): P
     if (!places.length) return []
     const titles = new Map(rows.map((row) => [String(row._id), row.draft.title]))
     const incoming = new Map<string, string[]>()
-    for (const row of places) for (const relation of row.draft.relations) incoming.set(relation.entryId, [...(incoming.get(relation.entryId) ?? []), `${row.draft.title} ${relation.label ?? ""} ${titles.get(relation.entryId) ?? ""}`])
+    for (const row of places) for (const relation of row.draft.relations) if (!relation.until) incoming.set(relation.entryId, [...(incoming.get(relation.entryId) ?? []), `${row.draft.title} ${relation.label ?? ""} ${titles.get(relation.entryId) ?? ""}`])
     const items = await structureItems().find({ campaignId, kind: "location", "applied.entryId": { $in: places.map((row) => String(row._id)) } }, { projection: { applied: 1, "machine.segments.sources": 1 }, session }).toArray()
     const sources = new Map(items.map((item) => [item.applied!.entryId, (item.machine as Pick<StructureContent, "segments">).segments.flatMap((segment) => segment.sources.map(({ materialId, version, part }) => ({ materialId, version, page: part })))]))
     const headings = await sectionTitles(campaignId, [...sources.values()].flatMap((list) => list.slice(0, 1)), session)
@@ -51,7 +51,7 @@ export async function loadPlaces(campaignId: string, session?: ClientSession): P
         const id = String(row._id)
         const pages = sources.get(id) ?? []
         const names = [title, ...(aliases ?? []).map((alias) => alias.name)]
-        const ties = [...new Set([...relations.slice(0, L.relations).map((relation) => `${title} ${relation.label ?? ""} ${titles.get(relation.entryId) ?? ""}`), ...(incoming.get(id) ?? []).slice(0, L.relations)].map(line))]
+        const ties = [...new Set([...relations.filter((relation) => !relation.until).slice(0, L.relations).map((relation) => `${title} ${relation.label ?? ""} ${titles.get(relation.entryId) ?? ""}`), ...(incoming.get(id) ?? []).slice(0, L.relations)].map(line))]
         const section = pages[0] ? headings.get(`${pages[0].materialId}:${pages[0].version}:${pages[0].page}`) : undefined
         const text = [names.slice(1).length && `Também: ${names.slice(1).map(line).join(", ")}.`, excerptOf(body, L.text), ties.length && `Relações: ${ties.join("; ")}.`, section && `Seção do material: ${line(section)}.`].filter(Boolean).join(" ")
         return { id, title, names, text, digest: sha256(title, "\0", text), pages }

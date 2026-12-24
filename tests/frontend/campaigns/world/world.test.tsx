@@ -125,9 +125,9 @@ const openWorld = async (ui: ReactElement = <Windowed />) => {
 }
 
 describe("áreas da central", () => {
-    it("o mestre recebe Visão geral, Linha do tempo, Sessões, Mundo, Atlas, Materiais e Estruturar antes das áreas de sempre, sem áreas que ainda não existem", async () => {
+    it("o mestre recebe Visão geral, Linha do tempo, Sessões, Mundo, Atlas, Rede, Materiais e Estruturar antes das áreas de sempre, sem áreas que ainda não existem", async () => {
         renderWithQueryClient(<Windowed />)
-        expect(screen.getAllByRole("tab").map((element) => element.textContent)).toEqual(["Visão geral", "Linha do tempo", "Sessões", "Mundo", "Atlas", "Materiais", "Estruturar", "Histórico", "Personagens", "NPCs", "Mapas", "Cenas", "Biblioteca"])
+        expect(screen.getAllByRole("tab").map((element) => element.textContent)).toEqual(["Visão geral", "Linha do tempo", "Sessões", "Mundo", "Atlas", "Rede", "Materiais", "Estruturar", "Histórico", "Personagens", "NPCs", "Mapas", "Cenas", "Biblioteca"])
         expect(await screen.findByText("Registre alguém do seu mundo")).toBeTruthy()
     })
 

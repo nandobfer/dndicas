@@ -1,7 +1,7 @@
 "use client"
 
 import { useEffect, useRef, useState, type ReactNode } from "react"
-import { ArrowLeft, FileUser, Globe2, Library, Link2, Link2Off, MapPinned, PenLine, TriangleAlert, type LucideIcon } from "lucide-react"
+import { ArrowLeft, FileUser, Globe2, Library, Link2, Link2Off, MapPinned, PenLine, TriangleAlert, Waypoints, type LucideIcon } from "lucide-react"
 import { Button } from "@/components/ui/opex/button"
 import { ConfirmDialog } from "@/components/ui/opex/confirm-dialog"
 import { EmptyState } from "@/components/feedback/EmptyState"
@@ -99,8 +99,8 @@ function Warnings({ campaignId, record }: { campaignId: string; record: WorldRec
                     ))}
                 </p>
             )}
-            {record.removedRelations.map((relation) => (
-                <p key={relation.entryId} className="flex items-center gap-1.5">
+            {record.removedRelations.map((relation, i) => (
+                <p key={`${relation.entryId}-${i}`} className="flex items-center gap-1.5">
                     <Link2Off className="size-4 shrink-0" aria-hidden /> {relation.label ? `${relation.label}: ` : ""}Registro removido
                 </p>
             ))}
@@ -131,10 +131,17 @@ export function WorldRecordPanel({ campaignId, id, color, onBack }: { campaignId
             ) : (
                 <>
                     <Layers campaignId={campaignId} record={data} />
-                    {data.entry.kind === "location" && navigation && (
-                        <Button size="sm" variant="outline" onClick={() => navigation.go({ area: "atlas", atlas: null, spot: id })}>
-                            <MapPinned aria-hidden /> Ver no atlas
-                        </Button>
+                    {navigation && (
+                        <div className="flex flex-wrap gap-2">
+                            {data.entry.kind === "location" && (
+                                <Button size="sm" variant="outline" onClick={() => navigation.go({ area: "atlas", atlas: null, spot: id })}>
+                                    <MapPinned aria-hidden /> Ver no atlas
+                                </Button>
+                            )}
+                            <Button size="sm" variant="outline" onClick={() => navigation.go({ area: "rede", network: { ...navigation.location.network, focus: id, pair: null, to: null, at: null } })}>
+                                <Waypoints aria-hidden /> Ver na rede
+                            </Button>
+                        </div>
                     )}
                     <Warnings campaignId={campaignId} record={data} />
                     <JournalEntryCard entry={data.entry} campaignId={campaignId} color={color} highlighted={false} showKind />

@@ -325,6 +325,28 @@ describe("cidade dentro do NPC", () => {
         expect(editor.state.selection.from).toBe(before)
     })
 
+    it("a relação ganha natureza e “Só mestre” sem perder a origem nem o outro vínculo com o mesmo registro", async () => {
+        const kept = { entryId: CITY, id: "k2", label: "exilado de", type: "secret" as const, context: "Fugiu à noite.", since: { recordingId: ID(9), at: null }, until: { recordingId: ID(8), at: null } }
+        const read = http.get.getMockImplementation()!
+        http.get.mockImplementation(async (url: string) => (url.endsWith(`/entries/${NPC}/draft`) ? ok(draft(NPC, { title: "Bartolomeu", relations: [{ entryId: CITY, label: "mora em" }, kept] as never, mentions: [city] })) : read(url)))
+        http.patch.mockResolvedValue(ok(draft(NPC, { title: "Bartolomeu", revision: 2 })))
+        renderWithQueryClient(
+            <JournalMasterProvider summary={summary}>
+                <EditNpc />
+            </JournalMasterProvider>,
+        )
+        fireEvent.click(screen.getByRole("button", { name: "Editar NPC" }))
+        const list = await screen.findByRole("list", { name: "Relações da entrada" })
+        expect(within(list).getAllByRole("listitem")).toHaveLength(2)
+        expect(within(list).getByText("Encerrada")).toBeTruthy()
+        fireEvent.click(within(list).getAllByRole("combobox", { name: "Natureza da relação com Porto Cinza" })[0]!)
+        fireEvent.click(await screen.findByRole("option", { name: "Pertencimento" }))
+        fireEvent.click(within(list).getAllByRole("checkbox", { name: "Relação com Porto Cinza só para o mestre" })[0]!)
+        fireEvent.click(within(screen.getByTestId("journal-entry-editor")).getByRole("button", { name: /Salvar/ }))
+        await waitFor(() => expect(http.patch).toHaveBeenCalledTimes(1))
+        expect(http.patch.mock.calls[0]![1].relations).toEqual([{ entryId: CITY, label: "mora em", type: "membership", hidden: true }, kept])
+    })
+
     it("o menu põe a menção do texto nas relações, com aviso se ela já está lá", async () => {
         renderWithQueryClient(
             <JournalMasterProvider summary={summary}>
