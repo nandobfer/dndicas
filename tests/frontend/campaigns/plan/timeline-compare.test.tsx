@@ -266,6 +266,19 @@ describe("História sobre o plano", () => {
         await after("Farol")
     })
 
+    it("sessão reconstruída do histórico não ganha um dia que ninguém sabe", async () => {
+        const base = divergencesDto(told())
+        divergences = { ...base, nights: base.nights.map((item, index) => ({ ...item, when: index ? { precision: "approximate" as const, text: "verão de 2024" } : { precision: "unknown" as const, text: "" } })) }
+        await compare(`desvio=${encodeURIComponent(FUGA)}`)
+        expect(within(await screen.findByTestId("divergence-panel")).getByText(/Aconteceu em “Noite de chuva”, data desconhecida,/)).toBeTruthy()
+        fireEvent.click(screen.getByRole("button", { name: "Reproduzir a história" }))
+        fireEvent.click(screen.getByRole("button", { name: "Pausar" }))
+        const bar = screen.getByRole("group", { name: "Reprodução" })
+        expect(bar.textContent).toContain("Noite de chuva, data desconhecida")
+        fireEvent.click(within(bar).getByRole("button", { name: "Próxima sessão" }))
+        expect(bar.textContent).toContain("Mar aberto, por volta de verão de 2024")
+    })
+
     it("só com o original, o painel de um item que continua no plano mostra como ele era", async () => {
         const base = applyPlan(original, [update("Torre", { summary: "Uma torre de vigia." })])
         const get = http.get.getMockImplementation()!

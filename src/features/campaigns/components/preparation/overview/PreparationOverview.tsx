@@ -2,11 +2,12 @@
 
 import { useState, type ReactNode } from "react"
 import Link from "next/link"
-import { ArrowRight, BookMarked, CalendarDays, ClipboardList, Compass, Globe2, Layers, Mic, Route, TriangleAlert, type LucideIcon } from "lucide-react"
+import { ArrowRight, BookMarked, CalendarDays, ClipboardList, Compass, Globe2, History, Layers, Mic, Route, TriangleAlert, type LucideIcon } from "lucide-react"
 import { Button } from "@/components/ui/opex/button"
 import { JOURNAL_ENTRY_KIND_LABELS, type JournalEntryKind } from "../../../journal/constants"
 import { useCampaignJournalSummary } from "../../../hooks/useCampaignJournal"
 import { lostAccess, usePreparationOverview } from "../../../hooks/useCampaignWorld"
+import { playDate } from "../../../play/when"
 import { campaignRoutes } from "../../../routes"
 import type { Campaign } from "../../../types"
 import { WORLD_KIND_PLURALS, WORLD_KINDS } from "../../../world/constants"
@@ -151,15 +152,20 @@ function Stopped({ campaignId, data, navigation }: { campaignId: string; data: P
                     <dd>
                         {session ? (
                             <Link href={session.recording ? campaignRoutes.recording(campaignId, session.recording) : campaignRoutes.analysis(campaignId, session.id)} {...(navigation.windowed ? { target: "_blank", rel: "noreferrer" } : {})} className="text-sm text-white/90 underline-offset-2 hover:underline">
-                                {[session.title, sessionDate(session.startedAt)].filter(Boolean).join(" · ")}
+                                {[session.title, playDate(session.startedAt, session.when, sessionDate)].filter(Boolean).join(" · ")}
                             </Link>
                         ) : (
                             missing(failed.includes("session") ? "Não foi possível consultar." : "Nenhuma sessão registrada ainda.")
                         )}
                     </dd>
                     {data.status === "active" && (
-                        <dd className="pt-1">
+                        <dd className="flex flex-wrap gap-2 pt-1">
                             <RegisterPlayButton campaignId={campaignId} />
+                            {!session && !failed.includes("session") && (
+                                <Button size="sm" variant="ghost" onClick={() => navigation.go({ area: "historico" })}>
+                                    <History aria-hidden /> A campanha já começou? Reconstrua o histórico
+                                </Button>
+                            )}
                         </dd>
                     )}
                 </div>

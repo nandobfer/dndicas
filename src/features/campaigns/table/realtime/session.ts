@@ -424,8 +424,10 @@ export class TableSession {
         })
     }
     media?: (event:import('../../media/schema').Presentation)=>void
-    receive(m: Message | DiceEvent | SoundEvent | PlaybackEvent | import('../../media/schema').Presentation | { type: "roster"; members: Message["members"]; diceSince: number }) {
+    document?: (event:import('../../media/schema').DocumentPresentation)=>void
+    receive(m: Message | DiceEvent | SoundEvent | PlaybackEvent | import('../../media/schema').Presentation | import('../../media/schema').DocumentPresentation | { type: "roster"; members: Message["members"]; diceSince: number }) {
         if(m.type==='media-present'){if(this.ready&&!this.observing&&'presentationId' in m)this.media?.(m);return}
+        if(m.type==='document-present'){if(this.ready&&!this.observing&&'entryId' in m)this.document?.(m);return}
         if (m.type.startsWith("sound-")) {
             const event = m as SoundEvent
             if (event.type === "sound-state" || event.type === "sound-effect") this.sound?.(event)

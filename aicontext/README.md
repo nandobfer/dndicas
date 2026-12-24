@@ -7,12 +7,15 @@
 - [Linha do tempo da campanha](modules/campaign-timeline.md): plano do mestre em mapa, linha e lista, passado confirmado pelo diário, dependências e versões (DND-126, DND-149).
 - [Divergências entre plano e história](modules/campaign-divergences.md): o que mudou de rumo, com causa, fonte e efeito, e a comparação entre original, vivido e atual (DND-133).
 - [Estruturação da campanha](modules/campaign-structure.md): proposta de história, roteiro e elenco a partir dos materiais e da ideia do mestre, origem de cada trecho, homônimos, aprovação e identificação de nomes (DND-128).
+- [Histórico da campanha](modules/campaign-history.md): reconstrução de uma campanha em andamento a partir de resumos, notas, diário e sessões, com data incerta, revisão, importação e retirada (DND-145).
 - [Preparação de capítulos](modules/campaign-chapters.md): um capítulo aprofundado por vez ou em lote, revisão, sessões, impactos e aplicação só no próprio capítulo (DND-129).
 - [Preparação de sessões](modules/campaign-sessions.md): roteiro de cada sessão com começo, cenas e fim, preparo em lote, edição e reordenação, trechos refeitos ou travados, recursos da mesa e versões (DND-130).
 - [Elenco da sessão](modules/campaign-cast.md): fichas, retratos e tokens de quem o roteiro cita, grupos com PV próprio, NPCs recorrentes, custo antes e retomada (DND-135).
 - [Elenco nas cenas](modules/campaign-cast-distribution.md): cada participante no rascunho da cena certa, sem IA ou com posicionamento por IA autorizado, sem desfazer o que o mestre ajustou (DND-157).
 - [Preparação do lugar das cenas](modules/campaign-scene-prep.md): origem, recorte, segredos impressos, quem pode ver a imagem, prévia como jogador e vínculo ao roteiro (DND-136).
 - [Encontros prontos para jogar](modules/campaign-encounters.md): dificuldade com a conta à mostra, posições conferidas no mapa, reforços, início sem duplicar nada e desfecho sem luta (DND-137).
+- [Recompensas e documentos](modules/campaign-rewards.md): entrega com posse única refletida na ficha, transferir e desfazer, e documentos revelados por destinatário (DND-138).
+- [Conferência da sessão](modules/campaign-ready.md): o que está pronto, falta ou mudou, e "Preparar tudo para jogar" com custo, teto, retomada e abertura explícita da mesa (DND-138).
 - [Atlas da campanha](modules/campaign-atlas.md): mapas do mundo ao interior de uma construção ligados aos locais do diário, rotas percorridas e planejadas, e o que cada jogador recebe (DND-140).
 - [Montagem do atlas pela IA](modules/campaign-atlas-assembly.md): lugares, hierarquia, mapas dos materiais, pontos e itinerário a partir do que já foi aprovado, sem desfazer o que o mestre decidiu (DND-155).
 - [Escudo do Mestre](modules/campaign-shield.md): janela privada da mesa para conduzir a sessão preparada, partida, marcas, registro rápido, reconexão e vínculo com a gravação (DND-131).
@@ -139,7 +142,7 @@ Arquivos:
 - **[campaigns.md](./modules/campaigns.md)**: campanhas com mestre humano, lobby, participantes, cores, convites e presença versionada (`/campanhas`).
 - **[campaign-media.md](./modules/campaign-media.md)**: biblioteca privada, retratos, geração, cotas, concessões e apresentações dirigidas.
 - **[campaign-maps.md](./modules/campaign-maps.md)**: biblioteca privada, versões, mapas em vídeo, Canvas 2D e calibração da grade.
-- **[campaign-battlemaps.md](./modules/campaign-battlemaps.md)**: planta, arte, detecção, revisão, cotas e aplicação à preparação privada.
+- **[campaign-battlemaps.md](./modules/campaign-battlemaps.md)**: planta, arte, detecção, revisão, prazos, causas de falha e aplicação à preparação privada.
 - **[campaign-table.md](./modules/campaign-table.md)**: cenas privadas, publicação, mesa, presença e extensões do Canvas.
 - **[campaign-tokens.md](./modules/campaign-tokens.md)**: tokens, camadas, permissões de movimento, gestos, arquivos e histórico da mesa.
 - **[maddox-terminal.md](./modules/maddox-terminal.md)**: jogar uma campanha Maddox singleplayer pelo terminal (MCP `dndicas-campanhas`, a IA do harness como mestre)

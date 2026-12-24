@@ -172,35 +172,6 @@ export function ImageGeneratorTab({ onDirtyChange }: { onDirtyChange: (dirty: bo
                                     emptySearchText="Nenhum modelo encontrado"
                                 />
                             </Field>
-                            {(["campaignLimit", "campaignUserLimit"] as const).map((key) => (
-                                <Field
-                                    key={key}
-                                    id={key}
-                                    label={
-                                        key === "campaignLimit"
-                                            ? "Imagens por campanha humana em 24 h"
-                                            : "Imagens por pessoa na campanha em 24 h"
-                                    }
-                                    error={errors[key]?.message}
-                                >
-                                    <Controller
-                                        control={form.control}
-                                        name={key}
-                                        render={({ field }) => (
-                                            <input
-                                                {...field}
-                                                id={key}
-                                                className="w-full rounded-lg border bg-transparent p-2"
-                                                type="number"
-                                                min={0}
-                                                max={10000}
-                                                value={field.value ?? 10}
-                                                onChange={(e) => field.onChange(e.target.valueAsNumber)}
-                                            />
-                                        )}
-                                    />
-                                </Field>
-                            ))}
                             <Field id="ai-image-aspect" label="Proporção padrão" error={errors.defaultAspectRatio?.message}>
                                 <Controller
                                     control={form.control}

@@ -84,7 +84,7 @@ function suggestedImage(doc: Pick<CastMemberDoc, "name" | "entryId" | "sheet">, 
 
 /** Imagem, token e controle antes de qualquer decisão do mestre. */
 const undecided = (attempt = 1): Pick<CastMemberDoc, "image" | "token" | "control"> => ({
-    image: { kind: "none", chosen: false, assetId: null, prompt: "", attempt, retryAt: null, state: "idle", failure: null },
+    image: { kind: "none", chosen: false, assetId: null, prompt: "", attempt, state: "idle", failure: null },
     token: { name: null, side: null, hidden: true },
     control: { memberId: null, permissions: { read: false, edit: false, move: false } },
 })

@@ -61,12 +61,12 @@ export const outlinePrompt = (context: PrepContext, facts: Context, input: { boo
 const NPC = '{"is":null,"name":"","objective":null,"knows":null,"hides":null,"attitude":null,"play":null}'
 const CLUE = `{"is":null,"name":"","important":true,"truth":null,"reveals":null,"ways":[{"text":"","cites":[],"invented":false,"via":null}]}`
 const ENCOUNTER = '{"is":null,"name":"","type":"social","participants":[{"who":"","count":1,"role":""}],"objective":null,"terrain":null,"checks":[],"strategies":null,"escape":null,"surrender":null,"effects":null}'
-const REWARD = '{"is":null,"name":"","text":[],"items":[{"who":"","count":1}]}'
+const REWARD = '{"is":null,"name":"","text":[],"items":[{"who":"","count":1,"type":"treasure"}],"coins":{"pp":0,"gp":0,"ep":0,"sp":0,"cp":0}}'
 const NAME = "name: o código, se estiver em <lista>, ou o nome."
 const NPC_RULES = `- npcs: quem o mestre vai interpretar. ${NAME} objective: o que quer nesta cena. knows: o que sabe e conta. hides: o que esconde e o que o faria contar. attitude: como trata o grupo. play: um jeito de falar ou agir fácil de imitar. Cada um é um trecho ou null.`
 const CLUE_RULES = `- clues: ${NAME} truth: a verdade, só para o mestre. reveals: o que os jogadores passam a saber. ways: formas de descobrir aqui, com o que fazer e, se houver teste, qual e a dificuldade. via: código de quem ou do que leva a ela, ou null. Nenhuma pista importante depende de um só teste.`
 const ENCOUNTER_RULES = `- encounters: só se a cena tiver um. ${NAME} type: social, exploration, investigation ou combat. participants: who é o código, ou o nome da criatura como nos livros de regras, no singular; três goblins são um item com count 3. objective: o que cada lado quer. terrain: o lugar e o que dá para usar nele. checks: testes prováveis, com a dificuldade e o que muda se falhar. strategies: como agem. escape: quando e como fogem. surrender: que acordo aceitam. effects: o que muda depois, conforme acabar.`
-const REWARD_RULES = `- rewards: tesouros, itens e documentos. ${NAME} text: o que é e onde está; num documento, o que está escrito. items: who é o código ou o nome do item como nos livros.`
+const REWARD_RULES = `- rewards: tesouros, itens e documentos. ${NAME} text: o que é e onde está; num documento, o que está escrito. items: who é o código ou o nome do item como nos livros. type: treasure (objeto de valor ou comum), special (mágico ou importante para a história), document (carta, mapa, bilhete) ou narrative (favor, título, contato: algo que não se carrega). coins: moedas de platina, ouro, electro, prata e cobre; null quando não houver.`
 
 export const sceneInstructions = (own: string, freedom: StructureFreedom) =>
     join(

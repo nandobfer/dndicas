@@ -12,6 +12,8 @@ jogadores sem aprovação e publicação. Página: `/campanhas/[id]/sessoes/[rec
   `play.analysisId`, não muda. `canonicalId` leva as outras gravações da partida à mesma revisão.
 - A partida entra na fila (`queuePlayAnalysis`) ao ser encerrada e quando nenhuma gravação dela espera transcrição. Até lá a pendência fica
   em `play.analyze` e `recoverAnalyses` a retoma. Sem fala nem texto do mestre, a análise fica `disabled`: a revisão abre e aceita fatos à mão.
+- Partida reconstruída do [histórico](campaign-history.md) (`origin: "import"`) **só entra na fila quando o mestre pede** "Analisar esta sessão"
+  (`awaitsRequest`), nem corrigir o resumo a coloca lá. A data dela pode ser incerta: mostre-a com `playDate`/`playOf` (`play/when.ts`).
 
 ### O que comprova e o que só dá contexto
 
@@ -81,10 +83,10 @@ e contexto nunca entram em texto que pode ser publicado. Evidência leva `from` 
 
 ## Ilustrações
 
-- Tipo `scene` na fila de imagens da campanha (`server/media/generations.ts`), só do mestre, com a cota e o consumo dela. A
+- Tipo `scene` na fila de imagens da campanha (`server/media/generations.ts`), só do mestre, com o consumo dela e sem cota interna (DND-156). A
   operação `analysis:<sessão>:<destaque>:<geração>` é fixa: retomar encontra o mesmo job.
-- Falha antes do envio ao provedor repete sozinha; depois do envio, só com clique (pode ter sido cobrada). Sem cota, a
-  imagem aguarda e não segura a revisão.
+- Falha antes do envio ao provedor repete sozinha; depois do envio, só com clique (pode ter sido cobrada). A
+  recusa por limite do provedor tem mensagem própria. Nenhuma falha de imagem segura a revisão.
 - Referências: retratos ativos e imagens de Locais, pelo nome exato; nome repetido fica de fora. O jogador só abre o arquivo
   de um destaque publicado que ele vê.
 

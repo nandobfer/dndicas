@@ -54,7 +54,7 @@ export async function readDivergences(master: Master): Promise<DivergencesDto> {
         canEdit: master.status === "active",
         planRevision: source.plan.revision,
         originalVersion: source.plan.originalVersion,
-        nights: source.nights.map(({ id, analysisId, sessionId, title, startedAt, finished, open, approximate }) => ({ id, analysisId, sessionId, title, startedAt, finished, open, approximate })),
+        nights: source.nights.map(({ id, analysisId, sessionId, title, startedAt, when, finished, open, approximate }) => ({ id, analysisId, sessionId, title, startedAt, ...(when ? { when } : {}), finished, open, approximate })),
         pieces: source.pieces.map(({ id, kind, title, nodeId }) => ({ id, kind, title, nodeId })),
         summary: summaryOf(result.divergences),
         run: await runDto(source),

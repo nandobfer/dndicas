@@ -103,7 +103,7 @@ export function SessionAnalysisTab({ onDirtyChange }: { onDirtyChange: (dirty: b
                             </label>
                         ))}
                     </div>
-                    <p className="text-xs text-muted-foreground">As ilustrações usam o Gerador de imagens e a cota diária da campanha.</p>
+                    <p className="text-xs text-muted-foreground">As ilustrações usam o Gerador de imagens.</p>
                 </CardContent>
             </Card>
             <label className="block space-y-1 text-sm font-medium">

@@ -3,6 +3,7 @@ import { defineTool, OpexToolError, type OpexToolContext, type OpexToolDef } fro
 import { excerptAround } from "@/features/campaign-shared/journal/search"
 import { analysisSections, natureLabels, recapSections } from "../../analysis/constants"
 import type { AnalysisItem } from "../../analysis/types"
+import { playDate } from "../../play/when"
 import { campaignRoutes } from "../../routes"
 import { lines, sessions, transcripts } from "../../models/recordings"
 import { normalizeSearch } from "../../recordings/transcript-types"
@@ -116,7 +117,7 @@ const listTool = defineTool({
     name: "list_campaign_journal",
     label: "Listar o diário",
     description: "Seções do diário desta campanha com as contagens e, se pedir um tipo, as entradas mais recentes dele (título e `link`).",
-    input: z.strictObject({ tipo: z.enum(JOURNAL_ENTRY_KINDS).optional().describe("chapter, event, character, npc, location, faction, quest, item, relation, reference, clue (pista), secret (segredo) ou encounter (encontro)") }),
+    input: z.strictObject({ tipo: z.enum(JOURNAL_ENTRY_KINDS).optional().describe("chapter, event, character, npc, location, faction, quest, item, relation, reference, clue (pista), secret (segredo), encounter (encontro) ou document (documento)") }),
     async execute(input, context) {
         const viewer = await viewerOf(context)
         // As contagens saem dos próprios ids registrados: perder qualquer entrada ou nota contada invalida a resposta.
@@ -199,7 +200,7 @@ function noteItems(context: OpexToolContext, recordingId: string, items: Analysi
     items.forEach((item) => note(context, "analyses", analysisRef(recordingId, item)))
     return items
 }
-const sessionHead = (campaignId: string, session: PublishedSession) => ({ id: session.recordingId, quando: new Date(session.startedAt).toISOString(), link: campaignRoutes.analysis(campaignId, session.recordingId) })
+const sessionHead = (campaignId: string, session: PublishedSession) => ({ id: session.recordingId, quando: new Date(session.startedAt).toISOString(), ...(session.when && session.when.precision !== "day" ? { dataIncerta: `O horário de \`quando\` só dá a ordem. Diga: ${playDate(session.startedAt, session.when, String)}.` } : {}), link: campaignRoutes.analysis(campaignId, session.recordingId) })
 const featOf = ({ section, content }: AnalysisItem) => ({
     feito: content.title ?? "",
     jogadores: (content.members ?? []).map((member) => member.name),

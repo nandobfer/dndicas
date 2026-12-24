@@ -3,7 +3,9 @@ import type { ClientSession } from "mongoose"
 import { DomainError } from "@/lib/api/route"
 import type { SessionPrepDoc } from "../../models/session-prep"
 import type { CampaignPlanDoc } from "../../models/plan"
-import { applyEdit, PlanError } from "../../plan/commands"
+import type { PlaceGround } from "../../models/scene-prep"
+import type { MadePlace } from "../scene-prep/ground"
+import { applyEdit, linksPlace, PlanError } from "../../plan/commands"
 import type { PlanCommand } from "../../plan/schema"
 import type { PlanContent } from "../../plan/types"
 import { bodyImages } from "../../journal/blocks"
@@ -148,7 +150,7 @@ async function changed(editing: Editing, block: PrepBlock, command: BlockCommand
 }
 
 /** Grava no plano uma mudança feita na página do roteiro. A linha do tempo mostra o mesmo. */
-async function changePlan({ viewer, session, plan, content }: Editing, revision: number, commands: PlanCommand[]) {
+async function changePlan({ viewer, session, plan, content }: Editing, revision: number, commands: PlanCommand[], made?: MadePlace) {
     if (plan.revision !== revision) throw planConflict()
     const after = (() => {
         try {
@@ -161,6 +163,7 @@ async function changePlan({ viewer, session, plan, content }: Editing, revision:
     const removes = commands.some((command) => command.type === "remove")
     const lastVersion = removes ? await snapshot(viewer, plan.lastVersion + 1, "auto", content, session) : plan.lastVersion
     await storePlan(viewer, plan, after, { operation: `session:${randomUUID()}`, lastVersion, originalVersion: plan.originalVersion }, session)
+    if (linksPlace(commands)) await (await import("../scene-prep/ground")).markLinked(viewer.campaignId, content, after, session, made)
 }
 
 export async function commandScene(master: Master, sessionId: string, planRevision: number, command: SceneCommand) {
@@ -190,11 +193,11 @@ export async function commandScene(master: Master, sessionId: string, planRevisi
 /** Liga à cena uma cena da mesa ou uma imagem que já existe. Nada é ativado nem mostrado aos jogadores. */
 export const linkResource = (master: Master, sessionId: string, planRevision: number, sceneId: string, { kind, id }: { kind: "scene" | "image"; id: string | null }) =>
     linkResources(master, sessionId, planRevision, sceneId, kind === "scene" ? { sceneId: id } : { imageId: id })
-/** A cena e a imagem de uma vez, numa só mudança do plano (DND-136). */
-export async function linkResources(master: Master, sessionId: string, planRevision: number, sceneId: string, changes: { sceneId?: string | null; imageId?: string | null }) {
+/** A cena e a imagem de uma vez, numa só mudança do plano (DND-136). `ground`: de que texto da cena saiu o que a preparação do lugar liga. */
+export async function linkResources(master: Master, sessionId: string, planRevision: number, sceneId: string, changes: { sceneId?: string | null; imageId?: string | null }, ground?: PlaceGround | null) {
     await editScript(master, sessionId, async (editing) => {
         if (!editing.scenes.some((scene) => scene.id === sceneId)) throw wrong("Esta cena não está mais na sessão.")
-        await changePlan(editing, planRevision, [{ type: "update", id: sceneId, changes }])
+        await changePlan(editing, planRevision, [{ type: "update", id: sceneId, changes }], ground === undefined ? undefined : { id: sceneId, changes, ground })
     })
     await announce(master, sessionId, "ligar-recurso", { kind: Object.keys(changes).map((key) => (key === "sceneId" ? "scene" : "image")).join("+"), linked: Object.values(changes).some(Boolean) })
     await notifyPlan(master.campaignId, master.userId)

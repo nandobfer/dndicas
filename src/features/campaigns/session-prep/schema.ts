@@ -2,6 +2,7 @@ import { z } from "zod"
 import { chapterStartSchema, pacingSchema } from "../chapters/schema"
 import { JOURNAL_CATALOG_KINDS, JOURNAL_LIMITS } from "../journal/constants"
 import { PLAN_LIMITS } from "../plan/constants"
+import { REWARD_LIMITS, REWARD_TYPES } from "../rewards/constants"
 import { STRUCTURE_FREEDOMS, STRUCTURE_LIMITS as S } from "../structure/constants"
 import { aiShape } from "../structure/schema"
 import { ENCOUNTER_TYPES, PREP_LIMITS as L, PREP_REWRITES, SCENE_TYPES, TEXT_BLOCKS } from "./constants"
@@ -27,6 +28,9 @@ export const prepRefSchema = z.discriminatedUnion("type", [
 ])
 export type PrepRef = z.infer<typeof prepRefSchema>
 const ref = prepRefSchema.nullable()
+
+const coin = z.number().int().min(0).max(REWARD_LIMITS.coins)
+export const coinsSchema = z.strictObject({ pp: coin, gp: coin, ep: coin, sp: coin, cp: coin })
 
 const paceShape = { type: z.enum(SCENE_TYPES), required: z.boolean(), minutes: z.number().int().min(1).max(PLAN_LIMITS.minutes).nullable() }
 export const prepContentSchema = z.discriminatedUnion("kind", [
@@ -58,7 +62,14 @@ export const prepContentSchema = z.discriminatedUnion("kind", [
         surrender: field,
         effects: field,
     }),
-    z.strictObject({ kind: z.literal("reward"), title, text: long(L.text), items: z.array(z.strictObject({ id: uuid, name: title.min(1), ref, count })).max(L.items) }),
+    /** O tipo da linha e as moedas são opcionais: roteiros e versões de antes da DND-138 não os têm. */
+    z.strictObject({
+        kind: z.literal("reward"),
+        title,
+        text: long(L.text),
+        items: z.array(z.strictObject({ id: uuid, name: title.min(1), ref, count, type: z.enum(REWARD_TYPES).optional() })).max(L.items),
+        coins: coinsSchema.optional(),
+    }),
 ])
 export type PrepContent = z.infer<typeof prepContentSchema>
 type Holding<C, K> = C extends { kind: infer Kinds } ? (K extends Kinds ? C : never) : never
@@ -160,7 +171,9 @@ const encounterShape = {
     surrender: one,
     effects: one,
 }
-const rewardShape = { is: same, name: name(), text: segments, items: optional(z.object({ who: name(), count: amount }), L.items) }
+const coinAmount = z.coerce.number().int().min(0).max(REWARD_LIMITS.coins).nullish().catch(null).transform((value) => value ?? 0)
+const coins = z.object({ pp: coinAmount, gp: coinAmount, ep: coinAmount, sp: coinAmount, cp: coinAmount }).nullish().catch(null).transform((value) => value ?? null)
+const rewardShape = { is: same, name: name(), text: segments, items: optional(z.object({ who: name(), count: amount, type: z.enum(REWARD_TYPES).nullish().catch(null).transform((value) => value ?? "treasure") }), L.items), coins }
 const textShape = { title: word(L.title).nullish().transform((value) => value ?? ""), text: segments }
 const npc = z.object(npcShape)
 const clue = z.object(clueShape)

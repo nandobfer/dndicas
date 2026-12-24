@@ -34,6 +34,9 @@ export type PlaceInspection = Step & {
 /** Grade vista na imagem original, em frações da largura dela. É só um ponto de partida: nunca conta como calibrada. */
 export type GridGuess = Pick<Grid, "size" | "x" | "y">
 
+/** Marca do texto da cena para o qual a imagem foi escolhida, e quando. */
+export type PlaceGround = { stamp: string; at: number }
+
 /** Mapa, ambientação ou os dois, já prontos, com a conferência do mestre. */
 export type PlaceAccepted = {
     kind: PlaceKind
@@ -45,6 +48,7 @@ export type PlaceAccepted = {
     assetId: string | null
     review: ScenePrepDoc["review"]
     scene: PlaceState
+    ground?: PlaceGround | null
 }
 
 export type ScenePrepDoc = {
@@ -59,6 +63,8 @@ export type ScenePrepDoc = {
     source: PlaceSource | null
     edit: ImageEdit | null
     name: string
+    /** Ausente nas escolhas de antes da DND-138. */
+    ground?: PlaceGround | null
     /** `turn` conta os pedidos: a operação de cada recurso é `place:<cena>:<turn>:…`, e a retomada a repete. */
     image: Step & {
         turn: number

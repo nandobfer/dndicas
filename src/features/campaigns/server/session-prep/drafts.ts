@@ -7,6 +7,7 @@ import { PREP_LIMITS as L, type PrepAlert } from "../../session-prep/constants"
 import type { AiClue, AiEncounter, AiNpc, AiReward, PrepContent, PrepContentOf, PrepRef } from "../../session-prep/schema"
 import { emptyBlock, sameRef, type BlockDraft, type PrepTrace } from "../../session-prep/types"
 import { plainRefs, type RefBook, type RefKind } from "../../structure/refs"
+import { hasCoins } from "../../rewards/rules"
 import type { AiSegment } from "../../structure/schema"
 import { fitSegments } from "../chapters/stages"
 import { loadRecords } from "../analysis/records"
@@ -157,12 +158,14 @@ export function encounterDraft({ reading, book, names, sceneId }: Place, row: Ai
 export function rewardDraft({ reading, book, names, sceneId }: Place, row: AiReward): BlockDraft {
     const out = blockWriter(reading, book)
     const items = row.items.flatMap((item) => {
-        const found = identify(item.who, book, names, ["item"], "item")
+        // Documento e prêmio narrativo não são itens do catálogo de regras.
+        const found = identify(item.who, book, names, ["item"], item.type === "document" || item.type === "narrative" ? null : "item")
         if (!found.title || (found.ref?.type !== "entry" && !names.allowed(found.title))) return []
         out.found(found)
-        return [{ id: randomUUID() as string, name: found.title, ref: found.ref, count: item.count }]
+        // Só o mestre liga um documento: pelo nome, duas cartas diferentes cairiam no mesmo registro.
+        return [{ id: randomUUID() as string, name: found.title, ref: item.type === "document" ? null : found.ref, count: item.count, type: item.type }]
     })
-    return out.done({ kind: "reward", title: identify(row.name, book, names, ["item"], null).title, text: out.text(row.text), items }, sceneId, ownBlock(book, row.is))
+    return out.done({ kind: "reward", title: identify(row.name, book, names, ["item"], null).title, text: out.text(row.text), items, ...(hasCoins(row.coins) ? { coins: row.coins } : {}) }, sceneId, ownBlock(book, row.is))
 }
 
 /** Os nomes que o catálogo de regras pode conhecer. */

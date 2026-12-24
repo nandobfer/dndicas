@@ -49,6 +49,11 @@ export async function register() {
             .then(({ recoverStructures }) => recoverStructures())
             .catch((error: unknown) => logger.error({ reason: (error as Error)?.name }, "[boot] Falha ao retomar a estruturação das campanhas"))
 
+        // DND-145: reconstruções do histórico que o reinício interrompeu.
+        void import("@/features/campaigns/server/history/recovery")
+            .then(({ recoverHistories }) => recoverHistories())
+            .catch((error: unknown) => logger.error({ reason: (error as Error)?.name }, "[boot] Falha ao retomar a reconstrução do histórico"))
+
         // DND-129: capítulos cuja preparação o reinício interrompeu.
         void import("@/features/campaigns/server/chapters/recovery")
             .then(({ recoverChapters }) => recoverChapters())
@@ -73,6 +78,11 @@ export async function register() {
         void import("@/features/campaigns/server/scene-prep/recovery")
             .then(({ recoverPlaces }) => recoverPlaces())
             .catch((error: unknown) => logger.error({ reason: (error as Error)?.name }, "[boot] Falha ao retomar a preparação dos lugares"))
+
+        // DND-138: "Preparar tudo para jogar" que o reinício interrompeu.
+        void import("@/features/campaigns/server/ready/recovery")
+            .then(({ recoverReady }) => recoverReady())
+            .catch((error: unknown) => logger.error({ reason: (error as Error)?.name }, "[boot] Falha ao retomar a preparação da sessão para jogar"))
 
         // DND-133: análises de divergências que o reinício interrompeu.
         void import("@/features/campaigns/server/divergence/recovery")

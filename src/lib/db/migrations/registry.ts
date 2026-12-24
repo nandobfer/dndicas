@@ -27,6 +27,7 @@ import { ensureOpexFeedbackIndexes } from "./ensure-opex-feedback-indexes"
 import { sheetExperienceNumber } from "./sheet-experience-number"
 import { sheetArmorClassBonuses } from "./sheet-armor-class-bonuses"
 import { reclassifyOpexMemoriesOnce } from "./reclassify-opex-memories"
+import { releaseImageQuotaWaits } from "./release-image-quota-waits"
 
 registerMigrations(
     { name: "drop-legacy-clerk-index", run: () => dropLegacyClerkIndex() },
@@ -54,4 +55,5 @@ registerMigrations(
     { name: "sheet-experience-number", run: () => sheetExperienceNumber() },
     { name: "sheet-armor-class-bonuses", run: () => sheetArmorClassBonuses() },
     { name: "reclassify-opex-memories", run: () => reclassifyOpexMemoriesOnce() },
+    { name: "release-image-quota-waits", run: async () => void (await releaseImageQuotaWaits()) },
 )

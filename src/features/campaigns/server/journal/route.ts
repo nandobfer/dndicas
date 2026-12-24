@@ -11,10 +11,12 @@ import { changeBlock } from "./blocks"
 import { createEntry, deleteEntry, getEntry, getEntryDraft, listEntries, listVersions, restoreVersion, setHappened, updateEntry } from "./entries"
 import { attachmentFile, portraitFile, subjects } from "./files"
 import { searchMentions } from "./mentions"
+import { presentSchema, revealSchema, withdrawSchema } from "../../journal/reveal"
 import { hideMoments, readMoments } from "./moments"
 import { createNote, deleteNote, listNotes, updateNote } from "./notes"
 import { entryPreview } from "./preview"
 import { gallery, searchJournal, summary, timeline } from "./search"
+import { presentDocument, readReveal, reveal, withdraw } from "./reveal"
 import { publishState, readState, saveStateDraft } from "./state"
 import { loadViewer } from "./visibility"
 
@@ -93,6 +95,16 @@ export const journalRoute = withRoute<{ id: string }>(async ({ req, params }) =>
             if (third === "preview" && !fourth && method === "GET") return reply(await entryPreview(viewer, second))
             if (third === "blocks" && !fourth && method === "POST") return reply(await changeBlock(campaignId, account.id, second, revision(), journalBlockSchema.parse(await body())))
             if (third === "happened" && !fourth && method === "POST") return reply(await setHappened(campaignId, account.id, second, revision(), journalHappenedSchema.parse(await body()).happened))
+            // Documentos (DND-138): o que muda é só quem lê.
+            if (third === "reveal" && !fourth && method === "GET") return reply(await readReveal(viewer, second))
+            if ((third === "reveal" || third === "withdraw" || third === "present") && !fourth && method === "POST") {
+                if (third === "reveal") {
+                    const { to, present } = revealSchema.parse(await body())
+                    await reveal(campaignId, account.id, second, revision(), to, present)
+                } else if (third === "withdraw") await withdraw(campaignId, account.id, second, revision(), withdrawSchema.parse(await body()).from)
+                else await presentDocument(viewer, second, presentSchema.parse(await body()).to)
+                return reply(await readReveal(await recheck(), second))
+            }
             if (third === "moments" && !fourth && method === "GET") return reply(await readMoments(viewer, second))
             if (third === "moments" && fourth === "hide" && !fifth && method === "POST") return reply(await hideMoments(campaignId, account.id, second))
             if (third === "versions" && !fourth && method === "GET") return reply(await listVersions(viewer, second))

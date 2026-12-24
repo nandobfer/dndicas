@@ -10,6 +10,7 @@ import { ensureCampaignIndexes } from "@/lib/db/migrations/ensure-campaign-index
 import { mediaRoute } from "@/features/campaigns/server/media/route"
 import { GET as characters } from "@/app/api/campaigns/[id]/characters/[[...path]]/route"
 import { removeMember } from "@/features/campaigns/server/members"
+import { DomainError } from "@/lib/api/route"
 import { isPrivateUploadKey } from "@/lib/storage/public-proxy"
 import { presentations } from "@/features/campaigns/server/media/realtime"
 import type { GenerateDndImageInput } from "@/features/ai/server/image-generator"
@@ -21,7 +22,7 @@ const m = vi.hoisted(() => ({
     generate: vi.fn(),
     sdk: vi.fn(),
     consumption: vi.fn(),
-    limit: 10,
+    limits: {} as { campaignLimit?: number; campaignUserLimit?: number },
     available: true,
     allowed: true,
     model: "gemini-2.5-flash-image",
@@ -47,7 +48,7 @@ vi.mock("@/features/ai/server/settings", () => ({
     availabilityOfImageGenerator: async () => ({ available: true }),
     getImageGeneratorSettings: async () => ({
         availability: { available: m.available },
-        settings: { provider: m.model.startsWith("gemini") ? "gemini" : "openai", model: m.model, campaignLimit: m.limit },
+        settings: { provider: m.model.startsWith("gemini") ? "gemini" : "openai", model: m.model, ...m.limits },
     }),
 }))
 vi.mock("@/features/ai/server/image-generator", () => ({ generateAndStoreDndImage: m.generate }))
@@ -72,7 +73,7 @@ afterAll(async () => {
 beforeEach(async () => {
     vi.clearAllMocks()
     m.user = "gm"
-    m.limit = 10
+    m.limits = {}
     m.available = true
     m.allowed = true
     m.model = "gemini-2.5-flash-image"
@@ -172,7 +173,7 @@ it.each([
     expect((await call("generations", "POST", { ...input, ratio: "16:9" })).status).toBe(409)
     expect(await Jobs.countDocuments({ campaignId: id })).toBe(0)
 })
-it("libera a cota antes do despacho e mantém a autoria do mestre no retrato alheio", async () => {
+it("não conta o pedido que falha antes do despacho e mantém a autoria do mestre no retrato alheio", async () => {
     m.user = "A"
     const target = await sheet()
     m.user = "gm"
@@ -183,7 +184,7 @@ it("libera a cota antes do despacho e mantém a autoria do mestre no retrato alh
     m.user = "A"
     expect((await call("generations/" + j.id)).status).toBe(404)
 })
-it("isola originais, miniaturas, metadados, preparação e cotas entre campanhas", async () => {
+it("isola originais, miniaturas, metadados, preparação e gerações entre campanhas", async () => {
     const key = await upload(),
         row = await Assets.findById(key)
     expect(isPrivateUploadKey(row!.key)).toBe(true)
@@ -288,8 +289,68 @@ it("aplica uma variante só após confirmação e valida revisão e propriedade"
     await data(call(target, "DELETE", undefined, 2, undefined, "application/json", characters))
     await data(call(key, "DELETE"))
 })
-it("serializa última vaga e deduplica mesmo UUID sem devolver prompt nem chave", async () => {
-    m.limit = 1
+it.each([
+    ["zerados", { campaignLimit: 0, campaignUserLimit: 0 }],
+    ["mistos", { campaignLimit: 0, campaignUserLimit: 5 }],
+    ["esgotados", { campaignLimit: 10, campaignUserLimit: 10 }],
+    ["ausentes", {}],
+])("limites antigos %s não bloqueiam depois de 12 imagens no dia", async (_, limits) => {
+    m.limits = limits
+    const member = String((await MemberModel.findOne({ campaignId: id, userId: "gm" }).orFail())._id)
+    await Jobs.insertMany(Array.from({ length: 12 }, (_, i) => ({ campaignId: id, createdBy: "gm", memberId: member, operation: `antes-${i}`, request: "{}", status: "done", counts: true })))
+    const generator = await data(call("generator"))
+    expect(generator.available).toBe(true)
+    expect(generator).not.toHaveProperty("remaining")
+    expect(generator).not.toHaveProperty("next")
+    const job = await data(call("generations", "POST", input))
+    await vi.waitFor(async () => expect((await Jobs.findById(job.id))?.status).toBe("done"))
+})
+it("marca a recusa por limite do provedor sem expor a mensagem", async () => {
+    m.generate.mockImplementationOnce(async ({ privateGeneration: job }: GenerateDndImageInput) => {
+        await job!.dispatch()
+        throw Object.assign(Error("conta-privada"), { status: 429 })
+    })
+    const job = await data(call("generations", "POST", input))
+    await vi.waitFor(async () => expect(await Jobs.findById(job.id)).toMatchObject({ status: "failed", cause: "limit", counts: true }))
+    const read = await data(call(`generations/${job.id}`))
+    expect(read).toMatchObject({ status: "failed", cause: "limit" })
+    expect(JSON.stringify(read)).not.toContain("conta-privada")
+})
+it("guarda a causa de cada falha e permite contar as do provedor sem ler mensagens", async () => {
+    type Send = NonNullable<GenerateDndImageInput["privateGeneration"]>
+    const image = { buffer: png, mimeType: "image/png", durationMs: 2, referencesUsed: 0 }
+    const { AiProviderError } = await import("@/lib/ai/errors")
+    const { GeneratedImageTooLargeError } = await vi.importActual<typeof import("@/features/ai/server/image-generator")>("@/features/ai/server/image-generator")
+    const cases: [string, boolean, (job: Send) => Promise<unknown>][] = [
+        ["provider", true, async (job) => (await job.dispatch(), Promise.reject(new AiProviderError("HTTP 503 conta-privada")))],
+        ["provider", true, async (job) => (await job.dispatch(), Promise.reject(new TypeError("fetch failed conta-privada")))],
+        ["limit", true, async (job) => (await job.dispatch(), Promise.reject(new AiProviderError("HTTP 429 conta-privada")))],
+        ["config", false, () => Promise.reject(new AiProviderError("chave não configurada conta-privada"))],
+        ["local", false, () => Promise.reject(Error("conta-privada"))],
+        // O armazenamento também pode responder 429: não é limite do provedor de IA.
+        ["local", true, async (job) => (await job.dispatch(), m.upload.mockRejectedValueOnce(Object.assign(Error("conta-privada"), { status: 429 })), job.save(image))],
+        // O gerador real recusa a imagem antes de chamar `save`.
+        ["oversize", true, async (job) => (await job.dispatch(), Promise.reject(new GeneratedImageTooLargeError()))],
+        ["local", true, async (job) => (await job.dispatch(), Promise.reject(new DomainError(409, "Outra recusa nossa.")))],
+    ]
+    for (const [cause, counts, fail] of cases) {
+        m.generate.mockImplementationOnce(({ privateGeneration: job }: GenerateDndImageInput) => fail(job!))
+        const { id: key } = await data(call("generations", "POST", input))
+        await vi.waitFor(async () => expect(await Jobs.findById(key)).toMatchObject({ status: "failed", cause, counts }))
+        const read = await data(call(`generations/${key}`))
+        expect(read).toMatchObject({ cause })
+        expect(JSON.stringify(read)).not.toContain("conta-privada")
+    }
+    m.available = false
+    const queued = await Jobs.create({ campaignId: id, createdBy: "gm", memberId: String((await MemberModel.findOne({ campaignId: id, userId: "gm" }).orFail())._id), operation: "desligado", request: JSON.stringify(input), status: "queued" })
+    await call("generations")
+    await vi.waitFor(async () => expect(await Jobs.findById(queued._id)).toMatchObject({ status: "failed", cause: "config", counts: false }))
+    await Jobs.create({ campaignId: id, createdBy: "gm", memberId: queued.memberId, operation: "caiu", request: JSON.stringify(input), status: "running", dispatched: true, startedAt: new Date(0) })
+    await data(call("generations"))
+    const totals = await Jobs.aggregate([{ $match: { campaignId: id, status: "failed", createdAt: { $gte: new Date(Date.now() - 86400000) } } }, { $group: { _id: "$cause", total: { $sum: 1 } } }])
+    expect(Object.fromEntries(totals.map((row) => [row._id, row.total]))).toEqual({ provider: 2, limit: 1, config: 2, oversize: 1, local: 3, interrupted: 1 })
+})
+it("deduplica o mesmo UUID, sem devolver prompt nem chave, e aceita pedidos simultâneos", async () => {
     const operation = crypto.randomUUID(),
         send = () => call("generations", "POST", input, 1, operation)
     const [first, second] = await Promise.all([data(send()), data(send())])
@@ -307,12 +368,9 @@ it("serializa última vaga e deduplica mesmo UUID sem devolver prompt nem chave"
     await data(call(assetId, "DELETE"))
     expect((await data(send())).assetId).toBeUndefined()
     expect(m.generate).toHaveBeenCalledOnce()
-    expect((await call("generations", "POST", input)).status).toBe(429)
-    await Jobs.updateOne({ _id: first.id }, { createdAt: new Date(0) }, { timestamps: false, overwriteImmutable: true })
-    expect((await data(call("generator"))).remaining).toBe(1)
     const race = await Promise.all([call("generations", "POST", input), call("generations", "POST", input)])
-    expect(race.map((r) => r.status).sort()).toEqual([200, 429])
-    await vi.waitFor(async () => expect(await Jobs.countDocuments({ campaignId: id, status: "done" })).toBe(2))
+    expect(race.map((r) => r.status).sort()).toEqual([200, 200])
+    await vi.waitFor(async () => expect(await Jobs.countDocuments({ campaignId: id, status: "done" })).toBe(3))
 })
 it("conserva consumo após falha de storage e não repete chamadas interrompidas", async () => {
     m.upload.mockRejectedValueOnce(Error("SEGREDO"))

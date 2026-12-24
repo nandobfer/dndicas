@@ -1,7 +1,7 @@
 "use client"
 
 import { useMemo, type ReactNode } from "react"
-import { BookOpenText, ListChecks, NotebookPen, Play, RotateCcw, Users } from "lucide-react"
+import { BookOpenText, Gift, ListChecks, NotebookPen, Play, RotateCcw, Users } from "lucide-react"
 import { EmptyState } from "@/components/ui/empty-state"
 import { ErrorState } from "@/components/ui/error-state"
 import { Button } from "@/components/ui/opex/button"
@@ -24,6 +24,7 @@ import { WindowFooter, WindowTabs } from "../window"
 import { QuickNote } from "./QuickNote"
 import { PlayStatus, RefusedList, SaveStatus, ShieldPicker } from "./ShieldHeader"
 import { ShieldCast } from "./ShieldCast"
+import { ShieldHandouts } from "./ShieldHandouts"
 import { ShieldLog } from "./ShieldLog"
 import { ShieldProvider, type Shield } from "./shield-context"
 import { ShieldResume } from "./ShieldResume"
@@ -148,6 +149,7 @@ function ShieldBody({ campaign, paused, view, set, queue, openScript, canEdit, b
                     { id: "resume", label: "Retomada", Icon: RotateCcw, content: tab(<ShieldResume />) },
                     { id: "scenes", label: "Cenas", Icon: ListChecks, content: tab(<ShieldScenes />) },
                     { id: "cast", label: "Elenco e pistas", Icon: Users, content: tab(<ShieldCast />) },
+                    { id: "handouts", label: "Entregas", Icon: Gift, content: tab(<ShieldHandouts />) },
                     { id: "log", label: "Registro", Icon: NotebookPen, content: tab(<ShieldLog actions={actions} />) },
                 ]}
             />

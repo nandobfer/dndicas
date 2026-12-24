@@ -67,6 +67,7 @@ passa por `applyEdit`, que aplica o lote e recusa o que põe uma situação ante
 
 - `original`: definido pelo mestre ou guardado sozinho antes do primeiro "Agora" ou "Aconteceu". Depois não muda mais.
 - `play` ("Usado em jogo"): guardada quando uma partida começa, passa a usar o roteiro atual ou é registrada. Nunca é apagada.
+- `import` ("Antes da reconstrução"): guardada antes de o [histórico](campaign-history.md) mudar o plano, uma por rodada. Nunca é apagada (DND-145).
 - `manual`: com nome. `auto`: antes de excluir e quando a edição volta depois de 10 minutos parada. `restore`: antes de restaurar. As
   duas últimas guardam as 50 mais recentes; o original e as com nome nunca são apagadas.
 - Restaurar troca a intenção, não a história (`restoredContent`): "Aconteceu" e "Agora" ficam nos itens que continuam existindo.

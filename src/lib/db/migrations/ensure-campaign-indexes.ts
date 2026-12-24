@@ -14,9 +14,12 @@ import { MapPlaybacks } from "@/features/campaigns/models/map-playback"
 import { SoundStates, SoundTracks } from "@/features/campaigns/models/sound"
 import { analysisIndexes } from "@/features/campaigns/models/session-analysis"
 import { materialIndexes } from "@/features/campaigns/models/materials"
+import { historyIndexes } from "@/features/campaigns/models/history"
 import { structureIndexes } from "@/features/campaigns/models/structure"
 import { chapterIndexes } from "@/features/campaigns/models/chapters"
 import { encounterIndexes } from "@/features/campaigns/models/encounters"
+import { rewardIndexes } from "@/features/campaigns/models/rewards"
+import { readyIndexes } from "@/features/campaigns/models/ready"
 import { castIndexes } from "@/features/campaigns/models/cast"
 import { distributionIndexes } from "@/features/campaigns/models/cast-distribution"
 import { divergenceIndexes } from "@/features/campaigns/models/divergences"
@@ -61,7 +64,7 @@ export async function ensureCampaignIndexes(): Promise<void> {
         MapPlaybacks.createIndexes(),
         Places.createIndexes(), Passages.createIndexes(), FloorSeats.createIndexes(), Transitions.createIndexes(),
         CombatFacts.createIndexes(), analysisIndexes(),
-        materialIndexes(), structureIndexes(), chapterIndexes(), sessionPrepIndexes(), castIndexes(), distributionIndexes(), encounterIndexes(), scenePrepIndexes(), sceneDescriptionIndexes(), playIndexes(), atlasIndexes(), divergenceIndexes(), assemblyIndexes(),
+        materialIndexes(), structureIndexes(), historyIndexes(), chapterIndexes(), sessionPrepIndexes(), castIndexes(), distributionIndexes(), encounterIndexes(), scenePrepIndexes(), sceneDescriptionIndexes(), playIndexes(), rewardIndexes(), readyIndexes(), atlasIndexes(), divergenceIndexes(), assemblyIndexes(),
     ])
 }
 import { Barriers } from "@/features/campaigns/models/barriers"

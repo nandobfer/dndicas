@@ -1,6 +1,7 @@
 import { planTree } from "../plan/tree"
 import type { Comparison } from "./compare"
 import type { DivergencesDto } from "./dto"
+import type { PlayWhen } from "../play/when"
 import type { Divergence } from "./types"
 
 /** A história contada de novo, sessão por sessão (DND-133). Nunca começa sozinha. Módulo puro. */
@@ -8,6 +9,7 @@ export interface PlaybackFrame {
     nightId: string
     title: string
     startedAt: number
+    when?: PlayWhen
     /** Itens vividos nesta sessão. */
     fresh: ReadonlySet<string>
     /** Vividos até aqui, com os desta sessão. */
@@ -43,6 +45,6 @@ export function playbackFrames({ nights, livedIn }: Pick<DivergencesDto, "nights
         for (const row of told) known.add(row.key)
         nowId = own.at(-1) ?? nowId
         const shown = reached(lived)
-        return [{ nightId: night.id, title: night.title, startedAt: night.startedAt, fresh: new Set(own), lived: new Set(lived), hidden: new Set(later.filter((id) => !shown.has(id))), nowId, divergences: divergences.filter((row) => known.has(row.key)) }]
+        return [{ nightId: night.id, title: night.title, startedAt: night.startedAt, ...(night.when ? { when: night.when } : {}), fresh: new Set(own), lived: new Set(lived), hidden: new Set(later.filter((id) => !shown.has(id))), nowId, divergences: divergences.filter((row) => known.has(row.key)) }]
     })
 }

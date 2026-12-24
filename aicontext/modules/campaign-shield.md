@@ -8,7 +8,7 @@ fatos e abre cenas, combate e imagens. Nada dela chega aos jogadores.
 | O que | Onde fica | Quando nasce |
 |---|---|---|
 | **Sessão planejada** | nó `session` de `campaign_plans` e o roteiro | no planejamento |
-| **Partida** | `campaign_plays` | ao clicar em **Começar partida** ou em **Registrar sessão** (DND-132) |
+| **Partida** | `campaign_plays` | ao clicar em **Começar partida** ou em **Registrar sessão** (DND-132), ou ao aprovar uma sessão do [histórico](campaign-history.md) (DND-145, `origin: "import"`) |
 | **Gravação** | `campaign_recording_sessions` | só pelo [controle de gravação](campaign-recordings.md) |
 
 - **Consultar não grava nada**: nem partida, nem versão, nem gravação, nem cena ativa.
@@ -83,7 +83,7 @@ simulação de usuário recebe 404 e campanha arquivada é só consulta. `campai
 
 - Botão **Escudo** no cabeçalho da mesa (no celular, em "Mais"). Um ponto no botão avisa o que falta salvar com a janela fechada.
 - `ShieldButton` vive em `CampaignTable`, fora da janela: trocar de cena ou fechar o escudo não perde a fila.
-- Abas: **Retomada**, **Cenas**, **Elenco e pistas** e **Registro**. O registro rápido fica no rodapé em todas, com `@` e Ctrl+Enter.
+- Abas: **Retomada**, **Cenas**, **Elenco e pistas**, **Entregas** ([prêmios e documentos](campaign-rewards.md), DND-138) e **Registro**. O registro rápido fica no rodapé em todas, com `@` e Ctrl+Enter.
 - **Abrir combate** restaura o Combate e o põe à frente de todas as janelas, inclusive da Preparação, que é do mesmo grupo. Vale para toda janela pedida de novo por `attention`, até outra do grupo aparecer ou ser clicada.
 - A janela divide a tela com a Preparação e o som (`table/window-layer.ts`) e não é `dialog`, para "segure M para falar" continuar valendo.
 - **Abrir combate** restaura a janela de Combate e a traz à frente, mesmo que ela já esteja aberta ou minimizada.

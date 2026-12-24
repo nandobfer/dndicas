@@ -5,7 +5,7 @@ import type { WindowLayout } from "@/components/ui/glass-window-bounds"
 import { NOTE_KINDS, type NoteKind } from "../play/constants"
 import type { PlayNote } from "../play/types"
 
-export const SHIELD_TABS = ["resume", "scenes", "cast", "log"] as const
+export const SHIELD_TABS = ["resume", "scenes", "cast", "handouts", "log"] as const
 export type ShieldTab = (typeof SHIELD_TABS)[number]
 /** Correção de um registro ainda não salva, com a revisão que o mestre leu ao começar. */
 export type NoteEdit = PlayNote & { playId: string }
@@ -47,9 +47,21 @@ function read(key: string): ShieldState {
     }
 }
 
+const keyOf = (userId: string, campaignId: string) => `campaigns:shield:${userId}:${campaignId}`
+
+/** Deixa o escudo aberto nesta sessão para quando a mesa carregar. Não começa partida. */
+export function rememberShield(userId: string, campaignId: string, sessionId: string) {
+    const key = keyOf(userId, campaignId)
+    try {
+        sessionStorage.setItem(key, JSON.stringify({ ...read(key), open: true, playId: null, sessionId, sceneId: null }))
+    } catch {
+        // Sem armazenamento, o mestre abre o escudo e escolhe a sessão.
+    }
+}
+
 /** Onde o mestre estava no escudo, guardado nesta aba do navegador: recarregar a página devolve a mesma cena e o mesmo rascunho. */
 export function useShieldState(userId: string, campaignId: string) {
-    const key = `campaigns:shield:${userId}:${campaignId}`
+    const key = keyOf(userId, campaignId)
     const [state, set] = useState(() => read(key))
     useEffect(() => {
         try {

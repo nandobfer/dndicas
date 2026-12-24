@@ -1,4 +1,5 @@
 import { DEFAULT_ENVIRONMENT, ENVIRONMENT_LABELS, sameEnvironment } from "./environment"
+import { stageMinutes } from "./stages"
 import { analyzed, approvalOf, isApproved, type Approval, type Availability, type Draft, type Stage, type UnavailableReason } from "./schema"
 
 /**
@@ -126,7 +127,7 @@ export function battlemapFlow(d: Draft, availability: Availability | undefined, 
         if (same && !d.saved && d.lastSaved) destructive.push(action("restore"))
     }
     if (running)
-        notices.push({ id: "running", tone: "info", text: `${RUNNING_LABELS[running]} Você pode fechar a janela e retomar depois.` })
+        notices.push({ id: "running", tone: "info", text: `${RUNNING_LABELS[running]} Pode levar até ${stageMinutes(running)} minutos. Você pode fechar a janela e retomar depois.` })
     if (dirty) notices.push({ id: "dirty", tone: "warning", text: "Guarde ou desfaça os ajustes locais para continuar o fluxo." })
     if (d.error && !running) notices.push({ id: "failure", tone: "error", text: d.error, link: d.failure?.code === "unavailable" })
     if (moved && !running)

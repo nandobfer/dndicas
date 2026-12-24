@@ -115,11 +115,13 @@ Nenhum segredo é decifrado: as caixas são copiadas como estão.
 | `maddox-combat-prep-recovery` | 1 min | Retoma as preparações de combate presas |
 | `campaign-materials-recovery` | 1 min | Retoma a leitura dos materiais das campanhas e apaga envios abandonados há 24 h |
 | `campaign-structure-recovery` | 1 min | Retoma as estruturações de campanha paradas e termina as aprovações interrompidas |
+| `campaign-history-recovery` | 1 min | Retoma as reconstruções de histórico de campanha paradas |
 | `campaign-chapters-recovery` | 1 min | Retoma as preparações de capítulo paradas |
 | `campaign-sessions-recovery` | 1 min | Retoma as preparações de sessão paradas |
 | `campaign-cast-recovery` | 1 min | Retoma o preparo do elenco das sessões que parou |
 | `campaign-distribution-recovery` | 1 min | Retoma a distribuição do elenco nas cenas que parou |
 | `campaign-scene-prep-recovery` | 1 min | Retoma as preparações de lugar paradas e apaga os envios delas abandonados há mais de um dia |
+| `campaign-ready-recovery` | 1 min | Retoma o "Preparar tudo para jogar" das sessões que parou |
 
 O agendador é o da biblioteca (`src/lib/integrations/scheduler.ts`, iniciado em `src/instrumentation.ts`). Os jobs do
 Agente Opex rodam a cada tick como gancho do agendador **e também com ele desligado**. `/api/routines/scheduler-tick`

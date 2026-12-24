@@ -66,10 +66,12 @@ export function resourcesOf(scene: Pick<PlanNode, "id" | "title" | "sceneId" | "
         if (content.kind === "npc") person(content.title, content.ref, `${id}:`)
         if (content.kind === "encounter") for (const row of content.participants) person(row.name, row.ref, `${id}:${row.id}`)
         if (content.kind === "reward")
-            for (const { name, ref } of content.items) {
+            for (const { id: rowId, name, ref, type } of content.items) {
+                // O prêmio narrativo é só contado: não há o que preparar.
+                if (type === "narrative") continue
                 const entry = ref?.type === "entry" ? stock.entries.get(ref.id) : undefined
-                const [state, note]: [ResourceState, string] = entry?.files ? ["linked", ""] : entry ? ["available", "Tem registro, sem arquivo"] : ref?.type === "catalog" ? ["available", "Está no catálogo"] : ["pending", "Ainda não está no mundo"]
-                const key = `document:${ref?.id ?? nameKey(name)}`
+                const [state, note]: [ResourceState, string] = entry?.files || (entry && type === "document") ? ["linked", ""] : entry ? ["available", "Tem registro, sem arquivo"] : ref?.type === "catalog" ? ["available", "Está no catálogo"] : ["pending", "Ainda não está no mundo"]
+                const key = `document:${ref?.id ?? (type === "document" ? rowId : nameKey(name))}`
                 if (!out.has(key)) out.set(key, { key, kind: "document", label: name, state, note, options: [] })
             }
     }

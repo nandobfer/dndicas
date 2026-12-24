@@ -25,6 +25,7 @@ import { snapshot } from "../maps"
 import { notifyScenes } from "../table-realtime"
 import { placeConflict, placeNode, placeRunning } from "./access"
 import { drawSource, materialVersion, openSource, PlaceError, placeFailure, storeMap } from "./extract"
+import { chosenGround, groundOf, markPlace } from "./ground"
 import { loadInspector, modelOf } from "./inspect"
 import { requestDistribution } from "../cast/distribution/request"
 import { swapSceneMap } from "./link"
@@ -116,27 +117,30 @@ async function requireSource(campaignId: string, source: PlaceSource) {
 const videoOnly = () => new DomainError(400, "Este mapa é um vídeo: recortar, girar e cobrir valem só para imagens. Use o mapa inteiro ou escolha outra origem.")
 
 /** O que está pronto agora, para voltar a ele se o pedido novo for parado. */
-function acceptedOf({ kind, source, edit, name, image, review, scene }: ScenePrepDoc): PlaceAccepted | null {
+function acceptedOf({ kind, source, edit, name, image, review, scene, ground }: ScenePrepDoc): PlaceAccepted | null {
     if (image.state !== "done" || !kind || !source || !edit) return image.before ?? null
-    return { kind, source, edit, name, mapId: image.mapId ?? null, versionId: image.versionId ?? null, assetId: image.assetId ?? null, review, scene: scene.state }
+    return { kind, source, edit, name, mapId: image.mapId ?? null, versionId: image.versionId ?? null, assetId: image.assetId ?? null, review, scene: scene.state, ground: ground ?? null }
 }
 
-export async function choosePlace(master: Master, sceneId: string, revision: number | null, input: ChooseInput) {
+/** `made`: a marca do texto de que o mapa saiu, quando quem escolhe já sabe. */
+export async function choosePlace(master: Master, sceneId: string, revision: number | null, input: ChooseInput, made?: string) {
     const doc = revision === null ? await ensurePlace(master, sceneId) : await requirePlace(master.campaignId, sceneId)
     const seen = revision ?? doc.revision
-    await placeNode(master.campaignId, sceneId, { open: true })
+    const { node } = await placeNode(master.campaignId, sceneId, { open: true })
     if (doc.revision !== seen) throw placeConflict()
     if (doc.tasks.length) throw placeRunning()
     if (input.kind === "none") {
         await change(doc, seen, { kind: "none", "origin.state": "done", "image.state": "idle", "review.state": "idle", "scene.state": "done" }, { "origin.failure": 1, "image.failure": 1 })
+        await markPlace(master.campaignId, node, "none", { stamp: await groundOf(master.campaignId, sceneId), at: Date.now() })
         return announcePlace(master, sceneId, "não-precisa")
     }
     const asset = await requireSource(master.campaignId, input.source)
     if (asset?.video && !isUntouched(input.edit)) throw videoOnly()
+    const ground = { stamp: made ?? (await chosenGround(master.campaignId, sceneId, input.source)), at: Date.now() }
     await change(
         doc,
         seen,
-        { kind: input.kind, source: input.source, edit: input.edit, name: input.name, "origin.state": "done", "image.state": "queued", "image.turn": doc.image.turn + 1, "image.before": acceptedOf(doc), "review.state": "idle", "scene.state": "idle", ...queue(["image"]) },
+        { kind: input.kind, source: input.source, edit: input.edit, name: input.name, ground, "origin.state": "done", "image.state": "queued", "image.turn": doc.image.turn + 1, "image.before": acceptedOf(doc), "review.state": "idle", "scene.state": "idle", ...queue(["image"]) },
         { "origin.failure": 1, "image.failure": 1, "review.confirmedAt": 1, ...RELEASE },
     )
     wakePlaces()
@@ -164,7 +168,7 @@ export async function cancelPlace(master: Master, sceneId: string, revision: num
     if (doc.tasks.includes("image")) {
         // Volta ao que estava pronto antes deste pedido, com a conferência que já tinha.
         set["image.state"] = before ? "done" : "waiting"
-        if (before) Object.assign(set, { kind: before.kind, source: before.source, edit: before.edit, name: before.name, "image.mapId": before.mapId, "image.versionId": before.versionId, "image.assetId": before.assetId, review: before.review, "scene.state": before.scene })
+        if (before) Object.assign(set, { kind: before.kind, source: before.source, edit: before.edit, name: before.name, "image.mapId": before.mapId, "image.versionId": before.versionId, "image.assetId": before.assetId, review: before.review, "scene.state": before.scene, ground: before.ground ?? null })
     }
     if (doc.tasks.includes("inspect")) {
         const sent = (await requirePlace(master.campaignId, sceneId)).inspection

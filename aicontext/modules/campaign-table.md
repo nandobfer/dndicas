@@ -2,7 +2,7 @@
 
 Na preparação, [Battlemaps](campaign-battlemaps.md) parte das barreiras privadas ou da geometria publicada quando ainda não existe rascunho. Aplicar altera só a preparação. A ativação explícita continua responsável pela publicação.
 
-`MediaWindow` mantém a [biblioteca](campaign-media.md) fora do ciclo de montagem da cena. Apresentação automática vem de `TableSession.media`; os avisos privados atualizam a lista, inclusive sem sala publicada.
+`MediaWindow` mantém a [biblioteca](campaign-media.md) fora do ciclo de montagem da cena. Apresentação automática vem de `TableSession.media`; os avisos privados atualizam a lista, inclusive sem sala publicada. `DocumentPresenter` faz o mesmo com os [documentos](campaign-rewards.md) do diário, por `TableSession.document` (DND-138).
 
 O [som da mesa](campaign-sound.md) também vive em `CampaignTable`, fora da cena: fechar a janela ou trocar de cena não o interrompe.
 

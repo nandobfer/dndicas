@@ -2,7 +2,7 @@ import type { ClientSession } from "mongoose"
 import { recordAudit } from "@/lib/db"
 import { DomainError } from "@/lib/api/route"
 import { CampaignPlans, type CampaignPlanDoc } from "../../models/plan"
-import { applyEdit, completePlan, EMPTY_PLAN, PlanError } from "../../plan/commands"
+import { applyEdit, completePlan, EMPTY_PLAN, linksPlace, PlanError } from "../../plan/commands"
 import { PLAN_LIMITS } from "../../plan/constants"
 import { planIssues } from "../../plan/reachability"
 import type { PlanCommand } from "../../plan/schema"
@@ -80,13 +80,14 @@ const applied = (content: PlanContent, commands: PlanCommand[]) => {
  * Edição dentro de uma transação do mestre já aberta: guarda a versão de antes, confere as referências e grava. `operation` com o mesmo valor
  * da última gravação não guarda outra cópia: uma revisão inteira gasta uma versão, e não uma por item.
  */
-export async function editPlanIn(viewer: Pick<JournalViewer, "campaignId" | "userId">, doc: CampaignPlanDoc, commands: PlanCommand[], operation: string, session: ClientSession): Promise<number> {
+export async function editPlanIn(viewer: Pick<JournalViewer, "campaignId" | "userId">, doc: CampaignPlanDoc, commands: PlanCommand[], operation: string, session: ClientSession, copy: "auto" | "import" = "auto"): Promise<number> {
     const before = contentOf(doc)
     const after = applied(before, commands)
     await checkReferences(viewer.campaignId, before, after, session)
     let { lastVersion, originalVersion } = doc
     if (originalVersion === null && commands.some(marks)) originalVersion = lastVersion = await snapshot(viewer, lastVersion + 1, "original", before, session)
-    else if (doc.lastOperation !== operation) lastVersion = await snapshot(viewer, lastVersion + 1, "auto", before, session)
+    // A de antes da reconstrução (DND-145) não sai na limpeza das automáticas.
+    else if (copy === "import" || doc.lastOperation !== operation) lastVersion = await snapshot(viewer, lastVersion + 1, copy, before, session)
     await storePlan(viewer, doc, after, { operation, lastVersion, originalVersion, joined: joinsOf(commands) }, session)
     return doc.revision + 1
 }
@@ -116,6 +117,7 @@ export async function editPlan(campaignId: string, userId: string, revision: num
             else if (commands.some((command) => command.type === "remove") || Date.now() - doc.editedAt.getTime() > PLAN_LIMITS.idleMs) lastVersion = await snapshot(viewer, lastVersion + 1, "auto", before, session)
         }
         await storePlan(viewer, doc, after, { operation, lastVersion, originalVersion, joined: joinsOf(commands) }, session)
+        if (linksPlace(commands)) await (await import("../scene-prep/ground")).markLinked(viewer.campaignId, before, after, session)
         return { viewer, done: true, savedRevision: revision + 1 }
     })
     const { viewer, done, savedRevision } = await saving.catch((error: { code?: number }) => {

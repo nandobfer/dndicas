@@ -109,7 +109,8 @@ export interface SceneState extends Dimensions {
 }
 export const mapKeyOf = (sceneId: string, mapVersionId: string, { size, x, y, rotation }: Grid) => [sceneId, mapVersionId, size, x, y, rotation].join(":")
 
-async function loadScene(campaignId: string, sceneId: string, floors: readonly Floor[], session: Session): Promise<SceneState | null> {
+/** A cena e o mapa em que o encontro aconteceria. Nulo: um dos dois não existe mais, e não dá para iniciar nela. */
+async function sceneMap(campaignId: string, sceneId: string, floors: readonly Floor[], session: Session) {
     const scene = await Scenes.findOne({ campaignId, _id: sceneId }).session(session).lean()
     if (!scene) return null
     const floor = floors.find((row) => row.sceneId === sceneId) ?? null
@@ -117,7 +118,21 @@ async function loadScene(campaignId: string, sceneId: string, floors: readonly F
     const { mapId, mapVersionId, grid } = floor ?? scene
     const version = await MapVersions.findOne({ campaignId, _id: mapVersionId }).select({ assetId: 1 }).session(session).lean()
     const map = version && (await MapAssets.findOne({ campaignId, _id: version.assetId }).select({ width: 1, height: 1 }).session(session).lean())
-    if (!map) return null
+    return map && { scene, floor, mapId, mapVersionId, grid, map }
+}
+/** Das cenas pedidas, as que ainda servem a um encontro. */
+export async function usableScenes(campaignId: string, ids: readonly string[]): Promise<Set<string>> {
+    const unique = [...new Set(ids)]
+    if (!unique.length) return new Set()
+    const campaign = await CampaignModel.findById(campaignId).select("table").lean()
+    const floors = campaign ? floorsOf(campaign) : []
+    const found = await Promise.all(unique.map((id) => sceneMap(campaignId, id, floors, null)))
+    return new Set(unique.filter((_, i) => found[i]))
+}
+async function loadScene(campaignId: string, sceneId: string, floors: readonly Floor[], session: Session): Promise<SceneState | null> {
+    const found = await sceneMap(campaignId, sceneId, floors, session)
+    if (!found) return null
+    const { scene, floor, mapId, mapVersionId, grid, map } = found
     const barriers = await loadBarriers({ campaignId, sceneId }, session ?? undefined)
     const segments = resolveBlockingSegments(floor ? barriers.live : (barriers.draft ?? barriers.live))
     const rows = await Tokens.find({ campaignId, sceneId }).select("id live base draft").sort({ _id: 1 }).session(session).lean<Row[]>()

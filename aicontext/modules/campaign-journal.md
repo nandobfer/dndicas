@@ -28,7 +28,7 @@ Alterar essas peças exige rodar os testes do Diário Maddox (`tests/frontend/ma
 
 ## Modelo (`models/journal.ts`)
 
-- `campaign_journal_entries`: `kind` (chapter, character, npc, location, faction, quest, item, event, encounter, relation, reference, clue, secret),
+- `campaign_journal_entries`: `kind` (chapter, character, npc, location, faction, quest, item, event, encounter, relation, reference, clue, secret, document),
   `draft` (o texto do mestre), `publication` (a cópia limpa que os jogadores leem, refeita a cada gravação, com `version`/`publishedAt`),
   `visibility {mode: party|members|master, memberIds}`, `happened`, `revision`, `dirty`, `deletedAt` (exclusão lógica), `operation`
   (idempotência). O conteúdo tem `status`, `title`, `body` (Markdown), `tags`, `relations`, `attachments` (ids da Biblioteca
@@ -160,6 +160,7 @@ autor não vê.
 `summary`, `entries` (GET com `kind`, `status`, `cursor`; POST com `X-Operation`), `entries/:id` (GET, PATCH, DELETE),
 `entries/:id/{draft,happened,versions,versions/:v/restore,attachments/:assetId,portrait,preview,blocks}`, `mentions?q=&kind=`, `timeline`, `gallery`,
 `subjects`, `entries/:id/moments` (GET), `entries/:id/moments/hide` (POST, só o mestre), `search?q=` (2–80 caracteres), `state` (GET, PUT), `state/publish`, `notes`, `notes/:id`.
+`entries/:id/{reveal,withdraw,present}` são dos documentos da sessão ([recompensas e documentos](campaign-rewards.md), DND-138).
 Escritas usam `If-Match` (revisão; 409 em conflito), transação e auditoria `EntradaDiarioCampanha`/`NotaDiarioCampanha`
 sem título nem corpo. Arquivos: `private, no-store`, revalidação depois de abrir o objeto (acesso revogado = 404 e o
 corpo é descartado).

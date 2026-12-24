@@ -29,6 +29,8 @@ export type ClosingAction =
     | { type: "end"; id: string; input: ClosingInput }
     | { type: "plan"; id: string; sessionId: string | null }
     | { type: "register"; input: ManualPlayInput }
+    /** Entrega à análise uma sessão reconstruída do histórico (DND-145). */
+    | { type: "analyze"; id: string }
 function requestOf(action: ClosingAction): { path: string; data: unknown; revision?: number } {
     switch (action.type) {
         case "save":
@@ -39,6 +41,8 @@ function requestOf(action: ClosingAction): { path: string; data: unknown; revisi
             return { path: `/${action.id}/plan`, data: { sessionId: action.sessionId } }
         case "register":
             return { path: "/manual", data: action.input }
+        case "analyze":
+            return { path: `/${action.id}/analyze`, data: {} }
     }
 }
 

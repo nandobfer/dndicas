@@ -9,7 +9,7 @@ import { clueSchema, currentSchema, noteAddSchema, noteEditSchema, playStartSche
 import type { PlayCommand } from "../../play/types"
 import { missing } from "../access"
 import { loadMaster, requireWritable } from "../materials/access"
-import { linkPlan, readClosing, registerPlay, saveClosing } from "./closing"
+import { analyzePlay, linkPlan, readClosing, registerPlay, saveClosing } from "./closing"
 import { adoptScript, applyToPlay, endPlay, linkRecording, startPlay, unlinkRecording } from "./commands"
 import { readCurrentScript, readPlay, readPlays, readPlayState } from "./queries"
 
@@ -64,7 +64,8 @@ export const playsRoute = withRoute<{ id: string }>(async ({ req, params }) => {
         }
         if (route === "POST closing") await saveClosing(master, id, closingSchema.parse(await body()), revision(), operation)
         else if (route === "POST plan") await linkPlan(master, id, planLinkSchema.parse(await body()).sessionId, operation)
-        if (route === "POST closing" || route === "POST plan") return reply(await readClosing(master, id))
+        else if (route === "POST analyze") await analyzePlay(master, id, operation)
+        if (route === "POST closing" || route === "POST plan" || route === "POST analyze") return reply(await readClosing(master, id))
         if (route === "POST script") await adoptScript(master, id, operation)
         else if (route === "POST end") {
             await endPlay(master, id, operation, playEndSchema.parse((await body()) ?? {}).closing)

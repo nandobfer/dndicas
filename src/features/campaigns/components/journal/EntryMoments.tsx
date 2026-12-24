@@ -8,9 +8,11 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import { Skeleton } from "@/core/ui/skeleton"
 import { useEntryMoments, useHideMoments } from "../../hooks/useCampaignJournal"
 import type { JournalEntryDto } from "../../journal/types"
+import { playOf, type PlayWhen } from "../../play/when"
 
 export const NOW = "now"
 const day = (at: number) => new Date(at).toLocaleDateString("pt-BR")
+const sessionOf = ({ startedAt, when }: { startedAt: number; when?: PlayWhen }) => playOf("sessão", startedAt, when, day)
 
 /** Lê as épocas só depois que alguém pede. `shown` é a entrada como estava; `empty`: ela não existia para quem lê. */
 export function usePastEntry(campaignId: string, entry: JournalEntryDto) {
@@ -54,7 +56,7 @@ export function EntryMoments({ campaignId, entry, past }: { campaignId: string; 
                     <SelectContent>
                         <SelectItem value={NOW}>Hoje</SelectItem>
                         {query.data.sessions.map((row) => (
-                            <SelectItem key={row.id} value={row.id}>{`Na sessão de ${day(row.startedAt)}`}</SelectItem>
+                            <SelectItem key={row.id} value={row.id}>{`Na ${sessionOf(row)}`}</SelectItem>
                         ))}
                     </SelectContent>
                 </Select>
@@ -64,8 +66,8 @@ export function EntryMoments({ campaignId, entry, past }: { campaignId: string; 
                     {!moment
                         ? "Nada estava registrado até esta sessão."
                         : moment.session === chosen.id
-                          ? `Como estava ao fim da sessão de ${day(chosen.startedAt)}.`
-                          : `Nada mudou aqui nesta sessão: vale o que se sabia desde ${day(moment.startedAt)}.`}
+                          ? `Como estava ao fim da ${sessionOf(chosen)}.`
+                          : `Nada mudou aqui nesta sessão: vale o que se sabia desde ${moment.when ? `a ${sessionOf(moment)}` : day(moment.startedAt)}.`}
                 </p>
             )}
             {query.data?.open && (

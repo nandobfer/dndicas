@@ -46,7 +46,7 @@ const failure = (status: number, error = "falhou") => Object.assign(new Error(er
 
 const me = { id: "m1", userId: "u-ana", role: "owner" as const, name: "Ana", primaryColor: "#8b5cf6", avatarUrl: null }
 const campaign = { id: "c1", me, members: [me], name: "Brumas", ownerName: "Ana", system: "dnd", description: "", accessVersion: 1, status: "active", updatedAt: "", coverUrl: null } as Campaign
-const zero = { character: 0, npc: 0, faction: 0, location: 0, item: 0, quest: 0, event: 0, clue: 0, secret: 0, encounter: 0 }
+const zero = { character: 0, npc: 0, faction: 0, location: 0, item: 0, quest: 0, event: 0, clue: 0, secret: 0, encounter: 0, document: 0 }
 const master = { visibility: { mode: "master" as const, memberIds: [] }, pending: false, happened: false, revision: 3, secretAliases: [], unseen: [], portraitFailed: false }
 
 const entry = (over: Partial<JournalEntryDto> = {}): JournalEntryDto => ({
@@ -127,7 +127,7 @@ const openWorld = async (ui: ReactElement = <Windowed />) => {
 describe("áreas da central", () => {
     it("o mestre recebe Visão geral, Linha do tempo, Sessões, Mundo, Atlas, Materiais e Estruturar antes das áreas de sempre, sem áreas que ainda não existem", async () => {
         renderWithQueryClient(<Windowed />)
-        expect(screen.getAllByRole("tab").map((element) => element.textContent)).toEqual(["Visão geral", "Linha do tempo", "Sessões", "Mundo", "Atlas", "Materiais", "Estruturar", "Personagens", "NPCs", "Mapas", "Cenas", "Biblioteca"])
+        expect(screen.getAllByRole("tab").map((element) => element.textContent)).toEqual(["Visão geral", "Linha do tempo", "Sessões", "Mundo", "Atlas", "Materiais", "Estruturar", "Histórico", "Personagens", "NPCs", "Mapas", "Cenas", "Biblioteca"])
         expect(await screen.findByText("Registre alguém do seu mundo")).toBeTruthy()
     })
 

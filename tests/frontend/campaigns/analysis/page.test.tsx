@@ -5,8 +5,9 @@ import { AnalysisPage, SessionAnalysisCard } from "@/features/campaigns/componen
 import type { AnalysisItem, SessionAnalysis } from "@/features/campaigns/analysis/types"
 import type { Campaign } from "@/features/campaigns/types"
 
-const state = vi.hoisted(() => ({ query: {} as Record<string, unknown>, send: vi.fn(), fact: vi.fn(), campaign: {} as unknown }))
+const state = vi.hoisted(() => ({ query: {} as Record<string, unknown>, send: vi.fn(), fact: vi.fn(), analyze: vi.fn(), campaign: {} as unknown }))
 vi.mock("@/features/campaigns/hooks/useSessionAnalysis", () => ({ useSessionAnalysis: () => state.query, useAnalysisImage: () => ({ pending: false, send: vi.fn() }), useAnalysisCommand: () => ({ pending: false, send: state.send }), useAnalysisReview: () => ({ pending: false, send: vi.fn(), conflict: null }), useBatchApply: () => ({ isPending: false, mutate: vi.fn() }), useFact: () => ({ isPending: false, mutateAsync: state.fact }) }))
+vi.mock("@/features/campaigns/hooks/useSessionClosing", async (original) => ({ ...(await original<object>()), useClosingActions: () => ({ isPending: false, mutate: state.analyze }) }))
 vi.mock("@/features/campaigns/hooks/useCampaignDivergences", () => ({ useCampaignDivergences: () => ({ data: undefined, isError: false }) }))
 vi.mock("@/features/campaigns/hooks/useCampaignRealtime", () => ({ useCampaignRealtime: () => ({}) }))
 vi.mock("@/features/campaigns/components/call/CampaignCallProvider", async () => {
@@ -53,6 +54,14 @@ beforeEach(() => {
     state.send.mockReset()
     state.fact.mockReset()
     state.campaign = campaign()
+})
+
+it("a sessão reconstruída do histórico mostra a data incerta e só é analisada a pedido", () => {
+    const play = { id: "p", title: "A ponte", chapter: "", planned: false, open: false, endedAt: 1000, offered: true as const }
+    show(master({ items: [], when: { precision: "approximate", text: "verão de 2024" }, play }))
+    expect(screen.getByRole("heading", { level: 1 }).textContent).toBe("Análise da sessão por volta de verão de 2024")
+    fireEvent.click(screen.getByRole("button", { name: "Analisar esta sessão" }))
+    expect(state.analyze).toHaveBeenCalledWith({ type: "analyze", id: "p" })
 })
 
 describe("sessão sem nenhum item", () => {

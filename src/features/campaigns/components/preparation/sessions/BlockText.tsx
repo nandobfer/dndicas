@@ -4,6 +4,8 @@ import type { ReactNode } from "react"
 import { MentionChip } from "@/features/rules/components/mention-badge"
 import { cn } from "@/lib/utils"
 import { PREP_ALERT_TEXT, catalogKey, isMissing, sharedOrigin, tracedField } from "../../../session-prep/view"
+import { REWARD_TYPE_LABELS } from "../../../rewards/constants"
+import { coinsText, hasCoins } from "../../../rewards/rules"
 import { SCENE_TYPE_LABELS } from "../../../session-prep/constants"
 import type { SessionPrepDto } from "../../../session-prep/dto"
 import type { PrepContent, PrepRef } from "../../../session-prep/schema"
@@ -139,12 +141,14 @@ export function BlockText({ content, trace, known }: { content: PrepContent; tra
                     </ul>
                 </Part>
             )}
-            {content.kind === "reward" && content.items.length > 0 && (
+            {content.kind === "reward" && (content.items.length > 0 || hasCoins(content.coins)) && (
                 <ul aria-label="O que o grupo recebe" className="space-y-1.5">
+                    {hasCoins(content.coins) && <li className="font-semibold tabular-nums text-white">{coinsText(content.coins)}</li>}
                     {content.items.map((item) => (
                         <li key={item.id} className="flex flex-wrap items-center gap-1.5">
                             {item.count > 1 && <span className="font-semibold tabular-nums text-white">{item.count}×</span>}
                             <RefBadge name={item.name} value={item.ref} known={known} />
+                            {item.type && item.type !== "treasure" && <span className="text-xs text-white/50">{REWARD_TYPE_LABELS[item.type]}</span>}
                         </li>
                     ))}
                 </ul>

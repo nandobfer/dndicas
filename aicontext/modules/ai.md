@@ -1,8 +1,11 @@
 # Módulo: IA — provedores, agentes e memórias
 
-Em **Battlemaps**, configure planta e análise visual separadamente, com instruções e limites em 24 h. A arte usa o Gerador de imagens com referências. [Contrato, origens e autorização](campaign-battlemaps.md).
+Em **Battlemaps**, configure planta e análise visual separadamente, com instruções próprias e sem cota interna. A arte usa o Gerador de imagens com referências. [Contrato, origens e autorização](campaign-battlemaps.md).
 
-Na [biblioteca de campanha](campaign-media.md), `campaignLimit` e `campaignUserLimit` pertencem ao Gerador de imagens. Cada valor ausente equivale a 10 em 24 h. A origem `campaign-image` usa a geração para correlacionar consumo e solicitante, inclusive quando o mestre altera o retrato de outra pessoa.
+Na [biblioteca de campanha](campaign-media.md), as imagens não têm cota interna (DND-156): vale só o limite do provedor. Os antigos `campaignLimit` e `campaignUserLimit`, com qualquer valor, são ignorados na leitura e somem no próximo salvamento. A origem `campaign-image` usa a geração para correlacionar consumo e solicitante, inclusive quando o mestre altera o retrato de outra pessoa.
+
+`src/lib/ai/long-response.ts` (`withLongResponse`) amplia a espera do `fetch` do Node, que corta sozinho uma resposta em silêncio por
+300 s. Vale só para as chamadas feitas dentro dele. Use-o em toda chamada cujo prazo passe de 5 minutos; o prazo total continua no `signal`.
 
 > **DND-79:** provedores (fixos e customizados), chaveiro com rodízio, modelos, favoritos, consumo, custos (PTAX e
 > models.dev) e as telas "Provedores de IA" (`/integracoes/provedores-ia`) e "Agentes" (`/integracoes/ia`) vêm do módulo
@@ -136,7 +139,7 @@ num provedor fixo.
 | Transcrição de sessões | `session-transcription` | Transcrição pt-BR das faixas gravadas das campanhas (`src/lib/ai/transcribe.ts`, modo dedicado ou multimodal, reservas, tempo-limite) e sugestão de personagem nas falas do mestre. Origens `campaign-recording-transcription` e `campaign-recording-attribution`. Ver `campaign-recordings.md` |
 | Análise de sessões | `session-analysis` | Resumo, análise, feitos, destaques e propostas para o diário depois da transcrição, sempre como rascunho do mestre. As imagens usam o Gerador de imagens. Origem `campaign-session-analysis`. Ver `campaign-session-analysis.md` |
 | Leitor de materiais | `material-reader` | Lê páginas digitalizadas e imagens dos materiais do mestre, sugere a categoria e aponta conflitos. Não aceita o OpenCode (o agente dele tem ferramentas próprias). O áudio usa a Transcrição de sessões. Origens `campaign-material-reading`, `campaign-material-transcription` e `campaign-material-review`. Ver `campaign-materials.md` |
-| Estruturador de campanhas | `campaign-structurer` | Propõe história, roteiro e fichas a partir dos materiais e da ideia do mestre, sempre para revisão, e identifica nomes em textos do diário. Não aceita o OpenCode; pede um modelo de contexto longo. Também aprofunda capítulos, sugere sessões e escreve o roteiro delas e as fichas do elenco. Origens `campaign-structure`, `campaign-chapters`, `campaign-sessions`, `campaign-cast`, `campaign-cast-placement` e `campaign-entity-linking`. Ver `campaign-structure.md`, `campaign-chapters.md`, `campaign-sessions.md`, `campaign-cast.md` e `campaign-cast-distribution.md` |
+| Estruturador de campanhas | `campaign-structurer` | Propõe história, roteiro e fichas a partir dos materiais e da ideia do mestre, sempre para revisão, e identifica nomes em textos do diário. Não aceita o OpenCode; pede um modelo de contexto longo. Também aprofunda capítulos, sugere sessões e escreve o roteiro delas e as fichas do elenco, e reconstrói o histórico de campanhas em andamento. Origens `campaign-structure`, `campaign-history`, `campaign-chapters`, `campaign-sessions`, `campaign-cast`, `campaign-cast-placement` e `campaign-entity-linking`. Ver `campaign-structure.md`, `campaign-chapters.md`, `campaign-sessions.md`, `campaign-cast.md`, `campaign-cast-distribution.md` e `campaign-history.md` |
 
 Servidor: `src/features/ai/server/{settings,image-generator,entity-understanding,entity-import,memory-block}.ts`.
 A rota genérica `/api/core/ai` (sem consumidor) foi removida.

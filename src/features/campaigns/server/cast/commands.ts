@@ -81,8 +81,8 @@ function queued(before: CastMemberDoc, plan: NonNullable<ReturnType<typeof planO
     if (plan.image) {
         if (doc.image.kind === "none") doc.image.kind = "generate"
         // Pode ter sido cobrada: outra geração só porque o mestre pediu de novo.
-        if (doc.image.failure === "unknown" || doc.image.failure === "rejected") doc.image.attempt++
-        doc.image = { ...doc.image, state: "queued", failure: null, retryAt: null }
+        if (doc.image.failure && ["unknown", "provider", "oversize", "storage", "rejected", "limit"].includes(doc.image.failure)) doc.image.attempt++
+        doc.image = { ...doc.image, state: "queued", failure: null }
     }
     const busy = plan.sheets > 0 || plan.rewriting || plan.image
     return { ...doc, busy, attempts: 0, next: Date.now() }
@@ -179,7 +179,7 @@ export async function cancelCast(master: Master, sessionId: string, id: string) 
     await castMembers().updateOne(
         { _id: id, busy: true },
         // Desfazer um "refazer" parado deixa a ficha como estava.
-        { $set: { busy: false, "sheet.state": back(doc.sheet.state), "sheet.task": null, "image.state": back(doc.image.state), "image.retryAt": null, updatedAt: Date.now() }, $unset: { claim: 1, until: 1 }, $inc: { revision: 1 } },
+        { $set: { busy: false, "sheet.state": back(doc.sheet.state), "sheet.task": null, "image.state": back(doc.image.state), updatedAt: Date.now() }, $unset: { claim: 1, until: 1 }, $inc: { revision: 1 } },
     )
     await announce(master, sessionId, "parar")
 }
@@ -297,7 +297,7 @@ export async function updateCast(master: Master, sessionId: string, id: string, 
             if (kind === "catalog" && !(doc.sheet.choice && "id" in doc.sheet.choice)) throw wrong("Só uma criatura do catálogo tem imagem do catálogo.")
             if (kind === "catalog" && !catalogPortrait(doc, stock)) throw wrong("Esta criatura não tem imagem no catálogo. Gere uma ou escolha da biblioteca.")
             const same = doc.image.kind === kind && doc.image.assetId === assetId && doc.image.prompt === prompt
-            doc.image = same ? { ...doc.image, chosen: true } : { kind, assetId, prompt, chosen: true, attempt: doc.image.attempt + 1, state: "idle", failure: null, retryAt: null }
+            doc.image = same ? { ...doc.image, chosen: true } : { kind, assetId, prompt, chosen: true, attempt: doc.image.attempt + 1, state: "idle", failure: null }
         }
         if (input.token) doc.token = input.token
         let control: Awaited<ReturnType<typeof applyControl>> | null = null

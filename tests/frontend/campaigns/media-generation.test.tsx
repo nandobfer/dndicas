@@ -17,7 +17,7 @@ it("repete a operação após erro de rede e troca o UUID na regeneração delib
     vi.stubGlobal(
         "fetch",
         vi.fn(async (url: string, init: RequestInit) => {
-            if (url.endsWith("/generator")) return ok({ available: true, references: true, remaining: 5 })
+            if (url.endsWith("/generator")) return ok({ available: true, references: true })
             if (url.endsWith("/generations")) {
                 attempts.push(new Headers(init.headers).get("X-Operation")!)
                 expect(JSON.parse(String(init.body)).references).toEqual(["current"])
@@ -43,7 +43,7 @@ it("repete a operação após erro de rede e troca o UUID na regeneração delib
 it("exige remoção explícita de referências após a troca de capacidade", async () => {
     vi.stubGlobal(
         "fetch",
-        vi.fn(async () => ok({ available: true, references: false, remaining: 1 })),
+        vi.fn(async () => ok({ available: true, references: false })),
     )
     const change = vi.fn()
     render(<ImageGenerationDialog campaign={campaign} to={to} refs={["current"]} change={change} done={vi.fn()} />)
@@ -57,7 +57,7 @@ it("consulta o mesmo ID após falha transitória sem repetir o POST", async () =
     vi.stubGlobal(
         "fetch",
         vi.fn(async (url: string) => {
-            if (url.endsWith("/generator")) return ok({ available: true, ratios: ["1:1", "3:2", "2:3"], remaining: 3 })
+            if (url.endsWith("/generator")) return ok({ available: true, ratios: ["1:1", "3:2", "2:3"] })
             if (url.endsWith("/generations")) return ok({ id: `job${++posts}` })
             expect(url).toMatch(/\/generations\/job1$/)
             if (++reads === 1) throw Error("offline")
@@ -77,4 +77,24 @@ it("consulta o mesmo ID após falha transitória sem repetir o POST", async () =
     fireEvent.click(button)
     expect(posts).toBe(1)
     expect(reads).toBe(2)
+})
+it.each([
+    ["limit", true, /limite de uso ou plano/],
+    ["provider", true, /provedor de imagens falhou.*cobrada/],
+    ["config", false, /indisponível ou mudou\. Nada foi enviado/],
+    ["oversize", true, /limite de 5 MB.*descartada.*cobrada/],
+    ["local", true, /não pôde ser guardada.*cobrada/],
+    ["interrupted", true, /interrompida depois do envio.*cobrada/],
+    [undefined, true, /^Falhou\./],
+] as const)("mostra a causa da falha: %s", async (cause, counts, message) => {
+    vi.stubGlobal(
+        "fetch",
+        vi.fn(async (url: string) => {
+            if (url.endsWith("/generator")) return ok({ available: true, ratios: ["1:1"] })
+            return ok(url.endsWith("/generations") ? { id: `falha-${cause}` } : { status: "failed", counts, cause })
+        }),
+    )
+    render(<ImageGenerationDialog campaign={campaign} to={{ kind: "token", description: "Corvo" }} refs={[]} change={vi.fn()} done={vi.fn()} />)
+    fireEvent.click(await screen.findByRole("button", { name: /^Gerar/ }))
+    expect(await screen.findByText(message)).toBeTruthy()
 })

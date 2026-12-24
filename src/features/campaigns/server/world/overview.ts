@@ -60,7 +60,7 @@ export async function readOverview(viewer: JournalViewer): Promise<PreparationOv
             const analysis = await analyses().findOne({ ...scope, _id: id }, { projection: { status: 1, published: 1 } })
             const ready = Boolean(analysis && !analysis.published && (analysis.status === "review" || analysis.status === "partial"))
             const review = ready && !(await settled(id))
-            return { last: { id, recording, title: play?.title ?? "", startedAt, endedAt: (play ? play.endedAt : last!.endedAt) ?? null, review } }
+            return { last: { id, recording, title: play?.title ?? "", startedAt, ...(play?.when && !play.recordings.length ? { when: play.when } : {}), endedAt: (play ? play.endedAt : last!.endedAt) ?? null, review } }
         }),
         block("chapter", async () => {
             const row = await JournalEntries.findOne({ ...live, kind: "chapter" }).sort({ createdAt: -1, _id: -1 }).select({ kind: 1, "draft.title": 1, "draft.body": 1, visibility: 1 }).lean<Row & Pick<JournalEntryDoc, "visibility">>()

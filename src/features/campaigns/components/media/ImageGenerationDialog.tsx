@@ -5,15 +5,17 @@ import { Checkbox } from "@/core/ui/checkbox"
 import { useCampaignImageGeneration } from "../../hooks/useCampaignImageGeneration"
 import { useMedia } from "../../hooks/useCampaignMedia"
 import type { Campaign } from "../../types"
-import type { Availability, ImageRequest } from "../../media/schema"
+import { imageFailureText } from "../../media/failures"
+import type { Availability, ImageRequest, Job } from "../../media/schema"
 import type { Destination } from "./ImageSourcePicker"
-export const stages: Record<string, string> = {
+const stages: Record<string, string> = {
     queued: "Na fila",
     running: "Gerando…",
     saving: "Salvando…",
     done: "Concluída",
-    failed: "Falhou. Revise as referências e tente novamente.",
 }
+/** Situação de uma geração; na falha, a causa real. */
+export const generationText = (job?: Pick<Job, "status" | "cause" | "counts">) => (job?.status === "failed" ? imageFailureText(job) : stages[job?.status ?? ""])
 export function ImageGenerationDialog({
     campaign,
     to,
@@ -106,23 +108,19 @@ export function ImageGenerationDialog({
                     Remover referências
                 </Button>
             )}
-            <p>
-                {config.remaining
-                    ? `${config.remaining} disponíveis · cada tentativa usa uma imagem`
-                    : `Cota esgotada${config.next ? " até " + new Date(config.next).toLocaleString("pt-BR") : ""}`}
-            </p>
+            <p>Cada tentativa gera uma imagem e pode ser cobrada pelo provedor.</p>
             {!ratios.includes(ratio) && <p role="alert">O modelo mudou. Selecione uma proporção disponível.</p>}
             {job.error && <Button onClick={() => job.reload()}>Consultar progresso novamente</Button>}
             <Button
                 disabled={
-                    pending || !ratios.includes(ratio) || !description.trim() || !config.remaining || (!!refs.length && !config.references)
+                    pending || !ratios.includes(ratio) || !description.trim() || (!!refs.length && !config.references)
                 }
                 onClick={generate}
             >
                 {id ? "Gerar novamente" : "Gerar imagem"}
             </Button>
             <p role="status">
-                {attempt?.busy ? "Preparando…" : attempt?.error || (job.error ? "Consulte a tentativa em Gerações." : stages[job.data?.status ?? ""])}
+                {attempt?.busy ? "Preparando…" : attempt?.error || (job.error ? "Consulte a tentativa em Gerações." : generationText(job.data))}
             </p>
         </div>
     )

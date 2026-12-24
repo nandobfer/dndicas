@@ -111,7 +111,7 @@ Iniciar e chamar reforço são **uma transação só** (`start.ts`):
 ## Limites atuais
 
 - Um encontro usa uma cena só. O Desfazer da mesa não desfaz o início.
-- Prêmios e conferência depois da sessão são etapa seguinte.
+- Encerrar não entrega prêmio: isso é feito na aba [Entregas](campaign-rewards.md) do Escudo.
 
 ## Testes
 

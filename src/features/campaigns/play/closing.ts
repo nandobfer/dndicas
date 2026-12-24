@@ -1,8 +1,11 @@
 /**
  * Encerramento da partida (DND-132): o que o mestre entrega à revisão, além do que foi gravado. Só ele lê. Módulo puro.
  */
-export const PLAY_ORIGINS = ["shield", "manual"] as const
+export const PLAY_ORIGINS = ["shield", "manual", "import"] as const
 export type PlayOrigin = (typeof PLAY_ORIGINS)[number]
+
+/** Sessão reconstruída do histórico (DND-145): analisar todas de uma vez multiplicaria o custo, então cada uma espera o pedido do mestre. */
+export const awaitsRequest = (play: { origin?: PlayOrigin; analysisId?: string; analyze?: string }) => play.origin === "import" && !play.analysisId && !play.analyze
 
 export const CLOSING_LIMITS = { summary: 20_000, paragraph: 2000, notes: 200, shared: 50, title: 140 } as const
 

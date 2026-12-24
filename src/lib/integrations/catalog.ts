@@ -162,10 +162,14 @@ export const CAMPAIGN_CAST_JOB_ID = "campaign-cast-recovery"
 export const CAMPAIGN_DISTRIBUTION_JOB_ID = "campaign-distribution-recovery"
 /** Preparação dos lugares das cenas (DND-136): retoma as que pararam no meio. */
 export const CAMPAIGN_SCENE_PREP_JOB_ID = "campaign-scene-prep-recovery"
+/** "Preparar tudo para jogar" (DND-138): retoma as rodadas que pararam no meio. */
+export const CAMPAIGN_READY_JOB_ID = "campaign-ready-recovery"
 /** Divergências do plano (DND-133): retoma as análises que pararam no meio. */
 export const CAMPAIGN_DIVERGENCES_JOB_ID = "campaign-divergences-recovery"
 /** Montagem do atlas pela IA (DND-155): retoma as que pararam e pede as que uma aprovação recente perdeu. */
 export const CAMPAIGN_ATLAS_JOB_ID = "campaign-atlas-recovery"
+/** Reconstrução do histórico (DND-145): retoma as leituras que pararam no meio. */
+export const CAMPAIGN_HISTORY_JOB_ID = "campaign-history-recovery"
 /** Reconciliação das memórias das campanhas Maddox com o Engramind (DND-21). */
 export const ENGRAMIND_CAMPAIGN_SYNC_JOB_ID = "engramind-campaign-memories-sync"
 
@@ -223,6 +227,13 @@ export const DEFAULT_CRON_JOBS: CronJobConfig[] = [
         enabled: true,
     },
     {
+        id: CAMPAIGN_HISTORY_JOB_ID,
+        label: "Retomar a reconstrução do histórico das campanhas",
+        kind: "internal",
+        schedule: { type: "interval", minutes: 1 },
+        enabled: true,
+    },
+    {
         id: CAMPAIGN_CHAPTERS_JOB_ID,
         label: "Retomar a preparação de capítulos das campanhas",
         kind: "internal",
@@ -260,6 +271,13 @@ export const DEFAULT_CRON_JOBS: CronJobConfig[] = [
     {
         id: CAMPAIGN_DIVERGENCES_JOB_ID,
         label: "Retomar a análise de divergências das campanhas",
+        kind: "internal",
+        schedule: { type: "interval", minutes: 1 },
+        enabled: true,
+    },
+    {
+        id: CAMPAIGN_READY_JOB_ID,
+        label: "Retomar a preparação das sessões para jogar",
         kind: "internal",
         schedule: { type: "interval", minutes: 1 },
         enabled: true,
