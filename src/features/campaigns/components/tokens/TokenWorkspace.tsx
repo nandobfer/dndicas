@@ -280,7 +280,7 @@ function Session({
     const [presentation, setPresentation] = useState(room?.presentation)
     if (presentation !== room?.presentation) {
         setPresentation(room?.presentation)
-        tools.select([])
+        if (!room || room.resumed !== room.presentation) tools.select([])
         setDrawingConfirm(null)
         setEditor(null)
         open(undefined)

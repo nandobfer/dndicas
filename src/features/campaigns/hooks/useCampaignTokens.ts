@@ -143,12 +143,14 @@ export function useCampaignTokens(
         onSettled: async (_, error, cmd) => {
             if (room?.ready && !draft && !error) return
             // Com a sala conectada a consulta fica desligada, e invalidar não busca nada: a recusa relê o quadro aqui.
-            if (room?.ready && cmd.action === "visibility") {
-                const { presentation } = room
+            // Em "Ver como", ou a caminho dele, o cache é do jogador; na volta a sala manda ao mestre um quadro completo.
+            if (room?.ready && !room.observing && !room.switching && cmd.action === "visibility") {
+                const { presentation } = room,
+                    current = () => room.ready && room.presentation === presentation
                 await read(AbortSignal.timeout(9000)).then(
-                    // Quem trocou de perspectiva no meio da leitura já recebeu outro quadro.
-                    (fresh) => room.ready && room.presentation === presentation && client.setQueryData<Board>(key, fresh),
-                    () => undefined,
+                    (fresh) => current() && client.setQueryData<Board>(key, fresh),
+                    // Sem a leitura, o quadro pode ser o mesmo que a sala recusou: só libera depois de uma nova admissão.
+                    () => current() && room.resync(),
                 )
             }
             if (!draft) await client.invalidateQueries({ queryKey: ["campaigns", user, id, "drawings", "table"] })

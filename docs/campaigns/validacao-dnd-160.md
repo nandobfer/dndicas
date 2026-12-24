@@ -5,7 +5,7 @@ O contrato está em [Tokens](../../aicontext/modules/campaign-tokens.md#menu-de-
 ## Coberto por testes
 
 - Servidor (`tests/backend/campaigns/token-visibility.test.ts`): seleção mista, grupo com luz privada, desfazer e refazer, conflitos de grupo e de revisão, exclusão da luz que abriu o menu, recusas, separação entre preparação e mesa, visão do jogador, arraste em curso e registro das tentativas.
-- Interface (`token-visibility.test.tsx`, `token-menu.test.ts`, `token-groups.test.ts`, `token-workspace.test.tsx`, `combat-batch.test.tsx`, em `tests/frontend/campaigns/`): menu na mesa e na preparação, contagens, exclusões, sobreposição, toque longo, teclado, destaque, falha com releitura do quadro, alterações não aplicadas em Propriedades, âncora fora da janela e menu do jogador.
+- Interface (`token-visibility.test.tsx`, `token-menu.test.ts`, `token-groups.test.ts`, `token-workspace.test.tsx`, `combat-batch.test.tsx`, em `tests/frontend/campaigns/`): menu na mesa e na preparação, contagens, exclusões, sobreposição, toque longo, teclado, destaque, falha com releitura do quadro, nova admissão na sala quando a releitura falha, "Ver como" aberto antes da recusa, alterações não aplicadas em Propriedades, âncora fora da janela e menu do jogador.
 
 ## Pendente: conferência no navegador
 

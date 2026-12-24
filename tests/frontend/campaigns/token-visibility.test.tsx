@@ -11,9 +11,14 @@ import { initialGrid } from "@/features/campaigns/maps/schema"
 import { TableContext, TableSession } from "@/features/campaigns/table/realtime/session"
 import { newToken, type Board, type View } from "@/features/campaigns/tokens/schema"
 import { fragments } from "@/features/campaigns/vision/reconciliation"
+import type { SceneView } from "@/features/campaigns/vision/scene"
 import type { Campaign } from "@/features/campaigns/types"
 
-const m = vi.hoisted(() => ({ get: vi.fn(), post: vi.fn(), error: vi.fn(), hold: { current: undefined as undefined | ((p: { x: number; y: number }) => boolean) } }))
+const m = vi.hoisted(() => ({
+    get: vi.fn(), post: vi.fn(), error: vi.fn(),
+    hold: { current: undefined as undefined | ((p: { x: number; y: number }) => boolean) },
+    sockets: [] as { onStateless: (m: { payload: string }) => void; destroy: () => void }[],
+}))
 vi.mock("@/lib/api", () => ({ api: { get: m.get, post: m.post }, unwrapApi: (x: unknown) => x, apiErrorMessage: (_: unknown, text: string) => text }))
 vi.mock("sonner", () => ({ toast: { error: m.error, warning: vi.fn(), success: vi.fn() } }))
 vi.mock("@/features/campaigns/hooks/usePreparation", () => ({ usePreparation: () => ({ rows: [], query: {} }) }))
@@ -21,6 +26,17 @@ vi.mock("@/features/campaigns/hooks/useCampaignPlaces", () => ({ useCampaignPlac
 vi.mock("@/features/campaigns/hooks/useCampaignMaps", () => ({ useCampaignMaps: () => ({ q: "", list: { data: { items: [] } } }) }))
 vi.mock("@/features/campaigns/hooks/useTokenRealtime", () => ({ useTokenRealtime: () => ({ frames: [] }) }))
 vi.mock("@/features/campaigns/hooks/useTokenInteraction", () => ({ useTokenInteraction: vi.fn() }))
+vi.mock("@hocuspocus/provider", () => ({
+    HocuspocusProvider: class {
+        destroy = vi.fn()
+        sendStateless = vi.fn()
+        onStateless: (m: { payload: string }) => void
+        constructor(options: { onStateless: (m: { payload: string }) => void }) {
+            this.onStateless = options.onStateless
+            m.sockets.push(this)
+        }
+    },
+}))
 // O mapa falso usa a própria posição do ponteiro como posição no mundo.
 vi.mock("@/features/campaigns/components/maps/MapViewport", () => ({
     MapViewport: ({ onControl }: { onControl: (c: object) => void }) => {
@@ -65,6 +81,7 @@ const cleanup: (() => void)[] = []
 beforeEach(() => {
     vi.clearAllMocks()
     m.hold.current = undefined
+    m.sockets.length = 0
     const context = vi.spyOn(HTMLCanvasElement.prototype, "getContext").mockReturnValue({
         drawImage: vi.fn(), clearRect: vi.fn(), fillRect: vi.fn(),
     } as unknown as CanvasRenderingContext2D)
@@ -78,31 +95,39 @@ function table(first: View[], role: "owner" | "player" = "owner") {
     const client = new QueryClient({ defaultOptions: { queries: { retry: false } } }),
         who = { ...campaign, me: { ...campaign.me, role } } as Campaign
     m.get.mockReturnValue(new Promise(() => {}))
-    const room = new TableSession(who, scene.id, 1, client, vi.fn())
+    let revision = 0,
+        generation = 0,
+        redraw = () => {}
+    const room = new TableSession(who, scene.id, 1, client, () => redraw())
     room.ready = true
     room.bindCanvas(vi.fn())
-    let revision = 0
-    const publish = (items: View[]) => {
+    const publish = (items: View[], as?: string) => {
         revision++
-        const board: Board = { version: 1, revision, sequence: revision, conflicts: [], items, vision: { shared: true, empty: false } }
-        for (const part of fragments({ board, revision, replace: true }, revision))
+        const light = { ambient: { level: "bright", color: "#ffffff", intensity: 1 }, sources: [] } as SceneView
+        const board: Board = { version: 1, revision, sequence: revision, conflicts: [], items, vision: { shared: true, empty: false, ...(as ? { as, scene: light } : {}) } }
+        for (const part of fragments({ board, revision, replace: true }, ++generation))
             act(() => room.receive(part as unknown as Parameters<TableSession["receive"]>[0]))
     }
     publish(first)
     const command = vi.spyOn(room, "command")
-    const view = render(
+    const ui = () => (
         <QueryClientProvider client={client}>
             <TableContext.Provider value={room}>
                 <TokenWorkspace campaign={who} map={scene} publication={1} paused={false} />
             </TableContext.Provider>
-        </QueryClientProvider>,
+        </QueryClientProvider>
     )
+    const view = render(ui())
+    redraw = () => view.rerender(ui())
     cleanup.push(() => {
+        redraw = () => {}
         view.unmount()
         room.disconnect()
         client.clear()
     })
-    return { publish, command }
+    /** Cada conexão conta os quadros desde o começo. */
+    const restart = () => (generation = 0)
+    return { room, client, publish, command, restart, covered: () => !!view.container.querySelector(".bg-black") }
 }
 function preparation(first: View[]) {
     let version = 2,
@@ -154,7 +179,7 @@ describe("mesa publicada", () => {
     it("devolve o estado oficial, mantém a seleção e orienta quando o servidor recusa", async () => {
         const { command } = table([token("Goblin", 35, { hidden: true })])
         const refused = Promise.withResolvers<never>()
-        m.get.mockRejectedValue(Error("sem rede"))
+        m.get.mockResolvedValue({ data: { version: 1, revision: 1, sequence: 1, conflicts: [], items: [token("Goblin", 35, { hidden: true })], vision: { shared: true, empty: false } } })
         command.mockReturnValueOnce(refused.promise)
         right(35)
         fireEvent.click(await item("Mostrar aos jogadores"))
@@ -190,7 +215,7 @@ describe("mesa publicada", () => {
         fireEvent.click(own)
         await waitFor(() => expect(command).toHaveBeenLastCalledWith("tokens", { action: "visibility", scope: "single", hidden: true, targets: [{ id: "a", revision: 5 }] }, expect.any(String)))
     })
-    it("uma releitura atrasada ou com falha não desfaz o quadro nem trava a mesa", async () => {
+    it("uma releitura atrasada não desfaz o quadro nem trava a mesa", async () => {
         const { publish, command } = table([token("a", 35)])
         const reading = Promise.withResolvers<object>()
         m.get.mockReturnValueOnce(reading.promise)
@@ -202,12 +227,65 @@ describe("mesa publicada", () => {
         await act(async () => reading.resolve({ data: { version: 1, revision: 1, sequence: 1, conflicts: [], items: [token("a", 35)], vision: { shared: true, empty: false } } }))
         await waitFor(() => expect(actions().blocked).toBe(false))
         expect(actions().items[0]).toMatchObject({ revision: 2, name: "novo" })
-        m.get.mockRejectedValueOnce(Error("sem rede"))
+    })
+    it("recusa seguida de falha na releitura só libera depois de um quadro novo da sala, com a seleção mantida", async () => {
+        const { room, publish, command, restart } = table([token("a", 35, { groupId: "g" }), token("b", 175, { groupId: "g" })])
+        room.ready = false
+        m.post.mockResolvedValue({ data: { data: { url: "ws://mesa", name: "n", token: "t" } } })
+        const admit = (index: number) => act(async () => m.sockets[index].onStateless({ payload: JSON.stringify({ type: "roster", members: [{ id: "x", member: "m" }], diceSince: 0 }) }))
+        cleanup.push(room.connect(true))
+        await waitFor(() => expect(m.sockets).toHaveLength(1))
+        await admit(0)
+        await waitFor(() => expect(actions().blocked).toBe(false))
+        // Outra janela desfez o grupo; esta não recebeu o quadro, e a leitura por HTTP também falha.
+        m.get.mockReset().mockRejectedValue(Error("sem rede"))
         command.mockRejectedValueOnce(Error("recusado"))
         right(35)
-        fireEvent.click(await item("Ocultar dos jogadores"))
-        await waitFor(() => expect(m.error).toHaveBeenCalledTimes(2))
+        fireEvent.click(await item(/^Ocultar grupo \(2\)/))
+        await waitFor(() => expect(m.sockets).toHaveLength(2))
+        expect(m.sockets[0].destroy).toHaveBeenCalledOnce()
+        expect(room.ready).toBe(false)
+        expect(actions().blocked).toBe(true)
+        // A admissão entrega o quadro completo antes de liberar a mesa.
+        restart()
+        publish([token("a", 35, { revision: 5 }), token("b", 175, { revision: 5 })])
+        expect(actions().blocked).toBe(true)
+        await admit(1)
         await waitFor(() => expect(actions().blocked).toBe(false))
+        expect(chosen()).toEqual(["a"])
+        right(35)
+        expect(await item("Ocultar dos jogadores")).toBeTruthy()
+        expect(screen.queryByRole("menuitem", { name: /grupo/ })).toBeNull()
+        expect(command).toHaveBeenCalledOnce()
+    })
+    it.each(["antes da recusa", "durante a releitura"])("abrir Ver como %s não troca a prévia do jogador pelo quadro do mestre", async (moment) => {
+        const { room, client, publish, command, covered } = table([token("a", 35), token("b", 175, { hidden: true })])
+        const refused = Promise.withResolvers<never>(),
+            reading = Promise.withResolvers<object>(),
+            early = moment === "antes da recusa"
+        m.get.mockReset().mockReturnValue(reading.promise)
+        command.mockReturnValueOnce(refused.promise)
+        right(35)
+        fireEvent.click(await item("Ocultar dos jogadores"))
+        await waitFor(() => expect(command).toHaveBeenCalledOnce())
+        const refuse = () => act(async () => refused.reject(Error("recusado")))
+        if (!early) {
+            await refuse()
+            await waitFor(() => expect(m.get).toHaveBeenCalledOnce())
+        }
+        act(() => room.observe("p"))
+        publish([token("a", 35)], "p")
+        const preview = client.getQueryData<Board>(room.key)
+        expect(preview?.vision?.as).toBe("p")
+        expect(covered()).toBe(false)
+        if (early) await refuse()
+        // A leitura do mestre é mais recente que o quadro da sala.
+        await act(async () => reading.resolve({ data: { version: 1, revision: 9, sequence: 9, conflicts: [], items: [token("a", 35, { revision: 9 }), token("b", 175, { hidden: true })], vision: { shared: true, empty: false } } }))
+        await waitFor(() => expect(client.isMutating()).toBe(0))
+        expect(covered()).toBe(false)
+        expect(m.error).toHaveBeenCalledOnce()
+        expect(m.get).toHaveBeenCalledTimes(early ? 0 : 1)
+        expect(client.getQueryData<Board>(room.key)).toBe(preview)
     })
     it("abrir o menu num item da seleção mantém todos, e a ação vale para eles numa só chamada", async () => {
         const items = [token("a", 35, { hidden: true }), token("b", 175), token("c", 315)]

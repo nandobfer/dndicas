@@ -783,6 +783,13 @@ export class TableSession {
         this.visual?.()
         this.paint?.()
     }
+    /**
+     * Refaz a admissão na sala, que sempre começa por um quadro completo. A sessão deixa de estar pronta na hora, sem
+     * esperar o soquete fechar: nada pode ser enviado com o quadro atual.
+     */
+    resync = () => {}
+    /** Apresentação aberta por `resync`: a pessoa continua na mesma visão, então a seleção vale. */
+    resumed?: number
     private checking?: { requestId: string; stop: () => void }
     /**
      * Confirma com a sala, e não só com o soquete, que esta conexão ainda vale. `combat-watch` já existe no protocolo:
@@ -927,6 +934,11 @@ export class TableSession {
                 }
                 return
             }
+            resume()
+        }
+        this.resync = () => {
+            this.resumed = this.presentation + 1
+            dispose()
             resume()
         }
         const abort = new AbortController(),
