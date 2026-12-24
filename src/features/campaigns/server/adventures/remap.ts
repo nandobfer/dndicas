@@ -25,9 +25,10 @@ export interface Remap {
 }
 /**
  * `own`: ids da origem. `reused`: os que já têm par no destino. Um UUID é sempre interno a uma campanha (o catálogo usa ObjectId), então é
- * trocado mesmo quando é só o id de uma linha.
+ * trocado mesmo quando é só o id de uma linha. `kept`: arquivos que já têm chave nesta cópia. `round`: separa as chaves novas das que já foram
+ * mandadas apagar.
  */
-export function createRemap({ copyId, sourceId, targetId, own, reused }: { copyId: string; sourceId: string; targetId: string; own: ReadonlySet<string>; reused: ReadonlyMap<string, string> }): Remap {
+export function createRemap({ copyId, sourceId, targetId, own, reused, kept = new Map(), round = 0 }: { copyId: string; sourceId: string; targetId: string; own: ReadonlySet<string>; reused: ReadonlyMap<string, string>; kept?: ReadonlyMap<string, string>; round?: number }): Remap {
     const swap = (id: string) => (id === sourceId ? targetId : (reused.get(id) ?? derive(copyId, id)))
     const ids: IdMap = { get: (id) => (id === sourceId || id.length === 36 || own.has(id) ? swap(id) : undefined) }
     // Numa chave de arquivo, todo id é de uma campanha, mesmo o de uma imagem que já não existe.
@@ -41,8 +42,10 @@ export function createRemap({ copyId, sourceId, targetId, own, reused }: { copyI
         },
         doc: (value) => swapIds(value, ids, hex),
         key: (key) => {
-            const next = swapText(key, all)
-            return key.includes(sourceId) ? next : `campaigns/${targetId}/copies/${digest(copyId, key)}`
+            const same = kept.get(key)
+            if (same) return same
+            const next = key.includes(sourceId) ? swapText(key, all) : `campaigns/${targetId}/copies/${digest(copyId, key)}`
+            return round ? `${next}-r${round}` : next
         },
     }
 }

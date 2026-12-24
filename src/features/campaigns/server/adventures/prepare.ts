@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto"
-import type { mongo } from "mongoose"
+import mongoose, { type mongo } from "mongoose"
 import { COPY_LIMITS as L } from "../../adventures/constants"
 import { chooseItems, type CopyChoice } from "../../adventures/selection"
 import type { CopyRequest } from "../../adventures/schema"
@@ -26,9 +26,11 @@ export interface Prepared {
     /** Itens do plano que o destino só tinha como lugar de outros e que esta cópia completa. */
     filling: ReadonlySet<string>
 }
-type Plan = Pick<CopyDoc, "_id" | "sourceId" | "targetId" | "request">
+type Plan = Pick<CopyDoc, "_id" | "sourceId" | "targetId" | "request" | "fileRound">
+/** Arquivo da origem → a chave que ele já tem no destino. */
+type Kept = ReadonlyMap<string, string>
 
-export async function prepareCopy(copy: Plan, source: Source, graph: Graph): Promise<Prepared> {
+export async function prepareCopy(copy: Plan, source: Source, graph: Graph, kept: Kept = new Map()): Promise<Prepared> {
     const { request, targetId } = copy
     const choice = chooseItems(graph.items, request.selection)
     const known = await identities(source.campaignId)
@@ -45,7 +47,7 @@ export async function prepareCopy(copy: Plan, source: Source, graph: Graph): Pro
     const places = existing ? await partialItems(targetId) : new Set<string>()
     const filling = new Set([...choice.going].filter((id) => !choice.shells.has(id) && places.has(reused.get(id) ?? "")))
     const target = existing ? await readTarget(source, targetId, reused) : EMPTY_TARGET
-    const remap = createRemap({ copyId: copy._id, sourceId: source.campaignId, targetId, own: source.own, reused })
+    const remap = createRemap({ copyId: copy._id, sourceId: source.campaignId, targetId, own: source.own, reused, kept, round: copy.fileRound })
     const level = request.target.kind === "campaign" ? (request.target.party?.level ?? null) : null
     const assembled = assemble({ source, graph, choice, remap, reused, identities: known, partial: await partialItems(source.campaignId), filling, level, target, instance: instance(), now: Date.now() })
     return { assembled, used, choice, reused, filling }
@@ -57,9 +59,10 @@ export async function readStage(job: CopyJob) {
     if (copy.request.version === "original" && originalMissing(source)) throw new CopyError("internal")
     const graph = buildGraph(source, copy.request.version, new Set(copy.request.current))
     alive(job)
+    const kept: Kept = new Map((await filesOf(copy._id)).flatMap((row) => (row.dropped ? [] : [[row.from, row.to]])))
     let prepared: Prepared
     try {
-        prepared = await prepareCopy(copy, source, graph)
+        prepared = await prepareCopy(copy, source, graph, kept)
     } catch (error) {
         // Um id da origem sobrou: melhor não concluir do que ligar as duas campanhas.
         if (error instanceof DanglingError) throw new CopyError("internal")
@@ -69,7 +72,7 @@ export async function readStage(job: CopyJob) {
     const issue = await checkRoom(copy.targetId, copy.request.target, assembled)
     if (issue) throw new CopyError(issue)
 
-    const cover = await coverOf(copy)
+    const cover = await coverOf(copy, kept)
     if (cover) assembled.files.push({ from: cover.from, to: cover.key })
     await savePieces(job, assembled)
     const heavy = assembled.docs.filter((row) => row.collection === "campaign_material_versions").length
@@ -87,35 +90,57 @@ export async function readStage(job: CopyJob) {
 }
 
 /** A capa acompanha a aventura e a campanha nova que nasce dela. */
-async function coverOf({ request, sourceId, targetId, cover }: CopyDoc) {
+async function coverOf({ request, sourceId, targetId }: CopyDoc, kept: Kept) {
     if (request.target.kind === "existing") return null
     const row = await CampaignModel.findById(sourceId).select({ coverKey: 1 }).lean()
     if (!row?.coverKey) return null
-    const version = cover?.key.split("/").at(-1) ?? randomUUID()
+    const version = kept.get(row.coverKey)?.split("/").at(-1) ?? randomUUID()
     return { from: row.coverKey, key: `campaigns/${targetId}/${version}`, url: `/api/campaigns/${targetId}/cover?v=${version}` }
 }
 
+type FilePiece = Extract<CopyPieceDoc, { type: "file" }>
+const filesOf = async (copyId: string) => (await copyPieces().find({ copyId, type: "file" }).toArray()).filter((row): row is FilePiece & typeof row => row.type === "file")
+
 /**
  * Refazer a leitura aproveita os arquivos que já foram copiados e apaga os que não servem mais. As páginas e as marcas dos materiais saem todas,
- * enquanto a lista de antes ainda diz quais são: as que continuam são gravadas de novo depois dos arquivos.
+ * enquanto a lista de antes ainda diz quais são: as que continuam são gravadas de novo depois dos arquivos. A lista só muda com a posse: a de
+ * quem voltasse atrasado publicaria chaves que já foram apagadas.
  */
 async function savePieces(job: CopyJob, { docs, files }: Assembled) {
-    const copyId = job.copy._id
-    const before = (await copyPieces().find({ copyId, type: "file" }).toArray()).filter((row) => row.type === "file")
+    const { copy } = job
+    const copyId = copy._id
+    const held = (run: (session: mongo.ClientSession) => Promise<unknown>) =>
+        mongoose.connection.transaction(async (session) => {
+            await run(session)
+            await commit(job, {}, session)
+        })
+    const before = await filesOf(copyId)
     const copied = new Map(before.map((row) => [row.to, row]))
     const wanted = new Set(files.map((row) => row.to))
-    await dropFiles(before.filter((row) => !wanted.has(row.to)).map((row) => row.to))
+    const useless = before.filter((row) => !wanted.has(row.to)).map((row) => row.to)
+    if (useless.length) {
+        const fileRound = (copy.fileRound ?? 0) + 1
+        await mongoose.connection.transaction(async (session) => {
+            await copyPieces().updateMany({ copyId, type: "file", to: { $in: useless } }, { $set: { done: false, dropped: true } as object }, { session })
+            await commit(job, { fileRound }, session)
+        })
+        copy.fileRound = fileRound
+        await dropFiles(useless)
+    }
     alive(job)
     const read = await copyPieces().find({ copyId, type: "doc", collection: "campaign_material_versions" }, { projection: { type: 1, "doc._id": 1 } }).toArray()
-    await dropReading(job.copy.targetId, read.flatMap((row) => (row.type === "doc" ? [String(row.doc._id)] : [])), (session) => commit(job, {}, session))
-    alive(job)
-    await copyPieces().deleteMany({ copyId })
+    await dropReading(copy.targetId, read.flatMap((row) => (row.type === "doc" ? [String(row.doc._id)] : [])), (session) => commit(job, {}, session))
+    // Os arquivos que continuam ficam na lista: sem ela, uma queda aqui os deixaria soltos no armazenamento.
+    await held((session) => copyPieces().deleteMany({ copyId, $or: [{ type: "doc" }, { type: "file", to: { $in: useless } }] }, { session }))
     const pieces: CopyPieceDoc[] = [
         ...files.map((row, order): CopyPieceDoc => ({ _id: `${copyId}:file:${row.to}`, copyId, order, type: "file", ...row, done: copied.get(row.to)?.from === row.from && copied.get(row.to)?.done === true })),
         ...docs.map((row, order): CopyPieceDoc => ({ _id: `${copyId}:${row.collection}:${String(row.doc._id)}`, copyId, order, type: "doc", ...row })),
     ]
-    for (let i = 0; i < pieces.length; i += L.batch) {
-        alive(job)
-        await copyPieces().bulkWrite(pieces.slice(i, i + L.batch).map((piece): mongo.AnyBulkWriteOperation<CopyPieceDoc> => ({ replaceOne: { filter: { _id: piece._id }, replacement: piece, upsert: true } })))
-    }
+    for (let i = 0; i < pieces.length; i += L.batch)
+        await held((session) =>
+            copyPieces().bulkWrite(
+                pieces.slice(i, i + L.batch).map((piece): mongo.AnyBulkWriteOperation<CopyPieceDoc> => ({ replaceOne: { filter: { _id: piece._id }, replacement: piece, upsert: true } })),
+                { session },
+            ),
+        )
 }

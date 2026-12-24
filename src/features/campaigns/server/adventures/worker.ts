@@ -106,15 +106,23 @@ async function clean(copy: CopyDoc) {
             async (signal) => {
                 let pending = 0
                 if (copy.state !== "ready") {
-                    // Uma parada no meio da limpeza não pode deixar a cópia retomar com arquivos que já não existem.
-                    await copyPieces().updateMany({ copyId, type: "file" }, { $set: { done: false } as object })
-                    if (copy.state === "failed" && !(await copies().updateOne(mine, { $set: { stage: "read" } })).matchedCount) throw new LostLease()
-                    const files = (await copyPieces().find({ copyId, type: "file" }).toArray()).flatMap((row) => (row.type === "file" ? [row.to] : []))
+                    // Antes de apagar, a cópia deixa de contar com estes arquivos: retomada, ela os copia para outras chaves. O armazenamento não
+                    // entra na transação, e uma exclusão que chegasse atrasada apagaria o que já foi publicado.
+                    const files = await mongoose.connection.transaction(async (session) => {
+                        await hold(session)
+                        await copies().updateOne(mine, { $inc: { fileRound: 1 }, ...(copy.state === "failed" ? { $set: { stage: "read" as const } } : {}) }, { session })
+                        await copyPieces().updateMany({ copyId, type: "file" }, { $set: { done: false, dropped: true } as object }, { session })
+                        return (await copyPieces().find({ copyId, type: "file" }, { session }).toArray()).flatMap((row) => (row.type === "file" ? [row.to] : []))
+                    })
                     pending = await dropFiles(files)
                     const versions: string[] = []
                     let batch: { collection: string; id: unknown }[] = []
                     const flush = async () => {
-                        for (const name of new Set(batch.map((row) => row.collection))) await mongoose.connection.collection(name).deleteMany({ campaignId: targetId, _id: { $in: batch.filter((row) => row.collection === name).map((row) => row.id as never) } })
+                        if (!batch.length) return
+                        await mongoose.connection.transaction(async (session) => {
+                            await hold(session)
+                            for (const name of new Set(batch.map((row) => row.collection))) await mongoose.connection.collection(name).deleteMany({ campaignId: targetId, _id: { $in: batch.filter((row) => row.collection === name).map((row) => row.id as never) } }, { session })
+                        })
                         batch = []
                     }
                     for await (const piece of copyPieces().find({ copyId, type: "doc" }, { projection: { type: 1, collection: 1, "doc._id": 1 } })) {
@@ -138,8 +146,11 @@ async function clean(copy: CopyDoc) {
                 // O armazenamento falhou em apagar algo: a lista fica para a próxima passada.
                 const attempts = copy.attempts + 1
                 if (pending && attempts < L.attempts * 2) return void (await copies().updateOne(mine, { $set: { attempts, next: Date.now() + backoff(attempts) } }))
-                await copyPieces().deleteMany({ copyId })
-                await copies().updateOne(mine, { $set: { dirty: false }, $unset: { plan: 1, joined: 1, reused: 1, cover: 1 } })
+                await mongoose.connection.transaction(async (session) => {
+                    await hold(session)
+                    await copyPieces().deleteMany({ copyId }, { session })
+                    await copies().updateOne(mine, { $set: { dirty: false }, $unset: { plan: 1, joined: 1, reused: 1, cover: 1 } }, { session })
+                })
             },
         )
     } catch (error) {

@@ -35,6 +35,8 @@ export type CopyDoc = {
     plan?: { content: PlanContent; pacing: unknown; houseRules: string; origins: PlanOrigin[]; fills: PlanFill[]; impossible?: string[] }
     /** Capa da campanha nova. */
     cover?: { key: string; url: string } | null
+    /** Sobe quando a cópia manda apagar arquivos: o que for copiado depois ganha outra chave, e uma exclusão atrasada não o alcança. */
+    fileRound?: number
     /** Tokens que ficaram de fora porque a posição de antes do jogo se perdeu. */
     lost?: number
     /** Terminou, e ainda há o que apagar: o que ela separou e, se não concluiu, o que já tinha gravado. */
@@ -63,7 +65,7 @@ export type CopyPieceDoc = {
 } & (
     /** `from`: o id na origem. `identity`: o do item na primeira campanha em que existiu. */
     | { type: "doc"; collection: CopiedCollection; doc: Record<string, unknown>; from: string; identity: string | null }
-    | { type: "file"; from: string; to: string; done: boolean }
+    | { type: "file"; from: string; to: string; done: boolean; /** Entregue à limpeza: esta chave não volta a ser usada. */ dropped?: true }
 )
 
 /** De onde veio cada item da campanha. Atravessa a aventura: trazer outro capítulo depois reaproveita quem já veio. */

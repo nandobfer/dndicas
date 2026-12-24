@@ -27,6 +27,7 @@ import { filesStage, heavyStage } from "@/features/campaigns/server/adventures/f
 import { finishStage } from "@/features/campaigns/server/adventures/finish"
 import { readStage } from "@/features/campaigns/server/adventures/prepare"
 import { getCampaignDetail, listMyCampaigns } from "@/features/campaigns/server/dto"
+import { removeFiles } from "@/features/campaigns/server/materials/files"
 import { LostLease } from "@/features/campaigns/server/structure/job"
 import { sceneTokens } from "@/features/campaigns/server/token-scenes"
 import { add, all, any, P, plan } from "../plan/build"
@@ -557,13 +558,13 @@ describe("interrupção e retomada", () => {
 
     describe("quem perdeu a posse volta no meio de uma exclusão, depois de outro concluir", () => {
         /** Suspende a primeira exclusão nesta coleção. O servidor desfaz sozinho a transação que ficou parada. */
-        const suspend = (name: string, method: "deleteMany" | "deleteOne" = "deleteMany") => {
+        const suspend = (name: string, method: "deleteMany" | "deleteOne" | "bulkWrite" = "deleteMany") => {
             const rows = mongoose.connection.collection(name)
-            const real = rows[method].bind(rows)
+            const real = rows[method].bind(rows) as (what: unknown, options?: object) => Promise<never>
             let wake = () => {}
             const gate = new Promise<void>((done) => (wake = done))
             const stopped = new Promise<void>((reached) => {
-                vi.spyOn(rows, method).mockImplementationOnce(async (filter, options) => {
+                vi.spyOn(rows, method as "deleteMany").mockImplementationOnce(async (filter, options) => {
                     if (options?.session) await mongoose.connection.db!.admin().command({ killSessions: [options.session.id] })
                     reached()
                     await gate
@@ -642,6 +643,116 @@ describe("interrupção e retomada", () => {
             expect((await planOf(target.id)).nodes.map((node) => node.title)).toContain("Salão reformado")
             expect(await kept(target.id)).toEqual(before)
             expect(await status(id)).toMatchObject({ state: "ready" })
+        })
+
+        it("ao limpar uma campanha nova, o registro do Diário que o mestre já editou fica", async () => {
+            const { id, target } = await ask(request(campaign("Mesa nova")))
+            await fail(id)
+            const { stopped, wake } = suspend("campaign_journal_entries")
+            const late = settle()
+            await stopped
+            await retried(id)
+            const [entry] = await entriesOf(target.id)
+            await JournalEntries.updateOne({ _id: entry!._id }, { $set: { "draft.title": "Nome novo" } })
+            const before = await kept(target.id)
+            wake()
+            await late
+            expect((await entriesOf(target.id)).map((row) => row.draft.title)).toContain("Nome novo")
+            expect(await kept(target.id)).toEqual(before)
+        })
+
+        it.each([
+            ["o plano", "campaign_plans", "deleteOne"],
+            ["o Diário", "campaign_journal_entries", "bulkWrite"],
+        ] as const)("ao concluir uma campanha nova que outra passada já concluiu, %s que o mestre editou fica", async (_what, name, method) => {
+            const { id, target } = await ask(request(campaign("Mesa nova")))
+            const first = { copy: await take(id, "antiga"), signal: new AbortController().signal }
+            for (const stage of [readStage, filesStage, heavyStage]) await stage(first)
+            const { stopped, wake } = suspend(name, method)
+            const late = expect(finishStage(first)).rejects.toBeInstanceOf(LostLease)
+            await stopped
+            await copies().updateOne({ _id: id }, { $set: { until: 0 } })
+            await settle()
+            expect(await status(id)).toMatchObject({ state: "ready" })
+            await CampaignPlans.updateOne({ campaignId: target.id, "nodes.title": "Salão" }, { $set: { "nodes.$.title": "Salão reformado" }, $inc: { revision: 1 } })
+            await JournalEntries.updateMany({ campaignId: target.id }, { $set: { "draft.title": "Nome novo" } })
+            const before = await kept(target.id)
+            wake()
+            await late
+            expect((await planOf(target.id)).nodes.map((node) => node.title)).toContain("Salão reformado")
+            expect(await kept(target.id)).toEqual(before)
+        })
+
+        describe("com uma exclusão de arquivo que só chega depois ao armazenamento", () => {
+            const bucket = new Set<string>()
+            beforeEach(() => {
+                bucket.clear()
+                storage.copyFile.mockImplementation((async (_from: string, to: string) => void bucket.add(to)) as never)
+                storage.deleteFile.mockImplementation((async (key: string) => void bucket.delete(key)) as never)
+            })
+            /** As próximas exclusões param antes de chegar ao armazenamento. */
+            const hang = (times: number) => {
+                let wake = () => {}
+                const gate = new Promise<void>((done) => (wake = done))
+                const keys: string[] = []
+                for (let i = 0; i < times; i++)
+                    storage.deleteFile.mockImplementationOnce((async (key: string) => {
+                        keys.push(key)
+                        await gate
+                        bucket.delete(key)
+                    }) as never)
+                return { keys, wake: () => wake() }
+            }
+            const published = async (campaignId: string) => {
+                const assets = await MapAssets.find({ campaignId }).lean()
+                const books = await versions().find({ campaignId }).toArray()
+                const cover = (await CampaignModel.findById(campaignId).lean())!.coverKey
+                return [...assets.flatMap((row) => [row.storageKey, row.thumbnailKey]), ...books.map((row) => row.key), ...(cover ? [cover] : [])]
+            }
+
+            it("ao limpar uma cópia que o mestre retomou, os arquivos publicados ficam", async () => {
+                await CampaignModel.updateOne({ _id: world.id }, { $set: { coverKey: `campaigns/${world.id}/capa`, coverUrl: "/capa" } })
+                const { id, target } = await ask(request(adventure()))
+                await fail(id)
+                const { keys, wake } = hang(4)
+                const late = settle()
+                await vi.waitFor(() => expect(keys).toHaveLength(4))
+                await retried(id)
+                const now = await published(target.id)
+                expect(now).toHaveLength(4)
+                wake()
+                await late
+                expect([...bucket].sort()).toEqual([...now].sort())
+                expect((await CampaignModel.findById(target.id).lean())!.coverUrl).toContain(now.at(-1)!.split("/").at(-1))
+                // Excluído depois, o material leva o arquivo dele, na chave que ficou.
+                const book = (await versions().findOne({ campaignId: target.id }))!
+                await removeFiles(book)
+                expect(bucket.has(book.key)).toBe(false)
+            })
+
+            it("ao separar de novo, o arquivo que saiu e voltou para a cópia fica", async () => {
+                const { id, target } = await ask(request(adventure()))
+                CRASHES.finish(id)
+                await settle()
+                const pieces = await copyPieces().find({ copyId: id, type: "file" }).toArray()
+                const saved = (await versions().findOne({ campaignId: world.id }))!
+                await versions().deleteOne({ _id: saved._id })
+                await copies().updateOne({ _id: id }, { $set: { stage: "read" } })
+                const { keys, wake } = hang(1)
+                const late = expect(readStage({ copy: await take(id, "antiga"), signal: new AbortController().signal })).rejects.toBeInstanceOf(LostLease)
+                await vi.waitFor(() => expect(keys).toHaveLength(1))
+                await versions().insertOne(saved)
+                await copies().updateOne({ _id: id }, { $set: { until: 0 } })
+                storage.copyFile.mockClear()
+                await settle()
+                expect(await status(id)).toMatchObject({ state: "ready" })
+                const now = await published(target.id)
+                expect(now).toHaveLength(pieces.length)
+                expect(storage.copyFile).toHaveBeenCalledTimes(1)
+                wake()
+                await late
+                expect([...bucket].sort()).toEqual([...now].sort())
+            })
         })
     })
 

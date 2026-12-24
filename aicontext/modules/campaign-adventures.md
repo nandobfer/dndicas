@@ -89,7 +89,15 @@ a primeira cena. Se falta uma troca no histórico, o token fica de fora com avis
    Também volta se foi separada por uma versão anterior do servidor, sem `plan.impossible`; os arquivos que já chegaram são aproveitados.
    Separar de novo apaga do destino as páginas e as marcas da separação anterior; as dos materiais que continuam são gravadas outra vez.
    Cada versão sai numa transação que também grava a posse (`dropReading`): quem a perdeu não apaga o que a retomada gravou com os mesmos ids.
-   Na limpeza de uma campanha nova, o plano e as marcas de origem saem do mesmo jeito.
+   Na limpeza de uma campanha nova, cada lote de documentos, o plano e as marcas de origem saem do mesmo jeito.
+
+**A posse no banco vale para toda gravação que outra passada possa repetir.** O sinal em memória (`alive`) não basta: quem ficou parado volta
+depois de outro concluir e de o mestre editar. Ao concluir uma campanha nova, cada lote grava a posse na mesma transação, e o plano entra na que
+publica a campanha. A lista de `campaign_copy_docs` também só muda assim.
+
+**Arquivos não entram na transação**, então uma chave mandada apagar nunca é reutilizada. Antes de apagar, a transação da posse marca os
+arquivos (`dropped`) e sobe `fileRound`, que entra no nome das chaves seguintes (`-r<n>`). Os que não foram marcados mantêm a chave e não são
+copiados outra vez. Por isso, use sempre a chave gravada no documento, nunca uma montada a partir do id.
 
 - Dono da origem **e** do destino, conferido ao abrir, em cada etapa e na conclusão.
 - `X-Operation` é única por pessoa: repetir o pedido devolve a mesma cópia.

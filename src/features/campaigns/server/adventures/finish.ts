@@ -60,27 +60,27 @@ async function finishNew(job: CopyJob) {
     const { target } = request
     const cursor = copyPieces().find({ copyId: copy._id, type: "doc" }).sort({ order: 1 })
     let batch: DocPiece[] = []
-    const flush = async () => {
-        alive(job)
-        await write(batch)
-        await recordOrigins(originsOf(copy, batch))
+    /** Cada lote entra com a posse: depois de outra passada concluir, o mestre já pode ter mudado o que está aqui. */
+    const flush = async (more: CopyOriginDoc[] = []) => {
+        const progress = { ...copy.progress, done: Math.min(copy.progress.total, copy.progress.done + batch.length) }
+        await mongoose.connection.transaction(async (session) => {
+            await write(batch, session)
+            await recordOrigins([...originsOf(copy, batch), ...more], session)
+            await commit(job, { progress }, session)
+        })
+        copy.progress = progress
         batch = []
     }
     for await (const piece of cursor) {
         if (piece.type === "doc") batch.push(piece)
-        if (batch.length < L.batch) continue
-        const { length } = batch
-        await flush()
-        await commit(job, { progress: { ...copy.progress, done: Math.min(copy.progress.total, copy.progress.done + length) } })
+        if (batch.length >= L.batch) await flush()
     }
-    await flush()
-    await recordOrigins(planOrigins(copy))
-    await CampaignPlans.deleteOne({ campaignId: targetId })
-    if (plan.content.nodes.length || plan.content.story || plan.houseRules) await CampaignPlans.create([{ campaignId: targetId, ...plan.content, pacing: plan.pacing ?? undefined, houseRules: plan.houseRules, revision: 1, lastVersion: 0, originalVersion: null, lastOperation: copy._id, editedAt: new Date(), updatedBy: ownerId }])
+    await flush(planOrigins(copy))
     if (!(await mayCopy(copy))) throw new CopyError("access")
 
     const master = await readSourceMaster(sourceId)
     await mongoose.connection.transaction(async (session) => {
+        await commit(job, finished(copy), session)
         const source = await CampaignModel.findOne({ _id: sourceId, ownerId }).session(session).lean()
         if (!source || !master) throw new CopyError("access")
         // A descrição de uma campanha é lida pelo grupo dela: entre campanhas, não passa.
@@ -96,7 +96,8 @@ async function finishNew(job: CopyJob) {
             ...(target.kind === "campaign" && target.party ? { expectedParty: target.party } : {}),
         }).save({ session })
         await new MemberModel({ _id: derive(copy._id, master), campaignId: targetId, userId: ownerId, role: "owner", primaryColor: CAMPAIGN_COLORS[0] }).save({ session })
-        await commit(job, finished(copy), session)
+        await CampaignPlans.deleteOne({ campaignId: targetId }, { session })
+        if (plan.content.nodes.length || plan.content.story || plan.houseRules) await CampaignPlans.create([{ campaignId: targetId, ...plan.content, pacing: plan.pacing ?? undefined, houseRules: plan.houseRules, revision: 1, lastVersion: 0, originalVersion: null, lastOperation: copy._id, editedAt: new Date(), updatedBy: ownerId }], { session })
     })
     Object.assign(copy, finished(copy))
 }
