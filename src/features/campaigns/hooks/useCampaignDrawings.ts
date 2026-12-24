@@ -125,7 +125,7 @@ export function useCampaignDrawings(c: Campaign, sceneId: string, publication: n
         },
         onError: (e) => {
             if (isAxiosError(e) && e.response?.status === 409)
-                return void toast.error("O desenho ou a publicação mudou. Revise a mesa antes de continuar.")
+                return void toast.error("O desenho ou a cena da mesa mudou. Revise a mesa antes de continuar.")
             toast.error(apiErrorMessage(e, "Não foi possível salvar o desenho. Confira a mesa e tente novamente."))
         },
         onSettled: async (_, error) => {

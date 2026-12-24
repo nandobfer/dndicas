@@ -23,8 +23,8 @@ const uuid = z.uuid()
 const objectId = z.string().regex(/^[a-f0-9]{24}$/i).toLowerCase()
 const partySchema = z.strictObject({ party: expectedPartySchema.nullable() })
 
-export const adventureRoute = withRoute(async ({ req, params }) => {
-    const path = (params as { path?: string[] }).path ?? []
+export const adventureRoute = withRoute<{ path?: string[] }>(async ({ req, params }) => {
+    const path = params.path ?? []
     const account = await requirePermissionActor(CAMPAIGNS_PLAY_PERMISSION)
     // Simulação de outro usuário nunca abre a preparação de alguém.
     if (account.realUserId && account.realUserId !== account.id) throw missing()

@@ -59,7 +59,7 @@ jogo: o elenco guarda quem ela cita (`played`, em `campaign-cast.md`), inclusive
 Iniciar e chamar reforço são **uma transação só** (`start.ts`):
 
 - `operation` identifica o pedido. Repetir, em sequência ou em paralelo, devolve a resposta guardada em `runs`, sem duplicar nada.
-- A cena precisa estar na mesa. Iniciar não publica cena nem troca a cena ativa.
+- A cena precisa estar na mesa. Iniciar não troca a cena ativa.
 - Token que já está na mesa fica onde está. O que existe só na preparação da cena é publicado com o mesmo id. O resto é criado.
 - `arrivalOf` (`load.ts`) calcula quem entra, onde e com que problemas, **já com os lugares automáticos**. A tela mostra e a transação
   grava exatamente isso: não calcule posição em outro ponto.
@@ -78,8 +78,8 @@ Iniciar e chamar reforço são **uma transação só** (`start.ts`):
 
 - Posições, reforços, áreas, notas e dificuldade nunca vão para token, cena, combate ou evento. O reforço não existe na mesa antes de
   ser chamado, nem como oculto.
-- **Publicar a cena não mostra quem está reservado** (`reserved.ts`): fichas de um encontro desta cena que ainda não foram para a mesa
-  continuam na preparação, mesmo que "Levar à cena" as tenha criado visíveis. Vale para publicar, duplicar e para a prévia como jogador.
+- **Ativar a cena não mostra quem está reservado** (`reserved.ts`): fichas de um encontro desta cena que ainda não foram para a mesa
+  continuam na preparação, mesmo que "Levar à cena" as tenha criado visíveis. Vale para ativar, aplicar alterações guardadas, duplicar e para a prévia como jogador.
   **Não depende de plano gravado**: sem documento em `campaign_encounters`, ou com a cena ainda vazia nele, vale a cena da mesa ligada à
   cena do roteiro, no roteiro de agora e na versão em jogo (`linkedHere`), a mesma que `loadEncounter` propõe.
   **Os participantes são os do texto de agora**: editar o bloco não mexe em `campaign_cast_members`, então a reserva calcula o Elenco na

@@ -245,7 +245,7 @@ export function CheckStep({ campaign, place, dto, editable, actions, go }: StepP
     const { run, linked } = place
     const [typed, setTyped] = useState<string | null>(null)
     /** A pergunta de troca, com o pedido que a originou: a resposta vale só para a cena que ela cita. */
-    const [replacing, setReplacing] = useState<{ message: string; revision: number; input: LinkInput } | null>(null)
+    const [replacing, setReplacing] = useState<{ message: string; revision: number; input: LinkInput; exposing: boolean } | null>(null)
     if (run?.kind === "none") return <EmptyState card size="sm" title="Este lugar não precisa de mapa nem imagem" />
     const name = typed ?? place.title.slice(0, 120)
     const attached = attachedOf(place)
@@ -258,7 +258,7 @@ export function CheckStep({ campaign, place, dto, editable, actions, go }: StepP
             ? [{ text: "Escolha de novo a imagem do mapa", tab: "image" }]
             : [...(exposureOf(run) ? [] : [{ text: "Confira o que os jogadores podem ver", tab: "review" as const }]), ...(map && !run.image.map?.calibrated ? [{ text: "Calibre a grade", tab: "map" as const }] : [])]
     const link = (revision: number, input: LinkInput) =>
-        void actions.link(place.id, revision, input).then((answer) => setReplacing(!answer.ok && answer.code === "SCENE_LINKED" ? { message: answer.message, revision, input } : null))
+        void actions.link(place.id, revision, input).then((answer) => setReplacing(!answer.ok && (answer.code === "SCENE_LINKED" || answer.code === "MASTER_ONLY") ? { message: answer.message, revision, input, exposing: answer.code === "MASTER_ONLY" } : null))
     return (
         <section aria-label="Conferir e ligar" className="space-y-4">
             {run && pending.length > 0 && (
@@ -280,13 +280,13 @@ export function CheckStep({ campaign, place, dto, editable, actions, go }: StepP
                             <Input id="place-scene" maxLength={120} value={name} disabled={!editable} onChange={(event) => setTyped(event.target.value)} />
                         </div>
                     )}
-                    <Button disabled={!editable || !name.trim()} onClick={() => link(run.revision, { name: name.trim(), replace: false, seen: { sceneId: place.sceneId, planRevision: dto.planRevision } })}>
+                    <Button disabled={!editable || !name.trim()} onClick={() => link(run.revision, { name: name.trim(), replace: false, confirmed: false, seen: { sceneId: place.sceneId, planRevision: dto.planRevision } })}>
                         <Link2 aria-hidden /> {map ? "Criar cena e ligar ao roteiro" : "Ligar imagem ao roteiro"}
                     </Button>
-                    <p className="w-full text-xs text-white/60">Fica tudo em preparação: os jogadores não veem nada, e o mapa ativo da mesa não muda.</p>
+                    <p className="w-full text-xs text-white/60">Uma cena nova fica em preparação, e o mapa da mesa não muda. Se a cena ligada já está na mesa, o grupo passa a ver a imagem corrigida.</p>
                 </div>
             )}
-            {attached && <p className="text-emerald-200">{map ? "Cena ligada ao roteiro. Publicar continua sendo uma ação sua, em Cenas ou no Escudo." : "Imagem ligada ao roteiro. Mostrar aos jogadores continua sendo uma ação sua, na Biblioteca ou no Escudo."}</p>}
+            {attached && <p className="text-emerald-200">{map ? "Cena ligada ao roteiro. Ativar continua sendo uma ação sua, em Cenas ou no Escudo." : "Imagem ligada ao roteiro. Mostrar aos jogadores continua sendo uma ação sua, na Biblioteca ou no Escudo."}</p>}
             {run?.image.asset && needsImage(run.kind!) && (
                 // eslint-disable-next-line @next/next/no-img-element -- arquivo privado, pela rota autenticada
                 <img src={run.image.asset.image} alt={`Ambientação: ${run.image.asset.name}`} className="mx-auto max-h-[40dvh] max-w-full rounded-xl object-contain" />
@@ -299,7 +299,7 @@ export function CheckStep({ campaign, place, dto, editable, actions, go }: StepP
             ) : (
                 !run && <EmptyState card size="sm" title="Nada para conferir ainda" description="Escolha a imagem deste lugar primeiro." action={{ label: "Ir para Origem", variant: "outline", onClick: () => go("origin") }} />
             )}
-            <ConfirmDialog open={replacing !== null} onOpenChange={(open) => !open && setReplacing(null)} title="Trocar a cena ligada?" description={replacing?.message} confirmLabel="Criar outra e trocar" pending={actions.busy} onConfirm={() => replacing && link(replacing.revision, { ...replacing.input, replace: true })} />
+            <ConfirmDialog open={replacing !== null} onOpenChange={(open) => !open && setReplacing(null)} title={replacing?.exposing ? "Mostrar este mapa aos jogadores?" : "Trocar a cena ligada?"} description={replacing?.message} confirmLabel={replacing?.exposing ? "Mostrar aos jogadores" : "Criar outra e trocar"} pending={actions.busy} onConfirm={() => replacing && link(replacing.revision, { ...replacing.input, ...(replacing.exposing ? { confirmed: true } : { replace: true }) })} />
         </section>
     )
 }

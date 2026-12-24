@@ -1,22 +1,23 @@
 import { useEffect, useRef } from "react"
 import { skipToken, useMutation, useQuery, useQueryClient } from "@tanstack/react-query"
 import { api } from "@/lib/api"
-import { trackCampaignAction } from "@/lib/observability/umami"
 import type { Campaign } from "../types"
-import type { Library, Scene, SceneInput } from "../scenes/schema"
+import type { BrokenScene, Library, Scene, SceneInput } from "../scenes/schema"
 import { useCampaignResource, denied } from "./useCampaignTable"
 import { preparationOverviewKey } from "./useCampaignWorld"
 
 export type Command = {
     operation: string
-    scene?: Scene
+    scene?: Pick<Scene | BrokenScene, "id" | "revision">
     input?: SceneInput
+    /** Versão da mesa que a tela mostrava. Obrigatória para o que chega à mesa. */
     version?: number
     /** O mestre confirmou que os jogadores podem ver um mapa “Só mestre”. */
     confirmed?: boolean
     /** O que a tela mostrou ao pedir a confirmação (`publicationOf`): o servidor recusa se algo mudou. */
     publication?: string
-    action: "create" | "edit" | "duplicate" | "activate" | "delete"
+    /** `apply` e `discard-pending`: o que ficou guardado numa cena que está na mesa. Ativar é com `useActivateScene`. */
+    action: "create" | "edit" | "duplicate" | "apply" | "discard-pending" | "delete"
 }
 export function useCampaignScenes(campaign: Campaign, paused: boolean, { active = true }: { active?: boolean } = {}) {
     const list = useCampaignResource<Library>(campaign, "scenes", { active }),
@@ -51,7 +52,7 @@ export function useCampaignScenes(campaign: Campaign, paused: boolean, { active 
                     url:
                         `/campaigns/${campaign.id}/scenes` +
                         (scene ? `/${scene.id}` : "") +
-                        (["duplicate", "activate"].includes(action) ? `/${action}` : ""),
+                        (["duplicate", "apply", "discard-pending"].includes(action) ? `/${action}` : ""),
                     data: input,
                     signal: abort.signal,
                     headers: { "X-Operation": operation, "If-Match": scene?.revision, "X-Table-Version": version, ...(publication ? { "X-Publication": publication } : {}), ...(confirmed ? { "X-Confirm-Exposure": "true" } : {}) },
@@ -60,15 +61,12 @@ export function useCampaignScenes(campaign: Campaign, paused: boolean, { active 
                 controller.current = null
             }
         },
-        onSuccess: (_, cmd) => {
-            if (cmd.action === "activate") trackCampaignAction("cena_publicada")
-        },
         onSettled: (_, e, cmd) => {
             const key = ["campaigns", campaign.me.userId, campaign.id]
             if (denied(e)) void client.invalidateQueries({ queryKey: key, exact: true })
             void client.invalidateQueries({ queryKey: [...key, "scenes"] })
             void client.invalidateQueries({ queryKey: preparationOverviewKey(campaign.me.userId, campaign.id) })
-            if (cmd.action === "activate" || cmd.action === "delete") void client.invalidateQueries({ queryKey: [...key, "table"] })
+            if (cmd.version !== undefined && cmd.action !== "duplicate") for (const part of ["table", "tokens"]) void client.invalidateQueries({ queryKey: [...key, part] })
         },
     })
     return { list, requiredRevision, requireRevision, isCurrent, locked: locked || mutation.isPending, busy: mutation.isPending, save: mutation.mutateAsync }

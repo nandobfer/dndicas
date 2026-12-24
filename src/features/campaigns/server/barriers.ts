@@ -6,9 +6,7 @@ import { withRoute } from "@/lib/api/route"
 import { ok } from "@/lib/api/responses"
 import { recordAudit } from "@/lib/db"
 import { draftCommand, type DiscardSummary, type Graph } from "../barriers/schema"
-import { fingerprint } from "../battlemaps/alignment"
-import { portals } from "../battlemaps/reconciliation"
-import { wallsOf } from "../barriers/geometry"
+import { graphDifference } from "../barriers/difference"
 import { Maps, MapVersions } from "../models/maps"
 import type { BarrierRow } from "../models/barriers"
 import { CampaignModel } from "../models"
@@ -18,7 +16,10 @@ import { TableOps, Changes, type Scope, type BarrierChange } from "../models/tab
 import { changed, checked, loadBarriers, mergeGraph, projectBarriers } from "./barrier-scenes"
 import { missing, requireActiveCampaign, requireCampaignMember, requireCampaignOwner } from "./access"
 import { invalid } from "./preparation"
-import { advance, requireFloor, sequenceOf, wantedScene } from "./floors/access"
+import { advance, floorAt, requireFloor, sequenceOf, wantedScene, type Floor } from "./floors/access"
+import { sceneOnTable, writeLiveBarrier } from "./scene-table"
+import { announceScene } from "./scene-notice"
+import { liveSceneMeter } from "./attempt-meter"
 import { privateHeaders } from "./table"
 import { notifyScenes } from "./table-realtime"
 import { tableStack, retire } from "./table-history"
@@ -26,13 +27,19 @@ import { objectId } from "../scenes/schema"
 import { readVision, knownDoor } from "./vision-projection"
 import { DomainError } from "@/lib/api/route"
 import { mergeSaved, missingFrom, savedGeometry } from "./battlemaps/geometry"
-import { revertedSettings } from "../barriers/discard"
 import { requirePlayable } from "./adventures/playable"
 
-export async function readProjection(who: Scope, owner: boolean, session: ClientSession) {
+/** `entry`: a preparação de uma cena que está na mesa mostra o que está em jogo, e não um rascunho ou outro mapa guardado (DND-159). */
+export async function readProjection(who: Scope, owner: boolean, session: ClientSession, entry?: Pick<Floor, "mapVersionId">) {
     const row = await loadBarriers({ campaignId: who.campaignId, sceneId: who.sceneId }, session)
     if (who.version !== -1)
         return { ...projectBarriers(row.live, row.stamp, owner), ...(owner && row.draft ? { pending: true } : {}) }
+    if (entry)
+        return {
+            ...projectBarriers(row.live, row.stamp, true),
+            ...(row.draft ? { pending: true } : {}),
+            ...((await battlemapAvailable(who, row.live, session, entry.mapVersionId)) ? { battlemap: true } : {}),
+        }
     const top = await tableStack(who, session)
     let conflict = false
     if (row.draft)
@@ -55,9 +62,6 @@ export async function readProjection(who: Scope, owner: boolean, session: Client
 async function discardSummary(who: Scope, row: BarrierRow, session: ClientSession): Promise<DiscardSummary> {
     const draft = row.draft!,
         live = row.live
-    const walls = (g: Graph) => new Set([...wallsOf(g).values()].map(fingerprint)),
-        doors = (g: Graph) => new Set(portals(g).map((o) => `${fingerprint(o)}|${o.open}|${o.locked}|${o.secret}`))
-    const differ = (a: Set<string>, b: Set<string>) => [...a].filter((k) => !b.has(k)).length + [...b].filter((k) => !a.has(k)).length
     const history = await TableOps.countDocuments({
         campaignId: who.campaignId,
         sceneId: who.sceneId,
@@ -76,10 +80,10 @@ async function discardSummary(who: Scope, row: BarrierRow, session: ClientSessio
         }
         map = { from: await label(scene?.mapId, scene?.mapVersionId), to: await label(row.baseMap.mapId, row.baseMap.mapVersionId) }
     }
-    const settings = revertedSettings(draft, live)
+    const { walls, doors, settings } = graphDifference(draft, live)
     return {
-        walls: differ(walls(draft), walls(live)),
-        doors: differ(doors(draft), doors(live)),
+        walls,
+        doors,
         published: { walls: live.walls.length, doors: live.doors.length },
         history,
         ...(map ? { map } : {}),
@@ -87,12 +91,24 @@ async function discardSummary(who: Scope, row: BarrierRow, session: ClientSessio
     }
 }
 /** A preparação do mestre pode trazer as paredes salvas pelo battlemap para a versão do mapa da cena (DND-117). */
-async function battlemapAvailable(who: Scope, current: Graph, session: ClientSession) {
-    const scene = await Scenes.findOne({ _id: who.sceneId, campaignId: who.campaignId }).select("mapVersionId").session(session).lean(),
+async function battlemapAvailable(who: Scope, current: Graph, session: ClientSession, onTable?: string) {
+    const scene = onTable ? { mapVersionId: onTable } : await Scenes.findOne({ _id: who.sceneId, campaignId: who.campaignId }).select("mapVersionId").session(session).lean(),
         campaign = await CampaignModel.findById(who.campaignId).select("ownerId").session(session).lean()
     if (!scene?.mapVersionId || !campaign?.ownerId) return false
     const saved = await savedGeometry(who.campaignId, campaign.ownerId, scene.mapVersionId, session)
     return !!saved && missingFrom(current, saved)
+}
+/** A geometria da cena com as paredes aprovadas no battlemap para o mapa dela. */
+async function withSaved(campaignId: string, ownerId: string, mapVersionId: string, before: Graph, session: ClientSession): Promise<Graph> {
+    const saved = await savedGeometry(campaignId, ownerId, mapVersionId, session)
+    if (!saved) throw new DomainError(409, "Este mapa não tem paredes salvas pelo battlemap. Atualize a cena e tente novamente.")
+    const merged = mergeSaved(before, saved)
+    if (merged.conflicts)
+        throw new DomainError(
+            409,
+            "Há conflitos entre as paredes da cena e as do battlemap. Abra o battlemap da cena para revisar antes de aplicar.",
+        )
+    return structuredClone({ ...merged.graph, ambient: before.ambient })
 }
 export const route = withRoute<{ id: string; sceneId?: string }>(async ({ params, req }) => {
     const { id: actor, realUserId } = await requirePermissionActor("campaigns.play")
@@ -106,7 +122,8 @@ export const route = withRoute<{ id: string; sceneId?: string }>(async ({ params
     const cmd = write ? draftCommand.safeParse(await req.json().catch(() => null)).data : undefined
     const operation = z.uuid().safeParse(req.headers.get("X-Operation")).data
     if (write && (!cmd || !operation || cmd.action === "operate" || Buffer.byteLength(JSON.stringify(cmd)) > 1_000_000)) throw invalid()
-    const result = await mongoose.connection.transaction(async (session) => {
+    let live = false
+    const attempt = mongoose.connection.transaction(async (session) => {
         const { campaign, member } = await requireCampaignMember(campaignId, actor, session)
         if (draft) requireActiveCampaign(campaign.status)
         else requirePlayable(campaign)
@@ -119,7 +136,7 @@ export const route = withRoute<{ id: string; sceneId?: string }>(async ({ params
         if (!scene) throw missing()
         if (!cmd || !operation) {
             const owner = member.role === "owner" && campaign.ownerId === actor,
-                view = await readProjection(who, owner, session)
+                view = await readProjection(who, owner, session, draft ? floorAt(campaign, sceneId) : undefined)
             if (!owner) {
                 const vision = (await readVision(scope, floor!.grid, session))(who.memberId)
                 view.doors = view.doors.filter((d) => knownDoor(vision, d))
@@ -135,9 +152,19 @@ export const route = withRoute<{ id: string; sceneId?: string }>(async ({ params
             if (old.signature !== signature) throw changed()
             return { sceneRevision: old.revision, repeat: true }
         }
+        const entry = floorAt(campaign, sceneId)
+        live = !!entry
+        if (entry) {
+            // As paredes da mesa têm rota própria. Só trazer as do battlemap parte daqui, porque quem as conhece é a preparação.
+            if (cmd.action !== "battlemap" || String(campaign.table!.version) !== req.headers.get("If-Match")) throw sceneOnTable()
+            const graph = await withSaved(campaignId, campaign.ownerId, entry.mapVersionId, (await loadBarriers(scope, session)).live, session)
+            await writeLiveBarrier({ campaign, scene, who, stamp: cmd.stamp, graph, operation, signature, session })
+            return { sceneRevision: scene.revision, repeat: false }
+        }
         if (String(scene.revision) !== req.headers.get("If-Match")) throw changed()
         return writePrivateBarrier({ campaign, scene, who, cmd, signature, operation, session })
     })
+    const result = await liveSceneMeter(() => live)(attempt, (value) => "repeat" in value && !!value.repeat)
     if ("view" in result) return ok(result.view, { headers: privateHeaders })
     if (!result.repeat) {
         await recordAudit({
@@ -145,9 +172,10 @@ export const route = withRoute<{ id: string; sceneId?: string }>(async ({ params
             entidade: "BarreiraCena",
             entidadeId: params.sceneId!,
             acao: "ATUALIZAR",
-            depois: { campaignId, operation, realUserId, draft: true, action: cmd?.action, revision: result.sceneRevision },
+            depois: { campaignId, operation, realUserId, draft: !live, action: cmd?.action, revision: result.sceneRevision },
         })
         await notifyScenes(campaignId, actor)
+        if (live) await announceScene(campaignId, params.sceneId!)
     }
     return ok(result, { headers: privateHeaders })
 })
@@ -193,15 +221,7 @@ export async function writePrivateBarrier({
             const stale = [...top.rows.filter((r) => r.state === "redo"), ...top.rows.filter((r) => r.state === "undo").slice(49)]
             if (stale.length) await retire({ ...scope, operation: { $in: stale.map((r) => r.operation) } }, session)
         } else if (cmd.action === "battlemap") {
-            const saved = await savedGeometry(campaignId, campaign.ownerId, scene.mapVersionId, session)
-            if (!saved) throw new DomainError(409, "Este mapa não tem paredes salvas pelo battlemap. Atualize a cena e tente novamente.")
-            const merged = mergeSaved(before, saved)
-            if (merged.conflicts)
-                throw new DomainError(
-                    409,
-                    "Há conflitos entre as paredes da cena e as do battlemap. Abra o battlemap da cena para revisar antes de aplicar.",
-                )
-            next = structuredClone({ ...merged.graph, ambient: before.ambient })
+            next = await withSaved(campaignId, campaign.ownerId, scene.mapVersionId, before, session)
             const stale = [...top.rows.filter((r) => r.state === "redo"), ...top.rows.filter((r) => r.state === "undo").slice(49)]
             if (stale.length) await retire({ ...scope, operation: { $in: stale.map((r) => r.operation) } }, session)
         } else if (cmd.action === "undo" || cmd.action === "redo") {

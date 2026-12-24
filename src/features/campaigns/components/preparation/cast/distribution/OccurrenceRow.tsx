@@ -56,7 +56,7 @@ export function OccurrenceRow({ row, scene, place, editable, disabled, actions, 
                 <div className="flex flex-wrap items-center gap-2">
                     <span className="break-words font-semibold text-white">{row.name}</span>
                     <RarityChip color={COLORS[row.situation]}>{SITUATION_LABELS[row.situation]}</RarityChip>
-                    {token && <span className="text-xs text-white/60">{token.live ? "Publicado" : token.hidden ? "Oculto" : "Visível ao publicar"}</span>}
+                    {token && <span className="text-xs text-white/60">{token.live ? "Na mesa" : token.hidden ? "Oculto" : "Visível ao ativar"}</span>}
                 </div>
                 {place && <p className="text-xs text-white/60">{place}</p>}
                 {row.reason && <p className="text-xs text-white/75">{REASONS[row.reason]}</p>}

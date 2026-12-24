@@ -8,7 +8,8 @@ import { missing, requireCampaignOwner } from "../access"
 import { requestDistribution } from "../cast/distribution/request"
 import { discardAsset } from "../map-assets"
 import { conflict, denied, mutate, type Actor } from "../media/access"
-import { notifyScenes } from "../table-realtime"
+import { liveSceneMeter } from "../attempt-meter"
+import { announceEdit } from "../scene-notice"
 import { configuration, reserve } from "./jobs"
 import { notifyBattlemaps } from "./realtime"
 import { recover } from "./recovery"
@@ -34,7 +35,10 @@ export async function command(a: Actor, { id, cmd, revision, accessVersion, oper
             .digest("hex")
     const stage = z.enum(["plan", "image", "detect", "review"]).safeParse(cmd).data
     const config = stage && !(await Versions.exists({ ...scope, operation })) ? await configuration(stage) : null
-    const { data, repeat, cleanup } = await mutate(a, async (session) => {
+    let applied: Awaited<ReturnType<typeof applyToScene>> | undefined
+    // Só conta como atualização da mesa o battlemap aplicado a uma cena que está nela.
+    const measure = liveSceneMeter(() => cmd === "apply" && !!applied?.live)
+    const attempt = mutate(a, async (session) => {
         const campaign = await requireCampaignOwner(campaignId, owner, session)
         if (accessVersion !== campaign.accessVersion) throw denied()
         const old = await Versions.findOne({ ...scope, operation }).session(session)
@@ -92,10 +96,10 @@ export async function command(a: Actor, { id, cmd, revision, accessVersion, oper
                     await save(data, a, operation, session)
                     break
                 case "refresh-base":
-                    await refreshSceneBase(data, input, session, campaignId)
+                    await refreshSceneBase(data, input, session, a)
                     break
                 case "apply":
-                    await applyToScene(data, input, a, operation, signature, session)
+                    applied = await applyToScene(data, input, a, operation, signature, session)
                     break
                 default:
                     throw missing()
@@ -104,6 +108,7 @@ export async function command(a: Actor, { id, cmd, revision, accessVersion, oper
         await new Versions({ ...scope, id: data.id, operation, signature, revision: data.revision, data }).save({ session })
         return { data, repeat: false, cleanup }
     })
+    const { data, repeat, cleanup } = await measure(attempt, (value) => value.repeat)
     if (cleanup) await discardAsset(cleanup)
     if (data.job) await recover(a, data.job)
     if (!repeat) {
@@ -121,7 +126,7 @@ export async function command(a: Actor, { id, cmd, revision, accessVersion, oper
                 ...(cmd === "approve" && data.current.approval ? { approval: data.current.approval } : {}),
             },
         })
-        if (cmd === "apply") await notifyScenes(campaignId, owner)
+        if (applied) await announceEdit(campaignId, owner, applied.sceneId, applied)
         if (cmd === "apply") await requestDistribution(campaignId, owner)
     }
     return data

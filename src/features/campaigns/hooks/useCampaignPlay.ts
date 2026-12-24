@@ -72,7 +72,8 @@ const store = {
     },
 }
 
-const hold = async (client: QueryClient, key: readonly unknown[], id: string, answer: PlayStateDto) => {
+/** Guarda a resposta de um comando na partida aberta. */
+export const holdPlay = async (client: QueryClient, key: readonly unknown[], id: string, answer: PlayStateDto) => {
     // Uma leitura feita antes do comando não pode chegar depois e trazer o estado velho: é cancelada e refeita.
     const queryKey = [...key, `play:${id}`]
     const reading = client.isFetching({ queryKey }) > 0
@@ -114,7 +115,7 @@ export function usePlayQueue(campaignId: string) {
         const { method, path, data, revision } = requestOf(item.command)
         api.request<ApiResponse<PlayStateDto>>({ method, url: `${pathOf(campaignId)}/${item.playId}${path}`, data, headers: { "X-Operation": item.operation, ...(revision === undefined ? {} : { "If-Match": String(revision) }) } })
             .then(async (response) => {
-                await hold(client, key, item.playId, unwrapApi(response.data))
+                await holdPlay(client, key, item.playId, unwrapApi(response.data))
                 if (!alive) return
                 wait(false)
                 update((now) => settle(now, item.operation))

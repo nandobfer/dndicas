@@ -374,7 +374,9 @@ async function main() {
         const map = await command("/maps", png),
             v = await command("/maps/" + map.id, { grid: map.grid }, 1, 0, "PATCH")
         const a = await command("/scenes", { name: "Entrada", mapId: map.id, mapVersionId: v.versionId })
-        await command("/scenes/" + a.id + "/activate", {})
+        // Os ensaios com sala preparam a Entrada antes de ativá-la, e o servidor só aceita preparação em cena fora da mesa (DND-159).
+        const opening = (live && !battlemaps) || tokens ? await command("/scenes", { name: "Antessala", mapId: map.id, mapVersionId: v.versionId }) : a
+        await command("/scenes/" + opening.id + "/activate", {})
         if (live)
             try {
                 return await live.run({ pages, route, base, out, command, scene: a.id, mapId:map.id,mapVersionId:v.versionId })
@@ -444,7 +446,6 @@ async function main() {
         assert.equal(await master.getByLabel("Nome da cena").inputValue(), "Cripta")
         await Promise.all(pages.map((page, i) => shot(page, "preparo-" + i)))
         await button("Salvar preparação")
-        await button("Ativar cena")
         const start = Date.now()
         await button("Ativar cena")
         await Promise.all(pages.map((page) => page.getByRole("heading", { name: "Na mesa: Cripta", exact: true }).waitFor()))

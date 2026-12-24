@@ -173,7 +173,7 @@ export function FogTools({ host, open, show, mode, available, ...props }: Props)
                 )}
             {usable && confirm && (
                 <ResetExplorationDialog
-                    scene={props.map.name ?? "Cena publicada"}
+                    scene={props.map.name ?? "Cena da mesa"}
                     target={scopes.find((s) => s.id === scope)?.name ?? ""}
                     close={() => ask(false)}
                     confirm={() => void reset(scope)}

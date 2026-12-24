@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from "react"
 import { useQuery, useQueryClient, useMutation } from "@tanstack/react-query"
 import { isAxiosError } from "axios"
-import { api, apiErrorMessage, unwrapApi } from "@/lib/api"
+import { api, apiErrorCode, apiErrorMessage, unwrapApi } from "@/lib/api"
 import type { ApiResponse } from "@/lib/types/api"
 import { randomId } from "@/lib/random-id"
 import type { Campaign } from "../types"
@@ -12,7 +12,7 @@ export type Summary = { _id: string; name: string; versionId?: string; job?: str
 const denied = (e: unknown) => isAxiosError(e) && [401, 403, 404].includes(e.response?.status ?? 0)
 type Write = { cmd: string; input?: unknown; draft?: Draft }
 /** Retorno por chamada: o diálogo fecha no sucesso e mostra o erro sem perder o trabalho (DND-115). */
-export type RunOptions = { onSuccess?: (d: Draft) => void; onError?: (message: string) => void }
+export type RunOptions = { onSuccess?: (d: Draft) => void; onError?: (message: string, code?: string) => void }
 const failure = (e: unknown) => apiErrorMessage(e, "Falha ao salvar. Repita a operação.")
 export function useCampaignBattlemaps(c: Campaign, start?: string) {
     const client = useQueryClient(),
@@ -91,7 +91,7 @@ export function useCampaignBattlemaps(c: Campaign, start?: string) {
         },
     })
     const call = (vars: Write, o?: RunOptions) =>
-        action.mutate(vars, { onSuccess: (d) => o?.onSuccess?.(d), onError: (e) => o?.onError?.(failure(e)) })
+        action.mutate(vars, { onSuccess: (d) => o?.onSuccess?.(d), onError: (e) => o?.onError?.(failure(e), apiErrorCode(e) ?? undefined) })
     const forbidden = lost || [draft, list, capacity, scenes, barriers].some((q) => denied(q.error))
     useEffect(() => {
         if (!forbidden) return

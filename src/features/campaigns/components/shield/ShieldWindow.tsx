@@ -9,6 +9,7 @@ import { Skeleton } from "@/core/ui/skeleton"
 import { apiErrorMessage } from "@/lib/api"
 import { randomId } from "@/lib/random-id"
 import { useCampaignJournalSummary } from "../../hooks/useCampaignJournal"
+import { useActivationHeld } from "../../hooks/useActivateScene"
 import { usePlay, usePlayActions, usePlays, usePlayScript, type PlayQueueControl } from "../../hooks/useCampaignPlay"
 import type { SetShield, ShieldState } from "../../hooks/useShieldState"
 import type { PlayDto, PlayScriptDto } from "../../play/dto"
@@ -37,6 +38,7 @@ interface Props {
     set: SetShield
     queue: PlayQueueControl
     openScript: (sessionId: string) => void
+    openScenes: () => void
 }
 
 const ShieldSkeleton = () => (
@@ -87,7 +89,7 @@ export function ShieldWindow(props: Props) {
     )
 }
 
-function ShieldBody({ campaign, paused, view, set, queue, openScript, canEdit, busyElsewhere, dto, script }: Props & { canEdit: boolean; busyElsewhere: boolean; dto: PlayDto | null; script: PlayScriptDto }) {
+function ShieldBody({ campaign, paused, view, set, queue, openScript, openScenes, canEdit, busyElsewhere, dto, script }: Props & { canEdit: boolean; busyElsewhere: boolean; dto: PlayDto | null; script: PlayScriptDto }) {
     const actions = usePlayActions(campaign.id)
     const id = dto?.play.id ?? null
     const own = useMemo(() => queueOf(queue.queue, id ?? ""), [queue.queue, id])
@@ -97,8 +99,9 @@ function ShieldBody({ campaign, paused, view, set, queue, openScript, canEdit, b
         if (id) queue.add(id, command)
     }
     const running = canEdit && dto?.play.status === "open"
-    const shield: Shield = { campaign, script, play: dto, state, running, writable: canEdit && dto !== null, paused, view, set, send, openScript }
+    const shield: Shield = { campaign, script, play: dto, state, running, writable: canEdit && dto !== null, paused, unsent: own.pending.length > 0, view, set, send, openScript, openScenes }
 
+    const held = useActivationHeld(campaign)
     const refused = own.refused.map((item: Refused) => {
         const { command } = item
         // O registro que a edição mudava não existe mais: o texto volta como um novo.
@@ -108,7 +111,7 @@ function ShieldBody({ campaign, paused, view, set, queue, openScript, canEdit, b
             queue.discard(item.operation)
             if (next) send(next)
         }
-        return { operation: item.operation, text: commandText(command, script), reason: item.reason, again: next && (running || (shield.writable && "id" in next)) ? again : null, discard: () => queue.discard(item.operation) }
+        return { operation: item.operation, text: commandText(command, script), reason: item.reason, again: next && !(held && next.type === "current") && (running || (shield.writable && "id" in next)) ? again : null, discard: () => queue.discard(item.operation) }
     })
     const start = async () => {
         if (script.session.id === null) return
@@ -156,7 +159,7 @@ function ShieldBody({ campaign, paused, view, set, queue, openScript, canEdit, b
             {running ? (
                 <WindowFooter sticky>{tab(<QuickNote />)}</WindowFooter>
             ) : canEdit && !dto ? (
-                <WindowFooter sticky status={busyElsewhere ? "Encerre a partida em andamento para começar outra." : "Não publica cena, não grava e não muda o plano."}>
+                <WindowFooter sticky status={busyElsewhere ? "Encerre a partida em andamento para começar outra." : "Não troca o mapa da mesa, não grava e não muda o plano."}>
                     <Button disabled={actions.busy || paused || busyElsewhere} onClick={() => void start()}>
                         <Play aria-hidden /> Começar partida
                     </Button>

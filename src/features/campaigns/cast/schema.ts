@@ -50,7 +50,8 @@ export type CastUpdateInput = z.infer<typeof castUpdateSchema>
 export const castRewriteSchema = z.strictObject({ guidance, sheet: z.discriminatedUnion("kind", [sheetChoiceSchema.options[1], sheetChoiceSchema.options[2]]).optional() })
 export const castRenewSchema = z.strictObject({ slot: z.number().int().min(1) })
 export const castSuggestionSchema = z.strictObject({ accept: z.boolean() })
-export const castPlaceSchema = z.strictObject({ sceneId: objectId, items: seenItems("Escolha quem levar à cena.", `Leve até ${L.batch} participantes por vez.`) })
+/** `live`: o mestre viu que a cena está na mesa e que os tokens visíveis aparecem para o grupo na hora (DND-159). */
+export const castPlaceSchema = z.strictObject({ sceneId: objectId, live: z.boolean().default(false), items: seenItems("Escolha quem levar à cena.", `Leve até ${L.batch} participantes por vez.`) })
 export type CastPlaceInput = z.infer<typeof castPlaceSchema>
 
 /* ------------------------------------------------------------------ o que a IA devolve */

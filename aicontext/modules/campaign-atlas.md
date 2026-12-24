@@ -63,7 +63,7 @@ Um campo novo do atlas entra em `view.ts` para o mestre e, só se for do jogador
 
 `POST nodes/:id/scenes` cria uma cena privada a partir de um mapa com grade calibrada, ou liga uma existente. A cena nova e o vínculo são gravados na mesma
 transação (`within` de `runSceneCommand`), e repetir o pedido devolve o mesmo `sceneId`. As cenas dos roteiros que citam o lugar aparecem como
-"Do roteiro", e as que ainda não têm cena na mesa ficam listadas à parte (`planned`). "Preparar" abre o editor de sempre (`SceneEditorHost`). **Nada do atlas publica**: a mesa ativa não muda.
+"Do roteiro", e as que ainda não têm cena na mesa ficam listadas à parte (`planned`). "Preparar" abre o editor de sempre (`SceneEditorHost`). **Nada do atlas ativa uma cena**: a mesa não muda.
 
 ## API
 

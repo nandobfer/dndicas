@@ -1,4 +1,5 @@
 import { plays, type PlayDoc } from "../../models/plays"
+import { Scenes } from "../../models/scenes"
 import { sessionBlocks, sessionVersions } from "../../models/session-prep"
 import { isLived } from "../../chapters/sessions"
 import { PLAY_LIMITS as L } from "../../play/constants"
@@ -7,6 +8,7 @@ import { sameScript } from "../../play/rules"
 import { planTree } from "../../plan/tree"
 import type { PlanContent } from "../../plan/types"
 import { resourcesOf } from "../../session-prep/resources"
+import { objectId } from "../../scenes/schema"
 import { planDocOf } from "../chapters/round"
 import { journalLinkTargets } from "../journal/markdown"
 import type { Master } from "../materials/access"
@@ -61,15 +63,20 @@ async function scriptDto(master: Master, content: PlanContent, head: PlayScriptD
         citedOf(master, blocks, [...script.scenes.flatMap((scene) => scene.involved), ...mentioned]),
         head.id === null ? [] : plays().find({ campaignId, sessionId: head.id, status: "closed", ...(play ? { _id: { $ne: play._id } } : {}) }, { projection: { scenes: 1 } }).sort({ startedAt: 1 }).toArray(),
     ])
-    const stock = await stockOf(campaignId, docs)
     const live = new Map(content.nodes.map((node) => [node.id, node]))
+    const linksOf = (scene: { id: string; sceneId?: string | null; imageId?: string | null }) => live.get(scene.id) ?? scene
+    const linked = script.scenes.flatMap((scene) => linksOf(scene).sceneId ?? []).filter((id) => objectId.safeParse(id).success)
+    const [stock, found] = await Promise.all([stockOf(campaignId, docs), linked.length ? Scenes.find({ campaignId, _id: { $in: linked } }).distinct("_id") : []])
+    const tableScenes = new Set(found.map(String))
     const alive = (id: string | null | undefined, rows: readonly { id: string }[]) => (id && rows.some((row) => row.id === id) ? id : null)
     return {
         ...cited,
         session: head,
-        scenes: script.scenes.map(({ id, title, summary, involved, ...links }) => {
-            const { sceneId = null, imageId = null } = live.get(id) ?? links
-            return { id, title, summary, involved, resources: resourcesOf({ id, title, sceneId, imageId }, blocks, stock), sceneId: alive(sceneId, stock.scenes), imageId: alive(imageId, stock.images) }
+        scenes: script.scenes.map((scene) => {
+            const { id, title, summary, involved } = scene
+            const { sceneId = null, imageId = null } = linksOf(scene)
+            const exists = !!sceneId && tableScenes.has(sceneId)
+            return { id, title, summary, involved, resources: resourcesOf({ id, title, sceneId, imageId }, blocks, stock), sceneId: exists ? sceneId : null, imageId: alive(imageId, stock.images), link: exists ? "linked" : sceneId ? "lost" : "none" }
         }),
         blocks: blocks.map(blockDto),
         before: Object.fromEntries(past.flatMap((row) => Object.entries(row.scenes).flatMap(([id, { mark, at }]) => (mark ? [[id, { mark, at }]] : [])))),

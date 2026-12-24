@@ -25,7 +25,7 @@ import { closeQueue, queueAnalyses, unchanged } from "./queue"
 import { askDistribution } from "./request"
 import { wakeDistributions } from "./wake"
 
-/** O que o mestre pede na aba "Nas cenas" (DND-157). Tudo vai para o rascunho: publicar continua sendo um passo dele. */
+/** O que o mestre pede na aba "Nas cenas" (DND-157). Tudo vai para o rascunho: levar à mesa continua sendo um passo dele. */
 
 const refuse = (message: string, code: string) => new DomainError(409, message, code)
 /** Cena aberta na mesa aceita o pedido direto do mestre; partida em andamento e cena já jogada, nunca. */
@@ -88,7 +88,7 @@ export async function editOccurrence(master: Master, sessionId: string, edit: Oc
             const drop = !edit.keep && !!token?.value
             if (drop) {
                 requireOpen(board.scene)
-                if (token.live) throw refuse("Este token já foi publicado. Mude-o pela mesa.", "TOKEN_LIVE")
+                if (token.live) throw refuse("Este token já está na mesa. Mude-o por lá.", "TOKEN_LIVE")
                 if (token.conflict) throw refuse(REASONS.conflict, "TOKEN_CONFLICT")
                 if (await usedElsewhere(state, edit.sceneId, old.npcId, session)) throw inUse()
                 // Quem mudar o destino dele agora disputa com esta retirada: uma das duas recomeça.
@@ -111,7 +111,7 @@ export async function editOccurrence(master: Master, sessionId: string, edit: Oc
         const { outcomes } = planScene(state, board, options)
         const current = outcomes.find((item) => item.key === key)
         const token = board.tokens.find((item) => item.id === current?.tokenId)
-        if (token?.live) throw refuse("Este token já foi publicado. Mude-o pela mesa.", "TOKEN_LIVE")
+        if (token?.live) throw refuse("Este token já está na mesa. Mude-o por lá.", "TOKEN_LIVE")
         if (token?.conflict) throw refuse(REASONS.conflict, "TOKEN_CONFLICT")
         if (choice) {
             state.records.set(key, { ...record, decision: edit.type === "auto" ? null : edit.type })

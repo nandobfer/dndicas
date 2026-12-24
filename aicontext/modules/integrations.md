@@ -14,7 +14,7 @@ O conjunto inclui início, catálogo, fichas, NPCs, páginas legais e campanhas 
 detalhes e sessões perdem tokens, slugs e IDs. `?mesa=1` serve apenas para trocar `/campanhas/lobby` por
 `/campanhas/mesa`. Rotas fora do conjunto, inclusive autenticação e administração, não geram visualização.
 As ações `campanha_criada`, `convite_aceito`, `cena_publicada` e `mesa_rolagem_confirmada` dependem de
-sucesso. Só o autor da rolagem emite o evento diante da confirmação ou recuperação, sem resultado, dados
+sucesso. `cena_publicada` manteve o nome e conta a cena que entrou na mesa, por Cenas ou pelo Escudo. Só o autor da rolagem emite o evento diante da confirmação ou recuperação, sem resultado, dados
 dos participantes ou destino. A indisponibilidade do tracker não bloqueia o jogo.
 
 ## Central

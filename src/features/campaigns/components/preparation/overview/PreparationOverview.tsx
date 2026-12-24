@@ -206,7 +206,7 @@ function Stopped({ campaignId, data, navigation }: { campaignId: string; data: P
                                 {scene.name}
                             </button>
                         ) : (
-                            missing(failed.includes("table") ? "Não foi possível consultar." : "Nenhuma cena publicada.")
+                            missing(failed.includes("table") ? "Não foi possível consultar." : "Nenhuma cena ativa.")
                         )}
                     </dd>
                 </div>

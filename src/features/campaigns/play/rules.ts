@@ -18,7 +18,7 @@ const markOf = (state: PlayState, sceneId: string | null) => (sceneId && state.s
 /** Revisão da cena em jogo que marcar esta cena encerra. */
 const endedBy = (state: PlayState, sceneId: string, mark: SceneMark | null) => (mark && state.current.sceneId === sceneId ? state.current.revision : null)
 /** Pôr em jogo e marcar, sobre o que está na tela. */
-export const goTo = (state: PlayState, sceneId: string | null): PlayCommand => ({ type: "current", sceneId, revision: state.current.revision, sceneRevision: markOf(state, sceneId) })
+export const goTo = (state: PlayState, sceneId: string | null): Extract<PlayCommand, { type: "current" }> => ({ type: "current", sceneId, revision: state.current.revision, sceneRevision: markOf(state, sceneId) })
 export const markScene = (state: PlayState, sceneId: string, mark: SceneMark | null): PlayCommand => ({ type: "scene", sceneId, mark, revision: state.scenes[sceneId]?.revision ?? 0, currentRevision: endedBy(state, sceneId, mark) })
 
 /** O comando foi feito sobre o que está salvo agora, incluindo o outro item que ele muda junto. */

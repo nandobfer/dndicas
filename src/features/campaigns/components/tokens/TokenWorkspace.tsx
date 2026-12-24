@@ -105,6 +105,7 @@ function Session({
     map,
     publication = 0,
     draft = false,
+    live,
     paused,
     saved,
     floors,
@@ -116,6 +117,8 @@ function Session({
     map: Preview & { id: string }
     publication?: number
     draft?: boolean
+    /** No editor de Cenas, a versão da mesa quando a cena está nela: o que for salvo vale na hora (DND-159). */
+    live?: number
     paused: boolean
     saved?: BarrierSaved
     floors?: CampaignFloors
@@ -157,7 +160,7 @@ function Session({
     const covered = compact && isWindow(docked)
     const unsaved = panel === "inspect" && (fieldsDirty || framingDirty)
     const [editingWalls, setWalls] = useState(false)
-    const barriers = useCampaignBarriers(campaign, map.id, draft, publication, saved)
+    const barriers = useCampaignBarriers(campaign, map.id, draft, publication, saved, live)
     const {
         data,
         board,
@@ -167,7 +170,7 @@ function Session({
         realtime: tokenRealtime,
         commit,
         outdated,
-    } = useCampaignTokens(campaign, map.id, draft, publication, paused || !visible, saved)
+    } = useCampaignTokens(campaign, map.id, draft, publication, paused || !visible, saved, live)
     const connected = useRoom(),
         room = draft ? null : connected,
         watch = room?.observing
@@ -323,7 +326,7 @@ function Session({
         else go()
     }
     function history(action: "undo" | "redo") {
-        if (editingWalls && draft) {
+        if (editingWalls && draft && live === undefined) {
             const b = data?.barriers
             if (b?.[action] && !busy) barriers.mutate({ action, operation: b[action], stamp: b.stamp })
             return
@@ -543,7 +546,7 @@ function Session({
             </Button>
         </>
     )
-    const top = draft && editingWalls ? data?.barriers : data
+    const top = draft && editingWalls && live === undefined ? data?.barriers : data
     const notices: string[] = []
     if (!draft && control && !watch && (realtime.offline || drawings.error))
         notices.push(
@@ -668,6 +671,7 @@ function Session({
                     exit={() => setWalls(false)}
                     disabled={blocked || moving}
                     draft={draft}
+                    live={live !== undefined}
                     working={barriers.isPending}
                     available={!sessionPaused && !pan && (draft || tools.mode === "select") && !placing}
                     send={barriers.mutate}

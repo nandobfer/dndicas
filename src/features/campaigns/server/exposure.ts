@@ -18,7 +18,7 @@ export async function requireExposed(campaignId: string, floors: readonly { scen
         const exposures = new Map(assets.map((row) => [String(row._id), row.exposure]))
         const byVersion = new Map(versions.map((v) => [String(v._id), exposures.get(v.assetId)]))
         if (publicationStamp(floors.map(({ sceneId, mapVersionId }) => ({ id: sceneId, mapVersionId, exposure: byVersion.get(mapVersionId) }))) !== publication)
-            throw new DomainError(409, "O que vai para a mesa mudou depois que esta janela abriu. Confira de novo antes de publicar.", "PUBLICATION_CHANGED")
+            throw new DomainError(409, "O que vai para a mesa mudou depois que esta janela abriu. Confira de novo antes de ativar.", "PUBLICATION_CHANGED")
         if (confirmed) return
     }
     const secret = assets.filter((row) => row.exposure === "master")

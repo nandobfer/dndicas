@@ -78,8 +78,8 @@ export function useCastActions(campaignId: string, sessionId: string) {
         place: (input: CastPlaceInput) =>
             send("place", input, undefined, (data) => {
                 if (!("cast" in data)) return
-                const { placed, skipped } = data
-                toast.success(placed ? `${placed} ${placed === 1 ? "token foi" : "tokens foram"} para o rascunho da cena.${skipped ? ` ${skipped} já ${skipped === 1 ? "estava" : "estavam"} nela.` : ""}` : "Todos já estavam nesta cena.")
+                const { placed, skipped, held } = data
+                toast.success(placed ? `${placed} ${placed === 1 ? "token foi" : "tokens foram"} para a cena.${held ? ` ${held} ${held === 1 ? "fica reservado" : "ficam reservados"} para o encontro.` : ""}${skipped ? ` ${skipped} já ${skipped === 1 ? "estava" : "estavam"} nela.` : ""}` : "Todos já estavam nesta cena.")
             }),
     }
 }

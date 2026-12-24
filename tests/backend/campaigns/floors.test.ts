@@ -35,6 +35,7 @@ import { sweepCopies } from "@/features/campaigns/server/adventures/worker"
 import { holdCopyWorker } from "@/features/campaigns/server/adventures/wake"
 import type { CopyDto } from "@/features/campaigns/adventures/types"
 import { POST as editTable } from "@/app/api/campaigns/[id]/table/commands/route"
+import { offTable } from "./legacy-draft"
 
 const m = vi.hoisted(() => ({ actor: "gm", publish: vi.fn(), audit: vi.fn() }))
 vi.mock("@/lib/db", () => ({ dbConnect: vi.fn(), recordAudit: m.audit }))
@@ -122,7 +123,8 @@ async function addPassage(patch: Partial<PassageInput> = {}) {
 }
 async function activate(sceneId = ground) {
     const row = await Scenes.findById(sceneId).lean()
-    const res = await as("gm", () => sceneAction(req("POST", undefined, { "If-Match": String(row!.revision), "X-Table-Version": String(version) }), at([sceneId, "activate"])))
+    const selection = (await CampaignModel.findById(id).lean())!.table?.selection ?? 0
+    const res = await as("gm", () => sceneAction(req("POST", undefined, { "If-Match": String(row!.revision), "X-Table-Version": String(version), "X-Table-Selection": String(selection) }), at([sceneId, "activate"])))
     expect(res.status).toBe(200)
     version = (await res.json()).data.version
 }
@@ -587,15 +589,15 @@ it("duas abas pedindo ao mesmo tempo deixam um pedido só", async () => {
     await expect(save(members.ana)).rejects.toMatchObject({ code: 11000 })
     await save(members.bia)
 })
-it("a preparação viaja com a própria base: publicar aplica só o que o mestre mudou nela", async () => {
+it("o rascunho antigo viaja com a própria base: aplicar na mesa leva só o que o mestre mudou nele", async () => {
     const access = (await CampaignModel.findById(id).lean())!.accessVersion
     const prepare = async (patch: object) => {
         const row = (await Scenes.findById(ground).lean())!,
             { live, draft } = (await stored(lia))[0]
         const cmd = { action: "edit", targets: [{ id: lia.id, revision: Math.max(live!.revision, draft?.revision ?? 0) }], patch }
-        const res = await as("gm", () =>
+        const res = await offTable(id, () => as("gm", () =>
             draftTokens(req("POST", cmd, { "If-Match": String(row.revision) }), { params: Promise.resolve({ id, sceneId: ground, path: ["commands"] }) } as never),
-        )
+        ))
         expect(res.status).toBe(200)
     }
     const play = async (patch: object, sceneId: string) => {
@@ -619,7 +621,14 @@ it("a preparação viaja com a própria base: publicar aplica só o que o mestre
     await prepare({ name: "Lia Ferida" })
     await play({ rotation: 90 }, ground)
     await transfer(ground, upper)
-    await activate()
+    const apply = async () => {
+        const row = (await Scenes.findById(upper).lean())!
+        return as("gm", () => sceneAction(req("POST", undefined, { "If-Match": String(row.revision), "X-Table-Version": String(version) }), at([upper, "apply"])))
+    }
+    // Mostrar o andar não leva o rascunho junto.
+    await activate(upper)
+    expect((await stored(lia))[0]).toMatchObject({ live: { name: "Lia" }, draft: { name: "Lia Ferida" } })
+    expect((await apply()).status).toBe(200)
     const [row] = await stored(lia)
     expect(row).toMatchObject({ sceneId: upper, live: { name: "Lia Ferida", rotation: 90 } })
     expect(row).not.toHaveProperty("draft")
@@ -628,9 +637,7 @@ it("a preparação viaja com a própria base: publicar aplica só o que o mestre
     await prepare({ rotation: 180 })
     await play({ rotation: 270 }, ground)
     await transfer(ground, upper)
-    const scene = (await Scenes.findById(ground).lean())!
-    const res = await as("gm", () => sceneAction(req("POST", undefined, { "If-Match": String(scene.revision), "X-Table-Version": String(version) }), at([ground, "activate"])))
-    expect(res.status).toBe(409)
+    expect((await apply()).status).toBe(409)
     expect((await stored(lia))[0].live!.rotation).toBe(270)
 })
 it("o mestre transfere qualquer token e traz de volta para o lugar de antes", async () => {

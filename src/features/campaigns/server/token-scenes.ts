@@ -61,7 +61,7 @@ export async function sceneTokens(
             // Reservado por um encontro: continua na preparação até o mestre iniciar ou chamar o reforço.
             if (row.live) await Tokens.updateOne({ _id: row._id }, { $set: { live: null, base: null, draft: value } }, { session })
         } else if (row.draft !== undefined) {
-            if (collision) throw new DomainError(409, "Há alterações conflitantes. Revise os tokens na preparação antes de publicar.")
+            if (collision) throw new DomainError(409, "Há tokens que mudaram na preparação e na mesa ao mesmo tempo. Confira a cena antes de continuar.")
             await Tokens.updateOne(
                 { _id: row._id },
                 { $set: { live: value && { ...value, revision } }, $unset: { draft: 1, base: 1 } },

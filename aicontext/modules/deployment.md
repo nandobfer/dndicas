@@ -6,6 +6,10 @@ Docker Hub; essa tag não é usada pelo servidor. `Deploy production` espera os 
 e o build verdes, recebe o digest do build, recusa revisões superadas da `main` e usa o grupo
 `deploy-production` para serializar a troca do container.
 
+O job TypeScript roda `next typegen` antes do `tsc --noEmit`: sem os tipos gerados em `.next/types`, o `tsc` não confere os
+handlers contra o caminho da rota, e o PR passa verde com um erro que só derruba o `next build` da `main`. Para reproduzir
+localmente, rode os dois na mesma ordem. Rota com `[[...path]]` declara o parâmetro: `withRoute<{ path?: string[] }>`.
+
 O build de produção usa Turbopack (`next build`), o mesmo compilador do `next dev`, e **exige Next 16.5 ou mais novo**: no
 16.4.5 a compilação passava de 13 GB e o runner do GitHub (16 GB) matava o processo (`Killed`, `cannot allocate memory`).
 Medição de 23/12/2026 no runner, com a memória da máquina inteira: 16.5.3 com Turbopack, ~9,1 GB e 181 s; 16.5.3 com
@@ -85,3 +89,17 @@ Limites da medição:
 - Não há coletor de métricas de negócio. A consulta é pelos logs do container.
 - `APP_VERSION` não sobe a cada deploy, então `version` nem sempre separa duas publicações.
 - Mudanças de visibilidade feitas em **Propriedades** não entram na contagem.
+
+## Ativação e edição da cena da mesa (DND-159)
+
+Mesmo formato e mesmos limites da seção acima, com `module: "campaign-scenes"`:
+
+- `cenas/ativar`: cada tentativa de ativar, por Cenas ou pelo Escudo.
+- `cenas/atualizar-ativa`: preparação que muda a cena em jogo (mapa, nome, paredes, luz, elenco e diferenças aplicadas). Mover token e abrir
+  porta não contam.
+
+Lacunas:
+
+- `scene_publish`, no Prometheus, conta só a rota de Cenas. A ativação pelo Escudo aparece no log e em `cena_publicada`, no Umami.
+- Desistir no diálogo do mapa "Só mestre" não é contado.
+- Não há painel nem alerta novo.

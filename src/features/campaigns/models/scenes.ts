@@ -46,6 +46,8 @@ const published = {
 export const tableSchema = new Schema(
     {
         version: { type: Number, required: true },
+        /** Avança a cada troca da cena inicial, inclusive entre andares, que não mudam `version` (DND-159). */
+        selection: Number,
         publishedAt: Date,
         publishedBy: String,
         activeScene: {

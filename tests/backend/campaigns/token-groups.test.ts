@@ -326,7 +326,8 @@ it("copiar o grupo inteiro cria outro grupo; copiar parte cria tokens soltos", a
     const [single] = await copies(() => edit("group", { action: "duplicate", targets: typed(t.A) }))
     expect(single).not.toHaveProperty("groupId")
 })
-it("mantém o grupo na preparação, na cópia da cena e depois de publicar", async () => {
+it("mantém o grupo na preparação, na cópia da cena e depois de ativar", async () => {
+    await CampaignModel.updateOne({ _id: id }, { $unset: { table: 1 } })
     await add("A", 35, { draft: true })
     await add("B", 105, { draft: true, version: (await read(true)).version })
     let board = await read(true)
@@ -341,7 +342,7 @@ it("mantém o grupo na preparação, na cópia da cena e depois de publicar", as
         scenes(
             new NextRequest("http://localhost/", {
                 method: "POST",
-                headers: { "X-Operation": crypto.randomUUID(), "If-Match": String(revision), "X-Table-Version": "1" },
+                headers: { "X-Operation": crypto.randomUUID(), "If-Match": String(revision), "X-Table-Version": "0" },
             }),
             { params: Promise.resolve({ id, path: [sceneId, action] }) },
         )

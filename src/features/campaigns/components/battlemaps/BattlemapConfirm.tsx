@@ -20,15 +20,19 @@ export function useBattlemapConfirm() {
         [error, setError] = useState(""),
         [accepted, accept] = useState(true),
         option = useId(),
-        trigger = useRef<HTMLElement | null>(null)
+        trigger = useRef<HTMLElement | null>(null),
+        asking = useRef(false)
     // O diálogo é controlado (sem Trigger do Radix): o foco volta à ação que o abriu.
     const dismiss = () => {
         setOpen(null)
+        asking.current = false
         const el = trigger.current
         setTimeout(() => el?.isConnected && el.focus(), 0)
     }
     const ask: Ask = (c, run) => {
-        trigger.current = document.activeElement instanceof HTMLElement ? document.activeElement : null
+        // Uma pergunta que leva a outra devolve o foco à ação que abriu a primeira.
+        if (!asking.current) trigger.current = document.activeElement instanceof HTMLElement ? document.activeElement : null
+        asking.current = true
         setError("")
         setPending(false)
         accept(true)

@@ -1,16 +1,17 @@
 "use client"
 
-import { ArrowLeft, ChevronDown, ChevronLeft, ChevronRight, Play, Undo2 } from "lucide-react"
+import { ArrowLeft, ChevronDown, ChevronLeft, ChevronRight, Undo2 } from "lucide-react"
 import { RarityChip } from "@/features/campaign-shared/components/visuals"
 import { Button } from "@/components/ui/opex/button"
 import { cn } from "@/lib/utils"
 import { SCENE_MARK_LABELS, SCENE_MARKS, type SceneMark } from "../../play/constants"
-import { goTo, markScene, nextScene } from "../../play/rules"
+import { markScene, nextScene } from "../../play/rules"
 import { blocksIn, sessionEnds } from "../../session-prep/view"
 import { shortDate } from "../preparation/materials/materials-ui"
 import { JournalBody } from "../journal/JournalBody"
 import { SceneActions } from "./SceneActions"
 import { SceneImprovisations } from "./SceneImprovisations"
+import { PlayScene, useSceneOnTable } from "./SceneOnTable"
 import { ShieldBlock } from "./ShieldBlock"
 import { useShield } from "./shield-context"
 
@@ -58,7 +59,7 @@ function SceneList() {
     const next = nextScene(state, script.scenes.map((scene) => scene.id))
     return (
         <div className="space-y-3">
-            <p className="text-xs text-white/60">Abra as cenas em qualquer ordem. Consultar não muda a partida nem a mesa.</p>
+            <p className="text-xs text-white/60">Abra as cenas em qualquer ordem. Consultar não muda a partida nem a mesa; pôr em jogo leva o mapa junto.</p>
             <ol aria-label="Cenas do roteiro" className="space-y-1.5">
                 {script.scenes.map((scene, index) => (
                     <li key={scene.id}>
@@ -102,7 +103,8 @@ function SceneReading({ at }: { at: number }) {
     const scene = script.scenes[at]!
     const blocks = blocksIn(script.blocks, scene.id)
     const now = state.scenes[scene.id]
-    const playing = state.current.sceneId === scene.id
+    const table = useSceneOnTable(scene)
+    const { playing } = table
     const go = (to: number) => set({ sceneId: script.scenes[to]!.id })
     const mark = (value: SceneMark | null) => send(markScene(state, scene.id, value))
     return (
@@ -135,12 +137,8 @@ function SceneReading({ at }: { at: number }) {
                 )}
             </header>
             {running && (
-                <div role="group" aria-label="Andamento da cena" className="flex flex-wrap gap-1.5">
-                    {!playing && (
-                        <Button size="sm" onClick={() => send(goTo(state, scene.id))}>
-                            <Play aria-hidden /> {now?.mark ? "Retomar cena" : "Pôr em jogo"}
-                        </Button>
-                    )}
+                <div role="group" aria-label="Andamento da cena" className="flex flex-wrap gap-1.5 pointer-coarse:[&>button]:min-h-11">
+                    {!playing && <PlayScene table={table} label={now?.mark ? "Retomar cena" : "Pôr em jogo"} />}
                     {SCENE_MARKS.filter((value) => value !== now?.mark).map((value) => (
                         <Button key={value} size="sm" variant={playing && value === "done" ? "default" : "outline"} onClick={() => mark(value)}>
                             {MARK_ACTIONS[value]}
@@ -153,7 +151,7 @@ function SceneReading({ at }: { at: number }) {
                     )}
                 </div>
             )}
-            {play?.play.status !== "closed" && <SceneActions key={scene.id} scene={scene} />}
+            {play?.play.status !== "closed" && <SceneActions key={scene.id} scene={scene} table={table} />}
             {play?.play.status !== "closed" && <SceneImprovisations key={`improvisations-${scene.id}`} scene={scene} />}
             {blocks.length ? blocks.map((block) => <ShieldBlock key={block.id} block={block} />) : <p className="text-sm text-white/60">Nada escrito para esta cena.</p>}
         </section>

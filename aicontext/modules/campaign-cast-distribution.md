@@ -3,8 +3,8 @@
 Aba **Nas cenas** do [elenco da sessão](campaign-cast.md): cada participante do roteiro vai para o rascunho da cena certa. A distribuição
 **sem IA** é automática e não custa nada. O posicionamento **com IA** só roda quando o mestre autoriza, vendo antes a estimativa.
 
-**Só o rascunho muda.** Nada aqui escreve em `live`, no combate, nas fichas ou no plano do encontro. Publicar continua sendo um passo do
-mestre, e as reservas do [encontro](campaign-encounters.md) (emboscada, reforço) continuam valendo ao publicar.
+**Só o rascunho muda.** Nada aqui escreve em `live`, no combate, nas fichas ou no plano do encontro. O elenco aparece quando o mestre ativa a
+cena. As reservas do [encontro](campaign-encounters.md) (emboscada, reforço) continuam valendo ao ativar.
 
 ## Dados (`models/cast-distribution.ts`)
 
@@ -50,7 +50,7 @@ mestre, e as reservas do [encontro](campaign-encounters.md) (emboscada, reforço
 - `worker.ts`: fila no Mongo com posse renovada, uma transação por cena. Pedidos próximos entram na mesma passada. Retomada em
   `recovery.ts`: subida do servidor, leitura da tela e rotina `campaign-distribution-recovery` (1 min).
 - `apply.ts` grava tokens, ocorrências e histórico de desfazer na mesma transação, com o estado relido dentro dela.
-- Cena aberta na mesa fica fora do automático; "Distribuir aqui" grava no rascunho. Com partida em andamento, ou em cena já jogada, nada muda.
+- Cena aberta na mesa fica fora do automático; "Distribuir aqui" grava no rascunho, e o mestre usa **Aplicar na mesa** em [Cenas](campaign-scenes.md). Com partida em andamento, ou em cena já jogada, nada muda.
 - Abrir a tela não grava token nem chama a IA.
 
 ### IA (`ai.ts`, `prompts.ts`)

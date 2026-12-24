@@ -8,7 +8,7 @@ Um **lugar** agrupa cenas da campanha em andares. Cada andar continua sendo uma 
 - `campaign_passages`: tipo, nome, `mode` (`free`, `request`, `master`), `direction` (`both`, `forward`), `locked`, `secret` e as pontas `a` e `b` em pixels do mapa. Até 100 por lugar.
 - `campaign_floor_seats`: andar em que cada participante está. Fica fora do vínculo para trocar de andar não exigir a escrita dele.
 - `campaign_floor_transitions`: pedidos e trocas, por UUID, com a cópia dos tokens antes da troca. `departure` e `returnDeparture` guardam o contador do andar de saída na ida e na volta: é o que ordena a troca entre as outras mudanças (a cópia de preparação usa). Índice único parcial: um pedido em aberto por participante e versão, mesmo com duas abas.
-- `campaign.table`: `activeScene` é o andar inicial; `floors[]`, `placeId` e `unit` só existem quando o lugar tem mais de um andar. Ativar um andar publica todos juntos e aumenta `version`. Trocar de andar **não** muda `version`: ninguém mais reconecta.
+- `campaign.table`: `activeScene` é o andar inicial; `floors[]`, `placeId` e `unit` só existem quando o lugar tem mais de um andar. Ativar um andar de um lugar fora da mesa leva todos juntos e aumenta `version`; se ele já está nela, só muda o andar inicial. Andar acrescentado ao lugar em jogo espera ser ativado; nome, ordem e altura dos outros valem na hora ([cenas](campaign-scenes.md)). Trocar de andar **não** muda `version`: ninguém mais reconecta.
 
 ## Qual andar vale
 

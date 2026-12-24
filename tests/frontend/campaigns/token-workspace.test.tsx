@@ -36,7 +36,13 @@ const scene = {
     thumbnail: "/thumb",
     image: "/map",
     imageRevision: 1,
+    state: "ready" as const,
+    missing: [],
+    pending: null,
+    live: null,
 }
+/** A biblioteca como o servidor a devolve. */
+const shelf = (...items: object[]) => ({ items, broken: [], published: [], active: null, version: 2 })
 const table = { version: 2, activeScene: scene }
 const get = vi.hoisted(() => vi.fn())
 const post = vi.hoisted(() => vi.fn())
@@ -268,10 +274,10 @@ it.each(["normal", "desconexão", "confirmação", "timeout"])("protege a reaber
     const restored = { ...scene, revision: 3, image: "/original", mapVersionId: "v2", grid: { ...initialGrid, size: 90 } }
     const reading = vi.fn(async () => {
         await pending.promise
-        return { items: [restored] }
+        return shelf(restored)
     })
     library.mockImplementation(function useLibrary() {
-        return useQuery({ queryKey: ["scenes"], queryFn: reading, initialData: { items: [scene] }, staleTime: Infinity })
+        return useQuery({ queryKey: ["scenes"], queryFn: reading, initialData: shelf(scene), staleTime: Infinity })
     })
     get.mockResolvedValue({ data: { ...board(2).data, barriers: { graph: emptyGraph(), doors: [], stamp: "b", pendingMap: true } } })
     post.mockImplementationOnce(async () => {
@@ -314,7 +320,7 @@ it.each(["normal", "desconexão", "confirmação", "timeout"])("protege a reaber
             view.rerender(windows(true))
             expect(screen.getAllByText("Preparar")).toHaveLength(2)
             for (const button of screen.getAllByText("Preparar")) expect(button).toBeDisabled()
-            reading.mockResolvedValueOnce({ items: [scene] })
+            reading.mockResolvedValueOnce(shelf(scene))
             fireEvent.click(screen.getAllByText("Atualizar cena")[0])
             await waitFor(() => expect(client.isFetching({ queryKey: ["scenes"] })).toBe(0))
             for (const button of screen.getAllByText("Preparar")) expect(button).toBeDisabled()

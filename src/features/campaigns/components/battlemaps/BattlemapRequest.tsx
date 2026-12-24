@@ -52,7 +52,7 @@ export function BattlemapRequest({
                 </h2>
                 {source ? (
                     <div className={group}>
-                        <p className="text-sm">Confira se há segredos desenhados na imagem original antes de publicar.</p>
+                        <p className="text-sm">Confira se há segredos desenhados na imagem original antes de levá-la à mesa.</p>
                         <Button disabled={w.busy} onClick={() => w.run("create", source)}>
                             Preparar revisão {source.sceneId ? "com as paredes da cena" : "nesta versão"}
                         </Button>

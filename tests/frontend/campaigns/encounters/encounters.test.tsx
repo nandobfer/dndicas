@@ -203,7 +203,7 @@ describe("preparação do encontro", () => {
         dto.scene!.live = false
         await openPage()
         expect(screen.getByRole<HTMLButtonElement>("button", { name: "Iniciar encontro" }).disabled).toBe(true)
-        expect(screen.getByText("Publique a cena do encontro na mesa para iniciar.")).toBeTruthy()
+        expect(screen.getByText("Ative a cena do encontro para iniciar.")).toBeTruthy()
     })
     it("explica a falha ao abrir", async () => {
         http.get.mockRejectedValue(refused(502, "Encontro indisponível. Tente novamente.", "X"))
@@ -223,7 +223,7 @@ describe("encontro no Escudo", () => {
         dto.scene!.live = false
         await openShield()
         expect(screen.getByRole<HTMLButtonElement>("button", { name: "Iniciar encontro" }).disabled).toBe(true)
-        expect(screen.getByText("Publique a cena do encontro na mesa para iniciar.")).toBeTruthy()
+        expect(screen.getByText("Ative a cena do encontro para iniciar.")).toBeTruthy()
         expect(http.post).not.toHaveBeenCalled()
     })
     it("confirma, inicia com quem está a 0 PV fora da ordem e abre o combate", async () => {

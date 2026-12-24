@@ -52,7 +52,7 @@ function NewSceneDialog({ campaign, place, actions, onClose, onCreated }: { camp
     )
 }
 
-/** Mapas jogáveis do lugar. Abrir para preparar nunca publica: publicar continua no caminho de sempre. */
+/** Mapas jogáveis do lugar. Abrir para preparar nunca muda a mesa: ativar continua em Cenas e no Escudo. */
 export function PlaceScenes({ campaign, place, scenes, planned, actions, onMaps }: { campaign: Campaign; place: AtlasPlaceDto; scenes: readonly AtlasSceneDto[]; /** Do roteiro, ainda sem cena na mesa. */ planned: AtlasPlannedScene[]; actions: AtlasActions; onMaps: () => void }) {
     const { list } = useCampaignScenes(campaign, false)
     const [open, setOpen] = useState<string | null>(null)

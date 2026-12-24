@@ -113,7 +113,7 @@ export function ExposureReview({ image, edit, exposure, findings, suggested, dis
                     Confirmar conferência
                 </Button>
             </div>
-            {choice === "master" && <p className="text-xs text-white/60">Você ainda pode usar o mapa em preparação. Publicar ou mostrar pede uma confirmação a mais.</p>}
+            {choice === "master" && <p className="text-xs text-white/60">Você ainda pode usar o mapa em preparação. Ativar a cena ou mostrar a imagem pede uma confirmação a mais.</p>}
         </section>
     )
 }
