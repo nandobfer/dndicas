@@ -9,6 +9,7 @@ import type { ClosingInput } from "../../play/closing-schema"
 import { SCENE_MARK_LABELS } from "../../play/constants"
 import type { ClosingDto } from "../../play/dto"
 import { CheckboxField } from "../CheckboxField"
+import { ElapsedField } from "./ElapsedField"
 import { shortDate } from "../preparation/materials/materials-ui"
 import { WindowSection } from "../window"
 
@@ -66,6 +67,7 @@ export function ClosingSources({ dto, value, onChange, disabled }: { dto: Closin
         <>
             {dto.play.sessionId !== null && <FinishedField value={value.finished} disabled={disabled} onChange={(finished) => set({ finished })} />}
             <SummaryField value={value.summary} disabled={disabled} onChange={(summary) => set({ summary })} />
+            <ElapsedField value={value.elapsed ?? null} disabled={disabled} onChange={(elapsed) => set({ elapsed })} />
             {dto.scenes.length > 0 && (
                 <WindowSection title="Cenas do roteiro" Icon={ListChecks}>
                     <ul className="space-y-1 text-sm">

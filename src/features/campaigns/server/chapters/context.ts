@@ -13,6 +13,7 @@ import { planTree } from "../../plan/tree"
 import type { PlanNode } from "../../plan/types"
 import { entriesOf, hasHappened } from "../../plan/view"
 import { loadRecords } from "../analysis/records"
+import { arcsContext } from "../arcs/context"
 import { withoutJournalLinks } from "../journal/markdown"
 import { readFacts } from "../plan/facts"
 import { contentOf } from "../plan/plan"
@@ -63,12 +64,13 @@ export const nodeLine = (node: PlanNode, max = 600) => `${PLAN_KIND_LABELS[node.
 
 export async function buildContext(doc: ChapterPrepDoc, settings: CampaignStructurerSettings): Promise<{ context: ChapterContext; known: ChapterPrepDoc["known"] }> {
     const { campaignId, _id: chapterId } = doc
-    const [plan, state, stored, party, records] = await Promise.all([
+    const [plan, state, stored, party, records, told] = await Promise.all([
         CampaignPlans.findOne({ campaignId }).lean<CampaignPlanDoc>(),
         JournalStates.findOne({ campaignId }).lean<JournalStateDoc>(),
         loadParts(campaignId, chapterId),
         partyOf(campaignId),
         loadRecords(campaignId, null),
+        arcsContext(campaignId),
     ])
     const content = contentOf(plan)
     const tree = planTree(content)
@@ -109,6 +111,7 @@ export async function buildContext(doc: ChapterPrepDoc, settings: CampaignStruct
         draft: state?.dirty ? stateText(state.draft) : "",
         master: fitRows([...byMaster.map(partLine), ...manual.map((node) => nodeLine(node))], SIZE.master),
         story: cut(rows([story, ...arcs]), SIZE.story),
+        arcs: told,
         before: fitRows(chapters.slice(0, at).map(brief), SIZE.plan, true),
         after: fitRows(chapters.slice(at + 1).map((node) => nodeLine(node, 500)), SIZE.plan),
         party: party.map((row) => rows([`${row.name || "Personagem"}: ${row.className || "classe não informada"}, nível ${row.level}`])).join("\n"),

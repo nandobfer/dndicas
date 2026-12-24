@@ -30,6 +30,8 @@ export const CAMPAIGN_EVENTS = {
     atlas: 'campaigns.atlas.changed',
     /** Divergências entre o plano e a história: só do mestre. */
     divergences: 'campaigns.divergences.changed',
+    /** Arcos, tempo da história e relógios: só do mestre. */
+    arcs: 'campaigns.arcs.changed',
     /** Ajustes da preparação futura: só do mestre. */
     reconcile: 'campaigns.reconcile.changed',
     tools:'campaigns.tools.changed',

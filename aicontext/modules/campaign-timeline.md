@@ -16,6 +16,7 @@ cenas, acontecimentos e marcos, num mapa com zoom semântico, numa linha com ram
   `levels` (faixa de níveis). Plano e versão de antes não têm os campos: são completados na leitura (`contentOf`), sem migração.
 - `brief` no capítulo e `session` na sessão (DND-129): o capítulo aprofundado e o tempo previsto, com o que a sessão cobre. Também são
   completados na leitura. `pacing` (duração e ritmo preferidos) fica no documento, fora do conteúdo versionado, assim como `houseRules`.
+- `arcs`: além de nome, cor e resumo, cada arco pode guardar a intenção dele (DND-141). `arc-update` mescla os campos. Ver [arcos, tempo e relógios](campaign-arcs.md).
 - O que está escrito em cada cena fica na [preparação de sessões](campaign-sessions.md) (DND-130) e segue a cena pelo id. `storePlan` junta os
   roteiros quando duas sessões são unidas.
 - Hierarquia em `PLAN_PARENTS`, limites em `PLAN_LIMITS` (`plan/constants.ts`).

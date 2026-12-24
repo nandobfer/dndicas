@@ -1,6 +1,6 @@
 import { PLAN_KIND_LABELS, PLAN_LIMITS, PLAN_PARENTS, type PlanKind } from "./constants"
 import { impossibleChain, impossibleNodes, lateSituations } from "./reachability"
-import type { PlanChanges, PlanCommand, PlanMilestone, PlanPath } from "./schema"
+import type { PlanArc, PlanChanges, PlanCommand, PlanMilestone, PlanPath } from "./schema"
 import { forwardSources, planRoutes, planTree, siblingSources } from "./tree"
 import type { PlanContent, PlanNode, StoredPlanContent } from "./types"
 
@@ -30,6 +30,16 @@ const gone = () => new PlanError("PLAN_ITEM_MISSING", "Um item deste plano não 
 const invalid = (message: string) => new PlanError("INVALID_PLAN", message)
 const full = (message: string) => new PlanError("PLAN_LIMIT", message)
 const unique = (ids: readonly string[]) => [...new Set(ids)]
+
+const raise = (error: Error): never => {
+    throw error
+}
+
+/** Um marco só se liga a um item que existe; o que já estava ligado a um item excluído não impede salvar o resto. */
+function checkSteps(arc: PlanArc, before: PlanArc | undefined, nodes: readonly PlanNode[]) {
+    const known = new Set([...nodes.map((node) => node.id), ...(before?.steps ?? []).map((step) => step.nodeId)])
+    if (arc.steps?.some((step) => step.nodeId && !known.has(step.nodeId))) throw gone()
+}
 
 const placeName = (kind: PlanKind | null) => (kind ? PLAN_KIND_LABELS[kind].toLowerCase() : "raiz do plano")
 
@@ -157,10 +167,12 @@ function applyOne(content: PlanContent, command: PlanCommand): PlanContent {
             return { ...content, paths: paths.filter((path) => path.id !== command.id) }
         case "arc-add":
             if (arcs.some((arc) => arc.id === command.arc.id)) throw invalid("Este arco já está no plano.")
+            checkSteps(command.arc, undefined, nodes)
             return { ...content, arcs: [...arcs, command.arc] }
         case "arc-update":
-            if (!arcs.some((arc) => arc.id === command.arc.id)) throw gone()
-            return { ...content, arcs: arcs.map((arc) => (arc.id === command.arc.id ? command.arc : arc)) }
+            checkSteps(command.arc, arcs.find((arc) => arc.id === command.arc.id) ?? raise(gone()), nodes)
+            // O que não veio fica como está: uma aba antiga não apaga o que ela não conhece.
+            return { ...content, arcs: arcs.map((arc) => (arc.id === command.arc.id ? { ...arc, ...command.arc } : arc)) }
         case "arc-remove":
             if (!arcs.some((arc) => arc.id === command.id)) throw gone()
             return { ...content, arcs: arcs.filter((arc) => arc.id !== command.id), nodes: nodes.map((node) => (node.arcIds.includes(command.id) ? { ...node, arcIds: node.arcIds.filter((id) => id !== command.id) } : node)) }

@@ -522,6 +522,29 @@ describe("Linha do tempo — mapa", () => {
         expect(location.item).toBeNull()
     })
 
+    it("clicar na faixa enquadra o arco, e o botão dela abre o painel dele", async () => {
+        server = { ...server, arcs: [{ id: P("barao"), title: "A vingança do barão", color: "#aa3355", summary: "" }], nodes: server.nodes.map((item) => (item.kind === "chapter" ? { ...item, arcIds: [P("barao")] } : item)) }
+        await open("visao=mapa")
+        const before = setViewport.calls.length
+        fireEvent.click(screen.getByTestId(`plan-arc-${P("barao")}`))
+        expect(setViewport.calls).toHaveLength(before + 1)
+        expect(location.arc).toBeNull()
+        fireEvent.click(screen.getByRole("button", { name: "Abrir o arco A vingança do barão" }))
+        expect(location).toMatchObject({ area: "arcos-e-tempo", arcs: "arcos", arc: P("barao") })
+        expect(setViewport.calls).toHaveLength(before + 1)
+    })
+
+    it("numa versão antiga, a faixa do arco não leva ao painel dele", async () => {
+        const answer = http.get.getMockImplementation()!
+        const past = plan(add("Pacto", "chapter"))
+        http.get.mockImplementation(async (url: string) => (url.endsWith("/plan/versions/1") ? ok({ version: 1, kind: "original", name: "", createdAt: "2026-12-01T12:00:00Z", counts: { chapter: 1 }, ...past, arcs: [{ id: P("barao"), title: "A vingança do barão", color: "#aa3355", summary: "" }], nodes: past.nodes.map((item) => ({ ...item, arcIds: [P("barao")] })), entries: [], facts: [], scenes: [], images: [] }) : answer(url)))
+        await open("visao=mapa")
+        fireEvent.click(screen.getByRole("button", { name: "Versões" }))
+        fireEvent.click(await screen.findByRole("button", { name: /^Ver Plano original/ }))
+        expect(await screen.findByTestId(`plan-arc-${P("barao")}`)).toBeTruthy()
+        expect(screen.queryByRole("button", { name: "Abrir o arco A vingança do barão" })).toBeNull()
+    })
+
     it("ligar dois itens cria o caminho", async () => {
         await open("visao=mapa")
         act(() => flowItems.connect!({ source: P("Porto"), target: P("Taverna") }))

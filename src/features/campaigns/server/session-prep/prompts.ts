@@ -12,6 +12,7 @@ const TRUTH = `Quanto vale cada bloco:
 - <do_mestre> é o que o mestre escreveu ou travou neste roteiro: mantenha e construa em volta, sem repetir.
 - <regras_da_casa> valem mais que as regras do jogo.
 - <historia>, <capitulo>, <sessoes_anteriores> e <sessoes_seguintes> são planos, que os jogadores ainda podem mudar.
+- <arcos_e_tempo> traz a data da história e o que NPCs, facções e tramas pretendem longe do grupo. É intenção secreta do mestre, não fato: use para dar pressa e coerência, sem afirmar que já aconteceu, sem mover relógios e sem entregar aos jogadores.
 Trabalhe só na sessão pedida.`
 const TABLE = "Escreva para o mestre conduzir: concreto, curto e útil na hora, sem texto de enchimento. Os jogadores decidem: nunca escreva o que os personagens deles fazem, sentem ou dizem. Se eles seguirem outro caminho, a cena ainda precisa ter saída. Não escreva fichas com estatísticas."
 const intro = (own: string, freedom: StructureFreedom) => join(base(own, freedom), TRUTH, TABLE)
@@ -28,6 +29,7 @@ export const contextBlocks = (context: PrepContext) =>
         fenced("do_mestre", context.master),
         fenced("regras_da_casa", context.houseRules),
         fenced("historia", context.story),
+        fenced("arcos_e_tempo", context.arcs ?? ""),
         fenced("sessoes_anteriores", context.before),
         fenced("sessoes_seguintes", context.after),
         fenced("grupo", context.party),

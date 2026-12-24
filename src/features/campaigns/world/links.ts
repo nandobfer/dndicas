@@ -46,6 +46,9 @@ export interface PreparationLocation {
     ready: boolean
     /** Encontro do roteiro dessa sessão aberto para preparar (DND-137). */
     encounter: string | null
+    /** Arcos e tempo: a visão aberta e o arco em detalhe (DND-141). */
+    arcs: ArcsSection | null
+    arc: string | null
     /** Atlas: o lugar cujo mapa está aberto e o registro com o cartão aberto (DND-140). */
     atlas: string | null
     spot: string | null
@@ -62,6 +65,9 @@ export interface PreparationLocation {
 export const STRUCTURE_SECTIONS = ["historia", "linha", "elenco", "decisoes"] as const
 export type StructureSection = (typeof STRUCTURE_SECTIONS)[number]
 
+export const ARCS_SECTIONS = ["arcos", "relogios", "calendario", "revisar"] as const
+export type ArcsSection = (typeof ARCS_SECTIONS)[number]
+
 export const HISTORY_SECTIONS = ["decisoes", "sessoes", "quem", "ponto"] as const
 export type HistorySection = (typeof HISTORY_SECTIONS)[number]
 
@@ -71,9 +77,9 @@ export type ChapterTab = (typeof CHAPTER_TABS)[number]
 export const TIMELINE_VIEWS = ["mapa", "linha", "lista"] as const
 export type TimelineViewMode = (typeof TIMELINE_VIEWS)[number]
 
-export const PREPARATION_START: PreparationLocation = { area: PREPARATION_DEFAULT_AREA, kind: null, status: null, audience: null, q: "", record: null, item: null, entity: null, view: null, compare: false, divergence: null, adjust: null, material: null, version: null, place: null, term: "", section: null, proposal: null, history: null, prep: null, tab: null, script: null, cast: false, castScenes: false, ready: false, encounter: null, atlas: null, spot: null, network: NETWORK_START, fromNetwork: false, fromProposal: false, fromHistory: false }
+export const PREPARATION_START: PreparationLocation = { area: PREPARATION_DEFAULT_AREA, kind: null, status: null, audience: null, q: "", record: null, item: null, entity: null, view: null, compare: false, divergence: null, adjust: null, material: null, version: null, place: null, term: "", section: null, proposal: null, history: null, prep: null, tab: null, script: null, cast: false, castScenes: false, ready: false, encounter: null, arcs: null, arc: null, atlas: null, spot: null, network: NETWORK_START, fromNetwork: false, fromProposal: false, fromHistory: false }
 
-/** Lê `?area=&tipo=&situacao=&quem=&busca=&registro=&item=&entidade=&visao=&comparar=&desvio=&ajustes=&material=&versao=&local=&termo=&aba=&proposta=&preparo=&roteiro=&elenco=&conferencia=&encontro=&lugar=&ponto=&volta=` e a posição da rede (`parseNetwork`); valores desconhecidos são ignorados. */
+/** Lê `?area=&tipo=&situacao=&quem=&busca=&registro=&item=&entidade=&visao=&comparar=&desvio=&ajustes=&material=&versao=&local=&termo=&aba=&proposta=&preparo=&roteiro=&elenco=&conferencia=&encontro=&arco=&lugar=&ponto=&volta=` e a posição da rede (`parseNetwork`); valores desconhecidos são ignorados. */
 export function parsePreparation(params: URLSearchParams): PreparationLocation {
     const area = params.get("area")
     const kind = params.get("tipo")
@@ -99,6 +105,7 @@ export function parsePreparation(params: URLSearchParams): PreparationLocation {
     const opened = isMaterialId(material) ? material : null
     const id = (name: string) => (/^[a-f0-9]{24}$/.test(params.get(name) ?? "") ? params.get(name) : null)
     const at: PreparationArea = (PREPARATION_AREAS as readonly string[]).includes(area ?? "") ? (area as PreparationArea) : record ? "mundo" : opened ? "materiais" : PREPARATION_DEFAULT_AREA
+    const arc = params.get("arco")
     const past = at === "historico" || (at === "materiais" && !!opened && params.get("volta") === "historico")
     return {
         area: at,
@@ -129,6 +136,8 @@ export function parsePreparation(params: URLSearchParams): PreparationLocation {
         castScenes: written !== null && params.get("elenco") === "cenas",
         ready: written !== null && params.get("conferencia") === "sim",
         encounter: written && encounter && /^[0-9a-f-]{36}$/.test(encounter) ? encounter : null,
+        arcs: at === "arcos-e-tempo" && (ARCS_SECTIONS as readonly string[]).includes(section ?? "") ? (section as ArcsSection) : null,
+        arc: arc && /^[0-9a-f-]{36}$/.test(arc) ? arc : null,
         atlas: id("lugar"),
         spot: id("ponto"),
         network: parseNetwork(params),
@@ -160,13 +169,14 @@ export function preparationQuery(location: PreparationLocation): string {
     if (location.prep) params.set("preparo", location.prep)
     // Com uma fonte aberta a partir do histórico, a aba dele fica guardada para a volta.
     const past = location.area === "historico" || (location.area === "materiais" && location.fromHistory && !location.fromProposal && location.material !== null)
-    const tab = past ? location.history : location.prep ? location.tab : location.section
+    const tab = past ? location.history : location.area === "arcos-e-tempo" ? location.arcs : location.prep ? location.tab : location.section
     if (tab) params.set("aba", tab)
     if (location.proposal) params.set("proposta", location.proposal)
     if (location.script) params.set("roteiro", location.script)
     if (location.script && location.cast) params.set("elenco", location.castScenes ? "cenas" : "mesa")
     if (location.script && location.ready) params.set("conferencia", "sim")
     if (location.script && location.encounter) params.set("encontro", location.encounter)
+    if (location.arc) params.set("arco", location.arc)
     if (location.atlas) params.set("lugar", location.atlas)
     if (location.spot) params.set("ponto", location.spot)
     writeNetwork(params, location.network)

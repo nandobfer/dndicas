@@ -2,7 +2,7 @@
 
 import { createContext, memo, useContext, useRef, type CSSProperties, type PointerEvent } from "react"
 import { Handle, Position, type NodeProps, type NodeTypes } from "@xyflow/react"
-import { GripVertical, MoreHorizontal, Waypoints } from "lucide-react"
+import { ArrowUpRight, GripVertical, MoreHorizontal, Waypoints } from "lucide-react"
 import { cn } from "@/lib/utils"
 import { PLAN_KIND_LABELS } from "../../../plan/constants"
 import { headerOf, isVertical, type PlanBox } from "../../../plan/layout"
@@ -175,6 +175,7 @@ const PlanCard = memo(function PlanCard({ id }: NodeProps) {
 
 const ArcBand = memo(function ArcBand({ id }: NodeProps) {
     const { content, layout, summaries } = useTimeline()
+    const { openArc } = useTimelineActions()
     const band = layout.arcs.find((arc) => arc.id === id)
     const arc = content.arcs.find((item) => item.id === id)
     if (!band || !arc) return null
@@ -195,6 +196,21 @@ const ArcBand = memo(function ArcBand({ id }: NodeProps) {
                     {band.count} {band.count === 1 ? "item" : "itens"}
                 </span>
                 <Cast ids={cast} max={4} className="shrink-0" />
+                {openArc && (
+                    <button
+                        type="button"
+                        tabIndex={-1}
+                        aria-label={`Abrir o arco ${arc.title}`}
+                        className="nopan ml-auto shrink-0 rounded-lg text-white/70 transition-colors hover:bg-white/15 hover:text-white"
+                        style={{ padding: px(4) }}
+                        onClick={(event) => {
+                            event.stopPropagation()
+                            openArc(id)
+                        }}
+                    >
+                        <ArrowUpRight style={{ width: px(16), height: px(16) }} aria-hidden />
+                    </button>
+                )}
             </div>
         </div>
     )

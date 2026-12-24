@@ -16,6 +16,7 @@ import { spotlightOf } from "../../session-prep/spotlight"
 import { isMine } from "../../session-prep/scenes"
 import { refsOf, textsOf, type PrepBlock } from "../../session-prep/types"
 import { loadRecords } from "../analysis/records"
+import { arcsContext } from "../arcs/context"
 import { CHAPTER_RECORDS, clean, cut, fitRows, nodeLine, rows, stateText } from "../chapters/context"
 import { freezeSources } from "../chapters/scope"
 import { readFacts, livedEntries } from "../plan/facts"
@@ -68,7 +69,7 @@ async function peopleOf(campaignId: string, records: readonly WikiRecord[]) {
 
 export async function buildContext(doc: SessionPrepDoc, settings: CampaignStructurerSettings): Promise<PrepContext> {
     const { campaignId, _id: sessionId } = doc
-    const [plan, state, records] = await Promise.all([CampaignPlans.findOne({ campaignId }).lean<CampaignPlanDoc>(), JournalStates.findOne({ campaignId }).lean<JournalStateDoc>(), loadRecords(campaignId, null)])
+    const [plan, state, records, arcs] = await Promise.all([CampaignPlans.findOne({ campaignId }).lean<CampaignPlanDoc>(), JournalStates.findOne({ campaignId }).lean<JournalStateDoc>(), loadRecords(campaignId, null), arcsContext(campaignId)])
     const content = contentOf(plan)
     const tree = planTree(content)
     const session = tree.byId.get(sessionId)
@@ -138,6 +139,7 @@ export async function buildContext(doc: SessionPrepDoc, settings: CampaignStruct
         draft: state?.dirty ? stateText(state.draft) : "",
         master: fitRows([...alive.filter((block) => block.edited || block.locked).map((block) => blockLine(block)), ...manual.map((node) => nodeLine(node))], SIZE.master),
         story: cut(story ?? "", SIZE.story),
+        arcs,
         before: rows([
             fitRows(sessions.slice(0, Math.max(0, at - 1)).map((node) => nodeLine(node, 300)), SIZE.plan / 2, true),
             lead && rows([`Preparada agora, antes desta e com outras no meio: ${nodeLine(lead, 1200)}`, leadScript]),
