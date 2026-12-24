@@ -184,7 +184,7 @@ function RelationForm({ dialog, data, members, actions, onClose, onSaved }: Dial
                     <CheckboxField checked={form.mutual} onChange={(mutual) => set({ mutual })}>
                         Vale nos dois sentidos
                     </CheckboxField>
-                    <div className="grid gap-3 sm:grid-cols-2">
+                    <div className="grid items-end gap-3 sm:grid-cols-2">
                         <div className="space-y-1.5">
                             <span className="block text-xs font-semibold">Natureza</span>
                             <Select value={form.type ?? NONE} onValueChange={(value) => set({ type: isRelationType(value) ? value : null })}>

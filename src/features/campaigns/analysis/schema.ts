@@ -36,7 +36,7 @@ const wikiItem = z.object({
     aliases: z.array(z.string().trim().min(2).max(JOURNAL_LIMITS.alias)).max(8).default([]),
     text: text(4000),
     status: optional(20),
-    relations: z.array(z.object({ name: text(JOURNAL_LIMITS.title), label: optional(JOURNAL_LIMITS.relationLabel).transform((value) => value ?? ""), type: z.unknown() }).transform(({ name, label, type }) => ({ name, label, ...(isRelationType(type) ? { type } : {}) }))).max(12).default([]),
+    relations: z.array(z.object({ name: text(JOURNAL_LIMITS.title), label: optional(JOURNAL_LIMITS.relationLabel).transform((value) => value ?? ""), type: z.unknown().optional() }).transform(({ name, label, type }) => ({ name, label, ...(isRelationType(type) ? { type } : {}) }))).max(12).default([]),
     timeline: optional(JOURNAL_LIMITS.timelineLabel),
     conflict: optional(600),
     /** Com quem o item ficou e onde a pessoa está: pelo nome, que o servidor resolve. */

@@ -34,6 +34,8 @@ const PairEdge = memo(function PairEdge({ id, source, target, sourceX, sourceY, 
     const onPath = pathLines.has(id)
     const strong = selected || touched || onPath
     const opacity = active ? (touched ? 1 : 0.12) : path && !onPath ? 0.15 : main.ended ? 0.4 : strong ? 1 : 0.75
+    // O rótulo é opaco: transparente, a linha riscaria o texto. Só some junto com a linha quando outra coisa está em destaque.
+    const faded = active ? !touched : Boolean(path) && !onPath
     const { color } = NATURE_VISUALS[natureOf(main)]
     const nameOf = (entry: string) => graph.nodes.get(entry)?.title ?? ""
     const text = pair.links.map((link) => linkSentence(link, nameOf)).join("; ")
@@ -55,9 +57,10 @@ const PairEdge = memo(function PairEdge({ id, source, target, sourceX, sourceY, 
                     className={cn(
                         "nodrag nopan pointer-events-auto absolute flex max-w-44 items-center gap-1 rounded-full border bg-zinc-900 px-1.5 py-0.5 text-[10px] leading-4 text-white/85 outline-none transition-opacity duration-200 hover:bg-zinc-800 focus-visible:ring-2 focus-visible:ring-primary motion-reduce:transition-none pointer-coarse:min-h-8",
                         main.doubtful && "border-dashed",
+                        main.ended && !strong && "text-white/50",
                         selected && "ring-2 ring-white",
                     )}
-                    style={{ transform: `translate(-50%, -50%) translate(${(from.x + to.x) / 2}px, ${(from.y + to.y) / 2}px)`, borderColor: color, opacity }}
+                    style={{ transform: `translate(-50%, -50%) translate(${(from.x + to.x) / 2}px, ${(from.y + to.y) / 2}px)`, borderColor: color, opacity: faded ? opacity : 1 }}
                 >
                     <NatureIcon link={main} className="size-3" />
                     {(near || strong) && <span className="truncate">{linkText(main)}</span>}

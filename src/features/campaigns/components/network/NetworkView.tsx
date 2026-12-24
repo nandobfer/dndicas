@@ -140,7 +140,7 @@ function Start({ data, spot, go }: { data: NetworkDto; spot: NetworkSpot; go: Ne
 }
 
 function Explorer({ mode, wide, ...input }: { surface: NetworkSurface; data: NetworkDto; spot: NetworkSpot; go: NetworkGo; focus: string; mode: "mapa" | "lista"; wide: boolean; ask: (dialog: NetworkDialog) => void }) {
-    const model = useNetworkModel(input)
+    const model = useNetworkModel({ ...input, wide })
     const { pair } = input.spot
     const map = mode === "mapa"
     const panel = pair && <RelationPanel pair={pair} className={cn(map && wide && "absolute inset-y-2 right-2 z-20 w-96 shadow-2xl", !map && wide && "sticky top-[calc(var(--site-header-bottom,0px)_+_0.5rem)] max-h-[80dvh]")} />

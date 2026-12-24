@@ -69,6 +69,8 @@ e contexto nunca entram em texto que pode ser publicado. Evidência leva `from` 
 
 - A transcrição entra como dado, uma linha por registro, sem ferramentas, `masterNotes` nem fichas. A etapa `wiki` recebe
   também o texto atual das entradas do diário que a sessão citou, inclusive as que só ele vê: a resposta só vira proposta do mestre.
+- Relação proposta leva a natureza em `type` (DND-139), opcional: ausente, nula ou desconhecida vira "Sem natureza definida" e nunca
+  invalida a etapa. Veja a [rede](campaign-network.md).
 - O papel de quem fala vem da atribuição (`roleOf`). Todo item tem natureza: `ocorreu`, `intencao`, `hipotese` ou `fora`. O
   servidor só mantém `ocorreu` quando **todas** as citações são narração do mestre ou fato da mesa: um item que junta a
   narração com a fala de um jogador é rebaixado inteiro. Por isso a leitura pede uma afirmação por item.

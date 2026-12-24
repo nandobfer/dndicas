@@ -27,7 +27,7 @@ export function NetworkCanvas(props: { /** Largura coberta pelo painel. */ right
 }
 
 function Canvas({ right, className }: { right: number; className?: string }) {
-    const { graph, shown, points, focus, path, expansions, go } = useNetwork()
+    const { graph, shown, points, focus, path, expansions, wide, spot, go } = useNetwork()
     const flow = useReactFlow()
     const still = useReducedMotion()
     const width = useStore((state) => state.width)
@@ -69,15 +69,27 @@ function Canvas({ right, className }: { right: number; className?: string }) {
         },
         [shown, boxOf, flow, width, height, right, still],
     )
-    // A câmera só anda quando a pessoa troca o centro, abre mais ligações ou pede um caminho; uma mudança vinda de fora não a move.
-    const request = [focus, expansions.length, path?.nodes.join()].join("|")
+    // A câmera só anda quando a pessoa troca o centro, abre mais ligações, pede um caminho ou abre um par que ficou fora da vista (o
+    // painel cobre ou encolhe o mapa); uma mudança vinda de fora não a move.
+    const { pair } = spot
+    const request = [wide, focus, expansions.length, path?.nodes.join()].join("|")
     const framed = useRef<string | null>(null)
+    const revealed = useRef<string | null>(null)
     useEffect(() => {
-        if (!width || !height || framed.current === request) return
+        if (!width || !height) return
+        const opened = [pair, width, height, right].join("|")
+        const [fits, reveals] = [framed.current !== request, revealed.current !== opened]
         const first = framed.current === null
         framed.current = request
-        fit(first ? 0 : MOVE_MS)
-    }, [request, width, height, fit])
+        revealed.current = opened
+        if (fits) return fit(first ? 0 : MOVE_MS)
+        const [a, b] = reveals && pair ? pair.split("-").map(boxOf) : []
+        if (!a || !b) return
+        const box = { x: Math.min(a.x, b.x), y: Math.min(a.y, b.y), width: Math.abs(a.x - b.x) + NODE.width, height: Math.abs(a.y - b.y) + NODE.height }
+        const now = flow.getViewport()
+        const next = revealBox(now, box, { width, height, right })
+        if (next !== now) void flow.setViewport(next, { duration: still ? 0 : MOVE_MS })
+    }, [request, pair, width, height, right, fit, boxOf, flow, still])
 
     const onReveal = useCallback(
         (id: string) => {

@@ -174,7 +174,7 @@ export function NetworkToolbar({ data, spot, go, mode, refreshing, actions, onCr
                         </Select>
                     )}
                     <div role="group" aria-label="Como ver a rede">
-                        <GlassSelector size="sm" value={mode} options={MODES} onChange={(next) => go({ mode: next as NetworkMode })} layoutId="network-view-mode" />
+                        <GlassSelector size="md" value={mode} options={MODES} onChange={(next) => go({ mode: next as NetworkMode })} layoutId="network-view-mode" />
                     </div>
                 </>
             }

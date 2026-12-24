@@ -66,7 +66,9 @@ nova soma um vínculo ao par; desfazer tira só o que entrou e o mestre não com
 ## Tela (`components/network/`)
 
 - `NetworkView` é a mesma nos dois lugares. Sem centro, oferece os mais ligados; com centro, abre os vizinhos em lotes ("+N").
-- `network/graph.ts` (filtros, vizinhos, caminho) e `network/layout.ts` (anéis) são puros. Quem já tem lugar não se move quando a rede cresce.
+- `network/graph.ts` (filtros, vizinhos, caminho) e `network/layout.ts` (anéis) são puros. Quem já tem lugar não se move quando a rede cresce. Em tela larga os anéis se
+  abrem para os lados, e, com poucos nós, nenhuma linha passa por cima de outro retrato.
+- A câmera anda ao trocar o centro, abrir mais ligações, pedir um caminho ou abrir um par fora da vista; mudança vinda de outra pessoa não a move.
 - Uma linha por par. A cor nunca é a única diferença: há ícone, texto, tracejado (não confirmada) e linha apagada (encerrada).
 - O caminho só usa vínculo não confirmado quando a pessoa pede, e avisa.
 - **Destaque, cursor e seleção vão por contexto.** Os objetos de nó e aresta são reaproveitados (`hooks/useReused.ts`); recriá-los faz o mapa piscar.

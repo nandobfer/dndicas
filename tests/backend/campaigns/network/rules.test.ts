@@ -59,6 +59,21 @@ describe("grafo", () => {
         expect(placeNodes(more, before)).toEqual(after)
     })
 
+    it.each([true, false])("nenhuma linha passa por cima de outro retrato (tela larga: %s)", (wide) => {
+        const graph = buildGraph({ nodes: Array.from({ length: 40 }, (_, i) => node(i + 1)), links: Array.from({ length: 39 }, (_, i) => link(1, i + 2)) }, all)
+        const first = shownNodes(graph, id(1), [])
+        const points = placeNodes(shownNodes(graph, id(1), [id(1)]), placeNodes(first, undefined, wide), wide)
+        const [center, ...others] = [...points.values()] as [Point, ...Point[]]
+        expect(others.length).toBeGreaterThan(first.length)
+        for (const end of others)
+            for (const other of others) {
+                if (other === end) continue
+                const [dx, dy] = [end.x - center.x, end.y - center.y]
+                const along = Math.min(1, Math.max(0, ((other.x - center.x) * dx + (other.y - center.y) * dy) / (dx * dx + dy * dy)))
+                expect(Math.hypot(other.x - center.x - along * dx, other.y - center.y - along * dy)).toBeGreaterThan(38)
+            }
+    })
+
     it("mantém o caminho no mapa mesmo fora do primeiro lote", () => {
         const nodes = Array.from({ length: 40 }, (_, i) => node(i + 1))
         const graph = buildGraph({ nodes, links: Array.from({ length: 39 }, (_, i) => link(1, i + 2)) }, all)
@@ -95,10 +110,10 @@ describe("natureza vinda da análise de sessão", () => {
     const entry = (relations: EntryFields["relations"]): EntryFields => ({ title: "Strahd", body: "", status: null, aliases: [], relations, attachments: [], sources: [], timeline: null, details: null, happened: true }) as unknown as EntryFields
     const add = (relations: Addition["relations"]): Addition => ({ ...EMPTY_ADDITION, relations })
 
-    it("aceita só as naturezas conhecidas", () => {
-        const relations = [{ name: "Mira", label: "irmã de", type: "kinship" }, { name: "Varn", label: "deve ouro a", type: "money" }]
+    it("aceita só as naturezas conhecidas, e a falta dela não derruba a proposta", () => {
+        const relations = [{ name: "Mira", label: "irmã de", type: "kinship" }, { name: "Varn", label: "deve ouro a", type: "money" }, { name: "Eva", label: "consulta" }, { name: "Ismark", label: "irmão de", type: null }]
         const parsed = parseWiki(JSON.stringify({ entries: [{ target: "new", kind: "npc", name: "Strahd", text: "Apareceu.", relations, refs: ["E1"] }] }))
-        expect(JSON.stringify(parsed)).toContain('"relations":[{"name":"Mira","label":"irmã de","type":"kinship"},{"name":"Varn","label":"deve ouro a"}]')
+        expect(JSON.stringify(parsed)).toContain('"relations":[{"name":"Mira","label":"irmã de","type":"kinship"},{"name":"Varn","label":"deve ouro a"},{"name":"Eva","label":"consulta"},{"name":"Ismark","label":"irmão de"}]')
     })
 
     it("aprovar soma um segundo vínculo ao par, sem repetir, e desfazer tira só o que entrou", () => {

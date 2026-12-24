@@ -1,5 +1,5 @@
 /** @vitest-environment happy-dom */
-import { useState } from "react"
+import { useEffect, useState } from "react"
 import { beforeEach, describe, expect, it, vi } from "vitest"
 import { fireEvent, screen, waitFor, within } from "@testing-library/react"
 import { renderWithQueryClient } from "../../test-utils"
@@ -57,7 +57,9 @@ beforeEach(() => {
 const SURFACE: NetworkSurface = { campaignId: "c1", place: "preparacao", windowed: false, members: [] }
 function Host({ surface, start, as }: { surface: NetworkSurface; start: Partial<NetworkSpot>; as: string | null }) {
     const [state, setState] = useState<NetworkSpot>({ ...NETWORK_START, ...start })
-    spot = state
+    useEffect(() => {
+        spot = state
+    }, [state])
     return <NetworkView surface={surface} as={as} spot={state} go={(next) => setState((before) => ({ ...before, ...next }))} />
 }
 const open = async (start: Partial<NetworkSpot> = {}, { surface = {}, as = null }: { surface?: Partial<NetworkSurface>; as?: string | null } = {}) => {

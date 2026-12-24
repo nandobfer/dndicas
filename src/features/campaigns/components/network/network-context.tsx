@@ -37,6 +37,7 @@ export interface NetworkModel extends NetworkSurface {
     shown: readonly ShownNode[]
     parents: ReadonlyMap<string, string | null>
     points: ReadonlyMap<string, Point>
+    wide: boolean
     path: NetworkPath | null
     onPath: ReadonlySet<string>
     pathLines: ReadonlySet<string>
@@ -60,16 +61,16 @@ export function useNetwork() {
 const NO_EXPANSIONS: readonly string[] = []
 
 /** Quem já tem lugar não se move enquanto o centro for o mesmo; com outro centro, a conta recomeça. */
-function usePoints(focus: string, shown: readonly ShownNode[]) {
-    const [state, setState] = useState(() => ({ focus, shown, points: placeNodes(shown) }))
-    if (state.focus === focus && state.shown === shown) return state.points
-    const points = placeNodes(shown, state.focus === focus ? state.points : undefined)
-    setState({ focus, shown, points })
+function usePoints(focus: string, shown: readonly ShownNode[], wide: boolean) {
+    const [state, setState] = useState(() => ({ focus, shown, wide, points: placeNodes(shown, undefined, wide) }))
+    if (state.focus === focus && state.shown === shown && state.wide === wide) return state.points
+    const points = placeNodes(shown, state.focus === focus && state.wide === wide ? state.points : undefined, wide)
+    setState({ focus, shown, wide, points })
     return points
 }
 
 /** As contas da rede sobre o que o servidor entregou, comuns ao mapa e à lista. */
-export function useNetworkModel({ surface, data, spot, go, focus, ask }: { surface: NetworkSurface; data: NetworkDto; spot: NetworkSpot; go: NetworkGo; focus: string; ask: (dialog: NetworkDialog) => void }): NetworkModel {
+export function useNetworkModel({ surface, data, spot, go, focus, wide, ask }: { surface: NetworkSurface; data: NetworkDto; spot: NetworkSpot; go: NetworkGo; focus: string; /** Tela larga: o mapa se abre para os lados. */ wide: boolean; ask: (dialog: NetworkDialog) => void }): NetworkModel {
     const { kinds, natures, ended, to, doubtful } = spot
     const graph = useMemo(() => buildGraph(data, { kinds, natures, ended }, [focus, to]), [data, kinds, natures, ended, focus, to])
     const all = useMemo(() => new Map(data.nodes.map((node) => [node.id, node])), [data.nodes])
@@ -77,11 +78,11 @@ export function useNetworkModel({ surface, data, spot, go, focus, ask }: { surfa
     const [grown, setGrown] = useState<{ focus: string; ids: readonly string[] }>({ focus, ids: NO_EXPANSIONS })
     const expansions = grown.focus === focus ? grown.ids : NO_EXPANSIONS
     const shown = useMemo(() => shownNodes(graph, focus, expansions, path?.nodes), [graph, focus, expansions, path])
-    const points = usePoints(focus, shown)
+    const points = usePoints(focus, shown, wide)
     const expand = useCallback((id: string) => setGrown((before) => ({ focus, ids: [...(before.focus === focus ? before.ids : NO_EXPANSIONS), id] })), [focus])
     return useMemo(() => {
         const parents = new Map(shown.map((node) => [node.id, node.parent]))
         const visible = new Set(parents.keys())
-        return { ...surface, data, spot, go, graph, all, focus, shown, parents, points, path, onPath: new Set(path?.nodes), pathLines: pathPairs(path?.nodes ?? []), expansions, more: (id) => hiddenAround(graph, id, visible), expand, canEdit: data.canEdit, ask }
-    }, [surface, data, spot, go, graph, all, focus, shown, points, path, expansions, expand, ask])
+        return { ...surface, data, spot, go, graph, all, focus, shown, parents, points, wide, path, onPath: new Set(path?.nodes), pathLines: pathPairs(path?.nodes ?? []), expansions, more: (id) => hiddenAround(graph, id, visible), expand, canEdit: data.canEdit, ask }
+    }, [surface, data, spot, go, graph, all, focus, shown, points, wide, path, expansions, expand, ask])
 }

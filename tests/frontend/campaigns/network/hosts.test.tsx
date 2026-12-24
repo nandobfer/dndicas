@@ -1,5 +1,5 @@
 /** @vitest-environment happy-dom */
-import { useState } from "react"
+import { useEffect, useState } from "react"
 import { beforeEach, describe, expect, it, vi } from "vitest"
 import { fireEvent, screen, waitFor } from "@testing-library/react"
 import { renderWithQueryClient } from "../../test-utils"
@@ -42,8 +42,10 @@ beforeEach(() => {
 let location: PreparationLocation
 function Preparation() {
     const [state, setState] = useState<PreparationLocation>({ ...PREPARATION_START, area: "rede", network: { ...NETWORK_START, focus: ID(1), at: null } })
-    location = state
-    return <NetworkPreparation campaign={{ id: "c1", name: "Brumas" } as Campaign} active navigation={{ location, windowed: false, go: (next: Partial<PreparationLocation>) => setState((before) => ({ ...before, ...next })) } as never} />
+    useEffect(() => {
+        location = state
+    }, [state])
+    return <NetworkPreparation campaign={{ id: "c1", name: "Brumas" } as Campaign} active navigation={{ location: state, windowed: false, go: (next: Partial<PreparationLocation>) => setState((before) => ({ ...before, ...next })) } as never} />
 }
 
 describe("preparação", () => {
