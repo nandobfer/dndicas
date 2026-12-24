@@ -72,3 +72,16 @@ operação e `dndicas_http_requests_in_flight` conta as abertas. Operações sã
 e ingresso em campanhas, publicação de cena, leituras e escritas na mesa, histórico de rolagens, busca).
 Não há URLs, IDs ou detalhes de erro nas séries. Mensagens WebSocket não entram nas contagens HTTP.
 Uptime, CPU acumulada, RSS e heap vêm do próprio processo a cada coleta. As séries reiniciam com o processo.
+
+## Uso de mostrar e ocultar tokens (DND-160)
+
+Os comandos da mesa chegam pelo WebSocket e não aparecem nas contagens HTTP acima. Cada tentativa de mostrar ou ocultar
+pelo menu gera um `logger.info` com `operation: "tokens/visibilidade"`, `scope` (`single`, `selection`, `group`), `result`
+(`success`, `conflict`, `refused`, `error`), `ms`, `environment` e `version`. Não há nomes, ids, coordenadas nem quantidades.
+A repetição da mesma operação não conta, e uma falha ao registrar não afeta o comando.
+
+Limites da medição:
+
+- Não há coletor de métricas de negócio. A consulta é pelos logs do container.
+- `APP_VERSION` não sobe a cada deploy, então `version` nem sempre separa duas publicações.
+- Mudanças de visibilidade feitas em **Propriedades** não entram na contagem.
