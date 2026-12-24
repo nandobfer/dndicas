@@ -256,6 +256,9 @@ describe("conferência da arte por contornos", () => {
     })
     it.each([
         ["uma fresta fora da porta não completa a que cobre só parte dela", [[3.8, 3.98], [4.7, 6]], 1],
+        ["uma fresta fora da porta, quase encostada na de dentro, também não completa", [[3.88, 3.99], [4.13, 5.65]], 1],
+        ["nem quando entra um fio na porta", [[3.88, 4.01], [4.13, 5.65]], 1],
+        ["a porta inteira um pouco deslocada", [[4.35, 6.35]], 0],
         ["só frestas fora da porta", [[3.7, 3.95], [6.05, 6.3]], 1],
         ["a porta inteira num trecho só", [[4, 6]], 0],
         ["uma fresta pequena ao lado da porta inteira", [[3.65, 3.8], [4, 6]], 0],

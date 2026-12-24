@@ -258,15 +258,25 @@ describe("a correção não troca o que estava certo", () => {
         })
     const fixedDoor = { kind: "door", x: 6, y: 8.4, width: 1 },
         hidden = (y: number) => ({ kind: "secret", x: 6, y, width: 1 })
-    it("se o vizinho precisa mudar, só o mesmo vão serve, e omitido ele não sai", async () => {
-        expect((await moving("crowded", [fixedDoor, hidden(5.3)])).accesses).toEqual([hidden(5.3), fixedDoor])
-        for (const answered of [[fixedDoor], [fixedDoor, hidden(4.4)], [fixedDoor, hidden(5.4), hidden(6.2)]])
-            await expect(moving("crowded", answered)).rejects.toMatchObject({ problems: [{ reason: "changed" }] })
+    it.each(["access", "crowded"] as const)("um acesso que o erro não apontou nunca é trocado nem sai: se a planta só vale sem ele, a correção é recusada (%s)", async (reason) => {
+        for (const answered of [[fixedDoor], [fixedDoor, hidden(5.3)], [fixedDoor, hidden(4.4)], [fixedDoor, hidden(5.4), hidden(6.2)]])
+            await expect(moving(reason, answered)).rejects.toMatchObject({ problems: [{ reason: "changed" }] })
     })
-    it("quem ficou sem parede acompanha a sala até o único do mesmo tipo por perto", async () => {
-        expect((await moving("access", [fixedDoor, hidden(4.4)])).accesses).toEqual([hidden(4.4), fixedDoor])
-        await expect(moving("access", [fixedDoor])).rejects.toMatchObject({ problems: [{ reason: "changed" }] })
-        await expect(moving("access", [fixedDoor, hidden(4.4), hidden(7.2)])).rejects.toMatchObject({ problems: [{ reason: "changed" }] })
+    it("a divisória da porta secreta some: a de outra divisória não a substitui, e a última planta válida fica", async () => {
+        const [a, b, c] = [{ shape: "rect", name: "A", x: 1, y: 2, w: 5, h: 6 }, { shape: "rect", name: "B", x: 6, y: 7.3, w: 5, h: 5 }, { shape: "rect", name: "C", x: 6, y: 2, w: 5, h: 5.3 }],
+            [stairs, secret, between, door] = [{ kind: "stairs", x: 3, y: 7 }, { kind: "secret", x: 6, y: 5.8, width: 1 }, { kind: "door", x: 9.5, y: 7.3, width: 1 }, { kind: "door", x: 6, y: 8.4, width: 1 }]
+        replies({ floors: [{ ...a, h: 7.5 }, b, c], accesses: [secret, door, between, stairs] })
+        const valid = await generate(await start(), "plan")
+        expect(valid.failure).toBeUndefined()
+        // A sala A deixa de encostar na C. A porta secreta nova, a única por perto, liga C e B.
+        const answer = { floors: [{ ...a, y: 6.5, h: 3 }, b, c], accesses: [{ ...secret, x: 7.2, y: 7.3 }, door, between, stairs] }
+        replies({ floors: [a, b, c], accesses: [secret, { ...door, y: 7.65 }, between, stairs] }, answer)
+        const d = await generate(valid, "plan", { repair: true })
+        expect(d.failure).toMatchObject({ stage: "plan", code: "invalid", repaired: true })
+        expect(d.current).toEqual(valid.current)
+        // Sozinha, a resposta seria uma planta válida: só a perda da porta secreta a impede.
+        replies(answer)
+        expect((await generate(d, "plan")).failure).toBeUndefined()
     })
     it.each([
         ["outra porta no lugar dela", [{ kind: "door", x: 6, y: 8.4, width: 1 }, { kind: "passage", x: 6, y: 5.5, width: 1 }], [{ kind: "secret", x: 6, y: 5.8, width: 1 }, { kind: "door", x: 6, y: 8.4, width: 1 }, { kind: "passage", x: 6, y: 5.5, width: 1 }]],

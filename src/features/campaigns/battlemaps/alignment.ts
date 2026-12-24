@@ -82,17 +82,23 @@ function compareContour(d: Draft, detected: z.infer<typeof analysis>, contrast: 
             else if (split) push({ ...s, key: `gap:${fingerprint(s)}`, message: "Confira posição e largura dos vãos" })
             continue
         }
-        /** Trechos abertos, no eixo do vão. Numa curva, o mesmo vão pode vir partido em dois que se tocam; com um intervalo entre eles, ninguém viu o meio aberto. */
-        const runs: [number, number][] = []
-        for (const [from, to] of found.map((vent) => [along(vent.a), along(vent.b)].sort((p, q) => p - q) as [number, number]).sort((p, q) => p[0] - q[0])) {
-            const last = runs.at(-1)
-            if (last && from - last[1] <= 0.15 * size) last[1] = Math.max(last[1], to)
-            else runs.push([from, to])
+        const spans = found.map((vent) => [along(vent.a), along(vent.b)].sort((p, q) => p - q) as [number, number]).sort((p, q) => p[0] - q[0])
+        /** Só o que passa pelo vão conta como abertura. Numa curva, ele pode vir partido em pedaços que se tocam; com um intervalo entre eles, ninguém viu o meio aberto. */
+        const inside = spans.filter(([from, to]) => to > 0 && from < wide)
+        let reached = inside[0]?.[0] ?? 0,
+            open = 0,
+            apart = !inside.length
+        for (const [from, to] of inside) {
+            if (from - reached > 0.15 * size) apart = true
+            open += Math.max(0, Math.min(to, wide) - Math.max(from, reached, 0))
+            reached = Math.max(reached, to)
         }
-        // Só o trecho que passa pelo vão vale como abertura; uma fresta fora dele não completa a largura, mas longe demais também é divergência.
-        const inside = runs.filter(([from, to]) => to > 0 && from < wide),
-            off = ([from, to]: [number, number]) => Math.max(Math.abs(from), Math.abs(to - wide), Math.abs(to - from - wide)) > 0.4 * size
-        if (split || inside.length !== 1 || off(inside[0]!) || off([runs[0]![0], Math.max(...runs.map(([, to]) => to))])) push({ ...s, key: `gap:${fingerprint(s)}`, message: "Confira posição e largura dos vãos" })
+        const off = (list: [number, number][]) => {
+            const [from, to] = [Math.min(...list.map((row) => row[0])), Math.max(...list.map((row) => row[1]))]
+            return Math.max(Math.abs(from), Math.abs(to - wide), Math.abs(to - from - wide)) > 0.4 * size
+        }
+        // Uma fresta fora do vão não completa a largura dele, mas longe demais também é divergência.
+        if (split || apart || wide - open > 0.4 * size + 1e-6 || off(inside) || off(spans)) push({ ...s, key: `gap:${fingerprint(s)}`, message: "Confira posição e largura dos vãos" })
     }
     // Uma porta secreta não aparece na arte de propósito, e a beirada de um abismo não é parede.
     const hidden = new Set([...g.doors.filter((o) => o.secret).map((o) => o.wall), ...g.walls.filter((w) => w.void).map((w) => w.id)])
