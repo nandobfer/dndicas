@@ -86,6 +86,7 @@ a primeira cena. Se falta uma troca no histórico, o token fica de fora com avis
 3. **Leitura dos materiais** (`heavy`): as partes já lidas, sem pagar de novo.
 4. **Concluir** (`finish`): numa campanha nova, a campanha e o vínculo do mestre entram por último, então nada abre antes. Numa existente,
    tudo entra numa transação, que confere de novo dono, situação, espaço e plano. Se o destino mudou, a cópia volta a separar.
+   Também volta se foi separada por uma versão anterior do servidor, sem `plan.impossible`; os arquivos que já chegaram são aproveitados.
 
 - Dono da origem **e** do destino, conferido ao abrir, em cada etapa e na conclusão.
 - `X-Operation` é única por pessoa: repetir o pedido devolve a mesma cópia.

@@ -153,6 +153,13 @@ describe("aventura já jogada, usada por dois grupos", () => {
     })
 })
 
+/** Na origem, o Salão pede a Capela, que pede o Salão, ou a Saída, que está em outro capítulo. */
+async function withExit() {
+    const { nodes } = await planOf(world.id)
+    const more = plan(add("Capítulo 1", "chapter"), add("Noite 1", "session", "Capítulo 1"), add("Salão", "scene", "Noite 1"), add("Capela", "scene", "Noite 1", { requires: [all("Salão")] })).nodes.filter((node) => node.title === "Capela").map((node) => ({ ...node, order: 1 }))
+    const out = plan(add("Fuga", "chapter"), add("Saída", "scene", "Fuga")).nodes.map((node) => (node.parentId ? node : { ...node, order: 9 }))
+    await CampaignPlans.updateOne({ campaignId: world.id }, { $set: { nodes: [...nodes.map((node) => (node.id === P("Salão") ? { ...node, requires: [any("Capela", "Saída")] } : node)), ...more, ...out] } })
+}
 /** Tudo o que a campanha guarda, com as marcas do que veio de outra (o `dump` as deixa de fora). */
 const kept = async (campaignId: string) => ({ ...(await dump(campaignId)), origins: await copyOrigins().find({ campaignId }).sort({ _id: 1 }).toArray() })
 describe("trazer para uma campanha que já existe", () => {
@@ -279,10 +286,7 @@ describe("trazer para uma campanha que já existe", () => {
     })
 
     it("deixar de fora a única saída de uma volta também para a cópia; com ela junto, conclui", async () => {
-        const { nodes } = await planOf(world.id)
-        const more = plan(add("Capítulo 1", "chapter"), add("Noite 1", "session", "Capítulo 1"), add("Salão", "scene", "Noite 1"), add("Capela", "scene", "Noite 1", { requires: [all("Salão")] })).nodes.filter((node) => node.title === "Capela").map((node) => ({ ...node, order: 1 }))
-        const out = plan(add("Fuga", "chapter"), add("Saída", "scene", "Fuga")).nodes.map((node) => (node.parentId ? node : { ...node, order: 9 }))
-        await CampaignPlans.updateOne({ campaignId: world.id }, { $set: { nodes: [...nodes.map((node) => (node.id === P("Salão") ? { ...node, requires: [any("Capela", "Saída")] } : node)), ...more, ...out] } })
+        await withExit()
         await copy(request(into(world.other), { selection: only({ nodes: [s.fight] }) }))
         const before = await kept(world.other)
         expect(before.origins.filter((row) => row.partial)).not.toHaveLength(0)
@@ -491,6 +495,43 @@ describe("interrupção e retomada", () => {
         await resume(id)
         expect(await entriesOf(world.other)).toHaveLength(3)
         expect((await planOf(world.other)).nodes.filter((node) => node.kind === "chapter").map((node) => node.title)).toEqual(["Já existia", "Capítulo 1", "Capítulo 2"])
+    })
+
+    describe("separada pela versão anterior do servidor, que não guardava o que já era impossível na origem", () => {
+        /** Os arquivos já chegaram quando o servidor é trocado. */
+        const separated = async (set: object) => {
+            await withExit()
+            await copy(request(into(world.other), { selection: only({ nodes: [s.fight] }) }))
+            const before = await kept(world.other)
+            const { id } = await ask(request(into(world.other), { selection: only({ nodes: [P("Capítulo 1")], materials: [s.material] }) }))
+            CRASHES.heavy(id)
+            await settle()
+            await copies().updateOne({ _id: id, state: "running", stage: "heavy" }, { $unset: { "plan.impossible": 1, claim: 1, until: 1 }, $set: set })
+            expect((await copies().findOne({ _id: id }))!.plan).not.toHaveProperty("impossible")
+            expect(await copyPieces().countDocuments({ copyId: id, type: "file", done: true })).toBeGreaterThan(0)
+            storage.copyFile.mockClear()
+            return { id, before }
+        }
+
+        it("ao retomar, separa de novo e diz quais itens formam a volta", async () => {
+            const { id, before } = await separated({ next: 0 })
+            await settle()
+            const stopped = await status(id)
+            expect(stopped).toMatchObject({ state: "failed", failure: { code: "cycle" } })
+            for (const name of ["Salão", "Capela"]) expect(stopped.failure!.message).toContain(`“${name}”`)
+            expect(await kept(world.other)).toEqual(before)
+            expect(storage.copyFile).not.toHaveBeenCalled()
+        })
+
+        it("parada com erro interno ao concluir, tentar de novo enxerga a origem já corrigida e não repete arquivos", async () => {
+            const { id } = await separated({ state: "failed", failure: "internal", stage: "finish", attempts: 5, dirty: true, next: Date.now() + 3600_000 })
+            await CampaignPlans.updateOne({ campaignId: world.id, "nodes.id": P("Capela") }, { $set: { "nodes.$.requires": [] } })
+            await read(api(`copies/${id}/retry`, "POST"))
+            await settle()
+            expect(await status(id)).toMatchObject({ state: "ready", failure: null })
+            expect((await planOf(world.other)).nodes.find((node) => node.title === "Capela")!.requires).toEqual([])
+            expect(storage.copyFile).not.toHaveBeenCalled()
+        })
     })
 
     it("parar apaga só o que era da cópia", async () => {

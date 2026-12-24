@@ -178,7 +178,7 @@ function alone(nodes: readonly PlanNode[], blocked: ReadonlySet<string>): PlanNo
  * A regra da edição do plano (`applyPlan`): o que chega não pode tornar um item impossível. O que já era assim no destino continua, e também o
  * que já era no plano inteiro da origem e veio com o motivo. Deixar de fora a única saída de um "qualquer um destes" é um motivo novo.
  */
-export function newImpossible(before: PlanContent, after: PlanContent, { content, fills, impossible: original }: Pick<NonNullable<CopyDoc["plan"]>, "content" | "fills" | "impossible">): string | null {
+export function newImpossible(before: PlanContent, after: PlanContent, { content, fills, impossible: original }: Required<Pick<NonNullable<CopyDoc["plan"]>, "content" | "fills" | "impossible">>): string | null {
     const impossible = impossibleNodes(after)
     const known = impossibleNodes(before)
     const brought = impossibleNodes({ nodes: alone([...content.nodes, ...fills.map(({ node }) => node)], known) })
@@ -191,6 +191,8 @@ async function finishExisting(job: CopyJob) {
     const { copy } = job
     const { targetId, ownerId, plan } = copy
     if (!plan) throw new CopyError("internal")
+    // Separada por uma versão anterior do servidor: só a origem inteira diz o que falta. Os arquivos que já chegaram continuam valendo.
+    if (!plan.impossible) return commit(job, { stage: "read" })
     const pieces = (await copyPieces().find({ copyId: copy._id, type: "doc" }).sort({ order: 1 }).toArray()).filter((row): row is DocPiece => row.type === "doc")
     const origins = [...originsOf(copy, pieces), ...planOrigins(copy)]
     const sidecars = [...new Set(pieces.map((row) => row.collection).filter(isSidecar))].map((collection) => ({ collection, ids: pieces.flatMap((row) => (row.collection === collection ? [String(row.doc._id)] : [])) }))
@@ -253,7 +255,7 @@ async function joinCast({ joined, targetId }: CopyDoc, pieces: readonly DocPiece
 }
 
 async function joinPlan({ _id: operation, targetId, ownerId, plan }: CopyDoc, came: Came, session: ClientSession) {
-    const { content, pacing, houseRules, fills } = plan!
+    const { content, pacing, houseRules, fills, impossible = [] } = plan!
     if (!fills.length && !content.nodes.length && !content.arcs.length && !content.paths.length) return
     const viewer = { campaignId: targetId, userId: ownerId }
     const doc = await CampaignPlans.findOne({ campaignId: targetId }).session(session).lean<CampaignPlanDoc>()
@@ -261,7 +263,7 @@ async function joinPlan({ _id: operation, targetId, ownerId, plan }: CopyDoc, ca
     const after = mergePlans(before, content, fills, came)
     const full = ({ brief, requires }: PlanNode) => brief.length > PLAN_LIMITS.blocks || requires.length > PLAN_LIMITS.groups || requires.some((group) => group.nodeIds.length > PLAN_LIMITS.requires)
     if (after.nodes.some(full)) throw new CopyError("limit")
-    const cycle = newImpossible(before, after, plan!)
+    const cycle = newImpossible(before, after, { content, fills, impossible })
     if (cycle) throw new CopyError("cycle", cycle)
     const lastVersion = doc && before.nodes.length ? await snapshot(viewer, doc.lastVersion + 1, "auto", before, session) : (doc?.lastVersion ?? 0)
     await storePlan(viewer, doc, after, { operation, lastVersion }, session)
