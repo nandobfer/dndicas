@@ -78,12 +78,12 @@ export function identify(raw: string, book: RefBook, { records, catalog }: Names
 }
 
 const RANK = ["ai", "master", "material"]
-/** O mesmo texto apoiado em origens diferentes aparece uma vez, com todas elas. */
+/** O mesmo texto apoiado em origens diferentes aparece uma vez, com todas elas: o limite por trecho vale para cada resposta, não para a soma. */
 function gathered<T extends Segment>(rows: readonly T[]): T[] {
     const out = new Map<string, T>()
     for (const row of rows) {
         const old = out.get(row.text)
-        out.set(row.text, old ? { ...old, origin: RANK.indexOf(row.origin) > RANK.indexOf(old.origin) ? row.origin : old.origin, sources: uniqueSources([...old.sources, ...row.sources]) } : row)
+        out.set(row.text, old ? { ...old, origin: RANK.indexOf(row.origin) > RANK.indexOf(old.origin) ? row.origin : old.origin, sources: uniqueSources([...old.sources, ...row.sources], Infinity) } : row)
     }
     return [...out.values()]
 }

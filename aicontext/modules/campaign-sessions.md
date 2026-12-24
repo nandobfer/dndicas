@@ -61,6 +61,8 @@ dos [capítulos](campaign-chapters.md) (DND-129).
 - Se a resposta da lista de cenas, de uma cena ou do fechamento não couber, ela é pedida em partes (`inSlices`).
 - Pista escrita em mais de uma resposta (`joinClues`): na mesma cena, os textos se somam; de outra cena, só entra o trecho com origem que ainda não estava
   na pista, porque cada cena a reconta com outras palavras. `splitClue` divide no fim o que passa do bloco, com a origem de cada trecho.
+  O mesmo texto vindo de várias páginas aparece uma vez, com **todas** as origens (`gathered`): o limite de 6 por trecho vale para cada resposta, não
+  para a soma. O pedido de novos caminhos e o de cada cena levam a pista resumida quando ela é longa; o texto inteiro continua no rascunho.
 - Preparar de novo parte dos trechos de fonte da última vez, inclusive nenhum. Só "Usar o que a sessão cita" volta aos citados.
   O trecho guarda a **versão** do material: a mais nova só entra se o mestre pedir, trecho a trecho: dois trechos
   do mesmo livro podem ler versões diferentes. Se a versão saiu da campanha (`lost`), ele escolhe de novo antes.

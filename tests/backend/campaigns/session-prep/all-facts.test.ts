@@ -14,7 +14,7 @@ import { bigBook, codesIn, factLines, reader } from "../structure/big"
 import { addMaterial } from "../structure/mocks"
 import { addEntry, caller, read, setupWorld, world, type Handler } from "../world/fixture"
 import { U } from "../world/mocks"
-import { ai, block, part, promptsOf, resetPreps, story } from "./mocks"
+import { agent, ai, block, part, promptsOf, resetPreps, story } from "./mocks"
 
 vi.mock("@/lib/db", async () => (await import("../world/mocks")).db)
 vi.mock("@/core/database/db", async () => (await import("../world/mocks")).coreDb)
@@ -374,6 +374,82 @@ describe("resposta cortada", () => {
         const [clue, ...others] = seals(await run(material))
         expect(others).toEqual([])
         expect(clue!.content.truth).toBe("Foi o duque.\n\nHavia um dragão preso.")
+    })
+
+    /** Prepara com pedidos pequenos: o tamanho gravado na rodada é o que vale. */
+    const tight = async (materialId: string, total: number) => {
+        await read(api("start", "POST", body(materialId)), 202)
+        const { provider, model } = agent.settings.structurer
+        await sessionPreps().updateMany({}, { $set: { budget: { provider, model, output: null, total, facts: Math.floor(total * 0.6), share: Math.floor(total * 0.35), count: 250 } } })
+        await settle()
+        expect((await sessionPreps().findOne({ _id: ONE }))!.budget!.total).toBe(total)
+        await limits()
+        return load()
+    }
+
+    it("o que já foi escrito de uma pista longa não impede o próximo pedido: vai só o que cabe, e a escrita segue de onde parou", async () => {
+        await seed()
+        const quote = "O duque rompeu o selo"
+        const material = await book([quote])
+        const parts = Array.from({ length: 70 }, (_, i) => `Parte ${i} da verdade: ${"o selo guardava o que dormia ali. ".repeat(8)}fim ${i}.`)
+        onlyClues((prompt) => {
+            const open = block(prompt, "incompleto") ?? ""
+            const [fact] = fromBook(prompt, [quote])
+            if (!fact || (!open && block(prompt, "ja_escritos")?.includes("clues: O selo partido"))) return []
+            // Só o último pedaço chega sempre inteiro: é por ele que se sabe de onde continuar.
+            const last = [...open.matchAll(/fim (\d+)\./g)].at(-1)?.[1]
+            const text = parts[last ? Number(last) + 1 : 0]
+            return text ? [{ ...SEAL, truth: part(text, [fact.code]) }] : []
+        }, (prompt) => !/no máximo 1 entrada em cada lista/.test(prompt))
+        const total = 27_000
+        const dto = await tight(material, total)
+        expect(dto.run?.state).toBe("ready")
+        // Inteiro, só o histórico já ocuparia quase o pedido todo.
+        expect(parts.join("; ").length).toBeGreaterThan(total * 0.75)
+        expect(promptsOf("scene").some((prompt) => prompt.includes("anteriores já escritos") || (block(prompt, "incompleto") ?? "").includes("…"))).toBe(true)
+        expect(seals(dto).map((row) => row.content.truth).join("\n\n")).toBe(parts.join("\n\n"))
+    })
+
+    it("uma pista importante e longa, com um só caminho, ganha outro: o pedido leva o resumo e o roteiro, o texto inteiro", async () => {
+        await seed()
+        const quotes = Array.from({ length: 12 }, (_, i) => `O selo ${String(i).padStart(2, "0")} foi rompido pelo duque`)
+        const material = await book(quotes)
+        const long = (i: number) => `Verdade ${i}: ${"o duque rompeu o selo e soltou o que dormia ali. ".repeat(50)}`.trim()
+        onlyClues((prompt) => fromBook(prompt, quotes).map((row) => {
+            const i = quotes.findIndex((quote) => row.text.includes(quote))
+            return { ...SEAL, important: true, truth: part(long(i), [row.code]), ways: [{ ...part("Ler a inscrição.", [], true), via: null }] }
+        }), (prompt) => factLines(prompt).length > 1)
+        ai.answers.ways = (prompt) => ({ clues: [{ code: block(prompt, "pedidos").split(" | ")[0], ways: [{ ...part("Perguntar ao coveiro.", [], true), via: null, scene: null }] }] })
+        const total = 40_000
+        const dto = await tight(material, total)
+        expect(dto.run?.state).toBe("ready")
+        const rows = seals(dto)
+        const truth = rows.flatMap((row) => row.trace.filter((one) => one.field === "truth"))
+        const words = (value: string) => value.replace(/\s+/g, " ")
+        expect(words(rows.map((row) => row.content.truth).join(" "))).toBe(words(quotes.map((_, i) => long(i)).join(" ")))
+        expect(new Set(truth.flatMap((row) => row.sources.map((ref) => ref.quote)))).toEqual(new Set(quotes))
+        expect(rows.flatMap((row) => row.content.ways.map((way) => way.text))).toEqual(["Ler a inscrição.", "Perguntar ao coveiro."])
+        expect(rows.flatMap((row) => row.alerts)).not.toContain("single")
+        const asked = promptsOf("ways")
+        expect(asked).toHaveLength(1)
+        expect(block(asked[0]!, "pedidos").length).toBeLessThan(total * 0.12)
+    })
+
+    it("a mesma afirmação em sete páginas aparece uma vez e leva às sete", async () => {
+        await seed()
+        const quotes = Array.from({ length: 7 }, (_, i) => `Página ${i} diz que o duque rompeu o selo`)
+        const material = await book(quotes)
+        const base = story.scene!
+        const all = (prompt: string) => fromBook(prompt, quotes).map((row) => part("O duque rompeu o selo.", [row.code]))
+        ai.answers = { ...ai.answers, outline: cited, scene: (prompt) => ({ ...(base(prompt, "") as object), development: all(prompt), clues: all(prompt).map((truth) => ({ ...SEAL, truth, ways: [{ ...part("Ler a inscrição.", [], true), via: null }] })) }) }
+        const dto = await run(material)
+        const told = [seals(dto)[0]!, ...dto.blocks.filter((row) => row.content.kind === "development")]
+        expect(told).toHaveLength(4)
+        for (const row of told) {
+            const rows = row.trace.filter((one) => one.text === "O duque rompeu o selo.")
+            expect(rows).toHaveLength(1)
+            expect(rows[0]!.sources.map((ref) => ref.quote)).toEqual(quotes)
+        }
     })
 })
 

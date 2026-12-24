@@ -1,4 +1,5 @@
 import { nameKey } from "../../journal/aliases"
+import type { StageRequest } from "./ai"
 import type { Budget } from "./capacity"
 import { StageError } from "./job"
 import type { FactRow, Portion } from "./prompts"
@@ -109,9 +110,41 @@ function joined(item: Row, piece: Row): Row | null {
 const adds = (row: Row, earlier: readonly Row[]) => !earlier.some((item) => same(joined(item, row), item) || same(item, row))
 /** Um texto pode continuar no pedido seguinte: vai também onde ele parou. */
 const partOf = (value: unknown) => (isText(value) ? (value.text.length > BRIEF * 2 ? `${value.text.slice(0, BRIEF)} […] ${value.text.slice(-BRIEF)}` : value.text) : briefOf(value))
-const writtenOf = (item: Row) => [briefOf(item), ...Object.entries(item).flatMap(([key, value]) => (typeof value !== "object" || isEmpty(value) ? [] : [`${key}: ${Array.isArray(value) ? value.map(partOf).join("; ") : "já escrito"}`]))].join("\n")
+/** Tamanhos do começo de cada entrada antiga, quando o histórico não cabe inteiro. */
+const SHORTER = [60, 30]
+/** O que já foi escrito, no espaço dado: das entradas antigas basta o começo ou, no limite, quantas são. A última fica como está, porque diz de onde continuar. */
+function recent(rows: readonly string[], room: number, gap: number): string[] {
+    const size = (list: readonly string[]) => list.reduce((sum, row) => sum + row.length + gap, 0)
+    if (size(rows) <= room) return [...rows]
+    const last = rows.at(-1)!
+    let old = rows.slice(0, -1)
+    for (const width of SHORTER) {
+        old = rows.slice(0, -1).map((row) => (row.length > width ? `${row.slice(0, width)}…` : row))
+        if (size([...old, last]) <= room) return [...old, last]
+    }
+    const note = (count: number) => `(${count} anteriores já escritos; siga a partir do último)`
+    let left = room - size([note(rows.length), last])
+    let from = old.length
+    while (from > 0 && old[from - 1]!.length + gap <= left) left -= old[--from]!.length + gap
+    return [...(from ? [note(from)] : []), ...old.slice(from), left < 0 ? last.slice(Math.min(-1, -(last.length + left))) : last]
+}
+function writtenOf(item: Row, room = Infinity): string {
+    const name = briefOf(item)
+    const fields = Object.entries(item).filter(([, value]) => typeof value === "object" && !isEmpty(value))
+    const lists = fields.flatMap(([key, value]) => (Array.isArray(value) ? [{ key, rows: value.map(partOf) }] : []))
+    let left = room - name.length - fields.reduce((sum, [key]) => sum + key.length + 13, 0)
+    const shown = new Map<string, string>()
+    // As listas curtas ficam inteiras e as longas dividem o que sobra.
+    for (const [i, { key, rows }] of [...lists].sort((a, b) => a.rows.join().length - b.rows.join().length).entries()) {
+        const text = recent(rows, Math.floor(left / (lists.length - i)), 2).join("; ")
+        left -= text.length
+        shown.set(key, text)
+    }
+    return [name, ...fields.map(([key]) => `${key}: ${shown.get(key) ?? "já escrito"}`)].join("\n")
+}
 
-const PORTIONS: readonly Omit<Portion, "open">[] = [
+type Size = Omit<Portion, "open">
+const PORTIONS: readonly Size[] = [
     { items: 6, piece: null },
     { items: 2, piece: null },
     { items: 1, piece: null },
@@ -122,7 +155,7 @@ const PORTIONS: readonly Omit<Portion, "open">[] = [
  * Uma lista que não cabe nem sozinha, com um fato só: vem aos poucos, cada vez menos por pedido, até acabar. `out` já tem o que veio antes.
  * Não há teto de pedidos: cada um diminui o tamanho, traz algo novo ou encerra o item, e o segundo seguido sem novidade encerra a lista.
  */
-async function inPortions(ask: (portion: Portion, divisible: boolean) => Promise<Row[]>, out: Row[], wrote: (row: Row) => void): Promise<void> {
+async function inPortions(ask: (size: Size, open: Row | null, divisible: boolean) => Promise<Row[]>, out: Row[], wrote: (row: Row) => void): Promise<void> {
     let level = 0
     /** O item que ainda pode ter mais; sempre o último de `out`. */
     let open: Row | null = null
@@ -131,7 +164,7 @@ async function inPortions(ask: (portion: Portion, divisible: boolean) => Promise
         const smaller = level < PORTIONS.length - 1
         let rows: Row[]
         try {
-            rows = await ask({ ...size, open: open && writtenOf(open) }, smaller)
+            rows = await ask(size, open, smaller)
         } catch (error) {
             if (!oversized(error) || !smaller) throw error
             level++
@@ -157,18 +190,42 @@ async function inPortions(ask: (portion: Portion, divisible: boolean) => Promise
         open = null
     }
 }
+export interface SliceSpec<T, F> {
+    facts: readonly F[]
+    /** Caracteres de um pedido inteiro. */
+    total: number
+    /** O que pedidos de antes já escreveram. */
+    earlier?: readonly string[]
+    request: (facts: F[], slice: Slice) => Pick<StageRequest, "instructions" | "prompt">
+    send: (request: StageRequest, slice: Slice) => Promise<T>
+}
 /**
  * Uma resposta de várias listas. Se ela não couber, cada pedido traz parte dos campos; num campo só, parte dos fatos; e, com um fato só,
- * parte da lista. O seguinte sabe o que já veio.
+ * parte da lista. O seguinte sabe o que já veio, no espaço que o resto do pedido deixar.
  */
-export async function inSlices<T extends object, F>(keys: readonly (keyof T & string)[], facts: readonly F[], ask: (facts: F[], slice: Slice) => Promise<T>): Promise<T> {
-    const done: string[] = []
+export async function inSlices<T extends object, F>(keys: readonly (keyof T & string)[], { facts, total, earlier = [], request, send }: SliceSpec<T, F>): Promise<T> {
+    const done = [...earlier]
+    const ask = (rows: readonly F[], only: readonly string[], divisible: boolean, size: Size | null = null, open: Row | null = null) => {
+        const sliceOf = (done: readonly string[], text: string | null): Slice => ({ only, done, divisible, portion: size && { ...size, open: text } })
+        const roomIn = (slice: Slice) => {
+            const { instructions, prompt } = request([...rows], slice)
+            return total - instructions.length - prompt.length
+        }
+        let slice = sliceOf([...done], open && writtenOf(open))
+        if (roomIn(slice) < 0 && (done.length || open)) {
+            const room = roomIn(sliceOf(done.length ? ["-"] : [], open && "-"))
+            const listed = done.reduce((sum, row) => sum + row.length + 1, 0)
+            const text = open && writtenOf(open, Math.max(Math.floor(room / 2), room - listed))
+            slice = sliceOf(done.length ? recent(done, room - (text?.length ?? 0), 1) : [], text)
+        }
+        return send({ ...request([...rows], slice), divisible }, slice)
+    }
     const out = Object.fromEntries(keys.map((key) => [key, [] as Row[]]))
     const wrote = (key: string) => (row: Row) => {
         if (briefOf(row)) done.push(`${key}: ${briefOf(row)}`)
     }
     const write = async (only: readonly (keyof T & string)[], rows: readonly F[], divisible: boolean) => {
-        const answer = await ask([...rows], { only: only.length === keys.length ? [] : only, done: [...done], divisible, portion: null })
+        const answer = await ask(rows, only.length === keys.length ? [] : only, divisible)
         for (const key of only) {
             const news = answer[key] as Row[]
             out[key]!.push(...news)
@@ -184,7 +241,7 @@ export async function inSlices<T extends object, F>(keys: readonly (keyof T & st
                 } catch (error) {
                     if (more || !oversized(error)) throw error
                     const key = only[0]!
-                    await inPortions(async (portion, divisible) => (await ask([...rows], { only, done: [...done], divisible, portion }))[key] as Row[], out[key]!, wrote(key))
+                    await inPortions(async (size, open, divisible) => (await ask(rows, only, divisible, size, open))[key] as Row[], out[key]!, wrote(key))
                 }
             })
     })

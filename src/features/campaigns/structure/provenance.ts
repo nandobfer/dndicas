@@ -38,7 +38,7 @@ export function evidenceOf(passage: Passage, source: SourceRef | undefined): str
 }
 
 export const sourceKey = (ref: SourceRef) => `${ref.materialId}:${ref.version}:${ref.part}:${ref.start ?? ""}-${ref.end ?? ""}`
-export const uniqueSources = (sources: readonly SourceRef[]) => [...new Map(sources.map((ref) => [sourceKey(ref), ref])).values()].slice(0, L.refs)
+export const uniqueSources = (sources: readonly SourceRef[], max: number = L.refs) => [...new Map(sources.map((ref) => [sourceKey(ref), ref])).values()].slice(0, max)
 
 /**
  * Trecho com a origem decidida pelos fatos que ele cita. `invented` é a própria IA dizendo que completou: vale sempre. Material

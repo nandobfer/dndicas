@@ -229,10 +229,15 @@ export async function prepare(job: ChapterJob): Promise<Generated> {
     const whole = await factsFor(reading, situationRules, (facts) => situationsPrompt(context, facts, asked), (room) => overview(reading, condenser(run, "situations"), room))
     const { value: told } = await complete<SituationsOutput>(
         (earlier) =>
-            inSlices<SituationsOutput, Context["facts"][number]>(SITUATION_FIELDS, whole.facts, (rows, slice) => {
-                const done = [...earlier, ...slice.done]
-                const more = done.length > 0 || (slice.only.length > 0 && !slice.only.includes("situations"))
-                return writeStage(run, reading, existing, "situations", more ? situationsMoreOutput : situationsOutput, { instructions: situationRules, prompt: situationsPrompt(context, { ...whole, facts: rows }, { ...asked, done, only: slice.only, portion: slice.portion }), divisible: slice.divisible }, (output) => output.cast.map(roleOf))
+            inSlices<SituationsOutput, Context["facts"][number]>(SITUATION_FIELDS, {
+                facts: whole.facts,
+                total: budget.total,
+                earlier,
+                request: (rows, slice) => ({ instructions: situationRules, prompt: situationsPrompt(context, { ...whole, facts: rows }, { ...asked, ...slice }) }),
+                send: (request, { done, only }) => {
+                    const more = done.length > 0 || (only.length > 0 && !only.includes("situations"))
+                    return writeStage(run, reading, existing, "situations", more ? situationsMoreOutput : situationsOutput, request, (output) => output.cast.map(roleOf))
+                },
             }),
         [
             { key: "situations", max: L.situations },
