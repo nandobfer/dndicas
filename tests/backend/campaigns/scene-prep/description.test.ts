@@ -53,7 +53,7 @@ vi.mock("@/features/campaigns/server/plan/facts", async (original) => {
 setupWorld()
 const [ROAD, SQUARE] = ["A estrada até a cervejaria", "A praça"].map(P) as [string, string]
 const SUMMARY = "O grupo sobe a colina até a [Cervejaria do Vale](#diario:6ae2827b3a8b66d141966500), que tem um porão."
-const good = { environment: "outdoor", description: "Estrada de terra que sobe uma colina baixa, com cercas quebradas.", outside: ["porão da cervejaria", "porão da cervejaria"] }
+const good = { environment: "outdoor", columns: 60, rows: 20, description: "Estrada de terra que sobe uma colina baixa, com cercas quebradas.", outside: ["porão da cervejaria", "porão da cervejaria"] }
 const answers = (value: unknown = good) =>
     ai.generate.mockImplementation(async ({ dispatch }: StreamCall) => {
         await dispatch()
@@ -192,6 +192,54 @@ describe("gerar", () => {
         const saved = await save({ description: "Meu texto." }, { ...typing, revision: 1 })
         expect(saved).toMatchObject({ request: { description: "Meu texto." }, suggestion: { description: good.description } })
         await save({ description: "De outra janela." }, { ...typing, revision: 1 }, 409)
+    })
+    it("pede o tamanho pela escala, sem impor o do formulário, e preenche colunas e linhas na mesma chamada", async () => {
+        const dto = await generated()
+        const { prompt } = promptOf()
+        expect(prompt).toContain("1.5 m")
+        expect(prompt).toContain("inteiros de 2 a 120")
+        expect(prompt).not.toMatch(/40 × 30|\b40\b|\b30\b/)
+        expect(dto).toMatchObject({ request: { columns: 60, rows: 20, distance: 1.5, unit: "m" }, suggestion: { size: { columns: 60, rows: 20 } } })
+        expect(ai.generate).toHaveBeenCalledTimes(1)
+        expect((await load()).request).toMatchObject({ columns: 60, rows: 20 })
+    })
+    it("aceita uma escadaria vertical e regenera por cima do que foi sugestão, não do que o mestre ajustou", async () => {
+        answers({ ...good, columns: 12, rows: 28 })
+        expect((await generated()).request).toMatchObject({ columns: 12, rows: 28 })
+        answers({ ...good, columns: 10, rows: 24 })
+        expect((await generated()).request).toMatchObject({ columns: 10, rows: 24 })
+        await save({ columns: 14 }, await load())
+        answers({ ...good, columns: 9, rows: 20 })
+        expect(await generated()).toMatchObject({ request: { columns: 14, rows: 24 }, suggestion: { size: { columns: 9, rows: 20 } } })
+    })
+    it("não preenche o tamanho se a escala mudou durante a geração", async () => {
+        const gate = hold()
+        await generate(await load())
+        await gate.sent.promise
+        await save({ distance: 3 }, await load())
+        gate.free.resolve()
+        await settleDescriptions()
+        expect(await load()).toMatchObject({ request: { distance: 3, columns: 40, rows: 30, description: good.description }, suggestion: { size: { columns: 60, rows: 20 } } })
+    })
+    it.each([
+        ["abaixo do mínimo", { columns: 1, rows: 20 }],
+        ["acima do máximo", { columns: 121, rows: 20 }],
+        ["fração", { columns: 20.5, rows: 20 }],
+        ["texto", { columns: "20", rows: 20 }],
+        ["só um eixo", { columns: 20, rows: undefined }],
+    ])("tamanho inválido (%s) não perde a descrição nem muda o pedido", async (_, size) => {
+        answers({ ...good, ...size, description: "Praça de 50 × 60 metros." })
+        expect(await generated()).toMatchObject({ failure: null, request: { columns: 40, rows: 30, description: "Praça de 50 × 60 metros." }, suggestion: { size: null } })
+    })
+    it("aceita os limites de 2 e 120", async () => {
+        answers({ ...good, columns: 2, rows: 120 })
+        expect((await generated()).request).toMatchObject({ columns: 2, rows: 120 })
+    })
+    it("sugestão anterior, sem tamanho, continua legível e pode ser refeita", async () => {
+        await generated()
+        await sceneDescriptions().updateOne({ _id: ROAD }, { $unset: { "suggestion.size": 1 }, $set: { "request.columns": 40, "request.rows": 30 } })
+        expect(await load()).toMatchObject({ suggestion: { description: good.description, size: null } })
+        expect((await generated()).request).toMatchObject({ columns: 60, rows: 20 })
     })
     it("limpa links e identificadores da resposta, e um cifrão não vira comando do banco", async () => {
         answers({ ...good, description: "$request.name <b>Praça</b> com [poço](#diario:abc) 6ae2827b3a8b66d141966500." })

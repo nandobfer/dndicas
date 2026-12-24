@@ -32,7 +32,7 @@ vi.mock("@/components/ui/glass-window", () => ({
 }))
 
 const path = "/campaigns/c/scene-prep/estrada/description"
-const suggestion = { description: "Estrada de terra que sobe a colina.", environment: "outdoor" as const, outside: ["porão da cervejaria"] }
+const suggestion = { description: "Estrada de terra que sobe a colina.", environment: "outdoor" as const, outside: ["porão da cervejaria"], size: { columns: 60, rows: 20 } }
 const blank: PlaceRequest = { name: "A estrada até a cervejaria", description: "", style: "", environment: "indoor", columns: 40, rows: 30, distance: 1.5, unit: "m" }
 /** Servidor simulado: guarda o pedido, confere a revisão e preenche a descrição quando o teste termina a geração. */
 let server: { dto: PlaceDescriptionDto; fail?: Error }
@@ -155,6 +155,26 @@ describe("descrição vinda da cena", () => {
         confirm("Usar sugestão")
         expect(text()).toHaveValue(suggestion.description)
         await waitFor(() => expect(server.dto.request).toMatchObject({ description: suggestion.description, environment: "outdoor" }))
+    })
+    it("a sugestão de tamanho não troca o que o mestre ajustou, até ele pedir", async () => {
+        set({ revision: 3, request: { ...blank, description: suggestion.description, environment: "outdoor", columns: 14, rows: 24 }, suggestion })
+        await open()
+        expect(screen.getByText("Tamanho sugerido: 60 × 20 (90 × 30 m)")).toBeTruthy()
+        expect(screen.getByLabelText("Colunas")).toHaveValue(14)
+        click("Gerar outra descrição")
+        expect(screen.getByRole("alertdialog").textContent).toContain("colunas e linhas que você ajustou ficam")
+        confirm("Voltar")
+        click("Usar tamanho sugerido")
+        expect(screen.getByLabelText("Colunas")).toHaveValue(60)
+        expect(screen.getByLabelText("Linhas")).toHaveValue(20)
+        expect(screen.queryByRole("button", { name: "Usar tamanho sugerido" })).toBeNull()
+        await waitFor(() => expect(server.dto.request).toMatchObject({ columns: 60, rows: 20 }))
+    })
+    it("sem tamanho na sugestão, avisa para conferir as medidas", async () => {
+        set({ revision: 3, request: { ...blank, description: suggestion.description }, suggestion: { ...suggestion, size: null } })
+        await open()
+        expect(screen.getByText(/sem um tamanho sugerido/)).toBeTruthy()
+        expect(screen.queryByRole("button", { name: "Usar tamanho sugerido" })).toBeNull()
     })
     it("falha mostra o motivo, mantém o texto e aceita nova tentativa", async () => {
         set({ revision: 2, request: { ...blank, description: "Meu texto." }, failure: "O provedor de IA recusou por limite de uso." })
