@@ -178,6 +178,10 @@ function Timeline({ campaign, navigation, data, plan, active }: { campaign: Camp
             },
             menu: (id, { x, y }) => setMenu({ id, x, y }),
             ask,
+            openArc: (id) => {
+                ask(null)
+                go({ area: "arcos-e-tempo", arcs: "arcos", arc: id })
+            },
             unsaved,
         }
     }, [campaign, editable, data, run, open, go, unsaved, setMenu, ask])

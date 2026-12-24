@@ -2,6 +2,9 @@
 
 O que personagens, NPCs, facções e tramas querem alcançar, quanto tempo passou na história e o que se move enquanto o grupo está em outro lugar.
 Fica em Preparação › **Arcos e tempo**, com as visões Arcos, Relógios, Calendário e Revisar. Só o mestre vê.
+Na linha do tempo, clicar na faixa de um arco enquadra-o; o botão da faixa (e o da janela "Arcos da campanha") abre o painel
+dele aqui, por `openArc`, que não existe numa proposta. Marcos e eventos do calendário abrem a entrada do Diário e o item do
+plano ligados. Trocar o calendário mostra antes como a data atual e os eventos passam a ser lidos: as horas gravadas não mudam.
 
 ## Intenção num lugar, vivido em outro
 

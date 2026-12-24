@@ -1,5 +1,5 @@
 /** @vitest-environment happy-dom */
-import { useState } from "react"
+import { useLayoutEffect, useState } from "react"
 import { beforeEach, describe, expect, it, vi } from "vitest"
 import { fireEvent, screen, waitFor, within } from "@testing-library/react"
 import { renderWithQueryClient } from "../../test-utils"
@@ -63,8 +63,12 @@ beforeEach(() => {
     http.request.mockImplementation(async () => ok(dto))
 })
 
+let place: PreparationLocation
 function Host({ start, status = "active" }: { start: Partial<PreparationLocation>; status?: Campaign["status"] }) {
     const [location, setLocation] = useState<PreparationLocation>({ ...PREPARATION_START, area: "arcos-e-tempo", ...start })
+    useLayoutEffect(() => {
+        place = location
+    })
     const navigation = { location, go: (next: Partial<PreparationLocation>) => setLocation((now) => ({ ...now, ...next })) } as unknown as PreparationNavigation
     return <ArcsView campaign={{ ...campaign, status }} navigation={navigation} active />
 }
@@ -205,6 +209,28 @@ describe("relógios e calendário", () => {
         fireEvent.click(within(month).getByRole("button", { name: "Próximo mês" }))
         expect(month.textContent).toContain("Mês 2, 1 DR")
         expect(month.textContent).toContain("Nada marcado neste mês.")
+    })
+
+    it("um evento do calendário abre a entrada do diário e o item do plano", async () => {
+        dto = area({ facts: new Map([[FACT, { id: FACT, title: "O céu escureceu", createdAt: 1 }]]), dates: [{ id: P("eclipse"), title: "Eclipse", start: 9 * DAY, end: null, certainty: "exact", note: "", entryId: FACT, nodeId: P("cena"), revision: 1 }] }, { calendar: { value: CALENDAR_PRESETS[0]!.calendar, revision: 1 }, nodes: [{ id: P("cena"), title: "A noite sem lua" }] })
+        open({ arcs: "calendario" })
+        const month = await screen.findByRole("region", { name: "Calendário" })
+        fireEvent.click(within(month).getByRole("button", { name: "10, Eclipse" }))
+        const events = within(month).getByRole("list", { name: "No dia 10" })
+        expect(within(events).getByTestId("journal-internal-link").textContent).toContain("O céu escureceu")
+        fireEvent.click(within(events).getByRole("button", { name: "No plano: A noite sem lua" }))
+        expect(place).toMatchObject({ area: "linha-do-tempo", item: P("cena") })
+    })
+
+    it("trocar o calendário mostra como as datas ficam antes de salvar", async () => {
+        dto = area({ spans: [span(31 * DAY)] }, { calendar: { value: CALENDAR_PRESETS[0]!.calendar, revision: 1 } })
+        open({ arcs: "calendario" })
+        fireEvent.click(await screen.findByRole("button", { name: "Editar calendário" }))
+        const dialog = await screen.findByRole("dialog")
+        expect(within(dialog).queryByRole("region", { name: "Como as datas ficam" })).toBeNull()
+        fireEvent.click(within(dialog).getByRole("button", { name: /Gregoriano/ }))
+        expect(within(dialog).getByRole("region", { name: "Como as datas ficam" }).textContent).toMatch(/Data atual: 2 de Mês 2.* → 1 de fevereiro/i)
+        expect(sent()).toHaveLength(0)
     })
 
     it("cria o calendário a partir de um modelo", async () => {

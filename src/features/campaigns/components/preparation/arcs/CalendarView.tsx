@@ -14,7 +14,7 @@ import { playDate } from "../../../play/when"
 import type { PlanNode } from "../../../plan/types"
 import { CalendarEditor } from "./CalendarEditor"
 import { DateDialog, SpanDialog } from "./TimeDialogs"
-import { EntryRef } from "./arcs-fields"
+import { EntryRef, PlanRef } from "./arcs-fields"
 import { useArcs } from "./arcs-context"
 
 const day = (at: number) => new Date(at).toLocaleDateString("pt-BR")
@@ -54,7 +54,7 @@ export function CalendarView({ nodes }: { nodes: readonly PlanNode[] }) {
                         {[...data.dates]
                             .sort((a, b) => (a.start ?? Infinity) - (b.start ?? Infinity))
                             .map((date) => (
-                                <Record key={date.id} title={date.title} text={certainDate(calendar, date.start, date.end, date.certainty)} note={date.note} entryId={date.entryId} onEdit={() => ask({ type: "date", date })} onRemove={() => ask({ type: "remove-date", date })} />
+                                <Record key={date.id} title={date.title} text={certainDate(calendar, date.start, date.end, date.certainty)} note={date.note} entryId={date.entryId} nodeId={date.nodeId} onEdit={() => ask({ type: "date", date })} onRemove={() => ask({ type: "remove-date", date })} />
                             ))}
                     </Records>
                     {untimed.length > 0 && (
@@ -98,7 +98,7 @@ function Records({ title, empty, children }: { title: string; empty: string; chi
     )
 }
 
-function Record({ title, text, extra, note, entryId, onEdit, onRemove }: { title: string; text: string; extra?: string | null; note: string; entryId: string | null; onEdit: () => void; onRemove: () => void }) {
+function Record({ title, text, extra, note, entryId, nodeId, onEdit, onRemove }: { title: string; text: string; extra?: string | null; note: string; entryId: string | null; nodeId?: string | null; onEdit: () => void; onRemove: () => void }) {
     const { editable } = useArcs()
     return (
         <li className="flex items-start gap-1 text-sm">
@@ -108,6 +108,7 @@ function Record({ title, text, extra, note, entryId, onEdit, onRemove }: { title
                 {extra && <p className="text-xs text-white/50">{extra}</p>}
                 {note && <p className="whitespace-pre-line break-words text-xs text-white/60">{note}</p>}
                 {entryId && <EntryRef id={entryId} />}
+                {nodeId && <PlanRef id={nodeId} />}
             </div>
             {editable && (
                 <>
@@ -202,6 +203,8 @@ function Month({ calendar }: { calendar: StoryCalendar }) {
                         <span aria-hidden className={cn("mt-1 size-2 shrink-0 rounded-full", KIND_TONE[item.kind])} />
                         <span className="min-w-0 break-words">
                             {item.title} <span className="text-white/50">· {[KIND_TEXT[item.kind], item.arcId && arcs.get(item.arcId)?.title, certainDate(calendar, item.from, item.to === item.from ? null : item.to, item.certainty)].filter(Boolean).join(" · ")}</span>
+                            {item.entryId && <EntryRef id={item.entryId} />}
+                            {item.nodeId && <PlanRef id={item.nodeId} />}
                         </span>
                     </li>
                 ))}

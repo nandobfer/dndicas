@@ -113,6 +113,8 @@ export interface TimelineActions {
     /** Nulo quando só se lê: uma proposta, por exemplo, tem as ações em outro lugar. */
     menu: ((id: string, at: { x: number; y: number }) => void) | null
     ask: (dialog: TimelineDialog) => void
+    /** Abre o arco em "Arcos e tempo" (DND-141). Ausente onde ele não existe fora da tela: numa proposta ou numa versão antiga. */
+    openArc?: (id: string) => void
     /** Itens com texto não salvo. */
     unsaved: ReadonlySet<string>
 }

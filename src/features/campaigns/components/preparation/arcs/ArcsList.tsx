@@ -14,7 +14,7 @@ import { ClockCard } from "./ClockCard"
 import { ClockDial } from "./ClockDial"
 import { ClockEditor } from "./ClockEditor"
 import { FormDialog, useForm } from "./arc-dialog"
-import { EntriesField, EntryRef, Field, OptionalSelect, TextField } from "./arcs-fields"
+import { EntriesField, EntryRef, Field, OptionalSelect, PlanRef, TextField } from "./arcs-fields"
 import { useArcs } from "./arcs-context"
 
 export const GRID = "grid grid-cols-[repeat(auto-fill,minmax(min(100%,17rem),1fr))] gap-3"
@@ -206,9 +206,8 @@ function ArcDetail({ arc, nodes }: { arc: ArcDto; nodes: readonly PlanNode[] }) 
 }
 
 function Step({ arc, step }: { arc: ArcDto; step: ArcStepDto }) {
-    const { data, actions, editable } = useArcs()
+    const { actions, editable } = useArcs()
     const [marking, setMarking] = useState(false)
-    const node = data.nodes.find((row) => row.id === step.nodeId)
     const mark = (reached: boolean, factId: string | null) => actions.run({ method: "post", path: "steps", body: { arcId: arc.id, stepId: step.id, reached, factId } })
     return (
         <li className="flex items-start gap-2 text-sm">
@@ -216,7 +215,7 @@ function Step({ arc, step }: { arc: ArcDto; step: ArcStepDto }) {
             <div className="min-w-0 flex-1 space-y-1">
                 <p className="break-words text-white/90">{step.title}</p>
                 {step.conditions && <p className="whitespace-pre-line break-words text-xs text-white/60">{step.conditions}</p>}
-                {node && <p className="text-xs text-white/50">No plano: {node.title}</p>}
+                {step.nodeId && <PlanRef id={step.nodeId} />}
                 {step.factId ? <EntryRef id={step.factId} /> : step.entryId && <EntryRef id={step.entryId} />}
             </div>
             {editable && step.marked && (

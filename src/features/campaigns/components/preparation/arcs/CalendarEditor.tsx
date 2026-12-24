@@ -4,7 +4,7 @@ import { Plus, Trash2 } from "lucide-react"
 import { Button } from "@/components/ui/opex/button"
 import { Input } from "@/components/ui/opex/input"
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/core/ui/select"
-import { CALENDAR_PRESETS, type CalendarPeriod, type StoryCalendar } from "../../../arcs/calendar"
+import { CALENDAR_PRESETS, storyDate, type CalendarPeriod, type StoryCalendar } from "../../../arcs/calendar"
 import { ARC_LIMITS as L } from "../../../arcs/constants"
 import { calendarSchema } from "../../../arcs/schema"
 import { CheckboxField } from "../../CheckboxField"
@@ -48,6 +48,7 @@ export function CalendarEditor({ onClose }: { onClose: () => void }) {
     const parsed = calendarSchema.safeParse(calendar)
     const message = parsed.success ? null : (parsed.error.issues[0]?.message ?? "")
     const problem = message === null ? null : /[.!]$/.test(message) ? message : "Confira os números do calendário."
+    const marks = [{ title: "Data atual", at: data.now }, ...data.dates.flatMap(({ title, start: at }) => (at === null ? [] : [{ title, at }])).slice(0, 4)]
     const names = calendar.periods.map((row) => row.name)
     return (
         <FormDialog title="Calendário do mundo" description="Trocar o calendário não muda quanto tempo passou, só como as datas são escritas." dirty={dirty || !value} pending={actions.pending} problem={problem} submit="Salvar calendário" onSubmit={() => (parsed.success ? actions.run({ method: "put", path: "calendar", revision, body: parsed.data }) : Promise.resolve(false))} onClose={onClose}>
@@ -142,6 +143,18 @@ export function CalendarEditor({ onClose }: { onClose: () => void }) {
                     </Field>
                 )}
             </div>
+            {value && dirty && parsed.success && (
+                <section aria-label="Como as datas ficam" className="space-y-1 rounded-lg border border-white/10 bg-white/[0.03] p-3 text-xs">
+                    <h4 className="font-medium text-white">Como as datas ficam</h4>
+                    <ul className="space-y-1 text-white/70">
+                        {marks.map((mark, i) => (
+                            <li key={i} className="break-words">
+                                {mark.title}: {storyDate(value, mark.at)} → <span className="text-white">{storyDate(parsed.data, mark.at)}</span>
+                            </li>
+                        ))}
+                    </ul>
+                </section>
+            )}
         </FormDialog>
     )
 }

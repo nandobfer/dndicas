@@ -12,6 +12,9 @@ export interface AgendaItem {
     certainty: Certainty
     /** O arco do relógio, para a cor. */
     arcId: string | null
+    /** A entrada do diário e o item do plano ligados. */
+    entryId: string | null
+    nodeId: string | null
 }
 type Told = Pick<ArcsDto, "spans" | "dates" | "clocks" | "plays">
 
@@ -20,10 +23,10 @@ export const spanTitle = (span: Pick<ArcsDto["spans"][number], "title" | "kind" 
 /** Tudo o que tem data. Um período sem duração não tem onde ser desenhado. */
 export function agendaOf({ spans, dates, clocks, plays }: Told): AgendaItem[] {
     return [
-        ...spans.flatMap((span): AgendaItem[] => (span.hours === null ? [] : [{ id: span.id, kind: "span", title: spanTitle(span, plays), from: span.from, to: span.to, certainty: span.certainty, arcId: null }])),
-        ...dates.flatMap((date): AgendaItem[] => (date.start === null ? [] : [{ id: date.id, kind: "date", title: date.title, from: date.start, to: date.end ?? date.start, certainty: date.certainty, arcId: null }])),
+        ...spans.flatMap((span): AgendaItem[] => (span.hours === null ? [] : [{ id: span.id, kind: "span", title: spanTitle(span, plays), from: span.from, to: span.to, certainty: span.certainty, arcId: null, entryId: span.entryId, nodeId: null }])),
+        ...dates.flatMap((date): AgendaItem[] => (date.start === null ? [] : [{ id: date.id, kind: "date", title: date.title, from: date.start, to: date.end ?? date.start, certainty: date.certainty, arcId: null, entryId: date.entryId, nodeId: date.nodeId }])),
         ...clocks.flatMap((clock): AgendaItem[] => {
-            const item = { title: clock.title, certainty: "exact" as const, arcId: clock.arcId }
+            const item = { title: clock.title, certainty: "exact" as const, arcId: clock.arcId, entryId: null, nodeId: null }
             return [
                 ...(clock.deadline === null || clock.completedAt !== null ? [] : [{ ...item, id: `${clock.id}:deadline`, kind: "deadline" as const, from: clock.deadline, to: clock.deadline }]),
                 ...(clock.completedAt === null ? [] : [{ ...item, id: `${clock.id}:completed`, kind: "completed" as const, from: clock.completedAt, to: clock.completedAt }]),

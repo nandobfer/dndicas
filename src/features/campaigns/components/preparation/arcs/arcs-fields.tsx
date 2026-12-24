@@ -105,6 +105,18 @@ export function EntryRef({ id }: { id: string }) {
     return entry ? <JournalMentionBadge campaignId={campaign.id} id={id} kind={entry.kind} label={entry.title} /> : <span className="text-xs text-white/50">Registro removido</span>
 }
 
+/** Um item do plano ligado: abre-o na linha do tempo. */
+export function PlanRef({ id }: { id: string }) {
+    const { data, navigation } = useArcs()
+    const node = data.nodes.find((row) => row.id === id)
+    if (!node) return null
+    return (
+        <button type="button" onClick={() => navigation.go({ area: "linha-do-tempo", item: id })} className="block max-w-full break-words rounded text-left text-xs text-white/60 underline-offset-2 hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary">
+            No plano: {node.title}
+        </button>
+    )
+}
+
 /** Uma ou várias entradas do diário. */
 export function EntriesField({ label, hint, value, onChange, kinds, max = 1, placeholder }: { label: string; hint?: string; value: readonly string[]; onChange: (ids: string[]) => void; kinds?: readonly JournalEntryKind[]; max?: number; placeholder?: string }) {
     const { campaign, entries } = useArcs()

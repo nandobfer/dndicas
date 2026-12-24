@@ -522,6 +522,18 @@ describe("Linha do tempo — mapa", () => {
         expect(location.item).toBeNull()
     })
 
+    it("clicar na faixa enquadra o arco, e o botão dela abre o painel dele", async () => {
+        server = { ...server, arcs: [{ id: P("barao"), title: "A vingança do barão", color: "#aa3355", summary: "" }], nodes: server.nodes.map((item) => (item.kind === "chapter" ? { ...item, arcIds: [P("barao")] } : item)) }
+        await open("visao=mapa")
+        const before = setViewport.calls.length
+        fireEvent.click(screen.getByTestId(`plan-arc-${P("barao")}`))
+        expect(setViewport.calls).toHaveLength(before + 1)
+        expect(location.arc).toBeNull()
+        fireEvent.click(screen.getByRole("button", { name: "Abrir o arco A vingança do barão" }))
+        expect(location).toMatchObject({ area: "arcos-e-tempo", arcs: "arcos", arc: P("barao") })
+        expect(setViewport.calls).toHaveLength(before + 1)
+    })
+
     it("ligar dois itens cria o caminho", async () => {
         await open("visao=mapa")
         act(() => flowItems.connect!({ source: P("Porto"), target: P("Taverna") }))
