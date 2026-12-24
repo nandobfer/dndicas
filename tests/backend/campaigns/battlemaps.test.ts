@@ -56,12 +56,14 @@ vi.mock("@/features/ai/server/image-generator", () => ({
     generateAndStoreDndImage: async ({
         privateGeneration: j,
         referenceImages: r,
+        preferredAspectRatio: ratio,
     }: {
         privateGeneration: { dispatch: () => Promise<void>; save: (image: { buffer: Buffer }) => Promise<string> }
         referenceImages: { data: Buffer }[]
+        preferredAspectRatio: string
     }) => {
         await j.dispatch()
-        await m.image()
+        await m.image(ratio)
         return { key: await j.save({ buffer: r[0].data }) }
     },
 }))
@@ -564,30 +566,64 @@ function deadline() {
     const timeout = vi.spyOn(AbortSignal, "timeout").mockReturnValue(clock.signal)
     return { timeout, expire: () => clock.abort(new DOMException("prazo", "TimeoutError")) }
 }
-it("a planta que responde aos 5 minutos chega à revisão, e reabrir antes disso não a interrompe", async () => {
-    const answer = Promise.withResolvers<void>(),
-        sent = Promise.withResolvers<void>()
-    m.generate.mockImplementationOnce(async ({ dispatch }) => {
-        await dispatch()
-        sent.resolve()
-        await answer.promise
-        return { text: JSON.stringify(plan) }
+/** `Date` e os prazos do servidor nas mãos do teste: avançar vence de verdade os que couberem no intervalo. */
+function clockwork() {
+    vi.useFakeTimers({ toFake: ["Date"] })
+    const timers: { at: number; clock: AbortController }[] = []
+    const timeout = vi.spyOn(AbortSignal, "timeout").mockImplementation((ms) => {
+        const clock = new AbortController()
+        timers.push({ at: Date.now() + ms, clock })
+        return clock.signal
     })
-    const d = await start(),
-        { job } = await data(call(d.id + "/plan", {}, d.revision)),
-        run = execute(await Jobs.findById(job).orFail())
-    await sent.promise
-    for (const minutes of [4, 5]) {
-        await Jobs.updateOne({ _id: job }, { startedAt: new Date(Date.now() - minutes * 60000) })
-        expect((await data(call(d.id))).job).toBe(job)
+    return {
+        advance(minutes: number) {
+            vi.setSystemTime(Date.now() + minutes * 60000)
+            for (const { at, clock } of timers) if (at <= Date.now()) clock.abort(new DOMException("prazo", "TimeoutError"))
+        },
+        stop() {
+            timeout.mockRestore()
+            vi.useRealTimers()
+        },
     }
-    answer.resolve()
-    await run
-    const ready = await data(call(d.id))
-    expect(ready.current.plan).toBeTruthy()
-    expect(ready.job).toBeUndefined()
-    expect(m.generate).toHaveBeenCalledOnce()
-    expect(conclusions()).toEqual([expect.objectContaining({ job, stage: "plan", result: "done", sent: true, timeoutMs: 600000, provider: "openai", model: "vision", durationMs: expect.any(Number), waitMs: expect.any(Number) })])
+}
+it("a planta exterior que responde aos 5 minutos chega à revisão, e reabrir aos 4 não a interrompe nem envia outra", async () => {
+    const answer = Promise.withResolvers<void>(),
+        sent = Promise.withResolvers<AbortSignal>()
+    m.generate.mockImplementationOnce(async ({ dispatch, signal }) => {
+        await dispatch()
+        sent.resolve(signal)
+        await answer.promise
+        return {
+            text: JSON.stringify({
+                paths: [{ name: "Estrada", width: 2, points: [{ x: 0, y: 4 }, { x: 8, y: 4 }] }],
+                features: [{ name: "Quadro de avisos", kind: "object", x: 3, y: 1, w: 1, h: 1 }],
+                solids: [],
+            }),
+        }
+    })
+    const d = await data(call("", { ...settings, description: "Praça com quadro de avisos", environment: "outdoor" }))
+    const clock = clockwork()
+    try {
+        const { job } = await data(call(d.id + "/plan", {}, d.revision)),
+            run = execute(await Jobs.findById(job).orFail())
+        const signal = await sent.promise
+        clock.advance(4)
+        await call(d.id)
+        expect(await data(call(d.id))).toMatchObject({ job, running: "plan" })
+        expect(signal.aborted).toBe(false)
+        clock.advance(1)
+        answer.resolve()
+        await run
+        const ready = await data(call(d.id))
+        expect(ready.current.plan).toMatchObject({ environment: "outdoor", rooms: [], features: [{ name: "Quadro de avisos" }] })
+        expect(ready.job).toBeUndefined()
+        expect(ready.failure).toBeUndefined()
+        expect(m.generate).toHaveBeenCalledOnce()
+        expect(await Jobs.countDocuments({ campaignId: id })).toBe(1)
+        expect(conclusions()).toEqual([expect.objectContaining({ job, stage: "plan", result: "done", sent: true, timeoutMs: 600000, provider: "openai", model: "vision", durationMs: 300000, waitMs: 300000 })])
+    } finally {
+        clock.stop()
+    }
 })
 it("aos 10 minutos encerra uma vez, sem culpar a descrição, e a resposta tardia não muda nada", async () => {
     const { timeout, expire } = deadline(),
@@ -679,18 +715,22 @@ it("duas plantas demoradas não seguram a arte de outro rascunho", async () => {
     free.resolve()
     await vi.waitFor(async () => expect(await Jobs.countDocuments({ campaignId: id, status: "done", request: "plan" })).toBe(4))
 })
-it("a escala e a orientação confirmadas seguem para a planta e a arte", async () => {
-    const setup = { ...settings, columns: 8, rows: 16 }
+it.each([
+    ["vertical", 8, 16, "2:3"],
+    ["horizontal", 16, 8, "3:2"],
+] as const)("a escala e a orientação confirmadas seguem para a planta e a arte: %s", async (_, columns, rows, ratio) => {
     m.generate.mockImplementationOnce(async ({ dispatch, prompt, instructions }) => {
         await dispatch()
         expect(prompt + instructions).toMatch(/16/)
-        return { text: JSON.stringify({ ...plan, rooms: [{ x: 0, y: 0, w: 8, h: 16, name: "Escada" }] }) }
+        return { text: JSON.stringify({ ...plan, rooms: [{ x: 0, y: 0, w: columns, h: rows, name: "Escada" }] }) }
     })
-    const d = await generate(await data(call("", setup)), "plan")
+    const d = await generate(await data(call("", { ...settings, columns, rows })), "plan")
     expect(d.failure).toBeUndefined()
-    expect(d.settings).toMatchObject({ columns: 8, rows: 16 })
-    expect(d.height).toBeGreaterThan(d.width)
+    expect(d.settings).toMatchObject({ columns, rows })
+    expect(d.height > d.width).toBe(rows > columns)
     const drawn = await generate(await update(d, "approve"), "image")
+    // A proporção pedida ao modelo, entre as que ele oferece; o arquivo final volta às dimensões do mapa.
+    expect(m.image).toHaveBeenCalledExactlyOnceWith(ratio)
     expect(await MapAssets.findById(drawn.current.asset)).toMatchObject({ width: d.width, height: d.height })
 })
 
