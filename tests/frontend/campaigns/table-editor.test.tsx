@@ -47,7 +47,7 @@ function setupEditor(stamp?: string, doors?: NonNullable<Parameters<typeof useTa
     const h = renderHook(
         () => {
             const tools = useTableTools(!stamp, "#fff")
-            return useTableEditor(c, 1, initialGrid, control, tools, [token], { items: [drawing] } as Args[6], false, { stamp, doors } as Args[8])
+            return useTableEditor(c, 1, initialGrid, control, tools, [token], { items: [drawing] } as Args[6], false, { stamp, doors, leave: (run: () => void) => run() } as Args[8])
         },
         {
             wrapper: ({ children }) => (

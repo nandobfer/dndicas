@@ -19,13 +19,16 @@ export type OpexServerScope = { kind: "user"; actor: Actor; campaign?: OpexCampa
 
 /**
  * Campanha em que a pessoa está no momento do turno (lobby, mesa ou diário; DND-102). Libera as ferramentas do grupo
- * `campaign-journal`, que só leem o que ela vê. O vínculo e as permissões são revalidados a cada turno e ferramenta.
+ * `campaign-journal`, que só leem o que ela vê, e, para o mestre, as de `campaign-prep` (DND-144). O vínculo e as permissões são revalidados a cada turno e ferramenta.
  */
 export interface OpexCampaignScope {
     id: string
     memberId: string
     owner: boolean
 }
+
+/** Id da campanha aberta no escopo ou `null`. */
+export const campaignIdOf = (scope: OpexServerScope): string | null => (scope.kind === "user" ? (scope.campaign?.id ?? null) : null)
 
 export const userOpexScope = (actor: Actor, campaign?: OpexCampaignScope): OpexServerScope => (campaign ? { kind: "user", actor, campaign } : { kind: "user", actor })
 
@@ -89,8 +92,8 @@ export async function loadActor(userId: string): Promise<Actor> {
 }
 
 /** Reconstrói o escopo de uma sessão gravada (follow-ups, confirmações e jobs), revalidando o usuário. */
-export async function sessionScopeOf(session: Pick<IOpexSession, "userId" | "anonymousId" | "campaignId">): Promise<OpexServerScope> {
-    if (session.userId) return withCampaignContext(userOpexScope(await loadActor(session.userId)), session.campaignId)
+export async function sessionScopeOf(session: Pick<IOpexSession, "userId" | "anonymousId" | "campaignId">, realUserId?: string): Promise<OpexServerScope> {
+    if (session.userId) return withCampaignContext(userOpexScope({ ...(await loadActor(session.userId)), ...(realUserId ? { realUserId } : {}) }), session.campaignId)
     if (session.anonymousId) return anonymousOpexScope(session.anonymousId)
     throw new DomainError(404, "Sessão sem dono", "OPEX_SESSION_NOT_FOUND")
 }

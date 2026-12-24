@@ -23,7 +23,7 @@ export const WORLD_KIND_PLURALS: Record<WorldKind, string> = {
 }
 
 /** Áreas da central. Só entram aqui as que já funcionam. */
-export const PREPARATION_AREAS = ["visao-geral", "linha-do-tempo", "sessoes", "mundo", "atlas", "rede", "materiais", "estruturar", "historico", "personagens", "npcs", "mapas", "cenas", "biblioteca"] as const
+export const PREPARATION_AREAS = ["visao-geral", "linha-do-tempo", "arcos-e-tempo", "sessoes", "mundo", "atlas", "rede", "materiais", "estruturar", "historico", "personagens", "npcs", "mapas", "cenas", "biblioteca"] as const
 export type PreparationArea = (typeof PREPARATION_AREAS)[number]
 export const PREPARATION_DEFAULT_AREA: PreparationArea = PREPARATION_AREAS[0]
 

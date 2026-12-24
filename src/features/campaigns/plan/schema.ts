@@ -1,4 +1,5 @@
 import { z } from "zod"
+import { ARC_KINDS } from "../arcs/constants"
 import { PLAN_KINDS, PLAN_LIMITS as L, PLAN_SECTIONS, PLAN_STATUSES, SESSION_SIZES } from "./constants"
 
 /** Contratos do plano (DND-126). O conteúdo gravado tem exatamente esta forma: `applyPlan` parte dele e devolve outro igual. */
@@ -73,7 +74,25 @@ export const planChangesSchema = z.strictObject(fields).partial()
 
 const place = { parentId: planId.nullable(), index: z.number().int().min(0).max(L.nodes).nullable() }
 const path = z.strictObject({ id: planId, from: planId, to: planId, label: z.string().trim().max(L.label) })
-const arc = z.strictObject({ id: planId, title, color: z.string().regex(/^#[0-9a-fA-F]{6}$/), summary: text })
+/** O que precisa acontecer no arco, mesmo fora de cena. Alcançado quando o item ou a entrada ligada está marcada como acontecida. */
+const step = z.strictObject({ id: planId, title, conditions: text, nodeId: planId.nullable(), entryId: objectId.nullable() })
+/** O que veio com a DND-141 é opcional: um arco de antes, e a aba que ainda não os conhece, continuam valendo. */
+const arc = z.strictObject({
+    id: planId,
+    title,
+    color: z.string().regex(/^#[0-9a-fA-F]{6}$/),
+    summary: text,
+    kind: z.enum(ARC_KINDS).optional(),
+    /** De quem é o arco: personagem, NPC ou facção do diário. */
+    ownerEntryId: objectId.nullable().optional(),
+    motivation: text.optional(),
+    /** O que acontece se ninguém intervier. */
+    stakes: text.optional(),
+    background: text.optional(),
+    involved: entries.optional(),
+    opportunities: z.array(z.strictObject({ id: planId, text: text.min(1) })).max(L.opportunities).optional(),
+    steps: z.array(step).max(L.steps).optional(),
+})
 
 export const planCommandSchema = z.discriminatedUnion("type", [
     /** `index` nulo põe no fim. */
@@ -112,3 +131,4 @@ export type PlanCommand = z.infer<typeof planCommandSchema>
 export type PlanVersionInput = z.infer<typeof planVersionSchema>
 export type PlanPath = z.infer<typeof path>
 export type PlanArc = z.infer<typeof arc>
+export type PlanArcStep = z.infer<typeof step>

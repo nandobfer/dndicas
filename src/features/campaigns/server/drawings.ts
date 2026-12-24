@@ -11,9 +11,10 @@ import { Drawings } from "../models/drawings"
 import { Scenes } from "../models/scenes"
 import { command } from "../drawings/schema"
 
-import { missing, requireCampaignMember, requireActiveCampaign } from "./access"
+import { missing, requireCampaignMember } from "./access"
 import { requireFloor, sequenceOf } from "./floors/access"
 import { privateHeaders } from "./table"
+import { requirePlayable } from "./adventures/playable"
 
 const conflict = () => new DomainError(409, "A mesa ou o desenho mudou. Confira antes de editar novamente.")
 export const drawings = withRoute<{ id: string }>(async ({ req, params }) => {
@@ -38,7 +39,7 @@ export async function drawingService(
     const result = await mongoose.connection.transaction(
         async (session) => {
             const { campaign, member } = await requireCampaignMember(campaignId, actor, session)
-            requireActiveCampaign(campaign.status)
+            requirePlayable(campaign)
             if (accessVersion && String(campaign.accessVersion) !== accessVersion) throw conflict()
             const version = campaign.table?.version
             if (!version) throw missing()
@@ -79,7 +80,7 @@ export async function drawingService(
         const latest = live ? { id: actor, realUserId } : await requirePermissionActor("campaigns.play")
         if (latest.id !== actor || latest.realUserId !== realUserId) throw missing()
         const { campaign, member } = await requireCampaignMember(campaignId, actor)
-        requireActiveCampaign(campaign.status)
+        requirePlayable(campaign)
         if (
             campaign.accessVersion !== result.accessVersion ||
             campaign.table?.version !== result.board.version ||

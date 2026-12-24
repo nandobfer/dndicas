@@ -17,6 +17,7 @@ import {
 } from "../../sound/schema"
 import { applyCommand, initialChannels, settle } from "../../sound/playback"
 import { announceSound } from "./realtime"
+import { requirePlayable } from "../adventures/playable"
 
 const OPERATIONS = 100
 /** Prazo em que os jogadores podem baixar o arquivo de um efeito disparado. */
@@ -108,7 +109,7 @@ async function apply(
     { operation, revision, cmd, request }: { operation: string; revision?: number; cmd: SoundCommand; request: string },
     session: ClientSession,
 ): Promise<Applied> {
-    await requireCampaignOwner(campaignId, userId, session)
+    requirePlayable(await requireCampaignOwner(campaignId, userId, session))
     const row = await SoundStates.findOne({ campaignId }).session(session).lean(),
         state = channelsOf(row)
     const known = row?.operations.find((o) => o.id === operation)

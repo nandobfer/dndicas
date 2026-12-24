@@ -49,7 +49,8 @@ export function setupWorld() {
 
 interface Options {
     as?: string
-    rev?: number
+    /** Nula: sem `If-Match`. */
+    rev?: number | null
     operation?: string
     campaign?: string
 }
@@ -62,7 +63,7 @@ export const caller =
         const req = new NextRequest(`http://localhost/api/campaigns/${id}/${section}/${path}`, {
             method,
             body: body === undefined ? undefined : JSON.stringify(body),
-            headers: { "Content-Type": "application/json", "If-Match": String(options.rev ?? 1), "X-Operation": options.operation ?? op() },
+            headers: { "Content-Type": "application/json", ...(options.rev === null ? {} : { "If-Match": String(options.rev ?? 1) }), "X-Operation": options.operation ?? op() },
         })
         return handler(req, { params: Promise.resolve({ id, path: path.split("?")[0]!.split("/").filter(Boolean) }) as Promise<{ id: string }> })
     }

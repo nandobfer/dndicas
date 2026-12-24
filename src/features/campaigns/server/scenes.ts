@@ -226,6 +226,7 @@ export async function runSceneCommand({ campaignId, actor, realUserId, action, t
     const command = JSON.stringify([actor, realUserId, action, target, revision, expected, input])
     const result = await mongoose.connection.transaction(async (session) => {
         const campaign = await requireCampaignOwner(campaignId, actor, session)
+        if (action === "activate") requirePlayable(campaign)
         const old = await SceneOperations.findOne({
             campaignId,
             operation,
@@ -379,3 +380,4 @@ export async function runSceneCommand({ campaignId, actor, realUserId, action, t
     return result
 }
 import { retire } from "./table-history"
+import { requirePlayable } from "./adventures/playable"

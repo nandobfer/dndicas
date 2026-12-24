@@ -6,6 +6,7 @@ import {
     CAMPAIGN_CAST_JOB_ID,
     CAMPAIGN_DISTRIBUTION_JOB_ID,
     CAMPAIGN_CHAPTERS_JOB_ID,
+    CAMPAIGN_ARCS_JOB_ID,
     CAMPAIGN_DIVERGENCES_JOB_ID,
     CAMPAIGN_RECONCILE_JOB_ID,
     CAMPAIGN_SESSIONS_JOB_ID,
@@ -13,6 +14,7 @@ import {
     CAMPAIGN_BATTLEMAPS_JOB_ID,
     CAMPAIGN_READY_JOB_ID,
     CAMPAIGN_ATLAS_JOB_ID,
+    CAMPAIGN_COPIES_JOB_ID,
     CAMPAIGN_MATERIALS_JOB_ID,
     CAMPAIGN_STRUCTURE_JOB_ID,
     CAMPAIGN_HISTORY_JOB_ID,
@@ -129,9 +131,11 @@ describe("catálogo das integrações do DnDicas sobre @nandobfer/integracoes (D
             [CAMPAIGN_DISTRIBUTION_JOB_ID, { type: "interval", minutes: 1 }],
             [CAMPAIGN_SCENE_PREP_JOB_ID, { type: "interval", minutes: 1 }],
             [CAMPAIGN_DIVERGENCES_JOB_ID, { type: "interval", minutes: 1 }],
+            [CAMPAIGN_ARCS_JOB_ID, { type: "interval", minutes: 1 }],
             [CAMPAIGN_RECONCILE_JOB_ID, { type: "interval", minutes: 1 }],
             [CAMPAIGN_BATTLEMAPS_JOB_ID, { type: "interval", minutes: 1 }],
             [CAMPAIGN_READY_JOB_ID, { type: "interval", minutes: 1 }],
+            [CAMPAIGN_COPIES_JOB_ID, { type: "interval", minutes: 1 }],
             [CAMPAIGN_ATLAS_JOB_ID, { type: "interval", minutes: 1 }],
         ])
         expect(DEFAULT_CRON_JOBS.find((job) => job.id === MADDOX_HARNESS_TASKS_RECOVERY_JOB_ID)?.enabled).toBe(true)

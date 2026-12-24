@@ -22,6 +22,7 @@ fatos e abre cenas, combate e imagens. Nada dela chega aos jogadores.
 
 - **Encerrar** abre as fontes da revisão: resumo nas palavras do mestre, fatos do Escudo (entram todos, menos os desmarcados), anotações e
   notas do diário (só as escolhidas, uma a uma) e se a sessão planejada terminou. Nada é obrigatório, e dá para completar depois.
+- **Quanto tempo passou na história?** alimenta o [calendário](campaign-arcs.md) (DND-141). Fica fora das fontes da análise e não a desatualiza.
 - **Registrar sessão** (Diário › Sessões) cria a partida já encerrada, para a sessão jogada sem Escudo ou sem gravação: `origin: "manual"` e
   `sessionId: null` quando não estava no plano. Quem lê `sessionId` precisa tratar o nulo.
 - `closing` tem revisão própria. Mudar o que a análise lê marca a análise como desatualizada; mudar só a sessão do plano ou se
@@ -89,6 +90,7 @@ simulação de usuário recebe 404 e campanha arquivada é só consulta. `campai
 - A janela divide a tela com a Preparação e o som (`table/window-layer.ts`) e não é `dialog`, para "segure M para falar" continuar valendo.
 - **Abrir combate** restaura a janela de Combate e a traz à frente, mesmo que ela já esteja aberta ou minimizada.
 - **Iniciar encontro**, reforços, revelar e encerrar ficam na cena de cada trecho de encontro: ver [encontros](campaign-encounters.md) (DND-137). Com partida aberta, vale a versão do roteiro que ela usa.
+- **Improvisar**, na cena, pede ao Agente Opex o que não estava preparado; os rascunhos ficam em **Improvisos**, na mesma cena. Ver [improviso](campaign-improvisation.md) (DND-144).
 - **Abrir no Escudo** aparece no roteiro só dentro da mesa (`play/open-shield.ts`).
 
 ## Testes

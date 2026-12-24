@@ -5,6 +5,7 @@ import { NextRequest } from "next/server"
 import { CampaignModel, MemberModel } from "@/features/campaigns/models"
 import { JournalEntries } from "@/features/campaigns/models/journal"
 import { OpexMessage, OpexSession } from "@/lib/db/models/Opex"
+import { OTHER_CAMPAIGN_TEXT } from "@/features/opex-agent/history"
 import { JOURNAL_REDACTED_TEXT } from "@/features/campaigns/server/journal/agent-refs"
 
 /** Turno real do Agente Opex dentro de uma campanha, pelas rotas do chat (DND-102): só o modelo de IA, o título e o Pusher são simulados. */
@@ -412,7 +413,10 @@ describe("ferramentas do diário conforme a tela", () => {
         await settled(session, 4)
         expect(names().filter((name) => name.includes("campaign"))).toEqual([])
         expect(JSON.stringify(lastTurn().instructions)).not.toContain("# Campanha aberta")
-        expect(JSON.stringify(lastTurn().messages)).toMatch(/poço/)
+        // Fora da campanha, o que foi dito nela não vai ao modelo; na tela a conversa segue inteira (DND-144).
+        expect(JSON.stringify(lastTurn().messages)).not.toMatch(/poço|Qual a pista/)
+        expect(JSON.stringify(lastTurn().messages)).toContain(OTHER_CAMPAIGN_TEXT)
+        expect(JSON.stringify(await data(call(`sessions/${session}`)))).toMatch(/poço/)
 
         // A redação vale também fora da campanha.
         await revoke()

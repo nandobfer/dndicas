@@ -10,9 +10,11 @@ import type { ClosingInput } from "../../play/closing-schema"
 import { NOTE_KIND_LABELS, PLAY_LIMITS as L } from "../../play/constants"
 import { applyPlay, emptyPlay, isFresh, sameScript } from "../../play/rules"
 import type { PlayCommand } from "../../play/types"
+import { closePlayTime } from "../arcs/calendar"
+import { notifyArcs } from "../arcs/realtime"
 import { queuePlayAnalysis } from "../analysis/worker"
 import { planDocOf } from "../chapters/round"
-import { factsChanged } from "../divergence/queue"
+import { factsChanged } from "../facts-changed"
 import { ownerTransaction } from "../journal/entries"
 import { noteVisibilityFilter, type JournalViewer } from "../journal/visibility"
 import type { Master } from "../materials/access"
@@ -23,6 +25,7 @@ import { ensurePrep, readScript, snapshotPrep } from "../session-prep/versions"
 import { loadPlay, noteOf, playClosed, playConflict, playOpen, stateOf, usedScript } from "./access"
 import { auditPlay, notifyPlay } from "./realtime"
 import { openRecording, requireRecording } from "./recordings"
+import { requirePlayable } from "../adventures/playable"
 
 /**
  * Comandos da partida (DND-131). Nenhum muda o plano, o diário, a cena da mesa ou a gravação. Cada um lembra a sua operação: repetir o
@@ -73,6 +76,7 @@ export async function keepScript(viewer: JournalViewer, sessionId: string, sessi
 
 export async function startPlay(master: Master, sessionId: string, operation: string): Promise<string> {
     const { viewer, id, created } = await ownerTransaction(master.campaignId, master.userId, async (viewer, session) => {
+        requirePlayable(viewer)
         const { campaignId } = viewer
         const known = await plays().findOne({ campaignId, operations: operation }, { session, projection: { _id: 1 } })
         if (known) return { viewer, id: known._id, created: false }
@@ -99,10 +103,14 @@ export async function startPlay(master: Master, sessionId: string, operation: st
 }
 
 /** Encerra e deixa a partida pendente para a análise, que espera as transcrições. `closing`: o que o mestre preencheu ao encerrar. */
-export const endPlay = (master: Master, id: string, operation: string, closing?: ClosingInput) =>
-    change(master, id, operation, { action: "encerrar" }, async (play, viewer, session) =>
-        play.status === "closed" ? false : { status: "closed", endedAt: Date.now(), analyze: randomUUID(), ...(closing ? { closing: await closingOf(viewer, play, closing, session) } : {}) },
-    )
+export async function endPlay(master: Master, id: string, operation: string, closing?: ClosingInput) {
+    await change(master, id, operation, { action: "encerrar" }, async (play, viewer, session) => {
+        if (play.status === "closed") return false
+        if (closing?.elapsed !== undefined) await closePlayTime(viewer.campaignId, id, operation, closing.elapsed, closing.elapsedVersion ?? null, session)
+        return { status: "closed", endedAt: Date.now(), analyze: randomUUID(), ...(closing ? { closing: await closingOf(viewer, play, closing, session) } : {}) }
+    })
+    if (closing?.elapsed !== undefined) await notifyArcs(master.campaignId, master.userId)
+}
 
 /** O que pode ser escolhido é conferido de novo ao gravar; o que deixou de existir sai da lista, sem impedir o resto. */
 export async function closingOf(viewer: JournalViewer, { _id: playId, closing = emptyClosing() }: Pick<PlayDoc, "_id" | "closing">, input: ClosingInput, session: ClientSession): Promise<PlayClosing> {
@@ -119,20 +127,26 @@ export async function closingOf(viewer: JournalViewer, { _id: playId, closing = 
     }
 }
 
+/** O roteiro de agora ao lado do que a partida usa. `same`: não há o que trocar. */
+export async function compareScript(play: PlayDoc, viewer: JournalViewer, session: ClientSession) {
+    // Só a partida registrada depois fica fora do plano, e ela já nasce encerrada.
+    if (play.status === "closed" || play.sessionId === null) throw playClosed()
+    const now = await keepScript(viewer, play.sessionId, session)
+    const { summary } = play.versions.at(-1)!
+    return { ...now, same: sameScript({ ...(await usedScript(play, session)), summary }, { ...now.script, summary: now.node.summary }) }
+}
+/** O que muda na partida para ela usar o roteiro de agora, na transação de quem chama. `false`: já usa. */
+export async function adoptedScript(play: PlayDoc, viewer: JournalViewer, session: ClientSession): Promise<Partial<PlayDoc> | false> {
+    const { node, script, save, same } = await compareScript(play, viewer, session)
+    if (same) return false
+    if (play.versions.length >= L.versions) throw new DomainError(400, "Esta partida já trocou de roteiro vezes demais. Encerre-a e comece outra.", "PLAY_LIMIT")
+    const saved = await save()
+    // Uma cena que saiu do roteiro não pode continuar em jogo.
+    const gone = play.current.sceneId && !script.scenes.some((scene) => scene.id === play.current.sceneId)
+    return { versions: [...play.versions, { ...saved, at: Date.now(), summary: node.summary }], ...(gone ? { current: { sceneId: null, revision: play.current.revision + 1 } } : {}) }
+}
 /** Passa a usar o roteiro como está agora. As marcas ficam, e a versão anterior também. */
-export const adoptScript = (master: Master, id: string, operation: string) =>
-    change(master, id, operation, { action: "usar-roteiro-atual" }, async (play, viewer, session) => {
-        // Só a partida registrada depois fica fora do plano, e ela já nasce encerrada.
-        if (play.status === "closed" || play.sessionId === null) throw playClosed()
-        const { node, script, save } = await keepScript(viewer, play.sessionId, session)
-        const { summary } = play.versions.at(-1)!
-        if (sameScript({ ...(await usedScript(play, session)), summary }, { ...script, summary: node.summary })) return false
-        if (play.versions.length >= L.versions) throw new DomainError(400, "Esta partida já trocou de roteiro vezes demais. Encerre-a e comece outra.", "PLAY_LIMIT")
-        const saved = await save()
-        // Uma cena que saiu do roteiro não pode continuar em jogo.
-        const gone = play.current.sceneId && !script.scenes.some((scene) => scene.id === play.current.sceneId)
-        return { versions: [...play.versions, { ...saved, at: Date.now(), summary: node.summary }], ...(gone ? { current: { sceneId: null, revision: play.current.revision + 1 } } : {}) }
-    })
+export const adoptScript = (master: Master, id: string, operation: string) => change(master, id, operation, { action: "usar-roteiro-atual" }, adoptedScript)
 
 export const linkRecording = (master: Master, id: string, recordingId: string, operation: string) =>
     change(master, id, operation, { action: "vincular-gravacao" }, async (play, viewer, session) => {

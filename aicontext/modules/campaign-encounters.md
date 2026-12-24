@@ -19,6 +19,8 @@ restaurar uma versão ou diminuir a quantidade não apaga posições: a criatura
 A chave de uma criatura é `<participante do elenco>:<vaga>`: trocar a ficha não perde a posição. Criaturas que dividem a mesma ficha
 são um token e um combatente só, e contam uma vez na dificuldade, no primeiro momento em que entram (`formation`, em `lineup.ts`).
 
+Sem fichas de jogadores, a dificuldade usa o **Grupo previsto** da campanha (`expectedParty`, [biblioteca de aventuras](campaign-adventures.md)).
+
 ## Regras puras (`encounters/`)
 
 - `difficulty.ts`: orçamento do SRD 5.2.1 (2024). Cada personagem soma o valor do próprio nível e cada inimigo gasta o XP dele, sem

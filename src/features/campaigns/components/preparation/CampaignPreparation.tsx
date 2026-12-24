@@ -1,7 +1,7 @@
 "use client"
 import { useId, useLayoutEffect, useRef, useState, lazy, Suspense } from "react"
 import { MotionConfig } from "framer-motion"
-import { ClipboardList, Compass, FileStack, Globe2, History as Past, Layers, MapPinned, Route, Users, Shield, Sparkles, Waypoints, Map as MapIcon } from "lucide-react"
+import { ClipboardList, Compass, FileStack, Globe2, History as Past, Hourglass, Layers, MapPinned, Route, Users, Shield, Sparkles, Waypoints, Map as MapIcon } from "lucide-react"
 import { CampaignMaps } from "../maps/CampaignMaps"
 import { IntegrationTabs } from "@/features/integrations/components/tabs/IntegrationTabs"
 import type { Campaign } from "../../types"
@@ -23,10 +23,13 @@ import { HistorySkeleton } from "./history/HistorySkeletons"
 import { AtlasSkeleton } from "../atlas/AtlasSkeleton"
 import { NetworkSkeleton } from "../network/NetworkSkeleton"
 import { SessionsSkeleton } from "./sessions/SessionsSkeleton"
+import { ArcsSkeleton } from "./arcs/ArcsSkeleton"
 
 const Scenes = lazy(() => import("../scenes/CampaignScenes").then((m) => ({ default: m.CampaignScenes })))
 
 const Timeline = lazy(() => import("./timeline/TimelineView").then((m) => ({ default: m.TimelineView })))
+
+const Arcs = lazy(() => import("./arcs/ArcsView").then((m) => ({ default: m.ArcsView })))
 
 const Materials = lazy(() => import("./materials/MaterialsView").then((m) => ({ default: m.MaterialsView })))
 
@@ -43,6 +46,7 @@ const Network = lazy(() => import("../network/NetworkPreparation").then((m) => (
 const AREA_TABS: Record<PreparationArea, PreparationTab> = {
     "visao-geral": "overview",
     "linha-do-tempo": "timeline",
+    "arcos-e-tempo": "arcs",
     sessoes: "sessions",
     mundo: "world",
     atlas: "atlas",
@@ -63,7 +67,7 @@ const TAB_AREAS = Object.fromEntries(Object.entries(AREA_TABS).map(([area, tab])
  * filtros, página, prévia e janelas abertas. O `IntegrationTabs` é só a barra: o painel dele recria o conteúdo a cada
  * troca, por isso fica vazio e oculto, e o conteúdo mora nos `PreparationPanel`.
  *
- * Com `navigation` (página e janela da mesa, só para o mestre) ela vira a central: ganha "Visão geral", "Linha do tempo", "Sessões", "Mundo", "Atlas", "Rede", "Materiais", "Estruturar" e "Histórico", e a posição
+ * Com `navigation` (página e janela da mesa, só para o mestre) ela vira a central: ganha "Visão geral", "Linha do tempo", "Arcos e tempo", "Sessões", "Mundo", "Atlas", "Rede", "Materiais", "Estruturar" e "Histórico", e a posição
  * vem de fora. Sem ela (lobby e combate), continua com as abas de sempre e estado próprio.
  */
 export function CampaignPreparation({
@@ -83,7 +87,10 @@ export function CampaignPreparation({
     const central = owner ? navigation : undefined
     const initial: PreparationTab = start && owner ? "scenes" : "characters"
     const [local, setLocal] = useState<PreparationTab>(initial)
-    const tab = central ? AREA_TABS[central.location.area] : local
+    // Uma aventura (DND-146) é só preparação: não tem jogadores nem história vivida.
+    const adventure = campaign.kind === "adventure"
+    const wanted = central ? AREA_TABS[central.location.area] : local
+    const tab = adventure && (wanted === "history" || wanted === "characters") ? (central ? "overview" : "npcs") : wanted
     const [visited, setVisited] = useState<ReadonlySet<PreparationTab>>(() => new Set([tab]))
     if (!visited.has(tab)) setVisited(new Set(visited).add(tab))
     const show = (next: PreparationTab) => (central ? central.go({ area: TAB_AREAS[next], fromNetwork: false }) : setLocal(next))
@@ -114,16 +121,17 @@ export function CampaignPreparation({
                                 ? [
                                       { id: "overview" as const, label: "Visão geral", icon: Compass },
                                       { id: "timeline" as const, label: "Linha do tempo", icon: Route },
+                                      { id: "arcs" as const, label: "Arcos e tempo", icon: Hourglass },
                                       { id: "sessions" as const, label: "Sessões", icon: ClipboardList },
                                       { id: "world" as const, label: "Mundo", icon: Globe2 },
                                       { id: "atlas" as const, label: "Atlas", icon: MapPinned },
                                       { id: "network" as const, label: "Rede", icon: Waypoints },
                                       { id: "materials" as const, label: "Materiais", icon: FileStack },
                                       { id: "structure" as const, label: "Estruturar", icon: Sparkles },
-                                      { id: "history" as const, label: "Histórico", icon: Past },
+                                      ...(adventure ? [] : [{ id: "history" as const, label: "Histórico", icon: Past }]),
                                   ]
                                 : []),
-                            { id: "characters", label: "Personagens", icon: Users },
+                            ...(adventure ? [] : [{ id: "characters" as const, label: "Personagens", icon: Users }]),
                             { id: "npcs", label: "NPCs", icon: Shield },
                             ...(owner ? [{ id: "maps" as const, label: "Mapas", icon: MapIcon }] : []),
                             ...(owner ? [{ id: "scenes" as const, label: "Cenas", icon: Layers }] : []),
@@ -148,6 +156,13 @@ export function CampaignPreparation({
                     <PreparationPanel scope={scope} id="timeline" active={tab === "timeline"}>
                         <Suspense fallback={<TimelineSkeleton />}>
                             <Timeline campaign={campaign} navigation={central} active={tab === "timeline"} />
+                        </Suspense>
+                    </PreparationPanel>
+                )}
+                {central && mounted("arcs") && (
+                    <PreparationPanel scope={scope} id="arcs" active={tab === "arcs"}>
+                        <Suspense fallback={<ArcsSkeleton />}>
+                            <Arcs campaign={campaign} navigation={central} active={tab === "arcs"} />
                         </Suspense>
                     </PreparationPanel>
                 )}

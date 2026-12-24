@@ -7,8 +7,9 @@ import { admissions } from "@/features/livekit/server/recovery"
 import { withGate } from "@/features/livekit/server/rotation"
 import { scheduleRecordings } from "@/features/livekit/server/events"
 import { MemberModel } from "../../models"
-import { requireActiveCampaign, requireCampaignMember } from "../access"
+import { requireCampaignMember } from "../access"
 import type { CampaignCallAccess } from "@/features/livekit/types"
+import { requirePlayable } from "../adventures/playable"
 
 const attempts = new Map<string, number[]>()
 export const admissionKey = (room: string, prefix: string, canonical: string, memberId: string) =>
@@ -24,12 +25,12 @@ async function participantMap(prefix: string, canonical: string, version: number
 }
 export async function roster(id: string, user: string) {
     const { campaign } = await requireCampaignMember(id, user)
-    requireActiveCampaign(campaign.status)
+    requirePlayable(campaign)
     const canonical = String(campaign._id),
         { prefix } = await config()
     const participants = await participantMap(prefix, canonical, campaign.accessVersion)
     const latest = await requireCampaignMember(canonical, user)
-    requireActiveCampaign(latest.campaign.status)
+    requirePlayable(latest.campaign)
     if (latest.campaign.accessVersion !== campaign.accessVersion) throw new DomainError(409, "Atualize a campanha.")
     return participants
 }
@@ -41,7 +42,7 @@ export async function admit(
     version: number,
 ): Promise<CampaignCallAccess> {
     const { campaign, member } = await requireCampaignMember(id, user)
-    requireActiveCampaign(campaign.status)
+    requirePlayable(campaign)
     const canonical = String(campaign._id)
     const stale = () => new DomainError(409, "Atualize a campanha para entrar na chamada.", "STALE_CALL")
     if (campaign.accessVersion !== version) throw stale()
@@ -94,7 +95,7 @@ export async function admit(
         if (!participants.some((p) => p.identity === identity)) throw stale()
         const revision = (await config()).version
         const current = await requireCampaignMember(canonical, user)
-        requireActiveCampaign(current.campaign.status)
+        requirePlayable(current.campaign)
         if (
             current.campaign.accessVersion !== version ||
             String(current.member._id) !== String(member._id) ||

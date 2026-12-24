@@ -4,6 +4,7 @@ import { dbConnect } from "@/lib/db"
 import { CampaignModel, MemberModel } from "../models"
 import type { Campaign, CampaignMember } from "../types"
 import { missing, requireCampaignMember } from "./access"
+import { libraryInfo } from "./adventures/library"
 
 export async function userLabels(ids: string[]) {
     const users = await User.find({ _id: { $in: [...new Set(ids)] } })
@@ -22,6 +23,7 @@ async function present(ids: string[], userId: string): Promise<Campaign[]> {
         .sort({ role: 1, joinedAt: 1, _id: 1 })
         .lean()
     const labels = await userLabels(rows.map((row) => row.userId))
+    const { info, origins } = await libraryInfo(campaigns, userId)
     const groups = new Map<string, CampaignMember[]>()
     for (const row of rows) {
         const id = String(row.campaignId)
@@ -40,6 +42,7 @@ async function present(ids: string[], userId: string): Promise<Campaign[]> {
             members = groups.get(id) ?? [],
             me = members.find((m) => m.userId === userId)
         if (!me) return []
+        const origin = me.role === "owner" ? origins.get(c.copiedFrom ?? "") : undefined
         return [
             {
                 id,
@@ -53,6 +56,8 @@ async function present(ids: string[], userId: string): Promise<Campaign[]> {
                 updatedAt: c.updatedAt.toISOString(),
                 members,
                 me,
+                ...(c.kind === "adventure" ? { kind: "adventure" as const, adventure: info.get(id) } : {}),
+                ...(origin ? { origin } : {}),
             },
         ]
     })

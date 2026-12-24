@@ -155,6 +155,21 @@ async function stage() {
     return { keys: units.map((unit) => unit.key), wave }
 }
 
+describe("aceitar a sugestão", () => {
+    it("muda a dificuldade e as criaturas juntas, ou nada", async () => {
+        const before = await load()
+        const [key] = before.units.map((unit) => unit.key)
+        const seen = async () => ({ target: (await load()).target, out: (await load()).units.filter((unit) => unit.out).map((unit) => unit.key) })
+        const adjust = (keys: string[], rev: number, status: number) => send("edit", { type: "adjust", target: "low", keys, out: true }, rev, status)
+        await adjust([key!], before.revision + 1, 409)
+        await adjust([`${randomUUID()}:1`], before.revision, 400)
+        expect(await seen()).toEqual({ target: before.target, out: [] })
+        await adjust([key!], before.revision, 200)
+        expect(await seen()).toEqual({ target: "low", out: [key] })
+        expect((await load()).revision).toBe(before.revision + 1)
+    })
+})
+
 describe("acesso", () => {
     it("é só do mestre dono; simulação e outra campanha não acham nada; a arquivada só consulta", async () => {
         const path = `${ONE}/${block}`

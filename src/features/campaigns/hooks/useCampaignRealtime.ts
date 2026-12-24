@@ -15,12 +15,15 @@ import { campaignChronologyFilter, campaignJournalKey } from "./useCampaignJourn
 import { campaignPlanKey } from "./useCampaignPlan"
 import { campaignAtlasKey } from "./useCampaignAtlas"
 import { campaignPlaysKey } from "./useCampaignPlay"
+import { campaignArcsKey } from "./useCampaignArcs"
 import { campaignDivergencesKey } from "./useCampaignDivergences"
 import { campaignReconcileKey } from "./useReconciliation"
 import { campaignCastKey } from "./useCampaignCast"
 import { campaignEncountersKey } from "./useCampaignEncounters"
 import { campaignReadyKey } from "./useCampaignReady"
 import { campaignRewardsKey } from "./useCampaignRewards"
+import { campaignCopiesKey } from "./useAdventures"
+import { campaignImprovisationsKey } from "./useImprovisations"
 import { preparationOverviewKey } from "./useCampaignWorld"
 
 export function useCampaignRealtime(userId: string | null | undefined, id?: string) {
@@ -178,6 +181,12 @@ export function useCampaignRealtime(userId: string | null | undefined, id?: stri
             void client.invalidateQueries({ queryKey: campaignDivergencesKey(userId, campaignId) })
         }
         divergenceEvents.forEach((event) => channel.bind(event, divergences))
+        // As propostas dos relógios são refeitas do tempo, dos fatos, das partidas e dos arcos do plano.
+        const arcEvents = [CAMPAIGN_EVENTS.arcs, CAMPAIGN_EVENTS.plan, CAMPAIGN_EVENTS.journal, CAMPAIGN_EVENTS.analysis, CAMPAIGN_EVENTS.play]
+        const arcs = ({ campaignId }: { campaignId: string }) => {
+            void client.invalidateQueries({ queryKey: campaignArcsKey(userId, campaignId) })
+        }
+        arcEvents.forEach((event) => channel.bind(event, arcs))
         const reconcileEvents = [...divergenceEvents, CAMPAIGN_EVENTS.reconcile]
         const reconcile = ({ campaignId }: { campaignId: string }) => {
             void client.invalidateQueries({ queryKey: campaignReconcileKey(userId, campaignId) })
@@ -189,11 +198,19 @@ export function useCampaignRealtime(userId: string | null | undefined, id?: stri
             void client.invalidateQueries({ queryKey: campaignReadyKey(userId, campaignId) })
         }
         readyEvents.forEach((event) => channel.bind(event, ready))
+        const copies = () => void client.invalidateQueries({ queryKey: campaignCopiesKey(userId) })
+        channel.bind(CAMPAIGN_EVENTS.copies, copies)
         const rewardEvents = [CAMPAIGN_EVENTS.rewards, CAMPAIGN_EVENTS.sessionPrep, CAMPAIGN_EVENTS.plan, CAMPAIGN_EVENTS.play, CAMPAIGN_EVENTS.characters]
         const rewards = ({ campaignId }: { campaignId: string }) => {
             void client.invalidateQueries({ queryKey: campaignRewardsKey(userId, campaignId) })
         }
         rewardEvents.forEach((event) => channel.bind(event, rewards))
+        // O cartão de um improviso mostra a cena, os registros e as criaturas que ele cita.
+        const improvisationEvents = [CAMPAIGN_EVENTS.improvisations, CAMPAIGN_EVENTS.sessionPrep, CAMPAIGN_EVENTS.plan, CAMPAIGN_EVENTS.journal]
+        const improvisations = ({ campaignId }: { campaignId: string }) => {
+            void client.invalidateQueries({ queryKey: campaignImprovisationsKey(userId, campaignId) })
+        }
+        improvisationEvents.forEach((event) => channel.bind(event, improvisations))
         const received = () => {
             toast.info("Você recebeu algo novo na ficha.")
         }
@@ -253,11 +270,14 @@ export function useCampaignRealtime(userId: string | null | undefined, id?: stri
             atlasEvents.forEach((event) => channel.unbind(event, atlas))
             networkEvents.forEach((event) => channel.unbind(event, network))
             divergenceEvents.forEach((event) => channel.unbind(event, divergences))
+            arcEvents.forEach((event) => channel.unbind(event, arcs))
             reconcileEvents.forEach((event) => channel.unbind(event, reconcile))
             readyEvents.forEach((event) => channel.unbind(event, ready))
             rewardEvents.forEach((event) => channel.unbind(event, rewards))
+            improvisationEvents.forEach((event) => channel.unbind(event, improvisations))
             channel.unbind(CAMPAIGN_EVENTS.received, received)
             channel.unbind(CAMPAIGN_EVENTS.battlemaps, battlemaps)
+            channel.unbind(CAMPAIGN_EVENTS.copies, copies)
             overviewEvents.forEach((event) => channel.unbind(event, overview))
             planEvents.forEach((event) => channel.unbind(event, plan))
             events.forEach((event) => channel.unbind(event, refresh))

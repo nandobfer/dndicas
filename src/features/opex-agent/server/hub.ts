@@ -1,5 +1,7 @@
 import { applyLiveLine, startLiveMessage } from "../live-message"
 import type { OpexLiveMessage, OpexStreamLine } from "../types"
+import type { OpexFocusInput } from "../focus"
+import type { IOpexJournalRefs } from "@/lib/db/models/Opex"
 import type { OpexJournalRefs } from "./journal-refs"
 
 /**
@@ -19,6 +21,14 @@ export interface OpexFollowUp {
     display?: string
     /** Arquivos enviados antes (`POST …/files`) que vão nesta mensagem. */
     fileIds?: string[]
+    /** Campanha da mensagem (DND-144); ausente = a da última mensagem da sessão. */
+    campaignId?: string | null
+    /** O que a pessoa tinha aberto na tela; conferido no turno e nunca guardado no histórico. */
+    focus?: OpexFocusInput
+    /** Quem decidiu simulava o dono da sessão: o turno segue sem as ferramentas da campanha. */
+    realUserId?: string
+    /** Fontes da campanha citadas no texto: perdido o acesso, a mensagem sai redigida. */
+    journalRefs?: IOpexJournalRefs
     /** Job agendado que disparou a mensagem (o fim do turno conclui o job). */
     job?: { id: string; title: string }
 }

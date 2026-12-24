@@ -25,7 +25,6 @@ import { CoinFields } from "../../rewards/CoinFields"
 import { JournalMarkdownEditor } from "../../journal/editor/JournalMarkdownEditor"
 import type { Known } from "./BlockText"
 import { RefBadge } from "./BlockText"
-import { useScript } from "./script-context"
 
 export interface Learned {
     entry?: JournalMentionDto
@@ -39,11 +38,13 @@ interface Props {
     onChange: (content: PrepContent, learned?: Learned) => void
     /** Ele citou alguém no texto. */
     onMention: (entry: JournalMentionDto) => void
+    /** Inserir imagens abre uma janela; onde ela não caberia (no chat), fica de fora. */
+    images?: boolean
 }
 
 /** Escolhe a quem o trecho se refere: alguém desta campanha ou uma definição do catálogo. */
 function RefField({ label, name, value, catalog, known, onChange }: { label: string; name: string; value: PrepRef | null; catalog: JournalCatalogKind | null; known: Known; onChange: (value: PrepRef | null, learned?: Learned & { title?: string }) => void }) {
-    const { campaignId } = useScript()
+    const { campaignId } = known
     const [picking, setPicking] = useState<"entry" | "catalog" | null>(null)
     if (value)
         return (
@@ -137,11 +138,11 @@ const amount = (value: string) => Math.min(L.count, Math.max(1, Math.trunc(Numbe
 const CountInput = ({ name, value, onChange }: { name: string; value: number; onChange: (count: number) => void }) => <Input type="number" inputMode="numeric" min={1} max={L.count} className="w-20 shrink-0" aria-label={`Quantidade de ${name || "sem nome"}`} value={value} onChange={(event) => onChange(amount(event.target.value))} />
 
 /** Campos de um trecho, conforme o tipo. Os textos aceitam menções e blocos como no diário. */
-export function BlockFields({ id, content, known, onChange, onMention }: Props) {
-    const { campaignId, dto } = useScript()
+export function BlockFields({ id, content, known, onChange, onMention, images = true }: Props) {
+    const { campaignId } = known
     const fid = (field: string) => `script-${field}-${id}`
     const editor = (key: string, label: string, value: string, set: (text: string) => void, max: number, compact: boolean) => (
-        <JournalMarkdownEditor key={key} campaignId={campaignId} id={fid(key)} label={label} value={value} maxLength={max} mentions={known.entries} images={known.images} catalogImages={known.catalogImages} entryBlocks="images" compact={compact} identify={false} onChange={set} onMention={onMention} />
+        <JournalMarkdownEditor key={key} campaignId={campaignId} id={fid(key)} label={label} value={value} maxLength={max} mentions={known.entries} images={known.images} catalogImages={known.catalogImages} entryBlocks={images && "images"} compact={compact} identify={false} onChange={set} onMention={onMention} />
     )
     const single = fieldsOf(content.kind).length === 1
     const named = !("ref" in content)
@@ -204,7 +205,7 @@ export function BlockFields({ id, content, known, onChange, onMention }: Props) 
                                 </SelectTrigger>
                                 <SelectContent>
                                     <SelectItem value={NOWHERE}>Em qualquer cena</SelectItem>
-                                    {dto.scenes.map((scene) => (
+                                    {known.scenes.map((scene) => (
                                         <SelectItem key={scene.id} value={scene.id}>
                                             {scene.title}
                                         </SelectItem>

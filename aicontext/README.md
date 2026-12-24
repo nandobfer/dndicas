@@ -7,6 +7,7 @@
 - [Materiais da campanha](modules/campaign-materials.md): biblioteca privada do mestre, leitura de livros, áudios e links, pesquisa com a fonte, versões e conflitos (DND-127).
 - [Linha do tempo da campanha](modules/campaign-timeline.md): plano do mestre em mapa, linha e lista, passado confirmado pelo diário, dependências e versões (DND-126, DND-149).
 - [Divergências entre plano e história](modules/campaign-divergences.md): o que mudou de rumo, com causa, fonte e efeito, e a comparação entre original, vivido e atual (DND-133).
+- [Arcos, tempo e relógios](modules/campaign-arcs.md): o que personagens, NPCs e facções querem, calendário do mundo, relógios narrativos e o que avança longe do grupo (DND-141).
 - [Ajustes da preparação](modules/campaign-reconcile.md): propostas para o que já está preparado e não foi jogado, com aplicação em lote, desfazer por campo e cenas guardadas (DND-134).
 - [Estruturação da campanha](modules/campaign-structure.md): proposta de história, roteiro e elenco a partir dos materiais e da ideia do mestre, origem de cada trecho, homônimos, aprovação e identificação de nomes (DND-128).
 - [Histórico da campanha](modules/campaign-history.md): reconstrução de uma campanha em andamento a partir de resumos, notas, diário e sessões, com data incerta, revisão, importação e retirada (DND-145).
@@ -18,10 +19,12 @@
 - [Encontros prontos para jogar](modules/campaign-encounters.md): dificuldade com a conta à mostra, posições conferidas no mapa, reforços, início sem duplicar nada e desfecho sem luta (DND-137).
 - [Recompensas e documentos](modules/campaign-rewards.md): entrega com posse única refletida na ficha, transferir e desfazer, e documentos revelados por destinatário (DND-138).
 - [Conferência da sessão](modules/campaign-ready.md): o que está pronto, falta ou mudou, e "Preparar tudo para jogar" com custo, teto, retomada e abertura explícita da mesa (DND-138).
+- [Biblioteca de aventuras](modules/campaign-adventures.md): preparação guardada para começar outras campanhas ou levar trechos a uma existente, o que vai e o que nunca vai, cópia com retomada e ajuste para o segundo grupo. **Leia ao criar coleção `campaign_*` ou entrada de jogo** (DND-146).
 - [Atlas da campanha](modules/campaign-atlas.md): mapas do mundo ao interior de uma construção ligados aos locais do diário, rotas percorridas e planejadas, e o que cada jogador recebe (DND-140).
 - [Rede de relacionamentos](modules/campaign-network.md): vínculos entre os registros do diário, com natureza, contexto, história por sessão e o que cada jogador recebe (DND-139).
 - [Montagem do atlas pela IA](modules/campaign-atlas-assembly.md): lugares, hierarquia, mapas dos materiais, pontos e itinerário a partir do que já foi aprovado, sem desfazer o que o mestre decidiu (DND-155).
 - [Escudo do Mestre](modules/campaign-shield.md): janela privada da mesa para conduzir a sessão preparada, partida, marcas, registro rápido, reconexão e vínculo com a gravação (DND-131).
+- [Improviso durante a partida](modules/campaign-improvisation.md): loja, NPC, rumor, encontro e ajuste de cena pedidos ao Agente Opex, rascunho privado, incorporação com confirmação e foco da tela (DND-144).
 
 - [Sessões gravadas](modules/campaign-recordings.md): captura por microfone, histórico, permissões, reprodução, retenção e transcrição por participante (DND-101).
 

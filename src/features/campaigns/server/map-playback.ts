@@ -16,10 +16,11 @@ import {
     type PlaybackRequest,
 } from "../maps/playback"
 import { MapPlaybacks, type MapPlaybackRow } from "../models/map-playback"
-import { missing, requireActiveCampaign, requireCampaignMember, requireCampaignOwner } from "./access"
+import { missing, requireCampaignMember, requireCampaignOwner } from "./access"
 import { floorAt, requireFloor, wantedScene } from "./floors/access"
 import { snapshot } from "./maps"
 import { floorUsers } from "./table-realtime"
+import { requirePlayable } from "./adventures/playable"
 
 /** Pedidos lembrados por cena: cobre reenvios atrasados sem crescer com a sessão. */
 const OPERATIONS = 40
@@ -77,7 +78,9 @@ export async function commitPlayback(id: string, actor: Actor, input: unknown) {
     return { state }
 }
 async function apply(id: string, userId: string, { operation, sceneId, revision, cmd }: PlaybackRequest, session: ClientSession) {
-    const found = await load(await requireCampaignOwner(id, userId, session), sceneId, session)
+    const campaign = await requireCampaignOwner(id, userId, session)
+    requirePlayable(campaign)
+    const found = await load(campaign, sceneId, session)
     if (!found) throw new DomainError(409, "O mapa desta cena não é um vídeo.", "PLAYBACK_STILL")
     const { campaignId, row, scene, state } = found,
         { mapVersionId } = scene,
@@ -130,7 +133,7 @@ export const playbackRoute = withRoute<{ id: string }>(async ({ req, params }) =
         return reply(await commitPlayback(params.id, { userId: account.id, realUserId: account.realUserId }, input.data))
     }
     const { campaign, member } = await requireCampaignMember(params.id, account.id)
-    requireActiveCampaign(campaign.status)
+    requirePlayable(campaign)
     const { sceneId } = await requireFloor(campaign, member, wantedScene(req))
     return reply(await readPlayback(campaign, sceneId))
 })

@@ -70,16 +70,16 @@ describe("o que o jogador recebe do atlas", () => {
         const { entries, places } = await buildRegion()
         const port = await addLocation("Porto", { visibility: party })
         const lair = await addLocation("Covil oculto")
-        await addPlace({ entryId: lair.id, parentId: places.region, point: { x: 640, y: 480 } })
+        await addPlace({ entryId: lair.id, parentId: places.region, point: { x: 640.25, y: 480 } })
         await addMark(places.region, { entryId: port.id, points: [{ x: 900, y: 100 }], visibility: party })
         const stops = [stop(entries.city.id), stop(lair.id), stop(port.id)]
-        await addJourney({ visibility: party, stops, traces: [{ nodeId: places.region, from: stops[0]!.id, to: stops[1]!.id, points: [{ x: 451, y: 333 }] }] })
+        await addJourney({ visibility: party, stops, traces: [{ nodeId: places.region, from: stops[0]!.id, to: stops[1]!.id, points: [{ x: 451.25, y: 333 }] }] })
         const route = (await mapOf(places.region, U.A)).routes[0]!
         expect(route.stops.map((item) => item.numbers)).toEqual([[1], [2]])
         // Ninguém foi direto de Vallaki ao Porto.
         expect(route.lines).toEqual([])
         const text = await everything(U.A)
-        for (const leak of ["Covil", lair.id, "640", "451", "traces", "dismissed"]) expect(text).not.toContain(leak)
+        for (const leak of ["Covil", lair.id, "640.25", "451.25", "traces", "dismissed"]) expect(text).not.toContain(leak)
         expect((await mapOf(places.region)).routes[0]!.stops).toHaveLength(3)
     })
 

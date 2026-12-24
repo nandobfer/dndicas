@@ -22,6 +22,7 @@ import { rewardIndexes } from "@/features/campaigns/models/rewards"
 import { readyIndexes } from "@/features/campaigns/models/ready"
 import { castIndexes } from "@/features/campaigns/models/cast"
 import { distributionIndexes } from "@/features/campaigns/models/cast-distribution"
+import { arcIndexes } from "@/features/campaigns/models/arcs"
 import { divergenceIndexes } from "@/features/campaigns/models/divergences"
 import { reconcileIndexes } from "@/features/campaigns/models/reconcile"
 import { sessionPrepIndexes } from "@/features/campaigns/models/session-prep"
@@ -29,7 +30,9 @@ import { sceneDescriptionIndexes } from "@/features/campaigns/models/scene-descr
 import { scenePrepIndexes } from "@/features/campaigns/models/scene-prep"
 import { assemblyIndexes } from "@/features/campaigns/models/atlas-assembly"
 import { atlasIndexes } from "@/features/campaigns/models/atlas"
+import { adventureIndexes } from "@/features/campaigns/models/adventures"
 import { playIndexes } from "@/features/campaigns/models/plays"
+import { improvisationIndexes } from "@/features/campaigns/models/improvisations"
 import { CampaignPlans, CampaignPlanVersions } from "@/features/campaigns/models/plan"
 import { JournalEntries, JournalNotes, JournalStates, JournalVersions } from "@/features/campaigns/models/journal"
 import { JournalMoments } from "@/features/campaigns/models/journal-moments"
@@ -66,7 +69,7 @@ export async function ensureCampaignIndexes(): Promise<void> {
         MapPlaybacks.createIndexes(),
         Places.createIndexes(), Passages.createIndexes(), FloorSeats.createIndexes(), Transitions.createIndexes(),
         CombatFacts.createIndexes(), analysisIndexes(),
-        materialIndexes(), structureIndexes(), historyIndexes(), chapterIndexes(), sessionPrepIndexes(), castIndexes(), distributionIndexes(), encounterIndexes(), scenePrepIndexes(), sceneDescriptionIndexes(), playIndexes(), rewardIndexes(), readyIndexes(), atlasIndexes(), divergenceIndexes(), reconcileIndexes(), assemblyIndexes(),
+        materialIndexes(), structureIndexes(), historyIndexes(), chapterIndexes(), sessionPrepIndexes(), castIndexes(), distributionIndexes(), encounterIndexes(), scenePrepIndexes(), sceneDescriptionIndexes(), playIndexes(), improvisationIndexes(), rewardIndexes(), readyIndexes(), atlasIndexes(), divergenceIndexes(), arcIndexes(), reconcileIndexes(), assemblyIndexes(), adventureIndexes(),
     ])
 }
 import { Barriers } from "@/features/campaigns/models/barriers"

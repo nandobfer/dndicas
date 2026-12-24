@@ -5,10 +5,11 @@ import { ok } from "@/lib/api/responses"
 import mongoose from "mongoose"
 import { CampaignModel, MemberModel } from "../models"
 import { focusBody, gestureBody } from "../tools/schema"
-import { missing, requireActiveCampaign, requireCampaignMember } from "./access"
+import { missing, requireCampaignMember } from "./access"
 import { requireFloor, sequenceOf, unchanged, wantedScene } from "./floors/access"
 import { privateHeaders } from "./table"
 import { current, focusCommand, frameSender, notify, publishFocus, reserve, update } from "./tool-realtime"
+import { requirePlayable } from "./adventures/playable"
 
 const reject = () => new DomainError(409, "Atualize a mesa antes de usar as ferramentas.")
 const bad = () => new DomainError(400, "Confira o gesto da ferramenta.")
@@ -29,7 +30,7 @@ export const tools = withRoute<{ id: string }>(async ({ req, params }) => {
     const body = write ? (focus ? focusBody : gestureBody).safeParse(await req.json().catch(() => null)).data : undefined
     if (write && !body) throw bad()
     const { campaign, member } = await requireCampaignMember(params.id, actor.id)
-    requireActiveCampaign(campaign.status)
+    requirePlayable(campaign)
     const campaignId = String(campaign._id),
         table = campaign.table,
         version = table?.version,

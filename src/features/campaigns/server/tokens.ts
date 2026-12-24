@@ -33,6 +33,7 @@ import { tokenAccess } from "./token-access"
 import { authorizeChanges, executeCommand } from "./token-commands"
 import { prepared, conflict } from "./token-scenes"
 import { history, reverse } from "./token-history"
+import { visibilityMeter } from "./token-metrics"
 import { invalidatePreviews, notifyTokens, pendingPreview, preview, reserveDrag, startDrag } from "./token-realtime"
 import { notifyScenes } from "./table-realtime"
 
@@ -76,7 +77,8 @@ export async function tokenService(
     ])
     async function run(session: ClientSession) {
         const { campaign, member } = await requireCampaignMember(campaignId, actor, session)
-        requireActiveCampaign(campaign.status)
+        if (draft) requireActiveCampaign(campaign.status)
+        else requirePlayable(campaign)
         if (accessVersion && String(campaign.accessVersion) !== accessVersion) throw conflict()
         const master = member.role === "owner" && actor === campaign.ownerId
         if (observe?.member) {
@@ -299,10 +301,12 @@ export async function tokenService(
         }
     }
     const execute = () => mongoose.connection.transaction(run, { readConcern: { level: "snapshot" } })
-    const result = await execute().catch((e) => {
+    const measure = visibilityMeter(cmd)
+    const attempt = execute().catch((e) => {
         if (e instanceof z.ZodError) throw invalid()
         throw e
     })
+    const result = await measure(attempt, (r) => r.type === "repeat")
     if (result.type === "read") return ok(result.board, { headers: privateHeaders })
     if (result.type === "image") {
         const file = await getFileObject(result.key)
@@ -393,5 +397,6 @@ export async function tokenService(
     return ok({ synced: true }, { headers: privateHeaders })
 }
 import { invalidateRooms } from "@/features/hocuspocus/server/lifecycle"
+import { requirePlayable } from "./adventures/playable"
 export const tableTokens = route(false),
     draftTokens = route(true)

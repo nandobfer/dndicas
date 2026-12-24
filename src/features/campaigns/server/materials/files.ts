@@ -81,9 +81,9 @@ export async function headOf(file: string) {
     }
 }
 
-export async function removeFiles(version: Pick<VersionDoc, "_id" | "campaignId">) {
+export async function removeFiles(version: Pick<VersionDoc, "_id" | "campaignId" | "key">) {
     await deleteFile(uploadKey(version.campaignId, version._id))
-    await deleteFile(materialKey(version.campaignId, version._id))
+    await deleteFile(version.key)
 }
 
 const INLINE = /^(application\/pdf|image\/(png|jpeg|webp|gif)|audio\/)/

@@ -214,6 +214,38 @@ it.each([true, false])("contorna o grupo inteiro ao selecionar um membro, só pa
     hook.unmount()
     vi.restoreAllMocks()
 })
+it("com uma ação do menu em foco, contorna só os tokens que ela muda", () => {
+    const layers = new Map<string, (ctx: CanvasRenderingContext2D, f: object) => void>()
+    const control = {
+        invalidate: vi.fn(),
+        cancel: vi.fn(),
+        camera: () => ({ zoom: 1 }),
+        element: () => document.createElement("div"),
+        addTool: () => () => {},
+        register: (slot: string, draw: (ctx: CanvasRenderingContext2D, f: object) => void) => {
+            if (!layers.has(slot)) layers.set(slot, draw)
+            return () => {}
+        },
+    } as unknown as Control
+    const items = [...grouped(), token("luz", 175, { groupId: "g", kind: "pseudo" } as Partial<View>)]
+    const { a } = setup(items, [items[0]], { affected: ["a", "b"] })
+    const affected = vi.spyOn(renderer, "drawAffected").mockImplementation(() => {}),
+        outlined = vi.spyOn(renderer, "drawGroupMember").mockImplementation(() => {})
+    vi.spyOn(renderer, "drawSelection").mockImplementation(() => {})
+    const hook = renderHook((actions: typeof a) => useTokenInteraction(control, actions, []), { initialProps: a })
+    const paint = () =>
+        layers.get("selection")!({ save() {}, restore() {}, setLineDash() {} } as unknown as CanvasRenderingContext2D, { camera: { zoom: 1 }, grid: initialGrid })
+    paint()
+    expect(affected.mock.calls.map(([, t]) => t.id)).toEqual(["a", "b"])
+    expect(outlined).not.toHaveBeenCalled()
+    hook.rerender({ ...a, affected: undefined } as typeof a)
+    affected.mockClear()
+    paint()
+    expect(affected).not.toHaveBeenCalled()
+    expect(outlined.mock.calls.map(([, t]) => t.id)).toEqual(["a", "b", "luz"])
+    hook.unmount()
+    vi.restoreAllMocks()
+})
 it("segura o grupo no destino e encadeia o arraste seguinte por outro membro", async () => {
     const board = { items: grouped(), version: 1, revision: 1, conflicts: [] } as unknown as Board
     const ack = Promise.withResolvers<{ revision: number }>()

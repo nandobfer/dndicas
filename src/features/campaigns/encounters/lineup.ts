@@ -18,7 +18,8 @@ export interface EditContext {
 }
 const placed = (plan: EncounterPlan) => plan.areas.length > 0 || [...plan.units, ...plan.party].some((row) => row.position)
 
-export function editPlan(before: EncounterPlan, command: EncounterCommand, { names, heroes, mapKey }: EditContext): EncounterPlan {
+export function editPlan(before: EncounterPlan, command: EncounterCommand, context: EditContext): EncounterPlan {
+    const { names, heroes, mapKey } = context
     const plan = structuredClone(before)
     const applied = (id: string | null) => plan.waves.some((wave) => wave.id === id && wave.appliedAt)
     const unit = (key: string) => {
@@ -62,6 +63,8 @@ export function editPlan(before: EncounterPlan, command: EncounterCommand, { nam
             }
             return plan
         }
+        case "adjust":
+            return editPlan({ ...plan, target: command.target }, { type: "units", keys: command.keys, patch: { out: command.out } }, context)
         case "positions":
             marks()
             for (const { key, position } of command.items) (key.includes(":") ? unit(key) : hero(key)).position = position

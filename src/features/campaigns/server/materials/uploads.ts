@@ -1,5 +1,5 @@
 import { createHash, randomUUID } from "node:crypto"
-import mongoose from "mongoose"
+import mongoose, { type ClientSession } from "mongoose"
 import { DomainError } from "@/lib/api/route"
 import { deployment } from "@/lib/integrations/deployment"
 import { logger } from "@/lib/logger"
@@ -20,9 +20,9 @@ export const instance = () => deployment("livekit").instance
 export const EMPTY_COUNTS = { total: 0, done: 0, unreadable: 0, failed: 0, waiting: 0, ai: 0 }
 const megabytes = (bytes: number) => `${Math.round(bytes / 1024 / 1024)} MB`
 
-export async function usedBytes(campaignId: string) {
+export async function usedBytes(campaignId: string, session?: ClientSession) {
     const [row] = await versions()
-        .aggregate<{ bytes: number }>([{ $match: { campaignId, state: { $ne: "removing" } } }, { $group: { _id: null, bytes: { $sum: "$size" } } }])
+        .aggregate<{ bytes: number }>([{ $match: { campaignId, state: { $ne: "removing" } } }, { $group: { _id: null, bytes: { $sum: "$size" } } }], { session })
         .toArray()
     return row?.bytes ?? 0
 }

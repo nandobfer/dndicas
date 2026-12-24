@@ -607,6 +607,7 @@ export class TableSession {
             }
             if (!this.ready) {
                 this.admission++
+                this.recovering = false
                 this.diceSince = m.diceSince ?? 0
             }
             this.ready = true
@@ -749,6 +750,7 @@ export class TableSession {
     }
     disconnect() {
         this.presentation++
+        if (this.recovering) this.resumed = this.presentation
         this.memory = undefined
         this.scenery = {}
         this.clearMotion()
@@ -783,6 +785,15 @@ export class TableSession {
         this.visual?.()
         this.paint?.()
     }
+    /**
+     * Refaz a admissão na sala, que sempre começa por um quadro completo. A sessão deixa de estar pronta na hora, sem
+     * esperar o soquete fechar: nada pode ser enviado com o quadro atual.
+     */
+    resync = () => {}
+    /** Entre `resync` e a admissão seguinte. Cada tentativa que falha também desconecta e abre outra apresentação. */
+    private recovering = false
+    /** Apresentação aberta na recuperação: a pessoa continua na mesma visão, então a seleção vale. */
+    resumed?: number
     private checking?: { requestId: string; stop: () => void }
     /**
      * Confirma com a sala, e não só com o soquete, que esta conexão ainda vale. `combat-watch` já existe no protocolo:
@@ -927,6 +938,11 @@ export class TableSession {
                 }
                 return
             }
+            resume()
+        }
+        this.resync = () => {
+            this.recovering = true
+            dispose()
             resume()
         }
         const abort = new AbortController(),

@@ -18,13 +18,15 @@ export interface OpexToolMetaDto {
     risk: OpexToolRisk
     /** Pede confirmação por padrão mesmo sem ser destrutiva (ex.: escrita no GitHub). */
     confirmByDefault?: boolean
+    /** Sempre pede confirmação: a configuração não desliga (DND-144). */
+    alwaysConfirm?: boolean
     /** Sempre ligada (o grupo Contexto): não aparece como desligável. */
     alwaysOn: boolean
     /** Papel mínimo efetivo (da ferramenta ou do grupo); ausente = inclusive visitantes. */
     minRole?: "user" | "admin"
 }
 
-type ConfirmMeta = { name: string; risk: OpexToolRisk; confirmByDefault?: boolean }
+type ConfirmMeta = { name: string; risk: OpexToolRisk; confirmByDefault?: boolean; alwaysConfirm?: boolean }
 
 /** O grupo Contexto fica sempre ligado. */
 export function isAlwaysOnGroup(group: string): boolean {
@@ -33,11 +35,12 @@ export function isAlwaysOnGroup(group: string): boolean {
 
 /** Confirmação padrão de uma ferramenta: as destrutivas e as marcadas com `confirmByDefault`. */
 export function defaultToolConfirms(meta: Omit<ConfirmMeta, "name">): boolean {
-    return meta.risk === "destructive" || meta.confirmByDefault === true
+    return meta.risk === "destructive" || meta.confirmByDefault === true || meta.alwaysConfirm === true
 }
 
 /** A ferramenta pede confirmação? O ajuste da ferramenta vence o padrão do risco. */
 export function toolConfirms(meta: ConfirmMeta, overrides: Readonly<Record<string, boolean>> = {}): boolean {
+    if (meta.alwaysConfirm) return true
     const override = overrides[meta.name]
     return typeof override === "boolean" ? override : defaultToolConfirms(meta)
 }

@@ -2,6 +2,7 @@ import { withBasePath } from "@/lib/base-path"
 import { entered, formation, inWave } from "../../encounters/lineup"
 import type { EncounterDto } from "../../encounters/dto"
 import { Scenes } from "../../models/scenes"
+import { expectedPartyOf } from "../adventures/party"
 import type { Master } from "../materials/access"
 import { arrivalOf, isMine, issuesOf, loadEncounter, readEncounterScript } from "./load"
 
@@ -29,6 +30,7 @@ export async function readEncounter(master: Master, sessionId: string, blockId: 
         script: script.content,
         units,
         heroes,
+        expected: heroes.length ? null : await expectedPartyOf(master.campaignId),
         waves: doc.waves.map((wave) => ({ ...wave, appliedAt: wave.appliedAt?.toISOString() ?? null })),
         scene: scene && {
             id: scene.id,

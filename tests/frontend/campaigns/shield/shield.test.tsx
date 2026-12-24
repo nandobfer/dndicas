@@ -72,6 +72,8 @@ const closing = (): ClosingDto => ({
     canEdit: true,
     play: play.play,
     closing: { summary: "", notes: [], without: [], shared: [], finished: null, updatedAt: 0, revision: 0 },
+    elapsed: null,
+    elapsedVersion: null,
     notes: [],
     journal: [],
     scenes: [],

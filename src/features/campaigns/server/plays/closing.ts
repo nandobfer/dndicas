@@ -12,6 +12,8 @@ import { PLAY_LIMITS as L } from "../../play/constants"
 import type { ClosingDto } from "../../play/dto"
 import { emptyPlay } from "../../play/rules"
 import { planTree } from "../../plan/tree"
+import { closePlayTime, playTime } from "../arcs/calendar"
+import { notifyArcs } from "../arcs/realtime"
 import { notifyAnalysis } from "../analysis/realtime"
 import { analysisIdOf, materialOf } from "../analysis/source"
 import { wakeAnalyses } from "../analysis/worker"
@@ -28,6 +30,7 @@ import { change, closingOf, handOver, keepScript } from "./commands"
 import { summaryDto } from "./queries"
 import { auditPlay, notifyPlay } from "./realtime"
 import { recordingsOf, requireRecording } from "./recordings"
+import { requirePlayable } from "../adventures/playable"
 
 /**
  * Encerramento da partida (DND-132): o que o mestre entrega à revisão, a sessão jogada sem o Escudo e a troca da sessão do plano.
@@ -41,7 +44,7 @@ export async function readClosing(master: Master, id: string): Promise<ClosingDt
     const play = await loadPlay(campaignId, id)
     const viewer = await loadViewer(campaignId, master.userId)
     const closing = play.closing ?? emptyClosing()
-    const [notes, script, recordings, plan, journal, analysisId, material] = await Promise.all([
+    const [notes, script, recordings, plan, journal, analysisId, material, time] = await Promise.all([
         loadNotes(campaignId, id),
         usedScript(play),
         recordingsOf(campaignId, play.recordings),
@@ -49,6 +52,7 @@ export async function readClosing(master: Master, id: string): Promise<ClosingDt
         journalNotes(viewer, closing.shared),
         analysisIdOf(play),
         materialOf(play),
+        playTime(campaignId, id),
     ])
     const analysis = await analyses().findOne({ _id: analysisId, campaignId }, { projection: { status: 1 } })
     const { sequence, byId } = planTree(contentOf(plan))
@@ -57,6 +61,7 @@ export async function readClosing(master: Master, id: string): Promise<ClosingDt
         canEdit: master.status === "active",
         play: summaryDto(play),
         closing,
+        ...time,
         notes: notes.map(({ id, kind, text, at }) => ({ id, kind, text, at })),
         journal,
         scenes: script.scenes.map(({ id, title }) => ({ id, title, mark: play.scenes[id]?.mark ?? null })),
@@ -83,10 +88,12 @@ export async function saveClosing(master: Master, id: string, input: ClosingInpu
         const before = play.closing ?? emptyClosing()
         if (before.revision !== revision) throw playConflict()
         const closing = await closingOf(viewer, play, input, session)
+        if (input.elapsed !== undefined) await closePlayTime(viewer.campaignId, id, operation, input.elapsed, input.elapsedVersion ?? null, session)
         // Dizer se a sessão terminou não muda o que a análise lê, só a comparação com o roteiro.
         if (play.status === "closed" && before.finished !== closing.finished) await redoPlan(play, session)
         return { closing, ...(play.status === "closed" && !awaitsRequest(play) && read(before) !== read(closing) ? { analyze: randomUUID() } : {}) }
     })
+    if (input.elapsed !== undefined) await notifyArcs(master.campaignId, master.userId)
     await announcePlan(master.campaignId, id)
 }
 
@@ -94,6 +101,7 @@ export async function saveClosing(master: Master, id: string, input: ClosingInpu
 export async function registerPlay(master: Master, input: ManualPlayInput, operation: string): Promise<string> {
     if (input.startedAt > Date.now()) throw new DomainError(400, "Escolha uma data que já passou.")
     const { id, viewer, created } = await ownerTransaction(master.campaignId, master.userId, async (viewer, session) => {
+        requirePlayable(viewer)
         const { campaignId } = viewer
         const known = await plays().findOne({ campaignId, operations: operation }, { session, projection: { _id: 1 } })
         if (known) return { id: known._id, viewer, created: false }
@@ -125,11 +133,13 @@ export async function registerPlay(master: Master, input: ManualPlayInput, opera
             createdBy: viewer.userId,
         }
         await plays().insertOne(doc, { session })
+        if (input.elapsed) await closePlayTime(campaignId, id, operation, input.elapsed, null, session)
         return { id, viewer, created: true }
     })
     if (created) {
         await auditPlay(master.userId, id, { action: "registrar" })
         await notifyPlay(viewer.campaignId, viewer.ownerId)
+        if (input.elapsed) await notifyArcs(viewer.campaignId, viewer.ownerId)
         await handOver(id)
     }
     return id

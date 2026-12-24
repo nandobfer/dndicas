@@ -26,6 +26,8 @@ export type ChapterContext = {
     /** O que o mestre escreveu, bloqueou ou criou à mão neste capítulo. */
     master: string
     story: string
+    /** Data da história, arcos abertos e relógios (DND-141): intenção secreta, não fato. */
+    arcs?: string
     /** Capítulos anteriores, com o que já foi aprofundado, e só o resumo dos seguintes. */
     before: string
     after: string

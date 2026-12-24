@@ -542,3 +542,10 @@ it("avisa só o canal do mestre, só com a campanha, e o registro não leva iden
     expect(records("plan")[0]).toMatchObject({ environment: "Teste", version: expect.any(String) })
     for (const secret of [id, d.id, "owner", "segredo", "Santuário", "Gruta"]) expect(logged).not.toContain(secret)
 })
+
+it("a cópia de preparação não leva as marcas de trabalho em curso do rascunho", async () => {
+    const { cleanBattlemap } = await import("@/features/campaigns/server/adventures/clean/board")
+    const data = { job: "j", running: "plan", repairing: true, verifying: true, current: {} }
+    const row = cleanBattlemap({ _id: "r", id: "b", data } as never, { ownerId: "o", has: () => true } as never)
+    expect(row?.data).toEqual({ current: {} })
+})
