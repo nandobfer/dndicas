@@ -147,7 +147,7 @@ export function SituationsTab({ selected }: { selected: string | null }) {
                                 {gap.title}: {plural(gap.parts, ["página sem texto lido", "páginas sem texto lido"])}.
                             </li>
                         ))}
-                        {dto.trimmed > 0 && <li>{plural(dto.trimmed, ["informação do trecho não coube", "informações do trecho não couberam"])} na proposta.</li>}
+                        {dto.trimmed > 0 && <li>{plural(dto.trimmed, ["informação do trecho não coube", "informações do trecho não couberam"])} na proposta. Prepare de novo para usar todas.</li>}
                     </ul>
                 </section>
             )}

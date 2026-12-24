@@ -5,7 +5,8 @@ import { withoutHiddenBlocks } from "@/features/campaigns/journal/blocks"
 import { sha256 } from "@/features/campaigns/server/materials/job"
 import { castInstructions, castInstructionsBefore, redoInstructions, redoSheetInstructionsBefore } from "@/features/campaigns/server/structure/prompts"
 import { blankSheet, sheetInput } from "@/features/campaigns/server/structure/sheets"
-import { sheetContent, writer } from "@/features/campaigns/server/structure/reading"
+import { budgetFor } from "@/features/campaigns/server/structure/capacity"
+import { sheetContent, sheetPages, writer } from "@/features/campaigns/server/structure/reading"
 import { STRUCTURE_FREEDOMS, type StructureFreedom } from "@/features/campaigns/structure/constants"
 import { identifyParts, linkMentions, locatePlace, occurrences, placesOf } from "@/features/campaigns/structure/identify"
 import { mergeStructure, type StructureDraft } from "@/features/campaigns/structure/merge"
@@ -51,10 +52,13 @@ describe("referências temporárias", () => {
 
 describe("etapas e recompensa de uma missão", () => {
     const part = (text: string, invented = false) => ({ text, cites: ["E1"], invented })
-    const read = (fields: object, freedom: StructureFreedom = "balanced", kind = "quest") => {
+    const contentOf = (fields: object, freedom: StructureFreedom = "balanced", kind = "quest") => {
         const { sheets } = castOutput.parse({ sheets: [{ code: "Q1", text: [], ...fields }] })
-        const reading = { facts: [], byCode: new Map(), supported: new Set<string>(), context: { freedom, facts: [], decisions: [] } }
-        const { steps, reward } = sheetContent(writer(reading, book), "A mina", [], 0, kind, sheets[0], "q")
+        const reading = { budget: budgetFor({ provider: null, model: null, output: null, window: null }), width: 1, facts: [], byCode: new Map(), supported: new Set<string>(), context: { freedom, facts: [], decisions: [] } }
+        return sheetContent(writer(reading, book), "A mina", [], 0, kind, sheets[0], "q")
+    }
+    const read = (...args: Parameters<typeof contentOf>) => {
+        const { steps, reward } = contentOf(...args)
         return { steps, reward }
     }
     const steps = (value: unknown, freedom?: StructureFreedom) => read({ steps: value }, freedom).steps
@@ -71,11 +75,16 @@ describe("etapas e recompensa de uma missão", () => {
     it("pedaços sem pontuação no fim são separados", () => {
         expect(reward(["100 PO", part("Espada longa."), "A gratidão da vila"])).toBe("100 PO; Espada longa. A gratidão da vila")
     })
-    it("os limites valem para o que sobra, e não para o que foi descartado", () => {
+    it("o que passa dos limites do diário vai para outra ficha ligada à primeira, sem perder nada", () => {
         const many = Array.from({ length: 14 }, (_, i) => `Etapa ${i + 1}`)
-        expect(steps(["", part("Inventada", true), ...many], "faithful")).toEqual(many.slice(0, 12))
-        expect(steps([part("a".repeat(300))])[0]).toHaveLength(200)
-        expect(reward([part("a".repeat(900)), part("b".repeat(900))])).toHaveLength(1000)
+        expect(steps(["", part("Inventada", true), ...many], "faithful")).toEqual(many)
+        expect(steps([part("a".repeat(300))]).map((step) => step.length)).toEqual([200, 100])
+        const pages = sheetPages(contentOf({ steps: many, reward: [part("a".repeat(900)), part("b".repeat(900))] }), "q", () => "q2")
+        expect(pages.map(({ id, content }) => [id, content.title, content.steps.length, content.relations])).toEqual([
+            ["q", "A mina", 12, [{ id: "q2", label: "continua em" }]],
+            ["q2", "A mina (continuação)", 2, [{ id: "q", label: "continuação de" }]],
+        ])
+        expect(pages.map(({ content }) => content.reward).join("").replace(/[^ab]/g, "")).toBe("a".repeat(900) + "b".repeat(900))
     })
     it("no modo Fiel, o trecho inventado não entra; nos outros, entra", () => {
         const fields = { steps: [part("Achar a mina"), part("Matar o dragão", true), [part("Entrar."), part("Dançar", true)]], reward: [part("200 PO"), part("Um castelo", true)] }

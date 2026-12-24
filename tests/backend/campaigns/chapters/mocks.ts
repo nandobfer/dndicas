@@ -1,10 +1,11 @@
 import { vi } from "vitest"
 import { defaults, type CampaignStructurerSettings } from "@/features/ai/campaign-structurer"
+import { reader } from "../structure/big"
 import { claimsOf, code, part } from "../structure/mocks"
 
 /** Preparador de capítulos simulado (DND-129): responde lendo os códigos do próprio pedido, como a IA faria. */
 type Call = { instructions: string; prompt: string; consumption: { origin: string; subject: string }; consumptionKey: string; endUser?: string }
-export type Stage = "read" | "situations" | "ways" | "cast" | "routes" | "minutes" | "names" | "redo" | "check"
+export type Stage = "read" | "situations" | "ways" | "cast" | "routes" | "minutes" | "names" | "redo" | "check" | "condense"
 type Answers = Partial<Record<Stage, (prompt: string) => unknown>>
 
 const MARKS: [Stage, string][] = [
@@ -17,6 +18,7 @@ const MARKS: [Stage, string][] = [
     ["names", "Dê título e resumo"],
     ["redo", "Reescreva só o item pedido"],
     ["check", "Confira se cada trecho"],
+    ["condense", "Resuma os fatos"],
 ]
 const stageOf = (instructions: string) => MARKS.find(([, mark]) => instructions.includes(mark))![0]
 
@@ -28,10 +30,12 @@ export const ai = {
     answers: {} as Answers,
     /** Chamado antes de cada resposta: dá para falhar ou mexer na proposta no meio da rodada. */
     before: null as ((stage: Stage, prompt: string) => unknown) | null,
+    /** `length`: a resposta foi cortada. */
+    finish: null as ((stage: Stage, prompt: string) => string | undefined) | null,
     generate: vi.fn(async ({ instructions, prompt }: Call) => {
         const stage = stageOf(instructions)
         await ai.before?.(stage, prompt)
-        return { text: JSON.stringify(ai.answers[stage]?.(prompt) ?? {}) }
+        return { text: JSON.stringify(ai.answers[stage]?.(prompt) ?? {}), finishReason: ai.finish?.(stage, prompt) ?? "stop" }
     }),
 }
 export const calls = () => ai.generate.mock.calls.map(([call]) => stageOf(call.instructions))
@@ -42,6 +46,7 @@ export const structurer = {
         if (ai.broken) throw new Error("banco fora: mongodb://segredo")
         return { settings: ai.settings, isDefault: false, updatedAt: null }
     },
+    structurerWindow: async () => null,
     structurerAvailability: async () => ({ available: ai.available, reason: null }),
 }
 
@@ -113,6 +118,7 @@ export const resetChapters = () => {
     ai.available = true
     ai.broken = false
     ai.before = null
-    ai.answers = { ...story, check: (prompt) => ({ supported: claimsOf(prompt).map((row) => row.n) }) }
+    ai.finish = null
+    ai.answers = { ...story, condense: reader.condense!, check: (prompt) => ({ supported: claimsOf(prompt).map((row) => row.n) }) }
     ai.settings = { ...defaults, attempts: 2, concurrency: 1, structurer: { ...defaults.structurer, enabled: true, provider: "openai", model: "mestre" } }
 }

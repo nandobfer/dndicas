@@ -19,6 +19,12 @@ export class StageError extends Error {
         super(code)
     }
 }
+/** A resposta não coube, ou passou do tempo pela segunda vez: quem pede divide o pedido, se puder. Repeti-lo igual não adianta. */
+export class TooLong extends StageError {
+    constructor() {
+        super("length", true)
+    }
+}
 export const failureOf = (error: unknown): { code: StructureFailure; final: boolean } => (error instanceof StageError ? error : { code: "internal", final: false })
 
 /** Mantém a posse enquanto `run` trabalha; o sinal cai quando outra passada, ou o mestre, a toma. */

@@ -323,15 +323,14 @@ describe("lote com sessões no meio", () => {
         expect([after.run, after.scenes, after.blocks]).toEqual([before.run, before.scenes, before.blocks])
     })
 
-    it("o desfecho da anterior chega à seguinte mesmo quando as cenas dela não cabem inteiras", async () => {
+    it("o roteiro inteiro da anterior chega à seguinte, com o desfecho no fim", async () => {
         await seed(add("Portão", "scene", "Noite 1"))
         for (let i = 0; i < 24; i++) await read(api(`${ONE}/blocks`, "POST", { id: randomUUID(), sceneId: P("Portão"), index: null, content: { ...emptyBlock("notes"), text: `Nota ${i}. ${"Um detalhe longo da cena. ".repeat(12)}` } }))
         await run([ONE, THREE])
         const known = block(promptsOf("outline")[1]!, "sessoes_anteriores")
         const lead = known.slice(0, known.indexOf("Sessão anterior: "))
         expect(lead).toContain("Nota 0.")
-        // Nem todas as notas couberam, e o fim está lá mesmo assim.
-        expect(lead).not.toContain("Nota 23.")
+        expect(lead).toContain("Nota 23.")
         expect(lead).toContain("Pare quando a porta abrir")
         expect(lead).toContain("Alguém os segue")
     })

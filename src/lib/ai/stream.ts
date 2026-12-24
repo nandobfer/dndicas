@@ -237,13 +237,13 @@ export async function* streamAi(request: AiStreamRequest): AsyncGenerator<AiStre
  * texto. Lança `AiProviderError` com a mensagem do provedor quando a geração falha — para usos em lote (ex.: tradução
  * do Importador 5etools).
  */
-export async function generateAiText(request: AiStreamRequest): Promise<{ text: string; usage: AiUsage | null; durationMs: number }> {
+export async function generateAiText(request: AiStreamRequest): Promise<{ text: string; usage: AiUsage | null; durationMs: number; /** `length`: o modelo parou no limite de saída e o texto está incompleto. */ finishReason: string | null }> {
     let text = ""
     for await (const event of streamAi(request)) {
         if (event.type === "delta") text += event.text
         else if (event.type === "error") throw new AiProviderError(event.message)
-        else if (event.type === "done") return { text, usage: event.usage, durationMs: event.durationMs }
+        else if (event.type === "done") return { text, usage: event.usage, durationMs: event.durationMs, finishReason: event.finishReason ?? null }
     }
     if (request.signal?.aborted) throw new AiProviderError("Geração interrompida")
-    return { text, usage: null, durationMs: 0 }
+    return { text, usage: null, durationMs: 0, finishReason: null }
 }

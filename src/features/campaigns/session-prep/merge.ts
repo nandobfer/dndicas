@@ -1,6 +1,7 @@
 import { nameKey } from "../journal/aliases"
 import { keepClauses } from "../structure/merge"
-import { isTextBlock, type PrepBlockKind } from "./constants"
+import { aliveIn, placeBlock } from "./arrange"
+import { isTextBlock, type PrepBlockKind, type PrepRewrite } from "./constants"
 import type { PrepContent } from "./schema"
 import { sameRef, type BlockDraft, type PrepBlock, type PrepSuggestion } from "./types"
 
@@ -103,7 +104,7 @@ export function mergeBlocks(blocks: readonly PrepBlock[], drafts: readonly Block
         }
         const list = places.get(draft.sceneId) ?? []
         const previous = last.get(draft.sceneId)
-        const added: PrepBlock = { id: create(), sessionId, sceneId: draft.sceneId, order: 0, content: draft.content, trace: draft.trace, alerts: draft.alerts, edited: false, locked: false, removed: false, suggestion: null, revision: 1 }
+        const added = newBlock(draft, create(), sessionId, draft.sceneId)
         list.splice(previous ? list.findIndex((block) => block.id === previous) + 1 : list.length, 0, added)
         places.set(draft.sceneId, list)
         last.set(draft.sceneId, added.id)
@@ -111,10 +112,36 @@ export function mergeBlocks(blocks: readonly PrepBlock[], drafts: readonly Block
     return [...places.values()].flatMap((list) => list.map((block, order) => ({ ...block, order })))
 }
 
-/** Aprofundar acrescenta: o texto do mestre continua inteiro, e o novo vem depois. */
-export function deepened(before: PrepContent, after: PrepContent, max: number): PrepContent {
+type Piece = Pick<BlockDraft, "content" | "trace" | "alerts">
+const pieceOf = ({ content, trace, alerts }: Piece): Piece => ({ content, trace, alerts })
+const newBlock = ({ content, trace, alerts }: Piece, id: string, sessionId: string | null, sceneId: string | null): PrepBlock => ({ id, sessionId, sceneId, order: 0, content, trace, alerts, edited: false, locked: false, removed: false, suggestion: null, revision: 1 })
+
+/** O trecho trocado e, logo depois dele, o que não coube. */
+function withRest(blocks: readonly PrepBlock[], block: PrepBlock, rest: readonly Piece[], create: () => string): PrepBlock[] {
+    const next = blocks.map((row) => (row.id === block.id ? block : row))
+    const at = aliveIn(next, block.sceneId).findIndex((row) => row.id === block.id)
+    return rest.reduce((list, piece, i) => placeBlock(list, { ...newBlock(piece, create(), block.sessionId, block.sceneId), ...(block.home ? { home: block.home } : {}) }, block.sceneId, at + 1 + i), next)
+}
+
+/** Refazer um trecho só. O que passa do espaço dele continua em outros; no texto do mestre, tudo espera a decisão dele. */
+export function rewriteBlock(blocks: readonly PrepBlock[], id: string, [first, ...rest]: readonly BlockDraft[], mode: PrepRewrite, create: () => string): PrepBlock[] {
+    const block = blocks.find((row) => row.id === id)
+    if (!block || !first || block.locked || block.removed) return [...blocks]
+    if (mode !== "alternative" && !block.edited) return withRest(blocks, mergeBlock(block, first, mode), rest, create)
+    const next = suggested(block, first, mode)
+    const more = rest.map(pieceOf)
+    return blocks.map((row) => (row !== block ? row : !more.length ? next : { ...block, suggestion: { ...pieceOf(first), content: keepRows(block.content, first.content), reason: mode, more } }))
+}
+
+/** O mestre fica com a versão sugerida, inteira. */
+export function acceptSuggestion(blocks: readonly PrepBlock[], block: PrepBlock, { content, trace, alerts, more = [] }: PrepSuggestion, create: () => string): PrepBlock[] {
+    return withRest(blocks, { ...block, content, trace, alerts, suggestion: null }, more, create)
+}
+
+/** Aprofundar acrescenta: o texto do mestre continua inteiro, e o novo vem depois. Nulo: os dois não cabem num trecho só. */
+export function deepened(before: PrepContent, after: PrepContent, max: number): PrepContent | null {
     if (!isTextBlock(before.kind) || !("text" in before) || !("text" in after)) return after
     if (after.text.includes(before.text.trim()) || !before.text.trim()) return { ...before, text: after.text }
     const text = `${before.text.trimEnd()}\n\n${after.text}`
-    return { ...before, text: text.length > max ? after.text : text }
+    return text.length > max ? null : { ...before, text }
 }

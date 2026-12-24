@@ -8,7 +8,8 @@ import { structures, structureStages } from "../../models/structure"
 import type { StructureStage } from "../../structure/constants"
 import { mayRead } from "../materials/access"
 import { sha256 } from "../materials/job"
-import { commit, LostLease, owned, StageError, type Job } from "./job"
+import type { Budget } from "./capacity"
+import { commit, LostLease, owned, StageError, TooLong, type Job } from "./job"
 import { notifyStructure } from "./realtime"
 
 export interface Ask {
@@ -32,7 +33,7 @@ export async function askStructurer({ settings, userId, origin, subject, key, si
     const timeout = AbortSignal.timeout(settings.timeoutSeconds * 1000)
     const { generateAiText } = await import("@/lib/ai/stream")
     try {
-        const { text } = await generateAiText({
+        const { text, finishReason } = await generateAiText({
             provider: agent.provider,
             model: agent.model,
             agent: agent.agent,
@@ -49,8 +50,11 @@ export async function askStructurer({ settings, userId, origin, subject, key, si
             // `dispatch` impede as repetições internas da SDK e tira o texto do erro do log.
             dispatch: async () => void (await sending?.()),
         })
+        // Texto cortado no meio nunca é aproveitado, nem quando o que sobrou parece válido.
+        if (finishReason === "length") throw new TooLong()
         return text
-    } catch {
+    } catch (error) {
+        if (error instanceof TooLong) throw error
         throw new StageError(timeout.aborted ? "timeout" : "provider")
     }
 }
@@ -60,6 +64,8 @@ export interface StageRequest {
     prompt: string
     /** Instruções que este mesmo pedido já teve: uma resposta paga com elas continua valendo. */
     earlier?: readonly string[]
+    /** Quem pede sabe dividir este pedido em menores (`divide`). */
+    divisible?: boolean
 }
 /** O que um trabalho em segundo plano precisa oferecer para pagar um pedido: posse, chave do gasto e a conta de falhas. */
 export interface StageJob<S extends string> {
@@ -68,6 +74,8 @@ export interface StageJob<S extends string> {
     settings: CampaignStructurerSettings
     signal: AbortSignal
     origin: Ask["origin"]
+    /** Tamanho máximo de cada pedido. Passar daqui divide o pedido, quando dá, ou é erro; nunca corte. */
+    budget?: Pick<Budget, "total">
     /** Rodada em que uma etapa concluída vale até o fim, mesmo que as instruções do agente mudem antes da retomada. */
     round?: string
     /** Etapas que escrevem de novo a cada rodada: a resposta de outra rodada não serve, mesmo que o pedido seja igual. */
@@ -110,9 +118,23 @@ export async function payStage<S extends string, T extends z.ZodType>(job: Stage
         await structureStages().updateOne({ _id: row._id }, { $set: { updatedAt: Date.now() }, ...binding })
         return kept.data
     }
+    if (request.divisible && paid.some((row) => row._id === id && row.refused)) throw new TooLong()
+    /** Sem isto, a retomada pagaria de novo o pedido que já se sabe que não cabe. */
+    const mark = (change: Record<string, unknown>) => structureStages().findOneAndUpdate({ _id: id }, { $set: { campaignId: job.campaignId, stage, updatedAt: Date.now(), ...change }, $setOnInsert: { output: null } }, { upsert: true, returnDocument: "after" })
+    if (job.budget && request.instructions.length + request.prompt.length > job.budget.total) {
+        if (!request.divisible) throw new StageError("size", true)
+        await mark({ refused: true })
+        throw new TooLong()
+    }
     await clearance(job)
-    const answer = await askStructurer({ instructions: request.instructions, prompt: request.prompt, settings: job.settings, userId: job.ownerId, origin: job.origin, subject: job.campaignId, key: job.keyOf(stage, id.split(":")[1]!), signal: job.signal, sending: job.sending }).catch((error: unknown) => {
+    const answer = await askStructurer({ instructions: request.instructions, prompt: request.prompt, settings: job.settings, userId: job.ownerId, origin: job.origin, subject: job.campaignId, key: job.keyOf(stage, id.split(":")[1]!), signal: job.signal, sending: job.sending }).catch(async (error: unknown) => {
         stopped(job)
+        if (request.divisible && error instanceof TooLong) await mark({ refused: true })
+        if (request.divisible && error instanceof StageError && error.code === "timeout") {
+            const slow = (paid.find((row) => row._id === id)?.slow ?? 0) + 1
+            await mark(slow > 1 ? { slow, refused: true } : { slow })
+            if (slow > 1) throw new TooLong()
+        }
         throw error
     })
     stopped(job)
@@ -123,7 +145,7 @@ export async function payStage<S extends string, T extends z.ZodType>(job: Stage
         throw new StageError("invalid")
     }
     await job.settled()
-    await structureStages().updateOne({ _id: id }, { $set: { campaignId: job.campaignId, stage, output: raw, updatedAt: Date.now() }, ...binding }, { upsert: true })
+    await structureStages().updateOne({ _id: id }, { $set: { campaignId: job.campaignId, stage, output: raw, updatedAt: Date.now() }, $unset: { refused: 1, slow: 1 }, ...binding }, { upsert: true })
     return parsed.data
 }
 
@@ -135,6 +157,7 @@ export const runStage = <T extends z.ZodType>(job: Job, stage: StructureStage, s
             settings: job.settings,
             signal: job.signal,
             origin: "campaign-structure",
+            budget: job.doc.budget,
             keyOf: (name, hash) => `structure:${job.doc._id}:${job.doc.round ?? 0}:${name}:${hash}:${job.claim}`,
             owns: async () => Boolean(await structures().findOne(owned(job), { projection: { _id: 1 } })),
             settled: () => commit(job, { attempts: 0 }),

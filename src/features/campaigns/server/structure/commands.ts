@@ -6,14 +6,17 @@ import { structures, type StructureDoc } from "../../models/structure"
 import { isSheet, STRUCTURE_FAILURES } from "../../structure/constants"
 import { editedSegment } from "../../structure/provenance"
 import type { StructureCommand, StructureEdit, StructureStartInput } from "../../structure/schema"
-import { effective, type StructureContent } from "../../structure/types"
+import { effective, emptyContent, type StructureContent } from "../../structure/types"
 import { loadRecords, recordOf } from "../analysis/records"
 import { requireWritable, type Master } from "../materials/access"
 import { instance } from "../materials/uploads"
 import { setHouseRules } from "../plan/house-rules"
 import { structureConflict, structureMissing, structureRunning } from "./access"
-import { loadItems, settleItem, writeItem, type StoredItem } from "./items"
+import { addItem, dropItem, loadItems, settleItem, writeItem, type StoredItem } from "./items"
+import { joinSheets } from "./join"
 import { configOf } from "./queries"
+import { newId, sheetPages } from "./reading"
+import { identityOf } from "./survey"
 import { auditStructure, notifyStructure } from "./realtime"
 import { wakeStructure } from "./wake"
 
@@ -23,7 +26,7 @@ async function requireAgent() {
     const { settings } = await loadCampaignStructurer()
     if (!(await structurerAvailability(settings)).available) throw new DomainError(409, STRUCTURE_FAILURES.unavailable, "AI_UNAVAILABLE")
 }
-const knownOf = (items: readonly StoredItem[]): StructureDoc["known"] => items.map((item) => ({ id: item.id, kind: item.kind, section: item.section, title: effective(item).title, target: item.target }))
+const knownOf = (items: readonly StoredItem[]): StructureDoc["known"] => items.map((item) => ({ id: item.id, kind: item.kind, section: item.section, title: effective(item).title, target: item.target, aliases: effective(item).aliases, ...(item.status !== "pending" || item.locked || item.edit ? { kept: true as const } : {}), ...(item.included ? { included: true as const } : {}) }))
 const begin = () => ({ state: "running" as const, attempts: 0, next: Date.now(), startedAt: Date.now(), updatedAt: Date.now(), progress: { stage: "read" as const, done: 0, total: 1 } })
 
 async function announce(master: Master, action: string, details: Record<string, unknown> = {}) {
@@ -112,6 +115,42 @@ const pendingOnly = (item: StoredItem) => {
     if (item.status !== "pending") throw new DomainError(409, "Este item já foi decidido.", "INVALID_STATE")
 }
 
+/** O que a conferência das fontes deixou para o mestre: nomes que faltaram e fichas que podem ser a mesma coisa. */
+async function settleReading(campaignId: string, doc: StructureDoc, command: Extract<StructureCommand, { type: "include" | "dismiss" | "identity" }>, session: ClientSession) {
+    const items = await loadItems(campaignId, session)
+    const change = (update: Record<string, unknown>) => structures().updateOne({ _id: campaignId }, update, { session })
+    if (command.type === "identity") {
+        const doubt = doc.doubts?.find((row) => row.id === command.id)
+        const [a, b] = [doubt?.a, doubt?.b].map((id) => items.find((item) => item.id === id))
+        if (!doubt || !a || !b) throw structureMissing()
+        const [left, right] = identityOf({ kind: a.kind, name: a.machine.title }, { kind: b.kind, name: b.machine.title })
+        const identities = [...(doc.identities ?? []).filter((row) => row.a !== left || row.b !== right), { a: left, b: right, same: command.same }]
+        const doubts = (doc.doubts ?? []).filter((row) => row.id !== doubt.id)
+        const joined = command.same && joinSheets(a, b, items)
+        if (joined) {
+            await dropItem(campaignId, b.id, session)
+            for (const item of joined) await writeItem(campaignId, item, session)
+        }
+        const moved = joined ? doubts.map((row) => ({ ...row, a: row.a === b.id ? a.id : row.a, b: row.b === b.id ? a.id : row.b })).filter((row) => row.a !== row.b) : doubts
+        await change({ $set: { identities, doubts: moved } })
+        return
+    }
+    const found = doc.missing?.find((row) => row.id === command.id)
+    if (!found) throw structureMissing()
+    const others = doc.missing!.filter((row) => row.id !== found.id)
+    if (command.type === "dismiss") {
+        await change({ $set: { missing: others }, $addToSet: { dismissed: found.id } })
+        return
+    }
+    if (!found.segments.length) throw new DomainError(409, "A conferência com as fontes não confirmou nada do que foi lido sobre este nome. Dispense ou crie a ficha no diário.", "INVALID_STATE")
+    const self = newId(found.kind)
+    const order = 1 + Math.max(-1, ...items.filter((item) => isSheet(item.kind)).map((item) => effective(item).order))
+    const pages = sheetPages({ ...emptyContent(found.name, order), aliases: found.aliases, segments: found.segments }, self, () => newId(found.kind))
+    for (const [i, page] of pages.entries()) await addItem(campaignId, { id: page.id, kind: found.kind, content: page.content, included: true }, items.length + i, session)
+    // O que a conferência não confirmou não entra na ficha e continua à vista.
+    await change({ $set: { missing: found.unchecked?.length ? doc.missing!.map((row) => (row === found ? { ...row, segments: [] } : row)) : others } })
+}
+
 export async function commandStructure(master: Master, revision: number, command: StructureCommand) {
     requireWritable(master)
     const { campaignId } = master
@@ -124,6 +163,11 @@ export async function commandStructure(master: Master, revision: number, command
             if (doc.state === "running") throw structureRunning()
             await structures().updateOne({ _id: campaignId }, command.swapped ? { $addToSet: { swapped: command.id } } : { $pull: { swapped: command.id } }, { session })
             return
+        }
+        if (command.type === "include" || command.type === "dismiss" || command.type === "identity") {
+            // Uma rodada no meio gravaria a lista dela por cima.
+            if (doc.state === "running") throw structureRunning()
+            return settleReading(campaignId, doc, command, session)
         }
         const items = await loadItems(campaignId, session)
         const find = (id: string) => {

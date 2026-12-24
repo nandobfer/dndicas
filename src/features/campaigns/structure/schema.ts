@@ -32,7 +32,7 @@ export const structureEditSchema = z
         parent: id,
         arcs: ids.max(L.arcs),
         involved: ids.max(L.involved),
-        requires: ids.max(L.milestones * 4),
+        requires: ids.max(30),
         conditions: z.array(clause).max(L.clauses),
         choices: z.array(clause.extend({ target: id.nullable() })).max(L.clauses),
         consequences: z.array(clause).max(L.clauses),
@@ -50,7 +50,7 @@ export const structureCommandSchema = z.discriminatedUnion("type", [
     z.strictObject({ type: z.literal("edit"), id, changes: structureEditSchema }),
     /** Volta ao texto da IA. */
     z.strictObject({ type: z.literal("revert"), id }),
-    z.strictObject({ type: z.literal("reject"), ids: z.array(id).min(1).max(500) }),
+    z.strictObject({ type: z.literal("reject"), ids: z.array(id).min(1).max(L.batch) }),
     z.strictObject({ type: z.literal("reopen"), id }),
     z.strictObject({ type: z.literal("lock"), id, locked: z.boolean() }),
     /** A quem a ficha se refere: um registro da campanha ou `new`. */
@@ -58,44 +58,77 @@ export const structureCommandSchema = z.discriminatedUnion("type", [
     /** Dispensa a atualização sugerida de um item aprovado. */
     z.strictObject({ type: z.literal("dismiss-update"), id }),
     z.strictObject({ type: z.literal("swap"), id: z.string().max(80), swapped: z.boolean() }),
+    /** Nomes lidos que a proposta não usou: vira ficha com os fatos lidos, sem chamar a IA, ou sai da lista de vez. */
+    z.strictObject({ type: z.literal("include"), id: z.string().max(80) }),
+    z.strictObject({ type: z.literal("dismiss"), id: z.string().max(80) }),
+    /** Duas fichas que podem ser a mesma coisa. */
+    z.strictObject({ type: z.literal("identity"), id: z.string().max(80), same: z.boolean() }),
 ])
 export type StructureCommand = z.infer<typeof structureCommandSchema>
 
 /** `expected` é a lista que a tela mostrou: se o servidor chegar a outra, nada é aplicado. */
-export const structureApproveSchema = z.strictObject({ ids: z.array(id).min(1).max(500), expected: z.array(id).max(500) })
+export const structureApproveSchema = z.strictObject({ ids: z.array(id).min(1).max(L.batch), expected: z.array(id).max(L.batch) })
 export const structureRedoSchema = z.strictObject({ guidance: long(L.guidance) })
 export const structureIdentifySchema = z.strictObject({ text: z.string().max(L.identify, `Selecione até ${L.identify} caracteres.`).refine((value) => value.trim().length > 0, "Não há texto para analisar."), entryId: z.string().regex(/^[a-f0-9]{24}$/).nullable() })
 
 /* ------------------------------------------------------------------ respostas da IA */
 
-/** Campo a mais some; lista longa é cortada; campo obrigatório ausente recusa a resposta inteira. */
+/**
+ * Campo a mais some; campo obrigatório ausente recusa a resposta inteira. Nenhuma lista e nenhum texto de conteúdo são cortados aqui
+ * (DND-161): lista cheia é continuada por outro pedido, e texto longo vira mais de um trecho.
+ */
 const word = (max: number) => z.string().transform((value) => value.replace(/\s+/g, " ").trim().slice(0, max))
 const name = (max: number = L.title) => word(max).refine((value) => value.length > 0)
 const prose = z.string().transform((value) => value.trim().slice(0, L.segment)).refine((value) => value.length > 0)
 const list = <T extends z.ZodType>(item: T, max: number) => z.array(item).transform((rows) => rows.slice(0, max))
 const optional = <T extends z.ZodType>(item: T, max: number) => list(item, max).nullish().transform((rows) => rows ?? [])
 const codes = (max: number) => optional(z.string(), max)
-const segment = z.object({ text: prose, cites: codes(20), invented: z.boolean().nullish().transform(Boolean) })
+const full = z.string().transform((value) => value.trim()).refine((value) => value.length > 0)
+const every = <T extends z.ZodType>(item: T) => z.array(item).nullish().transform((rows) => rows ?? [])
+/** Uma linha condensada tem vários códigos, e a IA às vezes os copia juntos: "E1 E2". */
+const cites = every(z.string()).transform((rows) => rows.flatMap((row) => row.split(/[\s,;]+/).filter(Boolean)))
+const segment = z.object({ text: full, cites, invented: z.boolean().nullish().transform(Boolean) })
 export type AiSegment = z.infer<typeof segment>
-const segments = optional(segment, L.segments)
+/** Trecho maior que o limite vira outros, com as mesmas origens. */
+export const splitLong = <T extends { text: string }>(row: T): T[] => {
+    if (row.text.length <= L.segment) return [row]
+    const piece = row.text.slice(0, L.segment)
+    const at = [piece.lastIndexOf("\n\n") + 1, piece.lastIndexOf(". ") + 1, piece.lastIndexOf(" ")].find((cut) => cut > L.segment / 2) ?? L.segment
+    return [{ ...row, text: piece.slice(0, at).trim() }, ...splitLong({ ...row, text: row.text.slice(at).trim() })].filter((part) => part.text)
+}
+const segments = every(segment).transform((rows) => rows.flatMap(splitLong))
 const level = z.number().int().min(1).max(L.level).nullish().catch(null)
 
 /** As mesmas peças para as respostas da preparação de capítulos (DND-129). */
-export const aiShape = { word, name, prose, list, optional, codes, segment, segments }
+export const aiShape = { word, name, prose, list, optional, codes, segment, segments, every, cites }
 
 export const FACT_KINDS = ["npc", "faction", "location", "item", "quest", "event", "theme", "other"] as const
 export const readOutput = z.object({
-    facts: list(z.object({ kind: z.enum(FACT_KINDS).catch("other"), name: word(L.title).nullish().transform((value) => value ?? ""), text: word(500).refine(Boolean), passage: z.string(), quote: word(L.quote) }), 80),
+    facts: z.array(z.object({ kind: z.enum(FACT_KINDS).catch("other"), name: word(L.title).nullish().transform((value) => value ?? ""), text: word(L.segment).refine(Boolean), passage: z.string(), quote: word(L.quote) })),
 })
 export type ReadOutput = z.infer<typeof readOutput>
 
 const same = z.string().nullish().transform((value) => value ?? null)
-export const foundationOutput = z.object({
-    story: z.object({ synopsis: segments, premise: segments, context: segments, tone: segments, conflict: segments }),
-    endings: optional(z.object({ title: name(), text: segments }), L.endings),
-    cast: optional(z.object({ is: same, kind: z.enum(SHEET_KINDS), name: name(), aliases: optional(name(80), L.aliases), role: word(300), facts: codes(30) }), L.cast),
-    contradictions: optional(z.object({ topic: name(), reason: word(500), keep: z.string(), drop: z.string() }), L.contradictions),
-})
+const role = word(L.segment)
+const contradictions = every(z.object({ topic: name(), reason: word(L.segment), keep: z.string(), drop: z.string() }))
+/** Quem tem ficha própria. */
+const member = z.object({ is: same, kind: z.enum(SHEET_KINDS), name: name(), aliases: every(name(80)), role, facts: cites })
+/** O que cabe dentro de outra ficha: salas, tesouros, objetos menores, figurantes. */
+const minor = z.object({ kind: z.enum(SHEET_KINDS).catch("item"), name: name(), within: z.string().nullish().transform((value) => value ?? ""), facts: cites })
+export type AiMember = z.infer<typeof member>
+export type AiMinor = z.infer<typeof minor>
+export type AiContradiction = z.infer<typeof contradictions>[number]
+const story = z.object({ synopsis: segments, premise: segments, context: segments, tone: segments, conflict: segments })
+const endings = every(z.object({ title: name(), text: segments }))
+export const foundationOutput = z.object({ story, endings, cast: every(member), minor: every(minor), contradictions })
+/** Quando os fatos não cabem num pedido: cada parte levanta o que tem, e a história é escrita depois, com os resumos. */
+const notes = every(z.object({ text: z.string().transform((value) => value.trim()), codes: cites }))
+export const condenseOutput = z.object({ lines: notes })
+export const surveyOutput = z.object({ cast: every(member), minor: every(minor), notes, contradictions })
+export type SurveyOutput = z.infer<typeof surveyOutput>
+const pair = z.object({ a: z.coerce.string(), b: z.coerce.string() })
+export const unifyOutput = z.object({ same: every(pair), different: every(pair), doubt: every(pair.extend({ reason: word(500).nullish().transform((value) => value ?? "") })) })
+export const storyOutput = z.object({ story, endings, contradictions })
 export type FoundationOutput = z.infer<typeof foundationOutput>
 
 /**
@@ -110,39 +143,40 @@ const sheet = z.object({
     text: segments,
     motivation: segment.nullish().transform((value) => value ?? null),
     location: same,
-    relations: optional(z.object({ to: z.string(), label: word(80) }), L.relations),
+    relations: every(z.object({ to: z.string(), label: word(80) })),
     steps: z.array(pieces).nullish().transform((value) => value ?? []),
     reward: pieces,
 })
 export type AiSheet = z.infer<typeof sheet>
 export const sheetShape = sheet
-export const castOutput = z.object({ sheets: list(sheet.extend({ code: z.string() }), 40) })
+export const castOutput = z.object({ sheets: z.array(sheet.extend({ code: z.string() })), contradictions })
+/** O que faltou: ficha própria ou um trecho dentro de outra. */
+export const coverOutput = z.object({ sheets: every(sheet.extend({ code: z.string() })), into: every(z.object({ codes: cites, to: z.string(), text: segments })) })
 
-const chapter = z.object({ title: name(), text: segments, from: level, to: level, arcs: codes(L.arcs), involved: codes(L.involved) })
+const chapter = z.object({ title: name(), text: segments, from: level, to: level, arcs: every(z.string()), involved: every(z.string()) })
 export type AiChapter = z.infer<typeof chapter>
-export const outlineOutput = z.object({
-    arcs: optional(z.object({ is: same, title: name(), text: segments }), L.arcs),
-    chapters: list(chapter.extend({ is: same }), L.chapters).refine((rows) => rows.length > 0),
-})
+/** A continuação pode não trazer capítulo nenhum; a primeira resposta, não. */
+export const outlineMoreOutput = z.object({ arcs: every(z.object({ is: same, title: name(), text: segments })), chapters: every(chapter.extend({ is: same })) })
+export const outlineOutput = outlineMoreOutput.extend({ chapters: z.array(chapter.extend({ is: same })).refine((rows) => rows.length > 0) })
 export type OutlineOutput = z.infer<typeof outlineOutput>
 
 const milestone = z.object({
     title: name(),
     text: segments,
-    involved: codes(L.involved),
-    requires: codes(12),
-    conditions: optional(segment, L.clauses),
-    choices: optional(segment.extend({ to: same }), L.clauses),
-    consequences: optional(segment, L.clauses),
+    involved: every(z.string()),
+    requires: every(z.string()),
+    conditions: segments,
+    choices: every(segment.extend({ to: same })).transform((rows) => rows.flatMap(splitLong)),
+    consequences: segments,
 })
 export type AiMilestone = z.infer<typeof milestone>
 export const milestoneShape = milestone
-export const milestonesOutput = z.object({ milestones: list(milestone.extend({ is: same, chapter: z.string() }), L.milestones * 4) })
+export const milestonesOutput = z.object({ milestones: z.array(milestone.extend({ is: same, chapter: z.string() })) })
 export type MilestonesOutput = z.infer<typeof milestonesOutput>
 
 /** Refazer um item só: a forma de cada tipo. */
 const titled = z.object({ title: name(), text: segments })
-export const redoOutput = { story: z.object({ text: segments }), ending: titled, arc: titled, chapter, milestone, sheet: sheet.extend({ title: name(), aliases: optional(name(80), L.aliases) }) }
+export const redoOutput = { story: z.object({ text: segments }), ending: titled, arc: titled, chapter, milestone, sheet: sheet.extend({ title: name(), aliases: every(name(80)) }) }
 
 /** Conferência do modo Fiel: os números dos trechos que a fonte sustenta. O que não vier na lista não vale. */
 export const supportOutput = z.object({ supported: z.array(z.coerce.number().int()) })

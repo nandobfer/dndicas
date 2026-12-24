@@ -4,6 +4,7 @@ import type { PrepStage, PrepVersionKind, SceneType } from "../session-prep/cons
 import type { RewriteInput } from "../session-prep/schema"
 import type { PrepBlock } from "../session-prep/types"
 import type { StructureFailure, StructureFreedom, StructureState } from "../structure/constants"
+import type { Budget } from "../server/structure/capacity"
 import type { ChapterContext, ChapterScope } from "./chapters"
 
 /**
@@ -15,7 +16,7 @@ import type { ChapterContext, ChapterScope } from "./chapters"
 export type PrepConfig = PlanPacing & { freedom: StructureFreedom; scopes: ChapterScope[]; guidance: string; manual?: boolean }
 
 /** O que a campanha era quando a rodada começou. A retomada repete os mesmos pedidos, e o que já foi pago é reaproveitado. */
-export type PrepContext = Pick<ChapterContext, "now" | "draft" | "story" | "arcs" | "party" | "records" | "sources"> & {
+export type PrepContext = Pick<ChapterContext, "now" | "draft" | "story" | "arcs" | "party" | "sheets" | "records" | "sources"> & {
     session: { title: string; summary: string; chapter: string; chapterSummary: string; levels: string }
     /** Situações, descobertas e marcos que esta sessão prevê, com código próprio. */
     covers: { id: string; label: string; title: string; text: string }[]
@@ -52,16 +53,20 @@ export type SessionPrepDoc = {
     /** Cada início abre uma geração: o resultado de uma anterior nunca é gravado. */
     generation: number
     round: number
+    /** Tamanho dos pedidos: a retomada divide do mesmo jeito. */
+    budget?: Budget
     rewrite?: RewriteInput
     batch: string
     /** Sessões do mesmo lote que vêm antes: espera por elas, mas não para se falharem. */
     waits: string[]
     alone: string[]
+    /** Nulo também quando ele é grande demais para ficar aqui (`frozen.ts`). */
     context: PrepContext | null
     /** Nome e resumo de cada cena como a IA os escreveu: a que está diferente no plano foi mudada pelo mestre. */
     wrote: { id: string; title: string; summary: string }[]
     progress: { stage: PrepStage; done: number; total: number }
     gaps: { materialId: string; parts: number }[]
+    /** Informações que não couberam nas rodadas anteriores à DND-161. */
     trimmed: number
     attempts: number
     next: number

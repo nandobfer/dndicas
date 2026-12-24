@@ -53,7 +53,16 @@ dos [capítulos](campaign-chapters.md) (DND-129).
   repete o pedido, e sem isso devolveria o mesmo texto. Continuar depois de uma falha é a mesma rodada: não paga de novo.
 - Lote de até 10 sessões. Cada uma espera as do lote que vêm antes, e parte do que saiu delas; se uma falha ou é parada, a seguinte anda e
   avisa (`alone`). Se o lote pula sessões, o roteiro da última preparada entra à parte do da vizinha no plano.
-  Encerramentos e ganchos têm lugar garantido no resumo do roteiro anterior; se não couber tudo, falta detalhe de cena.
+- **Nada é cortado por tamanho**: valem as [regras comuns](campaign-structure.md#tamanho-dos-pedidos-dnd-161) e o congelamento dos
+  [capítulos](campaign-chapters.md). Cada cena recebe inteiros os fatos que citou e, do resto, o resumo. O roteiro das cenas vai todo a quem escreve o começo e o
+  fim. O que só o mestre sabe é resumido em pedido à parte, e a recapitulação continua sem recebê-lo.
+- O bloco com mais do que aceita continua em outro, em vez de perder o excedente. Ao refazer um trecho também: o resto entra logo depois dele ou, se o texto
+  é do mestre, espera na sugestão (`more`) e entra quando ele a usa.
+- Se a resposta da lista de cenas, de uma cena ou do fechamento não couber, ela é pedida em partes (`inSlices`).
+- Pista escrita em mais de uma resposta (`joinClues`): na mesma cena, os textos se somam; de outra cena, só entra o trecho com origem que ainda não estava
+  na pista, porque cada cena a reconta com outras palavras. `splitClue` divide no fim o que passa do bloco, com a origem de cada trecho.
+  O mesmo texto vindo de várias páginas aparece uma vez, com **todas** as origens (`gathered`): o limite de 6 por trecho vale para cada resposta, não
+  para a soma. O pedido de novos caminhos e o de cada cena levam a pista resumida quando ela é longa; o texto inteiro continua no rascunho.
 - Preparar de novo parte dos trechos de fonte da última vez, inclusive nenhum. Só "Usar o que a sessão cita" volta aos citados.
   O trecho guarda a **versão** do material: a mais nova só entra se o mestre pedir, trecho a trecho: dois trechos
   do mesmo livro podem ler versões diferentes. Se a versão saiu da campanha (`lost`), ele escolhe de novo antes.
@@ -112,5 +121,5 @@ que gravam várias sessões e o plano juntos. A versão `reconcile` guarda o rot
 
 ## Testes
 
-`tests/backend/campaigns/session-prep/` (regras e servidor, com a IA simulada em `mocks.ts`) e `tests/frontend/campaigns/sessions/`.
+`tests/backend/campaigns/session-prep/` (regras, servidor e o trecho grande em `all-facts.test.ts`, com a IA simulada em `mocks.ts`) e `tests/frontend/campaigns/sessions/`.
 Conferência no navegador em `docs/campaigns/validacao-dnd-130.md`.

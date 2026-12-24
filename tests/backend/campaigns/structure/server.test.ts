@@ -392,8 +392,8 @@ describe("missão com etapas e recompensa em trechos", () => {
         expect(JSON.stringify(warn.mock.calls)).not.toContain("SEGREDO-DA-IA")
         warn.mockRestore()
         const paid = promptsOf("cast").filter((prompt) => !hasQuest(prompt))
-        expect(paid).toHaveLength(1)
-        await age(paid[0]!, castInstructionsBefore)
+        // O grupo recusado não apaga o que os outros já pagaram, inclusive as fichas pedidas de novo.
+        for (const prompt of paid) await age(prompt, castInstructionsBefore)
 
         ai.answers.cast = good
         ai.generate.mockClear()
@@ -401,7 +401,8 @@ describe("missão com etapas e recompensa em trechos", () => {
         await work()
         const dto = await load()
         expect(dto.run!.state).toBe("ready")
-        expect(calls()).toEqual(["cast", "outline", "milestones"])
+        // O grupo recusado e a ficha dele que não veio na resposta.
+        expect(calls()).toEqual(["cast", "cast", "outline", "milestones"])
         expect(hasQuest(promptsOf("cast")[0]!)).toBe(true)
         expect(item(dto, "Duque Varn").content.segments[0]!.text).toContain("Morreu na queda")
         expect(item(dto, QUEST).content.steps).toEqual(["Achar o pedreiro", "Domar o dragão"])

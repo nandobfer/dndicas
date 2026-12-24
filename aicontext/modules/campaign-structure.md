@@ -35,6 +35,8 @@ Aprofundar cada capítulo e dividi-lo em sessões é a [preparação de capítul
   O servidor garante que a citação existe na fonte. Que o trecho diga mesmo o que ela diz só é conferido no modo Fiel.
 - `merge.ts`: o que acontece quando a estruturação é refeita (tabela abaixo).
 - `preview.ts`: o que entra junto numa aprovação e o que fica bloqueado, também para o que uma atualização traz de novo. **A tela e o servidor usam a mesma função.**
+- `coverage.ts`: quem os materiais citam pelo nome e a proposta não usou (veja [Cobertura](#cobertura)).
+- `calls.ts`: quantos pedidos a rodada faz, para a estimativa.
 - `identify.ts`: citações em palavra inteira, fora de links, código e marcadores, e onde cada uma está depois que o texto muda.
 
 | Item | Nova rodada |
@@ -46,8 +48,9 @@ Aprofundar cada capítulo e dividi-lo em sessões é a [preparação de capítul
 
 ## Geração (`server/structure/`)
 
-- Etapas: `read` (blocos de 24 mil caracteres) → `foundation` → `cast` (10 fichas por pedido) → `outline` → `milestones` (3 capítulos por
-  pedido, em série) → `check`. Só com a ideia, começa em `foundation`. A gravação é uma só, no fim da rodada, sobre os itens como estão
+- Etapas: `read` (blocos de 24 mil caracteres) → `survey` e `unify` (só quando os fatos não cabem num pedido) → `foundation` → `cast` (até
+  10 fichas por pedido) → `outline` → `milestones` (3 capítulos por pedido, em série) → `cover` (só se faltar alguém) → `check`. Só com a
+  ideia, começa em `foundation`. A gravação é uma só, no fim da rodada, sobre os itens como estão
   naquele momento.
 - Precedência: ideia e regras da casa → contradição ou conflito já decidido → prioridade do material → notas antes dos demais no
   empate. As contradições achadas aparecem com os dois lados; trocar de lado vale na próxima rodada. A lista não promete ser completa.
@@ -58,7 +61,7 @@ Aprofundar cada capítulo e dividi-lo em sessões é a [preparação de capítul
   leitura da IA, não uma prova. Os dois lados de uma contradição passam por ela antes de aparecer, e os que o mestre já trocou são
   conferidos de novo antes de orientar a rodada (`standing`), com o texto do lugar que o link deles abre (`passageAt`), também
   depois de o material ser juntado a outro: o fato lido também pode não dizer o que a citação dele diz. Custa mais chamadas, e a estimativa já conta com elas. Títulos e nomes não passam por essa conferência.
-- Um marco só pode exigir marcos anteriores. Página não lida e fato que não coube viram aviso, sem parar o resto.
+- Um marco só pode exigir marcos anteriores. Página não lida vira aviso, sem parar o resto.
 - Fila no Mongo com posse de 60 s (`worker.ts`). Toda gravação passa por `commit`, condicionada à posse e à geração. Antes de cada
   chamada paga o servidor reconfere vínculo, campanha ativa e agente ligado. A espera entre tentativas cresce, e só falhas
   **seguidas** param a rodada.
@@ -67,11 +70,53 @@ Aprofundar cada capítulo e dividi-lo em sessões é a [preparação de capítul
 - O material entra delimitado como dado, sem ferramentas, e a resposta passa por Zod. O agente é o "Estruturador de campanhas"
   (Integrações › Agentes), que não aceita o OpenCode.
 - Todo texto da IA é uma lista de trechos, **menos `steps` e `reward` das missões**, que são texto simples. O pedido diz isso com exemplo
-  (`QUEST_TEXTS`, comum aos capítulos), mas a leitura aceita também trecho ou lista (`sheetShape`): `sheetContent` junta os pedaços, corta
-  nos limites e, no modo Fiel, tira o que vier marcado como inventado. Esses campos não têm origem nem passam pela etapa `check`.
+  (`QUEST_TEXTS`, comum aos capítulos), mas a leitura aceita também trecho ou lista (`sheetShape`): `sheetContent` junta os pedaços, respeita
+  os limites e, no modo Fiel, tira o que vier marcado como inventado. Esses campos não têm origem nem passam pela etapa `check`.
 - **Mudar o texto de um pedido muda a chave das respostas guardadas** (`stageId`) e faria pagar tudo de novo. Guarde as instruções
   anteriores, letra por letra, em `StageRequest.earlier` (como `castInstructionsBefore`), com o hash fixo no teste. Um texto comum como
   `SEGMENTS` afeta todas as etapas: prefira mudar só o da etapa. Se a forma da resposta mudar, o esquema novo precisa ler a antiga.
+
+## Tamanho dos pedidos (DND-161)
+
+**O limite vale por pedido, nunca para o total.** O que não cabe vira mais pedidos; nenhum fato sai por falta de espaço. Vale também para
+os [capítulos](campaign-chapters.md) e as [sessões](campaign-sessions.md). O [histórico](campaign-history.md) ainda usa o corte antigo
+(`fitFacts`).
+
+- `capacity.ts`: o orçamento sai da janela do modelo (`structurerWindow`; sem essa informação, 64 mil tokens), menos a reserva da resposta. Há um teto:
+  120 mil caracteres e 250 fatos por pedido grande, 45 mil num menor. Ele fica gravado na rodada (`budget`) para a retomada dividir igual, e só é refeito
+  se o provedor, o modelo ou o limite de resposta mudar. `payStage` não envia pedido maior que o orçamento: se ele é `divisible`,
+  vai para a divisão; senão, a rodada para com `size`. Vale também para o bloco de leitura.
+- `split.ts`: `partition` agrupa na ordem das fontes. `condense` devolve os fatos intactos quando cabem; senão, cada grupo vira linhas com os códigos `E…` de
+  origem, e o servidor confere se todos voltaram. O que faltar é pedido de novo e, se persistir, segue inteiro. `complete` continua a lista que veio
+  no máximo do pedido, contando também os itens repetidos da resposta. `divide` refaz em metades o que não coube na ida ou na volta. `inSlices` faz isso
+  com uma resposta de várias listas: primeiro por campos, num campo só por fatos e, com um fato só, por partes da lista (`Portion`): poucos
+  itens por pedido e, se nem um item couber, um item em pedaços, juntados pelo servidor. Um texto que veio em pedaços junta todos, cada um com
+  a origem dele. Só acaba quando um pedido não traz nada novo; não há teto de pedidos enquanto houver novidade. O que já foi escrito vai no pedido
+  seguinte só até onde couber (`recent`): das entradas antigas fica o começo ou a contagem, e a última diz de onde continuar.
+  Se a IA repetir algo que ficou fora do pedido, isso **não** encerra a lista: a entrada passa a aparecer inteira (`recall`) e o pedido é refeito. Só a
+  resposta vazia, ou com o que ela já via, quer dizer que acabou. Repetir é ser igual pela mesma regra da continuação, não ter o mesmo nome. Se as repetições não couberem todas, a rodada para com `size`.
+- Continuação só descarta o que é igual em nome **e em fatos** (`sameMember`). Homônimo com outros fatos vai para a união.
+- Resposta cortada pelo provedor (`finishReason: "length"`) nunca é aproveitada. Ela, ou o segundo tempo esgotado no mesmo pedido, marca o pedido
+  como recusado em `campaign_structure_stages`: a retomada vai direto às metades.
+- `survey.ts`: cada parte lista as entidades, um resumo e as contradições; depois os nomes repetidos são unidos. Certeza une e guarda os outros nomes
+  como apelidos. **Na dúvida, ficam as duas fichas**, mesmo que um terceiro nome combine com ambas, e o mestre responde em Decisões; a resposta vale nas próximas rodadas.
+  A lista que não cabe num pedido é comparada por pares de grupos, e `planCalls` usa a mesma conta.
+- Ao refazer um item, os fatos de onde o texto saiu vão inteiros (`behind`, pela citação guardada), mesmo que não digam o nome dele.
+- Trecho acima de 3 mil caracteres vira dois com as mesmas origens, e a ficha longa demais continua em outra, ligada à primeira.
+- **`readInstructions`, `readPrompt`, `BLOCK` e `PASSAGE` não podem mudar**: um teste fixa o hash. A leitura que veio com 80 fatos ou mais recebe só um
+  complemento, com chave própria (`paid.ts`). A resposta é guardada bruta, então o que a IA mandou além do pedido é recuperado sem custo.
+  Na continuação, só é repetido o mesmo fato citado no mesmo lugar da fonte: outra citação dele é outra origem, e fica.
+- **Lista ou texto do esquema não corta em silêncio.** Ao criar um máximo novo, diga o que acontece com o excedente: continuação, outro item ou outro campo.
+
+### Cobertura
+
+- NPC, facção, local, item e missão citados pelo nome precisam ter ficha ou aparecer no texto de outra. A resposta declara o que incorporou
+  (`holds`), mas **declarar não basta**, nem citar o código do fato: o trecho precisa dizer o nome. A conta final é feita sobre os itens já
+  mesclados (`settle`, dentro da transação), então texto novo que não entrou num item bloqueado não conta.
+- O que falta é pedido até duas vezes (`cover`). O que persistir aparece em Decisões, com o que foi lido e a fonte: **Incluir na proposta** cria a ficha com os
+  fatos, sem chamar a IA; **Dispensar** é lembrado nas próximas rodadas. No modo Fiel, o fato lido passa pela conferência antes de virar
+  ficha; o que ela recusa fica em `unchecked`, à vista e fora da ficha. Item rejeitado conta como decidido.
+- `trimmed` só existe em propostas de antes da DND-161; as novas gravam zero.
 
 ## Homônimos
 
@@ -123,12 +168,15 @@ serve para achá-la de novo se for única agora e também no texto inteiro de qu
   contagens, nunca ideia, textos ou nomes. Falhas usam os motivos fixos de `STRUCTURE_FAILURES`.
 - O gasto aparece em três contas: campanha, rodada atual e cada etapa da rodada. A rodada e a etapa vão na chave do registro de consumo
   (`structure:<campanha>:<rodada>:<etapa>:…`), que `costOf` lê de volta: **não mude um lado sem o outro**.
+- A estimativa conta os pedidos extras do tamanho dos materiais (`estimate.ts`): usa os fatos já lidos e, em bloco não lido, a média de 35.
+  O elenco sai dos nomes já lidos, contados em cada parte em que aparecem; a proporção de uma ficha a cada oito fatos vale só para o que falta ler.
+- Cada rodada concluída deixa um registro no `logger`, só com contagens: fatos, partes, fichas, pendências, duração, chamadas e custo.
 - Sem base de preço, a estimativa e o gasto são `null` e a tela diz que não há como calcular. **Nunca zero.**
 
 ## API (`/api/campaigns/[id]/structure/[[...path]]` → `server/structure/route.ts`)
 
 `GET /` e `GET identify/:id`. `POST estimate`, `start`, `retry`, `cancel`, `commands` (editar, reverter, rejeitar, reabrir, bloquear,
-escolher registro, dispensar atualização, trocar contradição), `items/:id/redo`, `approve`, `finish` e `identify`. As escritas levam
+escolher registro, dispensar atualização, trocar contradição, incluir ou dispensar o que faltou, dizer se duas fichas são a mesma), `items/:id/redo`, `approve`, `finish` e `identify`. As escritas levam
 `If-Match` (0 quando ainda não há proposta), menos `estimate`, `cancel` e `identify`.
 
 ## Tela (`components/preparation/structure/`)
@@ -140,6 +188,6 @@ escolher registro, dispensar atualização, trocar contradição), `items/:id/re
 
 ## Testes
 
-`tests/backend/campaigns/structure/` (`rules.test.ts`, `server.test.ts`; a IA simulada em `mocks.ts` lê os códigos do próprio pedido),
+`tests/backend/campaigns/structure/` (`rules.test.ts`, `server.test.ts` e `all-facts.test.ts`, com o livro grande de `big.ts`; a IA simulada em `mocks.ts` lê os códigos do próprio pedido),
 `tests/backend/ai/campaign-structurer.test.ts`, `tests/frontend/campaigns/structure/` e `tests/frontend/campaigns/journal/editor.test.tsx`.
 Roteiro manual em [validação da DND-128](../../docs/campaigns/validacao-dnd-128.md).
