@@ -6,7 +6,12 @@ const revision = z.number().int().min(0).nullable()
 const text = z.string().trim().min(1, "Escreva alguma coisa antes de registrar.").max(L.note, `O texto pode ter até ${L.note} caracteres.`)
 
 export const playStartSchema = z.strictObject({ sessionId: z.uuid() })
-export const currentSchema = z.strictObject({ sceneId: z.uuid().nullable(), sceneRevision: revision })
+/** Levar junto o mapa ligado à cena (DND-159): a versão da mesa que a tela mostrava e, com um mapa “Só mestre”, o que o mestre confirmou. */
+const activateSchema = z.strictObject({ tableVersion: z.number().int().min(0), confirmed: z.boolean().optional(), publication: z.string().max(5000).optional() })
+export type PlayActivation = z.infer<typeof activateSchema>
+export const currentSchema = z
+    .strictObject({ sceneId: z.uuid().nullable(), sceneRevision: revision, activate: activateSchema.optional() })
+    .refine((input) => !input.activate || input.sceneId !== null, "Escolha a cena que vai para a mesa.")
 export const sceneMarkSchema = z.strictObject({ mark: z.enum(SCENE_MARKS).nullable(), currentRevision: revision })
 export const clueSchema = z.strictObject({ found: z.boolean(), sceneId: z.uuid().nullable() })
 export const noteAddSchema = z.strictObject({ id: z.uuid(), kind: z.enum(NOTE_KINDS), text, sceneId: z.uuid().nullable() })

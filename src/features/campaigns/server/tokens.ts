@@ -25,8 +25,10 @@ import { shareGroups } from "../tokens/groups"
 import { visible } from "../tokens/permissions"
 import { missing, requireActiveCampaign, requireCampaignMember } from "./access"
 import { invalid, forbidden, objectId } from "./preparation"
-import { advance, multi, requireFloor, sequenceOf, unchanged, wantedScene } from "./floors/access"
+import { advance, floorAt, multi, requireFloor, sequenceOf, unchanged, wantedScene } from "./floors/access"
 import { floorContext, passageViews } from "./floors/passages"
+import { reservedTokens } from "./encounters/reserved"
+import { sceneOnTable } from "./scene-table"
 import { privateHeaders } from "./table"
 import { isRevealed } from "./realtime/glimpses"
 import { tokenAccess } from "./token-access"
@@ -62,7 +64,7 @@ export async function tokenService(
     const operation = z.uuid().safeParse(req.headers.get("X-Operation")).data
     if (write && (!cmd || (!gesture && !operation) || (gesture && cmd.action !== "move"))) throw invalid()
     if (!draft && cmd && "stamp" in cmd && cmd.stamp && !req.headers.has("X-Access-Version")) throw invalid()
-    // Levar o elenco para a cena é sempre preparação: o mestre publica depois.
+    // Levar o elenco à cena tem rota própria, que decide entre a mesa e a preparação.
     if (!draft && cmd?.action === "place") throw forbidden()
     if (cmd && !draft && !gesture) return commitTable(campaignId, req.headers, { id: actor, realUserId }, { kind: "tokens", cmd }, live)
     const accessVersion = req.headers.get("X-Access-Version")
@@ -112,6 +114,12 @@ export async function tokenService(
                 return { type: "repeat" as const, sequence: old.sequence }
             }
         }
+        // A preparação de uma cena que está na mesa mostra o que está em jogo. Rascunho nela, só o que um encontro guarda (DND-159).
+        const onTable = draft && !!floorAt(campaign, sceneId)
+        if (cmd && onTable) {
+            const held = cmd.action === "place" ? await reservedTokens(campaignId, sceneId, session) : undefined
+            if (cmd.action !== "place" || !cmd.items.every(({ npcId, name }) => held!(newToken({ kind: "npc", npcId, name }, "", 1, cmd.position, 1), false))) throw sceneOnTable()
+        }
         if (cmd && String(version) !== req.headers.get("If-Match")) throw conflict()
         if (image && String(version) !== new URL(req.url).searchParams.get("v")) throw missing()
         const frame = delivery ? pendingPreview(campaignId, version, path[1]) : undefined
@@ -127,7 +135,7 @@ export async function tokenService(
         const conflicts: string[] = [],
             items = new Map<string, Token>()
         for (const row of rows) {
-            const current = draft ? prepared(row) : { value: row.live, conflict: false }
+            const current = draft && !(onTable && !cmd) ? prepared(row) : { value: row.live, conflict: false }
             if (current.conflict) conflicts.push(row.id)
             if (current.value) items.set(row.id, current.value)
         }
@@ -138,7 +146,7 @@ export async function tokenService(
         if(cmd?.action==='replaceImage')list.push(newToken({kind:'image',name:'Imagem',assetId:cmd.assetId},'',1,{x:0,y:0},1))
         const access = await tokenAccess(campaignId, memberId, owner, list, session, base, version, active && multi(campaign) ? sceneId : undefined)
         const row = await loadBarriers(scope, session),
-            graph = draft ? (row.draft ?? row.live) : row.live
+            graph = draft && !onTable ? (row.draft ?? row.live) : row.live
         const floor = active && (await floorContext(campaign, sceneId, session))
         const project = projectScene(list, access, graph, grid),
             vision = project(memberId, owner)
@@ -190,7 +198,7 @@ export async function tokenService(
                 data: { ...scope, version, memberId, sequence, kind: "move", at: Date.now(), items: cancel ? [] : moved },
             }
         }
-        const stack = draft ? await history(filter, session) : { stack: [], undo: undefined, redo: undefined }
+        const stack = draft && !onTable ? await history(filter, session) : { stack: [], undo: undefined, redo: undefined }
         if (!cmd) {
             const top = draft ? stack : await tableStack({ ...scope, actor, memberId, realUserId, version }, session)
             const board: Board = {
@@ -211,7 +219,7 @@ export async function tokenService(
                           }
                         : {}),
                 },
-                barriers: await readProjection({ ...scope, actor, realUserId, memberId, version: draft ? -1 : version }, owner, session),
+                barriers: await readProjection({ ...scope, actor, realUserId, memberId, version: draft ? -1 : version }, owner, session, onTable),
                 sequence: revision,
                 items: shareGroups([...items.values()].sort(resolveTokenOrder).map((t) => access(t).view)),
                 version,

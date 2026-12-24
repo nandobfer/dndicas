@@ -15,10 +15,11 @@ import { CAMPAIGNS_PLAY_PERMISSION } from "../constants"
 import { Scenes, SceneOperations } from "../models/scenes"
 import { Barriers } from "../models/barriers"
 import { Maps, MapVersions, MapAssets } from "../models/maps"
-import { objectId, sceneInput, type Scene, type SceneInput } from "../scenes/schema"
-import { floorsOf } from "./floors/access"
+import { entering } from "../scenes/publish"
+import { objectId, sceneInput, type BrokenScene, type Scene, type SceneInput } from "../scenes/schema"
+import { floorAt, floorsOf, type Floor } from "./floors/access"
 import { detachScene } from "./floors/places"
-import { FloorSeats, Places, Transitions } from "../models/floors"
+import { FloorSeats, Places } from "../models/floors"
 import { missing, requireCampaignOwner, requireReadingOwner } from "./access"
 import { requireExposed } from "./exposure"
 import { snapshot, videoOf } from "./maps"
@@ -26,6 +27,10 @@ import { privateHeaders } from "./table"
 import { notifyScenes } from "./table-realtime"
 import { clearTokenGestures } from "./token-realtime"
 import { sceneTokens } from "./token-scenes"
+import { activationMeter, liveSceneMeter } from "./attempt-meter"
+import { readiness } from "./scene-readiness"
+import { applyPending, closeTable, discardPending, putOnTable, requireSettledMap, sceneOnTable } from "./scene-table"
+import { announceScene, announceShift } from "./scene-notice"
 import { sceneDrawings } from "./drawing-scenes"
 import { clearTools } from "./tool-realtime"
 
@@ -44,8 +49,9 @@ async function library(campaignId: string, actor: string, target?: string) {
                 .sort({ updatedAt: -1 })
                 .session(session)
                 .lean()
-            const a = target ? null : campaign.table?.activeScene
-            const links = a ? [...rows, a] : rows
+            const a = campaign.table?.activeScene,
+                onTable = floorsOf(campaign)
+            const links = [...rows, ...onTable, ...(a ? [a] : [])]
             const maps = await Maps.find({
                 campaignId,
                 _id: { $in: links.map((r) => r.mapId) },
@@ -65,13 +71,31 @@ async function library(campaignId: string, actor: string, target?: string) {
             })
                 .session(session)
                 .lean()
-            const items = rows.map((r): Scene => {
-                const map = maps.find((m) => String(m._id) === r.mapId)
-                const v = versions.find((v) => String(v._id) === r.mapVersionId && v.mapId === r.mapId)
+            const linkOf = ({ mapId, mapVersionId }: Pick<SceneInput, "mapId" | "mapVersionId">) => {
+                const map = maps.find((m) => String(m._id) === mapId)
+                const v = versions.find((v) => String(v._id) === mapVersionId && v.mapId === mapId)
                 const asset = assets.find((a) => String(a._id) === v?.assetId)
-                if (!map || !v || !asset) throw missing()
-                const base = withBasePath(`/api/campaigns/${campaignId}/maps/${r.mapId}/versions/${r.mapVersionId}`)
-                return {
+                return map && v && asset ? { map, v, asset, base: withBasePath(`/api/campaigns/${campaignId}/maps/${mapId}/versions/${mapVersionId}`) } : null
+            }
+            const facts = await readiness(
+                campaignId,
+                rows.map((r) => ({ id: String(r._id), name: r.name, mapId: r.mapId, mapVersionId: r.mapVersionId, calibrated: linkOf(r)?.v.calibrated ?? null })),
+                new Map(onTable.map((f) => [f.sceneId, { name: f.name ?? "", mapId: f.mapId, mapVersionId: f.mapVersionId }])),
+                (link) => {
+                    const found = linkOf(link)
+                    return found ? `${found.map.name} · v${found.v.version}` : "Mapa removido"
+                },
+                session,
+            )
+            const items = rows.flatMap((r): Scene[] => {
+                const link = linkOf(r)
+                if (!link) return []
+                const { map, v, asset, base } = link
+                const id = String(r._id),
+                    entry = onTable.find((f) => f.sceneId === id),
+                    { pending, missing: problems } = facts.get(id)!
+                const shown = entry && (pending?.name || pending?.map) ? linkOf(entry) : null
+                return [{
                     id: String(r._id),
                     name: r.name,
                     revision: r.revision,
@@ -86,26 +110,30 @@ async function library(campaignId: string, actor: string, target?: string) {
                     image: base + "/image",
                     thumbnail: base + "/thumbnail",
                     ...videoOf(asset, base + "/video"),
-                }
+                    state: entry ? (id === a?.sceneId ? "active" : "floor") : problems.length ? "pending" : "ready",
+                    ...(entry?.label ? { floor: entry.label } : {}),
+                    missing: entry ? problems.filter((problem) => problem.sceneId === id) : problems,
+                    pending,
+                    live: shown ? { name: entry!.name ?? r.name, mapName: shown.map.name, mapVersion: shown.v.version, thumbnail: shown.base + "/thumbnail" } : null,
+                }]
             })
-            const publishedMap = a && maps.find((m) => String(m._id) === a.mapId)
-            const publishedVersion = a && versions.find((v) => String(v._id) === a.mapVersionId && v.mapId === a.mapId)
-            if (a && (!publishedMap || !publishedVersion)) throw missing()
+            const current = a && linkOf(a)
             return {
                 version: campaign.table?.version ?? 0,
-                published: floorsOf(campaign).map((f) => f.sceneId),
-                active:
-                    a && publishedMap && publishedVersion
-                        ? {
-                              id: a.sceneId,
-                              name: a.name,
-                              revision: a.sceneRevision,
-                              mapName: publishedMap.name,
-                              mapVersion: publishedVersion.version,
-                              thumbnail: withBasePath(`/api/campaigns/${campaignId}/maps/${a.mapId}/versions/${a.mapVersionId}/thumbnail`),
-                          }
-                        : null,
+                published: onTable.map((f) => f.sceneId),
+                active: a
+                    ? {
+                          id: a.sceneId,
+                          name: a.name,
+                          revision: a.sceneRevision,
+                          mapName: current?.map.name ?? "Mapa indisponível",
+                          mapVersion: current?.v.version ?? 0,
+                          thumbnail: withBasePath(`/api/campaigns/${campaignId}/maps/${a.mapId}/versions/${a.mapVersionId}/thumbnail`),
+                      }
+                    : null,
                 items,
+                // Uma cena sem mapa não derruba a lista: o mestre escolhe outro mapa para ela.
+                broken: rows.filter((r) => !linkOf(r)).map((r): BrokenScene => ({ id: String(r._id), name: r.name, revision: r.revision })),
             }
         },
         { readConcern: { level: "snapshot" } },
@@ -132,7 +160,7 @@ export async function calibrated(campaignId: string, mapId: string, version: str
 
 /**
  * Cena nova com uma versão salva pelo battlemap recebe as paredes e portas aprovadas daquela versão como preparação
- * privada, na mesma transação (DND-117). A publicação continua sendo a ativação explícita da cena.
+ * privada, na mesma transação (DND-117). Os jogadores só a veem quando o mestre ativar a cena.
  */
 async function seedBattlemap(
     campaign: Awaited<ReturnType<typeof requireCampaignOwner>>,
@@ -183,7 +211,7 @@ export const sceneRoute = withRoute<{ id: string }>(async ({ req, params }) => {
                     ? "delete"
                     : null
               : null
-    if (!action || (suffix && !["duplicate", "activate"].includes(suffix))) throw missing()
+    if (!action || (suffix && !["duplicate", "activate", "apply", "discard-pending"].includes(suffix))) throw missing()
     const operation = z.uuid().safeParse(req.headers.get("X-Operation")).data
     const revision = Number(req.headers.get("If-Match")),
         expected = req.headers.get("X-Table-Version")
@@ -222,9 +250,13 @@ export interface SceneCommand {
 }
 /** Comando de uma cena, uma vez por `operation`. Usado pela rota e pela preparação do lugar (DND-136). */
 export async function runSceneCommand({ campaignId, actor, realUserId, action, target, revision, expected, input, operation, confirmed, publication: seen, within }: SceneCommand) {
-    const editing = action === "create" || action === "edit"
+    const editing = action === "create" || action === "edit",
+        resolving = action === "apply" || action === "discard-pending"
     const command = JSON.stringify([actor, realUserId, action, target, revision, expected, input])
-    const result = await mongoose.connection.transaction(async (session) => {
+    // Editar uma cena guardada não é uma atualização da mesa: só a transação sabe se ela está lá.
+    let reaches = resolving
+    const measure = action === "activate" ? activationMeter() : liveSceneMeter(() => reaches)
+    const attempt = mongoose.connection.transaction(async (session) => {
         const campaign = await requireCampaignOwner(campaignId, actor, session)
         if (action === "activate") requirePlayable(campaign)
         const old = await SceneOperations.findOne({
@@ -238,22 +270,30 @@ export async function runSceneCommand({ campaignId, actor, realUserId, action, t
                 id: old.sceneId,
                 revision: old.revision,
                 version: old.version,
-                publish: false,
+                repeated: true,
             }
         }
         const prior = campaign.table?.activeScene,
-            previous = floorsOf(campaign)
+            previous = floorsOf(campaign),
+            onTable = previous.some((f) => f.sceneId === target)
+        // Ativar a cena que já está ativa não muda nada, mesmo que a mesa tenha avançado desde a leitura.
+        const already = action === "activate" && prior?.sceneId === target
+        reaches = resolving || (action === "edit" && onTable)
         let seeded = false
         let version = campaign.table?.version ?? 0
-        const publish = action === "activate" || (action === "delete" && prior?.sceneId === target)
-        if ((publish || action === "delete") && String(version) !== expected) throw conflict()
-        if (action === "delete" && previous.length > 1 && previous.some((f) => f.sceneId === target))
-            throw new DomainError(409, "Esta cena é um andar que está na mesa. Publique outra cena antes de excluí-la.", "PLACE_LIVE")
+        // Mostrar outro andar do lugar que já está na mesa: só muda o inicial, e ninguém é movido.
+        const shift = action === "activate" && onTable && !already
+        const publish = (action === "activate" && !onTable) || (action === "delete" && prior?.sceneId === target)
+        if ((publish || shift || resolving || action === "delete") && String(version) !== expected) throw conflict()
+        if (resolving && !onTable) throw conflict()
+        if (action === "edit" && onTable && String(version) !== expected) throw sceneOnTable()
+        if (action === "delete" && previous.length > 1 && onTable)
+            throw new DomainError(409, "Esta cena é um andar que está na mesa. Ative outra cena antes de excluí-la.", "PLACE_LIVE")
         // Disputa a mesma escrita que remoções, alterações de mapas e arquivamento.
         campaign.revision++
         await campaign.save({ session, timestamps: false })
         const source = target ? await Scenes.findOne({ _id: target, campaignId }).session(session) : null
-        if (target && source?.revision !== revision) throw conflict()
+        if (target && (!source || (!already && source.revision !== revision))) throw conflict()
         const link = input ?? source
         if (!link) throw invalid()
         const { mapId, mapVersionId } = link
@@ -263,21 +303,38 @@ export async function runSceneCommand({ campaignId, actor, realUserId, action, t
         if (action === "duplicate" && source?.drawingRevision) scene.drawingRevision = 1
         // Um leitor por tentativa da transação, o mesmo para todos os andares do lugar.
         const readCast = currentCast(campaignId, session)
-        if (target) await sceneTokens(campaignId, target, action, id, campaign.revision, session, previous.some((f) => f.sceneId === target), readCast)
-        if (target) await sceneBarriers({ campaignId, sceneId: target }, action, id, session, campaign.revision)
-        if (target) await sceneDrawings(campaignId, target, action, id, session)
+        const place = action === "activate" ? await Places.findOne({ campaignId, "floors.sceneId": id }).session(session).lean() : null
+        const going = publish && action === "activate" ? entering(id, place, previous.map((f) => f.sceneId)) : []
+        if (target && !already && !shift && !resolving) {
+            await sceneTokens(campaignId, target, action, id, campaign.revision, session, false, readCast)
+            await sceneBarriers({ campaignId, sceneId: target }, action, id, session, campaign.revision)
+            await sceneDrawings(campaignId, target, action, id, session)
+        }
         if (action === "delete" && target) await retire({ campaignId, sceneId: target }, session, true)
-        if (action === "activate") for (const f of previous) await retire({ campaignId, sceneId: f.sceneId, version }, session)
+        if (publish) await closeTable(campaignId, action === "delete" ? [] : previous, version, actor, session)
         if (action === "delete") await detachScene(campaignId, id, session)
         if (action === "delete") await (await import("./exploration")).forget({ campaignId, sceneId: id }, session)
         if (action === "delete") await MapPlaybacks.deleteMany({ campaignId, sceneId: id }, { session })
+        let moved = false
+        const before = floorAt(campaign, id)?.name
         if (action === "delete") await scene.deleteOne({ session })
-        else {
+        else if (resolving) {
+            if (action === "apply") await calibrated(campaignId, mapId, mapVersionId, false, session)
+            else await discardPending(campaign, scene, session, readCast)
+            scene.set({ updatedBy: actor, revision: scene.revision + 1 })
+            if (action === "apply") {
+                moved = await applyPending(campaign, scene, actor, { confirmed, publication: seen }, session, readCast)
+                await (await import("./exploration")).exploreFloors(campaign, session)
+            }
+            await scene.save({ session })
+            await campaign.save({ session, timestamps: false })
+        } else if (!already && !shift) {
             const newLink = !!input && (source?.mapVersionId !== mapVersionId || source.mapId !== mapId)
-            if (action === "edit" && newLink && (await Barriers.exists({ campaignId, sceneId: id, baseMap: { $exists: true } }).session(session)))
+            if (action === "edit" && onTable) await requireSettledMap(campaign, scene, session)
+            else if (action === "edit" && newLink && (await Barriers.exists({ campaignId, sceneId: id, baseMap: { $exists: true } }).session(session)))
                 throw new DomainError(
                     409,
-                    "Antes de trocar o mapa ou a versão, descarte o rascunho em Paredes e portas ou publique a preparação atual.",
+                    "Antes de trocar o mapa ou a versão, descarte o rascunho em Paredes e portas ou ative a cena com a preparação atual.",
                     "SCENE_MAP_PENDING",
                 )
             const grid = await calibrated(campaignId, mapId, mapVersionId, newLink, session)
@@ -293,6 +350,11 @@ export async function runSceneCommand({ campaignId, actor, realUserId, action, t
                 await scene.save({ session })
             }
             if (action === "create") seeded = await seedBattlemap(campaign, scene, actor, realUserId, session)
+            if (action === "edit" && onTable) {
+                moved = await putOnTable(campaign, scene, actor, { confirmed, publication: seen }, session)
+                if (moved) await (await import("./exploration")).exploreFloors(campaign, session)
+                await campaign.save({ session, timestamps: false })
+            }
         }
         if (publish) {
             version++
@@ -308,41 +370,50 @@ export async function runSceneCommand({ campaignId, actor, realUserId, action, t
                     imageRevision: last?.mapVersionId === s.mapVersionId ? last.imageRevision : version,
                 }
             }
-            // Ativar um andar publica o lugar inteiro: os demais andares confirmam a própria preparação junto.
-            const place = action === "activate" ? await Places.findOne({ campaignId, "floors.sceneId": id }).session(session).lean() : null
-            const floors = []
+            // Ativar um andar leva o lugar inteiro. Se o lugar já está na mesa, só o andar novo entra, e os outros ficam como estão.
+            const floors: Floor[] = []
+            const present = (sceneId: string) => previous.find((f) => f.sceneId === sceneId)
             if (place && place.floors.length > 1)
                 for (const { sceneId, name, elevation } of place.floors) {
+                    const kept = present(sceneId)
+                    if (kept) {
+                        floors.push({ ...entryOf(kept), label: name, elevation, skipped: 0 })
+                        continue
+                    }
+                    if (!going.includes(sceneId)) continue
                     const row = sceneId === id ? scene : await Scenes.findOne({ _id: sceneId, campaignId }).session(session)
                     if (!row) throw missing()
                     if (sceneId !== id) {
-                        await sceneTokens(campaignId, sceneId, "activate", sceneId, campaign.revision, session, previous.some((f) => f.sceneId === sceneId), readCast)
+                        await sceneTokens(campaignId, sceneId, "activate", sceneId, campaign.revision, session, false, readCast)
                         await sceneBarriers({ campaignId, sceneId }, "activate", sceneId, session, campaign.revision)
                     }
                     const grid = await calibrated(campaignId, row.mapId, row.mapVersionId, false, session)
                     floors.push({ ...publication({ ...row.toObject(), grid: row.grid ?? grid }, sceneId), label: name, elevation, skipped: 0 })
                 }
-            if (action === "activate") await requireExposed(campaignId, floors.length ? floors : [{ sceneId: id, mapVersionId: scene.mapVersionId }], { confirmed, publication: seen }, session)
+            if (action === "activate")
+                await requireExposed(
+                    campaignId,
+                    going.map((sceneId) => ({ sceneId, mapVersionId: floors.find((f) => f.sceneId === sceneId)?.mapVersionId ?? scene.mapVersionId })),
+                    { confirmed, publication: seen },
+                    session,
+                )
             campaign.set("table", {
                 version,
                 publishedAt: new Date(),
                 publishedBy: actor,
                 activeScene: action === "delete" ? null : publication(scene, id),
-                ...(floors.length ? { placeId: String(place!._id), unit: place!.unit, floors } : {}),
+                ...(floors.length > 1 ? { placeId: String(place!._id), unit: place!.unit, floors } : {}),
             })
             await campaign.save({ session })
-            // O mestre vai para o andar que publicou. Os jogadores continuam onde estão os personagens deles.
-            if (floors.length) {
-                const owner = await MemberModel.findOne({ campaignId, userId: campaign.ownerId, status: "joined" }).select("_id").session(session).lean()
-                if (owner)
-                    await FloorSeats.updateOne({ campaignId, memberId: String(owner._id) }, { $set: { sceneId: id } }, { session, upsert: true })
-            }
-            await Transitions.updateMany(
-                { campaignId, status: "pending" },
-                { $set: { status: "cancelled", closedBy: actor, closedAt: new Date() } },
-                { session },
-            )
+            // O mestre vai para o andar que ativou. Os jogadores continuam onde estão os personagens deles.
+            if (floors.length > 1) await seatOwner(campaign, id, session)
             await (await import("./exploration")).exploreFloors(campaign, session)
+        }
+        let seat: string | undefined
+        if (shift) {
+            campaign.set("table.activeScene", entryOf(floorAt(campaign, id)!))
+            await campaign.save({ session })
+            seat = await seatOwner(campaign, id, session)
         }
         await within?.(id, session)
         await new SceneOperations({
@@ -351,14 +422,29 @@ export async function runSceneCommand({ campaignId, actor, realUserId, action, t
             command,
             sceneId: id,
             revision: scene.revision,
-            version,
+            version: campaign.table?.version ?? 0,
         }).save({ session })
-        return { changed: true, id, revision: scene.revision, version, publish, seeded }
+        return {
+            changed: !already,
+            id,
+            revision: scene.revision,
+            version: campaign.table?.version ?? 0,
+            publish: publish || moved,
+            seeded,
+            seat,
+            shift,
+            // A cena na mesa mudou sem trocar de mapa: a sala relê o que está em jogo, sem fechar.
+            live: !moved && ((action === "edit" && onTable) || action === "apply"),
+            renamed: before !== undefined && before !== floorAt(campaign, id)?.name,
+        }
     })
+    const result = await measure(attempt, (value) => "repeated" in value)
     const created = result.changed && ["create", "duplicate"].includes(action)
     if (result.changed) {
-        if (result.publish) clearTokenGestures(campaignId, result.version)
-        if (result.publish) clearTools(campaignId, result.version)
+        if ("publish" in result && result.publish) {
+            clearTokenGestures(campaignId, result.version)
+            clearTools(campaignId, result.version)
+        }
         await recordAudit({
             userId: actor,
             entidade: "CenaCampanha",
@@ -373,11 +459,23 @@ export async function runSceneCommand({ campaignId, actor, realUserId, action, t
                 ...("seeded" in result && result.seeded ? { barriers: "battlemap" } : {}),
             },
         })
-        await notifyScenes(campaignId, actor, result.publish ? result.version : undefined)
+        await notifyScenes(campaignId, actor, "publish" in result && result.publish ? result.version : undefined)
+        if ("shift" in result && result.shift) await announceShift(campaignId, result.seat, result.id)
+        if ("live" in result && result.live) await announceScene(campaignId, result.id, result.renamed)
         // O mapa da cena mudou, ou ela saiu: quem estava nela procura lugar de novo.
         if (action === "update" || action === "delete") await requestDistribution(campaignId, actor)
     }
     return result
+}
+/** O que identifica a cena na mesa, sem o que é só do andar. */
+const entryOf = ({ sceneId, sceneRevision, name, mapId, mapVersionId, grid, imageRevision }: Floor) => ({ sceneId, sceneRevision, name, mapId, mapVersionId, grid, imageRevision })
+
+async function seatOwner(campaign: Awaited<ReturnType<typeof requireCampaignOwner>>, sceneId: string, session: ClientSession) {
+    const campaignId = String(campaign._id)
+    const owner = await MemberModel.findOne({ campaignId, userId: campaign.ownerId, status: "joined" }).select("_id").session(session).lean()
+    if (!owner) return
+    await FloorSeats.updateOne({ campaignId, memberId: String(owner._id) }, { $set: { sceneId } }, { session, upsert: true })
+    return String(owner._id)
 }
 import { retire } from "./table-history"
 import { requirePlayable } from "./adventures/playable"

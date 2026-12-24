@@ -2,6 +2,7 @@ import { POST as editTable } from "@/app/api/campaigns/[id]/table/commands/route
 import { route as editDraft } from "@/features/campaigns/server/barriers"
 import { Barriers } from "@/features/campaigns/models/barriers"
 import { corridor } from "./barrier-fixture"
+import { offTable } from "./legacy-draft"
 import { MOVE_BLOCKED } from "@/features/campaigns/barriers/blocked"
 import { Doc } from "yjs"
 import { controller } from "@/features/hocuspocus/server/controller"
@@ -148,7 +149,7 @@ it("mantém só 50 estados reversíveis e recupera a operação descartada sem r
     expect((await (await publishEdit("drawings", cmd, op)).json()).data.repeated).toBe(true)
     expect(await Drawings.countDocuments({ sceneId })).toBe(51)
 })
-it("preserva a sala e o gesto do jogador ao editar o rascunho privado", async () => {
+it("preserva a sala e o gesto do jogador ao editar o rascunho privado ou a cena na mesa", async () => {
     const gestures = new Gestures()
     const session = gestures.reserve("p", "tab", "r", 1, 0)!
     const close = vi.fn(() => gestures.current.clear())
@@ -156,16 +157,20 @@ it("preserva a sala e o gesto do jogador ao editar o rascunho privado", async ()
     try {
         expect(gestures.accept("p", "tab", session, 1, false, 10)).toBe(true)
         const cmd = { action: "create", origin: pseudo, position, free: true }
-        expect((await call(cmd, { draft: true })).status).toBe(200)
+        const refused = await call(cmd, { draft: true })
+        expect(refused.status).toBe(409)
+        expect(await refused.json()).toMatchObject({ code: "SCENE_ON_TABLE" })
+        expect((await offTable(id, () => call(cmd, { draft: true }))).status).toBe(200)
+        expect((await call(cmd)).status).toBe(200)
         expect(close).not.toHaveBeenCalled()
         expect(gestures.accept("p", "tab", session, 2, false, 80)).toBe(true)
-        expect((await call(cmd)).status).toBe(200)
+        expect((await publishEdit("drawings", { action: "create", shape: area })).status).toBe(200)
         expect(close).toHaveBeenCalled()
     } finally {
         closers.delete(close)
     }
 })
-function sceneAction(action: "duplicate" | "activate" | "delete", target = sceneId, revision = 2, version = 1) {
+function sceneAction(action: "duplicate" | "activate" | "apply" | "discard-pending" | "delete", target = sceneId, revision = 2, version = 1) {
     const path = action === "delete" ? [target] : [target, action]
     return scenes(
         new NextRequest("http://localhost/", {
@@ -301,6 +306,7 @@ it("permite cancelar enquanto o aviso inicial ao mestre ainda aguarda o Pusher",
     }
 })
 it.each([true,false])('troca apenas a imagem da biblioteca e conserva histórico; rascunho=%s',async draft=>{
+ if(draft)await CampaignModel.updateOne({_id:id},{$unset:{table:1}})
  const keys=await Promise.all(['a','b'].map(async key=>String((await TokenAssets.create({campaignId:id,operation:oid(),mediaId:oid(),state:'ready',ratio:1,key,mime:'image/png'}))._id)))
  expect((await call(add({kind:'image',assetId:keys[0],name:'Selo'}),{draft})).status).toBe(200)
  const original=(await read(draft)).items[0],target=references([original])[0]
@@ -429,7 +435,7 @@ it("separa delegação, autorização de visão, escuridão e reversão ambienta
 })
 it("preserva a preparação privada, duplica com outros ids, publica e remove a geometria", async () => {
     const graph = corridor(),
-        draft = (body: object, version = 1) =>
+        draft = (body: object, version = 1) => offTable(id, () =>
             editDraft(
                 new NextRequest("http://localhost/", {
                     method: "POST",
@@ -437,17 +443,20 @@ it("preserva a preparação privada, duplica com outros ids, publica e remove a 
                     body: JSON.stringify(body),
                 }),
                 { params: Promise.resolve({ id, sceneId, path: ["commands"] }) },
-            )
+            )),
+        prepared = () => offTable(id, () => read(true))
     const command = { action: "replace", stamp: "", graph }
     m.actor = "p"
     expect((await draft(command)).status).toBe(403)
     m.actor = "gm"
     expect((await draft(command)).status).toBe(200)
     expect((await read()).barriers?.doors).toHaveLength(0)
-    const b = (await read(true)).barriers!
+    // A cena está na mesa: o editor mostra o que está em jogo, e o rascunho antigo não aparece nele.
+    expect((await read(true)).barriers!.graph?.doors).toHaveLength(0)
+    const b = (await prepared()).barriers!
     expect(b.graph?.doors[0].id).toBe(graph.doors[0].id)
     expect((await draft({ action: "undo", stamp: b.stamp, operation: b.undo }, 2)).status).toBe(200)
-    const u = (await read(true)).barriers!
+    const u = (await prepared()).barriers!
     expect(u.doors).toHaveLength(0)
     expect((await draft({ action: "redo", stamp: u.stamp, operation: u.redo }, 3)).status).toBe(200)
     expect((await sceneAction("duplicate", sceneId, 4)).status).toBe(201)
@@ -455,7 +464,10 @@ it("preserva a preparação privada, duplica com outros ids, publica e remove a 
     expect(other!.live.doors[0].id).not.toBe(graph.doors[0].id)
     expect((await sceneAction("delete", other!.sceneId, 1)).status).toBe(200)
     expect(await Barriers.countDocuments({ campaignId: id })).toBe(1)
+    // Ativar o que já está na mesa não promove nada; só o pedido explícito aplica.
     expect((await sceneAction("activate", sceneId, 4)).status).toBe(200)
+    expect((await read()).barriers?.doors).toHaveLength(0)
+    expect((await sceneAction("apply", sceneId, 4)).status).toBe(200)
     expect((await read()).barriers?.doors[0].id).toBe(graph.doors[0].id)
 })
 it("protege portas secretas e recusa gestos antigos mesmo com NPC delegado", async () => {
@@ -886,7 +898,8 @@ it("recusa grupo parcialmente autorizado e reenvio divergente; cola com o mesmo 
     expect(await Changes.countDocuments({ operation: op })).toBe(2)
     expect(await TableOps.countDocuments({ operation: op })).toBe(1)
     expect(await Drawings.countDocuments({ sceneId })).toBe(2)
-    expect((await sceneAction("activate", sceneId, 1)).status).toBe(200)
+    const copy = (await (await sceneAction("duplicate", sceneId, 1)).json()).data.id
+    expect((await sceneAction("activate", copy, 1)).status).toBe(200)
     expect(await Changes.countDocuments({ sceneId })).toBe(0)
 })
 it("filtra lista, gestos mistos e imagem; revalida controle de movimento sem leitura", async () => {
@@ -978,18 +991,18 @@ it("grava tamanho e posição da alça numa entrada só do histórico e recusa r
     expect((await read()).items[0]).toMatchObject({ position: patch.position, size: { width: 3, height: 3 } })
 })
 it("mantém preparação isolada, copia com outro id e remove somente os tokens da cena excluída", async () => {
-    expect((await call(add(), { draft: true })).status).toBe(200)
+    expect((await offTable(id, () => call(add(), { draft: true }))).status).toBe(200)
     expect((await read()).items).toEqual([])
-    const original = (await read(true)).items[0]
+    const original = (await offTable(id, () => read(true))).items[0]
     const copy = (await (await sceneAction("duplicate")).json()).data.id
     const clone = await Tokens.findOne({ campaignId: id, sceneId: copy })
     expect(clone?.live).toMatchObject({ npcId })
     expect(clone?.id).not.toBe(original.id)
-    expect((await sceneAction("activate")).status).toBe(200)
-    expect((await sceneAction("delete", copy, 1, 2)).ok).toBe(true)
+    expect((await sceneAction("apply")).status).toBe(200)
+    expect((await sceneAction("delete", copy, 1)).ok).toBe(true)
     expect((await read()).items[0].id).toBe(original.id)
     expect(await Tokens.countDocuments({ campaignId: id, sceneId: copy })).toBe(0)
-    expect((await call(add({ kind: "npc", name: "Outro", npcId: oid() }), { version: 2 })).status).toBe(400)
+    expect((await call(add({ kind: "npc", name: "Outro", npcId: oid() }))).status).toBe(400)
 })
 it("revoga a imagem quando a visibilidade muda durante a abertura do arquivo", async () => {
     await call(add())
@@ -1026,14 +1039,14 @@ it("não aceita publicar uma posição conflitante e permite manter a versão da
     await call(add())
     const targets = references((await read()).items),
         cmd = { action: "move", targets, position, free: true }
-    expect((await call(cmd, { draft: true })).status).toBe(200)
+    expect((await offTable(id, () => call(cmd, { draft: true }))).status).toBe(200)
     expect((await call({ ...cmd, position: { x: 200, y: 300 } })).status).toBe(200)
     const before = await read()
-    expect((await sceneAction("activate")).status).toBe(409)
+    expect((await sceneAction("apply")).status).toBe(409)
     expect(await read()).toEqual(before)
-    const b = await read(true)
-    expect(b.conflicts).toEqual([targets[0].id])
-    expect((await call({ action: "discard", targets: references(b.items) }, { version: b.version, draft: true })).status).toBe(200)
+    expect((await offTable(id, () => read(true))).conflicts).toEqual([targets[0].id])
+    expect((await sceneAction("discard-pending")).status).toBe(200)
+    expect(await Tokens.exists({ campaignId: id, draft: { $exists: true } })).toBeNull()
     expect((await read(true)).items[0].position.x).toBe(200)
 })
 it("omite o aviso de prévia no canal de quem não vê a posição de destino", async () => {
@@ -1116,10 +1129,10 @@ it("relê a revisão após o snapshot mesmo quando o quadro continua pendente no
     expect(pendingPreview(id, 1, signal.memberId)).toBeDefined()
     expect((await response.json()).data).toBeNull()
 })
-it("descarta a prévia quando a republicação oculta o token após a primeira leitura do snapshot", async () => {
+it("descarta a prévia quando aplicar as diferenças oculta o token após a primeira leitura do snapshot", async () => {
     await call(add())
     const targets = references((await read()).items)
-    expect((await call({ action: "edit", targets, patch: { hidden: true } }, { draft: true })).status).toBe(200)
+    expect((await offTable(id, () => call({ action: "edit", targets, patch: { hidden: true } }, { draft: true }))).status).toBe(200)
     const cmd = { action: "move", targets, position, free: true }
     await begin(cmd)
     const signal = m.publish.mock.calls.find(([, event]) => event === "campaigns.tokens.preview")![2]
@@ -1129,13 +1142,13 @@ it("descarta a prévia quando a republicação oculta o token após a primeira l
         const version = async () => (await CampaignModel.findById(id).session(session))!.table!.version
         versions.push(await version())
         m.actor = "gm"
-        const published = await sceneAction("activate")
+        const published = await sceneAction("apply")
         m.actor = "p"
         versions.push((await published.json()).data.version, await version())
         return { userId: "p", allowed: true }
     })
     const response = await call(undefined, { path: ["gestures", signal.memberId] })
-    expect(versions).toEqual([1, 2, 1])
+    expect(versions).toEqual([1, 1, 1])
     expect(response.status).toBe(200)
     expect((await response.json()).data).toBeNull()
     expect(pendingPreview(id, 1, signal.memberId)).toBeUndefined()

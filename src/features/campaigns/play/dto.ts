@@ -39,7 +39,7 @@ export interface PlaysDto {
 
 export type PlayScriptDto = Pick<SessionPrepDto, "blocks" | "entries" | "catalog" | "images" | "catalogImages"> & {
     session: { id: string | null; title: string; summary: string; chapter: string }
-    scenes: (Omit<SessionPrepDto["scenes"][number], "played"> & { /** Ligados agora, se ainda existem. */ sceneId: string | null; imageId: string | null })[]
+    scenes: (Omit<SessionPrepDto["scenes"][number], "played"> & { /** Ligados agora, se ainda existem. */ sceneId: string | null; imageId: string | null; /** `lost`: havia uma cena da mesa ligada, e ela foi excluída. */ link: "linked" | "none" | "lost" })[]
     /** O que foi feito de cada cena nas partidas anteriores desta sessão. */
     before: Record<string, { mark: SceneMark; at: number }>
     /** A partida encerrada mais recente da campanha, para retomar. */

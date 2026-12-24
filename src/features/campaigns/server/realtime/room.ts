@@ -218,9 +218,32 @@ async function open(s: Scope, first: Identity, remove: () => void) {
     function refreshElsewhere() {
         for (const listener of listeners) if (listener !== refresh) listener(s.id)
     }
-    /** Rolagem ou teste gravado em outro andar. */
+    /**
+     * A cena mudou por fora da sala (editor do mestre). Os quadros de movimento esperam a geometria nova, e um arraste em curso continua
+     * se o caminho dele ainda vale. Se algo falhar, a sala fecha e todos releem ao reconectar.
+     */
+    function resync() {
+        settling++
+        chain = chain
+            .then(async () => {
+                if (closed) return
+                const row = await readBarrierGeometry({ campaignId: s.id, sceneId: s.sceneId })
+                if (row.stamp !== stamp && setGeometry(row.stamp, row.segments)) lookSoon()
+                await Promise.all([distribute(), ...[...peers].map(([id, q]) => (valid(q) ? rebuild(id, q) : undefined))])
+                refreshElsewhere()
+            })
+            .catch(() => link.close())
+            .finally(() => {
+                if (--settling === 0) releaseFrames()
+            })
+    }
+    /** Rolagem ou teste gravado em outro andar, ou mudança desta cena feita por fora da sala. */
     const relayed = (notice: TableNotice) => {
         if (closed || notice.campaignId !== s.id) return
+        if (notice.kind === "scene") {
+            if (notice.sceneId === s.sceneId) resync()
+            return
+        }
         chain = chain
             .then(() => (notice.kind === "roll" ? announce("", notice.saved) : informCheck(notice.change, "")))
             .catch((err: unknown) => log.warn({ err }, "campaign.floors.relay-failed"))

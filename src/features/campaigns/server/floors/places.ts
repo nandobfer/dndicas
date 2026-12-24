@@ -16,11 +16,15 @@ import { snapshot } from "../maps"
 import { privateHeaders } from "../table"
 import { notifyScenes } from "../table-realtime"
 import { notifyTokens } from "../token-realtime"
-import { advance, floorAt } from "./access"
+import { notifyFloors } from "./realtime"
+import { advance, floorAt, floorsOf, type Floor } from "./access"
 
 type Stored<T> = T & { _id: unknown }
 const conflict = () => new DomainError(409, "O lugar mudou. Confira a versão atual antes de tentar novamente.", "PLACE_CONFLICT")
 const invalid = (message = "Confira os dados do lugar.") => new DomainError(400, message)
+
+/** O andar como veio do banco, sem o que o Mongoose acrescenta. */
+const plain = (floor: Floor & { toObject?: () => Floor }): Floor => floor.toObject?.() ?? floor
 
 /** Personagens com token em mais de um andar do lugar: a troca deles é recusada na chegada. */
 async function repeatedIn(campaignId: string, floors: { sceneId: string }[], session: ClientSession | null = null) {
@@ -144,9 +148,10 @@ export const placeRoute = withRoute<{ id: string }>(async ({ req, params }) => {
             const old = await Places.findOne({ campaignId, operation }).session(session)
             if (old) return { id: String(old._id), repeated: true }
         } else if (place!.revision !== revision) throw conflict()
-        let id = String(place?._id)
+        let id = String(place?._id),
+            relabelled = false
         if (removing) {
-            if (published) throw new DomainError(409, "Este lugar está na mesa. Publique outra cena antes de excluí-lo.", "PLACE_LIVE")
+            if (published) throw new DomainError(409, "Este lugar está na mesa. Ative outra cena antes de excluí-lo.", "PLACE_LIVE")
             await Passages.deleteMany({ campaignId, placeId }, { session })
             await place!.deleteOne({ session })
         } else {
@@ -158,18 +163,26 @@ export const placeRoute = withRoute<{ id: string }>(async ({ req, params }) => {
                 throw new DomainError(409, "Uma das cenas já é andar de outro lugar.", "PLACE_SCENE")
             const gone = place?.floors.filter((f) => !ids.includes(f.sceneId)).map((f) => f.sceneId) ?? []
             if (published && gone.some((s) => floorAt(campaign, s)))
-                throw new DomainError(409, "Este andar está na mesa. Publique outra cena antes de retirá-lo do lugar.", "PLACE_LIVE")
+                throw new DomainError(409, "Este andar está na mesa. Ative outra cena antes de retirá-lo do lugar.", "PLACE_LIVE")
             if (gone.length)
                 await Passages.deleteMany({ campaignId, placeId, $or: [{ "a.sceneId": { $in: gone } }, { "b.sceneId": { $in: gone } }] }, { session })
             const row = place ?? new Places({ campaignId, operation, revision: 0 })
             row.set({ ...input, revision: row.revision + 1, updatedBy: actor })
             await row.save({ session })
             id = String(row._id)
+            // Nome, ordem e altura dos andares que já estão na mesa valem na hora. Um andar novo só entra quando o mestre o ativar.
+            if (published && campaign.table?.floors?.length) {
+                const order = new Map(input.floors.map((floor, i) => [floor.sceneId, { ...floor, i }]))
+                const floors = floorsOf(campaign).map((floor) => ({ ...plain(floor), label: order.get(floor.sceneId)!.name, elevation: order.get(floor.sceneId)!.elevation }))
+                campaign.set("table.floors", floors.sort((a, b) => order.get(a.sceneId)!.i - order.get(b.sceneId)!.i))
+                campaign.set("table.unit", input.unit)
+                relabelled = true
+            }
         }
         // Disputa a mesma escrita que a publicação e a exclusão de cenas.
         campaign.revision++
         await campaign.save({ session, timestamps: false })
-        return { id }
+        return { id, relabelled }
     })
     if (!("repeated" in result)) {
         await recordAudit({
@@ -180,6 +193,7 @@ export const placeRoute = withRoute<{ id: string }>(async ({ req, params }) => {
             depois: { campaignId, realUserId, ...(kind ? { placeId } : {}) },
         })
         for (const sceneId of result.live ?? []) await notifyTokens(campaignId, undefined, false, sceneId)
+        if (result.relabelled) await notifyFloors(campaignId)
         await notifyScenes(campaignId, actor)
     }
     const saved = (await read(campaignId)).find((p) => p.id === (placeId ?? result.id))

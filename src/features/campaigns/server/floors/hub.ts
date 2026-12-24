@@ -8,6 +8,8 @@ import type { commitRoll } from "../dice-rolls"
 export type TableNotice = { campaignId: string } & (
     | { kind: "roll"; saved: Awaited<ReturnType<typeof commitRoll>> }
     | { kind: "check"; change: CheckChange }
+    /** A cena mudou fora da sala: ela relê paredes, tokens e luz e redistribui, sem derrubar ninguém (DND-159). */
+    | { kind: "scene"; sceneId: string }
 )
 type Listener = (notice: TableNotice) => void
 const hub = globalThis as typeof globalThis & { __tableListeners?: Set<Listener> }
@@ -19,6 +21,6 @@ export function departMember(campaignId: string, memberId: string, sceneId: stri
 }
 export const tableListeners = (hub.__tableListeners ??= new Set<Listener>())
 /** Entrega às outras salas; quem grava já entregou à própria. */
-export function shareTable(notice: TableNotice, own: Listener) {
+export function shareTable(notice: TableNotice, own?: Listener) {
     for (const listen of tableListeners) if (listen !== own) listen(notice)
 }

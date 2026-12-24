@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto"
-import type { ClientSession } from "mongoose"
+import mongoose, { type ClientSession } from "mongoose"
 import { loadCampaignStructurer, structurerAvailability } from "@/features/ai/server/campaign-structurer"
 import { DomainError } from "@/lib/api/route"
 import { recordAudit } from "@/lib/db"
@@ -12,13 +12,17 @@ import { castMembers, type CastMemberDoc } from "../../models/cast"
 import { Assets } from "../../models/media"
 import { Npcs } from "../../models/preparation"
 import { Tokens } from "../../models/tokens"
+import { newToken } from "../../tokens/schema"
 import { cleanup } from "../covers"
+import { reservedTokens } from "../encounters/reserved"
+import { floorAt } from "../floors/access"
 import { entryCreated, ownerTransaction } from "../journal/entries"
 import type { EntryChange } from "../journal/publication"
 import type { JournalViewer } from "../journal/visibility"
 import type { Master } from "../materials/access"
 import { retireNpc } from "../npc-create"
 import { notifySheet } from "../preparation"
+import { sceneOnTable } from "../scene-table"
 import { storePrepBlocks } from "../session-prep/blocks"
 import { editScript } from "../session-prep/edit"
 import { notifyPreps } from "../session-prep/realtime"
@@ -387,8 +391,11 @@ export async function reviewCast(master: Master, sessionId: string, id: string, 
 
 /* ------------------------------------------------------------------ levar à cena */
 
-/** Tokens no rascunho da cena, num passo só de desfazer. Quem já está nela é pulado, e os jogadores só veem depois de publicar. */
-export async function placeCast(master: Master, sessionId: string, { sceneId, items: confirmed }: CastPlaceInput) {
+/**
+ * Leva as fichas à cena, num passo só de desfazer. Quem já está nela é pulado. Numa cena guardada, os tokens esperam a ativação; na que
+ * está na mesa, entram na hora, menos quem um encontro reserva, que continua na preparação dele (DND-159).
+ */
+export async function placeCast(master: Master, sessionId: string, { sceneId, items: confirmed, live }: CastPlaceInput) {
     const { campaignId, userId } = master
     const { members: docs } = await syncCast(master, sessionId)
     const seen = new Map(confirmed.map((item) => [item.id, item.revision]))
@@ -401,6 +408,10 @@ export async function placeCast(master: Master, sessionId: string, { sceneId, it
     const [{ Scenes }, { MapVersions, MapAssets }, { tokenSide }, { gridCenter }] = await Promise.all([import("../../models/scenes"), import("../../models/maps"), import("../../cast/token-size"), import("./center")])
     const scene = await Scenes.findOne({ campaignId, _id: sceneId }).lean()
     if (!scene) throw wrong("Esta cena não existe mais.")
+    const table = (await CampaignModel.findById(campaignId).select("table").lean())?.table,
+        onTable = !!table && !!floorAt({ table }, sceneId)
+    // A cena entrou na mesa depois que a janela abriu: o mestre precisa ver quem o grupo verá.
+    if (onTable && !live) throw sceneOnTable()
     const npcs = new Map((await Npcs.find({ campaignId, active: true, _id: { $in: slots.map(({ slot }) => slot.npcId) } }).select({ "statBlock.name": 1, "statBlock.size": 1 }).lean()).map((row) => [String(row._id), row.statBlock as { name?: string; size?: string }]))
     const rows = await Tokens.find({ campaignId, sceneId }).select({ live: 1, draft: 1 }).lean()
     const present = new Set(rows.flatMap((row) => { const token = row.draft === undefined ? row.live : row.draft; return token && "npcId" in token ? [String(token.npcId)] : [] }))
@@ -416,10 +427,20 @@ export async function placeCast(master: Master, sessionId: string, { sceneId, it
         })
     if (items.length) {
         const position = await gridCenter(campaignId, scene, { MapVersions, MapAssets })
-        const headers = new Headers({ "If-Match": String(scene.revision), "X-Operation": randomUUID() })
-        const { tokenService } = await import("../tokens")
-        await tokenService(true, { id: campaignId, sceneId, path: ["commands"] }, { method: "POST", headers, url: "https://local.invalid", json: async () => ({ action: "place", position, items }) }, { id: userId })
+        const reserved = onTable ? await mongoose.connection.transaction((session) => reservedTokens(campaignId, sceneId, session)) : () => true
+        const held = items.filter(({ npcId, name }) => reserved(newToken({ kind: "npc", npcId, name }, "", 1, position, 1), false)),
+            entering = items.filter((item) => !held.includes(item))
+        if (entering.length) {
+            const headers = new Headers({ "If-Match": String(table!.version), "X-Scene": sceneId, "X-Operation": randomUUID() })
+            await (await import("../table-commands")).commitTable(campaignId, headers, { id: userId }, { kind: "tokens", cmd: { action: "place", position, items: entering } })
+        }
+        if (held.length) {
+            const headers = new Headers({ "If-Match": String(scene.revision), "X-Operation": randomUUID() })
+            const { tokenService } = await import("../tokens")
+            await tokenService(true, { id: campaignId, sceneId, path: ["commands"] }, { method: "POST", headers, url: "https://local.invalid", json: async () => ({ action: "place", position, items: held }) }, { id: userId })
+        }
         await announce(master, sessionId, "levar-à-cena", { sceneId, placed: items.length })
+        return { placed: items.length, skipped: wanted.length - items.length, held: onTable ? held.length : 0 }
     }
-    return { placed: items.length, skipped: wanted.length - items.length }
+    return { placed: 0, skipped: wanted.length, held: 0 }
 }

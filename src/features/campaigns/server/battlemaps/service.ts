@@ -13,9 +13,10 @@ import { Maps, MapVersions } from "../../models/maps"
 import { Scenes } from "../../models/scenes"
 import { snapshot } from "../maps"
 import { missing, requireCampaignOwner } from "../access"
+import { floorAt } from "../floors/access"
 import { conflict, type Actor } from "../media/access"
-import { loadBarriers } from "../barrier-scenes"
 import { writePrivateBarrier } from "../barriers"
+import { editedGeometry, requireSettledMap, sceneOnTable, writeLiveBarrier } from "../scene-table"
 import { calibrated } from "../scenes"
 export const invalid = (message = "Confira os dados da preparação.") => new DomainError(400, message)
 export async function create(a: Actor, input: unknown, s: ClientSession): Promise<Draft> {
@@ -70,12 +71,12 @@ export async function create(a: Actor, input: unknown, s: ClientSession): Promis
     if (sceneId) {
         const scene = await Scenes.findOne({ _id: sceneId, campaignId, mapId, mapVersionId: versionId }).session(s)
         if (!scene) throw missing()
-        const row = await loadBarriers({ campaignId, sceneId }, s)
-        current.graph = row.draft ?? row.live
+        const { graph, stamp } = await editedGeometry(await requireCampaignOwner(campaignId, a.userId, s), { campaignId, sceneId }, s)
+        current.graph = graph
         d.original = current.graph
         d.scene = sceneId
         d.sceneRevision = scene.revision
-        d.stamp = row.draftStamp ?? row.stamp
+        d.stamp = stamp
     }
     d.accepted = current
     return d
@@ -165,19 +166,19 @@ export async function save(d: Draft, { campaignId, userId }: Actor, operation: s
     d.lastSaved = c
     d.savedAt = new Date().toISOString()
 }
-export async function refreshSceneBase(d: Draft, input: unknown, session: ClientSession, campaignId: string) {
+export async function refreshSceneBase(d: Draft, input: unknown, session: ClientSession, { campaignId, userId }: Actor) {
     const choice = apply.safeParse(input).data
     if (!choice?.sceneId || choice.sceneId !== d.scene || !d.saved) throw invalid()
     const scene = await Scenes.findOne({ campaignId, _id: choice.sceneId }).session(session)
-    const row = await loadBarriers({ campaignId, sceneId: choice.sceneId }, session)
-    const stamp = row.draftStamp ?? row.stamp
+    const { graph, stamp } = await editedGeometry(await requireCampaignOwner(campaignId, userId, session), { campaignId, sceneId: choice.sceneId }, session)
     if (!scene || scene.revision !== choice.revision || stamp !== choice.stamp) throw conflict()
     d.sceneRevision = scene.revision
     d.stamp = stamp
-    d.original = row.draft ?? row.live
+    d.original = graph
 }
 
-export async function applyToScene(d: Draft, input: unknown, a: Actor, operation: string, signature: string, session: ClientSession) {
+/** Devolve a cena e, se ela estava na mesa, se o mapa em jogo trocou. */
+export async function applyToScene(d: Draft, input: unknown, a: Actor, operation: string, signature: string, session: ClientSession): Promise<{ sceneId: string; live: boolean; moved?: number }> {
     const choice = apply.safeParse(input).data
     if (!choice || !d.saved || !d.mapId || !d.versionId) throw invalid()
     const { campaignId, userId: actor, memberId } = a,
@@ -191,9 +192,9 @@ export async function applyToScene(d: Draft, input: unknown, a: Actor, operation
         : new Scenes({ campaignId, createdBy: actor, revision: 0, name: choice.name })
     if (!scene) throw missing()
     const sceneId = String(scene._id),
-        row = await loadBarriers({ campaignId, sceneId }, session),
-        before = row.draft ?? row.live,
-        stamp = row.draftStamp ?? row.stamp
+        { graph: before, stamp, onTable } = await editedGeometry(campaign, { campaignId, sceneId }, session)
+    // A cena entrou na mesa com a janela aberta: o mestre precisa saber que o grupo verá o resultado na hora.
+    if (onTable && !choice.live) throw sceneOnTable()
     if (
         choice.sceneId &&
         (choice.revision !== scene.revision || choice.stamp !== stamp || (!choice.replace && scene.mapVersionId !== d.versionId))
@@ -209,20 +210,18 @@ export async function applyToScene(d: Draft, input: unknown, a: Actor, operation
                   after: { mapId: d.mapId, mapVersionId: d.versionId, grid: v.grid },
               }
             : undefined
+    if (onTable) await requireSettledMap(campaign, scene, session)
     scene.mapId = d.mapId
     scene.mapVersionId = d.versionId
     scene.grid = await calibrated(campaignId, d.mapId, d.versionId, !choice.sceneId || !!maps, session)
-    await writePrivateBarrier({
-        maps,
-        campaign,
-        scene,
-        who: { actor, campaignId, memberId, sceneId, version: -1 },
-        cmd: { action: "replace", stamp, graph },
-        operation,
-        signature,
-        session,
-    })
+    const who = { actor, campaignId, memberId, sceneId }
+    let moved: number | undefined
+    if (onTable) {
+        const written = await writeLiveBarrier({ campaign, scene, who, stamp, graph, operation, signature, session, confirmed: choice.confirmed, publication: choice.publication })
+        if (written.moved) moved = campaign.table!.version
+    } else await writePrivateBarrier({ maps, campaign, scene, who: { ...who, version: -1 }, cmd: { action: "replace", stamp, graph }, operation, signature, session })
     d.scene = sceneId
     d.sceneRevision = scene.revision
-    d.stamp = (await loadBarriers({ campaignId, sceneId }, session)).draftStamp
+    d.stamp = (await editedGeometry(campaign, { campaignId, sceneId }, session)).stamp
+    return { sceneId, live: !!floorAt(campaign, sceneId), moved }
 }
