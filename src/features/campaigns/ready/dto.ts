@@ -48,7 +48,9 @@ export interface ReadyDto {
     run: ReadyRunDto | null
 }
 export interface ReadyEstimateDto {
-    parts: { key: "script" | "sheets" | "images" | "maps" | "documents"; label: string; count: number; usd: number | null }[]
+    /** Quantos recursos a rodada pediria, com ou sem custo. Zero: não há o que começar. */
+    pending: number
+    parts: { key: "script" | "sheets" | "images" | "search" | "maps" | "documents"; label: string; count: number; usd: number | null }[]
     /** Soma do que tem preço. */
     usd: number
     /** Há algo sem estimativa. */

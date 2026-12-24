@@ -26,6 +26,10 @@ export interface ReadySources {
     cast: CastDto
     places: PlacesDto
     encounters: ReadonlyMap<string, Pick<EncounterDoc, "sceneId" | "started" | "outcome">>
+    /** Cenas da mesa que ainda existem, com o mapa delas. */
+    scenes: ReadonlySet<string>
+    /** O que o roteiro diz do lugar de cada cena, como a descrição do mapa o lê. */
+    grounds: ReadonlyMap<string, string>
     documents: ReadonlyMap<string, DocumentState>
     /** Rascunho do Battlemaps que "Preparar tudo" abriu para a cena. */
     drafts: ReadonlyMap<string, DraftState>
@@ -73,10 +77,10 @@ function castBase(member: CastMemberDto, sources: ReadySources): Base {
 }
 
 function placeBase(place: PlacesDto["places"][number], sources: ReadySources): Base {
-    const { hash, drafts } = sources
+    const { hash, drafts, grounds } = sources
     const summary = summaryOf(place)
     const draft = place.linked ? undefined : drafts.get(place.id)
-    const base = { key: `place:${place.id}`, kind: "place" as const, name: place.title, sceneIds: [place.id], stamp: hash([place.title, place.summary]), target: place.id, draft: draft?.id ?? null }
+    const base = { key: `place:${place.id}`, kind: "place" as const, name: place.title, sceneIds: [place.id], stamp: hash(grounds.get(place.id) ?? ""), target: place.id, draft: draft?.id ?? null }
     if (place.sceneId && !place.linked) return { ...base, state: "missing", detail: "A cena da mesa ligada foi excluída.", prepare: true }
     if (summary.state === "ready") return { ...base, state: "ready", detail: summary.text }
     if (summary.state === "queued") return { ...base, state: "running", detail: summary.text }
@@ -109,7 +113,10 @@ function encounterBase(block: SessionPrepDto["blocks"][number], content: PrepCon
     if (content.type !== "combat") return { ...base, state: "ready", detail: "Participantes prontos." }
     if (!content.participants.length) return { ...base, state: "missing", detail: "O roteiro não diz quem está no combate." }
     const place = sources.places.places.find((row) => row.id === block.sceneId)
-    if (!plan?.sceneId && !place?.linked) return { ...base, state: "blocked", detail: "Falta a cena da mesa em que ele acontece." }
+    // O que o encontro guardou vale mais que a cena do roteiro, como na tela dele.
+    const sceneId = plan ? plan.sceneId : place?.sceneId
+    if (!sceneId) return { ...base, state: "blocked", detail: "Falta a cena da mesa em que ele acontece." }
+    if (!sources.scenes.has(sceneId)) return { ...base, state: "blocked", detail: "A cena da mesa deste encontro, ou o mapa dela, não existe mais. Escolha outra." }
     return { ...base, state: "ready", detail: "Conferido.", accept: "Confira criaturas, dificuldade e posições." }
 }
 

@@ -42,7 +42,7 @@ const script = (items: { id: string; name: string; type?: "document"; ref: { typ
 let dto: RewardsDto
 let documents: Record<string, RevealDto>
 const entry = (body: string): JournalEntryDto => ({ id: "carta", kind: "document", status: null, title: "Carta do duque", body, tags: [], aliases: [], relations: [], attachments: [], mentions: [], images: [], details: null, subject: null, portraitUrl: null, sources: [], timeline: null, publishedAt: null })
-const letter = (over: Partial<RevealDto> = {}): RevealDto => ({ entryId: "carta", title: "Carta do duque", revision: 5, visibility: { mode: "master", memberIds: [] }, pending: false, copy: entry("Venha só."), blocked: null, shares: [], ...over })
+const letter = (over: Partial<RevealDto> = {}): RevealDto => ({ entryId: "carta", title: "Carta do duque", revision: 5, visibility: { mode: "master", memberIds: [] }, readers: [], pending: false, copy: entry("Venha só."), blocked: null, shares: [], ...over })
 const rewardsPath = `/campaigns/c1/rewards/${P("bau")}`
 const letterPath = "/campaigns/c1/journal/entries/carta"
 const posts = (url: string) => http.post.mock.calls.filter(([sent]) => sent === url).map(([, body, config]) => ({ body, headers: (config as { headers: Record<string, string> }).headers }))
@@ -162,7 +162,7 @@ describe("documentos no Escudo", () => {
         fireEvent.click(dialog.getByRole("radio", { name: "Escolher jogadores" }))
         expect(dialog.getByRole("button", { name: "Revelar" })).toHaveProperty("disabled", true)
         fireEvent.click(dialog.getByRole("checkbox", { name: "Bruno" }))
-        documents.carta = letter({ revision: 6, visibility: { mode: "members", memberIds: ["m2"] } })
+        documents.carta = letter({ revision: 6, visibility: { mode: "members", memberIds: ["m2"] }, readers: ["m2"] })
         fireEvent.click(dialog.getByRole("button", { name: "Revelar" }))
         expect(await card.findByText("Bruno lê.")).toBeTruthy()
         expect(posts(`${letterPath}/reveal`)[0]).toMatchObject({ body: { to: ["m2"], present: true }, headers: { "If-Match": "5" } })
@@ -176,12 +176,30 @@ describe("documentos no Escudo", () => {
         expect(dialog.getByRole("button", { name: "Revelar" })).toHaveProperty("disabled", true)
     })
     it("recolhe de quem lê e avisa do acesso separado da Biblioteca", async () => {
-        documents.carta = letter({ visibility: { mode: "members", memberIds: ["m2"] }, shares: [{ id: "sh1", name: "Selo", revision: 1 }] })
+        documents.carta = letter({ visibility: { mode: "members", memberIds: ["m2"] }, readers: ["m2"], shares: [{ id: "sh1", name: "Selo", revision: 1 }] })
         await show({ script: withLetter() })
         fireEvent.click(await screen.findByRole("button", { name: "Recolher Carta do duque" }))
         expect(await screen.findByText(/Também na Biblioteca: “Selo”/)).toBeTruthy()
+        expect(screen.getByText(/1 pessoa perde o acesso\. Ninguém continua lendo\./)).toBeTruthy()
         fireEvent.click(screen.getByRole("button", { name: "Recolher" }))
         await waitFor(() => expect(posts(`${letterPath}/withdraw`)[0]?.body).toEqual({ from: "all" }))
+    })
+    it("ao recolher de uma pessoa, conta quem perde e quem continua, sem contar quem já não consegue abrir", async () => {
+        documents.carta = letter({ visibility: { mode: "party", memberIds: [] }, readers: ["m2", "m3"] })
+        await show({ script: withLetter() })
+        fireEvent.click(await screen.findByRole("button", { name: "Recolher Carta do duque" }))
+        expect(await screen.findByText(/2 pessoas perdem o acesso\. Ninguém continua lendo\./)).toBeTruthy()
+        fireEvent.click(screen.getByRole("radio", { name: /escolh/i }))
+        fireEvent.click(screen.getByRole("checkbox", { name: /Bruno/ }))
+        expect(await screen.findByText(/1 pessoa perde o acesso\. 1 pessoa continua lendo\./)).toBeTruthy()
+    })
+    it("quem perdeu a permissão de jogar aparece sem acesso e não entra na conta", async () => {
+        documents.carta = letter({ visibility: { mode: "party", memberIds: [] }, readers: ["m2"] })
+        await show({ script: withLetter() })
+        expect(await screen.findByText(/Bruno/)).toBeTruthy()
+        expect(screen.queryByText("Todos leem.")).toBeNull()
+        fireEvent.click(screen.getByRole("button", { name: "Recolher Carta do duque" }))
+        expect(await screen.findByText(/1 pessoa perde o acesso\. Ninguém continua lendo\./)).toBeTruthy()
     })
     it("sem ligação com o Diário, leva ao roteiro", async () => {
         await show({ script: script([{ id: P("bilhete"), name: "Bilhete", type: "document", ref: null, count: 1 }]) })

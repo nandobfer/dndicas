@@ -1,4 +1,5 @@
 import { Types, type ClientSession } from "mongoose"
+import { MemberModel } from "../../models"
 import { Characters } from "../../models/preparation"
 import { escapeHtmlText, mentionParagraphHtml, resolveCatalogItemType } from "@/features/character-sheets/utils/sheet-rules"
 import { addCoins, takeCoins, type Amount } from "../../rewards/rules"
@@ -11,6 +12,14 @@ export const sheetName = (doc: Sheet) => String(doc.sheet.name ?? "").trim() || 
 export async function loadSheets(campaignId: string, ids: readonly string[], session: ClientSession): Promise<Map<string, Sheet>> {
     const docs = await Characters.find({ campaignId, active: true, _id: { $in: [...new Set(ids)] } }).session(session)
     return new Map(docs.map((doc) => [String(doc._id), doc]))
+}
+
+/** Quem ainda participa da campanha. Sair dela não desativa a ficha, então só a ficha não diz quem pode receber. */
+export const joinedMembers = (campaignId: string, ids: readonly string[], session: ClientSession | null = null) => MemberModel.find({ campaignId, status: "joined", _id: { $in: [...new Set(ids)] } }).select("userId").session(session).lean()
+/** Das fichas carregadas, as que podem receber. As outras ainda devolvem o que têm. */
+export async function receiversOf(campaignId: string, sheets: ReadonlyMap<string, Sheet>, session: ClientSession): Promise<Map<string, Sheet>> {
+    const joined = new Set((await joinedMembers(campaignId, [...sheets.values()].map((sheet) => sheet.memberId), session)).map((row) => String(row._id)))
+    return new Map([...sheets].filter(([, sheet]) => joined.has(sheet.memberId)))
 }
 
 /** O que a linha do prêmio vira na ficha. Com um item do catálogo, leva a imagem e os dados de armadura dele. */

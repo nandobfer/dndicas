@@ -37,7 +37,7 @@ const show = async (windowed = false) => {
 beforeEach(() => {
     vi.clearAllMocks()
     sessionStorage.clear()
-    estimate = { parts: [{ key: "sheets", label: "Fichas escritas", count: 1, usd: 0.02 }, { key: "maps", label: "Mapas gerados, no máximo", count: 1, usd: null }], usd: 0.02, partial: true, quota: null, unknownRest: false }
+    estimate = { pending: 2, parts: [{ key: "sheets", label: "Fichas escritas", count: 1, usd: 0.02 }, { key: "maps", label: "Mapas gerados, no máximo", count: 1, usd: null }], usd: 0.02, partial: true, quota: null, unknownRest: false }
     dto = {
         campaignId: "c1",
         sessionId: "s1",
@@ -90,6 +90,27 @@ describe("conferência da sessão", () => {
         await waitFor(() => expect(screen.queryByTestId("ready-prepare")).toBeNull())
         expect(posts("start")[0]!.body).toEqual({ level: "full", scenes: null, limitUsd: 1.5 })
         expect(posts("start")[0]!.headers?.["X-Operation"]).toBeTruthy()
+    })
+    it("com um mapa a procurar e nada a pagar, o Reuso pode começar; sem trabalho nenhum, não", async () => {
+        estimate = { pending: 1, parts: [{ key: "search", label: "Lugares a procurar no que já existe", count: 1, usd: 0 }], usd: 0, partial: false, quota: null, unknownRest: false }
+        await show()
+        const open = async () => {
+            fireEvent.click(screen.getByRole("button", { name: "Preparar tudo para jogar" }))
+            return within(await screen.findByTestId("ready-prepare"))
+        }
+        const dialog = await open()
+        fireEvent.click(dialog.getByRole("radio", { name: "Reuso" }))
+        expect(await dialog.findByText(/Lugares a procurar/)).toBeTruthy()
+        expect(dialog.queryByText(/Não falta nada/)).toBeNull()
+        await waitFor(() => expect(dialog.getByRole("button", { name: "Preparar" })).toHaveProperty("disabled", false))
+        fireEvent.click(dialog.getByRole("button", { name: "Preparar" }))
+        await waitFor(() => expect(posts("start")[0]?.body).toEqual({ level: "reuse", scenes: null, limitUsd: null }))
+        await waitFor(() => expect(screen.queryByTestId("ready-prepare")).toBeNull())
+        estimate = { ...estimate, pending: 0, parts: [] }
+        const again = await open()
+        fireEvent.click(again.getByRole("radio", { name: "Narrativo" }))
+        expect(await again.findByText(/Não falta nada/)).toBeTruthy()
+        expect(again.getByRole("button", { name: "Preparar" })).toHaveProperty("disabled", true)
     })
     it("retoma só o que falhou", async () => {
         await show()

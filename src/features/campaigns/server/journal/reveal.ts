@@ -8,11 +8,12 @@ import { Shares } from "../../models/media"
 import type { Recipients, RevealDto } from "../../journal/reveal"
 import { missing } from "../access"
 import { presentations } from "../media/realtime"
+import { authorizedUsers } from "../table-realtime"
 import { assetsOf, entryDtos } from "./dto"
 import { conflict, entryChanged, findVisibleEntry, ownerTransaction } from "./entries"
 import { closeIfNarrowed } from "./moments"
 import { nextPublication, settleChanges } from "./publication"
-import { isPending, type JournalViewer } from "./visibility"
+import { isPending, publicOf, type JournalViewer } from "./visibility"
 
 /**
  * Documentos no Escudo (DND-138). Revelar só soma leitores, e recolher só tira. Os dois regravam a cópia dos jogadores por
@@ -31,6 +32,12 @@ const requireId = (id: string) => {
 
 async function players(campaignId: string, session: ClientSession | null = null): Promise<string[]> {
     return (await MemberModel.find({ campaignId, status: "joined", role: "player" }).select({ _id: 1 }).session(session).lean()).map((row) => String(row._id))
+}
+/** Quem lê de fato: "Quem vê" libera, há texto publicado e a pessoa ainda pode entrar na campanha. */
+async function readersOf(campaignId: string, doc: JournalEntryDoc): Promise<string[]> {
+    if (!publicOf(doc)) return []
+    const rows = await MemberModel.find({ campaignId, status: "joined", role: "player", userId: { $in: await authorizedUsers(campaignId) } }).select({ _id: 1 }).lean()
+    return rows.map((row) => String(row._id)).filter((id) => doc.visibility.mode === "party" || doc.visibility.memberIds.includes(id))
 }
 const requirePlayers = (ids: readonly string[], known: readonly string[]) => {
     if (ids.some((id) => !known.includes(id))) throw new DomainError(400, "Um destinatário não participa mais da campanha.", "INVALID_REFERENCE")
@@ -55,6 +62,7 @@ export async function readReveal(viewer: JournalViewer, entryId: string): Promis
         title: doc.draft.title,
         revision: doc.revision,
         visibility: { mode: doc.visibility.mode, memberIds: [...doc.visibility.memberIds] },
+        readers: await readersOf(viewer.campaignId, doc),
         pending: isPending(doc),
         copy,
         blocked: built.blocked,

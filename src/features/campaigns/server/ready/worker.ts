@@ -124,7 +124,7 @@ async function pass(job: Job) {
             state = await loadReady(master, run._id)
             const found = await selectSteps(master, run._id, state, { level: run.level, scenes: run.scenes })
             const known = new Set(run.steps.map((step) => step.key))
-            run.steps.push(...[...found.cast, ...found.documents, ...found.places].filter((step) => !known.has(step.key)))
+            run.steps.push(...[...found.cast, ...found.documents, ...found.places, ...found.waiting].filter((step) => !known.has(step.key)))
         }
         await commit(run, { expanded: true })
     }
@@ -264,6 +264,7 @@ async function runPlace({ run, master }: Job, step: ReadyStep, { items, sources 
     }
     // Falhou nesta rodada: pode ter sido cobrada, e só outro pedido do mestre a repete.
     if (phase === "failed" && step.state !== "pending") return set(step, "failed", note)
+    if (run.level !== "full") return set(step, "skipped", "Esta rodada foi confirmada sem gerar mapas. Use o nível Completo.")
     const next = draft.current.plan ? "image" : "plan"
     if (!afford(run, step, null)) return
     step.phase = next

@@ -11,8 +11,10 @@ vi.mock("@/core/database/db", async () => (await import("../world/mocks")).coreD
 vi.mock("@/lib/pusher/channels", async () => (await import("../world/mocks")).pusher)
 vi.mock("@/lib/storage/s3", async () => ({ ...(await import("../world/mocks")).storage, storageErrorInfo: () => ({ kind: "unknown" }) }))
 vi.mock("@/features/auth/server/actor", async () => (await import("../world/mocks")).actor)
-vi.mock("@/features/campaigns/server/table-realtime", async (original) => ({ ...(await original<object>()), authorizedUsers: async () => Object.values(U) }))
+vi.mock("@/features/campaigns/server/table-realtime", async (original) => ({ ...(await original<object>()), authorizedUsers: async () => Object.values(U).filter((id) => !barred.has(id)) }))
 
+/** Contas que perderam a permissão de jogar, com o vínculo ainda ativo. */
+const barred = vi.hoisted(() => new Set<string>())
 setupWorld()
 const sent = vi.fn()
 beforeEach(() => {
@@ -20,6 +22,7 @@ beforeEach(() => {
 })
 afterEach(() => {
     presentations.delete(sent)
+    barred.clear()
     sent.mockReset()
 })
 
@@ -68,6 +71,19 @@ describe("revelar e recolher documento", () => {
         await act(doc.id, "withdraw", { from: "all" }, left.revision)
         expect([await sees(doc.id, U.A), await sees(doc.id, U.B)]).toEqual([false, false])
         expect((await JournalEntries.findById(doc.id).lean())!.publication ?? null).toBeNull()
+    })
+
+    it("diz quem consegue ler de fato: quem perdeu a permissão ou não tem nada publicado não conta", async () => {
+        const doc = await addLetter()
+        expect(((await read(journal(`entries/${doc.id}/reveal`))) as RevealDto).readers).toEqual([])
+        const all = await act(doc.id, "reveal", { to: "all" }, doc.revision)
+        expect([...all.readers].sort()).toEqual([world.a, world.b].sort())
+        barred.add(U.B)
+        const now = (await read(journal(`entries/${doc.id}/reveal`))) as RevealDto
+        expect(now.readers).toEqual([world.a])
+        const none = await act(doc.id, "withdraw", { from: [world.a] }, now.revision)
+        expect(none.visibility.memberIds).toEqual([world.b])
+        expect(none.readers).toEqual([])
     })
 
     it("trecho só do mestre não sai na prévia, na resposta nem no evento", async () => {

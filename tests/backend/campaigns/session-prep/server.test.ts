@@ -964,6 +964,38 @@ describe("diário e mesa", () => {
         expect(sceneIn(after, "chegada").resources.find((row) => row.label === "Mira")).toMatchObject({ state: "available" })
     })
 
+    it("duas cartas de mesmo nome viram dois documentos, e nenhuma toma um que já existia", async () => {
+        await seed()
+        const dto = await run()
+        const old = await JournalEntries.create({ campaignId: world.id, operation: op(), kind: "document", createdBy: U.gm, updatedBy: U.gm, visibility: { mode: "party", memberIds: [] }, draft: { title: "Ordens", body: "As antigas." } } as never)
+        const row = () => ({ id: randomUUID(), name: "Ordens", ref: null, count: 1, type: "document" as const })
+        const letters = [randomUUID(), randomUUID()].map((id, i) => ({ id, rows: i ? [row()] : [row(), row()] }))
+        for (const { id, rows } of letters) await post("blocks", { id, sceneId: dto.scenes[0]!.id, index: null, content: { ...emptyBlock("reward", "Malote"), text: `Malote ${id}`, items: rows } })
+        const items = letters.flatMap(({ id, rows }) => rows.map((item) => ({ blockId: id, rowId: item.id })))
+        const refs = (after: SessionPrepDto) => after.blocks.flatMap(({ id, content }) => (content.kind === "reward" && letters.some((letter) => letter.id === id) ? content.items.map((item) => item.ref?.id ?? null) : []))
+        // Uma linha de cada vez: as outras de mesmo nome não pegam carona.
+        expect(refs(await post("records", { items: [items[0]] })).filter(Boolean)).toHaveLength(1)
+        const all = refs(await post("records", { items }))
+        expect(all).toHaveLength(3)
+        expect(new Set(all).size).toBe(3)
+        expect(all).not.toContain(null)
+        expect(all).not.toContain(String(old._id))
+        expect(await JournalEntries.countDocuments({ campaignId: world.id, kind: "document", "visibility.mode": "master" })).toBe(3)
+    })
+
+    it("a carta que a IA escreve não é ligada pelo nome a um registro que já existe", async () => {
+        await seed()
+        await addEntry({ kind: "item", title: "Adaga de prata" })
+        const scene = ai.answers.scene!
+        const items = [{ who: "Adaga de prata", count: 1, type: "special" }, { who: "Adaga de prata", count: 1, type: "document" }]
+        ai.answers.scene = (prompt, instructions) => {
+            const answer = scene(prompt, instructions) as { rewards: { items: unknown[] }[] }
+            return { ...answer, rewards: answer.rewards.map((reward) => ({ ...reward, items })) }
+        }
+        const rows = blockIn(await run(), "reward").content.items
+        expect(rows.map(({ type, ref }) => [type, ref?.type ?? null])).toEqual([["special", "entry"], ["document", null]])
+    })
+
     it("liga imagem ou cena só se for da campanha", async () => {
         await seed()
         const dto = await run()

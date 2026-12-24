@@ -19,6 +19,9 @@ preparação entra ali, sem copiar o estado dele para outro lugar.
 
 - `stamp` é a impressão do **trecho que originou** o recurso, não do recurso. `campaign_ready_marks` guarda a impressão aceita: a do
   clique do mestre ou a da primeira vez em que ele apareceu pronto (`auto`, que não vale como aceite).
+- A impressão de um lugar é o texto de que sai a descrição do mapa (`placeSource`, a mesma função nos dois): título, resumo, terreno dos
+  encontros, leitura e desenvolvimento.
+- O encontro de combate só fica pronto se a cena dele **e o mapa dela** ainda existem (`usableScenes`, a mesma regra que deixa iniciar).
 - "Ajustar" só avisa. **Nada é refeito sozinho**: o mestre abre e muda, ou marca **Continua valendo**.
 - Conferir devolve o `stamp` visto: se algo mudou no meio, a conferência é recusada.
 - O que só aparece em cenas já jogadas sai da conta. Sessão jogada ou em andamento é só consulta.
@@ -32,6 +35,9 @@ preparação entra ali, sem copiar o estado dele para outro lugar.
   geração do que faltar).
 - **Para onde há decisão humana** (`waiting`): a planta de cada mapa espera a aprovação antes da arte, e a arte espera a conferência.
 - O que está pronto, em revisão ou aprovado nunca é pedido de novo (`wanted`).
+- Rascunhos de mapa de rodadas anteriores ficam em `drafts`, por cena, separados dos passos: continuam conhecidos, mas **só andam** quando a
+  rodada nova inclui a cena e é Completa. Ligar à cena um mapa já salvo não gera nada e vale também no Reuso.
+- A estimativa traz `pending`, quantos recursos a rodada pediria **com ou sem custo**: é ele que libera "Preparar".
 - Custo: soma do que tem preço. O resto aparece como "sem estimativa", **nunca como zero**. Com teto, o que não tem preço conhecido fica de
   fora e diz por quê; o teto impede etapas novas, não interrompe a que começou.
 - Uma rodada por sessão (`campaign_ready_runs`), com posse e lease. `X-Operation` identifica a rodada, e cada pedido às filas usa uma

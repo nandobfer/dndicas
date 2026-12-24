@@ -28,6 +28,7 @@ export interface ReadyStep {
     /** Rascunho do Battlemaps aberto para a cena. */
     draft?: string
 }
+export type HeldDraft = Required<Pick<ReadyStep, "draft">> & Pick<ReadyStep, "phase">
 export interface ReadyRunDoc {
     /** A sessão: uma rodada por vez. */
     _id: string
@@ -43,6 +44,8 @@ export interface ReadyRunDoc {
     /** O roteiro já existe e os passos seguintes já foram listados. */
     expanded: boolean
     steps: ReadyStep[]
+    /** Rascunhos de mapa abertos por rodadas anteriores, por cena. Só ficam conhecidos: quem pede algo neles é um passo desta rodada. */
+    drafts?: Record<string, HeldDraft>
     attempts: number
     next: number
     claim?: string

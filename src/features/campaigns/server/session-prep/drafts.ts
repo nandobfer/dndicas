@@ -162,7 +162,8 @@ export function rewardDraft({ reading, book, names, sceneId }: Place, row: AiRew
         const found = identify(item.who, book, names, ["item"], item.type === "document" || item.type === "narrative" ? null : "item")
         if (!found.title || (found.ref?.type !== "entry" && !names.allowed(found.title))) return []
         out.found(found)
-        return [{ id: randomUUID() as string, name: found.title, ref: found.ref, count: item.count, type: item.type }]
+        // Só o mestre liga um documento: pelo nome, duas cartas diferentes cairiam no mesmo registro.
+        return [{ id: randomUUID() as string, name: found.title, ref: item.type === "document" ? null : found.ref, count: item.count, type: item.type }]
     })
     return out.done({ kind: "reward", title: identify(row.name, book, names, ["item"], null).title, text: out.text(row.text), items, ...(hasCoins(row.coins) ? { coins: row.coins } : {}) }, sceneId, ownBlock(book, row.is))
 }

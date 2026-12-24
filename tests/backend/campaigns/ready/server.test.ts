@@ -6,6 +6,7 @@ import type { CastDto } from "@/features/campaigns/cast/dto"
 import { initialGrid } from "@/features/campaigns/maps/schema"
 import { CampaignModel } from "@/features/campaigns/models"
 import { Versions } from "@/features/campaigns/models/battlemaps"
+import { encounters } from "@/features/campaigns/models/encounters"
 import { castMembers } from "@/features/campaigns/models/cast"
 import { JournalEntries, type JournalEntryDoc } from "@/features/campaigns/models/journal"
 import { MapAssets, Maps, MapVersions } from "@/features/campaigns/models/maps"
@@ -127,6 +128,20 @@ const finish = (stage: "plan" | "image") =>
     })
 const approve = () => revise((draft) => void (draft.accepted = structuredClone(draft.current)))
 
+/** Uma cena da mesa com mapa, e o lugar do roteiro ligado a ela quando pedido. */
+const makeScene = async (place?: string) => {
+    const entry = { campaignId: world.id, operation: op(), createdBy: U.gm }
+    const asset = await MapAssets.create({ ...entry, width: 64, height: 64, size: 1, state: "ready", storageKey: "maps/y", mimeType: "image/png" })
+    const map = await Maps.create({ ...entry, status: "active", name: "Pátio" })
+    const version = await MapVersions.create({ ...entry, command: "upload", mapId: String(map._id), version: 1, assetId: String(asset._id), grid: initialGrid, calibrated: true })
+    const id = String((await Scenes.create({ ...entry, name: "Pátio", mapId: String(map._id), mapVersionId: String(version._id), grid: initialGrid, revision: 1 }))._id)
+    if (place) {
+        const { nodes } = (await CampaignPlans.findOne({ campaignId: world.id }).lean())!
+        await CampaignPlans.updateOne({ campaignId: world.id }, { $set: { nodes: (nodes as { id: string }[]).map((node) => (node.id === place ? { ...node, sceneId: id } : node)) } })
+    }
+    return id
+}
+
 setupWorld()
 beforeAll(async () => {
     image.png = await sharp({ create: { width: 64, height: 64, channels: 3, background: "#884422" } }).png().toBuffer()
@@ -152,7 +167,7 @@ beforeEach(async () => {
         expect(id).toBeTruthy()
         return revise((draft) => Object.assign(draft, { job: op(), running: cmd, error: undefined }), operation)
     })
-    await Promise.all([readyRuns().deleteMany({}), readyMarks().deleteMany({}), castMembers().deleteMany({}), sessionPreps().deleteMany({}), sessionBlocks().deleteMany({}), structureStages().deleteMany({}), scenePreps().deleteMany({}), sceneDescriptions().deleteMany({}), plays().deleteMany({}), playNotes().deleteMany({}), Versions.deleteMany({}), AiConsumption.deleteMany({}), CampaignPlans.deleteMany({}), Npcs.deleteMany({}), Assets.deleteMany({}), Jobs.deleteMany({}), Scenes.deleteMany({}), MonsterModel.collection.deleteMany({})])
+    await Promise.all([encounters().deleteMany({}), readyRuns().deleteMany({}), readyMarks().deleteMany({}), castMembers().deleteMany({}), sessionPreps().deleteMany({}), sessionBlocks().deleteMany({}), structureStages().deleteMany({}), scenePreps().deleteMany({}), sceneDescriptions().deleteMany({}), plays().deleteMany({}), playNotes().deleteMany({}), Versions.deleteMany({}), AiConsumption.deleteMany({}), CampaignPlans.deleteMany({}), Npcs.deleteMany({}), Assets.deleteMany({}), Jobs.deleteMany({}), Scenes.deleteMany({}), MonsterModel.collection.deleteMany({})])
     await CampaignPlans.create({ campaignId: world.id, ...plan(add("A cripta", "chapter"), add("Noite 1", "session", "A cripta"), add("Portão", "scene", "Noite 1", { summary: "Um portão guardado." }), add("Fosso", "scene", "Noite 1", { summary: "Um fosso seco." })), revision: 1, editedAt: new Date(), updatedBy: U.gm })
     vi.clearAllMocks()
 })
@@ -211,7 +226,44 @@ describe("conferência", () => {
     })
 })
 
+describe("o que muda por baixo da conferência", () => {
+    it("excluir a cena de um encontro conferido o devolve para Bloqueado", async () => {
+        const block = await write(GATE, { ...(fight() as object), type: "combat" } as PrepContent)
+        await run()
+        const sceneId = await makeScene()
+        await encounters().insertOne({ _id: block, campaignId: world.id, sessionId: ONE, revision: 1, target: "moderate", terrain: "neutral", initiative: "group", sceneId, mapKey: null, units: [], party: [], areas: [], waves: [], started: null, outcome: null, runs: [], updatedAt: 1 } as never)
+        const { key, stamp } = item(await load(), "Emboscada")
+        await read(api(`${ONE}/check`, "POST", { key, stamp }))
+        expect(item(await load(), "Emboscada").state).toBe("ready")
+        await Scenes.deleteOne({ _id: sceneId })
+        expect(item(await load(), "Emboscada")).toMatchObject({ state: "blocked", detail: expect.stringContaining("não existe mais") })
+    })
+
+    it("mudar só o terreno do encontro marca o lugar para ajustar, sem pedir outra arte", async () => {
+        const block = await write(GATE, { ...(fight() as object), terrain: "Pátio aberto" } as PrepContent)
+        await makeScene(GATE)
+        expect(states(await load())).toMatchObject({ Portão: "ready", Fosso: "missing" })
+        const set = (field: string, value: string) => sessionBlocks().updateOne({ _id: block }, { $set: { [`content.${field}`]: value } })
+        // A tática não descreve o lugar.
+        await set("strategies", "Fogem cedo.")
+        expect(item(await load(), "Portão").state).toBe("ready")
+        await set("terrain", "Corredor estreito")
+        expect(item(await load(), "Portão")).toMatchObject({ state: "adjust", canPrepare: false })
+        await run("full", { scenes: [GATE] })
+        expect(maps.command).not.toHaveBeenCalled()
+        expect(maps.describe).not.toHaveBeenCalled()
+        expect(item(await load(), "Portão").state).toBe("adjust")
+    })
+})
+
 describe("preparar tudo", () => {
+    it("no Reuso, procurar um mapa conta como trabalho, mesmo sem custo", async () => {
+        await write(GATE, { ...emptyBlock("aloud"), text: "O portão range." } as PrepContent)
+        const ask = (level: string) => read(api(`${ONE}/estimate`, "POST", { level, scenes: [GATE] })) as Promise<ReadyEstimateDto>
+        expect(await ask("reuse")).toMatchObject({ pending: 1, usd: 0, partial: false, parts: [{ key: "search", count: 1, usd: 0 }] })
+        expect(await ask("narrative")).toMatchObject({ pending: 0, parts: [] })
+    })
+
     it("sem roteiro, escreve o roteiro primeiro e só depois pede as fichas e os registros", async () => {
         const estimate = (await read(api(`${ONE}/estimate`, "POST", { level: "narrative", scenes: null }))) as ReadyEstimateDto
         expect(estimate).toMatchObject({ unknownRest: true, parts: [{ key: "script" }] })
@@ -366,6 +418,38 @@ describe("mapa que falta", () => {
         expect(commands()).toEqual(["create", "plan", "image"])
         // Fosso não foi pedido e continua como estava.
         expect(item(dto, "Fosso").state).toBe("missing")
+    })
+
+    it("uma rodada narrativa não retoma o mapa pago de outra, e a completa seguinte usa o mesmo rascunho", async () => {
+        await write(MOAT, guide())
+        const operation = op()
+        await start("full", { only }, 202, operation)
+        await vi.waitFor(async () => {
+            await turn()
+            expect(commands()).toEqual(["create", "plan"])
+        }, 30000)
+        await finish("plan")
+        await settle()
+        await read(api(`${ONE}/cancel`, "POST", {}, { operation }))
+        const { id } = await latest()
+
+        await start("narrative", { scenes: [MOAT] })
+        await approve()
+        await settle()
+        await turn()
+        const dto = await load()
+        expect(steps(dto)).toEqual({ Mira: "done" })
+        expect(commands()).toEqual(["create", "plan"])
+        // O rascunho continua conhecido, à espera de uma rodada que possa gerar.
+        expect(item(dto, "Portão")).toMatchObject({ state: "blocked", draft: id, canPrepare: true })
+        // Nem o Reuso, mesmo com a cena dentro do pedido.
+        await run("reuse", { only })
+        expect(commands()).toEqual(["create", "plan"])
+
+        await start("full", { only })
+        await turn()
+        expect(commands()).toEqual(["create", "plan", "image"])
+        expect(await Versions.distinct("id")).toEqual([id])
     })
 
     it("a geração que falha não se repete sozinha, e tentar de novo retoma o mesmo rascunho", async () => {

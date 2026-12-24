@@ -72,12 +72,12 @@ export interface MissingRecord {
     name: string
     kind: "npc" | "clue" | "encounter" | "item" | "document"
 }
-/** Quem ou o que o roteiro cita e ainda não tem ficha. Criatura do catálogo não precisa de uma; o mesmo nome conta uma vez. */
+/** Quem ou o que o roteiro cita e ainda não tem ficha. Criatura do catálogo não precisa de uma; o mesmo nome conta uma vez, menos nos documentos: cada um é o seu. */
 export function missingRecords(blocks: readonly PrepBlockDto[], known: Known): MissingRecord[] {
     const out = new Map<string, MissingRecord>()
     const put = (record: MissingRecord, ref: PrepRef | null) => {
         if (!record.name.trim() || (ref && !isMissing(ref, known))) return
-        const key = `${record.kind}:${nameKey(record.name)}`
+        const key = record.kind === "document" ? `document:${record.rowId}` : `${record.kind}:${nameKey(record.name)}`
         if (!out.has(key)) out.set(key, record)
     }
     for (const { id: blockId, content } of blocks) {

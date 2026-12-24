@@ -1,6 +1,6 @@
 import mongoose from "mongoose"
 import { beforeEach, describe, expect, it, vi } from "vitest"
-import { CampaignModel } from "@/features/campaigns/models"
+import { CampaignModel, MemberModel } from "@/features/campaigns/models"
 import { JournalEntries, type JournalEntryDoc } from "@/features/campaigns/models/journal"
 import { CampaignPlans } from "@/features/campaigns/models/plan"
 import { playNotes, plays } from "@/features/campaigns/models/plays"
@@ -132,7 +132,50 @@ describe("entregar", () => {
     })
 })
 
+describe("quem saiu da campanha", () => {
+    // Sair não desativa a ficha: ela continua ativa em todos os casos.
+    const leave = () => MemberModel.updateOne({ _id: world.b }, { $set: { status: "removed" } })
+    it("some da lista e não recebe por entrega nem por transferência, mesmo só no registro", async () => {
+        await send("deliver", { shares: [share(ana, [[SWORD, 1]])] }, 0)
+        await leave()
+        expect((await list()).party.map((row) => row.name)).toEqual(["Ana"])
+        expect((await send("deliver", { shares: [share(bruno, [[GEM, 1]])] }, 1, 409)).code).toBe("CHARACTER_GONE")
+        const move = { lineId: SWORD, from: ana, to: bruno, count: 1, coins: null }
+        for (const recordOnly of [false, true]) expect((await send("transfer", { ...move, recordOnly }, 1, 409)).code).toBe("CHARACTER_GONE")
+        expect((await sheet(bruno)).items).toHaveLength(0)
+        expect((await sheet(ana)).items).toHaveLength(1)
+    })
+    it("o que ele já tinha ainda pode ser passado a outro", async () => {
+        await send("deliver", { shares: [share(bruno, [[SWORD, 1]])] }, 0)
+        await leave()
+        const moved = await send("transfer", { lineId: SWORD, from: bruno, to: ana, count: 1, coins: null }, 1)
+        expect(holders(moved, SWORD)).toEqual([["Ana", 1, null]])
+        expect((await sheet(bruno)).items).toHaveLength(0)
+    })
+})
+
 describe("transferir e desfazer", () => {
+    it("mudar o tipo depois de entregar abre outra linha, e desfazer ainda tira o item da ficha", async () => {
+        const first = await send("deliver", { shares: [share(ana, [[SWORD, 1]])] }, 0)
+        await edit({ "content.items.1.type": "narrative" })
+        const promised = (await list()).rewards[0]!.lines.find((row) => row.name === "Espada do duque" && row.type === "narrative")!
+        expect(promised.id).not.toBe(SWORD)
+        expect(promised.holders).toEqual([])
+        const second = await send("deliver", { shares: [share(bruno, [[promised.id, 1]])] }, 1)
+        expect(holders(second, SWORD)).toEqual([["Ana", 1, null]])
+        expect(holders(second, promised.id)).toEqual([["Bruno", 1, null]])
+        expect((await sheet(bruno)).items).toHaveLength(0)
+        const undone = await send(`undo/${first.moves[0]!.id}`, {}, 2)
+        expect((await sheet(ana)).items).toHaveLength(0)
+        expect(holders(undone, promised.id)).toEqual([["Bruno", 1, null]])
+        // De volta a item, é a mesma linha de antes: há uma espada só.
+        await edit({ "content.items.1.type": "special" })
+        expect(line(await list(), SWORD).remaining.count).toBe(1)
+        await send("deliver", { shares: [share(ana, [[SWORD, 1]])] }, 3)
+        expect((await send("deliver", { shares: [share(bruno, [[SWORD, 1]])] }, 4, 409)).code).toBe("REWARD_TAKEN")
+        expect((await sheet(ana)).items).toHaveLength(1)
+    })
+
     it("leva a mesma linha da ficha, e desfazer volta uma passagem por vez", async () => {
         const first = await send("deliver", { shares: [share(ana, [[SWORD, 1]], gp(6))] }, 0)
         await Characters.updateOne({ _id: ana, "items.name": "<p>Espada do duque</p>" }, { $set: { "items.$.notes": "Gravada" } })
@@ -183,6 +226,17 @@ describe("histórico", () => {
         expect((await playNotes().findOne({ _id: note!._id }))!.removedAt).toEqual(expect.any(Number))
     })
 
+    it("o prêmio de outra sessão não entra no Registro da partida em andamento", async () => {
+        const other = P("Outra noite")
+        await CampaignPlans.updateOne({ campaignId: world.id }, { $set: { nodes: plan(add("A cripta", "chapter"), add("Descida", "session", "A cripta"), add("Altar", "scene", "Descida"), add("Outra noite", "session", "A cripta")).nodes } })
+        await read(playApi("", "POST", { sessionId: other }), 201)
+        await send("deliver", { shares: [share(ana, [[SWORD, 1]])] }, 0)
+        const moved = await send("transfer", { lineId: SWORD, from: ana, to: bruno, count: 1, coins: null }, 1)
+        expect(moved.playing).toBe(false)
+        expect(moved.moves).toHaveLength(2)
+        expect(await playNotes().countDocuments({})).toBe(0)
+    })
+
     it("sem partida, vale e não cria fato", async () => {
         await send("deliver", { shares: [share(ana, [[SWORD, 1]])] }, 0)
         expect(await playNotes().countDocuments({})).toBe(0)
@@ -199,6 +253,24 @@ describe("histórico", () => {
         expect((await entry())!.visibility.mode).toBe("master")
         await send(`undo/${done.moves[0]!.id}`, {}, 1)
         expect((await entry())!.draft.details?.holder ?? null).toBeNull()
+    })
+
+    it("trocar o registro ligado não deixa o antigo dizendo que ainda está com alguém", async () => {
+        const hero = await addEntry({ kind: "character", title: "Ana, a ladina" })
+        await read(link("character", ana, { id: hero.id, revision: hero.revision }), 201)
+        const [old, other] = [await addEntry({ kind: "item", title: "Gema vermelha" }), await addEntry({ kind: "item", title: "Gema azul" })]
+        const holder = async (id: string) => (await JournalEntries.findById(id).lean<JournalEntryDoc>())!.draft.details?.holder ?? null
+        await edit({ "content.items.0.ref": { type: "entry", id: old.id } })
+        const first = await send("deliver", { shares: [share(ana, [[GEM, 1]])] }, 0)
+        await edit({ "content.items.0.ref": { type: "entry", id: other.id } })
+        const second = await send("deliver", { shares: [share(ana, [[GEM, 1]])] }, 1)
+        expect([await holder(old.id), await holder(other.id)]).toEqual([hero.id, null])
+        await send(`undo/${second.moves[0]!.id}`, {}, 2)
+        await send(`undo/${first.moves[0]!.id}`, {}, 3)
+        expect([await holder(old.id), await holder(other.id)]).toEqual([null, null])
+        // Sem ninguém com ela, vale o registro novo.
+        await send("deliver", { shares: [share(ana, [[GEM, 1]])] }, 4)
+        expect([await holder(old.id), await holder(other.id)]).toEqual([null, hero.id])
     })
 
     it("o prêmio entregue continua à vista quando sai do roteiro", async () => {

@@ -43,6 +43,16 @@ export function linesOf(content: PrepContentOf<"reward">): PlannedLine[] {
     return hasCoins(content.coins) ? [...items, { id: COINS_LINE, name: "Moedas", type: "treasure", ref: null, count: 0, coins: content.coins }] : items
 }
 
+const nature = (type: RewardType) => (type === "narrative" ? "narrative" : "item")
+/**
+ * Onde a posse de uma linha fica guardada. O que já foi entregue como item de ficha continua assim: se o mestre a muda para prêmio
+ * narrativo (ou o contrário), o que ela promete agora é outra linha, e a antiga ainda pode ser transferida ou desfeita.
+ */
+export function lineKey(moved: Readonly<Record<string, { type: RewardType }>>, { id, type }: Pick<PlannedLine, "id" | "type">): string {
+    const known = moved[id]
+    return known && nature(known.type) !== nature(type) ? `${id}:${nature(type)}` : id
+}
+
 const sum = (rows: readonly Amount[]): Amount => rows.reduce<Amount>((total, row) => ({ count: total.count + row.count, coins: row.coins ? addCoins(total.coins ?? noCoins(), row.coins) : total.coins }), { count: 0, coins: null })
 export const given = (holdings: readonly Holding[]) => sum(holdings)
 /** O que falta entregar. Se o roteiro diminuiu depois da entrega, não falta nada (e nada é tomado de volta). */

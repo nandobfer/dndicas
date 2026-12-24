@@ -16,6 +16,10 @@ O mestre planeja prêmios e documentos no [roteiro](campaign-sessions.md) e os e
   não é entregue: é revelado.
 - Com partida aberta, vale a versão do roteiro que ela usa. Linha que saiu do roteiro depois de entregue continua na tela, sem total.
 - `narrative` fica registrada por pessoa e não muda a ficha.
+- Mudar de item para `narrative` (ou o contrário) uma linha já entregue abre **outra** linha (`lineKey`, `<id>:<natureza>`). A antiga guarda
+  tipo e posse, e ainda pode ser transferida ou desfeita na ficha. Enquanto alguém tem o prêmio, o registro do diário ligado a ele não muda.
+- Cada linha `document` tem o **seu** documento, criado e ligado pelo id da linha. Nome igual nunca aproveita outro: só a escolha do mestre
+  no roteiro liga um que já existe.
 
 ## Entregar, transferir e desfazer (`server/rewards/commands.ts`)
 
@@ -26,15 +30,19 @@ O mestre planeja prêmios e documentos no [roteiro](campaign-sessions.md) e os e
   outra de mesmo nome.
 - **A ficha é do jogador.** Se ele gastou as moedas ou apagou o item, o servidor responde `SHEET_SHORT` e não altera nada. A tela oferece
   **Corrigir só o registro** (`recordOnly`), que muda a posse e deixa as fichas como estão. Nunca crie saldo nem deixe moeda negativa.
+- Só recebe quem tem **vínculo ativo** (`receiversOf`, na transação, e a mesma regra na lista `party`). Sair da campanha não desativa a
+  ficha, então a ficha ativa não basta. O que a pessoa já tinha ainda pode ser passado a outra ou desfeito.
 - Moedas não são trocadas entre si. A divisão igual mostra a sobra antes de confirmar, e ela continua por entregar.
 - Item ligado a um registro do diário atualiza o "Com quem está" dele (`followHolder`), sem mudar quem lê a entrada. Com mais de um dono,
   o campo fica vazio. Desfazer tudo devolve o que o mestre tinha posto, ou o que ele pôs depois.
-- Com partida aberta, a entrega cria um fato no Registro dela. Desfazer o retira e, se a revisão já o leu, a análise volta à fila.
+- Com a partida **desta sessão** aberta, a entrega cria um fato no Registro dela; prêmio de outra sessão não entra. Desfazer o retira e, se a revisão já o leu, a análise volta à fila.
 
 ## Revelar e recolher (`server/journal/reveal.ts`)
 
 - Os dois passam por `nextPublication`, como qualquer salvamento do diário. **Não crie outro caminho para o texto chegar ao jogador.**
 - Revelar só **soma** leitores; recolher só tira e pede confirmação. Recolher não libera texto que ainda esperava.
+- `readers` diz quem consegue abrir **agora**: há texto publicado, vínculo ativo, conta ativa e permissão para jogar. A confirmação de
+  recolher conta por ele quem perde e quem mantém o acesso. "Quem vê" (`visibility`) é outra coisa: só diz a quem foi liberado.
 - `GET …/reveal` monta a cópia com a mesma rotina, sem gravar: o que o mestre confere é o que eles recebem. Imagem "Só mestre" bloqueia,
   e `blocked` diz por quê.
 - Recolher tira texto e arquivos, e a janela aberta do jogador se fecha. O que já foi lido ou baixado não volta, e a tela diz isso. A mesma

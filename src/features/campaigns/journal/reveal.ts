@@ -17,6 +17,8 @@ export interface RevealDto {
     title: string
     revision: number
     visibility: { mode: JournalVisibilityMode; memberIds: string[] }
+    /** Jogadores que conseguem abrir o documento agora: já publicado para eles, com vínculo, conta ativa e permissão para jogar. */
+    readers: string[]
     /** Há texto salvo que os jogadores ainda não leem: revelar também o libera. */
     pending: boolean
     /** O que passam a ler, do jeito que vão receber. Nulo quando algo impede, e `blocked` diz o quê. */

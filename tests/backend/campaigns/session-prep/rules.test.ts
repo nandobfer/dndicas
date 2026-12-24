@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest"
-import { deepened, matchBlocks, mergeBlocks, sameContent } from "@/features/campaigns/session-prep/merge"
+import { deepened, keepRows, matchBlocks, mergeBlocks, sameContent } from "@/features/campaigns/session-prep/merge"
 import type { PrepContent } from "@/features/campaigns/session-prep/schema"
 import { spotlightOf } from "@/features/campaigns/session-prep/spotlight"
 import { timingOf, timingWarning } from "@/features/campaigns/session-prep/timing"
@@ -64,6 +64,15 @@ describe("preparar de novo", () => {
 
     it("aprofundar mantém o texto que já existia", () => {
         expect(deepened(text("development", "A ponte range."), text("development", "Há um corpo embaixo."), 6000)).toMatchObject({ text: "A ponte range.\n\nHá um corpo embaixo." })
+    })
+})
+
+describe("documentos no trecho refeito pela IA", () => {
+    const row = (id: string, ref: string | null) => ({ id, name: "Ordens", ref: ref ? { type: "entry" as const, id: ref } : null, count: 1, type: "document" as const })
+    const chest = (...items: ReturnType<typeof row>[]) => ({ ...emptyBlock("reward", "Malote"), items }) as Extract<PrepContent, { kind: "reward" }>
+    it("a linha mantida continua com o seu documento, e entre homônimos ele não é adivinhado", () => {
+        expect(keepRows(chest(row("a", "e1")), chest(row("x", null))).items).toMatchObject([{ id: "a", ref: { id: "e1" } }])
+        expect(keepRows(chest(row("a", "e1"), row("b", "e2")), chest(row("x", null))).items[0]!.ref).toBeNull()
     })
 })
 

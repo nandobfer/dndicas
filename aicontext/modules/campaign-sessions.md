@@ -81,7 +81,8 @@ dos [capítulos](campaign-chapters.md) (DND-129).
   DND-130 não têm, e nelas valem as do plano atual. O trecho cuja sessão não existe nem foi unida naquela versão sai do
   roteiro e fica guardado na sessão dele, para quando ela voltar.
 - Uma nova divisão do capítulo **não aplica** se tirar do plano uma sessão com roteiro: `chapters/preview.ts` diz qual é.
-- `records.ts` cria no diário, como "Só mestre", o que só existe no roteiro. Quem já tem registro de mesmo nome é ligado em vez de repetido.
+- `records.ts` cria no diário, como "Só mestre", o que só existe no roteiro. Quem já tem registro de mesmo nome é ligado em vez de repetido,
+  menos nos documentos: cada linha ganha o seu ([recompensas e documentos](campaign-rewards.md)).
 
 ## API (`/api/campaigns/[id]/session-prep/[[...path]]` → `server/session-prep/route.ts`)
 

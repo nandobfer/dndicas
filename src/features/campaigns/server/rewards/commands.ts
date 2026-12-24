@@ -4,7 +4,7 @@ import { DomainError } from "@/lib/api/route"
 import { JournalEntries } from "../../models/journal"
 import { rewardMoves, rewards, type RewardChange, type RewardDoc, type RewardLine, type RewardMoveDoc } from "../../models/rewards"
 import { COINS_LINE } from "../../rewards/constants"
-import { fits, give, hasCoins, isEmpty, linesOf, listNames, remainingOf, take, type Amount } from "../../rewards/rules"
+import { fits, give, hasCoins, isEmpty, lineKey, linesOf, listNames, remainingOf, take, type Amount } from "../../rewards/rules"
 import type { DeliverInput, TransferInput } from "../../rewards/schema"
 import type { PrepRef } from "../../session-prep/schema"
 import { queuePlayAnalysis } from "../analysis/worker"
@@ -22,7 +22,7 @@ import { logger } from "@/lib/logger"
 import { followHolder, openPlay, recordFact, withdrawFact } from "./history"
 import { auditReward, notifyReceived, notifyRewards } from "./realtime"
 import { rewardBlocks } from "./script"
-import { addItem, addSheetCoins, itemFields, loadSheets, sheetName, takeFromSheet, type Sheet } from "./sheet"
+import { addItem, addSheetCoins, itemFields, loadSheets, receiversOf, sheetName, takeFromSheet, type Sheet } from "./sheet"
 
 /**
  * Entregar, transferir e desfazer (DND-138). Ficha, posse, registro no diário, fato da partida e lançamento são gravados juntos ou não
@@ -71,7 +71,9 @@ async function run(master: Master, operation: string, fn: (viewer: JournalViewer
             saved.push({ id: String(sheet._id), memberId: sheet.memberId, revision: sheet.revision })
         }
         const undone = move.undoes ? await rewardMoves().findOne({ _id: move.undoes, campaignId }, { session }) : null
-        const note = move.undoes ? null : await recordFact(await openPlay(campaignId, session), doc.title, move.changes, session)
+        // Um prêmio de outra sessão não entra no Registro da partida em andamento.
+        const play = move.undoes ? null : await openPlay(campaignId, session)
+        const note = await recordFact(play?.sessionId === doc.sessionId ? play : null, doc.title, move.changes, session)
         const reread = await withdrawFact(campaignId, undone?.note ?? null, session)
         const _id = randomUUID()
         await rewardMoves().insertOne({ _id, campaignId, operation, blockId: doc._id, sessionId: doc.sessionId, title: doc.title, ...move, note, by: viewer.userId, at: Date.now() }, { session })
@@ -123,7 +125,7 @@ export const deliver = (master: Master, blockId: string, revision: number, opera
         const { campaignId } = viewer
         const block = await plannedBlock(campaignId, input.sessionId, blockId, session)
         const doc = (await rewards().findOne({ _id: blockId, campaignId }, { session })) ?? fresh(campaignId, input.sessionId, blockId)
-        const planned = linesOf(block.content)
+        const planned = linesOf(block.content).map((line) => ({ ...line, id: lineKey(doc.lines, line) }))
         const wanted = input.shares.flatMap(({ characterId, items, coins }) => [
             ...items.map(({ id, count }) => ({ characterId, id, amount: { count, coins: null } as Amount })),
             ...(hasCoins(coins) ? [{ characterId, id: COINS_LINE, amount: { count: 0, coins } as Amount }] : []),
@@ -149,6 +151,7 @@ export const deliver = (master: Master, blockId: string, revision: number, opera
         }
         if (doc.revision !== revision) throw conflict()
         const sheets = await loadSheets(campaignId, wanted.map((row) => row.characterId), session)
+        const receivers = await receiversOf(campaignId, sheets, session)
         const changes: RewardChange[] = []
         doc.title = block.content.title
         doc.sceneId = block.sceneId
@@ -157,10 +160,13 @@ export const deliver = (master: Master, blockId: string, revision: number, opera
             const custom = input.names[line.id]
             const name = custom ?? line.name
             const kept = (doc.lines[line.id] ??= { name: line.name, type: line.type, ref: line.ref, holdings: [] })
-            Object.assign(kept, { name: line.name, type: line.type, ref: line.ref })
+            // Enquanto alguém o tem, o prêmio segue ligado ao registro com que foi entregue: é nele que "Com quem está" se desfaz.
+            const linked = kept.holdings.length ? kept.ref : null
+            if (!linked && kept.ref?.id !== line.ref?.id) kept.holder = undefined
+            Object.assign(kept, { name: line.name, type: line.type, ref: linked ?? line.ref })
             const fields = line.coins || line.type === "narrative" ? null : await itemFields(name, custom && custom !== line.name ? null : await catalogOf(campaignId, line.ref, session), session)
             for (const { characterId, amount: asked } of wanted.filter((row) => row.id === line.id)) {
-                const sheet = sheets.get(characterId)
+                const sheet = receivers.get(characterId)
                 if (!sheet) throw absent()
                 const amount = line.type === "narrative" ? { count: 1, coins: null } : asked
                 let rowId: string | null = null
@@ -182,7 +188,7 @@ async function loadReward(campaignId: string, blockId: string, revision: number,
 }
 
 /** Leva uma quantia de uma pessoa para outra (ou de volta ao baú, com `to` nulo), na ficha e na posse. */
-function carry(line: RewardLine, lineId: string, amount: Amount, from: { characterId: string; name: string }, to: { characterId: string; name: string } | null, sheets: Map<string, Sheet>, recordOnly: boolean): RewardChange {
+function carry(line: RewardLine, lineId: string, amount: Amount, from: { characterId: string; name: string }, to: { characterId: string; name: string } | null, { sheets, receivers }: { sheets: Map<string, Sheet>; receivers: Map<string, Sheet> }, recordOnly: boolean): RewardChange {
     const left = take(line.holdings, from.characterId, amount)
     if (!left) throw taken(line.name, line.holdings)
     const had = line.holdings.find((row) => row.characterId === from.characterId)!
@@ -192,7 +198,7 @@ function carry(line: RewardLine, lineId: string, amount: Amount, from: { charact
         const giver = sheets.get(from.characterId)
         const out = giver && takeFromSheet(giver, had.rowId, amount)
         if (!out) throw spent(from.name, line.name)
-        const receiver = to && sheets.get(to.characterId)
+        const receiver = to && receivers.get(to.characterId)
         if (to && !receiver) throw absent()
         if (receiver && amount.coins) addSheetCoins(receiver, amount.coins)
         else if (receiver) rowId = addItem(receiver, line.holdings.find((row) => row.characterId === to!.characterId)?.rowId ?? null, out.fields, amount.count)
@@ -209,11 +215,12 @@ export const transfer = (master: Master, blockId: string, revision: number, oper
         const amount: Amount = input.lineId === COINS_LINE ? { count: 0, coins: input.coins } : { count: input.count ?? 0, coins: null }
         if (isEmpty(amount)) throw new DomainError(400, "Diga quanto vai mudar de mãos.", "REWARD_EMPTY")
         const sheets = await loadSheets(viewer.campaignId, [input.from, input.to], session)
-        const receiver = sheets.get(input.to)
+        const receivers = await receiversOf(viewer.campaignId, sheets, session)
+        const receiver = receivers.get(input.to)
         if (!receiver) throw absent()
         const held = line.holdings.find((row) => row.characterId === input.from)
         if (!held) throw taken(line.name, line.holdings)
-        const change = carry(line, input.lineId, amount, { characterId: held.characterId, name: held.name }, { characterId: input.to, name: sheetName(receiver) }, sheets, input.recordOnly)
+        const change = carry(line, input.lineId, amount, { characterId: held.characterId, name: held.name }, { characterId: input.to, name: sheetName(receiver) }, { sheets, receivers }, input.recordOnly)
         return { viewer, session, doc, sheets, move: { kind: "transfer", changes: [change], recordOnly: input.recordOnly } }
     })
 
@@ -225,13 +232,14 @@ export const undo = (master: Master, blockId: string, moveId: string, revision: 
         if (move.undoneBy) throw new DomainError(409, "Isto já foi desfeito.", "REWARD_UNDONE")
         const ids = move.changes.flatMap((change) => [change.from?.characterId ?? [], change.to?.characterId ?? []].flat())
         const sheets = await loadSheets(viewer.campaignId, ids, session)
+        const receivers = await receiversOf(viewer.campaignId, sheets, session)
         const changes = move.changes.map((change) => {
             const line = doc.lines[change.lineId]!
             const back = { count: change.count, coins: change.coins }
             // Já mudou de mãos: desfaz-se a última passagem primeiro.
             if (!take(line.holdings, change.to!.characterId, back)) throw new DomainError(409, `${change.to!.name} não está mais com “${line.name}”. Desfaça primeiro o que veio depois.`, "REWARD_MOVED")
             // Quem só teve o registro corrigido não recebeu nada na ficha.
-            return carry(line, change.lineId, back, change.to!, change.from, sheets, recordOnly || move.recordOnly)
+            return carry(line, change.lineId, back, change.to!, change.from, { sheets, receivers }, recordOnly || move.recordOnly)
         })
         return { viewer, session, doc, sheets, move: { kind: "undo", changes, recordOnly: recordOnly || move.recordOnly, undoes: moveId } }
     })
@@ -243,7 +251,7 @@ export async function planRecipients(master: Master, blockId: string, revision: 
         const block = await plannedBlock(campaignId, sessionId, blockId, session)
         const doc = (await rewards().findOne({ _id: blockId, campaignId }, { session })) ?? fresh(campaignId, sessionId, blockId)
         if (doc.revision !== revision) throw conflict()
-        const known = await loadSheets(campaignId, characterIds, session)
+        const known = await receiversOf(campaignId, await loadSheets(campaignId, characterIds, session), session)
         await store({ ...doc, sessionId, sceneId: block.sceneId, title: block.content.title, recipients: characterIds.filter((id) => known.has(id)) }, session)
         return viewer
     }).catch((error: { code?: number }) => {

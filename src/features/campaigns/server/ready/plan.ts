@@ -8,7 +8,7 @@ import type { PrepStartInput } from "../../session-prep/schema"
 import { planOf } from "../cast/commands"
 import type { Master } from "../materials/access"
 import { houseRulesOf } from "../plan/house-rules"
-import type { ReadyState } from "./sources"
+import { draftsOf, type ReadyState } from "./sources"
 
 /** O que "Preparar tudo" pediria a cada fila (DND-138). Só escolhe: quem prepara é a fila de cada recurso. */
 
@@ -22,7 +22,7 @@ export interface Scope {
     scenes: readonly string[] | null
     only?: readonly string[]
 }
-export async function selectSteps({ campaignId }: Master, sessionId: string, { items, sources }: Pick<ReadyState, "items" | "sources">, scope: Scope) {
+export async function selectSteps({ campaignId }: Master, sessionId: string, { items, sources, run }: Pick<ReadyState, "items" | "sources" | "run">, scope: Scope) {
     const images = LEVEL_IMAGES[scope.level]
     const found = wanted(items, scope)
     const byId = new Map(sources.cast.members.map((member) => [`cast:${member.id}`, member]))
@@ -34,7 +34,20 @@ export async function selectSteps({ campaignId }: Master, sessionId: string, { i
         return planOf(doc, images) ? [{ ...step(item), ...(uncertain(doc) && !scope.only ? { state: "skipped" as const, note: "A imagem pode ter sido cobrada. Tente de novo neste participante se quiser gerar outra." } : {}) }] : []
     })
     const of = (kind: string) => found.filter((item) => item.kind === kind).map(step)
-    return { script: found.some((item) => item.key === SCRIPT_KEY) ? step({ key: SCRIPT_KEY, name: "Roteiro da sessão" }) : null, cast, places: of("place"), documents: of("document"), images }
+    // O rascunho de uma rodada anterior só volta a andar se esta inclui a cena e pode gerar. Ligar um mapa já salvo não gera nada.
+    const drafts = draftsOf(run)
+    const held = (item: { target: string | null }) => {
+        const phase = sources.drafts.get(item.target ?? "")?.phase
+        return phase && (scope.level === "full" || phase === "saved") ? drafts.get(item.target!) : undefined
+    }
+    const places = found.filter((item) => item.kind === "place").map((item) => ({ ...step(item), ...held(item) }))
+    // À espera do mestre ou em geração: nada a pedir agora, só continuar acompanhando.
+    const waiting = items.flatMap((item): ReadyStep[] => {
+        const open = item.kind === "place" && !item.canPrepare && !["ready", "adjust"].includes(item.state)
+        const draft = open && scope.level === "full" && inScenes(item, scope.scenes) && (!scope.only || scope.only.includes(item.key)) && held(item)
+        return draft ? [{ ...step(item), state: "waiting", ...draft }] : []
+    })
+    return { script: found.some((item) => item.key === SCRIPT_KEY) ? step({ key: SCRIPT_KEY, name: "Roteiro da sessão" }) : null, cast, places, waiting, documents: of("document"), images }
 }
 
 /** O pedido do roteiro com o que o mestre já tinha escolhido para esta sessão. */

@@ -51,10 +51,14 @@ export interface DescriptionInput {
     scene: string
     context: string
 }
-async function sceneText(campaignId: string, { node, sessionId }: PlaceNode): Promise<string> {
-    const blocks = (await loadPrepBlocks(campaignId, sessionId, [node.id])).filter((block) => block.sceneId === node.id && !block.removed)
-    const details = blocks.flatMap(({ content }) => (line(placeText(content)) ? [`- ${line(placeText(content))}`] : []))
+/** De onde sai o mapa de uma cena. A conferência da sessão (DND-138) usa a mesma fonte para saber se o lugar mudou. */
+export function placeSource(node: Pick<PlaceNode["node"], "title" | "summary">, contents: readonly PrepContent[]): string {
+    const details = contents.flatMap((content) => (line(placeText(content)) ? [`- ${line(placeText(content))}`] : []))
     return rows([`Título: ${line(node.title)}`, node.summary && `Resumo: ${line(node.summary)}`, details.length > 0 && `Detalhes:\n${fitRows(details, SIZE.details)}`])
+}
+async function sceneText(campaignId: string, { node, sessionId }: PlaceNode): Promise<string> {
+    const blocks = await loadPrepBlocks(campaignId, sessionId, [node.id])
+    return placeSource(node, blocks.flatMap((block) => (block.sceneId === node.id && !block.removed ? [block.content] : [])))
 }
 const stampOf = (scene: string) => sha256(scene)
 

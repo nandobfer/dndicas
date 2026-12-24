@@ -4,11 +4,13 @@ import type { Draft } from "../../battlemaps/schema"
 import { Versions } from "../../models/battlemaps"
 import { encounters } from "../../models/encounters"
 import { JournalEntries, type JournalEntryDoc } from "../../models/journal"
-import { readyMarks, readyRuns, type ReadyRunDoc } from "../../models/ready"
+import { readyMarks, readyRuns, type HeldDraft, type ReadyRunDoc } from "../../models/ready"
 import { readyItems, type DocumentState, type DraftState, type Mark, type ReadySources } from "../../ready/rules"
 import type { SessionPrepDto } from "../../session-prep/dto"
 import { readCast } from "../cast/queries"
+import { usableScenes } from "../encounters/load"
 import type { Master } from "../materials/access"
+import { placeSource } from "../scene-prep/describe"
 import { readPlaces } from "../scene-prep/queries"
 import { readPrep } from "../session-prep/queries"
 
@@ -35,10 +37,11 @@ export function draftState(draft: Draft): DraftState {
 export async function readDraft({ campaignId, userId }: Master, id: string): Promise<Draft | null> {
     return (await Versions.findOne({ campaignId, owner: userId, id }).sort({ revision: -1 }).lean<{ data: Draft } | null>())?.data ?? null
 }
+/** O rascunho de mapa de cada cena: o de rodadas anteriores e, por cima, o desta. */
+export const draftsOf = (run: Pick<ReadyRunDoc, "drafts" | "steps"> | null) =>
+    new Map<string, HeldDraft>([...Object.entries(run?.drafts ?? {}), ...(run?.steps ?? []).flatMap(({ key, draft, phase }) => (draft ? [[key.slice("place:".length), { draft, phase }] as const] : []))])
 async function draftStates(master: Master, run: ReadyRunDoc | null): Promise<Map<string, DraftState>> {
-    const rows = await Promise.all(
-        (run?.steps ?? []).flatMap((step) => (step.draft ? [readDraft(master, step.draft).then((draft) => (draft ? ([step.key.slice("place:".length), draftState(draft)] as const) : null))] : [])),
-    )
+    const rows = await Promise.all([...draftsOf(run)].map(([sceneId, held]) => readDraft(master, held.draft).then((draft) => (draft ? ([sceneId, draftState(draft)] as const) : null))))
     return new Map(rows.flatMap((row) => (row ? [row] : [])))
 }
 
@@ -54,7 +57,10 @@ export async function loadReady(master: Master, sessionId: string) {
         documentStates(campaignId, prep),
         draftStates(master, run),
     ])
-    const sources: ReadySources = { prep, cast, places, documents, drafts, hash, encounters: new Map(plans.map((doc) => [doc._id, doc])) }
+    const planned = new Map(plans.map((doc) => [doc._id, doc]))
+    const scenes = await usableScenes(campaignId, [...plans, ...places.places].flatMap((row) => row.sceneId ?? []))
+    const grounds = new Map(places.places.map((place) => [place.id, placeSource(place, prep.blocks.flatMap((block) => (block.sceneId === place.id ? [block.content] : [])))]))
+    const sources: ReadySources = { prep, cast, places, scenes, grounds, documents, drafts, hash, encounters: planned }
     const known = new Map<string, Mark>(marks.map((doc) => [doc.key, doc]))
     return { sources, run, marks: known, items: readyItems(sources, known) }
 }

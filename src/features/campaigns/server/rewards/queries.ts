@@ -1,27 +1,27 @@
-import { MemberModel } from "../../models"
 import { Characters } from "../../models/preparation"
 import { rewardMoves, rewards, type RewardDoc, type RewardMoveDoc } from "../../models/rewards"
 import { REWARD_LIMITS as L } from "../../rewards/constants"
 import type { RewardDto, RewardLineDto, RewardMoveDto, RewardsDto } from "../../rewards/dto"
-import { linesOf, remainingOf } from "../../rewards/rules"
+import { lineKey, linesOf, remainingOf } from "../../rewards/rules"
 import { userLabels } from "../dto"
 import type { Master } from "../materials/access"
 import { sessionMissing } from "../session-prep/access"
 import { openPlay } from "./history"
 import { rewardBlocks, type RewardBlock } from "./script"
+import { joinedMembers } from "./sheet"
 
 /** Leitura das recompensas de uma sessão (DND-138): o prometido vem do roteiro, e a posse, dos lançamentos. */
 
 export async function partyOf(campaignId: string): Promise<RewardsDto["party"]> {
     const rows = await Characters.find({ campaignId, active: true }).select("memberId sheet.name").sort({ createdAt: 1, _id: 1 }).lean()
-    const members = await MemberModel.find({ campaignId, status: "joined", _id: { $in: rows.map((row) => row.memberId) } }).select("userId").lean()
+    const members = await joinedMembers(campaignId, rows.map((row) => row.memberId))
     const labels = await userLabels(members.map((row) => row.userId))
     const player = new Map(members.map((row) => [String(row._id), labels.get(row.userId)?.name ?? "Usuário"]))
-    return rows.map((row) => ({ id: String(row._id), name: String((row.sheet as { name?: string } | undefined)?.name ?? "").trim() || "Personagem sem nome", player: player.get(row.memberId) ?? "" }))
+    return rows.flatMap((row) => (player.has(row.memberId) ? [{ id: String(row._id), name: String((row.sheet as { name?: string } | undefined)?.name ?? "").trim() || "Personagem sem nome", player: player.get(row.memberId)! }] : []))
 }
 
 function rewardDto(blockId: string, block: RewardBlock | undefined, doc: RewardDoc | undefined): RewardDto {
-    const planned = block ? linesOf(block.content) : []
+    const planned = block ? linesOf(block.content).map((line) => ({ ...line, id: lineKey(doc?.lines ?? {}, line) })) : []
     const lines = planned.map(({ id, name, type, ref, count, coins }): RewardLineDto => {
         const holdings = doc?.lines[id]?.holdings ?? []
         return { id, name, type, ref, total: { count, coins }, remaining: remainingOf({ count, coins }, holdings), holders: holdings.map(holder) }

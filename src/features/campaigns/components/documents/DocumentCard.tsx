@@ -11,7 +11,7 @@ import { listNames } from "../../rewards/rules"
 import type { Campaign } from "../../types"
 import { useEntityDetails } from "../journal/entity/entity-context"
 import { WindowSkeleton } from "../window"
-import { readersOf, RevealDialog, WithdrawDialog } from "./RevealDialog"
+import { playersOf, readersOf, RevealDialog, WithdrawDialog } from "./RevealDialog"
 
 /** Um documento da sessão no Escudo: quem lê agora e o que fazer com ele. */
 export function DocumentCard({ campaign, entryId, name, editable, paused }: { campaign: Campaign; entryId: string; name: string; editable: boolean; /** Sem a mesa, não há tela para abrir. */ paused: boolean }) {
@@ -26,9 +26,10 @@ export function DocumentCard({ campaign, entryId, name, editable, paused }: { ca
         if (!dto) return query.isError ? <ErrorState size="sm" title={apiErrorMessage(query.error, "Não foi possível abrir o documento.")} onRetry={() => void query.refetch()} /> : <WindowSkeleton rows={1} className="h-10" label="Carregando o documento" />
         const { mode } = dto.visibility
         const readers = readersOf(campaign, dto)
+        const everyone = mode === "party" && readers.length === playersOf(campaign).length
         return (
             <>
-                <p className="text-xs text-white/70">{mode === "party" ? "Todos leem." : readers.length ? `${listNames(readers.map((player) => player.name))} ${readers.length === 1 ? "lê" : "leem"}.` : "Só você vê."}</p>
+                <p className="text-xs text-white/70">{everyone ? "Todos leem." : readers.length ? `${listNames(readers.map((player) => player.name))} ${readers.length === 1 ? "lê" : "leem"}.` : mode === "master" ? "Só você vê." : "Liberado, mas ninguém consegue ler agora."}</p>
                 {dto.blocked && <p className="text-xs text-red-300">{dto.blocked}</p>}
                 {dto.pending && mode !== "master" && <p className="text-xs text-amber-200">Há texto salvo que os jogadores ainda não leem.</p>}
                 {editable && (

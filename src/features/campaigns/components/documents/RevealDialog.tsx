@@ -17,7 +17,11 @@ import { recipientsOf, RecipientsField, type Audience } from "./RecipientsField"
 
 type Actions = ReturnType<typeof useDocumentActions>
 export const playersOf = (campaign: Campaign) => campaign.members.filter((member) => member.role === "player")
-export const readersOf = (campaign: Campaign, { visibility: { mode, memberIds } }: RevealDto) => playersOf(campaign).filter((player) => mode === "party" || (mode === "members" && memberIds.includes(player.id)))
+/** Quem consegue abrir agora, pelo servidor. */
+export const readersOf = (campaign: Campaign, { readers }: RevealDto) => playersOf(campaign).filter((player) => readers.includes(player.id))
+/** A quem o mestre liberou, mesmo que a pessoa esteja sem acesso ao jogo agora: ela voltaria a ler. */
+const allowedOf = (campaign: Campaign, { visibility: { mode, memberIds } }: RevealDto) => playersOf(campaign).filter((player) => mode === "party" || (mode === "members" && memberIds.includes(player.id)))
+const people = (count: number, one: string, many: string) => `${count} ${count === 1 ? one : many}`
 
 /** O texto como cada lado o lê, sem as ações do diário. */
 function Side({ title, campaign, entry }: { title: string; campaign: Campaign; entry: JournalEntryDto | undefined }) {
@@ -100,9 +104,11 @@ export function RevealDialog({ campaign, dto, actions, onEdit, onClose }: { camp
 
 /** Tira o acesso. O que alguém já leu, copiou ou baixou não volta, e a janela diz isso. */
 export function WithdrawDialog({ campaign, dto, actions, onClose }: { campaign: Campaign; dto: RevealDto; actions: Actions; onClose: () => void }) {
-    const readers = readersOf(campaign, dto)
+    const allowed = allowedOf(campaign, dto)
     const [audience, setAudience] = useState<Audience>({ all: true, ids: [] })
     const from = recipientsOf(audience)
+    const lost = dto.readers.filter((id) => from === "all" || from?.includes(id)).length
+    const kept = dto.readers.length - lost
     const withdraw = async () => {
         if (from && (await actions.withdraw(dto.revision, from))) onClose()
     }
@@ -119,7 +125,12 @@ export function WithdrawDialog({ campaign, dto, actions, onClose }: { campaign: 
             onConfirm={() => void withdraw()}
         >
             <div className="space-y-3">
-                <RecipientsField label="Quem deixa de ler" allLabel="Todos que leem" players={readers} value={audience} onChange={setAudience} />
+                <RecipientsField label="Quem deixa de ler" allLabel="Todos que leem" players={allowed} value={audience} note={(id) => (dto.readers.includes(id) ? null : "Sem acesso agora")} onChange={setAudience} />
+                {from && (
+                    <p role="status" className="text-sm text-white/80">
+                        {lost ? people(lost, "pessoa perde o acesso.", "pessoas perdem o acesso.") : "Ninguém perde o acesso agora."} {kept ? people(kept, "pessoa continua lendo.", "pessoas continuam lendo.") : "Ninguém continua lendo."}
+                    </p>
+                )}
                 <ShareNotice shares={dto.shares} />
             </div>
         </ConfirmDialog>

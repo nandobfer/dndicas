@@ -1,5 +1,4 @@
 import { randomUUID } from "node:crypto"
-import type { ClientSession } from "mongoose"
 import { resolveTarget } from "../../analysis/matching"
 import { nameKey } from "../../journal/aliases"
 import { catalogKindOf, JOURNAL_LIMITS as J, type JournalEntryKind } from "../../journal/constants"
@@ -7,7 +6,6 @@ import { emptyDetails } from "../../journal/details"
 import { journalEntryInputSchema, type JournalEntryInput } from "../../journal/schema"
 import type { PrepContent, PrepRef, RecordsInput } from "../../session-prep/schema"
 import { fieldsOf, fieldValue, type PrepBlock } from "../../session-prep/types"
-import { JournalEntries } from "../../models/journal"
 import { recordOf, loadRecords } from "../analysis/records"
 import { createEntryIn, entryCreated } from "../journal/entries"
 import type { Master } from "../materials/access"
@@ -67,13 +65,6 @@ function linkedTo(content: PrepContent, kind: JournalEntryKind, entryId: string,
     return content
 }
 
-/** Documento fica fora da análise: a conferência de nome repetido é aqui. Dois com o mesmo nome não dizem de qual se trata. */
-async function documentNamed(campaignId: string, name: string, session: ClientSession): Promise<string | undefined> {
-    const rows = await JournalEntries.find({ campaignId, kind: "document", deletedAt: null }).select({ "draft.title": 1 }).session(session).lean<{ _id: unknown; draft: { title: string } }[]>()
-    const same = rows.filter((row) => nameKey(row.draft.title) === nameKey(name))
-    return same.length === 1 ? String(same[0]!._id) : undefined
-}
-
 export async function createRecords(master: Master, sessionId: string, { items }: RecordsInput) {
     const { viewer, created } = await editScript(master, sessionId, async ({ viewer, session, blocks }) => {
         const created: string[] = []
@@ -84,21 +75,23 @@ export async function createRecords(master: Master, sessionId: string, { items }
             const wanted = wantedIn(block, rowId)
             // Outra linha igual, criada um passo antes ou em outra janela.
             if (wanted.ref?.type === "entry" && (await existingEntries(viewer.campaignId, [wanted.ref.id], session)).size) continue
-            const records = await loadRecords(viewer.campaignId, null, session)
+            // Duas cartas podem ter o mesmo nome e leitores diferentes: cada linha tem o seu documento, e só a escolha do mestre aproveita outro.
+            const own = wanted.kind === "document"
+            const records = own ? [] : await loadRecords(viewer.campaignId, null, session)
             const people = wanted.kind === "npc"
             const known = records.filter((record) => record.kind === wanted.kind || (people && record.kind === "character"))
             const { target } = resolveTarget({ name: wanted.name, aliases: [], claimed: null }, known.map((record) => ({ id: record.id, names: record.names })))
             const record = target && target !== "new" ? recordOf(records, target) : undefined
-            let entryId = record?.entry?.id ?? (wanted.kind === "document" ? await documentNamed(viewer.campaignId, wanted.name, session) : undefined)
+            let entryId = record?.entry?.id
             if (!entryId) {
                 const catalog = wanted.ref?.type === "catalog" && catalogKindOf(wanted.kind) === wanted.ref.kind ? { kind: wanted.ref.kind, id: wanted.ref.id } : null
                 const input = journalEntryInputSchema.parse({ kind: record?.kind ?? wanted.kind, title: wanted.name.slice(0, J.title), subject: record?.subject ?? null, catalog, ...wanted.fill })
                 entryId = (await createEntryIn(viewer, session, `session-prep:${randomUUID()}`, input)).id
                 created.push(entryId)
             }
-            // A mesma pessoa, criatura ou coisa em todo o roteiro.
-            const same = (other: Mention) => sameName(other, wanted) && (other.ref?.id ?? null) === (wanted.ref?.id ?? null)
-            next = next.map((row) => ({ ...row, content: linkedTo(row.content, wanted.kind, entryId, same) }))
+            // Fora os documentos, a mesma pessoa, criatura ou coisa em todo o roteiro.
+            const same = (other: Mention) => own ? other.id === rowId : sameName(other, wanted) && (other.ref?.id ?? null) === (wanted.ref?.id ?? null)
+            next = next.map((row) => (own && row.id !== blockId ? row : { ...row, content: linkedTo(row.content, wanted.kind, entryId, same) }))
         }
         await storePrepBlocks(viewer.campaignId, blocks, next, session)
         return { viewer, created }

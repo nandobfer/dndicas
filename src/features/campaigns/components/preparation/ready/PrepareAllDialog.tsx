@@ -23,7 +23,8 @@ function parseLimit(text: string): number | null {
 /** Sem preço conhecido nunca vira zero: a soma diz que está incompleta. */
 function Estimate({ data }: { data: ReadyEstimateDto }) {
     const parts = data.parts.filter((part) => part.count > 0)
-    if (!parts.length) return <>Não falta nada para preparar com esta escolha.</>
+    if (!data.pending) return <>Não falta nada para preparar com esta escolha.</>
+    if (!parts.length) return <>{data.pending === 1 ? "1 recurso a preparar" : `${data.pending} recursos a preparar`}, sem custo de IA.</>
     const priced = parts.some((part) => part.usd !== null)
     return (
         <>
@@ -59,7 +60,7 @@ export function PrepareAllDialog({ dto, item, actions, onClose }: { dto: ReadyDt
     const scope: ReadyScope = { level, scenes: item || part === "all" ? null : scenes, ...(item ? { only: [item.key] } : {}) }
     const estimate = useReadyEstimate(dto.campaignId, dto.sessionId, scope, !missing)
     const { data } = estimate
-    const nothing = data !== undefined && !data.parts.some((row) => row.count > 0)
+    const nothing = data?.pending === 0
     const start = async () => {
         if (await actions.start({ ...scope, limitUsd })) onClose()
     }

@@ -8,7 +8,7 @@ import { instance } from "../materials/uploads"
 import { livedSession } from "../session-prep/access"
 import { selectSteps } from "./plan"
 import { auditReady, notifyReady } from "./realtime"
-import { loadReady } from "./sources"
+import { draftsOf, loadReady } from "./sources"
 import { wakeReady } from "./wake"
 
 const changed = () => new DomainError(409, "Isto mudou depois que você abriu a conferência. Veja como está agora.", "REVISION_CONFLICT")
@@ -40,18 +40,12 @@ export async function startReady(master: Master, sessionId: string, operation: s
     // Sem roteiro, ainda não se sabe de quem nem de que lugares a sessão precisa.
     const steps = found.script ? [found.script] : [...found.cast, ...found.documents, ...found.places]
     if (!steps.some((step) => step.state === "pending")) throw new DomainError(409, steps[0]?.note ?? "Nada aqui precisa ser preparado. O que falta depende de você.", "NOTHING_TO_DO")
-    // O rascunho de mapa em andamento continua conhecido: outra rodada não abre um segundo para a mesma cena.
-    const before = new Map((state.run?.steps ?? []).flatMap((step) => (step.draft ? [[step.key, step] as const] : [])))
-    const merged = steps.map((step) => {
-        const old = before.get(step.key)
-        before.delete(step.key)
-        return old?.draft && state.sources.drafts.has(step.key.slice("place:".length)) ? { ...step, draft: old.draft, phase: old.phase } : step
-    })
-    const kept = [...before.values()].filter((step) => state.sources.drafts.has(step.key.slice("place:".length)))
+    // Todo rascunho de mapa continua conhecido, para a cena não ganhar um segundo. Só os passos desta rodada pedem algo.
+    const drafts = Object.fromEntries([...draftsOf(state.run)].filter(([sceneId]) => state.sources.drafts.has(sceneId)))
     const now = Date.now()
     const run: ReadyRunDoc = {
         _id: sessionId, campaignId, ownerId: userId, instance: instance(), operation, level, scenes, only: only ?? null, limitUsd, state: "running",
-        expanded: !found.script, steps: [...merged, ...kept.map((step) => ({ ...step, usd: undefined }))], attempts: 0, next: now, startedAt: now, updatedAt: now,
+        expanded: !found.script, steps: found.script ? steps : [...steps, ...found.waiting], drafts, attempts: 0, next: now, startedAt: now, updatedAt: now,
     }
     const saving = state.run ? readyRuns().replaceOne({ _id: sessionId, operation: state.run.operation, state: { $ne: "running" } }, run).then((saved) => saved.matchedCount > 0) : readyRuns().insertOne(run).then(() => true)
     const saved = await saving.catch((error: { code?: number }) => {
