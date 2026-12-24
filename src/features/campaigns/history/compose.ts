@@ -45,7 +45,14 @@ export interface SessionRow {
 export const LOOSE = "J0"
 
 const pick = (codes: readonly string[], byCode: ReadonlyMap<string, HistoryFact>) => [...new Set(codes.map((code) => code.trim().toUpperCase()))].flatMap((code) => byCode.get(code) ?? [])
-const sourcesOf = (facts: readonly HistoryFact[]) => [...new Map(facts.flatMap((fact) => (fact.source ? [[historySourceKey(fact.source), fact.source] as const] : []))).values()].slice(0, L.sources)
+function sourcesOf(facts: readonly HistoryFact[]): HistorySource[] {
+    const all = [...new Map(facts.flatMap((fact) => (fact.source ? [[historySourceKey(fact.source), fact.source] as const] : []))).values()]
+    if (all.length <= L.sources) return all
+    // Toda nota usada continua citada: é por aqui que o texto tirado dela some quando deixa de ser compartilhada.
+    const kept = new Set<HistorySource>([...new Map(all.flatMap((source) => (source.kind === "note" ? [[source.id, source] as const] : []))).values()].slice(0, L.sources))
+    for (const source of all) if (kept.size < L.sources) kept.add(source)
+    return all.filter((source) => kept.has(source))
+}
 /** Identidade de um item: os trechos que ele cita; sem nenhum, o título. */
 const fingerprintOf = (sources: readonly HistorySource[], title: string) => (sources.length ? sources.map(historySourceKey).sort().join("|") : `titulo:${nameKey(title)}`)
 const dayKey = (at: number) => new Date(at - 3 * 3600_000).toISOString().slice(0, 10)
@@ -186,9 +193,14 @@ export function composeHistory(input: ComposeInput): HistoryDraft[] {
     })
 
     const titled = input.happened.map(({ id, title }) => ({ id, names: [title] }))
+    const homeOf = new Map(sessions.flatMap((row) => row.facts.map((fact) => [fact.code, row] as const)))
     const events = input.events.flatMap((event, i): HistoryDraft[] => {
-        const session = bySession.get(event.session.trim().toUpperCase())
         const cited = pick(event.facts, byCode)
+        // A sessão é a dos trechos citados, diga a IA o que disser. Trechos de sessões diferentes são uma pergunta para o mestre.
+        const claimed = bySession.get(event.session.trim().toUpperCase())
+        const homes = [...new Set(cited.flatMap((fact) => homeOf.get(fact.code) ?? []))]
+        const session = homes.length === 1 ? homes[0] : !homes.length || (claimed && homes.includes(claimed)) ? claimed : undefined
+        const clash = homes.length > 1 || (homes.length === 1 && claimed !== undefined && claimed !== homes[0])
         const sources = sourcesOf(cited)
         const told = [...new Set(cited.flatMap((fact) => fact.entry ?? []))].map((id) => `entry:${id}`)
         const found = told.length ? { target: told.length === 1 ? told[0]! : null, options: told.length === 1 ? [] : told } : resolveTarget({ name: event.title, aliases: [], claimed: numbered(input.eventRecords, "Y", event.is)?.id ?? null }, titled)
@@ -198,13 +210,13 @@ export function composeHistory(input: ComposeInput): HistoryDraft[] {
         const dated = session?.play || session?.date?.when.precision === "day"
         const { node, book } = linkOf(`V${i + 1}`)
         const linked = node ? nodes.get(node)?.entryId : null
-        const alerts: HistoryAlert[] = linked && `entry:${linked}` !== found.target ? ["linked"] : []
+        const alerts: HistoryAlert[] = [...(linked && `entry:${linked}` !== found.target ? ["linked" as const] : []), ...(clash ? ["session" as const] : [])]
         return [
             {
                 key: `event:${i}`,
                 kind: "event",
                 fingerprint: fingerprintOf(sources, event.title),
-                certainty: !sources.length ? "unknown" : event.deduced || !dated || found.target === null ? "inferred" : "confirmed",
+                certainty: !sources.length ? "unknown" : event.deduced || !dated || clash || !homes.length || found.target === null ? "inferred" : "confirmed",
                 known,
                 target: found.target,
                 options: found.options,
@@ -214,7 +226,7 @@ export function composeHistory(input: ComposeInput): HistoryDraft[] {
                     ...EMPTY_CONTENT,
                     title: event.title,
                     text: event.text,
-                    reason: found.target === null ? "O diário já tem um acontecimento parecido. Diga se é o mesmo." : !sources.length ? "Nenhuma das fontes escolhidas diz isto." : event.deduced ? "Parte disto foi deduzida." : !session ? "As fontes não dizem em que sessão foi." : !dated ? "A data da sessão não é certa." : "",
+                    reason: found.target === null ? "O diário já tem um acontecimento parecido. Diga se é o mesmo." : !sources.length ? "Nenhuma das fontes escolhidas diz isto." : event.deduced ? "Parte disto foi deduzida." : clash ? "Os trechos citados não são todos da sessão proposta." : !session ? "As fontes não dizem em que sessão foi." : !homes.length ? "A sessão foi deduzida." : !dated ? "A data da sessão não é certa." : "",
                     order: i,
                     session: session?.key ?? null,
                     involved: [...new Set(event.involved.map(nameKey))].filter((key) => names.has(key)),

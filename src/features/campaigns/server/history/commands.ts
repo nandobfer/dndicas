@@ -5,16 +5,18 @@ import { nameKey } from "../../journal/aliases"
 import { readDate } from "../../history/chronology"
 import { HISTORY_FAILURES, isOpen, type HistoryChoice, type HistoryKind } from "../../history/constants"
 import { itemTarget, targetItem } from "../../history/identity"
+import { CHOSEN_VERSION } from "../../history/notes"
 import type { HistoryCommand, HistoryEdit, HistoryStartInput } from "../../history/schema"
 import { effective, type HistoryContent, type HistoryItem } from "../../history/types"
-import { sessionPlaces } from "../../history/view"
+import { LOST, lostTo, sessionPlaces } from "../../history/view"
 import { histories, type HistoryDoc } from "../../models/history"
 import { loadRecords, recordOf } from "../analysis/records"
+import { loadViewer } from "../journal/visibility"
 import { requireWritable, type Master } from "../materials/access"
 import { instance } from "../materials/uploads"
 import { contentOf } from "../plan/plan"
 import { loadPlan } from "./apply-plan"
-import { historyConflict, historyMissing, loadItems, writeItem } from "./items"
+import { goneNotes, historyConflict, historyMissing, loadItems, requireNotes, writeItem } from "./items"
 import { auditHistory, notifyHistory } from "./realtime"
 import { configOf, loadPlays } from "./sources"
 import { wakeHistory } from "./wake"
@@ -105,10 +107,9 @@ async function editOf(campaignId: string, item: HistoryItem, { date, ...changes 
     return { ...changes, ...(read ? { when: read.when, at: read.at } : {}) }
 }
 
-const CHOSEN = /\n*Versão que vale: [^\n]*$/
 /** Os dois lados estão no mesmo texto: a versão escolhida fica escrita no fim, à vista do mestre. */
 const withVersion = (text: string, chosen: string | null) => {
-    const bare = text.replace(CHOSEN, "")
+    const bare = text.replace(CHOSEN_VERSION, "")
     return chosen && !nameKey(bare).includes(nameKey(chosen)) ? `${bare}${bare ? "\n\n" : ""}Versão que vale: ${chosen.replace(/\s+/g, " ")}` : bare
 }
 async function choose(campaignId: string, item: HistoryItem, choice: HistoryChoice | null, items: readonly HistoryItem[], session: ClientSession) {
@@ -209,11 +210,13 @@ export async function commandHistory(master: Master, command: HistoryCommand) {
             for (const item of command.items.map(find)) {
                 if (item.status === command.status) continue
                 if (item.status === "approved" || item.status === "known") throw decided()
+                if (command.status !== "rejected" && lostTo(item, items)) throw new DomainError(409, LOST, "CONTRADICTION")
                 await writeItem(campaignId, item, { status: command.status }, session)
             }
             return
         }
         const item = find(command.item)
+        requireNotes(item, items, await goneNotes(await loadViewer(campaignId, master.userId, session), items, session))
         switch (command.type) {
             case "edit":
                 if (!isOpen(item.status)) throw decided()

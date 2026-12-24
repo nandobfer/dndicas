@@ -1,7 +1,7 @@
 import type { PlanContent } from "../plan/types"
 import { orderSessions, placeSessions, readDate } from "./chronology"
 import type { HistorySection } from "../world/links"
-import { isOpen, type HistoryCertainty, type HistoryKind } from "./constants"
+import { isOpen, type HistoryAlert, type HistoryCertainty, type HistoryKind } from "./constants"
 import type { HistoryDto, HistoryItemDto, HistoryRecordDto } from "./dto"
 import { targetItem } from "./identity"
 import { effective, type HistoryItem } from "./types"
@@ -15,6 +15,14 @@ export const certaintyOf = ({ status, certainty, applied }: Pick<Item, "status" 
 export const isUndecided = (item: Item) => (item.kind === "entity" || item.kind === "event") && item.target === null
 /** Contradição sem resposta em que o item é um dos lados. */
 export const conflictsOf = (item: Pick<Item, "id">, items: readonly Item[]) => items.filter((row) => row.kind === "contradiction" && row.status !== "rejected" && row.machine.sides?.some((side) => side.item === item.id))
+/** Contradição já respondida em que o outro lado vale. Com um item só para os dois lados, a resposta fica escrita nele e ninguém perde. */
+export function lostTo<T extends Item>(item: Pick<Item, "id">, items: readonly T[]): T | undefined {
+    const alive = new Set(items.map((row) => row.id))
+    return items.find(({ kind, status, choice, machine: { sides } }) => kind === "contradiction" && status !== "rejected" && (choice === "a" || choice === "b") && sides?.every((side) => side.item !== null && alive.has(side.item)) && sides[choice === "a" ? 1 : 0].item === item.id)
+}
+export const LOST = "Você respondeu que o outro lado desta contradição é que vale. Mude a resposta antes de trazer este de volta."
+/** A sessão que o mestre escolheu responde o aviso sobre ela. */
+export const alertsOf = ({ alerts, edit }: Pick<Item, "alerts" | "edit">): HistoryAlert[] => alerts.filter((alert) => alert !== "session" || edit?.session === undefined)
 export const mustBeUncertain = (item: Pick<Item, "id">, items: readonly Item[]) => conflictsOf(item, items).some((row) => row.choice === "unsure")
 
 /** Pede uma resposta do mestre antes de entrar: é o que a aba "Decisões" mostra. */
@@ -23,7 +31,7 @@ export const needsAnswer = (item: Item) => isOpen(item.status) && (item.kind ===
 /** Só o que tem fonte, está decidido e não contradiz nada entra junto com outros. */
 export function isBatchable(item: Item, items: readonly Item[]) {
     if (!isOpen(item.status) || item.kind === "contradiction" || item.kind === "next") return false
-    if (needsAnswer(item) || item.alerts.length) return false
+    if (needsAnswer(item) || alertsOf(item).length || lostTo(item, items)) return false
     if (conflictsOf(item, items).some((row) => row.choice === null)) return false
     const byId = new Map(items.map((row) => [row.id, row]))
     return effective(item).involved.every((id) => {

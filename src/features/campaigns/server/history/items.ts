@@ -2,12 +2,15 @@ import { randomUUID } from "node:crypto"
 import mongoose, { type ClientSession } from "mongoose"
 import { DomainError } from "@/lib/api/route"
 import { resolveTarget, type WikiRecord } from "../../analysis/matching"
-import { isOpen } from "../../history/constants"
+import { HISTORY_ALERT_LABELS, isOpen } from "../../history/constants"
 import { targetItem } from "../../history/identity"
 import { mergeHistory } from "../../history/merge"
+import { forgetNotes, lostNote, notesIn } from "../../history/notes"
 import { effective, type HistoryItem } from "../../history/types"
 import { historyItems, type HistoryItemDoc } from "../../models/history"
+import { JournalNotes } from "../../models/journal"
 import { recordOf } from "../analysis/records"
+import { loadViewer, noteVisibilityFilter, type JournalViewer } from "../journal/visibility"
 import { commit, type HistoryJob } from "./job"
 import type { Round } from "./stages"
 
@@ -26,12 +29,27 @@ export async function writeItem(campaignId: string, before: HistoryItem, change:
     return { ...before, ...change, revision: before.revision + 1 }
 }
 
+/** Notas citadas na proposta que o mestre não pode mais ler: quem deixou de compartilhar é respeitado a cada leitura e a cada gravação. */
+export async function goneNotes(viewer: Pick<JournalViewer, "campaignId" | "memberId" | "owner">, items: readonly HistoryItem[], session: ClientSession | null = null): Promise<ReadonlySet<string>> {
+    const cited = notesIn(items)
+    if (!cited.length) return new Set()
+    const readable = await JournalNotes.find({ $and: [noteVisibilityFilter(viewer), { _id: { $in: cited.map((id) => new mongoose.Types.ObjectId(id)) } }] }).select({ _id: 1 }).session(session).lean()
+    const known = new Set(readable.map((note) => String(note._id)))
+    return new Set(cited.filter((id) => !known.has(id)))
+}
+export function requireNotes(item: HistoryItem, items: readonly HistoryItem[], gone: ReadonlySet<string>) {
+    if (lostNote(item, items, gone)) throw new DomainError(409, HISTORY_ALERT_LABELS.hidden, "SOURCE_HIDDEN")
+}
+
 /** A rodada inteira ou nada: a proposta e o fim dela entram na mesma transação, sobre o que o mestre já decidiu até agora. */
 export async function saveRound(job: HistoryJob, { drafts, kinds, facts }: Round) {
     const campaignId = job.doc._id
     await mongoose.connection.transaction(async (session) => {
         await commit(job, { state: "ready", attempts: 0, finishedAt: Date.now(), ...facts }, { unset: ["failure"], bump: true, session })
-        const { items, removed } = mergeHistory(await loadItems(campaignId, session), drafts, randomUUID, kinds)
+        const stored = await loadItems(campaignId, session)
+        // Só uma leitura das fontes refaz o que dependia da nota; a sugestão da próxima preparação não.
+        const { items: before, lost } = kinds.has("event") ? forgetNotes(stored, await goneNotes(await loadViewer(campaignId, job.doc.ownerId, session), stored, session)) : { items: stored, lost: undefined }
+        const { items, removed } = mergeHistory(before, drafts, randomUUID, kinds, lost)
         if (removed.length) await historyItems().deleteMany({ campaignId, _id: { $in: removed } }, { session })
         if (!items.length) return
         const now = Date.now()

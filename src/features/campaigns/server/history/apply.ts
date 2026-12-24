@@ -6,8 +6,9 @@ import { isOpen, UNCERTAIN_PREFIX } from "../../history/constants"
 import { targetItem } from "../../history/identity"
 import type { HistoryApproveInput } from "../../history/schema"
 import { effective, type HistoryApplied, type HistoryContent, type HistoryItem } from "../../history/types"
-import { conflictsOf, isBatchable, isUndecided, mustBeUncertain, sessionPlaces, withNeeded } from "../../history/view"
-import type { JournalEntryKind } from "../../journal/constants"
+import { conflictsOf, isBatchable, isUndecided, LOST, lostTo, mustBeUncertain, sessionPlaces, withNeeded } from "../../history/view"
+import { JOURNAL_LIMITS, type JournalEntryKind } from "../../journal/constants"
+import { sourceKey } from "../../journal/sources"
 import type { JournalEntryDoc } from "../../models/journal"
 import { plays, type PlayDoc } from "../../models/plays"
 import { emptyClosing } from "../../play/closing"
@@ -23,7 +24,7 @@ import { factsChanged } from "../divergence/queue"
 import { keepPlayed } from "../plan/versions"
 import { notifyPlay } from "../plays/realtime"
 import { applyNext, applyPoint, linkEvent, planNode, type PlanSeen } from "./apply-plan"
-import { historyConflict, historyMissing, loadItems, ownEntries, settleItem, writeItem } from "./items"
+import { goneNotes, historyConflict, historyMissing, loadItems, ownEntries, requireNotes, settleItem, writeItem } from "./items"
 import { historyTimeline } from "./order"
 import { auditHistory, notifyHistory } from "./realtime"
 
@@ -103,6 +104,9 @@ async function applyOne(viewer: JournalViewer, session: ClientSession, id: strin
     if (seen !== undefined && item.revision !== seen) throw historyConflict()
     const update = item.status === "approved" ? item.update : null
     if (!update && !isOpen(item.status)) throw refuse("Este item já foi decidido.")
+    // Quem deixou de compartilhar uma nota depois da proposta é respeitado também aqui.
+    requireNotes(item, items, await goneNotes(viewer, items, session))
+    if (lostTo(item, items)) throw refuse(LOST, "CONTRADICTION")
     if (update && item.kind === "contradiction") {
         // As fontes mudaram: a pergunta volta para o mestre.
         await writeItem(campaignId, item, { status: "pending", choice: null, machine: update.machine, sources: update.sources, update: null }, session)
@@ -222,6 +226,9 @@ async function contributeTo(run: Run, before: HistoryApplied | null, to: { entry
         const bare = made?.text ? { ...doc, draft: { ...doc.draft, body: doc.draft.body.replace(made.text, "") } } : doc
         const own = { ...add, title: null, text: textFor(bare, add.text, context.share) }
         const { entry, contribution } = made ? revise(fields, made, own) : contribute(fields, own)
+        // No limite, juntar a sessão tiraria uma fonte que já estava na entrada, e a retirada não teria como devolvê-la.
+        const cited = new Set(entry.sources.map(sourceKey))
+        if ([...fields.sources.filter((source) => !made?.sources.includes(sourceKey(source))), ...own.sources].some((source) => !cited.has(sourceKey(source)))) throw refuse(`A entrada “${doc.draft.title}” já tem ${JOURNAL_LIMITS.sources} fontes, o máximo. Tire uma no diário, ou deixe este item sem sessão, antes de aprovar.`, "SOURCES_FULL")
         const revision = await save(run, doc, entry)
         applied.entry = { id: entryId, made: contribution, created: before?.entry?.created ?? false, revision: before?.entry?.created && before.entry.revision !== doc.revision ? before.entry.revision : revision }
         return
@@ -291,7 +298,7 @@ async function applyEvent(run: Run, before: HistoryApplied | null) {
         happened: !uncertain,
     })
     if (before?.node) applied.node = before.node
-    else if (content.node && !uncertain) await linkEvent(run, content.node, applied.entry!.id)
+    else if (content.node && !uncertain) await linkEvent(run, content.node, applied.entry!.id, before === null)
 }
 
 /** Lugar na cronologia: depois do que veio antes, antes do que veio depois. Empatadas, vale a ordem de criação. */

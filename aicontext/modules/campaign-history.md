@@ -34,13 +34,17 @@ planejado por conta própria.
 - Resumo antigo que não está em lugar nenhum entra colado como material da categoria Histórico.
 - **O que a reconstrução escreveu não é fonte dela mesma** (`imported.ts`): numa nova rodada ela só lê o que o mestre acrescentou. Sem isso, a
   proposta passaria a se confirmar sozinha.
+- **Nota que deixou de ser compartilhada depois da proposta** (`history/notes.ts`, `goneNotes`): conferida em toda leitura da tela e em toda gravação. O que
+  veio dela aparece sem título, texto nem citação (aviso `hidden`) e não pode ser aprovado nem editado (`SOURCE_HIDDEN`) até uma nova leitura das fontes,
+  que esquece o que só ela contava. O que já foi aprovado fica, sem a citação.
 - Fonte que sumiu ou deixou de ser acessível fica de fora e é contada (`missing`); página não lida aparece em `gaps`.
 
 ## Regras puras (`history/`)
 
 - `chronology.ts`: lê datas em português ("12/03/2024", "verão de 2024") e ordena. O instante calculado **só serve para ordenar**.
 - `identity.ts`: um nome só é ligado sozinho a um registro com o mesmo nome e sem rival. Apelido afirmado pela IA vira opção para o mestre.
-- `compose.ts`: do que a IA leu à proposta. Quem decide a partida de um fato, a data e a certeza é o servidor.
+- `compose.ts`: do que a IA leu à proposta. Quem decide a partida de um fato, a data e a certeza é o servidor. A sessão de um
+  acontecimento é a dos trechos que ele cita; se eles são de sessões diferentes, ou a IA disse outra, fica o aviso `session` e ele não entra em conjunto.
 - `merge.ts`: nova rodada sobre a mesma proposta (tabela abaixo).
 - `view.ts`: o que pede resposta, o que pode ir em conjunto e o que entra junto. **A tela e o servidor usam as mesmas funções.**
 
@@ -91,7 +95,9 @@ Cada item tem a **própria transação**. Se algo mudou desde que o mestre viu (
 | Próxima preparação | Até três capítulos em linhas gerais e uma sessão, "Sugerido" |
 
 - "Aprovar como não confirmado" grava o texto começando por "Não confirmado:", não marca como acontecido e não toca no plano. Contradição respondida com
-  "Não sei" obriga isso nos dois lados.
+  "Não sei" obriga isso nos dois lados. O lado que perdeu não volta nem é aprovado (`CONTRADICTION`) enquanto a resposta não mudar.
+- Entrada que já tem o máximo de fontes não perde nenhuma: o item espera, com o motivo (`SOURCES_FULL`).
+- Sessão ou acontecimento com item do plano só entra se o plano ainda é o que o mestre viu e o item existe (`PLAN_ITEM_MISSING`).
 - Entrada nova nasce "Só mestre". Texto acrescentado a uma que os jogadores leem entra como bloco `[!segredo]`, a menos que o id dela venha em `share`.
 - O plano nunca é reescrito: entra só o vínculo, e item ligado a outro acontecimento não é trocado. Antes da primeira mudança de cada rodada fica uma
   versão `import` ("Antes da reconstrução"), que nunca é apagada.
@@ -101,8 +107,12 @@ Cada item tem a **própria transação**. Se algo mudou desde que o mestre viu (
 ## Retirada (`withdraw.ts`)
 
 "Retirar" desfaz um item; "Desfazer importação", tudo o que entrou junto. Sai só o que a importação acrescentou, e **nada volta a uma cópia antiga**: o
-que mudou depois fica e é listado em `kept`. A situação e o
-"Agora" voltam ao que eram antes só se ninguém os mudou. Partida analisada, com gravação, com anotação ou editada não sai.
+que mudou depois fica e é listado em `kept`. A situação e o "Agora" voltam ao que eram antes só se ninguém os mudou. Partida analisada, com gravação, com
+anotação ou editada não sai.
+
+- Cada item confere, na própria transação, se a revisão e a importação ainda são as que o mestre viu. O que foi aprovado de novo enquanto isso fica.
+- Capítulo ou sessão sugeridos só saem do plano se estão como a aprovação os deixou e nada aponta para eles: caminho, exigência, escolha de marco,
+  preparação, partida ou o "Agora".
 
 ## Acesso e sigilo
 

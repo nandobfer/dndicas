@@ -74,6 +74,7 @@ const approve = async (items: readonly HistoryItemDto[] | null, over: Record<str
     return read(api("approve", "POST", approval(now, items ?? now.items.filter((row) => isBatchable(row, now.items)), { batch: items === null, ...over }), options)) as Promise<{ result: HistoryApplyDto; history: HistoryDto }>
 }
 const withdraw = (body: unknown, status = 200) => read(api("withdraw", "POST", body), status) as Promise<{ result: HistoryWithdrawDto; history: HistoryDto }>
+const addNote = (over: Record<string, unknown> = {}) => JournalNotes.create({ campaignId: world.id, memberId: world.a, userId: U.A, title: "Anotação da Ana", body: RECAP, entryId: null, sharedWithMaster: true, search: "", revision: 1, operation: randomUUID(), ...over })
 /** As decisões que o cenário pede: a contradição e quem é "O Duque". */
 const decide = async () => {
     let dto = await load()
@@ -108,15 +109,49 @@ describe("acesso", () => {
     it("material de outra campanha e nota não compartilhada não são lidos", async () => {
         const other = await addMaterial(world.other, "Segredo", DIARY, { category: "history" })
         await read(api("start", "POST", input({ materials: [other] }), { rev: 0 }), 400)
-        const note = (over: Record<string, unknown>) => JournalNotes.create({ campaignId: world.id, memberId: world.a, userId: U.A, title: "Só minha", body: "O Duque é meu pai.", entryId: null, sharedWithMaster: false, search: "", revision: 1, operation: randomUUID(), ...over })
-        const secret = await note({})
-        const shared = await note({ title: "Para o mestre", sharedWithMaster: true })
+        const secret = await addNote({ body: "O Duque é meu pai.", sharedWithMaster: false })
+        const shared = await addNote({ body: "O Duque é meu pai.", title: "Para o mestre" })
         const choices = (await read(api("sources"))) as HistoryChoicesDto
         expect(choices.notes).toMatchObject([{ id: String(shared._id), mine: false }])
         const { diary } = await library()
         const dto = await run({ materials: [diary], notes: [String(secret._id)] })
         expect(dto.run).toMatchObject({ state: "ready", missing: 1 })
         expect(JSON.stringify(ai.generate.mock.calls)).not.toContain("meu pai")
+    })
+
+    it("nota que deixou de ser compartilhada some da proposta, não é aprovada e uma leitura nova a esquece", async () => {
+        const { diary } = await library()
+        const note = await addNote()
+        const before = await run({ materials: [diary], notes: [String(note._id)] })
+        const told = item(before, "O Duque sobrevive")
+        expect(told.sources).toMatchObject([{ kind: "note", id: String(note._id) }])
+        await JournalNotes.updateOne({ _id: note._id }, { $set: { sharedWithMaster: false } })
+
+        const after = await load()
+        for (const secret of ["sobrevive", "sobreviveu", "Anotação da Ana"]) expect(JSON.stringify(after)).not.toContain(secret)
+        expect(after.items.find((row) => row.id === told.id)).toMatchObject({ alerts: ["hidden"], sources: [], machine: { text: "" } })
+        const { result } = await approve([told, item(before, "Mira")], {}, {}, before)
+        // A sessão resumida a partir da mesma nota também espera.
+        expect(result).toMatchObject({ applied: [item(before, "Mira").id], left: [{ id: item(before, "A queda da ponte").id, code: "SOURCE_HIDDEN" }, { id: told.id, code: "SOURCE_HIDDEN" }] })
+        expect((await command({ type: "edit", item: seen(told), changes: { title: "O que ela contou" } }, 409)).code).toBe("SOURCE_HIDDEN")
+
+        const again = await run({ materials: [diary], notes: [String(note._id)] })
+        expect(again.run).toMatchObject({ state: "ready", missing: 1 })
+        expect(again.items.some((row) => row.id === told.id || row.kind === "contradiction" || row.alerts.includes("hidden"))).toBe(false)
+        expect(isBatchable(item(again, "A ponte cai"), again.items)).toBe(true)
+    })
+
+    it("o que já entrou a partir da nota fica, sem mostrar a citação", async () => {
+        const { diary } = await library()
+        const note = await addNote()
+        let dto = await run({ materials: [diary], notes: [String(note._id)] })
+        dto = await command({ type: "choose", item: seen(item(dto, "O Duque morreu?")), choice: "b" })
+        const told = item(dto, "O Duque sobrevive")
+        await approve([told])
+        await JournalNotes.updateOne({ _id: note._id }, { $set: { sharedWithMaster: false } })
+        dto = await load()
+        expect(dto.items.find((row) => row.id === told.id)).toMatchObject({ status: "approved", sources: [], alerts: [] })
+        expect(await entry("O Duque sobrevive")).toBeTruthy()
     })
 })
 
@@ -172,6 +207,36 @@ describe("da fonte à proposta", () => {
         expect(item(dto, "A ponte cai").target).toBe(`entry:${id}`)
         await approve([item(dto, "A ponte cai")])
         expect((await entries()).filter((row) => row.kind === "event")).toHaveLength(1)
+    })
+
+    it("a sessão de um acontecimento é a dos trechos que ele cita, diga a IA o que disser", async () => {
+        const events = ai.answers.events!
+        type Told = { title: string; session: string; facts: string[] }
+        const told = (change: (rows: Told[], of: (title: string) => Told) => void) => (prompt: string) => {
+            const answer = events(prompt) as { events: Told[] }
+            change(answer.events, (title) => answer.events.find((row) => row.title === title)!)
+            return answer
+        }
+        ai.answers.events = told((_, of) => {
+            of("A ponte cai").session = of("Mira entrega o amuleto").session
+        })
+        const { diary } = await library()
+        let dto = await run({ materials: [diary] })
+        const bridge = item(dto, "A ponte cai")
+        expect(effective(bridge).session).toBe(item(dto, "A queda da ponte").id)
+        expect(bridge).toMatchObject({ certainty: "inferred", alerts: ["session"] })
+        expect(isBatchable(bridge, dto.items)).toBe(false)
+        // O mestre dizer a sessão responde o aviso.
+        dto = await command({ type: "edit", item: seen(bridge), changes: { session: item(dto, "O amuleto", "session").id } })
+        expect(isBatchable(item(dto, "A ponte cai"), dto.items)).toBe(true)
+
+        await Promise.all([histories().deleteMany({}), historyItems().deleteMany({}), structureStages().deleteMany({})])
+        ai.answers.events = told((_, of) => {
+            of("A ponte cai").facts.push(...of("O grupo chega a Ravena").facts)
+            of("A ponte cai").session = of("Mira entrega o amuleto").session
+        })
+        dto = await run({ materials: [diary] })
+        expect(item(dto, "A ponte cai")).toMatchObject({ certainty: "inferred", alerts: ["session"], machine: { session: null } })
     })
 
     it("página que não foi lida vira lacuna, e fonte sem nada jogado diz isso", async () => {
@@ -300,6 +365,37 @@ describe("aprovação", () => {
         expect((await JournalEntries.findById(mira.id).lean())!.draft.body).toBe("Uma guia do rio.")
     })
 
+    it("entrada com o máximo de fontes não perde nenhuma: o item espera, com o motivo", async () => {
+        const { diary } = await library()
+        const { id } = await addEntry({ kind: "event", title: "A ponte cai", body: "A ponte caiu." })
+        const sources = Array.from({ length: 12 }, (_, at) => ({ kind: "recording", recordingId: randomUUID(), at, lineId: null }))
+        await JournalEntries.updateOne({ _id: id }, { $set: { happened: true, "draft.sources": sources } })
+        const dto = await run({ materials: [diary] })
+        const bridge = item(dto, "A ponte cai")
+        const { result } = await approve([bridge, item(dto, "Mira")])
+        expect(result.left).toMatchObject([{ id: bridge.id, code: "SOURCES_FULL", reason: expect.stringContaining("12 fontes") }])
+        expect(result.applied).toContain(item(dto, "Mira").id)
+        expect((await JournalEntries.findById(id).lean())!.draft).toMatchObject({ body: "A ponte caiu.", sources })
+    })
+
+    it("sessão com item do plano que mudou ou sumiu não vira partida sem o vínculo; o resto entra", async () => {
+        await planOf([
+            { type: "add", id: CRIPTA, kind: "chapter", parentId: null, index: null, changes: { title: "Capítulo da cripta" } },
+            { type: "add", id: NOITE, kind: "session", parentId: CRIPTA, index: null, changes: { title: "Noite da cripta" } },
+        ])
+        const { diary } = await library()
+        let dto = await run({ materials: [diary] })
+        dto = await command({ type: "edit", item: seen(item(dto, "Chegada a Ravena")), changes: { node: NOITE } })
+        await read(plan("commands", "POST", { commands: [{ type: "remove", id: NOITE }] }, { rev: dto.plan.revision }))
+        const night = item(dto, "Chegada a Ravena")
+        const { result } = await approve([night, item(dto, "Mira")], {}, {}, dto)
+        expect(result).toMatchObject({ applied: [item(dto, "Mira").id], left: [{ id: night.id, code: "REVISION_CONFLICT" }] })
+        expect((await approve([night])).result.left).toMatchObject([{ id: night.id, code: "PLAN_ITEM_MISSING" }])
+        expect(await plays().countDocuments({ campaignId: world.id })).toBe(0)
+        dto = await command({ type: "edit", item: seen(night), changes: { node: null } })
+        expect((await approve([item(dto, "Chegada a Ravena")])).result.left).toEqual([])
+    })
+
     it("liga o plano ao que aconteceu, guarda o original e não reescreve o que estava planejado", async () => {
         await planOf([
             { type: "add", id: CRIPTA, kind: "chapter", parentId: null, index: null, changes: { title: "Capítulo da cripta" } },
@@ -409,6 +505,23 @@ describe("decisões", () => {
     })
 })
 
+describe("lado rejeitado de uma contradição", () => {
+    it("não volta nem é aprovado enquanto a resposta não mudar", async () => {
+        const { diary, recap } = await library()
+        await run({ materials: [diary, recap] })
+        const decided = await decide()
+        const lost = item(decided, "O Duque sobrevive")
+        expect((await command({ type: "status", items: [seen(lost)], status: "pending" }, 409)).code).toBe("CONTRADICTION")
+        // Reaberto antes desta regra: a aprovação também confere.
+        await historyItems().updateOne({ campaignId: world.id, _id: lost.id }, { $set: { status: "pending" } })
+        const dto = await load()
+        expect(isBatchable(item(dto, "O Duque sobrevive"), dto.items)).toBe(false)
+        expect((await approve([item(dto, "O Duque sobrevive")])).result).toMatchObject({ left: [{ id: lost.id, code: "CONTRADICTION" }] })
+        await approve([item(dto, "O Duque sobrevive")], { batch: true })
+        expect(await entry("O Duque sobrevive")).toBeUndefined()
+    })
+})
+
 describe("retirada", () => {
     it("desfazer a importação tira tudo o que ela pôs, inclusive o ponto atual", async () => {
         await planOf([{ type: "add", id: CRIPTA, kind: "chapter", parentId: null, index: null, changes: { title: "Capítulo da cripta" } }])
@@ -443,6 +556,31 @@ describe("retirada", () => {
     })
 })
 
+describe("retirada com mudanças em outra janela", () => {
+    it("o que foi aprovado de novo enquanto a importação era desfeita fica", async () => {
+        const { diary } = await library()
+        await run({ materials: [diary] })
+        const operation = randomUUID()
+        const { history } = await approve(null, {}, { operation })
+        const mira = item(history, "Mira")
+        const newer = randomUUID()
+        // O primeiro aviso sai depois do primeiro item: é quando a outra janela grava.
+        let raced = false
+        publish.mockImplementation(async () => {
+            if (raced) return
+            raced = true
+            await historyItems().updateOne({ campaignId: world.id, _id: mira.id }, { $set: { "applied.batch": newer }, $inc: { revision: 1 } })
+        })
+        const { result } = await withdraw({ batch: operation })
+        publish.mockReset()
+        expect(raced).toBe(true)
+        expect(result.kept).toMatchObject([{ id: mira.id, title: "Mira", whole: true }])
+        expect(result.withdrawn).not.toContain(mira.id)
+        expect(item(await load(), "Mira").applied).toMatchObject({ batch: newer })
+        expect(await entry("Mira")).toBeTruthy()
+    })
+})
+
 describe("próxima preparação", () => {
     it("quando as fontes não dizem onde o grupo está, o mestre escreve antes de confirmar", async () => {
         const outline = ai.answers.outline!
@@ -472,5 +610,28 @@ describe("próxima preparação", () => {
         expect(nodes.map(({ kind, title, status }) => [kind, title, status])).toEqual([["chapter", "Quem derrubou a ponte", "suggested"], ["session", "Os escombros", "suggested"]])
         await withdraw({ item: seen(item(history, "Os escombros")) })
         expect((await CampaignPlans.findOne({ campaignId: world.id }).lean())!.nodes).toEqual([])
+    })
+
+    it("item sugerido que o plano passou a usar fica, com o que aponta para ele", async () => {
+        const suggest = async () => {
+            await read(api("future", "POST", {}, { rev: (await load()).run!.revision }))
+            await work()
+            return approve([item(await load(), "Os escombros")])
+        }
+        const { diary } = await library()
+        await approve([item(await run({ materials: [diary] }), "Ravena, depois da queda")])
+        const { history } = await suggest()
+        const now = async () => (await CampaignPlans.findOne({ campaignId: world.id }).lean())!
+        const { nodes, revision } = await now()
+        const night = nodes.find((node) => node.kind === "session")!.id
+        const extra = { requires: [{ mode: "all", nodeIds: [night] }] }
+        const mine = randomUUID()
+        await read(plan("commands", "POST", { commands: [{ type: "add", id: mine, kind: "chapter", parentId: null, index: null, changes: { title: "Meu capítulo" } }, { type: "add", id: PONTE, kind: "milestone", parentId: mine, index: null, changes: { title: "Travessia", ...extra } }, { type: "connect", path: { id: CRIPTA, from: night, to: PONTE, label: "" } }] }, { rev: revision }))
+        const { result } = await withdraw({ item: seen(item(history, "Os escombros")) })
+        expect(result.kept.map((row) => row.reason)).toEqual(expect.arrayContaining([expect.stringContaining("“Os escombros” foi mudado ou usado depois")]))
+        const kept = await now()
+        expect(kept.nodes.map((node) => node.id)).toContain(night)
+        expect(kept.nodes.find((node) => node.id === PONTE)).toMatchObject(extra)
+        expect(kept.paths).toHaveLength(1)
     })
 })

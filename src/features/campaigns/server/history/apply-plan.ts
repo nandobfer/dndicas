@@ -7,6 +7,7 @@ import { CampaignPlans, type CampaignPlanDoc } from "../../models/plan"
 import { applyEdit, EMPTY_PLAN } from "../../plan/commands"
 import { PLAN_LIMITS } from "../../plan/constants"
 import type { PlanCommand } from "../../plan/schema"
+import type { HistoryContent } from "../../history/types"
 import { planTree } from "../../plan/tree"
 import type { Done } from "../analysis/entry-fields"
 import { setStateDraft, stateDrafted, stateRevision } from "../journal/state"
@@ -24,10 +25,16 @@ export interface PlanSeen {
 }
 export const loadPlan = (campaignId: string, session: ClientSession) => CampaignPlans.findOne({ campaignId }).session(session).lean<CampaignPlanDoc>()
 
-export async function planNode(campaignId: string, id: string, _seen: PlanSeen, session: ClientSession) {
-    const { byId, ancestorsOf } = planTree(contentOf(await loadPlan(campaignId, session)))
+const nodeMissing = () => new DomainError(409, "O item do plano escolhido não existe mais. Escolha outro, ou nenhum.", "PLAN_ITEM_MISSING")
+
+/** O item do plano que o mestre viu na sessão. Se o plano mudou ou ele saiu, a sessão não entra sem o vínculo mostrado. */
+export async function planNode(campaignId: string, id: string, seen: PlanSeen, session: ClientSession) {
+    const doc = await loadPlan(campaignId, session)
+    if ((doc?.revision ?? 0) !== seen.plan) throw planConflict()
+    const { byId, ancestorsOf } = planTree(contentOf(doc))
     const node = byId.get(id)
-    return node ? { node, chapter: ancestorsOf(id).find((row) => row.kind === "chapter")?.title ?? "" } : null
+    if (!node) throw nodeMissing()
+    return { node, chapter: ancestorsOf(id).find((row) => row.kind === "chapter")?.title ?? "" }
 }
 
 async function editPlan(viewer: JournalViewer, session: ClientSession, doc: CampaignPlanDoc | null, commands: PlanCommand[], context: PlanSeen, done: Done[]) {
@@ -46,10 +53,12 @@ async function editPlan(viewer: JournalViewer, session: ClientSession, doc: Camp
     done.push(() => planEdited(viewer, commands, revision))
 }
 
-/** Liga o item do plano ao que aconteceu. O que já conta outro acontecimento não é trocado. */
-export async function linkEvent({ viewer, session, context, done, applied }: Run, id: string, entryId: string) {
+/** Liga o item do plano ao que aconteceu. O que já conta outro acontecimento não é trocado. `first`: aprovação, e não atualização do que já entrou. */
+export async function linkEvent({ viewer, session, context, done, applied }: Run, id: string, entryId: string, first: boolean) {
     const doc = await loadPlan(viewer.campaignId, session)
+    if (first && (doc?.revision ?? 0) !== context.plan) throw planConflict()
     const node = contentOf(doc).nodes.find((row) => row.id === id)
+    if (first && !node) throw nodeMissing()
     if (!node || node.entryId) return
     await editPlan(viewer, session, doc, [{ type: "update", id, changes: { entryId } }], context, done)
     applied.node = { id, before: node.entryId, after: entryId }
@@ -61,7 +70,7 @@ export async function applyPoint({ viewer, session, content, context, done, appl
     const doc = await loadPlan(viewer.campaignId, session)
     const before = doc?.currentNodeId ?? null
     if (content.node && !uncertain && before !== content.node) {
-        if (!contentOf(doc).nodes.some((node) => node.id === content.node)) throw new DomainError(409, "O item do plano escolhido não existe mais. Escolha outro.", "PLAN_ITEM_MISSING")
+        if (!contentOf(doc).nodes.some((node) => node.id === content.node)) throw nodeMissing()
         await editPlan(viewer, session, doc, [{ type: "set-current", id: content.node }], context, done)
         applied.current = { before, after: content.node }
     }
@@ -75,26 +84,24 @@ export async function applyPoint({ viewer, session, content, context, done, appl
     done.push(() => stateDrafted(viewer))
 }
 
+/** Os itens de uma próxima preparação. `ids`: os dos capítulos e, por último, o da sessão, que fica no primeiro. */
+export const chaptersOf = ({ chapters, next }: { chapters: HistoryContent["chapters"]; next: NonNullable<HistoryContent["next"]> }) => (chapters.length ? chapters : [{ title: next.title, text: "" }])
+export function nextCommands(content: Parameters<typeof chaptersOf>[0], ids: readonly string[]): PlanCommand[] {
+    const cut = (text: string) => text.slice(0, PLAN_LIMITS.text)
+    return [
+        ...chaptersOf(content).map(({ title, text }, i): PlanCommand => ({ type: "add", id: ids[i]!, kind: "chapter", parentId: null, index: null, changes: { title, summary: cut(text), status: "suggested" } })),
+        { type: "add", id: ids.at(-1)!, kind: "session", parentId: ids[0]!, index: null, changes: { title: content.next.title, summary: cut(content.next.text), status: "suggested" } },
+    ]
+}
+
 /** Próxima preparação: com uma sessão planejada, só registra que o mestre a leu; sem ela, até três capítulos e uma sessão, como "Sugerido". */
 export async function applyNext({ viewer, session, items, content, context, done, applied }: Run) {
     if (!items.some((item) => item.kind === "point" && item.status === "approved")) throw new DomainError(409, "Confirme primeiro o ponto atual da campanha.", "POINT_REQUIRED")
     if (!content.next) return
     const doc = await loadPlan(viewer.campaignId, session)
-    const chapters = content.chapters.length ? content.chapters : [{ title: content.next.title, text: "" }]
-    const ids = chapters.map(() => randomUUID())
-    const night = randomUUID()
-    const cut = (text: string) => text.slice(0, PLAN_LIMITS.text)
-    await editPlan(
-        viewer,
-        session,
-        doc,
-        [
-            ...chapters.map(({ title, text }, i): PlanCommand => ({ type: "add", id: ids[i]!, kind: "chapter", parentId: null, index: null, changes: { title, summary: cut(text), status: "suggested" } })),
-            { type: "add", id: night, kind: "session", parentId: ids[0]!, index: null, changes: { title: content.next.title, summary: cut(content.next.text), status: "suggested" } },
-        ],
-        context,
-        done,
-    )
-    applied.added = [...ids, night]
+    const next = { chapters: content.chapters, next: content.next }
+    const ids = [...chaptersOf(next).map(() => randomUUID()), randomUUID()]
+    await editPlan(viewer, session, doc, nextCommands(next, ids), context, done)
+    applied.added = ids
 }
 export { editPlan as editHistoryPlan }

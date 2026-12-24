@@ -1,11 +1,14 @@
+import { isDeepStrictEqual } from "node:util"
 import type { ClientSession } from "mongoose"
 import { DomainError } from "@/lib/api/route"
 import { isIntact, withdraw } from "../../analysis/contribution"
 import { effective, type HistoryItem } from "../../history/types"
+import { chapterPreps } from "../../models/chapters"
 import { historyItems } from "../../models/history"
 import { plays, playNotes } from "../../models/plays"
 import { items as analysisItems } from "../../models/session-analysis"
 import { sessionPreps } from "../../models/session-prep"
+import { applyEdit, EMPTY_PLAN } from "../../plan/commands"
 import type { PlanCommand } from "../../plan/schema"
 import { planTree } from "../../plan/tree"
 import { fieldsOf, liveEntry, saveFields, type Done } from "../analysis/entry-fields"
@@ -17,7 +20,7 @@ import { factsChanged } from "../divergence/queue"
 import { livedEntries } from "../plan/facts"
 import { contentOf } from "../plan/plan"
 import { notifyPlay } from "../plays/realtime"
-import { editHistoryPlan, loadPlan } from "./apply-plan"
+import { editHistoryPlan, loadPlan, nextCommands } from "./apply-plan"
 import { historyConflict, historyMissing, loadItems, writeItem } from "./items"
 import { auditHistory, notifyHistory } from "./realtime"
 
@@ -50,11 +53,14 @@ async function withdrawAll({ campaignId, userId }: Master, items: readonly Histo
     const result: WithdrawResult = { withdrawn: [], kept: [] }
     // Quem depende sai antes de quem o sustenta; entre iguais, o último a entrar é o primeiro a sair.
     const order = [...items].sort((a, b) => RANK[a.kind] - RANK[b.kind] || b.applied!.at - a.applied!.at)
-    for (const { id } of order) {
+    for (const { id, revision, applied } of order) {
         const { done, whole, reasons, title } = await ownerTransaction(campaignId, userId, async (viewer, session) => {
             const item = (await loadItems(campaignId, session)).find((row) => row.id === id)
             if (!item?.applied) return { done: [] as Done[], whole: null, reasons: [] as string[], title: "" }
-            return { ...(await withdrawOne(viewer, session, item)), title: effective(item).title }
+            const { title } = effective(item)
+            // O pedido vale para o que o mestre viu: o que foi atualizado ou aprovado de novo enquanto isso não sai.
+            if (item.revision !== revision || item.applied.batch !== applied!.batch) return { done: [] as Done[], whole: true, reasons: [historyConflict().message], title }
+            return { ...(await withdrawOne(viewer, session, item)), title }
         })
         for (const run of done) await run()
         if (whole === null) continue
@@ -156,19 +162,33 @@ async function withdrawPlan(viewer: JournalViewer, session: ClientSession, { nod
     }
     if (added?.length) {
         const { chapters, next } = effective(item)
-        const written = new Set([...chapters, ...(next ? [next, { title: next.title, text: "" }] : [])].map(({ title, text }) => `${title}\n${text}`))
+        // Como a aprovação os deixou, campo a campo. Só a posição entre os irmãos muda sem ser trabalho do mestre.
+        const written = new Map((next ? applyEdit(EMPTY_PLAN, nextCommands({ chapters, next }, added)).nodes : []).map((row) => [row.id, row]))
         const own = new Set(added)
-        const prepared = new Set((await sessionPreps().find({ campaignId, _id: { $in: added } }, { session, projection: { _id: 1 } }).toArray()).map((row) => row._id))
+        const filter = { campaignId, _id: { $in: added } }
+        const [nights, books, played] = await Promise.all([
+            sessionPreps().find(filter, { session, projection: { _id: 1 } }).toArray(),
+            chapterPreps().find(filter, { session, projection: { _id: 1 } }).toArray(),
+            plays().find({ campaignId, sessionId: { $in: added } }, { session, projection: { sessionId: 1 } }).toArray(),
+        ])
+        // A importação não cria caminhos nem exigências: se algo aponta para o item, foi ligado depois, e removê-lo apagaria a ligação.
+        const used = new Set([
+            ...[...nights, ...books].map((row) => row._id),
+            ...played.map((row) => row.sessionId),
+            ...content.paths.flatMap((path) => [path.from, path.to]),
+            ...content.nodes.flatMap((row) => [...row.requires.flatMap((group) => group.nodeIds), ...(row.milestone?.choices ?? []).map((choice) => choice.targetId)]),
+            content.currentNodeId,
+        ])
         const intact = (id: string) => {
-            const row = byId.get(id)!
-            return written.has(`${row.title}\n${row.summary}`) && row.status === "suggested" && !row.entryId && !row.brief.length && !row.session && !prepared.has(id) && content.currentNodeId !== id
+            const was = written.get(id)
+            return was !== undefined && !used.has(id) && isDeepStrictEqual({ ...byId.get(id)!, order: 0 }, { ...was, order: 0 })
         }
         // Da sessão para o capítulo: um capítulo só sai se tudo o que está nele também sai.
         for (const id of [...added].reverse()) {
             if (!byId.has(id)) continue
             if (subtreeOf(id).every((row) => own.has(row.id) && intact(row.id))) {
                 if (!commands.some((row) => row.type === "remove" && row.id === id)) commands.push({ type: "remove", id })
-            } else reasons.push(`“${byId.get(id)!.title}” foi preparado depois e continua no plano.`)
+            } else reasons.push(`“${byId.get(id)!.title}” foi mudado ou usado depois e continua no plano.`)
         }
     }
     if (commands.length) await editHistoryPlan(viewer, session, doc, commands, { plan: doc.revision, state: 0 }, done)

@@ -332,6 +332,26 @@ describe("aprovar", () => {
     })
 })
 
+describe("o que não pode ser aprovado agora", () => {
+    it("o lado que perdeu uma contradição leva à pergunta, em vez de voltar", async () => {
+        server = { ...server, items: server.items.map((row) => (row.id === CLASH ? { ...row, status: "approved", choice: "a", machine: { ...row.machine, sides: [{ ...row.machine.sides![0], item: FALL }, { ...row.machine.sides![1], item: DUKE }] } } : row.id === DUKE ? { ...row, status: "rejected" } : row)) }
+        show(`area=historico&proposta=${DUKE}`)
+        const box = await panel()
+        expect(box.queryByRole("button", { name: "Trazer de volta" })).toBeNull()
+        click(box, "Ver “Quem derrubou a ponte”")
+        expect(location.proposal).toBe(CLASH)
+    })
+
+    it("o que veio de uma nota indisponível diz o motivo e só pode ser rejeitado", async () => {
+        patch(FALL, { alerts: ["hidden"], sources: [], machine: { ...EMPTY_CONTENT, title: "Nota indisponível" } })
+        show(`area=historico&proposta=${FALL}`)
+        const box = await panel()
+        expect(box.getByText(/veio de uma nota que não está mais disponível/)).toBeTruthy()
+        for (const name of ["Aprovar", "Editar"]) expect(box.queryByRole("button", { name })).toBeNull()
+        expect(box.getByRole("button", { name: "Rejeitar" })).toBeTruthy()
+    })
+})
+
 describe("desfazer e atualizar", () => {
     it("desfaz a importação inteira e conta o que ficou", async () => {
         for (const id of [NIGHT, FALL]) patch(id, { status: "approved", applied: { at: Date.UTC(2026, 11, 20), batch: U(99), uncertain: false } })

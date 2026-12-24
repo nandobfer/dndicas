@@ -56,8 +56,8 @@ export interface Merged {
     items: HistoryItem[]
     removed: string[]
 }
-/** `kinds`: o que esta rodada refez; os outros tipos ficam como estão. */
-export function mergeHistory(stored: readonly HistoryItem[], drafts: readonly HistoryDraft[], newId: () => string, kinds?: ReadonlySet<HistoryItem["kind"]>): Merged {
+/** `kinds`: o que esta rodada refez; os outros tipos ficam como estão. `lost`: itens que dependiam de uma nota indisponível e só ficam se as fontes de agora os contarem. */
+export function mergeHistory(stored: readonly HistoryItem[], drafts: readonly HistoryDraft[], newId: () => string, kinds?: ReadonlySet<HistoryItem["kind"]>, lost: ReadonlySet<string> = new Set()): Merged {
     const scope = kinds ? stored.filter((item) => kinds.has(item.kind)) : stored
     const pairs = matchDrafts(scope, drafts)
     const ids = new Map(drafts.map((draft) => [draft.key, pairs.get(draft)?.id ?? newId()]))
@@ -88,7 +88,7 @@ export function mergeHistory(stored: readonly HistoryItem[], drafts: readonly Hi
     const kept = stored.flatMap((item): HistoryItem[] => {
         if (matched.has(item.id)) return []
         if (!scope.includes(item) || !(isOpen(item.status) || item.status === "known")) return [item]
-        if (item.edit || item.chosen || item.choice || item.status === "later") return [item.alerts.includes("gone") ? item : { ...item, alerts: [...item.alerts, "gone"], revision: item.revision + 1 }]
+        if (!lost.has(item.id) && (item.edit || item.chosen || item.choice || item.status === "later")) return [item.alerts.includes("gone") ? item : { ...item, alerts: [...item.alerts, "gone"], revision: item.revision + 1 }]
         removed.push(item.id)
         return []
     })

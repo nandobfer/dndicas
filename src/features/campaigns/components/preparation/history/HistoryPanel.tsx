@@ -10,7 +10,7 @@ import type { HistoryItemDto } from "../../../history/dto"
 import { itemTarget, targetItem } from "../../../history/identity"
 import { historyEditSchema } from "../../../history/schema"
 import { effective, type HistoryContent } from "../../../history/types"
-import { conflictsOf, entryOf, isUndecided } from "../../../history/view"
+import { conflictsOf, entryOf, isUndecided, lostTo } from "../../../history/view"
 import { JOURNAL_ENTRY_KIND_LABELS } from "../../../journal/constants"
 import type { StructureRecordDto } from "../../../structure/dto"
 import { TargetChoice } from "../structure/ProposalPanel"
@@ -260,6 +260,9 @@ export function HistoryPanel({ item, focus, onClose, className }: { item: Histor
     const conflicts = conflictsOf(item, dto.items).filter((row) => row.choice === null)
     const blank = item.kind === "point" && !now.text && !now.node && !now.loose.length
     const undecided = isUndecided(item)
+    const lost = lostTo(item, dto.items)
+    // Veio de uma nota que não pode mais ser lida: só dá para rejeitar, ou ler as fontes de novo.
+    const hidden = item.alerts.includes("hidden")
     const leave = () => {
         setDraft(item.id, null)
         setError(null)
@@ -319,6 +322,17 @@ export function HistoryPanel({ item, focus, onClose, className }: { item: Histor
                         <TriangleAlert className="mt-px size-3.5 shrink-0" aria-hidden /> {HISTORY_ALERT_LABELS[alert]}
                     </p>
                 ))}
+                {lost && (
+                    <div className={notice}>
+                        <TriangleAlert className="mt-px size-3.5 shrink-0" aria-hidden />
+                        <p className="min-w-0">
+                            Você respondeu que o outro lado é que vale. Para usar este, mude a resposta.{" "}
+                            <button type="button" className="rounded font-medium underline outline-none focus-visible:ring-2 focus-visible:ring-primary/60" onClick={() => open(lost.id)}>
+                                Ver “{lost.machine.title}”
+                            </button>
+                        </p>
+                    </div>
+                )}
                 {pending &&
                     conflicts.map((row) => (
                         <div key={row.id} className={notice}>
@@ -344,20 +358,20 @@ export function HistoryPanel({ item, focus, onClose, className }: { item: Histor
                     <>
                         <UpdateReview item={item} />
                         {item.kind === "contradiction" ? (
-                            !item.update && <Contradiction item={item} />
+                            !item.update && !hidden && <Contradiction item={item} />
                         ) : (
                             <>
                                 {now.reason && <p className="text-xs text-white/60">{now.reason}</p>}
-                                {item.kind === "point" ? <PointContent item={item} /> : item.kind === "next" ? <NextContent item={item} /> : now.text ? <Prose>{now.text}</Prose> : <p className="text-xs text-white/50">Sem texto.</p>}
+                                {item.kind === "point" ? <PointContent item={item} /> : item.kind === "next" ? <NextContent item={item} /> : now.text ? <Prose>{now.text}</Prose> : hidden ? null : <p className="text-xs text-white/50">Sem texto.</p>}
                                 <Links item={item} />
                                 {now.book && (
                                     <Section title="Diferente do planejado ou do livro" hint={now.book.reason}>
                                         <SourceList sources={now.book.sources} label="Trechos do livro" />
                                     </Section>
                                 )}
-                                {(item.kind === "entity" || item.kind === "event") && (pending || item.status === "known") && <HistoryTarget item={item} />}
+                                {(item.kind === "entity" || item.kind === "event") && (pending || item.status === "known") && !hidden && <HistoryTarget item={item} />}
                                 <InJournal item={item} />
-                                <Section title="De onde veio">{item.sources.length ? <SourceList sources={item.sources} /> : <p className="text-xs text-white/60">{item.kind === "next" ? "É uma sugestão da IA, não um fato da campanha." : "Nenhuma das suas fontes diz isto. Só aprove se você souber que aconteceu."}</p>}</Section>
+                                {(!hidden || item.sources.length > 0) && <Section title="De onde veio">{item.sources.length ? <SourceList sources={item.sources} /> : <p className="text-xs text-white/60">{item.status === "approved" ? "Nenhuma fonte disponível." : item.kind === "next" ? "É uma sugestão da IA, não um fato da campanha." : "Nenhuma das suas fontes diz isto. Só aprove se você souber que aconteceu."}</p>}</Section>}
                                 {pending && item.edit && editable && (
                                     <Button size="sm" variant="ghost" disabled={actions.busy} onClick={() => void actions.command({ type: "reset", item: seen(item) })}>
                                         <Undo2 aria-hidden /> Voltar ao que foi proposto
@@ -384,9 +398,9 @@ export function HistoryPanel({ item, focus, onClose, className }: { item: Histor
                 <footer className="flex flex-wrap items-center gap-2 border-t border-white/10 p-3 empty:hidden">
                     {pending && editable && (
                         <>
-                            {item.kind !== "contradiction" && (
+                            {item.kind !== "contradiction" && !hidden && (
                                 <>
-                                    <Button size="sm" disabled={actions.busy || undecided || blank} onClick={() => approve([item.id], false)}>
+                                    <Button size="sm" disabled={actions.busy || undecided || blank || lost !== undefined} onClick={() => approve([item.id], false)}>
                                         <Check aria-hidden /> {item.kind === "point" ? "Confirmar" : "Aprovar"}
                                     </Button>
                                     <Button size="sm" variant="outline" onClick={() => setDraft(item.id, { form: {}, base: item.revision })}>
@@ -402,10 +416,10 @@ export function HistoryPanel({ item, focus, onClose, className }: { item: Histor
                             <Button size="sm" variant="ghost" className="ml-auto text-red-300 hover:text-red-200" disabled={actions.busy} onClick={() => status("rejected")}>
                                 Rejeitar
                             </Button>
-                            {(undecided || blank) && <p className="basis-full text-xs text-amber-200">{undecided ? "Escolha acima antes de aprovar." : "Escreva onde o grupo está antes de confirmar."}</p>}
+                            {!hidden && (undecided || blank) && <p className="basis-full text-xs text-amber-200">{undecided ? "Escolha acima antes de aprovar." : "Escreva onde o grupo está antes de confirmar."}</p>}
                         </>
                     )}
-                    {item.status === "rejected" && editable && (
+                    {item.status === "rejected" && editable && !lost && (
                         <Button size="sm" variant="outline" disabled={actions.busy} onClick={() => status("pending")}>
                             <RotateCcw aria-hidden /> Trazer de volta
                         </Button>

@@ -2,8 +2,9 @@ import { describe, expect, it } from "vitest"
 import { placeSessions, readDate } from "@/features/campaigns/history/chronology"
 import { settleIdentities, type Named } from "@/features/campaigns/history/identity"
 import { mergeHistory } from "@/features/campaigns/history/merge"
+import { forgetNotes, veilNotes } from "@/features/campaigns/history/notes"
 import { EMPTY_CONTENT, type HistoryContent, type HistoryDraft, type HistoryItem, type HistorySource } from "@/features/campaigns/history/types"
-import { certaintyOf, isBatchable, nextPlanned, sessionPlaces, withNeeded } from "@/features/campaigns/history/view"
+import { certaintyOf, isBatchable, lostTo, nextPlanned, sessionPlaces, withNeeded } from "@/features/campaigns/history/view"
 import { playDate, playOf, publicWhen } from "@/features/campaigns/play/when"
 
 const DAY = 86_400_000
@@ -199,5 +200,27 @@ describe("o que dá para aprovar", () => {
         expect(nextPlanned({ ...plan, currentNodeId: "s2" }, nodes, new Set(["e1"]))).toBe("s3")
         expect(nextPlanned({ ...plan, currentNodeId: "s3" }, nodes, new Set(["e1"]))).toBe("s3")
         expect(nextPlanned({ nodes: [], currentNodeId: null }, [], new Set())).toBeNull()
+    })
+})
+
+describe("contradição e notas", () => {
+    const sides = (a: string | null, b: string | null): HistoryContent["sides"] => [{ item: a, text: "Lado um", sources: [cite("um", "n1")] }, { item: b, text: "Lado dois", sources: [cite("dois", "n2")] }]
+    const clash = (over: Partial<HistoryItem> = {}) => item("c", { kind: "contradiction", status: "approved", choice: "a", sources: [], machine: content({ sides: sides("a", "b") }), ...over })
+    const [a, b] = [item("a", { sources: [cite("a", "n1")] }), item("b", { sources: [cite("b", "n2")] })]
+
+    it("só perde o lado que o mestre recusou, e só enquanto a resposta vale", () => {
+        expect(lostTo(b, [a, b, clash()])?.id).toBe("c")
+        expect(lostTo(a, [a, b, clash()])).toBeUndefined()
+        for (const over of [{ choice: "both" as const }, { choice: null }, { status: "rejected" as const }, { choice: "b" as const, machine: content({ sides: sides("b", null) }) }]) expect(lostTo(b, [a, b, clash(over)])).toBeUndefined()
+    })
+
+    it("a versão escolhida que veio da nota também sai do texto do item", () => {
+        const told = item("a", { sources: [cite("a", "outra")], edit: { text: "O Duque caiu.\n\nVersão que vale: Lado dois" } })
+        const all = [told, clash({ choice: "b", machine: content({ sides: sides("a", "a") }) })]
+        const seen = veilNotes(told, all, new Set(["n2"]))
+        expect(seen).toMatchObject({ edit: { text: "O Duque caiu." }, alerts: ["hidden"] })
+        expect(JSON.stringify(veilNotes(all[1]!, all, new Set(["n2"])))).not.toContain("Lado")
+        expect(forgetNotes(all, new Set(["n2"])).items).toMatchObject([{ edit: { text: "O Duque caiu." } }, { choice: null }])
+        expect(veilNotes(told, all, new Set())).toBe(told)
     })
 })

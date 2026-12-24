@@ -2,9 +2,10 @@ import { loadCampaignStructurer, structurerAvailability } from "@/features/ai/se
 import { deployment } from "@/lib/integrations/deployment"
 import { HISTORY_FAILURES, HISTORY_LIMITS as L, HISTORY_STAGES, roleOf } from "../../history/constants"
 import type { HistoryChoicesDto, HistoryDto, HistoryEstimateDto, HistoryItemDto, HistoryRunDto } from "../../history/dto"
+import { veilNotes } from "../../history/notes"
 import type { HistoryStartInput } from "../../history/schema"
 import { effective, sourceId, type HistoryItem, type HistorySource } from "../../history/types"
-import { sessionPlaces } from "../../history/view"
+import { alertsOf, sessionPlaces } from "../../history/view"
 import { histories, type HistoryDoc } from "../../models/history"
 import { JournalEntries, JournalNotes, JournalStates, type JournalEntryDoc, type JournalNoteDoc, type JournalStateDoc } from "../../models/journal"
 import { materials, versions } from "../../models/materials"
@@ -15,21 +16,21 @@ import { structureStages } from "../../models/structure"
 import { planTree } from "../../plan/tree"
 import { loadRecords } from "../analysis/records"
 import { planDocOf } from "../chapters/round"
-import { loadViewer, noteVisibilityFilter } from "../journal/visibility"
+import { loadViewer, noteVisibilityFilter, type JournalViewer } from "../journal/visibility"
 import type { Master } from "../materials/access"
 import { contentOf } from "../plan/plan"
 import { stageId } from "../structure/ai"
 import { CHARS_PER_TOKEN, costDto, paidRows, priceOf } from "../structure/costs"
 import { sourcesDto } from "../structure/queries"
 import { excerptOf } from "../world/records"
-import { loadItems, ownEntries, settleItem } from "./items"
+import { goneNotes, loadItems, ownEntries, settleItem } from "./items"
 import { HISTORY_ORIGIN } from "./job"
 import { readInstructions, readPrompt } from "./prompts"
 import { configOf, loadPlays, loadReading } from "./sources"
 
 /** Leituras da reconstrução (DND-145). Os DTOs são montados campo a campo; posse, identidade interna e o que a retirada usa não saem. */
 const itemDto = ({ id, kind, status, certainty, machine, edit, sources, target, options, chosen, choice, alerts, update, applied, revision }: HistoryItem): HistoryItemDto => ({
-    id, kind, status, certainty, machine, edit, sources, target, options, chosen, choice, alerts, update, revision,
+    id, kind, status, certainty, machine, edit, sources, target, options, chosen, choice, alerts: alertsOf({ alerts, edit }), update, revision,
     applied: applied && { at: applied.at, batch: applied.batch, uncertain: applied.uncertain, ...(applied.entry ? { entry: { id: applied.entry.id } } : {}), ...(applied.play ? { play: { id: applied.play.id } } : {}) },
 })
 
@@ -59,9 +60,10 @@ export async function readHistory(master: Master): Promise<HistoryDto> {
     }
     if (!doc) return base
 
-    const [records, played] = await Promise.all([loadRecords(campaignId, null), loadPlays(campaignId)])
+    const viewer = await loadViewer(campaignId, master.userId)
+    const [records, played, gone] = await Promise.all([loadRecords(campaignId, null), loadPlays(campaignId), goneNotes(viewer, stored)])
     const own = ownEntries(stored)
-    const items = stored.map((item) => settleItem(item, records, own))
+    const items = stored.map((item) => veilNotes(settleItem(item, records, own), stored, gone))
     const wanted = new Set(items.flatMap((item) => [...item.options, ...(item.target ? [item.target] : []), ...(item.applied?.entry ? [`entry:${item.applied.entry.id}`] : [])]))
     const cited = items.flatMap((item) => [...item.sources, ...(item.update?.sources ?? []), ...(effective(item).book?.sources ?? []), ...(item.machine.sides ?? []).flatMap((side) => side.sources)])
     return {
@@ -74,16 +76,17 @@ export async function readHistory(master: Master): Promise<HistoryDto> {
             const known = wanted.has(id) || (same !== undefined && wanted.has(same))
             return { id, kind, title, excerpt: known ? excerptOf(entry?.body ?? "", 160) : "", entry: entry && { id: entry.id, revision: entry.revision, body: known ? entry.body : "", visibility: entry.visibility.mode } }
         }),
-        sources: await citedDto(campaignId, cited),
+        sources: await citedDto(viewer, cited),
     }
 }
 
-async function citedDto(campaignId: string, sources: readonly HistorySource[]): Promise<HistoryDto["sources"]> {
+async function citedDto(viewer: JournalViewer, sources: readonly HistorySource[]): Promise<HistoryDto["sources"]> {
+    const { campaignId } = viewer
     const of = (kind: HistorySource["kind"]) => [...new Set(sources.filter((source) => source.kind === kind).map(sourceId))]
     const [books, entries, notes, played, recorded] = await Promise.all([
         sourcesDto(campaignId, sources.flatMap((source) => (source.kind === "material" ? [source] : []))),
         JournalEntries.find({ campaignId, _id: { $in: of("entry") } }).select({ "draft.title": 1 }).lean<Pick<JournalEntryDoc, "_id" | "draft">[]>(),
-        JournalNotes.find({ campaignId, _id: { $in: of("note") } }).select({ title: 1 }).lean<Pick<JournalNoteDoc, "_id" | "title">[]>(),
+        JournalNotes.find({ ...noteVisibilityFilter(viewer), _id: { $in: of("note") } }).select({ title: 1 }).lean<Pick<JournalNoteDoc, "_id" | "title">[]>(),
         plays().find({ campaignId, $or: [{ _id: { $in: of("play") } }, { analysisId: { $in: of("analysis") } }, { recordings: { $in: of("analysis") } }] }, { projection: { title: 1, analysisId: 1, recordings: 1 } }).toArray(),
         of("analysis").length ? sessions().find({ instance: deployment("livekit").instance, campaignId, _id: { $in: of("analysis") } }, { projection: { startedAt: 1 } }).toArray() : [],
     ])

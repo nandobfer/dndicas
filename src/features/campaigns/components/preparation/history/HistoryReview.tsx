@@ -62,7 +62,7 @@ export function DecisionsTab({ selected }: { selected: string | null }) {
     const { dto } = useHistory()
     const open = dto.items.filter(asks)
     const contradictions = open.filter((item) => item.kind === "contradiction")
-    const who = open.filter((item) => item.kind !== "contradiction" && isOpen(item.status) && isUndecided(item))
+    const who = open.filter((item) => item.kind !== "contradiction" && isOpen(item.status) && isUndecided(item) && !item.alerts.includes("hidden"))
     const updates = open.filter((item) => item.kind !== "contradiction" && item.update)
     const rest = open.filter((item) => item.kind !== "contradiction" && !who.includes(item) && !updates.includes(item))
     const solved = dto.items.filter((item) => item.kind === "contradiction" && !open.includes(item))
@@ -73,7 +73,7 @@ export function DecisionsTab({ selected }: { selected: string | null }) {
                 <Block title="As fontes se contradizem" count={contradictions.length}>
                     {contradictions.map((item) => (
                         <Card key={item.id} item={item} selected={item.id === selected}>
-                            {item.update ? <p className="text-sm text-white/70">As fontes mudaram depois da sua resposta. Abra para comparar.</p> : <Contradiction item={item} />}
+                            {item.update ? <p className="text-sm text-white/70">As fontes mudaram depois da sua resposta. Abra para comparar.</p> : item.alerts.includes("hidden") ? <p className="text-xs text-amber-100">{HISTORY_ALERT_LABELS.hidden}</p> : <Contradiction item={item} />}
                         </Card>
                     ))}
                 </Block>
