@@ -14,11 +14,11 @@ import type { CoherenceBase, Draft, Finding } from "./types"
 const RULES = [unavailable, duplicate, time, clue, quest, encounter, secret, knowledge] as const
 
 /** A IA leu a cena e achou um trecho que explica a presença de quem morreu ou sumiu. */
-function justified({ readings, targets }: Context, draft: Draft): Draft {
+function justified({ readings, targets, entries }: Context, draft: Draft): Draft {
     if (draft.kind !== "unavailable" || draft.nature !== "contradiction") return draft
     const read = readings.find((row) => row.type === "justifies" && draft.entryIds.includes(row.entryId) && draft.targets.includes(row.targetId))
     if (read?.type !== "justifies") return draft
-    return { ...draft, nature: "intentional", severity: "detail", certainty: read.certainty, by: "ai", text: `O texto parece contar com isso: ${read.why}`, evidence: [...draft.evidence.slice(0, 1), { kind: "target", id: read.targetId, label: targets.get(read.targetId) ? `Trecho em “${targets.get(read.targetId)!.title}”` : "Trecho", text: read.quote }], suggestion: "Confira se é essa a intenção. Se for, ignore com o motivo." }
+    return { ...draft, nature: "intentional", severity: "detail", certainty: read.certainty, by: "ai", text: `O texto parece contar com isso: ${read.why}`, evidence: [...draft.evidence.slice(0, 1), { kind: "target", id: read.targetId, label: targets.get(read.targetId) ? `Trecho em “${targets.get(read.targetId)!.title}”` : "Trecho", text: read.quote }], suggestion: "Confira se é essa a intenção. Se for, ignore com o motivo.", adjust: `Deixe claro no texto por que ${entries.get(read.entryId)?.title ?? "essa pessoa"} está ali.` }
 }
 
 export function findingsIn(context: Context): Finding[] {

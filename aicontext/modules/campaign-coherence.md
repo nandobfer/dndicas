@@ -39,6 +39,8 @@ grafo das [divergências](campaign-divergences.md), pelos vínculos do diário, 
 - Hipóteses: alguém morre, some ou volta; item muda de dono; cena acontece ou é pulada; caminho escolhido; vínculo termina; tempo passa.
 - Cada impacto traz a cadeia (`chain`) até ele. Um ciclo para no primeiro repetido, e os vínculos vão até `COHERENCE_LIMITS.depth` passos.
 - Grupos: diretos, indiretos, caminhos alternativos e incertezas. O que passa por vínculo duvidoso é sempre incerteza.
+- `suggestion` fala com o mestre e pode mandar corrigir o diário ou ignorar. `adjust` é só a parte que muda o plano ou o roteiro, sem o motivo: é o que a
+  simulação sugere e o que vem escrito ao encaminhar. Toda regra cuja sugestão vai além do plano preenche os dois.
 - O texto é condicional ("seria pulada"): `WOULD` converte o que as regras dizem. Frase nova numa regra pede a conversão ali.
 - **A hipótese nunca vira fato.** Ela fica só em `campaign_simulations`, uma por campanha, que nenhuma outra parte da preparação e nenhum outro pedido de IA lê.
   Sair a apaga. Ao encaminhar, segue só o texto que o mestre confirmou, sem a hipótese nem o motivo.

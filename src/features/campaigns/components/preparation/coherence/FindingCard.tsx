@@ -89,7 +89,7 @@ export function FindingCard({ finding, data, actions, editable }: { finding: Fin
                     )}
                 </footer>
             )}
-            {open === "forward" && <ForwardDialog from={{ type: "finding", key, stamp }} ids={finding.targets} targets={data.targets} suggestion={finding.suggestion} actions={actions} onClose={close} />}
+            {open === "forward" && <ForwardDialog from={{ type: "finding", key, stamp }} ids={finding.targets} targets={data.targets} suggestion={finding.adjust ?? finding.suggestion} actions={actions} onClose={close} />}
             {open === "ignore" && <IgnoreDialog finding={finding} actions={actions} onClose={close} />}
         </article>
     )

@@ -1,5 +1,5 @@
 import type { Target } from "../../reconcile/types"
-import { isGone, statusEvidence, statusRoot, statusTitle, targetEvidence, whereOf, type Context } from "../context"
+import { fateOf, isGone, statusEvidence, statusRoot, statusTitle, targetEvidence, whereOf, type Context } from "../context"
 import { list, plainText, quote } from "../text"
 import type { Draft, Evidence } from "../types"
 
@@ -27,7 +27,7 @@ export interface Block {
 export function blockOf({ entries, closed, graph }: Context, way: Way): Block | null {
     const entry = way.entryId ? entries.get(way.entryId) : undefined
     if (way.entryId && !entry) return { way, why: "a fonte não existe mais no diário", evidence: { kind: "entry", id: way.entryId, label: "Diário", text: "O registro foi excluído." }, entryId: null }
-    if (isGone(entry)) return { way, why: `${entry.title} está ${entry.status === "dead" ? "morto" : "desaparecido"}`, evidence: statusEvidence(entry), entryId: entry.id }
+    if (isGone(entry)) return { way, why: `${entry.title} ${fateOf(entry)}`, evidence: statusEvidence(entry), entryId: entry.id }
     if (!way.sceneId) return null
     const scene = graph.tree.byId.get(way.sceneId)
     if (!scene) return { way, why: "a cena saiu do plano", evidence: { kind: "node", id: way.sceneId, label: "Plano", text: "A cena saiu do plano." }, entryId: null }
@@ -68,7 +68,7 @@ export function clue(context: Context): Draft[] {
                 text: `${whereOf(context, target)} ficou sem nenhuma forma de ser descoberta: ${list(reasons)}.`,
                 evidence: [...new Map(blocks.map((block) => [`${block.evidence.kind}:${block.evidence.id}`, block.evidence])).values(), targetEvidence(context, target, blocks.map((block) => plainText(block.way.text)).join(" · "))],
                 entryIds: people,
-                suggestion: "Dê outra fonte para esta pista, ou uma forma de chegar a ela que não dependa de quem não está mais lá.",
+                suggestion: "Dê outra fonte para esta pista, ou uma forma de chegar a ela que não dependa das fontes de agora.",
             },
         ]
     })

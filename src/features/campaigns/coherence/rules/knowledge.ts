@@ -29,6 +29,7 @@ export function knowledge(context: Context): Draft[] {
                 evidence: [{ kind: "knowledge", id: known.id, label: `${KNOWLEDGE_STANCE_LABELS[stance.stance]}, sobre ${quote(context.entries.get(known.entryId)?.title ?? "")}`, text: [plainText(known.text), stance.note].filter(Boolean).join(" ") }, targetEvidence(context, target, row.quote)],
                 entryIds: [entry.id, known.entryId],
                 suggestion: "Ajuste o que ele sabe ou como age. Se ele estiver mentindo de propósito, ignore com o motivo.",
+                adjust: "Ajuste o que ele sabe ou como age, para os dois combinarem.",
                 targets: [target.id],
             },
         ]

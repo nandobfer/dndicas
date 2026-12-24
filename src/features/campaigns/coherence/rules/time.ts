@@ -30,7 +30,7 @@ export function time(context: Context): Draft[] {
         const node = tree.byId.get(date.nodeId)!
         // O que já devia ter acontecido.
         if (!past(node.id) && endOf(date) < now)
-            drafts.push({ ...base, key: `time:past:${date.id}`, nature: date.certainty === "approximate" || loose ? "doubtful" : "contradiction", severity: "attention", root: `date:${date.id}`, rootTitle: `Data de ${quote(node.title)}`, title: `A data de ${quote(node.title)} já passou`, text: `Está marcada para antes de agora, e isto ainda não aconteceu.${loose ? " Há tempo sem duração registrada, então a conta pode estar incompleta." : ""}`, evidence: [shown(date), clock], suggestion: "Marque outra data, ou corrija quanto tempo passou." })
+            drafts.push({ ...base, key: `time:past:${date.id}`, nature: date.certainty === "approximate" || loose ? "doubtful" : "contradiction", severity: "attention", root: `date:${date.id}`, rootTitle: `Data de ${quote(node.title)}`, title: `A data de ${quote(node.title)} já passou`, text: `Está marcada para antes de agora, e isto ainda não aconteceu.${loose ? " Há tempo sem duração registrada, então a conta pode estar incompleta." : ""}`, evidence: [shown(date), clock], suggestion: "Marque outra data, ou corrija quanto tempo passou.", adjust: "Marque outra data." })
         // O que vem antes no plano, mas depois no calendário.
         for (const id of new Set([...node.requires.flatMap((group) => (group.mode === "all" ? group.nodeIds : [])), ...(graph.sources.get(node.id) ?? [])])) {
             const before = byNode.get(id)
@@ -42,7 +42,7 @@ export function time(context: Context): Draft[] {
         // O relógio do mesmo arco vence antes.
         for (const row of story.clocks) {
             if (row.deadline === null || !row.arcId || !node.arcIds.includes(row.arcId) || past(node.id) || date.start <= row.deadline || row.deadline < now) continue
-            drafts.push({ ...base, key: `time:deadline:${row.id}:${date.id}`, nature: date.certainty === "approximate" ? "doubtful" : "contradiction", severity: "attention", root: `clock:${row.id}`, rootTitle: `Prazo de ${quote(row.title)}`, title: `${quote(node.title)} acontece depois do prazo de ${quote(row.title)}`, text: "Os dois são do mesmo arco, e o prazo vence antes.", evidence: [{ kind: "clock", id: row.id, label: `Relógio ${quote(row.title)}`, text: `Vence em ${say(row.deadline)}.${row.effect ? ` ${row.effect}` : ""}` }, shown(date)], suggestion: "Adiante a cena, marque outro prazo, ou aceite que o grupo chega tarde e ignore com o motivo." })
+            drafts.push({ ...base, key: `time:deadline:${row.id}:${date.id}`, nature: date.certainty === "approximate" ? "doubtful" : "contradiction", severity: "attention", root: `clock:${row.id}`, rootTitle: `Prazo de ${quote(row.title)}`, title: `${quote(node.title)} acontece depois do prazo de ${quote(row.title)}`, text: "Os dois são do mesmo arco, e o prazo vence antes.", evidence: [{ kind: "clock", id: row.id, label: `Relógio ${quote(row.title)}`, text: `Vence em ${say(row.deadline)}.${row.effect ? ` ${row.effect}` : ""}` }, shown(date)], suggestion: "Adiante a cena, marque outro prazo, ou aceite que o grupo chega tarde e ignore com o motivo.", adjust: "Adiante a cena ou marque outro prazo." })
         }
     }
 

@@ -22,8 +22,8 @@ import type { CoherenceBase, Finding, Hypothesis, Impact, Place, SimulationResul
 
 /** O texto dos achados fala do que é; aqui, do que seria. */
 const WOULD: readonly (readonly [RegExp, string])[] = [
-    [/está (morto|desaparecido)( no diário)?/g, "estaria $1"],
-    [/: (morto|desaparecido) no diário/g, ": $1 na hipótese"],
+    [/morreu, segundo o diário/g, "teria morrido"],
+    [/desapareceu, segundo o diário/g, "teria desaparecido"],
     [/O diário diz que o item já é de/g, "O item já estaria com"],
     [/O diário diz que o item está com/g, "O item estaria com"],
     [/O mestre pulou esta cena/g, "Esta cena seria pulada"],
@@ -63,7 +63,7 @@ function fromFinding(finding: Finding, context: Context, title: string, about: s
         chain: [title, ...(steps.length ? steps : [target ? whereOf(context, target) : last.label])],
         place: target ? { kind: "target", id: target.id } : { kind: last.kind, id: last.id },
         basis: clean(finding.evidence),
-        suggestion: finding.suggestion,
+        suggestion: finding.adjust ?? finding.suggestion,
         targets: finding.targets,
     }
 }

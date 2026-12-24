@@ -41,6 +41,7 @@ export function duplicate(context: Context): Draft[] {
                 text: apart ? "As promessas ficam em caminhos alternativos: só uma delas deve acontecer." : `O mesmo registro do diário aparece ${rows.length > 1 ? `em ${rows.length} recompensas` : `${rows[0]!.count} vezes na mesma recompensa`}. Ele existe uma vez só.`,
                 evidence: rows.map(promise),
                 suggestion: apart ? "Confira se os caminhos continuam separados. Se for essa a intenção, ignore com o motivo." : "Deixe o item num lugar só, ou troque um deles por outro item ou por um do catálogo.",
+                adjust: "Deixe o item num lugar só, ou troque um deles por outro item.",
                 targets: ids,
             })
         }
@@ -56,6 +57,7 @@ export function duplicate(context: Context): Draft[] {
                 text: `Está com ${names} e continua como recompensa em ${listNames(rows.map((row) => whereOf(context, row.target)))}.`,
                 evidence: [...given.map((row): Evidence => ({ kind: "entry", id: entryId, label: `Entrega em ${quote(row.title)}`, text: `Entregue a ${listNames(row.holders.map((holder) => holder.name))}.` })), ...rows.map(promise)],
                 suggestion: "Troque a recompensa que ainda não foi jogada, ou desfaça a entrega se ela não valeu.",
+                adjust: "Troque esta recompensa por outra.",
                 targets: ids,
             })
             continue
@@ -79,6 +81,7 @@ export function duplicate(context: Context): Draft[] {
                 evidence: [{ kind: "entry", id: entryId, label: `Diário: ${entry.title}`, text: `Com quem está: ${holder.title}.` }, promise(row)],
                 entryIds: [entryId, holder.id],
                 suggestion: party ? "Troque a recompensa, ou corrija no diário com quem o item está." : "Conte na cena como o item chega ao grupo, ou corrija no diário com quem ele está.",
+                adjust: party ? "Troque esta recompensa por outra." : "Conte na cena como o item chega ao grupo.",
                 targets: [row.target.id],
             })
         }
@@ -101,6 +104,7 @@ export function duplicate(context: Context): Draft[] {
             evidence: [{ kind: "entry", id: entryId, label: "Entregas", text: `Entregue a ${names}.` }, { kind: "entry", id: entryId, label: `Diário: ${entry.title}`, text: `Com quem está: ${holder.title}.` }],
             entryIds: [entryId, holder.id],
             suggestion: "Corrija no diário com quem o item está, ou transfira a entrega.",
+            adjust: "Transfira a entrega.",
             targets: [],
         })
     }

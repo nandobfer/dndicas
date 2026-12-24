@@ -204,7 +204,7 @@ describe("grupos, contagem e assinatura", () => {
     it("uma pessoa morta em vários lugares é uma causa só", () => {
         const groups = groupFindings(check(scenes()))
         expect(groups).toHaveLength(1)
-        expect(groups[0]).toMatchObject({ title: "Mira: morto no diário", severity: "blocks" })
+        expect(groups[0]).toMatchObject({ title: "Mira morreu, segundo o diário", severity: "blocks" })
         expect(groups[0]!.findings).toHaveLength(2)
     })
 

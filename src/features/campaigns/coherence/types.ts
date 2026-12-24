@@ -124,6 +124,8 @@ export interface Finding {
     evidence: Evidence[]
     entryIds: string[]
     suggestion: string
+    /** Só a parte da sugestão que muda o plano ou o roteiro, sem dizer o motivo: segue para os Ajustes e aparece na simulação. Ausente: a sugestão já é isso. */
+    adjust?: string
     /** O que os Ajustes podem mudar para resolver. Vazio: a correção é no diário, nas entregas, no tempo ou no atlas. */
     targets: string[]
     /** Muda quando uma evidência muda. */

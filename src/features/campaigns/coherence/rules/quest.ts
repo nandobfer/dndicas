@@ -1,6 +1,6 @@
 import type { PlanNode } from "../../plan/types"
 import { hasHappened } from "../../plan/view"
-import { isGone, statusEvidence, statusRoot, statusTitle, type Closing, type Context } from "../context"
+import { fateOf, isGone, statusEvidence, statusRoot, statusTitle, type Closing, type Context } from "../context"
 import { cites, excuseIn, list, quote } from "../text"
 import type { Draft, Entry, Evidence } from "../types"
 
@@ -53,7 +53,7 @@ export function quest(context: Context): Draft[] {
         const past = (node: PlanNode) => board.table.done.has(node.id) || hasHappened(node, board.lived)
         const future = nodes.filter((node) => !past(node))
         const main = entry.scope === "main"
-        const own = { kind: "quest" as const, title: `A missão ${quote(entry.title)} ficou sem saída`, suggestion: "Dê outro caminho para a missão, ou marque no diário que ela falhou." }
+        const own = { kind: "quest" as const, title: `A missão ${quote(entry.title)} ficou sem saída`, suggestion: "Dê outro caminho para a missão, ou marque no diário que ela falhou.", adjust: "Dê outro caminho para a missão." }
         const about: Evidence = { kind: "entry", id: entry.id, label: `Missão ${quote(entry.title)}`, text: entry.steps.length ? entry.steps.map((step) => `${step.done ? "Feita" : "Falta"}: ${step.text}`).join(" · ") : "Ativa no diário." }
         if (future.length && future.every((node) => closed.has(node.id)))
             drafts.push({ ...own, key: `quest:scenes:${entry.id}`, nature: "contradiction", severity: main ? "blocks" : "attention", root: `quest:${entry.id}`, rootTitle: `Missão ${quote(entry.title)}`, text: `Tudo o que faltava dela no plano não vai mais acontecer: ${list(future.map((node) => quote(node.title)))}.`, evidence: [about, ...future.map((node) => nodeEvidence(node, closed.get(node.id)!))], entryIds: [entry.id], targets: future.flatMap((node) => (targets.has(node.id) ? [node.id] : [])) })
@@ -77,17 +77,18 @@ export function quest(context: Context): Draft[] {
                     root: statusRoot(person),
                     rootTitle: statusTitle(person),
                     title: `A missão ${quote(entry.title)} conta com ${person.title}`,
-                    text: excuse ? "A etapa parece já contar com isso." : read ? read.why : `Uma etapa que falta fala de ${person.title}, que está ${person.status === "dead" ? "morto" : "desaparecido"}.`,
+                    text: excuse ? "A etapa parece já contar com isso." : read ? read.why : `Uma etapa que falta fala de ${person.title}, que ${fateOf(person)}.`,
                     evidence: [statusEvidence(person), { kind: "entry", id: entry.id, label: `Missão ${quote(entry.title)}`, text: step.text }],
                     entryIds: [entry.id, person.id],
                     suggestion: excuse ? "Se for essa a intenção, ignore com o motivo." : `Conte como a missão segue sem ${person.title}, ou mude a etapa no diário.`,
+                    adjust: `Dê ao grupo um jeito de seguir a missão que não dependa de ${person.title}.`,
                     targets: excuse ? [] : near,
                 })
             }
         }
         for (const person of linkedTo(context, entry)) {
             if (!isGone(person) || told.has(person.id)) continue
-            drafts.push({ ...own, key: `quest:person:${entry.id}:${person.id}`, nature: "missing", severity: "detail", root: statusRoot(person), rootTitle: statusTitle(person), title: `Não se sabe se a missão ${quote(entry.title)} depende de ${person.title}`, text: "Há um vínculo entre os dois no diário, e nenhuma etapa diz se a missão segue sem essa pessoa.", evidence: [statusEvidence(person), about], entryIds: [entry.id, person.id], suggestion: "Escreva nas etapas o que ainda falta, ou encerre o vínculo.", targets: [] })
+            drafts.push({ ...own, key: `quest:person:${entry.id}:${person.id}`, nature: "missing", severity: "detail", root: statusRoot(person), rootTitle: statusTitle(person), title: `Não se sabe se a missão ${quote(entry.title)} depende de ${person.title}`, text: "Há um vínculo entre os dois no diário, e nenhuma etapa diz se a missão segue sem essa pessoa.", evidence: [statusEvidence(person), about], entryIds: [entry.id, person.id], suggestion: "Escreva nas etapas o que ainda falta, ou encerre o vínculo.", adjust: "Escreva nas etapas o que a missão ainda exige.", targets: [] })
         }
     }
     return drafts

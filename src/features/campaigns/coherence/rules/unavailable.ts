@@ -1,4 +1,4 @@
-import { isGone, rolesOf, statusEvidence, statusRoot, statusTitle, targetEvidence, whereOf, type Context } from "../context"
+import { fateOf, isGone, rolesOf, statusEvidence, statusRoot, statusTitle, targetEvidence, whereOf, type Context } from "../context"
 import { cites, excuseIn, plainText, quote, sentenceWith, wholeText } from "../text"
 import type { Draft } from "../types"
 import { clueLost } from "./clue"
@@ -25,10 +25,11 @@ export function unavailable(context: Context): Draft[] {
                     root: statusRoot(entry),
                     rootTitle: statusTitle(entry),
                     title: `${person} ${role.how} em ${quote(target.title)}`,
-                    text: excuse ? `${person} está ${dead ? "morto" : "desaparecido"} no diário, mas o texto parece contar com isso.` : role.source ? `${person} está ${dead ? "morto" : "desaparecido"} no diário. As outras formas de chegar à informação continuam valendo.` : `${whereOf(context, target)} conta com ${person}, que está ${dead ? "morto" : "desaparecido"} no diário.`,
+                    text: excuse ? `${person} ${fateOf(entry)}, mas o texto parece contar com isso.` : role.source ? `${person} ${fateOf(entry)}. As outras formas de chegar à informação continuam valendo.` : `${whereOf(context, target)} conta com ${person}, que ${fateOf(entry)}.`,
                     evidence: [statusEvidence(entry), targetEvidence(context, target, excuse ?? plainText(role.source?.text ?? sentenceWith(text, (row) => cites(row, entry))))],
                     entryIds: [entry.id],
                     suggestion: excuse ? "Confira se é essa a intenção. Se for, ignore com o motivo." : role.source ? `Troque a fonte por alguém que ainda possa contar.` : `Dê o papel de ${person} a outra pessoa, explique como ${person} está lá, ou corrija a situação no diário.`,
+                    adjust: excuse ? `Deixe claro no texto por que ${person} está ali.` : role.source ? "Troque a fonte por outra pessoa ou outro lugar." : `Dê o papel de ${person} a outra pessoa.`,
                     targets: [target.id],
                 },
             ]

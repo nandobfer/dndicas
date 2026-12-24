@@ -43,11 +43,18 @@ describe("a morte do informante", () => {
         expect(impact(only({ until: { playId: "p" } }), dies("Mira"), "Culto")).toBeUndefined()
     })
 
+    it("o que se sugere serve ao plano: não manda corrigir o diário, ignorar, nem conta a hipótese", () => {
+        const present = base(story(), { entries: [entry("Mira")], blocks: [script("Informante", "vila", "npc", { ref: ref("Mira"), play: "Fala baixo." })] })
+        const rows = [value(), value([way("Mira conta tudo", "Mira"), way("Tobias desconfia", "Tobias")]), present].flatMap((own) => what(own, dies("Mira")).impacts)
+        expect(rows.filter((row) => row.suggestion).length).toBeGreaterThan(3)
+        for (const row of rows) expect(row.suggestion).not.toMatch(/diário|ignore|morr|não está mais/i)
+    })
+
     it("tudo é condicional e nada muda na base", () => {
         const own = value()
         const before = frozen(own)
         const text = what(own, dies("Mira")).impacts.map((row) => `${row.title} ${row.text}`).join("\n")
-        expect(text).not.toMatch(/está morto|não vai mais acontecer|no diário, |ficou sem/)
+        expect(text).not.toMatch(/morreu|segundo o diário|não vai mais acontecer|no diário, |ficou sem/)
         expect(frozen(own)).toBe(before)
         expect(what(own, dies("Mira"))).toEqual(what(own, dies("Mira")))
     })

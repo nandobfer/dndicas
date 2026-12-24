@@ -71,7 +71,9 @@ export const isBeing = (entry: Entry | undefined): entry is Entry => entry?.kind
 export const isGone = (entry: Entry | undefined): entry is Entry => isBeing(entry) && (entry.status === "dead" || entry.status === "missing")
 /** Quem está fora da história é a causa de tudo o que falta por causa dele. */
 export const statusRoot = (entry: Pick<Entry, "id">) => `status:${entry.id}`
-export const statusTitle = (entry: Pick<Entry, "title" | "status">) => `${entry.title}: ${JOURNAL_STATUS_LABELS[entry.status!].toLowerCase()} no diário`
+/** "morreu, segundo o diário". A simulação troca esta frase pela condicional. */
+export const fateOf = ({ status }: Pick<Entry, "status">) => `${status === "dead" ? "morreu" : "desapareceu"}, segundo o diário`
+export const statusTitle = (entry: Pick<Entry, "title" | "status">) => `${entry.title} ${fateOf(entry)}`
 export const statusEvidence = ({ id, title, status }: Pick<Entry, "id" | "title" | "status">): Evidence => ({ kind: "entry", id, label: `Diário: ${title}`, text: `Situação: ${status ? JOURNAL_STATUS_LABELS[status] : "sem registro"}.` })
 
 export const labelOf = (target: Target) => `${subjectLabel(target.subject)} ${quote(target.title)}`
