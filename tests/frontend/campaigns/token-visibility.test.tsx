@@ -17,7 +17,7 @@ import type { Campaign } from "@/features/campaigns/types"
 const m = vi.hoisted(() => ({
     get: vi.fn(), post: vi.fn(), error: vi.fn(),
     hold: { current: undefined as undefined | ((p: { x: number; y: number }) => boolean) },
-    sockets: [] as { onStateless: (m: { payload: string }) => void; destroy: () => void }[],
+    sockets: [] as { onStateless: (m: { payload: string }) => void; onClose: () => void; destroy: () => void }[],
 }))
 vi.mock("@/lib/api", () => ({ api: { get: m.get, post: m.post }, unwrapApi: (x: unknown) => x, apiErrorMessage: (_: unknown, text: string) => text }))
 vi.mock("sonner", () => ({ toast: { error: m.error, warning: vi.fn(), success: vi.fn() } }))
@@ -31,8 +31,10 @@ vi.mock("@hocuspocus/provider", () => ({
         destroy = vi.fn()
         sendStateless = vi.fn()
         onStateless: (m: { payload: string }) => void
-        constructor(options: { onStateless: (m: { payload: string }) => void }) {
+        onClose: () => void
+        constructor(options: { onStateless: (m: { payload: string }) => void; onClose: () => void }) {
             this.onStateless = options.onStateless
+            this.onClose = options.onClose
             m.sockets.push(this)
         }
     },
@@ -257,6 +259,39 @@ describe("mesa publicada", () => {
         expect(await item("Ocultar dos jogadores")).toBeTruthy()
         expect(screen.queryByRole("menuitem", { name: /grupo/ })).toBeNull()
         expect(command).toHaveBeenCalledOnce()
+    })
+    it("mantém os selecionados enquanto a sala não admite, e uma queda posterior limpa como antes", async () => {
+        const { room, publish, command, restart } = table([token("a", 35), token("b", 175), token("c", 315)])
+        room.ready = false
+        m.post.mockResolvedValue({ data: { data: { url: "ws://mesa", name: "n", token: "t" } } })
+        const admit = (index: number) => act(async () => m.sockets[index].onStateless({ payload: JSON.stringify({ type: "roster", members: [{ id: "x", member: "m" }], diceSince: 0 }) }))
+        cleanup.push(room.connect(true))
+        await waitFor(() => expect(m.sockets).toHaveLength(1))
+        await admit(0)
+        act(() => actions().select(["a", "b"]))
+        m.get.mockReset().mockRejectedValue(Error("sem rede"))
+        // O primeiro pedido de acesso da recuperação falha; o segundo é aceito.
+        const access = Promise.withResolvers<never>()
+        m.post.mockClear()
+        m.post.mockReturnValueOnce(access.promise)
+        command.mockRejectedValueOnce(Error("recusado"))
+        right(175)
+        fireEvent.click(await item("Ocultar selecionados (2)"))
+        await waitFor(() => expect(m.post).toHaveBeenCalledOnce())
+        const before = room.presentation
+        await act(async () => access.reject(Error("sem rede")))
+        expect(room.presentation).toBe(before + 1)
+        expect(chosen()).toEqual(["a", "b"])
+        expect(actions().blocked).toBe(true)
+        await waitFor(() => expect(m.sockets).toHaveLength(2))
+        restart()
+        publish([token("a", 35, { revision: 5 }), token("b", 175), token("c", 315)])
+        await admit(1)
+        await waitFor(() => expect(actions().blocked).toBe(false))
+        expect(chosen()).toEqual(["a", "b"])
+        // Terminada a recuperação, uma queda comum volta a limpar a seleção.
+        await act(async () => m.sockets[1].onClose())
+        expect(chosen()).toEqual([])
     })
     it.each(["antes da recusa", "durante a releitura"])("abrir Ver como %s não troca a prévia do jogador pelo quadro do mestre", async (moment) => {
         const { room, client, publish, command, covered } = table([token("a", 35), token("b", 175, { hidden: true })])

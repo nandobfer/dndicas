@@ -607,6 +607,7 @@ export class TableSession {
             }
             if (!this.ready) {
                 this.admission++
+                this.recovering = false
                 this.diceSince = m.diceSince ?? 0
             }
             this.ready = true
@@ -749,6 +750,7 @@ export class TableSession {
     }
     disconnect() {
         this.presentation++
+        if (this.recovering) this.resumed = this.presentation
         this.memory = undefined
         this.scenery = {}
         this.clearMotion()
@@ -788,7 +790,9 @@ export class TableSession {
      * esperar o soquete fechar: nada pode ser enviado com o quadro atual.
      */
     resync = () => {}
-    /** Apresentação aberta por `resync`: a pessoa continua na mesma visão, então a seleção vale. */
+    /** Entre `resync` e a admissão seguinte. Cada tentativa que falha também desconecta e abre outra apresentação. */
+    private recovering = false
+    /** Apresentação aberta na recuperação: a pessoa continua na mesma visão, então a seleção vale. */
     resumed?: number
     private checking?: { requestId: string; stop: () => void }
     /**
@@ -937,7 +941,7 @@ export class TableSession {
             resume()
         }
         this.resync = () => {
-            this.resumed = this.presentation + 1
+            this.recovering = true
             dispose()
             resume()
         }
