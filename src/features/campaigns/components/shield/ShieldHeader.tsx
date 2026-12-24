@@ -7,6 +7,7 @@ import { Button } from "@/components/ui/opex/button"
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/core/ui/select"
 import type { PlayDto, PlaysDto } from "../../play/dto"
 import type { PlayQueue } from "../../play/queue"
+import { playOf } from "../../play/when"
 import { elapsed, type ShieldTarget } from "../../play/view"
 import type { SetShield } from "../../hooks/useShieldState"
 import { campaignRoutes } from "../../routes"
@@ -37,7 +38,7 @@ export function ShieldPicker({ list, target, set }: { list: PlaysDto; target: Sh
                         <SelectItem key={session.id} value={`session:${session.id}`}>{`${session.title} · ${session.written ? plural(session.scenes, ["cena", "cenas"]) : "sem roteiro"}`}</SelectItem>
                     ))}
                 {past.map((play) => (
-                    <SelectItem key={play.id} value={`play:${play.id}`}>{`${play.title} · partida de ${dateOf(play.startedAt)}`}</SelectItem>
+                    <SelectItem key={play.id} value={`play:${play.id}`}>{`${play.title} · ${playOf("partida", play.startedAt, play.when, dateOf)}`}</SelectItem>
                 ))}
             </SelectContent>
         </Select>
@@ -62,7 +63,7 @@ export function PlayStatus({ campaignId, dto, busy, unsent, paused, onEnding }: 
         <div className="flex items-start gap-2 text-xs text-white/70">
             <div className="mr-auto min-w-0 space-y-0.5">
                 <p>
-                    <span className="font-semibold text-white">Partida:</span> {play.status === "open" ? <>em andamento há <Clock since={play.startedAt} /></> : `encerrada em ${dateOf(play.endedAt ?? play.startedAt)}`}
+                    <span className="font-semibold text-white">Partida:</span> {play.status === "open" ? <>em andamento há <Clock since={play.startedAt} /></> : play.when ? playOf("jogada", play.startedAt, play.when, dateOf) : `encerrada em ${dateOf(play.endedAt ?? play.startedAt)}`}
                 </p>
                 <p>
                     <span className="font-semibold text-white">Gravação:</span> {live ? <span className="text-red-300">em andamento</span> : recordings.length ? plural(recordings.length, ["vinculada", "vinculadas"]) : "nenhuma"}

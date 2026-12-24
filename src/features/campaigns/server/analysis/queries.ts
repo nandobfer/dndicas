@@ -2,6 +2,8 @@ import { deployment } from "@/lib/integrations/deployment"
 import { analysisAvailability, loadSessionAnalysis } from "@/features/ai/server/session-analysis"
 import { ANALYSIS_PLAYER_MESSAGE, STAGE_ORDER, stageKindOf } from "../../analysis/constants"
 import type { AnalysisContent, AnalysisItem, AnalysisVersion, ItemCount, SessionAnalysis, SessionsOverview } from "../../analysis/types"
+import { awaitsRequest } from "../../play/closing"
+import { publicWhen, type PlayWhen } from "../../play/when"
 import { MemberModel } from "../../models"
 import { JournalStates, type JournalStateDoc } from "../../models/journal"
 import { analyses, items, stages, versions, type AnalysisVersionDoc } from "../../models/session-analysis"
@@ -13,7 +15,7 @@ import { laterThan } from "./later"
 import { approvalsOf } from "./legacy"
 import { sensitiveNames } from "./proposals"
 import { loadRecords } from "./records"
-import { canonicalId, loadSource, sharedRecordings, sourceHeads } from "./source"
+import { canonicalId, loadSource, sharedRecordings, sourceHeads, type AnalysisSource } from "./source"
 import { authorizedUsers } from "../table-realtime"
 
 /** Leitura da análise (DND-103): o mestre vê o rascunho; os demais, só a versão publicada e o que é visível para eles. */
@@ -49,6 +51,9 @@ async function viewerOf(id: string, user: string): Promise<Viewer> {
     return { campaignId: String(campaign._id), memberId: String(member._id), owner: campaign.ownerId === user && member.role === "owner" }
 }
 
+/** A data incerta só vale sem gravação, que diz a hora certa. */
+const whenOf = ({ play, recordings }: AnalysisSource, owner: boolean) => (play?.when && !recordings.length ? { when: owner ? play.when : publicWhen(play.when) } : {})
+
 /** `target`: a análise, uma gravação da partida ou a própria partida. A resposta diz o id da análise. */
 export async function readAnalysis(id: string, user: string, target: string, published = false): Promise<SessionAnalysis> {
     const viewer = await viewerOf(id, user)
@@ -56,7 +61,7 @@ export async function readAnalysis(id: string, user: string, target: string, pub
     const [source, analysis] = await Promise.all([loadSource(viewer.campaignId, rid), analyses().findOne({ instance: deployment("livekit").instance, campaignId: viewer.campaignId, _id: rid })])
     if (!source) throw missing()
     const shared = sharedRecordings(source)
-    const base = { recordingId: rid, startedAt: source.startedAt, owner: viewer.owner, published: analysis?.published ?? 0 }
+    const base = { recordingId: rid, startedAt: source.startedAt, ...whenOf(source, viewer.owner), owner: viewer.owner, published: analysis?.published ?? 0 }
     if (!viewer.owner || published) {
         const version = analysis?.published ? await versions().findOne({ session: rid, campaignId: viewer.campaignId, version: analysis.published }) : null
         const list = version ? publishedItems(viewer, version, shared) : []
@@ -91,7 +96,7 @@ export async function readAnalysis(id: string, user: string, target: string, pub
         stale: !!analysis?.stale,
         incomplete: !!analysis?.incomplete,
         agent,
-        play: play && { id: play._id, title: play.title, chapter: play.chapter, planned: play.sessionId !== null, open: play.status === "open", endedAt: play.endedAt },
+        play: play && { id: play._id, title: play.title, chapter: play.chapter, planned: play.sessionId !== null, open: play.status === "open", endedAt: play.endedAt, ...(awaitsRequest(play) ? { offered: true as const } : {}) },
         recordings: recordings.map(({ _id, startedAt, endedAt }) => ({ id: _id, startedAt, endedAt })),
         others: recordings.flatMap((r) => (others.some((other) => other._id === r._id) ? [{ recordingId: r._id, startedAt: r.startedAt }] : [])),
         stateRevision: state?.revision ?? 0,
@@ -135,10 +140,10 @@ export async function readVersion(id: string, user: string, rid: string, number:
     const campaignId = String((await requireReadingOwner(id, user))._id)
     const [source, version] = await Promise.all([loadSource(campaignId, rid), versions().findOne({ session: rid, campaignId, version: number })])
     if (!source || !version) throw missing()
-    return { recordingId: rid, startedAt: source.startedAt, owner: true, status: "published", published: version.version, items: publishedItems({ campaignId, memberId: "", owner: true }, onAir(version), sharedRecordings(source)) }
+    return { recordingId: rid, startedAt: source.startedAt, ...whenOf(source, true), owner: true, status: "published", published: version.version, items: publishedItems({ campaignId, memberId: "", owner: true }, onAir(version), sharedRecordings(source)) }
 }
 
-export type PublishedSession = { recordingId: string; startedAt: number; version: number; publishedAt: number; items: AnalysisItem[] }
+export type PublishedSession = { recordingId: string; startedAt: number; when?: PlayWhen; version: number; publishedAt: number; items: AnalysisItem[] }
 /**
  * Versões no ar, da sessão mais recente à mais antiga, só com o que o leitor vê; sessão sem nada para ele não aparece. O
  * que foi aprovado como "Só mestre" não conta como publicado, nem para o mestre.
@@ -158,7 +163,7 @@ export async function publishedSessions(viewer: Viewer, ids?: string[]): Promise
         .flatMap((version) => {
             const head = heads.get(version.session)
             const list = head ? publishedItems(viewer, onAir(version), head.shared) : []
-            return head && list.length ? [{ recordingId: version.session, startedAt: head.startedAt, version: version.version, publishedAt: version.publishedAt, items: list }] : []
+            return head && list.length ? [{ recordingId: version.session, startedAt: head.startedAt, ...(head.when ? { when: viewer.owner ? head.when : publicWhen(head.when) } : {}), version: version.version, publishedAt: version.publishedAt, items: list }] : []
         })
         .sort((a, b) => b.startedAt - a.startedAt)
 }
@@ -180,7 +185,7 @@ export async function readSessions(id: string, user: string): Promise<SessionsOv
     const summaryOf = (items: AnalysisItem[]) => items.find((item) => item.group === "recap" && item.section === "summary")?.content
     return {
         owner: viewer.owner,
-        sessions: list.map(({ recordingId, startedAt, version, publishedAt, items }) => ({ recordingId, startedAt, version, publishedAt, title: summaryOf(items)?.title ?? "", summary: summaryOf(items)?.text ?? "" })),
+        sessions: list.map(({ recordingId, startedAt, when, version, publishedAt, items }) => ({ recordingId, startedAt, ...(when ? { when } : {}), version, publishedAt, title: summaryOf(items)?.title ?? "", summary: summaryOf(items)?.text ?? "" })),
         feats: [...feats.values()].sort((a, b) => b.feats.length - a.feats.length || a.member.name.localeCompare(b.member.name, "pt-BR")),
         hooks: list.flatMap(({ recordingId, items }) =>
             items.flatMap((item) => {
@@ -207,7 +212,7 @@ async function drafts(campaignId: string): Promise<NonNullable<SessionsOverview[
             const head = heads.get(a._id)
             const left = pending.get(a._id) ?? 0
             if (!head || !(left || !["review", "disabled"].includes(a.status) || (head.played && !a.published))) return []
-            return [{ recordingId: a._id, startedAt: head.startedAt, title: head.title, status: a.status, pending: left }]
+            return [{ recordingId: a._id, startedAt: head.startedAt, ...(head.when ? { when: head.when } : {}), title: head.title, status: a.status, pending: left }]
         })
         .sort((a, b) => b.startedAt - a.startedAt)
 }

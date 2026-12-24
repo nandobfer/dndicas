@@ -14,6 +14,7 @@ import { ACTIVE_ANALYSIS, ANALYSIS_PLAYER_MESSAGE, type AnalysisStatus } from ".
 import type { AnalysisItem, SessionAnalysis } from "../../analysis/types"
 import { useCampaignRealtime } from "../../hooks/useCampaignRealtime"
 import { useAnalysisCommand, useSessionAnalysis } from "../../hooks/useSessionAnalysis"
+import { playOf } from "../../play/when"
 import { campaignRoutes } from "../../routes"
 import type { Campaign } from "../../types"
 import { CampaignQuery } from "../call/CampaignCallProvider"
@@ -79,7 +80,7 @@ function AnalysisView({ query, ...props }: ContentProps & { query: ReturnType<ty
         <main className="space-y-5" data-testid="session-analysis-page">
             {back}
             <GlassCard className="space-y-2 p-5">
-                <h1 className="text-xl font-bold">Análise da sessão de {new Date(a.startedAt).toLocaleString("pt-BR")}</h1>
+                <h1 className="text-xl font-bold">{playOf("Análise da sessão", a.startedAt, a.when, (at) => new Date(at).toLocaleString("pt-BR"))}</h1>
                 {a.owner && <p className="text-sm text-muted-foreground">Rascunho do mestre: os jogadores só veem o que for publicado.</p>}
             </GlassCard>
             {a.owner && <AnalysisPlay campaignId={c.id} analysis={a} editable={c.status === "active"} />}

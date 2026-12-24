@@ -5,6 +5,7 @@ import { withoutHiddenBlocks } from "../../journal/blocks"
 import { detailTexts, hasDetail, mapDetailTexts } from "../../journal/details"
 import type { JournalEntryDto, JournalMomentsDto } from "../../journal/types"
 import type { JournalEntryDoc, JournalPublication } from "../../models/journal"
+import { publicWhen, type PlayWhen } from "../../play/when"
 import { JournalMoments, type JournalMomentDoc } from "../../models/journal-moments"
 import { analyses } from "../../models/session-analysis"
 import { missing } from "../access"
@@ -93,13 +94,17 @@ export async function readMoments(viewer: JournalViewer, entryId: string): Promi
     const heads = await sourceHeads(campaignId, (await analyses().find({ campaignId }).project<{ _id: string }>({ _id: 1 }).toArray()).map((row) => row._id))
     const dates = new Map([...heads].flatMap(([id, { startedAt, shared }]) => (owner || shared.size ? [[id, startedAt] as const] : [])))
     for (const { row } of shown) dates.set(row.session, row.startedAt)
+    const certainty = (id: string): { when?: PlayWhen } => {
+        const when = heads.get(id)?.when
+        return when ? { when: owner ? when : publicWhen(when) } : {}
+    }
     return {
         sessions: [...dates]
             .sort(([, a], [, b]) => b - a)
             .slice(0, MAX_SESSIONS)
             // Sem época própria, vale a última antes daquela sessão; nunca uma posterior.
-            .map(([id, startedAt]) => ({ id, startedAt, moment: shown.find(({ row }) => row.session === id)?.row.session ?? shown.find(({ row }) => row.startedAt <= startedAt)?.row.session ?? null })),
-        moments: entries.map((entry, i) => ({ session: shown[i]!.row.session, startedAt: shown[i]!.row.startedAt, entry: strip(entry) })),
+            .map(([id, startedAt]) => ({ id, startedAt, ...certainty(id), moment: shown.find(({ row }) => row.session === id)?.row.session ?? shown.find(({ row }) => row.startedAt <= startedAt)?.row.session ?? null })),
+        moments: entries.map((entry, i) => ({ session: shown[i]!.row.session, startedAt: shown[i]!.row.startedAt, ...certainty(shown[i]!.row.session), entry: strip(entry) })),
         ...(owner ? { open: rows.some((row) => !row.closed && row.publication && row.readers.length > 0) } : {}),
     }
 }

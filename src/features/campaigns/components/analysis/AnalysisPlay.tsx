@@ -2,13 +2,14 @@
 
 import Link from "next/link"
 import { useState } from "react"
-import { SlidersHorizontal } from "lucide-react"
+import { Sparkles, SlidersHorizontal } from "lucide-react"
 import { GlassCard } from "@/components/ui/glass-card"
 import { Button } from "@/components/ui/opex/button"
 import type { SessionAnalysis } from "../../analysis/types"
 import { campaignRoutes } from "../../routes"
 import { ClosingDialog } from "../closing/ClosingDialog"
 import { dateOf } from "../closing/ClosingSources"
+import { useClosingActions } from "../../hooks/useSessionClosing"
 import { RegisterPlayButton } from "../closing/RegisterPlayButton"
 
 /** A partida que a análise descreve: plano usado, gravações e fontes (DND-132). Só para o mestre. */
@@ -16,6 +17,7 @@ export function AnalysisPlay({ campaignId, analysis: a, editable }: { campaignId
     const [sources, open] = useState(false)
     const { play, recordings = [], others = [] } = a
     const last = recordings.at(-1)
+    const actions = useClosingActions(campaignId)
     return (
         <GlassCard className="space-y-4 p-5">
             <header className="flex flex-wrap items-start justify-between gap-3">
@@ -28,12 +30,20 @@ export function AnalysisPlay({ campaignId, analysis: a, editable }: { campaignId
                               ? [play.title, play.chapter].filter(Boolean).join(" · ")
                               : `${play.title} · não estava no plano`}
                     </p>
+                    {play?.offered && <p className="text-sm text-muted-foreground">Reconstruída do histórico. A análise só começa quando você pedir.</p>}
                     {play?.open && <p className="text-sm text-amber-300">A partida ainda está em andamento. Encerre-a no Escudo para revisar a sessão inteira.</p>}
                 </div>
                 {play && !play.open && (
-                    <Button variant="outline" size="sm" onClick={() => open(true)}>
-                        <SlidersHorizontal aria-hidden /> Fontes
-                    </Button>
+                    <div className="flex flex-wrap gap-2">
+                        <Button variant="outline" size="sm" onClick={() => open(true)}>
+                            <SlidersHorizontal aria-hidden /> Fontes
+                        </Button>
+                        {play.offered && editable && (
+                            <Button size="sm" disabled={actions.isPending} onClick={() => actions.mutate({ type: "analyze", id: play.id })}>
+                                <Sparkles aria-hidden /> Analisar esta sessão
+                            </Button>
+                        )}
+                    </div>
                 )}
                 {!play && last && editable && <RegisterPlayButton campaignId={campaignId} label="Registrar como sessão" from={{ recordingId: last.id, startedAt: recordings[0]!.startedAt, endedAt: last.endedAt }} />}
             </header>

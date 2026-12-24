@@ -1,3 +1,4 @@
+import type { PlayWhen } from "../play/when"
 import type { CampaignRatio } from "@/lib/ai/providers"
 import type { JournalEntryKind, JournalEntryStatus, JournalVisibilityMode } from "../journal/constants"
 import type { SingleField } from "./contribution"
@@ -63,10 +64,11 @@ export type WikiProposal = Omit<WikiContent, "relations" | "options" | "base"> &
 /** Visão da campanha: só o publicado e visível a quem lê. `drafts` só para o mestre. */
 export type SessionsOverview = {
     owner: boolean
-    sessions: { recordingId: string; startedAt: number; version: number; publishedAt: number; title: string; summary: string }[]
+    /** `when`: a data é incerta. O jogador não recebe o texto da fonte. */
+    sessions: { recordingId: string; startedAt: number; when?: PlayWhen; version: number; publishedAt: number; title: string; summary: string }[]
     feats: { member: { id: string; name: string }; feats: { recordingId: string; title: string; objective: boolean }[] }[]
     hooks: { recordingId: string; section: "hook" | "mystery" | "quest"; text: string }[]
-    drafts?: { recordingId: string; startedAt: number; /** Título da partida, que vem do plano. */ title: string; status: AnalysisStatus; pending: number }[]
+    drafts?: { recordingId: string; startedAt: number; when?: PlayWhen; /** Título da partida, que vem do plano. */ title: string; status: AnalysisStatus; pending: number }[]
 }
 /** Imagem que pode orientar uma ilustração: retrato de personagem ou NPC, ou anexo de um Local. */
 export type SceneReference = { id: string; name: string; kind: "character" | "npc" | "location" }
@@ -88,6 +90,7 @@ export type AnalysisVersion = { version: number; publishedAt: number; title: str
 export type SessionAnalysis = {
     recordingId: string
     startedAt: number
+    when?: PlayWhen
     owner: boolean
     /** `none` = nunca iniciada; o jogador só recebe `published` ou `none`. */
     status: AnalysisStatus | "none" | "published"
@@ -103,7 +106,7 @@ export type SessionAnalysis = {
     versions?: AnalysisVersion[]
     agent?: { available: boolean; reason: string | null }
     /** A partida que a análise descreve (DND-132); `null`: gravação solta. */
-    play?: { id: string; title: string; chapter: string; planned: boolean; open: boolean; endedAt: number | null } | null
+    play?: { id: string; title: string; chapter: string; planned: boolean; open: boolean; endedAt: number | null; /** Reconstruída do histórico: só é analisada quando o mestre pede (DND-145). */ offered?: true } | null
     recordings?: { id: string; startedAt: number; endedAt: number }[]
     /** Revisão da situação atual, para aprovar os campos dela. */
     stateRevision?: number

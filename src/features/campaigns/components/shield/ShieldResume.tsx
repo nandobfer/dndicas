@@ -8,6 +8,7 @@ import { JournalBody } from "../journal/JournalBody"
 import { shortDate } from "../preparation/materials/materials-ui"
 import { WindowSection } from "../window"
 import { ShieldBlock } from "./ShieldBlock"
+import { playDate } from "../../play/when"
 import { useShield } from "./shield-context"
 
 /** Por onde voltar: o que ficou da última partida, o começo do roteiro e a cena que vem agora. */
@@ -30,7 +31,7 @@ export function ShieldResume() {
                 </WindowSection>
             )}
             {previous && (
-                <WindowSection title="Da última partida" Icon={History} aside={<span className="text-xs text-white/60">{shortDate(new Date(previous.startedAt).toISOString())}</span>}>
+                <WindowSection title="Da última partida" Icon={History} aside={<span className="text-xs text-white/60">{playDate(previous.startedAt, previous.when, (at) => shortDate(new Date(at).toISOString()))}</span>}>
                     <p className="break-words text-sm font-medium text-white">{previous.title}</p>
                     {previous.facts.length > 0 && (
                         <ul aria-label="Fatos registrados" className="space-y-1.5 text-sm text-white/80">

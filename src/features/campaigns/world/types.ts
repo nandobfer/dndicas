@@ -1,3 +1,4 @@
+import type { PlayWhen } from "../play/when"
 import type { JournalCatalogKind, JournalEntryKind } from "../journal/constants"
 import type { JournalEntryDto, JournalRelationDto, JournalStateDto } from "../journal/types"
 import type { NextAction } from "./next-action"
@@ -75,7 +76,7 @@ export interface PreparationOverviewDto {
     failed: OverviewBlock[]
     state: JournalStateDto | null
     /** A última sessão jogada. `id` é o da análise; `recording`, a última gravação dela. */
-    session: { id: string; recording: string | null; title: string; startedAt: number; endedAt: number | null; review: boolean } | null
+    session: { id: string; recording: string | null; title: string; startedAt: number; when?: PlayWhen; endedAt: number | null; review: boolean } | null
     chapter: { id: string; title: string; excerpt: string; masterOnly: boolean } | null
     scene: { id: string; name: string } | null
     /** Próxima sessão do plano (DND-126); nula sem plano ou quando todas já aconteceram. */

@@ -7,6 +7,7 @@ import { Button } from "@/components/ui/opex/button"
 import { JOURNAL_ENTRY_KIND_LABELS, type JournalEntryKind } from "../../../journal/constants"
 import { useCampaignJournalSummary } from "../../../hooks/useCampaignJournal"
 import { lostAccess, usePreparationOverview } from "../../../hooks/useCampaignWorld"
+import { playDate } from "../../../play/when"
 import { campaignRoutes } from "../../../routes"
 import type { Campaign } from "../../../types"
 import { WORLD_KIND_PLURALS, WORLD_KINDS } from "../../../world/constants"
@@ -145,7 +146,7 @@ function Stopped({ campaignId, data, navigation }: { campaignId: string; data: P
                     <dd>
                         {session ? (
                             <Link href={session.recording ? campaignRoutes.recording(campaignId, session.recording) : campaignRoutes.analysis(campaignId, session.id)} {...(navigation.windowed ? { target: "_blank", rel: "noreferrer" } : {})} className="text-sm text-white/90 underline-offset-2 hover:underline">
-                                {[session.title, sessionDate(session.startedAt)].filter(Boolean).join(" · ")}
+                                {[session.title, playDate(session.startedAt, session.when, sessionDate)].filter(Boolean).join(" · ")}
                             </Link>
                         ) : (
                             missing(failed.includes("session") ? "Não foi possível consultar." : "Nenhuma sessão registrada ainda.")

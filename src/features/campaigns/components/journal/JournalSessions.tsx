@@ -8,10 +8,12 @@ import { GlassCard } from "@/components/ui/glass-card"
 import { Skeleton } from "@/components/ui/opex/skeleton"
 import { analysisLabels, recapSections } from "../../analysis/constants"
 import { useAnalyzedSessions } from "../../hooks/useSessionAnalysis"
+import { playDate, playOf, type PlayWhen } from "../../play/when"
 import { campaignRoutes } from "../../routes"
 import { RegisterPlayButton } from "../closing/RegisterPlayButton"
 
-const day = (at: number) => new Date(at).toLocaleDateString("pt-BR")
+const exact = (at: number) => new Date(at).toLocaleDateString("pt-BR")
+const day = ({ startedAt, when }: { startedAt: number; when?: PlayWhen }) => playDate(startedAt, when, exact)
 
 /** Aba Sessões (DND-103): análises publicadas, feitos por jogador e o que ficou em aberto. O mestre vê o que falta revisar. */
 export function JournalSessions({ campaignId, editable }: { campaignId: string; /** A campanha está em jogo. */ editable: boolean }) {
@@ -19,10 +21,10 @@ export function JournalSessions({ campaignId, editable }: { campaignId: string; 
     if (isError) return <ErrorState title="Não foi possível carregar as sessões" onRetry={() => void refetch()} />
     if (!data) return <Skeleton className="h-64 w-full rounded-xl" aria-label="Carregando sessões" />
     const href = (rid: string) => campaignRoutes.analysis(campaignId, rid)
-    const startedAt = new Map(data.sessions.map((s) => [s.recordingId, s.startedAt]))
+    const dates = new Map(data.sessions.map((s) => [s.recordingId, day(s)]))
     const when = (rid: string) => (
         <Link className="text-primary hover:underline" href={href(rid)}>
-            {day(startedAt.get(rid) ?? 0)}
+            {dates.get(rid)}
         </Link>
     )
     return (
@@ -39,7 +41,7 @@ export function JournalSessions({ campaignId, editable }: { campaignId: string; 
                         {data.drafts.map((d) => (
                             <li key={d.recordingId}>
                                 <Link className="text-primary hover:underline" href={href(d.recordingId)}>
-                                    {d.title || "Sessão"} de {day(d.startedAt)}
+                                    {playOf(d.title || "Sessão", d.startedAt, d.when, exact)}
                                 </Link>{" "}
                                 · {d.status === "review" && !d.pending ? "Revisada, ainda não publicada" : analysisLabels[d.status]}
                                 {d.pending > 0 && ` · ${d.pending} ${d.pending === 1 ? "pendente" : "pendentes"}`}
@@ -55,10 +57,10 @@ export function JournalSessions({ campaignId, editable }: { campaignId: string; 
                             <GlassCard className="space-y-1 p-4">
                                 <h3 className="font-semibold">
                                     <Link className="hover:underline" href={href(s.recordingId)}>
-                                        {s.title || `Sessão de ${day(s.startedAt)}`}
+                                        {s.title || playOf("Sessão", s.startedAt, s.when, exact)}
                                     </Link>
                                 </h3>
-                                <p className="text-xs text-muted-foreground">{day(s.startedAt)}</p>
+                                <p className="text-xs text-muted-foreground">{day(s)}</p>
                                 {s.summary && <p className="line-clamp-4 whitespace-pre-wrap text-sm">{s.summary}</p>}
                             </GlassCard>
                         </li>
