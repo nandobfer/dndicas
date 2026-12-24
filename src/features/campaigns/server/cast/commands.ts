@@ -24,6 +24,7 @@ import { editScript } from "../session-prep/edit"
 import { notifyPreps } from "../session-prep/realtime"
 import { bindRecord } from "../session-prep/records"
 import { linkRecord, recordsChanged } from "../world/links"
+import { requestDistribution } from "./distribution/request"
 import { auditCast, notifyCast } from "./realtime"
 import { castRecords, castStock, catalogPortrait, countOf, foreignSheet, isBound, needsRecord, ownSheets, recognize, seedOf, settleMember, syncCast } from "./sync"
 import { wakeCast } from "./wake"
@@ -321,6 +322,7 @@ export async function updateCast(master: Master, sessionId: string, id: string, 
         await notifySheet(campaignId, userId, done.control?.touched.length ? "control" : "npcs", [...(done.control?.members ?? [])])
     }
     await announce(master, sessionId, "ajustar", { fields: Object.keys(input), retired: done.retired.length, controlled: done.control?.touched.length ?? 0 })
+    await requestDistribution(campaignId, userId, sessionId)
 }
 
 /** Refazer: outra versão da ficha, que só troca o que continua como foi escrito. */

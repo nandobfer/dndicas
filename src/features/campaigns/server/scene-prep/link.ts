@@ -12,6 +12,7 @@ import { sameGeometry } from "../../scene-prep/edit"
 import type { LinkInput } from "../../scene-prep/schema"
 import { missing, requireCampaignOwner } from "../access"
 import { loadBarriers } from "../barrier-scenes"
+import { requestDistribution } from "../cast/distribution/request"
 import type { Master } from "../materials/access"
 import { snapshot } from "../maps"
 import { calibrated, runSceneCommand } from "../scenes"
@@ -120,6 +121,8 @@ export async function linkPlace(master: Master, sceneId: string, revision: numbe
     await scenePreps().updateOne({ _id: sceneId, campaignId }, { $set: { "scene.state": "done", "scene.turn": turn, ...(changes.sceneId ? { "scene.sceneId": changes.sceneId } : {}), updatedAt: Date.now() }, $unset: { "scene.failure": 1 }, $inc: { revision: 1 } })
     await auditPlace(userId, sceneId, { campaignId, action: "ligar", scene: changes.sceneId ?? null, image: changes.imageId ?? null, replace })
     await notifyPlaces(campaignId, userId)
+    // A mesma cena com outra imagem não passa por `linkResources`.
+    await requestDistribution(campaignId, userId, sessionId)
 }
 
 /** Cenas privadas que usam a mesma imagem de uma versão do mapa: podem receber a imagem corrigida. */

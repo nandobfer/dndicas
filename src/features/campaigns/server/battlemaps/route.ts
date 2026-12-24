@@ -13,6 +13,7 @@ import { objectId } from "../../scenes/schema"
 import { actor, conflict, denied, mutate } from "../media/access"
 import { missing, requireCampaignOwner } from "../access"
 import { notifyScenes } from "../table-realtime"
+import { requestDistribution } from "../cast/distribution/request"
 import { create, describe, edit, approve, save, applyToScene, refreshSceneBase, invalid } from "./service"
 import { reference } from "./artwork"
 import { capacity, asset, reserve, configuration, recover } from "./jobs"
@@ -190,6 +191,7 @@ export const route = withRoute<{ id: string }>(async ({ params, req }) => {
             },
         })
         if (cmd === "apply") await notifyScenes(campaignId, owner)
+        if (cmd === "apply") await requestDistribution(campaignId, owner)
     }
     return reply(data)
 })

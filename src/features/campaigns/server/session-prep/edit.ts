@@ -12,6 +12,7 @@ import { fitsPlace, PREP_BLOCK_LABELS, PREP_LIMITS as L, type PrepAlert } from "
 import { sameContent } from "../../session-prep/merge"
 import type { BlockAddInput, BlockCommand, PrepContent, SceneCommand } from "../../session-prep/schema"
 import { independentRoutes, refsOf, textsOf, type PrepBlock } from "../../session-prep/types"
+import { requestDistribution } from "../cast/distribution/request"
 import { planDocOf } from "../chapters/round"
 import { catalogNames } from "../journal/catalog"
 import { ownerTransaction } from "../journal/entries"
@@ -98,6 +99,7 @@ export async function addBlock(master: Master, sessionId: string, input: BlockAd
         await storePrepBlocks(viewer.campaignId, blocks, placeBlock(blocks, block, input.sceneId, input.index), session)
     })
     await announce(master, sessionId, "adicionar-trecho", { kind: input.content.kind })
+    await requestDistribution(master.campaignId, master.userId, sessionId)
 }
 
 export async function commandBlock(master: Master, sessionId: string, blockId: string, revision: number, command: BlockCommand) {
@@ -117,6 +119,7 @@ export async function commandBlock(master: Master, sessionId: string, blockId: s
         command.type === "remove" || (command.type === "suggestion" && command.use),
     )
     await announce(master, sessionId, command.type, { kind })
+    if (command.type !== "lock") await requestDistribution(master.campaignId, master.userId, sessionId)
 }
 
 async function changed(editing: Editing, block: PrepBlock, command: BlockCommand): Promise<PrepBlock[]> {
@@ -181,6 +184,7 @@ export async function commandScene(master: Master, sessionId: string, planRevisi
     )
     await announce(master, sessionId, `cena-${command.type}`)
     await notifyPlan(master.campaignId, master.userId)
+    if (command.type === "remove") await requestDistribution(master.campaignId, master.userId, sessionId)
 }
 
 /** Liga à cena uma cena da mesa ou uma imagem que já existe. Nada é ativado nem mostrado aos jogadores. */
@@ -194,4 +198,5 @@ export async function linkResources(master: Master, sessionId: string, planRevis
     })
     await announce(master, sessionId, "ligar-recurso", { kind: Object.keys(changes).map((key) => (key === "sceneId" ? "scene" : "image")).join("+"), linked: Object.values(changes).some(Boolean) })
     await notifyPlan(master.campaignId, master.userId)
+    if (changes.sceneId !== undefined) await requestDistribution(master.campaignId, master.userId, sessionId)
 }

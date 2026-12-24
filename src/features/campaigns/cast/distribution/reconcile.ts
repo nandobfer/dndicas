@@ -1,7 +1,7 @@
 import type { Token } from "../../tokens/schema"
 import { newToken } from "../../tokens/schema"
 import type { Point } from "../../maps/geometry"
-import type { Note, Reason, Situation } from "./constants"
+import { DISTRIBUTION_LIMITS as L, type Note, type Reason, type Situation } from "./constants"
 import { shareTokens } from "./resolve"
 import type { Body, Survey } from "./spots"
 import { emptyRecord, type Occurrence, type OccurrenceRecord, type Outcome, type Placed, type Proposal } from "./types"
@@ -18,6 +18,8 @@ export interface SceneToken {
     /** Como está na preparação; nulo, removido nela. */
     value: Token | null
     conflict: boolean
+    /** Ficha do token publicado, mesmo que a preparação o tenha removido. */
+    sheet?: string | null
 }
 export interface SceneInput {
     sceneId: string
@@ -79,6 +81,8 @@ export function arrangeScene({ sceneId, survey, tokens, occurrences, records, bl
 
     // Primeiro quem saiu: o lugar dele já conta como livre.
     const left = new Set<string>()
+    // A mesma ficha segue nesta cena por outro trecho do roteiro: o token passa para ele.
+    const heirs = new Map<string, Placed>()
     for (const before of records.values()) {
         const stays = occurrences.find((row) => row.key === before.key)
         const gone = before.placed.filter((row) => row.sceneId === sceneId && !(stays?.sceneId === sceneId && stays.npcId === row.npcId))
@@ -89,7 +93,8 @@ export function arrangeScene({ sceneId, survey, tokens, occurrences, records, bl
             // Ele já tinha tirado: continua fora no mapa novo.
             if (!row?.value) record.decision ??= "out"
             else if (intact(row, placed) && !here.has(placed.npcId)) write(row, null)
-            else if (!here.has(placed.npcId)) left.add(before.key)
+            else if (here.has(placed.npcId)) heirs.set(placed.npcId, placed)
+            else left.add(before.key)
         }
         record.placed = record.placed.filter((row) => !gone.includes(row))
         save(record)
@@ -100,7 +105,9 @@ export function arrangeScene({ sceneId, survey, tokens, occurrences, records, bl
             for (const row of group) outcomes.push({ key: row.key, situation, reason, tokenId, notes: [...notes, ...(row.speaks && row.encounterId ? ["reserved" as const] : []), ...(left.has(row.key) ? ["left" as const] : [])] })
         }
         const reads = group.map((row) => recordOf(row.key))
-        const placed = reads.flatMap((row) => row.placed).find((row) => row.sceneId === sceneId && row.npcId === group[0]!.npcId)
+        const kept = reads.flatMap((row) => row.placed).find((row) => row.sceneId === sceneId && row.npcId === group[0]!.npcId)
+        const placed = kept ?? heirs.get(group[0]!.npcId ?? "")
+        if (placed && !kept) save({ ...recordOf(group[0]!.key), placed: [...recordOf(group[0]!.key).placed, placed] })
         const found = group[0]!.npcId ? ([...now.values()].find((row) => row.id === placed?.tokenId && row.value) ?? [...now.values()].find((row) => sheetOf(row) === group[0]!.npcId)) : undefined
         if (found?.live) {
             say("present", null, found.id)
@@ -141,13 +148,21 @@ export function arrangeScene({ sceneId, survey, tokens, occurrences, records, bl
             } else say(mine ? "placed" : "present", null, found.id)
             continue
         }
-        const lead = wanted.row, proposal = proposalOf(lead), decision = recordOf(lead.key).decision
+        const lead = wanted.row, decision = recordOf(lead.key).decision
+        // Sem certeza, a proposta só aparece para o mestre: nada muda por ela até ele confirmar.
+        const read = proposalOf(lead), proposal = read?.sure || decision === "in" ? read : null
+        const unsure = !!read && !proposal && !lead.encounterId
+        const dropped = tokens.some((row) => row.live && !row.value && row.sheet === lead.npcId)
+        if (!found && dropped) {
+            say("out", "removed")
+            continue
+        }
         if (!found && placed && decision !== "in" && !renewed) {
             say("out", "removed")
             continue
         }
         if (found && !mine) {
-            say("present", null, found.id)
+            say("present", null, found.id, placed ? ["adjusted"] : [])
             continue
         }
         if (blocked) {
@@ -156,17 +171,12 @@ export function arrangeScene({ sceneId, survey, tokens, occurrences, records, bl
             continue
         }
         const notes: Note[] = []
-        if (proposal && !proposal.sure && !lead.encounterId) {
-            if (found) say("review", "unsure", found.id)
-            else say("review", "unsure")
-            continue
-        }
         if (!survey) {
             say("review", "grid", found?.id ?? null)
             continue
         }
-        if (!lead.encounterId && !proposal) notes.push("script")
-        const side = found?.value ? sideOf(found.value) : lead.side
+        if (!lead.encounterId && !proposal && !unsure) notes.push("script")
+        const { side } = lead
         const others = bodies(found?.id)
         const body = (position: Point): Body => ({ position, size: side })
         const fresh = proposal && placed?.proposal !== proposal.id
@@ -180,7 +190,8 @@ export function arrangeScene({ sceneId, survey, tokens, occurrences, records, bl
             }
             // Já está bem posto e nada novo foi pedido: fica.
             if (found?.value && !fresh && !renewed && survey.fits(body(found.value.position), others)) return found.value.position
-            if (proposal?.position) {
+            // O reforço chega pela entrada que o mestre marcou.
+            if (proposal?.position && !lead.entry) {
                 const near = survey.fits(body(proposal.position), others) ? proposal.position : survey.nearest(proposal.position, side, others, true)
                 if (near) return near
             }
@@ -191,10 +202,11 @@ export function arrangeScene({ sceneId, survey, tokens, occurrences, records, bl
             say("review", "space", found?.id ?? null)
             continue
         }
+        if (proposal?.position && !lead.entry && !lead.mark && survey.gap(position, proposal.position) > L.nudge + 1) notes.push("moved")
         // As regras do encontro prevalecem sobre a proposta.
         const hidden = lead.encounterId || !proposal ? lead.hidden : proposal.hidden || proposal.presence === "later"
         const order = 1 + Math.max(0, ...[...now.values()].map(({ value }) => value?.order ?? 0))
-        const after: Token = found?.value ? { ...found.value, position, hidden } : { ...newToken({ kind: "npc", npcId: lead.npcId!, name: lead.name }, newId(), 1, position, order), size: { width: lead.side, height: lead.side }, hidden }
+        const after: Token = found?.value ? { ...found.value, name: lead.name, size: { width: side, height: side }, position, hidden } : { ...newToken({ kind: "npc", npcId: lead.npcId!, name: lead.name }, newId(), 1, position, order), size: { width: side, height: side }, hidden }
         const imprint = imprintOf(after)
         if (!found?.value || imprintOf(found.value) !== imprint) write(found, after)
         const mark: Placed = { sceneId, tokenId: after.id, npcId: lead.npcId!, imprint, proposal: proposal?.id ?? null }
@@ -203,7 +215,8 @@ export function arrangeScene({ sceneId, survey, tokens, occurrences, records, bl
             const record = recordOf(lead.key)
             save({ ...record, placed: [...record.placed, mark] })
         }
-        say("placed", null, after.id, notes)
+        if (unsure) say("review", "unsure", after.id, notes)
+        else say("placed", null, after.id, notes)
     }
     return { changes, outcomes, records: [...next.values()] }
 }

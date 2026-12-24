@@ -50,9 +50,29 @@ export const NOTES = {
     script: "Presença pelo roteiro: entrou oculto até você conferir.",
     reserved: "Também está no encontro: só aparece para os jogadores quando ele começar.",
     left: "O token que você ajustou continua no mapa anterior.",
+    moved: "Ele não cabe onde a IA indicou: ficou na casa livre mais próxima.",
+    adjusted: "Você ajustou este token: ele não muda sozinho.",
     tight: "A posição marcada no encontro está sobre uma parede, um obstáculo ou outro token.",
 } as const
 export type Note = keyof typeof NOTES
+
+/** Análise de uma cena pela IA. `sent`: o pedido saiu; se cair depois disso, só o mestre o repete. */
+export const ANALYSIS_STATES = ["queued", "sent", "done", "failed"] as const
+export type AnalysisState = (typeof ANALYSIS_STATES)[number]
+export const ANALYSIS_FAILURES = {
+    interrupted: "A análise parou depois do envio. Ela pode ter sido cobrada.",
+    stopped: "Você parou antes do envio. Nada foi cobrado.",
+    timeout: "A IA demorou demais. A análise pode ter sido cobrada.",
+    provider: "O provedor de IA não respondeu. A análise pode ter sido cobrada.",
+    invalid: "A resposta da IA não pôde ser usada. A distribuição sem IA continua valendo.",
+    changed: "A cena mudou durante a análise, e o resultado não foi usado. Calcule de novo.",
+    unavailable: "O agente “Estruturador de campanhas” não está disponível.",
+    access: "Você não tem mais acesso a esta campanha.",
+    size: "O mapa é grande demais para a IA analisar.",
+    internal: "A análise falhou. Tente novamente.",
+} as const
+export type AnalysisFailure = keyof typeof ANALYSIS_FAILURES
+export const isAnalysing = (state: AnalysisState | undefined) => state === "queued" || state === "sent"
 
 /** `later`: chega depois. `cited` e `away` não ganham token. */
 export const PRESENCES = ["here", "later", "cited", "away"] as const

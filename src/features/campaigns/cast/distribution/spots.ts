@@ -44,6 +44,14 @@ export interface Survey {
      */
     nearest: (at: Point, size: number, others: readonly Body[], near?: boolean) => Point | null
     middle: Point
+    /** Distância entre dois pontos, em casas. */
+    gap: (a: Point, b: Point) => number
+    /** O mapa em texto, uma letra por casa: `#` não dá para ficar, `~` é melhor evitar, `.` livre e um espaço fora da imagem. */
+    drawing: () => string[]
+    /** Coluna e linha do desenho, a partir de 1. */
+    cellOf: (p: Point) => { column: number; row: number }
+    /** Centro da casa do desenho; nulo, fora da imagem. */
+    pointAt: (column: number, row: number) => Point | null
 }
 
 const covers = ({ x, y, w, h }: { x: number; y: number; w: number; h: number }, p: Point) => p.x > x && p.x < x + w && p.y > y && p.y < y + h
@@ -159,5 +167,26 @@ export function surveyTerrain({ grid, width, height, solid, passable, plan, area
         }
         return null
     }
-    return { planned: !!at, fits, nearest, middle: { x: width / 2, y: height / 2 } }
+    return {
+        planned: !!at,
+        fits,
+        nearest,
+        middle: { x: width / 2, y: height / 2 },
+        gap: (a, b) => {
+            const [p, q] = [worldToGrid(grid, a), worldToGrid(grid, b)]
+            return Math.max(Math.abs(p.x - q.x), Math.abs(p.y - q.y))
+        },
+        drawing: () =>
+            Array.from({ length: bottom - top }, (_, y) =>
+                Array.from({ length: right - left }, (_, x) => {
+                    const cell = cells.get(id(left + x, top + y))
+                    return !cell ? " " : !cell.floor ? "#" : cell.avoid ? "~" : "."
+                }).join(""),
+            ),
+        cellOf: (p) => {
+            const q = worldToGrid(grid, p)
+            return { column: Math.floor(q.x + 1e-9) - left + 1, row: Math.floor(q.y + 1e-9) - top + 1 }
+        },
+        pointAt: (column, row) => cells.get(id(left + column - 1, top + row - 1))?.center ?? null,
+    }
 }

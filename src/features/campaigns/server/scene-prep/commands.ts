@@ -26,6 +26,7 @@ import { notifyScenes } from "../table-realtime"
 import { placeConflict, placeNode, placeRunning } from "./access"
 import { drawSource, materialVersion, openSource, PlaceError, placeFailure, storeMap } from "./extract"
 import { loadInspector, modelOf } from "./inspect"
+import { requestDistribution } from "../cast/distribution/request"
 import { swapSceneMap } from "./link"
 import { auditPlace, notifyPlaces } from "./realtime"
 import { wakePlaces } from "./wake"
@@ -280,5 +281,6 @@ export async function correctMap(master: Master, mapId: string, operation: strin
     if (v.calibrated) for (const row of using) swapped += Number(await swapSceneMap({ campaignId, actor: userId, sceneId: String(row._id), mapId, from: row.mapVersionId, versionId: saved.versionId, operation: `${operation}:${row._id}` }))
     await notifyScenes(campaignId, userId)
     await announcePlace(master, mapId, "corrigir-mapa", { covers: edit.covers.length, kept, exposure, scenes: swapped })
+    if (swapped) await requestDistribution(campaignId, userId)
     return { mapId, versionId: saved.versionId, calibrated: v.calibrated, scenes: swapped }
 }

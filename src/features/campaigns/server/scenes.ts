@@ -3,6 +3,7 @@ import { createHash, randomUUID } from "node:crypto"
 import { MemberModel } from "../models"
 import { MapPlaybacks } from "../models/map-playback"
 import { sceneBarriers } from "./barrier-scenes"
+import { requestDistribution } from "./cast/distribution/request"
 import { currentCast } from "./cast/sync"
 import { z } from "zod"
 import { requirePermissionActor } from "@/features/auth/server/actor"
@@ -372,6 +373,8 @@ export async function runSceneCommand({ campaignId, actor, realUserId, action, t
             },
         })
         await notifyScenes(campaignId, actor, result.publish ? result.version : undefined)
+        // O mapa da cena mudou, ou ela saiu: quem estava nela procura lugar de novo.
+        if (action === "update" || action === "delete") await requestDistribution(campaignId, actor)
     }
     return result
 }

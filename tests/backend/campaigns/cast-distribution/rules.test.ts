@@ -27,7 +27,7 @@ const member = (id: string, over: Partial<CastRow> = {}): CastRow => ({
     places: [{ blockId: "bloco", rowId: null, sceneId: "ato", kind: "npc" }],
     slots: [{ n: 1, attempt: 1, npcId: NPC(1), state: "ready", pictured: null, base: 1 }],
     token: { name: null, side: null, hidden: true },
-    sheet: { choice: { kind: "ai" }, state: "done", failure: null, guidance: "", task: null } as CastRow["sheet"],
+    sheet: { choice: { kind: "ai" }, state: "ready", failure: null, guidance: "", task: null } as CastRow["sheet"],
     ...over,
 })
 const slots = (count: number, from = 1) => Array.from({ length: count }, (_, i) => ({ n: i + 1, attempt: 1, npcId: NPC(from + i), state: "ready" as const, pictured: null, base: 1 }))

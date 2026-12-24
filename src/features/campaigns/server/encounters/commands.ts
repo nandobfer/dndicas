@@ -7,6 +7,7 @@ import { CampaignModel } from "../../models"
 import { encounters, type EncounterDoc } from "../../models/encounters"
 import { Characters, Npcs } from "../../models/preparation"
 import { Scenes } from "../../models/scenes"
+import { requestDistribution } from "../cast/distribution/request"
 import { saveFight } from "../combat"
 import { recordFight } from "../combat-facts"
 import { refreshCombat } from "../combat-refresh"
@@ -43,6 +44,7 @@ export async function editEncounter(master: Master, sessionId: string, blockId: 
     })
     await auditEncounter(master.userId, blockId, { action: "editar", campo: command.type })
     await notifyEncounters(master.campaignId, master.userId)
+    await requestDistribution(master.campaignId, master.userId, sessionId)
 }
 
 /**

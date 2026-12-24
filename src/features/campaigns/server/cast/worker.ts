@@ -9,6 +9,7 @@ import { castMembers, type CastMemberDoc } from "../../models/cast"
 import { isMaster } from "../materials/access"
 import { instance } from "../materials/uploads"
 import { backoff, failureOf, free, LEASE, leased, LostLease } from "../structure/job"
+import { requestDistribution } from "./distribution/request"
 import { runImage } from "./images"
 import { commit, type CastJob } from "./job"
 import { notifyCast } from "./realtime"
@@ -77,6 +78,7 @@ async function run(job: CastJob) {
     }
     if (pending(job.doc.image.state) && !(await runImage(job))) return
     await commit(job, { busy: false, attempts: 0 }, { bump: true })
+    await requestDistribution(job.doc.campaignId, job.doc.ownerId, job.doc.sessionId)
 }
 
 async function stop(job: CastJob, code: SheetFailure) {

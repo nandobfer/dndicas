@@ -4,9 +4,10 @@ import { ok } from "@/lib/api/responses"
 import { DomainError, withRoute } from "@/lib/api/route"
 import { logger } from "@/lib/logger"
 import { CAMPAIGNS_PLAY_PERMISSION } from "../../constants"
+import { analyseSchema, autoSchema, distributeSchema, estimateSchema, occurrenceEditSchema } from "../../cast/distribution/schema"
 import { castPlaceSchema, castPrepareSchema, castRenewSchema, castRewriteSchema, castSuggestionSchema, castUpdateSchema } from "../../cast/schema"
 import { missing } from "../access"
-import { loadMaster, requireWritable } from "../materials/access"
+import { loadMaster, requireWritable, type Master } from "../materials/access"
 import { cancelCast, placeCast, prepareCast, renewSlot, reviewCast, rewriteCast, settleSuggestion, updateCast } from "./commands"
 import { estimateCast, readCast } from "./queries"
 
@@ -16,6 +17,29 @@ import { estimateCast, readCast } from "./queries"
  */
 const reply = (data: unknown, status = 200) => ok(data, { status, headers: { "Cache-Control": "private, no-store" } })
 const uuid = z.uuid()
+
+/** `…/[sessão]/distribution/*` (DND-157): o elenco nas cenas. */
+async function distribution(method: string, master: Master, sessionId: string, action: string | undefined, body: () => Promise<unknown>) {
+    const { estimateScenes, readDistribution } = await import("./distribution/queries")
+    if (method === "GET") {
+        if (action) throw missing()
+        await import("./distribution/recovery").then(({ resumeDistribution }) => resumeDistribution(sessionId))
+        return reply(await readDistribution(master, sessionId))
+    }
+    if (method !== "POST") throw missing()
+    requireWritable(master)
+    if (action === "estimate") return reply(await estimateScenes(master, sessionId, estimateSchema.parse(await body()).scenes))
+    const { analyse, authoriseAuto, distribute, editOccurrence, stopDistribution } = await import("./distribution/commands")
+    if (action === "run") await distribute(master, sessionId, distributeSchema.parse(await body()).sceneId)
+    else if (action === "edit") await editOccurrence(master, sessionId, occurrenceEditSchema.parse(await body()))
+    else if (action === "analyse") {
+        const { scenes, model } = analyseSchema.parse(await body())
+        await analyse(master, sessionId, scenes, model)
+    } else if (action === "auto") await authoriseAuto(master, sessionId, autoSchema.parse(await body()).model)
+    else if (action === "stop") await stopDistribution(master, sessionId)
+    else throw missing()
+    return reply(await readDistribution(master, sessionId))
+}
 
 export const castRoute = withRoute<{ id: string }>(async ({ req, params }) => {
     const path = (params as { path?: string[] }).path ?? []
@@ -29,6 +53,7 @@ export const castRoute = withRoute<{ id: string }>(async ({ req, params }) => {
         const [first, second, third] = path
         if (!first || path.length > 3) throw missing()
         const sessionId = uuid.parse(first)
+        if (second === "distribution") return await distribution(req.method, master, sessionId, third, body)
         if (req.method === "GET") {
             if (second) throw missing()
             await import("./recovery").then(({ resumeCast }) => resumeCast(master.campaignId))

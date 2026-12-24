@@ -6,6 +6,7 @@ import { CampaignPlans, CampaignPlanVersions, type CampaignPlanDoc, type Campaig
 import { PLAN_LIMITS, type PlanKind, type PlanVersionKind } from "../../plan/constants"
 import type { PlanVersionInput } from "../../plan/schema"
 import type { PlanContent, PlanVersionDetailDto, PlanVersionDto, StoredPlanContent } from "../../plan/types"
+import { requestDistribution } from "../cast/distribution/request"
 import { ownerTransaction } from "../journal/entries"
 import type { JournalViewer } from "../journal/visibility"
 import { readFacts } from "./facts"
@@ -119,6 +120,7 @@ export async function restoreVersion(campaignId: string, userId: string, revisio
     if (done) {
         await recordAudit({ userId, entidade: "PlanoCampanha", entidadeId: viewer.campaignId, acao: "RESTAURAR", depois: { action: "restaurar", version, revision: revision + 1 } })
         await notifyPlan(viewer.campaignId, viewer.ownerId)
+        await requestDistribution(viewer.campaignId, viewer.ownerId)
     }
     return readPlan(viewer)
 }

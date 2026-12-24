@@ -107,7 +107,7 @@ export interface SceneState extends Dimensions {
     wallStamp: string
     rows: Row[]
 }
-const mapKeyOf = (sceneId: string, mapVersionId: string, { size, x, y, rotation }: Grid) => [sceneId, mapVersionId, size, x, y, rotation].join(":")
+export const mapKeyOf = (sceneId: string, mapVersionId: string, { size, x, y, rotation }: Grid) => [sceneId, mapVersionId, size, x, y, rotation].join(":")
 
 async function loadScene(campaignId: string, sceneId: string, floors: readonly Floor[], session: Session): Promise<SceneState | null> {
     const scene = await Scenes.findOne({ campaignId, _id: sceneId }).session(session).lean()
