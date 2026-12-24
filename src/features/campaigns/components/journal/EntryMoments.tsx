@@ -11,7 +11,8 @@ import type { JournalEntryDto } from "../../journal/types"
 import { playOf, type PlayWhen } from "../../play/when"
 
 export const NOW = "now"
-const sessionOf = ({ startedAt, when }: { startedAt: number; when?: PlayWhen }) => playOf("sessão", startedAt, when, (at) => new Date(at).toLocaleDateString("pt-BR"))
+const day = (at: number) => new Date(at).toLocaleDateString("pt-BR")
+const sessionOf = ({ startedAt, when }: { startedAt: number; when?: PlayWhen }) => playOf("sessão", startedAt, when, day)
 
 /** Lê as épocas só depois que alguém pede. `shown` é a entrada como estava; `empty`: ela não existia para quem lê. */
 export function usePastEntry(campaignId: string, entry: JournalEntryDto) {
@@ -66,7 +67,7 @@ export function EntryMoments({ campaignId, entry, past }: { campaignId: string; 
                         ? "Nada estava registrado até esta sessão."
                         : moment.session === chosen.id
                           ? `Como estava ao fim da ${sessionOf(chosen)}.`
-                          : `Nada mudou aqui nesta sessão: vale o que se sabia desde a ${sessionOf(moment)}.`}
+                          : `Nada mudou aqui nesta sessão: vale o que se sabia desde ${moment.when ? `a ${sessionOf(moment)}` : day(moment.startedAt)}.`}
                 </p>
             )}
             {query.data?.open && (

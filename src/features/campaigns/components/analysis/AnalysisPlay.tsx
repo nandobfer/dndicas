@@ -12,12 +12,20 @@ import { dateOf } from "../closing/ClosingSources"
 import { useClosingActions } from "../../hooks/useSessionClosing"
 import { RegisterPlayButton } from "../closing/RegisterPlayButton"
 
+function AnalyzeButton({ campaignId, playId }: { campaignId: string; playId: string }) {
+    const actions = useClosingActions(campaignId)
+    return (
+        <Button size="sm" disabled={actions.isPending} onClick={() => actions.mutate({ type: "analyze", id: playId })}>
+            <Sparkles aria-hidden /> Analisar esta sessão
+        </Button>
+    )
+}
+
 /** A partida que a análise descreve: plano usado, gravações e fontes (DND-132). Só para o mestre. */
 export function AnalysisPlay({ campaignId, analysis: a, editable }: { campaignId: string; analysis: SessionAnalysis; editable: boolean }) {
     const [sources, open] = useState(false)
     const { play, recordings = [], others = [] } = a
     const last = recordings.at(-1)
-    const actions = useClosingActions(campaignId)
     return (
         <GlassCard className="space-y-4 p-5">
             <header className="flex flex-wrap items-start justify-between gap-3">
@@ -38,11 +46,7 @@ export function AnalysisPlay({ campaignId, analysis: a, editable }: { campaignId
                         <Button variant="outline" size="sm" onClick={() => open(true)}>
                             <SlidersHorizontal aria-hidden /> Fontes
                         </Button>
-                        {play.offered && editable && (
-                            <Button size="sm" disabled={actions.isPending} onClick={() => actions.mutate({ type: "analyze", id: play.id })}>
-                                <Sparkles aria-hidden /> Analisar esta sessão
-                            </Button>
-                        )}
+                        {play.offered && editable && <AnalyzeButton campaignId={campaignId} playId={play.id} />}
                     </div>
                 )}
                 {!play && last && editable && <RegisterPlayButton campaignId={campaignId} label="Registrar como sessão" from={{ recordingId: last.id, startedAt: recordings[0]!.startedAt, endedAt: last.endedAt }} />}

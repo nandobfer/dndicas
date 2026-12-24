@@ -427,6 +427,20 @@ describe("retirada", () => {
 })
 
 describe("próxima preparação", () => {
+    it("quando as fontes não dizem onde o grupo está, o mestre escreve antes de confirmar", async () => {
+        const outline = ai.answers.outline!
+        ai.answers.outline = (prompt) => ({ ...(outline(prompt) as object), point: null })
+        const { diary } = await library()
+        const dto = await run({ materials: [diary] })
+        const point = item(dto, "Onde o grupo está")
+        expect(point).toMatchObject({ kind: "point", certainty: "unknown", sources: [] })
+        const { result } = await approve([point])
+        expect(result).toMatchObject({ applied: [], left: [{ id: point.id, reason: "Escreva onde o grupo está antes de confirmar." }] })
+        const edited = await command({ type: "edit", item: seen(point), changes: { text: "O grupo está na cripta." } })
+        expect((await approve([item(edited, "Onde o grupo está")])).result.left).toEqual([])
+        expect(await JournalStates.findOne({ campaignId: world.id }).lean()).toMatchObject({ draft: { situation: "O grupo está na cripta." } })
+    })
+
     it("só depois do ponto atual; sem plano, propõe capítulos em linhas gerais e uma sessão, e sai inteira", async () => {
         const { diary } = await library()
         const dto = await run({ materials: [diary] })

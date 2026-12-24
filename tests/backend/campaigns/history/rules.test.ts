@@ -4,6 +4,7 @@ import { settleIdentities, type Named } from "@/features/campaigns/history/ident
 import { mergeHistory } from "@/features/campaigns/history/merge"
 import { EMPTY_CONTENT, type HistoryContent, type HistoryDraft, type HistoryItem, type HistorySource } from "@/features/campaigns/history/types"
 import { certaintyOf, isBatchable, nextPlanned, sessionPlaces, withNeeded } from "@/features/campaigns/history/view"
+import { playDate, playOf, publicWhen } from "@/features/campaigns/play/when"
 
 const DAY = 86_400_000
 const now = Date.UTC(2026, 5, 10, 15)
@@ -59,6 +60,21 @@ describe("datas", () => {
 
 const named = (name: string, over: Partial<Named> = {}): Named => ({ key: name.toLowerCase(), name, record: null, same: null, ...over })
 const DUKE = { id: "entry:duke", names: ["Duque Varn", "Senhor da ponte"] }
+
+describe("data mostrada", () => {
+    const exact = () => "dia e hora"
+    it("só a partida registrada na hora mostra a data como certa", () => {
+        expect(playDate(now, undefined, exact)).toBe("dia e hora")
+        expect(playDate(now, { precision: "day", text: "10/06/2026" }, exact)).toBe("10/06/2026")
+        expect(playOf("partida", now, { precision: "approximate", text: "verão de 2024" }, exact)).toBe("partida por volta de verão de 2024")
+        expect(playOf("partida", now, { precision: "unknown", text: "" }, exact)).toBe("partida de data desconhecida")
+    })
+
+    it("o jogador sabe que a data é incerta, sem ler o que a fonte do mestre dizia", () => {
+        expect(publicWhen({ precision: "approximate", text: "na noite da traição" })).toEqual({ precision: "approximate", text: "" })
+        expect(publicWhen(undefined)).toBeUndefined()
+    })
+})
 
 describe("quem é quem", () => {
     it("nome igual ao de um registro, ou a um apelido dele, decide sozinho", () => {

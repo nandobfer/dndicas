@@ -160,6 +160,21 @@ describe("encerrar e esperar as fontes", () => {
         expect((await plays().findOne({ _id: play.id }))!.analyze).toBeUndefined()
     })
 
+    it("a sessão reconstruída do histórico só é analisada quando o mestre pede", async () => {
+        const { play } = await manual({ summary: "Um." })
+        await plays().updateOne({ _id: play.id }, { $set: { origin: "import", when: { precision: "approximate", text: "verão de 2024" } }, $unset: { analyze: 1, analysisId: 1 } })
+        await Promise.all([analyses().deleteMany({}), stages().deleteMany({})])
+        expect(await readAnalysis(world.id, U.gm, play.id)).toMatchObject({ when: { precision: "approximate", text: "verão de 2024" }, play: { offered: true } })
+        // Corrigir o resumo não a coloca na fila.
+        await save(play.id, { summary: "Dois." }, (await closing(play.id)).closing.revision)
+        await recoverAnalyses()
+        expect(await analyses().countDocuments({})).toBe(0)
+        await read(api(`${play.id}/analyze`, "POST", {}, { as: U.A }), 403)
+        const asked = (await read(api(`${play.id}/analyze`, "POST", {}))) as ClosingDto
+        expect(asked.analysis).toMatchObject({ id: play.id, status: "queued" })
+        expect((await readAnalysis(world.id, U.gm, play.id)).play).not.toHaveProperty("offered")
+    })
+
     it("mudar o que ela lê marca como desatualizada; dizer se terminou, não", async () => {
         const { play } = await manual({ summary: "Um." })
         await drain()
