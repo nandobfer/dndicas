@@ -40,6 +40,8 @@ export interface MissingDto {
     kind: SheetKind
     name: string
     segments: Segment[]
+    /** No modo Fiel, o que a conferência com a fonte não confirmou: não entra na ficha. */
+    unchecked: Segment[]
 }
 /** Duas fichas que podem ser a mesma coisa. */
 export interface DoubtDto {

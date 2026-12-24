@@ -122,7 +122,7 @@ export async function readPreps(master: Master): Promise<SessionPrepsDto> {
 
 /** O que os textos e as referências citam, com nome: o que foi excluído não vem. */
 export async function citedOf(master: Master, blocks: readonly PrepBlock[], extra: readonly string[] = []) {
-    const contents = blocks.flatMap((block) => [block.content, ...(block.suggestion ? [block.suggestion.content] : [])])
+    const contents = blocks.flatMap((block) => [block.content, ...(block.suggestion ? [block.suggestion, ...(block.suggestion.more ?? [])].map((row) => row.content) : [])])
     const refs = contents.flatMap(refsOf)
     return citedIn(master, contents.flatMap(textsOf), refs, extra)
 }
@@ -166,7 +166,7 @@ export async function readPrep(master: Master, sessionId: string): Promise<Sessi
     const gaps = doc?.gaps ?? []
     const titles = new Map((await materials().find({ campaignId, _id: { $in: gaps.map((gap) => gap.materialId) } }, { projection: { title: 1 } }).toArray()).map((row) => [row._id, row.title]))
     const config = doc?.config ?? { minutes: plan?.pacing?.minutes ?? null, pace: plan?.pacing?.pace ?? "normal", freedom: "balanced" as const, guidance: "", scopes: [] }
-    const traces = blocks.flatMap((block) => [...block.trace, ...(block.suggestion?.trace ?? [])])
+    const traces = blocks.flatMap((block) => [...block.trace, ...(block.suggestion ? [block.suggestion, ...(block.suggestion.more ?? [])].flatMap((row) => row.trace) : [])])
     return {
         campaignId,
         canEdit: master.status === "active",

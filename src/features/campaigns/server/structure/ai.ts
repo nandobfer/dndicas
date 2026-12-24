@@ -74,7 +74,7 @@ export interface StageJob<S extends string> {
     settings: CampaignStructurerSettings
     signal: AbortSignal
     origin: Ask["origin"]
-    /** Tamanho máximo de cada pedido. Quem pede divide antes; passar daqui é erro, nunca corte. */
+    /** Tamanho máximo de cada pedido. Passar daqui divide o pedido, quando dá, ou é erro; nunca corte. */
     budget?: Pick<Budget, "total">
     /** Rodada em que uma etapa concluída vale até o fim, mesmo que as instruções do agente mudem antes da retomada. */
     round?: string
@@ -119,10 +119,14 @@ export async function payStage<S extends string, T extends z.ZodType>(job: Stage
         return kept.data
     }
     if (request.divisible && paid.some((row) => row._id === id && row.refused)) throw new TooLong()
-    if (job.budget && request.instructions.length + request.prompt.length > job.budget.total) throw new StageError("size", true)
-    await clearance(job)
     /** Sem isto, a retomada pagaria de novo o pedido que já se sabe que não cabe. */
     const mark = (change: Record<string, unknown>) => structureStages().findOneAndUpdate({ _id: id }, { $set: { campaignId: job.campaignId, stage, updatedAt: Date.now(), ...change }, $setOnInsert: { output: null } }, { upsert: true, returnDocument: "after" })
+    if (job.budget && request.instructions.length + request.prompt.length > job.budget.total) {
+        if (!request.divisible) throw new StageError("size", true)
+        await mark({ refused: true })
+        throw new TooLong()
+    }
+    await clearance(job)
     const answer = await askStructurer({ instructions: request.instructions, prompt: request.prompt, settings: job.settings, userId: job.ownerId, origin: job.origin, subject: job.campaignId, key: job.keyOf(stage, id.split(":")[1]!), signal: job.signal, sending: job.sending }).catch(async (error: unknown) => {
         stopped(job)
         if (request.divisible && error instanceof TooLong) await mark({ refused: true })

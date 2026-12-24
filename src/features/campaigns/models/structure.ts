@@ -21,8 +21,8 @@ export type StructureConfig = {
 /** Contradição entre fontes ou com o que o mestre escreveu: os dois lados, e qual está valendo. */
 export type Contradiction = { id: string; topic: string; reason: string; kept: Segment; dropped: Segment }
 
-/** `segments`: os fatos lidos, com a origem de cada um. */
-export type MissingEntity = { id: string; kind: SheetKind; name: string; aliases: string[]; segments: Segment[] }
+/** `segments`: os fatos lidos, com a origem de cada um. `unchecked`: no modo Fiel, os que a conferência com a fonte não confirmou; nunca viram ficha. */
+export type MissingEntity = { id: string; kind: SheetKind; name: string; aliases: string[]; segments: Segment[]; unchecked?: Segment[] }
 export type Doubt = { id: string; a: string; b: string; reason: string }
 /** Cada lado é `<tipo>:<nome normalizado>`. */
 export type Identity = { a: string; b: string; same: boolean }

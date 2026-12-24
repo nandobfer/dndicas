@@ -16,8 +16,6 @@ export interface StructureDraft {
     alerts: StructureAlert[]
     target: string | null
     options: string[]
-    /** Nomes contados dentro deste item, sem ficha própria. */
-    holds?: string[]
 }
 
 const same = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b)
@@ -68,16 +66,15 @@ export function matchDrafts<T extends Known>(items: readonly T[], drafts: readon
 /** Item que já existia diante da nova versão dele. */
 export function mergeItem(item: StructureItem, draft: StructureDraft): StructureItem {
     if (item.locked || item.status === "rejected") return item
-    const holds = draft.holds ? { holds: draft.holds } : {}
     if (item.status === "approved") {
         // Os ids das frases mudam a cada geração, mas o texto igual não é novidade: `keepClauseIds` já os manteve.
         const update = changedFields(item.machine, draft.content)
-        return { ...item, ...holds, update: update && { ...item.update, ...update }, alerts: item.alerts.filter((alert) => alert !== "gone") }
+        return { ...item, update: update && { ...item.update, ...update }, alerts: item.alerts.filter((alert) => alert !== "gone") }
     }
     const changed = changedFields(item.machine, draft.content) !== null
     // A escolha do mestre entre homônimos fica; só o que ainda estava em aberto acompanha a nova leitura.
     const choice = item.target ? { target: item.target, options: item.options } : { target: draft.target, options: draft.options }
-    return { ...item, ...choice, ...holds, machine: draft.content, news: item.edit ? item.news || changed : false, alerts: draft.alerts }
+    return { ...item, ...choice, machine: draft.content, news: item.edit ? item.news || changed : false, alerts: draft.alerts }
 }
 
 /** Item que a nova leitura não trouxe mais; `null` = sai da proposta. */
@@ -108,7 +105,7 @@ export function mergeStructure(items: readonly StructureItem[], drafts: readonly
         ...drafts.map((draft, i): StructureItem => {
             const item = matches[i]
             if (item) return mergeItem(item, { ...draft, content: keepClauseIds(item.machine, draft.content) })
-            return { id: create(draft), kind: draft.kind, section: draft.section, machine: draft.content, edit: null, update: null, news: false, alerts: draft.alerts, status: "pending", locked: false, target: draft.target, options: draft.options, ...(draft.holds ? { holds: draft.holds } : {}) }
+            return { id: create(draft), kind: draft.kind, section: draft.section, machine: draft.content, edit: null, update: null, news: false, alerts: draft.alerts, status: "pending", locked: false, target: draft.target, options: draft.options }
         }),
         ...items.filter((item) => !seen.has(item.id)).flatMap((item) => missingItem(item) ?? []),
     ]

@@ -12,6 +12,8 @@ export interface PrepSuggestion {
     alerts: PrepAlert[]
     /** `update`: a sessão ou a cena foi preparada de novo; os demais, o pedido do mestre. */
     reason: "update" | PrepRewrite
+    /** O que não coube no trecho: vira outros, logo depois dele, se o mestre usar esta versão. */
+    more?: Pick<BlockDraft, "content" | "trace" | "alerts">[]
 }
 
 /** Um trecho do roteiro. O de cena segue a cena para onde ela for; `sceneId` nulo é da própria sessão. */

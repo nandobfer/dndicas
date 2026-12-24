@@ -137,16 +137,18 @@ async function settleReading(campaignId: string, doc: StructureDoc, command: Ext
     }
     const found = doc.missing?.find((row) => row.id === command.id)
     if (!found) throw structureMissing()
-    const missing = doc.missing!.filter((row) => row.id !== found.id)
+    const others = doc.missing!.filter((row) => row.id !== found.id)
     if (command.type === "dismiss") {
-        await change({ $set: { missing }, $addToSet: { dismissed: found.id } })
+        await change({ $set: { missing: others }, $addToSet: { dismissed: found.id } })
         return
     }
+    if (!found.segments.length) throw new DomainError(409, "A conferência com as fontes não confirmou nada do que foi lido sobre este nome. Dispense ou crie a ficha no diário.", "INVALID_STATE")
     const self = newId(found.kind)
     const order = 1 + Math.max(-1, ...items.filter((item) => isSheet(item.kind)).map((item) => effective(item).order))
     const pages = sheetPages({ ...emptyContent(found.name, order), aliases: found.aliases, segments: found.segments }, self, () => newId(found.kind))
     for (const [i, page] of pages.entries()) await addItem(campaignId, { id: page.id, kind: found.kind, content: page.content, included: true }, items.length + i, session)
-    await change({ $set: { missing } })
+    // O que a conferência não confirmou não entra na ficha e continua à vista.
+    await change({ $set: { missing: found.unchecked?.length ? doc.missing!.map((row) => (row === found ? { ...row, segments: [] } : row)) : others } })
 }
 
 export async function commandStructure(master: Master, revision: number, command: StructureCommand) {

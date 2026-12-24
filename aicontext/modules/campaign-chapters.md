@@ -52,7 +52,8 @@ referências, as origens e o agente da [estruturação](campaign-structure.md) (
 - **Nada é cortado por tamanho** ([regras comuns](campaign-structure.md#tamanho-dos-pedidos-dnd-161)). O trecho e o contexto são congelados inteiros e só
   são resumidos ao montar o pedido (`fit.ts`), quando não cabem. O que o grupo sabe e o que só o mestre sabe são resumidos **em pedidos separados**.
   Acima de 4 MB, o contexto é guardado em pedaços em `campaign_structure_stages` (`frozen.ts`), porque o banco aceita até 16 MB por documento.
-- Lista no máximo do pedido é continuada, e o bloco longo demais segue em outro.
+- Lista no máximo do pedido é continuada, e o bloco longo demais segue em outro, também ao refazer uma parte só (`redoPart`). Refazer leva inteiros os fatos
+  de onde o texto saiu e, do resto do trecho, o resumo.
 - O contexto (`context.ts`) é **congelado no começo da rodada**, em blocos separados: o que aconteceu (entradas marcadas "Já aconteceu"; as só do mestre
   levam "(os jogadores não sabem)"), a situação de agora, o rascunho
   da situação à parte, o que ele escreveu ou bloqueou, o plano, o grupo e as fontes (nome dos materiais, páginas lidas, fatos já pagos e

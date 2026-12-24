@@ -8,7 +8,7 @@ import { freeze, thaw } from "@/features/campaigns/server/chapters/frozen"
 import { holdChapterWorker } from "@/features/campaigns/server/chapters/wake"
 import { sweepChapters } from "@/features/campaigns/server/chapters/worker"
 import { add, P, plan, update } from "../plan/build"
-import { bigBook, codesIn, reader } from "../structure/big"
+import { bigBook, codesIn, factLines, reader } from "../structure/big"
 import { addMaterial, part } from "../structure/mocks"
 import { addEntry, caller, read, setupWorld, world, type Handler } from "../world/fixture"
 import { U } from "../world/mocks"
@@ -103,6 +103,46 @@ describe("um trecho que não cabe num pedido", () => {
     })
 })
 
+describe("refazer uma parte", () => {
+    const redo = async (dto: ChapterDto, id: string) => {
+        await read(api(`${CRYPT}/parts/${id}/redo`, "POST", { guidance: "" }, { rev: dto.run.revision }))
+        await work()
+        return load()
+    }
+
+    it("leva inteiros os fatos de onde o texto saiu, mesmo que não digam o nome dela", async () => {
+        const base = story.situations!
+        ai.answers.situations = (prompt) => {
+            const answer = base(prompt) as { situations: { title: string; text: unknown }[] }
+            const last = codesIn(prompt).at(-1)!
+            return { ...answer, situations: answer.situations.map((row) => (row.title === "O guardião" ? { ...row, text: [part("Um cavaleiro sem nome vigia.", [last])] } : row)) }
+        }
+        await seed()
+        const dto = await run(await addMaterial(world.id, "Livro", bigBook(1, FACTS, 60)))
+        const target = dto.parts.find((row) => row.content.title === "O guardião")!
+        ai.answers.redo = () => ({ title: "O guardião", text: [part("Agora é um fantasma.", [], true)], ways: [] })
+        await redo(dto, target.id)
+        const [prompt] = promptsOf("redo")
+        expect(factLines(prompt!).find((row) => row.code === `E${FACTS}`)?.text).toContain(`Caso 0${FACTS}`)
+        // O resto do trecho vai junto, ainda que resumido.
+        const seen = new Set(codesIn(prompt!))
+        expect(Array.from({ length: FACTS }, (_, i) => `E${i + 1}`).filter((code) => !seen.has(code))).toEqual([])
+        await limits()
+    })
+
+    it("o texto que passa do espaço da parte continua em outras", async () => {
+        await seed()
+        const dto = await run(null)
+        const target = dto.parts.find((row) => row.content.title === "O guardião")!
+        ai.answers.redo = () => ({ title: "O guardião", text: Array.from({ length: 5 }, (_, i) => part(`Trecho novo ${i}. ${"O fantasma volta. ".repeat(140)}`, [], true)), ways: [] })
+        const after = await redo(dto, target.id)
+        const texts = after.parts.flatMap((row) => row.content.segments.map((segment) => segment.text)).join("\n")
+        for (let i = 0; i < 5; i++) expect(texts).toContain(`Trecho novo ${i}.`)
+        expect(after.parts.length).toBeGreaterThan(dto.parts.length)
+        expect(after.parts.find((row) => row.id === target.id)!.content.segments[0]!.text).toContain("Trecho novo 0.")
+    })
+})
+
 describe("o contexto da campanha", () => {
     it("vai inteiro, resumido quando não cabe, sem misturar o que o grupo sabe com o que só o mestre sabe", async () => {
         const long = (mark: string, i: number) => Array.from({ length: 90 }, (_, n) => `${mark} ${i}-${n} aconteceu na cripta e mudou o rumo da história do duque.`).join(" ")
@@ -143,6 +183,21 @@ describe("o contexto da campanha", () => {
 })
 
 describe("listas e textos longos", () => {
+    it("resposta cortada: as situações são pedidas em partes, e nada falta", async () => {
+        await seed()
+        ai.finish = (stage, prompt) => (stage === "situations" && !prompt.includes("Este pedido traz só uma parte") ? "length" : undefined)
+        const base = story.situations!
+        ai.answers.situations = (prompt) => {
+            const answer = base(prompt) as Record<string, unknown[]>
+            const only = /preencha ([^.]*) e deixe/.exec(prompt)?.[1]?.split(", ") ?? Object.keys(answer)
+            return Object.fromEntries(Object.entries(answer).map(([key, rows]) => [key, only.includes(key) ? rows : []]))
+        }
+        const dto = await run(null)
+        expect(dto.run.state).toBe("ready")
+        const titles = dto.parts.map((row) => row.content.title)
+        for (const title of ["A porta selada", "O guardião", "O túmulo", "Quem traiu o duque", "Mira", "Entrar", "Os guardas"]) expect(titles.filter((one) => one === title)).toHaveLength(1)
+    })
+
     it("elenco no máximo do pedido é continuado, e o texto que passa de um bloco segue no próximo", async () => {
         const base = story.situations!
         const people = Array.from({ length: 34 }, (_, i) => ({ is: null, kind: "npc", name: `Vigia ${i}`, aliases: [], role: "Guarda", facts: [] }))

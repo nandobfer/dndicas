@@ -1,7 +1,7 @@
 import type { PrepContext } from "../../models/session-prep"
 import { PREP_BLOCK_LABELS, PREP_LIMITS as L, SCENE_TYPES, type PrepBlockKind, type PrepRewrite } from "../../session-prep/constants"
 import type { StructureFreedom } from "../../structure/constants"
-import { already, base, DATA_ONLY, decisions, factRows, fenced, IS, join, JSON_ONLY, known, line, REFS, SEGMENTS, type Context } from "../structure/prompts"
+import { already, base, DATA_ONLY, decisions, factRows, fenced, IS, join, JSON_ONLY, known, line, onlyFields, REFS, SEGMENTS, type Context } from "../structure/prompts"
 
 /** Pedidos da preparação de sessões (DND-130). Tudo o que vem da campanha entra como dado delimitado. */
 
@@ -37,6 +37,12 @@ export const contextBlocks = (context: PrepContext) =>
     )
 const footer = (facts: Context) => join(decisions(facts.decisions), fenced("fatos", factRows(facts.facts)))
 const refused = (titles: readonly string[]) => fenced("fora", titles.map((title) => `- ${line(title)}`).join("\n"))
+/** Parte de uma resposta que não coube inteira. */
+interface Sliced {
+    done?: readonly string[]
+    only?: readonly string[]
+}
+const sliced = ({ done = [], only = [] }: Sliced) => join(already(done), onlyFields(only))
 const guided = (guidance: string) => fenced("orientacao", guidance)
 
 /* ------------------------------------------------------------------ cenas */
@@ -58,8 +64,8 @@ ${JSON_ONLY} Formato:
 - clues: até ${L.clues}. code: o código dela, se já estiver em <lista>, ou null. truth: a verdade por trás. important: true quando a história emperra sem ela. scenes: títulos das cenas em que pode ser descoberta; uma importante, em pelo menos ${L.routes}.
 - ${IS} As cenas de <ja_existe> marcadas como “do mestre” ficam: devolva-as com o código. Não traga de volta o que está em <fora>.`,
     )
-export const outlinePrompt = (context: PrepContext, facts: Context, input: { list: string; planned: string; existing: string; out: readonly string[]; time: string; guidance: string; done?: readonly string[] }) =>
-    join(contextBlocks(context), `Duração e ritmo: ${input.time}`, fenced("previsto", input.planned), fenced("lista", input.list), known(input.existing), refused(input.out), guided(input.guidance), footer(facts), already(input.done ?? []))
+export const outlinePrompt = (context: PrepContext, facts: Context, input: { list: string; planned: string; existing: string; out: readonly string[]; time: string; guidance: string } & Sliced) =>
+    join(contextBlocks(context), `Duração e ritmo: ${input.time}`, fenced("previsto", input.planned), fenced("lista", input.list), known(input.existing), refused(input.out), guided(input.guidance), footer(facts), sliced(input))
 
 const NPC = '{"is":null,"name":"","objective":null,"knows":null,"hides":null,"attitude":null,"play":null}'
 const CLUE = `{"is":null,"name":"","important":true,"truth":null,"reveals":null,"ways":[{"text":"","cites":[],"invented":false,"via":null}]}`
@@ -90,7 +96,7 @@ ${REWARD_RULES}
 - notes: lembretes privados do mestre, só se houver.
 - ${IS} Não traga de volta o que está em <fora>. Não repita o que é de outra cena.`,
     )
-export interface SceneInput {
+export interface SceneInput extends Sliced {
     list: string
     /** Todas as cenas, em ordem. */
     outline: string
@@ -101,7 +107,7 @@ export interface SceneInput {
     guidance: string
 }
 export const scenePrompt = (context: PrepContext, facts: Context, input: SceneInput) =>
-    join(contextBlocks(context), fenced("cenas", input.outline), fenced("lista", input.list), fenced("cena_pedida", input.scene), fenced("pistas_da_cena", input.clues), known(input.existing), refused(input.out), guided(input.guidance), footer(facts))
+    join(contextBlocks(context), fenced("cenas", input.outline), fenced("lista", input.list), fenced("cena_pedida", input.scene), fenced("pistas_da_cena", input.clues), known(input.existing), refused(input.out), guided(input.guidance), footer(facts), sliced(input))
 
 export const clueWaysInstructions = (own: string, freedom: StructureFreedom) =>
     join(
@@ -144,8 +150,8 @@ ${JSON_ONLY} Formato:
 - endings: 2 ou 3 pontos em que dá para encerrar a noite, inclusive um para se o tempo acabar antes.
 - hooks: 1 a 3 ganchos para a próxima sessão, sem decidir o que o grupo fará.`,
     )
-export const framePrompt = (context: PrepContext, facts: Context, input: { list: string; outline: string; characters: string; out: readonly string[]; guidance: string }) =>
-    join(contextBlocks(context), fenced("cenas", input.outline), fenced("personagens_dos_jogadores", input.characters), fenced("lista", input.list), refused(input.out), guided(input.guidance), footer(facts))
+export const framePrompt = (context: PrepContext, facts: Context, input: { list: string; outline: string; characters: string; out: readonly string[]; guidance: string } & Sliced) =>
+    join(contextBlocks(context), fenced("cenas", input.outline), fenced("personagens_dos_jogadores", input.characters), fenced("lista", input.list), refused(input.out), guided(input.guidance), footer(facts), sliced(input))
 
 /* ------------------------------------------------------------------ um trecho só */
 

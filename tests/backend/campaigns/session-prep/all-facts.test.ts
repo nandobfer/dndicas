@@ -36,13 +36,16 @@ const api = caller("session-prep", sessionPrepRoute as unknown as Handler)
 const ONE = P("Noite 1")
 const load = () => read(api(ONE)) as Promise<SessionPrepDto>
 const body = (materialId: string | null, revision = 0, over: Record<string, unknown> = {}) => ({ sessions: [{ id: ONE, revision, scopes: materialId ? [{ materialId, from: 1, to: 1 }] : null }], minutes: 120, pace: "normal", freedom: "balanced", guidance: "", houseRules: "", ...over })
-const run = async (materialId: string | null, over: Record<string, unknown> = {}) => {
-    const { sessions } = (await read(api(""))) as SessionPrepsDto
-    await read(api("start", "POST", body(materialId, sessions.find((row) => row.id === ONE)!.run?.revision ?? 0, over)), 202)
+const settle = async () => {
     for (let i = 0; i < 6 && (await sessionPreps().countDocuments({ state: "running" })); i++) {
         await sessionPreps().updateMany({}, { $set: { next: 0 } })
         await sweepPreps({ schedule: false })
     }
+}
+const run = async (materialId: string | null, over: Record<string, unknown> = {}) => {
+    const { sessions } = (await read(api(""))) as SessionPrepsDto
+    await read(api("start", "POST", body(materialId, sessions.find((row) => row.id === ONE)!.run?.revision ?? 0, over)), 202)
+    await settle()
     return load()
 }
 const seed = () => CampaignPlans.create({ campaignId: world.id, ...plan(add("A cripta", "chapter", null, { summary: "O túmulo do duque." }), add("Noite 1", "session", "A cripta", { summary: "Resumo da Noite 1." })), revision: 1, editedAt: new Date(), updatedBy: U.gm })
@@ -92,6 +95,120 @@ describe("um trecho que não cabe num pedido", () => {
         const seen = [...promptsOf("condense"), ...promptsOf("frame")].join("\n")
         for (const scene of dto.scenes) for (let i = 0; i < 4; i++) expect(seen).toContain(`Trecho ${i} de ${scene.title}`)
         await limits()
+    })
+})
+
+describe("refazer um trecho", () => {
+    const rewrite = async (dto: SessionPrepDto, id: string, mode = "redo") => {
+        await read(api(`${ONE}/rewrite`, "POST", { mode, target: { type: "block", id }, guidance: "" }, { rev: dto.run!.revision }))
+        await settle()
+        return load()
+    }
+    const command = async (row: SessionPrepDto["blocks"][number], body: unknown) => (await read(api(`${ONE}/blocks/${row.id}`, "POST", body, { rev: row.revision }))) as SessionPrepDto
+    const long = (mark: string, count = 4) => Array.from({ length: count }, (_, i) => part(`${mark} ${i}. ${"A cena continua. ".repeat(160)}`, [], true))
+    const textOf = (row: SessionPrepDto["blocks"][number]) => ("text" in row.content ? row.content.text : "")
+    const notes = (dto: SessionPrepDto) => dto.blocks.find((row) => row.content.kind === "development")!
+
+    it("leva inteiro o fato de onde o texto saiu, mesmo que não diga o nome do trecho", async () => {
+        const base = story.scene!
+        ai.answers = { ...ai.answers, read: reader.read!, scene: (prompt) => ({ ...(base(prompt, "") as object), development: [part("O segredo aparece.", [factLines(prompt).findLast((row) => /^E\d+$/.test(row.code))!.code])] }) }
+        const outline = story.outline!
+        ai.answers.outline = (prompt) => {
+            const answer = outline(prompt, "") as { scenes: object[] }
+            return { ...answer, scenes: answer.scenes.map((scene) => ({ ...scene, summary: [part("O que está em jogo.", [`E${FACTS}`])] })) }
+        }
+        await seed()
+        const dto = await run(await addMaterial(world.id, "Livro", bigBook(1, FACTS, 60)))
+        await rewrite(dto, notes(dto).id)
+        const [prompt] = promptsOf("rewrite")
+        expect(factLines(prompt!).find((row) => row.code === `E${FACTS}`)?.text).toContain(`Caso 0${FACTS}`)
+        await limits()
+    })
+
+    it("o que passa do espaço do trecho continua logo depois dele", async () => {
+        await seed()
+        const dto = await run(null)
+        const target = notes(dto)
+        ai.answers.rewrite = () => ({ title: "", text: long("Novo") })
+        const after = await rewrite(dto, target.id)
+        const here = after.blocks.filter((row) => row.sceneId === target.sceneId).sort((a, b) => a.order - b.order)
+        const at = here.findIndex((row) => row.id === target.id)
+        expect(here.length).toBeGreaterThan(dto.blocks.filter((row) => row.sceneId === target.sceneId).length)
+        expect(textOf(here[at]!)).toContain("Novo 0.")
+        expect(textOf(here[at + 1]!)).toMatch(/Novo \d\./)
+        const texts = here.map(textOf).join("\n")
+        for (let i = 0; i < 4; i++) expect(texts).toContain(`Novo ${i}.`)
+    })
+
+    it("no texto do mestre, a versão inteira espera a decisão dele, e usar traz tudo", async () => {
+        await seed()
+        const dto = await run(null)
+        const target = notes(dto)
+        const edited = await command(target, { type: "edit", content: { ...target.content, text: "Escrito pelo mestre." } })
+        ai.answers.rewrite = () => ({ title: "", text: long("Novo") })
+        const after = await rewrite(edited, target.id)
+        const row = after.blocks.find((one) => one.id === target.id)!
+        expect(textOf(row)).toBe("Escrito pelo mestre.")
+        expect(after.blocks).toHaveLength(dto.blocks.length)
+        expect(row.suggestion!.more!.length).toBeGreaterThan(0)
+        const used = await command(row, { type: "suggestion", use: true })
+        const texts = used.blocks.map(textOf).join("\n")
+        for (let i = 0; i < 4; i++) expect(texts).toContain(`Novo ${i}.`)
+        expect(used.blocks).toHaveLength(dto.blocks.length + row.suggestion!.more!.length)
+    })
+
+    it("aprofundar um trecho quase cheio mantém o que já estava escrito", async () => {
+        const base = story.scene!
+        ai.answers.scene = (prompt) => ({ ...(base(prompt, "") as object), development: long("Antigo", 2) })
+        await seed()
+        const dto = await run(null)
+        ai.answers.rewrite = () => ({ title: "", text: long("Novo", 1) })
+        const after = await rewrite(dto, notes(dto).id, "deepen")
+        const texts = after.blocks.map(textOf).join("\n")
+        for (const mark of ["Antigo 0.", "Antigo 1.", "Novo 0."]) expect(texts).toContain(mark)
+    })
+})
+
+describe("resposta cortada", () => {
+    const only = (prompt: string) => /preencha ([^.]*) e deixe/.exec(prompt)?.[1]?.split(", ") ?? []
+    it("a lista de cenas, cada cena e o fechamento são pedidos em partes, sem perder nem repetir trecho", async () => {
+        const [scene, outline, frame] = [story.scene!, story.outline!, story.frame!]
+        const pick = (answer: unknown, prompt: string) => (only(prompt).length ? Object.fromEntries(Object.entries(answer as object).filter(([key]) => only(prompt).includes(key))) : answer)
+        await seed()
+        ai.answers = { ...ai.answers, outline: (prompt) => pick(outline(prompt, ""), prompt), scene: (prompt) => pick(scene(prompt, ""), prompt), frame: (prompt) => pick(frame(prompt, ""), prompt) }
+        // Nem metade dos campos cabe numa resposta.
+        ai.finish = (stage, prompt) => (["outline", "scene", "frame"].includes(stage) && only(prompt).length !== 1 ? "length" : undefined)
+        const dto = await run(null)
+        expect(dto.run?.state).toBe("ready")
+        expect(dto.scenes.map((row) => row.title)).toEqual(["chegada", "encontro", "desvio"].map((name) => expect.stringContaining(name)))
+        const count = (kind: string) => dto.blocks.filter((row) => row.content.kind === kind).length
+        // O mesmo que uma resposta só traria: nada a menos, nada repetido.
+        expect(Object.fromEntries(["aloud", "development", "npc", "clue", "encounter", "reward", "pace", "alternative", "resume", "opening", "ending", "hook"].map((kind) => [kind, count(kind)]))).toEqual({ aloud: 3, development: 3, npc: 1, clue: 1, encounter: 1, reward: 1, pace: 3, alternative: 3, resume: 1, opening: 1, ending: 1, hook: 1 })
+    })
+
+    it("um campo só que não cabe divide os fatos da cena", async () => {
+        const base = story.scene!
+        ai.answers = {
+            ...ai.answers,
+            read: reader.read!,
+            scene: (prompt) => {
+                const rows = factLines(prompt)
+                const all = { ...(base(prompt, "") as object), development: rows.map((row) => part(row.text, [row.code])) }
+                return only(prompt).length ? Object.fromEntries(Object.entries(all).filter(([key]) => only(prompt).includes(key))) : all
+            },
+            outline: (prompt) => {
+                const answer = story.outline!(prompt, "") as { scenes: object[] }
+                return { ...answer, scenes: answer.scenes.map((scene) => ({ ...scene, summary: [part("Tudo.", codesIn(prompt))] })) }
+            },
+        }
+        ai.finish = (stage, prompt) => (stage === "scene" && (only(prompt).length !== 1 || (only(prompt)[0] === "development" && factLines(prompt).length > 10)) ? "length" : undefined)
+        await seed()
+        const dto = await run(await addMaterial(world.id, "Livro", bigBook(1, 30, 60)))
+        expect(dto.run?.state).toBe("ready")
+        for (const scene of dto.scenes) {
+            const texts = dto.blocks.filter((row) => row.sceneId === scene.id).map((row) => ("text" in row.content ? row.content.text : "")).join("\n")
+            expect(new Set([...texts.matchAll(/Caso (\d{4})/g)].map((found) => found[1])).size).toBe(30)
+        }
     })
 })
 

@@ -5,9 +5,11 @@ import { stageId } from "@/features/campaigns/server/structure/ai"
 import { budgetFor } from "@/features/campaigns/server/structure/capacity"
 import { readInstructions, readMorePrompt, readPrompt } from "@/features/campaigns/server/structure/prompts"
 import { structureRoute } from "@/features/campaigns/server/structure/route"
-import { accounted, condense, partition, rowSize, sizeOf } from "@/features/campaigns/server/structure/split"
+import { accounted, complete, condense, memberLabel, partition, rowSize, sameMember, sizeOf } from "@/features/campaigns/server/structure/split"
+import { castParts, unify } from "@/features/campaigns/server/structure/survey"
 import { holdStructureWorker } from "@/features/campaigns/server/structure/wake"
 import { sweepStructures } from "@/features/campaigns/server/structure/worker"
+import { planCalls } from "@/features/campaigns/structure/calls"
 import { coverageOf, entitiesOf } from "@/features/campaigns/structure/coverage"
 import type { StructureDto, StructureEstimateDto } from "@/features/campaigns/structure/dto"
 import { isSheet } from "@/features/campaigns/structure/constants"
@@ -95,6 +97,17 @@ describe("um livro que não cabe num pedido", () => {
         const { total } = (await structures().findOne({ _id: world.id }))!.budget!
         expect(total).toBeLessThan(80_000)
         for (const [call] of ai.generate.mock.calls) expect(call.instructions.length + call.prompt.length).toBeLessThanOrEqual(total)
+    })
+
+    it("bloco de leitura maior do que o pedido do modelo é dividido, e nenhum fato sai", async () => {
+        ai.window = 9000
+        const book = await addMaterial(world.id, "Livro", bigBook(1, 60))
+        const dto = await run({ materials: [book] })
+        expect(dto.run).toMatchObject({ state: "ready", missing: [] })
+        const { total } = (await structures().findOne({ _id: world.id }))!.budget!
+        expect(total).toBeLessThan(24_000)
+        for (const [call] of ai.generate.mock.calls) expect(call.instructions.length + call.prompt.length).toBeLessThanOrEqual(total)
+        expect(names(dto)).toEqual(Array.from({ length: 20 }, (_, i) => caseName((i + 1) * 3)))
     })
 
     it("falha no meio de cada etapa nova: a retomada só paga o que falta", async () => {
@@ -275,6 +288,48 @@ describe("a mesma pessoa em partes diferentes", () => {
     })
 })
 
+describe("união do elenco", () => {
+    const person = (name: string, facts: string[], role = "Alguém") => ({ is: null, kind: "npc" as const, name, aliases: [], role, facts })
+    const reading = { budget: budgetFor({ provider: null, model: null, output: null, window: null }), width: 1 }
+    const join = (parts: Parameters<typeof unify>[2], answer: unknown, identities: Parameters<typeof unify>[3] = []) => unify((async () => answer) as never, reading, parts, identities, async () => undefined)
+
+    it("homônimo que chega na continuação não some: vai à união com os fatos dele", async () => {
+        const first = Array.from({ length: 60 }, (_, i) => person(`Vigia ${i}`, [`E${i + 1}`]))
+        const answers = [{ cast: first }, { cast: [person("Vigia 0", ["E1"]), person("Vigia 0", ["E99"], "Outro homem")] }]
+        const { value, turns } = await complete(async () => answers.shift()!, [{ key: "cast", max: 60, label: memberLabel, repeats: sameMember }])
+        expect(value.cast).toHaveLength(61)
+        const parts = castParts(turns.map((turn) => turn.cast))
+        expect(parts.map((part) => part.length)).toEqual([60, 1])
+        const { cast, doubts } = await join(parts, { same: [], different: [], doubt: [] })
+        expect(cast.filter((row) => row.name === "Vigia 0").map((row) => row.facts)).toEqual([["E1"], ["E99"]])
+        expect(doubts).toHaveLength(1)
+    })
+
+    it("continuação cheia de repetidos ainda pede o resto", async () => {
+        const rows = (from: number, to: number) => Array.from({ length: to - from }, (_, i) => person(`Vigia ${from + i}`, [`E${from + i}`]))
+        const answers = [{ cast: rows(0, 60) }, { cast: rows(30, 90) }, { cast: rows(90, 95) }]
+        const { value, full } = await complete(async () => answers.shift()!, [{ key: "cast", max: 60, label: memberLabel, repeats: sameMember }])
+        expect(value.cast).toHaveLength(95)
+        expect(full).toBe(false)
+    })
+
+    it("a dúvida não é desfeita por um terceiro nome igual aos dois", async () => {
+        const parts = [[person("Ana", ["E1"])], [person("Anna", ["E2"])], [person("Aninha", ["E3"])]].map((rows) => castParts([rows])[0]!)
+        const answer = { same: [{ a: "N1", b: "N2" }, { a: "N2", b: "N3" }], different: [], doubt: [{ a: "N1", b: "N3", reason: "Idades diferentes." }] }
+        const { cast, doubts } = await join(parts, answer)
+        expect(cast).toHaveLength(2)
+        expect(doubts).toEqual([{ a: 0, b: 1, reason: "Idades diferentes." }])
+        // O que o mestre já respondeu continua valendo por cima da dúvida.
+        expect((await join(parts, answer, [{ a: "npc:ana", b: "npc:aninha", same: true }])).cast).toHaveLength(1)
+    })
+
+    it("a previsão conta um pedido por par de grupos quando o elenco não cabe numa lista", () => {
+        const budget = { facts: 120_000, share: 45_000, count: 250 }
+        const plan = (facts: number) => planCalls({ facts, chars: facts * 250 }, budget, { chapters: null, faithful: false }).stages.unify
+        expect([plan(100), plan(1118), plan(4000)]).toEqual([0, 1, 6])
+    })
+})
+
 describe("cobertura", () => {
     const TEXT = "A Rainha Ilde governa o vale. O Cofre de Âmbar fica na torre dela."
     const reading = { facts: [{ kind: "npc", name: "Rainha Ilde", text: "A Rainha Ilde governa o vale.", passage: "S1", quote: "A Rainha Ilde governa o vale" }, { kind: "item", name: "Cofre de Âmbar", text: "O Cofre de Âmbar fica na torre da rainha.", passage: "S1", quote: "O Cofre de Âmbar fica na torre dela" }] }
@@ -319,7 +374,33 @@ describe("cobertura", () => {
         ai.answers.check = (prompt) => ({ supported: (base(prompt) as { supported: number[] }).supported.filter((n) => !prompt.includes(`${n} | `) || !new RegExp(`^${n} \\| [^|]* \\| .*Cofre`, "m").test(prompt)) })
         const { dto } = await start({ minor: true, freedom: "faithful", cast: (prompt) => [part("Governa o vale.", [code(prompt, "governa o vale")]), part("Perdeu o Cofre de Âmbar.", [code(prompt, "fica na torre")])] })
         expect(dto.items.find((item) => item.kind === "npc")!.content.segments).toHaveLength(1)
+        // Nem o fato lido passou na conferência: fica à vista, mas não vira ficha sem apoio da fonte.
+        expect(dto.run!.missing).toMatchObject([{ name: "Cofre de Âmbar", segments: [], unchecked: [{ text: "O Cofre de Âmbar fica na torre da rainha." }] }])
+        await command({ type: "include", id: dto.run!.missing[0]!.id }, 409)
+    })
+
+    it("no modo Fiel, a ficha que ficou em branco não recebe fato que a fonte não sustenta", async () => {
+        ai.answers.check = () => ({ supported: [] })
+        const { dto } = await start({ freedom: "faithful", cast: () => [] })
+        const texts = dto.items.flatMap((item) => item.content.segments.map((segment) => segment.text))
+        expect(texts).toEqual([])
+        expect(dto.run!.missing.map((row) => row.name).sort()).toEqual(["Cofre de Âmbar", "Rainha Ilde"])
+        for (const row of dto.run!.missing) expect(row).toMatchObject({ segments: [], unchecked: [{}] })
+    })
+
+    it("código citado de passagem não conta como lugar", async () => {
+        const { dto } = await start({ minor: true, cast: (prompt) => [part("Governa o vale com mão firme.", [code(prompt, "governa o vale"), code(prompt, "fica na torre")])] })
         expect(dto.run!.missing).toMatchObject([{ name: "Cofre de Âmbar" }])
+    })
+
+    it("o que só entrou no texto de um item bloqueado continua faltando", async () => {
+        const { book, dto } = await start({ minor: true })
+        const queen = dto.items.find((item) => item.kind === "npc")!
+        await command({ type: "lock", id: queen.id, locked: true })
+        ai.answers.cast = (prompt) => ({ sheets: [{ code: code(prompt, "Rainha Ilde"), text: [part("Guarda o Cofre de Âmbar.", [code(prompt, "fica na torre")])] }] })
+        const again = await run({ materials: [book] })
+        expect(again.items.find((item) => item.id === queen.id)!.content.segments).toEqual(queen.content.segments)
+        expect(again.run!.missing).toMatchObject([{ name: "Cofre de Âmbar" }])
     })
 
     it("incluir cria a ficha na hora com o que foi lido, sem chamar a IA, e ela fica nas próximas rodadas", async () => {

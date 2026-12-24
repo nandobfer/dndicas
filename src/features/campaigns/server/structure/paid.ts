@@ -1,3 +1,4 @@
+import { nameKey } from "../../journal/aliases"
 import { readOutput, type ReadOutput } from "../../structure/schema"
 import { STRUCTURE_LIMITS as L } from "../../structure/constants"
 import { structureStages, type StageDoc } from "../../models/structure"
@@ -9,6 +10,8 @@ import { complete, divide } from "./split"
 
 /** Leitura de um bloco dos materiais, comum à estruturação e às preparações, e o que dela já está pago. */
 
+type FactRead = ReadOutput["facts"][number]
+const identityOf = (row: FactRead) => [row.passage.trim().toUpperCase(), nameKey(row.name), nameKey(row.text)].join("|")
 type AskRead = (request: StageRequest) => Promise<ReadOutput>
 /**
  * Os fatos de um bloco. O pedido inteiro não mudou com a DND-161, para não ser pago de novo; se ele veio com o máximo de fatos, outro
@@ -17,8 +20,13 @@ type AskRead = (request: StageRequest) => Promise<ReadOutput>
 export async function readBlock(block: Block, own: string, ask: AskRead): Promise<ReadOutput["facts"]> {
     const answers = await divide(block.passages, async (passages, divisible) => {
         const part = { ...block, passages: [...passages] }
-        const label = (row: { text: string }) => row.text
-        const { value, full } = await complete((done) => ask(done.length ? { instructions: readMoreInstructions(own), prompt: readMorePrompt(part, done.map((row) => row.replace(/^facts: /, ""))) } : { instructions: readInstructions(own), prompt: readPrompt(part), divisible }), [{ key: "facts", max: L.facts, label }])
+        // O mesmo texto em outro trecho é outra origem, e continua valendo.
+        const label = (row: FactRead) => `${row.passage} | ${row.text}`
+        const repeats = (row: FactRead, earlier: readonly FactRead[]) => earlier.some((other) => identityOf(other) === identityOf(row))
+        const { value, full } = await complete(
+            (done) => ask({ ...(done.length ? { instructions: readMoreInstructions(own), prompt: readMorePrompt(part, done.map((row) => row.replace(/^facts: /, ""))) } : { instructions: readInstructions(own), prompt: readPrompt(part) }), divisible }),
+            [{ key: "facts", max: L.facts, label, repeats }],
+        )
         if (full && divisible) throw new TooLong()
         return value.facts
     })

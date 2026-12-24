@@ -30,10 +30,12 @@ export const ai = {
     answers: {} as Answers,
     /** Chamado antes de cada resposta: dá para falhar ou mexer na proposta no meio da rodada. */
     before: null as ((stage: Stage, prompt: string) => unknown) | null,
+    /** `length`: a resposta foi cortada. */
+    finish: null as ((stage: Stage, prompt: string) => string | undefined) | null,
     generate: vi.fn(async ({ instructions, prompt }: Call) => {
         const stage = stageOf(instructions)
         await ai.before?.(stage, prompt)
-        return { text: JSON.stringify(ai.answers[stage]?.(prompt) ?? {}) }
+        return { text: JSON.stringify(ai.answers[stage]?.(prompt) ?? {}), finishReason: ai.finish?.(stage, prompt) ?? "stop" }
     }),
 }
 export const calls = () => ai.generate.mock.calls.map(([call]) => stageOf(call.instructions))
@@ -116,6 +118,7 @@ export const resetChapters = () => {
     ai.available = true
     ai.broken = false
     ai.before = null
+    ai.finish = null
     ai.answers = { ...story, condense: reader.condense!, check: (prompt) => ({ supported: claimsOf(prompt).map((row) => row.n) }) }
     ai.settings = { ...defaults, attempts: 2, concurrency: 1, structurer: { ...defaults.structurer, enabled: true, provider: "openai", model: "mestre" } }
 }

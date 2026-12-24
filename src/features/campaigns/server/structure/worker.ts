@@ -82,9 +82,9 @@ async function run(job: Job) {
         return commit(job, { state: "ready" }, { unset: ["redo", "failure"], bump: true })
     }
     const result = await generate(job)
-    await saveRound(job, result)
+    const saved = await saveRound(job, result)
     // Só contagens: nem campanha, nem nomes, nem textos.
-    logger.info({ module: "campaign-structure", ...result.counts, seconds: Math.round((Date.now() - job.doc.startedAt) / 1000), ...(await roundSpent("campaign-structure", campaignId, job.doc.round ?? 0)) }, "Estruturação concluída.")
+    logger.info({ module: "campaign-structure", ...result.counts, ...saved, seconds: Math.round((Date.now() - job.doc.startedAt) / 1000), ...(await roundSpent("campaign-structure", campaignId, job.doc.round ?? 0)) }, "Estruturação concluída.")
     await structureStages().deleteMany({ campaignId, updatedAt: { $lt: Date.now() - KEEP } })
 }
 

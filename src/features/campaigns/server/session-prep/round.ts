@@ -4,7 +4,7 @@ import { isLived } from "../../chapters/sessions"
 import type { CampaignPlanDoc } from "../../models/plan"
 import { PlanError } from "../../plan/commands"
 import type { PlanContent } from "../../plan/types"
-import { matchBlocks, mergeBlock, mergeBlocks, suggested } from "../../session-prep/merge"
+import { matchBlocks, mergeBlocks, rewriteBlock } from "../../session-prep/merge"
 import { planWithScenes } from "../../session-prep/scenes"
 import { planDocOf } from "../chapters/round"
 import { mayRead } from "../materials/access"
@@ -63,8 +63,7 @@ export async function saveRewrite(job: PrepJob, result: Rewritten) {
             if (result.type === "block") {
                 const block = blocks.find((row) => row.id === result.id)
                 if (!block || block.removed) throw new StageError("empty", true)
-                const changed = result.mode === "alternative" ? (block.locked ? block : suggested(block, result.draft, "alternative")) : mergeBlock(block, result.draft, result.mode)
-                return blocks.map((row) => (row === block ? changed : row))
+                return rewriteBlock(blocks, result.id, result.drafts, result.mode, randomUUID)
             }
             if (!script.scenes.some((scene) => scene.id === result.id)) throw new StageError("empty", true)
             const [own, others] = [blocks.filter((block) => block.sceneId === result.id), blocks.filter((block) => block.sceneId !== result.id)]

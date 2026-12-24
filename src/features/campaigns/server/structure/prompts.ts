@@ -76,6 +76,9 @@ export const IS = '"is": o código do item de <ja_existe> que este atualiza, ou 
 /** Continuação de uma lista que veio cheia. Vai no fim do pedido. */
 export const already = (done: readonly string[]) => done.length > 0 && join(fenced("ja_escritos", done.map(line).join("\n")), "Esta é uma continuação: tudo o que está em <ja_escritos> já foi aproveitado. Traga em cada lista só o que falta e deixe os outros campos vazios. Se não faltar nada, responda com as listas vazias.")
 
+/** Quando a resposta inteira não cabe, cada pedido traz só alguns campos dela. */
+export const onlyFields = (fields: readonly string[]) => fields.length > 0 && `Este pedido traz só uma parte da resposta: preencha ${fields.join(", ")} e deixe os outros campos como listas vazias.`
+
 /* ------------------------------------------------------------------ condensar */
 
 export const condenseInstructions = () =>

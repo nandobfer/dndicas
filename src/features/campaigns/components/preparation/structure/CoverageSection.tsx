@@ -42,17 +42,25 @@ function Missing({ row }: { row: MissingDto }) {
             <p className="break-words font-semibold text-white">
                 {row.name} <span className="text-xs font-normal text-white/50">{STRUCTURE_KIND_LABELS[row.kind]}</span>
             </p>
-            {open ? <Segments segments={row.segments} /> : <p className="line-clamp-3 break-words text-xs text-white/65">{plainText(row.segments)}</p>}
-            {row.segments.length > 0 && (
+            {open ? row.segments.length > 0 && <Segments segments={row.segments} /> : <p className="line-clamp-3 break-words text-xs text-white/65">{plainText(row.segments.length ? row.segments : row.unchecked)}</p>}
+            {row.unchecked.length > 0 && <p className="text-xs text-amber-200/90">{row.segments.length ? "Parte do que foi lido não foi confirmada pela fonte e não entra na ficha." : "A fonte não confirmou o que foi lido: confira a página antes de usar."}</p>}
+            {open && row.unchecked.length > 0 && (
+                <div role="group" aria-label="Não confirmado pela fonte">
+                    <Segments segments={row.unchecked} />
+                </div>
+            )}
+            {row.segments.length + row.unchecked.length > 0 && (
                 <button type="button" aria-expanded={open} onClick={() => setOpen(!open)} className="flex items-center gap-1 rounded text-xs font-medium text-white/80 outline-none hover:text-white focus-visible:ring-2 focus-visible:ring-primary/60 pointer-coarse:min-h-8">
                     <ChevronDown className={cn("size-3.5 transition-transform motion-reduce:transition-none", open && "rotate-180")} aria-hidden /> {open ? "Recolher" : "Ver o que foi lido e a fonte"}
                 </button>
             )}
             {editable && (
                 <div className="flex flex-wrap gap-2">
-                    <Button size="sm" variant="outline" disabled={disabled} onClick={() => void actions.command({ type: "include", id: row.id })}>
-                        <Plus aria-hidden /> Incluir na proposta
-                    </Button>
+                    {row.segments.length > 0 && (
+                        <Button size="sm" variant="outline" disabled={disabled} onClick={() => void actions.command({ type: "include", id: row.id })}>
+                            <Plus aria-hidden /> Incluir na proposta
+                        </Button>
+                    )}
                     <Button size="sm" variant="ghost" disabled={disabled} onClick={() => void actions.command({ type: "dismiss", id: row.id })}>
                         <X aria-hidden /> Dispensar
                     </Button>

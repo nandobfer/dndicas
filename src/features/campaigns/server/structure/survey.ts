@@ -1,5 +1,6 @@
 import { nameKey } from "../../journal/aliases"
 import type { Doubt, Identity } from "../../models/structure"
+import { pairsOf, unifyHalf } from "../../structure/calls"
 import { STRUCTURE_LIMITS as L, type StructureStage } from "../../structure/constants"
 import { REF_LABELS, type RefBook } from "../../structure/refs"
 import { surveyOutput, unifyOutput, type AiContradiction, type AiMember, type AiMinor, type AiSegment } from "../../structure/schema"
@@ -7,13 +8,13 @@ import { STRUCTURE_KIND_LABELS } from "../../structure/constants"
 import { roomFor } from "./capacity"
 import { line, surveyInstructions, surveyPrompt, SURVEY_LIST, unifyInstructions, unifyPrompt, type FactRow } from "./prompts"
 import { condenser, writeStage, type Fact, type Reading, type RunStage } from "./reading"
-import { accounted, complete, divide, lanes, partition, rowSize, sizeOf } from "./split"
+import { accounted, complete, divide, lanes, memberLabel, partition, rowSize, sameMember, samePair, sizeOf } from "./split"
 import { TooLong } from "./job"
 
 /** Levantamento por partes e união do elenco (DND-161), para os materiais que não cabem num pedido só. */
 
 /** Alguém do elenco, com o papel que cada parte lhe deu. */
-export type Found = AiMember & { roles: AiSegment[] }
+export type Found = AiMember & { roles: AiSegment[]; /** Voltou numa continuação com o nome de alguém já listado. */ again?: true }
 export const roleOf = (row: { role: string; facts: string[] }): AiSegment => ({ text: row.role, cites: row.facts, invented: false })
 export const found = (row: AiMember): Found => ({ ...row, roles: row.role ? [roleOf(row)] : [] })
 
@@ -43,24 +44,24 @@ export async function survey(
     await step(0, parts.length)
     const answers = await lanes(parts, width, async (part) => {
         const total = sizeOf(part)
-        const read = await divide<Fact, Omit<Survey, "parts"> & { cast: Found[] }>(part, async (rows, divisible) => {
+        const read = await divide<Fact, Omit<Survey, "parts"> & { cast: Found[][] }>(part, async (rows, divisible) => {
             const max = Math.max(400, Math.floor((share * sizeOf(rows)) / total))
-            const { value, full } = await complete(
+            const { value, full, turns } = await complete(
                 (already) => writeStage(run, reading, book, "survey", surveyOutput, { instructions, prompt: surveyPrompt({ ...context, facts: [...master, ...rows] }, { list, max, done: already }), divisible }, (output) => [...output.cast.map(roleOf), ...output.contradictions.flatMap(checked)]),
                 [
-                    { key: "cast", max: SURVEY_LIST },
-                    { key: "minor", max: SURVEY_LIST },
-                    { key: "contradictions", max: L.contradictions },
+                    { key: "cast", max: SURVEY_LIST, label: memberLabel, repeats: sameMember },
+                    { key: "minor", max: SURVEY_LIST, label: memberLabel, repeats: sameMember },
+                    { key: "contradictions", max: L.contradictions, repeats: samePair },
                 ],
             )
             if (full && divisible) throw new TooLong()
-            return { cast: value.cast.map(found), minor: value.minor, contradictions: value.contradictions, notes: await accounted(rows, value.notes, max, condenser(run, "survey")) }
+            return { cast: castParts(turns.map((turn) => turn.cast)), minor: value.minor, contradictions: value.contradictions, notes: await accounted(rows, value.notes, max, condenser(run, "survey")) }
         })
         await step(++done, parts.length)
         return read
     })
     const all = answers.flat()
-    return { parts: all.map((row) => row.cast), minor: all.flatMap((row) => row.minor), contradictions: all.flatMap((row) => row.contradictions), notes: all.flatMap((row) => row.notes) }
+    return { parts: all.flatMap((row) => row.cast), minor: all.flatMap((row) => row.minor), contradictions: all.flatMap((row) => row.contradictions), notes: all.flatMap((row) => row.notes) }
 }
 
 const slot = (row: { kind: string; name: string }) => `${row.kind}:${nameKey(row.name)}`
@@ -70,7 +71,22 @@ const rowOf = (row: Found, i: number) => {
     return `U${i + 1} | ${label} | ${line(row.name)} | ${line(row.aliases.join(", ")) || "—"} | ${line(row.role).slice(0, 200) || "—"}`
 }
 
+/** O elenco de um pedido e das continuações dele. Quem volta com o nome de alguém já listado fica à parte, para a união dizer se é a mesma pessoa. */
+export function castParts(turns: readonly (readonly AiMember[])[]): Found[][] {
+    const seen = new Set<string>()
+    const main: Found[] = []
+    const again = turns.flatMap((turn) => {
+        const rows = turn.map(found)
+        const late = rows.filter((row) => seen.has(slot(row)))
+        main.push(...rows.filter((row) => !seen.has(slot(row))))
+        for (const row of rows) seen.add(slot(row))
+        return late.length ? [late.map((row) => ({ ...row, again: true as const }))] : []
+    })
+    return [main, ...again]
+}
+
 type Pair = [number, number]
+const pairKey = (pair: Pair) => [...pair].sort((x, y) => x - y).join()
 /** Quem é a mesma pessoa entre as partes. O que o mestre já respondeu vale antes da IA; na dúvida, ninguém é unido. */
 export async function unify(run: RunStage<StructureStage>, reading: Pick<Reading, "budget" | "width">, parts: readonly Found[][], identities: readonly Identity[], step: (done: number, total: number) => Promise<void>): Promise<{ cast: Found[]; doubts: (Omit<Doubt, "id" | "a" | "b"> & { a: number; b: number })[] }> {
     const all = parts.flat()
@@ -79,13 +95,14 @@ export async function unify(run: RunStage<StructureStage>, reading: Pick<Reading
     const [same, different, doubts]: [Pair[], Pair[], { pair: Pair; reason: string }[]] = [[], [], []]
     const bySlot = new Map<string, number[]>()
     slots.forEach((key, i) => bySlot.set(key, [...(bySlot.get(key) ?? []), i]))
-    const decided = new Set<string>()
+    const [decided, together, separate]: [Set<string>, Pair[], Set<string>] = [new Set(), [], new Set()]
     for (const identity of identities)
         for (const a of bySlot.get(identity.a) ?? [])
             for (const b of bySlot.get(identity.b) ?? [])
                 if (a !== b) {
-                    ;(identity.same ? same : different).push([a, b])
-                    decided.add([a, b].sort((x, y) => x - y).join())
+                    if (identity.same) together.push([a, b])
+                    else separate.add(pairKey([a, b]))
+                    decided.add(pairKey([a, b]))
                 }
 
     if (parts.length > 1 && all.length > 1) {
@@ -95,8 +112,9 @@ export async function unify(run: RunStage<StructureStage>, reading: Pick<Reading
         const size = (row: { text: string }) => row.text.length + 1
         const whole = rows.reduce((sum, row) => sum + size(row), 0) <= room && rows.length <= reading.budget.count
         // Lista grande demais: todo par de metades de pedido é comparado, para nenhum par de nomes ficar sem conferência.
-        const halves = whole ? [rows] : partition(rows, size, Math.floor(room / 2), Math.floor(reading.budget.count / 2))
-        const asks = halves.length === 1 ? [halves[0]!] : halves.flatMap((a, i) => halves.slice(i + 1).map((b) => [...a, ...b]))
+        const half = unifyHalf(room, reading.budget.count)
+        const halves = whole ? [rows] : partition(rows, size, half.room, half.count)
+        const asks = halves.length === 1 ? [halves[0]!] : pairsOf(halves).map(([a, b]) => [...a, ...b])
         const at = (code: string) => Number(/\d+/.exec(code)?.[0] ?? 0) - 1
         let done = 0
         await step(0, asks.length)
@@ -115,7 +133,7 @@ export async function unify(run: RunStage<StructureStage>, reading: Pick<Reading
             doubts.push(...answer.doubt.flatMap((row) => valid(row).map((pair) => ({ pair, reason: row.reason }))))
         }
     }
-    const told = new Set([...different, ...doubts.map((row) => row.pair)].map((pair) => [...pair].sort((x, y) => x - y).join()))
+    const told = new Set([...decided, ...[...different, ...doubts.map((row) => row.pair)].map(pairKey)])
     const claimed = new Map<string, number>()
     all.forEach((row, i) => {
         if (!row.is) return
@@ -129,8 +147,8 @@ export async function unify(run: RunStage<StructureStage>, reading: Pick<Reading
         for (const [n, a] of list.entries())
             for (const b of list.slice(n + 1)) {
                 if (partOf[a] === partOf[b] || told.has(`${a},${b}`)) continue
-                // Uma parte já separou dois com este nome: não dá para saber de qual a outra parte fala.
-                if (twins && !same.some(([x, y]) => (x === a && y === b) || (x === b && y === a))) doubts.push({ pair: [a, b], reason: "Há mais de um com este nome nos materiais." })
+                // Uma parte, ou a continuação dela, já separou dois com este nome: não dá para saber de qual se fala.
+                if ((twins || all[a]!.again || all[b]!.again) && !same.some(([x, y]) => (x === a && y === b) || (x === b && y === a))) doubts.push({ pair: [a, b], reason: "Há mais de um com este nome nos materiais." })
                 else same.push([a, b])
             }
     }
@@ -138,12 +156,17 @@ export async function unify(run: RunStage<StructureStage>, reading: Pick<Reading
     const root = all.map((_, i) => i)
     const top = (i: number): number => (root[i] === i ? i : top(root[i]!))
     const members = (i: number) => all.flatMap((_, j) => (top(j) === i ? [j] : []))
-    const apart = new Set(different.map((pair) => [...pair].sort((x, y) => x - y).join()))
-    for (const [a, b] of same) {
-        const [x, y] = [top(a), top(b)].sort((m, n) => m - n) as Pair
-        if (x === y || (apart.size && members(x).some((m) => members(y).some((n) => apart.has([m, n].sort((p, q) => p - q).join()))))) continue
-        root[y] = x
+    const join = (pairs: readonly Pair[], apart: ReadonlySet<string>) => {
+        for (const [a, b] of pairs) {
+            const [x, y] = [top(a), top(b)].sort((m, n) => m - n) as Pair
+            if (x === y || (apart.size && members(x).some((m) => members(y).some((n) => apart.has(pairKey([m, n])))))) continue
+            root[y] = x
+        }
     }
+    // O mestre primeiro: só outra decisão dele impede. Depois a IA, que não junta, nem por um terceiro, quem é diferente ou ainda está em dúvida.
+    join(together, separate)
+    const apart = new Set([...separate, ...different.map(pairKey)])
+    join(same, new Set([...apart, ...doubts.map((row) => pairKey(row.pair))]))
     const roots = all.flatMap((_, i) => (top(i) === i ? [i] : []))
     const place = new Map(roots.map((i, at) => [i, at]))
     const cast = roots.map((i): Found => {
@@ -158,7 +181,7 @@ export async function unify(run: RunStage<StructureStage>, reading: Pick<Reading
         cast,
         doubts: doubts.flatMap(({ pair, reason }) => {
             const [a, b] = pair.map((i) => place.get(top(i))!).sort((x, y) => x - y) as Pair
-            if (a === b || seen.has(`${a},${b}`) || apart.has(pair.join())) return []
+            if (a === b || seen.has(`${a},${b}`) || apart.has(pairKey(pair))) return []
             seen.add(`${a},${b}`)
             return [{ a, b, reason }]
         }),

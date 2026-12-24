@@ -84,14 +84,19 @@ os [capítulos](campaign-chapters.md) e as [sessões](campaign-sessions.md). O [
 
 - `capacity.ts`: o orçamento sai da janela do modelo (`structurerWindow`; sem essa informação, 64 mil tokens), menos a reserva da resposta. Há um teto:
   120 mil caracteres e 250 fatos por pedido grande, 45 mil num menor. Ele fica gravado na rodada (`budget`) para a retomada dividir igual, e só é refeito
-  se o provedor, o modelo ou o limite de resposta mudar. `payStage` recusa pedido maior que o orçamento (`size`): quem pede divide antes.
+  se o provedor, o modelo ou o limite de resposta mudar. `payStage` não envia pedido maior que o orçamento: se ele é `divisible`,
+  vai para a divisão; senão, a rodada para com `size`. Vale também para o bloco de leitura.
 - `split.ts`: `partition` agrupa na ordem das fontes. `condense` devolve os fatos intactos quando cabem; senão, cada grupo vira linhas com os códigos `E…` de
   origem, e o servidor confere se todos voltaram. O que faltar é pedido de novo e, se persistir, segue inteiro. `complete` continua a lista que veio
-  no máximo do pedido, e `divide` refaz em metades a resposta que não coube.
+  no máximo do pedido, contando também os itens repetidos da resposta. `divide` refaz em metades o que não coube na ida ou na volta. `inSlices` faz isso
+  com uma resposta de várias listas: primeiro por campos e, num campo só, por fatos.
+- Continuação só descarta o que é igual em nome **e em fatos** (`sameMember`). Homônimo com outros fatos vai para a união.
 - Resposta cortada pelo provedor (`finishReason: "length"`) nunca é aproveitada. Ela, ou o segundo tempo esgotado no mesmo pedido, marca o pedido
   como recusado em `campaign_structure_stages`: a retomada vai direto às metades.
 - `survey.ts`: cada parte lista as entidades, um resumo e as contradições; depois os nomes repetidos são unidos. Certeza une e guarda os outros nomes
-  como apelidos. **Na dúvida, ficam as duas fichas** e o mestre responde em Decisões; a resposta vale nas próximas rodadas.
+  como apelidos. **Na dúvida, ficam as duas fichas**, mesmo que um terceiro nome combine com ambas, e o mestre responde em Decisões; a resposta vale nas próximas rodadas.
+  A lista que não cabe num pedido é comparada por pares de grupos, e `planCalls` usa a mesma conta.
+- Ao refazer um item, os fatos de onde o texto saiu vão inteiros (`behind`, pela citação guardada), mesmo que não digam o nome dele.
 - Trecho acima de 3 mil caracteres vira dois com as mesmas origens, e a ficha longa demais continua em outra, ligada à primeira.
 - **`readInstructions`, `readPrompt`, `BLOCK` e `PASSAGE` não podem mudar**: um teste fixa o hash. A leitura que veio com 80 fatos ou mais recebe só um
   complemento, com chave própria (`paid.ts`). A resposta é guardada bruta, então o que a IA mandou além do pedido é recuperado sem custo.
@@ -100,9 +105,11 @@ os [capítulos](campaign-chapters.md) e as [sessões](campaign-sessions.md). O [
 ### Cobertura
 
 - NPC, facção, local, item e missão citados pelo nome precisam ter ficha ou aparecer no texto de outra. A resposta declara o que incorporou
-  (`holds`), mas **declarar não basta**: vale o texto que sobrou depois da conferência do modo Fiel.
+  (`holds`), mas **declarar não basta**, nem citar o código do fato: o trecho precisa dizer o nome. A conta final é feita sobre os itens já
+  mesclados (`settle`, dentro da transação), então texto novo que não entrou num item bloqueado não conta.
 - O que falta é pedido até duas vezes (`cover`). O que persistir aparece em Decisões, com o que foi lido e a fonte: **Incluir na proposta** cria a ficha com os
-  fatos, sem chamar a IA; **Dispensar** é lembrado nas próximas rodadas. Item rejeitado conta como decidido.
+  fatos, sem chamar a IA; **Dispensar** é lembrado nas próximas rodadas. No modo Fiel, o fato lido passa pela conferência antes de virar
+  ficha; o que ela recusa fica em `unchecked`, à vista e fora da ficha. Item rejeitado conta como decidido.
 - `trimmed` só existe em propostas de antes da DND-161; as novas gravam zero.
 
 ## Homônimos

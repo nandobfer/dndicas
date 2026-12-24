@@ -35,7 +35,8 @@ export const reader: Partial<Record<Stage, (prompt: string) => unknown>> = {
     },
     survey: (prompt) => {
         const rows = factLines(prompt)
-        return { cast: rows.filter((row) => row.kind === "npc").map((row) => ({ is: null, kind: "npc", name: row.name, aliases: [], role: "Guarda um segredo", facts: [row.code] })), minor: [], notes: lines(rows), contradictions: [] }
+        const told = block(prompt, "ja_escritos")
+        return { cast: rows.filter((row) => row.kind === "npc" && !told.includes(row.name)).slice(0, 60).map((row) => ({ is: null, kind: "npc", name: row.name, aliases: [], role: "Guarda um segredo", facts: [row.code] })), minor: [], notes: lines(rows), contradictions: [] }
     },
     foundation: (prompt) => ({ story: {}, endings: [], cast: factLines(prompt).filter((row) => row.kind === "npc").map((row) => ({ is: null, kind: "npc", name: row.name, aliases: [], role: "Guarda um segredo", facts: [row.code] })), contradictions: [] }),
     story: () => ({ story: { synopsis: [cite("Uma guerra antiga.", ["E1"])], premise: [], context: [], tone: [], conflict: [] }, endings: [], contradictions: [] }),

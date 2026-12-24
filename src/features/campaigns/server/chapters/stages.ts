@@ -9,6 +9,7 @@ import { effectivePart, emptyPart, independentWays, type ChapterPart, type PartC
 import { nameKey } from "../../journal/aliases"
 import type { JournalEntryKind } from "../../journal/constants"
 import { entryLink } from "../../journal/links"
+import type { Context } from "../structure/prompts"
 import type { ChapterContext, ChapterPrepDoc } from "../../models/chapters"
 import { PLAN_LIMITS, PLAN_SECTION_LABELS, type PlanSection } from "../../plan/constants"
 import { STRUCTURE_LIMITS as S } from "../../structure/constants"
@@ -20,8 +21,8 @@ import { withoutJournalLinks } from "../journal/markdown"
 import { StageError } from "../structure/job"
 import { slices } from "../structure/blocks"
 import { roomFor } from "../structure/capacity"
-import { complete, divide, partition } from "../structure/split"
-import { condenser, gather, lanes, listFor, listRoom, mentionedIn, overview, plain, resolver, settleCast, sheetContent, sheetPages, shorten, writer, writeStage, type Reading, type Resolve, type Writer } from "../structure/reading"
+import { complete, divide, inSlices, memberLabel, partition, sameMember } from "../structure/split"
+import { behind, condenser, gather, lanes, listFor, listRoom, mentionedIn, overview, plain, resolver, settleCast, sheetContent, sheetPages, shorten, writer, writeStage, type Reading, type Resolve, type Writer } from "../structure/reading"
 import { CHAPTER_RECORDS } from "./context"
 import { contextRoom, digested, factsFor, fitTexts, outlineRoom } from "./fit"
 import { asks, progress, type ChapterJob } from "./job"
@@ -198,6 +199,9 @@ async function settleReading(job: ChapterJob, found: Reading, stage: "situations
     return { context, reading: digested(found, ask), names: (book: RefBook, roles: ReadonlyMap<string, string>, ...texts: string[]) => listFor(book, roles, listRoom(found.budget), mentionedIn(...texts, ...TEXTS.map((key) => context[key] ?? ""))) }
 }
 
+/** O elenco vem antes: se a resposta for dividida, o resto já sabe os nomes dele. */
+const SITUATION_FIELDS = ["cast", "opening", "goals", "conflicts", "situations", "revelations"] as const satisfies readonly (keyof SituationsOutput)[]
+
 /** Uma rodada inteira. */
 export async function prepare(job: ChapterJob): Promise<Generated> {
     const { doc, settings } = job
@@ -224,11 +228,16 @@ export async function prepare(job: ChapterJob): Promise<Generated> {
     const asked = { list: names(existing, roles, ...reading.facts.map((fact) => fact.text)), loose, out: outTitles((part) => part.kind !== "milestone") }
     const whole = await factsFor(reading, situationRules, (facts) => situationsPrompt(context, facts, asked), (room) => overview(reading, condenser(run, "situations"), room))
     const { value: told } = await complete<SituationsOutput>(
-        (done) => writeStage(run, reading, existing, "situations", done.length ? situationsMoreOutput : situationsOutput, { instructions: situationRules, prompt: situationsPrompt(context, whole, { ...asked, done }) }, (output) => output.cast.map(roleOf)),
+        (earlier) =>
+            inSlices<SituationsOutput, Context["facts"][number]>(SITUATION_FIELDS, whole.facts, (rows, slice) => {
+                const done = [...earlier, ...slice.done]
+                const more = done.length > 0 || (slice.only.length > 0 && !slice.only.includes("situations"))
+                return writeStage(run, reading, existing, "situations", more ? situationsMoreOutput : situationsOutput, { instructions: situationRules, prompt: situationsPrompt(context, { ...whole, facts: rows }, { ...asked, done, only: slice.only }), divisible: slice.divisible }, (output) => output.cast.map(roleOf))
+            }),
         [
             { key: "situations", max: L.situations },
             { key: "revelations", max: L.revelations },
-            { key: "cast", max: L.cast },
+            { key: "cast", max: L.cast, label: memberLabel, repeats: sameMember },
         ],
     )
     const members = await settleMembers(job, reading, existing, told.cast)
@@ -444,8 +453,8 @@ async function sessionsFor(job: ChapterJob, drafts: readonly PartDraft[]): Promi
     return divisions.map((covers) => draftSessions(covers, [], names, byUnit, randomUUID))
 }
 
-/** Uma parte só, com a orientação do mestre; o resto da proposta não muda. */
-export async function rewrite(job: ChapterJob, id: string, guidance: string): Promise<PartDraft> {
+/** Uma parte só, com a orientação do mestre; o resto da proposta não muda. O que passa do espaço dela volta em continuações. */
+export async function rewrite(job: ChapterJob, id: string, guidance: string): Promise<PartDraft[]> {
     const { config, campaignId, _id: chapterId } = job.doc
     const run = asks(job)
     const { reading: found } = await read(job)
@@ -471,18 +480,24 @@ export async function rewrite(job: ChapterJob, id: string, guidance: string): Pr
         ...milestones.map((row) => place(row.id, "milestone", row.title)),
     ])
     const label = `${part.section ? PLAN_SECTION_LABELS[part.section] : CHAPTER_PART_LABELS[part.kind]}${now.title ? ` — ${now.title}` : ""}`
-    const texts = [now.segments, now.ways, now.conditions, now.choices, now.consequences].flat().map((row) => withoutJournalLinks(row.text))
+    const written = [now.segments, now.ways, now.conditions, now.choices, now.consequences].flat()
+    const texts = written.map((row) => withoutJournalLinks(row.text))
     const instructions = partRedoInstructions(job.settings.structurer.instructions, config.freedom, shape)
     const asked = { label, current: texts.join("\n\n"), guidance, list: names(book, new Map(others.map((row) => [row.entryId ?? row.id, row.role])), label, guidance, ...texts) }
-    const about = { names: [now.title || context.chapter.title, ...now.aliases], also: (fact: Reading["facts"][number]) => shape !== "cast" && (fact.kind === "event" || fact.kind === "quest") }
+    // De onde o texto atual saiu vai inteiro, mesmo sem dizer o nome; o resto do trecho das fontes vai junto, resumido se não couber.
+    const { segments, ways, conditions, choices, consequences } = part.machine
+    const codes = new Set(behind(reading.facts)([...written, ...segments, ...ways, ...conditions, ...choices, ...consequences].flatMap((row) => row.sources)))
+    const about = { codes, names: [now.title || context.chapter.title, ...now.aliases], also: () => true }
     const facts = await factsFor(reading, instructions, (facts) => partRedoPrompt(context, facts, asked), (room) => gather(reading, condenser(run, stageName), about, room), reading.budget.share)
     const request = { instructions, prompt: partRedoPrompt(context, facts, asked) }
     const write = writer(reading, book)
     const { order } = part.machine
-    const content = await (async (): Promise<PartContent> => {
+    const pages = await (async (): Promise<{ id: string | null; content: PartContent }[]> => {
         if (shape === "cast") {
             const row = await writeStage(run, reading, book, stageName, partRedoOutput.cast, request)
-            return castContent(write, { id, kind: part.kind as CastKind, name: row.title, aliases: row.aliases }, order, row)
+            const kind = part.kind as CastKind
+            const content = castContent(write, { id, kind, name: row.title, aliases: row.aliases }, order, row)
+            return sheetPages(content, id, () => newPartId(kind)).map((page, i) => ({ id: page.id, content: i ? { ...emptyPart(page.content.title, order), ...page.content } : { ...content, ...page.content } }))
         }
         const { minutes, stop } = part.machine
         if (shape === "milestone") {
@@ -497,16 +512,17 @@ export async function rewrite(job: ChapterJob, id: string, guidance: string): Pr
                 },
                 next: resolver(book, ["chapter", "milestone"], new Map()),
             })
-            return { ...redone, parent: redone.parent ?? part.machine.parent, minutes, stop }
+            return [{ id, content: { ...redone, parent: redone.parent ?? part.machine.parent, minutes, stop } }]
         }
         const row = await writeStage(run, reading, book, stageName, partRedoOutput.block, request)
         const { segments, ways } = routed(write, part.section === "situation" || part.section === "revelation" ? row : { ...row, ways: [] })
         const title = part.machine.title && part.section !== "role" ? row.title : part.machine.title
-        // Refazer troca só este trecho, que tem o espaço dele no plano.
-        return blockPages({ ...part.machine, title, segments, ways })[0]!
+        const split = blockPages({ ...part.machine, title, segments, ways })
+        // O tempo de mesa é o do trecho inteiro, e só se para depois do fim dele.
+        return split.map((content, i) => ({ id: i ? null : id, content: split.length > 1 ? { ...content, minutes: minutes && Math.max(5, Math.round(minutes / split.length)), stop: i === split.length - 1 ? stop : 0 } : content }))
     })()
     // No modo Fiel, uma versão sem apoio nas fontes não apaga a que existia.
-    if (!content.segments.length && !content.ways.length) throw new StageError("invalid")
-    const alone = part.section === "revelation" && independentWays(content.ways) < L.routes
-    return draftOf(part.kind, content, { id, section: part.section, alerts: [...write.alerts(), ...(alone ? (["single"] as const) : [])], target: part.target, options: part.options })
+    if (!pages.some(({ content }) => content.segments.length || content.ways.length)) throw new StageError("invalid")
+    const alone = part.section === "revelation" && independentWays(pages.flatMap(({ content }) => content.ways)) < L.routes
+    return pages.map((page, i) => draftOf(part.kind, page.content, { id: page.id, section: part.section, alerts: [...write.alerts(), ...(alone && !i ? (["single"] as const) : [])], ...(i ? {} : { target: part.target, options: part.options }) }))
 }

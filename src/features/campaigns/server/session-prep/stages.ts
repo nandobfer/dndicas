@@ -10,18 +10,19 @@ import { deepened } from "../../session-prep/merge"
 import { clueWaysOutput, frameOutput, recapOutput, rewriteOutput, sceneOutlineMoreOutput, sceneOutlineOutput, sceneOutput, type AiProse, type ClueOutline, type PrepContent, type RewriteInput, type SceneOutput } from "../../session-prep/schema"
 import { settleScenes, type ProposedScene } from "../../session-prep/scenes"
 import { timeText } from "../../session-prep/timing"
-import { independentRoutes, isBlank, type BlockDraft, type PrepBlock } from "../../session-prep/types"
+import { emptyBlock, independentRoutes, isBlank, type BlockDraft, type PrepBlock } from "../../session-prep/types"
 import { STRUCTURE_LIMITS } from "../../structure/constants"
 import { plainRefs, refBook, type RefBook, type RefKind, type RefTarget } from "../../structure/refs"
 import type { AiSegment } from "../../structure/schema"
+import type { Context } from "../structure/prompts"
 import { contextRoom, digested, factsFor, fitTexts, outlineRoom } from "../chapters/fit"
 import { readScope } from "../chapters/scope"
 import { continued, textPages } from "../chapters/stages"
 import { withoutJournalLinks } from "../journal/markdown"
 import { StageError } from "../structure/job"
 import { slices } from "../structure/blocks"
-import { complete, divide, partition } from "../structure/split"
-import { condenser, gather, lanes, listFor, listRoom, mentionedIn, overview, plain, shorten, writer, writeStage, type Fact, type Reading } from "../structure/reading"
+import { complete, divide, inSlices, partition } from "../structure/split"
+import { behind, condenser, gather, lanes, listFor, listRoom, mentionedIn, overview, plain, shorten, writer, writeStage, type Fact, type Reading } from "../structure/reading"
 import { loadPrepBlocks } from "./blocks"
 import { blockLine } from "./context"
 import { aloudBook, blockWriter, clueDraft, codeIn, encounterDraft, joinClues, loadNames, namesIn, npcDraft, rewardDraft, splitWays, wayOf, type Names, type Place } from "./drafts"
@@ -38,7 +39,7 @@ export interface Generated {
     /** Só contagens, para acompanhar o uso das fontes. */
     counts: Record<string, number>
 }
-export type Rewritten = { type: "scene"; id: string; drafts: BlockDraft[] } | { type: "block"; id: string; draft: BlockDraft; mode: RewriteInput["mode"] }
+export type Rewritten = { type: "scene"; id: string; drafts: BlockDraft[] } | { type: "block"; id: string; /** O trecho e o que não coube nele, na ordem. */ drafts: BlockDraft[]; mode: RewriteInput["mode"] }
 
 /** Tudo o que uma sessão pode citar com página própria. */
 const ENTITIES = ["npc", "character", "location", "faction", "item", "quest", "clue", "secret", "encounter"] as const satisfies readonly RefKind[]
@@ -115,7 +116,9 @@ const sceneRow = (scene: SceneSetup, code: string) => `${code} | ${scene.title} 
 const outlineOf = (scenes: readonly SceneSetup[]) => scenes.map((scene, i) => sceneRow(scene, `S${i + 1}`)).join("\n")
 const sceneTargets = (scenes: readonly SceneSetup[]) => scenes.map((scene) => place(scene.id, "scene", scene.title))
 
-async function askScene(job: PrepJob, { context, reading, names: listOf }: Desk, scenes: readonly SceneSetup[], outline: string, scene: SceneSetup, clues: string, guidance: string): Promise<{ scene: SceneSetup; book: RefBook; output: SceneOutput }> {
+const SCENE_FIELDS = Object.keys(sceneOutput.shape) as (keyof SceneOutput)[]
+/** `whole`: ao refazer, a cena leva também o resto do trecho das fontes, resumido se não couber. */
+async function askScene(job: PrepJob, { context, reading, names: listOf }: Desk, scenes: readonly SceneSetup[], outline: string, scene: SceneSetup, clues: string, guidance: string, whole = false): Promise<{ scene: SceneSetup; book: RefBook; output: SceneOutput }> {
     const own = context.blocks.filter((block) => block.sceneId === scene.id)
     const updatable = own.filter((block) => !block.out && !isTextBlock(block.kind) && block.title)
     const book = refBook([...recordTargets(context), ...sceneTargets(scenes), ...updatable.map((block) => place(block.id, "block", block.title))])
@@ -131,8 +134,8 @@ async function askScene(job: PrepJob, { context, reading, names: listOf }: Desk,
         out: own.filter((block) => block.out && block.title).map((block) => `${PREP_BLOCK_LABELS[block.kind]} — ${block.title}`),
         guidance,
     }
-    const facts = await factsFor(reading, instructions, (facts) => scenePrompt(context, facts, input), (room) => gather(reading, condenser(asks(job), "scene"), { codes: factCodes(scene.cites), names }, room), reading.budget.share)
-    const output = await writeStage(asks(job), reading, book, "scene", sceneOutput, { instructions, prompt: scenePrompt(context, facts, input) })
+    const facts = await factsFor(reading, instructions, (facts) => scenePrompt(context, facts, input), (room) => gather(reading, condenser(asks(job), "scene"), { codes: factCodes(scene.cites), names, also: () => whole }, room), reading.budget.share)
+    const output = await inSlices<SceneOutput, Context["facts"][number]>(SCENE_FIELDS, facts.facts, (rows, { divisible, ...slice }) => writeStage(asks(job), reading, book, "scene", sceneOutput, { instructions, prompt: scenePrompt(context, { ...facts, facts: rows }, { ...input, ...slice }), divisible }))
     return { scene, book, output }
 }
 
@@ -225,6 +228,8 @@ async function recap(job: PrepJob, now?: { current: string; guidance: string }):
 const outlineText = (scenes: readonly SceneSetup[], drafts: readonly Pick<PrepBlock, "content" | "sceneId">[]) =>
     scenes.map((scene, i) => [sceneRow(scene, `S${i + 1}`), ...drafts.filter((draft) => draft.sceneId === scene.id && draft.content.kind !== "aloud").map((draft) => `- ${blockLine(draft)}`)].join("\n")).join("\n")
 
+type FrameOutput = z.infer<typeof frameOutput>
+const FRAME_FIELDS = Object.keys(frameOutput.shape) as (keyof FrameOutput)[]
 async function frame(job: PrepJob, desk: Desk, scenes: readonly SceneSetup[], drafts: readonly BlockDraft[]): Promise<BlockDraft[]> {
     const { context, reading } = desk
     const ask = condenser(asks(job), "frame")
@@ -243,7 +248,7 @@ async function frame(job: PrepJob, desk: Desk, scenes: readonly SceneSetup[], dr
     }
     const about = { names: [context.session.title, ...context.characters.map((row) => row.name)] }
     const facts = await factsFor(reading, instructions, (facts) => framePrompt(context, facts, input), (room) => gather(reading, ask, about, room), reading.budget.share)
-    const output = await writeStage(asks(job), reading, book, "frame", frameOutput, { instructions, prompt: framePrompt(context, facts, input) })
+    const output = await inSlices<FrameOutput, Context["facts"][number]>(FRAME_FIELDS, facts.facts, (rows, { divisible, ...slice }) => writeStage(asks(job), reading, book, "frame", frameOutput, { instructions, prompt: framePrompt(context, { ...facts, facts: rows }, { ...input, ...slice }), divisible }))
     const session = (kind: Parameters<typeof proseDraft>[2], row: AiProse, sceneId: string | null = null) => proseDraft(reading, book, kind, sceneId, row)
     const spotlights = output.spotlights.flatMap((row) => {
         const who = book.get(codeIn(row.character))
@@ -258,6 +263,7 @@ async function frame(job: PrepJob, desk: Desk, scenes: readonly SceneSetup[], dr
 
 const timeOf = ({ minutes, pace }: SessionPrepDoc["config"]) => `${minutes ? timeText(minutes) : "duração não informada; pense em uma noite comum de 3 a 4 h"}, ritmo ${CHAPTER_PACE_LABELS[pace].toLowerCase()}.`
 
+type Outline = z.infer<typeof sceneOutlineMoreOutput>
 export async function prepare(job: PrepJob): Promise<Generated> {
     const { doc, settings } = job
     const { config } = doc
@@ -281,7 +287,14 @@ export async function prepare(job: PrepJob): Promise<Generated> {
         guidance: config.guidance,
     }
     const whole = await factsFor(reading, rules, (facts) => outlinePrompt(context, facts, input), (room) => overview(reading, condenser(asks(job), "outline"), room))
-    const { value: told } = await complete<z.infer<typeof sceneOutlineMoreOutput>>((done) => writeStage(asks(job), reading, book, "outline", done.length ? sceneOutlineMoreOutput : sceneOutlineOutput, { instructions: rules, prompt: outlinePrompt(context, whole, { ...input, done }) }), [{ key: "clues", max: L.clues }])
+    const { value: told } = await complete<Outline>(
+        (earlier) =>
+            inSlices<Outline, Context["facts"][number]>(["scenes", "clues"], whole.facts, (rows, slice) => {
+                const done = [...earlier, ...slice.done]
+                return writeStage(asks(job), reading, book, "outline", done.length ? sceneOutlineMoreOutput : sceneOutlineOutput, { instructions: rules, prompt: outlinePrompt(context, { ...whole, facts: rows }, { ...input, done, only: slice.only }), divisible: slice.divisible })
+            }),
+        [{ key: "clues", max: L.clues }],
+    )
     const settled = settleScenes(context.scenes, told.scenes.map((row) => {
         const target = row.is ? book.get(codeIn(row.is)) : undefined
         return { ...row, title: plainRefs(row.title, book).slice(0, PLAN_LIMITS.title), claimed: target?.kind === "scene" ? target.id : null }
@@ -365,19 +378,21 @@ export async function rewrite(job: PrepJob, input: RewriteInput): Promise<Rewrit
 
     if (block?.content.kind === "recap") {
         await progress(job, "frame", 0, 1)
-        const [draft] = await recap(job, { current: text(block.content.text), guidance })
-        if (!draft) throw new StageError("empty", true)
-        return { type: "block", id: block.id, draft: settle(block, draft, mode), mode }
+        const drafts = await recap(job, { current: text(block.content.text), guidance })
+        if (!drafts.length) throw new StageError("empty", true)
+        return { type: "block", id: block.id, drafts: settle(block, drafts, mode), mode }
     }
 
     const stage = target.type === "scene" || block!.sceneId ? "scene" : "frame"
     const desk = await settleDesk(job, stage)
     const { context, reading } = desk
+    // De onde o texto atual saiu vai inteiro ao pedido, mesmo que o fato não diga o nome da cena ou do trecho.
+    const origins = (rows: readonly PrepBlock[]) => behind(reading.facts)(rows.flatMap((row) => row.trace.flatMap((segment) => segment.sources)))
     if (target.type === "scene") {
         await progress(job, "scene", 0, 1)
         const clues = alive.flatMap(({ content }) => (content.kind === "clue" && content.ways.some((way) => way.sceneId === scene!.id) ? [`- ${content.title}${content.important ? " (importante)" : ""}: ${text(content.truth)}`] : [])).join("\n")
         const outline = await outlineFor(job, desk, "scene", outlineOf(setups))
-        const answer = await askScene(job, desk, setups, outline, scene!, clues, guidance)
+        const answer = await askScene(job, desk, setups, outline, { ...scene!, cites: origins(alive.filter((row) => row.sceneId === scene!.id)) }, clues, guidance, true)
         const drafts = joinClues(sceneDrafts(reading, await loadNames(job.doc.campaignId, context, reading, namesIn(answer.output)), answer))
         return { type: "scene", id: scene!.id, drafts: await routeClues(job, desk, setups, outline, drafts) }
     }
@@ -390,13 +405,12 @@ export async function rewrite(job: PrepJob, input: RewriteInput): Promise<Rewrit
     const outline = await outlineFor(job, desk, stage, outlineText(setups, alive))
     const current = text(blockLine(block!))
     const wanted = { kind: content.kind, title: content.title, current, outline, list: desk.names(book, outline, current, guidance), guidance }
-    const about = { names: [content.title, scene?.title ?? context.session.title].filter(Boolean) }
+    const about = { codes: factCodes(origins([block!])), names: [content.title, scene?.title ?? context.session.title].filter(Boolean), also: () => true }
     const facts = await factsFor(reading, instructions, (facts) => rewritePrompt(context, facts, wanted), (room) => gather(reading, condenser(asks(job), stage), about, room), reading.budget.share)
     const request = { instructions, prompt: rewritePrompt(context, facts, wanted) }
     const run = asks(job)
     const at = async (names: readonly string[]): Promise<Place> => ({ reading, book, names: await loadNames(job.doc.campaignId, context, reading, names), sceneId })
-    // Refazer troca só este trecho: o pedido diz o espaço que ele tem.
-    const [draft] = await (async (): Promise<BlockDraft[]> => {
+    const drafts = await (async (): Promise<BlockDraft[]> => {
         if (shape === "npc") {
             const row = await writeStage(run, reading, book, stage, rewriteOutput.npc, request)
             return npcDraft(await at([row.name]), row)
@@ -418,14 +432,24 @@ export async function rewrite(job: PrepJob, input: RewriteInput): Promise<Rewrit
         const out = blockWriter(reading, book)
         return out.done({ ...content, text: out.text(row.text) }, sceneId)
     })()
-    if (!draft || isBlank(draft.content)) throw new StageError("invalid")
-    return { type: "block", id: block!.id, draft: settle(block!, draft, mode), mode }
+    if (!drafts[0] || isBlank(drafts[0].content)) throw new StageError("invalid")
+    return { type: "block", id: block!.id, drafts: settle(block!, drafts, mode), mode }
 }
 
 /** De quem o bloco fala não muda ao reescrever; uma alternativa pode trazer outra ideia. */
-function settle(block: PrepBlock, draft: BlockDraft, mode: RewriteInput["mode"]): BlockDraft {
+function settle(block: PrepBlock, [draft, ...rest]: readonly BlockDraft[], mode: RewriteInput["mode"]): BlockDraft[] {
+    if (!draft) return []
+    if (mode === "alternative") return [draft, ...rest]
     const before = block.content
-    if (mode === "deepen") return { ...draft, trace: isTextBlock(before.kind) ? [...block.trace, ...draft.trace] : draft.trace, content: deepened(before, sameSubject(before, draft.content), L.text) }
-    return mode === "redo" ? { ...draft, content: sameSubject(before, draft.content) } : draft
+    const next = sameSubject(before, draft.content)
+    const first = ((): BlockDraft[] => {
+        if (mode === "redo" || !isTextBlock(before.kind)) return [{ ...draft, content: next }]
+        const joined = deepened(before, next, L.text)
+        if (joined) return [{ ...draft, trace: [...block.trace, ...draft.trace], content: joined }]
+        // O que já estava escrito fica onde está, e o acréscimo segue nos próximos trechos.
+        const kind = before.kind === "pace" ? "notes" : before.kind
+        return [{ ...draft, trace: block.trace, content: before }, { ...draft, content: { ...emptyBlock(kind), text: "text" in next ? next.text : "" } as PrepContent }]
+    })()
+    return [...first, ...rest].map((row, i) => (i ? { ...row, content: { ...row.content, title: continued(next.title, L.title, i) } } : row))
 }
 const sameSubject = (before: PrepContent, after: PrepContent): PrepContent => ({ ...after, title: before.title || after.title, ...("ref" in before && "ref" in after ? { ref: before.ref ?? after.ref } : {}) }) as PrepContent

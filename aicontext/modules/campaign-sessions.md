@@ -56,7 +56,9 @@ dos [capítulos](campaign-chapters.md) (DND-129).
 - **Nada é cortado por tamanho**: valem as [regras comuns](campaign-structure.md#tamanho-dos-pedidos-dnd-161) e o congelamento dos
   [capítulos](campaign-chapters.md). Cada cena recebe inteiros os fatos que citou e, do resto, o resumo. O roteiro das cenas vai todo a quem escreve o começo e o
   fim. O que só o mestre sabe é resumido em pedido à parte, e a recapitulação continua sem recebê-lo.
-- O bloco com mais do que aceita continua em outro, em vez de perder o excedente.
+- O bloco com mais do que aceita continua em outro, em vez de perder o excedente. Ao refazer um trecho também: o resto entra logo depois dele ou, se o texto
+  é do mestre, espera na sugestão (`more`) e entra quando ele a usa.
+- Se a resposta da lista de cenas, de uma cena ou do fechamento não couber, ela é pedida em partes (`inSlices`).
 - Preparar de novo parte dos trechos de fonte da última vez, inclusive nenhum. Só "Usar o que a sessão cita" volta aos citados.
   O trecho guarda a **versão** do material: a mais nova só entra se o mestre pedir, trecho a trecho: dois trechos
   do mesmo livro podem ler versões diferentes. Se a versão saiu da campanha (`lost`), ele escolhe de novo antes.

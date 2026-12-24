@@ -11,7 +11,7 @@ import type { PlanContent } from "../../plan/types"
 import { bodyImages } from "../../journal/blocks"
 import { aliveIn, placeBlock, sceneIndex } from "../../session-prep/arrange"
 import { fitsPlace, PREP_BLOCK_LABELS, PREP_LIMITS as L, type PrepAlert } from "../../session-prep/constants"
-import { sameContent } from "../../session-prep/merge"
+import { acceptSuggestion, sameContent } from "../../session-prep/merge"
 import type { BlockAddInput, BlockCommand, PrepContent, SceneCommand } from "../../session-prep/schema"
 import { independentRoutes, refsOf, textsOf, type PrepBlock } from "../../session-prep/types"
 import { requestDistribution } from "../cast/distribution/request"
@@ -152,7 +152,7 @@ async function changed(editing: Editing, block: PrepBlock, command: BlockCommand
         case "suggestion": {
             const { suggestion } = block
             if (!suggestion) throw blockMissing()
-            return swap(command.use ? { ...block, content: suggestion.content, trace: suggestion.trace, alerts: suggestion.alerts, suggestion: null } : { ...block, suggestion: null })
+            return command.use ? acceptSuggestion(blocks, block, suggestion, randomUUID) : swap({ ...block, suggestion: null })
         }
     }
 }

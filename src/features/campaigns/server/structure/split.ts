@@ -1,6 +1,6 @@
 import { nameKey } from "../../journal/aliases"
 import type { Budget } from "./capacity"
-import { StageError, TooLong } from "./job"
+import { StageError } from "./job"
 import type { FactRow } from "./prompts"
 
 /** Dividir, condensar e continuar pedidos (DND-161): o que não cabe num pedido vai em outros, e nenhum fato sai sem deixar o código. */
@@ -56,10 +56,43 @@ export async function divide<T, R>(items: readonly T[], ask: (items: readonly T[
     try {
         return [await ask(items, items.length > 1)]
     } catch (error) {
-        if (!(error instanceof TooLong) || items.length < 2) throw error
+        // O pedido pode passar do limite na ida ou na volta: metade dos itens ocupa menos nas duas.
+        if (!(error instanceof StageError && ["length", "size"].includes(error.code)) || items.length < 2) throw error
         const half = Math.ceil(items.length / 2)
         return [...(await divide(items.slice(0, half), ask)), ...(await divide(items.slice(half), ask))]
     }
+}
+
+export interface Slice {
+    /** Campos que este pedido traz; vazio: todos. */
+    only: readonly string[]
+    /** O que os pedidos anteriores já escreveram. */
+    done: readonly string[]
+    divisible: boolean
+}
+/** Para dizer o que já foi escrito basta o começo do texto. */
+const BRIEF = 160
+/**
+ * Uma resposta de várias listas. Se ela não couber, cada pedido traz parte dos campos e, num campo só, parte dos fatos; o seguinte sabe
+ * o que já veio.
+ */
+export async function inSlices<T extends object, F>(keys: readonly (keyof T & string)[], facts: readonly F[], ask: (facts: F[], slice: Slice) => Promise<T>): Promise<T> {
+    const done: string[] = []
+    const out = Object.fromEntries(keys.map((key) => [key, [] as unknown[]]))
+    const labelOf = (row: Named) => row.name ?? row.title ?? (row.text && typeof row.text === "string" ? row.text.slice(0, BRIEF) : "")
+    const write = async (only: readonly (keyof T & string)[], rows: readonly F[], divisible: boolean) => {
+        const answer = await ask([...rows], { only: only.length === keys.length ? [] : only, done: [...done], divisible })
+        for (const key of only) {
+            const news = answer[key] as unknown[]
+            out[key]!.push(...news)
+            done.push(...news.flatMap((row) => (labelOf(row as Named) ? [`${key}: ${labelOf(row as Named)}`] : [])))
+        }
+    }
+    await divide(keys, async (only) => {
+        if (only.length > 1) await write(only, facts, true)
+        else await divide(facts, (rows, divisible) => write(only, rows, divisible))
+    })
+    return out as T
 }
 
 /** Só faz quando alguém precisar, e uma vez só. */
@@ -82,28 +115,45 @@ export interface ListSpec<T> {
     max: number
     full?: (rows: readonly never[]) => boolean
     label?: (row: never) => string
+    /** O item da continuação é um que já veio? Sem isto, quem decide é o nome. */
+    repeats?: (row: never, earlier: readonly never[]) => boolean
 }
+const originsOf = (row: { facts: readonly string[] }) => new Set(row.facts.map((code) => code.trim().toUpperCase()))
+/** Mesmo nome não basta: um homônimo traz fatos que o primeiro não tem, e segue para a união do elenco. */
+export const sameMember = <T extends { kind: string; name: string; facts: readonly string[] }>(row: T, earlier: readonly T[]) =>
+    earlier.some((other) => {
+        const known = originsOf(other)
+        return other.kind === row.kind && nameKey(other.name) === nameKey(row.name) && [...originsOf(row)].every((code) => known.has(code))
+    })
+export const memberLabel = (row: { name: string; facts: readonly string[] }) => `${row.name}${row.facts.length ? ` (${row.facts.join(" ")})` : ""}`
+export const samePair = <T extends { topic: string; keep: string; drop: string }>(row: T, earlier: readonly T[]) => earlier.some((other) => nameKey(other.topic) === nameKey(row.topic) && [row.keep, row.drop].every((code) => [other.keep, other.drop].includes(code)))
 /**
  * Lista que veio com o máximo pedido pode ter mais: outro pedido traz só o que falta. `done` são os itens que já vieram; `full`: continuava
- * cheia no fim, e quem pede deve dividir.
+ * cheia no fim, e quem pede deve dividir. `turns`: o que cada pedido trouxe de novo.
  */
-export async function complete<T extends object>(ask: (done: readonly string[]) => Promise<T>, lists: readonly ListSpec<T>[]): Promise<{ value: T; full: boolean }> {
+export async function complete<T extends object>(ask: (done: readonly string[]) => Promise<T>, lists: readonly ListSpec<T>[]): Promise<{ value: T; full: boolean; turns: T[] }> {
     const labelOf = (spec: ListSpec<T>, row: unknown) => (spec.label ? spec.label(row as never) : ((row as Named).name ?? (row as Named).title ?? (row as Named).topic ?? (row as Named).text ?? ""))
     const rowsOf = (answer: T, spec: ListSpec<T>) => answer[spec.key] as unknown[]
     const isFull = (answer: T) => lists.some((spec) => (spec.full ? spec.full(rowsOf(answer, spec) as never[]) : rowsOf(answer, spec).length >= spec.max))
     let last = await ask([])
     const value = { ...last }
+    const turns = [last]
     for (let turn = 0; turn < TURNS && isFull(last); turn++) {
-        const next = await ask(lists.flatMap((spec) => rowsOf(value, spec).map((row) => `${String(spec.key)}: ${labelOf(spec, row)}`)))
-        last = { ...next }
+        // Quem diz se ainda há mais é a resposta como veio, com os repetidos.
+        last = await ask(lists.flatMap((spec) => rowsOf(value, spec).map((row) => `${String(spec.key)}: ${labelOf(spec, row)}`)))
+        const news = { ...last }
         for (const spec of lists) {
-            const seen = new Set(rowsOf(value, spec).map((row) => nameKey(labelOf(spec, row))))
-            const fresh = rowsOf(next, spec).filter((row) => !seen.has(nameKey(labelOf(spec, row))))
-            Object.assign(last, { [spec.key]: fresh })
-            Object.assign(value, { [spec.key]: [...rowsOf(value, spec), ...fresh] })
+            const earlier = rowsOf(value, spec)
+            const seen = new Set(earlier.map((row) => nameKey(labelOf(spec, row))))
+            const fresh = rowsOf(last, spec).filter((row) => !(spec.repeats ? spec.repeats(row as never, earlier as never[]) : seen.has(nameKey(labelOf(spec, row)))))
+            Object.assign(news, { [spec.key]: fresh })
+            Object.assign(value, { [spec.key]: [...earlier, ...fresh] })
         }
+        turns.push(news)
+        // Só repetiu: outro pedido igual não traria mais nada.
+        if (lists.every((spec) => !rowsOf(news, spec).length)) break
     }
-    return { value, full: isFull(last) }
+    return { value, full: isFull(last), turns }
 }
 
 export interface Condensed {

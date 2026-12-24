@@ -5,11 +5,12 @@ import { resolveTarget, type WikiRecord } from "../../analysis/matching"
 import { nameKey } from "../../journal/aliases"
 import { entryLink } from "../../journal/links"
 import { isSheet, STRUCTURE_LIMITS as L, type SheetKind, type StructureKind } from "../../structure/constants"
+import { CONTINUES } from "../../structure/coverage"
 import type { StructureDraft } from "../../structure/merge"
 import { evidenceOf, settleSegment, verifyQuote, type SourceFact } from "../../structure/provenance"
 import { expandRefs, pickRefs, plainRefs, type RefBook, type RefKind, type RefTarget } from "../../structure/refs"
 import { condenseOutput, splitLong, supportOutput, type AiPiece, type AiSegment, type AiSheet } from "../../structure/schema"
-import { emptyContent, type Segment, type StructureContent } from "../../structure/types"
+import { emptyContent, type Segment, type SourceRef, type StructureContent } from "../../structure/types"
 import type { StageRequest } from "./ai"
 import { slices, type Block } from "./blocks"
 import { roomFor, type Budget } from "./capacity"
@@ -92,6 +93,14 @@ export const condenser =
     <S extends string>(run: RunStage<S>, stage: S): AskCondensed =>
     async (rows, max, divisible) =>
         (await run(stage, condenseOutput, { instructions: condenseInstructions(), prompt: condensePrompt(rows, max), divisible })).lines
+
+/** Os fatos de onde saiu um trecho já escrito: quem diz é a citação guardada com ele. */
+export function behind(facts: readonly Fact[]): (sources: readonly SourceRef[]) => string[] {
+    const keyOf = (ref: SourceRef) => `${ref.materialId}:${nameKey(ref.quote)}`
+    const byQuote = new Map<string, string[]>()
+    for (const fact of facts) for (const key of fact.sources.map(keyOf)) byQuote.set(key, [...(byQuote.get(key) ?? []), fact.code])
+    return (sources) => sources.flatMap((ref) => byQuote.get(keyOf(ref)) ?? [])
+}
 
 export interface Wanted {
     /** Fatos citados: vão inteiros sempre que couberem. */
@@ -203,11 +212,16 @@ const segmentsIn = (value: unknown): AiSegment[] => (Array.isArray(value) ? valu
 /** Uma etapa de escrita. No modo Fiel, outro pedido confere cada trecho com o texto das fontes antes de alguém usar a resposta. */
 export async function writeStage<S extends string, T extends z.ZodType>(run: RunStage<S | "check">, reading: Reading, book: RefBook, stage: S, schema: T, request: StageRequest, also: (output: z.infer<T>) => AiSegment[] = () => []): Promise<z.infer<T>> {
     const output = await run(stage, schema, request)
-    if (reading.context.freedom !== "faithful") return output
-    const claims = [...new Map([...segmentsIn(output), ...also(output)].map((row) => claimOf(reading, book, row)).map((claim) => [claim.key, claim])).values()].filter((claim) => claim.codes.length && claim.text && !reading.supported.has(claim.key))
+    await checkRows(run, reading, book, [...segmentsIn(output), ...also(output)])
+    return output
+}
+
+/** Modo Fiel: confere com o texto das fontes o que ainda não foi conferido nesta rodada. Quem passou responde em `stands`. */
+export async function checkRows(run: RunStage<"check">, reading: Reading, book: RefBook, rows: readonly AiSegment[]): Promise<void> {
+    if (reading.context.freedom !== "faithful") return
+    const claims = [...new Map(rows.map((row) => claimOf(reading, book, row)).map((claim) => [claim.key, claim])).values()].filter((claim) => claim.codes.length && claim.text && !reading.supported.has(claim.key))
     const [evidence, brief] = [new Map(reading.facts.map((fact) => [fact.code, fact.evidence])), new Map(reading.facts.map((fact) => [fact.code, fact.sources[0]?.quote || fact.evidence]))]
     for (const key of await confirmed(run, claims, evidence, reading, brief)) reading.supported.add(key)
-    return output
 }
 
 /** Pedaço que já termina com pontuação só precisa de um espaço antes do próximo. */
@@ -319,7 +333,7 @@ export function sheetPages(content: StructureContent, self: string, next: (title
         content: {
             ...(i ? emptyContent(titleOf(i), content.order) : content),
             segments: texts[i] ?? [],
-            relations: [...(relations[i] ?? []), ...(i ? [{ id: self, label: "continuação de" }] : [{ id: ids[1]!, label: "continua em" }])],
+            relations: [...(relations[i] ?? []), ...(i ? [{ id: self, label: CONTINUES }] : [{ id: ids[1]!, label: "continua em" }])],
             aliases: aliases[i] ? [...aliases[i]] : [],
             steps: steps[i] ? [...steps[i]] : [],
             reward: rewards[i] ?? "",

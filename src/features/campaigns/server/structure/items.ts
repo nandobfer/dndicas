@@ -52,13 +52,15 @@ async function store(campaignId: string, before: readonly StoredItem[], after: r
 }
 
 /** Resultado de uma rodada inteira, sobre os itens como estão agora: o que o mestre decidiu enquanto ela corria continua valendo. */
-export async function saveRound(job: Job, { drafts, contradictions, gaps, missing, doubts }: Generated) {
+export async function saveRound(job: Job, { drafts, contradictions, gaps, settle, doubts }: Generated): Promise<{ missing: number }> {
     const campaignId = job.doc._id
-    await mongoose.connection.transaction(async (session) => {
+    return mongoose.connection.transaction(async (session) => {
         const before = await loadItems(campaignId, session)
-        await commit(job, { state: "ready", attempts: 0, contradictions, gaps, missing, doubts, trimmed: 0, finishedAt: Date.now() }, { unset: ["failure", "redo"], bump: true, session })
         // `mergeStructure` devolve os próprios itens, com `applied` junto.
-        await store(campaignId, before, mergeStructure(before, drafts, (draft) => draft.id ?? newId(draft.kind)), session)
+        const { items, missing } = settle(mergeStructure(before, drafts, (draft) => draft.id ?? newId(draft.kind)))
+        await commit(job, { state: "ready", attempts: 0, contradictions, gaps, missing, doubts, trimmed: 0, finishedAt: Date.now() }, { unset: ["failure", "redo"], bump: true, session })
+        await store(campaignId, before, items, session)
+        return { missing: missing.length }
     })
 }
 

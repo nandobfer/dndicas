@@ -43,7 +43,7 @@ export async function readStructure(master: Master): Promise<StructureDto> {
     const wanted = new Set(items.flatMap((item) => [...item.options, ...(item.target ? [item.target] : [])]))
     const cited = new Set(items.flatMap((item) => [...idsOf(effective(item)), ...idsOf(item.update ?? {}), ...(item.applied ? [item.applied.entryId] : [])]))
     const contents = items.flatMap((item) => [item.machine, item.edit ?? {}, item.update ?? {}])
-    const refs = [...contents.flatMap(segmentsOf), ...doc.contradictions.flatMap((row) => [row.kept, row.dropped]), ...(doc.missing ?? []).flatMap((row) => row.segments)].flatMap((segment) => segment.sources)
+    const refs = [...contents.flatMap(segmentsOf), ...doc.contradictions.flatMap((row) => [row.kept, row.dropped]), ...(doc.missing ?? []).flatMap((row) => [...row.segments, ...(row.unchecked ?? [])])].flatMap((segment) => segment.sources)
     return {
         ...base,
         run: await runDto(doc, own),
@@ -87,7 +87,7 @@ async function runDto(doc: StructureDoc, own: ReadonlySet<string>): Promise<Stru
         redoing: doc.state === "running" ? (doc.redo?.item ?? null) : null,
         gaps: doc.gaps.map((gap) => ({ ...gap, title: byId.get(gap.materialId)?.title ?? "Material excluído" })),
         trimmed: doc.trimmed,
-        missing: (doc.missing ?? []).map(({ id, kind, name, segments }) => ({ id, kind, name, segments })),
+        missing: (doc.missing ?? []).map(({ id, kind, name, segments, unchecked = [] }) => ({ id, kind, name, segments, unchecked })),
         doubts: (doc.doubts ?? []).filter((row) => own.has(row.a) && own.has(row.b)).map(({ id, a, b, reason }) => ({ id, a, b, reason })),
         contradictions: doc.contradictions.map((row) => ({ ...row, swapped: doc.swapped.includes(row.id) })),
         outdated: config.materials.filter((row) => byId.has(row.materialId) && byId.get(row.materialId)!.current !== row.version).length,

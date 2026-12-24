@@ -345,7 +345,7 @@ describe("contradições", () => {
 })
 
 describe("cobertura das fontes", () => {
-    const missing = Array.from({ length: 23 }, (_, i) => ({ id: `f${i}`, kind: "npc" as const, name: `Figurante ${i}`, segments: [fromBook(`Guarda a torre ${i}.`, `A torre ${i} tem um guarda.`)] }))
+    const missing = Array.from({ length: 23 }, (_, i) => ({ id: `f${i}`, kind: "npc" as const, name: `Figurante ${i}`, segments: [fromBook(`Guarda a torre ${i}.`, `A torre ${i} tem um guarda.`)], unchecked: [] }))
 
     it("lista pelo nome quem ficou sem lugar, com a fonte, e deixa incluir ou dispensar", async () => {
         server = { ...server, run: run({ missing }) }
@@ -363,6 +363,18 @@ describe("cobertura das fontes", () => {
         await waitFor(() => expect((last.getByRole("button", { name: "Dispensar" }) as HTMLButtonElement).disabled).toBe(false))
         click(last, "Dispensar")
         await waitFor(() => expect(sent("commands").map((row) => row.body)).toEqual([{ type: "include", id: "f0" }, { type: "dismiss", id: "f22" }]))
+    })
+
+    it("o que a fonte não confirmou fica à vista, sem poder virar ficha", async () => {
+        const [first] = missing
+        server = { ...server, run: run({ missing: [{ ...first!, segments: [], unchecked: first!.segments }] }) }
+        show("area=estruturar&aba=decisoes")
+        const row = within(await screen.findByRole("listitem", { name: "Figurante 0" }))
+        expect(row.getByText(/A fonte não confirmou/)).toBeTruthy()
+        expect(row.queryByRole("button", { name: "Incluir na proposta" })).toBeNull()
+        click(row, "Ver o que foi lido e a fonte")
+        expect(within(row.getByRole("group", { name: "Não confirmado pela fonte" })).getByText("Guarda a torre 0.")).toBeTruthy()
+        expect(row.getByRole("button", { name: "Dispensar" })).toBeTruthy()
     })
 
     it("pergunta quando duas fichas podem ser a mesma pessoa", async () => {
