@@ -7,15 +7,17 @@ import { OPEX_AUDIT_ENTITY } from "../constants"
 import type { OpexConfirmationDto, OpexConfirmationStatus, OpexPart } from "../types"
 import { OpexMessage, OpexPendingAction, type IOpexPendingAction } from "@/lib/db/models/Opex"
 import { loadSession, opexDb, publishSessionUpdated } from "./sessions"
-import { loadActor, roleOf, userOpexScope, type OpexServerScope } from "./scope"
+import { campaignIdOf, reloadScopeActor, userOpexScope, withCampaignContext, type OpexServerScope } from "./scope"
 import { compactToolOutput, stringifyForDisplay } from "./tool-runtime"
-import { OpexToolError, toolErrorMessage, type OpexTool } from "./tools/define"
-import { findOpexTool, toolPermittedFor } from "./tools/registry"
+import { OpexToolError, toolErrorMessage, type OpexTool, type OpexToolContext } from "./tools/define"
+import { findOpexTool, toolNeedsCampaign, toolPermittedFor } from "./tools/registry"
 
 /** Ação pendente expira depois disso (o card some como "Expirada"). */
 export const OPEX_ACTION_TTL_MS = 24 * 60 * 60 * 1000
 
 const log = loggerFor({ module: "opex-agent" })
+
+const emptyRefs = (): NonNullable<OpexToolContext["journalRefs"]> => ({ campaigns: new Set(), entries: new Set(), notes: new Set(), recordings: new Set(), analyses: new Set(), blocks: new Set(), knowledge: new Set(), moments: new Set() })
 
 type ActionDoc = IOpexPendingAction & { _id: Types.ObjectId }
 
@@ -51,16 +53,22 @@ export function toConfirmationDto(doc: Pick<ActionDoc, "_id" | "summary" | "stat
     return { actionId: doc._id.toString(), summary: doc.summary, status, error: doc.error ?? null }
 }
 
-export async function requestConfirmation(sessionId: string, messageId: string, tool: OpexTool, input: unknown, toolCallId: string): Promise<OpexConfirmationDto> {
+export async function requestConfirmation(sessionId: string, messageId: string, tool: OpexTool, input: unknown, toolCallId: string, context?: OpexToolContext): Promise<OpexConfirmationDto> {
     await opexDb()
     const parsed = tool.input.parse(input)
-    const summary = tool.summarize?.(parsed) ?? tool.label
+    const shown = context && (await tool.describeAction?.(parsed, context))
+    const summary = shown?.summary ?? tool.summarize?.(parsed) ?? tool.label
+    const campaign = context?.scope.kind === "user" ? context.scope.campaign : undefined
+    // O card cita a campanha: perdido o acesso a ela, a resposta sai redigida.
+    if (campaign && toolNeedsCampaign(tool)) context?.journalRefs?.campaigns.add(campaign.id)
     const doc = await OpexPendingAction.create({
         sessionId: new Types.ObjectId(sessionId),
         messageId: new Types.ObjectId(messageId),
         toolCallId,
         toolName: tool.name,
-        input: sealInput(tool, parsed),
+        campaignId: campaign?.id ?? null,
+        memberId: campaign?.memberId ?? null,
+        input: sealInput(tool, shown ? shown.input : parsed),
         summary,
         status: "pending",
         expiresAt: new Date(Date.now() + OPEX_ACTION_TTL_MS),
@@ -90,11 +98,27 @@ async function syncMessagePart(action: ActionDoc, output: unknown): Promise<void
     await OpexMessage.updateOne({ _id: action.messageId }, { $set: { parts } })
 }
 
+/** Escopo para executar: usuário relido do banco (com a marca de simulação) e, na ação de campanha, o vínculo conferido de novo. */
+async function executionScopeOf(action: ActionDoc, tool: OpexTool, scope: OpexServerScope, screenCampaignId: string | null): Promise<OpexServerScope> {
+    if (scope.kind !== "user") return scope
+    const current = userOpexScope(await reloadScopeActor(scope.actor))
+    if (!toolNeedsCampaign(tool)) return current
+    if (!action.campaignId || action.campaignId !== screenCampaignId) {
+        throw new DomainError(409, "Esta ação é de outra campanha: abra a campanha em que ela foi pedida para confirmar. Ela continua pendente.", "OPEX_ACTION_OTHER_CAMPAIGN")
+    }
+    const next = await withCampaignContext(current, action.campaignId)
+    if (next.kind !== "user" || next.campaign?.memberId !== action.memberId || !toolPermittedFor(tool, next)) {
+        throw new DomainError(403, "Você não tem mais acesso para executar esta ação nesta campanha.", "OPEX_ACTION_FORBIDDEN")
+    }
+    return next
+}
+
 /**
  * Confirma (executa a ferramenta de verdade) ou cancela a ação pendente. A decisão e o resultado
- * voltam ao agente como uma nova mensagem da sessão, e o turno seguinte começa sozinho.
+ * voltam ao agente como uma nova mensagem da sessão, e o turno seguinte começa sozinho. A ação de campanha só executa com a
+ * mesma campanha aberta na tela (`screenCampaignId`) e o mesmo vínculo; recusada por isso, ela continua pendente (DND-144).
  */
-export async function decideAction(actionId: string, decision: "confirm" | "cancel", actorId: string, scope: OpexServerScope): Promise<OpexConfirmationDto> {
+export async function decideAction(actionId: string, decision: "confirm" | "cancel", actorId: string, scope: OpexServerScope, screenCampaignId: string | null = null): Promise<OpexConfirmationDto> {
     if (!Types.ObjectId.isValid(actionId)) throw new DomainError(404, "Ação não encontrada", "OPEX_ACTION_NOT_FOUND")
     await opexDb()
     const current = await OpexPendingAction.findById(actionId).lean<ActionDoc>()
@@ -103,6 +127,11 @@ export async function decideAction(actionId: string, decision: "confirm" | "canc
     await loadSession(current.sessionId.toString(), scope)
     const dto = toConfirmationDto(current)
     if (dto.status === "expired") throw new DomainError(409, "A confirmação expirou: peça ao agente para repetir a ação", "OPEX_ACTION_EXPIRED")
+    const tool = findOpexTool(current.toolName)
+    const campaignTool = Boolean(tool && toolNeedsCampaign(tool))
+    // Revalida o usuário (ativo, papel atual) na hora de executar: o papel pode ter mudado depois do card. A recusa da campanha
+    // vem antes da trava, para a ação continuar pendente.
+    const campaignScope = decision === "confirm" && tool && campaignTool ? await executionScopeOf(current, tool, scope, screenCampaignId) : null
     // Trava: só uma decisão vence.
     const claimed = await OpexPendingAction.findOneAndUpdate(
         { _id: current._id, status: "pending" },
@@ -112,7 +141,9 @@ export async function decideAction(actionId: string, decision: "confirm" | "canc
     if (!claimed) throw new DomainError(409, "Esta ação já foi decidida", "OPEX_ACTION_DECIDED")
 
     const sessionId = claimed.sessionId.toString()
-    const tool = findOpexTool(claimed.toolName)
+    /** Campanha cuja preparação privada o resumo, o resultado e o erro podem citar. */
+    const privateTo = claimed.campaignId && (campaignTool || !tool) ? claimed.campaignId : null
+    const journalRefs = privateTo ? { ...emptyRefs(), campaigns: new Set([privateTo]) } : undefined
     let followUp: string
     let output: unknown
     let final: ActionDoc = claimed
@@ -123,19 +154,17 @@ export async function decideAction(actionId: string, decision: "confirm" | "canc
         followUp = `O usuário confirmou a ação "${claimed.summary}", mas a ferramenta ${claimed.toolName} não existe mais.`
     } else {
         try {
-            // Revalida o usuário (ativo, papel atual) e a ferramenta para o papel na hora de executar —
-            // o papel pode ter mudado depois do card.
-            const executionScope = scope.kind === "user" ? userOpexScope(await loadActor(scope.actor.id)) : scope
+            const executionScope = campaignScope ?? (await executionScopeOf(claimed, tool, scope, screenCampaignId))
             const parsedInput = tool.input.parse(openInput(claimed.input))
             if (!toolPermittedFor(tool, executionScope, parsedInput)) throw new Error("Esta ação não está disponível para o seu perfil.")
-            output = compactToolOutput(await tool.execute(parsedInput, { sessionId, actorId, scope: executionScope }))
+            output = compactToolOutput(await tool.execute(parsedInput, { sessionId, actorId, scope: executionScope, ...(journalRefs ? { journalRefs } : {}) }))
             final = (await OpexPendingAction.findByIdAndUpdate(claimed._id, { $set: { result: JSON.stringify(output ?? null), input: null } }, { new: true }).lean<ActionDoc>())!
             followUp = `O usuário CONFIRMOU a ação "${claimed.summary}" (actionId ${actionId}) e ela foi executada. Resultado: ${JSON.stringify(output)}`
         } catch (error) {
             const message = toolErrorMessage(error)
             final = (await OpexPendingAction.findByIdAndUpdate(claimed._id, { $set: { status: "failed", error: message, input: null } }, { new: true }).lean<ActionDoc>())!
             followUp = `O usuário confirmou a ação "${claimed.summary}" (actionId ${actionId}), mas ela falhou: ${message}`
-            log.info({ actionId, tool: claimed.toolName, err: message }, "[opex] ação confirmada falhou")
+            log.info({ actionId, tool: claimed.toolName, ...(privateTo ? {} : { err: message }) }, "[opex] ação confirmada falhou")
         }
     }
     if (decision === "cancel") await OpexPendingAction.updateOne({ _id: claimed._id }, { $set: { input: null } })
@@ -146,11 +175,23 @@ export async function decideAction(actionId: string, decision: "confirm" | "canc
         entidade: OPEX_AUDIT_ENTITY,
         entidadeId: sessionId,
         acao: decision === "confirm" ? AcaoAuditoria.EXECUTAR : AcaoAuditoria.ABORTAR,
-        depois: { acao: claimed.summary, ferramenta: claimed.toolName, situacao: final.status, erro: final.error ?? undefined },
+        // O resumo e o erro de uma ação de campanha podem citar a preparação privada: quem lê a auditoria não tem vínculo com ela.
+        depois: privateTo
+            ? { acao: tool?.label ?? claimed.toolName, campanha: privateTo, ferramenta: claimed.toolName, situacao: final.status }
+            : { acao: claimed.summary, ferramenta: claimed.toolName, situacao: final.status, erro: final.error ?? undefined },
     })
     const { queueFollowUp } = await import("./runner")
     const display = decision === "cancel" ? `Cancelado: ${claimed.summary}` : final.status === "failed" ? `Confirmado (falhou): ${claimed.summary}` : `Confirmado: ${claimed.summary}`
-    await queueFollowUp(sessionId, { kind: "confirmation", text: followUp, display })
+    await queueFollowUp(sessionId, {
+        kind: "confirmation",
+        text: followUp,
+        display,
+        campaignId: claimed.campaignId,
+        ...(journalRefs ? { journalRefs: { campaigns: [...journalRefs.campaigns], entries: [...journalRefs.entries], notes: [...journalRefs.notes], recordings: [...journalRefs.recordings] } } : {}),
+        ...(scope.kind === "user" && scope.actor.realUserId ? { realUserId: scope.actor.realUserId } : {}),
+    })
     await publishSessionUpdated(sessionId)
-    return toConfirmationDto(final)
+    // Sem acesso à campanha (só dá para cancelar), a resposta não repete o que o card já não mostra.
+    const visible = !privateTo || Boolean(campaignScope) || Boolean(campaignIdOf(await withCampaignContext(scope, privateTo)))
+    return { ...toConfirmationDto(final), ...(visible ? {} : { summary: tool?.label ?? claimed.toolName }) }
 }

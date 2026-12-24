@@ -5,6 +5,7 @@ import { EmptyState } from "@/components/feedback/EmptyState"
 import { ErrorState } from "@/components/feedback/ErrorState"
 import { GlassModal, GlassModalContent, GlassModalDescription, GlassModalTitle } from "@/components/ui/glass-modal"
 import { Skeleton } from "@/core/ui/skeleton"
+import { useProvideOpexFocus } from "@/features/opex-agent/hooks/useOpexFocus"
 import { EntityPreviewPanel } from "@/features/rules/components/entity-preview-tooltip"
 import { apiErrorMessage } from "@/lib/api"
 import { JOURNAL_ENTRY_KIND_LABELS, type JournalEntryKind } from "../../../journal/constants"
@@ -21,6 +22,7 @@ function EntryWindow({ campaignId, id, kind, color, onClose }: { campaignId: str
     const query = useCampaignJournalEntry(campaignId, id)
     const lost = query.isError && lostAccess(query.error)
     const entry = lost ? undefined : query.data
+    useProvideOpexFocus(campaignId, entry ? [{ kind: "entry", id: entry.id, label: entry.title }] : [])
     return (
         <GlassModal open onOpenChange={(open) => !open && onClose()}>
             <GlassModalContent size="xl" className="max-h-[90dvh]" bodyClassName="space-y-4" data-testid={`journal-entry-window-${id}`}>

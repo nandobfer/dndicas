@@ -12,6 +12,59 @@ export interface StoredTurnMessages {
     modelMessages: unknown[]
 }
 
+/** Aviso no lugar do que foi dito com outra campanha aberta (DND-144). */
+export const OTHER_CAMPAIGN_TEXT = "(Mensagem de uma campanha que não é a desta tela: conteúdo indisponível aqui. Para retomar o assunto, a pessoa precisa abrir essa campanha.)"
+
+interface CampaignOrigin {
+    campaignId?: string | null
+    journalRefs?: { campaigns?: string[] } | null
+}
+
+/** A mensagem nasceu de uma campanha que não é a aberta agora? */
+export function fromOtherCampaign(origin: CampaignOrigin, campaignId: string | null): boolean {
+    return [origin.campaignId, ...(origin.journalRefs?.campaigns ?? [])].some((id) => Boolean(id) && id !== campaignId)
+}
+
+/**
+ * O mesmo para o título automático e o resumo da sessão. Os gravados antes de `summaryCampaigns` não dizem de onde saíram, e as
+ * mensagens antigas também não: contam como de outra campanha até serem refeitos. Visitante nunca esteve numa campanha.
+ */
+export function summaryFromOtherCampaign(session: { summaryCampaigns?: string[]; journalRefs?: { campaigns?: string[] } | null; anonymousId?: string | null }, campaignId: string | null): boolean {
+    if (!session.summaryCampaigns && !session.anonymousId) return true
+    return [...(session.summaryCampaigns ?? []), ...(session.journalRefs?.campaigns ?? [])].some((id) => id !== campaignId)
+}
+
+type StoredOrigin = CampaignOrigin & { role: "user" | "assistant" }
+
+/** Resposta que diz de onde veio uma pergunta antiga, de quando só a resposta guardava a campanha. */
+const answerTo = <M extends StoredOrigin>(stored: readonly M[], index: number): M | null => {
+    const item = stored[index]!
+    const next = stored[index + 1]
+    return item.role === "user" && item.campaignId === undefined && next?.role === "assistant" ? next : null
+}
+
+/** A mensagem (ou, na pergunta antiga, a resposta dela) nasceu de outra campanha? */
+export function messageFromOtherCampaign(stored: readonly StoredOrigin[], index: number, campaignId: string | null): boolean {
+    const answer = answerTo(stored, index)
+    return fromOtherCampaign(stored[index]!, campaignId) || Boolean(answer && fromOtherCampaign(answer, campaignId))
+}
+
+/** Dá para dizer de qual campanha (ou de nenhuma) a mensagem veio? */
+export function messageOriginKnown(stored: readonly StoredOrigin[], index: number): boolean {
+    return [stored[index]!, answerTo(stored, index)].some((item) => Boolean(item) && (item!.campaignId !== undefined || Boolean(item!.journalRefs)))
+}
+
+/**
+ * Isola as campanhas no que vai ao modelo (DND-144): mensagem de outra campanha vira um aviso neutro, sem texto, arquivos,
+ * resultados de ferramenta nem fontes a herdar. Na tela a conversa continua inteira. Perguntas antigas não guardavam a
+ * campanha: valem pela resposta que receberam.
+ */
+export function omitOtherCampaigns<M extends StoredOrigin & { modelMessages: string }>(stored: readonly M[], campaignId: string | null): M[] {
+    return stored.map((item, index) =>
+        messageFromOtherCampaign(stored, index, campaignId) ? { ...item, modelMessages: JSON.stringify([{ role: item.role, content: OTHER_CAMPAIGN_TEXT }]), journalRefs: null } : item,
+    )
+}
+
 export interface SelectedHistory {
     messages: unknown[]
     /** Mensagens antigas que ficaram de fora (o resumo da sessão entra no lugar delas). */

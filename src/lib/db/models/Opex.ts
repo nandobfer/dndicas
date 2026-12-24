@@ -48,6 +48,8 @@ export interface IOpexSession {
     campaignId?: string | null
     /** Diário da campanha (DND-102): fontes de que o título automático e o resumo dependem (revalidadas a cada leitura). */
     journalRefs?: IOpexJournalRefs | null
+    /** Campanhas das conversas que formaram o título automático e o resumo: fora delas, os dois não vão ao modelo (DND-144). */
+    summaryCampaigns?: string[]
     lastMessageAt: Date
     createdAt: Date
     updatedAt: Date
@@ -86,7 +88,10 @@ export interface IOpexMessage {
      * do histórico e do resumo enviados ao modelo. Se o leitor perde uma delas, a mensagem é redigida (tela e histórico).
      */
     journalRefs?: IOpexJournalRefs | null
-    /** Campanha a que pertencem os links do diário citados na resposta. */
+    /**
+     * Campanha em que a pessoa estava quando a mensagem nasceu (DND-144); `null` = fora de campanha. Resolve os links do diário
+     * citados e, com outra campanha aberta (ou nenhuma), deixa a mensagem fora do que o modelo recebe.
+     */
     campaignId?: string | null
     createdAt: Date
 }
@@ -100,6 +105,8 @@ export interface IOpexFile {
     sessionId: Types.ObjectId
     /** Mensagem que usou o arquivo; `null` enquanto pendente. */
     messageId: Types.ObjectId | null
+    /** Campanha aberta quando o arquivo foi anexado (DND-144); `null` = fora de campanha, ausente = anexo antigo, sem origem registrada. */
+    campaignId?: string | null
     pending: boolean
     /** Envio confirmado no storage (objeto promovido para `key`). */
     ready: boolean
@@ -116,6 +123,9 @@ export interface IOpexPendingAction {
     messageId: Types.ObjectId | null
     toolCallId: string
     toolName: string
+    /** Campanha aberta no pedido e o vínculo da pessoa nela (DND-144): ação de campanha só executa com os dois iguais. */
+    campaignId?: string | null
+    memberId?: string | null
     /** Entrada cifrada (`secretBox`): pode conter segredos; apagada depois da decisão. */
     input: unknown
     summary: string
@@ -143,6 +153,7 @@ const OpexSessionSchema = new Schema<IOpexSession>(
         expiresAt: { type: Date, default: null },
         campaignId: { type: String, default: null },
         journalRefs: { type: Schema.Types.Mixed, default: undefined },
+        summaryCampaigns: { type: [String], default: undefined },
         lastMessageAt: { type: Date, default: () => new Date() },
     },
     { collection: "opex_sessions", versionKey: false, timestamps: true },
@@ -182,6 +193,8 @@ const OpexPendingActionSchema = new Schema<IOpexPendingAction>(
         messageId: { type: Schema.Types.ObjectId, default: null },
         toolCallId: { type: String, required: true },
         toolName: { type: String, required: true },
+        campaignId: { type: String, default: null },
+        memberId: { type: String, default: null },
         input: { type: Schema.Types.Mixed, default: null },
         summary: { type: String, required: true },
         status: { type: String, enum: ["pending", "confirmed", "cancelled", "failed", "expired"], default: "pending" },
@@ -197,6 +210,7 @@ const OpexFileSchema = new Schema<IOpexFile>(
     {
         sessionId: { type: Schema.Types.ObjectId, required: true, index: true },
         messageId: { type: Schema.Types.ObjectId, default: null },
+        campaignId: { type: String },
         pending: { type: Boolean, default: true },
         ready: { type: Boolean, default: false },
         name: { type: String, required: true },

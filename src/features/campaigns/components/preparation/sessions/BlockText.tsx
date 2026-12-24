@@ -17,12 +17,24 @@ import { JournalMentionBadge } from "../../journal/entity/JournalMentionBadge"
 import { JournalBody } from "../../journal/JournalBody"
 import { OriginBadge, ProposalText, Segments } from "../structure/ProposalText"
 
-export type Known = Pick<SessionPrepDto, "campaignId" | "entries" | "catalog" | "images" | "catalogImages"> & { scenes: readonly { id: string; title: string }[] }
+export type Known = Pick<SessionPrepDto, "campaignId" | "entries" | "catalog" | "images" | "catalogImages"> & {
+    scenes: readonly { id: string; title: string }[]
+    /** Registros que ainda não existem no diário: nascem junto com este texto. */
+    fresh?: readonly { id: string; title: string }[]
+}
 
 const tag = "rounded-full border border-white/15 px-2 py-0.5 text-[11px] text-white/60"
 
 /** De quem ou do que se fala, dizendo se é alguém desta campanha ou uma definição do catálogo. */
 export function RefBadge({ name, value, known }: { name: string; value: PrepRef | null; known: Known }) {
+    const fresh = value?.type === "entry" && known.fresh?.find((row) => row.id === value.id)
+    if (fresh)
+        return (
+            <span className="inline-flex max-w-full flex-wrap items-center gap-1 text-sm">
+                <span className="break-words font-medium text-white">{fresh.title}</span>
+                <span className={cn(tag, "border-dashed")}>Neste improviso</span>
+            </span>
+        )
     if (isMissing(value, known)) return <MentionChip label={name || "Registro removido"} type="Removido" muted />
     if (value?.type === "entry") {
         const entry = known.entries.find((row) => row.id === value.id)!

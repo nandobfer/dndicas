@@ -14,7 +14,7 @@ import { recordFight } from "../combat-facts"
 import { refreshCombat } from "../combat-refresh"
 import { ownerTransaction } from "../journal/entries"
 import type { Master } from "../materials/access"
-import { isMine, loadEncounter, readEncounterScript } from "./load"
+import { isMine, loadEncounter, readEncounterScript, type Script } from "./load"
 import { auditEncounter, notifyEncounters } from "./realtime"
 
 export const encounterConflict = () => new DomainError(409, "O encontro mudou em outra janela. Confira como ele está agora e tente de novo.", "REVISION_CONFLICT")
@@ -25,25 +25,29 @@ export async function saveEncounter(doc: EncounterDoc, session: ClientSession) {
     await encounters().updateOne({ _id, campaignId: doc.campaignId }, { $set: { ...fields, revision: doc.revision + 1, updatedAt: Date.now() } }, { upsert: true, session })
 }
 
+/** Uma mudança no plano, na transação de quem chama. `script`: lido antes dela, porque a leitura confere o elenco. */
+export async function editEncounterIn(master: Master, script: Script, sessionId: string, blockId: string, revision: number, command: EncounterCommand, session: ClientSession) {
+    const { campaignId } = master
+    const { doc, units, heroes, scene, fight } = await loadEncounter(master, sessionId, blockId, script, session)
+    if (doc.revision !== revision) throw encounterConflict()
+    if (command.type === "scene") {
+        if (doc.started && !doc.outcome && isMine(doc, fight)) throw new DomainError(409, "O encontro está em jogo. Encerre antes de trocar a cena.", "ENCOUNTER_RUNNING")
+        if (command.sceneId && !(await Scenes.exists({ campaignId, _id: command.sceneId }).session(session))) throw new DomainError(400, "Esta cena não existe mais.", "INVALID_REFERENCE")
+    }
+    try {
+        const plan = editPlan(doc, command, { names: new Map(units.map((unit) => [unit.key, unit.name])), heroes: new Set(heroes.map((hero) => hero.characterId)), mapKey: scene?.mapKey ?? null })
+        await saveEncounter({ ...doc, ...plan }, session)
+        await holdPlan(campaignId, session)
+    } catch (error) {
+        if (error instanceof PlanError) throw new DomainError(400, error.message, "INVALID_PLAN")
+        throw error
+    }
+}
+
 /** Uma mudança no plano. Não toca na mesa: só iniciar, chamar reforço e revelar fazem isso. */
 export async function editEncounter(master: Master, sessionId: string, blockId: string, revision: number, command: EncounterCommand, playId: string | null = null) {
     const script = await readEncounterScript(master, sessionId, blockId, playId)
-    await ownerTransaction(master.campaignId, master.userId, async ({ campaignId }, session) => {
-        const { doc, units, heroes, scene, fight } = await loadEncounter(master, sessionId, blockId, script, session)
-        if (doc.revision !== revision) throw encounterConflict()
-        if (command.type === "scene") {
-            if (doc.started && !doc.outcome && isMine(doc, fight)) throw new DomainError(409, "O encontro está em jogo. Encerre antes de trocar a cena.", "ENCOUNTER_RUNNING")
-            if (command.sceneId && !(await Scenes.exists({ campaignId, _id: command.sceneId }).session(session))) throw new DomainError(400, "Esta cena não existe mais.", "INVALID_REFERENCE")
-        }
-        try {
-            const plan = editPlan(doc, command, { names: new Map(units.map((unit) => [unit.key, unit.name])), heroes: new Set(heroes.map((hero) => hero.characterId)), mapKey: scene?.mapKey ?? null })
-            await saveEncounter({ ...doc, ...plan }, session)
-            await holdPlan(campaignId, session)
-        } catch (error) {
-            if (error instanceof PlanError) throw new DomainError(400, error.message, "INVALID_PLAN")
-            throw error
-        }
-    })
+    await ownerTransaction(master.campaignId, master.userId, (_viewer, session) => editEncounterIn(master, script, sessionId, blockId, revision, command, session))
     await auditEncounter(master.userId, blockId, { action: "editar", campo: command.type })
     await notifyEncounters(master.campaignId, master.userId)
     await requestDistribution(master.campaignId, master.userId, sessionId)
