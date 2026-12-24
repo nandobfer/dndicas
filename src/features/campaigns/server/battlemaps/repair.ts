@@ -1,5 +1,5 @@
 import { isDeepStrictEqual as same } from "node:util"
-import { isFree } from "../../battlemaps/plan-v2"
+import { isFree, tidy } from "../../battlemaps/plan-v2"
 import { ACCESS_KINDS, describeProblem, PlanError, ruleOf, type Problem } from "../../battlemaps/problems"
 import type { Draft } from "../../battlemaps/schema"
 import { STAGE_TIMEOUT } from "../../battlemaps/stages"
@@ -119,9 +119,11 @@ const MAX_CHECKS = 6
 /**
  * Aplica a correção sobre a planta reprovada: o que não foi apontado volta a ser o da candidata. Um elemento só deixa de ser protegido
  * quando a própria validação o reprova. Se a planta só vale trocando partes alheias ao erro, a correção é recusada. Uma lista ausente
- * nunca vira lista vazia: a leitura precisa ver a falta, ou duas respostas sem planta passariam por um lugar vazio.
+ * nunca vira lista vazia: a leitura precisa ver a falta, ou duas respostas sem planta passariam por um lugar vazio. As duas plantas são
+ * comparadas com a normalização da leitura: `" MOUTH "` é uma boca, e `"5,8"` é uma posição.
  */
-export async function amend<T>(candidate: unknown, answer: unknown, problems: readonly Problem[], check: (plan: unknown) => T): Promise<T> {
+export async function amend<T>(received: unknown, corrected: unknown, problems: readonly Problem[], check: (plan: unknown) => T): Promise<T> {
+    const [candidate, answer] = [tidy(received), tidy(corrected)]
     if (!isItem(candidate) || !isItem(answer)) return check(answer)
     const rows = (source: Item, list: List) => (Array.isArray(source[list]) ? (source[list] as unknown[]) : [])
     /** Elementos liberados, por índice na candidata, e listas liberadas por inteiro. */

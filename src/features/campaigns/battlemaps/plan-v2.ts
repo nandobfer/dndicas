@@ -52,7 +52,7 @@ const NUMBERS = new Set(["x", "y", "w", "h", "rx", "ry", "width", "range"]),
     FLAGS = new Set(["curve", "natural", "blocks"])
 const NUMERIC = /^\s*-?\d+(?:[.,]\d+)?\s*$/
 /** Só variações de escrita com um único sentido possível: número e sim/não em texto, maiúsculas e campo nulo. */
-function tidy(value: unknown): unknown {
+export function tidy(value: unknown): unknown {
     if (Array.isArray(value)) return value.map(tidy)
     if (!value || typeof value !== "object") return value
     return Object.fromEntries(

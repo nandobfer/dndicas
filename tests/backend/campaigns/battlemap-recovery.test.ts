@@ -295,6 +295,7 @@ describe("a correção não troca o que estava certo", () => {
             at = (x: number, y: number) => ({ ...cave, accesses: [cave.accesses[0]!, { ...cave.accesses[1]!, x, y }] })
         it.each([
             ["fora do mapa", at(-0.6, 6)],
+            ["fora do mapa, com tipo e números em outra escrita", { ...cave, accesses: [cave.accesses[0]!, { kind: " MOUTH ", x: "-0,6", y: "6", width: "2" }] }],
             ["longe de qualquer parede", at(4, 6)],
             ["com um tipo que não existe, além do limite de erros listados", { ...cave, accesses: [cave.accesses[0]!, { kind: "portal", x: 0, y: 6, width: 2 }], solids: [1, 2, 3, 4, 5] }],
         ])("%s: a correção vale", async (_name, first) => {
@@ -311,6 +312,14 @@ describe("a correção não troca o que estava certo", () => {
             replies({ ...at(-0.6, 6), barriers: "nenhuma" }, { ...cave, accesses, barriers: [] })
             const d = await generate(await start(), "plan", { repair: true })
             expect(d.failure).toMatchObject({ stage: "plan", code: "invalid", repaired: true })
+        })
+        it.each(["mouth", " MOUTH "])("a boca escrita como '%s' não vira a escada que a resposta pôs no lugar dela", async (kind) => {
+            const answer = { ...cave, accesses: [cave.accesses[0]!, { kind: "stairs", x: 3, y: 6 }], barriers: [] }
+            replies({ ...cave, accesses: [cave.accesses[0]!, { kind, x: -0.6, y: 6, width: 2 }], barriers: "nenhuma" }, answer)
+            const d = await generate(await start(), "plan", { repair: true })
+            expect(d.failure).toMatchObject({ stage: "plan", code: "invalid", repaired: true })
+            replies(answer)
+            expect((await generate(d, "plan")).failure).toBeUndefined()
         })
         it("se é o piso corrigido que tira a parede dele, continua protegido", async () => {
             const [b, c] = [{ shape: "rect", name: "B", x: 6, y: 7.3, w: 5, h: 5 }, { shape: "rect", name: "C", x: 6, y: 2, w: 5, h: 5.3 }],
@@ -330,6 +339,11 @@ describe("a correção não troca o que estava certo", () => {
             seen: unknown[] = []
         await amend(row, { floors: [], accesses: [{ kind: "door", x: 3.2, y: 2 }] }, [{ phase: "geometry", path: "accesses", reason: "narrow" }], (plan) => seen.push((plan as typeof row).accesses))
         expect(seen).toEqual([[{ kind: "secret", x: 2, y: 2 }, { kind: "door", x: 3.2, y: 2 }]])
+    })
+    it("posições em texto não fazem duas portas distantes parecerem a mesma", async () => {
+        const seen: unknown[] = []
+        await amend({ floors: [], accesses: [{ kind: "secret", x: "6", y: "5,8" }] }, { floors: [], accesses: [{ kind: "SECRET", x: "6", y: "14" }] }, [{ phase: "geometry", path: "accesses", reason: "narrow" }], (plan) => seen.push((plan as { accesses: unknown }).accesses))
+        expect(seen).toEqual([[{ kind: "secret", x: 6, y: 5.8 }, { kind: "secret", x: 6, y: 14 }]])
     })
     it("duas respostas sem as listas da planta falham e guardam a última planta válida", async () => {
         replies({ solids: [{ shape: "ellipse", name: "Rochedo", kind: "rock", x: 5, y: 5, rx: 2, ry: 2 }], features: [], paths: [{ name: "Trilha", width: 2, points: P([0, 10], [15, 10]) }] })
