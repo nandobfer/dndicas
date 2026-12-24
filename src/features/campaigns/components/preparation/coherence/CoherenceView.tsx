@@ -61,7 +61,7 @@ function Findings({ data, editable, navigation }: { data: CoherenceDto; editable
     /** Como estava ao abrir. Fica aqui, e não no cartão: o que o mestre escreveu não se perde se o ponto sair da lista. */
     const [forwarding, forward] = useState<FindingDto | null>(null)
     const latest = forwarding && data.findings.find((row) => row.key === forwarding.key && !row.byHand)
-    const { checked, run } = data
+    const { checked, solved, run } = data
     const open = data.findings.filter((row) => !row.ignored)
     const ignored = data.findings.filter((row) => row.ignored)
     const groups = groupFindings(open.filter((row) => matches(filter, row)))
@@ -98,15 +98,24 @@ function Findings({ data, editable, navigation }: { data: CoherenceDto; editable
                     </div>
                 )}
             </section>
-            {checked && checked.solved.length > 0 && (
+            {solved.length > 0 && (
                 <section aria-label="Resolvido desde a verificação anterior" className="space-y-1 rounded-xl border border-emerald-400/25 bg-emerald-500/10 px-3 py-2 text-sm text-emerald-50">
                     <p className="flex items-center gap-2 font-semibold">
                         <CircleCheck className="size-4 shrink-0" aria-hidden /> Resolvido desde a verificação anterior
                     </p>
-                    <ul className="space-y-0.5 pl-6">
-                        {checked.solved.map((title, i) => (
-                            <li key={i} className="break-words">
-                                {title}
+                    <ul className="space-y-1 pl-6">
+                        {solved.map(({ key, title, confirmed }) => (
+                            <li key={key} className="flex flex-wrap items-center gap-x-2">
+                                <span className="min-w-0 break-words">{title}</span>
+                                {confirmed ? (
+                                    <span className="text-xs text-emerald-50/70">Conferido</span>
+                                ) : (
+                                    editable && (
+                                        <Button size="sm" variant="ghost" disabled={actions.pending} aria-label={`Verificar de novo: ${title}`} onClick={() => void actions.run({ method: "post", path: "check", body: { key } })}>
+                                            Verificar de novo
+                                        </Button>
+                                    )
+                                )}
                             </li>
                         ))}
                     </ul>

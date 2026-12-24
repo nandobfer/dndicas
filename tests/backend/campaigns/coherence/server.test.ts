@@ -174,8 +174,10 @@ describe("achados", () => {
         await kill("alive")
         const dto = await load()
         expect(find(dto, "clue")).toBeUndefined()
-        const { checked } = await post("check")
-        expect(checked!.solved).toContain("“O selo” não tem como ser descoberta")
+        const own = { key: `clue:${P("O selo")}`, title: "“O selo” não tem como ser descoberta" }
+        expect(dto.solved).toContainEqual({ ...own, confirmed: false })
+        const { solved } = await post("check")
+        expect(solved).toContainEqual({ ...own, confirmed: true })
     })
 
     it("verificar um ponto refaz só o marco dele e do que tem a mesma causa", async () => {
@@ -195,10 +197,10 @@ describe("achados", () => {
         await kill("alive")
         await tobias("alive")
         const own = "“O selo” não tem como ser descoberta"
-        const { solved } = (await post("check", { key })).checked!
-        expect(solved).toContain(own)
-        expect(solved).not.toContain(seller(full).title)
-        expect((await post("check")).checked!.solved).toContain(seller(full).title)
+        const { solved } = await post("check", { key })
+        const of = (rows: CoherenceDto["solved"], title: string) => rows.find((row) => row.title === title)?.confirmed
+        expect([of(solved, own), of(solved, seller(full).title)]).toEqual([true, false])
+        expect(of((await post("check")).solved, seller(full).title)).toBe(true)
         expect((await post("check", { key: "clue:x" }, 409)).code).toBe("FINDING_GONE")
     })
 })
@@ -424,6 +426,30 @@ describe("encaminhar para os ajustes", () => {
         expect(target(await reconcile(), P("O selo"))).toBeDefined()
     })
 
+    it.each([true, false])("depois de corrigido, o ponto ainda pode ser conferido sem mexer no marco dos outros (verificado antes: %s)", async (checkedBefore) => {
+        const seller = (dto: CoherenceDto) => dto.findings.find((row) => row.targets.includes(P("Vendedor")))!
+        await post("check")
+        await kill()
+        await editEntry(ids.tobias, (await JournalEntries.findById(ids.tobias).lean())!.revision, { title: "Tobias", body: "", status: "dead" })
+        if (checkedBefore) await post("check")
+        const { checked } = await load()
+        const { key } = find(await send(), "clue")
+        const [mark] = await coherenceChecks().find({}).toArray()
+        // O que os ajustes gravariam: a pista passa a depender de um lugar, e não de quem morreu.
+        await sessionBlocks().updateOne({ _id: P("O selo") }, { $set: { "content.ways": [{ id: P("forma"), text: "Uma carta no balcão.", source: null, sceneId: null }] } as never })
+        const back = await load()
+        expect(find(back, "clue")).toBeUndefined()
+        expect(back.solved.find((row) => row.key === key)).toMatchObject({ confirmed: false })
+
+        const after = await post("check", { key })
+        expect(after.solved.find((row) => row.key === key)).toMatchObject({ confirmed: true })
+        expect(after.checked).toEqual(checked)
+        expect(seller(after)).toMatchObject({ checkedAt: seller(back).checkedAt, fresh: seller(back).fresh })
+        const about = (rows: { targets: string[] }[] | null) => rows?.filter((row) => row.targets.includes(P("Vendedor")))
+        const [next] = await coherenceChecks().find({}).toArray()
+        expect(about(next!.findings)).toEqual(about(mark!.findings))
+    })
+
     it("a IA só liga a quem está na lista: um código inventado não vira ligação", async () => {
         await kill()
         await send()
@@ -431,6 +457,27 @@ describe("encaminhar para os ajustes", () => {
         await propose()
         expect(target(await reconcile(), P("O selo")).item?.action).not.toBe("adapt")
         expect(proposer.generate.mock.calls.at(-1)![0].prompt).toMatch(/<ligacoes>[^<]*\| Tobias/)
+    })
+
+    it("texto bom com ligação inválida não vira meia troca: o item fica sem proposta", async () => {
+        await kill()
+        await send()
+        proposer.answer = (item, prompt) => {
+            const row = tellTobias(item, prompt)
+            return { ...row, fields: row.fields.map((field) => (/^E\d+$/.test(field.text) ? { ...field, text: "E99" } : field)) }
+        }
+        await propose()
+        const { item } = target(await reconcile(), P("O selo"))
+        expect(item?.action).not.toBe("adapt")
+        expect(JSON.stringify(item ?? null)).not.toContain("Tobias conta")
+    })
+
+    it("a ligação devolvida como estava não atrapalha a mudança do texto", async () => {
+        await kill()
+        await send()
+        proposer.answer = (item) => ({ item: item.item, action: "adapt", why: "Outro lugar.", causes: item.causes.map((row) => row.code), fields: item.fields.map(({ field, label, text }) => ({ field, text: label.startsWith("Fonte") ? text : text.replace("Mira conta", "Mira escreve") })) })
+        await propose()
+        expect(target(await reconcile(), P("O selo")).item).toMatchObject({ action: "adapt" })
     })
 
     it("a evidência que muda entre a proposta e a aplicação segura o ajuste", async () => {
@@ -490,5 +537,19 @@ describe("encaminhar para os ajustes", () => {
         expect((await area()).current!.result!.impacts.find((row) => row.id === impact.id)?.stamp).toBe(impact.stamp)
         expect((await post("forward", body, 409)).code).toBe("TARGET_HELD")
         expect(await reconcileRequests().countDocuments({})).toBe(0)
+    })
+
+    it("a evidência do impacto que muda sem mudar título, id nem resumo também segura o pedido antigo", async () => {
+        const read = async () => (await area()).current!.result!.impacts.find((row) => row.targets.includes(P("O selo")))!
+        const { revision } = await suppose()
+        const impact = await read()
+        await sessionBlocks().updateOne({ _id: P("O selo") }, { $set: { "content.ways.0.text": "Mira conta no cais." } as never })
+        const now = await read()
+        expect({ ...now, stamp: "" }).toEqual({ ...impact, stamp: "" })
+        const body = (stamp: string) => ({ id: randomUUID(), from: { type: "impact", id: impact.id, stamp, revision }, targets: [P("O selo")], text: "Dê outra fonte para esta pista." })
+        expect((await post("forward", body(impact.stamp), 409)).code).toBe("FINDING_GONE")
+        expect(await reconcileRequests().countDocuments({})).toBe(0)
+        await post("forward", body(now.stamp))
+        expect(await reconcileRequests().countDocuments({})).toBe(1)
     })
 })

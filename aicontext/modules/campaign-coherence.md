@@ -27,8 +27,9 @@ do diário, das entregas, do tempo ou do atlas é corrigido no editor de cada um
   `intentional` e `doubtful` também não são contradição.
 - O Atlas não tem escala. Viagem sem duração registrada em Arcos e tempo é `missing`, e nunca uma estimativa pelo mapa.
 - `root` é a causa: `groupFindings` junta os pontos que ela provoca. Um NPC morto em cinco cenas é um grupo, e não cinco problemas soltos.
-- Uma forma de descobrir cuja fonte morreu ou sumiu ainda vale se o texto **dela** já conta com isso (`reachIn`: o fantasma, o corpo, o resgate) ou se a IA leu
-  nela um trecho que explica (`justifies`). Falar da morte de alguém não basta, e explicar uma forma não conserta outra.
+- Uma forma de descobrir cuja fonte morreu ou sumiu ainda vale se o texto **dela** já conta com isso (`reachIn`, em `reach.ts`) ou se a IA leu nela um trecho
+  que explica (`justifies`). O texto precisa ligar o meio à **própria** fonte ("o fantasma de Mira conta"): o fantasma de outro, uma negativa ("não revela nada")
+  ou falar da morte dela não bastam. Na dúvida, a forma continua fechada. Explicar uma forma não conserta outra.
 - A viagem é medida entre cenas que podem acontecer no mesmo caminho (`areExclusive`), a partir da última em comum.
 - `byHand`: os Ajustes não têm como resolver (falta uma forma de descobrir, uma exigência do plano, um caminho para a missão). A tela abre o lugar da correção
   e não oferece encaminhar; o servidor também recusa.
@@ -47,6 +48,7 @@ grafo das [divergências](campaign-divergences.md), pelos vínculos do diário, 
 - `suggestion` fala com o mestre e pode mandar corrigir o diário ou ignorar. `adjust` é só a parte que muda o plano ou o roteiro, sem o motivo: é o que a
   simulação sugere e o que vem escrito ao encaminhar. Toda regra cuja sugestão vai além do plano preenche os dois.
 - O texto é condicional ("seria pulada"): `WOULD` converte o que as regras dizem. Frase nova numa regra pede a conversão ali.
+- `stamp` do impacto inclui a versão do achado, a das evidências e o texto inteiro dos itens citados: a evidência pode mudar sem que título, ids ou resumo mudem.
 - **A hipótese nunca vira fato.** Ela fica só em `campaign_simulations`, uma por campanha, que nenhuma outra parte da preparação e nenhum outro pedido de IA lê.
   Sair a apaga. Ao encaminhar, segue só o texto que o mestre confirmou, sem a hipótese nem o motivo.
 
@@ -54,8 +56,11 @@ grafo das [divergências](campaign-divergences.md), pelos vínculos do diário, 
 
 - `loadCoherence` lê tudo de uma vez e **não grava nada**. Nunca use `readCast` nem `readEncounterScript` aqui: eles sincronizam o elenco e gravam ao ler.
 - "Verificar" só marca o ponto de comparação (`checks`): o que surgiu ganha "Novo", e o que se resolveu é listado. A lista em si está sempre atual.
-  `POST check` com `{ key }` refaz só o marco daquele achado e dos que têm a mesma causa ou os mesmos itens; o resto continua comparado com a verificação
-  de antes. As regras rodam inteiras mesmo assim: elas cruzam a campanha toda e não têm custo. `checkedAt` diz quando cada achado foi conferido.
+  `POST check` com `{ key }` refaz só o marco daquele achado e dos que têm a mesma causa ou os mesmos itens (`inScope`); o resto continua comparado com a
+  verificação de antes. Só rodam as regras que alcançam esse recorte (`findingsAbout`), e um teste exige que o resultado seja o da verificação inteira: regra nova
+  com outro prefixo de `key` ou `root` entra em `KEY_KINDS` e `ROOT_KINDS`. `checkedAt` diz quando cada achado foi conferido.
+- `solved` lista o que o mestre já viu, ou encaminhou, e não aparece mais. Cada linha leva a `key` e continua com "Verificar de novo" até ele conferir
+  (`confirmed`): corrigir um ponto não obriga a refazer o marco dos outros.
 - `forward.ts` refaz o achado ou o impacto antes de criar o pedido. Os dois levam o `stamp` do que a tela mostrava **quando o formulário abriu**: se mudou, 409
   (`FINDING_GONE`); se o item ficou travado, em jogo ou protegido, 409 (`TARGET_HELD`). O texto do mestre fica na tela.
 - `DELETE simulation` leva em `If-Match` a revisão mostrada e só apaga essa hipótese. O painel fecha depois da resposta; se outra janela trocou a hipótese, ele
@@ -98,6 +103,8 @@ consulta. `campaigns.coherence.changed` vai só ao mestre, com `{ campaignId }`.
 - Os atalhos vêm prontos do servidor (`places`, por `placeKey`). Os que apontam para um trecho dentro de uma tela levam `?marca=` (`markOf`): o roteiro, o
   relógio, a data, o tempo, a rota ou o que se sabe. A tela de destino põe `data-mark` e a classe `MARKED` no elemento, e `useMarkedPlace` espera ele carregar,
   rola até ele, foca e destaca.
+- O atalho para um item do plano fecha o que ocupa a mesma tela (revisão de capítulo, ajustes, comparação, divergência e versão antiga). "Ver nos ajustes" fecha a
+  revisão de capítulo.
 
 ## Testes
 

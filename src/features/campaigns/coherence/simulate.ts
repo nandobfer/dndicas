@@ -7,6 +7,8 @@ import { isBroken } from "../divergence/graph"
 import type { Affected } from "../divergence/types"
 import { JOURNAL_ENTRY_KIND_LABELS } from "../journal/constants"
 import { relationKey, relationText, UNTYPED_RELATION } from "../journal/relations"
+import { readFields } from "../reconcile/patch"
+import { basisStamp } from "./basis"
 import { findingsIn } from "./check"
 import { COHERENCE_LIMITS as L, IMPACT_GROUPS } from "./constants"
 import { contextOf, isBeing, isGone, statusRoot, whereOf, type Context } from "./context"
@@ -41,7 +43,7 @@ const WOULD: readonly (readonly [RegExp, string])[] = [
 const would = (text: string) => WOULD.reduce((value, [from, to]) => value.replace(from, to), text)
 
 /** Um impacto antes de ganhar a versão. */
-type Draft = Omit<Impact, "stamp">
+type Draft = Omit<Impact, "stamp"> & { /** A versão do achado de que ele vem. */ version?: string }
 
 const subjectOf = (row: Hypothesis): string | null => ("entryId" in row ? row.entryId : null)
 const clean = (places: readonly Place[]): Place[] => places.map(({ kind, id }) => ({ kind, id }))
@@ -68,6 +70,7 @@ function fromFinding(finding: Finding, context: Context, title: string, about: s
         basis: clean(finding.evidence),
         suggestion: finding.adjust ?? finding.suggestion,
         targets: finding.targets,
+        version: finding.stamp,
         ...(finding.byHand ? { byHand: true as const } : {}),
     }
 }
@@ -197,6 +200,19 @@ function throughArcs(context: Context, impacts: readonly Draft[], title: string)
     })
 }
 
+/**
+ * A versão do impacto: o que a tela mostra e o que o sustenta, com o texto inteiro dos itens citados. A evidência pode mudar sem que o resumo
+ * mude, e um ajuste escrito sobre a de antes não vale para a nova.
+ */
+function sealed(base: CoherenceBase, { version, ...row }: Draft): Impact {
+    const places = [...(row.place ? [row.place] : []), ...row.basis, ...row.targets.map((id): Place => ({ kind: "target", id }))]
+    const texts = [...new Set(places.map((place) => place.id))].sort().flatMap((id) => {
+        const target = base.targets.get(id)
+        return target ? [[id, readFields(target.subject)]] : []
+    })
+    return { ...row, stamp: stampOf(row, version, basisStamp(base, places), texts) }
+}
+
 export function simulate(base: CoherenceBase, hypothesis: Hypothesis): SimulationResult {
     const title = hypothesisTitle(base, hypothesis)
     const next = applyHypothesis(base, hypothesis)
@@ -236,7 +252,7 @@ export function simulate(base: CoherenceBase, hypothesis: Hypothesis): Simulatio
 
     const sorted = [...impacts.values()].sort((a, b) => IMPACT_GROUPS.indexOf(a.group) - IMPACT_GROUPS.indexOf(b.group))
     const keys = new Set(found.map((row) => row.key))
-    return { title, impacts: sorted.slice(0, L.impacts).map((row) => ({ ...row, stamp: stampOf(row) })), solved: [...known.values()].flatMap((row) => (keys.has(row.key) ? [] : [row.title])), left: Math.max(0, sorted.length - L.impacts) }
+    return { title, impacts: sorted.slice(0, L.impacts).map((row) => sealed(base, row)), solved: [...known.values()].flatMap((row) => (keys.has(row.key) ? [] : [row.title])), left: Math.max(0, sorted.length - L.impacts) }
 }
 /** "daqui a 3 dias, em 4 de Hammer". */
 export const futureText = ({ story, calendar }: Pick<CoherenceBase, "story" | "calendar">, hours: number) => `${durationText(hours)} depois: ${storyDate(calendar, elapsed(story.spans) + hours)}`

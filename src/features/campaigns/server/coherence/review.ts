@@ -1,7 +1,9 @@
 import { DomainError } from "@/lib/api/route"
-import { findingsIn } from "../../coherence/check"
+import { findingOf, findingsAbout, findingsIn, inScope } from "../../coherence/check"
 import type { CheckInput, DecisionInput } from "../../coherence/schema"
-import { coherenceChecks, coherenceDecisions, type CheckedFinding, type CoherenceCheckDoc } from "../../models/coherence"
+import type { Finding } from "../../coherence/types"
+import { coherenceChecks, coherenceDecisions, type CheckedFinding } from "../../models/coherence"
+import { reconcileRequests } from "../../models/reconcile"
 import { ownerTransaction } from "../journal/entries"
 import type { Master } from "../materials/access"
 import { coherenceConflict } from "./queue"
@@ -12,25 +14,45 @@ import { loadCoherence } from "./source"
 export const findingGone = () => new DomainError(409, "Este achado mudou ou já foi resolvido. Confira como está agora.", "FINDING_GONE")
 
 /**
- * Guarda o que há agora, para dizer depois o que surgiu e o que se resolveu. Com `key`, só o marco desse achado e dos que têm a mesma causa ou
- * os mesmos itens é refeito: o resto continua comparado com a verificação de antes.
+ * Guarda o que há agora, para dizer depois o que surgiu e o que se resolveu. Com `key`, só rodam as regras que alcançam esse achado e só o marco
+ * dele, dos que têm a mesma causa e dos mesmos itens é refeito: o resto continua comparado com a verificação de antes. Vale também para o que já
+ * foi corrigido.
  */
 export async function check(master: Master, { key }: CheckInput) {
     const { campaignId, userId } = master
     const at = Date.now()
-    const live = findingsIn((await loadCoherence(campaignId)).context).map(({ key, title, root, targets }): CheckedFinding => ({ key, title, root, targets, at }))
+    const { context } = await loadCoherence(campaignId)
+    const marks = (rows: readonly Finding[]) => rows.map(({ key, title, root, targets }): CheckedFinding => ({ key, title, root, targets, at }))
+    let found = 0
     await ownerTransaction(campaignId, userId, async (_viewer, session) => {
         const last = await coherenceChecks().findOne({ _id: campaignId }, { session })
-        const save = (doc: Omit<CoherenceCheckDoc, "_id">) => coherenceChecks().replaceOne({ _id: campaignId }, doc, { upsert: true, session })
+        const save = async (findings: CheckedFinding[], before: CheckedFinding[] | null, whole = at) => void (await coherenceChecks().replaceOne({ _id: campaignId }, { at: whole, findings, before }, { upsert: true, session }))
+        const all = () => {
+            const rows = marks(findingsIn(context))
+            found = rows.length
+            return rows
+        }
+        if (!key) return save(all(), last?.findings ?? null)
+        const now = findingOf(context, key)
+        const same = (row: CheckedFinding) => row.key === key
+        const [sent] = await reconcileRequests().find({ campaignId, finding: key }, { session }).sort({ at: -1 }).limit(1).toArray()
+        // Como está agora, como estava na verificação e como foi encaminhado: a causa pode ter mudado no meio.
+        const known = [...(now ? marks([now]) : []), ...(last?.findings.filter(same) ?? []), ...(last?.before?.filter(same) ?? []), ...(sent ? [{ key, title: sent.title, root: key, targets: sent.targets, at: sent.at }] : [])]
+        if (!known.length) throw findingGone()
+        // Corrigido antes de entrar numa verificação: passa a constar entre os resolvidos.
+        const solved = now || last?.findings.some(same) ? [] : [known[0]!]
         // Sem um marco anterior não há o que preservar.
-        if (!key || !last) return void (await save({ at, findings: live, before: last?.findings ?? null }))
-        const about = live.find((row) => row.key === key) ?? last.findings.find((row) => row.key === key)
-        if (!about) throw findingGone()
-        const inside = (row: CheckedFinding) => row.key === key || row.root === about.root || row.targets.some((id) => about.targets.includes(id))
+        if (!last) {
+            const rows = all()
+            return save(rows, solved.length ? [...rows, ...solved] : null)
+        }
+        const inside = (row: CheckedFinding) => inScope(known, row)
         const outside = (rows: readonly CheckedFinding[]) => rows.filter((row) => !inside(row))
-        await save({ at: last.at, findings: [...outside(last.findings), ...live.filter(inside)], before: [...outside(last.before ?? live), ...last.findings.filter(inside)] })
+        const live = marks(findingsAbout(context, known))
+        found = live.length
+        await save([...outside(last.findings), ...live], [...outside(last.before ?? last.findings), ...last.findings.filter(inside), ...solved], last.at)
     })
-    await auditCoherence(userId, campaignId, { action: "verificar", achados: live.length, ...(key ? { achado: key } : {}) })
+    await auditCoherence(userId, campaignId, { action: "verificar", achados: found, ...(key ? { achado: key } : {}) })
     await notifyCoherence(campaignId, userId)
 }
 

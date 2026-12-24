@@ -89,6 +89,13 @@ function Timeline({ campaign, navigation, data, plan, active }: { campaign: Camp
     const { location, go } = navigation
     const { run, keep, saving, query } = plan
     const [viewing, setViewing] = useState<number | null>(null)
+    /** Onde estava ao sair desta aba. Quem volta por um atalho para outro item ou capítulo quer vê-lo no plano de hoje, e não na versão antiga. */
+    const [left, setLeft] = useState<{ item: string | null; prep: string | null } | null>(null)
+    if (!active && !left) setLeft({ item: location.item, prep: location.prep })
+    if (active && left) {
+        setLeft(null)
+        if (location.item !== left.item || location.prep !== left.prep) setViewing(null)
+    }
     const version = useCampaignPlanVersion(campaign.id, viewing)
     const versions = useCampaignPlanVersionActions(campaign.id, data.revision, keep)
     const old = viewing === null ? undefined : version.data

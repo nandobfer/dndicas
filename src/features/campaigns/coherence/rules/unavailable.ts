@@ -1,5 +1,6 @@
 import { fateOf, isGone, rolesOf, statusEvidence, statusRoot, statusTitle, targetEvidence, whereOf, type Context } from "../context"
-import { cites, excuseIn, plainText, quote, reachIn, sentenceWith, wholeText } from "../text"
+import { reachIn } from "../reach"
+import { cites, excuseIn, plainText, quote, sentenceWith, wholeText } from "../text"
 import type { Draft } from "../types"
 import { blockOf, clueLost, waysOf } from "./clue"
 

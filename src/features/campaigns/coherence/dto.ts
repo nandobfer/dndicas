@@ -44,8 +44,10 @@ interface Shared {
 }
 export interface CoherenceDto extends Shared {
     findings: FindingDto[]
-    /** A última verificação que o mestre pediu e o que se resolveu desde a anterior. */
-    checked: { at: number; solved: string[] } | null
+    /** A última verificação inteira que o mestre pediu. */
+    checked: { at: number } | null
+    /** O que ele já viu e não aparece mais. `confirmed`: ele conferiu depois da correção. */
+    solved: { key: string; title: string; confirmed: boolean }[]
 }
 export interface SimulationIdeaDto {
     group: "consequence" | "path"

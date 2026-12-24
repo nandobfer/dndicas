@@ -241,7 +241,7 @@ function ImpactCard({ impact, data, pending, editable, navigation, forwarded, on
             <div className="flex flex-wrap items-center gap-3">
                 {impact.place && <PlaceButton place={impact.place} places={data.places} label="Abrir trecho" name={`Abrir trecho: ${impact.title}`} />}
                 {forwarded ? (
-                    <Button size="sm" variant="outline" onClick={() => navigation.go({ area: "linha-do-tempo", adjust: fixable[0] ?? "sim" })}>
+                    <Button size="sm" variant="outline" onClick={() => navigation.go({ area: "linha-do-tempo", prep: null, adjust: fixable[0] ?? "sim" })}>
                         Ver nos ajustes <ArrowRight aria-hidden />
                     </Button>
                 ) : (

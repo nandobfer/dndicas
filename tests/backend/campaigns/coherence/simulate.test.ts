@@ -26,6 +26,16 @@ describe("a morte do informante", () => {
         expect(impact(value(), dies("Mira"), "Culto")).toMatchObject({ group: "direct", chain: ["Se Mira morrer", "espiã em → Culto"] })
     })
 
+    it("a versão muda com a evidência, mesmo quando título, resumo e ids continuam iguais", () => {
+        const id = `finding:clue:${P("O selo")}`
+        const at = (own: CoherenceBase) => what(own, dies("Mira")).impacts.find((row) => row.id === id)!
+        const [tavern, dock] = [at(value([way("Mira conta na taverna", "Mira")])), at(value([way("Mira conta no cais", "Mira")]))]
+        const shown = ({ stamp: _stamp, ...row }: typeof tavern) => row
+        expect(shown(dock)).toEqual({ ...shown(tavern), basis: shown(dock).basis })
+        expect(dock.stamp).not.toBe(tavern.stamp)
+        expect(at(value([way("Mira conta na taverna", "Mira")])).stamp).toBe(tavern.stamp)
+    })
+
     it("o vínculo em volta não prende: cada facção aparece uma vez, com a cadeia até ela", () => {
         const rows = what(value(), dies("Mira")).impacts.filter((row) => row.id.startsWith("entry:"))
         expect(rows.filter((row) => row.title.includes("Coroa"))).toHaveLength(1)

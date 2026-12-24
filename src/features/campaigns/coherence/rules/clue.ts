@@ -1,6 +1,7 @@
 import type { Target } from "../../reconcile/types"
 import { fateOf, isGone, statusEvidence, statusRoot, statusTitle, targetEvidence, whereOf, type Context } from "../context"
-import { list, plainText, quote, reachIn } from "../text"
+import { reachIn } from "../reach"
+import { list, plainText, quote } from "../text"
 import type { Draft, Entry, Evidence } from "../types"
 
 export interface Way {

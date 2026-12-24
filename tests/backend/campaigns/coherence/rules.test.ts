@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest"
 import { basisOf, basisStamp } from "@/features/campaigns/coherence/basis"
+import { findingOf, findingsAbout, findingsIn, inScope } from "@/features/campaigns/coherence/check"
 import { contextOf } from "@/features/campaigns/coherence/context"
 import { countFindings, groupFindings } from "@/features/campaigns/coherence/group"
 import type { EncounterRead, Reading } from "@/features/campaigns/coherence/types"
@@ -76,6 +77,42 @@ describe("pista inacessível", () => {
         const reading: Reading = { type: "justifies", unit: "scene:x", entryId: E("Mira"), targetId: P("O selo"), quote: "com a voz que vem do poço", why: "Parece uma aparição.", certainty: "likely" }
         expect(brief(clue([way("Mira conta com a voz que vem do poço", "Mira")], { readings: [reading] }), "clue")).toEqual([])
         expect(brief(clue([way("Mira conta na taverna", "Mira")], { readings: [reading] }), "clue")).toHaveLength(1)
+    })
+
+    describe("o meio precisa levar à própria fonte", () => {
+        const lost = (text: string, status = "dead") => brief(clue([way(text, "Mira")], { entries: [mira({ status, aliases: [{ name: "Raposa", secret: false }] }), entry("Tobias")] }), "clue").length === 1
+
+        it.each([
+            "O fantasma de Mira revela o segredo.",
+            "O espírito da taverneira Mira sussurra o nome.",
+            "O fantasma atormentado de Mira conta tudo.",
+            "O fantasma da Raposa conta tudo.",
+            "Mira aparece como um fantasma e conta tudo.",
+            "Mira volta em sonhos e mostra o lugar.",
+            "No corpo de Mira há uma carta.",
+            "O grupo pode falar com os mortos e perguntar a Mira.",
+            "O fantasma da guarda está na torre. O fantasma de Mira conta tudo.",
+            "O fantasma de Mira conta tudo se o grupo não a atacar.",
+        ])("vale: %s", (text) => expect(lost(text)).toBe(false))
+
+        it.each([
+            "O fantasma do guarda assombra a torre. Mira conta o segredo pessoalmente quando o grupo chegar.",
+            "O fantasma do guarda assombra a torre e Mira conta o segredo.",
+            "Mira conta que viu um fantasma na torre.",
+            "Mira conta como um fantasma matou o guarda.",
+            "O fantasma de Tobias conta o que Mira sabia.",
+            "O fantasma de Mira não revela nada.",
+            "O fantasma de Mira nunca fala.",
+            "O fantasma de Mira aparece. Ele não diz nada.",
+            "Não existe fantasma de Mira.",
+        ])("não vale: %s", (text) => expect(lost(text)).toBe(true))
+
+        it("quem sumiu vale quando o texto conta com o resgate dele", () => {
+            expect(lost("Mira, prisioneira do culto, conta tudo.", "missing")).toBe(false)
+            expect(lost("Depois de encontrar Mira, ela conta tudo.", "missing")).toBe(false)
+            expect(lost("Mira conta onde está o prisioneiro.", "missing")).toBe(true)
+            expect(lost("O fantasma de Mira conta tudo.", "missing")).toBe(true)
+        })
     })
 
     it("explicar uma forma não conserta outra que depende da mesma pessoa", () => {
@@ -276,7 +313,43 @@ describe("o que a IA leria", () => {
     })
 })
 
+describe("verificar só um ponto", () => {
+    const value = () => {
+        const content = story(add("fim", "scene", "S2", { ...prepared, requires: [all("vila")] }))
+        return base(content, {
+            entries: [mira(), entry("Tobias", { status: "missing" }), entry("Lua", { kind: "item", masterOnly: true }), entry("Achar o selo", { kind: "quest", status: "active", relations: [bond("Mira", "depende de")] })],
+            blocks: [
+                script("O selo", "vila", "clue", { important: true, truth: "É falso.", ways: [way("Mira conta tudo", "Mira")] }),
+                script("Outra", "torre", "clue", { important: true, truth: "x", ways: [way("Tobias conta", "Tobias")] }),
+                script("Taverneira", "vila", "npc", { ref: ref("Mira"), play: "Recebe o grupo." }),
+                script("Baú", "vila", "reward", { items: [prize("Lua")] }),
+                script("Cofre", "torre", "reward", { items: [prize("Lua")] }),
+            ],
+            story: { spans: [span(1, 5 * DAY)], dates: [date("vila", 2 * DAY), date("fim", DAY)], clocks: [clock("Ritual", { deadline: 3 * DAY })] },
+            table: { skipped: new Set([P("cais")]) },
+        })
+    }
+
+    it("dá o mesmo que a verificação inteira, para cada achado", () => {
+        const context = contextOf(value())
+        const whole = findingsIn(context)
+        expect(new Set(whole.map((row) => row.kind)).size).toBeGreaterThan(4)
+        const sorted = (rows: typeof whole) => [...rows].sort((a, b) => a.key.localeCompare(b.key))
+        for (const row of whole) {
+            expect(findingOf(context, row.key)).toEqual(row)
+            expect(sorted(findingsAbout(context, [row]))).toEqual(sorted(whole.filter((other) => inScope([row], other))))
+        }
+        expect(findingOf(context, "nada:x")).toBeUndefined()
+    })
+})
+
 describe("abrir um trecho", () => {
+    it("um item do plano fecha o que ocuparia a mesma tela", () => {
+        const place = locatePlace(base(story()), { kind: "node", id: P("vila") })!
+        const busy = { ...PREPARATION_START, area: "coerencia" as const, prep: P("C1"), tab: "sessoes" as const, adjust: "sim", compare: true }
+        expect({ ...busy, ...place }).toMatchObject({ area: "linha-do-tempo", item: P("vila"), prep: null, tab: null, proposal: null, adjust: null, compare: false, divergence: null })
+    })
+
     it("leva o ponto exato, e ele sobrevive à URL", () => {
         const value = base(story(), { entries: [mira()], knowledge: [fact("a".repeat(24), "Mira")], blocks: [script("Selo", "vila", "clue"), script("Briga", "vila", "encounter")] })
         const at = (kind: PlaceKind, id: string) => locatePlace(value, { kind, id })!

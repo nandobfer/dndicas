@@ -69,7 +69,7 @@ export async function readCoherence(master: Master): Promise<CoherenceDto> {
     const found = findingsIn(source.context)
     const decisions = new Map(decided.map((row) => [row.key, row]))
     const waiting = new Set(requests.flatMap((row) => (row.finding && openTargets(row, source.loaded).length ? [row.finding] : [])))
-    const before = checked?.before && new Set(checked.before.map((row) => row.key))
+    const before = checked && new Set((checked.before ?? checked.findings).map((row) => row.key))
     const now = new Set(found.map((row) => row.key))
     const seen = new Map(checked?.findings.map((row) => [row.key, row.at]))
     const findings = found.map((row): FindingDto => {
@@ -77,10 +77,14 @@ export async function readCoherence(master: Master): Promise<CoherenceDto> {
         const holds = decision?.stamp === row.stamp
         return { ...row, fresh: before ? !before.has(row.key) : false, checkedAt: seen.get(row.key) ?? null, ignored: decision && holds ? { reason: decision.reason, at: decision.at } : null, reopened: decision && !holds ? decision.reason : null, revision: decision?.revision ?? 0, forwarded: waiting.has(row.key) }
     })
+    // O que foi encaminhado depois da última verificação também pode ser conferido, mesmo sem estar nela.
+    const sent = requests.flatMap((row) => (row.finding && row.at > (checked?.at ?? 0) ? [{ key: row.finding, title: row.title }] : []))
+    const gone = new Map([...sent, ...(checked?.findings ?? []), ...(checked?.before ?? [])].flatMap(({ key, title }) => (now.has(key) ? [] : [[key, title] as const])))
     return {
         ...(await shared(master, source, found.flatMap((row) => [...row.evidence, ...row.targets.map((id) => ({ kind: "target" as const, id }))]), found.flatMap((row) => row.targets), found.flatMap((row) => row.entryIds))),
         findings,
-        checked: checked && { at: checked.at, solved: (checked.before ?? []).flatMap((row) => (now.has(row.key) ? [] : [row.title])) },
+        checked: checked && { at: checked.at },
+        solved: [...gone].map(([key, title]) => ({ key, title, confirmed: !seen.has(key) && Boolean(before?.has(key)) })),
     }
 }
 

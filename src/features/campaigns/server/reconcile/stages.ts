@@ -74,7 +74,7 @@ export async function proposeFor(job: ReconcileJob, state: ReconcileSource, plac
     const rows = new Map<string, AdaptRow>()
     for (const row of items) if (!rows.has(row.item.trim().toUpperCase())) rows.set(row.item.trim().toUpperCase(), row)
 
-    const read = asked.map(({ code, view, known, keys }): Proposal => {
+    const read = asked.map(({ code, view, known, keys, fields: sent }): Proposal => {
         const nothing: Proposal = { view, action: "none", fields: {}, reason: "", evidence: [] }
         const row = rows.get(code)
         if (!row) return nothing
@@ -85,14 +85,19 @@ export async function proposeFor(job: ReconcileJob, state: ReconcileSource, plac
         // Mudar ou arquivar sem dizer que acontecimento justifica não é uma proposta.
         if (!evidence.length) return nothing
         if (row.action === "archive") return view.target.archivable ? { ...said, action: "archive", fields: {} } : nothing
-        const proposed = Object.fromEntries(
-            row.fields.flatMap(({ field, text }) => {
-                const key = keys[Number(field) - 1]
-                if (!key) return []
-                const value = isLink(key) ? (choices?.show(key, text) ?? null) : showLinks(text, known).trim()
-                return value === null ? [] : [[key, value]]
-            }),
-        )
+        const proposed: Fields = {}
+        for (const { field, text } of row.fields) {
+            const at = Number(field) - 1
+            const key = keys[at]
+            if (!key) continue
+            if (!isLink(key)) proposed[key] = showLinks(text, known).trim()
+            else if (text.trim() !== sent[at]!.text.trim()) {
+                const link = choices?.show(key, text) ?? null
+                // Sem a ligação, o texto diria uma coisa e o item continuaria apontando para outra.
+                if (link === null) return nothing
+                proposed[key] = link
+            }
+        }
         const fields = usable(view.target.subject, proposed)
         return fields && Object.keys(fields).length ? { ...said, action: "adapt", fields } : nothing
     })

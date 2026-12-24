@@ -53,7 +53,7 @@ mestre confirmou, os itens e a base (`basis`) que o justificava.
   o pedido. Um pedido atendido não volta sozinho; quem conta o que há de novo é a verificação.
 - **Só um pedido troca ligações.** `reconcile/patch.ts` trata como campos `link:` a fonte e a cena de uma forma de descobrir, o NPC do trecho, quem participa, a
   recompensa e os envolvidos, com as mesmas travas, conflitos e desfazer do texto. A IA as recebe por código, em `<ligacoes>`
-  (`server/reconcile/choices.ts`), e um código fora da lista é descartado; quem morreu ou sumiu não é oferecido. No editor, elas são seletores por nome.
+  (`server/reconcile/choices.ts`), e um código fora da lista derruba a proposta inteira do item, porque o texto diria uma coisa, e a ligação, outra; quem morreu ou sumiu não é oferecido. No editor, elas são seletores por nome.
   Por acontecimento, a proposta continua mudando só o texto, e uma ligação que muda não refaz a leitura paga.
 - Ao desfazer, uma ligação com registro já excluído fica como está; o resto volta.
 - `holdRequests` segura a base durante a aplicação, como `holdFacts` faz com os fatos.

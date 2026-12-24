@@ -71,7 +71,7 @@ export function FindingCard({ finding, data, actions, editable, onForward }: { f
             {(editable || finding.forwarded) && (
                 <footer className="flex flex-wrap items-center gap-2 border-t border-white/10 pt-3">
                     {finding.forwarded ? (
-                        <Button size="sm" variant="outline" onClick={() => navigation?.go({ area: "linha-do-tempo", adjust: fixable[0] ?? "sim" })}>
+                        <Button size="sm" variant="outline" onClick={() => navigation?.go({ area: "linha-do-tempo", prep: null, adjust: fixable[0] ?? "sim" })}>
                             Ver nos ajustes <ArrowRight aria-hidden />
                         </Button>
                     ) : (

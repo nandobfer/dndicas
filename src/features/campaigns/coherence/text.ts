@@ -52,15 +52,6 @@ export function sentenceWith(text: string, test: (sentence: string) => boolean):
 const DEAD = /fantasm|espectr|esp[ií]rito|apari[cç][aã]o|lembran[cç]a|mem[oó]ria|sonh|vis[aã]o|vis[oõ]es|flashback|passado|cad[aá]ver|corpo|restos mortais|ressus|reviv|disfar|impostor|s[oó]sia|mort[oa]s?[- ]viv|vampir|l[ií]ch|zumbi|necroman|funeral|vel[oó]rio|t[uú]mul|tumba|sepult|falecid|vinga|assassin|quem matou/i
 const MISSING = /desaparec|sumi(?:u|do|ço)|paradeiro|resgat|prisioneir|capturad|ref[eé]m|cativ|esconderijo|escondid|encontr(?:ar|em)|achar|busca(?:r|s)? por|procura(?:m|r|ndo)? por/i
 
-/** Formas de alcançar quem morreu ou sumiu. Mais estrita que a lista de cima: falar de um assassinato não faz ninguém voltar para contar. */
-const REACH_DEAD = /fantasm|espectr|esp[ií]rito|apari[cç][aã]o|lembran[cç]as? d|mem[oó]rias? d|em sonho|num sonho|uma vis[aã]o|flashback|(?:corpo|cad[aá]ver|restos mortais|t[uú]mulo|tumba) d|n[oa] (?:corpo|cad[aá]ver|t[uú]mulo|tumba)|ressus|reviv|mort[oa]s?[- ]viv|(?:fal|convers)\w* com (?:os |a |o )?mort|necroman/i
-const REACH_MISSING = /resgat|paradeiro|cativeiro|prisioneir|ref[eé]m|esconderijo|(?:depois de |ao |se o grupo )(?:encontr|ach)/i
-/** A frase da forma de descobrir que já conta com a morte ou o sumiço da fonte. O texto é sobre ela, mesmo sem repetir o nome. */
-export function reachIn(text: string, { status }: Pick<Entry, "status">): string | null {
-    const words = status === "dead" ? REACH_DEAD : REACH_MISSING
-    return words.test(text) ? sentenceWith(text, (row) => words.test(row)) : null
-}
-
 /** A frase que justifica a presença de quem morreu ou sumiu, se ela fala dele. */
 export function excuseIn(text: string, entry: Pick<Entry, "id" | "title" | "aliases" | "status">): string | null {
     const words = entry.status === "dead" ? DEAD : MISSING

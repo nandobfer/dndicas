@@ -61,7 +61,7 @@ let simulation: SimulationDto
 const assumed = (over: Partial<NonNullable<SimulationDto["current"]>> = {}): NonNullable<SimulationDto["current"]> => ({ hypothesis: { type: "being", entryId: MIRA, status: "dead" }, context: "", problem: null, ideas: null, aged: false, result: { title: "Se Mira morrer", impacts: [impact(), impact({ id: "i2", group: "indirect", title: "O culto reagiria", place: null, targets: [], suggestion: "" })], solved: [], left: 0 }, ...over })
 beforeEach(() => {
     vi.clearAllMocks()
-    area = { ...shared, findings: [], checked: null }
+    area = { ...shared, findings: [], checked: null, solved: [] }
     simulation = { ...shared, options, revision: 0, current: null }
     http.get.mockImplementation(async (url: string) => ok(url.endsWith("/simulation") ? simulation : area))
     http.request.mockImplementation(async ({ url }: { url: string }) => ok(url.includes("/simulation") ? simulation : area))
@@ -219,6 +219,27 @@ describe("coerência", () => {
         await waitFor(() => expect(sent()[0]).toMatchObject({ url: "/campaigns/c1/coherence/check", data: { key: "clue:selo" } }))
     })
 
+    it("na volta do editor, o ponto corrigido ainda pode ser conferido sozinho", async () => {
+        const other = finding({ key: "u", root: "u", rootTitle: "Tobias sumiu", title: "Tobias aparece no Mercado", checkedAt: Date.UTC(2026, 11, 5, 15) })
+        area = { ...area, findings: [other], checked: { at: 1 }, solved: [{ key: "clue:selo", title: "“O selo” não tem como ser descoberta", confirmed: false }] }
+        open()
+        const list = await screen.findByRole("region", { name: "Resolvido desde a verificação anterior" })
+        area = { ...area, solved: area.solved.map((row) => ({ ...row, confirmed: true })) }
+        fireEvent.click(within(list).getByRole("button", { name: "Verificar de novo: “O selo” não tem como ser descoberta" }))
+        expect(await within(list).findByText("Conferido")).toBeTruthy()
+        expect(sent()).toHaveLength(1)
+        expect(sent()[0]).toMatchObject({ url: "/campaigns/c1/coherence/check", data: { key: "clue:selo" } })
+        expect(within(list).queryByRole("button")).toBeNull()
+        expect(screen.getByRole("article", { name: "Tobias aparece no Mercado" }).textContent).toContain("Conferido em 05/12/2026")
+    })
+
+    it("“Ver nos ajustes” não para numa revisão de capítulo que estava aberta", async () => {
+        area.findings = [finding({ forwarded: true })]
+        open({ prep: P("cripta") })
+        fireEvent.click(await screen.findByRole("button", { name: "Ver nos ajustes" }))
+        expect(place).toMatchObject({ area: "linha-do-tempo", adjust: P("selo"), prep: null })
+    })
+
     it("a IA só lê a pedido, com a quantidade à vista", async () => {
         area = { ...area, run: { ...run, unread: 3 } }
         open()
@@ -227,9 +248,10 @@ describe("coerência", () => {
     })
 
     it("mostra o que se resolveu e, arquivada, só consulta", async () => {
-        area = { ...area, findings: [finding()], checked: { at: 1, solved: ["Um ponto antigo"] } }
+        area = { ...area, findings: [finding()], checked: { at: 1 }, solved: [{ key: "clue:x", title: "Um ponto antigo", confirmed: false }] }
         open({}, "archived")
         expect((await screen.findByRole("region", { name: "Resolvido desde a verificação anterior" })).textContent).toContain("Um ponto antigo")
+        expect(screen.queryByRole("button", { name: /^Verificar de novo/ })).toBeNull()
         for (const name of ["Verificar novamente", "Ignorar", "Encaminhar para ajustes", "E se…"]) expect(screen.queryByRole("button", { name })).toBeNull()
     })
 
