@@ -30,7 +30,7 @@ export interface SceneInput {
     records: ReadonlyMap<string, OccurrenceRecord>
     /** Nada é gravado, e por quê. */
     blocked: Extract<Reason, "open" | "playing" | "played"> | null
-    /** O mestre pediu para voltar ao automático: o token dele deixa de valer como ajuste. */
+    /** O mestre pediu para voltar ao automático, ou para incluir quem tinha tirado: o ajuste ou a remoção dele deixa de valer. */
     renew?: ReadonlySet<string>
     newId: () => string
     /** Lado do token que já existe, em casas. */
@@ -91,7 +91,7 @@ export function arrangeScene({ sceneId, survey, tokens, occurrences, records, bl
         for (const placed of gone) {
             const row = byId(placed.tokenId)
             // Ele já tinha tirado: continua fora no mapa novo.
-            if (!row?.value) record.decision ??= "out"
+            if (!row?.value) record.decision = "out"
             else if (intact(row, placed) && !here.has(placed.npcId)) write(row, null)
             else if (here.has(placed.npcId)) heirs.set(placed.npcId, placed)
             else left.add(before.key)
@@ -153,11 +153,8 @@ export function arrangeScene({ sceneId, survey, tokens, occurrences, records, bl
         const read = proposalOf(lead), proposal = read?.sure || decision === "in" ? read : null
         const unsure = !!read && !proposal && !lead.encounterId
         const dropped = tokens.some((row) => row.live && !row.value && row.sheet === lead.npcId)
-        if (!found && dropped) {
-            say("out", "removed")
-            continue
-        }
-        if (!found && placed && decision !== "in" && !renewed) {
+        // Nem a escolha antiga de incluir o traz de volta: só um pedido novo.
+        if (!found && (dropped || placed) && !renewed) {
             say("out", "removed")
             continue
         }

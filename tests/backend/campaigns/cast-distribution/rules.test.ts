@@ -175,7 +175,11 @@ describe("o rascunho segue o roteiro sem desfazer o mestre", () => {
         expect(s.run(rows).changes).toEqual([])
         // Pedir de novo devolve o removido.
         s.set(rows[1]!.key, { decision: "in" })
-        expect(s.run(rows).changes).toHaveLength(1)
+        const back = s.run(rows, { renew: new Set([rows[1]!.key]) }).changes
+        expect(back).toHaveLength(1)
+        // Tirado outra vez, a escolha antiga não o traz sozinha.
+        s.tokens.delete(back[0]!.id)
+        expect(s.run(rows).changes).toEqual([])
     })
     it("voltar ao automático solta o ajuste do mestre", () => {
         const s = stage()

@@ -51,6 +51,7 @@ export function useCastActions(campaignId: string, sessionId: string) {
         onSuccess: (data) => {
             client.setQueryData(key, "cast" in data ? data.cast : data)
             void client.invalidateQueries({ queryKey: campaignSessionPrepKey(userId, campaignId) })
+            void client.invalidateQueries({ queryKey: [...key, "distribution"] })
         },
         onError: () => client.invalidateQueries({ queryKey: key }),
     })

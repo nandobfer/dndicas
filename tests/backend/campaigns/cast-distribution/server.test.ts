@@ -97,7 +97,7 @@ async function makeMap(name: string) {
     return { mapId: String(map._id), mapVersionId: String(version._id) }
 }
 async function makeScene(name: string) {
-    return String((await Scenes.create({ campaignId: world.id, operation: randomUUID(), createdBy: U.gm, name, ...(await makeMap(name)), grid: initialGrid, revision: 1 }))._id)
+    return String((await Scenes.create({ campaignId: world.id, createdBy: U.gm, name, ...(await makeMap(name)), grid: initialGrid, revision: 1 }))._id)
 }
 /** Liga pela rota do roteiro, como a tela faz. */
 const linkScene = async (place: string, id: string | null) => {

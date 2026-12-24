@@ -1,5 +1,6 @@
 import mongoose, { type ClientSession } from "mongoose"
 import { loadCampaignStructurer, structurerAvailability } from "@/features/ai/server/campaign-structurer"
+import { withBasePath } from "@/lib/base-path"
 import { dbConnect } from "@/lib/db"
 import { ANALYSIS_FAILURES } from "../../../cast/distribution/constants"
 import type { AnalysisDto, DistributionDto, DistributionSceneDto, OccurrenceDto, PlacementEstimateDto } from "../../../cast/distribution/dto"
@@ -23,8 +24,8 @@ async function reading<T>(fn: (session: ClientSession) => Promise<T>): Promise<T
     return mongoose.connection.transaction((session) => fn(session))
 }
 /** Mapa grande demais não impede a leitura: só a análise dele. */
-const placementIn = (state: Distribution, board: SceneBoard, own: string, session: ClientSession): Promise<Placement | null> =>
-    placementOf(state, board, own, session).catch((error: unknown) => {
+const placementIn = (state: Distribution, board: SceneBoard, own: string, session: ClientSession, expected = false): Promise<Placement | null> =>
+    placementOf(state, board, own, session, expected).catch((error: unknown) => {
         if (error instanceof PlacementError) return null
         throw error
     })
@@ -76,8 +77,7 @@ export async function readDistribution(master: Master, sessionId: string): Promi
             scenes.push({
                 id,
                 name: scene.name,
-                mapId: scene.mapId,
-                versionId: scene.versionId,
+                image: withBasePath(`/api/campaigns/${campaignId}/maps/${scene.mapId}/versions/${scene.versionId}/image`),
                 width: scene.width,
                 height: scene.height,
                 grid: scene.grid,
@@ -127,6 +127,7 @@ export async function readDistribution(master: Master, sessionId: string): Promi
     }
 }
 
+/** `sceneIds` nulo: o que a autorização dada no preparo vai analisar, contando quem ainda vai ganhar ficha. */
 export async function estimateScenes(master: Master, sessionId: string, sceneIds: readonly string[] | null): Promise<PlacementEstimateDto> {
     const { campaignId } = master
     await syncCast(master, sessionId)
@@ -136,9 +137,9 @@ export async function estimateScenes(master: Master, sessionId: string, sceneIds
         if (!state) throw missing()
         const out: { sceneId: string; name: string; placement: Placement }[] = []
         for (const [sceneId, scene] of state.scenes) {
-            if (sceneIds && !sceneIds.includes(sceneId)) continue
+            if (sceneIds ? !sceneIds.includes(sceneId) : scene.blocked) continue
             const board = await loadBoard(state, sceneId, session)
-            const placement = board && (await placementIn(state, board, settings.structurer.instructions, session))
+            const placement = board && (await placementIn(state, board, settings.structurer.instructions, session, !sceneIds))
             if (placement) out.push({ sceneId, name: scene.name, placement })
         }
         return out

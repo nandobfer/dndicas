@@ -37,8 +37,7 @@ export interface AnalysisDto {
 export interface DistributionSceneDto {
     id: string
     name: string
-    mapId: string
-    versionId: string
+    image: string
     width: number
     height: number
     grid: Grid

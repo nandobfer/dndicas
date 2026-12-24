@@ -5,9 +5,12 @@ import { Loader2, Sparkles } from "lucide-react"
 import { GlassModal, GlassModalContent, GlassModalDescription, GlassModalFooter, GlassModalHeader, GlassModalTitle } from "@/components/ui/glass-modal"
 import { Button } from "@/components/ui/opex/button"
 import { OptionTabs } from "@/components/ui/opex/option-tabs"
+import { Checkbox } from "@/core/ui/checkbox"
 import { CAST_LIMITS, PREPARE_IMAGES, PREPARE_IMAGES_LABELS, type PrepareImages } from "../../../cast/constants"
+import type { PlacementEstimateDto } from "../../../cast/distribution/dto"
 import type { CastEstimateDto, CastMemberDto } from "../../../cast/dto"
 import { useCastEstimate, type CastActions } from "../../../hooks/useCampaignCast"
+import { useCastDistribution, useDistributionActions, usePlacementEstimate } from "../../../hooks/useCastDistribution"
 import { costText, plural } from "../materials/materials-ui"
 
 function summary({ sheets, records, writes, images }: CastEstimateDto): string {
@@ -21,6 +24,13 @@ function summary({ sheets, records, writes, images }: CastEstimateDto): string {
         .join(", ")
 }
 
+function placementText({ scenes, usd }: PlacementEstimateDto): string {
+    const fresh = scenes.filter((scene) => !scene.reused).length
+    const later = "Vale uma análise por cena desta sessão, inclusive as que você ligar depois."
+    if (!scenes.length) return `Nenhuma cena com mapa ainda. ${later}`
+    return `${plural(fresh, ["análise nova", "análises novas"])}. ${usd === null ? "Não há como estimar o custo com o modelo escolhido." : `Custo estimado: ${costText(usd)}.`} ${later}`
+}
+
 /** O que vai ser feito e quanto custa, antes de qualquer gasto. */
 export function CastPrepareDialog({ campaignId, sessionId, members, initial = "existing", actions, onClose }: { campaignId: string; sessionId: string; members: readonly CastMemberDto[]; initial?: PrepareImages; actions: CastActions; onClose: () => void }) {
     const [images, setImages] = useState<PrepareImages>(initial)
@@ -29,11 +39,24 @@ export function CastPrepareDialog({ campaignId, sessionId, members, initial = "e
     const estimate = useCastEstimate(campaignId, sessionId, input)
     const { data } = estimate
     const nothing = data?.participants === 0
+    const ai = useCastDistribution(campaignId, sessionId).data?.ai
+    const placement = useDistributionActions(campaignId, sessionId)
+    /** Só o que o mestre mudou nesta janela; sem mudança, vale a última escolha da campanha. */
+    const [choice, choose] = useState<boolean | null>(null)
+    const model = ai?.available ? ai.model : null
+    const place = model !== null && (choice ?? ai?.wanted ?? false)
+    const analyses = usePlacementEstimate(campaignId, sessionId, null, place)
+    const busy = actions.busy || placement.busy
     const start = async () => {
+        // Se o preparo for recusado, a caixa continua como ele a deixou.
+        choose(place)
+        // A autorização vem antes: o preparo pode terminar logo, e a distribuição já a procura.
+        if (model && !(await placement.authorise(place ? (analyses.data?.model ?? model) : null))) return
         if ((await actions.prepare(input)) === "saved") onClose()
+        else if (place) await placement.authorise(null)
     }
     return (
-        <GlassModal open onOpenChange={(open) => !open && !actions.busy && onClose()}>
+        <GlassModal open onOpenChange={(open) => !open && !busy && onClose()}>
             <GlassModalContent size="lg" data-testid="cast-prepare">
                 <GlassModalHeader>
                     <GlassModalTitle>{batch.length === 1 ? `Preparar ${batch[0]!.name}` : `Preparar ${plural(batch.length, ["participante", "participantes"])}`}</GlassModalTitle>
@@ -60,13 +83,23 @@ export function CastPrepareDialog({ campaignId, sessionId, members, initial = "e
                             </>
                         )}
                     </p>
+                    {model && !nothing && (
+                        <div className="space-y-1.5 rounded-xl border border-white/10 bg-white/[0.03] p-3 text-sm">
+                            <label className="flex items-center gap-3 font-medium text-white">
+                                <Checkbox checked={place} aria-label="Posicionar com IA nas cenas" onCheckedChange={(value) => choose(value === true)} /> Posicionar com IA nas cenas
+                            </label>
+                            <p role="status" className="text-xs text-white/70">
+                                {!place ? "Com as fichas prontas, os tokens entram nos rascunhos das cenas sem IA e sem custo." : analyses.isFetching ? "Calculando o custo…" : !analyses.data ? "Não foi possível estimar o custo das análises agora." : placementText(analyses.data)}
+                            </p>
+                        </div>
+                    )}
                     {members.length > batch.length && <p className="text-xs text-white/60">Vão os {CAST_LIMITS.batch} primeiros. Prepare os outros depois.</p>}
                 </div>
                 <GlassModalFooter>
-                    <Button variant="ghost" disabled={actions.busy} onClick={onClose}>
+                    <Button variant="ghost" disabled={busy} onClick={onClose}>
                         Cancelar
                     </Button>
-                    <Button disabled={actions.busy || estimate.isFetching || nothing} onClick={() => void start()}>
+                    <Button disabled={busy || estimate.isFetching || nothing || (place && (analyses.isFetching || !analyses.data))} onClick={() => void start()}>
                         <Sparkles aria-hidden /> Preparar
                     </Button>
                 </GlassModalFooter>

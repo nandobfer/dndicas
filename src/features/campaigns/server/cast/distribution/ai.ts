@@ -53,13 +53,13 @@ export interface Placement {
     /** Código de cada token e as ocorrências que ele atende. */
     people: Map<string, Occurrence[]>
 }
-/** Nulo: ninguém para posicionar. */
-export async function placementOf(state: Distribution, board: SceneBoard, own: string, session: ClientSession): Promise<Placement | null> {
+/** Nulo: ninguém para posicionar. `expected`: conta também quem ainda vai ganhar ficha, só para estimar. */
+export async function placementOf(state: Distribution, board: SceneBoard, own: string, session: ClientSession, expected = false): Promise<Placement | null> {
     const { scene, tokens, ground } = board, { survey, plan } = ground
     if (scene.blocked === "playing" || scene.blocked === "played" || !survey) return null
     const now = new Map(planScene(state, board, { direct: true, newId: newTokenId }).outcomes.map((row) => [row.key, row]))
     const groups = shareTokens(state.occurrences).filter(
-        (group) => group[0]!.sceneId === scene.sceneId && group.some(({ key }) => ["placed", "review"].includes(now.get(key)!.situation) || ["cited", "away"].includes(now.get(key)!.reason ?? "")) && !group.some(({ key }) => now.get(key)!.reason === "conflict"),
+        (group) => group[0]!.sceneId === scene.sceneId && group.some(({ key }) => ["placed", "review", ...(expected ? ["waiting-sheet"] : [])].includes(now.get(key)!.situation) || ["cited", "away"].includes(now.get(key)!.reason ?? "")) && !group.some(({ key }) => now.get(key)!.reason === "conflict"),
     )
     if (!groups.length) return null
     const rows = survey.drawing()

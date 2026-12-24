@@ -79,7 +79,7 @@ export async function editOccurrence(master: Master, sessionId: string, edit: Oc
         if (choice) {
             state.records.set(key, { ...record, decision: edit.type === "auto" ? null : edit.type })
             // Pôr de volta, tirar ou voltar ao automático vale até para o token que ele tinha ajustado.
-            const plan = planScene(state, board, { ...options, renew: edit.type === "in" ? undefined : new Set([key]) })
+            const plan = planScene(state, board, { ...options, renew: edit.type === "in" && token?.value ? undefined : new Set([key]) })
             await writeTokens(master, board, plan.changes, session)
             const records = new Map([[key, state.records.get(key)!], ...plan.records.map((item) => [item.key, item] as const)])
             await saveRecords(state, [...records.values()], session)

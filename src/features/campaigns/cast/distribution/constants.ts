@@ -77,3 +77,4 @@ export const isAnalysing = (state: AnalysisState | undefined) => state === "queu
 /** `later`: chega depois. `cited` e `away` não ganham token. */
 export const PRESENCES = ["here", "later", "cited", "away"] as const
 export type Presence = (typeof PRESENCES)[number]
+export const PRESENCE_LABELS: Record<Presence, string> = { here: "está na cena", later: "chega depois", cited: "é só citado", away: "está fora deste lugar" }
