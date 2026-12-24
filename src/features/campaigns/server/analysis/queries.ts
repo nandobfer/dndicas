@@ -112,7 +112,6 @@ export async function readAnalysis(id: string, user: string, target: string, pub
                 ...(s.code ? { code: s.code } : {}),
                 ...(s.model ? { model: s.model } : {}),
                 ...(s.usage ? { usage: s.usage } : {}),
-                ...(s.code === "quota" ? { next: s.next } : {}),
             })),
         items: rows.map((item) => masterItem(item, records, names, excerpts, { rows, later, state, approvals })),
     }

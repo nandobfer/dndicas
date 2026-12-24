@@ -58,6 +58,9 @@ describe("agente Gerador de imagens", () => {
 
     it("ativar exige provedor e modelo (sem fallback para o genai)", () => {
         expect(imageGeneratorSettingsSchema.safeParse(DEFAULT_IMAGE_GENERATOR_SETTINGS).success).toBe(true)
+        // Antigas cotas (DND-156): qualquer valor salvo é ignorado, sem derrubar o resto da configuração.
+        for (const legacy of [{ campaignLimit: 0, campaignUserLimit: 0 }, { campaignLimit: 0, campaignUserLimit: 5 }, { campaignLimit: 10 }, { campaignLimit: -3, campaignUserLimit: "x" }, {}])
+            expect(imageGeneratorSettingsSchema.parse({ ...DEFAULT_IMAGE_GENERATOR_SETTINGS, instructions: "Aquarela", ...legacy })).toEqual({ ...DEFAULT_IMAGE_GENERATOR_SETTINGS, instructions: "Aquarela" })
         const enabled = imageGeneratorSettingsSchema.safeParse({ ...DEFAULT_IMAGE_GENERATOR_SETTINGS, enabled: true })
         expect(enabled.success).toBe(false)
         expect(imageGeneratorSettingsSchema.safeParse({ ...DEFAULT_IMAGE_GENERATOR_SETTINGS, enabled: true, provider: "gemini", model: "gemini-2.5-flash-image" }).success).toBe(true)

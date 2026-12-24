@@ -37,7 +37,7 @@ export interface CastMemberDto {
     /** Falta decidir quem é ou de onde vem a ficha. */
     doubt: { entries: CastOptionDto[]; creatures: CastOptionDto[] } | null
     sheet: Omit<CastSheet, "failure" | "task"> & { failure: string | null; rewriting: boolean; creature: string | null }
-    image: Omit<CastImage, "failure" | "attempt" | "retryAt"> & { failure: string | null; retryAt: string | null; url: string | null; /** A criatura escolhida tem retrato no catálogo. */ catalog: boolean }
+    image: Omit<CastImage, "failure" | "attempt"> & { failure: string | null; url: string | null; /** A criatura escolhida tem retrato no catálogo. */ catalog: boolean }
     token: CastToken & { side: number | null; size: number }
     control: CastControl
     hp: "average" | "roll"
@@ -69,8 +69,8 @@ export interface CastEstimateDto {
     writes: number
     usd: number | null
     images: number
-    /** Gerações que ainda cabem hoje; nulo com a geração fora do ar. */
-    quota: number | null
+    /** O gerador de imagens está no ar. */
+    generator: boolean
 }
 export interface CastPlacedDto {
     cast: CastDto

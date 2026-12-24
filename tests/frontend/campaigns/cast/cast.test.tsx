@@ -37,7 +37,7 @@ const member = (name: string, over: Partial<CastMemberDto> = {}): CastMemberDto 
     entry: null,
     doubt: null,
     sheet: { choice: { kind: "catalog", id: "g" }, guidance: "", state: "idle", failure: null, rewriting: false, creature: "Goblin" },
-    image: { kind: "none", chosen: false, assetId: null, prompt: "", state: "idle", failure: null, retryAt: null, url: null, catalog: false },
+    image: { kind: "none", chosen: false, assetId: null, prompt: "", state: "idle", failure: null, url: null, catalog: false },
     token: { name: null, side: null, hidden: true, size: 1 },
     control: { memberId: null, permissions: { read: false, edit: false, move: false } },
     hp: "average",
@@ -71,7 +71,7 @@ const open = async (name: string) => {
 beforeEach(() => {
     vi.clearAllMocks()
     rejects = []
-    estimate = { participants: 2, sheets: 4, records: 1, writes: 1, usd: 0.02, images: 0, quota: 10 }
+    estimate = { participants: 2, sheets: 4, records: 1, writes: 1, usd: 0.02, images: 0, generator: true }
     dto = {
         campaignId: "c1",
         sessionId: "s1",
@@ -133,13 +133,14 @@ describe("preparar", () => {
         await waitFor(() => expect(sent("prepare")).toEqual([{ body: { items: [{ id: "mira", revision: 2 }], images: "existing" }, seen: undefined }]))
         await waitFor(() => expect(screen.queryByTestId("cast-prepare")).toBeNull())
     })
-    it("avisa quando a cota de imagens não cobre o pedido", async () => {
-        estimate = { ...estimate, images: 4, quota: 1 }
+    it("avisa quando o gerador de imagens está fora do ar, sem falar em cota", async () => {
+        estimate = { ...estimate, images: 4, generator: false }
         await show()
         fireEvent.click(screen.getByRole("button", { name: "Preparar 1" }))
         const dialog = within(await screen.findByTestId("cast-prepare"))
         fireEvent.click(dialog.getByRole("radio", { name: "Gerar as que faltam" }))
-        expect(await dialog.findByText(/Hoje cabem 1 imagem; as outras esperam a cota liberar/)).toBeTruthy()
+        expect(await dialog.findByText(/A geração de imagens está fora do ar: as fichas ficam prontas sem elas/)).toBeTruthy()
+        expect(document.body.textContent).not.toMatch(/[Cc]ota/)
     })
     it("mantém a janela aberta quando o elenco mudou em outra aba", async () => {
         rejects = [refused(409, "O elenco mudou em outra janela.", "REVISION_CONFLICT")]

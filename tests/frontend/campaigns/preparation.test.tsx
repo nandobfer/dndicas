@@ -155,7 +155,7 @@ it.each(["sucesso tardio", "erro tardio", "geração em andamento"])("descarta a
     const fetcher = vi.fn(async (url: string, init: RequestInit) => {
         if (url.endsWith("/generations") && init.method === "POST") return post.promise
         if (url.endsWith("/generations/job")) return Response.json({ data: { status: "running" } })
-        const data = url.endsWith("/generator") ? { available: true, remaining: 3 } : { items: [] }
+        const data = url.endsWith("/generator") ? { available: true } : { items: [] }
         return Response.json({ data })
     })
     vi.stubGlobal("fetch", fetcher)
@@ -195,7 +195,7 @@ it("retoma a geração no mesmo rascunho de NPC e isola o próximo enquanto a pr
     const posts: RequestInit[] = []
     const reply = (data: unknown) => Response.json({ data })
     vi.stubGlobal("fetch", vi.fn(async (url: string, init: RequestInit) => {
-        if (url.endsWith("/generator")) return reply({ available: true, remaining: 3, references: true })
+        if (url.endsWith("/generator")) return reply({ available: true, references: true })
         if (url.endsWith("/generations")) return reply({ id: `job${posts.push(init)}` })
         if (url.endsWith("/generations/job1")) return reply({ status: "running" })
         if (url.endsWith("/generations/job2")) return reply({ status: "queued" })

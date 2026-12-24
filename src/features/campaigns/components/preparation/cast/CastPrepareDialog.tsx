@@ -56,7 +56,7 @@ export function CastPrepareDialog({ campaignId, sessionId, members, initial = "e
                         ) : (
                             <>
                                 {summary(data) || "Só imagens que já existem"}. {data.writes === 0 ? "Sem custo de texto." : data.usd === null ? "Não há como estimar o custo com o modelo escolhido." : `Custo estimado das fichas: ${costText(data.usd)}.`}
-                                {data.images > 0 && (data.quota === null ? " A geração de imagens está fora do ar: as fichas ficam prontas sem elas." : data.quota < data.images ? ` Hoje cabem ${plural(data.quota, ["imagem", "imagens"])}; as outras esperam a cota liberar.` : " Cada imagem conta na cota da campanha.")}
+                                {data.images > 0 && (data.generator ? " Cada imagem gerada pode ser cobrada pelo provedor." : " A geração de imagens está fora do ar: as fichas ficam prontas sem elas.")}
                             </>
                         )}
                     </p>

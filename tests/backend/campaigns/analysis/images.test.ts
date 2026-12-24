@@ -6,6 +6,7 @@ import type { GenerateDndImageInput } from "@/features/ai/server/image-generator
 import { defaults } from "@/features/ai/session-analysis"
 import { Assets, Jobs } from "@/features/campaigns/models/media"
 import { analyses, analysisIndexes, items, stages, versions } from "@/features/campaigns/models/session-analysis"
+import { releaseImageQuotaWaits } from "@/lib/db/migrations/release-image-quota-waits"
 import { ensureCampaignIndexes } from "@/lib/db/migrations/ensure-campaign-indexes"
 import { retryAnalysis } from "@/features/campaigns/server/analysis/commands"
 import { analysisImage, commandImage, readReferences } from "@/features/campaigns/server/analysis/image-commands"
@@ -14,7 +15,7 @@ import { readAnalysis } from "@/features/campaigns/server/analysis/queries"
 import { holdAnalysisWorker, queueAnalysis, sweepAnalyses } from "@/features/campaigns/server/analysis/worker"
 import { answerFor, op, resetWorld, seedSession, stageOf, type World } from "./fixture"
 
-const mock = vi.hoisted(() => ({ text: vi.fn(), image: vi.fn(), notify: vi.fn(), limit: 10, automatic: 3, available: true, files: new Map<string, { body: Buffer; type: string }>() }))
+const mock = vi.hoisted(() => ({ text: vi.fn(), image: vi.fn(), notify: vi.fn(), automatic: 3, available: true, files: new Map<string, { body: Buffer; type: string }>() }))
 vi.mock("@/lib/db", () => ({ dbConnect: vi.fn(), recordAudit: vi.fn(async () => {}) }))
 vi.mock("@/lib/pusher/channels", () => ({ publishToChannels: mock.notify }))
 vi.mock("@/features/campaigns/server/table-realtime", () => ({ authorizedUsers: async () => ["a", "b", "c"] }))
@@ -30,7 +31,7 @@ vi.mock("@/lib/storage/s3", () => ({
     },
 }))
 vi.mock("@/features/ai/server/settings", () => ({
-    getImageGeneratorSettings: async () => ({ availability: { available: mock.available }, settings: { provider: "gemini", model: "gemini-2.5-flash-image", campaignLimit: mock.limit, campaignUserLimit: 50 } }),
+    getImageGeneratorSettings: async () => ({ availability: { available: mock.available }, settings: { provider: "gemini", model: "gemini-2.5-flash-image", campaignLimit: 0, campaignUserLimit: 0 } }),
 }))
 vi.mock("@/features/ai/server/image-generator", () => ({ generateAndStoreDndImage: mock.image }))
 vi.mock("@/features/ai/server/session-analysis", () => ({
@@ -49,7 +50,7 @@ async function drain(times = 4) {
         await sweepAnalyses({ schedule: false })
         await vi.waitFor(async () => expect(await Jobs.countDocuments({ status: { $in: ["queued", "running", "saving"] } })).toBe(0))
         await Jobs.updateMany({ completedAt: { $exists: true } }, { completedAt: new Date(0) })
-        await stages().updateMany({ code: { $ne: "quota" } }, { $set: { next: 0 } })
+        await stages().updateMany({}, { $set: { next: 0 } })
         await analyses().updateMany({}, { $set: { next: 0 } })
     }
 }
@@ -83,7 +84,7 @@ afterAll(async () => {
 })
 beforeEach(async () => {
     vi.clearAllMocks()
-    Object.assign(mock, { limit: 10, automatic: 3, available: true })
+    Object.assign(mock, { automatic: 3, available: true })
     mock.files.clear()
     mock.text.mockImplementation(async ({ prompt }: { prompt: string }) => ({ text: answerFor(prompt), usage: { inputTokens: 1, outputTokens: 1 }, durationMs: 1 }))
     mock.image.mockImplementation(success)
@@ -120,19 +121,21 @@ describe("geração automática", () => {
         expect((await highlight("O portão")).image).toBeUndefined()
     })
 
-    it("sem cota, aguarda sem falhar a análise e continua quando libera", async () => {
-        mock.limit = 1
+    it("a espera antiga por cota termina como falha, sem gerar sozinha, e o mestre pede de novo", async () => {
+        mock.automatic = 1
         await analyze()
-        expect((await analyses().findOne({ _id: "s1" }))!.status).toBe("review")
-        const waiting = (await stages().find({ code: "quota" }).toArray())[0]!
-        expect(waiting).toMatchObject({ state: "pending", attempts: 0 })
-        expect(waiting.next).toBeGreaterThan(Date.now())
+        const { _id } = (await stage())!
+        const old = { state: "pending", code: "quota", next: Date.now() + 86400000 } as never
+        await stages().updateOne({ _id }, { $set: old })
+        expect((await releaseImageQuotaWaits()).illustrations).toBe(1)
+        expect((await releaseImageQuotaWaits()).illustrations).toBe(0)
+        await drain(2)
+        expect(await stages().findOne({ _id })).toMatchObject({ state: "failed", code: "stopped" })
         expect(mock.image).toHaveBeenCalledTimes(1)
 
-        mock.limit = 5
-        await stages().updateOne({ _id: waiting._id }, { $set: { next: 0 } })
+        await commandImage(world.campaignId, "a", "s1", { ...(await base()), kind: "generate", description: "Outra", references: [], ratio: "16:9" })
         await drain(2)
-        expect(await stages().findOne({ _id: waiting._id })).toMatchObject({ state: "done" })
+        expect(await stages().findOne({ _id })).toMatchObject({ state: "done" })
         expect(mock.image).toHaveBeenCalledTimes(2)
     })
 })

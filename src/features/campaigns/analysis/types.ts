@@ -81,8 +81,6 @@ export type AnalysisStage = {
     code?: AnalysisFailure
     model?: string
     usage?: { input: number; output: number; cost: number | null }
-    /** Aguardando cota: quando tenta de novo sozinha. */
-    next?: number
 }
 export type ItemCount = Partial<Record<AnalysisItem["group"], number>>
 /** Versão publicada: quantos itens de cada tipo foram para os jogadores e, na que está no ar, quantos algum deles ainda vê. */

@@ -1,4 +1,5 @@
 import { randomUUID } from "node:crypto"
+import { releaseImageQuotaWaits } from "@/lib/db/migrations/release-image-quota-waits"
 import sharp from "sharp"
 import { beforeAll, beforeEach, describe, expect, it, vi } from "vitest"
 import AuditLog from "@/core/database/audit-log"
@@ -515,7 +516,7 @@ describe("retrato", () => {
         await catalog()
         await write("Portão", fight(3))
         const goblin = of(await withImage(of(await load(), "Goblin"), {}), "Goblin")
-        expect(await read(api(`${ONE}/estimate`, "POST", body([goblin], "generate")))).toMatchObject({ images: 1, quota: 10 })
+        expect(await read(api(`${ONE}/estimate`, "POST", body([goblin], "generate")))).toMatchObject({ images: 1, generator: true })
         await run([goblin], "generate")
         expect(image.generate).toHaveBeenCalledTimes(1)
         const keys = (await sheets()).map((row) => row.portraitKey)
@@ -595,7 +596,7 @@ describe("retrato", () => {
         image.fail = "after"
         await work()
         const failed = of(await load(), "Mira")
-        expect(failed).toMatchObject({ sheet: { state: "ready" }, image: { state: "failed", failure: expect.stringContaining("cobrada") }, sheets: [{ state: "ready" }] })
+        expect(failed).toMatchObject({ sheet: { state: "ready" }, image: { state: "failed", failure: expect.stringContaining("cobrado") }, sheets: [{ state: "ready" }] })
         const before = image.generate.mock.calls.length
         await sweep()
         expect(image.generate).toHaveBeenCalledTimes(before)
@@ -637,16 +638,57 @@ describe("retrato", () => {
         expect(of(await load(), "Mira").spent).toBeNull()
         broken.mockRestore()
     })
-    it("cota esgotada espera e mostra quando libera", async () => {
-        image.limit = 1
-        await Jobs.create({ campaignId: world.id, createdBy: U.gm, memberId: "m", operation: "antes", request: "{}", status: "done", counts: true })
+    it("a espera antiga por cota termina como falha; pedir de novo gera só os que faltam, sem refazer fichas", async () => {
+        await catalog()
         await write("Portão", guide)
-        await prepare([of(await withImage(of(await load(), "Mira"), {}), "Mira")], "generate")
-        await sweep()
-        const waiting = of(await load(), "Mira")
-        expect(waiting).toMatchObject({ busy: true, sheet: { state: "ready" }, image: { state: "queued", retryAt: expect.any(String) } })
-        expect(image.generate).not.toHaveBeenCalled()
-        expect(of(await on(waiting, "cancel"), "Mira")).toMatchObject({ busy: false, image: { state: "idle", retryAt: null } })
+        await write("Portão", fight(2))
+        await Jobs.insertMany(Array.from({ length: 12 }, (_, i) => ({ campaignId: world.id, createdBy: U.gm, memberId: "m", operation: `antes-${i}`, request: "{}", status: "done", counts: true })))
+        await run([of(await withImage(of(await load(), "Goblin"), {}), "Goblin")], "generate")
+        await run([of(await load(), "Mira")], "none")
+        const ready = of(await load(), "Goblin")
+        const written = writer.generate.mock.calls.length
+        await withImage(of(await load(), "Mira"), {})
+        const old = { busy: true, next: Date.now() + 86400000, "image.state": "queued", "image.retryAt": new Date(Date.now() + 86400000) } as never
+        await castMembers().updateOne({ campaignId: world.id, name: "Mira" }, { $set: old })
+        expect((await releaseImageQuotaWaits()).portraits).toBe(1)
+        expect((await releaseImageQuotaWaits()).portraits).toBe(0)
+        await work()
+        const stopped = of(await load(), "Mira")
+        expect(stopped).toMatchObject({ busy: false, sheet: { state: "ready" }, image: { state: "failed", failure: expect.stringContaining("não foi pedido ao provedor") } })
+        expect(image.generate).toHaveBeenCalledTimes(1)
+
+        await run([stopped], "generate")
+        expect(image.generate).toHaveBeenCalledTimes(2)
+        expect(of(await load(), "Mira").sheets[0]!.image).toBeTruthy()
+        expect(of(await load(), "Goblin").sheets).toEqual(ready.sheets)
+        expect(writer.generate).toHaveBeenCalledTimes(written)
+    })
+    it("diz se quem falhou foi o provedor, o tamanho da imagem ou o armazenamento, e o novo pedido é outra geração", async () => {
+        await write("Portão", guide)
+        let mira = of(await withImage(of(await load(), "Mira"), {}), "Mira")
+        for (const [fail, message] of [["after", "O provedor de imagens falhou"], ["oversize", "limite de 5 MB"], ["storage", "não pôde ser guardado"]] as const) {
+            image.fail = fail
+            mira = of(await run([mira], "generate"), "Mira")
+            expect(mira.image).toMatchObject({ state: "failed", failure: expect.stringContaining(message) })
+            expect(mira.image.failure).toContain("cobrado")
+        }
+        image.fail = null
+        await run([mira], "generate")
+        expect(image.generate).toHaveBeenCalledTimes(4)
+        expect(of(await load(), "Mira").sheets[0]!.image).toBeTruthy()
+    })
+    it("limite do provedor tem mensagem própria e só repete quando o mestre pede", async () => {
+        await write("Portão", guide)
+        image.fail = "limit"
+        const failed = of(await run([of(await withImage(of(await load(), "Mira"), {}), "Mira")], "generate"), "Mira")
+        expect(failed).toMatchObject({ sheet: { state: "ready" }, image: { state: "failed", failure: expect.stringContaining("limite de uso ou plano") } })
+        expect(JSON.stringify(failed)).not.toContain("conta-privada")
+        await work()
+        expect(image.generate).toHaveBeenCalledTimes(1)
+        image.fail = null
+        await run([failed], "generate")
+        expect(image.generate).toHaveBeenCalledTimes(2)
+        expect(of(await load(), "Mira").sheets[0]!.image).toBeTruthy()
     })
 })
 

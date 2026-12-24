@@ -33,7 +33,7 @@ import { base, readMedia, useMedia, writeMedia, useMediaEvent } from "../../hook
 import type { useCampaignPresence } from "../../hooks/useCampaignRealtime"
 import { initialFrame } from "../../tokens/schema"
 import { TokenFramingEditor } from "../tokens/TokenFramingEditor"
-import { ImageGenerationDialog, stages } from "./ImageGenerationDialog"
+import { ImageGenerationDialog, generationText } from "./ImageGenerationDialog"
 import type { Destination } from "./ImageSourcePicker"
 import { ImageExposure } from "../preparation/scene-prep/ImageExposure"
 import { MediaShareDialog } from "./MediaShareDialog"
@@ -552,7 +552,7 @@ export default function CampaignMediaLibrary({ campaign, destination, close, pla
                             {attempts.data?.map((j) => (
                                 <li key={j.id} className="flex flex-wrap items-center gap-3 rounded-xl border border-white/10 bg-white/5 p-3">
                                     <span className="tabular-nums text-white/70">{new Date(j.createdAt).toLocaleString("pt-BR")}</span>
-                                    <span className="font-medium">{stages[j.status]}</span>
+                                    <span className="font-medium">{generationText(j)}</span>
                                     {j.assetId && (
                                         <Button size="sm" variant="secondary" className="ml-auto" onClick={() => pick(j.assetId!)}>
                                             Ver resultado

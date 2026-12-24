@@ -16,7 +16,7 @@ export const sessionAnalysisSettings = z.strictObject({
     analysis: entityImportSettingsSchema,
     /** Começa sozinha quando a transcrição termina (D2); desligada, o mestre inicia na página da sessão. */
     automatic: z.boolean(),
-    /** Ilustrações geradas sem clique por sessão (D3), dentro da cota da campanha. Zero deixa tudo manual. */
+    /** Ilustrações geradas sem clique por sessão (D3). Zero deixa tudo manual. */
     automaticImages: integer(0, 10),
     attempts: integer(1, 5),
     concurrency: integer(1, 4),

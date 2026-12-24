@@ -16,7 +16,7 @@ import { confirmations } from "./battlemap-confirmations"
 import { BriefFields, briefOf } from "./BattlemapBrief"
 import type { Ask } from "./BattlemapConfirm"
 import { DraftListSkeleton } from "./BattlemapSkeletons"
-import { PlaceDescription, PlaceSaveStatus } from "./PlaceDescription"
+import { PlaceDescription, PlaceSaveStatus, PlaceSizeSuggestion } from "./PlaceDescription"
 
 type Source = { mapId: string; versionId: string; sceneId?: string }
 const group = "space-y-3 rounded-xl border bg-muted/20 p-4"
@@ -102,6 +102,7 @@ export function BattlemapRequest({
                                     />
                                 </div>
                             </div>
+                            {place && <PlaceSizeSuggestion place={place} />}
                         </fieldset>
                         <fieldset className={group}>
                             <legend className="px-1 text-xs font-semibold uppercase text-muted-foreground">Opções de geração</legend>

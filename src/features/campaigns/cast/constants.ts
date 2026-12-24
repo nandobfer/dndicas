@@ -55,11 +55,16 @@ export const SHEET_FAILURES: Record<SheetFailure, string> = {
     invalid: "A IA devolveu uma ficha incompleta. Tente de novo.",
 }
 
-/** `unknown`: o pedido chegou a sair e pode ter sido cobrado; só o mestre pede de novo. */
-export type ImageFailure = "unavailable" | "source" | "rejected" | "unknown"
+/** `unknown`, `provider`, `oversize` e `storage`: o pedido chegou a sair e pode ter sido cobrado; só o mestre pede de novo. */
+export type ImageFailure = "unavailable" | "source" | "rejected" | "limit" | "provider" | "oversize" | "storage" | "stopped" | "unknown"
 export const IMAGE_FAILURES: Record<ImageFailure, string> = {
     unavailable: "A geração de imagens não está disponível agora. A ficha continua pronta.",
     source: "A imagem escolhida não existe mais. Escolha outra.",
     rejected: "O provedor recusou o pedido. Mude a descrição ou escolha uma imagem pronta.",
+    limit: "O provedor de imagens recusou o pedido por limite de uso ou plano. A ficha continua pronta. Tente de novo mais tarde ou avise o administrador.",
+    provider: "O provedor de imagens falhou ou não respondeu a tempo, e o pedido pode ter sido cobrado. A ficha continua pronta. Tente de novo só se quiser gerar outra.",
+    oversize: "O retrato gerado passou do limite de 5 MB do aplicativo e foi descartado, e pode ter sido cobrado. A ficha continua pronta. Tente de novo só se quiser gerar outro.",
+    storage: "O retrato foi enviado ao provedor, mas não pôde ser guardado, e pode ter sido cobrado. A ficha continua pronta. Tente de novo só se quiser gerar outro.",
+    stopped: "Este retrato estava à espera e não foi pedido ao provedor. A ficha continua pronta. Tente de novo quando quiser.",
     unknown: "A geração foi interrompida depois do envio e pode ter sido cobrada. Tente de novo só se quiser gerar outra.",
 }

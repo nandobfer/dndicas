@@ -57,7 +57,7 @@ export function AnalysisGallery({ c, analysis: a, items, editable }: { c: Campai
 }
 
 function Highlight({ c, rid, item, startedAt, stage, editable, command, open }: { c: Campaign; rid: string; item: AnalysisItem; startedAt: number; stage?: AnalysisStage; editable: boolean; command: Command; open: (kind: Open["kind"]) => void }) {
-    const busy = stage?.state === "pending" && stage.code !== "quota"
+    const busy = stage?.state === "pending"
     return (
         <GlassCard className="flex h-full flex-col gap-3 p-4" data-testid={`analysis-highlight-${item.id}`}>
             {item.image ? (
@@ -153,9 +153,7 @@ function SceneForm({ c, rid, item, command, close }: { c: Campaign; rid: string;
                     ) : (
                         <p className="text-xs text-muted-foreground">Nenhum retrato ou imagem de local disponível como referência.</p>
                     )}
-                    <p className="text-xs text-muted-foreground">
-                        {generator.remaining ? `${generator.remaining} disponíveis hoje · cada geração usa uma imagem` : "Cota esgotada: o pedido fica aguardando a próxima liberação."}
-                    </p>
+                    <p className="text-xs text-muted-foreground">Cada geração pode ser cobrada pelo provedor.</p>
                     <Button type="submit" disabled={command.pending || !form.description.trim()}>
                         Gerar ilustração
                     </Button>
