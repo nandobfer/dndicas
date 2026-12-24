@@ -89,7 +89,7 @@ export interface Role {
     /** Lido depois do nome: "participa de…". */
     how: string
     /** A própria pista ou recompensa fala de alguém: não é a presença dele. */
-    source?: { text: string }
+    source?: boolean
 }
 /** Quem precisa estar lá para o item acontecer como está escrito. Só ser citado no texto não conta. */
 export function rolesOf({ subject }: Pick<Target, "subject">): Role[] {
@@ -98,12 +98,12 @@ export function rolesOf({ subject }: Pick<Target, "subject">): Role[] {
     else if (subject.kind === "brief") {
         const { block } = subject
         if (block.entryId && block.section === "role") roles.push({ entryId: block.entryId, how: "tem um papel" })
-        roles.push(...block.ways.flatMap((way) => (way.entryId ? [{ entryId: way.entryId, how: "é a fonte de uma das formas de chegar lá", source: { text: way.text } }] : [])))
+        roles.push(...block.ways.flatMap((way) => (way.entryId ? [{ entryId: way.entryId, how: "é a fonte de uma das formas de chegar lá", source: true }] : [])))
     } else {
         const { content } = subject
         if (content.kind === "npc" && content.ref?.type === "entry") roles.push({ entryId: content.ref.id, how: "aparece em cena" })
         if (content.kind === "encounter") roles.push(...content.participants.flatMap((row) => (row.ref?.type === "entry" ? [{ entryId: row.ref.id, how: "participa do encontro" }] : [])))
-        if (content.kind === "clue") roles.push(...content.ways.flatMap((way) => (way.source?.type === "entry" ? [{ entryId: way.source.id, how: "é a fonte de uma das formas de descobrir", source: { text: way.text } }] : [])))
+        if (content.kind === "clue") roles.push(...content.ways.flatMap((way) => (way.source?.type === "entry" ? [{ entryId: way.source.id, how: "é a fonte de uma das formas de descobrir", source: true }] : [])))
     }
     return [...new Map(roles.map((role) => [`${role.entryId}:${role.how}`, role])).values()]
 }

@@ -5,7 +5,7 @@ import { hasHappened } from "../../plan/view"
 import { archiveEffects } from "../../reconcile/archive"
 import { RECONCILE_LIMITS as L } from "../../reconcile/constants"
 import type { ReconcileApplicationDto, ReconcileDto, ReconcileItemDto, ReconcilePlaceDto, ReconcileTargetDto, ResourceKind, ReusableDto } from "../../reconcile/dto"
-import { fieldLabels, subjectLabel } from "../../reconcile/patch"
+import { fieldLabels, fieldOf, linkRefs, subjectLabel, textsIn } from "../../reconcile/patch"
 import { linksBetween } from "../../reconcile/related"
 import { defaultPlaces } from "../../reconcile/scope"
 import type { PrepBlock } from "../../session-prep/types"
@@ -104,10 +104,9 @@ export async function readReconcile(master: Master): Promise<ReconcileDto> {
         marks: doc.changes.map((change) => ({ id: change.targetId, marks: change.marks })),
         undo: undoDto(doc, state, shelf),
     }))
-    const { entries, images, catalogImages } = await citedIn(master, [
-        ...targets.flatMap(({ now, item }) => [now, ...(item ? [item.base, item.fields] : [])].flatMap((fields) => Object.values(fields))),
-        ...applications.flatMap(({ changes, undo }) => [...changes.flatMap(({ before, after }) => [...Object.values(before), ...Object.values(after)]), ...(undo?.edited ?? []).map((row) => row.now)]),
-    ])
+    const read = [...targets.flatMap(({ now, item }) => [now, ...(item ? [item.base, item.fields] : [])]), ...applications.flatMap(({ changes, undo }) => [...changes.flatMap(({ before, after }) => [before, after]), ...(undo?.edited ?? []).map((row) => ({ [fieldOf(row.id)]: row.now }))])]
+    const { entries, images, catalogImages, catalog } = await citedIn(master, read.flatMap((fields) => Object.values(textsIn(fields))), read.flatMap(linkRefs))
+    const sessions = new Set(targets.map((target) => target.placeId))
     return {
         campaignId,
         canEdit: master.status === "active",
@@ -119,7 +118,7 @@ export async function readReconcile(master: Master): Promise<ReconcileDto> {
         context: state.affects.context,
         applications,
         reusable: reusableOf(state, shelf),
-        cited: { entries, images, catalogImages },
+        cited: { entries, images, catalogImages, catalog, scenes: state.board.content.nodes.flatMap((node) => (node.kind === "scene" && sessions.has(node.parentId ?? "") ? [{ id: node.id, title: node.title, placeId: node.parentId! }] : [])) },
         run: {
             state: run?.state ?? "idle",
             revision: run?.revision ?? 0,

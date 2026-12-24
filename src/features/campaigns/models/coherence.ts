@@ -33,8 +33,10 @@ export type CoherenceRunDoc = {
     updatedAt: number
     finishedAt?: number
 }
-/** O que havia quando o mestre mandou verificar: diz o que surgiu e o que foi resolvido desde então. */
-export type CoherenceCheckDoc = { _id: string; at: number; findings: { key: string; title: string }[]; /** O que havia na verificação anterior; nulo na primeira. */ before: { key: string; title: string }[] | null }
+/** `at`: quando o mestre o conferiu. `root` e `targets` dizem o que é conferido junto com ele. */
+export type CheckedFinding = { key: string; title: string; root: string; targets: string[]; at: number }
+/** O que havia quando o mestre mandou verificar: diz o que surgiu e o que foi resolvido desde então. `at`: a última verificação inteira. */
+export type CoherenceCheckDoc = { _id: string; at: number; findings: CheckedFinding[]; /** O que havia na verificação anterior; nulo na primeira. */ before: CheckedFinding[] | null }
 /** `stamp`: o que a IA leu. `readings` vazio: leu e não achou nada. */
 export type CoherenceReadingDoc = { _id: string; campaignId: string; unit: string; stamp: string; readings: Reading[]; createdAt: number }
 /** Ignorado com o porquê. Vale para o `stamp`: se a evidência muda, o achado volta. */

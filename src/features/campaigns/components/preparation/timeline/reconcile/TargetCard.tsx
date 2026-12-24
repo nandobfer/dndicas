@@ -13,12 +13,14 @@ import { Checkbox } from "@/core/ui/checkbox"
 import { cn } from "@/lib/utils"
 import { HOLD_LABELS, RECONCILE_LIMITS as L } from "../../../../reconcile/constants"
 import type { ReconcileTargetDto } from "../../../../reconcile/dto"
-import { changed, sameFields, untouched } from "../../../../reconcile/patch"
+import { changed, isLink, sameFields, untouched } from "../../../../reconcile/patch"
 import { CARD_STATE_LABELS, canSelect, cardState, fieldLimit, isShort, RESOURCE_LABELS, type CardState } from "../../../../reconcile/view"
+import type { PickedEntry } from "../../../journal/EntryPicker"
 import { JournalMarkdownEditor } from "../../../journal/editor/JournalMarkdownEditor"
 import { Sources } from "../compare/DivergencePanel"
 import { Section } from "../timeline-ui"
 import { FieldsDiff } from "./FieldText"
+import { LinkField } from "./LinkField"
 import { useReconcile } from "./reconcile-context"
 
 const notice = "flex items-start gap-1.5 rounded-lg border border-amber-400/25 bg-amber-500/10 p-2 text-xs text-amber-100"
@@ -185,7 +187,7 @@ function Archiving({ row }: { row: ReconcileTargetDto }) {
 }
 
 function Editor({ row }: { row: ReconcileTargetDto }) {
-    const { dto, actions, drafts, setDraft } = useReconcile()
+    const { dto, actions, causes, drafts, setDraft } = useReconcile()
     const [error, setError] = useState<string | null>(null)
     const id = useId()
     const draft = drafts.get(row.id)!
@@ -198,7 +200,7 @@ function Editor({ row }: { row: ReconcileTargetDto }) {
     const save = async () => {
         // A primeira vez só avisa; salvar de novo é escolha dele, já com o texto de agora à vista.
         if (moved) {
-            setDraft(row.id, { base: row.now, proposed, fields: draft.fields })
+            setDraft(row.id, { ...draft, base: row.now, proposed })
             return setError(CHANGED)
         }
         const fields = changed(row.now, { ...proposed, ...draft.fields })
@@ -207,19 +209,22 @@ function Editor({ row }: { row: ReconcileTargetDto }) {
         setError(null)
         if (await actions.run({ path: "decide", body: { action: "accept", items: [{ id: row.id, stamp: row.stamp }], fields } })) setDraft(row.id, null)
     }
-    const put = (key: string, value: string) => {
+    const put = (key: string, value: string, picked?: PickedEntry) => {
         const rest = { ...draft.fields }
         delete rest[key]
         // Voltar ao que o campo já teria sem ele é o mesmo que não ter editado.
-        setDraft(row.id, { ...draft, fields: value === without(key) ? rest : { ...rest, [key]: value } })
+        setDraft(row.id, { ...draft, ...(picked ? { names: { ...draft.names, [picked.id]: picked } } : {}), fields: value === without(key) ? rest : { ...rest, [key]: value } })
     }
     // Os campos vazios que a proposta não preenche só ocupariam a tela.
-    const keys = Object.keys(row.now).filter((key) => row.now[key] || shown(key) || row.item?.fields[key] || key === "title" || key === "summary" || key === "text")
+    // As ligações só mudam por um pedido do mestre, ou quando a proposta já as muda.
+    const asked = row.causes.some((cause) => causes.get(cause.mark)?.request)
+    const keys = Object.keys(row.now).filter((key) => isLink(key) ? asked || row.item?.fields[key] !== undefined : row.now[key] || shown(key) || row.item?.fields[key] || key === "title" || key === "summary" || key === "text")
     return (
         <Section title="Seu texto" hint="Vale o que você escrever aqui. Entra na preparação quando você aplicar.">
             <div className="space-y-3" inert={actions.pending}>
                 {keys.map((key) => {
                     const label = row.labels[key] ?? "Texto"
+                    if (isLink(key)) return <LinkField key={key} id={`${id}-${key}`} field={key} label={label} value={shown(key)} placeId={row.placeId} names={draft.names ?? {}} onChange={(value, picked) => put(key, value, picked)} />
                     const max = fieldLimit(row.kind, key)
                     return isShort(key) ? (
                         <div key={key} className="space-y-1.5">

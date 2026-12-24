@@ -23,6 +23,7 @@ const MIRA = "a".repeat(24)
 const TOBIAS = "b".repeat(24)
 const campaign = { id: "c1", status: "active", me: { role: "owner" }, members: [] } as unknown as Campaign
 const ok = <T,>(data: T) => ({ data: { success: true, data } })
+const refused = (code: string) => Object.assign(new Error(code), { response: { status: 409, data: { success: false, error: "Mudou.", code } } })
 const run = { state: "idle" as const, revision: 4, failure: null, progress: null, simulation: false, finishedAt: null, unread: 0, available: true, cost: { usd: 0, calls: 0 } }
 const shared = { campaignId: "c1", canEdit: true, places: { [`entry:${MIRA}`]: { area: "mundo" as const, record: MIRA }, [`target:${P("selo")}`]: { area: "sessoes" as const, script: P("s1") } }, targets: { [P("selo")]: { title: "O selo", where: "Taverna", hold: null }, [P("jogada")]: { title: "A chegada", where: "Taverna", hold: "played" as const } }, entries: [], run }
 const finding = (over: Partial<FindingDto> = {}): FindingDto => ({
@@ -45,13 +46,14 @@ const finding = (over: Partial<FindingDto> = {}): FindingDto => ({
     targets: [P("selo")],
     stamp: "v1",
     fresh: false,
+    checkedAt: null,
     ignored: null,
     reopened: null,
     revision: 0,
     forwarded: false,
     ...over,
 })
-const impact = (over: Partial<Impact> = {}): Impact => ({ id: "i1", group: "direct", title: "“O selo” ficaria sem fonte", text: "Só Mira conta.", chain: ["Mira", "O selo"], place: { kind: "target", id: P("selo") }, basis: [], suggestion: "Dê outra fonte para esta pista.", targets: [P("selo")], ...over })
+const impact = (over: Partial<Impact> = {}): Impact => ({ id: "i1", group: "direct", title: "“O selo” ficaria sem fonte", text: "Só Mira conta.", chain: ["Mira", "O selo"], place: { kind: "target", id: P("selo") }, basis: [], suggestion: "Dê outra fonte para esta pista.", targets: [P("selo")], stamp: "i-v1", ...over })
 const options = { beings: [{ id: MIRA, name: "Mira", status: "alive" as const }, { id: TOBIAS, name: "Tobias", status: "dead" as const }], items: [], holders: [], scenes: [{ id: P("taverna"), title: "Taverna", place: "Noite 1" }], forks: [], bonds: [] }
 
 let area: CoherenceDto
@@ -166,6 +168,57 @@ describe("coerência", () => {
         expect(sent()[1].headers["X-Operation"]).toBe(sent()[0].headers["X-Operation"])
     })
 
+    it("o ponto que muda com a janela aberta pede conferência, sem perder o texto", async () => {
+        area.findings = [finding()]
+        open()
+        await screen.findByTestId("coherence-finding")
+        click("Encaminhar para ajustes")
+        write("O que deve mudar", "Quem conta agora é Tobias.")
+        area = { ...area, findings: [finding({ stamp: "v2", title: "“O selo” perdeu as duas fontes" })] }
+        http.request.mockRejectedValueOnce(refused("FINDING_GONE"))
+        click("Encaminhar")
+        const dialog = screen.getByRole("dialog", { name: "Encaminhar para ajustes" })
+        expect((await within(dialog).findByRole("alert")).textContent).toContain("“O selo” perdeu as duas fontes")
+        expect(within(dialog).getByRole<HTMLButtonElement>("button", { name: "Encaminhar" }).disabled).toBe(true)
+        expect(screen.getByLabelText<HTMLTextAreaElement>("O que deve mudar").value).toBe("Quem conta agora é Tobias.")
+        click("Usar a versão atual")
+        click("Encaminhar")
+        await waitFor(() => expect(sent()).toHaveLength(2))
+        expect(sent().map((row) => row.data.from.stamp)).toEqual(["v1", "v2"])
+        expect(sent()[1].data.text).toBe("Quem conta agora é Tobias.")
+    })
+
+    it("o ponto que some com a janela aberta deixa o texto para copiar", async () => {
+        area.findings = [finding()]
+        open()
+        await screen.findByTestId("coherence-finding")
+        click("Encaminhar para ajustes")
+        write("O que deve mudar", "Quem conta agora é Tobias.")
+        area = { ...area, findings: [] }
+        http.request.mockRejectedValueOnce(refused("FINDING_GONE"))
+        click("Encaminhar")
+        expect((await screen.findByRole("alert")).textContent).toContain("não existe mais")
+        expect(screen.getByLabelText<HTMLTextAreaElement>("O que deve mudar").value).toBe("Quem conta agora é Tobias.")
+        expect(screen.queryByRole("button", { name: "Usar a versão atual" })).toBeNull()
+    })
+
+    it("o que os ajustes não resolvem abre no lugar certo, sem oferecer encaminhar", async () => {
+        area.findings = [finding({ byHand: true })]
+        open()
+        await screen.findByTestId("coherence-finding")
+        expect(screen.queryByRole("button", { name: "Encaminhar para ajustes" })).toBeNull()
+        click(/^Abrir para corrigir/)
+        expect(place).toMatchObject({ area: "sessoes", script: P("s1") })
+    })
+
+    it("dá para verificar só um ponto, e o cartão diz quando ele foi conferido", async () => {
+        area.findings = [finding({ checkedAt: Date.UTC(2026, 11, 5, 15) })]
+        open()
+        expect((await screen.findByTestId("coherence-finding")).textContent).toContain("Conferido em 05/12/2026")
+        click(/^Verificar de novo/)
+        await waitFor(() => expect(sent()[0]).toMatchObject({ url: "/campaigns/c1/coherence/check", data: { key: "clue:selo" } }))
+    })
+
     it("a IA só lê a pedido, com a quantidade à vista", async () => {
         area = { ...area, run: { ...run, unread: 3 } }
         open()
@@ -212,9 +265,41 @@ describe("e se…", () => {
         open({ simulate: "sim", q: "culto" })
         await screen.findByRole("region", { name: "Impactos diretos" })
         click("Sair da simulação")
-        await waitFor(() => expect(sent()[0]).toMatchObject({ method: "delete", url: "/campaigns/c1/coherence/simulation" }))
-        expect(place).toMatchObject({ area: "coerencia", q: "culto", simulate: null })
+        await waitFor(() => expect(sent()[0]).toMatchObject({ method: "delete", url: "/campaigns/c1/coherence/simulation", headers: { "If-Match": "7" } }))
+        await waitFor(() => expect(place).toMatchObject({ area: "coerencia", q: "culto", simulate: null }))
         expect(screen.queryByRole("dialog")).toBeNull()
+    })
+
+    it("se outra janela trocou a hipótese, sair não a apaga: a tela mostra a nova e espera a escolha", async () => {
+        simulation = { ...simulation, revision: 7, current: assumed() }
+        open({ simulate: "sim" })
+        await screen.findByRole("region", { name: "Impactos diretos" })
+        simulation = { ...simulation, revision: 8, current: assumed({ result: { title: "Se passar um dia", impacts: [], solved: [], left: 0 } }) }
+        http.request.mockRejectedValueOnce(refused("REVISION_CONFLICT"))
+        click("Sair da simulação")
+        expect((await screen.findByRole("alert")).textContent).toContain("A hipótese não foi apagada")
+        expect(await screen.findByText(/Se passar um dia/)).toBeTruthy()
+        expect(place.simulate).toBe("sim")
+        click("Sair da simulação")
+        await waitFor(() => expect(place.simulate).toBeNull())
+        expect(sent().map((row) => row.headers["If-Match"])).toEqual(["7", "8"])
+    })
+
+    it("se não der para apagar, dá para fechar mesmo assim; a hipótese que não foi mostrada não é apagada", async () => {
+        simulation = { ...simulation, revision: 7, current: assumed() }
+        const { unmount } = open({ simulate: "sim" })
+        await screen.findByRole("region", { name: "Impactos diretos" })
+        http.request.mockRejectedValueOnce(new Error("Network Error"))
+        click("Sair da simulação")
+        fireEvent.click(await screen.findByRole("button", { name: "Fechar sem apagar" }))
+        expect(place.simulate).toBeNull()
+        unmount()
+        http.request.mockClear()
+        open({ simulate: TOBIAS })
+        await screen.findByRole("button", { name: "Ver consequências" })
+        fireEvent.keyDown(screen.getByRole("dialog", { name: "E se…" }), { key: "Escape" })
+        await waitFor(() => expect(place.simulate).toBeNull())
+        expect(sent()).toEqual([])
     })
 
     it("abrir um trecho fecha o painel sem apagar a hipótese", async () => {
@@ -231,7 +316,7 @@ describe("e se…", () => {
         fireEvent.click(await screen.findByRole("button", { name: "Encaminhar para ajustes" }))
         expect(screen.getByRole("dialog", { name: "Encaminhar para ajustes" }).textContent).toContain("A hipótese não vai junto")
         click("Encaminhar")
-        await waitFor(() => expect(sent()[0]).toMatchObject({ data: { from: { type: "impact", id: "i1", revision: 7 }, targets: [P("selo")], text: "Dê outra fonte para esta pista." } }))
+        await waitFor(() => expect(sent()[0]).toMatchObject({ data: { from: { type: "impact", id: "i1", stamp: "i-v1", revision: 7 }, targets: [P("selo")], text: "Dê outra fonte para esta pista." } }))
         expect(await screen.findByRole("button", { name: "Ver nos ajustes" })).toBeTruthy()
     })
 

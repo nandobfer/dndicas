@@ -7,6 +7,8 @@ import { cn } from "@/lib/utils"
 import { JOURNEY_KIND_LABELS, type JourneyKind } from "../../atlas/constants"
 import type { AtlasJourneyDto } from "../../atlas/types"
 import { AtlasAside } from "./PlaceCard"
+import { MARKED } from "../../hooks/useMarkedPlace"
+import { markOf } from "../../world/links"
 
 /** Contínua: aconteceu. Tracejada: é um plano. */
 export const RouteSample = ({ kind, color }: { kind: JourneyKind; color: string }) => (
@@ -16,8 +18,13 @@ export const RouteSample = ({ kind, color }: { kind: JourneyKind; color: string 
 )
 
 /** Legenda das rotas: liga, desliga e lista as paradas. `editor` traz os controles do mestre de cada rota. */
-export function JourneyPanel({ journeys, hidden, onToggle, onStop, onClose, editor, header }: { journeys: readonly AtlasJourneyDto[]; hidden: ReadonlySet<string>; onToggle: (id: string) => void; onStop: (entryId: string) => void; onClose: () => void; editor?: (journey: AtlasJourneyDto) => ReactNode; header?: ReactNode }) {
-    const [opened, open] = useState<string | null>(journeys.length === 1 ? journeys[0]!.id : null)
+export function JourneyPanel({ asked = null, journeys, hidden, onToggle, onStop, onClose, editor, header }: { /** A rota que o mestre pediu para ver. */ asked?: string | null; journeys: readonly AtlasJourneyDto[]; hidden: ReadonlySet<string>; onToggle: (id: string) => void; onStop: (entryId: string) => void; onClose: () => void; editor?: (journey: AtlasJourneyDto) => ReactNode; header?: ReactNode }) {
+    const [opened, open] = useState<string | null>(asked ?? (journeys.length === 1 ? journeys[0]!.id : null))
+    const [before, setBefore] = useState(asked)
+    if (asked !== before) {
+        setBefore(asked)
+        if (asked) open(asked)
+    }
     return (
         <AtlasAside label="Rotas" title="Rotas" subtitle="Linha contínua: percorrida. Tracejada: planejada." onClose={onClose}>
             {header}
@@ -27,7 +34,7 @@ export function JourneyPanel({ journeys, hidden, onToggle, onStop, onClose, edit
                     const off = hidden.has(journey.id)
                     const expanded = opened === journey.id
                     return (
-                        <li key={journey.id} className="rounded-xl border border-white/10">
+                        <li key={journey.id} data-mark={markOf("journey", journey.id)} className={cn(MARKED, "rounded-xl border border-white/10")}>
                             <div className="flex items-center gap-1 p-1.5">
                                 <button type="button" aria-expanded={expanded} onClick={() => open(expanded ? null : journey.id)} className="flex min-h-9 min-w-0 flex-1 items-center gap-2 rounded-lg px-1.5 text-left outline-none focus-visible:ring-2 focus-visible:ring-primary pointer-coarse:min-h-11">
                                     <RouteSample kind={journey.kind} color={journey.color} />

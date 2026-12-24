@@ -3,6 +3,9 @@ import { basisOf, basisStamp } from "@/features/campaigns/coherence/basis"
 import { contextOf } from "@/features/campaigns/coherence/context"
 import { countFindings, groupFindings } from "@/features/campaigns/coherence/group"
 import type { EncounterRead, Reading } from "@/features/campaigns/coherence/types"
+import { locatePlace } from "@/features/campaigns/coherence/places"
+import type { PlaceKind } from "@/features/campaigns/coherence/types"
+import { parsePreparation, PREPARATION_START, preparationQuery } from "@/features/campaigns/world/links"
 import { unitsOf } from "@/features/campaigns/coherence/units"
 import type { PlanCommand } from "@/features/campaigns/plan/schema"
 import { EMPTY_PLAN } from "@/features/campaigns/plan/commands"
@@ -62,12 +65,32 @@ describe("pista inacessível", () => {
         expect(check(value)[0]).toMatchObject({ kind: "unavailable", severity: "detail" })
     })
 
+    it("a forma que já conta com a morte da fonte continua valendo", () => {
+        for (const text of ["O fantasma de Mira conta tudo", "Um diário no túmulo de Mira"]) {
+            const value = clue([way(text, "Mira")])
+            expect(brief(value, "clue")).toEqual([])
+            expect(check(value)).toEqual([expect.objectContaining({ kind: "unavailable", nature: "intentional", severity: "detail" })])
+        }
+        // Falar da morte não faz ninguém voltar para contar.
+        expect(brief(clue([way("Mira conta quem planejou o assassinato", "Mira")]), "clue")).toHaveLength(1)
+        const reading: Reading = { type: "justifies", unit: "scene:x", entryId: E("Mira"), targetId: P("O selo"), quote: "com a voz que vem do poço", why: "Parece uma aparição.", certainty: "likely" }
+        expect(brief(clue([way("Mira conta com a voz que vem do poço", "Mira")], { readings: [reading] }), "clue")).toEqual([])
+        expect(brief(clue([way("Mira conta na taverna", "Mira")], { readings: [reading] }), "clue")).toHaveLength(1)
+    })
+
+    it("explicar uma forma não conserta outra que depende da mesma pessoa", () => {
+        const [row] = check(clue([way("O fantasma de Mira aparece", "Mira"), way("Mira conta na taverna", "Mira")]))
+        expect(row).toMatchObject({ kind: "unavailable", nature: "contradiction" })
+        expect(row!.evidence.at(-1)!.text).toBe("Mira conta na taverna")
+    })
+
     it("fonte excluída, cena pulada e cena fora do plano também fecham a forma", () => {
         for (const ways of [[way("Um registro antigo", "Excluída")], [way("Na torre", null, "torre")], [way("No sótão", null, "cena que saiu")]]) expect(brief(clue(ways, { table: { skipped: new Set([P("torre")]) } }), "clue")).toHaveLength(1)
     })
 
     it("pista importante sem forma escrita é falta de dado, não erro", () => {
-        expect(check(clue([]))[0]).toMatchObject({ nature: "missing" })
+        // Os ajustes trocam o que existe, mas não criam uma forma nova.
+        expect(check(clue([]))[0]).toMatchObject({ nature: "missing", byHand: true })
     })
 })
 
@@ -118,6 +141,18 @@ describe("distância e tempo", () => {
         expect(brief(trip(3 * DAY, DAY))).toEqual(["contradiction attention Não dá tempo de ir de Vila a Torre"])
         expect(brief(trip(3 * DAY, 4 * DAY))).toEqual([])
         expect(brief(trip(null, DAY))).toEqual(["missing detail Não se sabe quanto dura a viagem de Vila a Torre"])
+    })
+
+    const branches = (...more: PlanCommand[]) => plan(add("C1", "chapter", null, prepared), add("S2", "session", "C1", prepared), ...["porto", "vila", "torre"].map((name) => add(name, "scene", "S2", { ...prepared, involved: [E(name)] })), ...more)
+    const routes = (content: ReturnType<typeof branches>) =>
+        base(content, {
+            entries: ["porto", "vila", "torre"].map((name) => entry(name, { kind: "location" })),
+            journeys: [["porto", "torre"], ["vila", "torre"], ["porto", "vila"]].map(([a, b]) => ({ id: `${a}-${b}`, name: `${a}-${b}`, stops: [a!, b!].map((name) => ({ entryId: E(name), title: name })) })),
+            story: { spans: ["porto-torre", "vila-torre"].map((routeId, i) => span(i, 3 * DAY, { routeId })).concat(span(3, 1, { routeId: "porto-vila" })), dates: [date("porto", 100 * DAY), date("vila", 100 * DAY + 2), date("torre", 100 * DAY + 4)] },
+        })
+    it("cenas de caminhos alternativos não são o mesmo itinerário, e a viagem é medida desde a última cena em comum", () => {
+        expect(brief(routes(branches()))).toEqual(["contradiction attention Não dá tempo de ir de vila a torre"])
+        expect(brief(routes(branches(connect("porto", "vila", "Pela estrada"), connect("porto", "torre", "Pelo rio"))))).toEqual(["contradiction attention Não dá tempo de ir de porto a torre"])
     })
 })
 
@@ -238,6 +273,28 @@ describe("o que a IA leria", () => {
 
     it("sem ausentes, segredos nem conhecimento, não há o que pagar", () => {
         expect(unitsOf(contextOf(base(story(), { entries: [entry("Tobias")], blocks: [script("Guarda", "vila", "npc", { ref: ref("Tobias"), play: "Vigia." })] })))).toEqual([])
+    })
+})
+
+describe("abrir um trecho", () => {
+    it("leva o ponto exato, e ele sobrevive à URL", () => {
+        const value = base(story(), { entries: [mira()], knowledge: [fact("a".repeat(24), "Mira")], blocks: [script("Selo", "vila", "clue"), script("Briga", "vila", "encounter")] })
+        const at = (kind: PlaceKind, id: string) => locatePlace(value, { kind, id })!
+        const cases: [PlaceKind, string, object][] = [
+            ["target", P("Selo"), { area: "sessoes", script: P("S2"), mark: `target:${P("Selo")}` }],
+            ["target", P("Briga"), { encounter: P("Briga"), mark: null }],
+            ["clock", P("ritual"), { arcs: "relogios", mark: `clock:${P("ritual")}` }],
+            ["date", P("data"), { arcs: "calendario", mark: `date:${P("data")}` }],
+            ["span", "now", { arcs: "calendario", mark: "span:now" }],
+            ["journey", P("rota"), { area: "atlas", mark: `journey:${P("rota")}` }],
+            ["knowledge", "a".repeat(24), { area: "mundo", record: E("Mira"), mark: `knowledge:${"a".repeat(24)}` }],
+        ]
+        for (const [kind, id, expected] of cases) {
+            const place = at(kind, id)
+            expect(place).toMatchObject(expected)
+            expect(parsePreparation(new URLSearchParams(preparationQuery({ ...PREPARATION_START, ...place })))).toMatchObject(expected)
+        }
+        expect(parsePreparation(new URLSearchParams("marca=clock:<x>")).mark).toBeNull()
     })
 })
 

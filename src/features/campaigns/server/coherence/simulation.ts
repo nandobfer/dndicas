@@ -24,9 +24,13 @@ export async function openSimulation(master: Master, revision: number, { hypothe
     await notifyCoherence(campaignId, userId)
 }
 
-export async function closeSimulation(master: Master) {
+/** Só a hipótese que a tela mostrava: outra janela pode ter aberto uma nova. */
+export async function closeSimulation(master: Master, revision: number) {
     const { campaignId, userId } = master
-    if (!(await simulations().deleteOne({ _id: campaignId })).deletedCount) return
+    if (!(await simulations().deleteOne({ _id: campaignId, revision })).deletedCount) {
+        if (await simulations().findOne({ _id: campaignId }, { projection: { _id: 1 } })) throw coherenceConflict()
+        return
+    }
     await auditCoherence(userId, campaignId, { action: "encerrar-simulacao" })
     await notifyCoherence(campaignId, userId)
 }

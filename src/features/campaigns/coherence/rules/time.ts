@@ -3,7 +3,7 @@ import { elapsed } from "../../arcs/clocks"
 import { propose } from "../../arcs/propose"
 import type { StoryDate } from "../../arcs/types"
 import { hasHappened } from "../../plan/view"
-import type { Context } from "../context"
+import { areExclusive, type Context } from "../context"
 import { quote } from "../text"
 import type { Draft, Evidence } from "../types"
 
@@ -66,9 +66,14 @@ export function time(context: Context): Draft[] {
         return false
     }
     const stays = dated.flatMap((date) => (tree.byId.get(date.nodeId)!.kind === "scene" && placeOf(date.nodeId) ? [{ date, place: placeOf(date.nodeId)! }] : [])).sort((a, b) => a.date.start - b.date.start)
-    for (const [i, to] of stays.entries()) {
-        const from = stays[i - 1]
-        if (!from || from.place === to.place || past(to.date.nodeId) || holds(from.place, to.place) || holds(to.place, from.place)) continue
+    const together = (a: Dated, b: Dated) => !areExclusive(context, a.nodeId, b.nodeId)
+    // Só trechos do mesmo itinerário: cenas de caminhos alternativos nunca acontecem as duas, e entre elas ninguém viaja.
+    const legs = stays.flatMap((to, i) => {
+        const earlier = stays.slice(0, i).filter((from) => together(from.date, to.date))
+        return earlier.flatMap((from, at) => (earlier.slice(at + 1).some((mid) => together(from.date, mid.date)) ? [] : [{ from, to }]))
+    })
+    for (const { from, to } of legs) {
+        if (from.place === to.place || past(to.date.nodeId) || holds(from.place, to.place) || holds(to.place, from.place)) continue
         const [a, b] = [entries.get(from.place)!, entries.get(to.place)!]
         const gap = to.date.start - endOf(from.date)
         if (gap < 0) continue

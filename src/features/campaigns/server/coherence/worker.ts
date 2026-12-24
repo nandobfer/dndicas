@@ -106,10 +106,13 @@ async function analyzeSimulation(job: CoherenceJob, revision: number) {
     const { base } = await loadCoherence(campaignId)
     if (hypothesisProblem(base, doc.hypothesis)) return finish(job)
     const result = simulate(base, doc.hypothesis)
+    const stamp = simulationStamp(result, doc.context)
+    // Uma retomada depois de gravar não paga de novo pela mesma análise.
+    if (doc.reading?.stamp === stamp) return finish(job)
     const ideas = await readSimulation(job, result, doc.context)
     await mongoose.connection.transaction(async (session) => {
         await commit(job, {}, { session })
-        await simulations().updateOne({ _id: campaignId, revision }, { $set: { reading: { stamp: simulationStamp(result, doc.context), ideas } } }, { session })
+        await simulations().updateOne({ _id: campaignId, revision }, { $set: { reading: { stamp, ideas } } }, { session })
     })
     await finish(job)
 }

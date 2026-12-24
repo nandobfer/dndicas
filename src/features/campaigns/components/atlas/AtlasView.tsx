@@ -59,7 +59,7 @@ function openPlace(places: readonly AtlasPlaceDto[], { atlas, spot }: AtlasSpot)
 }
 
 /** Atlas da campanha: lista, mapa, cartão e rotas. `editor`: as ferramentas do mestre. `as`: "Ver como jogador", só leitura. */
-export function AtlasView({ campaignId, as = null, location, onGo, editor }: { campaignId: string; as?: string | null; location: AtlasSpot; onGo: (next: Partial<AtlasSpot>) => void; editor?: Editor }) {
+export function AtlasView({ campaignId, as = null, location, onGo, journey = null, editor }: { campaignId: string; as?: string | null; location: AtlasSpot; onGo: (next: Partial<AtlasSpot>) => void; /** Uma rota a mostrar no painel de rotas. */ journey?: string | null; editor?: Editor }) {
     const query = useCampaignAtlas(campaignId, as)
     const lost = query.isError && lostAccess(query.error)
     const data = lost ? undefined : query.data
@@ -71,8 +71,16 @@ export function AtlasView({ campaignId, as = null, location, onGo, editor }: { c
     const actions = useAtlasActions(campaignId)
 
     const [mode, setMode] = useState<"map" | "list">("map")
-    const [routing, setRouting] = useState(false)
+    const [routing, setRouting] = useState(journey !== null)
     const [reviewing, setReviewing] = useState(false)
+    const [askedJourney, setAskedJourney] = useState(journey)
+    if (journey !== askedJourney) {
+        setAskedJourney(journey)
+        if (journey) {
+            setRouting(true)
+            setReviewing(false)
+        }
+    }
     const [hidden, hide] = useState<ReadonlySet<string>>(new Set())
     /** Um item sem registro do diário, ou qual dos pontos do mesmo registro. */
     const [markId, setMarkId] = useState<string | null>(null)
@@ -237,6 +245,7 @@ export function AtlasView({ campaignId, as = null, location, onGo, editor }: { c
         </AtlasAside>
     ) : routing ? (
         <JourneyPanel
+            asked={journey}
             journeys={data.journeys}
             hidden={hidden}
             onToggle={(id) =>

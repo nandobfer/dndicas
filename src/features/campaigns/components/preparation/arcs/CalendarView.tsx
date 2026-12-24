@@ -16,6 +16,8 @@ import { CalendarEditor } from "./CalendarEditor"
 import { DateDialog, SpanDialog } from "./TimeDialogs"
 import { EntryRef, PlanRef } from "./arcs-fields"
 import { useArcs } from "./arcs-context"
+import { MARKED } from "../../../hooks/useMarkedPlace"
+import { markOf } from "../../../world/links"
 
 const day = (at: number) => new Date(at).toLocaleDateString("pt-BR")
 const KIND_TEXT: Record<AgendaItem["kind"], string> = { span: "Tempo que passou", date: "Data marcada", deadline: "Prazo de relógio", completed: "Relógio completo" }
@@ -54,7 +56,7 @@ export function CalendarView({ nodes }: { nodes: readonly PlanNode[] }) {
                         {[...data.dates]
                             .sort((a, b) => (a.start ?? Infinity) - (b.start ?? Infinity))
                             .map((date) => (
-                                <Record key={date.id} title={date.title} text={certainDate(calendar, date.start, date.end, date.certainty)} note={date.note} entryId={date.entryId} nodeId={date.nodeId} onEdit={() => ask({ type: "date", date })} onRemove={() => ask({ type: "remove-date", date })} />
+                                <Record key={date.id} mark={markOf("date", date.id)} title={date.title} text={certainDate(calendar, date.start, date.end, date.certainty)} note={date.note} entryId={date.entryId} nodeId={date.nodeId} onEdit={() => ask({ type: "date", date })} onRemove={() => ask({ type: "remove-date", date })} />
                             ))}
                     </Records>
                     {untimed.length > 0 && (
@@ -98,10 +100,10 @@ function Records({ title, empty, children }: { title: string; empty: string; chi
     )
 }
 
-function Record({ title, text, extra, note, entryId, nodeId, onEdit, onRemove }: { title: string; text: string; extra?: string | null; note: string; entryId: string | null; nodeId?: string | null; onEdit: () => void; onRemove: () => void }) {
+function Record({ mark, title, text, extra, note, entryId, nodeId, onEdit, onRemove }: { mark: string; title: string; text: string; extra?: string | null; note: string; entryId: string | null; nodeId?: string | null; onEdit: () => void; onRemove: () => void }) {
     const { editable } = useArcs()
     return (
-        <li className="flex items-start gap-1 text-sm">
+        <li data-mark={mark} className={cn(MARKED, "flex items-start gap-1 rounded-lg text-sm data-[marked]:ring-inset data-[marked]:p-2")}>
             <div className="min-w-0 flex-1 space-y-0.5">
                 <p className="break-words text-white/90">{title}</p>
                 <p className="text-xs text-white/60">{text}</p>
@@ -131,7 +133,7 @@ function SpanRow({ span, onEdit, onRemove }: { span: SpanDto; onEdit: () => void
     const route = data.routes.find((row) => row.id === span.routeId)
     const text = span.hours === null ? "Não se sabe quanto tempo passou" : `${span.certainty === "approximate" ? "Cerca de " : ""}${durationText(span.hours)}, até ${date(span.to)}`
     const extra = [span.title || play ? SPAN_KIND_LABELS[span.kind] : null, route && `Trajeto: ${route.name}`, play && `Jogada em ${playDate(play.startedAt, play.when, day)}`].filter(Boolean).join(" · ")
-    return <Record title={spanTitle(span, data.plays)} text={text} extra={extra} note={span.note} entryId={span.entryId} onEdit={onEdit} onRemove={onRemove} />
+    return <Record mark={markOf("span", span.id)} title={spanTitle(span, data.plays)} text={text} extra={extra} note={span.note} entryId={span.entryId} onEdit={onEdit} onRemove={onRemove} />
 }
 
 function Month({ calendar }: { calendar: StoryCalendar }) {

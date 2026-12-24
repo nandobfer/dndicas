@@ -6,7 +6,7 @@ import { ErrorState } from "@/components/ui/error-state"
 import { Button } from "@/components/ui/opex/button"
 import { apiErrorMessage } from "@/lib/api"
 import { COHERENCE_KIND_LABELS, COHERENCE_KINDS, COHERENCE_LIMITS as L, NATURE_LABELS, NATURES } from "../../../coherence/constants"
-import type { CoherenceDto } from "../../../coherence/dto"
+import type { CoherenceDto, FindingDto } from "../../../coherence/dto"
 import { countFindings, groupFindings, matches, type FindingFilter } from "../../../coherence/group"
 import { lostAccess } from "../../../hooks/useCampaignWorld"
 import { useCoherence, useCoherenceActions } from "../../../hooks/useCoherence"
@@ -16,10 +16,9 @@ import { PreparationState } from "../PreparationState"
 import type { PreparationNavigation } from "../preparation-navigation"
 import { Fold } from "../timeline/reconcile/Fold"
 import { CoherenceSkeleton } from "./CoherenceSkeleton"
-import { countText, ReadingBar } from "./coherence-ui"
+import { countText, ReadingBar, when } from "./coherence-ui"
 import { FindingCard } from "./FindingCard"
-
-const when = (at: number) => new Date(at).toLocaleString("pt-BR", { dateStyle: "short", timeStyle: "short" })
+import { ForwardDialog } from "./ForwardDialog"
 
 /** O que não fecha na preparação que ainda não foi jogada (DND-143). Só o mestre vê. */
 export function CoherenceView({ campaign, navigation, active }: { campaign: Campaign; navigation: PreparationNavigation; active: boolean }) {
@@ -59,6 +58,9 @@ const NO_FILTER: FindingFilter = { kind: null, nature: null }
 function Findings({ data, editable, navigation }: { data: CoherenceDto; editable: boolean; navigation: PreparationNavigation }) {
     const actions = useCoherenceActions(data.campaignId)
     const [filter, setFilter] = useState(NO_FILTER)
+    /** Como estava ao abrir. Fica aqui, e não no cartão: o que o mestre escreveu não se perde se o ponto sair da lista. */
+    const [forwarding, forward] = useState<FindingDto | null>(null)
+    const latest = forwarding && data.findings.find((row) => row.key === forwarding.key && !row.byHand)
     const { checked, run } = data
     const open = data.findings.filter((row) => !row.ignored)
     const ignored = data.findings.filter((row) => row.ignored)
@@ -70,7 +72,7 @@ function Findings({ data, editable, navigation }: { data: CoherenceDto; editable
         <ul className="space-y-3">
             {rows.map((finding) => (
                 <li key={finding.key}>
-                    <FindingCard finding={finding} data={data} actions={actions} editable={editable} />
+                    <FindingCard finding={finding} data={data} actions={actions} editable={editable} onForward={forward} />
                 </li>
             ))}
         </ul>
@@ -90,7 +92,7 @@ function Findings({ data, editable, navigation }: { data: CoherenceDto; editable
                         <Button variant="outline" onClick={() => navigation.go({ simulate: "sim" })}>
                             <FlaskConical aria-hidden /> E se…
                         </Button>
-                        <Button disabled={actions.pending} onClick={() => void actions.run({ method: "post", path: "check" })}>
+                        <Button disabled={actions.pending} onClick={() => void actions.run({ method: "post", path: "check", body: {} })}>
                             {actions.pending && <Loader2 className="animate-spin motion-reduce:animate-none" aria-hidden />} {checked ? "Verificar novamente" : "Verificar"}
                         </Button>
                     </div>
@@ -151,6 +153,7 @@ function Findings({ data, editable, navigation }: { data: CoherenceDto; editable
                     {list(ignored)}
                 </Fold>
             )}
+            {forwarding && <ForwardDialog latest={latest ? { type: "finding", key: latest.key, stamp: latest.stamp } : null} title={latest?.title ?? forwarding.title} ids={(latest ?? forwarding).targets} targets={data.targets} suggestion={forwarding.adjust ?? forwarding.suggestion} actions={actions} onClose={() => forward(null)} />}
         </>
     )
 }

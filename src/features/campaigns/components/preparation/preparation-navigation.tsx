@@ -18,8 +18,10 @@ const Context = createContext<PreparationNavigation | null>(null)
 export const PreparationNavigationProvider = Context.Provider
 export const usePreparationNavigation = () => useContext(Context)
 
-/** Ir a um item ou à comparação fecha os ajustes, que ocupam o lugar da linha do tempo (DND-134). Ir a uma área fecha a simulação, que fica por cima dela (DND-143). */
-export const movePreparation = (before: PreparationLocation, change: Partial<PreparationLocation>): PreparationLocation => ({ ...before, ...(change.item || change.divergence || change.compare ? { adjust: null } : {}), ...(change.area ? { simulate: null } : {}), ...change })
+const PLACE_FIELDS = ["area", "record", "item", "prep", "script", "encounter", "arcs", "arc", "atlas", "spot"] as const
+
+/** Ir a um item ou à comparação fecha os ajustes, que ocupam o lugar da linha do tempo (DND-134). Ir a uma área fecha a simulação, que fica por cima dela, e ir a outro lugar tira o destaque do trecho (DND-143). */
+export const movePreparation = (before: PreparationLocation, change: Partial<PreparationLocation>): PreparationLocation => ({ ...before, ...(change.item || change.divergence || change.compare ? { adjust: null } : {}), ...(change.area ? { simulate: null } : {}), ...(PLACE_FIELDS.some((field) => field in change) ? { mark: null } : {}), ...change })
 
 /**
  * O estado é local e a URL o acompanha (a History API do navegador, que o Next integra): a tela responde na hora e a busca

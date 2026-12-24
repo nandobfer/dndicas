@@ -4,6 +4,7 @@ import { createContext, useContext } from "react"
 import type { ReconcileActions } from "../../../../hooks/useReconciliation"
 import type { ReconcileDto, ReconcileTargetDto } from "../../../../reconcile/dto"
 import type { Fields } from "../../../../reconcile/patch"
+import type { PickedEntry } from "../../../journal/EntryPicker"
 import type { CauseInfo } from "../../../../reconcile/types"
 
 /** O texto que o mestre está escrevendo para um item. Fica fora do cartão: trocar de escopo ou perder um conflito não o apaga. */
@@ -14,6 +15,8 @@ export interface AdjustDraft {
     proposed: Fields
     /** O item como estava quando ele começou. */
     base: Fields
+    /** Quem ele escolheu e a tela ainda não conhece, por id. */
+    names?: Readonly<Record<string, PickedEntry>>
 }
 export interface ReconcileScreen {
     dto: ReconcileDto

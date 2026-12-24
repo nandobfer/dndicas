@@ -22,10 +22,13 @@ lateral nem erro no console.
 |---|---|
 | Preparação › Coerência, numa campanha com sessões preparadas | A lista aparece sem pedir IA, com o resumo por gravidade |
 | Marcar como morto, no diário, um NPC que tem papel numa cena futura | O achado aparece; os pontos com a mesma causa ficam num grupo só |
-| **Abrir trecho** em cada tipo de prova | Abre o item, o registro, a data ou o relógio certo |
+| **Abrir trecho** em cada tipo de prova | Abre o lugar com o trecho, o registro, a data, o relógio ou a rota em destaque |
 | **Ignorar** com motivo e depois mudar o texto da cena | O achado volta com o motivo de antes |
 | **Encaminhar para ajustes** e abrir a linha do tempo | O pedido aparece no cartão do item, com a origem |
-| Aceitar e aplicar o ajuste; **Verificar novamente** | O problema aparece como resolvido |
+| Aceitar e aplicar um ajuste que troca a fonte de uma pista; **Verificar de novo** nela | A fonte mudou no roteiro, e não só o texto; o problema aparece como resolvido e os outros não mudam |
+| Desfazer o ajuste | A fonte de antes e o achado voltam |
+| Com um encaminhamento aberto, mudar o item em outra janela e enviar | A tela avisa, mostra a versão atual e guarda o texto escrito |
+| Abrir hipóteses diferentes em duas janelas e sair da primeira | A segunda não é apagada; a primeira passa a mostrá-la |
 | "E se…" pelo registro no Mundo, com filtros e rolagem mudados antes | Ao sair, a tela está como antes |
 | Simular a morte de um NPC, sair e conferir o diário e o plano | Nada mudou |
 | **Ler com IA**, com o Estruturador configurado (**cobrado**) | Mostra a quantidade antes, o andamento e o consumo; dá para parar |

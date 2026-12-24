@@ -49,8 +49,9 @@ export const readUnit = (job: CoherenceJob, unit: CoherenceUnit): Promise<Readin
 const impactLines = ({ impacts }: SimulationResult) => impacts.map((row) => `${IMPACT_GROUP_LABELS[row.group]} | ${row.title} | ${row.text}`).join("\n")
 /** Muda quando o que a IA leria muda. */
 export const simulationStamp = (result: SimulationResult, context: string) => stampOf(result.title, context, impactLines(result))
+/** A resposta cita a hipótese, então não fica no registro comum de respostas pagas: só as ideias conferidas são guardadas, na simulação aberta, e saem com ela. */
 export async function readSimulation(job: CoherenceJob, result: SimulationResult, context: string): Promise<SimulationIdea[]> {
     const impacts = impactLines(result)
-    const { ideas } = await asks(job)("coherence-simulation", simulationAnswerSchema, { instructions: simulationInstructions(job.settings.structurer.instructions), prompt: simulationPrompt(result.title, context, impacts) })
+    const { ideas } = await asks(job)("coherence-simulation", simulationAnswerSchema, { instructions: simulationInstructions(job.settings.structurer.instructions), prompt: simulationPrompt(result.title, context, impacts), unstored: true })
     return ideas.flatMap((row) => (quoted(row.quote, [result.title, context, impacts].join("\n")) ? [{ ...row, quote: cut(row.quote) }] : [])).slice(0, 6)
 }

@@ -10,6 +10,8 @@ import type { Finding, Hypothesis, SimulationResult } from "./types"
 export type FindingDto = Finding & {
     /** Apareceu desde a verificação anterior. */
     fresh: boolean
+    /** Quando o mestre o conferiu pela última vez. Nulo: apareceu depois da última verificação. */
+    checkedAt: number | null
     ignored: { reason: string; at: number } | null
     /** Foi ignorado, mas o que o justificava mudou: o motivo de antes, para reler. */
     reopened: string | null

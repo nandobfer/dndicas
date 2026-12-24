@@ -17,6 +17,8 @@ import { BlockAlerts, BlockText } from "./BlockText"
 import { BLOCK_ICONS } from "./block-icons"
 import { useScript, type ScriptDraft } from "./script-context"
 import { SortableItem } from "./sortable"
+import { MARKED } from "../../../hooks/useMarkedPlace"
+import { markOf } from "../../../world/links"
 
 const chip = "inline-flex items-center gap-1 rounded-full border border-white/15 px-2 py-0.5 text-[11px] text-white/70"
 const SUGGESTION_TITLES: Record<PrepSuggestion["reason"], string> = { update: "Versão nova da IA", redo: "Versão refeita", deepen: "Versão aprofundada", alternative: "Alternativa" }
@@ -45,11 +47,12 @@ export function BlockCard({ block, played, move }: { block: PrepBlockDto; played
             {(handle) => (
                 <article
                     id={`script-${block.id}`}
+                    data-mark={markOf("target", block.id)}
                     tabIndex={-1}
                     aria-labelledby={heading}
                     data-testid="script-block"
                     data-kind={kind}
-                    className={cn("scroll-mt-28 space-y-3 rounded-xl border border-white/10 bg-zinc-950/60 p-3 outline-none focus-visible:ring-2 focus-visible:ring-primary/60", ALOUD_BLOCKS.has(kind) && "border-l-4 border-l-amber-300/60", kind === "notes" && "border-dashed")}
+                    className={cn(MARKED, "space-y-3 rounded-xl border border-white/10 bg-zinc-950/60 p-3 focus-visible:ring-2 focus-visible:ring-primary/60", ALOUD_BLOCKS.has(kind) && "border-l-4 border-l-amber-300/60", kind === "notes" && "border-dashed")}
                 >
                     <header className="flex items-start gap-1">
                         {handle}

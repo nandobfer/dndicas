@@ -9,7 +9,7 @@ import { api, apiErrorCode, apiErrorMessage, unwrapApi } from "@/lib/api"
 import { randomId } from "@/lib/random-id"
 import type { ApiResponse } from "@/lib/types/api"
 import type { CoherenceDto, SimulationDto } from "../coherence/dto"
-import type { DecisionInput, ForwardInput, simulationSchema } from "../coherence/schema"
+import type { CheckInput, DecisionInput, ForwardInput, simulationSchema } from "../coherence/schema"
 import { campaignReconcileKey } from "./useReconciliation"
 
 /** Verificação de coerência e simulação (DND-143), só do mestre. Tudo o que muda a preparação invalida as duas telas. */
@@ -43,12 +43,13 @@ export function useSimulation(campaignId: string) {
 
 /** `revision`: a da leitura por IA ou a da hipótese. */
 export type CoherenceAction =
-    | { method: "post"; path: "check" | "stop" }
+    | { method: "post"; path: "stop" }
+    | { method: "post"; path: "check"; body: CheckInput }
     | { method: "post"; path: "decide"; body: DecisionInput }
     | { method: "post"; path: "forward"; body: ForwardInput }
     | { method: "post"; path: "analyze" | "simulation/analyze"; revision: number }
     | { method: "put"; path: "simulation"; revision: number; body: z.input<typeof simulationSchema> }
-    | { method: "delete"; path: "simulation" }
+    | { method: "delete"; path: "simulation"; revision: number }
 
 /** Toda ação devolve a tela dela refeita. */
 export function useCoherenceActions(campaignId: string) {

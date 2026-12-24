@@ -5,6 +5,7 @@ import { Eye, Undo2 } from "lucide-react"
 import { Button } from "@/components/ui/opex/button"
 import { ConfirmDialog } from "@/components/ui/opex/confirm-dialog"
 import type { ReconcileApplicationDto, ReconcileDto } from "../../../../reconcile/dto"
+import { fieldOf } from "../../../../reconcile/patch"
 import { changesText } from "../../../../reconcile/view"
 import { CheckboxField } from "../../../CheckboxField"
 import { plural } from "../../materials/materials-ui"
@@ -109,7 +110,7 @@ function UndoDialog({ row, undo, onClose, onDone }: { row: ReconcileApplicationD
                                     >
                                         Voltar “{item.title}” ({item.label.toLowerCase()})
                                     </CheckboxField>
-                                    <FieldsDiff keys={[item.id]} labels={{ [item.id]: item.label }} sides={[{ [item.id]: item.before }, { [item.id]: item.now }]} names={["Voltaria a ser", "Agora"]} />
+                                    <FieldsDiff keys={[fieldOf(item.id)]} labels={{ [fieldOf(item.id)]: item.label }} sides={[{ [fieldOf(item.id)]: item.before }, { [fieldOf(item.id)]: item.now }]} names={["Voltaria a ser", "Agora"]} />
                                 </li>
                             ))}
                         </ul>

@@ -13,6 +13,7 @@ import { readArcs, readClocks } from "@/features/campaigns/arcs/view"
 import { ArcsSummary } from "@/features/campaigns/components/preparation/arcs/ArcsSummary"
 import { ArcsView } from "@/features/campaigns/components/preparation/arcs/ArcsView"
 import type { PreparationNavigation } from "@/features/campaigns/components/preparation/preparation-navigation"
+import { useMarkedPlace } from "@/features/campaigns/hooks/useMarkedPlace"
 import type { PlanArc } from "@/features/campaigns/plan/schema"
 import type { Campaign } from "@/features/campaigns/types"
 import { PREPARATION_START, type PreparationLocation } from "@/features/campaigns/world/links"
@@ -69,6 +70,7 @@ let client: QueryClient
 function Host({ start, status = "active" }: { start: Partial<PreparationLocation>; status?: Campaign["status"] }) {
     const [location, setLocation] = useState<PreparationLocation>({ ...PREPARATION_START, area: "arcos-e-tempo", ...start })
     const queries = useQueryClient()
+    useMarkedPlace(location.mark)
     useLayoutEffect(() => {
         place = location
         client = queries
@@ -79,6 +81,20 @@ function Host({ start, status = "active" }: { start: Partial<PreparationLocation
 const open = (start: Partial<PreparationLocation> = {}, status?: Campaign["status"]) => renderWithQueryClient(<Host start={start} status={status} />)
 const sent = () => http.request.mock.calls.map(([request]) => request)
 const click = (name: string | RegExp) => fireEvent.click(screen.getByRole("button", { name }))
+
+describe("destaque do que outra tela pediu para abrir", () => {
+    it("mostra o relógio, o tempo e a data certos entre os outros, mesmo que cheguem depois", async () => {
+        dto = area({ clocks: [clock(), clock({ id: P("cerco"), title: "O cerco" })], spans: [span(DAY), span(DAY, { id: P("descanso"), title: "Descanso", order: 2 })], dates: [{ id: P("baile"), title: "O baile", start: 3 * DAY, end: null, certainty: "exact", note: "", entryId: null, nodeId: null, revision: 1 }] })
+        for (const [arcs, mark, text] of [["relogios", `clock:${P("cerco")}`, "O cerco"], ["calendario", `span:${P("descanso")}`, "Descanso"], ["calendario", `date:${P("baile")}`, "O baile"], ["calendario", "span:now", "Data atual da história"]] as const) {
+            const { unmount } = open({ arcs, mark })
+            const marked = await waitFor(() => document.querySelector<HTMLElement>("[data-marked]") ?? Promise.reject(new Error("sem destaque")))
+            expect(marked.textContent).toContain(text)
+            expect(document.activeElement).toBe(marked)
+            expect(document.querySelectorAll("[data-marked]")).toHaveLength(1)
+            unmount()
+        }
+    })
+})
 
 describe("arcos", () => {
     it("lista os arcos e abre a intenção de um deles", async () => {

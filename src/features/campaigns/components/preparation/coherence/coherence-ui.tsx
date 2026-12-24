@@ -11,6 +11,7 @@ import type { CoherenceActions } from "../../../hooks/useCoherence"
 import { costText } from "../materials/materials-ui"
 import { usePreparationNavigation } from "../preparation-navigation"
 
+export const when = (at: number) => new Date(at).toLocaleString("pt-BR", { dateStyle: "short", timeStyle: "short" })
 const plural = (value: number, one: string, many: string) => (value ? `${value} ${value === 1 ? one : many}` : null)
 export const countText = ({ blocks, attention, detail, missing }: Record<Severity | "missing", number>) =>
     [plural(blocks, "impede a sessão", "impedem a sessão"), plural(attention, "pede atenção", "pedem atenção"), plural(detail, "detalhe", "detalhes"), plural(missing, "sem dados para conferir", "sem dados para conferir")].filter(Boolean).join(" · ") || "Nada para corrigir"

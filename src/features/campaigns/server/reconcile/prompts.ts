@@ -28,6 +28,8 @@ export interface AdaptRequest {
     causes: readonly CauseLine[]
     /** Ajustes que o mestre pediu (DND-143): vontade dele, e não algo que aconteceu. */
     requests: readonly { code: string; text: string }[]
+    /** A quem um item pode se ligar, por código. Só quando há pedidos. */
+    choices: readonly string[]
     items: readonly ItemLine[]
     fixed: readonly FixedLine[]
     around: readonly { kind: string; title: string; text: string }[]
@@ -52,18 +54,21 @@ const FORMAT = `${JSON_ONLY} Formato:
 
 const REQUESTS = `
 - <pedidos-do-mestre> traz ajustes que o mestre quer na preparação, com códigos como os dos acontecimentos: atenda a cada um nos itens que o listam e cite o código em causes. Um pedido não é algo que aconteceu: não o conte como fato, nem escreva que alguém morreu, sumiu ou fez algo por causa dele.
-- Um item que só tem pedidos do mestre muda só no que o pedido diz.`
+- Um item que só tem pedidos do mestre muda só no que o pedido diz.
+- Alguns campos são ligações: dizem quem ou o que é a fonte, o participante, a recompensa ou a cena, com um código de <ligacoes>. Trocar o nome no texto não troca a ligação: se o pedido muda quem conta, participa ou é entregue, mude o texto e a ligação juntos.
+- Numa ligação, responda só o código (E1), vários separados por vírgula onde já houver lista, ou vazio para desligar. Onde o campo vem como "E1 | Nome", responda os dois. Não use códigos fora de <ligacoes>; se ninguém servir, desligue.`
 /** Sem pedidos, o texto é o de sempre: as respostas já pagas continuam valendo. */
 const why = (asking: boolean) => (asking ? "O mestre de uma campanha de RPG de mesa quer acertar a preparação, por algo que aconteceu ou por um ajuste que ele pediu." : "Uma sessão de RPG de mesa mudou o rumo da campanha.")
 export const adaptInstructions = (own: string, asking = false) => join(own, DATA_ONLY, `${why(asking)} Revise a parte da preparação que ainda não foi jogada e proponha os ajustes para o mestre conferir.\n${FORMAT}\n${RULES}${asking ? REQUESTS : ""}`)
 export const anotherInstructions = (own: string, asking = false) => join(own, DATA_ONLY, `${why(asking)} O mestre não quis as propostas anteriores para este item, que estão em earlier. Proponha uma saída diferente delas.\n${FORMAT}\n${RULES}${asking ? REQUESTS : ""}`)
 
 const json = (rows: readonly unknown[]) => (rows.length ? JSON.stringify(rows, null, 1) : "")
-export const adaptPrompt = ({ place, causes, requests, items, fixed, around, guidance }: AdaptRequest) =>
+export const adaptPrompt = ({ place, causes, requests, choices, items, fixed, around, guidance }: AdaptRequest) =>
     join(
         `Lugar: ${line(place)}`,
         fenced("acontecimentos", causes.map((row) => [`${row.code} | ${line(row.title)} | ${line(row.cause)} | ${line(row.effect)}`, ...row.facts.map((fact) => `  - ${line(fact)}`)].join("\n")).join("\n")),
         requests.length > 0 && fenced("pedidos-do-mestre", requests.map((row) => `${row.code} | ${line(row.text)}`).join("\n")),
+        choices.length > 0 && fenced("ligacoes", choices.join("\n")),
         fenced("fixo", json(fixed)),
         fenced("ao-redor", json(around)),
         fenced("preparacao", json(items)),

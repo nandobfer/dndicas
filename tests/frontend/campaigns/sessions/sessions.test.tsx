@@ -8,6 +8,7 @@ import type { PrepBlockDto, PrepRunDto, PrepSceneDto, PrepSessionDto, SessionPre
 import type { PrepContent } from "@/features/campaigns/session-prep/schema"
 import { emptyBlock } from "@/features/campaigns/session-prep/types"
 import type { Campaign } from "@/features/campaigns/types"
+import { useMarkedPlace } from "@/features/campaigns/hooks/useMarkedPlace"
 import { parsePreparation, preparationQuery, type PreparationLocation } from "@/features/campaigns/world/links"
 import { SessionsView } from "@/features/campaigns/components/preparation/sessions/SessionsView"
 
@@ -119,6 +120,7 @@ beforeEach(() => {
 function Screen({ start }: { start: string }) {
     const [now, setNow] = useState(() => parsePreparation(new URLSearchParams(start)))
     useEffect(() => void (location = now), [now])
+    useMarkedPlace(now.mark)
     const navigation = useMemo(() => ({ location: now, go: (next: Partial<PreparationLocation>) => setNow((before) => ({ ...before, ...next })), windowed: false }), [now])
     return <SessionsView campaign={campaign} navigation={navigation} active />
 }
@@ -137,6 +139,15 @@ const menu = async (name: string, action: RegExp | string) => {
     fireEvent.pointerDown(screen.getByRole("button", { name }), { button: 0, pointerType: "mouse" })
     fireEvent.click(await screen.findByRole("menuitem", { name: action }))
 }
+
+describe("Sessões — aberta por outra tela num trecho", () => {
+    it("destaca e foca o trecho pedido entre os outros, depois que o roteiro carrega", async () => {
+        renderWithQueryClient(<Screen start={`area=sessoes&roteiro=${S}&marca=target:${P("vela")}`} />)
+        const vela = await screen.findByRole("article", { name: /Irmã Vela/ })
+        await waitFor(() => expect(document.activeElement).toBe(vela))
+        expect([...document.querySelectorAll("[data-marked]")]).toEqual([vela])
+    })
+})
 
 describe("Sessões — escolher o que preparar", () => {
     it("prepara duas de três em lote, sem oferecer a que já aconteceu", async () => {

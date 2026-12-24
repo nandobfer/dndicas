@@ -25,10 +25,14 @@ export const decisionSchema = z.discriminatedUnion("ignore", [
 ])
 export type DecisionInput = z.infer<typeof decisionSchema>
 
-/** `text`: o ajuste que o mestre confirma. Vindo da simulação, é só ele que segue; a hipótese, nunca. */
+/** Sem `key`, verifica tudo. Com ele, só o achado e os que têm a mesma causa ou os mesmos itens. */
+export const checkSchema = z.strictObject({ key: key.optional() })
+export type CheckInput = z.infer<typeof checkSchema>
+
+/** `stamp`: a versão que o mestre leu ao abrir o pedido. `text`: o ajuste que o mestre confirma. Vindo da simulação, é só ele que segue; a hipótese, nunca. */
 export const forwardSchema = z.strictObject({
     id: uuid,
-    from: z.discriminatedUnion("type", [z.strictObject({ type: z.literal("finding"), key, stamp }), z.strictObject({ type: z.literal("impact"), id: key, revision })]),
+    from: z.discriminatedUnion("type", [z.strictObject({ type: z.literal("finding"), key, stamp }), z.strictObject({ type: z.literal("impact"), id: key, stamp, revision })]),
     targets: z.array(uuid).min(1, "Escolha o que ajustar.").max(L.targets),
     text: note(L.text).min(3, "Diga o que deve mudar."),
 })

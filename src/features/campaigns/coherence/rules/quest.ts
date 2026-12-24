@@ -44,6 +44,7 @@ export function quest(context: Context): Draft[] {
             entryIds: [],
             suggestion: closing.why === "loop" ? "Tire uma das exigências no plano." : "Dê outro caminho até aqui, ou tire a exigência no plano.",
             targets: targets.has(id) ? [id] : [],
+            byHand: true,
         })
     }
 
@@ -53,7 +54,7 @@ export function quest(context: Context): Draft[] {
         const past = (node: PlanNode) => board.table.done.has(node.id) || hasHappened(node, board.lived)
         const future = nodes.filter((node) => !past(node))
         const main = entry.scope === "main"
-        const own = { kind: "quest" as const, title: `A missão ${quote(entry.title)} ficou sem saída`, suggestion: "Dê outro caminho para a missão, ou marque no diário que ela falhou.", adjust: "Dê outro caminho para a missão." }
+        const own = { kind: "quest" as const, byHand: true as const, title: `A missão ${quote(entry.title)} ficou sem saída`, suggestion: "Dê outro caminho para a missão, ou marque no diário que ela falhou.", adjust: "Dê outro caminho para a missão." }
         const about: Evidence = { kind: "entry", id: entry.id, label: `Missão ${quote(entry.title)}`, text: entry.steps.length ? entry.steps.map((step) => `${step.done ? "Feita" : "Falta"}: ${step.text}`).join(" · ") : "Ativa no diário." }
         if (future.length && future.every((node) => closed.has(node.id)))
             drafts.push({ ...own, key: `quest:scenes:${entry.id}`, nature: "contradiction", severity: main ? "blocks" : "attention", root: `quest:${entry.id}`, rootTitle: `Missão ${quote(entry.title)}`, text: `Tudo o que faltava dela no plano não vai mais acontecer: ${list(future.map((node) => quote(node.title)))}.`, evidence: [about, ...future.map((node) => nodeEvidence(node, closed.get(node.id)!))], entryIds: [entry.id], targets: future.flatMap((node) => (targets.has(node.id) ? [node.id] : [])) })

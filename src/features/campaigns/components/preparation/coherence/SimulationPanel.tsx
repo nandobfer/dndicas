@@ -38,18 +38,35 @@ export function SimulationPanel({ campaign, navigation, subject }: { campaign: C
     // Aberta a partir de um registro ou de uma cena, começa pelo formulário sobre ele, a não ser que a hipótese aberta já seja essa.
     const about = subject === "sim" || (current !== null && (Object.values(current.hypothesis) as unknown[]).includes(subject))
     const form = editable && ((asked ?? !about) || !current)
-    const leave = () => {
-        navigation.go({ simulate: null }, { replace: true })
-        if (current && editable) void actions.run({ method: "delete", path: "simulation" })
+    /** A hipótese que esta janela mostrou: sair só apaga essa, nunca a que outra janela abriu depois. */
+    const [shown, setShown] = useState<number | null>(null)
+    if (data && current && !form && shown !== data.revision) setShown(data.revision)
+    const [stuck, setStuck] = useState(false)
+    const [forwarding, forward] = useState<Impact | null>(null)
+    const [sent, setSent] = useState<ReadonlySet<string>>(new Set())
+    const latest = forwarding && current?.result?.impacts.find((impact) => impact.id === forwarding.id && !impact.byHand)
+    const exit = () => navigation.go({ simulate: null }, { replace: true })
+    const leave = async () => {
+        if (!current || !editable || shown === null) return exit()
+        if (await actions.run({ method: "delete", path: "simulation", revision: shown })) return exit()
+        setStuck(true)
     }
     const draft = data && (edited ?? (about && current ? draftOf(current.hypothesis, current.context) : draftFor(subject, data.options)))
     return (
-        <GuardedModal title="E se…" description="Suponha uma mudança e veja o que ela atinge na preparação." size="full" dirty={form && edited !== null} busy={form && actions.pending} onClose={leave}>
+        <GuardedModal title="E se…" description="Suponha uma mudança e veja o que ela atinge na preparação." size="full" dirty={form && edited !== null} busy={actions.pending} onClose={() => void leave()}>
             {(close) => (
                 <>
                     <p role="note" className={cn("sticky top-0 z-10 flex items-center gap-2 rounded-lg bg-black/80 px-3 py-2 text-sm font-semibold text-amber-100 backdrop-blur", DASHED)}>
                         <FlaskConical className="size-4 shrink-0" aria-hidden /> Simulação: nada disto aconteceu
                     </p>
+                    {stuck && (
+                        <div role="alert" className="flex flex-wrap items-center gap-3 rounded-lg border border-amber-400/25 bg-amber-500/10 px-3 py-2 text-sm text-amber-100">
+                            <span className="min-w-0 flex-1 basis-56">A hipótese não foi apagada. Se outra janela abriu uma nova, é ela que aparece aqui: sair de novo apaga a que está na tela.</span>
+                            <Button size="sm" variant="outline" onClick={exit}>
+                                Fechar sem apagar
+                            </Button>
+                        </div>
+                    )}
                     {!data || !draft ? (
                         query.isError ? (
                             <ErrorState card size="sm" title="Não foi possível abrir a simulação." description={apiErrorMessage(query.error, "Verifique a conexão e tente de novo.")} onRetry={() => void query.refetch()} isRetrying={query.isFetching} />
@@ -87,9 +104,23 @@ export function SimulationPanel({ campaign, navigation, subject }: { campaign: C
                                 setEditing(true)
                             }}
                             onLeave={close}
+                            sent={sent}
+                            onForward={forward}
                         />
                     ) : (
                         <p className="text-sm text-white/70">Campanha arquivada: não dá para abrir uma simulação.</p>
+                    )}
+                    {data && forwarding && (
+                        <ForwardDialog
+                            latest={latest ? { type: "impact", id: latest.id, stamp: latest.stamp, revision: data.revision } : null}
+                            title={latest?.title ?? forwarding.title}
+                            ids={(latest ?? forwarding).targets}
+                            targets={data.targets}
+                            suggestion={forwarding.suggestion}
+                            actions={actions}
+                            onForwarded={() => setSent(new Set(sent).add(`${data.revision}:${forwarding.id}`))}
+                            onClose={() => forward(null)}
+                        />
                     )}
                 </>
             )}
@@ -97,7 +128,7 @@ export function SimulationPanel({ campaign, navigation, subject }: { campaign: C
     )
 }
 
-function Outcome({ data, current, actions, editable, navigation, onEdit, onLeave }: { data: SimulationDto; current: NonNullable<SimulationDto["current"]>; actions: CoherenceActions; editable: boolean; navigation: PreparationNavigation; onEdit: () => void; onLeave: () => void }) {
+function Outcome({ data, current, actions, editable, navigation, onEdit, onLeave, sent, onForward }: { data: SimulationDto; current: NonNullable<SimulationDto["current"]>; actions: CoherenceActions; editable: boolean; navigation: PreparationNavigation; onEdit: () => void; onLeave: () => void; sent: ReadonlySet<string>; onForward: (impact: Impact) => void }) {
     const { result, problem, ideas } = current
     return (
         <div className="space-y-4 text-sm text-white">
@@ -134,7 +165,7 @@ function Outcome({ data, current, actions, editable, navigation, onEdit, onLeave
                                 <ul className="space-y-2">
                                     {rows.map((impact) => (
                                         <li key={impact.id}>
-                                            <ImpactCard impact={impact} data={data} actions={actions} editable={editable} navigation={navigation} />
+                                            <ImpactCard impact={impact} data={data} pending={actions.pending} editable={editable} navigation={navigation} forwarded={sent.has(`${data.revision}:${impact.id}`)} onForward={() => onForward(impact)} />
                                         </li>
                                     ))}
                                 </ul>
@@ -187,10 +218,8 @@ function Ideas({ ideas, aged }: { ideas: NonNullable<NonNullable<SimulationDto["
     )
 }
 
-function ImpactCard({ impact, data, actions, editable, navigation }: { impact: Impact; data: SimulationDto; actions: CoherenceActions; editable: boolean; navigation: PreparationNavigation }) {
-    const [asking, ask] = useState(false)
-    const [forwarded, setForwarded] = useState(false)
-    const fixable = adjustable(impact.targets, data.targets)
+function ImpactCard({ impact, data, pending, editable, navigation, forwarded, onForward }: { impact: Impact; data: SimulationDto; pending: boolean; editable: boolean; navigation: PreparationNavigation; forwarded: boolean; onForward: () => void }) {
+    const fixable = impact.byHand ? [] : adjustable(impact.targets, data.targets)
     return (
         <article aria-label={impact.title} data-testid="simulation-impact" className={cn("space-y-2 rounded-lg bg-white/[0.03] p-3", DASHED)}>
             <h5 className="break-words font-semibold">{impact.title}</h5>
@@ -218,13 +247,12 @@ function ImpactCard({ impact, data, actions, editable, navigation }: { impact: I
                 ) : (
                     editable &&
                     fixable.length > 0 && (
-                        <Button size="sm" variant="outline" disabled={actions.pending} onClick={() => ask(true)}>
+                        <Button size="sm" variant="outline" disabled={pending} onClick={onForward}>
                             Encaminhar para ajustes
                         </Button>
                     )
                 )}
             </div>
-            {asking && <ForwardDialog from={{ type: "impact", id: impact.id, revision: data.revision }} ids={impact.targets} targets={data.targets} suggestion={impact.suggestion} actions={actions} onForwarded={() => setForwarded(true)} onClose={() => ask(false)} />}
         </article>
     )
 }

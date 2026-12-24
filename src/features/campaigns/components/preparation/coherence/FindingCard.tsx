@@ -11,16 +11,16 @@ import { JournalMentionBadge } from "../../journal/entity/JournalMentionBadge"
 import { FormDialog, useForm } from "../arcs/arc-dialog"
 import { TextField } from "../arcs/arcs-fields"
 import { usePreparationNavigation } from "../preparation-navigation"
-import { FindingBadges, PILL, PlaceButton } from "./coherence-ui"
-import { adjustable, ForwardDialog } from "./ForwardDialog"
+import { FindingBadges, PILL, PlaceButton, when } from "./coherence-ui"
+import { adjustable } from "./ForwardDialog"
 
-export function FindingCard({ finding, data, actions, editable }: { finding: FindingDto; data: CoherenceDto; actions: CoherenceActions; editable: boolean }) {
+export function FindingCard({ finding, data, actions, editable, onForward }: { finding: FindingDto; data: CoherenceDto; actions: CoherenceActions; editable: boolean; onForward: (finding: FindingDto) => void }) {
     const navigation = usePreparationNavigation()
-    const [open, setOpen] = useState<"forward" | "ignore" | null>(null)
-    const { key, stamp, revision, ignored } = finding
+    const [ignoring, ignore] = useState(false)
+    const { key, revision, ignored, checkedAt } = finding
     const entries = data.entries.filter((entry) => finding.entryIds.includes(entry.id))
-    const fixable = adjustable(finding.targets, data.targets)
-    const close = () => setOpen(null)
+    const fixable = finding.byHand ? [] : adjustable(finding.targets, data.targets)
+    const byHand = finding.byHand ? finding.targets.find((id) => data.targets[id] && !data.targets[id].hold) : undefined
     return (
         <article aria-label={finding.title} data-testid="coherence-finding" className="space-y-3 rounded-xl border border-white/10 bg-white/[0.03] p-3 text-sm text-white">
             <header className="space-y-1.5">
@@ -62,6 +62,11 @@ export function FindingCard({ finding, data, actions, editable }: { finding: Fin
                     <Lightbulb className="mt-0.5 size-4 shrink-0 text-primary" aria-hidden /> <span className="min-w-0 break-words">{finding.suggestion}</span>
                 </p>
             )}
+            {byHand && !ignored && (
+                <p className="flex flex-wrap items-center gap-x-2 text-white/60">
+                    Os ajustes não têm como criar o que falta: corrija no lugar. <PlaceButton place={{ kind: "target", id: byHand }} places={data.places} label="Abrir para corrigir" name={`Abrir para corrigir: ${finding.title}`} />
+                </p>
+            )}
             {ignored && <p className="break-words text-white/60">Ignorado: “{ignored.reason}”</p>}
             {(editable || finding.forwarded) && (
                 <footer className="flex flex-wrap items-center gap-2 border-t border-white/10 pt-3">
@@ -72,7 +77,7 @@ export function FindingCard({ finding, data, actions, editable }: { finding: Fin
                     ) : (
                         !ignored &&
                         fixable.length > 0 && (
-                            <Button size="sm" disabled={actions.pending} onClick={() => setOpen("forward")}>
+                            <Button size="sm" disabled={actions.pending} onClick={() => onForward(finding)}>
                                 Encaminhar para ajustes
                             </Button>
                         )
@@ -83,14 +88,19 @@ export function FindingCard({ finding, data, actions, editable }: { finding: Fin
                         </Button>
                     )}
                     {editable && !ignored && (
-                        <Button size="sm" variant="ghost" disabled={actions.pending} onClick={() => setOpen("ignore")}>
+                        <Button size="sm" variant="ghost" disabled={actions.pending} onClick={() => ignore(true)}>
                             Ignorar
                         </Button>
                     )}
+                    {editable && (
+                        <Button size="sm" variant="ghost" disabled={actions.pending} aria-label={`Verificar de novo: ${finding.title}`} onClick={() => void actions.run({ method: "post", path: "check", body: { key } })}>
+                            Verificar de novo
+                        </Button>
+                    )}
+                    {checkedAt !== null && <span className="ml-auto text-xs text-white/50">Conferido em {when(checkedAt)}</span>}
                 </footer>
             )}
-            {open === "forward" && <ForwardDialog from={{ type: "finding", key, stamp }} ids={finding.targets} targets={data.targets} suggestion={finding.adjust ?? finding.suggestion} actions={actions} onClose={close} />}
-            {open === "ignore" && <IgnoreDialog finding={finding} actions={actions} onClose={close} />}
+            {ignoring && <IgnoreDialog finding={finding} actions={actions} onClose={() => ignore(false)} />}
         </article>
     )
 }

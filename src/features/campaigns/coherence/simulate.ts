@@ -12,7 +12,7 @@ import { COHERENCE_LIMITS as L, IMPACT_GROUPS } from "./constants"
 import { contextOf, isBeing, isGone, statusRoot, whereOf, type Context } from "./context"
 import { applyHypothesis, HYPOTHESIS, hypothesisTitle } from "./hypothesis"
 import { blockOf, clueLost, waysOf } from "./rules/clue"
-import { cites, list, plainText, quote } from "./text"
+import { cites, list, plainText, quote, stampOf } from "./text"
 import type { CoherenceBase, Finding, Hypothesis, Impact, Place, SimulationResult } from "./types"
 
 /**
@@ -40,10 +40,13 @@ const WOULD: readonly (readonly [RegExp, string])[] = [
 ]
 const would = (text: string) => WOULD.reduce((value, [from, to]) => value.replace(from, to), text)
 
+/** Um impacto antes de ganhar a versão. */
+type Draft = Omit<Impact, "stamp">
+
 const subjectOf = (row: Hypothesis): string | null => ("entryId" in row ? row.entryId : null)
 const clean = (places: readonly Place[]): Place[] => places.map(({ kind, id }) => ({ kind, id }))
 
-function fromFinding(finding: Finding, context: Context, title: string, about: string | null): Impact {
+function fromFinding(finding: Finding, context: Context, title: string, about: string | null): Draft {
     const { graph, targets, closed } = context
     const target = finding.targets.map((id) => targets.get(id)).find(Boolean)
     const last = finding.evidence.at(-1)!
@@ -65,10 +68,11 @@ function fromFinding(finding: Finding, context: Context, title: string, about: s
         basis: clean(finding.evidence),
         suggestion: finding.adjust ?? finding.suggestion,
         targets: finding.targets,
+        ...(finding.byHand ? { byHand: true as const } : {}),
     }
 }
 
-function fromAffected(row: Affected, { targets }: Context, title: string): Impact {
+function fromAffected(row: Affected, { targets }: Context, title: string): Draft {
     const own = targets.has(row.unitId) ? [row.unitId] : []
     const how = row.chain.at(-1)!.how
     return {
@@ -85,9 +89,9 @@ function fromAffected(row: Affected, { targets }: Context, title: string): Impac
 }
 
 /** Facções, missões e pessoas alcançadas pelos vínculos do diário. Uma volta para no primeiro repetido. */
-function throughBonds(base: CoherenceBase, start: string, title: string, only: string | null): Impact[] {
+function throughBonds(base: CoherenceBase, start: string, title: string, only: string | null): Draft[] {
     const seen = new Set([start])
-    const impacts: Impact[] = []
+    const impacts: Draft[] = []
     let front = [{ id: start, chain: [title], doubtful: false }]
     const near = Map.groupBy(
         [...base.entries.values()].flatMap((entry) => entry.relations.flatMap((row) => (row.until || !base.entries.has(row.entryId) ? [] : [{ from: entry.id, to: row.entryId, row }, { from: row.entryId, to: entry.id, row }]))),
@@ -125,7 +129,7 @@ function throughBonds(base: CoherenceBase, start: string, title: string, only: s
 }
 
 /** Aceita em memória o que o tempo moveria e segue para os relógios que esperam por outros. */
-function throughClocks(before: StoryInput, after: StoryInput, title: string): Impact[] {
+function throughClocks(before: StoryInput, after: StoryInput, title: string): Draft[] {
     const old = new Set(propose(before).map((row) => row.key))
     const now = elapsed(after.spans)
     const chains = new Map<string, string[]>()
@@ -143,7 +147,7 @@ function throughClocks(before: StoryInput, after: StoryInput, title: string): Im
         }
         input = { ...input, moves: [...input.moves, ...fresh.map((row): StoryMove => ({ id: `${HYPOTHESIS}:${row.key}`, key: row.key, source: row.source, verdict: "accepted", clockId: row.clockId, arcId: row.arcId, stepId: null, triggerId: row.triggerId, unit: row.unit, factId: null, delta: row.delta, at: row.at, until: null, note: "", entryId: null, outcome: null, createdAt: 0, active: true }))] }
     }
-    return after.clocks.flatMap((clock): Impact[] => {
+    return after.clocks.flatMap((clock): Draft[] => {
         const rows = moved.get(clock.id)
         if (!rows) return []
         const { from, to, completes } = outcomeOf(clock, decidedEvents(clock, before.moves), rows)
@@ -154,17 +158,17 @@ function throughClocks(before: StoryInput, after: StoryInput, title: string): Im
 }
 
 /** O que segura a história mesmo assim: outra forma de chegar à pista ou outra opção da exigência. */
-function alternatives(before: Context, after: Context, title: string): Impact[] {
-    const clues = after.ahead.flatMap((target): Impact[] => {
+function alternatives(before: Context, after: Context, title: string): Draft[] {
+    const clues = after.ahead.flatMap((target): Draft[] => {
         const ways = waysOf(target)
         if (!ways || clueLost(after, target)) return []
         const gone = ways.filter((way) => blockOf(after, way) && !blockOf(before, way))
         const left = ways.filter((way) => !blockOf(after, way))
-        return gone.length ? [{ id: `clue:${target.id}`, group: "alternative", title: `${quote(target.title)} ainda pode ser descoberta`, text: `${left.length > 1 ? "Continuam valendo" : "Continua valendo só"}: ${list(left.map((way) => plainText(way.text)))}`, chain: [title, whereOf(after, target)], place: { kind: "target", id: target.id }, basis: left.flatMap((way) => (way.entryId ? [{ kind: "entry" as const, id: way.entryId }] : [])), suggestion: left.length > 1 ? "" : "Dê mais uma forma de chegar a esta pista.", targets: left.length > 1 ? [] : [target.id] }] : []
+        return gone.length ? [{ id: `clue:${target.id}`, group: "alternative", title: `${quote(target.title)} ainda pode ser descoberta`, text: `${left.length > 1 ? "Continuam valendo" : "Continua valendo só"}: ${list(left.map((way) => plainText(way.text)))}`, chain: [title, whereOf(after, target)], place: { kind: "target", id: target.id }, basis: left.flatMap((way) => (way.entryId ? [{ kind: "entry" as const, id: way.entryId }] : [])), suggestion: left.length > 1 ? "" : "Dê mais uma forma de chegar a esta pista.", targets: left.length > 1 ? [] : [target.id], byHand: true }] : []
     })
     const { tree } = after.graph
     const newly = new Set([...after.closed.keys()].filter((id) => !before.closed.has(id)))
-    const nodes = tree.sequence.flatMap((node): Impact[] => {
+    const nodes = tree.sequence.flatMap((node): Draft[] => {
         if (after.closed.has(node.id) || after.board.table.done.has(node.id)) return []
         const kept = node.requires.filter((group) => group.mode === "any" && group.nodeIds.some((id) => newly.has(id)) && !isBroken(group, after.closed))
         const sources = after.graph.sources.get(node.id) ?? []
@@ -176,10 +180,10 @@ function alternatives(before: Context, after: Context, title: string): Impact[] 
 }
 
 /** Os arcos por onde a mudança passa. */
-function throughArcs(context: Context, impacts: readonly Impact[], title: string): Impact[] {
+function throughArcs(context: Context, impacts: readonly Draft[], title: string): Draft[] {
     const { board, graph, story } = context
     const clocks = new Map(story.clocks.map((clock) => [clock.id, clock]))
-    return board.content.arcs.flatMap((arc): Impact[] => {
+    return board.content.arcs.flatMap((arc): Draft[] => {
         const via = impacts.filter(({ group, place, targets }) => {
             if (group === "alternative" || !place) return false
             if (place.kind === "clock") return clocks.get(place.id)?.arcId === arc.id
@@ -200,15 +204,15 @@ export function simulate(base: CoherenceBase, hypothesis: Hypothesis): Simulatio
     const about = subjectOf(hypothesis)
     const known = new Map(findingsIn(before).map((row) => [row.key, row]))
     const found = findingsIn(after)
-    const impacts = new Map<string, Impact>()
-    const add = (rows: readonly Impact[]) => rows.forEach((row) => impacts.has(row.id) || impacts.set(row.id, row))
+    const impacts = new Map<string, Draft>()
+    const add = (rows: readonly Draft[]) => rows.forEach((row) => impacts.has(row.id) || impacts.set(row.id, row))
 
     add(found.filter((row) => known.get(row.key)?.stamp !== row.stamp).map((row) => fromFinding(row, after, title, about)))
     const told = new Set([...impacts.values()].flatMap((row) => row.targets))
     const past = (id: string) => next.targets.get(id)?.hold === "played" || after.closed.has(after.graph.units.get(id)?.nodeId ?? "")
     const affected = detectDivergences(next.divergence).divergences.flatMap((row) => (row.nightId === HYPOTHESIS ? row.affected : []))
     // O caminho escolhido fecha os outros: o que caiu com eles aparece, mesmo sem ninguém depender dele.
-    const lost = [...after.closed].flatMap(([id, closing]): Impact[] => (before.closed.has(id) || closing.why === "skipped" || impacts.has(`finding:quest:node:${id}`) ? [] : [{ id: `unit:${id}`, group: closing.why === "path" ? "direct" : "indirect", title: `${quote(after.graph.tree.byId.get(id)!.title)} não aconteceria mais`, text: closing.why === "path" ? "Fica no caminho que ficaria para trás." : "Fica num lugar que não aconteceria mais.", chain: [title, ...(closing.by && closing.why !== "path" ? [quote(after.graph.tree.byId.get(closing.by)?.title ?? "")] : []), quote(after.graph.tree.byId.get(id)!.title)], place: { kind: after.targets.has(id) ? "target" : "node", id }, basis: closing.by ? [{ kind: "node", id: closing.by }] : [], suggestion: "", targets: [] }]))
+    const lost = [...after.closed].flatMap(([id, closing]): Draft[] => (before.closed.has(id) || closing.why === "skipped" || impacts.has(`finding:quest:node:${id}`) ? [] : [{ id: `unit:${id}`, group: closing.why === "path" ? "direct" : "indirect", title: `${quote(after.graph.tree.byId.get(id)!.title)} não aconteceria mais`, text: closing.why === "path" ? "Fica no caminho que ficaria para trás." : "Fica num lugar que não aconteceria mais.", chain: [title, ...(closing.by && closing.why !== "path" ? [quote(after.graph.tree.byId.get(closing.by)?.title ?? "")] : []), quote(after.graph.tree.byId.get(id)!.title)], place: { kind: after.targets.has(id) ? "target" : "node", id }, basis: closing.by ? [{ kind: "node", id: closing.by }] : [], suggestion: "", targets: [] }]))
     add(lost)
     // Quem ainda tem outra opção não perde nada: aparece só entre os caminhos alternativos.
     const others = alternatives(before, after, title)
@@ -221,7 +225,7 @@ export function simulate(base: CoherenceBase, hypothesis: Hypothesis): Simulatio
     if (about && hypothesis.type === "being")
         add(
             base.story.clocks.flatMap((clock) =>
-                clock.triggers.flatMap((trigger): Impact[] => {
+                clock.triggers.flatMap((trigger): Draft[] => {
                     const entry = base.entries.get(about)!
                     return trigger.kind === "fact" && clockState(clock, base.story.moves).completedAt === null && cites(trigger.text, entry) ? [{ id: `trigger:${clock.id}:${trigger.id}`, group: "uncertain", title: `O relógio ${quote(clock.title)} pode se mover`, text: `Ele espera por isto: ${trigger.text}`, chain: [title, quote(clock.title)], place: { kind: "clock", id: clock.id }, basis: [{ kind: "clock", id: clock.id }], suggestion: "", targets: [] }] : []
                 }),
@@ -232,7 +236,7 @@ export function simulate(base: CoherenceBase, hypothesis: Hypothesis): Simulatio
 
     const sorted = [...impacts.values()].sort((a, b) => IMPACT_GROUPS.indexOf(a.group) - IMPACT_GROUPS.indexOf(b.group))
     const keys = new Set(found.map((row) => row.key))
-    return { title, impacts: sorted.slice(0, L.impacts), solved: [...known.values()].flatMap((row) => (keys.has(row.key) ? [] : [row.title])), left: Math.max(0, sorted.length - L.impacts) }
+    return { title, impacts: sorted.slice(0, L.impacts).map((row) => ({ ...row, stamp: stampOf(row) })), solved: [...known.values()].flatMap((row) => (keys.has(row.key) ? [] : [row.title])), left: Math.max(0, sorted.length - L.impacts) }
 }
 /** "daqui a 3 dias, em 4 de Hammer". */
 export const futureText = ({ story, calendar }: Pick<CoherenceBase, "story" | "calendar">, hours: number) => `${durationText(hours)} depois: ${storyDate(calendar, elapsed(story.spans) + hours)}`

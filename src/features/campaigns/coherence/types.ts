@@ -128,6 +128,8 @@ export interface Finding {
     adjust?: string
     /** O que os Ajustes podem mudar para resolver. Vazio: a correção é no diário, nas entregas, no tempo ou no atlas. */
     targets: string[]
+    /** Os Ajustes não têm como resolver: falta uma forma de descobrir, uma exigência do plano ou uma etapa da missão. O mestre corrige no lugar. */
+    byHand?: true
     /** Muda quando uma evidência muda. */
     stamp: string
 }
@@ -174,6 +176,10 @@ export interface Impact {
     basis: Place[]
     suggestion: string
     targets: string[]
+    /** Como em `Finding`. */
+    byHand?: true
+    /** Muda quando o que a tela mostra do impacto muda. */
+    stamp: string
 }
 export interface SimulationResult {
     /** A hipótese em uma frase. */

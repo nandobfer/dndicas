@@ -71,10 +71,11 @@ export async function readCoherence(master: Master): Promise<CoherenceDto> {
     const waiting = new Set(requests.flatMap((row) => (row.finding && openTargets(row, source.loaded).length ? [row.finding] : [])))
     const before = checked?.before && new Set(checked.before.map((row) => row.key))
     const now = new Set(found.map((row) => row.key))
+    const seen = new Map(checked?.findings.map((row) => [row.key, row.at]))
     const findings = found.map((row): FindingDto => {
         const decision = decisions.get(row.key)
         const holds = decision?.stamp === row.stamp
-        return { ...row, fresh: before ? !before.has(row.key) : false, ignored: decision && holds ? { reason: decision.reason, at: decision.at } : null, reopened: decision && !holds ? decision.reason : null, revision: decision?.revision ?? 0, forwarded: waiting.has(row.key) }
+        return { ...row, fresh: before ? !before.has(row.key) : false, checkedAt: seen.get(row.key) ?? null, ignored: decision && holds ? { reason: decision.reason, at: decision.at } : null, reopened: decision && !holds ? decision.reason : null, revision: decision?.revision ?? 0, forwarded: waiting.has(row.key) }
     })
     return {
         ...(await shared(master, source, found.flatMap((row) => [...row.evidence, ...row.targets.map((id) => ({ kind: "target" as const, id }))]), found.flatMap((row) => row.targets), found.flatMap((row) => row.entryIds))),

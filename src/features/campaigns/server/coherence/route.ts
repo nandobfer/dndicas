@@ -3,7 +3,7 @@ import { requirePermissionActor } from "@/features/auth/server/actor"
 import { ok } from "@/lib/api/responses"
 import { DomainError, withRoute } from "@/lib/api/route"
 import { logger } from "@/lib/logger"
-import { decisionSchema, forwardSchema, simulationSchema } from "../../coherence/schema"
+import { checkSchema, decisionSchema, forwardSchema, simulationSchema } from "../../coherence/schema"
 import { CAMPAIGNS_PLAY_PERMISSION } from "../../constants"
 import { missing } from "../access"
 import { loadMaster, requireWritable } from "../materials/access"
@@ -41,11 +41,11 @@ export const coherenceRoute = withRoute<{ id: string }>(async ({ req, params }) 
         }
         requireWritable(master)
         if (route === "PUT simulation") await openSimulation(master, revision(), simulationSchema.parse(await body()))
-        else if (route === "DELETE simulation") await closeSimulation(master)
+        else if (route === "DELETE simulation") await closeSimulation(master, revision())
         else if (route === "POST simulation/analyze") await analyze(master, revision(), operation(), true)
         else if (route === "POST analyze") await analyze(master, revision(), operation(), false)
         else if (route === "POST stop") await stop(master)
-        else if (route === "POST check") await check(master)
+        else if (route === "POST check") await check(master, checkSchema.parse((await body()) ?? {}))
         else if (route === "POST decide") await decide(master, decisionSchema.parse(await body()))
         else if (route === "POST forward") await forward(master, forwardSchema.parse(await body()))
         else throw missing()

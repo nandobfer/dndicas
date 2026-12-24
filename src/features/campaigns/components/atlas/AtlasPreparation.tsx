@@ -52,7 +52,7 @@ export function AtlasPreparation({ campaign, navigation, active }: { campaign: C
                 />
                 {viewed && <ViewAsNotice name={viewed.name} />}
                 {!viewed && <AssemblyStatus assembly={assembly} onStart={() => assemble(true)} />}
-                <AtlasView key={viewed?.memberId ?? "master"} campaignId={campaign.id} as={viewed?.memberId ?? null} location={location} onGo={move} editor={{ campaign, members, onMaps: () => go({ area: "mapas" }), assembly, onAssemble: () => assemble(true), onSource: ({ materialId, version, page }) => go({ area: "materiais", material: materialId, version, place: formatPlace({ part: page }), fromProposal: false }) }} />
+                <AtlasView key={viewed?.memberId ?? "master"} campaignId={campaign.id} as={viewed?.memberId ?? null} location={location} onGo={move} journey={location.mark?.startsWith("journey:") ? location.mark.slice(8) : null} editor={{ campaign, members, onMaps: () => go({ area: "mapas" }), assembly, onAssemble: () => assemble(true), onSource: ({ materialId, version, page }) => go({ area: "materiais", material: materialId, version, place: formatPlace({ part: page }), fromProposal: false }) }} />
                 {assembling && <AssemblyDialog campaignId={campaign.id} assembly={assembly} onClose={() => assemble(false)} />}
             </div>
         </JournalMasterProvider>

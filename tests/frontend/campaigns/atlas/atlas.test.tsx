@@ -228,6 +228,17 @@ describe("navegar pelo atlas", () => {
 describe("rotas", () => {
     const stops = [{ id: "a", entryId: ID(12), title: "Vallaki" }]
     const route = (id: string) => ({ journeyId: id, stops: [{ point: { x: 1, y: 1 }, numbers: [1], titles: ["Vallaki"] }], lines: [[{ x: 1, y: 1 }, { x: 9, y: 9 }]] })
+    it("aberta por outra tela, mostra a rota pedida já com as paradas", async () => {
+        atlas.journeys = [
+            { id: "j1", kind: "traveled", name: "A chegada", color: "#fbbf24", stops },
+            { id: "j2", kind: "planned", name: "O plano", color: "#60a5fa", stops },
+        ]
+        renderWithQueryClient(<Preparation start={{ mark: "journey:j2" }} />)
+        const panel = within(await screen.findByRole("complementary", { name: "Rotas" }))
+        expect(panel.getByRole("button", { name: /O plano.*Itinerário/ }).getAttribute("aria-expanded")).toBe("true")
+        expect(panel.getByRole("button", { name: /A chegada.*percorrida/ }).getAttribute("aria-expanded")).toBe("false")
+        expect(document.querySelector('[data-mark="journey:j2"]')?.textContent).toContain("O plano")
+    })
     it("percorrida e planejada têm nome e traço próprios, e cada uma pode ser escondida", async () => {
         atlas.journeys = [
             { id: "j1", kind: "traveled", name: "A chegada", color: "#fbbf24", stops },

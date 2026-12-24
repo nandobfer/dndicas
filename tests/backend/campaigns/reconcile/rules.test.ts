@@ -4,7 +4,7 @@ import type { PlanChanges, PlanCommand } from "@/features/campaigns/plan/schema"
 import type { PlanContent } from "@/features/campaigns/plan/types"
 import { archiveEffects, changedRequires, copyCommands, cutLinks, joinLinks, restoreCommands } from "@/features/campaigns/reconcile/archive"
 import { hideLinks, showLinks } from "@/features/campaigns/reconcile/links"
-import { clashes, readFields, rollback, usable, writeNode } from "@/features/campaigns/reconcile/patch"
+import { clashes, readFields, rollback, usable, writeNode, writeScript } from "@/features/campaigns/reconcile/patch"
 import { relatedTo } from "@/features/campaigns/reconcile/related"
 import { affectsOf, defaultPlaces, preparedSessions, targetsOf } from "@/features/campaigns/reconcile/scope"
 import type { Board, Table } from "@/features/campaigns/reconcile/types"
@@ -99,8 +99,9 @@ describe("o que a história alcança", () => {
 
 describe("o texto, campo a campo", () => {
     const scene = node(story(), "vila")
-    it("muda só o texto: envolvidos, mapa e dependências não são campos", () => {
-        expect(Object.keys(readFields({ kind: "node", node: scene }))).toEqual(["title", "summary"])
+    it("muda o texto e quem participa: mapa e dependências não são campos", () => {
+        expect(Object.keys(readFields({ kind: "node", node: scene }))).toEqual(["title", "summary", "link:involved"])
+        expect(writeNode(scene, { "link:involved": `entry:${BRAKKA}` })).toMatchObject({ title: "vila", involved: [BRAKKA] })
         expect(usable({ kind: "node", node: scene }, { title: "vila", summary: "Nova.", sceneId: "x", involved: "y" })).toEqual({ summary: "Nova." })
         expect(writeNode(scene, { summary: "Nova." })).toEqual({ title: "vila", summary: "Nova." })
         expect(usable({ kind: "node", node: scene }, { title: " " })).toBeNull()
@@ -110,6 +111,15 @@ describe("o texto, campo a campo", () => {
         const subject = { kind: "script" as const, content }
         expect(usable(subject, { [`role:${P("linha")}`]: "guia" })).toEqual({ [`role:${P("linha")}`]: "guia" })
         expect(usable(subject, { [`role:${P("outra")}`]: "guia" })).toEqual({})
+    })
+    it("a forma de descobrir troca a fonte e a cena pelo id; um valor malformado é recusado", () => {
+        const content = { ...emptyBlock("clue", "Selo"), ways: [{ id: P("forma"), text: "Brakka conta.", source: { type: "entry" as const, id: BRAKKA }, sceneId: P("vila") }] }
+        const subject = { kind: "script" as const, content }
+        const other = "c".repeat(24)
+        const key = `link:source:${P("forma")}`
+        expect(writeScript(content, usable(subject, { [key]: `entry:${other}`, [`link:scene:${P("forma")}`]: "" })!)).toMatchObject({ ways: [{ id: P("forma"), text: "Brakka conta.", source: { type: "entry", id: other }, sceneId: null }] })
+        expect(writeScript(content, { [key]: "" })).toMatchObject({ ways: [{ source: null, sceneId: P("vila") }] })
+        expect(usable(subject, { [key]: "Tobias" })).toBeNull()
     })
     it("há conflito quando o campo mudou depois da proposta, menos se já é o texto dela", () => {
         expect(clashes({ a: "1", b: "1" }, { a: "2", b: "1" }, { a: "3" })).toEqual(["a"])

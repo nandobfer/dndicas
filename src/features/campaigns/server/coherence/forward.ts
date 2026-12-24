@@ -26,13 +26,13 @@ async function originOf(campaignId: string, { base, context }: CoherenceSource, 
     if (from.type === "finding") {
         const finding = findingsIn(context).find((row) => row.key === from.key)
         if (finding?.stamp !== from.stamp) throw findingGone()
-        return { from: "check", finding: finding.key, title: finding.title, targets: finding.targets, places: [...finding.evidence, ...finding.entryIds.map((id) => ({ kind: "entry" as const, id }))] }
+        return { from: "check", finding: finding.key, title: finding.title, targets: finding.byHand ? [] : finding.targets, places: [...finding.evidence, ...finding.entryIds.map((id) => ({ kind: "entry" as const, id }))] }
     }
     const open = await simulations().findOne({ _id: campaignId, revision: from.revision })
     if (!open || hypothesisProblem(base, open.hypothesis)) throw coherenceConflict()
     const impact = simulate(base, open.hypothesis).impacts.find((row) => row.id === from.id)
-    if (!impact) throw findingGone()
-    return { from: "simulation", finding: null, title: "Ajuste que você pediu", targets: impact.targets, places: impact.basis }
+    if (impact?.stamp !== from.stamp) throw findingGone()
+    return { from: "simulation", finding: null, title: "Ajuste que você pediu", targets: impact.byHand ? [] : impact.targets, places: impact.basis }
 }
 
 export async function forward(master: Master, input: ForwardInput) {
@@ -42,6 +42,7 @@ export async function forward(master: Master, input: ForwardInput) {
     const { targets, places, ...origin } = await originOf(campaignId, source, input)
     const chosen = [...new Set(input.targets)]
     if (chosen.some((id) => !targets.includes(id))) throw findingGone()
+    if (chosen.some((id) => source.base.targets.get(id)?.hold)) throw new DomainError(409, "Um dos itens escolhidos não pode mais ser ajustado. Confira como está agora.", "TARGET_HELD")
     const basis = basisOf(places, chosen)
     const doc: ReconcileRequestDoc = { _id: input.id, campaignId, ...origin, text: input.text, targets: chosen, basis, stamp: basisStamp(source.base, basis), by: userId, at: Date.now() }
     const known = await reconcileRequests().find({ campaignId }).sort({ at: 1 }).toArray()
@@ -50,6 +51,7 @@ export async function forward(master: Master, input: ForwardInput) {
     if (known.length >= REQUESTS && !old) throw new DomainError(409, "Há muitos ajustes esperando decisão. Resolva alguns antes de pedir outros.", "REQUESTS_LIMIT")
     await ownerTransaction(campaignId, userId, async (_viewer, session) => {
         if (await reconcileRequests().findOne({ _id: doc._id }, { session, projection: { _id: 1 } })) return
+        if (input.from.type === "impact" && !(await simulations().findOne({ _id: campaignId, revision: input.from.revision }, { session, projection: { _id: 1 } }))) throw coherenceConflict()
         if (old) await reconcileRequests().deleteOne({ _id: old._id }, { session })
         await reconcileRequests().insertOne(doc, { session })
     })

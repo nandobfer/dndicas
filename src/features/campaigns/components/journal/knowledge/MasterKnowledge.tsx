@@ -19,13 +19,24 @@ import { JournalMentionBadge } from "../entity/JournalMentionBadge"
 import { JournalBody } from "../JournalBody"
 import { KnowledgeDialog } from "./KnowledgeDialog"
 import { exact, sessionDay } from "./KnowledgeList"
+import { MARKED } from "../../../hooks/useMarkedPlace"
+import { markOf } from "../../../world/links"
+import { usePreparationNavigation } from "../../preparation/preparation-navigation"
 
 const TRUTH_COLORS: Record<KnowledgeTruth, string> = { true: rarityColors.uncommon, false: rarityColors.artifact, unknown: rarityColors.common }
 
 /** "O que se sabe" (DND-142), no cartão do mestre: quem sabe o quê, a verdade e as mudanças. Só busca quando aberto. */
 export function MasterKnowledge({ campaignId, entryId, count }: { campaignId: string; entryId: string; count: number }) {
     const id = useId()
-    const [open, setOpen] = useState(false)
+    const location = usePreparationNavigation()?.location
+    // Pedida a partir de outra tela, a lista já abre para mostrar a informação.
+    const asked = location?.record === entryId && location.mark?.startsWith("knowledge:") ? location.mark : null
+    const [open, setOpen] = useState(asked !== null)
+    const [before, setBefore] = useState(asked)
+    if (asked !== before) {
+        setBefore(asked)
+        if (asked) setOpen(true)
+    }
     const [editing, setEditing] = useState<MasterKnowledgeDto | "new" | null>(null)
     const query = useEntryKnowledge(campaignId, entryId, open)
     const members = useCampaignJournalSummary(campaignId, open).data?.members ?? []
@@ -93,7 +104,7 @@ function Item({ campaignId, item, members, readers, onEdit }: { campaignId: stri
     const name = (to: string) => recipientName(to, members)
     const told = ({ how, session, by, at }: Omit<MasterKnowledgeDto["grants"][number], "to" | "also">) => [how, session ? sessionDay(session) : `Registrada em ${exact(at)}`, by.length ? `por ${by.map(name).join(", ")}` : null].filter(Boolean).map((part) => ` · ${part}`)
     return (
-        <li className="space-y-2 rounded-lg border border-white/10 p-3" data-testid={`master-knowledge-${item.id}`}>
+        <li className={cn(MARKED, "space-y-2 rounded-lg border border-white/10 p-3")} data-mark={markOf("knowledge", item.id)} data-testid={`master-knowledge-${item.id}`}>
             <div className="flex flex-wrap items-center gap-1.5">
                 <RarityChip color={rarityColors.rare}>{KNOWLEDGE_KIND_LABELS[item.kind]}</RarityChip>
                 <RarityChip color={TRUTH_COLORS[item.truth]}>{KNOWLEDGE_TRUTH_LABELS[item.truth]}</RarityChip>

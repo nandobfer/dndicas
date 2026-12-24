@@ -81,6 +81,7 @@ const kill = async (status: string | null = "dead") => {
 }
 const death = (): Hypothesis => ({ type: "being", entryId: ids.mira, status: "dead" })
 const suppose = async (hypothesis: Hypothesis = death(), status = 200, over: object = {}) => read(api("simulation", "PUT", { hypothesis, context: "" }, { rev: (await area()).revision, ...over }), status) as Promise<Reply>
+const leave = async (rev: number, status = 200) => read(api("simulation", "DELETE", undefined, { rev }), status) as Promise<Reply>
 const find = (dto: CoherenceDto, kind: string) => dto.findings.find((row) => row.kind === kind)!
 const ignore = async (kind: string, reason = "É de propósito.", status = 200, over: object = {}) => {
     const { key, stamp, revision } = find(await load(), kind)
@@ -176,6 +177,30 @@ describe("achados", () => {
         const { checked } = await post("check")
         expect(checked!.solved).toContain("“O selo” não tem como ser descoberta")
     })
+
+    it("verificar um ponto refaz só o marco dele e do que tem a mesma causa", async () => {
+        const tobias = async (status: string) => editEntry(ids.tobias, (await JournalEntries.findById(ids.tobias).lean())!.revision, { title: "Tobias", body: "", status })
+        const seller = (dto: CoherenceDto) => dto.findings.find((row) => row.targets.includes(P("Vendedor")))!
+        await post("check")
+        await kill()
+        await tobias("dead")
+        const full = await post("check")
+        expect([find(full, "clue").checkedAt, seller(full).checkedAt]).toEqual([full.checked!.at, full.checked!.at])
+        const { key } = find(full, "clue")
+        const other = await post("check", { key })
+        expect(other.checked!.at).toBe(full.checked!.at)
+        expect(find(other, "clue").checkedAt).toBeGreaterThan(full.checked!.at)
+        expect(seller(other)).toMatchObject({ checkedAt: full.checked!.at, fresh: true })
+
+        await kill("alive")
+        await tobias("alive")
+        const own = "“O selo” não tem como ser descoberta"
+        const { solved } = (await post("check", { key })).checked!
+        expect(solved).toContain(own)
+        expect(solved).not.toContain(seller(full).title)
+        expect((await post("check")).checked!.solved).toContain(seller(full).title)
+        expect((await post("check", { key: "clue:x" }, 409)).code).toBe("FINDING_GONE")
+    })
 })
 
 describe("simulação", () => {
@@ -190,7 +215,7 @@ describe("simulação", () => {
         expect(titles).toMatch(/Culto da Lua/)
         // Os achados de verdade não veem a hipótese.
         expect(find(await load(), "clue")).toBeUndefined()
-        expect((await read(api("simulation", "DELETE"))) as SimulationDto).toMatchObject({ current: null, revision: 0 })
+        expect((await leave((await area()).revision)) as SimulationDto).toMatchObject({ current: null, revision: 0 })
         expect(await simulations().countDocuments({})).toBe(0)
         expect(await snapshot()).toBe(before)
     })
@@ -201,6 +226,17 @@ describe("simulação", () => {
         expect((await suppose({ type: "time", hours: 24 }, 409, { rev: 0 })).code).toBe("REVISION_CONFLICT")
         await suppose({ type: "time", hours: 0 }, 400)
         await suppose({ type: "teletransporte" } as never, 400)
+    })
+
+    it("sair só apaga a hipótese que a janela mostrava", async () => {
+        const { revision } = await suppose()
+        const other = await suppose({ type: "time", hours: 24 })
+        expect((await leave(revision, 409)).code).toBe("REVISION_CONFLICT")
+        expect((await area()).current?.hypothesis).toEqual({ type: "time", hours: 24 })
+        await leave(other.revision)
+        expect(await simulations().countDocuments({})).toBe(0)
+        // A resposta se perdeu e a tela repetiu: já estava feito.
+        await leave(other.revision)
     })
 
     it("a hipótese que deixou de valer diz por quê, sem quebrar a tela", async () => {
@@ -218,6 +254,25 @@ describe("simulação", () => {
         expect(ai.generate.mock.calls.at(-1)![0]).toMatchObject({ consumption: { origin: "campaign-coherence" }, endUser: U.gm })
         await sessionBlocks().deleteOne({ _id: P("Informante") })
         expect((await area()).current).toMatchObject({ aged: true })
+    })
+
+    it("nada da hipótese nem da análise fica fora da simulação, e sair apaga tudo", async () => {
+        const everything = async (own: boolean) => {
+            const names = (await mongoose.connection.db!.listCollections().toArray()).map((row) => row.name).filter((name) => own || name !== "campaign_simulations")
+            return JSON.stringify(await Promise.all(names.map((name) => mongoose.connection.collection(name).find({}).toArray())))
+        }
+        ai.answers.simulation = () => ({ ideas: [{ group: "consequence", title: "O culto recruta", text: "Poderia buscar outra espiã.", quote: "Se Mira morrer" }, { group: "path", title: "Descartada", text: "x", quote: "não está no texto" }] })
+        const { revision } = await suppose()
+        await analyze("simulation/analyze")
+        await sweep()
+        expect((await area()).current!.ideas).toHaveLength(1)
+        expect(await everything(false)).not.toMatch(/O culto recruta|Se Mira morrer|Descartada/)
+        // Repetir com os mesmos impactos não paga de novo.
+        await coherenceRuns().updateMany({}, { $set: { state: "running", simulation: { revision }, next: 0 }, $unset: { claim: 1, until: 1 } })
+        await sweep()
+        expect(calls()).toEqual(["simulation"])
+        await leave(revision)
+        expect(await everything(true)).not.toMatch(/O culto recruta|Se Mira morrer|Descartada/)
     })
 
     it("sair no meio da análise não grava nem ressuscita a hipótese", async () => {
@@ -311,10 +366,13 @@ describe("leitura por IA", () => {
 })
 
 describe("encaminhar para os ajustes", () => {
-    const tellTobias = (item: AskedItem) => {
+    /** Troca o texto e, se o item tem uma fonte, a ligação dela pelo código de Tobias. */
+    const tellTobias = (item: AskedItem, prompt = "") => {
         const own = item.fields.find((row) => row.text.includes("Mira"))
+        const code = /^(E\d+) \|.*\| Tobias/m.exec(prompt)?.[1]
+        const source = code && item.fields.find((row) => row.label === "Fonte da forma 1")
         const base = { item: item.item, why: "Você pediu outra fonte.", causes: item.causes.map((row) => row.code) }
-        return own ? { ...base, action: "adapt", fields: [{ field: own.field, text: own.text.replace("Mira", "Tobias") }] } : { ...base, action: "keep", fields: [] }
+        return own ? { ...base, action: "adapt", fields: [{ field: own.field, text: own.text.replace("Mira", "Tobias") }, ...(source ? [{ field: source.field, text: code }] : [])] } : { ...base, action: "keep", fields: [] }
     }
     const reconcile = () => read(adjust("")) as Promise<ReconcileDto>
     const target = (dto: ReconcileDto, id: string) => dto.targets.find((row) => row.id === id)!
@@ -354,14 +412,25 @@ describe("encaminhar para os ajustes", () => {
         expect(target(dto, P("O selo")).item).toMatchObject({ state: "open", action: "adapt" })
         await act("decide", { action: "accept", items: [await seen(P("O selo"))] })
         await act("apply", { items: [await seen(P("O selo"))] })
-        const after = (await sessionBlocks().findOne({ _id: P("O selo") }))!
-        expect(JSON.stringify(after.content)).toContain("Tobias")
-        expect(find(await load(), "clue")?.forwarded ?? false).toBe(false)
+        const way = async () => ((await sessionBlocks().findOne({ _id: P("O selo") }))!.content as { ways: object[] }).ways[0]
+        expect(await way()).toMatchObject({ id: P("forma"), text: "Tobias conta ao grupo.", source: ref(ids.tobias) })
+        // A causa deixou de existir, e não só o texto.
+        expect(find(await load(), "clue")).toBeUndefined()
 
         const [last] = (await reconcile()).applications
         await act(`undo/${last!.id}`, { stamp: last!.undo!.stamp, overwrite: [] })
-        expect(JSON.stringify((await sessionBlocks().findOne({ _id: P("O selo") }))!.content)).toContain("Mira")
+        expect(await way()).toMatchObject({ text: "Mira conta ao grupo.", source: ref(ids.mira) })
+        expect(find(await load(), "clue")).toMatchObject({ nature: "contradiction", severity: "blocks" })
         expect(target(await reconcile(), P("O selo"))).toBeDefined()
+    })
+
+    it("a IA só liga a quem está na lista: um código inventado não vira ligação", async () => {
+        await kill()
+        await send()
+        proposer.answer = (item) => ({ item: item.item, action: "adapt", why: "x", causes: item.causes.map((row) => row.code), fields: item.fields.filter((row) => row.label === "Fonte da forma 1").map(({ field }) => ({ field, text: "E99" })) })
+        await propose()
+        expect(target(await reconcile(), P("O selo")).item?.action).not.toBe("adapt")
+        expect(proposer.generate.mock.calls.at(-1)![0].prompt).toMatch(/<ligacoes>[^<]*\| Tobias/)
     })
 
     it("a evidência que muda entre a proposta e a aplicação segura o ajuste", async () => {
@@ -390,12 +459,12 @@ describe("encaminhar para os ajustes", () => {
         const { current, revision } = await suppose()
         const impact = current!.result!.impacts.find((row) => row.targets.includes(P("O selo")))!
         const id = randomUUID()
-        const body = { id, from: { type: "impact", id: impact.id, revision }, targets: [P("O selo")], text: "Dê outra fonte para esta pista." }
+        const body = { id, from: { type: "impact", id: impact.id, stamp: impact.stamp, revision }, targets: [P("O selo")], text: "Dê outra fonte para esta pista." }
         await post("forward", body)
         await post("forward", body)
         expect(await reconcileRequests().countDocuments({})).toBe(1)
         expect(JSON.stringify(await reconcileRequests().find({}).toArray())).not.toMatch(/morrer|morto|hipótese|hypothesis/i)
-        await read(api("simulation", "DELETE"))
+        await leave(revision)
         await propose()
         const prompt = proposer.generate.mock.calls.at(-1)![0].prompt
         expect(prompt).toContain("Dê outra fonte para esta pista.")
@@ -408,6 +477,18 @@ describe("encaminhar para os ajustes", () => {
         expect((await send({ targets: [P("Vendedor")] }, 409)).code).toBe("FINDING_GONE")
         await send({ text: "" }, 400)
         expect((await send({ from: { type: "finding", key: "clue:x", stamp: "y" } }, 409)).code).toBe("FINDING_GONE")
+        expect(await reconcileRequests().countDocuments({})).toBe(0)
+    })
+
+    it("o impacto que mudou depois de aberto, e o item que ficou travado, não seguem com o texto antigo", async () => {
+        const { current, revision } = await suppose()
+        const impact = current!.result!.impacts.find((row) => row.targets.includes(P("O selo")))!
+        const body = { id: randomUUID(), from: { type: "impact", id: impact.id, stamp: impact.stamp, revision }, targets: [P("O selo")], text: "Dê outra fonte para esta pista." }
+        await sessionBlocks().updateOne({ _id: P("O selo") }, { $set: { "content.title": "O selo partido" } as never })
+        expect((await post("forward", body, 409)).code).toBe("FINDING_GONE")
+        await sessionBlocks().updateOne({ _id: P("O selo") }, { $set: { "content.title": "O selo", locked: true } as never })
+        expect((await area()).current!.result!.impacts.find((row) => row.id === impact.id)?.stamp).toBe(impact.stamp)
+        expect((await post("forward", body, 409)).code).toBe("TARGET_HELD")
         expect(await reconcileRequests().countDocuments({})).toBe(0)
     })
 })

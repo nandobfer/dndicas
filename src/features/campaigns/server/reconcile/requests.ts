@@ -9,13 +9,13 @@ import { rewards } from "../../models/rewards"
 import type { Affects, Cause } from "../../reconcile/types"
 import { loadStory } from "../arcs/source"
 import { loadDeliveries, loadEntries, loadJourneys, loadKnowledge } from "../coherence/records"
-import type { Loaded } from "./board"
+import { REQUEST, type Loaded } from "./board"
 
 /**
  * Os ajustes que o mestre pediu na verificação de coerência ou na simulação (DND-143). Entram como mais uma causa, com a mesma conferência das
  * divergências, e nunca como algo que aconteceu.
  */
-const keyOf = ({ _id }: Pick<ReconcileRequestDoc, "_id">) => `request:${_id}`
+const keyOf = ({ _id }: Pick<ReconcileRequestDoc, "_id">) => `${REQUEST}${_id}`
 
 /** Itens de um pedido que ainda esperam uma decisão. */
 export const openTargets = (row: ReconcileRequestDoc, { guards, targets }: Pick<Loaded, "guards" | "targets">): string[] => row.targets.filter((id) => targets.has(id) && !guards.get(id)?.settled.some(({ mark }) => mark.startsWith(`${keyOf(row)}@`)))
