@@ -230,7 +230,7 @@ export function CampaignScenes({
                                             {writable && (
                                                 <div className="mt-auto flex flex-wrap gap-2 pt-1 pointer-coarse:[&>button]:min-h-11">
                                                     {(scene.state === "ready" || scene.state === "floor") && (
-                                                        <Button size="sm" className="flex-1" disabled={blocked || !places.ready} onClick={() => activation.activate({ sceneId: scene.id })}>
+                                                        <Button size="sm" className="flex-1" disabled={blocked || !places.ready || !!activation.failure?.unknown} onClick={() => activation.activate({ sceneId: scene.id })}>
                                                             {sending && <Loader2 className="animate-spin motion-reduce:animate-none" aria-hidden />}
                                                             {scene.state === "floor" ? "Mostrar este andar" : "Ativar cena"}
                                                         </Button>
@@ -283,8 +283,8 @@ export function CampaignScenes({
                 {activation.failure && (
                     <div role="alert" className="flex flex-wrap items-center gap-2 text-sm text-rose-300">
                         <span className="mr-auto">{activation.failure.message}</span>
-                        <Button size="sm" variant="outline" disabled={blocked} onClick={() => activation.activate(activation.failure!.target)}>
-                            Tentar de novo
+                        <Button size="sm" variant="outline" disabled={blocked} onClick={() => (activation.failure!.unknown ? activation.check() : activation.activate(activation.failure!.target))}>
+                            {activation.failure.unknown ? "Conferir a mesa" : "Tentar de novo"}
                         </Button>
                     </div>
                 )}

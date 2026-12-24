@@ -220,7 +220,7 @@ export async function tokenService(
                           }
                         : {}),
                 },
-                barriers: await readProjection({ ...scope, actor, realUserId, memberId, version: draft ? -1 : version }, owner, session, onTable),
+                barriers: await readProjection({ ...scope, actor, realUserId, memberId, version: draft ? -1 : version }, owner, session, onTable ? floorAt(campaign, scope.sceneId) : undefined),
                 sequence: revision,
                 items: shareGroups([...items.values()].sort(resolveTokenOrder).map((t) => access(t).view)),
                 version,

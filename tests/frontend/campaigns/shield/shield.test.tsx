@@ -71,7 +71,7 @@ const script = (): PlayScriptDto => ({
 const mapped = (id: string, name: string, over: Partial<Scene> = {}): Scene => ({ id, name, mapId: "m", mapVersionId: `v-${id}`, revision: 2, mapName: `Mapa ${name}`, mapVersion: 1, thumbnail: "/t", image: "/i", width: 100, height: 100, grid: initialGrid, state: "ready", missing: [], pending: null, live: null, ...over })
 const library = (...items: Scene[]): Library => {
     const active = items.find((row) => row.state === "active") ?? null
-    return { items, broken: [], version: 5, published: active ? [active.id] : [], active }
+    return { items, broken: [], version: 5, selection: 7, published: active ? [active.id] : [], active }
 }
 const gate = (over: Partial<Scene> = {}) => mapped("cena1", "Portão da cripta", over)
 const vila = (over: Partial<Scene> = {}) => mapped("vila", "Vila", { state: "active", ...over })
@@ -146,11 +146,17 @@ beforeEach(() => {
     }
     http.request.mockImplementation(async (request) => ok(answer(request)))
     // O servidor: a partida e a mesa mudam juntas.
+    applied.clear()
     http.post.mockImplementation(async (url: string, data: Record<string, unknown>, { headers }: { headers: Record<string, string> }) => {
+        if (url === settle) return ok({ applied: applied.has(headers["X-Operation"]!) })
+        applied.add(headers["X-Operation"]!)
         show()
         return ok(url.endsWith("/activate") ? null : answer({ method: "POST", url, data, headers }))
     })
 })
+const settle = "/campaigns/c1/scenes/settle"
+/** Os pedidos que o servidor efetivou. */
+const applied = new Set<string>()
 /** A mesa passa a mostrar o Portão. */
 const show = () => (table.library = { ...library(gate({ state: "active" }), vila({ state: "ready" })), version: 6 })
 
@@ -352,7 +358,7 @@ describe("na mesa", () => {
         expect(screen.queryByRole("alertdialog")).toBeNull()
         expect(await within(portao).findByText("Em jogo")).toBeTruthy()
         expect(await within(portao).findByText("Os jogadores estão vendo “Portão da cripta”.")).toBeTruthy()
-        expect(posts(current)).toEqual([[current, { sceneId: P("Portão"), sceneRevision: null, activate: { tableVersion: 5 } }, { headers: { "X-Operation": expect.any(String), "If-Match": "0" } }]])
+        expect(posts(current)).toEqual([[current, { sceneId: P("Portão"), sceneRevision: null, activate: { scene: { id: "cena1", revision: 2 }, tableVersion: 5, tableSelection: 7 } }, { headers: { "X-Operation": expect.any(String), "If-Match": "0" } }]])
         // Fora da fila: um pedido que troca o mapa nunca é reenviado depois.
         expect(http.request).not.toHaveBeenCalled()
         expect(within(portao).queryByRole("button", { name: /Publicar|Mostrar este mapa/ })).toBeNull()
@@ -430,7 +436,7 @@ describe("na mesa", () => {
         const portao = await openScene("Portão")
         expect(within(portao).getByText("A mesa mostra “Vila”.")).toBeTruthy()
         fireEvent.click(within(portao).getByRole("button", { name: /Mostrar este mapa/ }))
-        await waitFor(() => expect(posts("/campaigns/c1/scenes/cena1/activate")[0]?.[2]).toMatchObject({ headers: { "If-Match": 2, "X-Table-Version": 5 } }))
+        await waitFor(() => expect(posts("/campaigns/c1/scenes/cena1/activate")[0]?.[2]).toMatchObject({ headers: { "If-Match": 2, "X-Table-Version": 5, "X-Table-Selection": 7 } }))
         expect(posts(current)).toHaveLength(0)
     })
 
@@ -449,9 +455,9 @@ describe("na mesa", () => {
     })
 
     it("sem resposta, confere a mesa antes de falar em erro", async () => {
-        http.post.mockImplementationOnce(async (url: string, data: Record<string, unknown>, { headers }: { headers: Record<string, string> }) => {
-            show()
-            answer({ method: "POST", url, data, headers })
+        const server = http.post.getMockImplementation()!
+        http.post.mockImplementationOnce(async (...request) => {
+            await server(...request)
             throw offline()
         })
         await openShield()
@@ -462,7 +468,7 @@ describe("na mesa", () => {
         expect(posts(current)).toHaveLength(1)
     })
 
-    it("se o pedido não chegou, diz que nada mudou e repete com o mesmo identificador", async () => {
+    it("se o pedido não chegou, diz que nada mudou e repete com um pedido novo", async () => {
         http.post.mockRejectedValueOnce(offline())
         await openShield()
         const portao = await openScene("Portão")
@@ -470,8 +476,50 @@ describe("na mesa", () => {
         const alert = await refusal(portao, /nada mudou/)
         fireEvent.click(alert.getByRole("button", { name: "Tentar de novo" }))
         expect(await within(portao).findByText("Em jogo")).toBeTruthy()
+        // O primeiro foi cancelado no servidor: não pode ser reaproveitado, nem trocar a mesa se chegar depois.
         const [first, second] = posts(current).map(([, , config]) => config.headers["X-Operation"])
-        expect(second).toBe(first)
+        expect(posts(settle).map(([, , config]) => config.headers["X-Operation"])).toEqual([first])
+        expect(second).not.toBe(first)
+    })
+
+    it("sem saber o desfecho, não fala em falha nem deixa conduzir: confere, e o pedido que valeu aparece", async () => {
+        let land = () => {}
+        const server = http.post.getMockImplementation()!
+        http.post
+            .mockImplementationOnce(async (...request) => {
+                land = () => void server(...request)
+                throw offline()
+            })
+            .mockRejectedValueOnce(offline())
+        await openShield()
+        const portao = await openScene("Portão")
+        fireEvent.click(press(portao))
+        const alert = await refusal(portao, /ainda não dá para saber/)
+        expect(within(portao).queryByText(/nada mudou/)).toBeNull()
+        expect(retry(portao)).toBeNull()
+        expect(within(portao).queryByRole("button", { name: "Conduzir sem trocar o mapa" })).toBeNull()
+        expect(press(portao).disabled).toBe(true)
+        // O pedido termina no servidor só agora.
+        land()
+        fireEvent.click(alert.getByRole("button", { name: "Conferir a mesa" }))
+        expect(await within(portao).findByText("Em jogo")).toBeTruthy()
+        expect(await within(portao).findByText("Os jogadores estão vendo “Portão da cripta”.")).toBeTruthy()
+        expect(posts(current)).toHaveLength(1)
+        expect(http.request).not.toHaveBeenCalled()
+    })
+
+    it("com a janela fechada, o aviso ainda confere o pedido sem desfecho", async () => {
+        let fall = () => {}
+        http.post.mockImplementationOnce(() => new Promise((_, reject) => (fall = () => reject(offline())))).mockRejectedValueOnce(offline())
+        const view = await openShield()
+        fireEvent.click(press(await openScene("Portão")))
+        view.unmount()
+        fall()
+        await waitFor(() => expect(table.toast.error).toHaveBeenCalledWith(expect.stringContaining("ainda não dá para saber"), expect.objectContaining({ action: expect.objectContaining({ label: "Conferir a mesa" }) })))
+        const [, { action }] = table.toast.error.mock.calls.at(-1) as unknown as [string, { action: { onClick: () => void } }]
+        action.onClick()
+        await waitFor(() => expect(table.toast.error).toHaveBeenLastCalledWith(expect.stringContaining("nada mudou")))
+        expect(posts(settle)).toHaveLength(2)
     })
 
     it("sem conexão com a mesa, não troca o mapa: só conduz a cena", async () => {

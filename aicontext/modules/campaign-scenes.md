@@ -28,15 +28,26 @@ só prepara. "Publicar" continua valendo para o diário.
 - Cena já ativa responde sucesso sem mexer na mesa. Outro andar já na mesa só troca o andar inicial e o do mestre: `version` não muda e
   nenhum rascunho é aplicado.
 - Andar novo de um lugar em jogo só entra quando o mestre o ativa, e só o rascunho dele é promovido.
-- `hooks/useActivateScene.ts` serve Cenas e Escudo: segura o toque duplo, repete com o mesmo `X-Operation` e, sem resposta, relê a mesa antes
-  de falar em erro. O pedido **nunca** entra na fila de reenvio.
+- `table.selection` avança a cada troca da cena ativa, inclusive entre andares. Quem ativa manda a que viu (`X-Table-Selection`); se outra
+  troca veio antes, a resposta é 409 `SCENE_CONFLICT`. Entre andares ela é obrigatória, porque `version` não muda.
+- `hooks/useActivateScene.ts` serve Cenas e Escudo e segura o toque duplo. O pedido **nunca** entra na fila de reenvio.
+
+### Sem resposta
+
+`POST /scenes/settle`, com o mesmo `X-Operation`, devolve `{ applied }`, e o desfecho é definitivo. Se o pedido ainda não valeu, o identificador
+é cancelado na mesma escrita, e o pedido que chegar depois é recusado. Tentar de novo usa um identificador novo. **Comparar a cena atual da mesa
+não serve**: o pedido pode terminar logo depois da leitura.
+
+Sem conseguir perguntar, a tela diz que não sabe, oferece **Conferir a mesa** e não deixa ativar nem conduzir até ter o desfecho.
 
 ### Pelo Escudo
 
-`POST plays/:id/current` aceita `activate: { tableVersion, confirmed?, publication? }`. `playOnTable` roda a partida dentro da transação da
-mesa (`within`): mudam as duas ou nenhuma. O vínculo é resolvido no servidor e conferido de novo na transação.
+`POST plays/:id/current` aceita `activate: { scene: { id, revision }, tableVersion, tableSelection, confirmed?, publication? }`. `playOnTable` roda a partida dentro da transação da
+mesa (`within`): mudam as duas ou nenhuma. `scene` é a cena da mesa que a tela mostrava, conferida com o
+vínculo de agora, antes e dentro da transação.
 
-- Códigos: `SCENE_UNLINKED` (sem mapa ligado) e `SCENE_LINK_LOST` (o mapa foi excluído).
+- Códigos: `SCENE_UNLINKED` (sem mapa ligado), `SCENE_LINK_LOST` (o mapa foi excluído), `SCENE_LINK_CHANGED` (o
+  vínculo passou a ser outro) e `SCENE_CONFLICT` (a cena ou a mesa mudou).
 - `link` no roteiro separa `linked`, `none` e `lost`. Sem mapa ligado, a cena entra em jogo e a mesa fica como está.
 
 ## Editar a cena que está na mesa
@@ -51,6 +62,8 @@ O servidor decide, nunca a tela. Tokens, paredes, portas, luz, nome e mapa grava
 - **Gravar rascunho numa cena da mesa responde 409 `SCENE_ON_TABLE`.** Acontece quando a cena entrou na mesa com o editor aberto: ele relê e
   mantém o que estava digitado. As janelas de battlemap e de "Levar à cena" enviam `live: true` para dizer que o mestre sabe.
 - `SCENE_MAP_PENDING`: a cena guarda outro mapa de antes da DND-159. Resolva as alterações guardadas primeiro.
+- `writeLiveBarrier` mantém o mapa e o nome em jogo. Só quem trocou o mapa a pedido do mestre passa `remap`. **Usar paredes do battlemap** lê
+  as do mapa que está na mesa, nunca as de um mapa guardado.
 - Caminho novo que grave numa cena usa `editedGeometry` para ler e `writeLiveBarrier` ou `writePrivateBarrier` para gravar, conforme
   `floorAt`. Nunca grave `draft` numa cena da mesa.
 
@@ -80,7 +93,8 @@ próxima ativação, e o card avisa.
 
 ## Medição
 
-Um registro por tentativa (`server/attempt-meter.ts`): `cenas/ativar` e `cenas/atualizar-ativa`. Veja [produção](deployment.md#ativação-e-edição-da-cena-da-mesa-dnd-159).
+Um registro por tentativa (`server/attempt-meter.ts`): `cenas/ativar` e `cenas/atualizar-ativa`. Pelo
+Escudo, a medição começa em `playOnTable` (`measured` evita contar duas vezes) e inclui a recusa por vínculo. Veja [produção](deployment.md#ativação-e-edição-da-cena-da-mesa-dnd-159).
 
 ## Acesso
 

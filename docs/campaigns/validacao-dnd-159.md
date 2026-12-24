@@ -29,6 +29,8 @@ Use duas janelas, uma do mestre e uma de um jogador.
 | Editor aberto numa cena, ativada por outra janela | O aviso aparece ao salvar e o texto digitado continua |
 | Cena da mesa com preparação antiga | O painel **Alterações fora da mesa** aparece; nada muda até escolher |
 | Desligar a rede do mestre e pôr em jogo | O mapa não troca; **Conduzir sem trocar o mapa** funciona |
+| Cair a rede logo depois de **Pôr em jogo** | O Escudo diz que não sabe se trocou; ao voltar, **Conferir a mesa** mostra o resultado certo |
+| Mesma tela do Escudo em duas janelas; religar o mapa numa e pôr em jogo na outra | A segunda recusa e pede para conferir o mapa; nada muda |
 | Celular em pé | Botões de 44 px ou mais, sem corte nem rolagem lateral |
 | Leitor de tela no Escudo | A troca é anunciada, e o foco vai à situação do mapa |
 

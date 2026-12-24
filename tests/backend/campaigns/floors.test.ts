@@ -123,7 +123,8 @@ async function addPassage(patch: Partial<PassageInput> = {}) {
 }
 async function activate(sceneId = ground) {
     const row = await Scenes.findById(sceneId).lean()
-    const res = await as("gm", () => sceneAction(req("POST", undefined, { "If-Match": String(row!.revision), "X-Table-Version": String(version) }), at([sceneId, "activate"])))
+    const selection = (await CampaignModel.findById(id).lean())!.table?.selection ?? 0
+    const res = await as("gm", () => sceneAction(req("POST", undefined, { "If-Match": String(row!.revision), "X-Table-Version": String(version), "X-Table-Selection": String(selection) }), at([sceneId, "activate"])))
     expect(res.status).toBe(200)
     version = (await res.json()).data.version
 }

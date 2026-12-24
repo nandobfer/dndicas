@@ -49,6 +49,7 @@ export function useSceneOnTable(scene: ScriptScene) {
     const situation = situationOf(scene, list)
     const command = goTo(state, scene.id)
     const { failure } = activation
+    const unknown = !!failure?.unknown
     return {
         scene,
         situation,
@@ -57,14 +58,18 @@ export function useSceneOnTable(scene: ScriptScene) {
         playing: state.current.sceneId === scene.id,
         sending: !!activation.sending,
         /** O pedido de agora parte do que está salvo: espera o que ainda está sendo enviado. */
-        blocked: locked || !places.ready || !!activation.sending || unsent,
-        failure: failure && (failure.target.play ? failure.target.play.command.sceneId === scene.id : failure.target.sceneId === scene.sceneId) ? failure : undefined,
+        blocked: locked || !places.ready || !!activation.sending || unsent || unknown,
+        /** Um pedido sem desfecho conhecido, desta cena ou de outra: antes de qualquer nova ação, o mestre confere. */
+        unknown,
+        failure: failure && (unknown || (failure.target.play ? failure.target.play.command.sceneId === scene.id : failure.target.sceneId === scene.sceneId)) ? failure : undefined,
         start: () => {
+            if (unknown) return
             if (situation.at === "none") send(command)
             else if (situation.at === "ready" && running && play) activation.activate({ sceneId: situation.scene.id, play: { id: play.play.id, command } })
         },
         show: () => scene.sceneId && activation.activate({ sceneId: scene.sceneId }),
         conduct: () => {
+            if (unknown) return
             activation.dismiss()
             send(command)
         },
@@ -95,7 +100,7 @@ function textOf({ situation, activation }: SceneOnTableState): string {
 /** O que os jogadores veem agora em relação a esta cena, e o que fazer quando não é o mapa dela. */
 export function SceneOnTable({ table }: { table: SceneOnTableState }) {
     const { running, paused, script, openScript, openScenes } = useShield()
-    const { situation, activation, playing, sending, blocked, failure, status } = table
+    const { situation, activation, playing, sending, blocked, failure, unknown, status } = table
     const shown = situation.at === "ready" && isOnTable(situation.scene)
     const warning = ["lost", "blocked", "unavailable"].includes(situation.at) || (situation.at === "ready" && playing && !shown)
     const relink = failure?.code === "SCENE_LINK_LOST" || failure?.code === "SCENE_UNLINKED"
@@ -127,12 +132,17 @@ export function SceneOnTable({ table }: { table: SceneOnTableState }) {
                 <div role="alert" className="space-y-2 rounded-lg border border-rose-400/30 bg-rose-500/10 p-2 text-xs text-rose-100">
                     <p className="break-words">{failure.message}</p>
                     <div className="flex flex-wrap gap-1.5">
-                        {!relink && (
+                        {unknown && (
+                            <Button size="sm" variant="outline" disabled={sending || paused} onClick={activation.check}>
+                                Conferir a mesa
+                            </Button>
+                        )}
+                        {!relink && !unknown && (
                             <Button size="sm" variant="outline" disabled={blocked} onClick={failure.target.play ? table.start : table.show}>
                                 Tentar de novo
                             </Button>
                         )}
-                        {failure.target.play && running && !playing && (
+                        {failure.target.play && running && !playing && !unknown && (
                             <Button size="sm" variant="ghost" onClick={table.conduct}>
                                 Conduzir sem trocar o mapa
                             </Button>
@@ -154,13 +164,13 @@ export function SceneOnTable({ table }: { table: SceneOnTableState }) {
 /** Pôr em jogo ou retomar. Um toque troca partida e mapa; sem mapa pronto, conduz só a partida, e o botão diz isso. */
 export function PlayScene({ table, label }: { table: SceneOnTableState; label: string }) {
     const { paused } = useShield()
-    const { situation, sending, blocked, failure } = table
+    const { situation, sending, blocked, failure, unknown } = table
     const main = situation.at === "none" || situation.at === "checking" || situation.at === "ready"
-    const alone = !main || (situation.at === "ready" && paused && !failure)
+    const alone = !unknown && (!main || (situation.at === "ready" && paused && !failure))
     return (
         <>
             {main && (
-                <Button size="sm" disabled={situation.at === "checking" || (situation.at === "ready" && blocked)} aria-busy={sending} onClick={table.start}>
+                <Button size="sm" disabled={unknown || situation.at === "checking" || (situation.at === "ready" && blocked)} aria-busy={sending} onClick={table.start}>
                     {sending ? <Loader2 className="animate-spin motion-reduce:animate-none" aria-hidden /> : <MonitorUp aria-hidden />} {label}
                 </Button>
             )}

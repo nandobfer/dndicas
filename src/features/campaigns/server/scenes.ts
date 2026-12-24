@@ -120,6 +120,7 @@ async function library(campaignId: string, actor: string, target?: string) {
             const current = a && linkOf(a)
             return {
                 version: campaign.table?.version ?? 0,
+                selection: selectionOf(campaign),
                 published: onTable.map((f) => f.sceneId),
                 active: a
                     ? {
@@ -195,8 +196,13 @@ export const sceneRoute = withRoute<{ id: string }>(async ({ req, params }) => {
     const { id: actor, realUserId } = await requirePermissionActor(CAMPAIGNS_PLAY_PERMISSION)
     const path = (params as { path?: string[] }).path ?? [],
         [target, suffix] = path
-    if (path.length > 2 || (path.length && !objectId.safeParse(target).success)) throw missing()
+    if (req.method === "POST" && path.length === 1 && target === "settle") {
+        const operation = z.uuid().safeParse(req.headers.get("X-Operation")).data
+        if (!operation) throw invalid()
+        return ok(await settleOperation(params.id, actor, operation), { headers: privateHeaders })
+    }
     const reading = req.method === "GET"
+    if (path.length > 2 || (path.length && !objectId.safeParse(target).success)) throw missing()
     const campaignId = String((await (reading ? requireReadingOwner : requireCampaignOwner)(params.id, actor))._id)
     if (reading && path.length <= 1) return library(campaignId, actor, target)
     const action =
@@ -221,7 +227,7 @@ export const sceneRoute = withRoute<{ id: string }>(async ({ req, params }) => {
     if (editing && !input) throw invalid()
     const confirmed = req.headers.get("X-Confirm-Exposure") === "true"
     const publication = req.headers.get("X-Publication")
-    const result = await runSceneCommand({ campaignId, actor, realUserId, action, target, revision, expected, input, operation, confirmed, publication })
+    const result = await runSceneCommand({ campaignId, actor, realUserId, action, target, revision, expected, selection: req.headers.get("X-Table-Selection"), input, operation, confirmed, publication })
     return ok(
         { id: result.id, revision: result.revision, version: result.version },
         {
@@ -239,6 +245,8 @@ export interface SceneCommand {
     target?: string
     revision: number
     expected: string | null
+    /** Seleção da mesa que a tela mostrava ao ativar. `expected` não muda entre andares, e um pedido atrasado desfaria a escolha seguinte. */
+    selection?: string | null
     input?: SceneInput
     operation: string
     /** O mestre confirmou que os jogadores podem ver um mapa marcado como "Só mestre" (DND-136). */
@@ -247,15 +255,18 @@ export interface SceneCommand {
     publication?: string | null
     /** Grava na mesma transação o que depende da cena (DND-140): se falhar, nem a cena fica. A repetição não o chama de novo. */
     within?: (sceneId: string, session: ClientSession) => Promise<void>
+    /** Quem chama já mede a tentativa inteira. */
+    measured?: boolean
 }
+const selectionOf = ({ table }: Pick<Awaited<ReturnType<typeof requireCampaignOwner>>, "table">) => table?.selection ?? 0
 /** Comando de uma cena, uma vez por `operation`. Usado pela rota e pela preparação do lugar (DND-136). */
-export async function runSceneCommand({ campaignId, actor, realUserId, action, target, revision, expected, input, operation, confirmed, publication: seen, within }: SceneCommand) {
+export async function runSceneCommand({ campaignId, actor, realUserId, action, target, revision, expected, selection, input, operation, confirmed, publication: seen, within, measured = false }: SceneCommand) {
     const editing = action === "create" || action === "edit",
         resolving = action === "apply" || action === "discard-pending"
-    const command = JSON.stringify([actor, realUserId, action, target, revision, expected, input])
+    const command = JSON.stringify([actor, realUserId, action, target, revision, expected, input, ...(selection ? [selection] : [])])
     // Editar uma cena guardada não é uma atualização da mesa: só a transação sabe se ela está lá.
     let reaches = resolving
-    const measure = action === "activate" ? activationMeter() : liveSceneMeter(() => reaches)
+    const measure = action === "activate" ? activationMeter(() => !measured) : liveSceneMeter(() => reaches)
     const attempt = mongoose.connection.transaction(async (session) => {
         const campaign = await requireCampaignOwner(campaignId, actor, session)
         if (action === "activate") requirePlayable(campaign)
@@ -285,6 +296,8 @@ export async function runSceneCommand({ campaignId, actor, realUserId, action, t
         const shift = action === "activate" && onTable && !already
         const publish = (action === "activate" && !onTable) || (action === "delete" && prior?.sceneId === target)
         if ((publish || shift || resolving || action === "delete") && String(version) !== expected) throw conflict()
+        // Entre andares só a seleção diz se o pedido é antigo; sem ela, não há como saber.
+        if (action === "activate" && !already && (shift || selection) && String(selectionOf(campaign)) !== selection) throw conflict()
         if (resolving && !onTable) throw conflict()
         if (action === "edit" && onTable && String(version) !== expected) throw sceneOnTable()
         if (action === "delete" && previous.length > 1 && onTable)
@@ -399,6 +412,7 @@ export async function runSceneCommand({ campaignId, actor, realUserId, action, t
                 )
             campaign.set("table", {
                 version,
+                selection: selectionOf(campaign) + 1,
                 publishedAt: new Date(),
                 publishedBy: actor,
                 activeScene: action === "delete" ? null : publication(scene, id),
@@ -412,6 +426,7 @@ export async function runSceneCommand({ campaignId, actor, realUserId, action, t
         let seat: string | undefined
         if (shift) {
             campaign.set("table.activeScene", entryOf(floorAt(campaign, id)!))
+            campaign.set("table.selection", selectionOf(campaign) + 1)
             await campaign.save({ session })
             seat = await seatOwner(campaign, id, session)
         }
@@ -466,6 +481,25 @@ export async function runSceneCommand({ campaignId, actor, realUserId, action, t
         if (action === "update" || action === "delete") await requestDistribution(campaignId, actor)
     }
     return result
+}
+/** Comando que não corresponde a nenhum pedido: um que chegue depois com o mesmo identificador é recusado. */
+const CANCELLED = "cancelled"
+/**
+ * O desfecho de um pedido que ficou sem resposta (DND-159). Se ele ainda não valeu, o identificador fica inutilizado na mesma escrita:
+ * `applied: false` quer dizer que não valeu nem vai valer, mesmo que ainda esteja a caminho.
+ */
+async function settleOperation(id: string, actor: string, operation: string): Promise<{ applied: boolean }> {
+    return mongoose.connection.transaction(async (session) => {
+        const campaign = await requireReadingOwner(id, actor, session),
+            campaignId = String(campaign._id)
+        const old = await SceneOperations.findOne({ campaignId, operation }).session(session).lean()
+        if (old) return { applied: old.command !== CANCELLED }
+        // Disputa a mesma escrita que o pedido: um dos dois espera o outro.
+        campaign.revision++
+        await campaign.save({ session, timestamps: false })
+        await new SceneOperations({ campaignId, operation, command: CANCELLED, sceneId: CANCELLED, revision: 0, version: campaign.table?.version ?? 0 }).save({ session })
+        return { applied: false }
+    })
 }
 /** O que identifica a cena na mesa, sem o que é só do andar. */
 const entryOf = ({ sceneId, sceneRevision, name, mapId, mapVersionId, grid, imageRevision }: Floor) => ({ sceneId, sceneRevision, name, mapId, mapVersionId, grid, imageRevision })

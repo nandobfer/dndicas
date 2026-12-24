@@ -53,7 +53,7 @@ export async function swapSceneMap({ campaignId, actor, sceneId, mapId, from, ve
         }
         const { asset } = await snapshot(campaignId, mapId, versionId, session)
         const publication = publicationStamp([{ id: sceneId, mapVersionId: versionId, exposure: asset.exposure }])
-        const { moved } = await writeLiveBarrier({ campaign, scene, who, stamp, graph, operation, signature, session, confirmed, publication })
+        const { moved } = await writeLiveBarrier({ campaign, scene, who, stamp, graph, operation, signature, session, remap: true, confirmed, publication })
         return { version: moved ? campaign.table!.version : undefined }
     })
     const done = await liveSceneMeter(() => live)(attempt, (value) => !value)

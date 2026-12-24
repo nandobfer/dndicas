@@ -53,7 +53,7 @@ export function attemptMeter(attempt: Attempt | undefined, counts: () => boolean
 }
 
 /** Ativações pela biblioteca de Cenas e pelo Escudo (DND-159). */
-export const activationMeter = () => attemptMeter({ module: "campaign-scenes", operation: "cenas/ativar", message: "Tentativa de ativar uma cena." })
+export const activationMeter = (counts?: () => boolean) => attemptMeter({ module: "campaign-scenes", operation: "cenas/ativar", message: "Tentativa de ativar uma cena." }, counts)
 /** Preparação que muda a cena que está na mesa: mapa, nome, paredes, luz, elenco e diferenças aplicadas (DND-159). */
 export const liveSceneMeter = (counts?: () => boolean) =>
     attemptMeter({ module: "campaign-scenes", operation: "cenas/atualizar-ativa", message: "Tentativa de atualizar uma cena na mesa." }, counts)

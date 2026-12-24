@@ -29,6 +29,7 @@ import { openRecording, requireRecording } from "./recordings"
 import { requirePlayable } from "../adventures/playable"
 import { Scenes } from "../../models/scenes"
 import { objectId } from "../../scenes/schema"
+import { activationMeter } from "../attempt-meter"
 import { runSceneCommand } from "../scenes"
 
 /**
@@ -189,37 +190,44 @@ async function linkedScene(play: PlayDoc, sceneId: string, session?: ClientSessi
     if (!link || !objectId.safeParse(link).success) throw new DomainError(409, "Esta cena não tem mapa ligado. Ligue um mapa ou conduza sem trocar o da mesa.", "SCENE_UNLINKED")
     return link
 }
+const linkChanged = () => new DomainError(409, "O mapa ligado a esta cena mudou em outra janela. Confira o mapa de agora e tente de novo.", "SCENE_LINK_CHANGED")
 /**
- * Põe a cena em jogo e leva o mapa dela para a mesa, na mesma transação: ou as duas coisas mudam, ou nenhuma (DND-159). A versão da mesa
- * que a tela mostrava impede que um pedido antigo troque o mapa depois.
+ * Põe a cena em jogo e leva o mapa dela para a mesa, na mesma transação: ou as duas coisas mudam, ou nenhuma (DND-159). O pedido diz qual
+ * cena da mesa a tela mostrava, e em que revisão: se o vínculo, a cena ou a mesa mudaram, nada muda. A tentativa conta desde aqui, para que
+ * uma recusa antes da transação também entre na medição.
  */
-export async function playOnTable(master: Master, id: string, operation: string, command: Extract<PlayCommand, { type: "current" }>, { tableVersion, confirmed, publication }: PlayActivation) {
+export async function playOnTable(master: Master, id: string, operation: string, command: Extract<PlayCommand, { type: "current" }>, activation: PlayActivation) {
+    const done = await activationMeter()(activateLinked(master, id, operation, command, activation), (value) => value === "repeated")
+    if (done !== "repeated") await announceChange(master, id, auditOf(command), done)
+}
+async function activateLinked(master: Master, id: string, operation: string, command: Extract<PlayCommand, { type: "current" }>, { scene, tableVersion, tableSelection, confirmed, publication }: PlayActivation) {
     const { campaignId } = master
     const play = await loadPlay(campaignId, id)
-    if (play.operations.includes(operation)) return
+    if (play.operations.includes(operation)) return "repeated"
     if (play.status === "closed") throw playClosed()
-    const target = await linkedScene(play, command.sceneId!)
-    const scene = await Scenes.findOne({ _id: target, campaignId }).select({ revision: 1 }).lean()
-    if (!scene) throw new DomainError(409, "O mapa ligado a esta cena foi excluído. Ligue outro mapa ou conduza sem trocar o da mesa.", "SCENE_LINK_LOST")
+    if ((await linkedScene(play, command.sceneId!)) !== scene.id) throw linkChanged()
+    if (!(await Scenes.exists({ _id: scene.id, campaignId }))) throw new DomainError(409, "O mapa ligado a esta cena foi excluído. Ligue outro mapa ou conduza sem trocar o da mesa.", "SCENE_LINK_LOST")
     let done: Awaited<ReturnType<typeof changeIn>> | undefined
     await runSceneCommand({
         campaignId,
         actor: master.userId,
         action: "activate",
-        target,
+        target: scene.id,
         revision: scene.revision,
         expected: String(tableVersion),
+        selection: String(tableSelection),
         operation,
         confirmed,
         publication,
+        measured: true,
         within: async (_, session) => {
             const viewer = await loadViewer(campaignId, master.userId, session)
             // O vínculo pode ter mudado entre a leitura e a transação.
-            if ((await linkedScene(await loadPlay(campaignId, id, session), command.sceneId!, session)) !== target) throw playConflict()
+            if ((await linkedScene(await loadPlay(campaignId, id, session), command.sceneId!, session)) !== scene.id) throw linkChanged()
             done = await changeIn(viewer, id, operation, editOf(id, command), session)
         },
     })
-    if (done) await announceChange(master, id, auditOf(command), done)
+    return done ?? "repeated"
 }
 
 const editOf =

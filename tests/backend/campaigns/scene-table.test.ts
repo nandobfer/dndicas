@@ -33,9 +33,10 @@ vi.mock("@/features/campaigns/server/table-realtime", async (original) => ({ ...
 setupWorld()
 beforeEach(() => Promise.all([Scenes.deleteMany({}), Tokens.deleteMany({}), Barriers.deleteMany({}), Places.deleteMany({})]))
 
-type Extra = { version?: number; revision?: number; body?: unknown; confirmed?: boolean; publication?: string; operation?: string }
-async function scenes(path: string, method = "GET", { version, revision = 1, body, confirmed, publication, operation = op() }: Extra = {}) {
-    const headers = { "X-Operation": operation, "If-Match": String(revision), "X-Table-Version": String(version ?? (await tableOf(world.id))?.version ?? 0), ...(confirmed ? { "X-Confirm-Exposure": "true" } : {}), ...(publication ? { "X-Publication": publication } : {}) }
+type Extra = { version?: number; selection?: number; revision?: number; body?: unknown; confirmed?: boolean; publication?: string; operation?: string }
+async function scenes(path: string, method = "GET", { version, selection, revision = 1, body, confirmed, publication, operation = op() }: Extra = {}) {
+    const table = await tableOf(world.id)
+    const headers = { "X-Operation": operation, "If-Match": String(revision), "X-Table-Version": String(version ?? table?.version ?? 0), "X-Table-Selection": String(selection ?? table?.selection ?? 0), ...(confirmed ? { "X-Confirm-Exposure": "true" } : {}), ...(publication ? { "X-Publication": publication } : {}) }
     return scenesRoute(new NextRequest("http://localhost/", { method, headers, body: body ? JSON.stringify(body) : undefined }), { params: Promise.resolve({ id: world.id, path: path.split("/").filter(Boolean) }) } as never)
 }
 const library = () => read(scenes("")) as Promise<Library>
@@ -285,6 +286,48 @@ it("um andar novo entra sozinho no lugar que está na mesa, e trocar de andar n�
     expect((await tableOf(world.id))!.floors).toHaveLength(3)
     // O rascunho antigo do porão continua esperando a decisão do mestre.
     expect((await item(porao.id)).pending).toBeTruthy()
+})
+
+it("um pedido atrasado não desfaz a troca de andar que veio depois dele", async () => {
+    const [terreo, porao, torre] = [await seedScene(world.id, "Térreo"), await seedScene(world.id, "Porão"), await seedScene(world.id, "Torre")]
+    await Places.create({ campaignId: world.id, name: "Casa", unit: "m", createdBy: U.gm, operation: op(), revision: 1, floors: [porao, terreo, torre].map(({ id }, i) => ({ sceneId: id, name: `Andar ${i}`, elevation: i })) } as never)
+    await send(terreo.id, "activate")
+    const { selection, version } = await library()
+    // Duas abas partiram da mesma tela. A Torre chegou primeiro.
+    expect((await send(torre.id, "activate", { selection })).status).toBe(200)
+    const late = await send(porao.id, "activate", { selection })
+    expect([late.status, (await late.json()).code]).toEqual([409, "SCENE_CONFLICT"])
+    expect(await tableOf(world.id)).toMatchObject({ version, activeScene: { sceneId: torre.id } })
+    // Voltar ao Térreo não revalida o pedido antigo: a seleção só avança.
+    expect((await send(terreo.id, "activate")).status).toBe(200)
+    expect((await send(porao.id, "activate", { selection })).status).toBe(409)
+    expect((await library()).selection).toBe(selection + 2)
+    // Um andar que saiu da tela não vale nem sem dizer a seleção.
+    const blind = scenesRoute(
+        new NextRequest("http://localhost/", { method: "POST", headers: { "X-Operation": op(), "If-Match": "1", "X-Table-Version": String(version) } }),
+        { params: Promise.resolve({ id: world.id, path: [porao.id, "activate"] }) } as never,
+    )
+    expect((await blind).status).toBe(409)
+})
+
+it("o desfecho de um pedido sem resposta é definitivo: valeu, ou não vale mais", async () => {
+    const [a, b] = [await seedScene(world.id, "Praça"), await seedScene(world.id, "Escada")]
+    const [done, lost] = [op(), op()]
+    await send(a.id, "activate", { operation: done })
+    const settle = async (operation: string) => read(scenes("settle", "POST", { operation }))
+    expect(await settle(done)).toEqual({ applied: true })
+    for (let i = 0; i < 2; i++) expect(await settle(lost)).toEqual({ applied: false })
+    // O pedido ainda estava a caminho: chega depois da resposta e não troca mais a mesa.
+    expect((await send(b.id, "activate", { operation: lost })).status).toBe(409)
+    expect((await tableOf(world.id))!.activeScene!.sceneId).toBe(a.id)
+    // Os dois ao mesmo tempo contam a mesma história.
+    const racing = op()
+    const [answer, { applied }] = await Promise.all([send(b.id, "activate", { operation: racing }), settle(racing) as Promise<{ applied: boolean }>])
+    expect(answer.status).toBe(applied ? 200 : 409)
+    expect((await tableOf(world.id))!.activeScene!.sceneId).toBe(applied ? b.id : a.id)
+    state.user = U.A
+    expect((await scenes("settle", "POST")).status).toBe(403)
+    state.user = U.gm
 })
 
 it("registra cada atualização da cena na mesa, e nada quando ela está guardada", async () => {

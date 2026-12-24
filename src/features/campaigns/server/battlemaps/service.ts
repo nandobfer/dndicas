@@ -217,7 +217,7 @@ export async function applyToScene(d: Draft, input: unknown, a: Actor, operation
     const who = { actor, campaignId, memberId, sceneId }
     let moved: number | undefined
     if (onTable) {
-        const written = await writeLiveBarrier({ campaign, scene, who, stamp, graph, operation, signature, session, confirmed: choice.confirmed, publication: choice.publication })
+        const written = await writeLiveBarrier({ campaign, scene, who, stamp, graph, operation, signature, session, remap: true, confirmed: choice.confirmed, publication: choice.publication })
         if (written.moved) moved = campaign.table!.version
     } else await writePrivateBarrier({ maps, campaign, scene, who: { ...who, version: -1 }, cmd: { action: "replace", stamp, graph }, operation, signature, session })
     d.scene = sceneId

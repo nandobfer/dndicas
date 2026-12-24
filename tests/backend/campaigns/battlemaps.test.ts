@@ -813,6 +813,26 @@ it("cena existente usa as paredes do battlemap mesclando ajustes, recusa conflit
     expect(undo.status).toBe(200)
     expect((await Barriers.findOne(scope).orFail()).draft?.walls).toHaveLength(1)
 })
+it("na cena da mesa, usa as paredes do mapa em jogo e não leva junto o mapa e o nome guardados", async () => {
+    const [d, stored] = [await correctedMap(), await correctedMap()]
+    const link = (map: Draft) => ({ mapId: map.mapId!, mapVersionId: map.versionId!, grid: map.grid })
+    const scene = await Scenes.create({ campaignId: id, ...link(stored), name: "Ruínas", revision: 2 })
+    const sceneId = String(scene._id),
+        scope = { campaignId: id, sceneId },
+        kept = emptyGraph()
+    append(kept, { a: { x: 700, y: 700 }, b: { x: 800, y: 700 } })
+    await Barriers.create({ ...scope, stamp: "", live: emptyGraph(), base: emptyGraph(), draft: kept, draftStamp: "guardado" })
+    await CampaignModel.updateOne({ _id: id }, { table: { version: 1, activeScene: { ...link(d), sceneId, name: "Praça", sceneRevision: 1 } } })
+    // O mapa guardado não tem paredes salvas: a oferta e o comando olham só para o que está em jogo.
+    await Versions.updateMany({ campaignId: id, "data.versionId": stored.versionId }, { $unset: { "data.lastSaved": 1 } })
+    expect((await (await prep(sceneId, 1)).json()).data).toMatchObject({ battlemap: true })
+    expect((await prep(sceneId, 1, { action: "battlemap", stamp: "" })).status).toBe(200)
+    expect((await CampaignModel.findById(id).lean())!.table).toMatchObject({ version: 1, activeScene: { ...link(d), name: "Praça" } })
+    expect(await Scenes.findById(sceneId).lean()).toMatchObject({ ...link(stored), name: "Ruínas" })
+    const row = await Barriers.findOne(scope).orFail()
+    expect(row.live.walls).toHaveLength(d.current.graph.walls.length)
+    expect([row.draftStamp, row.draft!.walls.length]).toEqual(["guardado", 1])
+})
 it("recusa as paredes do battlemap quando cruzam uma parede da cena, sem gravar", async () => {
     const d = await correctedMap()
     const scene = await Scenes.create({ campaignId: id, mapId: d.mapId, mapVersionId: d.versionId, grid: d.grid, name: "Cruzada", revision: 1 })

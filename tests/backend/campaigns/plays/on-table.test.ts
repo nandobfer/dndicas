@@ -29,11 +29,17 @@ let praca: Seeded, escada: Seeded, segredo: Seeded, play: string
 const api = caller("plays", playsRoute as unknown as Handler)
 const load = () => read(api(play)) as Promise<PlayDto>
 const version = async () => (await tableOf(world.id))?.version ?? 0
+/** O que a tela do Escudo mostra ao pedir: a cena da mesa ligada à do roteiro, e a mesa de agora. */
+const shown = async (name: string) => {
+    const link = { Mercado: praca, Torre: escada, Tumba: segredo, Conversa: escada }[name]?.id ?? "c00000000000000000000009"
+    const table = await tableOf(world.id)
+    return { scene: { id: link, revision: (await Scenes.findById(link).lean())?.revision ?? 1 }, tableVersion: table?.version ?? 0, tableSelection: table?.selection ?? 0 }
+}
 const activeScene = async () => (await tableOf(world.id))?.activeScene?.sceneId
 /** Põe a cena em jogo pelo Escudo, levando o mapa ligado a ela. */
-async function onTable(name: string, over: { tableVersion?: number; confirmed?: boolean; publication?: string } = {}, { status = 200, operation = op(), as = U.gm, rev }: { status?: number; operation?: string; as?: string; rev?: number } = {}) {
+async function onTable(name: string, over: { scene?: { id: string; revision: number }; tableVersion?: number; tableSelection?: number; confirmed?: boolean; publication?: string } = {}, { status = 200, operation = op(), as = U.gm, rev }: { status?: number; operation?: string; as?: string; rev?: number } = {}) {
     const revision = rev ?? (await plays().findOne({ _id: play }))!.current.revision
-    return read(api(`${play}/current`, "POST", { sceneId: P(name), sceneRevision: null, activate: { tableVersion: await version(), ...over } }, { rev: revision, operation, as }), status) as Promise<PlayStateDto & { code: string }>
+    return read(api(`${play}/current`, "POST", { sceneId: P(name), sceneRevision: null, activate: { ...(await shown(name)), ...over } }, { rev: revision, operation, as }), status) as Promise<PlayStateDto & { code: string }>
 }
 beforeEach(async () => {
     await Promise.all([plays().deleteMany({}), sessionBlocks().deleteMany({}), sessionPreps().deleteMany({}), sessionVersions().deleteMany({}), CampaignPlans.deleteMany({}), CampaignPlanVersions.deleteMany({}), Scenes.deleteMany({}), Tokens.deleteMany({})])
@@ -103,22 +109,41 @@ it("sem mapa ligado, recusa a troca e deixa conduzir sem ela", async () => {
     // Tirar a cena de jogo também não mexe na mesa.
     await read(api(`${play}/current`, "POST", { sceneId: null, sceneRevision: null }, { rev: 2 }))
     expect(await version()).toBe(1)
-    await read(api(`${play}/current`, "POST", { sceneId: null, sceneRevision: null, activate: { tableVersion: 1 } }, { rev: 3 }), 400)
+    await read(api(`${play}/current`, "POST", { sceneId: null, sceneRevision: null, activate: await shown("Mercado") }, { rev: 3 }), 400)
 })
 
 it("repetir o pedido não ativa de novo, e dois pedidos ao mesmo tempo deixam um só", async () => {
     const operation = op()
-    for (let i = 0; i < 2; i++) await onTable("Mercado", { tableVersion: 0 }, { operation, rev: 0 })
+    for (let i = 0; i < 2; i++) await onTable("Mercado", { tableVersion: 0, tableSelection: 0 }, { operation, rev: 0 })
     expect(await version()).toBe(1)
-    const answers = await Promise.all(["Torre", "Mercado"].map((name) => api(`${play}/current`, "POST", { sceneId: P(name), sceneRevision: null, activate: { tableVersion: 1 } }, { rev: 1 })))
+    const bodies = await Promise.all(["Torre", "Mercado"].map(async (name) => ({ sceneId: P(name), sceneRevision: null, activate: await shown(name) })))
+    const answers = await Promise.all(bodies.map((body) => api(`${play}/current`, "POST", body, { rev: 1 })))
     expect(answers.map((answer) => answer.status).sort()).toEqual([200, 409])
     // A cena em jogo e o mapa da mesa continuam contando a mesma história.
     const { current } = (await load()).state
     expect(await activeScene()).toBe(current.sceneId === P("Torre") ? escada.id : praca.id)
 })
 
+it("não ativa outro mapa quando o vínculo ou a cena mudaram depois que a tela foi lida", async () => {
+    await onTable("Torre")
+    const before = await shown("Mercado")
+    const intact = async () => expect([(await load()).state.current.sceneId, await activeScene(), await version()]).toEqual([P("Torre"), escada.id, 1])
+    // Outra janela ligou o Mercado à Cripta: a tela ainda anuncia a Praça.
+    const link = (id: string) => CampaignPlans.updateOne({ campaignId: world.id, "nodes.id": P("Mercado") }, { $set: { "nodes.$.sceneId": id } })
+    await link(segredo.id)
+    expect((await onTable("Mercado", before, { status: 409 })).code).toBe("SCENE_LINK_CHANGED")
+    await intact()
+    // O vínculo é o mesmo, mas a Praça foi editada.
+    await link(praca.id)
+    await Scenes.updateOne({ _id: praca.id }, { $inc: { revision: 1 } })
+    expect((await onTable("Mercado", before, { status: 409 })).code).toBe("SCENE_CONFLICT")
+    await intact()
+    expect((await onTable("Mercado")).state.current.sceneId).toBe(P("Mercado"))
+    expect(await activeScene()).toBe(praca.id)
+})
+
 it("só o mestre ativa, com a partida e a campanha abertas", async () => {
-    for (const as of [U.A, U.B]) expect((await api(`${play}/current`, "POST", { sceneId: P("Mercado"), sceneRevision: null, activate: { tableVersion: 0 } }, { rev: 0, as })).status).toBeGreaterThanOrEqual(403)
+    for (const as of [U.A, U.B]) expect((await api(`${play}/current`, "POST", { sceneId: P("Mercado"), sceneRevision: null, activate: await shown("Mercado") }, { rev: 0, as })).status).toBeGreaterThanOrEqual(403)
     await read(api(`${play}/end`, "POST", {}))
     expect((await onTable("Mercado", {}, { status: 409 })).code).toBe("PLAY_CLOSED")
     expect(await version()).toBe(0)
@@ -132,12 +157,30 @@ it("ativar pelo Escudo registra a tentativa sem nomes nem ids", async () => {
     try {
         await onTable("Mercado")
         await onTable("Tumba", {}, { status: 409 })
+        // Recusado antes de chegar ao comando da cena, e uma repetição, que não conta.
+        await onTable("Perdida", {}, { status: 409 })
+        const operation = op()
+        for (let i = 0; i < 2; i++) await onTable("Torre", { tableVersion: 1, tableSelection: 1 }, { operation, rev: 1 })
         const rows = info.mock.calls.map(([row]) => row as unknown as Record<string, unknown>).filter((row) => row.operation === "cenas/ativar")
-        expect(rows.map((row) => row.result)).toEqual(["success", "conflict"])
+        expect(rows.map((row) => row.result)).toEqual(["success", "conflict", "conflict", "success"])
         for (const row of rows) expect(Object.keys(row).sort()).toEqual(["environment", "module", "ms", "operation", "result", "version"])
     } finally {
         info.mockRestore()
     }
+})
+
+it("uma falha ao registrar a tentativa não impede a ativação", async () => {
+    const info = vi.spyOn(logger, "info").mockImplementation((row: unknown) => {
+        if ((row as { operation?: string }).operation === "cenas/ativar") throw new Error("coleta fora do ar")
+    })
+    try {
+        expect((await onTable("Mercado")).state.current.sceneId).toBe(P("Mercado"))
+        expect((await onTable("Perdida", {}, { status: 409 })).code).toBe("SCENE_LINK_LOST")
+        expect(info.mock.calls.filter(([row]) => (row as { operation?: string }).operation === "cenas/ativar")).toHaveLength(2)
+    } finally {
+        info.mockRestore()
+    }
+    expect(await activeScene()).toBe(praca.id)
 })
 
 it("a preparação da cena entra na mesa na primeira ativação", async () => {

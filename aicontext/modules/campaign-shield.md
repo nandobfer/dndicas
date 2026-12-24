@@ -66,7 +66,8 @@ Abrir combate, pôr token e apresentar imagem são sempre cliques próprios. Con
 - `play/rules.ts` é puro e roda nos dois lados: a tela mostra o resultado antes da resposta.
 - `play/queue.ts` guarda em `sessionStorage` o que ainda não foi confirmado e reenvia em ordem. Só marcas e registros entram nela.
   **Ação que muda a mesa nunca entra na fila**: trocar o mapa minutos depois seria uma surpresa para o grupo. Pôr em jogo com mapa vai direto
-  (`activate` no corpo de `:id/current`), espera a fila esvaziar e, se falhar, não muda nada.
+  (`activate` no corpo de `:id/current`), espera a fila esvaziar e, se falhar, não muda nada. Sem resposta, o mestre
+  [confere a mesa](campaign-scenes.md#sem-resposta) antes de continuar.
 - O que foi recusado espera o mestre: descartar ou aplicar por cima. Os comandos seguintes sobre os mesmos itens esperam junto.
 - **Encerrar** só libera com tudo salvo. Encerrada, a partida não aceita marcas, mas aceita registros e correções.
 - `paused` (mesa reconectando) bloqueia só o que muda a mesa e o encerramento. A condução continua pela fila.

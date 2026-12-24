@@ -16,7 +16,7 @@ import { TableOps, Changes, type Scope, type BarrierChange } from "../models/tab
 import { changed, checked, loadBarriers, mergeGraph, projectBarriers } from "./barrier-scenes"
 import { missing, requireActiveCampaign, requireCampaignMember, requireCampaignOwner } from "./access"
 import { invalid } from "./preparation"
-import { advance, floorAt, requireFloor, sequenceOf, wantedScene } from "./floors/access"
+import { advance, floorAt, requireFloor, sequenceOf, wantedScene, type Floor } from "./floors/access"
 import { sceneOnTable, writeLiveBarrier } from "./scene-table"
 import { announceScene } from "./scene-notice"
 import { liveSceneMeter } from "./attempt-meter"
@@ -29,16 +29,16 @@ import { DomainError } from "@/lib/api/route"
 import { mergeSaved, missingFrom, savedGeometry } from "./battlemaps/geometry"
 import { requirePlayable } from "./adventures/playable"
 
-/** `onTable`: a preparação de uma cena que está na mesa mostra o que está em jogo, e não um rascunho guardado (DND-159). */
-export async function readProjection(who: Scope, owner: boolean, session: ClientSession, onTable = false) {
+/** `entry`: a preparação de uma cena que está na mesa mostra o que está em jogo, e não um rascunho ou outro mapa guardado (DND-159). */
+export async function readProjection(who: Scope, owner: boolean, session: ClientSession, entry?: Pick<Floor, "mapVersionId">) {
     const row = await loadBarriers({ campaignId: who.campaignId, sceneId: who.sceneId }, session)
     if (who.version !== -1)
         return { ...projectBarriers(row.live, row.stamp, owner), ...(owner && row.draft ? { pending: true } : {}) }
-    if (onTable)
+    if (entry)
         return {
             ...projectBarriers(row.live, row.stamp, true),
             ...(row.draft ? { pending: true } : {}),
-            ...((await battlemapAvailable(who, row.live, session)) ? { battlemap: true } : {}),
+            ...((await battlemapAvailable(who, row.live, session, entry.mapVersionId)) ? { battlemap: true } : {}),
         }
     const top = await tableStack(who, session)
     let conflict = false
@@ -91,8 +91,8 @@ async function discardSummary(who: Scope, row: BarrierRow, session: ClientSessio
     }
 }
 /** A preparação do mestre pode trazer as paredes salvas pelo battlemap para a versão do mapa da cena (DND-117). */
-async function battlemapAvailable(who: Scope, current: Graph, session: ClientSession) {
-    const scene = await Scenes.findOne({ _id: who.sceneId, campaignId: who.campaignId }).select("mapVersionId").session(session).lean(),
+async function battlemapAvailable(who: Scope, current: Graph, session: ClientSession, onTable?: string) {
+    const scene = onTable ? { mapVersionId: onTable } : await Scenes.findOne({ _id: who.sceneId, campaignId: who.campaignId }).select("mapVersionId").session(session).lean(),
         campaign = await CampaignModel.findById(who.campaignId).select("ownerId").session(session).lean()
     if (!scene?.mapVersionId || !campaign?.ownerId) return false
     const saved = await savedGeometry(who.campaignId, campaign.ownerId, scene.mapVersionId, session)
@@ -136,7 +136,7 @@ export const route = withRoute<{ id: string; sceneId?: string }>(async ({ params
         if (!scene) throw missing()
         if (!cmd || !operation) {
             const owner = member.role === "owner" && campaign.ownerId === actor,
-                view = await readProjection(who, owner, session, draft && !!floorAt(campaign, sceneId))
+                view = await readProjection(who, owner, session, draft ? floorAt(campaign, sceneId) : undefined)
             if (!owner) {
                 const vision = (await readVision(scope, floor!.grid, session))(who.memberId)
                 view.doors = view.doors.filter((d) => knownDoor(vision, d))
@@ -152,11 +152,12 @@ export const route = withRoute<{ id: string; sceneId?: string }>(async ({ params
             if (old.signature !== signature) throw changed()
             return { sceneRevision: old.revision, repeat: true }
         }
-        live = !!floorAt(campaign, sceneId)
-        if (live) {
+        const entry = floorAt(campaign, sceneId)
+        live = !!entry
+        if (entry) {
             // As paredes da mesa têm rota própria. Só trazer as do battlemap parte daqui, porque quem as conhece é a preparação.
             if (cmd.action !== "battlemap" || String(campaign.table!.version) !== req.headers.get("If-Match")) throw sceneOnTable()
-            const graph = await withSaved(campaignId, campaign.ownerId, scene.mapVersionId, (await loadBarriers(scope, session)).live, session)
+            const graph = await withSaved(campaignId, campaign.ownerId, entry.mapVersionId, (await loadBarriers(scope, session)).live, session)
             await writeLiveBarrier({ campaign, scene, who, stamp: cmd.stamp, graph, operation, signature, session })
             return { sceneRevision: scene.revision, repeat: false }
         }

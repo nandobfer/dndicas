@@ -30,6 +30,7 @@ const tableNow = vi.hoisted(() => () => ({
     published: [],
     active: null,
     version: 3,
+    selection: 1,
 }))
 const floorsNow = vi.hoisted(() => () => (scenes.attic ? [{ id: "casa", name: "Casa", floors: [{ sceneId: "cena1" }, { sceneId: "cena2" }] }] : []))
 vi.mock("sonner", () => ({ toast: { error: vi.fn(), success: vi.fn(), info: vi.fn(), warning: vi.fn() } }))

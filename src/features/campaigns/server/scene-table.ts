@@ -60,14 +60,15 @@ export async function closeTable(campaignId: string, floors: readonly Pick<Floor
 /**
  * Leva o nome e o mapa da cena para a entrada dela na mesa. A versão da mesa só avança quando o mapa ou a grade mudam, porque aí as
  * coordenadas deixam de ser comparáveis; quem chama grava a campanha. Uma imagem "Só mestre" que não estava à vista pede confirmação.
+ * `link`: o que vai para a mesa, quando não é tudo o que a cena guarda.
  */
-export async function putOnTable(campaign: Campaign, scene: Scene, actor: string, seen: Confirmation, session: ClientSession): Promise<boolean> {
+export async function putOnTable(campaign: Campaign, scene: Scene, actor: string, seen: Confirmation, session: ClientSession, link: Pick<Floor, "mapId" | "mapVersionId" | "grid" | "name"> = scene): Promise<boolean> {
     const campaignId = String(campaign._id),
         sceneId = String(scene._id),
         table = campaign.table,
         entry = floorAt(campaign, sceneId)
     if (!table || !entry) throw missing()
-    const { mapId, mapVersionId, grid, name, revision } = scene
+    const { mapId, mapVersionId, grid, name } = link
     const remapped = entry.mapVersionId !== mapVersionId,
         moved = remapped || entry.mapId !== mapId || !same(entry.grid, grid)
     if (remapped) {
@@ -79,14 +80,17 @@ export async function putOnTable(campaign: Campaign, scene: Scene, actor: string
         await closeTable(campaignId, floorsOf(campaign), table.version, actor, session)
         table.version++
     }
-    const next = { mapId, mapVersionId, grid, name, sceneRevision: revision, ...(remapped ? { imageRevision: table.version } : {}) }
+    const next = { mapId, mapVersionId, grid, name, sceneRevision: scene.revision, ...(remapped ? { imageRevision: table.version } : {}) }
     if (table.activeScene?.sceneId === sceneId) Object.assign(table.activeScene, next)
     for (const floor of table.floors ?? []) if (floor.sceneId === sceneId) Object.assign(floor, next)
     campaign.markModified("table")
     return moved
 }
 
-/** Grava paredes, portas e luz direto na cena da mesa, com um passo de desfazer quando as coordenadas continuam valendo. */
+/**
+ * Grava paredes, portas e luz direto na cena da mesa, com um passo de desfazer quando as coordenadas continuam valendo. `remap`: quem chama
+ * trocou o mapa da cena e o leva junto. Sem ele, o mapa em jogo fica, e o nome fica sempre: o que a cena guarda de diferente não vai junto.
+ */
 export async function writeLiveBarrier({
     campaign,
     scene,
@@ -96,8 +100,10 @@ export async function writeLiveBarrier({
     operation,
     signature,
     session,
+    remap = false,
     ...seen
 }: Confirmation & {
+    remap?: boolean
     campaign: Campaign
     scene: Scene
     who: Omit<Scope, "version">
@@ -115,7 +121,10 @@ export async function writeLiveBarrier({
     const sequence = sequenceOf(campaign, sceneId)
     scene.revision++
     scene.updatedBy = actor
-    const moved = await putOnTable(campaign, scene, actor, seen, session)
+    const entry = floorAt(campaign, sceneId)
+    if (!entry) throw missing()
+    const { mapId, mapVersionId, grid } = remap ? scene : entry
+    const moved = await putOnTable(campaign, scene, actor, seen, session, { mapId, mapVersionId, grid, name: entry.name })
     const version = campaign.table!.version
     const after = checked(structuredClone({ ...graph, ambient: before.ambient }), before, sequence)
     const changed = !same(before, after),

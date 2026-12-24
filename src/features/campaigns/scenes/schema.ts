@@ -45,6 +45,8 @@ export type Library = {
     items: Scene[]
     broken: BrokenScene[]
     version: number
+    /** Avança a cada troca da cena ativa, também entre andares: ativar leva a que a tela mostrava. */
+    selection: number
     /** Cenas na mesa: todos os andares do lugar publicado ou só a cena ativa. */
     published: string[]
     active: Pick<Scene, "id" | "name" | "revision" | "mapName" | "mapVersion" | "thumbnail"> | null

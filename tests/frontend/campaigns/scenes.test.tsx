@@ -33,7 +33,7 @@ const scene: Scene = {
 }
 const shelf = (...items: Scene[]): Library => {
     const active = items.find((row) => row.state === "active") ?? null
-    return { items, broken: [], version: 3, active, published: items.flatMap((row) => (row.state === "active" || row.state === "floor" ? [row.id] : [])) }
+    return { items, broken: [], version: 3, selection: 7, active, published: items.flatMap((row) => (row.state === "active" || row.state === "floor" ? [row.id] : [])) }
 }
 const none = { tokens: { added: 0, changed: 0, removed: 0 }, walls: 0, doors: 0, settings: [], reserved: 0, conflict: false }
 /** Na mesa com outro nome e outro mapa guardados: os jogadores continuam vendo “Original”. */
@@ -149,7 +149,7 @@ it("ativa num toque, sem diálogo, e o toque duplo faz um pedido só", async () 
     press()
     expect(screen.queryByRole("alertdialog")).toBeNull()
     await waitFor(() => expect(http.post).toHaveBeenCalledOnce())
-    expect(http.post).toHaveBeenCalledWith(url, undefined, { headers: { "X-Operation": expect.any(String), "If-Match": 2, "X-Table-Version": 3 } })
+    expect(http.post).toHaveBeenCalledWith(url, undefined, { headers: { "X-Operation": expect.any(String), "If-Match": 2, "X-Table-Version": 3, "X-Table-Selection": 7 } })
     expect(save).not.toHaveBeenCalled()
 })
 it("só pergunta quando há um mapa “Só mestre”, e voltar não envia nada", async () => {
@@ -182,6 +182,20 @@ it("a recusa aparece e pode ser repetida", async () => {
     press()
     fireEvent.click(within((await screen.findByText("A mesa mudou.")).closest<HTMLElement>("[role=alert]")!).getByRole("button", { name: "Tentar de novo" }))
     await waitFor(() => expect(http.post).toHaveBeenCalledTimes(2))
+})
+it("sem resposta, pergunta o desfecho pelo mesmo pedido e não deixa ativar às cegas", async () => {
+    const offline = Object.assign(new Error("Network Error"), { isAxiosError: true })
+    const settle = "/campaigns/c/scenes/settle"
+    http.post.mockRejectedValueOnce(offline).mockRejectedValueOnce(offline)
+    press()
+    const alert = within((await screen.findByText(/ainda não dá para saber se “Torre” foi para a mesa/)).closest<HTMLElement>("[role=alert]")!)
+    expect(alert.queryByRole("button", { name: "Tentar de novo" })).toBeNull()
+    expect(screen.getByRole<HTMLButtonElement>("button", { name: "Ativar cena" }).disabled).toBe(true)
+    http.post.mockResolvedValueOnce({ data: { success: true, data: { applied: true } } })
+    fireEvent.click(alert.getByRole("button", { name: "Conferir a mesa" }))
+    await waitFor(() => expect(screen.queryByText(/ainda não dá para saber/)).toBeNull())
+    expect(http.post.mock.calls.map(([to]) => to)).toEqual([url, settle, settle])
+    expect(new Set(http.post.mock.calls.map(([, , { headers }]) => headers["X-Operation"])).size).toBe(1)
 })
 it("cena pendente explica o que falta e leva até lá, sem oferecer a ativação", () => {
     const maps = vi.fn()
