@@ -90,12 +90,13 @@ export interface UndoPlan {
     stamp: string
 }
 export function undoPlan(doc: Pick<ReconcileApplicationDoc, "_id" | "changes">, loaded: Pick<Loaded, "board" | "targets">, shelf: ReadonlyMap<string, ReconcileShelfDoc>): UndoPlan {
-    const archived = new Set(doc.changes.flatMap((row) => (row.type === "archived" ? [row.targetId] : [])))
-    const steps = doc.changes.map((change) => {
-        const step = stepOf(change, loaded, shelf)
-        // Mudado e arquivado na mesma aplicação: o texto volta junto com a cena, que já traz o de antes.
-        const block = loaded.board.blocks.find((row) => row.id === change.targetId)
-        return step.stuck && block?.sceneId && archived.has(block.sceneId) ? { ...step, stuck: null } : step
+    const first = doc.changes.map((change) => stepOf(change, loaded, shelf))
+    // Mudado e arquivado na mesma aplicação: o texto volta junto com a cena, que já traz o de antes.
+    const coming = new Set(first.flatMap(({ change, stuck }) => (change.type === "archived" && !stuck ? (shelf.get(change.targetId)?.nodes ?? []).map((node) => node.id) : [])))
+    const steps = first.map((step) => {
+        const id = step.change.targetId
+        const block = loaded.board.blocks.find((row) => row.id === id)
+        return step.stuck && step.change.type !== "archived" && (coming.has(id) || coming.has(block?.sceneId ?? "")) ? { ...step, stuck: null } : step
     })
     return { steps, stamp: digest(doc._id, steps.map(({ change, back, edited, stuck }) => [change.targetId, change.type, back, edited, stuck])) }
 }
@@ -158,6 +159,7 @@ async function revert(writer: Writer, { board }: Loaded, steps: readonly Step[],
     const commands: PlanCommand[] = []
     const updates = new Map<string, Extract<PlanCommand, { type: "update" }>["changes"]>()
     const archived = steps.filter(({ change, stuck }) => change.type === "archived" && !stuck && !content.nodes.some((node) => node.id === change.targetId))
+    const coming = new Set(archived.flatMap(({ change }) => shelf.get(change.targetId)!.nodes.map((node) => node.id)))
     const texts = new Map(steps.flatMap(({ change }) => (change.type === "text" ? [[change.targetId, change] as const] : [])))
 
     for (const { change, back, edited, stuck } of steps) {
@@ -165,7 +167,7 @@ async function revert(writer: Writer, { board }: Loaded, steps: readonly Step[],
         if (stuck || change.type === "settled" || change.type === "archived") continue
         const block = board.blocks.find((row) => row.id === targetId)
         // O texto de uma cena que volta agora é tratado com ela.
-        if (block?.sceneId && archived.some((row) => row.change.targetId === block.sceneId)) continue
+        if (coming.has(targetId) || coming.has(block?.sceneId ?? "")) continue
         if (change.type === "text") {
             const fields = { ...back, ...Object.fromEntries(edited.flatMap((row) => (chosen.has(row.id) ? [[row.id.slice(targetId.length + 1), row.before]] : []))) }
             if (!Object.keys(fields).length) continue
@@ -224,7 +226,8 @@ async function revert(writer: Writer, { board }: Loaded, steps: readonly Step[],
                     const text = texts.get(block.id)
                     const was = steps.find((row) => row.change.targetId === block.id && row.change.type === "removed")?.change
                     const next = text ? writeScript(block.content, text.before) : null
-                    return { ...block, ...(next ? { content: next, ...text?.was } : {}), ...(was?.type === "removed" ? { ...was.was, removed: false } : {}) }
+                    // A revisão anda para a frente: uma janela aberta antes não grava por cima.
+                    return { ...block, revision: block.revision + 2, ...(next ? { content: next, ...text?.was } : {}), ...(was?.type === "removed" ? { ...was.was, removed: false } : {}) }
                 }),
             ]
         }

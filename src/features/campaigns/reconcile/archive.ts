@@ -43,7 +43,7 @@ interface Alive {
     entries: ReadonlySet<string>
     resources: ReadonlySet<string>
 }
-/** O que o item leva ao voltar ou ser copiado; o que não existe mais na campanha fica de fora. */
+/** O que o item leva ao voltar ou ser copiado; o que não existe mais na campanha fica de fora. O que já aconteceu nunca é arquivado: não há `entryId` a levar. */
 const carried = (node: PlanNode, content: PlanContent, { entries, resources }: Alive) => ({
     title: node.title,
     summary: node.summary,
@@ -69,8 +69,7 @@ export function restoreCommands(content: PlanContent, nodes: readonly PlanNode[]
         ...nodes.flatMap((node): PlanCommand[] => {
             const requires = groups(node.requires)
             const milestone = milestoneOf(node, alive, exists)
-            const entryId = node.entryId && alive.entries.has(node.entryId) ? node.entryId : null
-            return requires.length || milestone || entryId ? [{ type: "update", id: node.id, changes: { requires, entryId, ...(milestone ? { milestone } : {}) } }] : []
+            return requires.length || milestone ? [{ type: "update", id: node.id, changes: { requires, ...(milestone ? { milestone } : {}) } }] : []
         }),
         ...links.requires.flatMap((row): PlanCommand[] => {
             const node = byId.get(row.nodeId)

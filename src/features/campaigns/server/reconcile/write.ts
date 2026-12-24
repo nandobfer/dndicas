@@ -76,7 +76,7 @@ export class Writer {
 
 /** O que os itens guardados citam e ainda existe na campanha. */
 export async function aliveFor(campaignId: string, nodes: readonly PlanNode[], session: ClientSession) {
-    const entries = [...new Set(nodes.flatMap((node) => [...node.involved, ...(node.entryId ?? []), ...(node.milestone ? [...node.milestone.conditions, ...node.milestone.choices, ...node.milestone.consequences].flatMap((row) => row.entryIds) : [])].flat()))]
+    const entries = [...new Set(nodes.flatMap((node) => [...node.involved, ...(node.milestone ? [...node.milestone.conditions, ...node.milestone.choices, ...node.milestone.consequences].flatMap((row) => row.entryIds) : [])]))]
     return {
         entries: await existingEntries(campaignId, entries, session),
         resources: await aliveResources(campaignId, { scenes: nodes.flatMap((node) => node.sceneId ?? []), images: nodes.flatMap((node) => node.imageId ?? []) }, session),

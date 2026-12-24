@@ -1,0 +1,492 @@
+import { randomUUID } from "node:crypto"
+import { beforeEach, describe, expect, it, vi } from "vitest"
+import AuditLog from "@/core/database/audit-log"
+import type { DivergencesDto } from "@/features/campaigns/divergence/dto"
+import { CampaignModel } from "@/features/campaigns/models"
+import { chapterParts } from "@/features/campaigns/models/chapters"
+import { divergenceDecisions, divergenceReadings, divergenceRuns } from "@/features/campaigns/models/divergences"
+import { encounters } from "@/features/campaigns/models/encounters"
+import { JournalEntries } from "@/features/campaigns/models/journal"
+import { JournalMoments } from "@/features/campaigns/models/journal-moments"
+import { CampaignPlans, CampaignPlanVersions } from "@/features/campaigns/models/plan"
+import { plays } from "@/features/campaigns/models/plays"
+import { reconcileApplications, reconcileGuards, reconcileItems, reconcileRuns, reconcileShelf } from "@/features/campaigns/models/reconcile"
+import { analyses, items } from "@/features/campaigns/models/session-analysis"
+import { sessionBlocks, sessionPreps, sessionVersions } from "@/features/campaigns/models/session-prep"
+import { Scenes } from "@/features/campaigns/models/scenes"
+import { structureStages } from "@/features/campaigns/models/structure"
+import type { PlanChanges } from "@/features/campaigns/plan/schema"
+import type { ReconcileDto, ReconcileTargetDto } from "@/features/campaigns/reconcile/dto"
+import { holdAnalysisWorker } from "@/features/campaigns/server/analysis/worker"
+import { divergencesRoute } from "@/features/campaigns/server/divergence/route"
+import { holdDivergenceWorker } from "@/features/campaigns/server/divergence/wake"
+import { playsRoute } from "@/features/campaigns/server/plays/route"
+import { recoverReconcile } from "@/features/campaigns/server/reconcile/recovery"
+import { reconcileRoute } from "@/features/campaigns/server/reconcile/route"
+import { holdReconcileWorker } from "@/features/campaigns/server/reconcile/wake"
+import { sweepReconcile } from "@/features/campaigns/server/reconcile/worker"
+import { emptyBlock, type PrepBlock } from "@/features/campaigns/session-prep/types"
+import { AiConsumption } from "@/lib/db/models/AiConsumption"
+import { add, all, connect, P, plan } from "../plan/build"
+import { resetChapters } from "../chapters/mocks"
+import { addEntry, caller, op, read, setupWorld, world, type Handler } from "../world/fixture"
+import { audit, publish, state, U } from "../world/mocks"
+import { agent, ai, asked, fixedOf, prompts, turnToGuide } from "./mocks"
+
+vi.mock("@/lib/db", async () => (await import("../world/mocks")).db)
+vi.mock("@/core/database/db", async () => (await import("../world/mocks")).coreDb)
+vi.mock("@/lib/pusher/channels", async () => (await import("../world/mocks")).pusher)
+vi.mock("@/lib/storage/s3", async () => (await import("../world/mocks")).storage)
+vi.mock("@/features/auth/server/actor", async () => (await import("../world/mocks")).actor)
+vi.mock("@/lib/ai/stream", async () => (await import("./mocks")).stream)
+vi.mock("@/features/ai/server/campaign-structurer", async () => (await import("./mocks")).structurer)
+vi.mock("@/features/campaigns/server/table-realtime", async (original) => ({ ...(await original<object>()), authorizedUsers: async () => Object.values(U) }))
+
+setupWorld()
+const api = caller("reconcile", reconcileRoute as unknown as Handler)
+const playApi = caller("plays", playsRoute as unknown as Handler)
+const divergences = caller("divergences", divergencesRoute as unknown as Handler)
+const T = 1_700_000_000_000
+const MAP = "c00000000000000000000001"
+const [ONE, TWO] = [P("Noite 1"), P("Noite 2")]
+let brakka: string
+
+type Brief = NonNullable<PlanChanges["brief"]>[number]
+const part = (name: string, text: string, over: Partial<Brief> = {}): Brief => ({ id: P(name), section: "situation", title: name, text, entryId: null, ways: [], requires: [], ...over })
+const script = (name: string, scene: string, content: Partial<PrepBlock["content"]> & { kind: PrepBlock["content"]["kind"] }, over: Partial<PrepBlock> = {}) => {
+    const { id, ...block }: PrepBlock = { id: P(name), sessionId: TWO, sceneId: P(scene), order: 0, content: { ...emptyBlock(content.kind, name), ...content } as PrepBlock["content"], trace: [], alerts: [], edited: false, locked: false, removed: false, suggestion: null, revision: 1, ...over }
+    return { _id: id, campaignId: world.id, updatedAt: T, ...block }
+}
+const ref = () => ({ type: "entry" as const, id: brakka })
+const enemy = (name: string) => [{ id: P(`linha ${name}`), name: "Brakka", ref: ref(), count: 1, role: "" }]
+
+beforeEach(async () => {
+    resetChapters()
+    ai.answer = turnToGuide
+    ai.before = null
+    for (const hold of [holdAnalysisWorker, holdDivergenceWorker, holdReconcileWorker]) hold(true)
+    await Promise.all([divergenceRuns(), divergenceReadings(), divergenceDecisions(), plays(), items(), analyses(), structureStages(), sessionPreps(), sessionVersions(), sessionBlocks(), chapterParts(), encounters(), reconcileRuns(), reconcileItems(), reconcileGuards(), reconcileApplications(), reconcileShelf()].map((rows) => rows.deleteMany({} as never)))
+    await Promise.all([AuditLog.deleteMany({}), AiConsumption.deleteMany({}), CampaignPlans.deleteMany({}), CampaignPlanVersions.deleteMany({}), JournalEntries.deleteMany({}), JournalMoments.deleteMany({})])
+    brakka = (await addEntry({ kind: "npc", title: "Brakka" })).id
+    await Scenes.deleteMany({})
+    await Scenes.create({ _id: MAP, campaignId: world.id, name: "Ponte", mapId: P("mapa"), mapVersionId: P("versão"), revision: 1, createdBy: U.gm, updatedBy: U.gm })
+    const prepared = { status: "prepared" as const }
+    await CampaignPlans.create({
+        campaignId: world.id,
+        ...plan(
+            add("A cripta", "chapter", null, prepared),
+            add("Noite 1", "session", "A cripta", prepared),
+            add("Portão", "scene", "Noite 1", prepared),
+            add("Noite 2", "session", "A cripta", prepared),
+            add("Ponte", "scene", "Noite 2", { ...prepared, summary: "Brakka, o inimigo, fecha a ponte.", involved: [brakka], sceneId: MAP }),
+            add("Mercado", "scene", "Noite 2", { ...prepared, summary: "Compras.", requires: [all("Ponte")] }),
+            add("Noite 3", "session", "A cripta", { summary: "Brakka, o inimigo, volta.", involved: [brakka] }),
+            add("A guerra", "chapter", null, { ...prepared, brief: [part("Cerco", "Brakka, o inimigo, cerca a vila.", { entryId: brakka }), part("Traição", "O inimigo Brakka trai a rainha.", { entryId: brakka }), part("Praga", "A praga chega.")] }),
+            add("O trono", "chapter", null, { summary: "Brakka, o inimigo, toma o trono.", involved: [brakka] }),
+            connect("Ponte", "Mercado"),
+        ),
+        revision: 1,
+        editedAt: new Date(),
+        updatedBy: U.gm,
+    })
+    await sessionBlocks().insertMany([
+        script("Emboscada", "Ponte", { kind: "encounter", type: "combat", objective: "O inimigo Brakka quer o mapa.", participants: enemy("Emboscada") } as never),
+        script("Carta", "Ponte", { kind: "clue", truth: "Brakka é inimigo do rei.", ref: ref() } as never, { order: 1, locked: true }),
+        script("Cerveja", "Mercado", { kind: "development", text: "Cheira a cerveja." } as never),
+    ])
+    await chapterParts().insertOne({ _id: P("Traição"), campaignId: world.id, chapterId: P("A guerra"), at: 0, kind: "situation", status: "approved", locked: true, last: null, edit: null, updatedAt: T } as never)
+})
+
+const load = () => read(api("")) as Promise<ReconcileDto>
+const post = async (path: string, data: unknown, status = 200, over: object = {}) => read(api(path, "POST", data, over), status) as Promise<ReconcileDto & { code: string }>
+const sweep = async () => {
+    await reconcileRuns().updateMany({}, { $set: { next: 0 } })
+    await sweepReconcile({ schedule: false })
+}
+const ALL = () => [TWO, P("A guerra")]
+const propose = async (places = ALL(), status = 202) => post("propose", { places }, status, { rev: (await load()).run.revision })
+const target = (dto: ReconcileDto, title: string) => dto.targets.find((row) => row.title === title)!
+const seen = ({ id, stamp }: Pick<ReconcileTargetDto, "id" | "stamp">) => ({ id, stamp })
+const decide = async (action: string, titles: string[], more: object = {}, status = 200) => {
+    const dto = await load()
+    return post("decide", { action, items: titles.map((title) => seen(target(dto, title))), ...more }, status)
+}
+const apply = async (titles: string[], status = 200, over: object = {}) => {
+    const dto = await load()
+    return post("apply", { items: titles.map((title) => seen(target(dto, title))) }, status, over)
+}
+const undo = async (overwrite: string[] = [], status = 200) => {
+    const [last] = (await load()).applications
+    return post(`undo/${last!.id}`, { stamp: last!.undo!.stamp, overwrite }, status)
+}
+
+/** Joga a sessão 1 pela rota real; o que muda no mundo entra como a revisão gravaria. */
+async function play() {
+    const dto = (await read(playApi("", "POST", { sessionId: ONE }), 201)) as { play: { id: string } }
+    await read(playApi(`${dto.play.id}/end`, "POST", {}))
+    await plays().updateOne({ _id: dto.play.id }, { $set: { startedAt: T, endedAt: T + 1, scenes: { [P("Portão")]: { mark: "done", at: T } } } as never })
+    const entry = (await JournalEntries.findById(brakka).lean())!
+    const layer = (status: string) => ({ kind: "npc", draft: { ...entry.draft, status }, visibility: { mode: "master", memberIds: [] } })
+    await JournalMoments.collection.insertOne({ campaignId: world.id, entryId: brakka, session: dto.play.id, startedAt: T, closed: true, readers: [], now: layer("alive"), before: layer("missing") } as never)
+    return dto.play.id
+}
+/** Tudo o que os ajustes poderiam tocar, na ordem dos ids. */
+async function everything() {
+    const doc = (await CampaignPlans.findOne({ campaignId: world.id }).lean())!
+    const blocks = await sessionBlocks().find({ campaignId: world.id }).sort({ _id: 1 }).toArray()
+    return JSON.parse(JSON.stringify({ nodes: [...doc.nodes].sort((a, b) => a.id.localeCompare(b.id)), paths: doc.paths, story: doc.story, blocks: blocks.map(({ updatedAt: _at, revision: _revision, ...block }) => block) })) as { nodes: { id: string; title: string; brief: Brief[]; summary: string; sceneId: string | null }[]; paths: unknown[]; blocks: { _id: string; content: Record<string, unknown> }[] }
+}
+const nodeIn = (value: Awaited<ReturnType<typeof everything>>, title: string) => value.nodes.find((row) => row.id === P(title))
+const blockIn = (value: Awaited<ReturnType<typeof everything>>, name: string) => value.blocks.find((row) => row._id === P(name))
+const pastOf = async () => JSON.stringify([await plays().find({}).toArray(), await JournalEntries.find({}).lean(), await JournalMoments.find({}).lean()])
+
+describe("cenário da issue", () => {
+    it("adapta a sessão 2 e o capítulo 2, deixa o resto idêntico, e desfazer devolve o original", async () => {
+        await play()
+        const [before, past] = [await everything(), await pastOf()]
+        const first = await load()
+        expect(first.scope).toEqual([TWO, P("A cripta")])
+        expect(first.context.map((row) => row.title).sort()).toEqual(["Noite 3", "O trono"])
+        expect(target(first, "Carta").hold).toBe("locked")
+        expect(target(first, "Traição").hold).toBe("locked")
+        expect(ai.generate).not.toHaveBeenCalled()
+
+        await propose()
+        await sweep()
+        // O Mercado depende da Ponte: é avaliado e fica como está. O travado vai como fixo, e o que a história não alcançou nem é pedido.
+        expect(asked()).toEqual(["Cerco", "Cerveja", "Emboscada", "Mercado", "Ponte"])
+        expect(target(await load(), "Mercado").item).toMatchObject({ action: "keep" })
+        expect(prompts().flatMap(fixedOf).map((row) => row.title)).toEqual(expect.arrayContaining(["Carta", "Traição"]))
+        expect(prompts().join()).not.toMatch(/Noite 3|O trono/)
+        expect(await everything()).toEqual(before)
+        const ready = await load()
+        expect(ready.run).toMatchObject({ state: "ready", left: 0 })
+        const bridge = target(ready, "Ponte")
+        expect(bridge).toMatchObject({ mine: true, resources: ["map", "cast", "encounter"], now: { summary: "Brakka, o inimigo, fecha a ponte." }, item: { state: "open", action: "adapt", reason: "Brakka agora guia o grupo.", fields: { summary: "Brakka, o guia, fecha a ponte." } } })
+        expect(ready.causes.find((row) => row.mark === bridge.item!.evidence[0])).toMatchObject({ title: "Brakka", facts: [expect.objectContaining({ title: expect.stringContaining("Brakka") })] })
+
+        for (const title of ["Ponte", "Emboscada", "Cerco"]) await decide("accept", [title])
+        await decide("accept", ["Mercado", "Cerveja"])
+        const done = await apply(["Ponte", "Emboscada", "Cerco", "Mercado", "Cerveja"])
+        const after = await everything()
+        expect(nodeIn(after, "Ponte")).toEqual({ ...nodeIn(before, "Ponte"), summary: "Brakka, o guia, fecha a ponte." })
+        expect(blockIn(after, "Emboscada")!.content).toEqual({ ...blockIn(before, "Emboscada")!.content, objective: "O guia Brakka quer o mapa." })
+        expect(nodeIn(after, "A guerra")!.brief.map((row) => row.text)).toEqual(["Brakka, o guia, cerca a vila.", "O inimigo Brakka trai a rainha.", "A praga chega."])
+        for (const title of ["Noite 3", "O trono", "Noite 1", "Portão", "Mercado", "A cripta"]) expect(nodeIn(after, title)).toEqual(nodeIn(before, title))
+        for (const name of ["Carta", "Cerveja"]) expect(blockIn(after, name)).toEqual(blockIn(before, name))
+        expect(await pastOf()).toBe(past)
+        expect(done.applications[0]).toMatchObject({ kind: "apply", planVersion: expect.any(Number), sessionVersions: [{ sessionId: TWO }], undo: { back: 5, edited: [], stuck: [] } })
+        expect(done.targets.filter((row) => !row.hold)).toEqual([])
+
+        const back = await undo()
+        expect(await everything()).toEqual(before)
+        expect(await pastOf()).toBe(past)
+        expect(back.applications[0]).toMatchObject({ undone: { left: 0 }, undo: null })
+        expect(target(back, "Ponte").item).toMatchObject({ state: "open" })
+    })
+
+    it("a comparação deixa de contar o que foi tratado, e volta a contar se desfizer", async () => {
+        await play()
+        const counted = async () => ((await read(divergences(""))) as DivergencesDto).divergences.flatMap((row) => row.affected.filter((item) => item.impact === "review" && !item.handled).map((item) => item.unitId))
+        expect(await counted()).toContain(P("Cerco"))
+        await propose()
+        await sweep()
+        await decide("accept", ["Cerco"])
+        await apply(["Cerco"])
+        expect(await counted()).not.toContain(P("Cerco"))
+        expect(await counted()).toContain(P("Ponte"))
+        await undo()
+        expect(await counted()).toContain(P("Cerco"))
+    })
+})
+
+describe("acesso e pedidos", () => {
+    it("é só do mestre, e campanha arquivada só consulta", async () => {
+        const attempts: [string, string, unknown?][] = [["", "GET"], ["propose", "POST", { places: [TWO] }], ["another", "POST", {}], ["decide", "POST", {}], ["apply", "POST", {}], [`undo/${randomUUID()}`, "POST", {}], ["reuse", "POST", {}]]
+        for (const [path, method, data] of attempts) {
+            await read(api(path, method, data, { as: U.A }), 403)
+            state.permissions = ["*", "campaigns.play"]
+            await read(api(path, method, data, { as: U.admin }), 404)
+            state.permissions = ["campaigns.play"]
+            state.realUserId = U.admin
+            await read(api(path, method, data), 404)
+            state.realUserId = undefined
+        }
+        await play()
+        await CampaignModel.updateOne({ _id: world.id }, { $set: { status: "archived" } })
+        expect(await load()).toMatchObject({ canEdit: false })
+        expect((await propose([TWO], 409)).code).toBe("ARCHIVED")
+        expect(ai.generate).not.toHaveBeenCalled()
+    })
+
+    it("sem nada pendente, não cobra; com as mesmas entradas, não pede de novo", async () => {
+        expect((await propose([TWO], 400)).code).toBe("NOTHING_TO_DO")
+        await play()
+        const operation = op()
+        for (let i = 0; i < 2; i++) await post("propose", { places: ALL() }, 202, { rev: 0, operation })
+        await sweep()
+        const paid = prompts().length
+        const items = await reconcileItems().find({}).sort({ _id: 1 }).toArray()
+        await propose()
+        await sweep()
+        expect(prompts()).toHaveLength(paid)
+        expect(await reconcileItems().find({}).sort({ _id: 1 }).toArray()).toEqual(items)
+    })
+
+    it("o aviso leva só a campanha, e a auditoria, nenhum texto", async () => {
+        await play()
+        await propose()
+        await sweep()
+        await decide("accept", ["Ponte"])
+        await apply(["Ponte"])
+        const events = publish.mock.calls.filter(([, name]) => name === "campaigns.reconcile.changed")
+        expect(events.length).toBeGreaterThan(0)
+        for (const [channels, , payload] of events) expect([channels, payload]).toEqual([[expect.stringContaining(U.gm)], { campaignId: world.id }])
+        expect(JSON.stringify(audit.mock.calls.filter(([row]) => row.entidade === "AjustesPreparacao"))).not.toMatch(/Brakka|ponte/)
+        expect(ai.generate.mock.calls[0]![0]).toMatchObject({ consumption: { origin: "campaign-reconcile" }, endUser: U.gm })
+    })
+
+    it("sem agente, o pedido é recusado com motivo", async () => {
+        await play()
+        agent.available = false
+        expect((await propose(ALL(), 409)).code).toBe("AGENT_UNAVAILABLE")
+    })
+})
+
+describe("o que a IA devolve", () => {
+    it("item, campo ou acontecimento inventado não vira proposta", async () => {
+        await play()
+        ai.answer = (item) => ({ item: item.item, action: "adapt", why: "x", causes: ["C9"], fields: [{ field: "1", text: "Outro" }] })
+        await propose()
+        await sweep()
+        for (const title of ["Ponte", "Emboscada", "Cerco"]) expect(target(await load(), title).item).toMatchObject({ action: "none", fields: {} })
+        ai.answer = (item) => ({ ...turnToGuide(item), item: "T99" })
+        await reconcileItems().deleteMany({})
+        await structureStages().deleteMany({})
+        await propose()
+        await sweep()
+        expect(target(await load(), "Ponte").item!.action).toBe("none")
+        expect((await decide("accept", ["Ponte"], {}, 400)).code).toBe("INVALID_DECISION")
+    })
+
+    it("pedir outra leva a recusada e a orientação, e guarda as duas", async () => {
+        await play()
+        await propose()
+        await sweep()
+        await decide("reject", ["Ponte"])
+        ai.answer = (item) => ({ ...turnToGuide(item), fields: [{ field: "2", text: "Brakka abre a ponte." }] })
+        const dto = await load()
+        await post("another", { item: seen(target(dto, "Ponte")), guidance: "Sem pedágio" }, 202, { rev: dto.run.revision })
+        await sweep()
+        expect(prompts().at(-1)).toMatch(/Sem pedágio/)
+        expect(prompts().at(-1)).toContain("Brakka, o guia, fecha a ponte.")
+        expect(target(await load(), "Ponte").item).toMatchObject({ state: "open", turn: 2, fields: { summary: "Brakka abre a ponte." } })
+    })
+
+    it("uma falha no meio não perde o que já veio, e o reinício retoma de onde parou", async () => {
+        await play()
+        ai.before = (prompt) => {
+            if (prompt.includes("A guerra")) throw new Error("503")
+        }
+        await propose()
+        await sweep()
+        expect(target(await load(), "Ponte").item).toMatchObject({ action: "adapt" })
+        expect((await load()).run.state).toBe("running")
+        ai.before = null
+        const paid = prompts().filter((prompt) => prompt.includes("Noite 2")).length
+        await reconcileRuns().updateMany({}, { $set: { claim: "morto", until: Date.now() - 1, next: 0 } })
+        expect(await recoverReconcile()).toBe(1)
+        await vi.waitFor(async () => expect((await reconcileRuns().findOne({ _id: world.id }))?.state).toBe("ready"))
+        expect(target(await load(), "Cerco").item).toMatchObject({ action: "adapt" })
+        expect(prompts().filter((prompt) => prompt.includes("Noite 2"))).toHaveLength(paid)
+    })
+
+    it("o que o mestre decide enquanto a IA responde vale mais que a resposta", async () => {
+        await play()
+        ai.before = async () => {
+            ai.before = null
+            await decide("accept", ["Ponte"], { fields: { summary: "Do meu jeito." } })
+        }
+        await propose([TWO])
+        await sweep()
+        expect(target(await load(), "Ponte").item).toMatchObject({ state: "accepted", edited: true, fields: { summary: "Do meu jeito." } })
+    })
+})
+
+describe("decisões", () => {
+    beforeEach(async () => {
+        await play()
+        await propose()
+        await sweep()
+    })
+
+    it("o texto do mestre não entra no aceite em lote, só um a um", async () => {
+        const dto = await load()
+        expect(dto.targets.filter((row) => row.mine && !row.hold).map((row) => row.title).sort()).toEqual(["Cerco", "Mercado", "Ponte"])
+        expect((await decide("accept", ["Ponte", "Emboscada"], {}, 400)).code).toBe("INVALID_DECISION")
+        await sessionPreps().insertOne({ _id: TWO, campaignId: world.id, wrote: [{ id: P("Ponte"), title: "Ponte", summary: "Brakka, o inimigo, fecha a ponte." }] } as never)
+        await decide("accept", ["Ponte", "Emboscada"])
+        expect((await load()).targets.filter((row) => row.item?.state === "accepted")).toHaveLength(2)
+    })
+
+    it("manter encerra a pendência até o fato mudar, e dá para reabrir", async () => {
+        const kept = await decide("keep", ["Cerco"])
+        expect(target(kept, "Cerco")).toBeUndefined()
+        expect(kept.kept.map((row) => row.title)).toEqual(["Cerco"])
+        await JournalMoments.collection.updateOne({}, { $set: { "now.draft.status": "dead" } })
+        expect(target(await load(), "Cerco")).toBeTruthy()
+        const again = await decide("keep", ["Cerco"])
+        expect(target(await post("decide", { action: "reopen", items: again.kept.map(seen) }), "Cerco")).toBeTruthy()
+    })
+
+    it("protegido não recebe proposta nem muda, e continua visível para desproteger", async () => {
+        const safe = await decide("protect", ["Ponte"])
+        expect(target(safe, "Ponte").hold).toBe("protected")
+        expect((await decide("accept", ["Ponte"], {}, 409)).code).toBe("REVISION_CONFLICT")
+        expect(target(await decide("unprotect", ["Ponte"]), "Ponte").hold).toBeNull()
+    })
+
+    it("editado depois da proposta vira conflito: só entra com o texto que o mestre escolher", async () => {
+        await decide("accept", ["Ponte"])
+        const old = await load()
+        await CampaignPlans.updateOne({ campaignId: world.id }, { $set: { "nodes.$[node].summary": "Brakka sumiu." }, $inc: { revision: 1 } }, { arrayFilters: [{ "node.id": P("Ponte") }] })
+        const dto = await load()
+        expect(target(dto, "Ponte").item).toMatchObject({ clashes: ["summary"], base: { summary: "Brakka, o inimigo, fecha a ponte." } })
+        expect((await post("apply", { items: [seen(target(old, "Ponte"))] }, 409)).code).toBe("REVISION_CONFLICT")
+        expect((await apply(["Ponte"], 409)).code).toBe("ITEM_CHANGED")
+        await decide("accept", ["Ponte"], { fields: { summary: "Brakka, o guia, sumiu." } })
+        await apply(["Ponte"])
+        expect(nodeIn(await everything(), "Ponte")!.summary).toBe("Brakka, o guia, sumiu.")
+    })
+
+    it("a cena que foi à mesa ou foi jogada entre a proposta e a aplicação não muda, e nada é gravado pela metade", async () => {
+        await decide("accept", ["Ponte"])
+        await decide("accept", ["Emboscada"])
+        await decide("accept", ["Cerco"])
+        const before = await everything()
+        await plays().insertOne({ _id: randomUUID(), campaignId: world.id, sessionId: TWO, title: "Noite 2", chapter: "", status: "open", scenes: {}, clues: {}, current: { sceneId: P("Ponte"), at: T }, versions: [{ version: null, at: T, summary: "" }], recordings: [], operations: [], revision: 1, startedAt: T + 10, endedAt: null, createdBy: U.gm } as never)
+        expect(target(await load(), "Ponte").hold).toBe("live")
+        expect((await apply(["Cerco", "Ponte"], 409)).code).toBe("ITEM_HELD")
+        expect(await everything()).toEqual(before)
+        await plays().updateMany({ sessionId: TWO }, { $set: { current: { sceneId: null, at: T }, scenes: { [P("Ponte")]: { mark: "done", at: T } } } as never })
+        expect(target(await load(), "Ponte")).toBeUndefined()
+        await apply(["Cerco"])
+        expect(nodeIn(await everything(), "Ponte")).toEqual(nodeIn(before, "Ponte"))
+    })
+
+    it("repetir ou mandar duas vezes ao mesmo tempo aplica uma só", async () => {
+        await decide("accept", ["Ponte"])
+        const body = { items: [seen(target(await load(), "Ponte"))] }
+        const operation = op()
+        const twice = await Promise.all([0, 1].map(() => api("apply", "POST", body, { operation })))
+        expect(twice.map((response) => response.status)).toEqual([200, 200])
+        await post("apply", body, 200, { operation })
+        expect((await post("apply", body, 409)).code).toBe("REVISION_CONFLICT")
+        expect(await reconcileApplications().countDocuments({})).toBe(1)
+        expect(await CampaignPlanVersions.countDocuments({ kind: "reconcile" })).toBe(1)
+    })
+
+    it("aplicar uma parte deixa o resto pendente, ligado pelo mesmo acontecimento", async () => {
+        await decide("accept", ["Ponte"])
+        const dto = await apply(["Ponte"])
+        const [mark] = dto.applications[0]!.marks[0]!.marks
+        expect(target(dto, "Emboscada").causes.map((cause) => cause.mark)).toContain(mark)
+        expect(dto.places.find((row) => row.id === TWO)!.pending).toBe(3)
+    })
+
+    it("desfazer mostra o que foi editado depois e só muda se o mestre escolher", async () => {
+        await decide("accept", ["Ponte"])
+        await decide("accept", ["Emboscada"])
+        await apply(["Ponte", "Emboscada"])
+        await CampaignPlans.updateOne({ campaignId: world.id }, { $set: { "nodes.$[node].summary": "Escrevi depois." }, $inc: { revision: 1 } }, { arrayFilters: [{ "node.id": P("Ponte") }] })
+        expect((await load()).applications[0]!.undo).toMatchObject({ back: 1, edited: [{ id: `${P("Ponte")}:summary`, now: "Escrevi depois." }] })
+        const dto = await undo()
+        const after = await everything()
+        expect(nodeIn(after, "Ponte")!.summary).toBe("Escrevi depois.")
+        expect(blockIn(after, "Emboscada")!.content.objective).toBe("O inimigo Brakka quer o mapa.")
+        expect(dto.applications[0]!.undone).toMatchObject({ left: 1 })
+        expect((await post(`undo/${dto.applications[0]!.id}`, { stamp: "0".repeat(16), overwrite: [] }, 409)).code).toBe("INVALID_STATE")
+    })
+
+    it("o que foi jogado depois de aplicar não volta", async () => {
+        await decide("accept", ["Ponte"])
+        await apply(["Ponte"])
+        await plays().insertOne({ _id: randomUUID(), campaignId: world.id, sessionId: TWO, title: "Noite 2", chapter: "", status: "closed", scenes: { [P("Ponte")]: { mark: "done", at: T } }, clues: {}, current: { sceneId: null, at: T }, versions: [{ version: null, at: T, summary: "" }], recordings: [], operations: [], revision: 1, startedAt: T + 10, endedAt: T + 11, createdBy: U.gm } as never)
+        expect((await load()).applications[0]!.undo!.stuck).toMatchObject([{ title: "Ponte" }])
+        await undo()
+        expect(nodeIn(await everything(), "Ponte")!.summary).toBe("Brakka, o guia, fecha a ponte.")
+    })
+})
+
+describe("arquivar e reaproveitar", () => {
+    const ENCOUNTER = () => ({ _id: P("Emboscada"), campaignId: world.id, sessionId: TWO, target: "medium", terrain: "normal", initiative: "auto", units: [{ key: "u" }], party: [], waves: [], areas: [], notes: "", revision: 3, started: null, outcome: null, runs: [], updatedAt: T })
+    beforeEach(async () => {
+        await play()
+        // A carta travada impediria arquivar a ponte.
+        await sessionBlocks().updateOne({ _id: P("Carta") }, { $set: { locked: false } })
+        await encounters().insertOne(ENCOUNTER() as never)
+        ai.answer = (item) => (item.canArchive && item.fields[0]!.text === "Ponte" ? { item: item.item, action: "archive", why: "Sem função.", causes: item.causes.map((row) => row.code) } : turnToGuide(item))
+        await propose([TWO])
+        await sweep()
+    })
+
+    it("a cena sai do plano com o que ligava a ela, fica guardada, e desfazer devolve tudo", async () => {
+        const before = await everything()
+        const dto = await load()
+        expect(target(dto, "Ponte").item).toMatchObject({ action: "archive", effects: expect.arrayContaining([expect.stringContaining("Mercado")]) })
+        expect(target(dto, "Emboscada").item).toMatchObject({ action: "keep" })
+        await decide("accept", ["Ponte"])
+        const done = await apply(["Ponte"])
+        expect(nodeIn(await everything(), "Ponte")).toBeUndefined()
+        expect(done.reusable).toMatchObject([{ from: "shelf", kind: "scene", title: "Ponte", why: "archived", resources: ["map", "cast", "encounter"] }])
+        await undo()
+        expect(await everything()).toEqual(before)
+        expect(await reconcileShelf().countDocuments({})).toBe(0)
+        expect(await encounters().findOne({ _id: P("Emboscada") })).toMatchObject({ units: [{ key: "u" }] })
+    })
+
+    it("mudar um trecho e arquivar a cena dele de uma vez também volta por inteiro", async () => {
+        const before = await everything()
+        await decide("accept", ["Emboscada"], { fields: { objective: "Brakka espera o grupo." } })
+        await decide("accept", ["Ponte"])
+        await apply(["Emboscada", "Ponte"])
+        expect((await reconcileShelf().findOne({}))!.blocks.find((row) => row.id === P("Emboscada"))!.content).toMatchObject({ objective: "Brakka espera o grupo." })
+        expect((await load()).applications[0]!.undo).toMatchObject({ stuck: [], edited: [] })
+        await undo()
+        expect(await everything()).toEqual(before)
+    })
+
+    it("reaproveitar cria uma cópia com os mesmos recursos numa sessão preparada, e desfazer a tira", async () => {
+        await decide("accept", ["Ponte"])
+        await apply(["Ponte"])
+        const before = await everything()
+        const id = (await load()).reusable[0]!.id
+        expect((await post("reuse", { source: { from: "shelf", id }, sessionId: P("Noite 3"), sceneId: null }, 400)).code).toBe("INVALID_STATE")
+        const operation = op()
+        const body = { source: { from: "shelf", id }, sessionId: TWO, sceneId: null }
+        await post("reuse", body, 200, { operation })
+        await post("reuse", body, 200, { operation })
+        const after = await everything()
+        const copies = after.nodes.filter((row) => row.title === "Ponte")
+        expect(copies).toMatchObject([{ sceneId: MAP }])
+        expect(copies[0]!.id).not.toBe(P("Ponte"))
+        const blocks = after.blocks.filter((row) => !before.blocks.some((other) => other._id === row._id))
+        expect(blocks.map((row) => row.content.title).sort()).toEqual(["Carta", "Emboscada"])
+        expect(await encounters().findOne({ _id: blocks.find((row) => row.content.title === "Emboscada")!._id })).toMatchObject({ sessionId: TWO, started: null, outcome: null })
+        await undo()
+        expect((await everything()).nodes).toEqual(before.nodes)
+        expect(await reconcileShelf().countDocuments({})).toBe(1)
+    })
+
+    it("um encontro pulado na mesa vai para outra cena sem mexer no de origem", async () => {
+        await plays().updateMany({}, { $set: { [`scenes.${P("Ponte")}`]: { mark: "skipped", at: T } } })
+        const before = await everything()
+        const dto = await load()
+        expect(dto.reusable.map((row) => [row.kind, row.title, row.why])).toEqual([["scene", "Ponte", "skipped"], ["encounter", "Emboscada", "skipped"]])
+        await post("reuse", { source: { from: "plan", id: P("Emboscada") }, sessionId: TWO, sceneId: P("Mercado") })
+        const after = await everything()
+        expect(after.nodes).toEqual(before.nodes)
+        expect(blockIn(after, "Emboscada")).toEqual(blockIn(before, "Emboscada"))
+        expect(after.blocks.filter((row) => row.content.title === "Emboscada")).toHaveLength(2)
+    })
+})
