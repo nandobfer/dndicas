@@ -242,6 +242,18 @@ describe("conferência da arte por contornos", () => {
         // Um vão contínuo que a IA descreveu em dois pedaços que se tocam continua valendo.
         expect(messages(art((from, to) => side(from, to, 0.5)))).toEqual([])
     })
+    it("duas frestas em paredes separadas, sem nada visto no meio, também não valem", () => {
+        const { d, graph } = build("indoor", { floors: [{ shape: "rect", name: "A", x: 1, y: 1, w: 6, h: 8 }, { shape: "rect", name: "B", x: 7, y: 1, w: 6, h: 8 }], accesses: [{ kind: "stairs", x: 3, y: 5 }, { kind: "door", x: 7, y: 5, width: 2 }] })
+        const at = (y: number): [number, number] => [(7 * S * 1000) / d.width, (y * S * 1000) / d.height],
+            others = [...wallsOf(graph)].filter(([id]) => id !== graph.doors[0]!.wall).map(([, { a, b }]) => ({ a: [(a.x / d.width) * 1000, (a.y / d.height) * 1000] as [number, number], b: [(b.x / d.width) * 1000, (b.y / d.height) * 1000] as [number, number], uncertain: false, doors: [] }))
+        /** A porta vai de 4 a 6; cada parede termina em `upper` ou começa em `lower`, com o vão até a ponta. */
+        const found = (upper: number, lower: number) =>
+            compare(d, { grid: false, walls: [...others, { a: at(1), b: at(upper), uncertain: false, doors: [[(3000 / (upper - 1)), 1000]] }, { a: at(lower), b: at(9), uncertain: false, doors: [[0, ((6 - lower) / (9 - lower)) * 1000]] }] }, () => true).map((issue) => issue.message)
+        expect(found(4.5, 5.5)).toEqual(["Confira posição e largura dos vãos"])
+        // Os dois pedaços se tocam no meio: é um vão só.
+        expect(found(5, 5)).toEqual([])
+        expect(found(4.95, 5.05)).toEqual([])
+    })
     it("aponta a boca que a arte fechou", () => expect(messages([...art(), { a: point({ x: 2 * S, y: 0 }), b: point({ x: 4 * S, y: 0 }), uncertain: false, doors: [] }])).toEqual(["Passagem da planta fechada na arte. Confira a imagem"]))
     it("não denuncia uma porta secreta", () => {
         const secret = structuredClone(d)

@@ -28,7 +28,6 @@ import { spatialIndex } from "@/features/campaigns/barriers/collision"
 import { projectPointToSegment, resolveBlockingSegments, wallsOf } from "@/features/campaigns/barriers/geometry"
 import sharp from "sharp"
 import { append } from "@/features/campaigns/battlemaps/geometry"
-import { reference } from "@/features/campaigns/server/battlemaps/artwork"
 import { surveyTerrain } from "@/features/campaigns/cast/distribution/spots"
 
 // DND-117: do battlemap salvo at\u00e9 o jogador na mesa ativa, pelos dois caminhos (biblioteca de cenas e Aplicar \u00e0 cena).
@@ -328,12 +327,17 @@ const CAVE = {
 const MOUTHS = [[0, 9], [20, 11]] as const
 /** Distância, em células, entre o meio de uma boca e a parede mais próxima. */
 const clearance = (graph: Draft["current"]["graph"], [x, y]: readonly [number, number]) => Math.min(...[...wallsOf(graph).values()].map((s) => projectPointToSegment(cell(x, y), s).distance)) / 70
-/** Cor da referência da arte em cada ponto da grade. */
+const [FLOOR, GLOBE] = [[0xc4, 0xbb, 0xa6], [0x8a, 0x5a, 0x2b]] as const
+/** A arte guardada da versão salva do mapa, a que o mestre recebe: diz se um ponto da grade tem a cor dada. O WebP muda a cor um pouco. */
 async function painted(d: Draft) {
-    const { data: pixels, info } = await sharp(await reference(d)).removeAlpha().raw().toBuffer({ resolveWithObject: true })
-    return (x: number, y: number) => {
-        const from = (Math.round(y * 70) * info.width + Math.round(x * 70)) * info.channels
-        return pixels.subarray(from, from + 3).toString("hex")
+    const { assetId } = await MapVersions.findById(d.versionId).orFail(),
+        { storageKey } = await MapAssets.findById(assetId).orFail()
+    const { data: pixels, info } = await sharp(m.files.get(storageKey)!).removeAlpha().raw().toBuffer({ resolveWithObject: true })
+    expect([info.width, info.height]).toEqual([d.width, d.height])
+    return (x: number, y: number, color: readonly number[] = FLOOR) => {
+        const [left, top] = [Math.min(info.width - 1, Math.round(x * 70)), Math.min(info.height - 1, Math.round(y * 70))],
+            from = (top * info.width + left) * info.channels
+        return color.every((value, i) => Math.abs(pixels[from + i]! - value) <= 24)
     }
 }
 async function applied(d: Draft) {
@@ -373,13 +377,14 @@ it("santuário dos quatro globos: escada ao sul, nichos e barreira fechada chega
     expect(reopened.current).toEqual(d.current)
     expect(reopened.current.plan).toMatchObject({ version: 2, features: [{ kind: "rune" }, ...NICHES.map((_, i) => ({ name: `Globo ${i + 1}` }))] })
     expect(reopened.current.lights).toEqual(NICHES.map(([x, y], i) => expect.objectContaining({ ...cell(x, y), description: `Globo ${i + 1}` })))
-    // A referência da arte: um globo em cada nicho, sobre o piso, e o corredor inteiro livre em volta da barreira.
-    const color = await painted(d),
-        floor = color(7.5, 12)
-    expect(new Set(NICHES.map(([x, y]) => color(x, y)))).toEqual(new Set(["8a5a2b"]))
-    for (const [x, y] of NICHES) expect(color(x + (x < 7.5 ? -0.8 : 0.8), y)).toBe(floor)
-    for (let turn = 0; turn < 24; turn++) expect(color(7.5 + 3.7 * Math.cos((turn * Math.PI) / 12), 6 + 3.7 * Math.sin((turn * Math.PI) / 12))).toBe(floor)
-    expect(color(1, 6)).not.toBe(floor)
+    // A arte salva: um globo em cada nicho, sobre o piso, e o corredor inteiro livre em volta da barreira.
+    const shows = await painted(reopened)
+    for (const [x, y] of NICHES) {
+        expect(shows(x, y, GLOBE)).toBe(true)
+        expect(shows(x + (x < 7.5 ? -0.8 : 0.8), y)).toBe(true)
+    }
+    for (let turn = 0; turn < 24; turn++) expect(shows(7.5 + 3.7 * Math.cos((turn * Math.PI) / 12), 6 + 3.7 * Math.sin((turn * Math.PI) / 12))).toBe(true)
+    expect(shows(1, 6)).toBe(false)
     const place = survey(d)
     for (const [x, y] of [[0.5, 0.5], [7.5, 6]] as const) {
         // Nem na rocha nem dentro da barreira, onde ninguém chega.
@@ -420,13 +425,17 @@ it("gruta com duas bocas, câmara, túnel sinuoso e bifurcação: sem porta nem 
     })
     expect(d.current.graph.doors).toEqual([])
     expect(d.current.graph.walls).toHaveLength(drawn + 1)
-    // A referência da arte mostra o mesmo piso contínuo: a boca e os dois ramos são piso, e entre eles há rocha.
-    const color = await painted(d),
-        floor = color(7, 5)
-    expect([color(0.2, 9), color(19.8, 11), color(12, 7), color(16.5, 3), color(16, 10.5)]).toEqual(Array(5).fill(floor))
-    for (const [x, y] of [[16.5, 6.5], [5, 7], [1, 2]] as const) expect(color(x, y)).not.toBe(floor)
     const reopened = await data(battlemap(d.id))
     expect(reopened.current).toEqual(d.current)
+    // A arte salva mostra o mesmo piso contínuo: os dois ramos são piso, e entre eles há rocha.
+    const shows = await painted(reopened)
+    for (const [x, y] of [[7, 5], [12, 7], [16.5, 3], [16, 10.5]] as const) expect(shows(x, y)).toBe(true)
+    for (const [x, y] of [[16.5, 6.5], [5, 7], [1, 2]] as const) expect(shows(x, y)).toBe(false)
+    // E as duas bocas chegam abertas até o último pixel da borda, na largura toda; acima e abaixo delas, a borda é fechada.
+    for (const [x, y] of MOUTHS) {
+        for (let k = -0.7; k <= 0.71; k += 0.1) for (const inside of [0, 0.1, 0.2, 0.4]) expect(shows(x ? x - inside : inside, y + k), `boca em ${x},${y}: ${inside}, ${k.toFixed(1)}`).toBe(true)
+        for (const k of [-3, 2.8]) expect(shows(x, y + k)).toBe(false)
+    }
     // As duas bocas seguem abertas depois da edição do mestre e de reabrir.
     for (const mouth of MOUTHS) expect(clearance(reopened.current.graph, mouth)).toBeGreaterThan(0.8)
     const place = survey(d),

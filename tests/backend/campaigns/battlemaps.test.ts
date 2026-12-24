@@ -1023,6 +1023,37 @@ it("porta já editada na cena conserva o estado e um vão sobreposto diferente �
     expect(r.status).toBe(409)
     expect((await Barriers.findOne(scope).orFail()).draft).toBeUndefined()
 })
+it.each([
+    ["parede comum no lugar da beirada do abismo", false],
+    ["beirada no lugar da parede", true],
+])("%s: o botão aparece, e trazer as paredes do battlemap é conflito mesmo com outra parede nova", async (_name, edge) => {
+    const d = await correctedMap(),
+        latest = await Versions.findOne({ campaignId: id, id: d.id }).sort({ revision: -1 }).orFail(),
+        saved = structuredClone(d.current.graph),
+        live = structuredClone(saved)
+    const wall = saved.walls.findIndex((w) => !saved.doors.some((o) => o.wall === w.id))
+    ;(edge ? live : saved).walls[wall]!.void = true
+    await Versions.updateOne({ _id: latest._id }, { $set: { "data.lastSaved.graph": saved } })
+    const scene = await Scenes.create({ campaignId: id, mapId: d.mapId, mapVersionId: d.versionId, grid: d.grid, name: "Abismo", revision: 1 })
+    const sceneId = String(scene._id),
+        scope = { campaignId: id, sceneId }
+    await Barriers.create({ ...scope, stamp: "abismo", live })
+    const available = async () => (await (await prep(sceneId, 1)).json()).data.battlemap
+    expect(await available()).toBe(true)
+    // Com uma parede a menos na cena, a importação teria o que acrescentar.
+    const other = live.walls.findIndex((w, i) => i !== wall && !live.doors.some((o) => o.wall === w.id))
+    await Barriers.updateOne(scope, { $set: { live: { ...live, walls: live.walls.filter((_, i) => i !== other) } } })
+    const refused = await prep(sceneId, 1, { action: "battlemap", stamp: "abismo" })
+    expect(refused.status).toBe(409)
+    expect(await refused.text()).toContain("conflitos")
+    expect((await Barriers.findOne(scope).orFail()).draft).toBeUndefined()
+    // Iguais dos dois lados, só entra a parede que faltava.
+    await Barriers.updateOne(scope, { $set: { live: { ...saved, walls: saved.walls.filter((_, i) => i !== other) } } })
+    expect((await prep(sceneId, 1, { action: "battlemap", stamp: "abismo" })).status).toBe(200)
+    const { draft } = await Barriers.findOne(scope).orFail()
+    expect(draft!.walls).toHaveLength(saved.walls.length)
+    expect(draft!.walls.filter((w) => w.void)).toHaveLength(edge ? 0 : 1)
+})
 it("o resumo do descarte informa mapa restaurado, perdas, histórico e o que continua publicado", async () => {
     const d = await correctedMap()
     const other = await Maps.create({ campaignId: id, operation: crypto.randomUUID(), createdBy: "owner", status: "active", name: "Praça", revision: 1 })

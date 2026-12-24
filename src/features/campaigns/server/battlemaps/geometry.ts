@@ -103,26 +103,34 @@ async function legacySave(campaignId: string, filter: Record<string, unknown>, s
     return undefined
 }
 
+/** Beirada de vazio e parede comum no mesmo lugar são diferentes: só a parede tapa a visão. */
+const edges = (g: Graph) => new Set(g.walls.filter((w) => w.void).map((w) => w.id))
+const wallKeys = (g: Graph) => {
+    const voids = edges(g)
+    return [...wallsOf(g)].map(([id, s]) => `${fingerprint(s)}|${voids.has(id)}`)
+}
 const doorKeys = (g: Graph) => new Set(portals(g).map(fingerprint))
 
-/** A geometria salva tem parede ou vão de porta ainda ausente do grafo da cena. */
+/** A geometria salva tem parede, beirada de vazio ou vão de porta ainda ausente do grafo da cena. */
 export function missingFrom(current: Graph, saved: Graph) {
-    const present = new Set([...wallsOf(current).values()].map(fingerprint)),
+    const present = new Set(wallKeys(current)),
         doors = doorKeys(current)
     return (
-        [...wallsOf(saved).values()].some((s) => !present.has(fingerprint(s))) || portals(saved).some((o) => !doors.has(fingerprint(o)))
+        wallKeys(saved).some((key) => !present.has(key)) || portals(saved).some((o) => !doors.has(fingerprint(o)))
     )
 }
 
 /**
  * Mescla a geometria salva no grafo da cena sem apagar ajustes. Paredes equivalentes conservam IDs e o estado das portas
  * já existentes; vãos ausentes entram na parede equivalente da cena com o estado aprovado. Parede nova que cruza uma da
- * cena ou vão que se sobrepõe a uma porta diferente da cena são conflitos e pedem revisão no battlemap.
+ * cena, vão que se sobrepõe a uma porta diferente da cena e parede comum no lugar de uma beirada de vazio (ou o contrário) são conflitos
+ * e pedem revisão no battlemap.
  */
 export function mergeSaved(before: Graph, saved: Graph) {
     const result = structuredClone(before),
         existing = wallsOf(before),
-        prior = new Map([...existing].map(([id, s]) => [fingerprint(s), id]))
+        prior = new Map([...existing].map(([id, s]) => [fingerprint(s), id])),
+        [own, voids] = [edges(before), edges(saved)]
     let conflicts = 0
     for (const [id, s] of wallsOf(saved)) {
         const doors = saved.doors.filter((o) => o.wall === id)
@@ -134,12 +142,13 @@ export function mergeSaved(before: Graph, saved: Graph) {
                 s,
                 doors.map((o) => [o.start, o.end]),
             )
-            if (saved.walls.find((w) => w.id === id)!.void) result.walls.at(-1)!.void = true
+            if (voids.has(id)) result.walls.at(-1)!.void = true
             doors.forEach(({ locked, open, secret }, n) =>
                 Object.assign(result.doors[result.doors.length - doors.length + n], { locked, open, secret }),
             )
             continue
         }
+        if (own.has(old) !== voids.has(id)) conflicts++
         const line = existing.get(old)!,
             // A parede da cena pode ter sido traçada no sentido oposto: os percentuais do vão se invertem.
             flipped = Math.round(line.a.x) !== Math.round(s.a.x) || Math.round(line.a.y) !== Math.round(s.a.y)
