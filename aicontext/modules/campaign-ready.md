@@ -21,6 +21,11 @@ preparação entra ali, sem copiar o estado dele para outro lugar.
   clique do mestre ou a da primeira vez em que ele apareceu pronto (`auto`, que não vale como aceite).
 - A impressão de um lugar é o texto de que sai a descrição do mapa (`placeSource`, a mesma função nos dois): título, resumo, terreno dos
   encontros, leitura e desenvolvimento.
+- **A marca do lugar é gravada ao escolher e ao ligar o mapa** (`server/scene-prep/ground.ts`), e não na primeira leitura: se o roteiro mudou
+  antes de a conferência ser aberta, o mapa já aparece em Ajustar. Vale o texto de quando o mapa foi escolhido (`ground` no preparo do lugar);
+  o de um mapa do Battlemaps feito com a descrição da IA é o que ela leu. Há uma marca por mapa ligado (`of`), então trocar e voltar, até por
+  uma versão restaurada, traz a marca certa. Quem ligar mapa ou imagem à cena por outro caminho precisa chamar `markLinked`.
+- A primeira leitura só guarda a marca do que ainda não tem uma, como os mapas ligados antes da DND-138.
 - O encontro de combate só fica pronto se a cena dele **e o mapa dela** ainda existem (`usableScenes`, a mesma regra que deixa iniciar).
 - "Ajustar" só avisa. **Nada é refeito sozinho**: o mestre abre e muda, ou marca **Continua valendo**.
 - Conferir devolve o `stamp` visto: se algo mudou no meio, a conferência é recusada.

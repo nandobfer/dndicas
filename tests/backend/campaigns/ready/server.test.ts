@@ -29,7 +29,9 @@ import { recoverReady } from "@/features/campaigns/server/ready/recovery"
 import { readyRoute } from "@/features/campaigns/server/ready/route"
 import { holdReadyWorker } from "@/features/campaigns/server/ready/wake"
 import { sweepReady } from "@/features/campaigns/server/ready/worker"
+import { editPlan } from "@/features/campaigns/server/plan/plan"
 import { settleDescriptions } from "@/features/campaigns/server/scene-prep/describe"
+import { scenePrepRoute } from "@/features/campaigns/server/scene-prep/route"
 import { holdPlaceWorker } from "@/features/campaigns/server/scene-prep/wake"
 import { sweepPlaces } from "@/features/campaigns/server/scene-prep/worker"
 import { sessionPrepRoute } from "@/features/campaigns/server/session-prep/route"
@@ -71,6 +73,7 @@ const [GATE, MOAT] = [P("Portão"), P("Fosso")]
 const api = caller("ready", readyRoute as unknown as Handler)
 const script = caller("session-prep", sessionPrepRoute as unknown as Handler)
 const cast = caller("cast", castRoute as unknown as Handler)
+const places = caller("scene-prep", scenePrepRoute as unknown as Handler)
 const load = () => read(api(ONE)) as Promise<ReadyDto>
 const item = (dto: ReadyDto, name: string) => dto.items.find((row) => row.name === name)!
 const states = (dto: ReadyDto) => Object.fromEntries(dto.items.map((row) => [row.name, row.state]))
@@ -128,6 +131,10 @@ const finish = (stage: "plan" | "image") =>
     })
 const approve = () => revise((draft) => void (draft.accepted = structuredClone(draft.current)))
 
+const terrain = (block: string, value: string) => sessionBlocks().updateOne({ _id: block }, { $set: { "content.terrain": value } })
+const planRevision = async () => (await CampaignPlans.findOne({ campaignId: world.id }).lean())!.revision
+/** Liga pela página do roteiro, como o mestre faria. */
+const link = async (place: string, id: string | null) => read(script(`${ONE}/scenes/${place}/resource`, "POST", { kind: "scene", id }, { rev: await planRevision() }))
 /** Uma cena da mesa com mapa, e o lugar do roteiro ligado a ela quando pedido. */
 const makeScene = async (place?: string) => {
     const entry = { campaignId: world.id, operation: op(), createdBy: U.gm }
@@ -256,6 +263,49 @@ describe("o que muda por baixo da conferência", () => {
     })
 })
 
+describe("o roteiro mudou antes de a conferência ser aberta", () => {
+    const yard = () => write(GATE, { ...(fight() as object), terrain: "Pátio aberto" } as PrepContent)
+    const adjusts = async () => {
+        expect(item(await load(), "Portão")).toMatchObject({ state: "adjust", canPrepare: false, canCheck: true })
+        await run("full", { scenes: [GATE] })
+        expect(commands()).toEqual([])
+        expect(maps.describe).not.toHaveBeenCalled()
+    }
+    it("a cena ligada na página do roteiro ou na linha do tempo guarda de que texto saiu", async () => {
+        const block = await yard()
+        const [first, second] = [await makeScene(), await makeScene()]
+        await link(GATE, first)
+        await terrain(block, "Corredor estreito")
+        await adjusts()
+        // Outro mapa, escolhido já com o texto novo; trocar de volta traz a marca do primeiro.
+        await editPlan(world.id, U.gm, await planRevision(), op(), [{ type: "update", id: GATE, changes: { sceneId: second } }])
+        expect(item(await load(), "Portão").state).toBe("ready")
+        await link(GATE, first)
+        expect(item(await load(), "Portão").state).toBe("adjust")
+        const { stamp } = item(await load(), "Portão")
+        const dto = (await read(api(`${ONE}/check`, "POST", { key: `place:${GATE}`, stamp }))) as ReadyDto
+        expect(item(dto, "Portão").state).toBe("ready")
+        // O "Continua valendo" é deste mapa e sobrevive a sair e voltar.
+        await link(GATE, null)
+        await link(GATE, first)
+        expect(item(await load(), "Portão").state).toBe("ready")
+    })
+    it("o mapa desenhado no Battlemaps vale para o texto que a IA leu, mesmo escolhido depois da mudança", async () => {
+        const block = await yard()
+        const description = "Um portão de pedra no meio da muralha."
+        await read(places(`${GATE}/description/generate`, "POST", {}, { rev: 0, operation: op() }), 202)
+        await settleDescriptions()
+        expect((await sceneDescriptions().findOne({ _id: GATE }))!.suggestion).toMatchObject({ description })
+        maps.describe.mockClear()
+        const id = await makeScene()
+        const scene = (await Scenes.findById(id).lean())!
+        await Versions.create({ campaignId: world.id, owner: U.gm, id: op(), revision: 1, operation: op(), signature: "", data: { settings: { description }, mapId: scene.mapId, versionId: scene.mapVersionId } as unknown as Draft })
+        await terrain(block, "Corredor estreito")
+        await link(GATE, id)
+        await adjusts()
+    })
+})
+
 describe("preparar tudo", () => {
     it("no Reuso, procurar um mapa conta como trabalho, mesmo sem custo", async () => {
         await write(GATE, { ...emptyBlock("aloud"), text: "O portão range." } as PrepContent)
@@ -381,7 +431,7 @@ describe("preparar tudo", () => {
 describe("mapa que falta", () => {
     const only = [`place:${GATE}`]
     it("para na planta, gera a arte só depois do aceite, para de novo e liga o mapa salvo", async () => {
-        await write(GATE, fight())
+        const block = await write(GATE, fight())
         const working = await start("full", { only })
         expect(working.run!.state).toBe("running")
         await vi.waitFor(async () => {
@@ -399,6 +449,7 @@ describe("mapa que falta", () => {
         await approve()
         await turn()
         expect(commands()).toEqual(["create", "plan", "image"])
+        await terrain(block, "Corredor estreito")
         await finish("image")
         await settle()
         expect(item(await load(), "Portão").detail).toContain("arte")
@@ -416,6 +467,8 @@ describe("mapa que falta", () => {
         expect((await scenePreps().findOne({ _id: GATE }))!.source).toMatchObject({ source: "map", id: String(map._id) })
         expect(maps.describe).toHaveBeenCalledTimes(1)
         expect(commands()).toEqual(["create", "plan", "image"])
+        // O texto mudou com a arte em andamento: o mapa ligado já nasce em "Ajustar".
+        expect((await scenePreps().findOne({ _id: GATE }))!.ground!.stamp).not.toBe(item(dto, "Portão").stamp)
         // Fosso não foi pedido e continua como estava.
         expect(item(dto, "Fosso").state).toBe("missing")
     })

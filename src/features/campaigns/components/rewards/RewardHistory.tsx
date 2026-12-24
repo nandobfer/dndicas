@@ -7,7 +7,7 @@ import { ConfirmDialog } from "@/components/ui/opex/confirm-dialog"
 import type { RewardActions } from "../../hooks/useCampaignRewards"
 import { REWARD_MOVE_LABELS } from "../../rewards/constants"
 import type { RewardMoveDto, RewardsDto } from "../../rewards/dto"
-import { amountText } from "../../rewards/rules"
+import { amountText, listNames } from "../../rewards/rules"
 import { shortDate } from "../preparation/materials/materials-ui"
 import { RecordOnlyDialog } from "./RecordOnlyDialog"
 
@@ -15,6 +15,12 @@ const changeText = ({ name, type, from, to, count, coins }: RewardMoveDto["chang
     const what = amountText(name, { count, coins }, type)
     if (from && to) return `${what}: de ${from} para ${to}`
     return to ? `${what} para ${to}` : `${what} voltou de ${from}`
+}
+
+const undoText = ({ changes }: RewardMoveDto) => {
+    const left = [...new Set(changes.flatMap((change) => (change.from && change.fromLeft ? [change.from] : [])))]
+    const back = "O que foi para a ficha sai dela, e o prêmio volta a ficar como estava antes."
+    return left.length ? `${back} ${listNames(left)} não está mais na mesa: o prêmio volta para a ficha de antes, e você ainda pode transferi-lo.` : back
 }
 
 /** Tudo o que mudou de mãos nesta sessão. Desfazer é outro registro: nada some do histórico. */
@@ -59,7 +65,7 @@ export function RewardHistory({ dto, actions }: { dto: RewardsDto; actions: Rewa
                         open
                         onOpenChange={(open) => !open && undo(null)}
                         title={undoing.move.kind === "transfer" ? "Desfazer a transferência?" : "Desfazer a entrega?"}
-                        description="O que foi para a ficha sai dela, e o prêmio volta a ficar como estava antes."
+                        description={undoText(undoing.move)}
                         items={undoing.move.changes.map(changeText)}
                         confirmLabel="Desfazer"
                         pending={actions.busy}

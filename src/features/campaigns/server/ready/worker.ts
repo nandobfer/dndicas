@@ -16,6 +16,7 @@ import { loadMaster, mayRead, type Master } from "../materials/access"
 import { instance } from "../materials/uploads"
 import { actor } from "../media/access"
 import { choosePlace, retryPlace, startPlaces } from "../scene-prep/commands"
+import { groundOf } from "../scene-prep/ground"
 import { generateDescription, readDescription } from "../scene-prep/describe"
 import { startPreps } from "../session-prep/commands"
 import { estimatePreps } from "../session-prep/queries"
@@ -250,6 +251,7 @@ async function runPlace({ run, master }: Job, step: ReadyStep, { items, sources 
     if (!draft) {
         step.draft = undefined
         step.phase = undefined
+        step.ground = undefined
         return set(step, "failed", "O rascunho do mapa não existe mais.")
     }
     const { phase, note } = draftState(draft)
@@ -258,7 +260,7 @@ async function runPlace({ run, master }: Job, step: ReadyStep, { items, sources 
     if (phase === "art") return set(step, "waiting", "Confira a arte e salve o mapa.")
     if (phase === "saved") {
         if (step.phase === "link") return set(step, "waiting", item.detail)
-        await choosePlace(master, id, place.run?.revision ?? null, { kind: "map", source: { source: "map", id: draft.mapId!, versionId: draft.versionId! }, edit: NO_EDIT, name: place.title.trim().slice(0, 120) || "Mapa da cena" })
+        await choosePlace(master, id, place.run?.revision ?? null, { kind: "map", source: { source: "map", id: draft.mapId!, versionId: draft.versionId! }, edit: NO_EDIT, name: place.title.trim().slice(0, 120) || "Mapa da cena" }, step.ground)
         step.phase = "link"
         return set(step, "sent", "Ligando o mapa à cena.")
     }
@@ -290,6 +292,7 @@ async function describe(run: ReadyRunDoc, master: Master, step: ReadyStep, scene
     // A mesma operação devolve o mesmo rascunho: uma queda aqui não abre outro.
     const draft = await battlemap(run, master, step, "create", undefined, 0, input.data)
     step.draft = draft.id
+    step.ground = await groundOf(master.campaignId, sceneId, request.description)
     step.phase = "plan"
     await commit(run)
     await battlemap(run, master, step, "plan", draft.id, draft.revision)

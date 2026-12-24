@@ -1,6 +1,6 @@
 import { DomainError } from "@/lib/api/route"
 import { castMembers } from "../../models/cast"
-import { readyMarks, readyRuns, type ReadyRunDoc } from "../../models/ready"
+import { markIdOf, markOf, readyMarks, type ReadyRunDoc, readyRuns } from "../../models/ready"
 import type { ReadyCheckInput, ReadyStartInput } from "../../ready/schema"
 import { reviewCast } from "../cast/commands"
 import type { Master } from "../materials/access"
@@ -16,7 +16,7 @@ const running = () => new DomainError(409, "Esta sessão já está sendo prepara
 
 /** "Conferido" e "Continua valendo": o aceite fica preso ao que o mestre viu. */
 export async function checkItem(master: Master, sessionId: string, { key, stamp }: ReadyCheckInput) {
-    const { items } = await loadReady(master, sessionId)
+    const { items, linked } = await loadReady(master, sessionId)
     const item = items.find((row) => row.key === key)
     if (!item || item.stamp !== stamp || !item.canCheck) throw changed()
     if (item.kind === "cast" && item.state === "review") {
@@ -24,7 +24,7 @@ export async function checkItem(master: Master, sessionId: string, { key, stamp 
         if (!doc) throw changed()
         await reviewCast(master, sessionId, doc._id, doc.revision)
     }
-    await readyMarks().updateOne({ _id: `${sessionId}:${key}` }, { $set: { campaignId: master.campaignId, sessionId, key, stamp, auto: false, updatedAt: Date.now() } }, { upsert: true })
+    await readyMarks().updateOne({ _id: markIdOf(sessionId, key, linked.get(key)) }, { $set: { ...markOf(master.campaignId, sessionId, key, linked.get(key)), stamp, auto: false } }, { upsert: true })
     await auditReady(master.userId, sessionId, { campaignId: master.campaignId, action: "conferir", kind: item.kind })
     await notifyReady(master.campaignId, master.userId)
 }

@@ -10,7 +10,7 @@ import type { SessionPrepDto } from "../../session-prep/dto"
 import { readCast } from "../cast/queries"
 import { usableScenes } from "../encounters/load"
 import type { Master } from "../materials/access"
-import { placeSource } from "../scene-prep/describe"
+import { placeSource, stampOf } from "../scene-prep/describe"
 import { readPlaces } from "../scene-prep/queries"
 import { readPrep } from "../session-prep/queries"
 
@@ -39,7 +39,7 @@ export async function readDraft({ campaignId, userId }: Master, id: string): Pro
 }
 /** O rascunho de mapa de cada cena: o de rodadas anteriores e, por cima, o desta. */
 export const draftsOf = (run: Pick<ReadyRunDoc, "drafts" | "steps"> | null) =>
-    new Map<string, HeldDraft>([...Object.entries(run?.drafts ?? {}), ...(run?.steps ?? []).flatMap(({ key, draft, phase }) => (draft ? [[key.slice("place:".length), { draft, phase }] as const] : []))])
+    new Map<string, HeldDraft>([...Object.entries(run?.drafts ?? {}), ...(run?.steps ?? []).flatMap(({ key, draft, phase, ground }) => (draft ? [[key.slice("place:".length), { draft, phase, ground }] as const] : []))])
 async function draftStates(master: Master, run: ReadyRunDoc | null): Promise<Map<string, DraftState>> {
     const rows = await Promise.all([...draftsOf(run)].map(([sceneId, held]) => readDraft(master, held.draft).then((draft) => (draft ? ([sceneId, draftState(draft)] as const) : null))))
     return new Map(rows.flatMap((row) => (row ? [row] : [])))
@@ -53,15 +53,17 @@ export async function loadReady(master: Master, sessionId: string) {
         readCast(master, sessionId),
         readPlaces(master, sessionId),
         encounters().find({ campaignId, sessionId }, { projection: { sceneId: 1, started: 1, outcome: 1 } }).toArray(),
-        readyMarks().find({ campaignId, sessionId }).toArray(),
+        readyMarks().find({ campaignId, $or: [{ sessionId }, { key: { $in: prep.scenes.map((scene) => `place:${scene.id}`) } }] }).toArray(),
         documentStates(campaignId, prep),
         draftStates(master, run),
     ])
     const planned = new Map(plans.map((doc) => [doc._id, doc]))
     const scenes = await usableScenes(campaignId, [...plans, ...places.places].flatMap((row) => row.sceneId ?? []))
-    const grounds = new Map(places.places.map((place) => [place.id, placeSource(place, prep.blocks.flatMap((block) => (block.sceneId === place.id ? [block.content] : [])))]))
+    const grounds = new Map(places.places.map((place) => [place.id, stampOf(placeSource(place, prep.blocks.flatMap((block) => (block.sceneId === place.id ? [block.content] : []))))]))
     const sources: ReadySources = { prep, cast, places, scenes, grounds, documents, drafts, hash, encounters: planned }
-    const known = new Map<string, Mark>(marks.map((doc) => [doc.key, doc]))
-    return { sources, run, marks: known, items: readyItems(sources, known) }
+    /** O que está ligado a cada lugar agora. A marca de outro mapa não vale para este. */
+    const linked = new Map(places.places.map((place) => [`place:${place.id}`, place.sceneId ?? place.imageId ?? "none"]))
+    const known = new Map<string, Mark>(marks.flatMap((doc) => (doc.of === linked.get(doc.key) ? [[doc.key, doc]] : [])))
+    return { sources, run, linked, marks: known, items: readyItems(sources, known) }
 }
 export type ReadyState = Awaited<ReturnType<typeof loadReady>>

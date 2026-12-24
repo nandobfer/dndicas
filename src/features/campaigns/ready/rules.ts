@@ -77,10 +77,10 @@ function castBase(member: CastMemberDto, sources: ReadySources): Base {
 }
 
 function placeBase(place: PlacesDto["places"][number], sources: ReadySources): Base {
-    const { hash, drafts, grounds } = sources
+    const { drafts, grounds } = sources
     const summary = summaryOf(place)
     const draft = place.linked ? undefined : drafts.get(place.id)
-    const base = { key: `place:${place.id}`, kind: "place" as const, name: place.title, sceneIds: [place.id], stamp: hash(grounds.get(place.id) ?? ""), target: place.id, draft: draft?.id ?? null }
+    const base = { key: `place:${place.id}`, kind: "place" as const, name: place.title, sceneIds: [place.id], stamp: grounds.get(place.id) ?? "", target: place.id, draft: draft?.id ?? null }
     if (place.sceneId && !place.linked) return { ...base, state: "missing", detail: "A cena da mesa ligada foi excluída.", prepare: true }
     if (summary.state === "ready") return { ...base, state: "ready", detail: summary.text }
     if (summary.state === "queued") return { ...base, state: "running", detail: summary.text }

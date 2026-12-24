@@ -9,6 +9,7 @@ import { rewardMoves, rewards } from "@/features/campaigns/models/rewards"
 import { sessionBlocks, sessionPreps, sessionVersions } from "@/features/campaigns/models/session-prep"
 import type { RewardsDto } from "@/features/campaigns/rewards/dto"
 import { noCoins } from "@/features/campaigns/rewards/rules"
+import { removeMember } from "@/features/campaigns/server/members"
 import { playsRoute } from "@/features/campaigns/server/plays/route"
 import { rewardsRoute } from "@/features/campaigns/server/rewards/route"
 import { emptyBlock } from "@/features/campaigns/session-prep/types"
@@ -144,6 +145,64 @@ describe("quem saiu da campanha", () => {
         for (const recordOnly of [false, true]) expect((await send("transfer", { ...move, recordOnly }, 1, 409)).code).toBe("CHARACTER_GONE")
         expect((await sheet(bruno)).items).toHaveLength(0)
         expect((await sheet(ana)).items).toHaveLength(1)
+    })
+    /** A saída é confirmada depois que a entrega já leu a campanha e antes de ela conferir quem recebe. */
+    const leaveMidway = () => {
+        const find = Characters.find.bind(Characters)
+        return vi.spyOn(Characters, "find").mockImplementationOnce(((...args: Parameters<typeof find>) => {
+            const query = find(...args)
+            const exec = query.exec.bind(query)
+            query.exec = async () => {
+                const rows = await exec()
+                await removeMember(world.id, U.gm, world.b)
+                return rows
+            }
+            return query
+        }) as never)
+    }
+    it("sair no meio da entrega ou da transferência não deixa nada na ficha, na posse nem no histórico", async () => {
+        const first = leaveMidway()
+        expect((await send("deliver", { shares: [share(bruno, [[SWORD, 1]])] }, 0, 409)).code).toBe("CHARACTER_GONE")
+        first.mockRestore()
+        expect(await MemberModel.findById(world.b).lean()).toMatchObject({ status: "removed" })
+        expect((await sheet(bruno)).items).toHaveLength(0)
+        expect([await rewards().countDocuments({}), await rewardMoves().countDocuments({})]).toEqual([0, 0])
+
+        await MemberModel.updateOne({ _id: world.b }, { $set: { status: "joined" } })
+        await send("deliver", { shares: [share(ana, [[SWORD, 1]])] }, 0)
+        const second = leaveMidway()
+        expect((await send("transfer", { lineId: SWORD, from: ana, to: bruno, count: 1, coins: null }, 1, 409)).code).toBe("CHARACTER_GONE")
+        second.mockRestore()
+        expect([(await sheet(ana)).items.length, (await sheet(bruno)).items.length]).toEqual([1, 0])
+        const now = await list()
+        expect(holders(now, SWORD)).toEqual([["Ana", 1, null]])
+        expect(now.moves).toHaveLength(1)
+        // Segurar o vínculo não deixa rastro nele.
+        expect(await MemberModel.collection.countDocuments({ hold: { $exists: true } })).toBe(0)
+    })
+    it("desfazer a transferência devolve à ficha de quem saiu, e dali o prêmio ainda pode ser passado", async () => {
+        await send("deliver", { shares: [share(bruno, [[SWORD, 1]], gp(4))] }, 0)
+        await leave()
+        await send("transfer", { lineId: SWORD, from: bruno, to: ana, count: 1, coins: null }, 1)
+        const moved = await send("transfer", { lineId: "coins", from: bruno, to: ana, count: null, coins: gp(4) }, 2)
+        expect(moved.moves.slice(0, 2).map((move) => move.changes[0]!.fromLeft)).toEqual([true, true])
+        const [coins, sword] = ["coins", SWORD].map((id) => moved.moves.find((move) => move.kind === "transfer" && move.changes[0]!.lineId === id)!.id)
+        await send(`undo/${sword}`, {}, 3)
+        const back = await send(`undo/${coins}`, {}, 4)
+        expect(holders(back, SWORD)).toEqual([["Bruno", 1, null]])
+        expect([(await sheet(ana)).items.length, (await sheet(bruno)).items.length]).toEqual([0, 1])
+        expect([(await sheet(ana)).sheet.coins?.gp, (await sheet(bruno)).sheet.coins?.gp]).toEqual([0, 4])
+        await send("transfer", { lineId: SWORD, from: bruno, to: ana, count: 1, coins: null }, 5)
+        expect((await sheet(ana)).items).toHaveLength(1)
+    })
+    it("se a ficha de antes saiu da mesa, desfazer oferece corrigir só o registro", async () => {
+        await send("deliver", { shares: [share(bruno, [[SWORD, 1]])] }, 0)
+        await leave()
+        const moved = await send("transfer", { lineId: SWORD, from: bruno, to: ana, count: 1, coins: null }, 1)
+        await Characters.updateOne({ _id: bruno }, { $set: { active: false } })
+        expect((await send(`undo/${moved.moves[0]!.id}`, {}, 2, 409)).code).toBe("SHEET_SHORT")
+        expect((await sheet(ana)).items).toHaveLength(1)
+        expect(holders(await send(`undo/${moved.moves[0]!.id}`, { recordOnly: true }, 2), SWORD)).toEqual([["Bruno", 1, null]])
     })
     it("o que ele já tinha ainda pode ser passado a outro", async () => {
         await send("deliver", { shares: [share(bruno, [[SWORD, 1]])] }, 0)

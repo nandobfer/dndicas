@@ -32,9 +32,9 @@ function rewardDto(blockId: string, block: RewardBlock | undefined, doc: RewardD
 }
 const holder = ({ characterId, name, count, coins }: RewardDoc["lines"][string]["holdings"][number]) => ({ characterId, name, count, coins })
 
-const moveDto = ({ _id: id, blockId, title, kind, at, changes, recordOnly, undoneBy }: RewardMoveDoc): RewardMoveDto => ({
+const moveDto = ({ _id: id, blockId, title, kind, at, changes, recordOnly, undoneBy }: RewardMoveDoc, present: ReadonlySet<string>): RewardMoveDto => ({
     id, blockId, title, kind, at, recordOnly, settled: kind === "undo" || !!undoneBy,
-    changes: changes.map(({ lineId, name, type, from, to, count, coins }) => ({ lineId, name, type, from: from?.name ?? null, to: to?.name ?? null, count, coins })),
+    changes: changes.map(({ lineId, name, type, from, to, count, coins }) => ({ lineId, name, type, from: from?.name ?? null, fromLeft: !!from && !present.has(from.characterId), to: to?.name ?? null, count, coins })),
 })
 
 export async function readRewards(master: Master, sessionId: string): Promise<RewardsDto> {
@@ -49,6 +49,7 @@ export async function readRewards(master: Master, sessionId: string): Promise<Re
     if (!known && !docs.length) throw sessionMissing()
     const byBlock = new Map(docs.map((doc) => [doc._id, doc]))
     const live = new Set(blocks.map((block) => block.id))
+    const present = new Set(party.map((person) => person.id))
     const left = docs.filter((doc) => !live.has(doc._id) && Object.values(doc.lines).some((line) => line.holdings.length))
     return {
         campaignId,
@@ -57,6 +58,6 @@ export async function readRewards(master: Master, sessionId: string): Promise<Re
         playing: play?.sessionId === sessionId,
         party,
         rewards: [...blocks.map((block) => rewardDto(block.id, block, byBlock.get(block.id))), ...left.map((doc) => rewardDto(doc._id, undefined, doc))].filter((reward) => reward.lines.length),
-        moves: moves.map(moveDto),
+        moves: moves.map((move) => moveDto(move, present)),
     }
 }

@@ -133,13 +133,23 @@ describe("recompensas no Escudo", () => {
         expect(posts(`${rewardsPath}/transfer`).map(({ body }) => body)).toEqual([false, true].map((recordOnly) => ({ lineId: P("Espada"), from: "h2", to: "h3", count: 1, coins: null, recordOnly })))
     })
     it("desfaz pelo histórico, com confirmação", async () => {
-        dto.moves = [{ id: "mv1", blockId: P("bau"), title: "Baú", kind: "deliver", at: Date.parse("2026-12-23T18:00:00Z"), changes: [{ lineId: P("Espada"), name: "Espada", type: "treasure", from: null, to: "Lia", count: 1, coins: null }], recordOnly: false, settled: false }]
+        dto.moves = [{ id: "mv1", blockId: P("bau"), title: "Baú", kind: "deliver", at: Date.parse("2026-12-23T18:00:00Z"), changes: [{ lineId: P("Espada"), name: "Espada", type: "treasure", from: null, fromLeft: false, to: "Lia", count: 1, coins: null }], recordOnly: false, settled: false }]
         await show()
         expect(within(await screen.findByRole("list", { name: "Histórico das entregas" })).getByText(/Espada para Lia/)).toBeTruthy()
         fireEvent.click(screen.getByRole("button", { name: /^Desfazer .* de Baú$/ }))
         fireEvent.click(await screen.findByRole("button", { name: "Desfazer" }))
         await waitFor(() => expect(posts(`${rewardsPath}/undo/mv1`)).toHaveLength(1))
         expect(posts(`${rewardsPath}/undo/mv1`)[0]!.body).toEqual({ recordOnly: false })
+    })
+    it("desfazer para quem saiu avisa onde o prêmio vai parar, e a ficha que sumiu leva a corrigir só o registro", async () => {
+        dto.moves = [{ id: "mv2", blockId: P("bau"), title: "Baú", kind: "transfer", at: Date.parse("2026-12-23T18:00:00Z"), changes: [{ lineId: P("Espada"), name: "Espada", type: "treasure", from: "Rui", fromLeft: true, to: "Lia", count: 1, coins: null }], recordOnly: false, settled: false }]
+        http.post.mockRejectedValueOnce(refused(409, "A ficha de Rui não está mais na mesa.", "SHEET_SHORT"))
+        await show()
+        fireEvent.click(await screen.findByRole("button", { name: /^Desfazer .* de Baú$/ }))
+        expect(await screen.findByText(/Rui não está mais na mesa: o prêmio volta para a ficha de antes/)).toBeTruthy()
+        fireEvent.click(screen.getByRole("button", { name: "Desfazer" }))
+        fireEvent.click(await screen.findByRole("button", { name: "Corrigir só o registro" }))
+        await waitFor(() => expect(posts(`${rewardsPath}/undo/mv2`).map(({ body }) => body)).toEqual([{ recordOnly: false }, { recordOnly: true }]))
     })
     it("não oferece mudança com a campanha arquivada", async () => {
         dto = { ...dto, canEdit: false }

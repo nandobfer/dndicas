@@ -33,8 +33,9 @@ const conflict = () => new DomainError(409, "Esta recompensa mudou em outra jane
 const absent = () => new DomainError(409, "Um dos personagens não está mais na mesa. Confira o grupo e tente de novo.", "CHARACTER_GONE")
 const taken = (line: string, holders: readonly { name: string }[]) =>
     new DomainError(409, holders.length ? `“${line}” já foi entregue. Está com ${listNames(holders.map((row) => row.name))}.` : `Não há tudo isso de “${line}” para entregar.`, "REWARD_TAKEN")
-/** A tela oferece "Corrigir só o registro". */
+/** Nestes dois, a tela oferece "Corrigir só o registro". */
 const spent = (name: string, what: string) => new DomainError(409, `${name} não tem mais tudo isso na ficha (${what}). A ficha não foi alterada.`, "SHEET_SHORT")
+const retired = (name: string, what: string) => new DomainError(409, `A ficha de ${name} não está mais na mesa para receber “${what}” de volta. Nada foi alterado.`, "SHEET_SHORT")
 
 interface Work {
     viewer: JournalViewer
@@ -187,8 +188,8 @@ async function loadReward(campaignId: string, blockId: string, revision: number,
     return doc
 }
 
-/** Leva uma quantia de uma pessoa para outra (ou de volta ao baú, com `to` nulo), na ficha e na posse. */
-function carry(line: RewardLine, lineId: string, amount: Amount, from: { characterId: string; name: string }, to: { characterId: string; name: string } | null, { sheets, receivers }: { sheets: Map<string, Sheet>; receivers: Map<string, Sheet> }, recordOnly: boolean): RewardChange {
+/** Leva uma quantia de uma pessoa para outra (ou de volta ao baú, com `to` nulo), na ficha e na posse. Quem chama diz se `to` pode receber. */
+function carry(line: RewardLine, lineId: string, amount: Amount, from: { characterId: string; name: string }, to: { characterId: string; name: string } | null, sheets: ReadonlyMap<string, Sheet>, recordOnly: boolean): RewardChange {
     const left = take(line.holdings, from.characterId, amount)
     if (!left) throw taken(line.name, line.holdings)
     const had = line.holdings.find((row) => row.characterId === from.characterId)!
@@ -198,8 +199,8 @@ function carry(line: RewardLine, lineId: string, amount: Amount, from: { charact
         const giver = sheets.get(from.characterId)
         const out = giver && takeFromSheet(giver, had.rowId, amount)
         if (!out) throw spent(from.name, line.name)
-        const receiver = to && receivers.get(to.characterId)
-        if (to && !receiver) throw absent()
+        const receiver = to && sheets.get(to.characterId)
+        if (to && !receiver) throw retired(to.name, line.name)
         if (receiver && amount.coins) addSheetCoins(receiver, amount.coins)
         else if (receiver) rowId = addItem(receiver, line.holdings.find((row) => row.characterId === to!.characterId)?.rowId ?? null, out.fields, amount.count)
     }
@@ -215,12 +216,11 @@ export const transfer = (master: Master, blockId: string, revision: number, oper
         const amount: Amount = input.lineId === COINS_LINE ? { count: 0, coins: input.coins } : { count: input.count ?? 0, coins: null }
         if (isEmpty(amount)) throw new DomainError(400, "Diga quanto vai mudar de mãos.", "REWARD_EMPTY")
         const sheets = await loadSheets(viewer.campaignId, [input.from, input.to], session)
-        const receivers = await receiversOf(viewer.campaignId, sheets, session)
-        const receiver = receivers.get(input.to)
+        const receiver = (await receiversOf(viewer.campaignId, sheets, session)).get(input.to)
         if (!receiver) throw absent()
         const held = line.holdings.find((row) => row.characterId === input.from)
         if (!held) throw taken(line.name, line.holdings)
-        const change = carry(line, input.lineId, amount, { characterId: held.characterId, name: held.name }, { characterId: input.to, name: sheetName(receiver) }, { sheets, receivers }, input.recordOnly)
+        const change = carry(line, input.lineId, amount, { characterId: held.characterId, name: held.name }, { characterId: input.to, name: sheetName(receiver) }, sheets, input.recordOnly)
         return { viewer, session, doc, sheets, move: { kind: "transfer", changes: [change], recordOnly: input.recordOnly } }
     })
 
@@ -231,15 +231,15 @@ export const undo = (master: Master, blockId: string, moveId: string, revision: 
         if (!move || move.kind === "undo") throw new DomainError(404, "Esta entrega não está mais no histórico.", "NOT_FOUND")
         if (move.undoneBy) throw new DomainError(409, "Isto já foi desfeito.", "REWARD_UNDONE")
         const ids = move.changes.flatMap((change) => [change.from?.characterId ?? [], change.to?.characterId ?? []].flat())
+        // Desfazer não é uma entrega nova: o prêmio volta para a ficha de antes, mesmo que a pessoa já tenha saído da campanha.
         const sheets = await loadSheets(viewer.campaignId, ids, session)
-        const receivers = await receiversOf(viewer.campaignId, sheets, session)
         const changes = move.changes.map((change) => {
             const line = doc.lines[change.lineId]!
             const back = { count: change.count, coins: change.coins }
             // Já mudou de mãos: desfaz-se a última passagem primeiro.
             if (!take(line.holdings, change.to!.characterId, back)) throw new DomainError(409, `${change.to!.name} não está mais com “${line.name}”. Desfaça primeiro o que veio depois.`, "REWARD_MOVED")
             // Quem só teve o registro corrigido não recebeu nada na ficha.
-            return carry(line, change.lineId, back, change.to!, change.from, { sheets, receivers }, recordOnly || move.recordOnly)
+            return carry(line, change.lineId, back, change.to!, change.from, sheets, recordOnly || move.recordOnly)
         })
         return { viewer, session, doc, sheets, move: { kind: "undo", changes, recordOnly: recordOnly || move.recordOnly, undoes: moveId } }
     })

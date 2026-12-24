@@ -1,5 +1,5 @@
 import { castMembers } from "../../models/cast"
-import { readyMarks, type ReadyRunDoc } from "../../models/ready"
+import { markIdOf, markOf, readyMarks, type ReadyRunDoc } from "../../models/ready"
 import type { ReadyDto, ReadyEstimateDto, ReadyRunDto } from "../../ready/dto"
 import { unmarked } from "../../ready/rules"
 import type { ReadyScope } from "../../ready/schema"
@@ -23,12 +23,12 @@ const runDto = (run: ReadyRunDoc): ReadyRunDto => ({
 })
 
 export async function readReady(master: Master, sessionId: string): Promise<ReadyDto> {
-    const { sources, items, marks, run } = await loadReady(master, sessionId)
+    const { sources, items, marks, linked, run } = await loadReady(master, sessionId)
     const { prep } = sources
     const fresh = prep.canEdit ? unmarked(items, marks) : []
     // Guarda de que roteiro cada recurso pronto saiu, para reconhecer uma mudança depois. Não é um aceite do mestre.
     if (fresh.length)
-        await readyMarks().bulkWrite(fresh.map(({ key, stamp }) => ({ updateOne: { filter: { _id: `${sessionId}:${key}` }, update: { $setOnInsert: { campaignId: master.campaignId, sessionId, key, stamp, auto: true, updatedAt: Date.now() } }, upsert: true } })), { ordered: false })
+        await readyMarks().bulkWrite(fresh.map(({ key, stamp }) => ({ updateOne: { filter: { _id: markIdOf(sessionId, key, linked.get(key)) }, update: { $setOnInsert: { ...markOf(master.campaignId, sessionId, key, linked.get(key)), stamp, auto: true } }, upsert: true } })), { ordered: false })
     return {
         campaignId: master.campaignId,
         sessionId,

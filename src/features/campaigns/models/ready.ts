@@ -14,6 +14,8 @@ export interface ReadyMarkDoc {
     stamp: string
     /** Guardada na primeira vez em que o recurso apareceu pronto, sem aceite do mestre. */
     auto: boolean
+    /** Num lugar, a cena da mesa ou a imagem ligada: cada uma tem a própria marca. */
+    of?: string
     updatedAt: number
 }
 export interface ReadyStep {
@@ -27,8 +29,10 @@ export interface ReadyStep {
     phase?: "search" | "describe" | "plan" | "image" | "link"
     /** Rascunho do Battlemaps aberto para a cena. */
     draft?: string
+    /** Marca do texto da cena de que saiu o rascunho. */
+    ground?: string
 }
-export type HeldDraft = Required<Pick<ReadyStep, "draft">> & Pick<ReadyStep, "phase">
+export type HeldDraft = Required<Pick<ReadyStep, "draft">> & Pick<ReadyStep, "phase" | "ground">
 export interface ReadyRunDoc {
     /** A sessão: uma rodada por vez. */
     _id: string
@@ -59,3 +63,7 @@ export const readyRuns = () => mongoose.connection.collection<ReadyRunDoc>("camp
 export async function readyIndexes() {
     await Promise.all([readyMarks().createIndex({ campaignId: 1, sessionId: 1 }), readyRuns().createIndex({ instance: 1, state: 1, next: 1 }), readyRuns().createIndex({ campaignId: 1 })])
 }
+
+/** A marca de um lugar acompanha a cena quando ela muda de sessão; as outras são da sessão. */
+export const markIdOf = (sessionId: string, key: string, of?: string) => (of ? `${key}:${of}` : `${sessionId}:${key}`)
+export const markOf = (campaignId: string, sessionId: string, key: string, of?: string) => ({ campaignId, sessionId, key, ...(of ? { of } : {}), updatedAt: Date.now() })

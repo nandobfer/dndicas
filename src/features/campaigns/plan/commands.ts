@@ -251,3 +251,6 @@ export function splitCommands(content: PlanContent, chapterId: string, fromId: s
         ...content.paths.filter((path) => path.from === chapterId).map((path): PlanCommand => ({ type: "connect", path: { ...path, from: added.id } })),
     ]
 }
+
+/** Algum comando liga uma cena da mesa ou uma imagem? */
+export const linksPlace = (commands: readonly PlanCommand[]) => commands.some((command) => (command.type === "add" || command.type === "update") && Boolean(command.changes.sceneId || command.changes.imageId))

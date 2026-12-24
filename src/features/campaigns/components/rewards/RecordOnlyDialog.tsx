@@ -9,7 +9,7 @@ export function RecordOnlyDialog({ name, busy, onClose, onConfirm }: { /** Nulo 
             open
             onOpenChange={(open) => !open && onClose()}
             title="Corrigir só o registro?"
-            description={`${name ? `${name} não tem mais tudo isso na ficha` : "Alguém não tem mais tudo isso na ficha"}: já gastou, mudou ou apagou. Nada foi alterado. Você pode corrigir só com quem o prêmio está, sem mexer em nenhuma ficha.`}
+            description={`${name ? `${name} não tem mais tudo isso na ficha: já gastou, mudou ou apagou.` : "Uma das fichas não tem mais tudo isso ou não está mais na mesa."} Nada foi alterado. Você pode corrigir só com quem o prêmio está, sem mexer em nenhuma ficha.`}
             confirmLabel="Corrigir só o registro"
             pending={busy}
             onConfirm={onConfirm}

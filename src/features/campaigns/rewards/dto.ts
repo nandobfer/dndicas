@@ -35,7 +35,7 @@ export interface RewardMoveDto {
     title: string
     kind: RewardMove
     at: number
-    changes: { lineId: string; name: string; type: RewardType; from: string | null; to: string | null; count: number; coins: Coins | null }[]
+    changes: { lineId: string; name: string; type: RewardType; from: string | null; /** Quem tinha antes não está mais na mesa. */ fromLeft: boolean; to: string | null; count: number; coins: Coins | null }[]
     recordOnly: boolean
     /** Já foi desfeito, ou é o próprio registro de um desfeito. */
     settled: boolean

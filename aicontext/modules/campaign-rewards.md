@@ -32,6 +32,10 @@ O mestre planeja prêmios e documentos no [roteiro](campaign-sessions.md) e os e
   **Corrigir só o registro** (`recordOnly`), que muda a posse e deixa as fichas como estão. Nunca crie saldo nem deixe moeda negativa.
 - Só recebe quem tem **vínculo ativo** (`receiversOf`, na transação, e a mesma regra na lista `party`). Sair da campanha não desativa a
   ficha, então a ficha ativa não basta. O que a pessoa já tinha ainda pode ser passado a outra ou desfeito.
+- `receiversOf` **escreve** no vínculo (`hold`, em `server/hold.ts`) para colidir com quem sai ao mesmo tempo. Só ler deixaria a entrega
+  confirmar com um vínculo que já acabou.
+- **Desfazer não é uma entrega nova**: o prêmio volta para a ficha de antes, mesmo que a pessoa já tenha saído. A tela avisa (`fromLeft`), e
+  dali o mestre ainda pode transferi-lo. Se essa ficha não está mais na mesa, a resposta é `SHEET_SHORT`, com **Corrigir só o registro**.
 - Moedas não são trocadas entre si. A divisão igual mostra a sobra antes de confirmar, e ela continua por entregar.
 - Item ligado a um registro do diário atualiza o "Com quem está" dele (`followHolder`), sem mudar quem lê a entrada. Com mais de um dono,
   o campo fica vazio. Desfazer tudo devolve o que o mestre tinha posto, ou o que ele pôs depois.
