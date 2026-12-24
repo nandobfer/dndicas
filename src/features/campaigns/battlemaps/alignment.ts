@@ -82,15 +82,17 @@ function compareContour(d: Draft, detected: z.infer<typeof analysis>, contrast: 
             else if (split) push({ ...s, key: `gap:${fingerprint(s)}`, message: "Confira posição e largura dos vãos" })
             continue
         }
-        /** Trechos do vão, no eixo dele. Numa curva, o mesmo vão pode vir partido em dois que se tocam; com um intervalo entre eles, ninguém viu o meio aberto. */
-        const pieces = found
-            .map((vent) => [along(vent.a), along(vent.b)].sort((p, q) => p - q) as [number, number])
-            .filter(([from, to]) => to > 0 && from < wide)
-            .sort((p, q) => p[0] - q[0])
-        const apart = pieces.some(([from], i) => i > 0 && from - Math.max(...pieces.slice(0, i).map(([, to]) => to)) > 0.15 * size)
-        const ends = found.flatMap((vent) => [vent.a, vent.b]).map(along),
-            [from, to] = [Math.min(...ends), Math.max(...ends)]
-        if (split || apart || Math.max(Math.abs(from), Math.abs(to - wide), Math.abs(to - from - wide)) > 0.4 * size) push({ ...s, key: `gap:${fingerprint(s)}`, message: "Confira posição e largura dos vãos" })
+        /** Trechos abertos, no eixo do vão. Numa curva, o mesmo vão pode vir partido em dois que se tocam; com um intervalo entre eles, ninguém viu o meio aberto. */
+        const runs: [number, number][] = []
+        for (const [from, to] of found.map((vent) => [along(vent.a), along(vent.b)].sort((p, q) => p - q) as [number, number]).sort((p, q) => p[0] - q[0])) {
+            const last = runs.at(-1)
+            if (last && from - last[1] <= 0.15 * size) last[1] = Math.max(last[1], to)
+            else runs.push([from, to])
+        }
+        // Só o trecho que passa pelo vão vale como abertura; uma fresta fora dele não completa a largura, mas longe demais também é divergência.
+        const inside = runs.filter(([from, to]) => to > 0 && from < wide),
+            off = ([from, to]: [number, number]) => Math.max(Math.abs(from), Math.abs(to - wide), Math.abs(to - from - wide)) > 0.4 * size
+        if (split || inside.length !== 1 || off(inside[0]!) || off([runs[0]![0], Math.max(...runs.map(([, to]) => to))])) push({ ...s, key: `gap:${fingerprint(s)}`, message: "Confira posição e largura dos vãos" })
     }
     // Uma porta secreta não aparece na arte de propósito, e a beirada de um abismo não é parede.
     const hidden = new Set([...g.doors.filter((o) => o.secret).map((o) => o.wall), ...g.walls.filter((w) => w.void).map((w) => w.id)])

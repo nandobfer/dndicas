@@ -254,6 +254,20 @@ describe("conferência da arte por contornos", () => {
         expect(found(5, 5)).toEqual([])
         expect(found(4.95, 5.05)).toEqual([])
     })
+    it.each([
+        ["uma fresta fora da porta não completa a que cobre só parte dela", [[3.8, 3.98], [4.7, 6]], 1],
+        ["só frestas fora da porta", [[3.7, 3.95], [6.05, 6.3]], 1],
+        ["a porta inteira num trecho só", [[4, 6]], 0],
+        ["uma fresta pequena ao lado da porta inteira", [[3.65, 3.8], [4, 6]], 0],
+        ["uma fresta longe ao lado da porta inteira", [[3.3, 3.5], [4, 6]], 1],
+    ] as [string, [number, number][], number][])("%s", (_name, vents, issues) => {
+        const { d, graph } = build("indoor", { floors: [{ shape: "rect", name: "A", x: 1, y: 1, w: 6, h: 8 }, { shape: "rect", name: "B", x: 7, y: 1, w: 6, h: 8 }], accesses: [{ kind: "stairs", x: 3, y: 5 }, { kind: "door", x: 7, y: 5, width: 2 }] })
+        const at = (y: number): [number, number] => [(7 * S * 1000) / d.width, (y * S * 1000) / d.height],
+            others = [...wallsOf(graph)].filter(([id]) => id !== graph.doors[0]!.wall).map(([, { a, b }]) => ({ a: [(a.x / d.width) * 1000, (a.y / d.height) * 1000] as [number, number], b: [(b.x / d.width) * 1000, (b.y / d.height) * 1000] as [number, number], uncertain: false, doors: [] }))
+        // Cada fresta vem num segmento só dela, sem parede detectada entre uma e outra.
+        const walls = [...others, { a: at(1), b: at(3), uncertain: false, doors: [] }, { a: at(6.5), b: at(9), uncertain: false, doors: [] }, ...vents.map(([from, to]) => ({ a: at(from), b: at(to), uncertain: false, doors: [[0, 1000]] as [number, number][] }))]
+        expect(compare(d, { grid: false, walls }, () => true).filter((issue) => issue.message === "Confira posição e largura dos vãos")).toHaveLength(issues)
+    })
     it("aponta a boca que a arte fechou", () => expect(messages([...art(), { a: point({ x: 2 * S, y: 0 }), b: point({ x: 4 * S, y: 0 }), uncertain: false, doors: [] }])).toEqual(["Passagem da planta fechada na arte. Confira a imagem"]))
     it("não denuncia uma porta secreta", () => {
         const secret = structuredClone(d)

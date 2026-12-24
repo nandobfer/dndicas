@@ -62,30 +62,42 @@ function pair(before: unknown[], after: unknown[]) {
     take((a, b) => !name(a) && !name(b) && near(boxOf(a), boxOf(b)))
     return { found, extra: [...free].map((j) => after[j]) }
 }
+/** Dois vãos do mesmo tipo tão juntos que não caberiam lado a lado, nem um em cada parede de uma quina: só podem ser o mesmo. */
+function sameOpening(a: unknown, b: unknown) {
+    if (!isItem(a) || !isItem(b) || a.kind !== b.kind) return false
+    const wide = (row: Item) => (typeof row.width === "number" ? Math.max(1, row.width) : 1)
+    return apart(a, b) < Math.hypot(wide(a), wide(b)) / 2
+}
 /**
- * Acessos não têm nome, e a posição na lista muda quando a resposta omite um. Um acesso não apontado só corresponde a outro do mesmo tipo,
- * perto dele e depois de os apontados escolherem o seu; sem isso, uma porta tomaria o lugar da passagem secreta ao lado.
+ * Acessos não têm nome, e a posição na lista muda quando a resposta omite um. Um acesso que o erro não apontou só corresponde ao mesmo vão;
+ * perto não basta, ou outra porta secreta tomaria o lugar da que foi omitida. Só quem ficou sem parede (`lost`) aceita um do mesmo tipo
+ * por perto, porque o vão original não existe mais. Com mais de um candidato, nenhum serve.
  */
-function pairAccesses(before: unknown[], after: unknown[], pointed: ReadonlySet<number>) {
+function pairAccesses(before: unknown[], after: unknown[], asked: ReadonlySet<number>, lost: ReadonlySet<number>) {
     const free = new Set(after.keys()),
         found = new Map<number, number>()
-    const take = (among: "pointed" | "others" | "all", test: (a: unknown, b: unknown, i: number, j: number) => boolean) =>
+    const take = (test: (a: unknown, b: unknown, i: number, j: number) => boolean) =>
         before
-            .flatMap((a, i) => (among === "all" || pointed.has(i) === (among === "pointed") ? after.flatMap((b, j) => (test(a, b, i, j) ? [{ i, j, far: apart(a, b) }] : [])) : []))
+            .flatMap((a, i) => after.flatMap((b, j) => (test(a, b, i, j) ? [{ i, j, far: apart(a, b) }] : [])))
             .sort((p, q) => p.far - q.far)
             .forEach(({ i, j }) => !found.has(i) && free.delete(j) && found.set(i, j))
+    const only = (test: (a: unknown, b: unknown) => boolean, who: (i: number) => boolean) => {
+        const open = before.flatMap((a, i) => (found.has(i) ? [] : [...free].filter((j) => test(a, after[j])).map((j) => ({ i, j }))))
+        for (const { i, j } of open) if (who(i) && open.every((row) => (row.i === i) === (row.j === j)) && free.delete(j)) found.set(i, j)
+    }
     const twin = (a: unknown, b: unknown) => isItem(a) && isItem(b) && a.kind === b.kind && near(boxOf(a), boxOf(b))
-    take("all", same)
-    take("pointed", twin)
-    take("others", twin)
-    take("pointed", (_a, _b, i, j) => i === j && before.length === after.length)
-    take("pointed", (a, b) => near(boxOf(a), boxOf(b)))
+    take(same)
+    only(sameOpening, (i) => !asked.has(i))
+    take((a, b, i) => asked.has(i) && twin(a, b))
+    only(twin, (i) => lost.has(i))
+    take((_a, _b, i, j) => asked.has(i) && i === j && before.length === after.length)
+    take((a, b, i) => asked.has(i) && near(boxOf(a), boxOf(b)))
     return { found, extra: [...free].map((j) => after[j]) }
 }
-/** Até onde a correção pode ir: só os elementos apontados; com acréscimos para ligar; com os vizinhos deles. */
-const REACHES = ["pointed", "added", "linked"] as const
+/** Até onde a correção pode ir: só os elementos apontados; com acréscimos para ligar; com os vizinhos deles; ajustando também os acessos vizinhos. */
+const REACHES = ["pointed", "added", "linked", "openings"] as const
 /** Cada conferência percorre a planta inteira; num mapa grande, isso custa mais de um segundo. */
-const MAX_CHECKS = 6
+const MAX_CHECKS = 7
 /**
  * Aplica a correção sobre a planta reprovada: o que não foi apontado volta a ser o da candidata. Um elemento só deixa de ser protegido
  * quando a própria validação o reprova. Se a planta só vale trocando partes alheias ao erro, a correção é recusada. Uma lista ausente
@@ -100,6 +112,8 @@ export async function amend<T>(candidate: unknown, answer: unknown, problems: re
     /** Acessos demais só se resolvem tirando algum. Nos outros casos, um acesso que a correção omitiu não sai: pode ser a passagem secreta. */
     const crowded = problems.some(({ path, reason }) => path === "accesses" && reason === "many")
     const adding = new Set<List>()
+    /** Acessos que ficaram sem parede numa das tentativas. */
+    const lost = new Set<number>()
     /** `origins`: de que elemento da candidata veio cada um da planta conferida. Falso: nada novo a liberar. */
     const release = (found: readonly Problem[], origins?: Map<List, (number | null)[]>) => {
         let changed = false
@@ -110,6 +124,7 @@ export async function amend<T>(candidate: unknown, answer: unknown, problems: re
                 const i = origins ? origins.get(list)![+index] : +index
                 if (i === null || i === undefined || pointed.get(list)!.has(i)) continue
                 pointed.get(list)!.add(i)
+                if (origins && list === "accesses" && (reason === "access" || reason === "outside")) lost.add(i)
                 changed = true
             } else
                 // Sem um elemento apontado: a lista inteira ou, quando nem ela se sabe, tudo o que forma paredes.
@@ -121,6 +136,8 @@ export async function amend<T>(candidate: unknown, answer: unknown, problems: re
         return changed
     }
     release(problems)
+    /** Só o erro original permite tirar ou trocar um acesso. Um reprovado durante a mescla ainda precisa de correspondente. */
+    const asked = new Set(pointed.get("accesses"))
     const merge = (reach: (typeof REACHES)[number]) => {
         const boxes = LISTS.flatMap((list) => [...pointed.get(list)!].map((i) => boxOf(rows(candidate, list)[i]))),
             origins = new Map<List, (number | null)[]>()
@@ -134,14 +151,14 @@ export async function amend<T>(candidate: unknown, answer: unknown, problems: re
                     return [list, Array.isArray(candidate[list]) ? candidate[list] : (answer[list] ?? candidate[list])]
                 }
                 if (whole.has(list) && !keeping) return [list, (origins.set(list, after.map(() => null)), after)]
-                const { found, extra } = list === "accesses" ? pairAccesses(before, after, pointed.get(list)!) : pair(before, after),
+                const { found, extra } = list === "accesses" ? pairAccesses(before, after, asked, lost) : pair(before, after),
                     result: unknown[] = [],
                     from: (number | null)[] = []
                 before.forEach((row, i) => {
-                    const own = pointed.get(list)!.has(i),
-                        free = own || (reach === "linked" && linked(list, row) && boxes.some((box) => near(box, boxOf(row))))
-                    // Um acesso que ninguém reprovou só muda para o seu correspondente: omitido pela resposta, fica como estava.
-                    const stays = keeping || (list === "accesses" && !own)
+                    const around = reach === "openings" || (reach === "linked" && list !== "accesses"),
+                        free = pointed.get(list)!.has(i) || (around && linked(list, row) && boxes.some((box) => near(box, boxOf(row))))
+                    // Um acesso que o erro não apontou só muda para o seu correspondente: omitido pela resposta, fica como estava.
+                    const stays = keeping || (list === "accesses" && !asked.has(i))
                     const next = !free && !keeping ? row : found.has(i) ? after[found.get(i)!] : stays ? row : extra.shift()
                     if (next === undefined) return
                     result.push(next)

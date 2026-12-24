@@ -235,10 +235,43 @@ describe("a correção não troca o que estava certo", () => {
         expect(d.current.plan).toMatchObject({ floors: [{ h: 7.5 }, { name: "B" }, { name: "C" }], accesses: [secret, door, between, stairs] })
         expect(d.current.graph.doors.filter((row) => row.secret)).toHaveLength(1)
     })
+    it("outra porta secreta por perto não substitui a que a resposta omitiu", async () => {
+        const rooms = [{ shape: "rect", name: "A", x: 1, y: 2, w: 5, h: 6 }, { shape: "rect", name: "B", x: 6, y: 7.3, w: 5, h: 5 }, { shape: "rect", name: "C", x: 6, y: 2, w: 5, h: 5.3 }],
+            [stairs, secret, between] = [{ kind: "stairs", x: 3, y: 5 }, { kind: "secret", x: 6, y: 5.8, width: 1 }, { kind: "door", x: 8.5, y: 7.3, width: 1 }],
+            [door, other] = [{ kind: "door", x: 6, y: 8.4, width: 1 }, { ...secret, y: 4.4 }]
+        replies({ floors: rooms, accesses: [secret, { ...door, y: 7.65 }, between, stairs] }, { floors: [{ ...rooms[0]!, h: 7.5 }, ...rooms.slice(1)], accesses: [other, door, between, stairs] })
+        const d = await generate(await start(), "plan", { repair: true })
+        expect(d.failure).toBeUndefined()
+        expect(d.current.plan).toMatchObject({ floors: [{ h: 7.5 }, { name: "B" }, { name: "C" }], accesses: [secret, door, between, stairs, other] })
+        expect(d.current.graph.doors.filter((row) => row.secret)).toHaveLength(2)
+    })
+    const beside = { floors: [{ name: "A", shape: "rect", x: 1, y: 2, w: 5, h: 6 }], accesses: [{ kind: "secret", x: 6, y: 5.8, width: 1 }, { kind: "door", x: 6, y: 7.65, width: 1 }] },
+        stuck = [{ phase: "geometry", path: "accesses[1]", reason: "crowded" }] as const
+    /** Só vale com a sala maior e sem a porta secreta no lugar original, reprovada ali pelo motivo dado. */
+    const moving = (reason: "access" | "crowded", answered: unknown[]) =>
+        amend(beside, { floors: [{ ...beside.floors[0]!, h: 7.5 }], accesses: answered }, stuck, (value) => {
+            const plan = value as typeof beside
+            if (plan.floors[0]!.h !== 7.5) throw new PlanError([...stuck])
+            const i = plan.accesses.findIndex((row) => row.kind === "secret" && row.y === 5.8)
+            if (i >= 0) throw new PlanError([{ phase: "geometry", path: `accesses[${i}]`, reason }])
+            return plan
+        })
+    const fixedDoor = { kind: "door", x: 6, y: 8.4, width: 1 },
+        hidden = (y: number) => ({ kind: "secret", x: 6, y, width: 1 })
+    it("se o vizinho precisa mudar, só o mesmo vão serve, e omitido ele não sai", async () => {
+        expect((await moving("crowded", [fixedDoor, hidden(5.3)])).accesses).toEqual([hidden(5.3), fixedDoor])
+        for (const answered of [[fixedDoor], [fixedDoor, hidden(4.4)], [fixedDoor, hidden(5.4), hidden(6.2)]])
+            await expect(moving("crowded", answered)).rejects.toMatchObject({ problems: [{ reason: "changed" }] })
+    })
+    it("quem ficou sem parede acompanha a sala até o único do mesmo tipo por perto", async () => {
+        expect((await moving("access", [fixedDoor, hidden(4.4)])).accesses).toEqual([hidden(4.4), fixedDoor])
+        await expect(moving("access", [fixedDoor])).rejects.toMatchObject({ problems: [{ reason: "changed" }] })
+        await expect(moving("access", [fixedDoor, hidden(4.4), hidden(7.2)])).rejects.toMatchObject({ problems: [{ reason: "changed" }] })
+    })
     it.each([
         ["outra porta no lugar dela", [{ kind: "door", x: 6, y: 8.4, width: 1 }, { kind: "passage", x: 6, y: 5.5, width: 1 }], [{ kind: "secret", x: 6, y: 5.8, width: 1 }, { kind: "door", x: 6, y: 8.4, width: 1 }, { kind: "passage", x: 6, y: 5.5, width: 1 }]],
-        ["o mesmo tipo, um pouco deslocado", [{ kind: "door", x: 6, y: 8.4, width: 1 }, { kind: "secret", x: 6, y: 5.5, width: 1 }], [{ kind: "secret", x: 6, y: 5.5, width: 1 }, { kind: "door", x: 6, y: 8.4, width: 1 }]],
-    ])("um acesso vizinho não apontado só muda para o seu correspondente: %s", async (_name, answered, accesses) => {
+        ["o mesmo tipo, um pouco deslocado", [{ kind: "door", x: 6, y: 8.4, width: 1 }, { kind: "secret", x: 6, y: 5.5, width: 1 }], [{ kind: "secret", x: 6, y: 5.8, width: 1 }, { kind: "door", x: 6, y: 8.4, width: 1 }]],
+    ])("um acesso vizinho não apontado fica como estava quando não precisa mudar: %s", async (_name, answered, accesses) => {
         const row = { floors: [{ name: "A", shape: "rect", x: 1, y: 2, w: 5, h: 6 }], accesses: [{ kind: "secret", x: 6, y: 5.8, width: 1 }, { kind: "door", x: 6, y: 7.65, width: 1 }] },
             narrow = [{ phase: "geometry", path: "accesses[1]", reason: "crowded" }] as const
         const plan = await amend(row, { floors: [{ ...row.floors[0]!, h: 7.5 }], accesses: answered }, narrow, (value) => {
