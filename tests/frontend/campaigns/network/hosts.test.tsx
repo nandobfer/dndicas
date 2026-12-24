@@ -3,6 +3,7 @@ import { useEffect, useState } from "react"
 import { beforeEach, describe, expect, it, vi } from "vitest"
 import { fireEvent, screen, waitFor } from "@testing-library/react"
 import { renderWithQueryClient } from "../../test-utils"
+import { ViewAsContext } from "@/features/campaigns/hooks/useViewAs"
 import { NetworkPreparation } from "@/features/campaigns/components/network/NetworkPreparation"
 import { JournalNetwork } from "@/features/campaigns/components/network/JournalNetwork"
 import { CampaignJournalNavigationProvider, INITIAL_CAMPAIGN_JOURNAL_STATE, type CampaignJournalNavigationState } from "@/features/campaigns/components/journal/journal-navigation"
@@ -86,5 +87,19 @@ describe("diário", () => {
         expect((await screen.findByTestId(`network-row-${ID(2)}`)).textContent).toContain("Rivalidade")
         expect(screen.queryByRole("button", { name: "Vínculo" })).toBeNull()
         expect(reads()[0]).not.toHaveProperty("as")
+    })
+
+    it("no “Ver como” do diário, a rede é pedida como aquela pessoa e não abre as entradas do mestre", async () => {
+        const state = { ...INITIAL_CAMPAIGN_JOURNAL_STATE, tab: "rede" as const }
+        renderWithQueryClient(
+            <ViewAsContext.Provider value="m2">
+                <CampaignJournalNavigationProvider value={{ ...state, local: true, goNetwork: vi.fn() } as never}>
+                    <JournalNetwork campaignId="c1" members={[]} />
+                </CampaignJournalNavigationProvider>
+            </ViewAsContext.Provider>,
+        )
+        expect(await screen.findByRole("button", { name: /Strahd.*1 ligação/ })).toBeTruthy()
+        expect(reads()).toEqual([{ as: "m2" }])
+        expect(screen.queryByRole("button", { name: "Vínculo" })).toBeNull()
     })
 })

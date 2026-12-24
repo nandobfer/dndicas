@@ -2,6 +2,7 @@ import type { PlayWhen } from "../play/when"
 import type { JournalSource } from "../models/journal"
 import type { JournalSearchGroup } from "@/features/campaign-shared/journal/SearchResults"
 import type { JournalAlias } from "./aliases"
+import type { JournalKnowledgeDto, KnowledgeSessionDto } from "./knowledge"
 import type { JournalRelation, RelationType } from "./relations"
 import type { JournalDetailField, JournalDetails } from "./details"
 import type { JournalCatalogKind, JournalEntryKind, JournalEntryStatus, JournalVisibilityMode } from "./constants"
@@ -97,7 +98,7 @@ export interface JournalEntryDto {
     title: string
     body: string
     tags: string[]
-    /** Só os que não são secretos. */
+    /** Só os que não são secretos e, para o jogador, as identidades que lhe contaram. */
     aliases: string[]
     relations: JournalRelationDto[]
     attachments: JournalAttachmentDto[]
@@ -115,7 +116,10 @@ export interface JournalEntryDto {
     sources: JournalSourceDto[]
     /** Há épocas anteriores que o leitor pode ver (DND-132). */
     moments?: true
-    timeline: { order: number; label: string } | null
+    /** O que o leitor sabe sobre ela (DND-142). */
+    knowledge?: JournalKnowledgeDto[]
+    /** A ordem é só do mestre. */
+    timeline: { order?: number; label: string } | null
     publishedAt: string | null
     master?: JournalEntryMasterDto
 }
@@ -199,6 +203,8 @@ export interface JournalNoteDto {
 export interface JournalMemberOption {
     memberId: string
     name: string
+    /** Conta desativada ou sem permissão de jogar: não lê nada, e "Ver como" não o oferece. */
+    blocked?: true
 }
 
 export interface JournalSummaryDto {
@@ -239,13 +245,41 @@ export interface JournalSearchDto {
     state: { excerpt: string } | null
 }
 
-export interface JournalTimelineItem {
-    id: string
-    kind: JournalEntryKind
-    title: string
+/** Uma entrada na linha do tempo (DND-142). */
+export interface ChronologyEntityDto extends JournalMentionDto {
+    /** `then`: como estava naquela sessão; `today`: não há época guardada, é como está hoje. */
+    shown: "then" | "today"
+    /** Só para o mestre: por que os jogadores não veem este item na linha do tempo deles. */
+    master?: { left: "private" | "future" | null; revision: number }
+}
+export interface ChronologyEventDto extends ChronologyEntityDto {
     label: string
-    order: number
     excerpt: string
+}
+export interface ChronologyDiscoveryDto {
+    entry: ChronologyEntityDto
+    knowledge: JournalKnowledgeDto
+}
+export interface ChronologyGroupDto {
+    events: ChronologyEventDto[]
+    discoveries: ChronologyDiscoveryDto[]
+    /** Personagens, locais e outras entradas que apareceram ali. */
+    entities: ChronologyEntityDto[]
+}
+export interface ChronologySessionDto extends ChronologyGroupDto {
+    session: KnowledgeSessionDto
+    title: string
+    /** Resumo publicado. */
+    summary: string
+    /** Análise publicada ou gravação que o leitor pode abrir. */
+    link: string | null
+}
+export interface ChronologyDto {
+    /** Da sessão mais recente para a mais antiga. */
+    sessions: ChronologySessionDto[]
+    /** O que não tem sessão que o leitor veja; vem só na primeira página. */
+    others: ChronologyGroupDto | null
+    next: string | null
 }
 
 export interface JournalGalleryItem {

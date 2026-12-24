@@ -85,7 +85,10 @@ export async function changeBlock(campaignId: string, userId: string, entryId: s
         const updated = await JournalEntries.updateOne({ _id: entryId, revision }, { $set: set, $inc: { revision: 1 } }, { session })
         if (!updated.modifiedCount) throw conflict()
         // As épocas anteriores podem mostrar o que acabou de ser escondido.
-        if (action.action === "hide") await closeMoments(viewer.campaignId, entryId, session)
+        if (action.action === "hide") {
+            await closeMoments(viewer.campaignId, entryId, session)
+            if (audience.kind === "visibility") audience = { ...audience, narrowed: true }
+        }
         return { viewer, audience, shown: Boolean(publication) && (!pending || sealedBody !== null) }
     })
     await entryChanged(viewer, entryId, { reveal: "revelar", hide: "ocultar", task: "tarefa" }[action.action], audience)

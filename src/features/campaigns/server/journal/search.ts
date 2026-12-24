@@ -1,17 +1,19 @@
-import { excerptAround, foldAccents, plainText } from "@/features/campaign-shared/journal/search"
+import { excerptAround, foldAccents } from "@/features/campaign-shared/journal/search"
 import { Assets } from "../../models/media"
 import { CampaignModel, MemberModel } from "../../models"
 import { JournalEntries, JournalNotes, JournalStates, type JournalEntryDoc, type JournalNoteDoc, type JournalStateDoc } from "../../models/journal"
 import { JOURNAL_ENTRY_KINDS, JOURNAL_LIMITS, type JournalEntryKind } from "../../journal/constants"
-import type { JournalGalleryItem, JournalSearchDto, JournalSummaryDto, JournalTimelineItem } from "../../journal/types"
+import type { JournalGalleryItem, JournalSearchDto, JournalSummaryDto } from "../../journal/types"
 import { userLabels } from "../dto"
-import { projectTexts, searchText } from "./dto"
+import { authorizedUsers } from "../table-realtime"
+import { secretNames } from "./blocks"
+import { fileName, fileUrl, projectTexts, searchText } from "./dto"
+import { knowledgeMatching, knownText, type Known } from "./knowledge-view"
 import { contentOf, kindField, kindOf, recentSort, journalVisibilityFilter, noteVisibilityFilter, type JournalViewer } from "./visibility"
 import { withoutJournalLinks } from "./markdown"
 import { stateDto } from "./state"
-import { withBasePath } from "@/lib/base-path"
 
-/** Busca, cronologia, galeria e resumo do diário (DND-102): o filtro de visibilidade entra na própria consulta. */
+/** Busca, galeria e resumo do diário (DND-102): o filtro de visibilidade entra na própria consulta. */
 
 const escapeRegex = (value: string) => value.replace(/[.*+?^${}()|[\]\\/-]/g, "\\$&")
 /** Corpo que o leitor recebe, por entrada: o jogador nunca vê um apelido que virou secreto depois de o texto ser salvo. */
@@ -24,37 +26,62 @@ async function readableBodies(viewer: JournalViewer, docs: JournalEntryDoc[]): P
 /** O campo `search` já está sem acentos: o termo também. */
 export const searchPattern = (query: string) => escapeRegex(foldAccents(query.trim()))
 
-/** `onEntry` recebe o documento de cada entrada devolvida: quem guarda o resultado registra de que trechos ele depende. */
-export async function searchJournal(viewer: JournalViewer, query: string, limit: number = JOURNAL_LIMITS.searchGroup, onEntry?: (doc: JournalEntryDoc) => void): Promise<JournalSearchDto> {
-    const pattern = searchPattern(query)
+const SEARCH_BATCH = 40
+interface EntryHit {
+    doc: JournalEntryDoc
+    title: string
+    excerpt: string
+    /** Informações sem as quais a entrada não estaria no resultado. */
+    known: Known[]
+}
+/**
+ * Até `limit + 1` entradas que casam com o que o leitor recebe. O índice é o da cópia pública e pode ter um rótulo que hoje é secreto: esse
+ * resultado cai aqui, antes de contar, para que "há mais" não o denuncie.
+ */
+async function entryHits(viewer: JournalViewer, query: string, limit: number): Promise<EntryHit[]> {
+    const told = await knowledgeMatching(viewer, query)
+    const term = foldAccents(query.trim())
     const field = viewer.owner ? "draft.search" : "publication.search"
-    const [entries, notes, state] = await Promise.all([
-        JournalEntries.find({ ...journalVisibilityFilter(viewer), [field]: { $regex: pattern } })
-            .sort(recentSort(viewer))
-            .limit(limit + 1)
-            .lean<JournalEntryDoc[]>(),
+    const filter = { $and: [journalVisibilityFilter(viewer), { $or: [{ [field]: { $regex: searchPattern(query) } }, ...(told.size ? [{ _id: { $in: [...told.keys()] } }] : [])] }] }
+    const hits: EntryHit[] = []
+    for (let skip = 0; hits.length <= limit; skip += SEARCH_BATCH) {
+        const docs = await JournalEntries.find(filter).sort(recentSort(viewer)).skip(skip).limit(SEARCH_BATCH).lean<JournalEntryDoc[]>()
+        const bodies = await readableBodies(viewer, docs)
+        docs.forEach((doc, index) => {
+            const content = contentOf(doc, viewer)
+            if (!content) return
+            const body = bodies[index]!
+            const { title } = content
+            if (viewer.owner ? content.search.includes(term) : searchText({ ...content, body }).includes(term)) return void hits.push({ doc, title, excerpt: excerptAround(withoutJournalLinks(body) || title, query), known: [] })
+            const known = told.get(String(doc._id))
+            if (known) hits.push({ doc, title, excerpt: excerptAround(knownText(known[0]!.dto), query), known: known.slice(0, 1) })
+        })
+        if (docs.length < SEARCH_BATCH) break
+    }
+    return hits.slice(0, limit + 1)
+}
+
+/** `onEntry` recebe o documento de cada entrada devolvida e o que o leitor sabe dela: quem guarda o resultado registra de que trechos ele depende. */
+export async function searchJournal(viewer: JournalViewer, query: string, limit: number = JOURNAL_LIMITS.searchGroup, onEntry?: (doc: JournalEntryDoc, known: Known[]) => void): Promise<JournalSearchDto> {
+    const pattern = searchPattern(query)
+    const [hits, notes, state] = await Promise.all([
+        entryHits(viewer, query, limit),
         JournalNotes.find({ ...noteVisibilityFilter(viewer), search: { $regex: pattern } })
             .sort({ updatedAt: -1, _id: -1 })
             .limit(limit + 1)
             .lean<JournalNoteDoc[]>(),
         JournalStates.findOne({ campaignId: viewer.campaignId }).lean<JournalStateDoc>(),
     ])
-    const [stateFields, bodies] = await Promise.all([stateDto(viewer, state), readableBodies(viewer, entries)])
+    const stateFields = await stateDto(viewer, state)
     const term = foldAccents(query.trim())
-    const hits = entries.flatMap((doc, index) => {
-        const content = contentOf(doc, viewer)
-        const body = bodies[index]!
-        // O índice é o da cópia pública: se o termo só estava num rótulo que hoje é secreto, a entrada não pode aparecer.
-        return content && (viewer.owner || searchText({ ...content, body }).includes(term)) ? [{ doc, content, body }] : []
-    })
-    hits.slice(0, limit).forEach(({ doc }) => onEntry?.(doc))
+    hits.slice(0, limit).forEach(({ doc, known }) => onEntry?.(doc, known))
     const stateSource = viewer.owner && stateFields.draft ? stateFields.draft : stateFields
     const stateText = [stateSource.scene, stateSource.location, stateSource.situation, stateSource.pendingDecision].map(withoutJournalLinks).join("\n")
     return {
         query,
         entries: {
-            hasMore: entries.length > limit,
-            items: hits.slice(0, limit).map(({ doc, content, body }) => ({ id: String(doc._id), kind: kindOf(doc, viewer), title: content.title, status: content.status ?? null, excerpt: excerptAround(withoutJournalLinks(body) || content.title, query), ...(viewer.owner && doc.visibility.mode === "master" ? { masterOnly: true } : {}) })),
+            hasMore: hits.length > limit,
+            items: hits.slice(0, limit).map(({ doc, title, excerpt }) => ({ id: String(doc._id), kind: kindOf(doc, viewer), title, status: contentOf(doc, viewer)!.status ?? null, excerpt, ...(viewer.owner && doc.visibility.mode === "master" ? { masterOnly: true } : {}) })),
         },
         notes: {
             hasMore: notes.length > limit,
@@ -62,20 +89,6 @@ export async function searchJournal(viewer: JournalViewer, query: string, limit:
         },
         state: foldAccents(stateText).includes(term) ? { excerpt: excerptAround(stateText, query) } : null,
     }
-}
-
-export async function timeline(viewer: JournalViewer): Promise<JournalTimelineItem[]> {
-    const path = viewer.owner ? "draft.timeline" : "publication.timeline"
-    const docs = await JournalEntries.find({ ...journalVisibilityFilter(viewer), [path]: { $ne: null } })
-        .sort({ [`${path}.order`]: 1, _id: 1 })
-        .limit(300)
-        .lean<JournalEntryDoc[]>()
-    const bodies = await readableBodies(viewer, docs)
-    return docs.flatMap((doc, index) => {
-        const content = contentOf(doc, viewer)
-        if (!content?.timeline) return []
-        return [{ id: String(doc._id), kind: kindOf(doc, viewer), title: content.title, label: content.timeline.label, order: content.timeline.order, excerpt: plainText(withoutJournalLinks(bodies[index]!)).slice(0, 240) }]
-    })
 }
 
 const imageFilter = { status: "ready", mime: { $regex: "^image/" } }
@@ -92,7 +105,7 @@ export async function gallery(viewer: JournalViewer): Promise<JournalGalleryItem
     const docs = await JournalEntries.find({ ...filter, [path]: { $in: [...assets.keys()] } })
         .sort(recentSort(viewer))
         .limit(200)
-        .select({ kind: 1, "publication.kind": 1, [`${root}.title`]: 1, [path]: 1 })
+        .select({ kind: 1, "publication.kind": 1, "draft.aliases": 1, [`${root}.title`]: 1, [path]: 1 })
         .lean<JournalEntryDoc[]>()
     return docs.flatMap((doc) => {
         const content = contentOf(doc, viewer)
@@ -100,8 +113,7 @@ export async function gallery(viewer: JournalViewer): Promise<JournalGalleryItem
         return (content?.images ?? []).flatMap((assetId) => {
             const asset = assets.get(assetId)
             if (!asset) return []
-            const url = withBasePath(`/api/campaigns/${viewer.campaignId}/journal/entries/${entryId}/attachments/${assetId}`)
-            return [{ id: `${entryId}-${assetId}`, entryId, entryKind: kindOf(doc, viewer), entryTitle: content!.title, name: asset.name, url, thumbnailUrl: asset.thumbnail ? `${url}?thumbnail=1` : null }]
+            return [{ id: `${entryId}-${assetId}`, entryId, entryKind: kindOf(doc, viewer), entryTitle: content!.title, name: fileName(viewer, { name: asset.name, mime: "image/" }, secretNames(doc.draft)), url: fileUrl(viewer, entryId, assetId), thumbnailUrl: asset.thumbnail ? fileUrl(viewer, entryId, assetId, true) : null }]
         })
     })
 }
@@ -144,8 +156,8 @@ export async function summary(viewer: JournalViewer): Promise<JournalSummaryDto>
     }
     if (viewer.owner) {
         const players = await MemberModel.find({ campaignId: viewer.campaignId, status: "joined", role: "player" }).sort({ joinedAt: 1 }).select({ userId: 1 }).lean()
-        const labels = await userLabels(players.map((player) => player.userId))
-        dto.members = players.map((player) => ({ memberId: String(player._id), name: labels.get(player.userId)?.name ?? "Jogador" }))
+        const [labels, active] = await Promise.all([userLabels(players.map((player) => player.userId)), authorizedUsers(viewer.campaignId)])
+        dto.members = players.map((player) => ({ memberId: String(player._id), name: labels.get(player.userId)?.name ?? "Jogador", ...(active.includes(player.userId) ? {} : { blocked: true as const }) }))
     }
     return dto
 }

@@ -254,6 +254,32 @@ describe("conduzir", () => {
         expect(within(altar).getByLabelText<HTMLInputElement>("O grupo descobriu").checked).toBe(true)
     })
 
+    it("a pista descoberta vai para o diário já preenchida, sem a verdade dela, e só depois de confirmar", async () => {
+        const entry = "e".repeat(24)
+        const base = http.get.getMockImplementation()!
+        http.get.mockImplementation(async (url: string) => {
+            if (url.endsWith(`/entries/${entry}/knowledge`)) return ok({ revision: 2, readers: null, items: [], known: [], sessions: [{ id: "analise-p1", play: "p1", title: "Descida", startedAt: at }] })
+            if (url.endsWith(`/entries/${entry}`)) return ok({ id: entry, kind: "item", title: "Anel", aliases: [], master: { visibility: { mode: "party", memberIds: [] }, revision: 2, secretAliases: [] } })
+            if (url.endsWith("/journal/summary")) return ok({ campaignId: "c1", canEdit: true, members: [{ memberId: "a".repeat(24), name: "Bia" }] })
+            return base(url)
+        })
+        const clue = block("anel", "Altar", { ...emptyBlock("clue", "O anel do duque"), truth: "O duque está vivo.", reveals: "O anel tem o brasão do duque.", ref: { type: "entry", id: entry } } as PrepContent)
+        play = { ...play, script: { ...script(), entries: [{ id: entry, kind: "item", title: "Anel" }] as unknown as PlayScriptDto["entries"], blocks: [clue] } }
+        http.post.mockResolvedValue(ok({ revision: 2, readers: null, items: [], known: [], sessions: [] }))
+        await openShield()
+        tab("Elenco")
+        expect(screen.queryByRole("button", { name: /Contar no diário/ })).toBeNull()
+        fireEvent.click(await screen.findByLabelText("O grupo descobriu"))
+        fireEvent.click(await screen.findByRole("button", { name: /Contar no diário/ }))
+        const dialog = await screen.findByTestId("knowledge-dialog")
+        expect(within(dialog).getByLabelText<HTMLTextAreaElement>("Informação").value).toBe("O anel tem o brasão do duque.")
+        expect(dialog.innerHTML).not.toContain("está vivo")
+        expect(http.post).not.toHaveBeenCalled()
+        fireEvent.click(within(dialog).getByRole("button", { name: "Revelar" }))
+        await waitFor(() => expect(http.post).toHaveBeenCalledTimes(1))
+        expect(http.post.mock.calls[0]![1]).toMatchObject({ knowledge: { kind: "fact", text: "O anel tem o brasão do duque.", grants: [{ to: "party", session: "analise-p1" }] } })
+    })
+
     it("encerra só a partida e continua mostrando o que ela guardou", async () => {
         play = { ...play, recordings: [{ id: "g1", startedAt: at, endedAt: 0, status: "recording" } as PlayDto["recordings"][number]] }
         await openShield()

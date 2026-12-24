@@ -6,25 +6,29 @@ import { logger } from "@/lib/logger"
 import { CAMPAIGNS_PLAY_PERMISSION } from "../../constants"
 import { JOURNAL_ENTRY_KINDS, JOURNAL_BEING_STATUSES, JOURNAL_LIMITS, JOURNAL_QUEST_STATUSES } from "../../journal/constants"
 import { journalBlockSchema, journalEntryInputSchema, journalHappenedSchema, journalNoteInputSchema, journalQuerySchema, journalStateInputSchema } from "../../journal/schema"
+import { knowledgePreviewSchema, knowledgeRevokeSchema, knowledgeWriteSchema } from "../../journal/knowledge"
 import { missing } from "../access"
-import { viewAs } from "../atlas/view"
 import { changeBlock } from "./blocks"
+import { chronology } from "./chronology"
 import { createEntry, deleteEntry, getEntry, getEntryDraft, listEntries, listVersions, restoreVersion, setHappened, updateEntry } from "./entries"
 import { attachmentFile, portraitFile, subjects } from "./files"
+import { createKnowledge, deleteKnowledge, previewKnowledge, revokeKnowledge, updateKnowledge } from "./knowledge"
+import { entryKnowledge } from "./knowledge-view"
 import { searchMentions } from "./mentions"
 import { presentSchema, revealSchema, withdrawSchema } from "../../journal/reveal"
 import { hideMoments, readMoments } from "./moments"
 import { createNote, deleteNote, listNotes, updateNote } from "./notes"
 import { entryPreview } from "./preview"
-import { gallery, searchJournal, summary, timeline } from "./search"
+import { gallery, searchJournal, summary } from "./search"
 import { presentDocument, readReveal, reveal, withdraw } from "./reveal"
 import { publishState, readState, saveStateDraft } from "./state"
+import { requireOwnView, viewAs } from "./view-as"
 import { loadViewer } from "./visibility"
 
 /**
  * `/api/campaigns/[id]/journal/[[...path]]` (DND-102). Fronteira: `campaigns.play` + vínculo ativo; escritas do mestre
  * exigem a propriedade da campanha (o `*` do Perfix não dá poder de mestre), campanha ativa, `X-Operation` (UUID) e
- * `If-Match` (revisão). Respostas `no-store`.
+ * `If-Match` (revisão). `?as=<vínculo>` lê como aquele jogador (só o mestre, só GET). Respostas `no-store`.
  */
 const reply = (data: unknown, status = 200) => ok(data, { status, headers: { "Cache-Control": "private, no-store" } })
 
@@ -43,19 +47,21 @@ export const journalRoute = withRoute<{ id: string }>(async ({ req, params }) =>
     const [first, second, third, fourth, fifth] = path
     const method = req.method
     const account = await journalAccount()
-    const viewer = await loadViewer(params.id, account.id)
-    const campaignId = viewer.campaignId
     const query = req.nextUrl.searchParams
+    const as = query.get("as")
+    requireOwnView(method, as)
+    const viewer = await viewAs(await loadViewer(params.id, account.id), as)
+    const campaignId = viewer.campaignId
     const kinds = () => (query.get("kind") ?? "").split(",").filter(Boolean).map((kind) => kindSchema.parse(kind))
     const operation = () => z.uuid().parse(req.headers.get("X-Operation"))
     const revision = () => z.coerce.number().int().nonnegative().parse(req.headers.get("If-Match"))
     const body = async () => (await req.json().catch(() => null)) ?? {}
-    const recheck = async () => loadViewer(campaignId, (await journalAccount()).id)
+    const recheck = async () => viewAs(await loadViewer(campaignId, (await journalAccount()).id), as)
     if (path.length > 5) throw missing()
 
     try {
         if (first === "summary" && !second && method === "GET") return reply(await summary(viewer))
-        if (first === "timeline" && !second && method === "GET") return reply(await timeline(viewer))
+        if (first === "chronology" && !second && method === "GET") return reply(await chronology(viewer, query.get("cursor")))
         if (first === "gallery" && !second && method === "GET") return reply(await gallery(viewer))
         if (first === "subjects" && !second && method === "GET") return reply(await subjects(viewer))
         // O `@` do editor (DND-125): vazio traz as mais recentes.
@@ -106,16 +112,33 @@ export const journalRoute = withRoute<{ id: string }>(async ({ req, params }) =>
                 else await presentDocument(viewer, second, presentSchema.parse(await body()).to)
                 return reply(await readReveal(await recheck(), second))
             }
+            // O que se sabe sobre a entrada (DND-142): o registro completo é só do mestre.
+            if (third === "knowledge") {
+                if (!fourth && method === "GET") return reply(await entryKnowledge(viewer, second))
+                if (!fourth && method === "POST") {
+                    const { knowledge, release } = knowledgeWriteSchema.parse(await body())
+                    return reply(await createKnowledge(campaignId, account.id, second, operation(), knowledge, release), 201)
+                }
+                if (fourth === "preview" && !fifth && method === "POST") {
+                    const { knowledge, memberId } = knowledgePreviewSchema.parse(await body())
+                    return reply(await previewKnowledge(viewer, second, knowledge, memberId))
+                }
+                if (!fourth) throw missing()
+                const target = () => ({ entryId: second, id: fourth, revision: revision(), operation: operation() })
+                if (!fifth && method === "PATCH") {
+                    const { knowledge, release } = knowledgeWriteSchema.parse(await body())
+                    return reply(await updateKnowledge(campaignId, account.id, target(), knowledge, release))
+                }
+                if (!fifth && method === "DELETE") return reply(await deleteKnowledge(campaignId, account.id, target()))
+                if (fifth === "revoke" && method === "POST") return reply(await revokeKnowledge(campaignId, account.id, target(), knowledgeRevokeSchema.parse(await body()).from))
+                throw missing()
+            }
             if (third === "moments" && !fourth && method === "GET") return reply(await readMoments(viewer, second))
             if (third === "moments" && fourth === "hide" && !fifth && method === "POST") return reply(await hideMoments(campaignId, account.id, second))
             if (third === "versions" && !fourth && method === "GET") return reply(await listVersions(viewer, second))
             if (third === "versions" && fourth && fifth === "restore" && method === "POST") return reply(await restoreVersion(campaignId, account.id, second, z.coerce.number().int().positive().parse(fourth), revision()))
             if (third === "attachments" && fourth && !fifth && method === "GET") return await attachmentFile(viewer, second, fourth, query.get("thumbnail") === "1", recheck)
-            // `?as=<membro>`: o retrato que essa pessoa recebe, para o "Ver como jogador" do dono.
-            if (third === "portrait" && !fourth && method === "GET") {
-                const as = query.get("as")
-                return await portraitFile(await viewAs(viewer, as), second, async () => viewAs(await recheck(), as))
-            }
+            if (third === "portrait" && !fourth && method === "GET") return await portraitFile(viewer, second, recheck)
         }
         throw missing()
     } catch (error) {

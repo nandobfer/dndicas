@@ -19,6 +19,10 @@ export interface IOpexJournalRefs {
     analyses?: string[]
     /** Blocos revelados que o jogador leu, `<entrada>/<bloco>` (DND-125): ocultar de novo redige a resposta. */
     blocks?: string[]
+    /** O que a pessoa sabia, `<informação>/<hash do conteúdo>` (DND-142): retirar ou corrigir redige a resposta. */
+    knowledge?: string[]
+    /** Épocas que a linha do tempo entregou, `<entrada>/<sessão>/<hash do conteúdo>` (DND-142): ocultá-las redige a resposta. */
+    moments?: string[]
 }
 
 export interface IOpexSession {

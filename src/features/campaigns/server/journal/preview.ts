@@ -70,7 +70,7 @@ async function sheetOf(viewer: JournalViewer, doc: JournalEntryDoc): Promise<Jou
 
 export async function entryPreview(viewer: JournalViewer, entryId: string): Promise<JournalPreviewDto> {
     const doc = await findVisibleEntry(viewer, entryId)
-    const [[entry], seen, sheet] = await Promise.all([entryDtos(viewer, [doc], leadOf), lastSeen(viewer, String(doc._id)), sheetOf(viewer, doc)])
+    const [[entry], seen, sheet] = await Promise.all([entryDtos(viewer, [doc], { shorten: leadOf }), lastSeen(viewer, String(doc._id)), sheetOf(viewer, doc)])
     if (!entry) throw missing()
     const image = [...entry.images, ...entry.attachments].find((file) => file.mime.startsWith("image/"))
     return { entry, imageUrl: entry.portraitUrl ?? image?.thumbnailUrl ?? image?.url ?? null, lastSeen: seen, sheet }

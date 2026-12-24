@@ -65,8 +65,7 @@ export async function readNetwork(viewer: JournalViewer, at: string | null = nul
             aliases: (contentOf(row, viewer)?.aliases ?? []).flatMap((alias) => (alias.secret ? [] : [alias.name])),
             // Numa sessão passada, sem época não se sabe: melhor nada que a situação de hoje.
             status: past ? (stateThen(id)?.status ?? null) : status,
-            // A imagem é pedida com a sessão do mestre: a prévia diz de quem é a cópia.
-            portraitUrl: portraitUrl && as ? `${portraitUrl}?as=${encodeURIComponent(as)}` : portraitUrl,
+            portraitUrl,
             ...(twins ? { master: { revision: row.revision, visibility: { mode: row.visibility.mode, memberIds: [...row.visibility.memberIds] }, twins: twins.get(id) ?? [] } } : {}),
         }
     })

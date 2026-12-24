@@ -9,6 +9,7 @@ import { JournalEntries, type JournalEntryContent, type JournalEntryDoc } from "
 import { Assets } from "../../models/media"
 import { catalogEntities } from "./catalog"
 import { linkTargets, mentionDtos } from "./dto"
+import { knowledgeMatching, knownNames } from "./knowledge-view"
 import { catalogRefs, rewriteCatalogRefs, rewriteJournalLinks, type CatalogRef } from "./markdown"
 import { contentOf, journalVisibilityFilter, kindField, recentSort, type JournalViewer } from "./visibility"
 
@@ -16,14 +17,15 @@ import { contentOf, journalVisibilityFilter, kindField, recentSort, type Journal
 
 /**
  * Entradas para o `@`, por título ou apelido. O mestre encontra também pelos apelidos secretos; o jogador busca só no que
- * ele lê. Sem termo, as mais recentes; `kinds` limita aos tipos que um campo aceita.
+ * ele lê e nas identidades que lhe contaram. Sem termo, as mais recentes; `kinds` limita aos tipos que um campo aceita.
  */
 export async function searchMentions(viewer: JournalViewer, query: string, kinds: readonly JournalEntryKind[] = []): Promise<JournalMentionOption[]> {
     const limit = JOURNAL_LIMITS.mentions
     const root = viewer.owner ? "draft" : "publication"
     const term = nameKey(query)
     const name = { $regex: accentInsensitivePattern(term), $options: "i" }
-    const match = term ? { $and: [{ $or: [{ [`${root}.title`]: name }, { [`${root}.aliases.name`]: name }] }] } : {}
+    const told = term && !viewer.owner ? await knowledgeMatching(viewer, term, "identity") : new Map<string, never>()
+    const match = term ? { $and: [{ $or: [{ [`${root}.title`]: name }, { [`${root}.aliases.name`]: name }, ...(told.size ? [{ _id: { $in: [...told.keys()] } }] : [])] }] } : {}
     const docs = await JournalEntries.find({ ...journalVisibilityFilter(viewer), ...(kinds.length ? { [kindField(viewer)]: { $in: kinds } } : {}), ...match })
         .sort(recentSort(viewer))
         .limit(term ? 60 : limit)
@@ -37,7 +39,7 @@ export async function searchMentions(viewer: JournalViewer, query: string, kinds
         .map((doc) => {
             const content = contentOf(doc, viewer)!
             const title = rank(content.title)
-            const alias = term ? (content.aliases ?? []).map(({ name }) => ({ name, rank: rank(name) })).sort((a, b) => a.rank - b.rank)[0] : undefined
+            const alias = term ? [...(content.aliases ?? []).map(({ name }) => name), ...knownNames(told.get(String(doc._id)))].map((name) => ({ name, rank: rank(name) })).sort((a, b) => a.rank - b.rank)[0] : undefined
             return { doc, rank: Math.min(title, alias?.rank ?? 9), alias: alias && alias.rank < title ? alias.name : null }
         })
         .sort((a, b) => a.rank - b.rank)

@@ -267,6 +267,7 @@ describe("escrita", () => {
         await read(network("links", "POST", { ...body, since: randomUUID() }), 400)
         await read(network("links", "POST", { ...body, type: "inventada" }), 400)
         await read(network("", "GET", undefined, { as: "a00000000000000000000009" }), 404)
+        await read(network(`links?as=${world.a}`, "POST", body), 400)
         await CampaignModel.updateOne({ _id: world.id }, { $set: { status: "archived" } })
         await read(network("links", "POST", body), 409)
         expect(await graph()).toMatchObject({ canEdit: false, nodes: expect.arrayContaining([expect.objectContaining({ title: "Strahd" })]) })

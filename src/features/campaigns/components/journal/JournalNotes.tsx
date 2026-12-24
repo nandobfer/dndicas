@@ -17,6 +17,7 @@ import { JOURNAL_ENTRY_KIND_LABELS, JOURNAL_LIMITS } from "../../journal/constan
 import { journalAnchor } from "../../journal/links"
 import type { JournalNoteDto } from "../../journal/types"
 import { isJournalConflict, toastJournalConflict, useCampaignJournalActions, useCampaignJournalNotes } from "../../hooks/useCampaignJournal"
+import { useViewAs } from "../../hooks/useViewAs"
 import { CampaignJournalTargetLink, useCampaignJournalAnchor } from "./journal-navigation"
 import { JournalMarkdownEditor } from "./editor/JournalMarkdownEditor"
 import { StackedDetails } from "./entity/entity-context"
@@ -25,6 +26,7 @@ import { JournalBody } from "./JournalBody"
 
 /** Minhas notas: pessoais, com a opção de compartilhar com o mestre; o mestre também lê as compartilhadas (só leitura). */
 export function JournalNotes({ campaignId, color, owner }: { campaignId: string; color: string; owner: boolean }) {
+    const viewing = useViewAs() !== null
     const notes = useCampaignJournalNotes(campaignId)
     const actions = useCampaignJournalActions(campaignId)
     const [editing, setEditing] = useState<JournalNoteDto | "new" | null>(null)
@@ -38,10 +40,12 @@ export function JournalNotes({ campaignId, color, owner }: { campaignId: string;
     return (
         <div className="space-y-4">
             <div className="flex flex-wrap items-center justify-between gap-2">
-                <p className="text-xs text-white/60">{owner ? "Suas notas e as que os jogadores compartilharam com você." : "Só você lê suas notas, a menos que escolha compartilhar com o mestre."}</p>
-                <Button size="sm" onClick={() => setEditing("new")} data-testid="journal-new-note">
-                    <Plus aria-hidden /> Nova nota
-                </Button>
+                <p className="text-xs text-white/60">{viewing ? "Só as notas que esta pessoa compartilhou com você." : owner ? "Suas notas e as que os jogadores compartilharam com você." : "Só você lê suas notas, a menos que escolha compartilhar com o mestre."}</p>
+                {!viewing && (
+                    <Button size="sm" onClick={() => setEditing("new")} data-testid="journal-new-note">
+                        <Plus aria-hidden /> Nova nota
+                    </Button>
+                )}
             </div>
             {notes.isLoading || notes.isError || items.length === 0 ? (
                 <JournalListState
@@ -49,7 +53,7 @@ export function JournalNotes({ campaignId, color, owner }: { campaignId: string;
                     error={notes.isError}
                     errorText={notes.isError ? apiErrorMessage(notes.error, "Não foi possível carregar suas notas.") : undefined}
                     empty={items.length === 0}
-                    emptyText="Nenhuma nota ainda: anote pistas, suspeitas e lembretes da campanha."
+                    emptyText={viewing ? "Nenhuma nota compartilhada com você." : "Nenhuma nota ainda: anote pistas, suspeitas e lembretes da campanha."}
                     icon={NotebookPen}
                     onRetry={() => void notes.refetch()}
                 />
@@ -74,7 +78,7 @@ export function JournalNotes({ campaignId, color, owner }: { campaignId: string;
                                             <Link2 className="h-3 w-3" aria-hidden /> {note.entry.title} ({JOURNAL_ENTRY_KIND_LABELS[note.entry.kind]})
                                         </CampaignJournalTargetLink>
                                     )}
-                                    {!note.shared && (
+                                    {!note.shared && !viewing && (
                                         <footer className="flex gap-1 border-t border-white/10 pt-2">
                                             <Button size="sm" variant="ghost" onClick={() => setEditing(note)}>
                                                 <Pencil aria-hidden /> Editar

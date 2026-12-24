@@ -78,7 +78,7 @@ describe("sigilo", () => {
         expect(publish.mock.calls).toEqual([[[`private-campaigns-u-${U.gm}`], "campaigns.plan.changed", { campaignId: world.id }]])
         expect(JSON.stringify(audit.mock.calls)).not.toMatch(/Traição|jantar/)
         expect(audit.mock.calls[0]![0]).toMatchObject({ entidade: "PlanoCampanha", depois: { actions: { add: 1 }, revision: 1 } })
-        for (const path of ["entries", `entries/${npc.id}`, "search?q=castelo", "timeline", "state"]) {
+        for (const path of ["entries", `entries/${npc.id}`, "search?q=castelo", "chronology", "state"]) {
             const response = await journal(path, "GET", undefined, { as: U.A })
             expect(await response.text(), path).not.toMatch(/Traição|jantar/)
         }

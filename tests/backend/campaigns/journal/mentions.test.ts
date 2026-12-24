@@ -31,7 +31,7 @@ const image = async (name: string) => {
     const asset = { campaignId: world.id, name, mime: "image/png", size: 1, status: "ready", key: `k/${op()}`, revision: 1, createdBy: U.gm, operation: op(), hash: op() }
     return String((await Assets.collection.insertOne(asset)).insertedId)
 }
-const PLAYER_READS = ["summary", "entries", "timeline", "gallery", "search?q=duque", "search?q=cofre", "mentions?q=", "mentions?q=duque"]
+const PLAYER_READS = ["summary", "entries", "chronology", "gallery", "search?q=duque", "search?q=cofre", "mentions?q=", "mentions?q=duque"]
 const everything = async (id: string, as = U.A) => (await Promise.all([...PLAYER_READS, `entries/${id}`, `entries/${id}/preview`].map(async (path) => (await journal(path, "GET", undefined, { as })).text()))).join("\n").replace(/"query":"[^"]*"/g, "")
 
 describe("blocos privados e reveláveis", () => {
@@ -297,7 +297,7 @@ describe("menções", () => {
         const second = await published({ kind: "chapter", title: "Capítulo 2", body: `Falaram com ${at("npc", late.id, "Azalin")}.`, timeline: { order: 2, label: "" } })
         await editEntry(late.id, late.revision, { title: "Velho", visibility: party, aliases: [{ name: "Azalin", secret: true }] })
         expect((await seen(second.id)).body).toContain("Velho")
-        for (const path of ["entries?kind=chapter", "timeline", "search?q=falaram"]) expect(await (await journal(path, "GET", undefined, { as: U.A })).text()).not.toContain("Azalin")
+        for (const path of ["entries?kind=chapter", "chronology", "search?q=falaram"]) expect(await (await journal(path, "GET", undefined, { as: U.A })).text()).not.toContain("Azalin")
         expect((await read(journal("search?q=azalin", "GET", undefined, { as: U.A }))).entries.items.map((item: { id: string }) => item.id)).not.toContain(second.id)
     })
 
