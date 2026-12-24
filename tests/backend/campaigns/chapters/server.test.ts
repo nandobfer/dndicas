@@ -25,7 +25,7 @@ import { add, all, connect, P, plan, update } from "../plan/build"
 import { addMaterial, part } from "../structure/mocks"
 import { addEntry, caller, read, setupWorld, world, type Handler } from "../world/fixture"
 import { audit, publish, state, U } from "../world/mocks"
-import { ai, block, calls, promptsOf, resetChapters, story } from "./mocks"
+import { ai, block, calls, isOf, promptsOf, resetChapters, story } from "./mocks"
 
 vi.mock("@/lib/db", async () => (await import("../world/mocks")).db)
 vi.mock("@/core/database/db", async () => (await import("../world/mocks")).coreDb)
@@ -289,6 +289,24 @@ describe("aplicar", () => {
         const logs = JSON.stringify([await AuditLog.find({}).lean(), audit.mock.calls.filter(([row]) => row.entidade === "PreparacaoCapitulo")])
         expect(logs).toContain("aplicar")
         expect(logs).not.toMatch(/Carta queimada|guardião|cripta/i)
+    })
+
+    it("elenco cheio de quem já existe: a proposta inteira entra, sem o mestre recusar nada", async () => {
+        const names = Array.from({ length: 30 }, (_, i) => `Aldeão ${String(i + 1).padStart(2, "0")}`)
+        const people = []
+        for (const title of names) people.push(await addEntry({ title, body: "Mora na vila." }))
+        await seed(update("A cripta", { involved: people.map((entry) => entry.id) }))
+        ai.answers.situations = (prompt) => ({
+            ...(story.situations!(prompt) as object),
+            situations: Array.from({ length: 10 }, (_, i) => ({ is: null, title: `Situação ${i + 1}`, text: [part("Algo acontece.", [], true)], ways: [], after: [] })),
+            cast: names.map((name) => ({ is: isOf(prompt, name), kind: "npc", name, aliases: [], role: "Testemunha", facts: [] })),
+        })
+        const dto = await run()
+        const blocks = dto.parts.filter((row) => row.kind === "block")
+        expect(blocks.filter((row) => row.section === "role")).toHaveLength(30)
+        expect(blocks.length).toBeGreaterThan(40)
+        await apply()
+        expect(planTree(await content()).byId.get(CRYPT)!.brief).toHaveLength(blocks.length)
     })
 
     it("lista diferente da vista, plano mudado ou proposta velha: nada é gravado", async () => {
