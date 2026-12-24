@@ -73,8 +73,11 @@ mão ou pede à IA; nada é gerado ao abrir a janela.
 - **O tamanho vem na mesma chamada (DND-156).** A IA recebe só a escala, nunca as colunas e linhas do formulário, e devolve `columns` e `rows`. Cada eixo
   é um inteiro de 2 a 120; um tamanho ausente ou inválido não é ajustado nem lido do texto: a descrição paga fica, `suggestion.size` é `null` e a
   tela pede para conferir as medidas.
-- **O tamanho ajustado pelo mestre também não é trocado.** É manual o que difere da última sugestão ou, sem ela, do formulário em branco (40 × 30)
-  (`isManualSize`). Nesse caso, ou se a escala mudou durante a geração, a sugestão aparece com **Usar tamanho sugerido**. O tamanho só é preenchido junto com a descrição.
+- **O tamanho ajustado pelo mestre também não é trocado.** `sizedBy` guarda quem definiu as colunas e linhas do pedido: `ai` quando
+  a resposta as preencheu, `master` quando um salvamento as mudou, inclusive ao aceitar uma sugestão. De `master` não volta, mesmo que uma sugestão
+  coincida com elas. Sem o campo, só o 40 × 30 do formulário em branco é livre. O tamanho só é preenchido junto com a descrição.
+- **A sugestão de tamanho guarda a escala que a IA recebeu** (`distance` e `unit`), e as medidas mostradas são as dela. Se a escala do pedido mudou,
+  nada é preenchido, e o botão passa a ser **Usar tamanho e escala sugeridos**: os eixos nunca são aplicados sozinhos em outra escala.
 - Reabrir usa o que está salvo, sem outra chamada. Se a cena mudou depois da sugestão, a tela avisa.
 - **A chamada paga não é repetida sozinha.** `operations` guarda toda geração aceita na cena: repetir um `X-Operation`, mesmo antigo, não paga de novo. A posse dura 1 minuto e é renovada enquanto o
   processo vive; vencida, a leitura ou a rotina `campaign-scene-prep-recovery` a transforma em falha, e o mestre decide.

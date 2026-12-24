@@ -5,7 +5,7 @@ import { ENVIRONMENT_LABELS } from "../../battlemaps/environment"
 import type { StageAvailability } from "../../battlemaps/schema"
 import { unavailableMessage } from "../../battlemaps/flow"
 import type { PlaceDescriptionState } from "../../hooks/usePlaceDescription"
-import { isManual, isManualSize, sameSize, type PlaceRequest, type PlaceSize } from "../../scene-prep/description"
+import { isManual, sameScale, sameSize, type PlaceScale, type PlaceSize } from "../../scene-prep/description"
 import { confirmations } from "./battlemap-confirmations"
 import type { Ask, Confirmed } from "./BattlemapConfirm"
 
@@ -49,7 +49,7 @@ export function PlaceDescription({ place, plan, ask }: { place: PlaceDescription
             ) : (
                 canEdit && (
                     <div className="flex flex-wrap items-center gap-3">
-                        <Button variant="outline" disabled={!plan?.available || problem?.type === "conflict"} onClick={() => ask(confirmations.describe(manual, isManualSize(request, suggestion)), confirmed(() => place.generate(request)))}>
+                        <Button variant="outline" disabled={!plan?.available || problem?.type === "conflict"} onClick={() => ask(confirmations.describe(manual, dto.manualSize || !sameSize(request, dto.request)), confirmed(() => place.generate(request)))}>
                             <Sparkles aria-hidden /> {suggestion ? "Gerar outra descrição" : "Gerar descrição com IA"}
                         </Button>
                         <p className="min-w-0 flex-1 text-xs text-muted-foreground">
@@ -101,7 +101,7 @@ export function PlaceDescription({ place, plan, ask }: { place: PlaceDescription
 }
 
 const measure = (value: number) => value.toLocaleString("pt-BR", { maximumFractionDigits: 2 })
-const sizeText = ({ columns, rows }: PlaceSize, { distance, unit }: Pick<PlaceRequest, "distance" | "unit">) => `${columns} × ${rows} (${measure(columns * distance)} × ${measure(rows * distance)} ${unit})`
+const sizeText = ({ columns, rows }: PlaceSize, { distance, unit }: PlaceScale) => `${columns} × ${rows} (${measure(columns * distance)} × ${measure(rows * distance)} ${unit})`
 
 /** O tamanho que a IA sugeriu junto com a descrição (DND-156). O que o mestre ajustou só muda quando ele pede. */
 export function PlaceSizeSuggestion({ place }: { place: PlaceDescriptionState }) {
@@ -109,12 +109,17 @@ export function PlaceSizeSuggestion({ place }: { place: PlaceDescriptionState })
     if (!dto?.suggestion || !request || dto.generating) return null
     const { size } = dto.suggestion
     if (!size) return dto.canEdit ? <Notice>Esta descrição veio sem um tamanho sugerido. Confira as colunas e linhas antes de pedir a planta.</Notice> : null
+    // Os mesmos eixos em outra escala são outro lugar: a medida mostrada é a da sugestão, e aplicá-la leva a escala junto.
+    const scaled = sameScale(size, request)
     return (
         <div className="flex flex-wrap items-center gap-3 text-sm">
-            <p className="text-muted-foreground">Tamanho sugerido: {sizeText(size, request)}</p>
-            {dto.canEdit && !sameSize(size, request) && (
+            <p className="text-muted-foreground">
+                Tamanho sugerido: {sizeText(size, size)}
+                {!scaled && `, com células de ${measure(size.distance)} ${size.unit}. A escala do pedido agora é outra.`}
+            </p>
+            {dto.canEdit && !(scaled && sameSize(size, request)) && (
                 <Button size="sm" variant="outline" disabled={problem?.type === "conflict"} onClick={() => place.update({ ...request, ...size })}>
-                    Usar tamanho sugerido
+                    {scaled ? "Usar tamanho sugerido" : "Usar tamanho e escala sugeridos"}
                 </Button>
             )}
         </div>

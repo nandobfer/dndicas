@@ -14,6 +14,8 @@ export type SceneDescriptionDoc = {
     request: PlaceRequest
     /** `source`: marca do texto da cena usado, para avisar que ela mudou. */
     suggestion: (Omit<PlaceSuggestion, "size"> & { /** Ausente nas anteriores ao DND-156. */ size?: PlaceSuggestion["size"]; source: string; createdAt: number }) | null
+    /** Quem definiu as colunas e linhas do pedido. Ausente: ninguém desde o DND-156, e só o tamanho do formulário em branco é livre. */
+    sizedBy?: "ai" | "master"
     /** Revisão que a IA substituiu ao preencher o pedido: quem ainda digitava sobre ela não perde o que escreveu. */
     filled?: number
     job: {
@@ -21,9 +23,6 @@ export type SceneDescriptionDoc = {
         /** O pedido de quando a geração começou: se mudar, o resultado vira só sugestão. */
         description: string
         environment: PlaceRequest["environment"]
-        /** Escala usada para escolher o tamanho: com outra, ele não é preenchido. Ausente nas gerações anteriores ao DND-156. */
-        distance?: number
-        unit?: PlaceRequest["unit"]
         /** Marcado antes de enviar. A chamada nunca é repetida sozinha. */
         sent?: boolean
         until: number

@@ -32,7 +32,7 @@ vi.mock("@/components/ui/glass-window", () => ({
 }))
 
 const path = "/campaigns/c/scene-prep/estrada/description"
-const suggestion = { description: "Estrada de terra que sobe a colina.", environment: "outdoor" as const, outside: ["porão da cervejaria"], size: { columns: 60, rows: 20 } }
+const suggestion = { description: "Estrada de terra que sobe a colina.", environment: "outdoor" as const, outside: ["porão da cervejaria"], size: { columns: 60, rows: 20, distance: 1.5, unit: "m" as const } }
 const blank: PlaceRequest = { name: "A estrada até a cervejaria", description: "", style: "", environment: "indoor", columns: 40, rows: 30, distance: 1.5, unit: "m" }
 /** Servidor simulado: guarda o pedido, confere a revisão e preenche a descrição quando o teste termina a geração. */
 let server: { dto: PlaceDescriptionDto; fail?: Error }
@@ -48,7 +48,7 @@ beforeEach(() => {
     sessionStorage.clear()
     m.capacity = { plan: { available: true }, image: { available: true }, vision: { available: true }, configurable: true }
     m.request.mockImplementation((_setup: unknown, o: RunOptions) => o.onSuccess?.({} as never))
-    server = { dto: { sceneId: "estrada", revision: 0, canEdit: true, source: { title: "A estrada até a cervejaria", summary: "O grupo sobe a colina." }, request: blank, suggestion: null, changed: false, generating: false, generation: null, failure: null } }
+    server = { dto: { sceneId: "estrada", revision: 0, canEdit: true, source: { title: "A estrada até a cervejaria", summary: "O grupo sobe a colina." }, request: blank, suggestion: null, manualSize: false, changed: false, generating: false, generation: null, failure: null } }
     http.get.mockImplementation(async () => ok(server.dto))
     http.post.mockImplementation(async (url: string, body: PlaceRequest, { headers }: { headers: Record<string, number> }) => {
         if (server.fail) throw server.fail
@@ -157,7 +157,7 @@ describe("descrição vinda da cena", () => {
         await waitFor(() => expect(server.dto.request).toMatchObject({ description: suggestion.description, environment: "outdoor" }))
     })
     it("a sugestão de tamanho não troca o que o mestre ajustou, até ele pedir", async () => {
-        set({ revision: 3, request: { ...blank, description: suggestion.description, environment: "outdoor", columns: 14, rows: 24 }, suggestion })
+        set({ revision: 3, request: { ...blank, description: suggestion.description, environment: "outdoor", columns: 14, rows: 24 }, suggestion, manualSize: true })
         await open()
         expect(screen.getByText("Tamanho sugerido: 60 × 20 (90 × 30 m)")).toBeTruthy()
         expect(screen.getByLabelText("Colunas")).toHaveValue(14)
@@ -169,6 +169,24 @@ describe("descrição vinda da cena", () => {
         expect(screen.getByLabelText("Linhas")).toHaveValue(20)
         expect(screen.queryByRole("button", { name: "Usar tamanho sugerido" })).toBeNull()
         await waitFor(() => expect(server.dto.request).toMatchObject({ columns: 60, rows: 20 }))
+    })
+    it("grade do mestre igual à sugestão continua avisada como dele", async () => {
+        set({ revision: 3, request: { ...blank, description: suggestion.description, columns: 60, rows: 20 }, suggestion, manualSize: true })
+        await open()
+        click("Gerar outra descrição")
+        expect(screen.getByRole("alertdialog").textContent).toContain("colunas e linhas que você ajustou ficam")
+    })
+    it("com outra escala, mostra a medida da sugestão e só a aplica junto da escala dela", async () => {
+        set({ revision: 3, request: { ...blank, description: suggestion.description, columns: 60, rows: 20, distance: 3 }, suggestion })
+        await open()
+        const note = screen.getByText(/Tamanho sugerido/)
+        expect(note.textContent).toContain("60 × 20 (90 × 30 m), com células de 1,5 m")
+        expect(note.textContent).not.toContain("180")
+        expect(screen.queryByRole("button", { name: "Usar tamanho sugerido" })).toBeNull()
+        expect(server.dto.request.distance).toBe(3)
+        click("Usar tamanho e escala sugeridos")
+        await waitFor(() => expect(server.dto.request).toMatchObject({ columns: 60, rows: 20, distance: 1.5, unit: "m" }))
+        expect(screen.queryByRole("button", { name: /sugeridos?$/ })).toBeNull()
     })
     it("sem tamanho na sugestão, avisa para conferir as medidas", async () => {
         set({ revision: 3, request: { ...blank, description: suggestion.description }, suggestion: { ...suggestion, size: null } })

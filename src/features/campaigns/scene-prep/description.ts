@@ -20,15 +20,18 @@ export const placeRequest = z.strictObject({
 })
 export type PlaceRequest = z.infer<typeof placeRequest>
 
-const placeSize = setup.pick({ columns: true, rows: true })
-export type PlaceSize = z.infer<typeof placeSize>
+export type PlaceSize = Pick<PlaceRequest, "columns" | "rows">
+export type PlaceScale = Pick<PlaceRequest, "distance" | "unit">
+/** Colunas e linhas só dizem um tamanho junto da escala em que foram pensadas. */
+export const suggestedSize = setup.pick({ columns: true, rows: true, distance: true, unit: true })
+export type SuggestedSize = z.infer<typeof suggestedSize>
 export interface PlaceSuggestion {
     description: string
     environment: Environment
     /** Citado na cena, mas fora deste lugar: o mestre confere se faz sentido. */
     outside: string[]
     /** `null`: a resposta veio sem um tamanho válido, ou é anterior ao DND-156. */
-    size: PlaceSize | null
+    size: SuggestedSize | null
 }
 
 export const DESCRIPTION_FAILURES = {
@@ -52,6 +55,8 @@ export interface PlaceDescriptionDto {
     source: { title: string; summary: string }
     request: PlaceRequest
     suggestion: PlaceSuggestion | null
+    /** As colunas e linhas salvas são do mestre: a IA nunca as troca sozinha. */
+    manualSize: boolean
     /** A cena mudou depois da última descrição gerada. */
     changed: boolean
     generating: boolean
@@ -63,11 +68,10 @@ export interface PlaceDescriptionDto {
 /** O texto atual foi escrito ou mudado pelo mestre? */
 export const isManual = (description: string, suggestion: PlaceSuggestion | null) => !!description.trim() && description.trim() !== suggestion?.description
 
-/** Sem sugestão de tamanho, o ponto de partida é o do formulário. */
-export const sizeBase = (suggestion: Partial<Pick<PlaceSuggestion, "size">> | null): PlaceSize => suggestion?.size ?? { columns: BLANK_SETUP.columns, rows: BLANK_SETUP.rows }
+/** O tamanho do formulário em branco, que ninguém escolheu. */
+export const BLANK_SIZE: PlaceSize = { columns: BLANK_SETUP.columns, rows: BLANK_SETUP.rows }
 export const sameSize = (a: PlaceSize, b: PlaceSize) => a.columns === b.columns && a.rows === b.rows
-/** As colunas e linhas atuais foram ajustadas pelo mestre? A IA nunca as troca sozinha. */
-export const isManualSize = (request: PlaceSize, suggestion: PlaceSuggestion | null) => !sameSize(request, sizeBase(suggestion))
+export const sameScale = (a: PlaceScale, b: PlaceScale) => a.distance === b.distance && a.unit === b.unit
 export const orientationOf = ({ columns, rows }: PlaceSize) => (columns === rows ? "square" : columns > rows ? "horizontal" : "vertical")
 
 /** Tira links, marcação e identificadores, mantendo os parágrafos. */
@@ -85,11 +89,11 @@ export const plainText = (text: string) =>
         .trim()
 
 const answer = z.object({ environment, description: z.string(), outside: z.array(z.unknown()).catch([]).default([]), columns: z.unknown().optional(), rows: z.unknown().optional() })
-/** `null` quando a resposta não serve. Um tamanho inválido não a descarta, porque ela já foi paga, e nunca é ajustado aqui. */
-export function readSuggestion(json: unknown): PlaceSuggestion | null {
+/** `null` quando a resposta não serve. Um tamanho inválido não a descarta, porque ela já foi paga, e nunca é ajustado aqui. `scale`: a que a IA recebeu. */
+export function readSuggestion(json: unknown, scale: PlaceScale): PlaceSuggestion | null {
     const read = answer.safeParse(json).data
     const description = read ? plainText(read.description).slice(0, DESCRIPTION_LIMITS.text).trim() : ""
     if (!read || !description) return null
     const outside = read.outside.flatMap((row) => (typeof row === "string" ? (plainText(row).replace(/\s+/g, " ").slice(0, DESCRIPTION_LIMITS.outsideText).trim() || []) : []))
-    return { environment: read.environment, description, outside: [...new Set(outside)].slice(0, DESCRIPTION_LIMITS.outside), size: placeSize.safeParse({ columns: read.columns, rows: read.rows }).data ?? null }
+    return { environment: read.environment, description, outside: [...new Set(outside)].slice(0, DESCRIPTION_LIMITS.outside), size: suggestedSize.safeParse({ columns: read.columns, rows: read.rows, ...scale }).data ?? null }
 }

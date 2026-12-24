@@ -212,6 +212,36 @@ describe("gerar", () => {
         answers({ ...good, columns: 9, rows: 20 })
         expect(await generated()).toMatchObject({ request: { columns: 14, rows: 24 }, suggestion: { size: { columns: 9, rows: 20 } } })
     })
+    it("a grade do mestre continua dele mesmo quando uma sugestão coincide com ela", async () => {
+        answers({ ...good, columns: 10, rows: 24 })
+        expect(await generated()).toMatchObject({ manualSize: false, request: { columns: 10, rows: 24 } })
+        await save({ columns: 14 }, await load())
+        for (const [columns, rows] of [[14, 24], [9, 20]]) {
+            answers({ ...good, columns, rows })
+            expect(await generated()).toMatchObject({ manualSize: true, request: { columns: 14, rows: 24 }, suggestion: { size: { columns, rows } } })
+        }
+    })
+    it.each([
+        ["ao tamanho que a IA tinha preenchido", 60, 20],
+        ["ao do formulário em branco", 40, 30],
+    ])("voltar à mão %s também é uma escolha do mestre", async (_, columns, rows) => {
+        await generated()
+        await save({ columns: 50 }, await load())
+        await save({ columns, rows }, await load())
+        answers({ ...good, columns: 9, rows: 20 })
+        expect((await generated()).request).toMatchObject({ columns, rows })
+    })
+    it("mudar o texto ou o nome não torna a grade manual", async () => {
+        await generated()
+        await save({ name: "Subida", description: "Meu texto." }, await load())
+        answers({ ...good, columns: 9, rows: 20 })
+        expect(await generated()).toMatchObject({ manualSize: false, request: { columns: 9, rows: 20 } })
+    })
+    it("grade diferente da padrão em documento anterior, sem origem, é tratada como do mestre", async () => {
+        await generated()
+        await sceneDescriptions().updateOne({ _id: ROAD }, { $unset: { sizedBy: 1, "suggestion.size": 1 }, $set: { "request.columns": 16 } })
+        expect(await generated()).toMatchObject({ manualSize: true, request: { columns: 16, rows: 20 } })
+    })
     it("não preenche o tamanho se a escala mudou durante a geração", async () => {
         const gate = hold()
         await generate(await load())
@@ -219,7 +249,13 @@ describe("gerar", () => {
         await save({ distance: 3 }, await load())
         gate.free.resolve()
         await settleDescriptions()
-        expect(await load()).toMatchObject({ request: { distance: 3, columns: 40, rows: 30, description: good.description }, suggestion: { size: { columns: 60, rows: 20 } } })
+        expect(await load()).toMatchObject({ request: { distance: 3, columns: 40, rows: 30, description: good.description }, suggestion: { size: { columns: 60, rows: 20, distance: 1.5, unit: "m" } } })
+    })
+    it("com a distância incompleta, a sugestão guarda a escala que a IA de fato recebeu", async () => {
+        await save({ distance: 0 }, await load())
+        const dto = await generated()
+        expect(promptOf().prompt).toContain("1.5 m")
+        expect(dto).toMatchObject({ request: { distance: 0, columns: 40, rows: 30 }, suggestion: { size: { columns: 60, rows: 20, distance: 1.5, unit: "m" } } })
     })
     it.each([
         ["abaixo do mínimo", { columns: 1, rows: 20 }],
@@ -237,7 +273,7 @@ describe("gerar", () => {
     })
     it("sugestão anterior, sem tamanho, continua legível e pode ser refeita", async () => {
         await generated()
-        await sceneDescriptions().updateOne({ _id: ROAD }, { $unset: { "suggestion.size": 1 }, $set: { "request.columns": 40, "request.rows": 30 } })
+        await sceneDescriptions().updateOne({ _id: ROAD }, { $unset: { "suggestion.size": 1, sizedBy: 1 }, $set: { "request.columns": 40, "request.rows": 30 } })
         expect(await load()).toMatchObject({ suggestion: { description: good.description, size: null } })
         expect((await generated()).request).toMatchObject({ columns: 60, rows: 20 })
     })
