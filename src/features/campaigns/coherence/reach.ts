@@ -55,13 +55,13 @@ const OBJECT = "(?:espada|adaga|faca|punhal|machado|martelo|arco|flecha|lanca|es
 const LOOKS = `(?:${TRAIT}|${TRAIT_A}|(?!zz|${VERB}|${MOVES}\\b|[a-z]+[ae]m\\b)[a-z]+)`
 /** Antes do nome: "a bela tapeçaria", "o antigo estandarte". */
 const BEFORE = "(?:(?:bel|velh|antig|nov|lind|rar|fals|misterios|precios|sagrad|maldit|unic|ultim|primeir)[oa]|grande|enorme)"
-/** "o espelho limpa": depois de um "o", a palavra em "a" não concorda com ele, e é ação. */
-const HIS = `(?<!\\b(?:o|ao|um|d?[oe]ste|d?esse|d?aquele|do|no|pelo|seu|outro)\\s+(?:${BEFORE}\\s+)?[a-z]+\\s+)`
+/** "o espelho limpa", "o espelho do mago limpa": a palavra em "a" não concorda com um objeto masculino, e é ação. O que não varia ("laranja") está em `TRAIT`. */
+const HIS = `(?<!\\b(?:o|ao|um|este|esse|aquele|no|pelo|seu|outro)\\s+(?:${BEFORE}\\s+)?[a-z]+\\s+(?:do\\s+[a-z]+\\s+)?(?:[a-z]+\\s+)?)`
 /**
  * O objeto citado numa lista, com o que o descreve. A ação dele fica: "a estátua limpa cinzas", "o espelho limpa". Sai uma vez só, em `signed`: dentro de
  * cada padrão, os adjetivos o deixariam lento de montar.
  */
-const DESCRIBED = new RegExp(`\\b(?:${BEFORE}\\s+)?(${OBJECT}|${THING})(?:\\s+(?!${EITHER_ACTS})(?:${TRAIT}|${HIS}${TRAIT_A}))?(\\s+d[aeo]s?\\s+(?!repente\\b)[a-z]+)?(?:(?:\\s+muito)?\\s+(?:${HIS}|(?!${TRAIT_A}))${LOOKS})?(?=\\s+(?:e|ou|mas)\\s|\\s*,)`, "g")
+const DESCRIBED = new RegExp(`\\b(?:${BEFORE}\\s+)?(${OBJECT}|${THING})(?:\\s+(?!${EITHER_ACTS})(?:${TRAIT}|${HIS}${TRAIT_A}))?(\\s+d[aeo]s?\\s+(?!repente\\b)[a-z]+)?(?:(?:\\s+muito)?\\s+(?:${TRAIT}|(?:${HIS}|(?!${TRAIT_A}))${LOOKS}))?(?=\\s+(?:e|ou|mas)\\s|\\s*,)`, "g")
 /** "para Ana e Tobias e conta": uma palavra só, sem verbo próprio. */
 const ITEM = `(?:[ao]s?\\s+|uma?\\s+)?(?:[a-z]+(?=\\s+(?:e|ou|mas)\\s)|(?:${OBJECT}|${THING})(?:\\s+d[aeo]s?\\s+[a-z]+)?(?:\\s+zz[a-z]+)?(?=\\s+(?:e|ou|mas)\\s|\\s*,))`
 const signed = (row: string) =>

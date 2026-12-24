@@ -36,7 +36,8 @@ do diário, das entregas, do tempo ou do atlas é corrigido no editor de cada um
   cita outra pessoa a quem "ele" possa se referir (`rival`): o gênero vem do artigo ("o druida"), nunca da última letra, e sem artigo a pessoa conta.
   Coisa citada junto não é outra pessoa ("protege o relicário e a espada antiga", `OBJECT`), e a palavra seguinte só a descreve se for
   reconhecida como adjetivo (`TRAIT`, `TRAIT_A`, em `traits.ts`): em "a estátua desperta" ou "a acólita reza", ela é ação e o sujeito mudou.
-  Palavra que serve para os dois (`EITHER_ACTS`) é ação quando traz complemento ("a estátua limpa cinzas") ou não concorda ("o espelho limpa"). Se outra frase diz que a
+  Palavra que serve para os dois (`EITHER_ACTS`) é ação quando traz complemento ("a estátua limpa cinzas") ou não concorda ("o espelho limpa"). Cores e
+  palavras que não variam ("o livro laranja", "o cálice asteca") ficam em `TRAIT` e descrevem também depois de "o". Se outra frase diz que a
   própria pessoa conta, a forma fica fechada. Na dúvida também: o mestre ignora com o motivo, ou a IA lê o trecho. Explicar uma forma não conserta outra.
 - A viagem é medida entre cenas que podem acontecer no mesmo caminho (`areExclusive`), a partir da última em comum.
 - `byHand`: os Ajustes não têm como resolver (falta uma forma de descobrir, uma exigência do plano, um caminho para a missão). A tela abre o lugar da correção
