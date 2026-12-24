@@ -79,42 +79,55 @@ export function cleanBarriers(doc: WithId<BarrierRow>, ctx: CleanContext, { play
 
 /** Uma mudança de um token na mesa. O nome dos campos fica guardado mesmo depois que o histórico reversível é apagado. */
 export interface TokenStep {
-    /** Id do registro: quando ele nasceu. Ordena mudanças de andares diferentes. */
-    at: string
     sceneId: string
-    /** Contador da mesa nesta cena quando o token mudou: só cresce, e só vale dentro dela. */
+    /** Contador da mesa nesta cena quando o token mudou: só cresce, e só vale dentro dela. `Infinity`: a volta de uma troca antiga, que não o guardou. */
     sequence: number
     fields: ReadonlySet<string>
     /** O token nasceu nesta mudança. */
     born?: boolean
-    /** Trocou de andar: a preparação pendente dele passou a ter o lugar da chegada. */
-    crossed?: boolean
+    /** Trocou de andar, para esta cena: a preparação pendente dele passou a ter o lugar da chegada. */
+    to?: string
     /** Como ele estava. Ausente: o histórico não guarda mais. */
     before?: Token | null
 }
 export interface TokenPast {
-    /** Da mais antiga à mais nova. */
+    /** Em qualquer ordem: quem ordena é `stepsInOrder`. */
     steps: readonly TokenStep[]
-    /** Mudanças da primeira cena, de antes da T19, que não dizem mais de quem foram. */
-    blanks: readonly Pick<TokenStep, "sequence">[]
+    /** Mudanças de antes da T19 que não dizem mais de quem foram. */
+    blanks: readonly Pick<TokenStep, "sceneId" | "sequence">[]
 }
-export const NO_PAST: TokenPast = { steps: [], blanks: [] }
 
 /**
- * As mudanças de um token na ordem em que ele mudou. O registro de uma troca de andar nasce com o pedido, mas o token só sai do lugar quando o
- * mestre aprova: numa mesma cena, quem ordena é o contador da mesa, e a troca nunca vem antes do que ela já encontrou feito.
+ * As mudanças de um token na ordem em que aconteceram, e a cena em que ele começou. Um token está num andar por vez: percorre-se cada cena
+ * pelo contador dela até a troca que o leva à próxima. Nem o id nem a hora dos registros servem: o de uma troca nasce com o pedido, e
+ * processos diferentes não os geram em ordem. `sceneId`: onde ele está agora. `null`: falta alguma troca no histórico.
  */
-export function stepsInOrder(steps: readonly TokenStep[]): TokenStep[] {
-    const last = new Map<string, string>()
-    return [...steps]
-        .sort((a, b) => a.sequence - b.sequence)
-        .map((step) => {
-            const before = last.get(step.sceneId)
-            const at = before && before > step.at ? before : step.at
-            last.set(step.sceneId, at)
-            return { ...step, at }
-        })
-        .sort((a, b) => (a.at < b.at ? -1 : a.at > b.at ? 1 : a.sequence - b.sequence))
+export function stepsInOrder(steps: readonly TokenStep[], sceneId: string): { home: string; steps: TokenStep[] } | null {
+    // Toda cena é deixada tantas vezes quanto recebe o token, menos a primeira, deixada uma vez a mais, e a de agora.
+    const left = new Map([[sceneId, 1]])
+    for (const { sceneId: from, to } of steps) {
+        if (!to) continue
+        left.set(from, (left.get(from) ?? 0) + 1)
+        left.set(to, (left.get(to) ?? 0) - 1)
+    }
+    const [[home, times], ...others] = [...left].filter(([, count]) => count !== 0) as [[string, number], ...[string, number][]]
+    if (others.length || times !== 1) return null
+
+    const at = (scene: string) => steps.filter((step) => step.sceneId === scene).sort((a, b) => a.sequence - b.sequence)
+    const waiting = new Map([...new Set(steps.map((step) => step.sceneId))].map((scene) => [scene, at(scene)]))
+    const walked: TokenStep[] = []
+    let here = home
+    for (let step = waiting.get(here)?.shift(); step; step = waiting.get(here)?.shift()) {
+        walked.push(step)
+        here = step.to ?? here
+    }
+    if (walked.length === steps.length && steps.every((step) => step.sequence < Infinity)) return { home, steps: walked }
+
+    // Sem saber quando foi uma volta, só é certo o que veio até ele deixar a primeira cena. Do resto, não se diz como estava antes.
+    const own = at(home)
+    const sure = own.slice(0, own.findIndex((step) => step.to) + 1 || own.length)
+    if (!sure.length) return null
+    return { home, steps: [...sure, ...steps.filter((step) => !sure.includes(step)).map(({ before: _before, ...step }) => step)] }
 }
 
 /**
@@ -123,16 +136,19 @@ export function stepsInOrder(steps: readonly TokenStep[]): TokenStep[] {
  * mestre mudou depois na preparação continua. `lost`: o lugar de antes não existe mais, então o token fica de fora e o mestre é avisado.
  * `null`: nasceu na mesa ou já tinha saído da preparação.
  */
-export function tokenBefore(row: Pick<Row, "sceneId" | "live" | "draft" | "base">, { steps, blanks }: TokenPast): { token: Token | "lost"; sceneId: string } | null {
+export function tokenBefore(row: Pick<Row, "sceneId" | "live" | "draft" | "base">, past: TokenPast): { token: Token | "lost"; sceneId: string } | null {
     const { sceneId, live, draft, base } = row
     const value = draft === null ? null : (draft ?? live)
     if (!value) return null
+    const known = stepsInOrder(past.steps, sceneId)
+    if (!known) return { token: "lost", sceneId }
+    const { steps } = known
     const [first] = steps
-    if (live && blanks.some((blank) => blank.sequence < (first?.sequence ?? value.revision + 1))) return { token: "lost", sceneId }
+    if (live && past.blanks.some((blank) => blank.sceneId === known.home && blank.sequence < (first?.sequence ?? value.revision + 1))) return { token: "lost", sceneId }
     if (!first) return { token: value, sceneId }
     if (first.born || first.before === null) return null
     // Preparado a partir de como estava antes de a mesa mexer nele.
-    if (draft && base && base.revision < first.sequence && !steps.some((step) => step.crossed)) return { token: draft, sceneId }
+    if (draft && base && base.revision < first.sequence && !steps.some((step) => step.to)) return { token: draft, sceneId }
 
     const token: Record<string, unknown> = { ...value }
     let home = sceneId

@@ -77,7 +77,7 @@ async function failed(job: CopyJob, error: unknown) {
     logger.warn({ module: "campaign-copies", copyId: copy._id, stage: copy.stage, attempts, code, reason: (error as Error)?.name }, "Uma etapa da cópia de preparação falhou.")
     const final = FINAL_COPY_FAILURES.includes(code)
     if (!final && code !== "changed" && attempts < L.attempts) return commit(job, { attempts, next: Date.now() + backoff(attempts) })
-    await commit(job, { state: "failed", failure: code, attempts, dirty: true, next: Date.now() + (final ? 0 : KEEP) })
+    await commit(job, { state: "failed", failure: code, ...(error instanceof CopyError && error.detail ? { detail: error.detail } : {}), attempts, dirty: true, next: Date.now() + (final ? 0 : KEEP) })
     await auditCopy(copy.ownerId, copy._id, "ATUALIZAR", { state: "failed", stage: copy.stage, code })
 }
 

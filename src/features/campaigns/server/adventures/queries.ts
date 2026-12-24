@@ -97,12 +97,12 @@ const RECENT = 24 * 3600_000
 
 async function presentCopies(rows: readonly CopyDoc[], userId: string): Promise<CopyDto[]> {
     const names = new Map((await CampaignModel.find({ _id: { $in: rows.flatMap((row) => [row.sourceId, row.targetId]) }, ownerId: userId }).select("name").lean()).map((row) => [String(row._id), row.name]))
-    return rows.map(({ _id, state, stage, progress, failure, sourceId, targetId, request: { target }, counts, lost, updatedAt }) => ({
+    return rows.map(({ _id, state, stage, progress, failure, detail, sourceId, targetId, request: { target }, counts, lost, updatedAt }) => ({
         id: _id,
         state,
         stage,
         progress,
-        failure: state === "failed" && failure ? { code: failure, message: COPY_FAILURES[failure] } : null,
+        failure: state === "failed" && failure ? { code: failure, message: [COPY_FAILURES[failure], ...(detail && names.has(targetId) ? [detail] : [])].join(" ") } : null,
         source: { id: sourceId, name: names.get(sourceId) ?? "Origem indisponível" },
         target: { kind: target.kind, id: targetId, name: target.kind === "existing" ? (names.get(targetId) ?? "Campanha indisponível") : (names.get(targetId) ?? target.name) },
         counts,

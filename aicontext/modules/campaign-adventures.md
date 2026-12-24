@@ -59,6 +59,8 @@ dos jogadores.
   dele inteiro o completa uma vez ("Vai ser completado"): entra o que falta, e o que o mestre escreveu lá fica.
   `requires`, na mesma marca, guarda os pré-requisitos que ele já trouxe: os que ficaram de fora voltam ao grupo de origem, e os que o mestre
   tirou no destino não voltam.
+- O plano que resulta da junção segue a regra da edição (`newImpossible`, como `applyPlan`): se o que chega torna um item impossível, a cópia
+  para com `cycle`, nada é gravado e a mensagem diz quais itens formam a volta. O que já era impossível no destino ou na origem não impede.
 - Um vínculo só vale se o outro lado entra **de verdade** ou já está no destino (`assemble` repete a montagem até sobrar só isso). Cena da
   mesa sem o mapa não vai, e a prévia diz: "Não vai sem o mapa" e "Fica por preparar".
 
@@ -68,8 +70,10 @@ dos jogadores.
 campo mudado na mesa volta ao valor de antes da **primeira** mudança dele, lida das operações da mesa (atuais e de antes da T19) e das
 trocas de andar; o que o mestre mudou depois na preparação continua. Sem o lugar de antes no histórico, o token fica de fora com aviso.
 
-A ordem das mudanças numa cena é a do contador da mesa, não a do registro (`stepsInOrder`): o pedido de troca de andar nasce antes, mas o
-token só sai do lugar na aprovação, e pode ter andado nesse meio-tempo.
+`stepsInOrder` segue o token de andar em andar: em cada cena, pelo contador da mesa, até a troca que o leva à próxima. Id e hora dos registros
+não servem: o de uma troca nasce com o pedido, e processos diferentes não os geram em ordem. A troca guarda esse contador (`departure`, e
+`returnDeparture` na volta). Nas antigas, a revisão do token faz esse papel na ida; numa volta antiga, só vale o que veio antes de ele deixar
+a primeira cena. Se falta uma troca no histórico, o token fica de fora com aviso.
 
 ## Fila (`server/adventures/worker.ts`)
 

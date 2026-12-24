@@ -251,6 +251,32 @@ describe("trazer para uma campanha que já existe", () => {
         expect(await copyOrigins().countDocuments({ campaignId: { $in: [world.other, third] }, $or: [{ partial: true }, { requires: { $exists: true } }] })).toBe(0)
     })
 
+    it("completar o capítulo não grava uma volta de pré-requisitos: para, diz quais são e deixa tentar de novo", async () => {
+        const { nodes } = await planOf(world.id)
+        const more = plan(add("Capítulo 1", "chapter"), add("Noite 1", "session", "Capítulo 1"), add("Vestíbulo", "scene", "Noite 1"), add("Capela", "scene", "Noite 1", { requires: [all("Vestíbulo")] })).nodes.filter((node) => node.kind === "scene").map((node, i) => ({ ...node, order: i + 1 }))
+        await CampaignPlans.updateOne({ campaignId: world.id }, { $set: { nodes: [...nodes.map((node) => (node.id === P("Salão") ? { ...node, requires: [all("Capela")] } : node)), ...more] } })
+        await copy(request(into(world.other), { selection: only({ nodes: [s.fight, P("Vestíbulo")] }) }))
+        const hall = (await planOf(world.other)).nodes.find((node) => node.title === "Salão")!
+        const needs = (requires: object[]) => CampaignPlans.updateOne({ campaignId: world.other, "nodes.title": "Vestíbulo" }, { $set: { "nodes.$.requires": requires } })
+        await needs([{ mode: "all", nodeIds: [hall.id] }])
+        const before = await dump(world.other)
+
+        const { id } = await ask(request(into(world.other), { selection: only({ nodes: [P("Capítulo 1")] }) }))
+        await settle()
+        const stopped = await status(id)
+        expect(stopped).toMatchObject({ state: "failed", failure: { code: "cycle" } })
+        for (const name of ["Salão", "Capela", "Vestíbulo"]) expect(stopped.failure!.message).toContain(`“${name}”`)
+        expect(text(audit.mock.calls)).not.toContain("Capela")
+        const plans = (rows: typeof before) => ({ plan: rows.campaign_plans, origins: rows.campaign_copy_origins, entries: rows.campaign_journal_entries?.length })
+        expect(plans(await dump(world.other))).toEqual(plans(before))
+
+        await needs([])
+        await read(api(`copies/${id}/retry`, "POST"))
+        await settle()
+        expect(await status(id)).toMatchObject({ state: "ready", failure: null })
+        expect((await planOf(world.other)).nodes.find((node) => node.id === hall.id)!.requires).toHaveLength(1)
+    })
+
     it("o encontro escolhido depois do capítulo é o que já está lá", async () => {
         await copy(request(into(world.other), { selection: only({ nodes: [P("Capítulo 1")] }) }))
         await encounters().updateOne({ campaignId: world.other }, { $set: { target: "low" } })

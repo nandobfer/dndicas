@@ -488,6 +488,7 @@ it.each([
     ["andou", "trouxe de volta"],
     ["ficou parado", "aprovou"],
     ["ficou parado", "trouxe de volta"],
+    ["andou", "aprovou, e ele andou no outro andar"],
 ])("a aventura copiada depois de um pedido em que o NPC %s e o mestre %s não leva posição de jogo", async (walk, end) => {
     holdCopyWorker(true)
     const stairs = await addPassage({ mode: "request" }),
@@ -502,7 +503,23 @@ it.each([
     }
     expect((await go("gm", { action: "approve", target })).status).toBe(200)
     expect((await stored(wolf))[0].sceneId).toBe(upper)
-    if (end === "trouxe de volta") expect((await go("gm", { action: "return", target }, upper)).status).toBe(200)
+    expect((await Transitions.findOne({ operation: target }).lean())!.departure).toBeGreaterThan(0)
+    if (end === "trouxe de volta") {
+        expect((await go("gm", { action: "return", target }, upper)).status).toBe(200)
+        expect((await Transitions.findOne({ operation: target }).lean())!.returnDeparture).toBeGreaterThan(0)
+    }
+    if (end.includes("outro andar")) {
+        const cmd = { action: "move", targets: [{ id: wolf.id, revision: (await stored(wolf))[0].live!.revision }], position: { x: 595, y: 595 }, free: true }
+        const access = (await CampaignModel.findById(id).lean())!.accessVersion
+        const res = await as("gm", () => editTable(req("POST", { kind: "tokens", cmd }, { "If-Match": String(version), "X-Access-Version": String(access), "X-Scene": upper }), at()))
+        expect(res.status, JSON.stringify(await res.json())).toBe(200)
+        // Dois processos no mesmo segundo: os ids saem como pedido < movimento de cima < movimento de baixo.
+        for (const [sceneId, order] of [[upper, "1"], [ground, "2"]]) {
+            const [move] = await TableOps.collection.find({ campaignId: id, sceneId, kind: "tokens" }).sort({ _id: -1 }).toArray()
+            await TableOps.collection.deleteOne({ _id: move._id })
+            await TableOps.collection.insertOne({ ...move, _id: new mongoose.Types.ObjectId(`${"f".repeat(23)}${order}`) })
+        }
+    }
 
     const call = async (path: string[], body?: object) => {
         const res = await as("gm", () => (adventureRoute as unknown as typeof transitions)(req(body ? "POST" : "GET", body, {}, `http://localhost/api/campaigns/adventures/${path.join("/")}`), at(path) as never))

@@ -9,7 +9,10 @@ export interface CopyJob {
     signal: AbortSignal
 }
 export class CopyError extends Error {
-    constructor(readonly code: CopyFailure) {
+    constructor(
+        readonly code: CopyFailure,
+        readonly detail?: string,
+    ) {
         super(code)
     }
 }

@@ -20,7 +20,6 @@ import type { Change, Operation, Row } from "../../models/tokens"
 import { missing } from "../access"
 import { tokenFields } from "../table-history"
 import { houseRulesOf } from "../plan/house-rules"
-import { stepsInOrder } from "./clean/board"
 import type { BattlemapRow, MapAssetRow, MapRow, MapVersionRow, SceneRow, TokenAssetRow, TokenPast, TokenStep } from "./clean/board"
 import type { NpcRow } from "./clean/cast"
 import type { HolderBefore } from "./clean/journal"
@@ -113,9 +112,9 @@ export interface Source {
     scripts: ReadonlyMap<string, SessionVersionDoc>
     holders: ReadonlyMap<string, HolderBefore>
     /** O que aconteceu na mesa com cada token, pelo id dele: um token leva o histórico quando troca de andar. */
-    tokens: ReadonlyMap<string, TokenPast>
-    /** Mudanças sem dono conhecido, por cena. */
-    blanks: ReadonlyMap<string, TokenPast["blanks"]>
+    tokens: ReadonlyMap<string, TokenPast["steps"]>
+    /** Mudanças sem dono conhecido. */
+    blanks: TokenPast["blanks"]
     /** Cenas em que algo mudou na mesa. */
     touched: ReadonlySet<string>
 }
@@ -221,13 +220,13 @@ async function readTable(all: ReadAll) {
     const operations = await all<Header>("campaign_table_operations", {}, { sceneId: 1, operation: 1, sequence: 1, tokenFields: 1, created: 1 })
     const legacy = await all<Pick<Operation, "sceneId" | "sequence" | "changes"> & { _id: unknown }>("campaign_token_operations", { draft: { $ne: true } }, { sceneId: 1, sequence: 1, changes: 1 })
     const changes = await all<{ operation: string; token: Change }>("campaign_table_operation_changes", { token: { $exists: true } }, { operation: 1, token: 1 })
-    const crossings = await all<Pick<TransitionRow, "from" | "moved"> & { _id: unknown }>("campaign_floor_transitions", { "moved.0": { $exists: true } }, { from: 1, moved: 1 })
+    const crossings = await all<Pick<TransitionRow, "from" | "to" | "status" | "moved" | "departure" | "returnDeparture">>("campaign_floor_transitions", { "moved.0": { $exists: true } }, { from: 1, to: 1, status: 1, moved: 1, departure: 1, returnDeparture: 1 })
     const kept = new Map(changes.map(({ operation, token }) => [`${operation}:${token.id}`, token]))
 
     const steps = new Map<string, TokenStep[]>()
     const push = (id: string, step: TokenStep) => steps.set(id, [...(steps.get(id) ?? []), step])
     const fieldsOf = (change: Change) => new Set(tokenFields([change]).map((field) => field.slice(change.id.length + 1)))
-    for (const { _id, sceneId, operation, sequence, tokenFields: named = [], created = [] } of operations) {
+    for (const { sceneId, operation, sequence, tokenFields: named = [], created = [] } of operations) {
         const touched = new Map<string, Set<string>>()
         for (const field of named) {
             const cut = field.indexOf(":")
@@ -236,21 +235,22 @@ async function readTable(all: ReadAll) {
             touched.get(id)!.add(field.slice(cut + 1))
         }
         const born = new Set(created.flatMap((ref) => (ref.type === "token" ? [ref.id] : [])))
-        for (const [id, fields] of touched) push(id, { at: String(_id), sceneId, sequence, fields, born: born.has(id), before: kept.get(`${operation}:${id}`)?.before })
+        for (const [id, fields] of touched) push(id, { sceneId, sequence, fields, born: born.has(id), before: kept.get(`${operation}:${id}`)?.before })
     }
-    const blanks = new Map<string, { sequence: number }[]>()
-    for (const { _id, sceneId, sequence, changes: own = [] } of legacy) {
-        const at = String(_id)
-        if (!own.length) blanks.set(sceneId, [...(blanks.get(sceneId) ?? []), { sequence }])
-        for (const change of own) push(change.id, { at, sceneId, sequence, fields: fieldsOf(change), before: change.before })
+    const blanks: { sceneId: string; sequence: number }[] = []
+    for (const { sceneId, sequence, changes: own = [] } of legacy) {
+        if (!own.length) blanks.push({ sceneId, sequence })
+        for (const change of own) push(change.id, { sceneId, sequence, fields: fieldsOf(change), before: change.before })
     }
-    // `before` é o token no instante da troca: a revisão dele diz depois de que mudanças ela aconteceu.
-    for (const { _id, from, moved } of crossings) for (const { id, before } of moved) push(id, { at: String(_id), sceneId: from, sequence: before.revision + 1, fields: new Set(["position", "groupId"]), crossed: true, before })
+    const place = new Set(["position", "groupId"])
+    for (const { from, to, status, moved, departure, returnDeparture } of crossings)
+        for (const { id, before } of moved) {
+            // Troca antiga: a revisão do token naquele instante diz depois de que mudanças ela aconteceu.
+            push(id, { sceneId: from, to, sequence: departure ?? before.revision + 1, fields: place, before })
+            if (status === "returned") push(id, { sceneId: to, to: from, sequence: returnDeparture ?? Infinity, fields: place })
+        }
     return {
-        tokens: new Map<string, TokenPast>([...steps].map(([id, found]) => {
-            const rows = stepsInOrder(found)
-            return [id, { steps: rows, blanks: blanks.get(rows[0]!.sceneId) ?? [] }]
-        })),
+        tokens: steps,
         blanks,
         touched: new Set([...operations, ...legacy].map((row) => row.sceneId)),
     }

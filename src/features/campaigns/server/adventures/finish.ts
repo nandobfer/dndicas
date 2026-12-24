@@ -8,6 +8,8 @@ import { castMembers } from "../../models/cast"
 import { sessionPreps } from "../../models/session-prep"
 import { CampaignPlans, type CampaignPlanDoc } from "../../models/plan"
 import { PLAN_LIMITS } from "../../plan/constants"
+import { impossibleChain, impossibleNodes } from "../../plan/reachability"
+import { planTree } from "../../plan/tree"
 import type { PlanContent, PlanNode } from "../../plan/types"
 import { requireCampaignOwner } from "../access"
 import { lockAtlas } from "../atlas/realtime"
@@ -159,6 +161,26 @@ export function mergePlans(before: PlanContent, incoming: PlanContent, fills: re
     return { ...current, nodes: all, arcs: [...current.arcs, ...incoming.arcs], paths: [...current.paths, ...incoming.paths.filter((path) => known.has(path.from) && known.has(path.to))], story: current.story ?? incoming.story }
 }
 
+/** Só o que está aqui conta: o lugar e as exigências de fora valem como cumpridos. */
+function alone(nodes: readonly PlanNode[]): PlanNode[] {
+    const ids = new Set(nodes.map((node) => node.id))
+    return nodes.map((node) => ({
+        ...node,
+        parentId: node.parentId && ids.has(node.parentId) ? node.parentId : null,
+        requires: node.requires.flatMap(({ mode, nodeIds }) => {
+            const inside = nodeIds.filter((id) => ids.has(id))
+            return inside.length && (mode === "all" || inside.length === nodeIds.length) ? [{ mode, nodeIds: inside }] : []
+        }),
+    }))
+}
+/** A regra da edição do plano (`applyPlan`): o que chega não pode tornar um item impossível. O que já era assim, aqui ou na origem, continua. */
+export function newImpossible(before: PlanContent, after: PlanContent, incoming: PlanContent, fills: readonly PlanFill[]): string | null {
+    const impossible = impossibleNodes(after)
+    const known = new Set([...impossibleNodes(before), ...impossibleNodes({ nodes: alone([...incoming.nodes, ...fills.map(({ node }) => node)]) })])
+    const created = [...impossible].find((id) => !known.has(id))
+    return created ? impossibleChain(created, impossible, planTree(after)) : null
+}
+
 class Changed extends Error {}
 async function finishExisting(job: CopyJob) {
     const { copy } = job
@@ -234,6 +256,8 @@ async function joinPlan({ _id: operation, targetId, ownerId, plan }: CopyDoc, ca
     const after = mergePlans(before, content, fills, came)
     const full = ({ brief, requires }: PlanNode) => brief.length > PLAN_LIMITS.blocks || requires.length > PLAN_LIMITS.groups || requires.some((group) => group.nodeIds.length > PLAN_LIMITS.requires)
     if (after.nodes.some(full)) throw new CopyError("limit")
+    const cycle = newImpossible(before, after, content, fills)
+    if (cycle) throw new CopyError("cycle", cycle)
     const lastVersion = doc && before.nodes.length ? await snapshot(viewer, doc.lastVersion + 1, "auto", before, session) : (doc?.lastVersion ?? 0)
     await storePlan(viewer, doc, after, { operation, lastVersion }, session)
     // Ritmo e regras da casa são da campanha: só preenchem o que ela ainda não tem.

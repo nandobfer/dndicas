@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest"
 import type { PlanRequirement } from "@/features/campaigns/plan/schema"
-import { mergePlans } from "@/features/campaigns/server/adventures/finish"
+import { mergePlans, newImpossible } from "@/features/campaigns/server/adventures/finish"
 import { add, all, any, node, P, plan } from "../plan/build"
 
 /** O Salão veio antes só como lugar, trazendo `came`; está como `mine` no destino e tem `theirs` na origem. */
@@ -28,5 +28,28 @@ describe("pré-requisitos de um item completado", () => {
     })
     it("um grupo desfeito não toma o lugar do que ficou", () => {
         expect(filled([any("A")], [any("A", "C"), any("A", "B")], ["A", "C"])).toEqual([any("A", "B")])
+    })
+})
+
+describe("exigências que nunca se cumprem", () => {
+    const scene = (name: string, ...needs: string[]) => add(name, "scene", "Cap", needs.length ? { requires: [all(...needs)] } : {})
+    const cap = add("Cap", "chapter")
+    const none = { nodes: [], arcs: [], paths: [] }
+
+    it("a volta criada ao completar é apontada em nomes", () => {
+        const before = plan(cap, scene("Salão"), scene("A", "Salão"))
+        const incoming = { ...before, ...none, nodes: [{ ...node(plan(cap, scene("A"), scene("B", "A")), "B"), order: 0 }] }
+        const fills = [{ node: { ...node(before, "Salão"), requires: [all("B")] }, whole: true }]
+        const cycle = newImpossible(before, mergePlans(before, incoming, fills), incoming, fills)
+        for (const name of ["Salão", "A", "B"]) expect(cycle).toContain(`“${name}”`)
+        expect(newImpossible(plan(cap, scene("Salão"), scene("A")), mergePlans(plan(cap, scene("Salão"), scene("A")), incoming, fills), incoming, fills)).toBeNull()
+    })
+    it("o que já era assim no destino ou na origem não impede a cópia", () => {
+        const good = plan(cap, scene("A"), scene("B", "A"))
+        const loop = { ...good, nodes: good.nodes.map((row) => (row.id === P("A") ? { ...row, requires: [all("B")] } : row)) }
+        const there = plan(add("Outro", "chapter"))
+        expect(newImpossible(there, mergePlans(there, loop), loop, [])).toBeNull()
+        const more = { ...good, ...none, nodes: [node(plan(cap, scene("C")), "C")] }
+        expect(newImpossible(loop, mergePlans(loop, more), more, [])).toBeNull()
     })
 })

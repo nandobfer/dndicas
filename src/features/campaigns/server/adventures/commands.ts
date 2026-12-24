@@ -93,7 +93,7 @@ export async function retryCopy(userId: string, copyId: string) {
     const now = Date.now()
     // Com espaço, limite ou arquivo faltando, a origem ou o destino mudou: separa de novo.
     const again = copy.failure === "storage" || copy.failure === "internal" ? {} : { stage: "read" as const }
-    const saved = await copies().updateOne({ _id: copyId, state: "failed", $or: [{ until: { $exists: false } }, { until: { $lte: now } }] }, { $set: { state: "running", dirty: false, attempts: 0, next: now, updatedAt: now, ...again }, $unset: { failure: 1, claim: 1, until: 1 }, $inc: { revision: 1 } })
+    const saved = await copies().updateOne({ _id: copyId, state: "failed", $or: [{ until: { $exists: false } }, { until: { $lte: now } }] }, { $set: { state: "running", dirty: false, attempts: 0, next: now, updatedAt: now, ...again }, $unset: { failure: 1, detail: 1, claim: 1, until: 1 }, $inc: { revision: 1 } })
     if (!saved.matchedCount) throw new DomainError(409, "A cópia está sendo limpa. Tente de novo em instantes.", "COPY_BUSY")
     await auditCopy(userId, copyId, "ATUALIZAR", { state: "running" })
     wakeCopies()

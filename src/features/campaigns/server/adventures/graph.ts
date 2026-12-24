@@ -8,7 +8,7 @@ import type { PlanContent } from "../../plan/types"
 import type { PlanKind } from "../../plan/constants"
 import type { Token } from "../../tokens/schema"
 import { blocksFor, bornInPlay, entryBaseline, planFor, type EntryChange } from "./baseline"
-import { NO_PAST, tokenBefore } from "./clean/board"
+import { tokenBefore } from "./clean/board"
 import type { EntryText } from "./clean/journal"
 import { versionGoes } from "./clean/library"
 import { blockGoes } from "./clean/script"
@@ -129,7 +129,7 @@ export function buildGraph(source: Source, version: CopyVersion, current: Readon
     const tokens: PlacedToken[] = []
     const lost = new Map<string, number>()
     for (const row of rows.campaign_scene_tokens) {
-        const found = tokenBefore(row, source.tokens.get(row.id) ?? { ...NO_PAST, blanks: source.blanks.get(row.sceneId) ?? [] })
+        const found = tokenBefore(row, { steps: source.tokens.get(row.id) ?? [], blanks: source.blanks })
         if (!found) continue
         const { token, sceneId } = found
         if (token === "lost") lost.set(sceneId, (lost.get(sceneId) ?? 0) + 1)

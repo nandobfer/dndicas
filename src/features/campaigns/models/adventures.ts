@@ -21,6 +21,8 @@ export type CopyDoc = {
     state: CopyState
     stage: CopyStage
     failure?: CopyFailure
+    /** O que completa a mensagem da falha, com nomes de itens do plano: só para o mestre, nunca em log ou auditoria. */
+    detail?: string
     progress: { done: number; total: number }
     /** Só contagens: nenhum nome da origem fica aqui. */
     counts: Record<string, number>

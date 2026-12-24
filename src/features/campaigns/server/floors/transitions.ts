@@ -130,6 +130,7 @@ async function carry(campaign: Campaign, rows: Found[], from: Floor, to: Floor, 
             { sceneId: from.sceneId, sequence: departure },
             { sceneId: to.sceneId, sequence: arrival },
         ],
+        departure,
         members: travelers.map((t) => t.id),
         users: travelers.map((t) => t.userId),
     }
@@ -210,7 +211,7 @@ export async function transition(
                 return finish({ operation: input.operation, status: "pending" }, { users: [campaign.ownerId, actor] })
             }
             const carried = await carry(campaign, rows, from, end.to, rows.map(() => end.far), session)
-            await record({ ...data, status: "done", moved: carried.moved })
+            await record({ ...data, status: "done", moved: carried.moved, departure: carried.departure })
             return finish({ operation: input.operation, status: "done" }, { carried, users: [actor] })
         }
         if (input.action === "transfer") {
@@ -233,6 +234,7 @@ export async function transition(
                 to: to.sceneId,
                 tokens: rows.map(({ live }) => ({ id: live.id, name: live.name })),
                 moved: carried.moved,
+                departure: carried.departure,
             })
             return finish({ operation: input.operation, status: "done" }, { carried })
         }
@@ -250,9 +252,10 @@ export async function transition(
                 to = floorAt(campaign, input.action === "approve" ? row.to : row.from)
             if (row.version !== version || !from || !to) throw refused("A mesa mudou desde este pedido. Recuse e peça de novo.")
             const rows = await pick(campaignId, from.sceneId, row.tokens.map(({ id }) => ({ id })), session)
-            if (input.action === "return")
+            if (input.action === "return") {
                 carried = await carry(campaign, rows, from, to, rows.map((r) => row.moved.find((m) => m.id === r.id)?.before.position ?? r.live.position), session)
-            else {
+                row.returnDeparture = carried.departure
+            } else {
                 // Valem as regras de agora para quem pediu, as mesmas de um pedido novo: desde então a passagem pode ter sido
                 // trancada ou escondida, e o personagem pode ter se afastado ou mudado de dono.
                 if (!requester || !row.passageId) throw refused("Esta passagem não está mais disponível.")
@@ -262,6 +265,7 @@ export async function transition(
                     throw refused("O personagem não está mais junto da passagem.", "PASSAGE_FAR")
                 carried = await carry(campaign, rows, from, to, rows.map(() => end.far), session)
                 row.moved = carried.moved
+                row.departure = carried.departure
             }
         }
         row.status = status
