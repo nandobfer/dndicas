@@ -71,6 +71,8 @@ export interface ClosingDto {
     canEdit: boolean
     play: PlaySummaryDto
     closing: PlayClosing
+    /** Horas que passaram na história, se o mestre disse. */
+    elapsed: number | null
     /** Fatos e anotações do Escudo. */
     notes: Pick<PlayNote, "id" | "kind" | "text" | "at">[]
     /** Notas do diário que ele pode usar: as dele (`author` nulo) e as compartilhadas com ele. */

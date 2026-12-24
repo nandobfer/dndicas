@@ -39,7 +39,10 @@ export const PLAN_VERSION_LABELS: Record<PlanVersionKind, string> = { original: 
 export const PLAN_LIMITS = {
     nodes: 600,
     paths: 1200,
-    arcs: 40,
+    arcs: 80,
+    /** Marcos e oportunidades de um arco (DND-141). */
+    steps: 40,
+    opportunities: 30,
     title: 160,
     text: 4000,
     label: 120,

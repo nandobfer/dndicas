@@ -1,7 +1,7 @@
 import { PLAN_KIND_LABELS, type PlanKind } from "./constants"
 import { ENTRY_LINK_PREFIX } from "../journal/links"
 import type { PlanBox, PlanLayout, PlanLine } from "./layout"
-import type { PlanBlock } from "./schema"
+import type { PlanArc, PlanBlock } from "./schema"
 import { planTree, type PlanTree } from "./tree"
 import type { PlanContent, PlanFactDto, PlanNode } from "./types"
 
@@ -86,6 +86,9 @@ export const briefEntries = (brief: readonly PlanBlock[] = []): string[] => brie
 export const entriesOf = (node: Pick<PlanNode, "involved" | "entryId" | "milestone" | "brief">): string[] => [
     ...new Set([...node.involved, ...(node.entryId ? [node.entryId] : []), ...[...(node.milestone?.conditions ?? []), ...(node.milestone?.choices ?? []), ...(node.milestone?.consequences ?? [])].flatMap((item) => item.entryIds), ...briefEntries(node.brief)]),
 ]
+
+/** De quem é o arco, quem participa e onde os marcos dele aconteceram. */
+export const arcEntries = (arc: Pick<PlanArc, "ownerEntryId" | "involved" | "steps">): string[] => [...new Set([...(arc.ownerEntryId ? [arc.ownerEntryId] : []), ...(arc.involved ?? []), ...(arc.steps ?? []).flatMap((step) => step.entryId ?? [])])]
 
 export interface PlanSummary {
     /** Quantos itens de cada tipo há lá dentro. */

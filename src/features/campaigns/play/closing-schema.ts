@@ -1,4 +1,5 @@
 import { z } from "zod"
+import { ARC_LIMITS } from "../arcs/constants"
 import { CLOSING_LIMITS as L } from "./closing"
 
 /** Corpo dos comandos do encerramento (DND-132). A revisão do encerramento vai em `If-Match` e a operação, em `X-Operation`. */
@@ -10,6 +11,8 @@ export const closingSchema = z.strictObject({
     without: ids(z.uuid(), L.notes),
     shared: ids(z.string().regex(/^[a-f0-9]{24}$/i, "Nota inválida.").toLowerCase(), L.shared),
     finished: z.boolean().nullable(),
+    /** Quanto tempo passou na história, em horas (DND-141). Nulo: não se sabe. Ausente: fica como está. */
+    elapsed: z.number().int().min(1).max(ARC_LIMITS.hours).nullable().optional(),
 })
 export type ClosingInput = z.infer<typeof closingSchema>
 
@@ -23,6 +26,7 @@ export const manualPlaySchema = z
         recordings: ids(z.uuid(), 20).default([]),
         summary: closingSchema.shape.summary.default(""),
         finished: closingSchema.shape.finished.default(null),
+        elapsed: closingSchema.shape.elapsed,
     })
     .refine((value) => value.sessionId !== null || value.title.length > 0, { path: ["title"], message: "Dê um título à sessão." })
     .refine((value) => value.endedAt >= value.startedAt, { path: ["endedAt"], message: "O fim da sessão precisa ser depois do começo." })

@@ -20,6 +20,7 @@ const base = (over: Partial<ClosingDto> = {}): ClosingDto => ({
     canEdit: true,
     play: { id: "p1", sessionId: "s1", title: "Descida", chapter: "A cripta", status: "closed", startedAt: at, endedAt: at + 1000 },
     closing: { summary: "", notes: [], without: [], shared: [], finished: null, updatedAt: 0, revision: 3 },
+    elapsed: null,
     notes: [
         { id: "f1", kind: "fact", text: "O altar quebrou.", at },
         { id: "n1", kind: "note", text: "O duque mente.", at },

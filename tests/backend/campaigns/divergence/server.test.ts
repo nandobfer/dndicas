@@ -14,7 +14,7 @@ import { sessionPreps, sessionVersions } from "@/features/campaigns/models/sessi
 import { structureStages } from "@/features/campaigns/models/structure"
 import { reviewItems } from "@/features/campaigns/server/analysis/review"
 import { holdAnalysisWorker } from "@/features/campaigns/server/analysis/worker"
-import { factsChanged } from "@/features/campaigns/server/divergence/queue"
+import { factsChanged } from "@/features/campaigns/server/facts-changed"
 import { recoverDivergences } from "@/features/campaigns/server/divergence/recovery"
 import { divergencesRoute } from "@/features/campaigns/server/divergence/route"
 import { holdDivergenceWorker } from "@/features/campaigns/server/divergence/wake"

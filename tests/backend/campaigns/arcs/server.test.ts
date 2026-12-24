@@ -1,0 +1,380 @@
+import { randomUUID } from "node:crypto"
+import { beforeEach, describe, expect, it, vi } from "vitest"
+import AuditLog from "@/core/database/audit-log"
+import { CALENDAR_PRESETS } from "@/features/campaigns/arcs/calendar"
+import type { ArcsDto } from "@/features/campaigns/arcs/dto"
+import { CampaignModel } from "@/features/campaigns/models"
+import { arcReadings, arcRuns, clocks, storyDates, storyMoves, storyTimes, timeSpans } from "@/features/campaigns/models/arcs"
+import { divergenceRuns } from "@/features/campaigns/models/divergences"
+import { JournalEntries } from "@/features/campaigns/models/journal"
+import { CampaignPlans, CampaignPlanVersions } from "@/features/campaigns/models/plan"
+import { plays } from "@/features/campaigns/models/plays"
+import { structureStages } from "@/features/campaigns/models/structure"
+import type { PlanArc } from "@/features/campaigns/plan/schema"
+import { holdAnalysisWorker } from "@/features/campaigns/server/analysis/worker"
+import { arcsContext } from "@/features/campaigns/server/arcs/context"
+import { recoverArcs } from "@/features/campaigns/server/arcs/recovery"
+import { arcsRoute } from "@/features/campaigns/server/arcs/route"
+import { holdArcWorker } from "@/features/campaigns/server/arcs/wake"
+import { sweepArcs } from "@/features/campaigns/server/arcs/worker"
+import { holdDivergenceWorker } from "@/features/campaigns/server/divergence/wake"
+import { playsRoute } from "@/features/campaigns/server/plays/route"
+import { AiConsumption } from "@/lib/db/models/AiConsumption"
+import { resetChapters } from "../chapters/mocks"
+import { add, P, plan } from "../plan/build"
+import { addEntry, caller, editEntry, happen, journal, op, read, setupWorld, world, type Handler } from "../world/fixture"
+import { audit, publish, state, U } from "../world/mocks"
+import { ai, calls, promptsOf } from "./mocks"
+
+vi.mock("@/lib/db", async () => (await import("../world/mocks")).db)
+vi.mock("@/core/database/db", async () => (await import("../world/mocks")).coreDb)
+vi.mock("@/lib/pusher/channels", async () => (await import("../world/mocks")).pusher)
+vi.mock("@/lib/storage/s3", async () => (await import("../world/mocks")).storage)
+vi.mock("@/features/auth/server/actor", async () => (await import("../world/mocks")).actor)
+vi.mock("@/lib/ai/stream", async () => (await import("./mocks")).stream)
+vi.mock("@/features/ai/server/campaign-structurer", async () => (await import("./mocks")).structurer)
+vi.mock("@/features/campaigns/server/table-realtime", async (original) => ({ ...(await original<object>()), authorizedUsers: async () => Object.values(U) }))
+
+setupWorld()
+const DAY = 24
+const api = caller("arcs", arcsRoute as unknown as Handler)
+const playApi = caller("plays", playsRoute as unknown as Handler)
+const ARC = P("arco")
+const CULT: PlanArc = { id: ARC, title: "O culto da lua", color: "#aa3355", summary: "", kind: "faction", motivation: "Despertar a deusa.", stakes: "A lua cai.", steps: [{ id: P("marco"), title: "O portal abre", conditions: "Sangue real", nodeId: null, entryId: null }] }
+
+beforeEach(async () => {
+    resetChapters()
+    ai.answers = {}
+    ai.before = null
+    holdAnalysisWorker(true)
+    holdDivergenceWorker(true)
+    holdArcWorker(true)
+    await Promise.all([storyTimes(), timeSpans(), storyDates(), clocks(), storyMoves(), arcRuns(), arcReadings(), divergenceRuns(), plays(), structureStages()].map((rows) => rows.deleteMany({} as never)))
+    await Promise.all([AuditLog.deleteMany({}), AiConsumption.deleteMany({}), CampaignPlans.deleteMany({}), CampaignPlanVersions.deleteMany({}), JournalEntries.deleteMany({})])
+    await CampaignPlans.create({ campaignId: world.id, ...plan(add("A cripta", "chapter"), add("Noite 1", "session", "A cripta")), arcs: [CULT], revision: 1, editedAt: new Date(), updatedBy: U.gm })
+})
+
+type Reply = ArcsDto & { code: string }
+const load = () => read(api("")) as Promise<ArcsDto>
+const post = (path: string, data: unknown, status = 200, over: object = {}) => read(api(path, "POST", data, over), status) as Promise<Reply>
+const put = (path: string, data: unknown, rev: number | null = null, status = 200, over: object = {}) => read(api(path, "PUT", data, { rev, ...over }), status) as Promise<Reply>
+const spanOf = (hours: number | null, over: object = {}) => ({ kind: "travel", title: "Viagem", hours, certainty: "exact", note: "", playId: null, entryId: null, routeId: null, ...over })
+const every2 = () => ({ id: randomUUID(), kind: "time", every: 2 * DAY, step: 1 })
+const clockOf = (triggers: object[], over: object = {}) => ({ arcId: ARC, title: "Ritual", note: "", segments: 4, effect: "O portal abre.", deadline: null, triggers, ...over })
+const accept = (dto: ArcsDto, over: object = {}) => post("review", { action: "accept", keys: dto.proposals.map((row) => row.key) }, 200, over)
+const values = (dto: ArcsDto) => dto.clocks.map((clock) => clock.value)
+
+async function ritual(hours = 4 * DAY) {
+    const clock = randomUUID()
+    const span = randomUUID()
+    await put(`clocks/${clock}`, clockOf([every2()]))
+    return { clock, span, dto: await put(`spans/${span}`, spanOf(hours)) }
+}
+async function play(summary = "", elapsed?: number | null) {
+    const { play: made } = (await read(playApi("", "POST", { sessionId: P("Noite 1") }), 201)) as { play: { id: string } }
+    await read(playApi(`${made.id}/end`, "POST", { closing: { summary, notes: [], without: [], shared: [], finished: null, ...(elapsed === undefined ? {} : { elapsed }) } }))
+    return made.id
+}
+const analyze = async () => post("analyze", {}, 202, { rev: (await load()).run.revision })
+const sweep = async () => {
+    await arcRuns().updateMany({}, { $set: { next: 0 } })
+    await sweepArcs({ schedule: false })
+    return load()
+}
+
+describe("acesso", () => {
+    it("é só do mestre, mesmo para quem tem `*`, e campanha arquivada só consulta", async () => {
+        const id = randomUUID()
+        const attempts: [string, string, unknown?][] = [["", "GET"], ["calendar", "PUT", {}], [`clocks/${id}`, "PUT", {}], [`spans/${id}`, "DELETE"], ["review", "POST", {}], ["analyze", "POST", {}], ["outcome", "POST", {}]]
+        for (const [path, method, data] of attempts) {
+            await read(api(path, method, data, { as: U.A }), 403)
+            state.permissions = ["*", "campaigns.play"]
+            await read(api(path, method, data, { as: U.admin }), 404)
+            state.permissions = ["campaigns.play"]
+            state.realUserId = U.admin
+            await read(api(path, method, data), 404)
+            state.realUserId = undefined
+        }
+        await read(api("constructor/x", "PUT", {}), 404)
+        await CampaignModel.updateOne({ _id: world.id }, { $set: { status: "archived" } })
+        expect(await load()).toMatchObject({ canEdit: false, proposals: [] })
+        await read(api(`spans/${id}`, "PUT", spanOf(8), { rev: null }), 409)
+    })
+
+    it("aviso, auditoria e erro não levam nenhum texto", async () => {
+        const { dto } = await ritual()
+        await accept(dto)
+        const events = publish.mock.calls.filter(([, name]) => name === "campaigns.arcs.changed")
+        expect(events.length).toBeGreaterThan(0)
+        for (const [channels, , payload] of events) expect([channels, payload]).toEqual([[expect.stringContaining(U.gm)], { campaignId: world.id }])
+        expect(JSON.stringify(audit.mock.calls)).not.toMatch(/Ritual|portal|Viagem/)
+        expect(JSON.stringify(publish.mock.calls)).not.toMatch(/Ritual|portal|Viagem/)
+    })
+})
+
+describe("o ritual, à mão", () => {
+    it("propõe, aceita, não repete, corrige, soma e desfaz", async () => {
+        const { span, dto } = await ritual()
+        expect(dto.now).toBe(4 * DAY)
+        expect(dto.proposals.map((row) => [row.from, row.to])).toEqual([[0, 1], [1, 2]])
+        const operation = op()
+        const done = await accept(dto, { operation })
+        expect([values(done), done.proposals]).toEqual([[2], []])
+        // O mesmo pedido e o mesmo clique em outra janela não avançam em dobro.
+        expect(values(await accept(dto, { operation }))).toEqual([2])
+        expect((await post("review", { action: "accept", keys: [dto.proposals[0]!.key] }, 409)).code).toBe("PROPOSAL_GONE")
+
+        const short = await put(`spans/${span}`, spanOf(3 * DAY), 1)
+        expect(short.proposals).toMatchObject([{ kind: "revert", from: 2, to: 1 }])
+        const back = await accept(short)
+        expect([values(back), back.proposals]).toEqual([[1], []])
+        const more = await put(`spans/${randomUUID()}`, spanOf(DAY))
+        expect(more.proposals.map((row) => [row.from, row.to])).toEqual([[1, 2]])
+        const again = await accept(more)
+        expect(values(again)).toEqual([2])
+        const undone = await post("review", { action: "undo", moveId: again.moves[0]!.id })
+        expect([values(undone), undone.proposals.length]).toEqual([[1], 1])
+        expect(undone.moves.find((move) => move.id === again.moves[0]!.id)!.active).toBe(false)
+    })
+
+    it("duas janelas aceitam juntas: só uma vale", async () => {
+        const { dto } = await ritual()
+        const keys = dto.proposals.map((row) => row.key)
+        const results = await Promise.all([api("review", "POST", { action: "accept", keys }), api("review", "POST", { action: "accept", keys })])
+        expect(results.map((row) => row.status).sort()).toEqual([200, 409])
+        expect(values(await load())).toEqual([2])
+        expect(await storyMoves().countDocuments({ active: true })).toBe(2)
+    })
+
+    it("edita com entrada no diário e marco: nasce só do mestre, com a data da história, e tudo é desfeito junto", async () => {
+        await put("calendar", CALENDAR_PRESETS[0]!.calendar, 0)
+        const { dto } = await ritual(2 * DAY)
+        const done = await post("review", { action: "edit", key: dto.proposals[0]!.key, delta: 3, note: "Sacrifício", entry: { title: "O céu escureceu", body: "Ninguém viu quem foi." }, stepId: P("marco") })
+        expect(values(done)).toEqual([3])
+        const entry = await JournalEntries.findOne({ campaignId: world.id }).lean()
+        expect(entry).toMatchObject({ happened: true, publication: null, visibility: { mode: "master" }, draft: { title: "O céu escureceu", timeline: { label: expect.stringContaining("3 de Mês 1") } } })
+        expect(done.arcs[0]!.steps[0]).toMatchObject({ reached: true, factId: String(entry!._id), marked: true })
+        await read(journal(`entries/${String(entry!._id)}`, "GET", undefined, { as: U.A }), 404)
+        // O fato deixou de valer: o marco também.
+        await happen(String(entry!._id), entry!.revision, false)
+        expect((await load()).arcs[0]!.steps[0]).toMatchObject({ reached: false })
+        const undone = await post("review", { action: "undo", moveId: done.moves.find((move) => move.clockId)!.id })
+        expect(undone.moves.every((move) => !move.active)).toBe(true)
+    })
+
+    it("se o diário falha, o relógio não anda", async () => {
+        const { dto } = await ritual(2 * DAY)
+        const spy = vi.spyOn(JournalEntries, "create").mockRejectedValue(new Error("Ritual secreto"))
+        const failed = await post("review", { action: "edit", key: dto.proposals[0]!.key, entry: { title: "X", body: "" } }, 502)
+        spy.mockRestore()
+        expect(JSON.stringify(failed)).not.toContain("secreto")
+        expect(values(await load())).toEqual([0])
+        expect(await storyMoves().countDocuments({})).toBe(0)
+    })
+
+    it("descarta e adia", async () => {
+        const { dto } = await ritual()
+        const [one, two] = dto.proposals
+        await post("review", { action: "dismiss", key: one!.key })
+        const later = await post("review", { action: "postpone", key: two!.key, hours: 2 * DAY })
+        expect([values(later), later.proposals]).toEqual([[0], []])
+        const back = await put(`spans/${randomUUID()}`, spanOf(2 * DAY))
+        expect(back.proposals.map((row) => row.unit)).toEqual([2, 3])
+        expect(values(await accept(back))).toEqual([2])
+    })
+
+    it("período desconhecido não move nada; revisão velha e referência inexistente são recusadas", async () => {
+        const clock = randomUUID()
+        const span = randomUUID()
+        await put(`clocks/${clock}`, clockOf([every2()]))
+        const open = await put(`spans/${span}`, spanOf(null, { certainty: "unknown" }))
+        expect([open.now, open.proposals]).toEqual([0, []])
+        expect((await put(`spans/${span}`, spanOf(2 * DAY), 1)).proposals).toHaveLength(1)
+        expect((await put(`spans/${span}`, spanOf(9 * DAY), 1, 409)).code).toBe("REVISION_CONFLICT")
+        await put(`spans/${span}`, spanOf(9 * DAY), null, 409)
+        await put(`spans/${randomUUID()}`, spanOf(8, { playId: randomUUID() }), null, 400)
+        await put(`spans/${randomUUID()}`, spanOf(8, { entryId: "a".repeat(24) }), null, 400)
+        await put(`clocks/${randomUUID()}`, clockOf([], { arcId: randomUUID() }), null, 400)
+        await put(`clocks/${randomUUID()}`, clockOf([{ id: randomUUID(), kind: "clock", clockId: randomUUID(), step: 1 }]), null, 404)
+        await put(`clocks/${clock}`, clockOf([{ id: randomUUID(), kind: "clock", clockId: clock, step: 1 }]), 1, 400)
+    })
+
+    it("trocar o intervalo recomeça a conta, e o que já foi aceito fica", async () => {
+        const { clock, dto } = await ritual()
+        await accept(dto)
+        const [trigger] = (await load()).clocks[0]!.triggers
+        const same = await put(`clocks/${clock}`, clockOf([{ ...every2(), id: trigger!.id }], { title: "Ritual sombrio" }), 1)
+        expect([values(same), same.proposals]).toEqual([[2], []])
+        const changed = await put(`clocks/${clock}`, clockOf([{ ...every2(), id: trigger!.id, every: DAY }]), 2)
+        expect([values(changed), changed.proposals.filter((row) => row.kind === "move")]).toEqual([[2], []])
+        expect((await put(`spans/${randomUUID()}`, spanOf(DAY))).proposals.filter((row) => row.kind === "move")).toHaveLength(1)
+    })
+
+    it("restaurar ou esvaziar o plano não mexe nos relógios; o arco encerrado pode ser reaberto", async () => {
+        const { dto } = await ritual()
+        await accept(dto)
+        const ended = await post("outcome", { arcId: ARC, outcome: "failed", note: "O grupo chegou antes.", entryId: null })
+        expect(ended.arcs[0]!.ending).toMatchObject({ outcome: "failed", note: "O grupo chegou antes." })
+        expect((await post("outcome", { arcId: ARC, outcome: null, note: "", entryId: null })).arcs[0]!.ending).toBeNull()
+        await CampaignPlans.updateOne({ campaignId: world.id }, { $set: { arcs: [] } })
+        const bare = await load()
+        expect([bare.arcs, values(bare)]).toEqual([[], [2]])
+    })
+
+    it("mover à mão pede um fato confirmado, quando há um", async () => {
+        const { clock } = await ritual(DAY)
+        const entry = await addEntry({ kind: "event", title: "O roubo" })
+        await post("moves", { clockId: clock, delta: 1, note: "", factId: entry.id }, 404)
+        await happen(entry.id, entry.revision)
+        expect(values(await post("moves", { clockId: clock, delta: 1, note: "Foi visto", factId: entry.id }))).toEqual([1])
+        expect((await post("steps", { arcId: ARC, stepId: P("marco"), reached: true, factId: entry.id })).arcs[0]!.steps[0]!.reached).toBe(true)
+        expect((await post("steps", { arcId: ARC, stepId: P("marco"), reached: false, factId: null })).arcs[0]!.steps[0]!.reached).toBe(false)
+    })
+})
+
+describe("tempo no encerramento", () => {
+    it("vira o trecho da sessão, é trocado ao editar e não soma", async () => {
+        await put(`clocks/${randomUUID()}`, clockOf([every2()]))
+        const id = await play("Viajaram.", 2 * DAY)
+        const dto = await load()
+        expect(dto.spans).toMatchObject([{ playId: id, hours: 2 * DAY, kind: "session" }])
+        expect(dto.proposals).toHaveLength(1)
+        const closing = (await read(playApi(`${id}/closing`))) as { elapsed: number; closing: { revision: number } }
+        expect(closing.elapsed).toBe(2 * DAY)
+        const save = (elapsed: object, rev: number) => read(playApi(`${id}/closing`, "POST", { summary: "Viajaram.", notes: [], without: [], shared: [], finished: null, ...elapsed }, { rev })) as Promise<typeof closing>
+        const kept = await save({}, closing.closing.revision)
+        expect(kept.elapsed).toBe(2 * DAY)
+        const longer = await save({ elapsed: 4 * DAY }, kept.closing.revision)
+        expect((await load()).now).toBe(4 * DAY)
+        await save({ elapsed: null }, longer.closing.revision)
+        expect((await load()).spans).toEqual([])
+    })
+})
+
+describe("leitura da IA", () => {
+    const days = (count: number | null, quote: string, approximate = false) => () => ({ sessions: [{ session: "S1", parts: [{ count, unit: "day", approximate, quote }], why: "O resumo conta a viagem.", confidence: "sure" }] })
+
+    it("lê o tempo de uma sessão, propõe, e reanalisar não repete nem cobra de novo", async () => {
+        await put(`clocks/${randomUUID()}`, clockOf([every2()]))
+        const id = await play("Depois de quatro dias de viagem, chegaram à cripta.")
+        ai.answers.time = days(4, "quatro dias de viagem")
+        expect((await analyze()).run.state).toBe("running")
+        const dto = await sweep()
+        expect(dto.run).toMatchObject({ state: "ready", pending: false })
+        expect(dto.proposals).toMatchObject([{ kind: "time", playId: id, hours: 96, quote: "quatro dias de viagem" }])
+        expect(dto.spans).toEqual([])
+        expect(ai.generate.mock.calls[0]![0]).toMatchObject({ consumption: { origin: "campaign-arcs" }, endUser: U.gm })
+        const timed = await accept(dto)
+        expect([timed.now, timed.proposals.length]).toEqual([96, 2])
+        await analyze()
+        expect((await sweep()).proposals).toHaveLength(2)
+        expect(calls()).toEqual(["time"])
+        const undone = await post("review", { action: "undo", moveId: timed.moves[0]!.id })
+        expect([undone.now, undone.proposals.map((row) => row.kind)]).toEqual([0, ["time"]])
+    })
+
+    it("trecho que não está no texto não vale, e tempo sem número vira pergunta", async () => {
+        await play("Dias depois, o frio chegou.")
+        ai.answers.time = days(4, "quatro luas inteiras")
+        await analyze()
+        expect((await sweep()).proposals).toEqual([])
+        await plays().updateMany({}, { $set: { "closing.summary": "Dias depois, o frio enfim chegou." } })
+        ai.answers.time = days(null, "Dias depois")
+        await analyze()
+        const [row] = (await sweep()).proposals
+        expect(row).toMatchObject({ kind: "time", hours: null })
+        await post("review", { action: "accept", keys: [row!.key] }, 400)
+        expect((await post("review", { action: "edit", key: row!.key, hours: 3 * DAY })).now).toBe(72)
+    })
+
+    it("um fato novo dispara o gatilho; reescrito, é lido de novo; desmarcado, propõe o recuo", async () => {
+        const old = await addEntry({ kind: "event", title: "Mapa antigo", body: "Entregaram o mapa." })
+        await happen(old.id, old.revision)
+        await put(`clocks/${randomUUID()}`, clockOf([{ id: randomUUID(), kind: "fact", text: "O grupo ajuda o culto", step: 1 }]))
+        const entry = await addEntry({ kind: "event", title: "O mapa", body: "Entregaram o mapa ao culto." })
+        const { revision } = await happen(entry.id, entry.revision)
+        // O fato confirmado agenda a leitura sozinho.
+        expect((await load()).run.state).toBe("waiting")
+        ai.answers.triggers = () => ({ hits: [{ fact: "F1", trigger: "G1", quote: "Entregaram o mapa ao culto", why: "Ajudaram.", confidence: "sure" }, { fact: "F9", trigger: "G1", quote: "x", why: "x", confidence: "sure" }] })
+        const dto = await sweep()
+        expect(promptsOf("triggers")[0]).not.toContain("Mapa antigo")
+        expect(dto.proposals).toMatchObject([{ kind: "move", source: "fact", factId: entry.id, from: 0, to: 1 }])
+        expect(dto.entries.map((row) => row.title)).toContain("O mapa")
+        expect(values(await accept(dto))).toEqual([1])
+        await happen(entry.id, revision, false)
+        expect((await load()).proposals).toMatchObject([{ kind: "revert", from: 1, to: 0 }])
+        const { revision: now } = await happen(entry.id, revision + 1)
+        expect((await load()).proposals).toEqual([])
+        ai.answers.triggers = () => ({ hits: [] })
+        await editEntry(entry.id, now, { kind: "event", title: "O mapa", body: "Queimaram o mapa." })
+        await analyze()
+        await sweep()
+        expect(await arcReadings().countDocuments({ kind: "trigger" })).toBe(0)
+    })
+
+    it("IA indisponível ou com resposta inválida não grava nada, e o uso manual continua", async () => {
+        await play("Passaram dois dias.")
+        ai.answers.time = () => "não sei"
+        await analyze()
+        for (let i = 0; i < 6; i++) await sweep()
+        const dto = await load()
+        expect(dto.run).toMatchObject({ state: "failed", failure: "invalid" })
+        expect(await arcReadings().countDocuments({})).toBe(0)
+        expect((await ritual()).dto.proposals).toHaveLength(2)
+    })
+
+    it("retoma depois de uma queda e descarta a resposta de uma rodada anterior", async () => {
+        await play("Passaram dois dias.")
+        await analyze()
+        ai.answers.time = days(2, "Passaram dois dias")
+        ai.before = async () => {
+            ai.before = null
+            // Outra rodada começou enquanto esta respondia.
+            await arcRuns().updateMany({}, { $inc: { generation: 1 }, $unset: { claim: 1, until: 1 } })
+        }
+        await sweep()
+        expect(await arcReadings().countDocuments({})).toBe(0)
+        await arcRuns().updateMany({}, { $set: { state: "running", next: 0 } })
+        expect(await recoverArcs()).toBe(1)
+        await vi.waitFor(async () => expect((await load()).run.state).toBe("ready"))
+        expect((await load()).proposals).toHaveLength(1)
+    })
+
+    it("sugere participação, e pedir de novo traz outras ideias", async () => {
+        await addEntry({ kind: "character", title: "Lia", body: "Órfã do culto." })
+        ai.answers.ideas = () => ({ ideas: ["Lia reconhece o símbolo."] })
+        const ask = async () => post("ideas", { arcId: ARC }, 202, { rev: (await load()).run.revision })
+        await ask()
+        const dto = await sweep()
+        expect(promptsOf("ideas")[0]).toContain("Lia: Órfã do culto.")
+        expect(dto.ideas).toMatchObject([{ arcId: ARC, items: [{ text: "Lia reconhece o símbolo." }] }])
+        expect((await post("idea-drop", { arcId: ARC, ideaId: dto.ideas[0]!.items[0]!.id })).ideas).toEqual([])
+        await ask()
+        await sweep()
+        expect(calls()).toEqual(["ideas", "ideas"])
+    })
+
+    it("desligada, não lê sozinha; quem nunca usou os relógios não paga", async () => {
+        await play("Passaram dois dias.")
+        expect(await arcRuns().countDocuments({})).toBe(0)
+        await ritual()
+        await post("auto", { auto: false }, 200, { rev: (await load()).run.revision })
+        const entry = await addEntry({ kind: "event", title: "Algo" })
+        await happen(entry.id, entry.revision)
+        expect((await load()).run).toMatchObject({ state: "idle", auto: false })
+    })
+})
+
+describe("contexto da preparação", () => {
+    it("leva a data, os arcos abertos e os relógios; vazio quando não há nada a dizer", async () => {
+        const { dto } = await ritual()
+        await accept(dto)
+        const text = await arcsContext(world.id)
+        expect(text).toMatch(/Data atual da história: 4 dias/)
+        expect(text).toContain("O culto da lua (Facção). Quer: Despertar a deusa.")
+        expect(text).toContain("Relógio “Ritual”: 2 de 4. Ao completar: O portal abre.")
+        await post("outcome", { arcId: ARC, outcome: "completed", note: "", entryId: null })
+        expect(await arcsContext(world.id)).not.toContain("culto")
+        expect(await arcsContext(world.other)).toBe("")
+    })
+})
