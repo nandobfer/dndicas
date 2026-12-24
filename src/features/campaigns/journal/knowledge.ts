@@ -165,6 +165,8 @@ export interface MasterKnowledgeDto {
 export interface EntryKnowledgeDto {
     /** Revisão da entrada, para liberá-la junto. */
     revision: number
+    /** Jogadores que veem a entrada; `null` = o grupo todo. */
+    readers: readonly string[] | null
     items: MasterKnowledgeDto[]
     /** O que esta entrada (um NPC) sabe, acredita, suspeita ou nega sobre outras. */
     known: { id: string; entry: JournalMentionDto; stance: KnowledgeStance; note: string; text: string }[]

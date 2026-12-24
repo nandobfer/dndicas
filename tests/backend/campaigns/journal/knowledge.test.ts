@@ -217,6 +217,29 @@ describe("quem recebe", () => {
         expect((await known(entry.id, U.B))[0]!.discovery).toMatchObject({ how: "Ouviram o estalo", who: null })
     })
 
+    it("ao tirar uma pessoa do grupo, quem tinha também uma entrega própria mantém a que já lia", async () => {
+        const [second, fifth] = [await play(2), await play(5)]
+        const entry = await addEntry({ title: "Ponte", visibility: party })
+        const group = (session: string) => grant("party", { session, how: "O grupo ouviu" })
+        const own = (session: string) => grant(world.b, { session, how: "Bruno viu" })
+        for (const [grants, how, day] of [[[group(second), own(fifth)], "O grupo ouviu", 2], [[group(fifth), own(second)], "Bruno viu", 2]] as const) {
+            const { items } = await tell(entry.id, fact("Vai cair.", [...grants]))
+            const id = items.at(-1)!.id
+            const mine = async () => (await known(entry.id, U.B)).find((item) => item.id === id)!.discovery
+            const before = await mine()
+            expect(before).toMatchObject({ how, session: { startedAt: T + day * DAY } })
+            await revoke(entry.id, id, 1, [world.a])
+            expect(await mine()).toMatchObject({ how: before.how, session: before.session, at: before.at })
+            expect((await JournalKnowledge.findById(id).lean())!.grants.map(({ to }) => to)).toEqual([world.b])
+            expect((await known(entry.id)).some((item) => item.id === id)).toBe(false)
+        }
+    })
+
+    it("o mestre recebe quem vê a entrada, para saber quem de fato perde algo", async () => {
+        const readers = async (visibility: object) => (await get<EntryKnowledgeDto>(base((await addEntry({ title: "Ponte", visibility })).id), U.gm)).readers
+        expect([await readers(party), await readers(only(world.a)), await readers({ mode: "master", memberIds: [] })]).toEqual([null, [world.a], []])
+    })
+
     it("quem sai perde o que sabia, e um novo convite não devolve", async () => {
         const entry = await addEntry({ title: "Ponte", visibility: party })
         await tell(entry.id, fact("Vai cair.", [grant(world.a), grant(world.b, { by: [world.a, world.b] })]))
@@ -305,6 +328,35 @@ describe("linha do tempo", () => {
         expect((await get<ChronologyDto>("chronology", U.gm)).sessions[0]!.discoveries).toHaveLength(1)
         await happen(chapter.id, chapter.revision)
         expect((await get<ChronologyDto>("chronology")).sessions[0]!.discoveries).toMatchObject([{ entry: { title: "A traição do duque" } }])
+    })
+
+    it("o que é retirado entre as duas leituras não sai, nem a sessão que só aparecia por causa dele", async () => {
+        const [second, third] = [await play(2), await play(3)]
+        const npc = await addEntry({ title: "Mirella", visibility: party })
+        await addEntry({ kind: "event", title: "O baile", happened: true, visibility: party, sources: [source(second)] })
+        await tell(npc.id, fact("Trai o grupo.", [grant(world.a, { session: second })]))
+        await tell(npc.id, fact("É canhota.", [grant(world.a, { session: third })]))
+        await tell(npc.id, fact("Trai também o duque.", [grant(world.a)]))
+        expect((await get<ChronologyDto>("chronology")).sessions).toHaveLength(2)
+
+        const find = JournalKnowledge.find.bind(JournalKnowledge)
+        const late = (filter: object) => ({
+            select: (fields: object) => ({
+                sort: (order: Record<string, 1>) => ({
+                    lean: async () => {
+                        await JournalKnowledge.updateMany({ campaignId: world.id, text: /^Trai/ }, { $set: { grants: [] } })
+                        return find(filter).select(fields as never).sort(order).lean()
+                    },
+                }),
+            }),
+        })
+        const spy = vi.spyOn(JournalKnowledge, "find").mockImplementationOnce(find as never).mockImplementationOnce(late as never)
+        const page = await get<ChronologyDto>("chronology")
+        spy.mockRestore()
+        expect(page.sessions.map((row) => [row.session.startedAt, row.discoveries.map(({ knowledge }) => knowledge.text)])).toEqual([[T + 3 * DAY, ["É canhota."]]])
+        // O acontecimento continua, sem dizer em que sessão foi.
+        expect(page.others).toMatchObject({ events: [{ title: "O baile" }], discoveries: [] })
+        expect(JSON.stringify(page)).not.toMatch(new RegExp(`Trai|${second}`))
     })
 
     it("traz o que aconteceu por sessão, sem futuro, número, contagem ou lacuna do que está oculto", async () => {

@@ -33,7 +33,8 @@ O destinatário é o vínculo do jogador (`memberId`) ou `"party"`, que vale par
 - Numa época antiga, a informação só aparece se já era conhecida naquele momento (`since`: o começo da sessão da descoberta ou, sem ela, a data em
   que o mestre contou). Retirar vale também para as épocas.
 - O recorte da época vem **antes** de resolver nomes, textos e links (`knowledgeAt`): um apelido descoberto na sessão 5 continua `[oculto]` no que se
-  sabia na sessão 2. As descobertas da linha do tempo seguem a mesma regra, na sessão delas.
+  sabia na sessão 2. As descobertas da linha do tempo seguem a mesma regra, na sessão delas; o que foi retirado antes dessa
+  releitura sai da resposta, com a sessão que só aparecia por causa dele.
 - Não há aviso, contagem nem lacuna sobre o que está oculto.
 
 O sistema não tem como saber que o mestre escreveu um segredo no texto comum da entrada. A conferência no diálogo avisa quando o texto cita um apelido
@@ -50,8 +51,9 @@ título.
 - `POST …/knowledge/preview` devolve o que uma pessoa leria, sem gravar.
 - Quem sai da campanha perde o que recebeu (`forgetMember`, na transação da saída). Voltar por convite não devolve.
 - Retirar não apaga o que a pessoa já leu: só impede de ler de novo.
-- Do que é do grupo todo dá para retirar uma pessoa só: a entrega do grupo vira uma para cada um dos demais. A tela mostra quantos perdem e quantos
-  mantêm.
+- Do que é do grupo todo dá para retirar uma pessoa só: a entrega do grupo vira uma para cada um dos demais. Quem tinha também uma entrega
+  própria fica com a que já lia (a mais antiga das duas, `grantOf`). A tela mostra quantos perdem e quantos mantêm, contando só quem lê hoje: com
+  acesso à campanha e à entrada (`readers`). Dos outros também dá para retirar.
 - Uma identidade que aponta para outra entrada guarda o **nome que o mestre confirmou** (`identity.name`). Renomear aquela entrada não muda o que foi
   revelado, nem na busca: a tela do mestre avisa do nome novo e só "Revelar o nome novo" troca. Um nome que ele não viu responde 400.
 

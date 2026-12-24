@@ -2,7 +2,7 @@ import { createHash } from "node:crypto"
 import type { QueryFilter } from "mongoose"
 import { foldAccents } from "@/features/campaign-shared/journal/search"
 import { hideAliases, nameKey, type JournalAlias } from "../../journal/aliases"
-import { PARTY, waitingFor, type EntryKnowledgeDto, type JournalKnowledgeDto, type MasterKnowledgeDto } from "../../journal/knowledge"
+import { PARTY, readersOf, waitingFor, type EntryKnowledgeDto, type JournalKnowledgeDto, type MasterKnowledgeDto } from "../../journal/knowledge"
 import type { JournalMentionDto } from "../../journal/types"
 import { MemberModel } from "../../models"
 import { JournalEntries, type JournalEntryDoc } from "../../models/journal"
@@ -63,8 +63,10 @@ async function identityNames(campaignId: string, rows: Identity[]): Promise<(row
     }
 }
 
+/** Quando uma entrega chegou: o começo da sessão ou, sem ela, a hora em que o mestre contou. */
+export const sinceIn = (sessions: CampaignSessions | null) => (grant: KnowledgeGrant) => sessions?.of(grant.session)?.startedAt ?? new Date(grant.at).getTime()
 /** De duas entregas à mesma pessoa (a dela e a do grupo), vale a que chegou primeiro. */
-function grantOf(row: Pick<JournalKnowledgeDoc, "grants">, viewer: Reader, since: (grant: KnowledgeGrant) => number): KnowledgeGrant | null {
+export function grantOf(row: Pick<JournalKnowledgeDoc, "grants">, viewer: Pick<Reader, "memberId" | "owner">, since: (grant: KnowledgeGrant) => number): KnowledgeGrant | null {
     const mine = row.grants.filter(({ to }) => viewer.owner || to === PARTY || to === viewer.memberId)
     return mine.sort((a, b) => since(a) - since(b) || Number(a.to === PARTY) - Number(b.to === PARTY))[0] ?? null
 }
@@ -102,7 +104,7 @@ export async function projectKnowledge(viewer: JournalViewer, found: JournalKnow
     if (!rows.length) return maps
 
     const [nameOf, sessions] = await Promise.all([identityNames(campaignId, rows), rows.some((row) => row.grants.some((grant) => grant.session)) ? campaignSessions(campaignId) : null])
-    const since = (grant: KnowledgeGrant) => sessions?.of(grant.session)?.startedAt ?? new Date(grant.at).getTime()
+    const since = sinceIn(sessions)
     const today = rows.flatMap((row) => {
         const grant = grantOf(row, viewer, since)
         const { name } = nameOf(row)
@@ -211,9 +213,11 @@ export async function entryKnowledge(viewer: JournalViewer, entryId: string): Pr
         JournalKnowledge.find({ campaignId, "npcs.entryId": entryId, deletedAt: null }).sort({ createdAt: 1, _id: 1 }).limit(100).lean<JournalKnowledgeDoc[]>(),
         campaignSessions(campaignId),
     ])
+    const visibility = publicOf(entry) ? entry.visibility : { mode: "master" as const, memberIds: [] }
     return {
         revision: entry.revision,
-        items: await masterDtos(viewer, rows, entry, sessions),
+        readers: readersOf(visibility),
+        items: await masterDtos(viewer, rows, visibility, sessions),
         known: await knownBy(viewer, entryId, about),
         sessions: sessions.list.map((session) => ({ ...sessionDto(viewer, session), title: session.title, ...(session.play ? { play: session.play } : {}) })),
     }
@@ -229,7 +233,7 @@ async function knownBy(viewer: JournalViewer, npc: string, rows: JournalKnowledg
     })
 }
 
-async function masterDtos(viewer: JournalViewer, rows: JournalKnowledgeDoc[], entry: Pick<JournalEntryDoc, "visibility" | "publication">, sessions: CampaignSessions): Promise<MasterKnowledgeDto[]> {
+async function masterDtos(viewer: JournalViewer, rows: JournalKnowledgeDoc[], visibility: JournalEntryDoc["visibility"], sessions: CampaignSessions): Promise<MasterKnowledgeDto[]> {
     if (!rows.length) return []
     const [{ refs, items }, nameOf, authors] = await Promise.all([
         projectTexts(viewer, rows.map((row) => row.text), rows.flatMap((row) => [...(row.believerId ? [row.believerId] : []), ...row.npcs.map((npc) => npc.entryId)])),
@@ -237,7 +241,6 @@ async function masterDtos(viewer: JournalViewer, rows: JournalKnowledgeDoc[], en
         userLabels(rows.flatMap((row) => row.history.map((item) => item.by))),
     ])
     const badges = new Map((await mentionDtos(viewer, refs.docs)).map((mention): [string, JournalMentionDto] => [mention.id, mention]))
-    const visibility = publicOf(entry) ? entry.visibility : { mode: "master" as const, memberIds: [] }
     return rows.map((row, index) => ({
         id: String(row._id),
         entryId: row.entryId,

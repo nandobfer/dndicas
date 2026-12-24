@@ -11,7 +11,7 @@ import { rarityColors } from "@/lib/config/colors"
 import { cn } from "@/lib/utils"
 import { useCampaignJournalSummary } from "../../../hooks/useCampaignJournal"
 import { useEntryKnowledge, useKnowledgeActions } from "../../../hooks/useCampaignKnowledge"
-import { KNOWLEDGE_ACTION_LABELS, KNOWLEDGE_KIND_LABELS, KNOWLEDGE_SHOWN_LABELS, KNOWLEDGE_STANCE_LABELS, KNOWLEDGE_TRUTH_LABELS, PARTY, type KnowledgeTruth, type MasterKnowledgeDto } from "../../../journal/knowledge"
+import { KNOWLEDGE_ACTION_LABELS, KNOWLEDGE_KIND_LABELS, KNOWLEDGE_SHOWN_LABELS, KNOWLEDGE_STANCE_LABELS, KNOWLEDGE_TRUTH_LABELS, PARTY, type EntryKnowledgeDto, type KnowledgeTruth, type MasterKnowledgeDto } from "../../../journal/knowledge"
 import { recipientName } from "../../../journal/knowledge-form"
 import type { JournalMemberOption } from "../../../journal/types"
 import { WindowSkeleton } from "../../window"
@@ -55,7 +55,7 @@ export function MasterKnowledge({ campaignId, entryId, count }: { campaignId: st
                             {!data.items.length && <p className="text-sm text-white/60">Nada registrado. Revele um fato, uma identidade ou uma descoberta a quem você escolher.</p>}
                             <ul className="space-y-3">
                                 {data.items.map((item) => (
-                                    <Item key={item.id} campaignId={campaignId} item={item} members={members} onEdit={() => setEditing(item)} />
+                                    <Item key={item.id} campaignId={campaignId} item={item} members={members} readers={data.readers} onEdit={() => setEditing(item)} />
                                 ))}
                             </ul>
                             {data.known.length > 0 && (
@@ -87,7 +87,7 @@ export function MasterKnowledge({ campaignId, entryId, count }: { campaignId: st
     )
 }
 
-function Item({ campaignId, item, members, onEdit }: { campaignId: string; item: MasterKnowledgeDto; members: readonly JournalMemberOption[]; onEdit: () => void }) {
+function Item({ campaignId, item, members, readers, onEdit }: { campaignId: string; item: MasterKnowledgeDto; members: readonly JournalMemberOption[]; readers: EntryKnowledgeDto["readers"]; onEdit: () => void }) {
     const [history, setHistory] = useState(false)
     const [asking, ask] = useState<"revoke" | "remove" | null>(null)
     const name = (to: string) => recipientName(to, members)
@@ -159,7 +159,7 @@ function Item({ campaignId, item, members, onEdit }: { campaignId: string; item:
                     ))}
                 </ol>
             )}
-            {asking === "revoke" && <RevokeDialog campaignId={campaignId} item={item} members={members} onClose={() => ask(null)} />}
+            {asking === "revoke" && <RevokeDialog campaignId={campaignId} item={item} members={members} readers={readers} onClose={() => ask(null)} />}
             {asking === "remove" && <RemoveDialog campaignId={campaignId} item={item} onClose={() => ask(null)} />}
         </li>
     )
@@ -177,7 +177,7 @@ const Changed = () => (
     </p>
 )
 
-function RevokeDialog({ campaignId, item, members, onClose }: { campaignId: string; item: MasterKnowledgeDto; members: readonly JournalMemberOption[]; onClose: () => void }) {
+function RevokeDialog({ campaignId, item, members, readers, onClose }: { campaignId: string; item: MasterKnowledgeDto; members: readonly JournalMemberOption[]; readers: EntryKnowledgeDto["readers"]; onClose: () => void }) {
     const id = useId()
     const actions = useKnowledgeActions(campaignId, item.entryId)
     const seen = useSeen(item)
@@ -187,7 +187,10 @@ function RevokeDialog({ campaignId, item, members, onClose }: { campaignId: stri
     const [from, setFrom] = useState<string[] | null>(null)
     const chosen = from ? reached.filter((to) => from.includes(to)) : reached
     const everyone = chosen.length === reached.length
-    const kept = reached.length - chosen.length
+    // Dá para retirar de quem não lê hoje, mas ele não perde nada: só conta quem tem acesso à campanha e à entrada.
+    const reading = item.identity && !item.identityName && !item.text ? [] : reached.filter((to) => members.some((member) => member.memberId === to && !member.blocked) && (!readers || readers.includes(to)))
+    const lost = reading.filter((to) => chosen.includes(to)).length
+    const kept = reading.length - lost
     const rows = [...(party && members.length ? [{ to: PARTY, on: everyone, next: (on: boolean) => (on ? reached : []) }] : []), ...reached.map((to) => ({ to, on: chosen.includes(to), next: (on: boolean) => (on ? [...chosen, to] : chosen.filter((other) => other !== to)) }))]
     const confirm = async () => {
         if (seen.conflict) return seen.accept()
@@ -216,12 +219,13 @@ function RevokeDialog({ campaignId, item, members, onClose }: { campaignId: stri
                             <label htmlFor={`${id}-${to}`} className="cursor-pointer">
                                 {recipientName(to, members)}
                             </label>
+                            {members.length > 0 && to !== PARTY && !reading.includes(to) && <span className="text-xs text-white/60">não lê hoje</span>}
                         </li>
                     ))}
                 </ul>
-                {!(reached.length === 1 && reached[0] === PARTY) && (
+                {members.length > 0 && (
                     <p role="status" className="text-xs text-white/70">
-                        {chosen.length === 1 ? "1 jogador perde o acesso" : `${chosen.length} jogadores perdem o acesso`} e {kept === 1 ? "1 mantém" : `${kept} mantêm`}.
+                        {lost === 0 ? "Nenhum jogador perde o acesso" : lost === 1 ? "1 jogador perde o acesso" : `${lost} jogadores perdem o acesso`} e {kept === 1 ? "1 mantém" : `${kept} mantêm`}.
                         {party && !everyone && chosen.length > 0 && " Quem entrar na campanha depois não recebe mais."}
                     </p>
                 )}

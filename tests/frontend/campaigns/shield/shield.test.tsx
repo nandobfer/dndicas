@@ -258,14 +258,14 @@ describe("conduzir", () => {
         const entry = "e".repeat(24)
         const base = http.get.getMockImplementation()!
         http.get.mockImplementation(async (url: string) => {
-            if (url.endsWith(`/entries/${entry}/knowledge`)) return ok({ revision: 2, items: [], known: [], sessions: [{ id: "analise-p1", play: "p1", title: "Descida", startedAt: at }] })
+            if (url.endsWith(`/entries/${entry}/knowledge`)) return ok({ revision: 2, readers: null, items: [], known: [], sessions: [{ id: "analise-p1", play: "p1", title: "Descida", startedAt: at }] })
             if (url.endsWith(`/entries/${entry}`)) return ok({ id: entry, kind: "item", title: "Anel", aliases: [], master: { visibility: { mode: "party", memberIds: [] }, revision: 2, secretAliases: [] } })
             if (url.endsWith("/journal/summary")) return ok({ campaignId: "c1", canEdit: true, members: [{ memberId: "a".repeat(24), name: "Bia" }] })
             return base(url)
         })
         const clue = block("anel", "Altar", { ...emptyBlock("clue", "O anel do duque"), truth: "O duque está vivo.", reveals: "O anel tem o brasão do duque.", ref: { type: "entry", id: entry } } as PrepContent)
         play = { ...play, script: { ...script(), entries: [{ id: entry, kind: "item", title: "Anel" }] as unknown as PlayScriptDto["entries"], blocks: [clue] } }
-        http.post.mockResolvedValue(ok({ revision: 2, items: [], known: [], sessions: [] }))
+        http.post.mockResolvedValue(ok({ revision: 2, readers: null, items: [], known: [], sessions: [] }))
         await openShield()
         tab("Elenco")
         expect(screen.queryByRole("button", { name: /Contar no diário/ })).toBeNull()

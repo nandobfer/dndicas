@@ -62,7 +62,7 @@ beforeEach(() => {
     broken = false
     blocked = false
     entry = (as) => entryOf(owner && !as ? { master: masterOf() } : {})
-    knowledge = { revision: 4, items: [item()], known: [], sessions: [{ id: "s2", title: "O baile", startedAt: Date.parse("2026-12-02T15:00:00Z") }] }
+    knowledge = { revision: 4, readers: null, items: [item()], known: [], sessions: [{ id: "s2", title: "O baile", startedAt: Date.parse("2026-12-02T15:00:00Z") }] }
     chronology = () => ({ sessions: [], others: null, next: null })
     http.get.mockImplementation(async (url: string, config?: { params?: Record<string, string> }) => {
         const as = config?.params?.as
@@ -170,6 +170,25 @@ describe("mestre", () => {
         expect(dialog.textContent).toContain("1 jogador perde o acesso e 1 mantém")
         fireEvent.click(within(dialog).getByRole("button", { name: "Retirar" }))
         await waitFor(() => expect(http.post).toHaveBeenCalledWith(`/campaigns/c1/journal/entries/${E}/knowledge/k1/revoke`, { from: [BRUNO] }, expect.anything()))
+    })
+
+    it.each([
+        ["sem acesso à campanha", true, null],
+        ["que não vê a entrada", false, [BRUNO]],
+    ] as const)("retirar conta só quem lê hoje: tirar de alguém %s não tira nada de ninguém", async (_name, without, readers) => {
+        http.post.mockResolvedValue(ok(knowledge))
+        blocked = without
+        knowledge = { ...knowledge, readers, items: [item({ grants: [{ to: "party", how: "", by: [], session: null, at: "2026-12-02T15:00:00.000Z" }] })] }
+        const card = await section()
+        fireEvent.click(await within(card).findByRole("button", { name: /Retirar/ }))
+        const dialog = await screen.findByRole("alertdialog")
+        expect(dialog.textContent).toContain("1 jogador perde o acesso e 0 mantêm")
+        expect(within(dialog).getByText("não lê hoje").closest("li")!.textContent).toContain("Ana")
+        // Continua dando para retirar dela.
+        fireEvent.click(within(dialog).getByLabelText("Bruno"))
+        expect(dialog.textContent).toContain("Nenhum jogador perde o acesso e 1 mantém")
+        fireEvent.click(within(dialog).getByRole("button", { name: "Retirar" }))
+        await waitFor(() => expect(http.post).toHaveBeenCalledWith(`/campaigns/c1/journal/entries/${E}/knowledge/k1/revoke`, { from: [ANA] }, expect.anything()))
     })
 
     it("quando a entrada revelada muda de nome, o mestre é avisado e só confirma o novo se quiser", async () => {

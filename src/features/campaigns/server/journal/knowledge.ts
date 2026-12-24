@@ -11,7 +11,7 @@ import { JournalKnowledge, type JournalKnowledgeDoc, type KnowledgeGrant, type K
 import { missing } from "../access"
 import { conflict, ownerOnly, ownerTransaction } from "./entries"
 import { linkTargets } from "./dto"
-import { entryKnowledge, projectKnowledge } from "./knowledge-view"
+import { entryKnowledge, grantOf, projectKnowledge, sinceIn } from "./knowledge-view"
 import { withoutJournalLinks } from "./markdown"
 import { closeIfNarrowed } from "./moments"
 import { nextPublication, settleChanges, type EntryChange } from "./publication"
@@ -199,15 +199,14 @@ export const updateKnowledge = (campaignId: string, userId: string, target: Targ
         return { set: fields, history: historyOf(viewer, "edit", target.operation, doc, fields), corrected, released, action: "edit", acao: "ATUALIZAR" }
     })
 
-/** Retira de alguns ou de todos. O registro continua, só para o mestre. Do grupo todo, tirar uma pessoa deixa os outros jogadores de hoje. */
+/** Retira de alguns ou de todos. O registro continua, só para o mestre. Do grupo todo, tirar uma pessoa deixa os outros jogadores de hoje, cada um com a entrega que já lia. */
 export const revokeKnowledge = (campaignId: string, userId: string, target: Target, from: "all" | string[]) =>
     change(campaignId, userId, target, async (viewer, doc, _entry, session) => {
         let left = from === "all" ? [] : doc.grants.filter(({ to }) => !from.includes(to))
-        const party = left.find(({ to }) => to === PARTY)
-        if (from !== "all" && party) {
+        if (from !== "all" && left.some(({ to }) => to === PARTY)) {
             const players = (await MemberModel.find({ campaignId: viewer.campaignId, status: "joined", role: "player" }).select({ _id: 1 }).session(session).lean()).map((row) => String(row._id))
-            const others = players.filter((id) => !from.includes(id) && !left.some(({ to }) => to === id))
-            left = [...left.filter((grant) => grant !== party), ...others.map((to) => ({ ...party, to }))]
+            const since = sinceIn(await campaignSessions(viewer.campaignId, session))
+            left = players.filter((id) => !from.includes(id)).map((to) => ({ ...grantOf(doc, { memberId: to, owner: false }, since)!, to }))
         }
         if (same(recipients(left), recipients(doc.grants))) return null
         return { set: { grants: left }, history: historyOf(viewer, "revoke", target.operation, doc, { text: doc.text, grants: left }), action: "revoke", acao: "ATUALIZAR" }

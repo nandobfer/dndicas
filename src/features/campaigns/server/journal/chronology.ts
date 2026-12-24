@@ -63,46 +63,57 @@ export async function chronology(viewer: JournalViewer, cursor: string | null = 
     const rows = entries.filter((row) => owner || row.happened || !storyOf(row))
     const alive = new Set(rows.map((row) => String(row._id)))
     const recap = new Map(published.flatMap((session) => (sessions.of(session.recordingId) ? [[sessions.of(session.recordingId)!.id, session] as const] : [])))
-    const told = [...knowledge].flatMap(([entryId, list]) => list.flatMap(({ dto }) => (!alive.has(entryId) || (dto.master && !dto.master.to.length) ? [] : [{ entryId, knowledge: dto }])))
+    let told = [...knowledge].flatMap(([entryId, list]) => list.flatMap(({ dto }) => (!alive.has(entryId) || (dto.master && !dto.master.to.length) ? [] : [{ entryId, knowledge: dto }])))
     const visited = new Map<string, Set<CampaignSession>>()
     for (const { entryId, session } of epochs) {
         const at = alive.has(entryId) ? sessions.of(session) : undefined
         if (at) visited.set(entryId, (visited.get(entryId) ?? new Set()).add(at))
     }
-    // O jogador só sabe de uma sessão que pode ouvir, ler, ou em que viu ou descobriu algo.
-    const seen = new Set<string>([...recap.keys(), ...told.flatMap(({ knowledge: { discovery } }) => discovery.session?.id ?? []), ...[...visited.values()].flatMap((list) => [...list].map(({ id }) => id))])
-    const open = (session: CampaignSession | undefined): session is CampaignSession => Boolean(session && (owner || session.shared || seen.has(session.id)))
+    const arrange = () => {
+        // O jogador só sabe de uma sessão que pode ouvir, ler, ou em que viu ou descobriu algo.
+        const seen = new Set<string>([...recap.keys(), ...told.flatMap(({ knowledge: { discovery } }) => discovery.session?.id ?? []), ...[...visited.values()].flatMap((list) => [...list].map(({ id }) => id))])
+        const open = (session: CampaignSession | undefined): session is CampaignSession => Boolean(session && (owner || session.shared || seen.has(session.id)))
 
-    const groups = new Map<string | null, Group>()
-    const groupOf = (session: CampaignSession | null) => {
-        const id = session?.id ?? null
-        if (!groups.has(id)) groups.set(id, { session, events: [], entities: [], discoveries: [], published: id ? recap.get(id) : undefined })
-        return groups.get(id)!
-    }
-    const orderOf = new Map<string, number>()
-    for (const row of rows) {
-        const entryId = String(row._id)
-        const content = contentOf(row, viewer)!
-        const kind = kindOf(row, viewer)
-        const story = storyOf(row)
-        const linked = [...new Set([...(content.sources ?? []).map((source) => sessions.of(sourceSession(source))), ...(visited.get(entryId) ?? [])])].filter(open).sort((a, b) => a.startedAt - b.startedAt)
-        const first = story ? (linked[0] ?? null) : undefined
-        if (first !== undefined) {
-            orderOf.set(entryId, content.timeline?.order ?? Infinity)
-            groupOf(first).events.push({ entryId, session: first })
+        const groups = new Map<string | null, Group>()
+        const groupOf = (session: CampaignSession | null) => {
+            const id = session?.id ?? null
+            if (!groups.has(id)) groups.set(id, { session, events: [], entities: [], discoveries: [], published: id ? recap.get(id) : undefined })
+            return groups.get(id)!
         }
-        if (isEvent(kind)) continue
-        for (const session of linked) if (session !== first) groupOf(session).entities.push({ entryId, session })
-    }
-    for (const item of told) groupOf(sessions.of(item.knowledge.discovery.session?.id) ?? null).discoveries.push(item)
-    for (const id of recap.keys()) groupOf(sessions.of(id)!)
-    for (const { events } of groups.values()) events.sort((a, b) => (orderOf.get(a.entryId) === orderOf.get(b.entryId) ? 0 : orderOf.get(a.entryId)! - orderOf.get(b.entryId)!))
+        const orderOf = new Map<string, number>()
+        for (const row of rows) {
+            const entryId = String(row._id)
+            const content = contentOf(row, viewer)!
+            const kind = kindOf(row, viewer)
+            const story = storyOf(row)
+            const linked = [...new Set([...(content.sources ?? []).map((source) => sessions.of(sourceSession(source))), ...(visited.get(entryId) ?? [])])].filter(open).sort((a, b) => a.startedAt - b.startedAt)
+            const first = story ? (linked[0] ?? null) : undefined
+            if (first !== undefined) {
+                orderOf.set(entryId, content.timeline?.order ?? Infinity)
+                groupOf(first).events.push({ entryId, session: first })
+            }
+            if (isEvent(kind)) continue
+            for (const session of linked) if (session !== first) groupOf(session).entities.push({ entryId, session })
+        }
+        for (const item of told) groupOf(sessions.of(item.knowledge.discovery.session?.id) ?? null).discoveries.push(item)
+        for (const id of recap.keys()) groupOf(sessions.of(id)!)
+        for (const { events } of groups.values()) events.sort((a, b) => (orderOf.get(a.entryId) === orderOf.get(b.entryId) ? 0 : orderOf.get(a.entryId)! - orderOf.get(b.entryId)!))
 
-    const dated = sessions.list.flatMap((session) => groups.get(session.id) ?? [])
-    const page = dated.slice(skip, skip + KNOWLEDGE_LIMITS.sessions)
-    const loose = skip ? undefined : groups.get(null)
-    if (!owner) await asDiscovered(viewer, page)
-    const dtos = await groupDtos(viewer, [...page, ...(loose ? [loose] : [])], reads)
+        const dated = sessions.list.flatMap((session) => groups.get(session.id) ?? [])
+        const page = dated.slice(skip, skip + KNOWLEDGE_LIMITS.sessions)
+        const loose = skip ? undefined : groups.get(null)
+        return { dated, page, loose, shown: [...page, ...(loose ? [loose] : [])] }
+    }
+    let line = arrange()
+    // O que foi retirado entre as duas leituras sai, com a sessão que só aparecia por causa dele: monta-se de novo sem ele.
+    while (!owner) {
+        const lost = await asDiscovered(viewer, line.shown)
+        if (!lost.size) break
+        told = told.filter((item) => !lost.has(item.knowledge.id))
+        line = arrange()
+    }
+    const { dated, page, loose, shown } = line
+    const dtos = await groupDtos(viewer, shown, reads)
     page.forEach(({ session, published }) => onSession?.(session!, published))
     return {
         sessions: page.map(({ session, published: analysis }, index) => {
@@ -122,14 +133,23 @@ export async function chronology(viewer: JournalViewer, cursor: string | null = 
 
 export const summaryItem = (session: PublishedSession) => session.items.find((item) => item.group === "recap" && item.section === "summary")
 
-/** Cada descoberta como era na sessão dela: um nome revelado depois não aparece no texto daquele dia. */
-async function asDiscovered(viewer: JournalViewer, groups: Group[]): Promise<void> {
-    const told = groups.filter(({ session, discoveries }) => session && discoveries.length)
+/**
+ * Cada descoberta como era na sessão dela: um nome revelado depois não aparece no texto daquele dia. Devolve as que o leitor já não recebe:
+ * a releitura é a que vale.
+ */
+async function asDiscovered(viewer: JournalViewer, groups: Group[]): Promise<Set<string>> {
+    const told = groups.filter(({ discoveries }) => discoveries.length)
+    const lost = new Set<string>()
     const ids = [...new Set(told.flatMap(({ discoveries }) => discoveries.map(({ entryId }) => entryId)))]
-    const then = await knowledgeAt(viewer, told.map(({ session }) => ({ session: session!.id, startedAt: session!.startedAt })), ids)
+    const then = await knowledgeAt(viewer, told.map(({ session }) => (session ? { session: session.id, startedAt: session.startedAt } : undefined)), ids)
     told.forEach((group, index) => {
-        group.discoveries = group.discoveries.map(({ entryId, knowledge }) => ({ entryId, knowledge: then[index]!.get(entryId)?.find(({ dto }) => dto.id === knowledge.id)?.dto ?? knowledge }))
+        group.discoveries = group.discoveries.flatMap(({ entryId, knowledge: { id } }) => {
+            const found = then[index]!.get(entryId)?.find(({ dto }) => dto.id === id)
+            if (!found) lost.add(id)
+            return found ? [{ entryId, knowledge: found.dto }] : []
+        })
     })
+    return lost
 }
 
 /** Os itens da página, cada um como estava na sessão dele quando há uma época que o leitor pode ver. */
