@@ -10,6 +10,7 @@ import { plays } from "../../models/plays"
 import { sessions } from "../../models/recordings"
 import { JournalEntries, JournalVersions, type JournalEntryContent, type JournalEntryDoc } from "../../models/journal"
 import { detailsOf, detailEntries } from "../../journal/details"
+import { relationKey } from "../../journal/relations"
 import { sourceSession } from "../../journal/sources"
 import { catalogKindOf, JOURNAL_LIMITS, type JournalEntryKind, type JournalEntryStatus } from "../../journal/constants"
 import type { JournalEntryInput } from "../../journal/schema"
@@ -86,7 +87,7 @@ export async function claimSubject(viewer: Pick<JournalViewer, "campaignId">, su
 async function checkReferences(viewer: JournalViewer, input: JournalEntryInput, before: JournalEntryDoc | null, session: ClientSession) {
     const selfId = before ? String(before._id) : null
     const relations = [...new Set(input.relations.map((relation) => relation.entryId))].filter((id) => id !== selfId)
-    if (relations.length !== input.relations.filter((relation) => relation.entryId !== selfId).length) throw invalid("Há relações repetidas.")
+    if (new Set(input.relations.map(relationKey)).size !== input.relations.length) throw invalid("Há relações repetidas.")
     const kept = new Set(before?.draft.relations.map((relation) => relation.entryId.toLowerCase()))
     const added = relations.filter((id) => !kept.has(id))
     if (added.length && (await JournalEntries.countDocuments({ campaignId: viewer.campaignId, deletedAt: null, _id: { $in: added } }).session(session)) !== added.length) throw invalid("Uma relação aponta para uma entrada que não existe mais.")
@@ -108,10 +109,13 @@ async function checkReferences(viewer: JournalViewer, input: JournalEntryInput, 
     const monsters = [...new Set((details?.participants ?? []).flatMap((item) => (item.kind === "monster" && !fought.has(item.id) ? [item.id] : [])))]
     if (monsters.length && (await catalogNames(monsters.map((id) => ({ kind: "monster" as const, id })), session)).size !== monsters.length) throw invalid("Um participante não está mais no catálogo.")
     if (details?.map && details.map !== before?.draft.details?.map && !(await Maps.exists({ _id: details.map, campaignId: viewer.campaignId, status: "active" }).session(session))) throw invalid("Este mapa não está mais na campanha.")
-    const heard = new Set((before?.draft.sources ?? []).map(sourceSession))
-    const recordings = [...new Set(input.sources.flatMap((source) => (source.kind === "recording" && !heard.has(source.recordingId) ? [source.recordingId] : [])))]
+    // O começo e o fim de uma relação citam sessões, como as origens.
+    const citedIn = (content: Pick<JournalEntryContent, "sources" | "relations"> | undefined) => [...(content?.sources ?? []), ...(content?.relations ?? []).flatMap(({ since, until }) => [since, until].flatMap((source) => source ?? []))]
+    const heard = new Set(citedIn(before?.draft).map(sourceSession))
+    const sources = citedIn(input)
+    const recordings = [...new Set(sources.flatMap((source) => (source.kind === "recording" && !heard.has(source.recordingId) ? [source.recordingId] : [])))]
     if (recordings.length && (await sessions().countDocuments({ ...recordingFilter(viewer), _id: { $in: recordings } }, { session })) !== recordings.length) throw invalid("Uma sessão gravada citada não está disponível.")
-    const played = [...new Set(input.sources.flatMap((source) => (source.kind === "play" && !heard.has(source.playId) ? [source.playId] : [])))]
+    const played = [...new Set(sources.flatMap((source) => (source.kind === "play" && !heard.has(source.playId) ? [source.playId] : [])))]
     if (played.length && (await plays().countDocuments({ campaignId: viewer.campaignId, _id: { $in: played } }, { session })) !== played.length) throw invalid("Uma sessão citada não existe mais.")
     const members = [...new Set(input.visibility.memberIds)]
     if (input.visibility.mode === "members" && (await MemberModel.countDocuments({ campaignId: viewer.campaignId, status: "joined", role: "player", _id: { $in: members } }).session(session)) !== members.length) throw invalid("Um destinatário não participa mais da campanha.")
@@ -251,8 +255,8 @@ export async function updateEntryIn(viewer: JournalViewer, session: ClientSessio
 }
 
 /** Retrato, auditoria e aviso da edição, depois do commit. */
-export async function entryUpdated(viewer: JournalViewer, entryId: string, { visibility, audience, dropped }: Awaited<ReturnType<typeof updateEntryIn>>) {
-    await audit(viewer, entryId, "ATUALIZAR", "editar", { visibility: visibility.mode, recipients: visibility.memberIds.length })
+export async function entryUpdated(viewer: JournalViewer, entryId: string, { visibility, audience, dropped }: Awaited<ReturnType<typeof updateEntryIn>>, action = "editar", ids: Record<string, string> = {}) {
+    await audit(viewer, entryId, "ATUALIZAR", action, { visibility: visibility.mode, recipients: visibility.memberIds.length, ...ids })
     await settleChanges(viewer, [{ id: entryId, audience, dropped }])
 }
 
@@ -330,6 +334,9 @@ export async function restoreVersion(campaignId: string, userId: string, entryId
         const { kind = doc.kind, ...content } = snapshot.snapshot
         // A origem no catálogo não tem versões: fica a de hoje, se ainda combina com o tipo restaurado.
         const catalog = doc.draft.catalog && catalogKindOf(kind) === doc.draft.catalog.kind ? doc.draft.catalog : null
+        // A relação que hoje é só do mestre não volta a aparecer com o texto antigo.
+        const secret = new Set(doc.draft.relations.flatMap((relation) => (relation.hidden ? [relationKey(relation)] : [])))
+        content.relations = content.relations.map((relation) => (secret.has(relationKey(relation)) ? { ...relation, hidden: true as const } : relation))
         const { refs, images } = bodyIndex(content)
         const draft: JournalEntryContent = { ...content, subject: content.subject ? subjectRef(content.subject) : null, catalog, details: detailsOf(kind, content.details), refs, images }
         if (draft.subject && !sameSubject(draft.subject, doc.draft.subject)) await claimSubject(viewer, draft.subject, entryId, session)

@@ -101,8 +101,10 @@ export const JOURNAL_LIMITS = {
     tag: 40,
     aliases: 12,
     alias: 80,
-    relations: 30,
+    /** As encerradas também contam. */
+    relations: 60,
     relationLabel: 80,
+    relationContext: 500,
     attachments: 12,
     sources: 12,
     members: 50,

@@ -4,6 +4,7 @@ import { MAX_HIGHLIGHTS } from "../../analysis/constants"
 import type { WikiRecord } from "../../analysis/matching"
 import { wikiGroups, type WikiGroup } from "../../analysis/wiki"
 import { statusesOf } from "../../journal/constants"
+import { RELATION_TYPE_LABELS, RELATION_TYPES } from "../../journal/relations"
 import { speakerOf, textOf, type SessionFacts } from "./facts"
 
 /**
@@ -206,7 +207,8 @@ export const wikiPrompt = (facts: SessionFacts, group: WikiGroup, records: WikiR
         `Proponha o que registrar no diário da campanha sobre ${wikiGroups[group].label} depois desta sessão. O mestre revisa cada proposta.`,
         'Em "target", o código C do registro quando for claramente a mesma pessoa, lugar ou assunto; na dúvida, ou se não existir, "new". Nunca crie um código.',
         'Em "text", só o que é novo nesta sessão, em um ou dois parágrafos, sem repetir o texto atual. Em "name", o nome próprio usado nos dados, sem inventar um.',
-        'Em "aliases", outros nomes usados para a mesma entidade. Em "relations", os nomes das entidades ligadas e o tipo da ligação.',
+        'Em "aliases", outros nomes usados para a mesma entidade. Em "relations", os nomes das entidades ligadas a esta, com a ligação em "label" e a natureza dela em "type", lida desta entrada para a outra.',
+        `Naturezas de "type": ${RELATION_TYPES.map((type) => `${type} (${RELATION_TYPE_LABELS[type].toLowerCase()})`).join(", ")}. Use null se nenhuma servir com certeza.`,
         ...(WIKI_DETAILS[group] ? [WIKI_DETAILS[group].rule] : []),
         'Em "conflict", explique em uma frase o que a sessão contradiz no texto atual ou na situação; senão, null.',
         ...wikiGroups[group].kinds.flatMap((kind) => (statusesOf(kind).length ? [`Situações de "${kind}": ${statusesOf(kind).join(", ")}. Use null se a sessão não mudou a situação.`] : [])),
@@ -216,5 +218,5 @@ export const wikiPrompt = (facts: SessionFacts, group: WikiGroup, records: WikiR
         "",
         block(cast(facts), known(records), rows("Acontecimentos (código | tipo e natureza | texto):", events)),
         "",
-        `${JSON_RULE} Formato: {"entries":[{"target":"C1|new","kind":"${wikiGroups[group].kinds.join("|")}","name":"…","aliases":["…"],"text":"…","status":null,"relations":[{"name":"…","label":"…"}],${WIKI_DETAILS[group]?.format ?? ""}"timeline":"quando ocorreu, se for dito","conflict":null,"refs":["E1"]}]}. Use {"entries":[]} se não houver nada a registrar.`,
+        `${JSON_RULE} Formato: {"entries":[{"target":"C1|new","kind":"${wikiGroups[group].kinds.join("|")}","name":"…","aliases":["…"],"text":"…","status":null,"relations":[{"name":"…","label":"…","type":null}],${WIKI_DETAILS[group]?.format ?? ""}"timeline":"quando ocorreu, se for dito","conflict":null,"refs":["E1"]}]}. Use {"entries":[]} se não houver nada a registrar.`,
     ].join("\n")

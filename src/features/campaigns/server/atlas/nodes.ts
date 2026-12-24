@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto"
 import type { ClientSession } from "mongoose"
 import { DomainError } from "@/lib/api/route"
 import { ATLAS_COLORS, ATLAS_LIMITS as L } from "../../atlas/constants"
@@ -5,6 +6,7 @@ import { scalePoints } from "../../atlas/geometry"
 import type { PlaceChanges, PlaceInput, PlaceLoss, PlacePerson, PlaceSceneInput } from "../../atlas/schema"
 import { makesCycle } from "../../atlas/tree"
 import { JOURNAL_LIMITS } from "../../journal/constants"
+import { relationKey, type JournalRelation } from "../../journal/relations"
 import { journalEntryInputSchema } from "../../journal/schema"
 import { Atlases, AtlasJourneys, AtlasMarks, AtlasNodes, type AtlasNodeDoc } from "../../models/atlas"
 import { JournalEntries, type JournalEntryDoc } from "../../models/journal"
@@ -253,12 +255,15 @@ export async function linkPerson(master: Master, entryId: string, { entryId: per
         const doc = await JournalEntries.findOne({ campaignId, _id: entryId, deletedAt: null }).session(session).lean<JournalEntryDoc>()
         if (!doc) throw badReference("O registro deste lugar não está mais no diário.")
         if (!(await JournalEntries.exists({ campaignId, _id: person, deletedAt: null, kind: { $in: ["npc", "character"] } }).session(session))) throw badReference("Escolha um NPC ou personagem do diário.")
-        const next = <T extends { relations: { entryId: string; label: string }[] }>(input: T): T => ({
+        // Pode haver mais de uma relação com a mesma pessoa: o papel fica na primeira que ainda vale.
+        const role = doc.draft.relations.find((relation) => relation.entryId === person && !relation.until)
+        const taken = doc.draft.relations.some((relation) => relationKey(relation) === person)
+        const next = <T extends { relations: JournalRelation[] }>(input: T): T => ({
             ...input,
-            relations: input.relations.some((relation) => relation.entryId === person) ? input.relations.map((relation) => (relation.entryId === person ? { ...relation, label } : relation)) : [...input.relations, { entryId: person, label }],
+            relations: role ? input.relations.map((relation) => (relationKey(relation) === relationKey(role) ? { ...relation, label } : relation)) : [...input.relations, { entryId: person, label, ...(taken ? { id: randomUUID() } : {}) }],
         })
         const input = next(inputOf(doc))
-        if (doc.draft.relations.some((relation) => relation.entryId === person && (relation.label ?? "") === label)) return { viewer, change: null }
+        if (role && (role.label ?? "") === label) return { viewer, change: null }
         if (input.relations.length > JOURNAL_LIMITS.relations) throw limited(`Cada registro aceita até ${JOURNAL_LIMITS.relations} relações.`)
         return { viewer, change: await updateEntryIn(viewer, session, entryId, doc.revision, input, { review: next(readersInput(doc)) }) }
     })

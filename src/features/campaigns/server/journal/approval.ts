@@ -3,6 +3,7 @@ import { diffRows } from "../../analysis/diff"
 import { hideAliases, nameKey } from "../../journal/aliases"
 import { parseMarkdown, textOf, type MdNode } from "../../journal/blocks"
 import { canShareDetail, emptyDetails, hasDetail, JOURNAL_DETAIL_FIELDS, type JournalDetailField, type JournalDetails } from "../../journal/details"
+import { relationKey, sameRelation, type JournalRelation } from "../../journal/relations"
 import type { JournalEntryContent, JournalPublication } from "../../models/journal"
 import { maskLabels, publicText, secretNames } from "./blocks"
 import { targetSecrets } from "./dto"
@@ -349,6 +350,18 @@ function approvedDetails(shown: JournalDetails | null, before: JournalDetails | 
     return { ...emptyDetails(), ...shown, ...Object.fromEntries(changed.map((field) => [field, next![field]])), shared: shown ? JOURNAL_DETAIL_FIELDS.filter(canShareDetail) : changed }
 }
 
+/** Na cópia dos jogadores entra, muda ou sai só a relação em que a gravação mexeu. */
+function approvedRelations(shown: JournalRelation[], before: JournalRelation[], next: JournalRelation[]): JournalRelation[] {
+    const [old, now] = [before, next].map((rows) => new Map(rows.map((row) => [relationKey(row), row]))) as [Map<string, JournalRelation>, Map<string, JournalRelation>]
+    const changed = new Map(next.flatMap((row) => (old.has(relationKey(row)) && sameRelation(old.get(relationKey(row))!, row) ? [] : [[relationKey(row), row] as const])))
+    const kept = shown.flatMap((row) => {
+        const key = relationKey(row)
+        return old.has(key) && !now.has(key) ? [] : [changed.get(key) ?? row]
+    })
+    const known = new Set(kept.map(relationKey))
+    return [...kept, ...[...changed.values()].filter((row) => !known.has(relationKey(row)))]
+}
+
 /**
  * O texto de onde sai a nova cópia dos jogadores. Ainda passa pela limpeza de segredos, como qualquer outro. `next` é o texto aprovado
  * com o compartilhamento que já vale para eles. `null` = a mudança não tem lugar certo no texto deles: fica o anterior.
@@ -356,7 +369,6 @@ function approvedDetails(shown: JournalDetails | null, before: JournalDetails | 
 export async function approvedDraft(campaignId: string, was: JournalPublication, before: JournalEntryContent, next: JournalEntryContent, session: ClientSession): Promise<JournalEntryContent | null> {
     const secrets = [...new Set([...secretNames(next), ...(was.sealed?.secrets ?? [])])]
     const hidden = new Set(secrets.map(nameKey))
-    const known = new Set([...before.relations, ...was.relations].map((relation) => relation.entryId))
     const body = await approvedBody(campaignId, was.sealed?.body ?? was.body, before.body, next.body, secrets, session)
     if (body === null) return null
     return {
@@ -365,7 +377,7 @@ export async function approvedDraft(campaignId: string, was: JournalPublication,
         body,
         tags: was.tags,
         aliases: [...(was.aliases ?? []).filter((alias) => !hidden.has(nameKey(alias.name))), ...secrets.map((name) => ({ name, secret: true }))],
-        relations: [...was.relations, ...next.relations.filter((relation) => !known.has(relation.entryId))],
+        relations: approvedRelations(was.relations, before.relations, next.relations),
         attachments: was.sealed?.attachments ?? was.attachments,
         subject: was.subject,
         sources: was.sources,

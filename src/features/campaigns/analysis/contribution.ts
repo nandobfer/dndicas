@@ -2,6 +2,7 @@ import { mergeAliases, nameKey, type JournalAlias } from "../journal/aliases"
 import { parseMarkdown } from "../journal/blocks"
 import { JOURNAL_LIMITS as L, type JournalEntryKind, type JournalEntryStatus } from "../journal/constants"
 import { detailsOf, emptyDetails, type JournalDetails } from "../journal/details"
+import { coversRelation, relationKey, relationOf, type JournalRelation } from "../journal/relations"
 import { capSources, sourceKey } from "../journal/sources"
 import type { JournalSource } from "../models/journal"
 import { appendText, mergeSteps, type WikiDetails } from "./wiki"
@@ -16,7 +17,7 @@ export interface EntryFields {
     body: string
     status: JournalEntryStatus | null
     aliases: JournalAlias[]
-    relations: { entryId: string; label: string }[]
+    relations: JournalRelation[]
     attachments: string[]
     sources: JournalSource[]
     timeline: { order: number; label: string } | null
@@ -32,7 +33,7 @@ export interface Addition {
     text: string
     status: JournalEntryStatus | null
     aliases: JournalAlias[]
-    relations: { entryId: string; label: string }[]
+    relations: JournalRelation[]
     attachments: string[]
     sources: JournalSource[]
     timeline: { order: number; label: string } | null
@@ -56,6 +57,7 @@ export interface Contribution {
     bond?: Swap<string>
     steps?: { added: string[]; done: string[] }
     aliases: string[]
+    /** Pela identidade da relação; nas de antes da DND-139, o destino. */
     relations: string[]
     attachments: string[]
     sources: string[]
@@ -160,6 +162,22 @@ export function keptPlace(saved: Saved[], text: string): boolean {
 export const textIn = (body: string, { text, replaced }: Pick<Contribution, "text" | "replaced">): Contribution | undefined =>
     placeOf(body, text) >= 0 ? { text, ...(replaced === undefined ? {} : { replaced: "" }), aliases: [], relations: [], attachments: [], sources: [] } : undefined
 
+/** As relações que faltam na entrada. Só quando o destino já tem uma, a nova ganha identidade própria, sempre a mesma para o mesmo conteúdo. */
+function newRelations(known: JournalRelation[], added: JournalRelation[]): JournalRelation[] {
+    const all = [...known]
+    for (const row of added) {
+        if (all.length >= L.relations || all.some((other) => coversRelation(other, row))) continue
+        const taken = new Set(all.map(relationKey))
+        const base = `${row.entryId}-${row.type ?? "ligacao"}`
+        let key = relationKey(row)
+        for (let i = 1; taken.has(key); i++) key = i === 1 ? base : `${base}-${i}`
+        all.push(key === relationKey(row) ? relationOf(row) : relationOf({ ...row, id: key }))
+    }
+    return all.slice(known.length)
+}
+/** O mestre completou ou encerrou esta relação depois da aprovação: ela já não é só da proposta. */
+const enriched = ({ until, context, doubtful, hidden, mutual }: JournalRelation) => Boolean(until || context || doubtful || hidden || mutual)
+
 export function contribute(entry: EntryFields, add: Addition, locked: ReadonlySet<SingleField> = new Set()): { entry: EntryFields; contribution: Contribution } {
     const next = { ...entry }
     const made: Contribution = { text: "", aliases: [], relations: [], attachments: [], sources: [] }
@@ -181,10 +199,9 @@ export function contribute(entry: EntryFields, add: Addition, locked: ReadonlySe
     }
     next.aliases = mergeAliases(entry.aliases, add.aliases, next.title).slice(0, L.aliases)
     made.aliases = next.aliases.slice(entry.aliases.length).map((alias) => alias.name)
-    const related = new Set(entry.relations.map((relation) => relation.entryId))
-    const relations = add.relations.filter(({ entryId }) => !related.has(entryId) && !!related.add(entryId)).slice(0, Math.max(0, L.relations - entry.relations.length))
+    const relations = newRelations(entry.relations, add.relations)
     next.relations = [...entry.relations, ...relations]
-    made.relations = relations.map((relation) => relation.entryId)
+    made.relations = relations.map(relationKey)
     next.attachments = [...new Set([...entry.attachments, ...add.attachments])].slice(0, L.attachments)
     made.attachments = next.attachments.filter((id) => !entry.attachments.includes(id))
     const cited = new Set(entry.sources.map(sourceKey))
@@ -248,7 +265,7 @@ export function withdraw(entry: EntryFields, made: Contribution): EntryFields {
         body: cut(entry.body, made),
         status: back(entry.status, made.status),
         aliases: entry.aliases.filter((alias) => !names.has(nameKey(alias.name))),
-        relations: entry.relations.filter((relation) => !made.relations.includes(relation.entryId)),
+        relations: entry.relations.filter((relation) => !made.relations.includes(relationKey(relation)) || enriched(relation)),
         attachments: entry.attachments.filter((id) => !made.attachments.includes(id)),
         sources: entry.sources.filter((source) => !made.sources.includes(sourceKey(source))),
         timeline: made.timeline && entry.timeline && made.timeline.order === entry.timeline.order && made.timeline.label === entry.timeline.label ? null : entry.timeline,

@@ -69,10 +69,12 @@ export async function readCard(viewer: JournalViewer, entryId: string): Promise<
     const { campaignId } = viewer
     const doc = await findVisibleEntry(viewer, entryId)
     const root = viewer.owner ? "draft" : "publication"
-    const own = new Map((contentOf(doc, viewer)?.relations ?? []).map((relation) => [relation.entryId, relation.label]))
+    // A relação encerrada não diz mais quem está no lugar.
+    const ties = (row: JournalEntryDoc) => (contentOf(row, viewer)?.relations ?? []).filter((relation) => !relation.until)
+    const own = new Map(ties(doc).toReversed().map((relation) => [relation.entryId, relation.label]))
     const [preview, people, quests, events, atlas] = await Promise.all([
         entryPreview(viewer, entryId),
-        citing(viewer, entryId, PEOPLE, { $or: [{ [`${root}.details.location`]: entryId }, { [`${root}.relations.entryId`]: entryId }, { _id: { $in: [...own.keys()] } }] }),
+        citing(viewer, entryId, PEOPLE, { $or: [{ [`${root}.details.location`]: entryId }, { [`${root}.relations`]: { $elemMatch: { entryId, until: null } } }, { _id: { $in: [...own.keys()] } }] }),
         citing(viewer, entryId, ["quest"], { [`${root}.refs`]: entryId }),
         citing(viewer, entryId, ["event", "chapter"], { [`${root}.refs`]: entryId }),
         atOnce((session) => loadAtlas(viewer, session)),
@@ -85,7 +87,7 @@ export async function readCard(viewer: JournalViewer, entryId: string): Promise<
         placeId: place?.id ?? null,
         npcs: people.map((row) => {
             const id = String(row._id)
-            return { ...mentions.get(id)!, role: own.get(id) || contentOf(row, viewer)?.relations.find((relation) => relation.entryId === entryId)?.label || "" }
+            return { ...mentions.get(id)!, role: own.get(id) || ties(row).find((relation) => relation.entryId === entryId)?.label || "" }
         }),
         quests: badges(quests),
         events: badges(events),

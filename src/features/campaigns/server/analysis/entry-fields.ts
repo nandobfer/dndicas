@@ -3,6 +3,7 @@ import { DomainError } from "@/lib/api/route"
 import { contribute, type Addition, type EntryFields } from "../../analysis/contribution"
 import type { JournalEntryKind } from "../../journal/constants"
 import { journalEntryInputSchema, type JournalEntryInput } from "../../journal/schema"
+import { uniqueRelations } from "../../journal/relations"
 import { sourceOf } from "../../journal/sources"
 import { JournalEntries, type JournalEntryDoc, type JournalSource } from "../../models/journal"
 import { historyItems } from "../../models/history"
@@ -27,7 +28,7 @@ export const fieldsOf = ({ kind, draft, happened }: Pick<JournalEntryDoc, "kind"
     body: draft.body,
     status: draft.status ?? null,
     aliases: (draft.aliases ?? []).map(({ name, secret }) => ({ name, secret })),
-    relations: [...new Map(draft.relations.map(({ entryId, label }) => [entryId, { entryId, label: label ?? "" }])).values()],
+    relations: uniqueRelations(draft.relations),
     attachments: [...draft.attachments],
     sources: draft.sources.map(sourceOf),
     timeline: draft.timeline ? { order: draft.timeline.order, label: draft.timeline.label ?? "" } : null,
