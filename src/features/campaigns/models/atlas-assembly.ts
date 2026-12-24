@@ -26,13 +26,15 @@ export type AssemblyDoc = {
     requestedAt: number
     /** Algo foi aprovado durante a montagem: ao terminar, ela confere de novo. */
     again?: boolean
-    /** Pedidos de texto enviados e ainda sem resposta aproveitada: podem ter sido cobrados, e só o mestre os manda de novo. */
+    /** Lugares, cenas e páginas enviados e ainda sem resposta gravada: podem ter sido cobrados em qualquer lote, e só o mestre os manda de novo. */
     asked?: string[]
+    /** O que o mestre confirmou pagar (`textKey` e `mapKey`). Ausente: uma aprovação pediu a montagem, e ela lê tudo o que é novo. */
+    approved?: string[]
     /** Quantos mapas esta montagem ainda pode ler. */
     budget: number
     progress: { stage: AssemblyStage; done: number; total: number }
-    /** O que ficou de fora por limite. */
-    left: { places: number; maps: number }
+    /** O que ficou de fora: por limite ou, em `texts`, por não estar no custo que o mestre confirmou. */
+    left: { places: number; maps: number; texts: number }
     /** Onde a IA acha que a cena se passa, quando ela não cita um lugar. */
     scenes: { id: string; digest: string; entryId: string | null }[]
     /** O itinerário que a IA criou e a revisão que ela deixou: outra revisão é uma edição do mestre. */

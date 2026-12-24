@@ -5,7 +5,7 @@ import type { AssemblyStage } from "../../../atlas/assembly-schema"
 import { assemblies, type AssemblyDoc } from "../../../models/atlas-assembly"
 import { ownerTransaction } from "../../journal/entries"
 import type { JournalViewer } from "../../journal/visibility"
-import { payStage, stageId } from "../../structure/ai"
+import { payStage } from "../../structure/ai"
 import { LEASE, LostLease, StageError } from "../../structure/job"
 import type { StageRequest } from "../../structure/ai"
 import type { z } from "zod"
@@ -27,6 +27,8 @@ export async function commit(job: AssemblyJob, set: Partial<AssemblyDoc>, { unse
     const saved = await assemblies().updateOne(owned(job), { $set: { until: now + LEASE, updatedAt: now, ...set }, ...(unset.length ? { $unset: Object.fromEntries(unset.map((key) => [key, 1])) } : {}) }, { session })
     if (!saved.matchedCount) throw new LostLease()
 }
+/** Esta leitura está no que foi autorizado? Uma montagem pedida por uma aprovação não tem lista: lê tudo o que é novo. */
+export const mayPay = ({ doc }: AssemblyJob, key: string) => !doc.approved || doc.approved.includes(key)
 export async function requireLease(job: AssemblyJob) {
     if (job.signal.aborted || !(await assemblies().findOne(owned(job), { projection: { _id: 1 } }))) throw new LostLease()
 }
@@ -38,25 +40,35 @@ export const guarded = <T>(job: AssemblyJob, fn: (session: ClientSession) => Pro
         return fn(session)
     }) as Promise<T>
 
+/** Grava o que veio de um pedido pago. Só aqui, na mesma transação, os itens dele deixam de contar como enviados e sem resposta. */
+export const settle = <T>(job: AssemblyJob, items: readonly string[], fn: (session: ClientSession) => Promise<T>, set: Partial<AssemblyDoc> = {}): Promise<T> =>
+    guarded(
+        job,
+        async (session) => {
+            await assemblies().updateOne({ _id: job.doc._id }, { $pull: { asked: { $in: [...items] } } }, { session })
+            return fn(session)
+        },
+        set,
+    )
+
 export async function progress(job: AssemblyJob, stage: AssemblyStage, done: number, total: number) {
     await commit(job, { progress: { stage, done, total } })
     await announceAtlas(job.doc._id, job.doc.ownerId, [])
 }
 
 /**
- * Um pedido de texto ao Estruturador. O mesmo conteúdo nunca é pago duas vezes na campanha: o envio é gravado antes da chamada, e um que
- * ficou sem resposta aproveitável só sai de novo quando o mestre manda montar.
+ * Um pedido de texto ao Estruturador. O mesmo conteúdo nunca é pago duas vezes na campanha: o envio de cada item é gravado antes da chamada, e
+ * um que ficou sem resposta gravada (`settle`) só sai de novo quando o mestre manda montar, mesmo que o lote ou a numeração mudem até lá.
  */
-export async function ask<T extends z.ZodType>(job: AssemblyJob, stage: "places" | "maps", schema: T, request: StageRequest): Promise<z.infer<T>> {
+export async function ask<T extends z.ZodType>(job: AssemblyJob, stage: "places" | "maps", schema: T, request: StageRequest, items: readonly string[]): Promise<z.infer<T>> {
     const { _id: campaignId, ownerId, round } = job.doc
     // As instruções de cada etapa são diferentes: as respostas nunca se confundem com as da estruturação.
     const name = `atlas-${stage}` as const
-    const id = stageId(campaignId, name, request)
     let sent = false
     let refused: unknown
     const sending = async () => {
         const now = Date.now()
-        const saved = await assemblies().updateOne({ ...owned(job), asked: { $ne: id } }, { $addToSet: { asked: id }, $set: { until: now + LEASE, updatedAt: now } })
+        const saved = await assemblies().updateOne({ ...owned(job), asked: { $nin: [...items] } }, { $addToSet: { asked: { $each: [...items] } }, $set: { until: now + LEASE, updatedAt: now } })
         if (!saved.matchedCount) {
             await requireLease(job)
             throw new StageError("interrupted", true)
@@ -64,7 +76,7 @@ export async function ask<T extends z.ZodType>(job: AssemblyJob, stage: "places"
         sent = true
     }
     try {
-        const answer = await payStage(
+        return await payStage(
             {
                 campaignId,
                 ownerId,
@@ -84,9 +96,6 @@ export async function ask<T extends z.ZodType>(job: AssemblyJob, stage: "places"
             schema,
             request,
         )
-        // A resposta já está gravada: é ela que vale daqui em diante.
-        await assemblies().updateOne({ _id: campaignId }, { $pull: { asked: id } })
-        return answer
     } catch (error) {
         if (error instanceof LostLease) throw error
         throw refused ?? (sent ? new StageError("interrupted", true) : error)

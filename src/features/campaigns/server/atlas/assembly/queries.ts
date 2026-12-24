@@ -12,8 +12,9 @@ import { loadInspector } from "../../scene-prep/inspect"
 import { costSum, paidRows, priceOf } from "../../structure/costs"
 import { ASSEMBLY_ORIGIN } from "./job"
 import { resumeAssembly } from "./recovery"
-import { pendingReading, textRequests } from "./stages"
-import { readingPrice } from "./vision"
+import type { Confirmation } from "./request"
+import { pendingReading, textKey, textRequests } from "./stages"
+import { mapKey, readingPrice } from "./vision"
 
 /** Leituras da montagem do atlas (DND-155), só para o dono. Posse, trechos lidos e estado interno não saem do servidor. */
 
@@ -41,7 +42,7 @@ export async function readAssembly(master: Master): Promise<AssemblyDto> {
         progress: doc?.progress ?? { stage: "places", done: 0, total: 0 },
         failure: doc?.state === "failed" ? STRUCTURE_FAILURES[doc.failure ?? "internal"] : null,
         ai: { text, vision: inspector.available },
-        left: doc?.left ?? { places: 0, maps: 0 },
+        left: doc?.left ?? { places: 0, maps: 0, texts: 0 },
         review: [...rows.flatMap((row) => doubtsDto(row, titles, placed)), ...pages.filter((page) => page.state !== "sent" || !running).map((page) => pageDto(page, titles, placed))],
         cost: costSum(paid),
         finishedAt: doc?.finishedAt ? new Date(doc.finishedAt).toISOString() : null,
@@ -88,7 +89,9 @@ async function workOf(campaignId: string) {
     const requests = textRequests(instructions, pending)
     const digests = (rows: readonly { id: string; digest: string }[]) => rows.map(({ id, digest }) => [id, digest])
     const reference = sha256(JSON.stringify([instructions, provider, model, pending.book, digests(pending.fresh), digests(pending.scenes), pending.pages.map((page) => [page.materialId, page.version, page.page]), maps && [inspector.settings.provider, inspector.settings.model, queued, pending.unread]]))
-    return { settings, inspector, pending, requests, maps, reference, pages: pending.pages.length + pending.back.length + queued.length, calls: requests.length + maps }
+    const texts = [...pending.fresh, ...pending.scenes, ...pending.pages].map((row) => textKey(settings, pending.book, row.item))
+    const approved = [...texts, ...(maps ? [...queued, ...pending.unread].map((id) => mapKey(inspector.settings, id)) : [])]
+    return { settings, inspector, pending, requests, maps, approved, reference, pages: pending.pages.length + pending.back.length + queued.length, calls: requests.length + maps }
 }
 
 /** O que uma montagem faria agora e quanto custaria. Nada é chamado nem gravado. */
@@ -98,9 +101,12 @@ export async function estimateAssembly({ campaignId }: Master): Promise<Assembly
     return { places: pending.fresh.length, scenes: pending.scenes.length, pages, maps, calls, usd: text === null || reading === null ? null : text + reading * maps, reference }
 }
 
-/** O que o mestre confirmou ainda é o que seria pago? Se não for, ele recebe a estimativa de agora, e nada começa. */
-export async function requireEstimate(master: Master, reference: string | null): Promise<{ maps: number }> {
+/** O que o mestre confirmou ainda é o que seria pago? Se não for, ele recebe a estimativa de agora, e nada começa. A lista vai com a montagem: o que mudar até a hora de ler fica fora. */
+export async function requireEstimate(master: Master, reference: string | null): Promise<Confirmation> {
     const work = await workOf(master.campaignId)
     if (reference !== null && work.calls && work.reference !== reference) throw new DomainError(409, "O que a IA vai ler mudou desde a estimativa. Confira o custo de agora e confirme de novo.", "ESTIMATE_CHANGED", await estimateAssembly(master))
-    return { maps: work.maps }
+    return { maps: work.maps, approved: work.approved, resend: true }
 }
+
+/** O que a decisão sobre uma página autoriza: a leitura dela, se ainda não houver uma. */
+export const confirmPage = async (page: Pick<AtlasPageDoc, "_id" | "reading">): Promise<Confirmation> => ({ maps: page.reading ? 0 : 1, approved: page.reading ? [] : [mapKey((await loadInspector()).settings, page._id)], resend: false })

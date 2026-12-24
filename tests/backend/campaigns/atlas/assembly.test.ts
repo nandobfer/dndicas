@@ -23,7 +23,7 @@ import { editEntry, read, setupWorld, world } from "../world/fixture"
 import { U } from "../world/mocks"
 import { addJourney, addLocation, addMap, addMark, addPlace, atlas, buildRegion, card, imageOf, mapOf, overview, party, patchPlace, stop } from "./fixture"
 
-const vision = vi.hoisted(() => ({ available: true }))
+const vision = vi.hoisted(() => ({ available: true, model: "olho" }))
 vi.mock("@/lib/db", async () => (await import("../world/mocks")).db)
 vi.mock("@/core/database/db", async () => (await import("../world/mocks")).coreDb)
 vi.mock("@/lib/pusher/channels", async () => (await import("../world/mocks")).pusher)
@@ -31,7 +31,7 @@ vi.mock("@/lib/storage/s3", async () => ({ ...(await import("../world/mocks")).s
 vi.mock("@/features/auth/server/actor", async () => (await import("../world/mocks")).actor)
 vi.mock("@/lib/ai/stream", async () => (await import("../structure/mocks")).stream)
 vi.mock("@/features/ai/server/campaign-structurer", async () => (await import("../structure/mocks")).structurer)
-vi.mock("@/features/ai/server/battlemaps", () => ({ loadBattlemap: async () => ({ settings: { vision: { enabled: true, provider: "openai", model: "olho", instructions: "Confira.", maxOutputTokens: 2000 } } }) }))
+vi.mock("@/features/ai/server/battlemaps", () => ({ loadBattlemap: async () => ({ settings: { vision: { enabled: true, provider: "openai", model: vision.model, instructions: "Confira.", maxOutputTokens: 2000 } } }) }))
 vi.mock("@/features/ai/server/settings", async (original) => ({ ...(await original<object>()), availability: async () => ({ available: vision.available, reason: null }) }))
 vi.mock("@/features/campaigns/server/table-realtime", async (original) => ({ ...(await original<object>()), authorizedUsers: async () => [U.gm, U.A, U.B] }))
 
@@ -56,7 +56,7 @@ const label = (text: string, x: number, y: number, sure = true) => ({ text, area
 beforeEach(async () => {
     files.clear()
     resetStructurer()
-    vision.available = true
+    Object.assign(vision, { available: true, model: "olho" })
     seen = null
     sent = 0
     Object.assign(known, { links: {}, numbers: {}, tops: {}, scenes: {}, pages: {}, readings: [] })
@@ -436,6 +436,110 @@ describe("privacidade", () => {
         await begin()
     })
 
+    it("o que muda depois da confirmação não é pago: espera outra, sem tirar nada do lugar", async () => {
+        const entries = await buildCoast()
+        await assemble()
+        expect(await estimate()).toMatchObject({ calls: 0, usd: 0 })
+        const paid = sent
+        await begin()
+        // Outra aba edita e cria locais antes de o trabalho começar: Wave Echo Cave contém um lugar, e Phandalin está dentro de outro.
+        await editEntry(entries["Wave Echo Cave"].id, entries["Wave Echo Cave"].revision, { kind: "location", title: "Wave Echo Cave", body: "Uma mina antiga, longe da cidade." })
+        await editEntry(entries.Phandalin.id, entries.Phandalin.revision, { kind: "location", title: "Phandalin", body: "Uma cidade pequena." })
+        await addLocation("Ruínas", { body: "Ficam longe." })
+        await work()
+        expect(sent).toBe(paid)
+        expect(await status()).toMatchObject({ state: "ready", left: { texts: 3 }, review: [LOOSE] })
+        expect(await tree()).toEqual(TREE)
+        // O que já existia continua valendo; só o novo é pago, depois da confirmação.
+        expect(await estimate()).toMatchObject({ places: 3, calls: 1 })
+        known.links.Phandalin = [["Costa da Espada", "inside", "Uma cidade pequena"]]
+        expect(await assemble()).toMatchObject({ state: "ready", left: { texts: 0 } })
+        expect(sent).toBe(paid + 1)
+        expect(await tree()).toEqual({ ...TREE, "Ruínas": null })
+    })
+
+    it("com outro modelo depois da confirmação, nem o mapa nem o texto são pagos", async () => {
+        await buildCoast()
+        await addBook("Mapa da região")
+        known.pages = { "Mapa da região": { place: "Costa da Espada" } }
+        await begin()
+        vision.model = "olho caro"
+        await work()
+        expect(calls()).toEqual(["places", "maps"])
+        expect(await status()).toMatchObject({ state: "ready", left: { maps: 1, texts: 0 } })
+        expect(await assemble()).toMatchObject({ left: { maps: 0 } })
+        expect(calls("reading")).toHaveLength(1)
+        await addLocation("Ruínas", { body: "Ficam longe." })
+        await begin()
+        const { model } = ai.settings.structurer
+        ai.settings.structurer.model = "texto caro"
+        const paid = sent
+        await work()
+        ai.settings.structurer.model = model
+        expect(sent).toBe(paid)
+        expect((await status()).left.texts).toBeGreaterThan(0)
+    })
+
+    it("uma aprovação durante a montagem confirmada libera o que ela trouxe", async () => {
+        await buildCoast()
+        await assemble()
+        await begin()
+        await addLocation("Templo de Tymora", { body: "Fica em Phandalin." })
+        known.links["Templo de Tymora"] = [["Phandalin", "inside", "Fica em Phandalin"]]
+        await requestAssembly(world.id, U.gm, "chapter")
+        await work()
+        expect(await status()).toMatchObject({ state: "ready", left: { texts: 0 } })
+        expect(await tree()).toEqual({ ...TREE, "Templo de Tymora": "Phandalin" })
+    })
+
+    it("dizer de onde é um mapa só paga a leitura dele", async () => {
+        const entries = await buildCoast()
+        await addBook("Planta sem nome")
+        const page = (await assemble()).review.find((row) => row.kind === "map")!
+        await addLocation("Ruínas", { body: "Ficam longe." })
+        const paid = sent
+        await decide(page, { action: "accept", target: entries.Phandalin.id })
+        await work()
+        expect(sent).toBe(paid + 1)
+        expect(calls("reading")).toHaveLength(1)
+        expect(await placeNamed("Phandalin")).toMatchObject({ hasMap: true })
+        // O local novo e nada mais espera a estimativa.
+        expect(await status()).toMatchObject({ state: "ready", left: { texts: 1 } })
+    })
+
+    it("um mapa decidido com a montagem sem custo já pedida é lido, e só ele", async () => {
+        const entries = await buildCoast()
+        await addBook("Planta sem nome")
+        const page = (await assemble()).review.find((row) => row.kind === "map")!
+        await begin()
+        await addLocation("Ruínas", { body: "Ficam longe." })
+        const paid = sent
+        await decide(page, { action: "accept", target: entries.Phandalin.id })
+        await work()
+        expect(sent).toBe(paid + 1)
+        expect(await placeNamed("Phandalin")).toMatchObject({ hasMap: true })
+        expect(await status()).toMatchObject({ state: "ready", left: { maps: 0, texts: 1 } })
+    })
+
+    it("um mapa decidido enquanto outro é lido também é lido, na volta seguinte", async () => {
+        const entries = await buildCoast()
+        await addBook("Mapa da região", "Planta sem nome")
+        known.pages = { "Mapa da região": { place: "Costa da Espada" } }
+        vision.available = false
+        const page = (await assemble()).review.find((row) => row.kind === "map")!
+        vision.available = true
+        expect(await estimate()).toMatchObject({ maps: 1, calls: 1 })
+        let decided = false
+        seen = async () => {
+            if (decided) return
+            decided = true
+            await decide(page, { action: "accept", target: entries.Phandalin.id })
+        }
+        expect(await assemble()).toMatchObject({ state: "ready", left: { maps: 0 } })
+        expect(calls("reading")).toHaveLength(2)
+        expect([await placeNamed("Costa da Espada"), await placeNamed("Phandalin")]).toMatchObject([{ hasMap: true }, { hasMap: true }])
+    })
+
     it("o registro de conclusão só leva ids e números", async () => {
         await buildCoast()
         const info = vi.spyOn(logger, "info")
@@ -535,6 +639,54 @@ describe("fila e retomada", () => {
         await work()
         expect(sent).toBe(1)
         expect(await status()).toMatchObject({ state: "failed", failure: expect.stringContaining("pode ter sido cobrado") })
+    })
+
+    it("a queda no segundo lote de páginas, com o primeiro gravado, não o manda de novo com outra numeração", async () => {
+        await buildCoast()
+        await addBook(...Array.from({ length: 41 }, (_, i) => `Planta ${i + 1}`))
+        await begin()
+        const answer = ai.generate.getMockImplementation()!
+        const batches: string[] = []
+        ai.generate.mockImplementation((async (call: Call) => {
+            if (kind(call) !== "maps") return answer(call as never)
+            batches.push(call.prompt)
+            if (batches.length === 1) return answer(call as never)
+            await call.dispatch()
+            sent++
+            await assemblies().updateOne({ _id: world.id }, { $set: { claim: "outra", until: Date.now() - 1 } })
+            throw new Error("queda")
+        }) as never)
+        await work()
+        expect(await atlasPages().countDocuments()).toBe(40)
+        expect(block(batches[1]!, "paginas")).toMatch(/^\[P41\]/)
+        const paid = sent
+        await work()
+        expect(sent).toBe(paid)
+        expect(await status()).toMatchObject({ state: "failed", failure: expect.stringContaining("pode ter sido cobrado") })
+        // Com um local novo o pedido é outro, mas a página é a mesma: uma aprovação relê as que tiveram resposta e não reenvia esta.
+        ai.generate.mockImplementation(answer)
+        await addLocation("Ruínas", { body: "Ficam longe." })
+        await requestAssembly(world.id, U.gm, "chapter")
+        await work()
+        expect((await status()).state).toBe("failed")
+        expect(calls("places")).toHaveLength(2)
+        expect(await atlasPages().countDocuments()).toBe(40)
+        expect(await assemble()).toMatchObject({ state: "ready" })
+        expect(await atlasPages().countDocuments()).toBe(41)
+        expect((await assemblies().findOne({ _id: world.id }))!.asked).toEqual([])
+    })
+
+    it("uma queda com a resposta do segundo lote já guardada a aproveita", async () => {
+        await buildCoast()
+        await addBook(...Array.from({ length: 41 }, (_, i) => `Planta ${i + 1}`))
+        await assemble()
+        const paid = sent
+        // Como se a gravação da página 41 não tivesse acontecido.
+        await atlasPages().deleteOne({ page: 41 })
+        await assemblies().updateOne({ _id: world.id }, { $set: { state: "running", next: 0 } })
+        await work()
+        expect(sent).toBe(paid)
+        expect(await atlasPages().countDocuments()).toBe(41)
     })
 
     it("parar durante o envio da imagem não deixa um mapa na biblioteca nem muda a página", async () => {

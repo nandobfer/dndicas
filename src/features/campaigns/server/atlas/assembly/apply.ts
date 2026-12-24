@@ -43,13 +43,15 @@ export async function placePlaces(job: AssemblyJob): Promise<void> {
         // Tirados antes de a montagem existir: também foi o mestre quem decidiu.
         const withheld = new Set(((await Atlases.findOne({ campaignId }).select("withheld").session(session).lean())?.withheld ?? []).map((row) => row.entryId))
         const read = places.filter((place) => rows.get(place.id)?.digest)
+        /** O texto mudou e ainda não foi lido: o que a IA disse do anterior não muda a posição de agora. */
+        const stale = new Set(read.filter((place) => rows.get(place.id)!.digest !== place.digest).map((place) => place.id))
         const texts = new Map(places.map((place) => [place.id, `${place.title} ${place.text}`]))
         const tops = new Set(read.filter(({ id }) => foundIn(texts.get(id)!, rows.get(id)!.top)).map(({ id }) => id))
         const decisions = decideParents(new Map(read.map((place) => [place.id, rows.get(place.id)!.claims])), texts, tops)
 
         const byEntry = new Map(nodes.map((node) => [node.entryId, node]))
         const absent = read.filter(({ id }) => !byEntry.has(id) && !rows.get(id)!.removed && !withheld.has(id))
-        const wanted = absent.filter(({ id }) => !shown.has(id))
+        const wanted = absent.filter(({ id }) => !shown.has(id) && !stale.has(id))
         const fresh = wanted.slice(0, Math.max(0, L.places - nodes.length))
         const ids = new Map([...nodes.map((node) => [node.entryId, String(node._id)] as const), ...fresh.map(({ id }) => [id, String(new Types.ObjectId())] as const)])
         const entryOf = new Map([...ids].map(([entryId, id]) => [id, entryId]))
@@ -82,6 +84,11 @@ export async function placePlaces(job: AssemblyJob): Promise<void> {
             const row = rows.get(place.id)!
             const nodeId = ids.get(place.id)
             if (!nodeId || row.by.parent) continue
+            // Nem quem está dentro dele: o vínculo pode ter saído daquele texto.
+            if (stale.has(place.id) || stale.has(entryOf.get(byEntry.get(place.id)?.parentId ?? "") ?? "")) {
+                for (const doubt of row.doubts) if (doubt.kind === "parent") flag(place.id, doubt)
+                continue
+            }
             const node = byEntry.get(place.id)
             const doubt = decisions.get(place.id)!.doubt
             const unplaced = doubt?.reason === "unplaced"

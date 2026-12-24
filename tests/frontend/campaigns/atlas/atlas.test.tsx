@@ -99,7 +99,7 @@ beforeEach(() => {
     cards = {}
     fail = {}
     suggestions = []
-    assembly = { canEdit: true, state: null, revision: 0, progress: { stage: "places", done: 0, total: 0 }, failure: null, ai: { text: true, vision: true }, left: { places: 0, maps: 0 }, review: [], cost: { usd: 0, calls: 0 }, finishedAt: null }
+    assembly = { canEdit: true, state: null, revision: 0, progress: { stage: "places", done: 0, total: 0 }, failure: null, ai: { text: true, vision: true }, left: { places: 0, maps: 0, texts: 0 }, review: [], cost: { usd: 0, calls: 0 }, finishedAt: null }
     estimate = { places: 40, scenes: 0, pages: 7, maps: 7, calls: 10, usd: 0.42, reference: "e1" }
     http.get.mockImplementation(async (url: string) => {
         if (fail[url]) throw fail[url]
@@ -537,6 +537,17 @@ describe("montagem pela IA", () => {
         tap(400, 300)
         fireEvent.click(await button(/^Salvar/))
         await waitFor(() => expect(writes()).toEqual([expect.objectContaining({ method: "post", url: `/campaigns/c1/atlas/nodes/${ID(1)}/marks`, data: expect.objectContaining({ entryId: ID(14), shape: "point" }) })]))
+    })
+
+    it("o que mudou depois da confirmação espera outra, com o custo de agora", async () => {
+        asMaster()
+        assembly = { ...assembly, state: "ready", revision: 2, left: { places: 0, maps: 0, texts: 2 } }
+        estimate = { ...estimate, places: 2, pages: 0, maps: 0, calls: 1 }
+        renderWithQueryClient(<Preparation />)
+        await screen.findByText("2 textos novos ou alterados esperam sua confirmação do custo.")
+        fireEvent.click(screen.getByRole("button", { name: "Continuar" }))
+        await screen.findByText(/Custo estimado: .*em 1 chamada de IA/)
+        expect(writes()).toEqual([])
     })
 
     it("“Ver como jogador” não mostra nada da montagem", async () => {

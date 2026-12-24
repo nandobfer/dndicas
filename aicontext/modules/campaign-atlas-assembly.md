@@ -11,6 +11,9 @@ Uma montagem por campanha. Aprovar a estruturação (`approveItems`), aplicar um
 **depois do commit**: um erro ali só vai ao log e nunca impede nem desfaz a aprovação. Um pedido durante a montagem marca `again`, e ela confere de novo no fim.
 Campanhas já estruturadas usam o botão "Montar atlas com IA", que mostra a estimativa antes. O pedido leva a
 `reference` dela: se o que iria para a IA mudou (textos, cenas, páginas, modelo ou instruções), nada começa (`ESTIMATE_CHANGED`) e a tela mostra o custo de agora.
+A montagem leva a lista do que foi confirmado (`approved`), conferida **antes de cada chamada**: o que for editado ou criado entre a confirmação e a leitura não é pago. Fica em
+`left.texts` ou `left.maps`, e a tela oferece "Continuar", com outra estimativa. Decidir de que lugar é um mapa autoriza só a leitura dele. A montagem pedida por uma
+aprovação não tem lista: lê tudo o que é novo, e uma aprovação durante a do mestre libera a dela.
 
 A fila segue o molde da estruturação (posse renovada, espera crescente). A retomada tem os três pontos de sempre: subida do servidor, leitura da tela e a rotina de
 1 minuto, que também acha uma aprovação recente cujo pedido se perdeu.
@@ -37,6 +40,7 @@ Cada uma grava ao terminar: uma falha adiante preserva o que já entrou.
 **A IA sugere, o servidor decide** (`atlas/assembly.ts`, puro):
 
 - um código de lugar que não existe é descartado, e um trecho citado que não está no texto vira dúvida;
+- um texto que mudou e ainda não foi lido não tira ninguém do lugar nem cria dúvida;
 - dois lugares possíveis ou um círculo deixam o lugar no nível principal, para revisar;
 - sem ninguém que o contenha, o lugar só está resolvido se o texto mostrar que ele é o nível mais alto (`top`, com trecho conferido). Ligação de viagem ou de portal, ou
   um lugar que a IA omitiu, vira `unplaced` na revisão;
@@ -67,15 +71,14 @@ dali; sem isso, a montagem seguinte a desfaz.
 
 ## Custo
 
-Origem de consumo `campaign-atlas`. Uma resposta de texto já paga é reaproveitada na retomada (`payStage`). O envio, de texto (`asked`) ou de mapa (página em
-`sent`), é gravado **antes** da chamada: sem resposta aproveitável, ele não se repete sozinho. O texto só sai de novo quando o mestre confirma outra montagem, e "Ler de
+Origem de consumo `campaign-atlas`. Uma resposta de texto já paga é reaproveitada na retomada (`payStage`): os códigos dos lugares, cenas e páginas vêm da lista completa, não
+do que falta, e o lote restante continua igual. O envio, de texto (`asked`, por lugar, cena e página, seja qual for o lote) ou de mapa (página em `sent`), é gravado **antes** da chamada: sem resposta aproveitável, ele não se repete sozinho. O texto só sai de novo quando o mestre confirma outra montagem, e "Ler de
 novo", no mapa, avisa que pode haver outra cobrança.
 
 **Parar vale na hora**: toda gravação confere a posse na mesma transação (`guarded`, `assemblyWrite`), inclusive a do mapa na biblioteca (`conclude` de `storeMap`). A única
 exceção é a leitura já paga de uma página, guardada para não ser cobrada de novo.
 
- Não mude os prompts da estruturação para servir ao atlas: isso invalida
-respostas já pagas.
+Não mude os prompts da estruturação para servir ao atlas: isso invalida respostas já pagas.
 
 ## API
 

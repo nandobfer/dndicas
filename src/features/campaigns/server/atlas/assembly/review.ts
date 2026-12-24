@@ -11,7 +11,7 @@ import { createMark } from "../marks"
 import { createPlace, updatePlace } from "../nodes"
 import { announceAtlas, auditAtlas } from "../realtime"
 import { atlasConflict } from "../store"
-import { requireEstimate } from "./queries"
+import { confirmPage, requireEstimate } from "./queries"
 import { startAssembly } from "./request"
 
 /** O que o mestre pede e decide sobre a montagem do atlas (DND-155). Cada decisão passa pelos mesmos comandos das edições à mão. */
@@ -106,5 +106,6 @@ async function decidePage(master: Master, _id: string, { action, target }: Revie
     }
     const saved = await atlasPages().updateOne(own, { $set: { state: page.reading ? "read" : "queued", attempts: 0, updatedAt: now, ...(action === "accept" ? { entryId: target!, confirmed: true, name: "", options: [] } : {}) }, $unset: { failure: 1 } })
     if (!saved.matchedCount) throw settled()
-    await startAssembly(campaignId, userId, "master")
+    // A decisão é sobre este mapa: o resto que houver para ler continua esperando a estimativa.
+    await startAssembly(campaignId, userId, "master", { confirmed: await confirmPage(page) })
 }

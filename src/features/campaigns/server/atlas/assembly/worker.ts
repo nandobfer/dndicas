@@ -66,6 +66,9 @@ async function work(doc: AssemblyDoc) {
 async function run(job: AssemblyJob) {
     for (;;) {
         await commit(job, {}, { unset: ["again"] })
+        // Um pedido durante a volta anterior pode ter mudado o que está autorizado.
+        const now = await assemblies().findOne({ _id: job.doc._id }, { projection: { approved: 1, budget: 1 } })
+        Object.assign(job.doc, { approved: now?.approved, budget: now?.budget ?? 0 })
         await readPlaces(job)
         await placePlaces(job)
         await sortPages(job)

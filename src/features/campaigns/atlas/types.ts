@@ -147,8 +147,8 @@ export interface AssemblyDto {
     progress: { stage: AssemblyStage; done: number; total: number }
     failure: string | null
     ai: { text: boolean; vision: boolean }
-    /** O que ficou de fora por limite: lugares do atlas e mapas ainda não lidos. */
-    left: { places: number; maps: number }
+    /** O que ficou de fora: lugares além do limite do atlas, mapas ainda não lidos e textos novos fora do custo confirmado. */
+    left: { places: number; maps: number; texts: number }
     review: AssemblyReviewDto[]
     cost: { usd: number | null; calls: number }
     finishedAt: string | null

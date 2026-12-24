@@ -7,7 +7,7 @@ import { logger } from "@/lib/logger"
 import { jsonOf } from "../../../analysis/schema"
 import { ASSEMBLY_LIMITS as L, readingAnswerSchema } from "../../../atlas/assembly-schema"
 import { AtlasNodes } from "../../../models/atlas"
-import { atlasPages, placementId, placements, type AtlasPageDoc } from "../../../models/atlas-assembly"
+import { assemblies, atlasPages, placementId, placements, type AtlasPageDoc } from "../../../models/atlas-assembly"
 import { Maps, MapAssets, MapVersions } from "../../../models/maps"
 import { clampRect } from "../../../scene-prep/edit"
 import { FULL, NO_EDIT, type ImageEdit } from "../../../scene-prep/schema"
@@ -19,7 +19,7 @@ import { loadInspector, type Inspector } from "../../scene-prep/inspect"
 import { LostLease, StageError } from "../../structure/job"
 import { CHARS_PER_TOKEN, priceOf } from "../../structure/costs"
 import { attachMap, placeOfPage } from "./apply"
-import { ASSEMBLY_ORIGIN, commit, guarded, progress, requireLease, type AssemblyJob } from "./job"
+import { ASSEMBLY_ORIGIN, commit, guarded, mayPay, progress, requireLease, type AssemblyJob } from "./job"
 import { READING_PROMPT } from "./prompts"
 
 /**
@@ -30,6 +30,9 @@ const SIDE = 2000
 const ATTEMPTS = 3
 const REQUEST = { input: 5000 + Math.ceil(READING_PROMPT.length / CHARS_PER_TOKEN), output: 3000 }
 export const readingPrice = async (settings: Inspector) => (await priceOf({ structurer: settings }, [[REQUEST]]))[0] ?? null
+
+/** A leitura de um mapa por este modelo, como o mestre a confirmou. */
+export const mapKey = ({ provider, model }: Inspector, page: string) => sha256("map", "\0", JSON.stringify([provider, model, page]))
 
 // O mestre pode ter dispensado a página enquanto ela era lida.
 const update = (page: AtlasPageDoc, set: Partial<AtlasPageDoc>, session: ClientSession) => atlasPages().updateOne({ _id: page._id, state: { $ne: "dismissed" } }, { $set: { ...set, updatedAt: Date.now() } }, { session })
@@ -95,7 +98,7 @@ export async function readMaps(job: AssemblyJob) {
         await progress(job, "reading", i, pages.length)
         for (;;) {
             try {
-                if (!(await readMap(job, page, available ? settings : null))) waiting++
+                if (!(await readMap(job, page, available && mayPay(job, mapKey(settings, page._id)) ? settings : null))) waiting++
                 break
             } catch (error) {
                 if (error instanceof LostLease || error instanceof StageError || job.signal.aborted) throw error
@@ -125,7 +128,7 @@ async function editOf(page: AtlasPageDoc): Promise<ImageEdit | null> {
     return (version && (await MapAssets.findOne({ campaignId: page.campaignId, _id: version.assetId }).select("origin").lean())?.origin?.edit) || null
 }
 
-/** `false`: ficou para depois, por falta de orçamento ou do agente. */
+/** `false`: ficou para depois, por falta de orçamento, da confirmação do mestre ou do agente. */
 async function readMap(job: AssemblyJob, page: AtlasPageDoc, settings: Inspector | null): Promise<boolean> {
     const { _id: campaignId, ownerId } = job.doc
     const known = await mapFromPage(page)
@@ -175,9 +178,12 @@ async function pay(job: AssemblyJob, page: AtlasPageDoc, settings: Inspector, pi
     let sent = false
     const dispatch = async () => {
         if (!(await mayRead(campaignId, ownerId))) throw new StageError("access", true)
-        const budget = job.doc.budget - 1
-        await guarded(job, (session) => update(page, { state: "sent", claim: job.claim }, session), { budget })
-        job.doc.budget = budget
+        await guarded(job, async (session) => {
+            // O mestre pode ter liberado outro mapa enquanto isso: o saldo gravado é o que vale na volta seguinte.
+            await assemblies().updateOne({ _id: campaignId }, { $inc: { budget: -1 } }, { session })
+            await update(page, { state: "sent", claim: job.claim }, session)
+        })
+        job.doc.budget--
         page.state = "sent"
         sent = true
     }

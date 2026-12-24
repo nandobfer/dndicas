@@ -16,7 +16,7 @@ export function AssemblyStatus({ assembly, onStart }: { assembly: AtlasAssembly;
     if (!data) return null
     const { state, progress, left, failure, canEdit } = data
     const running = state === "running"
-    const rest = [left.maps && `${plural(left.maps, ["mapa espera", "mapas esperam"])} a leitura`, left.places && `${plural(left.places, ["lugar não coube", "lugares não couberam"])} no limite do atlas`].filter(Boolean).join("; ")
+    const rest = [left.texts && `${plural(left.texts, ["texto novo ou alterado espera", "textos novos ou alterados esperam"])} sua confirmação do custo`, left.maps && `${plural(left.maps, ["mapa espera", "mapas esperam"])} a leitura`, left.places && `${plural(left.places, ["lugar não coube", "lugares não couberam"])} no limite do atlas`].filter(Boolean).join("; ")
     const text = running ? `${ASSEMBLY_STAGE_LABELS[progress.stage]}${progress.total > 1 ? ` (${Math.min(progress.done + 1, progress.total)} de ${progress.total})` : ""}…` : state === "failed" ? failure : state === "canceled" ? "A montagem foi parada. O que já entrou no atlas continua aqui." : rest && `${rest[0]!.toUpperCase()}${rest.slice(1)}.`
     return (
         <AnimatePresence initial={false}>
@@ -32,7 +32,7 @@ export function AssemblyStatus({ assembly, onStart }: { assembly: AtlasAssembly;
                             <Square aria-hidden /> Parar
                         </Button>
                     )}
-                    {canEdit && !running && data.ai.text && (state !== "ready" || (left.maps > 0 && data.ai.vision)) && (
+                    {canEdit && !running && data.ai.text && (state !== "ready" || left.texts > 0 || (left.maps > 0 && data.ai.vision)) && (
                         <Button size="sm" variant="outline" className="pointer-coarse:min-h-11" disabled={busy} onClick={onStart}>
                             <RefreshCw aria-hidden /> {state === "failed" ? "Tentar de novo" : "Continuar"}
                         </Button>
