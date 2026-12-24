@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest"
 import { bareWhen, placeSessions, readDate } from "@/features/campaigns/history/chronology"
+import { composeHistory, composeSessions, type HistoryFact } from "@/features/campaigns/history/compose"
 import { settleIdentities, type Named } from "@/features/campaigns/history/identity"
 import { mergeHistory } from "@/features/campaigns/history/merge"
 import { forgetNotes, veilNotes } from "@/features/campaigns/history/notes"
@@ -269,5 +270,33 @@ describe("contradição e notas", () => {
         expect(JSON.stringify(veilNotes(all[1]!, all, new Set(["n2"])))).not.toContain("Lado")
         expect(forgetNotes(all, new Set(["n2"])).items).toMatchObject([{ edit: { text: "O Duque caiu." } }, { choice: null }])
         expect(veilNotes(told, all, new Set())).toBe(told)
+    })
+
+    it("a ligação com uma partida só depende da nota quando nada mais aponta para ela", () => {
+        const fact = (code: string, over: Partial<HistoryFact> = {}): HistoryFact => ({ code, kind: "event", name: "", text: code, label: "", when: "", source: cite(code), play: null, entry: null, note: null, ...over })
+        const play = { _id: "p", title: "Noite", startedAt: at(2024, 4, 20), sessionId: null }
+        const linked = (facts: HistoryFact[], cited: string[], date: string | null, is: string | null = null) => {
+            const outline = { sessions: [{ is, title: "Queda", summary: "", facts: cited, date }], contradictions: [], point: null }
+            const { rows } = composeSessions(outline, facts, [play], now)
+            const events = [{ session: "J1", is: null, title: "A ponte cai", text: "Caiu.", facts: ["E1"], involved: [], deduced: false }]
+            const event = composeHistory({ facts, outline, sessions: rows, events, eventRecords: [], happened: [], names: [], identities: [], records: [], people: [], relate: null, bookFacts: [], plan: { nodes: [] }, nodeCodes: new Map(), now }).find((row) => row.kind === "event")!
+            expect(event.machine.session).toBe("play:p")
+            return event.machine.sessionNotes
+        }
+        const day = "20/04/2024"
+        const note = fact("E2", { note: "n", when: day })
+        expect(linked([fact("E1"), note], ["E1"], "E2")).toEqual(["n"])
+        expect(linked([fact("E1"), note], ["E1"], "E2", "J1")).toEqual(["n"])
+        expect(linked([fact("E1", { when: day }), note], ["E1", "E2"], "E1")).toEqual([])
+        expect(linked([fact("E1"), note, fact("E3", { play: "p" })], ["E1", "E3"], "E2")).toEqual([])
+        expect(linked([fact("E1", { play: "p" }), note], ["E1"], "E2")).toEqual([])
+    })
+
+    it("sem a nota que o ligou à partida, o acontecimento fica com o que o mestre escreveu e sem sessão", () => {
+        const told = item("a", { machine: content({ title: "a", session: "s", sessionNotes: ["n"] }), edit: { text: "Do mestre" } })
+        const { items, lost } = forgetNotes([told], new Set(["n"]))
+        expect(items).toMatchObject([{ certainty: "inferred", edit: { text: "Do mestre" }, machine: { title: "a", session: null } }])
+        expect(lost.size).toBe(0)
+        expect(veilNotes(items[0]!, items, new Set(["n"])).alerts).toEqual([])
     })
 })

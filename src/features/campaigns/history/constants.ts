@@ -46,7 +46,7 @@ export const HISTORY_ALERT_LABELS: Record<HistoryAlert, string> = {
     linked: "O item do plano já está ligado a outro acontecimento e não será trocado.",
     session: "Não é certo em qual sessão isto aconteceu. Confira antes de aprovar.",
     "lost-session": "A sessão que você tinha escolhido saiu da proposta. Diga em qual isto aconteceu.",
-    hidden: "Isto veio de uma nota que não está mais disponível para você. Atualize o histórico para ler as fontes de novo.",
+    hidden: "Parte disto veio de uma nota que não está mais disponível para você. Atualize o histórico para ler as fontes de novo.",
 }
 
 /** Contradição: qual lado vale; `both`: os dois são verdade; `unsure`: ninguém sabe, e os dois entram como não confirmados. */

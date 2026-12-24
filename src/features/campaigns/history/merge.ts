@@ -102,7 +102,8 @@ export function mergeHistory(stored: readonly HistoryItem[], drafts: readonly Hi
     const kept = stored.flatMap((item): HistoryItem[] => {
         if (matched.has(item.id)) return []
         if (!scope.includes(item) || !(isOpen(item.status) || item.status === "known")) return [item]
-        if (!lost.has(item.id) && (item.edit || item.chosen || item.choice || item.status === "later")) return [item.alerts.includes("gone") ? item : { ...item, alerts: [...item.alerts, "gone"], revision: item.revision + 1 }]
+        // A sessão que ele escolheu e saiu também é uma decisão: sem o item, a pergunta se perderia.
+        if (!lost.has(item.id) && (item.edit || item.chosen || item.choice || item.status === "later" || item.alerts.includes("lost-session"))) return [item.alerts.includes("gone") ? item : { ...item, alerts: [...item.alerts, "gone"], revision: item.revision + 1 }]
         removed.push(item.id)
         return []
     })

@@ -39,6 +39,9 @@ planejado por conta própria.
   que esquece o que só ela contava. O que já foi aprovado fica, sem a citação.
   - Cada item guarda em `machine.notes` as notas de onde saiu, **mesmo quando a citação não foi encontrada nelas**. Só o servidor usa: não vai no DTO.
     Numa sessão, conta também a nota que só disse a data.
+  - `machine.sessionNotes`: notas que ligaram um acontecimento a uma **partida que já existia** (pela data, por exemplo), quando nada mais aponta para ela.
+    Sem a nota some só essa ligação: a partida e o texto do acontecimento ficam à vista, e ele espera uma nova leitura (`hidden`), a menos que o próprio
+    mestre tenha escolhido a sessão.
   - Se outra fonte ainda conta o item, sai o texto que o mestre escreveu em cima da nota e ficam as outras escolhas dele: sessão, quem participa, item do
     plano, tipo, data e ordem. Da data fica só a parte entendida (`bareWhen`), sem o texto que ele tenha escrito em volta.
 - Fonte que sumiu ou deixou de ser acessível fica de fora e é contada (`missing`); página não lida aparece em `gaps`.
@@ -64,7 +67,7 @@ A citação é conferida no texto da fonte. Uma data só vale se estiver escrita
 | Item | Nova rodada |
 |---|---|
 | Aberto | Acompanha a proposta nova; o que o mestre escreveu ou escolheu fica por cima. Se a sessão que ele escolheu saiu da proposta, fica o aviso `lost-session` e ele só é aprovado depois de nova escolha, mesmo que as fontes sugiram outra |
-| Aberto que saiu das fontes | Some, a menos que o mestre tenha mexido nele (aviso `gone`) |
+| Aberto que saiu das fontes | Some, a menos que o mestre tenha mexido nele ou ainda deva a escolha de sessão pedida por `lost-session` (aviso `gone`) |
 | Aprovado | Ganha `update` só se cita outro trecho. A mesma fonte com outras palavras não é novidade |
 | Rejeitado, ponto atual aprovado | Não muda |
 

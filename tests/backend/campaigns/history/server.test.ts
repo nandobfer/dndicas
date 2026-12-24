@@ -223,6 +223,42 @@ describe("acesso", () => {
         expect(item(again, "A queda da ponte")).toMatchObject({ alerts: [], machine: { when: { precision: "unknown", text: "" } } })
     })
 
+    it("a partida reconhecida só pela data da nota fica, mas o acontecimento não entra ligado a ela", async () => {
+        const [facts, outline] = [ai.answers.read!, ai.answers.outline!]
+        ai.answers.read = (prompt) => (prompt.includes("Foi em 20/04/2024") ? { facts: [{ kind: "state", name: "", text: "O dia da queda.", quote: "frase que não está na nota", when: "20/04/2024", passage: "S1" }] } : facts(prompt))
+        ai.answers.outline = (prompt) => {
+            const answer = outline(prompt) as { sessions: { title: string; date: string | null }[] }
+            const day = /(E\d+)[^\n]*O dia da queda/.exec(prompt)?.[1]
+            if (day) answer.sessions.find((row) => row.title === "A queda da ponte")!.date = day
+            return answer
+        }
+        const played = randomUUID()
+        await plays().insertOne({ _id: played, campaignId: world.id, sessionId: null, origin: "manual", title: "Noite na ponte", chapter: "", status: "closed", versions: [], current: null, scenes: {}, clues: {}, recordings: [], operations: [], revision: 1, startedAt: Date.UTC(2024, 3, 20, 23), endedAt: Date.UTC(2024, 3, 21, 2), createdBy: U.gm } as never)
+        const { diary } = await library()
+        const note = await addNote({ body: "Foi em 20/04/2024." })
+        const before = await run({ materials: [diary], notes: [String(note._id)] })
+        const [bridge, dies, night] = [item(before, "A ponte cai"), item(before, "O Duque morre"), item(before, "Noite na ponte")]
+        expect([effective(bridge).session, effective(dies).session]).toEqual([night.id, night.id])
+        expect(JSON.stringify(before.items)).not.toContain('"sessionNotes"')
+        // A sessão que o próprio mestre disse não depende da nota.
+        await command({ type: "edit", item: seen(dies), changes: { session: night.id } })
+        await JournalNotes.updateOne({ _id: note._id }, { $set: { sharedWithMaster: false } })
+
+        const after = await load()
+        expect(item(after, "Noite na ponte")).toMatchObject({ id: night.id, status: "known", alerts: [], machine: { play: played } })
+        // O texto veio do diário: só a ligação some.
+        expect(item(after, "A ponte cai")).toMatchObject({ alerts: ["hidden"], machine: { text: "A ponte caiu durante a fuga.", session: null } })
+        for (const uncertain of [false, true]) expect((await approve([bridge], { uncertain }, {}, before)).result).toMatchObject({ applied: [], left: [{ id: bridge.id, code: "SOURCE_HIDDEN" }] })
+        expect(await entries()).toHaveLength(0)
+        expect((await approve([item(after, "O Duque morre")])).result.applied).toContain(dies.id)
+        expect((await entry("O Duque morre")).draft.sources).toMatchObject([{ kind: "play", playId: played }])
+
+        const again = await run({ materials: [diary], notes: [String(note._id)] })
+        const told = item(again, "A ponte cai")
+        expect(told).toMatchObject({ id: bridge.id, alerts: [] })
+        expect(effective(told).session).not.toBe(night.id)
+    })
+
     it("a data que o mestre corrigiu fica, sem o trecho da nota que ele colou junto", async () => {
         const { diary } = await library()
         const note = await addNote()
@@ -378,6 +414,29 @@ describe("da fonte à proposta", () => {
         const suggested = item(dto, "A queda da ponte").id
         dto = await command({ type: "edit", item: seen(item(dto, "A ponte cai")), changes: { session: suggested } })
         expect((await approve([item(dto, "A ponte cai")])).result).toMatchObject({ applied: [suggested, bridge.id], left: [] })
+    })
+
+    it("a escolha de sessão que falta não se perde quando o acontecimento some numa rodada e volta na outra", async () => {
+        const [outline, events] = [ai.answers.outline!, ai.answers.events!]
+        const { diary } = await library()
+        let dto = await run({ materials: [diary] })
+        const bridge = item(dto, "A ponte cai")
+        await command({ type: "edit", item: seen(bridge), changes: { session: item(dto, "O amuleto", "session").id } })
+        ai.answers.outline = (prompt) => {
+            const answer = outline(prompt) as { sessions: { title: string }[] }
+            return { ...answer, sessions: answer.sessions.filter((row) => row.title !== "O amuleto") }
+        }
+        const without = (title: string | null) => (prompt: string) => ({ events: (events(prompt) as { events: { title: string }[] }).events.filter((row) => row.title !== title) })
+        for (const title of [null, "A ponte cai", null]) {
+            ai.answers.events = without(title)
+            await structureStages().deleteMany({})
+            dto = await run({ materials: [diary] })
+            expect(item(dto, "A ponte cai")).toMatchObject({ id: bridge.id, edit: null, alerts: title ? ["lost-session", "gone"] : ["lost-session"], machine: { session: item(dto, "A queda da ponte").id } })
+            expect((await approve([item(dto, "A ponte cai")])).result).toMatchObject({ applied: [], left: [{ id: bridge.id, code: "SESSION_UNDECIDED" }] })
+        }
+        expect(await entries()).toHaveLength(0)
+        dto = await command({ type: "edit", item: seen(item(dto, "A ponte cai")), changes: { session: null } })
+        expect((await approve([item(dto, "A ponte cai")])).result.applied).toEqual([bridge.id])
     })
 
     it("página que não foi lida vira lacuna, e fonte sem nada jogado diz isso", async () => {

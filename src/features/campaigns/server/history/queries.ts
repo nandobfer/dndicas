@@ -31,7 +31,7 @@ import { configOf, loadPlays, loadReading } from "./sources"
 /** Leituras da reconstrução (DND-145). Os DTOs são montados campo a campo; posse, identidade interna e o que a retirada usa não saem. */
 const shown = (content: HistoryContent): HistoryContent => {
     const side = (row: HistorySide): HistorySide => ({ ...row, notes: undefined })
-    return { ...content, notes: undefined, sides: content.sides && [side(content.sides[0]), side(content.sides[1])] }
+    return { ...content, notes: undefined, sessionNotes: undefined, sides: content.sides && [side(content.sides[0]), side(content.sides[1])] }
 }
 const itemDto = ({ id, kind, status, certainty, machine, edit, sources, target, options, chosen, choice, alerts, update, applied, revision }: HistoryItem): HistoryItemDto => ({
     id, kind, status, certainty, machine: shown(machine), edit, sources, target, options, chosen, choice, alerts: alertsOf({ alerts, edit }), update: update && { ...update, machine: shown(update.machine) }, revision,

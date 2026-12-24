@@ -51,6 +51,8 @@ export interface HistoryContent {
     next: { title: string; text: string } | null
     /** Notas de onde o texto saiu, mesmo quando a citação não foi achada nelas. Só o servidor usa: não vai para a tela. */
     notes?: string[]
+    /** Acontecimento: notas sem as quais ele não teria sido ligado a esta partida, que já existia. Também só do servidor. */
+    sessionNotes?: string[]
 }
 export const EMPTY_CONTENT: HistoryContent = { title: "", text: "", reason: "", order: 0, when: null, at: null, play: null, session: null, involved: [], node: null, entity: null, book: null, sides: null, loose: [], chapters: [], next: null }
 

@@ -42,6 +42,8 @@ export interface SessionRow {
     facts: HistoryFact[]
     /** Notas de onde o título, o resumo e a data saíram. */
     notes: string[]
+    /** Partida que já existia: fatos que só chegaram a ela por causa de notas, e quais. */
+    lent: Map<HistoryFact, string[]>
     date: ReadDate | null
     order: number
 }
@@ -59,7 +61,7 @@ const dayKey = (at: number) => new Date(at - 3 * 3600_000).toISOString().slice(0
 
 export function composeSessions(outline: OutlineOutput, facts: readonly HistoryFact[], plays: readonly Play[], now: number): { rows: SessionRow[]; loose: HistoryFact[] } {
     const byCode = new Map(facts.map((fact) => [fact.code, fact]))
-    const known = plays.map((play, i): SessionRow => ({ key: `play:${play._id}`, code: `J${i + 1}`, play, title: play.title, summary: "", facts: facts.filter((fact) => fact.play === play._id), notes: [], date: null, order: 0 }))
+    const known = plays.map((play, i): SessionRow => ({ key: `play:${play._id}`, code: `J${i + 1}`, play, title: play.title, summary: "", facts: facts.filter((fact) => fact.play === play._id), notes: [], lent: new Map(), date: null, order: 0 }))
     const placed = new Set(known.flatMap((row) => row.facts))
     const rows: SessionRow[] = []
     let count = plays.length
@@ -75,10 +77,14 @@ export function composeSessions(outline: OutlineOutput, facts: readonly HistoryF
         for (const row of own) placed.add(row)
         if (played) {
             played.facts.push(...own)
+            // Sem outra fonte que aponte a partida, quem levou estes fatos até ela pode ter sido a nota, inclusive a que só disse a data.
+            const sure = cited.some((row) => row.play === played.play!._id && !row.note) || (fact && !fact.note && sameDay.length === 1 && sameDay[0] === played.play)
+            const notes = sure ? [] : notesOf(fact?.when ? [...cited, fact] : cited)
+            if (notes.length) for (const row of own) played.lent.set(row, notes)
             if (!rows.includes(played)) rows.push(played)
         } else if (own.length) {
             count++
-            rows.push({ key: `session:${count}`, code: `J${count}`, play: null, title: session.title || `Sessão ${rows.length + 1}`, summary: session.summary, facts: own, notes: notesOf(fact?.when ? [...cited, fact] : cited), date, order: 0 })
+            rows.push({ key: `session:${count}`, code: `J${count}`, play: null, title: session.title || `Sessão ${rows.length + 1}`, summary: session.summary, facts: own, notes: notesOf(fact?.when ? [...cited, fact] : cited), lent: new Map(), date, order: 0 })
         }
     }
     const all = [...rows, ...known.filter((row) => !rows.includes(row))].map((row) => ({ row, at: row.play?.startedAt ?? row.date?.at ?? null, fixed: row.play !== null || row.date?.when.precision === "day" }))
@@ -206,6 +212,9 @@ export function composeHistory(input: ComposeInput): HistoryDraft[] {
         const homes = [...new Set(cited.flatMap((fact) => homeOf.get(fact.code) ?? []))]
         const session = homes.length > 1 ? undefined : (homes[0] ?? claimed)
         const clash = homes.length > 1 || (homes.length === 1 && claimed !== undefined && claimed !== homes[0])
+        // A ligação com a partida só depende das notas quando nenhum dos trechos chegou a ela de outro jeito.
+        const led = (homes.length ? cited.filter((fact) => homeOf.has(fact.code)) : (session?.facts ?? [])).map((fact) => session?.lent.get(fact) ?? [])
+        const sessionNotes = led.every((notes) => notes.length) ? [...new Set(led.flat())] : []
         const sources = sourcesOf(cited)
         const told = [...new Set(cited.flatMap((fact) => fact.entry ?? []))].map((id) => `entry:${id}`)
         const found = told.length ? { target: told.length === 1 ? told[0]! : null, options: told.length === 1 ? [] : told } : resolveTarget({ name: event.title, aliases: [], claimed: numbered(input.eventRecords, "Y", event.is)?.id ?? null }, titled)
@@ -238,6 +247,7 @@ export function composeHistory(input: ComposeInput): HistoryDraft[] {
                     node,
                     book,
                     notes: notesFrom(cited),
+                    sessionNotes,
                 },
             },
         ]
