@@ -47,6 +47,8 @@ export const encounterCommandSchema = z.discriminatedUnion("type", [
     z.strictObject({ type: z.literal("scene"), sceneId: objectId.nullable() }),
     z.strictObject({ type: z.literal("party"), characterId: objectId, out: z.boolean() }),
     z.strictObject({ type: z.literal("units"), keys, patch: unitPatch }),
+    /** A sugestão aceita: a dificuldade para a qual ela aponta e as criaturas que saem ou voltam, juntas. */
+    z.strictObject({ type: z.literal("adjust"), target: z.enum(DIFFICULTIES), keys, out: z.boolean() }),
     z.strictObject({
         type: z.literal("positions"),
         items: z

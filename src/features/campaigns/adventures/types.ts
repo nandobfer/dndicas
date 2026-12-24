@@ -48,10 +48,16 @@ export interface CopyPreviewDto {
     /** Quanto o destino ainda aceita de materiais, antes desta cópia. */
     free: number
     needed: CopyRefDto[]
+    /** Escolhidos que não vão: usam um mapa que ficou de fora. */
+    dropped: CopyRefDto[]
+    /** Cenas do plano e encontros que vão sem a cena da mesa ou o mapa que tinham. */
+    unplaced: CopyRefDto[]
     recommended: CopyRefDto[]
     asText: CopyRefDto[]
     /** O destino já tem: não entra de novo. */
     reused: CopyRefDto[]
+    /** O destino só tinha o lugar deles: agora recebem o que falta. */
+    filled: CopyRefDto[]
     /** Nome igual ao de outro registro do destino, sem ser o mesmo. */
     sameNames: CopyRefDto[]
     /** Texto que mudou com o jogo. `usesCurrent`: vai o de agora. */

@@ -1,7 +1,7 @@
 import mongoose from "mongoose"
 import type { CopyFailure, CopyStage, CopyState } from "../adventures/constants"
 import type { CopiedCollection } from "../adventures/registry"
-import type { PlanContent } from "../plan/types"
+import type { PlanContent, PlanNode } from "../plan/types"
 import type { CastMemberDoc } from "./cast"
 import type { CopyRequest } from "../adventures/schema"
 
@@ -30,7 +30,7 @@ export type CopyDoc = {
     /** Quem do elenco do destino passa a aparecer também nos trechos trazidos. */
     joined?: { memberId: string; places: CastMemberDoc["places"] }[]
     /** Plano que entra no destino, já com os ids dele. */
-    plan?: { content: PlanContent; pacing: unknown; houseRules: string; origins: { itemId: string; identity: string }[] }
+    plan?: { content: PlanContent; pacing: unknown; houseRules: string; origins: PlanOrigin[]; fills: PlanFill[] }
     /** Capa da campanha nova. */
     cover?: { key: string; url: string } | null
     /** Tokens que ficaram de fora porque a posição de antes do jogo se perdeu. */
@@ -46,6 +46,10 @@ export type CopyDoc = {
     updatedAt: number
     finishedAt?: number
 }
+
+export type PlanOrigin = { itemId: string; identity: string; partial?: true }
+/** Item do plano que só tinha vindo como lugar de outro e agora recebe o que falta. `whole`: a origem o tem por inteiro. */
+export type PlanFill = { node: PlanNode; whole: boolean }
 
 /** Documento já limpo e com os ids do destino, à espera da conclusão, ou arquivo a copiar. */
 export type CopyPieceDoc = {
@@ -70,6 +74,8 @@ export type CopyOriginDoc = {
     itemId: string
     collection: string
     copyId: string
+    /** Item do plano que veio só para dar lugar a outro, sem o que está escrito nele: uma cópia dele inteiro ainda o completa. */
+    partial?: true
 }
 
 const collection = <T extends { _id: string }>(name: string) => mongoose.connection.collection<T>(name)

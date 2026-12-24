@@ -65,10 +65,13 @@ export async function startCopy(userId: string, operation: string, request: Copy
     return copy
 }
 
-/** Para uma cópia em andamento ou dispensa uma que falhou. O que ela já tinha feito é apagado em seguida; nada tinha aparecido no destino. */
+/**
+ * Para uma cópia em andamento ou dispensa uma que falhou. O que ela já tinha feito é apagado em seguida; nada tinha aparecido no destino.
+ * A posse continua com quem está copiando: a limpeza só começa quando ele a solta, com os arquivos em trânsito já gravados.
+ */
 export async function cancelCopy(userId: string, copyId: string) {
     const now = Date.now()
-    const saved = await copies().findOneAndUpdate({ _id: copyId, ownerId: userId, state: { $in: ["running", "failed"] } }, { $set: { state: "canceled", dirty: true, attempts: 0, next: now, updatedAt: now, finishedAt: now }, $unset: { claim: 1, until: 1 }, $inc: { revision: 1 } }, { returnDocument: "after" })
+    const saved = await copies().findOneAndUpdate({ _id: copyId, ownerId: userId, state: { $in: ["running", "failed"] } }, { $set: { state: "canceled", dirty: true, attempts: 0, next: now, updatedAt: now, finishedAt: now }, $inc: { revision: 1 } }, { returnDocument: "after" })
     if (!saved) {
         const copy = await copies().findOne({ _id: copyId, ownerId: userId })
         if (!copy) throw copyMissing()

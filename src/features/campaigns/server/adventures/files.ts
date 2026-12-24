@@ -16,9 +16,19 @@ const absent = (error: unknown) => {
     return name === "NoSuchKey" || name === "NotFound" || $metadata?.httpStatusCode === 404
 }
 
-async function inParallel<T>(rows: readonly T[], run: (row: T) => Promise<void>) {
+/**
+ * A primeira falha não começa mais nada, mas espera o que já estava indo: quem a recebe pode limpar, e um arquivo que chegasse depois da
+ * limpeza ficaria no armazenamento sem registro nenhum.
+ */
+export async function inParallel<T>(rows: readonly T[], run: (row: T) => Promise<void>) {
     const queue = [...rows]
-    await Promise.all(Array.from({ length: Math.min(TOGETHER, queue.length) }, async () => { for (let row = queue.shift(); row !== undefined; row = queue.shift()) await run(row) }))
+    const errors: unknown[] = []
+    await Promise.all(
+        Array.from({ length: Math.min(TOGETHER, queue.length) }, async () => {
+            for (let row = queue.shift(); row !== undefined && !errors.length; row = queue.shift()) await run(row).catch((error: unknown) => void errors.push(error))
+        }),
+    )
+    if (errors.length) throw errors[0]
 }
 
 /** Falhar em apagar não impede nada: o arquivo está solto, e nenhum registro aponta para ele. */

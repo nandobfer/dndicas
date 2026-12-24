@@ -8,7 +8,7 @@ import type { PlanContent } from "../../plan/types"
 import type { PlanKind } from "../../plan/constants"
 import type { Token } from "../../tokens/schema"
 import { blocksFor, bornInPlay, entryBaseline, planFor, type EntryChange } from "./baseline"
-import { tokenBefore } from "./clean/board"
+import { NO_PAST, tokenBefore } from "./clean/board"
 import type { EntryText } from "./clean/journal"
 import { versionGoes } from "./clean/library"
 import { blockGoes } from "./clean/script"
@@ -128,13 +128,14 @@ export function buildGraph(source: Source, version: CopyVersion, current: Readon
     // Mesa
     const tokens: PlacedToken[] = []
     const lost = new Map<string, number>()
-    const none = { sequences: new Set<number>(), changes: [] }
     for (const row of rows.campaign_scene_tokens) {
-        const token = tokenBefore(row, source.tokens.get(row.sceneId) ?? none)
-        if (token === "lost") lost.set(row.sceneId, (lost.get(row.sceneId) ?? 0) + 1)
-        else if (token && token.kind !== "character") {
-            tokens.push({ row, token })
-            link(row.sceneId, { needs: token.kind === "npc" ? [token.npcId] : token.kind === "image" ? [token.assetId] : [] })
+        const found = tokenBefore(row, source.tokens.get(row.id) ?? { ...NO_PAST, blanks: source.blanks.get(row.sceneId) ?? [] })
+        if (!found) continue
+        const { token, sceneId } = found
+        if (token === "lost") lost.set(sceneId, (lost.get(sceneId) ?? 0) + 1)
+        else if (token.kind !== "character") {
+            tokens.push({ row: { ...row, sceneId }, token })
+            link(sceneId, { needs: token.kind === "npc" ? [token.npcId] : token.kind === "image" ? [token.assetId] : [] })
         }
     }
     for (const scene of rows.campaign_scenes) {

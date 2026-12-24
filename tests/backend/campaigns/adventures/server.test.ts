@@ -2,20 +2,29 @@ import mongoose from "mongoose"
 import { beforeEach, describe, expect, it, vi } from "vitest"
 import type { CopyContentDto, CopyPreviewDto } from "@/features/campaigns/adventures/types"
 import { idsOf } from "@/features/campaigns/adventures/refs"
+import { ATLAS_LIMITS } from "@/features/campaigns/atlas/constants"
+import { MATERIAL_LIMITS } from "@/features/campaigns/materials/constants"
 import { CampaignModel, MemberModel } from "@/features/campaigns/models"
 import { copies, copyPieces } from "@/features/campaigns/models/adventures"
+import { AtlasNodes } from "@/features/campaigns/models/atlas"
 import { castMembers } from "@/features/campaigns/models/cast"
 import { encounters } from "@/features/campaigns/models/encounters"
 import { JournalEntries, JournalVersions } from "@/features/campaigns/models/journal"
-import { MapAssets } from "@/features/campaigns/models/maps"
-import { parts, versions } from "@/features/campaigns/models/materials"
+import { MapAssets, Maps } from "@/features/campaigns/models/maps"
+import { materials, parts, versions, type MaterialDoc, type VersionDoc } from "@/features/campaigns/models/materials"
 import { CampaignPlans } from "@/features/campaigns/models/plan"
 import { Npcs } from "@/features/campaigns/models/preparation"
-import { Tokens } from "@/features/campaigns/models/tokens"
+import { sceneDescriptions } from "@/features/campaigns/models/scene-description"
+import { Scenes } from "@/features/campaigns/models/scenes"
+import { sessionBlocks, sessionPreps } from "@/features/campaigns/models/session-prep"
+import { Changes, TableOps } from "@/features/campaigns/models/table-operations"
+import { TokenOps, Tokens } from "@/features/campaigns/models/tokens"
 import { archiveCampaign } from "@/features/campaigns/server/campaigns"
 import { recoverCopies } from "@/features/campaigns/server/adventures/recovery"
 import { holdCopyWorker } from "@/features/campaigns/server/adventures/wake"
+import { sweepCopies } from "@/features/campaigns/server/adventures/worker"
 import { getCampaignDetail, listMyCampaigns } from "@/features/campaigns/server/dto"
+import { sceneTokens } from "@/features/campaigns/server/token-scenes"
 import { add, P, plan } from "../plan/build"
 import { addEntry, op, read, setupWorld, world } from "../world/fixture"
 import { audit, publish, state, storage, U } from "../world/mocks"
@@ -96,6 +105,28 @@ describe("aventura já jogada, usada por dois grupos", () => {
         expect(member).toMatchObject({ control: { memberId: null }, slots: [{ npcId: String(goblin._id) }] })
     })
 
+    it("publicar a cena de novo depois de mudar só o visual não prepara o token onde o grupo o deixou", async () => {
+        const row = (await Tokens.findOne({ sceneId: s.scene, id: s.goblinToken }).lean())!
+        // Como a mesa grava hoje: o nome dos campos numa coleção e o que dá para desfazer em outra.
+        await TokenOps.deleteMany({ campaignId: world.id })
+        const scope = { campaignId: world.id, sceneId: s.scene, version: 1, operation: op() }
+        await TableOps.create({ ...scope, actor: U.A, memberId: world.a, signature: "x", sequence: 8, accessVersion: 1, state: "undo", kind: "tokens", revision: 8, created: [], tokenFields: [`${s.goblinToken}:position`] })
+        await Changes.create({ ...scope, token: { id: s.goblinToken, before: { ...row.live!, position: { x: 100, y: 10 }, revision: 1 }, after: row.live } })
+        await Tokens.updateOne({ _id: row._id }, { $set: { base: row.live, draft: { ...row.live, name: "Goblin chefe", revision: 9 } } })
+        await mongoose.connection.transaction((session) => sceneTokens(world.id, s.scene, "activate", s.scene, 12, session, true))
+        const live = (await Tokens.findById(row._id).lean())!.live!
+        expect(live).toMatchObject({ name: "Goblin chefe", position: { x: 900, y: 900 }, revision: 12 })
+        const id = await copy(request(adventure()))
+        const saved = (await Tokens.find({ campaignId: id }).lean()).map((token) => token.draft)
+        expect(saved.find((token) => token?.name === "Goblin chefe")).toMatchObject({ position: { x: 100, y: 10 } })
+
+        // Sem o que desfazer, o lugar de antes não existe mais: melhor faltar o token do que entregar onde o grupo o deixou.
+        await Changes.deleteMany({ campaignId: world.id })
+        expect((await preview(request(adventure()))).lost).toBe(1)
+        const bare = await copy(request(adventure("Sem histórico")))
+        expect((await Tokens.find({ campaignId: bare }).lean()).map((token) => token.draft?.name)).not.toContain("Goblin chefe")
+    })
+
     it("refaz os vínculos e mantém o que é do catálogo", async () => {
         const id = await copy(request(adventure()))
         const [duke, item, crypt] = await Promise.all(["Duque Varn", "Cetro", "Cripta"].map((title) => titled(id, title)))
@@ -158,6 +189,94 @@ describe("trazer para uma campanha que já existe", () => {
         expect(await encounters().countDocuments({ campaignId: world.other })).toBe(1)
         expect(await entriesOf(world.other)).toHaveLength(0)
         expect(await castMembers().countDocuments({ campaignId: world.other })).toBe(1)
+    })
+
+    it("trazer o capítulo depois de um encontro dele completa a sessão, sem repetir nem desfazer o que mudou", async () => {
+        await sceneDescriptions().insertOne({ _id: P("Salão"), campaignId: world.id, createdBy: U.gm, revision: 1, request: { description: "Colunas partidas." }, suggestion: null, job: null, failure: null, createdAt: 1, updatedAt: 1 } as never)
+        await copy(request(into(world.other), { selection: only({ nodes: [s.fight] }) }))
+        const before = (await encounters().findOne({ campaignId: world.other }))!
+        await encounters().updateOne({ _id: before._id }, { $set: { target: "high", "units.0.out": true } })
+        await sessionBlocks().updateOne({ campaignId: world.other }, { $set: { "content.title": "Emboscada mudada" } })
+        await CampaignPlans.updateOne({ campaignId: world.other, "nodes.title": "Noite 1" }, { $set: { "nodes.$.summary": "Resumo daqui." } })
+
+        const body = request(into(world.other), { selection: only({ nodes: [P("Capítulo 1")] }) })
+        const seen = await preview(body)
+        expect(seen.filled.map((row) => row.title).sort()).toEqual(["Capítulo 1", "Noite 1", "Salão"])
+        expect(seen.counts.encounters).toBeUndefined()
+        await copy(body)
+
+        expect(await encounters().find({ campaignId: world.other }).toArray()).toMatchObject([{ _id: before._id, target: "high", units: [{ out: true }] }])
+        const blocks = await sessionBlocks().find({ campaignId: world.other }).toArray()
+        expect(blocks.map((row) => (row.content as { title: string }).title).sort()).toEqual(["Duque", "Emboscada mudada"])
+        const [{ nodes }, duke] = await Promise.all([planOf(world.other), titled(world.other, "Duque Varn")])
+        expect(nodes.map((node) => node.title).sort()).toEqual(["Capítulo 1", "Noite 1", "Salão"])
+        const night = nodes.find((node) => node.title === "Noite 1")!
+        expect(night.summary).toBe("Resumo daqui.")
+        expect(night.involved).toContain(String(duke._id))
+        const hall = nodes.find((node) => node.title === "Salão")!
+        expect(await Scenes.exists({ _id: hall.sceneId!, campaignId: world.other })).toBeTruthy()
+        expect(await sceneDescriptions().findOne({ _id: hall.id })).toMatchObject({ campaignId: world.other, request: { description: "Colunas partidas." } })
+        expect(await sessionPreps().countDocuments({ campaignId: world.other })).toBe(1)
+        expect(await castMembers().countDocuments({ campaignId: world.other })).toBe(1)
+        expect(await Npcs.countDocuments({ campaignId: world.other, "statBlock.name": "Goblin" })).toBe(1)
+
+        // Completo, ele não recebe mais nada: tirar alguém daqui não o traz de volta.
+        await CampaignPlans.updateOne({ campaignId: world.other, "nodes.title": "Noite 1" }, { $set: { "nodes.$.involved": [] } })
+        expect((await preview(body)).filled).toEqual([])
+        await copy(body)
+        expect((await planOf(world.other)).nodes.find((node) => node.title === "Noite 1")!.involved).toEqual([])
+        expect(await sessionBlocks().countDocuments({ campaignId: world.other })).toBe(2)
+    })
+
+    it("o encontro escolhido depois do capítulo é o que já está lá", async () => {
+        await copy(request(into(world.other), { selection: only({ nodes: [P("Capítulo 1")] }) }))
+        await encounters().updateOne({ campaignId: world.other }, { $set: { target: "low" } })
+        await copy(request(into(world.other), { selection: only({ nodes: [s.fight] }) }))
+        expect(await encounters().find({ campaignId: world.other }).toArray()).toMatchObject([{ target: "low" }])
+        expect(await sessionBlocks().countDocuments({ campaignId: world.other })).toBe(2)
+        expect((await planOf(world.other)).nodes).toHaveLength(3)
+    })
+
+    it("sem o mapa, a cena da mesa não vai, ninguém aponta para ela e a prévia diz o que fica por preparar", async () => {
+        const body = request(into(world.other), { selection: only({ nodes: [P("Capítulo 1")], without: [s.map] }) })
+        const seen = await preview(body)
+        expect(seen.dropped.map((row) => [row.type, row.title])).toEqual(expect.arrayContaining([["scene", "Salão"]]))
+        expect(seen.unplaced.map((row) => row.title).sort()).toEqual(["Emboscada", "Salão"])
+        expect(seen.counts.scenes).toBeUndefined()
+        await copy(body)
+        expect(await Scenes.countDocuments({ campaignId: world.other })).toBe(0)
+        expect(await Maps.countDocuments({ campaignId: world.other })).toBe(0)
+        expect((await planOf(world.other)).nodes.find((node) => node.title === "Salão")!.sceneId).toBeNull()
+        expect((await encounters().findOne({ campaignId: world.other }))!).toMatchObject({ sceneId: null, mapKey: null, units: [{ position: null }] })
+        // Nenhum id aponta para algo que não existe.
+        const everything = await dump(world.other)
+        const here = new Set(Object.values(everything).flat().map((row) => row._id))
+        for (const node of await AtlasNodes.find({ campaignId: world.other }).lean()) for (const id of [node.mapId, ...(node.sceneIds ?? [])]) if (id) expect(here.has(String(id))).toBe(true)
+    })
+
+    it.each(["materials", "places"] as const)("duas cópias disputam a última vaga (%s): a segunda não passa do teto", async (kind) => {
+        const book = { _id: crypto.randomUUID(), file: crypto.randomUUID() }
+        const [first] = await materials().find({ campaignId: world.id }).toArray()
+        const [file] = await versions().find({ campaignId: world.id }).toArray()
+        await materials().insertOne({ ...first!, _id: book._id, title: "Outro livro" } as MaterialDoc)
+        await versions().insertOne({ ...file!, _id: book.file, material: book._id, hash: "e".repeat(64), key: `campaigns/${world.id}/materials/${book.file}` } as VersionDoc)
+        const tower = (await addEntry({ kind: "location", title: "Torre", body: "Alta." })).id
+        await AtlasNodes.create({ campaignId: world.id, entryId: tower, operation: op(), createdBy: U.gm, updatedBy: U.gm, visibility: { mode: "party", memberIds: [] }, revision: 1, order: 1, sceneIds: [] })
+        const [collection, limit] = kind === "materials" ? (["campaign_materials", MATERIAL_LIMITS.materials] as const) : (["campaign_atlas_nodes", ATLAS_LIMITS.places] as const)
+        await mongoose.connection.collection(collection).insertMany(Array.from({ length: limit - 1 }, () => ({ _id: crypto.randomUUID() as never, campaignId: world.other, entryId: crypto.randomUUID(), operation: op(), createdBy: U.gm })))
+        const [one, two] = kind === "materials" ? [only({ materials: [s.material] }), only({ materials: [book._id] })] : [only({ entries: [s.hidden] }), only({ entries: [tower] })]
+
+        // A primeira já separou tudo, com a vaga livre, e espera o armazenamento. A outra passa à frente.
+        storage.copyFile.mockRejectedValueOnce(new Error("fora"))
+        const slow = await ask(request(into(world.other), { selection: one }))
+        await sweepCopies({ schedule: false })
+        expect(await status(slow.id)).toMatchObject({ state: "running", stage: "files" })
+        const fast = await ask(request(into(world.other), { selection: two }))
+        await sweepCopies({ schedule: false })
+        expect((await status(fast.id)).state).toBe("ready")
+        await settle()
+        expect(await status(slow.id)).toMatchObject({ state: "failed", failure: { code: "limit" } })
+        expect(await mongoose.connection.collection(collection).countDocuments({ campaignId: world.other })).toBe(limit)
     })
 
     it("aponta o que falta e o nome igual, e nunca junta por nome", async () => {
@@ -234,6 +353,25 @@ describe("interrupção e retomada", () => {
         expect((await status(id)).state).toBe("ready")
         expect(storage.copyFile.mock.calls.length).toBeLessThan(3)
         expect(await entriesOf(failed.target.id)).toHaveLength(3)
+    })
+
+    it.each(["o armazenamento falha", "o mestre para"])("%s com um arquivo em trânsito: a limpeza espera ele chegar", async (why) => {
+        let arrive = () => {}
+        storage.copyFile.mockImplementationOnce(() => new Promise<undefined>((done) => (arrive = () => done(undefined))))
+        if (why === "o armazenamento falha") storage.copyFile.mockRejectedValueOnce(Object.assign(new Error("fora"), { name: "NoSuchKey" }))
+        const { id } = await ask(request(adventure()))
+        const pass = sweepCopies({ schedule: false })
+        await vi.waitFor(() => expect(storage.copyFile.mock.calls.length).toBeGreaterThan(1))
+        if (why === "o mestre para") await read(api(`copies/${id}/cancel`, "POST"))
+        const { claim, until } = (await copies().findOne({ _id: id }))!
+        expect([claim, (until ?? 0) > Date.now()]).toEqual([expect.any(String), true])
+        expect(storage.deleteFile).not.toHaveBeenCalled()
+        const [, late] = storage.copyFile.mock.calls[0] as unknown as [string, string]
+        arrive()
+        await pass
+        await settle()
+        expect(storage.deleteFile.mock.calls.map((call) => (call as unknown[])[0])).toContain(late)
+        expect(await copyPieces().countDocuments({ copyId: id })).toBe(0)
     })
 
     /** O processo morre no meio de uma gravação: a posse fica com ele até vencer, e nada mais dele chega ao banco. */

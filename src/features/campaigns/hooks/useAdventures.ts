@@ -150,12 +150,11 @@ export function usePartyActions(campaignId: string) {
         busy: isPending,
         save: (party: ExpectedParty | null) => told(async () => unwrapApi((await api.put<ApiResponse<PartyDto>>(`${root}/party/${campaignId}`, { party })).data)),
         /** O mesmo ajuste que o encontro oferece, com a revisão que o mestre viu. */
-        apply: ({ sessionId, blockId, revision, target, goal, suggestion }: PartyEncounterDto) =>
+        apply: ({ sessionId, blockId, revision, goal, suggestion }: PartyEncounterDto) =>
             told(async () => {
                 if (!suggestion) return
-                const edit = async (command: EncounterCommand, seen: number) => unwrapApi((await api.post<ApiResponse<EncounterDto>>(`/campaigns/${campaignId}/encounters/${sessionId}/${blockId}/edit`, command, { headers: { "If-Match": String(seen) } })).data).revision
-                const seen = target === goal ? revision : await edit({ type: "settings", target: goal }, revision)
-                await edit({ type: "units", keys: suggestion.keys, patch: { out: suggestion.kind === "out" } }, seen)
+                const command: EncounterCommand = { type: "adjust", target: goal, keys: suggestion.keys, out: suggestion.kind === "out" }
+                unwrapApi((await api.post<ApiResponse<EncounterDto>>(`/campaigns/${campaignId}/encounters/${sessionId}/${blockId}/edit`, command, { headers: { "If-Match": String(revision) } })).data)
             }),
     }
 }

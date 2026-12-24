@@ -11,7 +11,7 @@ import { backoff, free, leased, LostLease } from "../structure/job"
 import { mayCopy } from "./access"
 import { dropFiles, filesStage, heavyStage } from "./files"
 import { finishStage } from "./finish"
-import { commit, CopyError, owned, type CopyJob } from "./job"
+import { commit, CopyError, type CopyJob } from "./job"
 import { auditCopy, notifyCopy } from "./notify"
 import { readStage } from "./prepare"
 import { wakeCopies } from "./wake"
@@ -47,7 +47,11 @@ const release = (copy: CopyDoc) => copies().updateOne({ _id: copy._id, claim: co
 
 async function work(copy: CopyDoc) {
     await leased(
-        () => copies().updateOne(owned(copy), { $set: { until: Date.now() + L.leaseMs } }),
+        // Parada pelo mestre, a cópia continua com esta passada até o arquivo em trânsito chegar: só então a limpeza pode começar.
+        async () => {
+            const held = await copies().findOneAndUpdate({ _id: copy._id, claim: copy.claim! }, { $set: { until: Date.now() + L.leaseMs } }, { projection: { state: 1 } })
+            return { matchedCount: held?.state === "running" ? 1 : 0 }
+        },
         async (signal) => {
             const job: CopyJob = { copy, signal }
             try {

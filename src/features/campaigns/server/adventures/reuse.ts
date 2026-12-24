@@ -7,7 +7,6 @@ import { MapVersions } from "../../models/maps"
 import { materials, versions } from "../../models/materials"
 import { CampaignPlans, type CampaignPlanDoc } from "../../models/plan"
 import { Npcs } from "../../models/preparation"
-import { sessionPreps } from "../../models/session-prep"
 import type { Source } from "./read"
 
 /**
@@ -15,10 +14,11 @@ import type { Source } from "./read"
  * decide; nome igual nunca junta nada. O que já está lá fica como está, com o que aquele grupo mudou.
  */
 
-/** Itens com identidade própria. Trechos, encontros e elenco são sempre da sessão que os traz. */
+/** Itens com identidade própria. A de um encontro é a do trecho dele; o elenco é o da sessão, casado por `reuseCast`. */
 const LASTING = {
     campaign_journal_entries: { deletedAt: null },
     campaign_npcs: { active: true },
+    campaign_session_blocks: { removed: { $ne: true } },
     campaign_scenes: {},
     campaign_places: {},
     campaign_passages: {},
@@ -51,9 +51,17 @@ export async function identities(sourceId: string, session?: ClientSession): Pro
     return new Map(rows.map((row) => [row.itemId, row.origin]))
 }
 
+/** Itens do plano desta campanha que só vieram para dar lugar a outros. */
+export async function partialItems(campaignId: string): Promise<ReadonlySet<string>> {
+    return new Set((await copyOrigins().find({ campaignId, partial: true }, { projection: { itemId: 1 } }).toArray()).map((row) => row.itemId))
+}
+
 /** Tudo o que pode ter par no destino, com a coleção de onde é. */
 export function lastingItems(source: Source): { id: string; collection: CopiedCollection }[] {
     const items = (Object.keys(LASTING) as Lasting[]).flatMap((collection) => source.rows[collection].map((row) => ({ id: lastingId(collection, row), collection: collection as CopiedCollection })))
+    // Na versão original, um trecho pode já ter saído do roteiro de agora.
+    const listed = new Set(source.rows.campaign_session_blocks.map((row) => row._id))
+    for (const { blocks } of source.scripts.values()) for (const { id } of blocks) if (!listed.has(id)) items.push({ id, collection: "campaign_session_blocks" })
     const plan = [source.plan, source.original?.content].flatMap((content) => [...(content?.nodes ?? []), ...(content?.arcs ?? [])].map((row) => row.id))
     return [...items, ...[...new Set(plan)].map((id) => ({ id, collection: "campaign_plans" as const }))]
 }
@@ -65,11 +73,14 @@ async function livingIn(targetId: string, collection: CopiedCollection, ids: rea
     }
     if (!isLasting(collection)) return []
     const field = collection === "campaign_battlemap_versions" ? "id" : "_id"
+    const script = collection === "campaign_session_blocks"
+    const nodes = new Set(plan?.nodes?.map((node) => node.id))
     const model = mongoose.connection.collection(collection)
     return inChunks(ids, async (part) => {
         const values: unknown[] = field === "id" ? part : part.map((id) => (id.length === 24 ? new Types.ObjectId(id) : id))
-        const rows = await model.find({ campaignId: targetId, [field]: { $in: values }, ...LASTING[collection] } as object, { session, projection: { [field]: 1 } }).toArray()
-        return rows.map((row) => String(row[field]))
+        const rows = await model.find({ campaignId: targetId, [field]: { $in: values }, ...LASTING[collection] } as object, { session, projection: { [field]: 1, ...(script ? { sessionId: 1, sceneId: 1 } : {}) } }).toArray()
+        // O trecho de uma sessão que saiu do plano ficou guardado, mas não está mais em lugar nenhum.
+        return rows.filter((row) => !script || nodes.has(row.sceneId ?? row.sessionId)).map((row) => String(row[field]))
     })
 }
 
@@ -138,7 +149,7 @@ export async function reuseChanged(targetId: string, used: readonly ReusedItem[]
 }
 
 export interface TargetState {
-    /** Sessões da origem cujo par no destino já tem roteiro. */
+    /** O que o destino já guarda dos itens do plano que tem, por `<coleção>:<id na origem>`. */
     prepared: ReadonlySet<string>
     /** Próximo número livre nos mapas que o destino já tem, pelo id na origem. */
     mapVersions: ReadonlyMap<string, number>
@@ -148,16 +159,27 @@ export interface TargetState {
 export const EMPTY_TARGET: TargetState = { prepared: new Set(), mapVersions: new Map(), creatures: new Map() }
 export const creatureOf = (row: { sourceKind?: unknown; sourceId?: unknown }) => `${String(row.sourceKind)}:${String(row.sourceId ?? "")}`
 
+/** Documentos que usam o próprio id do item do plano: num item que o destino já tinha, podem já existir lá, com o que o mestre escreveu. */
+const SIDECARS = ["campaign_session_preps", "campaign_scene_preps", "campaign_scene_descriptions"] as const
+export const isSidecar = (name: string): name is (typeof SIDECARS)[number] => (SIDECARS as readonly string[]).includes(name)
+export async function presentSidecars(targetId: string, wanted: readonly { collection: string; ids: readonly string[] }[], session?: ClientSession) {
+    const found: { collection: string; id: string }[] = []
+    for (const { collection, ids } of wanted) {
+        const rows = await inChunks(ids, (part) => mongoose.connection.collection<{ _id: string }>(collection).find({ campaignId: targetId, _id: { $in: part } } as object, { session, projection: { _id: 1 } }).toArray())
+        found.push(...rows.map((row) => ({ collection, id: row._id })))
+    }
+    return found
+}
+
 /** O que muda a forma de montar os documentos numa campanha que já tem conteúdo. */
 export async function readTarget(source: Source, targetId: string, reused: Reused): Promise<TargetState> {
-    const sessions = (source.plan?.nodes ?? []).concat(source.original?.content.nodes ?? []).flatMap((node) => (node.kind === "session" && reused.has(node.id) ? [[reused.get(node.id)!, node.id] as const] : []))
-    const back = new Map(sessions)
-    const preps = await inChunks([...back.keys()], (part) => sessionPreps().find({ _id: { $in: part }, campaignId: targetId }, { projection: { _id: 1 } }).toArray())
+    const back = new Map([source.plan, source.original?.content].flatMap((content) => (content?.nodes ?? []).flatMap((node) => (reused.has(node.id) ? [[reused.get(node.id)!, node.id] as const] : []))))
+    const prepared = (await presentSidecars(targetId, SIDECARS.map((collection) => ({ collection, ids: [...back.keys()] })))).map(({ collection, id }) => `${collection}:${back.get(id)!}`)
     const maps = new Map(source.rows.campaign_maps.flatMap((row) => (reused.has(String(row._id)) ? [[reused.get(String(row._id))!, String(row._id)] as const] : [])))
     const versionsOf = await MapVersions.aggregate<{ _id: string; last: number }>([{ $match: { campaignId: targetId, mapId: { $in: [...maps.keys()] } } }, { $group: { _id: "$mapId", last: { $max: "$version" } } }])
     const npcs = await Npcs.aggregate<{ _id: { sourceKind: string; sourceId?: string }; count: number }>([{ $match: { campaignId: targetId } }, { $group: { _id: { sourceKind: "$sourceKind", sourceId: "$sourceId" }, count: { $sum: 1 } } }])
     return {
-        prepared: new Set(preps.map((row) => back.get(row._id)!)),
+        prepared: new Set(prepared),
         mapVersions: new Map(versionsOf.map((row) => [maps.get(row._id)!, row.last + 1])),
         creatures: new Map(npcs.map((row) => [creatureOf(row._id), row.count])),
     }

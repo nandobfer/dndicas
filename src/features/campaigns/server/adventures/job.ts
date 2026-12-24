@@ -14,7 +14,7 @@ export class CopyError extends Error {
     }
 }
 
-export const owned = (copy: CopyDoc) => ({ _id: copy._id, claim: copy.claim!, state: "running" as const })
+const owned = (copy: CopyDoc) => ({ _id: copy._id, claim: copy.claim!, state: "running" as const })
 export function alive({ signal }: CopyJob) {
     if (signal.aborted) throw new LostLease()
 }

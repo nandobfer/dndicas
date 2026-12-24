@@ -36,6 +36,9 @@ const preview: CopyPreviewDto = {
     recommended: [],
     asText: [],
     reused: [],
+    filled: [],
+    dropped: [],
+    unplaced: [],
     sameNames: [],
     changed: [],
     players: [],
@@ -140,11 +143,11 @@ describe("janela de cópia", () => {
 
     it("mostra o que vai junto, o recomendado e o que vira texto, e refaz a conta a cada decisão", async () => {
         const ref = { id: "varn", type: "entry" as const, title: "Duque Varn", kind: "npc" }
-        state.preview = { ...preview, needed: [ref], recommended: [{ ...ref, id: "cobra", title: "Culto da Cobra" }], asText: [{ ...ref, id: "x", title: "Torre velha" }], sameNames: [{ ...ref, id: "y", title: "Mira" }], changed: [{ ...ref, id: "z", title: "Ponte", lost: false, usesCurrent: false }], lost: 2 }
+        state.preview = { ...preview, needed: [ref], recommended: [{ ...ref, id: "cobra", title: "Culto da Cobra" }], asText: [{ ...ref, id: "x", title: "Torre velha" }], sameNames: [{ ...ref, id: "y", title: "Mira" }], changed: [{ ...ref, id: "z", title: "Ponte", lost: false, usesCurrent: false }], lost: 2, dropped: [{ ...ref, id: "m", title: "Salão", type: "scene", kind: null }], unplaced: [{ ...ref, id: "n", title: "Emboscada", type: "encounter", kind: null }], filled: [{ ...ref, id: "o", title: "Noite 1", type: "node", kind: "session" }] }
         renderWithQueryClient(<CopyWizard kind="adventure" source={{ id: "camp", name: "Ravenloft" }} close={vi.fn()} />)
         await next("Conteúdo")
         await next("Dependências")
-        for (const title of ["Vai junto", "Recomendado", "Mudou com o jogo", "Ficará como texto", "Nome igual ao de outro registro"]) expect(await screen.findByRole("region", { name: new RegExp(title) })).toBeTruthy()
+        for (const title of ["Vai junto", "Recomendado", "Mudou com o jogo", "Ficará como texto", "Não vai sem o mapa", "Fica por preparar", "Vai ser completado", "Nome igual ao de outro registro"]) expect(await screen.findByRole("region", { name: new RegExp(title) })).toBeTruthy()
         expect(screen.getByText(/2 tokens ficaram de fora/)).toBeTruthy()
         const needed = screen.getByRole("checkbox", { name: /Duque Varn/ })
         expect(needed).toBeChecked()
@@ -240,7 +243,16 @@ describe("ajustar para este grupo", () => {
         expect(await screen.findByText(/6 inimigos/)).toBeTruthy()
         expect(api.post).not.toHaveBeenCalled()
         fireEvent.click(button("Aplicar a sugestão em Emboscada"))
-        await waitFor(() => expect(api.post).toHaveBeenCalledExactlyOnceWith("/campaigns/aqui/encounters/noite/luta/edit", { type: "units", keys: ["g1"], patch: { out: true } }, { headers: { "If-Match": "7" } }))
+        await waitFor(() => expect(api.post).toHaveBeenCalledExactlyOnceWith("/campaigns/aqui/encounters/noite/luta/edit", { type: "adjust", target: "moderate", keys: ["g1"], out: true }, { headers: { "If-Match": "7" } }))
+    })
+
+    it("a dificuldade e as criaturas vão num pedido só, e a recusa não tenta de novo", async () => {
+        state.party = { ...party, items: [{ ...party.items[0]!, goal: "low" }] }
+        api.post.mockRejectedValueOnce(new Error("O encontro mudou em outra janela."))
+        renderWithQueryClient(<PartyDialog campaignId="aqui" editable open={vi.fn()} close={vi.fn()} />)
+        fireEvent.click(await screen.findByRole("button", { name: "Aplicar a sugestão em Emboscada" }))
+        await waitFor(() => expect(toast.error).toHaveBeenCalled())
+        expect(api.post).toHaveBeenCalledExactlyOnceWith("/campaigns/aqui/encounters/noite/luta/edit", { type: "adjust", target: "low", keys: ["g1"], out: true }, { headers: { "If-Match": "7" } })
     })
 
     it("guarda o grupo previsto", async () => {

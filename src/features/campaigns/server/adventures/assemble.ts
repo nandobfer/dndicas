@@ -3,6 +3,7 @@ import { forLevel } from "../../adventures/levels"
 import { leftovers } from "../../adventures/refs"
 import type { CopiedCollection } from "../../adventures/registry"
 import type { CopyChoice } from "../../adventures/selection"
+import type { PlanFill, PlanOrigin } from "../../models/adventures"
 import type { CastMemberDoc } from "../../models/cast"
 import type { PlanContent } from "../../plan/types"
 import * as board from "./clean/board"
@@ -38,13 +39,19 @@ export interface Assembled {
     pacing: unknown
     houseRules: string
     /** Item do plano no destino → identidade. */
-    planOrigins: { itemId: string; identity: string }[]
+    planOrigins: PlanOrigin[]
+    /** O que falta em itens do plano que o destino só tinha como lugar de outros. */
+    fills: PlanFill[]
     /** Quem do elenco do destino passa a aparecer também nos trechos trazidos. */
     joined: { memberId: string; places: CastMemberDoc["places"] }[]
     counts: Record<string, number>
     bytes: number
     /** Tokens cuja posição de antes do jogo não existe mais. */
     lost: number
+    /** Escolhidos que não entram: falta algo sem o qual não existem, como o mapa de uma cena da mesa. */
+    dropped: ReadonlySet<string>
+    /** Cenas do plano e encontros que entram sem a cena da mesa ou o mapa que tinham. */
+    unplaced: string[]
 }
 
 export interface AssembleInput {
@@ -55,6 +62,10 @@ export interface AssembleInput {
     /** Id na origem → id no destino, do que já está lá. */
     reused: ReadonlyMap<string, string>
     identities: ReadonlyMap<string, string>
+    /** Itens do plano que a própria origem só tem como lugar de outros. */
+    partial: ReadonlySet<string>
+    /** Itens que o destino só tem como lugar de outros e que agora vão inteiros. */
+    filling: ReadonlySet<string>
     /** Nível em que o segundo grupo começa. Nulo: os capítulos ficam como estão. */
     level: number | null
     target: TargetState
@@ -79,33 +90,53 @@ export function countItems(graph: Graph, choice: Pick<CopyChoice, "going" | "she
     return { counts, bytes }
 }
 
+/** Sem identidade própria, mas outros documentos apontam para eles. */
+const HELD: ReadonlySet<CopiedCollection> = new Set(["campaign_cast_members", "campaign_atlas_nodes"])
+
 export class DanglingError extends Error {}
 
+/**
+ * Um item escolhido pode não ter como existir: uma cena da mesa sem o mapa. Quem apontava para ele é montado de novo sem o vínculo, até que
+ * só sobrem ligações com o que entra de verdade ou já está no destino.
+ */
 export function assemble(input: AssembleInput): Assembled {
-    const { source, graph, choice, remap, reused, identities, level, target, instance, now } = input
+    const dropped = new Set<string>()
+    for (;;) {
+        const { size } = dropped
+        const assembled = assembleOnce(input, dropped)
+        if (dropped.size === size) return assembled
+    }
+}
+
+function assembleOnce({ source, graph, choice, remap, reused, identities, partial, filling, level, target, instance, now }: AssembleInput, dropped: Set<string>): Assembled {
     const { rows } = source
     /** Entra agora: escolhido e ainda não está no destino. */
-    const fresh = (id: string) => choice.going.has(id) && !reused.has(id)
-    const opened = (id: string) => fresh(id) && !choice.shells.has(id)
+    const fresh = (id: string) => choice.going.has(id) && !reused.has(id) && !dropped.has(id)
+    /** O que está escrito no item do plano entra: ele é novo ou só o lugar dele tinha vindo. */
+    const opened = (id: string) => (fresh(id) || filling.has(id)) && !choice.shells.has(id)
 
-    const blocks = graph.blocks.filter((block) => (block.content.kind === "encounter" ? choice.going.has(block._id) : opened(containerOf(block))))
-    // O encontro de uma cena que já está no destino só entra de novo se o mestre o escolheu.
+    // Um trecho que já veio fica como está no destino, com o que aquele grupo mudou.
+    const blocks = graph.blocks.filter((block) => !reused.has(block._id) && !dropped.has(block._id) && (block.content.kind === "encounter" ? choice.going.has(block._id) : opened(containerOf(block))))
     const staged = new Set(blocks.map((block) => block._id))
-    const members = rows.campaign_cast_members.filter((row) => !reused.has(row._id) && (row.places.length ? row.places.some((place) => staged.has(place.blockId)) : opened(row.sessionId)))
+    const members = rows.campaign_cast_members.filter((row) => !reused.has(row._id) && !dropped.has(row._id) && (row.places.length ? row.places.some((place) => staged.has(place.blockId)) : opened(row.sessionId)))
     const cast = new Set(members.map((row) => row._id))
-    const nodes = new Set(rows.campaign_atlas_nodes.flatMap((row) => (fresh(row.entryId) && !reused.has(String(row._id)) ? [String(row._id)] : [])))
-    const versions = new Set(rows.campaign_material_versions.flatMap((row) => (row.material && choice.going.has(row.material) && !reused.has(row._id) && library.versionGoes(row) ? [row._id] : [])))
+    const nodes = new Set(rows.campaign_atlas_nodes.flatMap((row) => (fresh(row.entryId) && !reused.has(String(row._id)) && !dropped.has(String(row._id)) ? [String(row._id)] : [])))
+    // Versão nova de um material que o destino já tem fica de fora: lá, quem decide é o mestre.
+    const versions = new Set(rows.campaign_material_versions.flatMap((row) => (row.material && fresh(row.material) && !reused.has(row._id) && library.versionGoes(row) ? [row._id] : [])))
     const mapOf = new Map(rows.campaign_map_versions.map((row) => [String(row._id), row.mapId]))
     const known = [staged, cast, nodes, versions]
 
-    const has = (id: string | null | undefined) => Boolean(id) && (choice.going.has(id!) || reused.has(id!) || known.some((ids) => ids.has(id!)))
+    const has = (id: string | null | undefined) => Boolean(id) && !dropped.has(id!) && (choice.going.has(id!) || reused.has(id!) || known.some((ids) => ids.has(id!)))
     const ctx: CleanContext = { ownerId: source.ownerId, masterId: source.masterId, instance, now, has, foreign: (id) => source.own.has(id) && !has(id) }
 
     const docs: AssembledDoc[] = []
     const files = new Map<string, AssembledFile>()
     const forbidden = new Set([...source.own, source.campaignId])
-    const put = (collection: CopiedCollection, row: object | null) => {
-        if (!row) return null
+    const put = (collection: CopiedCollection, before: object, row: object | null) => {
+        if (!row) {
+            if (isLasting(collection) || HELD.has(collection)) dropped.add(lastingId(collection, before as { _id: unknown }))
+            return null
+        }
         const doc = row as { _id: unknown; id?: unknown }
         const moved = remap.doc(doc as Record<string, unknown>) as AssembledDoc["doc"]
         moved._id = remap.docId(doc._id)
@@ -126,26 +157,26 @@ export function assemble(input: AssembleInput): Assembled {
     for (const entry of rows.campaign_journal_entries) {
         const id = String(entry._id)
         const text = graph.texts.get(id)
-        if (fresh(id) && text) put("campaign_journal_entries", cleanEntry(entry, text, ctx, source.holders.get(id)))
+        if (fresh(id) && text) put("campaign_journal_entries", entry, cleanEntry(entry, text, ctx, source.holders.get(id)))
     }
-    for (const row of rows.campaign_atlas_nodes) if (nodes.has(String(row._id))) put("campaign_atlas_nodes", board.cleanAtlasNode(row, ctx))
-    for (const row of rows.campaign_atlas_marks) if (nodes.has(row.nodeId)) put("campaign_atlas_marks", board.cleanAtlasMark(row, ctx))
+    for (const row of rows.campaign_atlas_nodes) if (nodes.has(String(row._id))) put("campaign_atlas_nodes", row, board.cleanAtlasNode(row, ctx))
+    for (const row of rows.campaign_atlas_marks) if (nodes.has(row.nodeId)) put("campaign_atlas_marks", row, board.cleanAtlasMark(row, ctx))
 
     // Roteiro, encontros e elenco
     const sessions = new Set(blocks.flatMap((block) => block.sessionId ?? []))
-    for (const row of rows.campaign_session_preps) if ((sessions.has(row._id) || opened(row._id)) && !target.prepared.has(row._id)) put("campaign_session_preps", script.cleanPrep(row, ctx))
-    for (const row of blocks) put("campaign_session_blocks", script.cleanBlock(row, ctx, source.lived))
-    for (const row of rows.campaign_encounters) if (staged.has(row._id)) put("campaign_encounters", script.cleanEncounter(row, ctx))
+    for (const row of rows.campaign_session_preps) if ((sessions.has(row._id) || opened(row._id)) && !target.prepared.has(`campaign_session_preps:${row._id}`)) put("campaign_session_preps", row, script.cleanPrep(row, ctx))
+    for (const row of blocks) put("campaign_session_blocks", row, script.cleanBlock(row, ctx, source.lived))
+    for (const row of rows.campaign_encounters) if (staged.has(row._id)) put("campaign_encounters", row, script.cleanEncounter(row, ctx))
     const joined = rows.campaign_cast_members.flatMap((row) => {
         const places = reused.has(row._id) ? row.places.filter((place) => staged.has(place.blockId)) : []
         return places.length ? [{ memberId: reused.get(row._id)!, places: remap.doc(places.map((place) => ({ ...place, sceneId: has(place.sceneId) ? place.sceneId : null }))) }] : []
     })
-    for (const row of members) put("campaign_cast_members", cleanMember(row, ctx))
-    for (const row of rows.campaign_scene_preps) if (opened(row._id)) put("campaign_scene_preps", script.cleanScenePrep(row, ctx))
-    for (const row of rows.campaign_scene_descriptions) if (opened(row._id)) put("campaign_scene_descriptions", script.cleanDescription(row, ctx))
+    for (const row of members) put("campaign_cast_members", row, cleanMember({ ...row, places: row.places.filter((place) => !reused.has(place.blockId)) }, ctx))
+    for (const row of rows.campaign_scene_preps) if (opened(row._id) && !target.prepared.has(`campaign_scene_preps:${row._id}`)) put("campaign_scene_preps", row, script.cleanScenePrep(row, ctx))
+    for (const row of rows.campaign_scene_descriptions) if (opened(row._id) && !target.prepared.has(`campaign_scene_descriptions:${row._id}`)) put("campaign_scene_descriptions", row, script.cleanDescription(row, ctx))
     for (const row of rows.campaign_npcs) {
         if (!fresh(String(row._id))) continue
-        const doc = put("campaign_npcs", cleanNpc(row, ctx))
+        const doc = put("campaign_npcs", row, cleanNpc(row, ctx))
         if (!doc) continue
         doc.instanceNumber = row.instanceNumber + (target.creatures.get(creatureOf(row)) ?? 0)
         if (row.portraitKey) doc.portraitKey = file(row.portraitKey)
@@ -153,61 +184,62 @@ export function assemble(input: AssembleInput): Assembled {
 
     // Mapas e mesa
     const tokens = new Set<string>()
-    for (const row of rows.campaign_maps) if (fresh(String(row._id))) put("campaign_maps", board.cleanMap(row, ctx))
+    for (const row of rows.campaign_maps) if (fresh(String(row._id))) put("campaign_maps", row, board.cleanMap(row, ctx))
     const numbers = new Map(target.mapVersions)
     for (const row of [...rows.campaign_map_versions].sort((a, b) => a.version - b.version)) {
         if (!fresh(String(row._id))) continue
         const next = numbers.get(row.mapId)
         if (next !== undefined) numbers.set(row.mapId, next + 1)
-        put("campaign_map_versions", board.cleanMapVersion(next === undefined ? row : { ...row, version: next }, ctx))
+        put("campaign_map_versions", row, board.cleanMapVersion(next === undefined ? row : { ...row, version: next }, ctx))
     }
     for (const row of rows.campaign_map_assets) {
         if (!fresh(String(row._id))) continue
-        const doc = put("campaign_map_assets", board.cleanMapAsset(row, ctx, (id) => mapOf.get(id)))
+        const doc = put("campaign_map_assets", row, board.cleanMapAsset(row, ctx, (id) => mapOf.get(id)))
         if (!doc) continue
         doc.storageKey = file(row.storageKey)
         doc.thumbnailKey = file(row.thumbnailKey)
         if (row.video) doc.video = { ...(doc.video as object), key: file(row.video.key), upload: remap.key(row.video.upload) }
     }
-    for (const row of rows.campaign_battlemap_versions) if (fresh(row.id)) put("campaign_battlemap_versions", board.cleanBattlemap(row, ctx))
-    for (const row of rows.campaign_scenes) if (fresh(String(row._id))) put("campaign_scenes", board.cleanScene(row, ctx))
-    for (const row of rows.campaign_scene_barriers) if (fresh(row.sceneId)) put("campaign_scene_barriers", board.cleanBarriers(row, ctx, { played: source.touched.has(row.sceneId), stamp: row.stamp || randomUUID() }))
-    for (const { row, token } of graph.tokens) if (fresh(row.sceneId) && put("campaign_scene_tokens", board.cleanToken(row, token, ctx))) tokens.add(row.id)
-    for (const row of rows.campaign_cast_occurrences) if (cast.has(row._id.split(":")[0]!)) put("campaign_cast_occurrences", cleanOccurrence(row, ctx, (id) => tokens.has(id)))
+    for (const row of rows.campaign_battlemap_versions) if (fresh(row.id)) put("campaign_battlemap_versions", row, board.cleanBattlemap(row, ctx))
+    for (const row of rows.campaign_scenes) if (fresh(String(row._id))) put("campaign_scenes", row, board.cleanScene(row, ctx))
+    for (const row of rows.campaign_scene_barriers) if (fresh(row.sceneId)) put("campaign_scene_barriers", row, board.cleanBarriers(row, ctx, { played: source.touched.has(row.sceneId), stamp: row.stamp || randomUUID() }))
+    for (const { row, token } of graph.tokens) if (fresh(row.sceneId) && put("campaign_scene_tokens", row, board.cleanToken(row, token, ctx))) tokens.add(row.id)
+    for (const row of rows.campaign_cast_occurrences) if (cast.has(row._id.split(":")[0]!)) put("campaign_cast_occurrences", row, cleanOccurrence(row, ctx, (id) => tokens.has(id)))
     for (const row of rows.campaign_token_assets) {
         if (!fresh(String(row._id))) continue
-        const doc = put("campaign_token_assets", board.cleanTokenAsset(row, ctx))
+        const doc = put("campaign_token_assets", row, board.cleanTokenAsset(row, ctx))
         if (doc) doc.key = file(row.key)
     }
     // Uma cena que já está noutro lugar do destino não muda de lugar.
     const places = new Set(rows.campaign_places.flatMap((row) => (fresh(String(row._id)) && !row.floors.some((floor) => reused.has(floor.sceneId)) ? [String(row._id)] : [])))
-    for (const row of rows.campaign_places) if (places.has(String(row._id))) put("campaign_places", board.cleanPlace(row, ctx))
-    for (const row of rows.campaign_passages) if (places.has(row.placeId)) put("campaign_passages", board.cleanPassage(row, ctx))
+    for (const row of rows.campaign_places) if (places.has(String(row._id))) put("campaign_places", row, board.cleanPlace(row, ctx))
+    for (const row of rows.campaign_passages) if (places.has(row.placeId)) put("campaign_passages", row, board.cleanPassage(row, ctx))
 
     // Materiais, imagens e sons
-    for (const row of rows.campaign_materials) if (fresh(row._id)) put("campaign_materials", library.cleanMaterial(row, ctx))
+    for (const row of rows.campaign_materials) if (fresh(row._id)) put("campaign_materials", row, library.cleanMaterial(row, ctx))
     for (const row of rows.campaign_material_versions) {
-        // Versão nova de um material que o destino já tem fica de fora: lá, quem decide é o mestre.
-        if (!versions.has(row._id) || reused.has(row.material!)) continue
-        const doc = put("campaign_material_versions", library.cleanMaterialVersion(row, ctx))
+        if (!versions.has(row._id)) continue
+        const doc = put("campaign_material_versions", row, library.cleanMaterialVersion(row, ctx))
         if (doc) doc.key = file(row.key)
     }
-    for (const row of rows.campaign_material_conflicts) if (versions.has(row.a.version) || versions.has(row.b.version)) put("campaign_material_conflicts", library.cleanConflict(row, ctx))
+    for (const row of rows.campaign_material_conflicts) if (versions.has(row.a.version) || versions.has(row.b.version)) put("campaign_material_conflicts", row, library.cleanConflict(row, ctx))
     for (const row of rows.campaign_media_assets) {
         if (!fresh(String(row._id))) continue
-        const doc = put("campaign_media_assets", library.cleanMedia(row, ctx))
+        const doc = put("campaign_media_assets", row, library.cleanMedia(row, ctx))
         if (!doc) continue
         doc.key = file(row.key)
         if (row.thumbnail) doc.thumbnail = file(row.thumbnail)
     }
     for (const row of rows.campaign_sound_tracks) {
         if (!fresh(String(row._id))) continue
-        const doc = put("campaign_sound_tracks", library.cleanTrack(row, ctx))
+        const doc = put("campaign_sound_tracks", row, library.cleanTrack(row, ctx))
         if (doc) doc.key = file(row.key)
     }
 
     // Plano
-    const clean = cleanPlan(graph.content, ctx, choice.shells)
+    /** Fica no destino como está: nada do que está escrito nele na origem entra. */
+    const settled = (id: string) => reused.has(id) && !filling.has(id)
+    const clean = cleanPlan(graph.content, ctx, new Set([...choice.shells, ...graph.content.nodes.flatMap((node) => (settled(node.id) ? [node.id] : []))]))
     const levelled = level === null ? clean : forLevel(clean, level)
     const origins = [...levelled.nodes, ...levelled.arcs].filter((row) => !reused.has(row.id))
     const plan = remap.doc({
@@ -216,7 +248,15 @@ export function assemble(input: AssembleInput): Assembled {
         arcs: levelled.arcs.filter((arc) => !reused.has(arc.id)),
         paths: levelled.paths.filter((path) => !(reused.has(path.from) && reused.has(path.to))),
     })
-    if (leftovers(plan, forbidden).length) throw new DanglingError("campaign_plans")
+    const fills = remap.doc(levelled.nodes.filter((node) => filling.has(node.id)).map((node) => ({ node, whole: !partial.has(node.id) })))
+    if (leftovers([plan, fills], forbidden).length) throw new DanglingError("campaign_plans")
+
+    const without = (id: string | null | undefined) => Boolean(id) && graph.items.has(id!) && !has(id)
+    const unplaced = new Set([
+        ...graph.content.nodes.flatMap((node) => (opened(node.id) && without(node.sceneId) ? [node.id] : [])),
+        ...rows.campaign_scene_preps.flatMap((row) => (opened(row._id) && (without(row.image.mapId) || without(row.scene.sceneId)) ? [row._id] : [])),
+        ...rows.campaign_encounters.flatMap((row) => (staged.has(row._id) && without(row.sceneId) ? [row._id] : [])),
+    ])
 
     let lost = 0
     for (const [sceneId, count] of graph.lost) if (fresh(sceneId)) lost += count
@@ -226,9 +266,12 @@ export function assemble(input: AssembleInput): Assembled {
         plan,
         pacing: source.plan?.pacing ?? null,
         houseRules: source.houseRules,
-        planOrigins: origins.map((row) => ({ itemId: remap.docId(row.id), identity: identities.get(row.id) ?? row.id })),
+        planOrigins: origins.map((row) => ({ itemId: remap.docId(row.id), identity: identities.get(row.id) ?? row.id, ...(choice.shells.has(row.id) || partial.has(row.id) ? { partial: true as const } : {}) })),
+        fills,
         joined,
-        ...countItems(graph, choice, reused),
+        ...countItems(graph, choice, { has: (id) => reused.has(id) || dropped.has(id) }),
         lost,
+        dropped,
+        unplaced: [...unplaced],
     }
 }

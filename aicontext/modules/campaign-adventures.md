@@ -53,6 +53,18 @@ dos jogadores.
 - Item citado e fora da escolha vira texto, sem link. A prévia mostra antes: Vai junto, Recomendado e Ficará como texto.
 - `campaign_copy_origins` guarda a identidade de cada item e **atravessa a aventura**: trazer o capítulo 1 e depois o 2 reaproveita o mesmo
   NPC, como o mestre o deixou no destino. Nome igual sem a mesma identidade só gera aviso; nunca junta.
+- Trechos do roteiro também têm identidade, e a do encontro é a do trecho dele: trazer o encontro e depois o capítulo não o repete nem
+  desfaz o que mudou no destino.
+- Capítulo ou sessão que só vem para dar lugar a um item escolhido fica marcado `partial` em `campaign_copy_origins`. Uma cópia posterior
+  dele inteiro o completa uma vez ("Vai ser completado"): entra o que falta, e o que o mestre escreveu lá fica.
+- Um vínculo só vale se o outro lado entra **de verdade** ou já está no destino (`assemble` repete a montagem até sobrar só isso). Cena da
+  mesa sem o mapa não vai, e a prévia diz: "Não vai sem o mapa" e "Fica por preparar".
+
+## Tokens antes do jogo
+
+`tokenBefore` (`clean/board.ts`) não olha a revisão: publicar a cena de novo dá outra ao token, com o lugar em que o grupo o deixou. Cada
+campo mudado na mesa volta ao valor de antes da **primeira** mudança dele, lida das operações da mesa (atuais e de antes da T19) e das
+trocas de andar; o que o mestre mudou depois na preparação continua. Sem o lugar de antes no histórico, o token fica de fora com aviso.
 
 ## Fila (`server/adventures/worker.ts`)
 
@@ -68,8 +80,11 @@ dos jogadores.
 - `X-Operation` é única por pessoa: repetir o pedido devolve a mesma cópia.
 - Parar ou falhar apaga só os arquivos e documentos daquela cópia. Falha do armazenamento guarda o que já foi feito por
   24 h, para "Tentar de novo"; as de `FINAL_COPY_FAILURES` limpam na hora, e tentar de novo separa outra vez.
+- A limpeza nunca corre com um arquivo em trânsito: a primeira falha não começa outros e espera os que já iam, e "Parar" não tira a posse de
+  quem está copiando.
 - Retomada na subida do servidor, na leitura da tela (a cada 15 s, no máximo) e na rotina `campaign-copies-recovery` (1 min).
-- Limites: os de materiais (5 GB), plano e atlas do destino, e 4.000 documentos numa campanha existente (`COPY_LIMITS`).
+- Limites (`room.ts`): espaço e quantidade de materiais, plano e lugares do atlas do destino, e 4.000 documentos numa campanha existente
+  (`COPY_LIMITS`). Conferidos ao separar e, valendo, dentro da transação que conclui.
 
 ## Segundo grupo
 
@@ -77,6 +92,7 @@ dos jogadores.
   jogadores; com elas, valem elas. Nos encontros aparece como "Grupo previsto".
 - Ao criar a campanha, os níveis dos capítulos são deslocados pela diferença, de 1 a 20 (`adventures/levels.ts`).
 - "Ajustar para este grupo" mostra cada encontro com a sugestão de `encounters/difficulty.ts`. Só muda com o clique do mestre, sem IA.
+  Aceitar é um comando só (`adjust`): dificuldade e criaturas mudam juntas ou não mudam.
 
 ## API e acesso
 

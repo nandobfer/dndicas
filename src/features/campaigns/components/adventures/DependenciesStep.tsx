@@ -45,7 +45,7 @@ export function DependenciesStep({
     const added = items.filter((item) => extras.has(item.id) && !born.has(item.id))
     const recommended = [...added, ...data.recommended.filter((item) => !extras.has(item.id) && !without.has(item.id))]
     const asText = data.asText.filter((item) => !without.has(item.id))
-    const lists = [needed, recommended, asText, data.changed, data.reused, data.sameNames, data.players]
+    const lists = [needed, recommended, asText, data.dropped, data.unplaced, data.changed, data.reused, data.filled, data.sameNames, data.players]
     return (
         <div className="space-y-3" aria-busy={isPlaceholderData}>
             <p role="status" className="text-sm text-white/80">
@@ -71,6 +71,20 @@ export function DependenciesStep({
                     ))}
                 </RefList>
             )}
+            {data.dropped.length > 0 && (
+                <RefList title="Não vai sem o mapa" text="Estes itens usam um mapa que ficou de fora.">
+                    {data.dropped.map((item) => (
+                        <PlainRow key={item.id} label={nameOf(item)} note={noteOf(item)} />
+                    ))}
+                </RefList>
+            )}
+            {data.unplaced.length > 0 && (
+                <RefList title="Fica por preparar" text="O mapa ou a cena da mesa destes itens não vai. Depois da cópia, escolha outro para eles.">
+                    {data.unplaced.map((item) => (
+                        <PlainRow key={item.id} label={nameOf(item)} note={noteOf(item)} />
+                    ))}
+                </RefList>
+            )}
             {data.changed.length > 0 && (
                 <RefList title="Mudou com o jogo" text="Vai o texto de antes da primeira partida. Marque para levar o texto de agora.">
                     {data.changed.map((item) => (item.lost ? <PlainRow key={item.id} label={nameOf(item)} note="Sem cópia de antes do jogo: vai o texto atual" /> : <CheckRow key={item.id} label={nameOf(item)} note={noteOf(item)} checked={current.has(item.id)} onChange={(on) => onCurrent(item.id, on)} />))}
@@ -86,6 +100,13 @@ export function DependenciesStep({
             {asText.length > 0 && (
                 <RefList title="Ficará como texto" text="Citados por outros registros e fora da escolha: o nome continua escrito, sem link.">
                     {asText.map((item) => (
+                        <PlainRow key={item.id} label={nameOf(item)} note={noteOf(item)} />
+                    ))}
+                </RefList>
+            )}
+            {data.filled.length > 0 && (
+                <RefList title="Vai ser completado" text="Em outra cópia, veio só o lugar destes itens. Agora entra o que falta, e o que você mudou neles continua.">
+                    {data.filled.map((item) => (
                         <PlainRow key={item.id} label={nameOf(item)} note={noteOf(item)} />
                     ))}
                 </RefList>

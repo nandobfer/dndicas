@@ -68,6 +68,7 @@ export interface Seeded {
     fight: string
     guide: string
     played: string
+    goblinToken: string
 }
 
 export async function clear() {
@@ -145,12 +146,12 @@ export async function seed(): Promise<Seeded> {
         { campaignId: world.id, sceneId: scene, id: born, live: token(born, "MOMENTO-VIVIDO", 5, { kind: "pseudo", revision: 9 }) },
     ])
     const moved = (sequence: number, change: object) => ({ campaignId: world.id, sceneId: scene, actor: U.gm, draft: false, operation: randomUUID(), command: "", sequence, state: "undo", changes: [change] })
-    await TokenOps.create([moved(8, { id: goblinToken, before: placed, after: { ...placed, revision: 8 } }), moved(9, { id: born, before: null, after: token(born, "x", 5, { kind: "pseudo", revision: 9 }) })] as never)
+    await TokenOps.create([moved(8, { id: goblinToken, before: placed, after: { ...placed, position: { x: 900, y: 900 }, revision: 8 } }), moved(9, { id: born, before: null, after: token(born, "x", 5, { kind: "pseudo", revision: 9 }) })] as never)
     await Npcs.updateOne({ _id: goblin }, { $set: { hpCurrent: 0, conditions: ["Caído"], controllerMemberId: world.a, permissions: { read: true, edit: true, move: true } } })
     await JournalEntries.updateOne({ _id: hidden }, { $set: { "draft.body": `Onde vive [Varn](#diario:${duke}).\n\n> [!revelado:abc123]\n> O duque é um lich.`, happened: true, visibility: party, publication: { title: "SEGREDO-DESCOBERTO", body: "SEGREDO-DESCOBERTO", kind: "location", version: 1, publishedAt: new Date() } } })
     await mongoose.connection.collection("campaign_journal_notes").insertOne({ campaignId: world.id, memberId: world.a, userId: U.A, title: "NOTA-PESSOAL", body: "NOTA-PESSOAL", operation: op() })
     await mongoose.connection.collection("campaign_journal_moments").insertOne({ campaignId: world.id, memberId: world.a, text: "MOMENTO-VIVIDO" })
-    return { duke, hidden, item, dukeSheet, goblin, hero, map: String(map._id), scene, material, fight, guide, played }
+    return { duke, hidden, item, dukeSheet, goblin, hero, map: String(map._id), scene, material, fight, guide, played, goblinToken }
 }
 
 /** Tudo o que uma campanha tem no banco, por coleção. */

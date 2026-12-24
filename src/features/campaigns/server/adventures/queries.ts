@@ -15,8 +15,9 @@ import { usedBytes } from "../materials/uploads"
 import { originalMissing } from "./baseline"
 import { authorizeCopy } from "./commands"
 import { buildGraph, type GraphItem } from "./graph"
-import { checkRoom, prepareCopy } from "./prepare"
+import { prepareCopy } from "./prepare"
 import { readSource } from "./read"
+import { checkRoom } from "./room"
 
 const isPickable = (item: GraphItem): item is GraphItem & { type: PickableType } => (PICKABLE as readonly string[]).includes(item.type)
 const refOf = ({ id, type, title, kind }: GraphItem & { type: PickableType }): CopyRefDto => ({ id, type, title, kind: kind ?? null })
@@ -55,7 +56,7 @@ export async function previewCopy(userId: string, request: CopyRequest): Promise
     const source = await readSource(sourceId)
     const missed = request.version === "original" ? originalMissing(source) : null
     const graph = buildGraph(source, missed ? "prepared" : request.version, new Set(request.current))
-    const { assembled, choice, reused } = await prepareCopy({ _id: randomUUID(), sourceId, targetId, request }, source, graph)
+    const { assembled, choice, reused, filling } = await prepareCopy({ _id: randomUUID(), sourceId, targetId, request }, source, graph)
     const issue = await checkRoom(targetId, target, assembled)
     const refs = (ids: Iterable<string>) => [...ids].flatMap((id) => {
         const item = graph.items.get(id)
@@ -63,7 +64,7 @@ export async function previewCopy(userId: string, request: CopyRequest): Promise
     })
     const entering = [...choice.going].flatMap((id) => {
         const item = graph.items.get(id)
-        return item?.type === "entry" && !reused.has(id) ? [item] : []
+        return item?.type === "entry" && !reused.has(id) && !assembled.dropped.has(id) ? [item] : []
     })
     const theirs = target.kind === "existing" ? await JournalEntries.find({ campaignId: targetId, deletedAt: null }).select("draft.title").lean<{ draft: { title: string } }[]>() : []
     const names = new Set(theirs.map((row) => plain(row.draft.title)))
@@ -75,10 +76,13 @@ export async function previewCopy(userId: string, request: CopyRequest): Promise
         counts: assembled.counts,
         bytes: assembled.bytes,
         free: Math.max(0, MATERIAL_LIMITS.campaignBytes - (target.kind === "existing" ? await usedBytes(targetId) : 0)),
-        needed: refs(choice.needed.filter((id) => !reused.has(id))),
+        needed: refs(choice.needed.filter((id) => !reused.has(id) && !assembled.dropped.has(id))),
+        dropped: refs(assembled.dropped),
+        unplaced: refs(assembled.unplaced),
         recommended: refs(choice.recommended.filter((id) => !reused.has(id))),
         asText: refs(choice.asText.filter((id) => !reused.has(id))),
-        reused: refs([...choice.going].filter((id) => reused.has(id) && !choice.shells.has(id))),
+        reused: refs([...choice.going].filter((id) => reused.has(id) && !choice.shells.has(id) && !filling.has(id))),
+        filled: refs(filling),
         sameNames: refs(entering.filter((item) => names.has(plain(item.title))).map((item) => item.id)),
         changed: entering.flatMap((item) => (item.change && item.change !== "none" ? [{ ...refOf({ ...item, type: "entry" }), lost: item.change === "lost", usesCurrent: item.change === "lost" || current.has(item.id) }] : [])),
         players: refs(entering.filter((item) => item.players).map((item) => item.id)),

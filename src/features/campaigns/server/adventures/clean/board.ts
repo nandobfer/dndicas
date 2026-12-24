@@ -1,10 +1,11 @@
+import { isDeepStrictEqual } from "node:util"
 import type { AtlasMarkDoc, AtlasNodeDoc } from "../../../models/atlas"
 import type { BarrierRow } from "../../../models/barriers"
 import type { Versions } from "../../../models/battlemaps"
 import type { PassageRow, PlaceRow } from "../../../models/floors"
 import type { MapAssets, Maps, MapVersions } from "../../../models/maps"
 import type { Scenes } from "../../../models/scenes"
-import type { Change, Row, TokenAssets } from "../../../models/tokens"
+import type { Row, TokenAssets } from "../../../models/tokens"
 import type { Graph } from "../../../barriers/schema"
 import type { Content } from "../../../battlemaps/schema"
 import type { Token } from "../../../tokens/schema"
@@ -76,25 +77,59 @@ export function cleanBarriers(doc: WithId<BarrierRow>, ctx: CleanContext, { play
     return { ...without(doc, "draft", "base", "baseMap", "draftStamp"), live: played ? closed(graph) : graph, stamp }
 }
 
-/** O que o histórico da mesa diz de uma cena. Toda mudança ao vivo grava a própria sequência na revisão do token. */
-export interface LiveTokens {
-    /** Sequência de cada mudança ao vivo, mesmo as que o histórico já esvaziou. */
-    sequences: ReadonlySet<number>
-    /** Mudanças ao vivo ainda guardadas, da mais antiga à mais nova. */
-    changes: readonly Change[]
+/** Uma mudança de um token na mesa. O nome dos campos fica guardado mesmo depois que o histórico reversível é apagado. */
+export interface TokenStep {
+    /** Id do registro: a ordem em que aconteceram, também entre andares. */
+    at: string
+    sceneId: string
+    sequence: number
+    fields: ReadonlySet<string>
+    /** O token nasceu nesta mudança. */
+    born?: boolean
+    /** Trocou de andar: a preparação pendente dele passou a ter o lugar da chegada. */
+    crossed?: boolean
+    /** Como ele estava. Ausente: o histórico não guarda mais. */
+    before?: Token | null
 }
+export interface TokenPast {
+    /** Da mais antiga à mais nova. */
+    steps: readonly TokenStep[]
+    /** Mudanças da cena, de antes da T19, que não dizem mais de quem foram. */
+    blanks: readonly Pick<TokenStep, "at" | "sequence">[]
+}
+export const NO_PAST: TokenPast = { steps: [], blanks: [] }
+
 /**
- * O token como estava antes de o grupo jogar. `lost`: ele mudou na mesa e o histórico não guarda mais como era, então fica de fora e o mestre
- * é avisado. `null`: nasceu na mesa ou o mestre já o tinha tirado da preparação.
+ * O token como o mestre o preparou, e em que cena. A revisão não diz se ele mudou na mesa: publicar a cena de novo dá outra a ele, com o
+ * lugar em que o grupo o deixou. Quem diz são as mudanças: cada campo tocado na mesa volta ao valor de antes da primeira delas, e o que o
+ * mestre mudou depois na preparação continua. `lost`: o lugar de antes não existe mais, então o token fica de fora e o mestre é avisado.
+ * `null`: nasceu na mesa ou já tinha saído da preparação.
  */
-export function tokenBefore(row: Pick<Row, "id" | "live" | "draft">, { sequences, changes }: LiveTokens): Token | null | "lost" {
-    if (row.draft === null) return null
-    // Só na preparação, ou publicado por ela e intocado desde então.
-    if (!row.live || !sequences.has(row.live.revision)) return row.draft ?? row.live
-    const change = changes.find(({ id }) => id === row.id)
-    if (!change) return "lost"
-    if (!change.before) return null
-    return sequences.has(change.before.revision) ? "lost" : change.before
+export function tokenBefore(row: Pick<Row, "sceneId" | "live" | "draft" | "base">, { steps, blanks }: TokenPast): { token: Token | "lost"; sceneId: string } | null {
+    const { sceneId, live, draft, base } = row
+    const value = draft === null ? null : (draft ?? live)
+    if (!value) return null
+    const [first] = steps
+    if (live && blanks.some((blank) => blank.sequence <= value.revision && (!first || blank.at < first.at))) return { token: "lost", sceneId }
+    if (!first) return { token: value, sceneId }
+    if (first.born || first.before === null) return null
+    // Preparado a partir de como estava antes de a mesa mexer nele.
+    if (draft && base && base.revision < first.sequence && !steps.some((step) => step.crossed)) return { token: draft, sceneId }
+
+    const token: Record<string, unknown> = { ...value }
+    let home = sceneId
+    for (const field of new Set(steps.flatMap((step) => [...step.fields])) as Set<keyof Token>) {
+        if (draft && base && !isDeepStrictEqual(draft[field], base[field])) continue
+        const step = steps.find(({ fields }) => fields.has(field))!
+        if (field === "position") home = step.sceneId
+        if (step.before) {
+            if (step.before[field] === undefined) delete token[field]
+            else token[field] = step.before[field]
+        } else if (field === "position") return { token: "lost", sceneId: home }
+        // Na dúvida, escondido: mostrar uma emboscada ao outro grupo não tem volta.
+        else if (field === "hidden") token.hidden = true
+    }
+    return { token: token as Token, sceneId: home }
 }
 
 /** No destino, todo token está só na preparação da cena, como numa cena que nunca foi publicada. */
