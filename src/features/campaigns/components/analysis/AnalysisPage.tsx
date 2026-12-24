@@ -18,6 +18,7 @@ import { playOf } from "../../play/when"
 import { campaignRoutes } from "../../routes"
 import type { Campaign } from "../../types"
 import { CampaignQuery } from "../call/CampaignCallProvider"
+import { SessionBackLink } from "../network/NetworkBackLink"
 import { AnalysisGallery } from "./AnalysisGallery"
 import { AnalysisPlay } from "./AnalysisPlay"
 import { AnalysisProgress, analysisHeadline } from "./AnalysisProgress"
@@ -53,11 +54,7 @@ type ContentProps = { c: Campaign; command: ReturnType<typeof useAnalysisCommand
 function AnalysisView({ query, ...props }: ContentProps & { query: ReturnType<typeof useSessionAnalysis> }) {
     const { c, command } = props
     const a = query.data
-    const back = (
-        <Link className="text-primary" href={campaignRoutes.detail(c.id)}>
-            ← Voltar à campanha
-        </Link>
-    )
+    const back = <SessionBackLink campaignId={c.id} />
     if (query.isLoading)
         return (
             <div className="space-y-5" aria-busy="true" aria-label="Carregando análise">

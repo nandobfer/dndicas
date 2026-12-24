@@ -5,10 +5,12 @@ import { CalendarClock, History, Link2, Mic, NotebookPen, Pencil, SquareArrowOut
 import { Button } from "@/components/ui/opex/button"
 import { StaticMemberAvatar } from "@/features/campaign-shared/components/visuals"
 import { JournalItemCard } from "@/features/campaign-shared/journal/JournalLists"
+import { cn } from "@/lib/utils"
 import { JOURNAL_ENTRY_KIND_LABELS } from "../../journal/constants"
 import { journalAnchor } from "../../journal/links"
 import { sourceKey } from "../../journal/sources"
-import type { JournalEntryDto } from "../../journal/types"
+import { relationText } from "../../journal/relations"
+import type { JournalEntryDto, JournalRelationDto } from "../../journal/types"
 import { isWorldKind } from "../../world/constants"
 import { preparationHref } from "../../world/links"
 import { requestOpenPreparation } from "../../world/open-preparation"
@@ -24,6 +26,8 @@ export { JournalMasterContext, useJournalMaster, type JournalMasterActions }
 
 /** `at` é o instante (ms) do trecho na gravação, o mesmo do `?at=` da página da sessão. */
 export const formatSourceAt = (at: number) => new Date(at).toLocaleString("pt-BR", { dateStyle: "short", timeStyle: "medium" })
+
+const marks = (relation: JournalRelationDto) => [relation.doubtful && "não confirmada", relation.ended && "encerrada", relation.hidden && "só mestre"].filter(Boolean).join(", ")
 
 /** Card de uma entrada do diário: assunto, situação, corpo, relações, anexos, fontes e, para o mestre, as ações. */
 export function JournalEntryCard({ entry, campaignId, color, highlighted, showKind = false }: { entry: JournalEntryDto; campaignId: string; color: string; highlighted: boolean; showKind?: boolean }) {
@@ -64,12 +68,13 @@ export function JournalEntryCard({ entry, campaignId, color, highlighted, showKi
                     {shown.relations.length > 0 && (
                         <ul className="flex flex-wrap gap-1.5 text-xs" aria-label="Relações">
                             {shown.relations.map((relation) => (
-                                <li key={relation.entryId}>
+                                <li key={relation.id ?? relation.entryId} className={cn(relation.ended && "opacity-60")}>
                                     <CampaignJournalTargetLink campaignId={campaignId} target={{ entryId: relation.entryId, kind: relation.kind }} className="inline-flex items-center gap-1 rounded-full border border-white/10 px-2 py-0.5 text-white/80 hover:border-primary/50 hover:text-white">
                                         <Link2 className="h-3 w-3" aria-hidden />
-                                        {relation.label ? `${relation.label}: ` : ""}
+                                        {relationText(relation) ? `${relationText(relation)}: ` : ""}
                                         {relation.title}
                                         <span className="text-white/40">({JOURNAL_ENTRY_KIND_LABELS[relation.kind]})</span>
+                                        {marks(relation) && <span className="text-amber-200/80">{marks(relation)}</span>}
                                     </CampaignJournalTargetLink>
                                 </li>
                             ))}

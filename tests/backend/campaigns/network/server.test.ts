@@ -56,7 +56,7 @@ describe("a trajetória de um antagonista", () => {
         await editEntry(strahd, 1, { title: "Strahd", body: "", status: "dead", visibility: party })
         expect((await graph()).nodes.find((node) => node.id === strahd)!.status).toBe("dead")
         expect((await graph(U.gm, `at=${night.playId}`)).nodes.find((node) => node.id === strahd)!.status).toBeNull()
-        const now = { kind: "npc", happened: true, made: {}, draft: { ...(await doc(strahd)).draft, status: "alive" } }
+        const now = { kind: "npc" as const, happened: true, made: {}, draft: { ...(await doc(strahd)).draft, status: "alive" as const } }
         await JournalMoments.create({ campaignId: world.id, entryId: strahd, session: "s1", startedAt: night.startedAt, now, before: null, publication: null, readers: [], closed: false })
         expect((await graph(U.gm, `at=${night.playId}`)).nodes.find((node) => node.id === strahd)!.status).toBe("alive")
     })
@@ -118,7 +118,7 @@ describe("privacidade", () => {
         const { strahd, cult } = await buildIntrigue()
         const link = (await addLink(strahd, cult, { type: "membership" })).link!
         const { publication } = await doc(strahd)
-        const layer = { kind: "npc", happened: true, made: {}, draft: (await doc(strahd)).draft }
+        const layer = { kind: "npc" as const, happened: true, made: {}, draft: (await doc(strahd)).draft }
         await JournalMoments.create({ campaignId: world.id, entryId: strahd, session: "s1", startedAt: 1, now: layer, before: null, publication, readers: [world.a], closed: false })
         expect((await graph(U.A)).links).toHaveLength(1)
         await patchLink(link, { hidden: true })

@@ -68,7 +68,7 @@ export const JOURNAL_VISIBILITY_LABELS: Record<JournalVisibilityMode, string> = 
 export const isStoryFact = (kind: JournalEntryKind, timeline: unknown) => kind === "chapter" || kind === "event" || Boolean(timeline)
 
 /** Abas do diário (`?aba=`), na ordem da tela; a primeira é a padrão (sem `?aba=`). */
-export const CAMPAIGN_JOURNAL_TABS = ["capitulos", "sessoes", "cronologia", "galeria", "personagens", "npcs", "locais", "faccoes", "missoes", "itens", "atlas", "anotacoes", "notas"] as const
+export const CAMPAIGN_JOURNAL_TABS = ["capitulos", "sessoes", "cronologia", "galeria", "personagens", "npcs", "locais", "faccoes", "missoes", "itens", "atlas", "rede", "anotacoes", "notas"] as const
 export type CampaignJournalTab = (typeof CAMPAIGN_JOURNAL_TABS)[number]
 export const CAMPAIGN_JOURNAL_DEFAULT_TAB: CampaignJournalTab = CAMPAIGN_JOURNAL_TABS[0]
 

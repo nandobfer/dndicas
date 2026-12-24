@@ -16,12 +16,14 @@ import { JOURNAL_ENTRY_KIND_LABELS, JOURNAL_ENTRY_KINDS, JOURNAL_LIMITS, JOURNAL
 import { HIDDEN_ALIAS, type JournalAlias } from "../../journal/aliases"
 import { detailsOf, emptyDetails, type JournalDetails } from "../../journal/details"
 import type { JournalEntryInput } from "../../journal/schema"
+import { isRelationType, relationKey, RELATION_TYPE_LABELS, RELATION_TYPES, UNTYPED_RELATION } from "../../journal/relations"
 import { sourceKey } from "../../journal/sources"
 import type { JournalEntryDraftDto, JournalEntryDto, JournalMemberOption, JournalMentionDto } from "../../journal/types"
 import { isJournalConflict, useCampaignJournalActions, useCampaignJournalDraft, useCampaignJournalSubjects } from "../../hooks/useCampaignJournal"
 import { useWorldMatches } from "../../hooks/useCampaignWorld"
 import { nameKey } from "../../journal/aliases"
 import { isWorldKind } from "../../world/constants"
+import { CheckboxField } from "../CheckboxField"
 import { AttachmentPicker } from "./AttachmentPicker"
 import { JournalMarkdownEditor } from "./editor/JournalMarkdownEditor"
 import { JournalMentionsProvider, MentionTargetsContext } from "./entity/entity-context"
@@ -64,6 +66,7 @@ const AUDIENCE_HINTS: Record<JournalVisibilityMode, string> = {
 }
 
 const NO_SUBJECT = "nenhum"
+const NO_NATURE = "nenhuma"
 const NO_MENTIONS: readonly JournalMentionDto[] = []
 
 export interface JournalEntryEditorStart {
@@ -111,7 +114,7 @@ function inputOf(form: Form): JournalEntryInput {
             ),
         ].slice(0, JOURNAL_LIMITS.tags),
         aliases: form.aliases.map((alias) => ({ ...alias, name: alias.name.trim() })).filter((alias) => alias.name),
-        relations: form.relations.map(({ entryId, label }) => ({ entryId, label: label.trim() })),
+        relations: form.relations.map((relation) => ({ ...relation, label: relation.label.trim() })),
         attachments: form.attachments,
         subject: form.subject === NO_SUBJECT ? null : { kind: subjectKind as "character" | "npc", id: subjectId },
         catalog: form.catalog && catalogKindOf(form.kind) === form.catalog.kind ? { kind: form.catalog.kind, id: form.catalog.id } : null,
@@ -339,19 +342,37 @@ function EditorForm({ campaignId, draft, start, played, members, onClose, onSave
                                     {form.relations.map((relation, index) => {
                                         const mention = mentionOf(relation.entryId)
                                         const title = mention?.title ?? "Registro removido"
+                                        const change = (next: Partial<Relation>) => set("relations", form.relations.map((item, i) => (i === index ? { ...item, ...next } : item)))
                                         return (
-                                            <li key={relation.entryId} className="flex items-center gap-2">
-                                                <span className="min-w-0 flex-1">
+                                            <li key={relationKey(relation)} className="flex flex-wrap items-center gap-2">
+                                                <span className="min-w-32 flex-1">
                                                     <JournalMentionBadge campaignId={campaignId} id={relation.entryId} kind={mention?.kind ?? null} label={title} />
+                                                    {relation.until && <span className="ml-2 text-xs text-white/50">Encerrada</span>}
                                                 </span>
+                                                <Select value={relation.type ?? NO_NATURE} onValueChange={(value) => change({ type: isRelationType(value) ? value : undefined })}>
+                                                    <SelectTrigger className="h-8 w-44" aria-label={`Natureza da relação com ${title}`}>
+                                                        <SelectValue />
+                                                    </SelectTrigger>
+                                                    <SelectContent>
+                                                        <SelectItem value={NO_NATURE}>{UNTYPED_RELATION}</SelectItem>
+                                                        {RELATION_TYPES.map((type) => (
+                                                            <SelectItem key={type} value={type}>
+                                                                {RELATION_TYPE_LABELS[type]}
+                                                            </SelectItem>
+                                                        ))}
+                                                    </SelectContent>
+                                                </Select>
                                                 <Input
                                                     className="h-8 max-w-48"
                                                     placeholder="Rótulo (ex.: aliado)"
                                                     aria-label={`Rótulo da relação com ${title}`}
                                                     value={relation.label}
                                                     maxLength={JOURNAL_LIMITS.relationLabel}
-                                                    onChange={(event) => set("relations", form.relations.map((item, i) => (i === index ? { ...item, label: event.target.value } : item)))}
+                                                    onChange={(event) => change({ label: event.target.value })}
                                                 />
+                                                <CheckboxField className="text-xs" checked={!!relation.hidden} label={`Relação com ${title} só para o mestre`} onChange={(hidden) => change({ hidden: hidden || undefined })}>
+                                                    Só mestre
+                                                </CheckboxField>
                                                 <Button size="icon" variant="ghost" onClick={() => set("relations", form.relations.filter((_, i) => i !== index))} aria-label={`Remover relação com ${title}`}>
                                                     <X aria-hidden />
                                                 </Button>

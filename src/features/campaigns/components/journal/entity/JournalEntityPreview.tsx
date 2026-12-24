@@ -8,6 +8,7 @@ import { EntityPopoverActions } from "@/features/rules/components/entity-popover
 import { cn } from "@/lib/utils"
 import { JOURNAL_ENTRY_KIND_LABELS, type JournalEntryKind } from "../../../journal/constants"
 import { KIND_ICONS, KIND_TONES } from "../../../journal/entity-visuals"
+import { relationText } from "../../../journal/relations"
 import type { JournalMentionDto, JournalPreviewDto } from "../../../journal/types"
 import { lostAccess } from "../../../hooks/useCampaignWorld"
 import { useJournalPreview } from "../../../hooks/useJournalMentions"
@@ -95,8 +96,8 @@ function PreviewContent({ campaignId, preview, inline }: { campaignId: string; p
                             <dt>Relações</dt>
                             <dd className="flex flex-wrap gap-1">
                                 {entry.relations.slice(0, RELATIONS).map((relation) => (
-                                    <span key={relation.entryId} className="inline-flex max-w-full items-center">
-                                        {relation.label && <span className="text-white/60">{relation.label}:</span>}
+                                    <span key={relation.id ?? relation.entryId} className="inline-flex max-w-full items-center">
+                                        {relationText(relation) && <span className="text-white/60">{relationText(relation)}:</span>}
                                         <JournalMentionBadge campaignId={campaignId} id={relation.entryId} kind={relation.kind} label={relation.title} />
                                     </span>
                                 ))}

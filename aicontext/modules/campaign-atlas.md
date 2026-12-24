@@ -4,7 +4,7 @@ Mapas do mundo ao interior de uma construção, ligados aos locais do [diário](
 [central de preparação](campaign-preparation.md); cada jogador explora na aba **Atlas** do diário só o que foi revelado a ele. A IA pode preenchê-lo: veja a
 [montagem do atlas](campaign-atlas-assembly.md).
 
-Fora daqui: calendário e passagem de tempo, cálculo de distância ou de rota, névoa pintada e rede de relações.
+Fora daqui: calendário e passagem de tempo, cálculo de distância ou de rota, névoa pintada e a [rede de relacionamentos](campaign-network.md).
 
 ## Dados
 

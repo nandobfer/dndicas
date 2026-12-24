@@ -1,7 +1,7 @@
 "use client"
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react"
-import { Eye, Route } from "lucide-react"
+import { ArrowLeft, Eye, Route } from "lucide-react"
 import { toast } from "sonner"
 import { Button } from "@/components/ui/opex/button"
 import { ConfirmDialog } from "@/components/ui/opex/confirm-dialog"
@@ -349,6 +349,11 @@ function Timeline({ campaign, navigation, data, plan, active }: { campaign: Camp
                                 <TimelineSkeleton />
                             ) : (
                                 <div ref={root} className="space-y-3">
+                                    {location.fromNetwork && (
+                                        <Button size="sm" variant="ghost" onClick={() => go({ area: "rede", fromNetwork: false })}>
+                                            <ArrowLeft aria-hidden /> Voltar à rede
+                                        </Button>
+                                    )}
                                     <TimelineToolbar mode={mode} entity={location.entity} saving={saving} refreshing={query.isFetching && !saving} comparing={comparison.on} onCompare={comparable ? comparison.toggle : null} onMode={(view) => go({ view })} onEntity={(entity) => go({ entity })} onPick={startPicking} />
                                     <PickBar onCancel={() => setPicking(null)} />
                                     {query.isError && (

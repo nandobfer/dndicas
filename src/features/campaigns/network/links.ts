@@ -1,5 +1,6 @@
 import { JOURNAL_ENTRY_KINDS, type JournalEntryKind } from "../journal/constants"
 import { isRelationType } from "../journal/relations"
+import { campaignRoutes } from "../routes"
 import type { NatureFilter } from "./graph"
 
 /** Onde a pessoa está na rede (DND-139): vira a URL da Preparação e do Diário, e é o que o "Voltar à rede" devolve. */
@@ -66,3 +67,28 @@ export function writeNetwork(params: URLSearchParams, spot: NetworkSpot): URLSea
 }
 /** Trocar de centro, de vínculo ou de sessão cria um passo no histórico; filtros, não. */
 export const isNetworkStep = (before: NetworkSpot, next: NetworkSpot) => (["focus", "pair", "to", "at"] as const).some((field) => before[field] !== next[field])
+
+/** De qual rede a pessoa saiu. */
+export const NETWORK_PLACES = ["preparacao", "diario"] as const
+export type NetworkPlace = (typeof NETWORK_PLACES)[number]
+
+/** Acrescenta ao link da sessão a posição da rede, para o "Voltar à rede" (`?volta=&rede=`). */
+export function withNetworkReturn(link: string, place: NetworkPlace, spot: NetworkSpot): string {
+    const [path, query] = link.split("?")
+    const params = new URLSearchParams(query)
+    params.set("volta", place)
+    params.set("rede", writeNetwork(new URLSearchParams(), spot).toString())
+    return `${path}?${params}`
+}
+
+/** Endereço da rede numa posição. */
+export function networkHref(campaignId: string, place: NetworkPlace, spot: NetworkSpot): string {
+    const params = new URLSearchParams(place === "diario" ? { aba: "rede" } : { area: "rede" })
+    return `${place === "diario" ? campaignRoutes.journal(campaignId) : campaignRoutes.preparation(campaignId)}?${writeNetwork(params, spot)}`
+}
+
+/** O caminho de volta que veio na URL. A posição é relida campo a campo: nada da URL vira endereço diretamente. */
+export function networkReturn(campaignId: string, params: URLSearchParams): string | null {
+    const place = params.get("volta")
+    return (NETWORK_PLACES as readonly unknown[]).includes(place) && params.has("rede") ? networkHref(campaignId, place as NetworkPlace, parseNetwork(new URLSearchParams(params.get("rede") ?? ""))) : null
+}

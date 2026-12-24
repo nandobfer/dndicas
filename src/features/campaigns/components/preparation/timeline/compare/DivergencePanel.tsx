@@ -26,6 +26,7 @@ import { Section } from "../timeline-ui"
 import { GhostBadge } from "./CompareMarks"
 import { DivergenceChips } from "./DivergenceList"
 import type { ComparisonView } from "./useTimelineComparison"
+import { relationText } from "../../../../journal/relations"
 
 const PIECE_LABELS = { situation: "Situação", clue: "Pista", encounter: "Encontro" } as const
 const kindLabel = (kind: Affected["kind"]) => (kind in PIECE_LABELS ? PIECE_LABELS[kind as keyof typeof PIECE_LABELS] : PLAN_KIND_LABELS[kind as keyof typeof PLAN_KIND_LABELS])
@@ -400,7 +401,7 @@ function Epochs({ entryId, session, date }: { entryId: string; session: string; 
                         {entry.body}
                     </JournalBody>
                     <EntryDetails campaignId={campaign.id} details={entry.details} catalogImages={entry.catalogImages} />
-                    {entry.relations.length > 0 && <p className="text-xs text-white/70">Relações: {entry.relations.map((relation) => [relation.label, relation.title].filter(Boolean).join(": ")).join("; ")}.</p>}
+                    {entry.relations.length > 0 && <p className="text-xs text-white/70">Relações: {entry.relations.map((relation) => [relationText(relation), relation.title].filter(Boolean).join(": ")).join("; ")}.</p>}
                 </div>
             ) : (
                 <p className="text-xs text-white/60">Nada estava registrado até esta sessão.</p>
