@@ -452,6 +452,26 @@ describe("decisões", () => {
         expect(await reconcileApplications().countDocuments({})).toBe(0)
     })
 
+    it("a divergência descartada com a aplicação já em andamento não justifica mais a mudança, nem no primeiro descarte", async () => {
+        await decide("accept", ["Ponte"])
+        const before = await everything()
+        const dto = await load()
+        const items = [seen(target(dto, "Ponte"))]
+        const { key } = target(dto, "Ponte").causes[0]!
+        expect(await divergenceDecisions().countDocuments({})).toBe(0)
+        const campaign = JSON.stringify(await CampaignModel.findById(world.id).lean())
+        const update = CampaignModel.updateOne.bind(CampaignModel)
+        // A aplicação já leu a divergência como válida quando o descarte é gravado.
+        const hold = vi.spyOn(CampaignModel, "updateOne").mockImplementationOnce(((...args: Parameters<typeof update>) =>
+            read(divergences("verdicts", "POST", { key, verdict: "dismissed" }, { rev: 0 })).then(() => update(...args))) as never)
+        expect((await post("apply", { items }, 409)).code).toBe("REVISION_CONFLICT")
+        hold.mockRestore()
+        expect(await divergenceDecisions().findOne({})).toMatchObject({ verdict: "dismissed", revision: 1 })
+        expect(await everything()).toEqual(before)
+        expect(await reconcileApplications().countDocuments({})).toBe(0)
+        expect(JSON.stringify(await CampaignModel.findById(world.id).lean())).toBe(campaign)
+    })
+
     it("sem auditoria, nada é aplicado; repetir a mesma operação aplica e audita uma vez", async () => {
         await decide("accept", ["Ponte"])
         const before = await everything()
@@ -583,6 +603,17 @@ describe("arquivar e reaproveitar", () => {
         await requires([all("Noite 1")])
         await undo([id])
         expect(await everything()).toEqual(before)
+
+        // Trocada por outra de mesmo nome com a confirmação aberta: o resumo é igual, mas a escolha era sobre a de antes.
+        await archive()
+        await CampaignPlans.updateOne({ campaignId: world.id }, { $set: { "nodes.$[node].title": "Portão" } }, { arrayFilters: [{ "node.id": P("Noite 3") }] })
+        await requires([all("Portão")])
+        const [open] = (await load()).applications
+        await requires([all("Noite 3")])
+        const [now] = (await load()).applications
+        expect(now!.undo!.edited).toEqual(open!.undo!.edited)
+        expect((await post(`undo/${open!.id}`, { stamp: open!.undo!.stamp, overwrite: [id] }, 409)).code).toBe("REVISION_CONFLICT")
+        expect(await needs()).toEqual([all("Noite 3")])
     })
 
     it("mudar um trecho e arquivar a cena dele de uma vez também volta por inteiro", async () => {
@@ -616,6 +647,19 @@ describe("arquivar e reaproveitar", () => {
         await undo()
         expect((await everything()).nodes).toEqual(before.nodes)
         expect(await reconcileShelf().countDocuments({})).toBe(1)
+    })
+
+    it("a cópia reaproveitada que muda de novo com a confirmação aberta pede outra conferência", async () => {
+        await decide("accept", ["Ponte"])
+        await apply(["Ponte"])
+        await post("reuse", { source: { from: "shelf", id: (await load()).reusable[0]!.id }, sessionId: TWO, sceneId: null })
+        const write = (summary: string) => CampaignPlans.updateOne({ campaignId: world.id }, { $set: { "nodes.$[node].summary": summary }, $inc: { revision: 1 } }, { arrayFilters: [{ "node.title": "Ponte" }] })
+        await write("Mexi uma vez.")
+        const [open] = (await load()).applications
+        expect(open!.undo!.edited).toHaveLength(1)
+        await write("Mexi de novo.")
+        expect((await post(`undo/${open!.id}`, { stamp: open!.undo!.stamp, overwrite: [open!.undo!.edited[0]!.id] }, 409)).code).toBe("REVISION_CONFLICT")
+        expect((await everything()).nodes.find((row) => row.title === "Ponte")!.summary).toBe("Mexi de novo.")
     })
 
     it("um encontro pulado na mesa vai para outra cena sem mexer no de origem", async () => {

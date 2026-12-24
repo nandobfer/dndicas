@@ -16,10 +16,12 @@ Roteiro para conferir no navegador. **Ainda não executado**: até aqui a entreg
 | Linha do tempo → Comparar → Ajustar a preparação | Sessão 2 e capítulo dela no escopo; aviso do capítulo 2 fora dele; sessão 3 e capítulo 3 sem proposta |
 | Incluir o capítulo 2 e propor com IA | Cada item com antes, proposta, motivo, evidência e recursos; o travado só com aviso; custo visível |
 | Abrir os ajustes a partir de uma cena | Só ela e os trechos dela; as outras cenas da sessão aparecem como fora do escopo |
+| Em "Só uma cena", escolher outra cena da mesma sessão | Só a nova fica no escopo |
 | Aceitar um item, tirar o lugar dele do escopo e aplicar | O item de fora não entra |
 | Aceitar em lote | O texto escrito por você fica fora |
 | Editar uma proposta, pedir outra, proteger um item | Cada decisão aparece no cartão sem mudar a preparação |
 | Mudar o mesmo trecho em outra aba e voltar | Antes, proposta e agora lado a lado |
+| Editar o resumo proposto, renomear a cena em outra aba e aceitar com o seu texto | Aviso, e o nome da outra aba fica |
 | Aplicar só uma parte | Confirmação com o total; pendências relacionadas; destaque só no que mudou |
 | Abrir a sessão 2, a 3 e o capítulo 3 | Mapa, elenco e trecho travado iguais; sessão 3 e capítulo 3 intactos |
 | Editar um trecho aplicado e desfazer | O editado só volta se marcado; o resto volta ao original |

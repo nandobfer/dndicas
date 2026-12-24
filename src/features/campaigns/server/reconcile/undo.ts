@@ -26,6 +26,8 @@ interface Step {
     back: Fields
     edited: UndoRowDto[]
     stuck: string | null
+    /** O que o mestre vê resumido em `edited`, por inteiro: entra no `stamp`, para que uma mudança que não aparece no texto também peça conferência. */
+    raw?: unknown
 }
 const GONE = "Não está mais na preparação"
 /** Escolha de voltar uma dependência que o mestre mudou depois de arquivar. */
@@ -84,7 +86,7 @@ function stepOf(change: ReconcileChange, { board, targets }: Pick<Loaded, "board
             if (!stamp) return step()
             const held = fixed(targetId)
             if (held) return step({ stuck: held })
-            return step({ edited: stamp === change.stamp ? [] : [row("*", change.what === "scene" ? "Cena reaproveitada" : "Encontro reaproveitado", "", "", "Mudou depois de ser reaproveitado. Desfazer remove também essas mudanças.")] })
+            return step({ raw: stamp, edited: stamp === change.stamp ? [] : [row("*", change.what === "scene" ? "Cena reaproveitada" : "Encontro reaproveitado", "", "", "Mudou depois de ser reaproveitado. Desfazer remove também essas mudanças.")] })
         }
     }
 }
@@ -103,14 +105,15 @@ export function undoPlan(doc: Pick<ReconcileApplicationDoc, "_id" | "changes">, 
     const back = new Set([...loaded.board.content.nodes.map((node) => node.id), ...coming])
     // A dependência pode ser de duas cenas que voltam: ela aparece uma vez, na primeira.
     const holder = first.find(({ change, stuck }) => change.type === "archived" && !stuck && coming.has(change.targetId))
-    const relinked = changedRequires(loaded.board.content, links, back).map(({ node, before, after }): UndoRowDto => ({ id: `${REQUIRES}${node.id}`, title: node.title, label: "Dependências", before: said(before), after: said(after), now: said(node.requires) }))
+    const moved = changedRequires(loaded.board.content, links, back)
+    const relinked = moved.map(({ node, before, after }): UndoRowDto => ({ id: `${REQUIRES}${node.id}`, title: node.title, label: "Dependências", before: said(before), after: said(after), now: said(node.requires) }))
     const steps = first.map((step) => {
-        if (step === holder) return { ...step, edited: relinked }
+        if (step === holder) return { ...step, edited: relinked, raw: moved.map(({ node, before, after }) => [node.id, before, after, node.requires]) }
         const id = step.change.targetId
         const block = loaded.board.blocks.find((row) => row.id === id)
         return step.stuck && step.change.type !== "archived" && (coming.has(id) || coming.has(block?.sceneId ?? "")) ? { ...step, stuck: null } : step
     })
-    return { steps, stamp: digest(doc._id, steps.map(({ change, back, edited, stuck }) => [change.targetId, change.type, back, edited, stuck])) }
+    return { steps, stamp: digest(doc._id, steps.map(({ change, back, edited, stuck, raw }) => [change.targetId, change.type, back, edited, stuck, raw ?? null])) }
 }
 const willChange = ({ change, back, stuck, edited }: Step, { board }: Pick<Loaded, "board">) => {
     if (stuck) return false

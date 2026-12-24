@@ -314,7 +314,7 @@ function Scope({ scope, outside, onChange }: { scope: ReadonlySet<string>; outsi
                                 key={scene.id}
                                 type="button"
                                 aria-pressed={on}
-                                onClick={() => onChange(toggleScene(scope, place.id, scene.id))}
+                                onClick={() => onChange(toggleScene(scope, dto, place.id, scene.id))}
                                 className={cn("flex min-h-9 max-w-full items-center gap-2 rounded-full border px-3 text-left font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary", on ? "border-primary/60 bg-primary/15 text-white" : "border-white/10 hover:text-white")}
                             >
                                 <span className="min-w-0 truncate">{scene.title || "Sem nome"}</span>

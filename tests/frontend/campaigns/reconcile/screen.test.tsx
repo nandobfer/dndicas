@@ -120,15 +120,21 @@ describe("Ajustes da preparação", () => {
         const inside = (id: string, scene: string, extra: Partial<ReconcileTargetDto> = {}) => target(id, "Emboscada", { scene, sceneId: P(scene), item: null, ...extra })
         dto = base({ targets: [inside("Beco", "Beco"), inside("Lobos", "Beco", { kind: "script", nodeId: P("Beco") }), inside("Cais", "Cais"), target("Ruínas", "Ruínas")] })
         await open(P("Beco"))
-        const shown = () => cards().map((row) => within(row).getByRole("heading", { level: 5 }).textContent)
+        const shown = () => cards().map((row) => within(row).getAllByRole("heading", { level: 5 })[0]!.textContent)
         expect(shown()).toEqual(["Beco", "Lobos"])
         expect(screen.getByText(/fora deste escopo: Emboscada \(1\), Ruínas \(1\)/)).toBeTruthy()
         press("Propor ajustes com IA")
         await waitFor(() => expect(posts()[0]).toMatchObject({ path: "propose", body: { places: [P("Beco")] } }))
         const scenes = () => screen.getByRole("group", { name: "Cenas de Emboscada" })
+        press(/^Ruínas/, screen.getByRole("group", { name: "O que revisar" }))
+        expect(shown()).toEqual(["Beco", "Lobos", "Ruínas"])
+        // Outra cena da mesma sessão troca a de antes; o que se escolheu em outros lugares continua.
         press(/^Cais/, scenes())
-        expect(shown()).toEqual(["Beco", "Lobos", "Cais"])
-        press(/^Beco/, scenes())
+        await waitFor(() => expect(shown()).toEqual(["Cais", "Ruínas"]))
+        press("Propor ajustes com IA")
+        await waitFor(() => expect(posts()).toHaveLength(2))
+        expect([...posts()[1]!.body.places].sort()).toEqual([P("Cais"), P("Ruínas")].sort())
+        press(/^Ruínas/, screen.getByRole("group", { name: "O que revisar" }))
         await waitFor(() => expect(shown()).toEqual(["Cais"]))
         press(/^Emboscada/, screen.getByRole("group", { name: "O que revisar" }))
         expect(shown()).toEqual(["Beco", "Lobos", "Cais"])
@@ -215,6 +221,39 @@ describe("Ajustes da preparação", () => {
         expect(posts()).toHaveLength(1)
         press("Aceitar com o meu texto")
         await waitFor(() => expect(posts()[1]!.body).toEqual({ action: "accept", items: [{ id: P("Beco"), stamp: stamp(3) }], fields: { summary: "Meu texto." } }))
+    })
+
+    it("o que a IA preencheu e o mestre não tocou não passa por cima do que mudou em outra aba", async () => {
+        const both = { title: "Beco do guia", summary: "Vela guia o grupo." }
+        dto = base({ targets: [target("Beco", "Emboscada", { item: proposal({ fields: both }) })] })
+        await open()
+        press("Editar", card("Beco"))
+        const name = () => (screen.getByRole("textbox", { name: "Título" }) as HTMLInputElement).value
+        expect(name()).toBe("Beco do guia")
+        fireEvent.change(screen.getByRole("textbox", { name: "Resumo" }), { target: { value: "Meu texto." } })
+        const renamed = { stamp: stamp(3), now: { title: "Beco das Facas", summary: "Vela ataca." }, item: proposal({ fields: both, clashes: ["title"] }) }
+        dto = base({ targets: [target("Beco", "Emboscada", renamed)] })
+        http.post.mockRejectedValueOnce(refused("REVISION_CONFLICT", "Isto mudou em outra janela."))
+        press("Aceitar com o meu texto")
+        await waitFor(() => expect(name()).toBe("Beco das Facas"))
+        press("Aceitar com o meu texto")
+        await screen.findByRole("alert")
+        expect(name()).toBe("Beco das Facas")
+        // O nome proposto continua à vista, para quem quiser escrevê-lo.
+        expect(screen.getByText("Beco do guia")).toBeTruthy()
+        press("Aceitar com o meu texto")
+        await waitFor(() => expect(posts()[1]!.body).toEqual({ action: "accept", items: [{ id: P("Beco"), stamp: stamp(3) }], fields: { summary: "Meu texto." } }))
+    })
+
+    it("aberto já em conflito, o editor traz o nome de agora; o proposto só entra se for escrito", async () => {
+        dto = base({ targets: [target("Beco", "Emboscada", { now: { title: "Beco das Facas", summary: "Vela ataca." }, item: proposal({ fields: { title: "Beco do guia", summary: "Vela guia o grupo." }, clashes: ["title"] }) })] })
+        await open()
+        press("Editar", card("Beco"))
+        const name = screen.getByRole("textbox", { name: "Título" }) as HTMLInputElement
+        expect(name.value).toBe("Beco das Facas")
+        fireEvent.change(name, { target: { value: "Beco do guia" } })
+        press("Aceitar com o meu texto")
+        await waitFor(() => expect(posts()[0]!.body.fields).toEqual({ title: "Beco do guia", summary: "Vela guia o grupo." }))
     })
 
     it("em conflito, mostra antes, proposta e agora, e a escolha é do mestre", async () => {

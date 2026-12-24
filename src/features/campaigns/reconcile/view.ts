@@ -58,12 +58,11 @@ export function withPlaces(scope: ReadonlySet<string>, targets: readonly Reconci
     const covered = new Set(targets.flatMap((row) => (row.sceneId && ids.includes(row.placeId) ? [row.sceneId] : [])))
     return new Set([...[...scope].filter((id) => !covered.has(id)), ...ids])
 }
-/** Escolher uma cena deixa de fora o resto do lugar dela. */
-export function toggleScene(scope: ReadonlySet<string>, placeId: string, sceneId: string): Set<string> {
-    const next = new Set(scope)
-    if (next.delete(sceneId)) return next
-    next.delete(placeId)
-    return next.add(sceneId)
+/** Uma cena por lugar: escolher outra troca a de antes e deixa de fora o resto dele. O que se escolheu em outros lugares continua. */
+export function toggleScene(scope: ReadonlySet<string>, { places, targets }: Pick<ReconcileDto, "places" | "targets">, placeId: string, sceneId: string): Set<string> {
+    const own = new Set([placeId, ...(places.find((row) => row.id === placeId)?.scenes ?? []).map((row) => row.id), ...targets.flatMap((row) => (row.placeId === placeId && row.sceneId ? [row.sceneId] : []))])
+    const next = new Set([...scope].filter((id) => !own.has(id)))
+    return scope.has(sceneId) ? next : next.add(sceneId)
 }
 
 /** O que continua pendente e tem ligação com a última aplicação que vale. */

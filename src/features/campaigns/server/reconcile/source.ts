@@ -8,6 +8,7 @@ import { reconcileGuards } from "../../models/reconcile"
 import { items } from "../../models/session-analysis"
 import { affectsOf, preparedSessions, reach } from "../../reconcile/scope"
 import type { Affects } from "../../reconcile/types"
+import { holdDivergences } from "../divergence/hold"
 import { loadDivergenceSource, type DivergenceSource } from "../divergence/source"
 import { loadBoard, viewsOf, type Loaded, type View } from "./board"
 
@@ -29,13 +30,14 @@ export async function loadReconcileSource(campaignId: string, session?: ClientSe
 }
 
 /**
- * Segura os fatos que justificam uma aplicação até ela terminar. A transação lê uma foto do banco: sem isto, uma correção gravada depois da
+ * Segura os fatos que justificam uma aplicação, e o que se decidiu sobre eles, até ela terminar. A transação lê uma foto do banco: sem isto, uma correção gravada depois da
  * foto passaria despercebida. Marcar e desmarcar deixa o documento idêntico, mas conta como escrita: a correção espera, ou a aplicação
  * recomeça e lê o fato novo.
  */
 export async function holdFacts(campaignId: string, sources: readonly FactSource[], session: ClientSession) {
     const ids = (key: "playId" | "itemId" | "entryId") => [...new Set(sources.flatMap((row) => row[key] ?? []))]
     const [played, reviewed, entries] = [ids("playId"), ids("itemId"), ids("entryId")]
+    await holdDivergences(campaignId, session)
     const loose = { session, timestamps: false, strict: false } as const
     for (const change of [{ $set: { holding: 1 } }, { $unset: { holding: 1 } }] as const) {
         if (played.length) await plays().updateMany({ campaignId, _id: { $in: played } }, change as object, { session })

@@ -13,7 +13,7 @@ import { Checkbox } from "@/core/ui/checkbox"
 import { cn } from "@/lib/utils"
 import { HOLD_LABELS, RECONCILE_LIMITS as L } from "../../../../reconcile/constants"
 import type { ReconcileTargetDto } from "../../../../reconcile/dto"
-import { changed, sameFields } from "../../../../reconcile/patch"
+import { changed, sameFields, untouched } from "../../../../reconcile/patch"
 import { CARD_STATE_LABELS, canSelect, cardState, fieldLimit, isShort, RESOURCE_LABELS, type CardState } from "../../../../reconcile/view"
 import { JournalMarkdownEditor } from "../../../journal/editor/JournalMarkdownEditor"
 import { Sources } from "../compare/DivergencePanel"
@@ -34,7 +34,7 @@ const TONES: Record<CardState, string> = {
     keep: "border-sky-300/40 bg-sky-500/10 text-sky-100",
     ready: "border-primary/50 bg-primary/15 text-white",
 }
-const CHANGED = "Isto mudou enquanto você escrevia. Seu texto continua aqui: confira e salve de novo."
+const CHANGED = "Isto mudou enquanto você escrevia. O que você digitou continua aqui, e o resto ficou como está agora: confira e salve de novo."
 
 /** Um item afetado: por que pede revisão, o que se propõe e o que o mestre decide. Nada entra na preparação daqui; só ao aplicar. */
 export function TargetCard({ row, selected, onSelect, focus }: { row: ReconcileTargetDto; selected: boolean; onSelect: (on: boolean) => void; /** O mestre veio direto a este item. */ focus: boolean }) {
@@ -52,7 +52,7 @@ export function TargetCard({ row, selected, onSelect, focus }: { row: ReconcileT
     const draft = editable ? drafts.get(row.id) : undefined
     const seen = { id: row.id, stamp: row.stamp }
     const decide = (action: "accept" | "reject" | "reopen" | "keep" | "protect" | "unprotect") => void actions.run({ path: "decide", body: { action, items: [seen] } })
-    const edit = () => setDraft(row.id, { base: row.now, fields: { ...item?.fields } })
+    const edit = () => setDraft(row.id, { base: row.now, fields: {}, proposed: Object.fromEntries(Object.entries(item?.fields ?? {}).filter(([key]) => !item!.clashes.includes(key))) })
     const why = row.causes.flatMap((cause) => ({ ...cause, info: causes.get(cause.mark), cited: Boolean(item?.evidence.includes(cause.mark)) }))
     const linked = row.links.flatMap((other) => targets.get(other)?.title || [])
     const proposed = item && !["missing", "none", "keep"].includes(state)
@@ -182,22 +182,32 @@ function Editor({ row }: { row: ReconcileTargetDto }) {
     const [error, setError] = useState<string | null>(null)
     const id = useId()
     const draft = drafts.get(row.id)!
-    const shown = (key: string) => draft.fields[key] ?? row.now[key] ?? ""
+    const proposed = untouched(draft.proposed, draft.base, row.now)
+    const without = (key: string) => proposed[key] ?? row.now[key] ?? ""
+    const shown = (key: string) => draft.fields[key] ?? without(key)
+    const moved = !sameFields(draft.base, row.now)
+    // O que a proposta trazia para um campo que mudou depois: só entra se ele escrever.
+    const aside = row.item ? Object.fromEntries(Object.entries(row.item.fields).filter(([key]) => row.item!.clashes.includes(key) && !(key in draft.fields))) : {}
     const save = async () => {
         // A primeira vez só avisa; salvar de novo é escolha dele, já com o texto de agora à vista.
-        if (!sameFields(draft.base, row.now)) {
-            setDraft(row.id, { base: row.now, fields: changed(draft.base, draft.fields) })
+        if (moved) {
+            setDraft(row.id, { base: row.now, proposed, fields: draft.fields })
             return setError(CHANGED)
         }
-        const fields = changed(row.now, draft.fields)
+        const fields = changed(row.now, { ...proposed, ...draft.fields })
         if (!Object.keys(fields).length) return setError("O texto está igual ao de agora. Para isso, use Manter original.")
         if ("title" in fields && !fields.title!.trim()) return setError("Dê um nome a isto.")
         setError(null)
         if (await actions.run({ path: "decide", body: { action: "accept", items: [{ id: row.id, stamp: row.stamp }], fields } })) setDraft(row.id, null)
     }
-    const put = (key: string, value: string) => setDraft(row.id, { ...draft, fields: { ...draft.fields, [key]: value } })
+    const put = (key: string, value: string) => {
+        const rest = { ...draft.fields }
+        delete rest[key]
+        // Voltar ao que o campo já teria sem ele é o mesmo que não ter editado.
+        setDraft(row.id, { ...draft, fields: value === without(key) ? rest : { ...rest, [key]: value } })
+    }
     // Os campos vazios que a proposta não preenche só ocupariam a tela.
-    const keys = Object.keys(row.now).filter((key) => row.now[key] || draft.fields[key] || row.item?.fields[key] || key === "title" || key === "summary" || key === "text")
+    const keys = Object.keys(row.now).filter((key) => row.now[key] || shown(key) || row.item?.fields[key] || key === "title" || key === "summary" || key === "text")
     return (
         <Section title="Seu texto" hint="Vale o que você escrever aqui. Entra na preparação quando você aplicar.">
             <div className="space-y-3" inert={actions.pending}>
@@ -213,7 +223,8 @@ function Editor({ row }: { row: ReconcileTargetDto }) {
                         <JournalMarkdownEditor key={key} campaignId={dto.campaignId} id={`${id}-${key}`} label={label} value={shown(key)} maxLength={max} mentions={dto.cited.entries} images={dto.cited.images} catalogImages={dto.cited.catalogImages} compact identify={false} onChange={(value) => put(key, value)} />
                     )
                 })}
-                {!sameFields(draft.base, row.now) && <FieldsDiff keys={Object.keys(changed(draft.base, row.now))} labels={row.labels} sides={[draft.base, row.now]} names={["Quando você começou", "Agora"]} />}
+                {moved && <FieldsDiff keys={Object.keys(changed(draft.base, row.now))} labels={row.labels} sides={[draft.base, row.now]} names={["Quando você começou", "Agora"]} />}
+                {!moved && Object.keys(aside).length > 0 && <FieldsDiff keys={Object.keys(aside)} labels={row.labels} sides={[aside, row.now]} names={["Proposta, fora do seu texto", "Agora"]} />}
             </div>
             <div className="flex flex-wrap items-center gap-2 pt-1">
                 <p role={error ? "alert" : "status"} className={cn("mr-auto text-xs", error ? "text-red-300" : "text-amber-200")}>

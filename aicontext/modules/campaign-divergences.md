@@ -58,7 +58,8 @@ valendo, só sem impacto nas preparações. `former` traz as situações e os tr
 | `campaign_divergence_decisions` | O que o mestre decidiu, por fato ou por divergência |
 
 A `key` de uma divergência é estável (tipo e do que ela fala): é por ela que a decisão sobrevive ao recálculo. Se o fato mudar depois, a decisão
-fica, com `changed`. Mudar o formato da `key` ou o id de um fato solta as decisões já gravadas.
+fica, com `changed`. Gravação nova de decisão ou de leitura precisa chamar `holdDivergences` na transação: é o que impede a [reconciliação](campaign-reconcile.md)
+de aplicar com base numa divergência descartada no mesmo instante. Mudar o formato da `key` ou o id de um fato solta as decisões já gravadas.
 
 ## Análise da IA (`server/divergence/`)
 

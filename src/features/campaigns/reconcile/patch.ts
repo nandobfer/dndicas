@@ -89,6 +89,8 @@ export const changed = (before: Fields, after: Fields): Fields => Object.fromEnt
 
 /** Campos que mudaram depois de a proposta ser escrita, a não ser para o mesmo texto que ela traz. */
 export const clashes = (base: Fields, now: Fields, next: Fields): string[] => Object.keys(next).filter((key) => now[key] !== base[key] && now[key] !== next[key])
+/** Os campos trazidos pela proposta que ninguém mudou desde `base`. No que mudou, vale o texto de agora até o mestre escolher outro. */
+export const untouched = (proposed: Fields, base: Fields, now: Fields): Fields => Object.fromEntries(Object.entries(proposed).filter(([key]) => now[key] === base[key]))
 export const sameFields = (a: Fields, b: Fields) => Object.keys(a).length === Object.keys(b).length && Object.entries(a).every(([key, value]) => b[key] === value)
 
 export interface Rollback {
