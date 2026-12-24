@@ -62,7 +62,7 @@ Um campo novo entra em `view.ts` para o mestre e, só se for do jogador, na list
 Escrita só do dono, em campanha ativa, com `If-Match` da entrada de origem, pelo serviço do diário (versão, cópia, épocas, auditoria e `journal.changed`).
 A leitura usa `campaigns.play`: não há chave própria no [Perfix](perfix.md).
 
-Na visão de uma sessão, a situação de cada um vem da época dela (`NetworkNight.analyses`: a época guarda o id da análise) ou, sem uma, da última
+Na visão de uma sessão, a situação de cada um vem da época dela (`NetworkNight.analyses`: a época guarda o id da análise; com `analysisId` fixado na partida, só ele conta) ou, sem uma, da última
 anterior; sem época, não aparece. Duas sessões podem ter o mesmo horário: nunca escolha só pela data. O vínculo também: natureza, descrição, contexto e
 marcas são os da época; início, fim e "Só mestre" são os de hoje, porque é na relação atual que ficam as mudanças registradas à mão. O que não está na
 época vale pelas datas dele, e o excluído some também do passado. Vínculo sem início registrado aparece, com aviso.

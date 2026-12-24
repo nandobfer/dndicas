@@ -110,6 +110,22 @@ describe("a rede numa sessão passada", () => {
         expect([await labels(play), await labels(other.playId)]).toEqual([["persegue"], ["perdoou"]])
     })
 
+    it("a gravação anexada depois não troca a análise da partida", async () => {
+        const { duke, mirella, play } = await approved()
+        expect((await plays().findOne({ _id: play }))!.analysisId).toBe(play)
+        const attached = await addNight(2, { shared: true })
+        const first = (await JournalMoments.findOne({ entryId: mirella }).select({ _id: 0 }).lean())!
+        const relations = [{ ...first.now.draft.relations[0]!, label: "protege", type: "alliance" as const }]
+        // A gravação já tinha sido analisada sozinha.
+        await JournalMoments.create({ ...first, session: attached.recordingId!, startedAt: attached.startedAt, now: { ...first.now, draft: { ...first.now.draft, relations } }, publication: { ...first.publication!, relations } })
+        await plays().deleteOne({ _id: attached.playId })
+        const seen = async (as: string, at: string) => between(await graph(as, `at=${at}`), mirella, duke).map(({ type, label }) => [type, label])
+        // Solta, ela é uma sessão à parte.
+        expect([await seen(U.gm, play), await seen(U.gm, attached.recordingId!)]).toEqual([[["rivalry", "persegue"]], [["alliance", "protege"]]])
+        await plays().updateOne({ _id: play }, { $set: { recordings: [attached.recordingId!] } })
+        expect([await seen(U.gm, play), await seen(U.A, attached.recordingId!)]).toEqual([[["rivalry", "persegue"]], [["rivalry", "persegue"]]])
+    })
+
     it("sem época própria, ou com ela fechada, vale a anterior que o jogador pode ver", async () => {
         const { duke, mirella } = await approved()
         const night = await addNight(1, { shared: true })

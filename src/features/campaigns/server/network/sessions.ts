@@ -43,8 +43,7 @@ export async function loadNights(viewer: Pick<JournalViewer, "campaignId" | "own
     const taped = await sessions().find({ instance: deployment("livekit").instance, campaignId, open: false }, { session }).project<Tape>({ startedAt: 1, visibility: 1 }).sort({ startedAt: 1, _id: 1 }).toArray()
     const tapes = new Map(taped.map((tape) => [tape._id, tape]))
     const grouped = new Set(played.flatMap((play) => play.recordings))
-    // Trocar as gravações de uma partida não troca a análise dela.
-    const analysed = new Map(played.flatMap((play) => (play.analysisId ? [[play.analysisId, play._id] as const] : [])))
+    const fixed = new Set(played.flatMap((play) => play.analysisId ?? []))
     const night = (play: Play | null, own: Tape[]): [string[], NetworkNight][] => {
         const open = own.filter((tape) => owner || tape.visibility === "campaign")
         if (!owner && !open.length) return []
@@ -54,7 +53,8 @@ export async function loadNights(viewer: Pick<JournalViewer, "campaignId" | "own
         const when = play?.when && !own.length ? (owner ? play.when : publicWhen(play.when)) : undefined
         const dto: NetworkSessionDto = { id: owner && play ? play._id : tape!._id, startedAt: owner ? startedAt : tape!.startedAt, ...(when ? { when } : {}), ...(owner && play?.title ? { title: play.title } : {}) }
         const source: JournalSource = tape ? { kind: "recording", recordingId: tape._id, at: null, lineId: null } : { kind: "play", playId: play!._id, at: null, lineId: null }
-        const analyses = new Set([...(play ? [play._id, ...(play.analysisId ? [play.analysisId] : []), ...play.recordings] : []), ...own.map((row) => row._id)].filter((id) => !analysed.has(id) || analysed.get(id) === play?._id))
+        // Trocar as gravações de uma partida não troca a análise dela: com o id fixado, a análise avulsa de uma gravação anexada não conta.
+        const analyses = new Set(play?.analysisId ? [play.analysisId] : (play ? [play._id, ...play.recordings] : own.map((row) => row._id)).filter((id) => !fixed.has(id)))
         const link = tape ? recordingLink(campaignId, tape._id, null) : campaignRoutes.analysis(campaignId, play!._id)
         return [[[...(play ? [play._id] : []), ...own.map((row) => row._id)], { dto, startedAt, source, analyses, open: new Set(open.map((row) => row._id)), link }]]
     }
