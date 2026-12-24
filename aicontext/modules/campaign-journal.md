@@ -240,6 +240,8 @@ informação recebe `news`, que só mostra "Há algo novo no seu diário.". Nenh
   de gravar. Ressalva: texto do modelo que não veio de ferramenta não é rastreável.
 - Auditoria (`AgenteOpex`): conversa que passou por uma campanha grava só ids, campos alterados e contagens, nunca o título:
   quem tem `audit.view` pode não ter vínculo com a campanha, e a revogação de uma fonte não alcança a auditoria.
+- O mestre também tem as ferramentas de [improviso](campaign-improvisation.md) (DND-144), as únicas que escrevem no diário, sempre com confirmação. O
+  que foi dito em outra campanha não vai ao modelo: ver [isolamento](opex-agent.md#isolamento-entre-campanhas-dnd-144).
 - Origem de consumo com campanha no escopo: `opex-agent-campaign`; `endUser` = id do usuário.
 
 ## Testes

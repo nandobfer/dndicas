@@ -1,14 +1,15 @@
 import { Types } from "mongoose"
 import { DomainError } from "@/lib/api/route"
 import { fallbackAttachmentName, formatAttachmentSize, isInlineAttachmentMime, safeAttachmentName } from "@/lib/attachments"
-import { OpexFile, type IOpexFile, type IOpexFileRef } from "@/lib/db/models/Opex"
+import { OpexFile, OpexMessage, OpexSession, type IOpexFile, type IOpexFileRef, type IOpexMessage } from "@/lib/db/models/Opex"
 import { loggerFor } from "@/lib/logger"
 import { copyFile, deleteFile, getFileObject, getUploadUrl, headFile, storageErrorInfo } from "@/lib/storage/s3"
 import { OPEX_FILE_PENDING_TTL_MS, OPEX_FILE_TEXT_INLINE_MAX, OPEX_FILE_UPLOAD_URL_TTL_SECONDS, type OpexProviderId } from "../constants"
 import { opexFileDelivery, opexFileKind, opexFileReference, opexFileWeight, opexMaxBytes } from "../files"
 import type { OpexFilesSettings, ReserveOpexFileInput } from "../schemas"
+import { messageFromOtherCampaign, messageOriginKnown } from "../history"
 import type { OpexFileDto, OpexFileReservationDto } from "../types"
-import type { OpexServerScope } from "./scope"
+import { campaignIdOf, withCampaignContext, type OpexServerScope } from "./scope"
 import { loadSession, opexDb, toFileDto } from "./sessions"
 
 /**
@@ -84,12 +85,17 @@ function tooLarge(size: number, limits: OpexFilesSettings): DomainError {
 export async function reserveOpexFile(sessionId: string, input: ReserveOpexFileInput, limits: OpexFilesSettings, scope: OpexServerScope): Promise<OpexFileReservationDto> {
     await loadSession(sessionId, scope)
     if (input.size > opexMaxBytes(limits.maxSizeMb)) throw tooLarge(input.size, limits)
+    // Sem poder conferir a campanha informada, o arquivo não é guardado como se fosse de fora dela: valeria em qualquer outra.
+    const campaignId = campaignIdOf(await withCampaignContext(scope, input.campaignId))
+    if (input.campaignId && !campaignId) {
+        throw new DomainError(403, "Não foi possível confirmar seu acesso ao diário desta campanha. Recarregue a página e anexe o arquivo de novo.", "OPEX_FILE_CAMPAIGN_DENIED")
+    }
     const mediaType = normalizeOpexMediaType(input.mediaType)
     const name = safeAttachmentName(input.name.trim() || fallbackAttachmentName(mediaType))
     const _id = new Types.ObjectId()
     const id = _id.toString()
     const uploadKey = `opex/tmp/${id}/${name}`
-    await OpexFile.create({ _id, sessionId: new Types.ObjectId(sessionId), messageId: null, pending: true, ready: false, name, mediaType, size: input.size, key: `opex/${sessionId}/${id}/${name}`, uploadKey })
+    await OpexFile.create({ _id, sessionId: new Types.ObjectId(sessionId), messageId: null, campaignId, pending: true, ready: false, name, mediaType, size: input.size, key: `opex/${sessionId}/${id}/${name}`, uploadKey })
     const url = await getUploadUrl(uploadKey, mediaType, OPEX_FILE_UPLOAD_URL_TTL_SECONDS, "browser")
     return { id, method: "PUT", url, headers: { "Content-Type": mediaType }, expiresIn: OPEX_FILE_UPLOAD_URL_TTL_SECONDS }
 }
@@ -183,9 +189,9 @@ export async function opexFileContent(id: string, options: { download?: boolean;
 
 /**
  * Vincula os arquivos pendentes e confirmados à mensagem (atômico por arquivo: um arquivo não vai em
- * duas mensagens). Recusa arquivo de outra sessão, ainda em envio, já usado ou acima do limite.
+ * duas mensagens). Recusa arquivo de outra sessão, ainda em envio, já usado, acima do limite ou anexado em outra campanha.
  */
-export async function claimOpexFiles(sessionId: string, messageId: Types.ObjectId, fileIds: readonly string[], limits: OpexFilesSettings): Promise<IOpexFileRef[]> {
+export async function claimOpexFiles(sessionId: string, messageId: Types.ObjectId, fileIds: readonly string[], limits: OpexFilesSettings, campaignId: string | null): Promise<IOpexFileRef[]> {
     const ids = [...new Set(fileIds)]
     if (!ids.length) return []
     if (ids.length > limits.maxPerMessage) throw new DomainError(400, `Envie até ${limits.maxPerMessage} arquivo(s) por mensagem`, "OPEX_TOO_MANY_FILES")
@@ -193,6 +199,9 @@ export async function claimOpexFiles(sessionId: string, messageId: Types.ObjectI
     const session = new Types.ObjectId(sessionId)
     const docs = await OpexFile.find({ _id: { $in: ids }, sessionId: session, pending: true, ready: true }).lean<OpexFileDoc[]>()
     if (docs.length !== ids.length) throw new DomainError(400, "Algum arquivo não foi encontrado (expirou, ainda está em envio ou já foi enviado): anexe de novo", "OPEX_FILE_NOT_FOUND")
+    if (docs.some((doc) => doc.campaignId === undefined || (doc.campaignId && doc.campaignId !== campaignId))) {
+        throw new DomainError(409, "Há arquivo anexado em outra campanha: abra essa campanha para enviar, ou remova o arquivo e anexe de novo aqui", "OPEX_FILE_OTHER_CAMPAIGN")
+    }
     const result = await OpexFile.updateMany({ _id: { $in: ids }, sessionId: session, pending: true, ready: true }, { $set: { pending: false, messageId } })
     if (result.modifiedCount !== ids.length) throw new DomainError(409, "Os arquivos já foram enviados em outra mensagem", "OPEX_FILE_SENT")
     const byId = new Map(docs.map((doc) => [doc._id.toString(), refOf(doc)]))
@@ -264,19 +273,42 @@ export async function resolveFileMarkers(messages: readonly unknown[], provider:
 
 // ── Ferramentas ────────────────────────────────────────────────────────────
 
+type OriginRow = Pick<IOpexMessage, "role" | "campaignId" | "journalRefs"> & { _id: Types.ObjectId }
+
+/**
+ * Arquivos que o modelo pode ver com esta campanha aberta (DND-144): os dela e os de fora de campanha, pela mesma regra de
+ * origem do histórico. Anexo antigo sem origem registrada só passa numa conversa que nunca esteve em campanha.
+ */
+async function visibleFiles(sessionId: string, docs: OpexFileDoc[], campaignId: string | null): Promise<OpexFileDoc[]> {
+    if (!docs.length) return docs
+    const session = new Types.ObjectId(sessionId)
+    const [rows, owner] = await Promise.all([
+        OpexMessage.find({ sessionId: session }).sort({ seq: 1 }).select({ role: 1, campaignId: 1, journalRefs: 1 }).lean<OriginRow[]>(),
+        OpexSession.findById(session).select({ campaignId: 1, summaryCampaigns: 1, journalRefs: 1 }).lean(),
+    ])
+    const position = new Map(rows.map((row, index) => [String(row._id), index]))
+    const inCampaign = Boolean(campaignId || owner?.campaignId || owner?.summaryCampaigns?.length || owner?.journalRefs) || rows.some((row) => row.campaignId || row.journalRefs)
+    return docs.filter((doc) => {
+        if (doc.campaignId && doc.campaignId !== campaignId) return false
+        const index = position.get(String(doc.messageId))
+        if (index !== undefined && messageFromOtherCampaign(rows, index, campaignId)) return false
+        return doc.campaignId !== undefined || (index !== undefined && messageOriginKnown(rows, index)) || !inCampaign
+    })
+}
+
 /** Arquivo confirmado da sessão (metadados), para as ferramentas. */
-export async function loadSessionFile(sessionId: string, fileId: string): Promise<OpexFileDoc> {
+export async function loadSessionFile(sessionId: string, fileId: string, campaignId: string | null): Promise<OpexFileDoc> {
     assertFileId(fileId)
-    const doc = await OpexFile.findOne({ _id: fileId, sessionId: new Types.ObjectId(sessionId), ready: true }).lean<OpexFileDoc>()
+    const found = await OpexFile.findOne({ _id: fileId, sessionId: new Types.ObjectId(sessionId), ready: true }).lean<OpexFileDoc>()
+    const [doc] = found ? await visibleFiles(sessionId, [found], campaignId) : []
     if (!doc) throw new DomainError(404, `Arquivo ${fileId} não encontrado nesta sessão`, "OPEX_FILE_NOT_FOUND")
     return doc
 }
 
-export async function listSessionFiles(sessionId: string): Promise<(OpexFileDto & { messageId: string | null; pending: boolean; createdAt: string })[]> {
+export async function listSessionFiles(sessionId: string, campaignId: string | null): Promise<(OpexFileDto & { messageId: string | null; pending: boolean; createdAt: string })[]> {
     const docs = await OpexFile.find({ sessionId: new Types.ObjectId(sessionId), ready: true }).sort({ createdAt: 1 }).lean<OpexFileDoc[]>()
-    return docs.map((doc) => ({ ...toFileDto(refOf(doc)), messageId: doc.messageId?.toString() ?? null, pending: doc.pending, createdAt: new Date(doc.createdAt).toISOString() }))
+    return (await visibleFiles(sessionId, docs, campaignId)).map((doc) => ({ ...toFileDto(refOf(doc)), messageId: doc.messageId?.toString() ?? null, pending: doc.pending, createdAt: new Date(doc.createdAt).toISOString() }))
 }
-
 
 // ── Limpeza ────────────────────────────────────────────────────────────────
 

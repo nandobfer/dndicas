@@ -1,6 +1,6 @@
 "use client"
 
-import { memo, useState } from "react"
+import { Fragment, memo, useState } from "react"
 import { AnimatePresence, motion, useReducedMotion } from "framer-motion"
 import { AlarmClock, AlertTriangle, Bot, Brain, ChevronRight, CircleSlash, RotateCw, ShieldCheck } from "lucide-react"
 import { Button } from "@/components/ui/opex/button"
@@ -10,6 +10,7 @@ import { mentionsToMarkdown } from "../../mentions"
 import { cn } from "@/lib/utils"
 import type { OpexMessageDto, OpexPart } from "../../types"
 import { useOpexScope } from "../OpexScopeProvider"
+import { OpexImprovisation } from "./OpexImprovisation"
 import { OpexMessageFiles } from "./OpexMessageFiles"
 import { OpexToolCard } from "./OpexToolCard"
 
@@ -66,7 +67,12 @@ function AssistantMessageView({ parts, streaming, thinking, message, onDecide, d
                     const last = index === parts.length - 1
                     if (part.type === "text") return <StreamingText key={index} text={part.text} cursor={Boolean(streaming && last && !thinking)} />
                     if (part.type === "reasoning") return <Reasoning key={index} text={part.text} active={Boolean(streaming && last && thinking)} />
-                    return <OpexToolCard key={part.id} part={part} onDecide={onDecide} deciding={deciding} />
+                    return (
+                        <Fragment key={part.id}>
+                            <OpexToolCard part={part} onDecide={onDecide} deciding={deciding} />
+                            <OpexImprovisation part={part} parts={parts} />
+                        </Fragment>
+                    )
                 })}
                 </ChatJournalLinks>
                 <AnimatePresence>{streaming && (empty || (thinking && parts.at(-1)?.type !== "reasoning")) && <ThinkingIndicator key="thinking" />}</AnimatePresence>

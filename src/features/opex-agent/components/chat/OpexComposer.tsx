@@ -3,8 +3,12 @@
 import { forwardRef, useEffect, useImperativeHandle, useLayoutEffect, useRef, useState, type ClipboardEvent, type KeyboardEvent } from "react"
 import { AnimatePresence, motion } from "framer-motion"
 import { ArrowUp, Loader2, Paperclip, Square } from "lucide-react"
+import { draftIn, draftWaitsElsewhere, editDraft, restoreDraft, type OpexDraftText, type OpexTextOrigin } from "../../compose"
+import type { OpexFocusItem } from "../../focus"
 import type { OpexUploadItem } from "../../hooks/useOpexUploads"
 import { OpexAttachmentChips } from "./OpexAttachmentChips"
+import { OpexFocusChips } from "./OpexFocusChips"
+import { useOpexScope } from "../OpexScopeProvider"
 import { Button } from "@/components/ui/opex/button"
 import { ReplyTextarea } from "@/components/agent-reply/ReplyTextarea"
 import { REPLY_PRIORITY } from "@/components/agent-reply/ReplyTargetProvider"
@@ -13,8 +17,9 @@ import { OPEX_MESSAGE_MAX } from "../../constants"
 
 export interface OpexComposerHandle {
     focus: () => void
-    setText: (text: string) => void
-    getText: () => string
+    /** Devolve um texto ao campo sem apagar o que a pessoa já tinha escrito. Ele espera e só sai na campanha de origem (ou fora de campanha, sem origem). */
+    restore: (text: string, origin: OpexTextOrigin | null) => void
+    getDraft: () => OpexDraftText
 }
 
 /** Arquivos da próxima mensagem (fila de envio da sessão). */
@@ -26,7 +31,7 @@ export interface OpexComposerAttachments {
 }
 
 interface OpexComposerProps {
-    onSend: (text: string) => void
+    onSend: (text: string, focus: readonly OpexFocusItem[]) => void
     attachments: OpexComposerAttachments
     onStop: () => void
     /** O agente está respondendo: mostra Parar no lugar de Enviar. */
@@ -34,23 +39,34 @@ interface OpexComposerProps {
     sending: boolean
     stopping: boolean
     disabledReason?: string | null
-    /** Texto inicial (ex.: digitado na "Nova sessão" antes de anexar um arquivo). */
-    initialText?: string
+    /** O que já estava escrito (ex.: na "Nova sessão" antes de anexar um arquivo). */
+    initialDraft?: OpexDraftText
 }
 
 const MAX_HEIGHT = 180
 
 /** Campo do chat: Enter envia, Shift+Enter quebra linha; cresce até ~7 linhas. */
-export const OpexComposer = forwardRef<OpexComposerHandle, OpexComposerProps>(function OpexComposer({ onSend, attachments, onStop, running, sending, stopping, disabledReason, initialText }, ref) {
-    const [text, setText] = useState(initialText ?? "")
-    const textRef = useRef(text)
+export const OpexComposer = forwardRef<OpexComposerHandle, OpexComposerProps>(function OpexComposer({ onSend, attachments, onStop, running, sending, stopping, disabledReason, initialDraft }, ref) {
+    const { campaignId } = useOpexScope()
+    const [draft, setDraft] = useState<OpexDraftText>(initialDraft ?? {})
+    const { text, focus } = draftIn(draft, campaignId)
+    const draftRef = useRef(draft)
     useEffect(() => {
-        textRef.current = text
-    }, [text])
+        draftRef.current = draft
+    }, [draft])
+    const setText = (value: string) => setDraft((now) => editDraft(now, campaignId, value))
     const textareaRef = useRef<HTMLTextAreaElement>(null)
     const inputRef = useRef<HTMLInputElement>(null)
 
-    useImperativeHandle(ref, () => ({ focus: () => textareaRef.current?.focus(), setText: (value: string) => setText(value), getText: () => textRef.current }), [])
+    useImperativeHandle(
+        ref,
+        () => ({
+            focus: () => textareaRef.current?.focus(),
+            restore: (value, origin) => setDraft((now) => restoreDraft(now, value, origin)),
+            getDraft: () => draftRef.current,
+        }),
+        [],
+    )
 
     useEffect(() => {
         textareaRef.current?.focus({ preventScroll: true })
@@ -80,7 +96,7 @@ export const OpexComposer = forwardRef<OpexComposerHandle, OpexComposerProps>(fu
 
     const submit = () => {
         if (!canSend) return
-        onSend(text.trim())
+        onSend(text.trim(), focus)
         setText("")
     }
 
@@ -93,6 +109,12 @@ export const OpexComposer = forwardRef<OpexComposerHandle, OpexComposerProps>(fu
 
     return (
         <div className="border-t bg-background/60 px-3 pb-3 pt-2.5">
+            <OpexFocusChips />
+            {draftWaitsElsewhere(draft, campaignId) && (
+                <p role="status" className="mb-2 rounded-lg border border-warning/40 bg-warning/10 px-2.5 py-1.5 text-xs text-warning">
+                    {campaignId ? "Há um texto esperando fora desta campanha." : "Há um texto esperando em uma campanha."} Volte para onde o escreveu para enviar ou apagar.
+                </p>
+            )}
             <OpexAttachmentChips items={attachments.items} onRetry={attachments.onRetry} onRemove={attachments.onRemove} />
             <div className={cn("flex items-end gap-2 rounded-xl border bg-card px-3 py-2 shadow-sm transition-colors focus-within:border-primary/60", blocked && "opacity-70")}>
                 <input

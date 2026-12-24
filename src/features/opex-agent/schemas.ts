@@ -20,6 +20,7 @@ import {
 import { aiTextProviderIdWith } from "@nandobfer/integracoes/modules/integrations/ia/ai/schemas"
 import { getAiProvider } from "@/lib/ai/providers"
 import { DEFAULT_OPEX_TOOL_LOADING, OPEX_TOOL_LOADING_MODES } from "./dynamic-tools"
+import { opexFocusSchema } from "./focus"
 
 /**
  * Provedor do Agente Opex e do "Entender com IA" (DND-81): qualquer provedor de texto do registro (fixos e customizados),
@@ -149,6 +150,8 @@ export const sendOpexMessageSchema = z
         text: messageText.default(""),
         fileIds: z.array(objectId).max(OPEX_FILES_PER_MESSAGE_MAX, `Até ${OPEX_FILES_PER_MESSAGE_MAX} arquivos`).default([]),
         campaignId: campaignContext,
+        /** O que está aberto ou selecionado na tela da campanha (DND-144). */
+        focus: opexFocusSchema.default([]),
     })
     .refine((value) => value.text.length > 0 || value.fileIds.length > 0, { message: "Escreva uma mensagem ou anexe um arquivo", path: ["text"] })
 export type SendOpexMessageInput = z.infer<typeof sendOpexMessageSchema>
@@ -156,6 +159,7 @@ export type SendOpexMessageInput = z.infer<typeof sendOpexMessageSchema>
 export const createOpexSessionSchema = z.object({
     text: messageText.min(1, "Escreva uma mensagem").optional(),
     campaignId: campaignContext,
+    focus: opexFocusSchema.default([]),
 })
 
 export const updateOpexSessionSchema = z
@@ -167,6 +171,8 @@ export const updateOpexSessionSchema = z
 
 export const decideOpexActionSchema = z.object({
     decision: z.enum(["confirm", "cancel"]),
+    /** Campanha aberta na tela: a ação de campanha só confirma dentro da dela. */
+    campaignId: campaignContext,
 })
 
 /**
@@ -178,6 +184,7 @@ export const reserveOpexFileSchema = z.object({
     name: z.string().trim().min(1, "Informe o nome do arquivo").max(300, "Nome muito longo"),
     size: z.number({ error: "Informe o tamanho do arquivo" }).int().min(1, "O arquivo está vazio"),
     mediaType: z.string().trim().max(200).optional(),
+    campaignId: campaignContext,
 })
 export type ReserveOpexFileInput = z.infer<typeof reserveOpexFileSchema>
 

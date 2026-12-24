@@ -91,6 +91,8 @@ export const COPY_RULES = {
     campaign_members: "never",
     campaign_plays: "never",
     campaign_play_notes: "never",
+    // Improvisos da partida (DND-144): o que o mestre incorporou já está no plano, no Diário e no roteiro
+    campaign_improvisations: "never",
     campaign_rewards: "never",
     campaign_reward_moves: "never",
     campaign_combats: "never",

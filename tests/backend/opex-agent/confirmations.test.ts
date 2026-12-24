@@ -31,6 +31,7 @@ vi.mock("@/features/opex-agent/server/runner", () => ({ queueFollowUp: mocks.que
 vi.mock("@/features/opex-agent/server/scope", async (importOriginal) => ({
     ...(await importOriginal<typeof import("@/features/opex-agent/server/scope")>()),
     loadActor: mocks.loadActor,
+    reloadScopeActor: async (actor: { id: string; realUserId?: string }) => ({ ...(await mocks.loadActor(actor.id)), ...(actor.realUserId ? { realUserId: actor.realUserId } : {}) }),
 }))
 
 const adminTool = { name: "update_integration", group: "integrations", label: "Gravar integração", risk: "destructive", minRole: "admin", description: "", input: z.object({ id: z.string(), secrets: z.array(z.object({ key: z.string(), value: z.string() })).optional() }), execute: mocks.execute, redact: (input: { id: string; secrets?: { key: string; value: string }[] }) => ({ ...input, secrets: input.secrets?.map((secret) => ({ key: secret.key, value: "••••" })) }) }

@@ -51,9 +51,9 @@ function ToolLeafMeta({ meta, overrides, onChange }: ToolLeafMetaProps) {
                 {ROLE_LABELS[meta.minRole ?? "anonymous"]}
             </span>
             <span className="inline-flex items-center gap-1 rounded-full border px-1.5 py-0.5 text-[10px] text-muted-foreground">
-                <Switch id={id} checked={confirms} onCheckedChange={(value) => onChange(meta, value)} className="scale-75" aria-label={`${meta.label}: pede confirmação`} />
+                <Switch id={id} checked={confirms} disabled={meta.alwaysConfirm} onCheckedChange={(value) => onChange(meta, value)} className="scale-75" aria-label={`${meta.label}: pede confirmação`} />
                 <label htmlFor={id} className="cursor-pointer">
-                    Pede confirmação
+                    {meta.alwaysConfirm ? "Sempre pede confirmação" : "Pede confirmação"}
                 </label>
                 {custom && <span className="font-semibold text-primary">· personalizado</span>}
             </span>

@@ -24,6 +24,7 @@
 - [Rede de relacionamentos](modules/campaign-network.md): vínculos entre os registros do diário, com natureza, contexto, história por sessão e o que cada jogador recebe (DND-139).
 - [Montagem do atlas pela IA](modules/campaign-atlas-assembly.md): lugares, hierarquia, mapas dos materiais, pontos e itinerário a partir do que já foi aprovado, sem desfazer o que o mestre decidiu (DND-155).
 - [Escudo do Mestre](modules/campaign-shield.md): janela privada da mesa para conduzir a sessão preparada, partida, marcas, registro rápido, reconexão e vínculo com a gravação (DND-131).
+- [Improviso durante a partida](modules/campaign-improvisation.md): loja, NPC, rumor, encontro e ajuste de cena pedidos ao Agente Opex, rascunho privado, incorporação com confirmação e foco da tela (DND-144).
 
 - [Sessões gravadas](modules/campaign-recordings.md): captura por microfone, histórico, permissões, reprodução, retenção e transcrição por participante (DND-101).
 
