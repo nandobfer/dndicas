@@ -146,6 +146,10 @@ export function useCampaignRealtime(userId: string | null | undefined, id?: stri
             void client.invalidateQueries({ queryKey: campaignAtlasKey(userId, campaignId) })
         }
         atlasEvents.forEach((event) => channel.bind(event, atlas))
+        // A rede mostra as relações do diário na ordem das sessões que o leitor conhece.
+        const networkEvents = [CAMPAIGN_EVENTS.journal, CAMPAIGN_EVENTS.play, CAMPAIGN_EVENTS.recording, CAMPAIGN_EVENTS.recordingHistory]
+        const network = invalidate("network")
+        networkEvents.forEach((event) => channel.bind(event, network))
         // As divergências são refeitas de tudo o que conta a história e do que ainda vem.
         const divergenceEvents = [CAMPAIGN_EVENTS.divergences, CAMPAIGN_EVENTS.plan, CAMPAIGN_EVENTS.journal, CAMPAIGN_EVENTS.analysis, CAMPAIGN_EVENTS.play, CAMPAIGN_EVENTS.sessionPrep]
         const divergences = ({ campaignId }: { campaignId: string }) => {
@@ -190,6 +194,7 @@ export function useCampaignRealtime(userId: string | null | undefined, id?: stri
             void client.resetQueries({queryKey:['campaigns',userId,campaignId,'recordings','history']})
             // Os links de evidência da análise dependem do compartilhamento da gravação.
             void client.resetQueries({queryKey:['campaigns',userId,campaignId,'analysis']})
+            void client.resetQueries({queryKey:['campaigns',userId,campaignId,'network']})
         }
         channel.bind(CAMPAIGN_EVENTS.recording, currentRecording)
         channel.bind(CAMPAIGN_EVENTS.recordingHistory, historyRecording)
@@ -222,6 +227,7 @@ export function useCampaignRealtime(userId: string | null | undefined, id?: stri
             encounterEvents.forEach((event) => channel.unbind(event, encounters))
             playEvents.forEach((event) => channel.unbind(event, plays))
             atlasEvents.forEach((event) => channel.unbind(event, atlas))
+            networkEvents.forEach((event) => channel.unbind(event, network))
             divergenceEvents.forEach((event) => channel.unbind(event, divergences))
             reconcileEvents.forEach((event) => channel.unbind(event, reconcile))
             readyEvents.forEach((event) => channel.unbind(event, ready))

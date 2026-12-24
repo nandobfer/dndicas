@@ -2,6 +2,7 @@ import type { PlayWhen } from "../play/when"
 import type { JournalSource } from "../models/journal"
 import type { JournalSearchGroup } from "@/features/campaign-shared/journal/SearchResults"
 import type { JournalAlias } from "./aliases"
+import type { JournalRelation, RelationType } from "./relations"
 import type { JournalDetailField, JournalDetails } from "./details"
 import type { JournalCatalogKind, JournalEntryKind, JournalEntryStatus, JournalVisibilityMode } from "./constants"
 
@@ -46,6 +47,14 @@ export interface JournalRelationDto {
     kind: JournalEntryKind
     title: string
     label: string
+    /** Os demais só vão quando fogem do padrão (DND-139). */
+    id?: string
+    type?: RelationType
+    mutual?: true
+    doubtful?: true
+    ended?: true
+    /** Só para o mestre: os jogadores não recebem esta relação. */
+    hidden?: true
 }
 
 export interface JournalAttachmentDto {
@@ -120,7 +129,7 @@ export interface JournalEntryDraftDto {
     body: string
     tags: string[]
     aliases: JournalAlias[]
-    relations: { entryId: string; label: string }[]
+    relations: JournalRelation[]
     attachments: string[]
     subject: { kind: "character" | "npc"; id: string } | null
     /** Origem no catálogo (só o mestre); `name` é nulo quando o item saiu do catálogo. */

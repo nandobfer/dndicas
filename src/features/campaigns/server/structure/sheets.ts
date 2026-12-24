@@ -3,6 +3,7 @@ import { mergeAliases, nameKey } from "../../journal/aliases"
 import { JOURNAL_LIMITS as J, type JournalEntryKind } from "../../journal/constants"
 import { detailsOf, emptyDetails, JOURNAL_DETAIL_LIMITS as D, type JournalDetails } from "../../journal/details"
 import { entryLink } from "../../journal/links"
+import { relationOf } from "../../journal/relations"
 import { sourceOf } from "../../journal/sources"
 import { journalEntryInputSchema, type JournalEntryInput } from "../../journal/schema"
 import type { JournalEntryDoc } from "../../models/journal"
@@ -39,7 +40,7 @@ export const inputOf = (doc: JournalEntryDoc): JournalEntryInput => {
         body: draft.body,
         tags: [...draft.tags],
         aliases: (draft.aliases ?? []).map(({ name, secret }) => ({ name, secret })),
-        relations: draft.relations.map((row) => ({ entryId: row.entryId, label: row.label ?? "" })),
+        relations: draft.relations.map(relationOf),
         attachments: [...draft.attachments],
         subject: draft.subject ? subjectRef(draft.subject) : null,
         catalog: draft.catalog ? { kind: draft.catalog.kind, id: draft.catalog.id } : null,

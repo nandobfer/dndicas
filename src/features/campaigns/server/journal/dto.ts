@@ -12,8 +12,9 @@ import { bodyImages, withoutHiddenBlocks } from "../../journal/blocks"
 import type { JournalEntryKind } from "../../journal/constants"
 import { detailEntries, detailsOf, detailTexts, type JournalDetails } from "../../journal/details"
 import { entryLink, noteLink } from "../../journal/links"
+import { relationOf } from "../../journal/relations"
 import { sourceOf } from "../../journal/sources"
-import type { JournalAttachmentDto, JournalDetailsDto, JournalEntryDraftDto, JournalEntryDto, JournalMentionDto, JournalParticipantDto, JournalSourceDto } from "../../journal/types"
+import type { JournalAttachmentDto, JournalDetailsDto, JournalEntryDraftDto, JournalEntryDto, JournalMentionDto, JournalParticipantDto, JournalRelationDto, JournalSourceDto } from "../../journal/types"
 import { catalogImages, catalogNames } from "./catalog"
 import { journalLinkTargets, rewriteJournalLinks, withoutJournalLinks } from "./markdown"
 import { subjectKey, subjectRef } from "./subjects"
@@ -55,7 +56,12 @@ export interface VisibleRefs {
 
 /** Apelidos secretos das entradas citadas num texto, por entrada (só para retirá-los do que o jogador recebe). */
 export async function targetSecrets(campaignId: string, text: string | string[], session: ClientSession | null = null): Promise<Map<string, string[]>> {
-    const ids = [...new Set([text].flat().flatMap((body) => linkTargets(body).entries))]
+    return aliasSecrets(campaignId, [text].flat().flatMap((body) => linkTargets(body).entries), session)
+}
+
+/** Apelidos secretos de hoje das entradas pedidas; as que não têm nenhum ficam de fora. */
+export async function aliasSecrets(campaignId: string, entryIds: string[], session: ClientSession | null = null): Promise<Map<string, string[]>> {
+    const ids = [...new Set(entryIds)]
     if (!ids.length) return new Map()
     const rows = await JournalEntries.find({ campaignId, _id: { $in: ids }, "draft.aliases.secret": true }).select({ "draft.aliases": 1 }).session(session).lean()
     return new Map(rows.map((row) => [String(row._id), (row.draft.aliases ?? []).flatMap((alias) => (alias.secret ? [alias.name] : []))]))
@@ -238,9 +244,11 @@ export async function entryDtos(viewer: JournalViewer, docs: JournalEntryDoc[], 
             body: rewriteLinks(body, refs, secrets),
             tags: [...content.tags],
             aliases: (content.aliases ?? []).flatMap((alias) => (alias.secret ? [] : [alias.name])),
-            relations: content.relations.flatMap((relation) => {
-                const target = refs.entries.get(relation.entryId)
-                return target && relation.entryId !== id ? [{ entryId: relation.entryId, kind: target.kind, title: target.title, label: relation.label }] : []
+            relations: content.relations.flatMap((row): JournalRelationDto[] => {
+                const target = refs.entries.get(row.entryId)
+                if (!target || row.entryId === id || (row.hidden && !viewer.owner)) return []
+                const { entryId, label, id: relationId, type, mutual, doubtful, hidden, until } = relationOf(row)
+                return [{ entryId, kind: target.kind, title: target.title, label, ...(relationId ? { id: relationId } : {}), ...(type ? { type } : {}), ...(mutual ? { mutual } : {}), ...(doubtful ? { doubtful } : {}), ...(until ? { ended: true as const } : {}), ...(hidden ? { hidden } : {}) }]
             }),
             attachments: content.attachments.flatMap(file),
             mentions: [...new Set([...links[index]!.entries, ...content.relations.map((relation) => relation.entryId)])].flatMap((target) => badges.get(target) ?? []),
@@ -292,7 +300,7 @@ export async function entryDraftDto(viewer: JournalViewer, doc: JournalEntryDoc)
         body: d.body,
         tags: [...d.tags],
         aliases: (d.aliases ?? []).map((alias) => ({ name: alias.name, secret: alias.secret })),
-        relations: d.relations.map((relation) => ({ entryId: relation.entryId, label: relation.label ?? "" })),
+        relations: d.relations.map(relationOf),
         attachments: [...d.attachments],
         subject: d.subject ? subjectRef(d.subject) : null,
         catalog: d.catalog ? { kind: d.catalog.kind, id: d.catalog.id, name: names.get(`${d.catalog.kind}:${d.catalog.id}`)?.name ?? null } : null,

@@ -1,7 +1,7 @@
 "use client"
 
 import { lazy, Suspense, useState } from "react"
-import { CalendarClock, Image as ImageIcon, MapPinned, NotebookPen, BookOpen, ScrollText } from "lucide-react"
+import { CalendarClock, Image as ImageIcon, MapPinned, NotebookPen, BookOpen, ScrollText, Waypoints } from "lucide-react"
 import { GlassSelector } from "@/components/ui/glass-selector"
 import type { IntegrationTabDef } from "@/features/integrations/components/tabs/IntegrationTabs"
 import { JournalLayout } from "@/features/campaign-shared/journal/JournalLayout"
@@ -9,6 +9,7 @@ import { announceJournalHash } from "@/features/campaign-shared/journal/use-jour
 import { JOURNAL_ENTRY_KIND_LABELS, JOURNAL_NOTE_KINDS, type CampaignJournalTab, type JournalEntryKind, type JournalEntryStatus } from "../../journal/constants"
 import type { JournalSummaryDto } from "../../journal/types"
 import { AtlasSkeleton } from "../atlas/AtlasSkeleton"
+import { NetworkSkeleton } from "../network/NetworkSkeleton"
 import { useCampaignJournalNavigation } from "./journal-navigation"
 import { JournalEntryList, KIND_ICONS, StatusFilter } from "./JournalEntryList"
 import type { JournalEntryEditorStart } from "./JournalEntryEditor"
@@ -20,6 +21,8 @@ import { JournalStateAside } from "./JournalStateAside"
 import { JournalGallery, JournalTimeline } from "./JournalTimeline"
 
 const JournalAtlas = lazy(() => import("../atlas/JournalAtlas").then((module) => ({ default: module.JournalAtlas })))
+
+const JournalNetwork = lazy(() => import("../network/JournalNetwork").then((module) => ({ default: module.JournalNetwork })))
 
 /** Abas de um único tipo de entrada. */
 const KIND_TABS: Partial<Record<CampaignJournalTab, JournalEntryKind>> = {
@@ -55,6 +58,7 @@ export function JournalView({ summary, color, start }: { summary: JournalSummary
         { id: "missoes", label: "Missões", icon: KIND_ICONS.quest, badge: counts.quest },
         { id: "itens", label: "Itens", icon: KIND_ICONS.item, badge: counts.item },
         { id: "atlas", label: "Atlas", icon: MapPinned },
+        { id: "rede", label: "Rede", icon: Waypoints },
         { id: "anotacoes", label: "Anotações", icon: BookOpen, badge: JOURNAL_NOTE_KINDS.reduce((sum, value) => sum + counts[value], 0) },
         { id: "notas", label: summary.canEdit ? "Notas" : "Minhas notas", icon: NotebookPen, badge: counts.notes },
     ]
@@ -97,6 +101,11 @@ export function JournalView({ summary, color, start }: { summary: JournalSummary
                     {tab === "atlas" && (
                         <Suspense fallback={<AtlasSkeleton />}>
                             <JournalAtlas campaignId={campaignId} />
+                        </Suspense>
+                    )}
+                    {tab === "rede" && (
+                        <Suspense fallback={<NetworkSkeleton />}>
+                            <JournalNetwork campaignId={campaignId} members={summary.members ?? []} />
                         </Suspense>
                     )}
                     {tab === "sessoes" && <JournalSessions campaignId={campaignId} editable={summary.status === "active"} />}

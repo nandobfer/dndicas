@@ -1,6 +1,7 @@
 import type { PlayWhen } from "../play/when"
 import type { CampaignRatio } from "@/lib/ai/providers"
 import type { JournalEntryKind, JournalEntryStatus, JournalVisibilityMode } from "../journal/constants"
+import type { RelationType } from "../journal/relations"
 import type { SingleField } from "./contribution"
 import type { PlanReviewContent } from "./plan-review"
 import type { WikiContent, WikiDetails } from "./wiki"
@@ -51,7 +52,7 @@ export type BatchResult = { applied: string[]; left: { id: string; reason: strin
 /** Proposta diante do diário de agora: `current` é a entrada como está, e `options`, os registros possíveis. */
 export type WikiProposal = Omit<WikiContent, "relations" | "options" | "base"> & {
     /** `known`: já existe uma entrada com esse nome para receber a relação. */
-    relations: { name: string; label: string; known: boolean }[]
+    relations: { name: string; label: string; type?: RelationType | null; known: boolean }[]
     options: { id: string; title: string; kind: JournalEntryKind; entry: boolean }[]
     current: { entryId: string; revision: number; kind: JournalEntryKind; title: string; body: string; status: JournalEntryStatus | null; details: WikiDetails | null; pending: boolean; visibility: JournalVisibilityMode } | null
     /** `intact`: o trecho aprovado continua no diário como entrou, uma vez só. `unknown`: não dá para saber se ele veio da aprovação. `next`: o texto da entrada depois da correção. */

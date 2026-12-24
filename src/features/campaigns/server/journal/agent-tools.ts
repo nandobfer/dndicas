@@ -9,6 +9,7 @@ import { lines, sessions, transcripts } from "../../models/recordings"
 import { normalizeSearch } from "../../recordings/transcript-types"
 import { CAMPAIGNS_JOURNAL_AGENT_PERMISSION, JOURNAL_ENTRY_KINDS, JOURNAL_ENTRY_KIND_LABELS, JOURNAL_LIMITS, JOURNAL_STATUS_LABELS, JOURNAL_VISIBILITY_LABELS } from "../../journal/constants"
 import { entryLink, noteLink } from "../../journal/links"
+import { RELATION_TYPE_LABELS } from "../../journal/relations"
 import type { JournalEntryDto, JournalStateDto } from "../../journal/types"
 import type { JournalEntryDoc } from "../../models/journal"
 import { publishedSessions, type PublishedSession } from "../analysis/queries"
@@ -103,7 +104,7 @@ const getTool = defineTool({
             ...entrySummary(entry),
             texto: entry.body,
             tags: entry.tags,
-            relacoes: entry.relations.map((relation) => ({ titulo: relation.title, tipo: JOURNAL_ENTRY_KIND_LABELS[relation.kind], rotulo: relation.label, link: entryLink(relation.kind, relation.entryId) })),
+            relacoes: entry.relations.map((relation) => ({ titulo: relation.title, tipo: JOURNAL_ENTRY_KIND_LABELS[relation.kind], rotulo: relation.label, ...(relation.type ? { natureza: RELATION_TYPE_LABELS[relation.type] } : {}), ...(relation.doubtful ? { confirmada: false } : {}), ...(relation.ended ? { encerrada: true } : {}), link: entryLink(relation.kind, relation.entryId) })),
             vinculo: entry.subject ? { tipo: entry.subject.kind === "npc" ? "NPC" : "Personagem", nome: entry.subject.name } : null,
             fontes: recorded.map((source) => ({ sessaoGravada: source.recordingId, link: source.link })),
             cronologia: entry.timeline,

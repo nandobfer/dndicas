@@ -4,6 +4,8 @@ import type { Contribution } from "../analysis/contribution"
 import type { EvidenceOrigin } from "../analysis/origins"
 import type { SceneMark } from "../play/constants"
 import type { JournalVisibilityMode } from "../journal/constants"
+import type { RelationType } from "../journal/relations"
+import type { JournalSource } from "./journal"
 import type { CampaignRatio } from "@/lib/ai/providers"
 
 /**
@@ -82,7 +84,7 @@ export type Applied = {
     revision?: number
 }
 /** Nome citado que ainda não tem entrada: a ligação é completada quando a proposta dele for aprovada. */
-export type Waiting = { field: "relation" | "holder" | "location"; name: string; label: string }
+export type Waiting = { field: "relation" | "holder" | "location"; name: string; label: string; type?: RelationType; since?: JournalSource }
 export type ItemVisibility = { mode: JournalVisibilityMode; memberIds: string[] }
 export type ItemDoc = {
     _id: string

@@ -1,6 +1,7 @@
 import { z } from "zod"
 import { mergeAliases, nameKey, type JournalAlias } from "../journal/aliases"
 import { JOURNAL_LIMITS as L, JOURNAL_PROPOSAL_KINDS, statusesOf, type JournalEntryKind, type JournalEntryStatus } from "../journal/constants"
+import { RELATION_TYPES, type RelationType } from "../journal/relations"
 import { detailFieldsOf, JOURNAL_DETAIL_LIMITS as D } from "../journal/details"
 
 /** Proposta de mudança no diário (DND-103): o que a máquina sugere e o que o mestre pode corrigir. Módulo puro. */
@@ -40,7 +41,7 @@ export type WikiContent = {
     status: JournalEntryStatus | null
     aliases: JournalAlias[]
     /** Pelo nome: a entrada citada pode nascer desta mesma revisão. */
-    relations: { name: string; label: string }[]
+    relations: { name: string; label: string; type?: RelationType | null }[]
     /** Sem ordem, entra no fim da cronologia. */
     timeline: { order: number | null; label: string } | null
     /** Ausente nas propostas de antes da DND-132 e quando nada mudou. */
@@ -67,7 +68,7 @@ export const wikiEditSchema = z
         text: line(L.body),
         status: z.string().nullable(),
         aliases: z.array(z.strictObject({ name: line(L.alias).min(2, "Use ao menos 2 caracteres no apelido."), secret: z.boolean() })).max(L.aliases),
-        relations: z.array(z.strictObject({ name: line(L.title).min(1), label: line(L.relationLabel) })).max(L.relations),
+        relations: z.array(z.strictObject({ name: line(L.title).min(1), label: line(L.relationLabel), type: z.enum(RELATION_TYPES).nullish() })).max(L.relations),
         timeline: z.strictObject({ order: z.int().min(-1_000_000).max(1_000_000).nullable(), label: line(L.timelineLabel) }).nullable(),
         details: z
             .strictObject({
@@ -107,7 +108,7 @@ export function mergeProposals(a: WikiContent, b: WikiContent): WikiContent {
         text: nameKey(a.text).includes(nameKey(b.text)) ? a.text : appendText(a.text, b.text),
         status: b.status ?? a.status,
         aliases: mergeAliases(a.aliases, b.aliases, a.title),
-        relations: relations.filter((relation, i) => relations.findIndex((other) => nameKey(other.name) === nameKey(relation.name)) === i),
+        relations: relations.filter((relation, i) => relations.findIndex((other) => nameKey(other.name) === nameKey(relation.name) && (!other.type || !relation.type || other.type === relation.type)) === i),
         timeline: a.timeline ?? b.timeline,
         options: [...new Set([...a.options, ...b.options])],
         conflict: a.conflict || b.conflict,

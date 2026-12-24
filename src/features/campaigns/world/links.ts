@@ -1,5 +1,6 @@
 import { JOURNAL_VISIBILITY_MODES, statusesOf, type JournalEntryStatus, type JournalVisibilityMode } from "../journal/constants"
 import { formatPlace, isMaterialId, parsePlace } from "../materials/references"
+import { NETWORK_START, parseNetwork, writeNetwork, type NetworkSpot } from "../network/links"
 import { campaignRoutes } from "../routes"
 import { isWorldKind, PREPARATION_AREAS, PREPARATION_DEFAULT_AREA, type PreparationArea, type WorldKind } from "./constants"
 
@@ -48,6 +49,10 @@ export interface PreparationLocation {
     /** Atlas: o lugar cujo mapa está aberto e o registro com o cartão aberto (DND-140). */
     atlas: string | null
     spot: string | null
+    /** Rede: centro, vínculo, sessão, filtros e modo (DND-139). */
+    network: NetworkSpot
+    /** A linha do tempo foi aberta a partir da rede: o botão de voltar leva a ela. */
+    fromNetwork: boolean
     /** O material foi aberto a partir da proposta ou do roteiro: o botão de voltar leva a ele. */
     fromProposal: boolean
     /** O mesmo, a partir do histórico. */
@@ -66,9 +71,9 @@ export type ChapterTab = (typeof CHAPTER_TABS)[number]
 export const TIMELINE_VIEWS = ["mapa", "linha", "lista"] as const
 export type TimelineViewMode = (typeof TIMELINE_VIEWS)[number]
 
-export const PREPARATION_START: PreparationLocation = { area: PREPARATION_DEFAULT_AREA, kind: null, status: null, audience: null, q: "", record: null, item: null, entity: null, view: null, compare: false, divergence: null, adjust: null, material: null, version: null, place: null, term: "", section: null, proposal: null, history: null, prep: null, tab: null, script: null, cast: false, castScenes: false, ready: false, encounter: null, atlas: null, spot: null, fromProposal: false, fromHistory: false }
+export const PREPARATION_START: PreparationLocation = { area: PREPARATION_DEFAULT_AREA, kind: null, status: null, audience: null, q: "", record: null, item: null, entity: null, view: null, compare: false, divergence: null, adjust: null, material: null, version: null, place: null, term: "", section: null, proposal: null, history: null, prep: null, tab: null, script: null, cast: false, castScenes: false, ready: false, encounter: null, atlas: null, spot: null, network: NETWORK_START, fromNetwork: false, fromProposal: false, fromHistory: false }
 
-/** Lê `?area=&tipo=&situacao=&quem=&busca=&registro=&item=&entidade=&visao=&comparar=&desvio=&ajustes=&material=&versao=&local=&termo=&aba=&proposta=&preparo=&roteiro=&elenco=&conferencia=&encontro=&lugar=&ponto=&volta=`; valores desconhecidos são ignorados. */
+/** Lê `?area=&tipo=&situacao=&quem=&busca=&registro=&item=&entidade=&visao=&comparar=&desvio=&ajustes=&material=&versao=&local=&termo=&aba=&proposta=&preparo=&roteiro=&elenco=&conferencia=&encontro=&lugar=&ponto=&volta=` e a posição da rede (`parseNetwork`); valores desconhecidos são ignorados. */
 export function parsePreparation(params: URLSearchParams): PreparationLocation {
     const area = params.get("area")
     const kind = params.get("tipo")
@@ -126,6 +131,8 @@ export function parsePreparation(params: URLSearchParams): PreparationLocation {
         encounter: written && encounter && /^[0-9a-f-]{36}$/.test(encounter) ? encounter : null,
         atlas: id("lugar"),
         spot: id("ponto"),
+        network: parseNetwork(params),
+        fromNetwork: at === "linha-do-tempo" && params.get("volta") === "rede",
         fromProposal: !!opened && params.get("volta") === "proposta",
         fromHistory: !!opened && params.get("volta") === "historico",
     }
@@ -162,7 +169,9 @@ export function preparationQuery(location: PreparationLocation): string {
     if (location.script && location.encounter) params.set("encontro", location.encounter)
     if (location.atlas) params.set("lugar", location.atlas)
     if (location.spot) params.set("ponto", location.spot)
-    if (location.fromProposal && location.material) params.set("volta", "proposta")
+    writeNetwork(params, location.network)
+    if (location.fromNetwork && location.area === "linha-do-tempo") params.set("volta", "rede")
+    else if (location.fromProposal && location.material) params.set("volta", "proposta")
     else if (location.fromHistory && location.material) params.set("volta", "historico")
     return params.toString()
 }

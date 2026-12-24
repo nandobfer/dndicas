@@ -1,7 +1,7 @@
 "use client"
 import { useId, useLayoutEffect, useRef, useState, lazy, Suspense } from "react"
 import { MotionConfig } from "framer-motion"
-import { ClipboardList, Compass, FileStack, Globe2, History as Past, Layers, MapPinned, Route, Users, Shield, Sparkles, Map as MapIcon } from "lucide-react"
+import { ClipboardList, Compass, FileStack, Globe2, History as Past, Layers, MapPinned, Route, Users, Shield, Sparkles, Waypoints, Map as MapIcon } from "lucide-react"
 import { CampaignMaps } from "../maps/CampaignMaps"
 import { IntegrationTabs } from "@/features/integrations/components/tabs/IntegrationTabs"
 import type { Campaign } from "../../types"
@@ -21,6 +21,7 @@ import { MaterialsSkeleton } from "./materials/MaterialsSkeletons"
 import { StructureSkeleton } from "./structure/StructureSkeletons"
 import { HistorySkeleton } from "./history/HistorySkeletons"
 import { AtlasSkeleton } from "../atlas/AtlasSkeleton"
+import { NetworkSkeleton } from "../network/NetworkSkeleton"
 import { SessionsSkeleton } from "./sessions/SessionsSkeleton"
 
 const Scenes = lazy(() => import("../scenes/CampaignScenes").then((m) => ({ default: m.CampaignScenes })))
@@ -37,12 +38,15 @@ const Sessions = lazy(() => import("./sessions/SessionsView").then((m) => ({ def
 
 const Atlas = lazy(() => import("../atlas/AtlasPreparation").then((m) => ({ default: m.AtlasPreparation })))
 
+const Network = lazy(() => import("../network/NetworkPreparation").then((m) => ({ default: m.NetworkPreparation })))
+
 const AREA_TABS: Record<PreparationArea, PreparationTab> = {
     "visao-geral": "overview",
     "linha-do-tempo": "timeline",
     sessoes: "sessions",
     mundo: "world",
     atlas: "atlas",
+    rede: "network",
     materiais: "materials",
     estruturar: "structure",
     historico: "history",
@@ -59,7 +63,7 @@ const TAB_AREAS = Object.fromEntries(Object.entries(AREA_TABS).map(([area, tab])
  * filtros, página, prévia e janelas abertas. O `IntegrationTabs` é só a barra: o painel dele recria o conteúdo a cada
  * troca, por isso fica vazio e oculto, e o conteúdo mora nos `PreparationPanel`.
  *
- * Com `navigation` (página e janela da mesa, só para o mestre) ela vira a central: ganha "Visão geral", "Linha do tempo", "Sessões", "Mundo", "Atlas", "Materiais", "Estruturar" e "Histórico", e a posição
+ * Com `navigation` (página e janela da mesa, só para o mestre) ela vira a central: ganha "Visão geral", "Linha do tempo", "Sessões", "Mundo", "Atlas", "Rede", "Materiais", "Estruturar" e "Histórico", e a posição
  * vem de fora. Sem ela (lobby e combate), continua com as abas de sempre e estado próprio.
  */
 export function CampaignPreparation({
@@ -82,7 +86,7 @@ export function CampaignPreparation({
     const tab = central ? AREA_TABS[central.location.area] : local
     const [visited, setVisited] = useState<ReadonlySet<PreparationTab>>(() => new Set([tab]))
     if (!visited.has(tab)) setVisited(new Set(visited).add(tab))
-    const show = (next: PreparationTab) => (central ? central.go({ area: TAB_AREAS[next] }) : setLocal(next))
+    const show = (next: PreparationTab) => (central ? central.go({ area: TAB_AREAS[next], fromNetwork: false }) : setLocal(next))
     const mounted = (id: PreparationTab) => visited.has(id)
     const root = useRef<HTMLElement>(null)
     // IDs únicos por instância: a mesa pode montar duas Preparações ao mesmo tempo (Cenas e combate, uma delas minimizada).
@@ -113,6 +117,7 @@ export function CampaignPreparation({
                                       { id: "sessions" as const, label: "Sessões", icon: ClipboardList },
                                       { id: "world" as const, label: "Mundo", icon: Globe2 },
                                       { id: "atlas" as const, label: "Atlas", icon: MapPinned },
+                                      { id: "network" as const, label: "Rede", icon: Waypoints },
                                       { id: "materials" as const, label: "Materiais", icon: FileStack },
                                       { id: "structure" as const, label: "Estruturar", icon: Sparkles },
                                       { id: "history" as const, label: "Histórico", icon: Past },
@@ -163,6 +168,15 @@ export function CampaignPreparation({
                         <div className="pt-4">
                             <Suspense fallback={<AtlasSkeleton />}>
                                 <Atlas campaign={campaign} navigation={central} active={tab === "atlas"} />
+                            </Suspense>
+                        </div>
+                    </PreparationPanel>
+                )}
+                {central && mounted("network") && (
+                    <PreparationPanel scope={scope} id="network" active={tab === "network"}>
+                        <div className="pt-4">
+                            <Suspense fallback={<NetworkSkeleton />}>
+                                <Network campaign={campaign} navigation={central} active={tab === "network"} />
                             </Suspense>
                         </div>
                     </PreparationPanel>

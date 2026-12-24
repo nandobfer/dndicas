@@ -6,6 +6,7 @@ import { Background, BackgroundVariant, ReactFlow, ReactFlowProvider, useReactFl
 import { randomId } from "@/lib/random-id"
 import { cn } from "@/lib/utils"
 import { PLAN_ZOOM } from "../../../plan/camera"
+import { useReused } from "../../../hooks/useReused"
 import { connectCommands } from "../../../plan/commands"
 import { dropMark, planDrop, type PlanDrop } from "../../../plan/layout"
 import { describeItem, kindsAt, neighborOf, visibleLines, type PlanDirection } from "../../../plan/view"
@@ -20,25 +21,6 @@ const FLOW_THEME = { background: "transparent", "--xy-background-pattern-dots-co
 const DIRECTIONS: Partial<Record<string, PlanDirection>> = { ArrowLeft: "left", ArrowRight: "right", ArrowUp: "up", ArrowDown: "down" }
 /** Antes disto o gesto ainda é um clique. */
 const DRAG_THRESHOLD = 4
-
-type Reused<T> = ReadonlyMap<string, { key: string; item: T }>
-function reuse<T extends { id: string }>(items: readonly T[], before?: Reused<T>): Reused<T> {
-    return new Map(
-        items.map((item) => {
-            const key = JSON.stringify(item)
-            const known = before?.get(item.id)
-            return [item.id, known?.key === key ? known : { key, item }]
-        }),
-    )
-}
-/** Guarda o objeto anterior de cada item igual: o React Flow só mexe no que mudou, sem piscar. */
-function useReused<T extends { id: string }>(items: T[]): T[] {
-    const [state, setState] = useState(() => ({ items, reused: reuse(items) }))
-    const now = state.items === items ? state : { items, reused: reuse(items, state.reused) }
-    if (now !== state) setState(now)
-    const { reused } = now
-    return useMemo(() => [...reused.values()].map(({ item }) => item), [reused])
-}
 
 interface Drag {
     id: string

@@ -1,12 +1,11 @@
 "use client"
-import Link from "next/link"
 import { useSearchParams } from "next/navigation"
+import { SessionBackLink } from "../network/NetworkBackLink"
 import { useContext, useState } from "react"
 import { GlassCard } from "@/components/ui/glass-card"
 import { Button } from "@/components/ui/opex/button"
 import { CampaignQuery } from "../call/CampaignCallProvider"
 import type { Campaign } from "../../types"
-import { campaignRoutes } from "../../routes"
 import { clock, labels, media, type Detail } from "../../recordings/types"
 import { useRecordings, useCommand } from "../../hooks/useRecordings"
 import { WindowBox } from "./History"
@@ -43,11 +42,7 @@ function Session({ c, rid }: { c: Campaign; rid: string }) {
         [confirm, set] = useState(false),
         [request, ask] = useState<PlayRequest | undefined>(() => (Number.isFinite(initialAt) && initialAt > 0 ? { at: initialAt, nonce: 0 } : undefined)),
         [time, tick] = useState(0)
-    const back = (
-        <Link className="text-primary" href={campaignRoutes.detail(c.id)}>
-            ← Voltar à campanha
-        </Link>
-    )
+    const back = <SessionBackLink campaignId={c.id} />
     if (!r || q.isError)
         return (
             <>

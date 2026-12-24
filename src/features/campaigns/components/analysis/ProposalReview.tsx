@@ -18,6 +18,7 @@ import { nextBody, WIKI_GROUPS, wikiDetailsOf, wikiGroupOf, wikiGroups, type Wik
 import { analysisImageUrl } from "../../hooks/useSessionAnalysis"
 import { JOURNAL_ENTRY_KIND_LABELS, JOURNAL_LIMITS, JOURNAL_STATUS_LABELS, JOURNAL_VISIBILITY_LABELS, statusesOf, type JournalEntryKind, type JournalEntryStatus } from "../../journal/constants"
 import { detailFieldsOf, JOURNAL_DETAIL_LABELS, JOURNAL_DETAIL_LIMITS } from "../../journal/details"
+import { isRelationType, RELATION_TYPE_LABELS, RELATION_TYPES, relationText, UNTYPED_RELATION } from "../../journal/relations"
 import type { Campaign } from "../../types"
 import { CheckboxField } from "../CheckboxField"
 import type { Review } from "./ReviewItem"
@@ -25,6 +26,7 @@ import type { Review } from "./ReviewItem"
 const statusName = (status: JournalEntryStatus | null) => (status ? JOURNAL_STATUS_LABELS[status] : "sem situação")
 
 const FIELD_LABELS: Record<SingleField, string> = { status: "situação", holder: JOURNAL_DETAIL_LABELS.holder.toLowerCase(), location: JOURNAL_DETAIL_LABELS.location.toLowerCase(), bond: JOURNAL_DETAIL_LABELS.bond.toLowerCase() }
+const NO_NATURE = "nenhuma"
 const NO_DETAILS: WikiDetails = { holder: null, location: null, bond: "", steps: [] }
 
 /** Posse, local, vínculo e etapas que a sessão mudou. */
@@ -83,7 +85,7 @@ export function ProposalCompare({ proposal: p, status }: { proposal: WikiProposa
             <ul className="space-y-1 text-xs text-muted-foreground">
                 {p.status && <li>Situação: {p.current ? `${statusName(p.current.status)} → ${statusName(p.status)}` : statusName(p.status)}</li>}
                 {p.aliases.length > 0 && <li>Apelidos: {p.aliases.map((a) => `${a.name}${a.secret ? " (só mestre)" : ""}`).join(", ")}</li>}
-                {known.length > 0 && <li>Relações: {known.map((r) => (r.label ? `${r.name} (${r.label})` : r.name)).join(", ")}</li>}
+                {known.length > 0 && <li>Relações: {known.map((r) => (relationText(r) ? `${r.name} (${relationText(r)})` : r.name)).join(", ")}</li>}
                 {unknown.length > 0 && open && <li className="text-amber-300">A relação entra quando houver uma entrada para: {unknown.map((r) => r.name).join(", ")}</li>}
                 {p.details && <DetailChanges now={p.current?.details ?? null} next={p.details} />}
                 {p.locked.length > 0 && open && <li className="text-amber-300">Uma sessão posterior já mudou e fica como está: {p.locked.map((field) => FIELD_LABELS[field]).join(", ")}</li>}
@@ -187,7 +189,7 @@ function DetailsForm({ kind, value, onChange }: { kind: JournalEntryKind; value:
 const NONE = "none"
 export function ProposalForm({ c, analysis: a, proposal: p, pending, onSave, onCancel }: { c: Campaign; analysis: SessionAnalysis; proposal: WikiProposal; pending: boolean; onSave: (content: WikiEdit) => void; onCancel: () => void }) {
     const id = useId()
-    const [form, setForm] = useState<WikiEdit>(() => ({ title: p.title, kind: p.kind as WikiEdit["kind"], text: p.text, status: p.status, aliases: p.aliases, relations: p.relations.map(({ name, label }) => ({ name, label })), timeline: p.timeline, details: p.details ?? null, attachments: p.attachments, mode: p.mode, target: p.target as WikiEdit["target"] }))
+    const [form, setForm] = useState<WikiEdit>(() => ({ title: p.title, kind: p.kind as WikiEdit["kind"], text: p.text, status: p.status, aliases: p.aliases, relations: p.relations.map(({ name, label, type }) => ({ name, label, ...(type ? { type } : {}) })), timeline: p.timeline, details: p.details ?? null, attachments: p.attachments, mode: p.mode, target: p.target as WikiEdit["target"] }))
     const set = (next: Partial<WikiEdit>) => setForm((current) => ({ ...current, ...next }))
     const chosen = p.options.find((o) => o.id === form.target)
     const existing = !!chosen?.entry
@@ -290,8 +292,21 @@ export function ProposalForm({ c, analysis: a, proposal: p, pending, onSave, onC
                 <fieldset className="space-y-2">
                     <legend>Relações</legend>
                     {form.relations.map((relation, i) => (
-                        <div key={relation.name} className="flex flex-wrap items-center gap-2">
+                        <div key={`${relation.name}-${i}`} className="flex flex-wrap items-center gap-2">
                             <span className="min-w-24">{relation.name}</span>
+                            <Select value={relation.type ?? NO_NATURE} onValueChange={(value) => set({ relations: form.relations.map((other, at) => (at === i ? { ...other, type: isRelationType(value) ? value : null } : other)) })}>
+                                <SelectTrigger className="h-8 w-44" aria-label={`Natureza da relação com ${relation.name}`}>
+                                    <SelectValue />
+                                </SelectTrigger>
+                                <SelectContent>
+                                    <SelectItem value={NO_NATURE}>{UNTYPED_RELATION}</SelectItem>
+                                    {RELATION_TYPES.map((type) => (
+                                        <SelectItem key={type} value={type}>
+                                            {RELATION_TYPE_LABELS[type]}
+                                        </SelectItem>
+                                    ))}
+                                </SelectContent>
+                            </Select>
                             <Input className="h-8 max-w-48" aria-label={`Rótulo da relação com ${relation.name}`} value={relation.label} maxLength={JOURNAL_LIMITS.relationLabel} onChange={(e) => set({ relations: form.relations.map((other, at) => (at === i ? { ...other, label: e.target.value } : other)) })} />
                             <Button type="button" size="icon" variant="ghost" aria-label={`Remover relação com ${relation.name}`} onClick={() => set({ relations: form.relations.filter((_, at) => at !== i) })}>
                                 <X aria-hidden />

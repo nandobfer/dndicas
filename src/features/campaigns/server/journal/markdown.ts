@@ -3,6 +3,7 @@ import remarkParse from "remark-parse"
 import { unified } from "unified"
 import { JOURNAL_BLOCK_KINDS, textOf } from "../../journal/blocks"
 import { parseMentionHref } from "@/features/opex-agent/mentions"
+import { HIDDEN_ALIAS } from "../../journal/aliases"
 import { parseJournalLink } from "../../journal/links"
 
 /**
@@ -81,7 +82,22 @@ function rewriteOnce(text: string, resolve: Resolve): string {
         const target = targetOf(urlOf(node))
         const start = node.position?.start.offset
         const end = node.position?.end.offset
-        if (target === undefined || start === undefined || end === undefined) continue
+        if (start === undefined || end === undefined) continue
+        if (node.type === "image" || node.type === "imageReference") {
+            const alt = node.alt ?? ""
+            // O texto alternativo pode embutir outro link, que o Markdown descarta: o nome conta para os alvos de todos.
+            const inner = text.slice(start, end).includes("#") ? journalLinkTargets(text.slice(start + 1, end)) : []
+            const [own, ...others] = [target ?? null, ...inner].map((item) => item && resolve(item, alt))
+            const masked = [own, ...others].find((item) => item && typeof item === "object")
+            if (target === undefined && !masked) continue
+            // Imagem do diário não existe: vira um link comum, e quem ler depois ainda sabe de quem é o nome. O que já estava oculto no
+            // texto alternativo é apelido da própria entrada: ligá-lo ao alvo diria quem é.
+            const { label, href } = masked && typeof masked === "object" ? masked : { label: alt, href: typeof own === "string" ? own : null }
+            if (alt.includes(HIDDEN_ALIAS)) edits.push({ start, end, value: masked ? escapeLabel(HIDDEN_ALIAS) : alt })
+            else edits.push({ start, end, value: href && label ? `[${escapeLabel(label)}](${href})` : masked ? escapeLabel(label) : alt })
+            continue
+        }
+        if (target === undefined) continue
         if (node.type === "link" || node.type === "linkReference") {
             const found = target && resolve(target, textOf(node))
             if (found && typeof found === "object") {
@@ -93,8 +109,8 @@ function rewriteOnce(text: string, resolve: Resolve): string {
             const labelEnd = node.children?.at(-1)?.position?.end.offset ?? start + 1
             edits.push({ start, end: start + 1, value: href ? "[" : "" }, { start: labelEnd, end, value: href ? `](${href})` : "" })
         } else {
-            // Imagem do diário não existe (fica o texto alternativo); a definição já foi levada para dentro dos links.
-            edits.push({ start, end, value: node.type === "definition" ? "" : (node.alt ?? "") })
+            // A definição já foi levada para dentro dos links.
+            edits.push({ start, end, value: "" })
         }
     }
     return applied(text, edits).replace(RAW_TARGET, (raw) => {
@@ -171,3 +187,6 @@ export const withoutJournalLinks = (text: string) =>
         .replace(/!\[([^\]]*)\]\(#diario-imagem:[^)]*\)/gi, "$1")
         .replace(/#diario(?:-nota|-imagem)?:[a-z0-9:]*/gi, "")
         .replace(BLOCK_MARKER, "")
+
+/** O mesmo, para um campo que não é Markdown na tela: o `[oculto]` no lugar de um rótulo vai sem as barras de escape. */
+export const plainJournalText = (text: string) => withoutJournalLinks(text).replaceAll(escapeLabel(HIDDEN_ALIAS), HIDDEN_ALIAS)

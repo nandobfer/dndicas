@@ -122,6 +122,18 @@ describe("propostas para o diário", () => {
     })
 })
 
+describe("natureza da relação", () => {
+    it("mostra a natureza proposta e envia a que o mestre escolheu", async () => {
+        show([wiki({ relations: [{ name: "Garrick", label: "", type: "rivalry", known: true }] })])
+        expect(card("w").getByText(/Garrick \(Rivalidade\)/)).toBeTruthy()
+        fireEvent.click(card("w").getByRole("button", { name: "Editar" }))
+        fireEvent.click(screen.getByRole("combobox", { name: "Natureza da relação com Garrick" }))
+        fireEvent.click(await screen.findByRole("option", { name: "Dívida" }))
+        fireEvent.click(screen.getByRole("button", { name: "Salvar edição" }))
+        expect(state.review.mock.calls[0]![0].content.relations).toEqual([{ name: "Garrick", label: "", type: "debt" }])
+    })
+})
+
 describe("revisão em lote", () => {
     it("confirma o conjunto dizendo quem passa a ler, e deixa de fora o que pede decisão", () => {
         show([wiki(), wiki({ title: "Torre", kind: "location", target: "new", current: null, conflict: undefined }, review()), recap("1")].map((item, i) => ({ ...item, id: ["w", "t", "1"][i]! })))

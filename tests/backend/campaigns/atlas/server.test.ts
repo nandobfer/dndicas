@@ -291,6 +291,31 @@ describe("pessoas do lugar", () => {
         // O NPC é só do mestre: o jogador não fica sabendo dele.
         expect((await card(entries.tavern.id, U.A)).npcs).toEqual([])
     })
+
+    it("o papel não toca nos outros vínculos do par, e o papel antigo continua editável", async () => {
+        const { entries } = await buildRegion()
+        const npc = await addEntry({ title: "Urwin" })
+        const relations = async () => (await JournalEntries.findById(entries.tavern.id).lean())!.draft.relations
+        const set = (rows: object[]) => JournalEntries.updateOne({ _id: entries.tavern.id }, { $set: { "draft.relations": rows } })
+        const link = (label: string) => read(atlas(`places/${entries.tavern.id}/people`, "POST", { entryId: npc.id, label }))
+        const debt = { entryId: npc.id, label: "deve ouro a", type: "debt" }
+        // Um vínculo escrito à mão, mesmo sem natureza, tem identidade e também não é o papel.
+        const loose = { entryId: npc.id, id: "00000000-0000-4000-8000-000000000001", label: "desconfia de" }
+        await set([debt, loose])
+        await link("Guardião")
+        await link("Guardião da ponte")
+        expect(await relations()).toEqual([debt, loose, { entryId: npc.id, id: `papel-${npc.id}`, label: "Guardião da ponte" }])
+        expect((await card(entries.tavern.id)).npcs).toEqual([expect.objectContaining({ role: "Guardião da ponte" })])
+        // O gravado antes de o papel ter identidade.
+        await set([{ entryId: npc.id, label: "Dono" }])
+        await link("Dono da estalagem")
+        expect(await relations()).toEqual([{ entryId: npc.id, label: "Dono da estalagem" }])
+        // O papel que terminou fica na história, e o novo começa ao lado.
+        const ended = { entryId: npc.id, id: `papel-${npc.id}`, label: "Dono", until: { kind: "play", playId: "p1", at: null, lineId: null } }
+        await set([ended])
+        await link("Hóspede")
+        expect(await relations()).toEqual([ended, { entryId: npc.id, id: `papel-${npc.id}-2`, label: "Hóspede" }])
+    })
 })
 
 describe("viagens", () => {
