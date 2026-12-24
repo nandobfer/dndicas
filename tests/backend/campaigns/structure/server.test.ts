@@ -1,8 +1,10 @@
+import mongoose from "mongoose"
 import { beforeEach, describe, expect, it, vi } from "vitest"
 import AuditLog from "@/core/database/audit-log"
 import { JOURNAL_LIMITS } from "@/features/campaigns/journal/constants"
 import { emptyDetails } from "@/features/campaigns/journal/details"
 import { CampaignModel } from "@/features/campaigns/models"
+import { assemblies } from "@/features/campaigns/models/atlas-assembly"
 import { JournalEntries } from "@/features/campaigns/models/journal"
 import { CampaignPlans, CampaignPlanVersions } from "@/features/campaigns/models/plan"
 import { identifications, structureItems, structures, structureStages } from "@/features/campaigns/models/structure"
@@ -475,6 +477,23 @@ describe("retomada", () => {
 })
 
 describe("aprovação", () => {
+    it("pede a montagem do atlas, e uma falha nesse pedido não desfaz a aprovação", async () => {
+        const { book, note } = await library()
+        await run({ materials: [book, note] })
+        await approve(["Ravena"])
+        expect(await assemblies().findOne({ _id: world.id })).toMatchObject({ state: "running", trigger: "structure", ownerId: U.gm })
+        expect((await structures().findOne({ _id: world.id }))!.approvedAt).toEqual(expect.any(Number))
+        // Uma montagem que não pode ser gravada só aparece no registro.
+        const warn = vi.spyOn(logger, "warn")
+        await assemblies().deleteMany({})
+        const refuse = (validator: object) => mongoose.connection.db!.command({ collMod: "campaign_atlas_assemblies", validator })
+        await refuse({ never: true })
+        expect(item(await approve(["Mira"]), "Mira").status).toBe("approved")
+        await refuse({})
+        expect(warn).toHaveBeenCalledWith(expect.objectContaining({ module: "campaign-atlas" }), expect.any(String))
+        expect(await assemblies().countDocuments()).toBe(0)
+    })
+
     it("aprova uma parte com o que ela precisa, e o resto continua como proposta", async () => {
         const { book, note } = await library()
         const dto = await run({ materials: [book, note] })

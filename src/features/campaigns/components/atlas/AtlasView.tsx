@@ -1,7 +1,7 @@
 "use client"
 
 import { useCallback, useMemo, useRef, useState } from "react"
-import { Info, MapPinPlus, MapPinned, Route } from "lucide-react"
+import { Info, ListChecks, MapPinPlus, MapPinned, Route } from "lucide-react"
 import { EmptyState } from "@/components/ui/empty-state"
 import { ErrorState } from "@/components/ui/error-state"
 import { GlassDropdownMenu, GlassDropdownMenuContent, GlassDropdownMenuItem, GlassDropdownMenuTrigger } from "@/components/ui/glass-dropdown-menu"
@@ -14,11 +14,13 @@ import { ancestorsOf, outline, trailOf } from "../../atlas/tree"
 import type { AtlasMarkDto, AtlasPlaceDto } from "../../atlas/types"
 import { placeImageUrl, useAtlasActions, useAtlasMap, useCampaignAtlas } from "../../hooks/useCampaignAtlas"
 import { lostAccess } from "../../hooks/useCampaignWorld"
+import type { AtlasAssembly } from "../../hooks/useAtlasAssembly"
 import type { JournalMemberOption } from "../../journal/types"
 import type { Campaign } from "../../types"
 import type { PickedEntry } from "../journal/EntryPicker"
 import { AtlasBreadcrumb } from "./AtlasBreadcrumb"
 import { AtlasMap, type AtlasMapHandle, type MapDraft } from "./AtlasMap"
+import { AtlasReview, type MapSource, type PointReview } from "./AtlasReview"
 import { AtlasSkeleton, MapSkeleton } from "./AtlasSkeleton"
 import { AtlasTree } from "./AtlasTree"
 import { JourneyEditor, NewJourney } from "./JourneyEditor"
@@ -40,6 +42,11 @@ interface Editor {
     members: readonly JournalMemberOption[]
     /** Leva à biblioteca de mapas. */
     onMaps: () => void
+    /** A montagem pela IA (DND-155). `onAssemble`: abre a estimativa. */
+    assembly: AtlasAssembly
+    onAssemble: () => void
+    /** Abre a página do material de onde um mapa saiu. */
+    onSource: (source: MapSource) => void
 }
 
 /** O mapa a abrir: o pedido, o que mostra o registro pedido ou o mais amplo. */
@@ -65,6 +72,7 @@ export function AtlasView({ campaignId, as = null, location, onGo, editor }: { c
 
     const [mode, setMode] = useState<"map" | "list">("map")
     const [routing, setRouting] = useState(false)
+    const [reviewing, setReviewing] = useState(false)
     const [hidden, hide] = useState<ReadonlySet<string>>(new Set())
     /** Um item sem registro do diário, ou qual dos pontos do mesmo registro. */
     const [markId, setMarkId] = useState<string | null>(null)
@@ -75,6 +83,7 @@ export function AtlasView({ campaignId, as = null, location, onGo, editor }: { c
 
     const master = !as && data?.canEdit ? editor : undefined
     const active = master && work && work.placeId === current?.id ? work : null
+    const pending = master?.assembly.data?.review ?? []
     const { spot } = location
     const selected = map?.marks.find((mark) => mark.id === markId) ?? (spot ? map?.marks.find((mark) => mark.entryId === spot) : undefined) ?? null
     const spotPlace = spot ? (places.find((place) => place.entryId === spot) ?? null) : null
@@ -99,6 +108,7 @@ export function AtlasView({ campaignId, as = null, location, onGo, editor }: { c
         onGo({ atlas: place.id, spot: null })
     }
     const show = (place: AtlasPlaceDto) => {
+        setReviewing(false)
         setMarkId(null)
         setMode("map")
         // Vai ao mapa em que o lugar aparece, sem sair do atual quando ele já é este ou o contém.
@@ -118,10 +128,11 @@ export function AtlasView({ campaignId, as = null, location, onGo, editor }: { c
     const select = useCallback(
         (mark: AtlasMarkDto | null) => {
             setRouting(false)
+            setReviewing(false)
             setMarkId(mark?.id ?? null)
             onGo({ spot: mark?.entryId ?? null })
         },
-        [onGo, setMarkId, setRouting],
+        [onGo, setMarkId, setReviewing, setRouting],
     )
     const draw = useCallback((points: AtlasPoint[]) => setWork((before) => before && { ...before, draft: { ...before.draft, points } }), [setWork])
 
@@ -137,6 +148,15 @@ export function AtlasView({ campaignId, as = null, location, onGo, editor }: { c
         setRouting(false)
         setMode("map")
         setWork({ placeId: current.id, draft: { shape, points: [], color: ATLAS_COLORS[0], ...draft }, job })
+    }
+    /** A dúvida de um ponto vira um rascunho no mapa dela: salvar o ponto a resolve. */
+    const position = (item: PointReview) => {
+        setRouting(false)
+        setReviewing(false)
+        setMarkId(null)
+        setMode("map")
+        onGo({ atlas: item.placeId, spot: null })
+        setWork({ placeId: item.placeId, draft: { shape: "point", points: item.point ? [item.point] : [], color: ATLAS_COLORS[0] }, job: { type: "mark", entry: { id: item.entryId, kind: "location", title: item.title }, label: "" } })
     }
     const save = async () => {
         if (!active) return
@@ -182,20 +202,25 @@ export function AtlasView({ campaignId, as = null, location, onGo, editor }: { c
         />
     )
 
+    const assembling = master?.assembly.data?.state === "running"
+    const assembles = !!master?.assembly.data?.ai.text && !assembling
+    const byHand = master ? { label: assembles || assembling ? "Criar à mão" : "Criar o primeiro lugar", onClick: () => create({ entry: null }) } : undefined
     if (!current && !spot)
         return (
             <>
                 <EmptyState
                     card
                     icon={MapPinned}
-                    title="O atlas ainda está em branco"
-                    description={master ? "Crie o primeiro lugar, como a região onde a história começa, e escolha o mapa dele." : "Os lugares aparecem aqui quando o mestre os revelar."}
-                    action={master ? { label: "Criar o primeiro lugar", onClick: () => create({ entry: null }) } : undefined}
+                    title={assembling ? "O atlas está sendo montado" : "O atlas ainda está em branco"}
+                    description={!master ? "Os lugares aparecem aqui quando o mestre os revelar." : assembling ? "Os primeiros lugares aparecem aqui em instantes." : assembles ? "A IA organiza os lugares que você já aprovou, com os mapas dos materiais. Só você vê, até liberar." : "Crie o primeiro lugar, como a região onde a história começa, e escolha o mapa dele."}
+                    action={assembles ? { label: "Montar atlas com IA", onClick: master!.onAssemble } : byHand}
+                    secondaryAction={assembles ? byHand && { ...byHand, variant: "outline" } : undefined}
                 />
                 {newPlace}
             </>
         )
 
+    const toReview = new Set(pending.flatMap((item) => ("entryId" in item ? [item.entryId] : [])))
     const markTools = master && selected && !active && (
         <MarkManager
             key={`${selected.id}:${selected.master?.label}`}
@@ -206,7 +231,11 @@ export function AtlasView({ campaignId, as = null, location, onGo, editor }: { c
             onRemoved={close}
         />
     )
-    const aside = active ? null : routing ? (
+    const aside = active ? null : reviewing && master && pending.length ? (
+        <AtlasAside label="Revisão do atlas" title="Para revisar" subtitle="O que a IA não decidiu sozinha" onClose={() => setReviewing(false)}>
+            <AtlasReview items={pending} places={places} assembly={master.assembly} onShow={show} onPosition={position} onSource={master.onSource} />
+        </AtlasAside>
+    ) : routing ? (
         <JourneyPanel
             journeys={data.journeys}
             hidden={hidden}
@@ -292,6 +321,7 @@ export function AtlasView({ campaignId, as = null, location, onGo, editor }: { c
                         setMode(next)
                         // A folha do cartão cobriria a lista.
                         if (next !== "list") return
+                        setReviewing(false)
                         setRouting(false)
                         close()
                     }}
@@ -302,6 +332,7 @@ export function AtlasView({ campaignId, as = null, location, onGo, editor }: { c
                         variant="ghost"
                         onClick={() => {
                             setRouting(false)
+                            setReviewing(false)
                             setMarkId(null)
                             onGo({ spot: current.entryId })
                         }}
@@ -310,8 +341,32 @@ export function AtlasView({ campaignId, as = null, location, onGo, editor }: { c
                     </Button>
                 )}
                 {(master || data.journeys.length > 0) && (
-                    <Button size="sm" variant="outline" aria-pressed={routing} onClick={() => setRouting(!routing)}>
+                    <Button
+                        size="sm"
+                        variant="outline"
+                        aria-pressed={routing}
+                        onClick={() => {
+                            setReviewing(false)
+                            setRouting(!routing)
+                        }}
+                    >
                         <Route aria-hidden /> Rotas
+                    </Button>
+                )}
+                {pending.length > 0 && (
+                    <Button
+                        size="sm"
+                        variant="outline"
+                        className="border-sky-400/40 text-sky-100"
+                        aria-pressed={reviewing}
+                        disabled={!!active}
+                        onClick={() => {
+                            setMode("map")
+                            setRouting(false)
+                            setReviewing(!reviewing)
+                        }}
+                    >
+                        <ListChecks aria-hidden /> {pending.length} para revisar
                     </Button>
                 )}
                 {master && (
@@ -348,6 +403,7 @@ export function AtlasView({ campaignId, as = null, location, onGo, editor }: { c
                         places={places}
                         current={current?.id ?? null}
                         spot={spot}
+                        review={toReview}
                         onShow={(place) => {
                             setRouting(false)
                             show(place)

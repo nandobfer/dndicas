@@ -70,6 +70,7 @@ export const DIVERGENCE_FAILURES: Record<StructureFailure, string> = {
     provider: `O serviço de IA falhou. ${RETRY}`,
     timeout: `A IA demorou demais. ${RETRY}`,
     invalid: "A IA respondeu de um jeito que não dá para usar. Tente de novo.",
+    interrupted: "A resposta da IA se perdeu no caminho. O pedido pode ter sido cobrado, e tentar de novo pode gerar outra cobrança.",
     access: "A análise parou porque a campanha foi arquivada ou o acesso mudou.",
     empty: "Ainda não há fatos confirmados para comparar.",
     internal: "Algo deu errado. Tente de novo.",

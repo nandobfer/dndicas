@@ -194,6 +194,8 @@ interface MapInput {
     campaignId: string
     userId: string
     operation: string
+    /** O que criou a versão, no histórico do mapa. */
+    command?: string
     drawn: Drawn
     name: string
     origin: ImageOrigin
@@ -210,7 +212,7 @@ interface MapInput {
 }
 type StoredMap = { mapId: string; versionId: string }
 /** Guarda a imagem como mapa, uma vez por operação: a retomada devolve a versão que já existe. O arquivo é só desta tentativa. */
-export async function storeMap({ campaignId, userId, operation, drawn, name, origin, mapId, lineage, secret, guess, conclude }: MapInput): Promise<StoredMap & { created: boolean }> {
+export async function storeMap({ campaignId, userId, operation, command = "scene-prep", drawn, name, origin, mapId, lineage, secret, guess, conclude }: MapInput): Promise<StoredMap & { created: boolean }> {
     const known = await MapVersions.findOne({ campaignId, operation }).lean()
     if (known) {
         const stored = { mapId: known.mapId, versionId: String(known._id) }
@@ -248,7 +250,7 @@ export async function storeMap({ campaignId, userId, operation, drawn, name, ori
             if (!claimed.modifiedCount) throw new PlaceError("internal", false)
             map.revision++
             map.updatedBy = userId
-            const version = await new MapVersions({ operation, command: "scene-prep", campaignId, createdBy: userId, mapId: String(map._id), assetId: String(staged._id), version: map.revision, grid, calibrated }).save({ session })
+            const version = await new MapVersions({ operation, command, campaignId, createdBy: userId, mapId: String(map._id), assetId: String(staged._id), version: map.revision, grid, calibrated }).save({ session })
             map.currentVersionId = String(version._id)
             await map.save({ session })
             const stored = { mapId: String(map._id), versionId: map.currentVersionId }

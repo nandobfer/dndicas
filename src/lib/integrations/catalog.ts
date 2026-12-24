@@ -162,6 +162,8 @@ export const CAMPAIGN_CAST_JOB_ID = "campaign-cast-recovery"
 export const CAMPAIGN_SCENE_PREP_JOB_ID = "campaign-scene-prep-recovery"
 /** Divergências do plano (DND-133): retoma as análises que pararam no meio. */
 export const CAMPAIGN_DIVERGENCES_JOB_ID = "campaign-divergences-recovery"
+/** Montagem do atlas pela IA (DND-155): retoma as que pararam e pede as que uma aprovação recente perdeu. */
+export const CAMPAIGN_ATLAS_JOB_ID = "campaign-atlas-recovery"
 /** Reconciliação das memórias das campanhas Maddox com o Engramind (DND-21). */
 export const ENGRAMIND_CAMPAIGN_SYNC_JOB_ID = "engramind-campaign-memories-sync"
 
@@ -249,6 +251,13 @@ export const DEFAULT_CRON_JOBS: CronJobConfig[] = [
     {
         id: CAMPAIGN_DIVERGENCES_JOB_ID,
         label: "Retomar a análise de divergências das campanhas",
+        kind: "internal",
+        schedule: { type: "interval", minutes: 1 },
+        enabled: true,
+    },
+    {
+        id: CAMPAIGN_ATLAS_JOB_ID,
+        label: "Retomar a montagem do atlas das campanhas",
         kind: "internal",
         schedule: { type: "interval", minutes: 1 },
         enabled: true,

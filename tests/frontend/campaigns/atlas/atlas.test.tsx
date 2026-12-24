@@ -3,7 +3,7 @@ import { useState } from "react"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import { act, fireEvent, screen, waitFor, within } from "@testing-library/react"
 import { renderWithQueryClient } from "../../test-utils"
-import type { AtlasCardDto, AtlasDto, AtlasMapDto, AtlasMarkDto, AtlasPlaceDto } from "@/features/campaigns/atlas/types"
+import type { AssemblyDto, AssemblyEstimateDto, AssemblyReviewDto, AtlasCardDto, AtlasDto, AtlasMapDto, AtlasMarkDto, AtlasPlaceDto } from "@/features/campaigns/atlas/types"
 import type { Campaign } from "@/features/campaigns/types"
 import { parsePreparation, preparationQuery, PREPARATION_START, type PreparationLocation } from "@/features/campaigns/world/links"
 import { centerCamera, fitToViewport, screenToWorld, worldToScreen, zoomAtPoint, type Camera, type Point } from "@/features/campaigns/maps/geometry"
@@ -83,6 +83,8 @@ let maps: Record<string, AtlasMapDto>
 let cards: Record<string, Partial<AtlasCardDto>>
 let fail: Record<string, Error>
 let suggestions: object[]
+let assembly: AssemblyDto
+let estimate: AssemblyEstimateDto
 const writes = () => http.request.mock.calls.map(([config]) => config as { method: string; url: string; data: Record<string, unknown>; headers: Record<string, string> })
 
 beforeEach(() => {
@@ -97,6 +99,8 @@ beforeEach(() => {
     cards = {}
     fail = {}
     suggestions = []
+    assembly = { canEdit: true, state: null, revision: 0, progress: { stage: "places", done: 0, total: 0 }, failure: null, ai: { text: true, vision: true }, left: { places: 0, maps: 0, texts: 0 }, review: [], cost: { usd: 0, calls: 0 }, finishedAt: null }
+    estimate = { places: 40, scenes: 0, pages: 7, maps: 7, calls: 10, usd: 0.42, reference: "e1" }
     http.get.mockImplementation(async (url: string) => {
         if (fail[url]) throw fail[url]
         const [, , , area, kind, id] = url.split("/")
@@ -107,6 +111,7 @@ beforeEach(() => {
         if (!kind) return ok(atlas)
         if (kind === "nodes") return ok(maps[id!])
         if (kind === "suggestions") return ok(suggestions)
+        if (kind === "assembly") return ok(id ? estimate : assembly)
         const title = NAMES[parseInt(id!, 16) - 11] ?? "Registro"
         return ok({ entry: { id, kind: "location", status: null, title, body: `Sobre ${title}.`, tags: [], aliases: [], relations: [], attachments: [], subject: null, portraitUrl: null, sources: [], timeline: null, publishedAt: null, mentions: [], images: [], details: null }, imageUrl: null, lastSeen: null, sheet: null, placeId: null, npcs: [], quests: [], events: [], ...cards[id!] })
     })
@@ -312,7 +317,7 @@ describe("edição do mestre", () => {
 
     it("abre a cena do lugar para preparar sem nenhum pedido de publicação", async () => {
         asMaster()
-        cards[ID(12)] = { placeId: ID(2), master: { scenes: [{ id: ID(70), name: "Briga", revision: 1, thumbnailUrl: "/t", from: "atlas" }], suggestedMap: null } }
+        cards[ID(12)] = { placeId: ID(2), master: { scenes: [{ id: ID(70), name: "Briga", revision: 1, thumbnailUrl: "/t", from: "atlas" }], planned: [], brief: "", suggestedMap: null } }
         renderWithQueryClient(<Preparation />)
         fireEvent.click(await pinOf(/Vallaki/))
         fireEvent.click(await screen.findByRole("button", { name: "Preparar Briga" }))
@@ -428,4 +433,129 @@ it("a posição do atlas vai e volta pela URL", () => {
     const query = preparationQuery({ ...PREPARATION_START, area: "atlas", atlas: ID(1), spot: ID(12) })
     expect(parsePreparation(new URLSearchParams(query))).toMatchObject({ area: "atlas", atlas: ID(1), spot: ID(12) })
     expect(parsePreparation(new URLSearchParams("area=atlas&lugar=x&ponto=1"))).toMatchObject({ atlas: null, spot: null })
+})
+
+describe("montagem pela IA", () => {
+    const button = (name: string | RegExp) => screen.findByRole("button", { name })
+    const doubt = (over: Partial<AssemblyReviewDto> & { kind: string }) => ({ id: `r-${over.kind}`, title: "Porão", entryId: ID(14), ...over }) as AssemblyReviewDto
+    const review = async (...items: AssemblyReviewDto[]) => {
+        asMaster()
+        assembly = { ...assembly, state: "ready", revision: 4, review: items }
+        renderWithQueryClient(<Preparation />)
+        fireEvent.click(await button(`${items.length} para revisar`))
+        return screen.findAllByTestId("atlas-review-item")
+    }
+
+    it("no atlas vazio, montar é o caminho principal e mostra a estimativa antes de cobrar", async () => {
+        atlas = { canEdit: true, places: [], journeys: [] }
+        renderWithQueryClient(<Preparation />)
+        await screen.findByText("O atlas ainda está em branco")
+        await button("Criar à mão")
+        fireEvent.click((await screen.findAllByRole("button", { name: "Montar atlas com IA" })).at(-1)!)
+        const dialog = await screen.findByRole("alertdialog").catch(() => screen.findByRole("dialog"))
+        expect(await within(dialog).findByText(/Custo estimado: .*em 10 chamadas de IA/)).toBeTruthy()
+        expect(dialog.textContent).toContain("40 locais do diário para situar")
+        expect(writes()).toEqual([])
+        fireEvent.click(within(dialog).getByRole("button", { name: "Montar atlas" }))
+        await waitFor(() => expect(writes()).toEqual([expect.objectContaining({ method: "post", url: "/campaigns/c1/atlas/assembly", data: { estimate: "e1" } })]))
+        expect(writes()[0]!.headers).not.toHaveProperty("If-Match")
+    })
+
+    it("se o trabalho mudou desde a estimativa, mostra o custo de agora e pede para confirmar de novo", async () => {
+        atlas = { canEdit: true, places: [], journeys: [] }
+        renderWithQueryClient(<Preparation />)
+        fireEvent.click((await screen.findAllByRole("button", { name: "Montar atlas com IA" })).at(-1)!)
+        await screen.findByText(/em 10 chamadas de IA/)
+        http.request.mockImplementationOnce(async () => {
+            estimate = { ...estimate, places: 55, calls: 14, reference: "e2" }
+            throw failure(409, "O que a IA vai ler mudou.", "ESTIMATE_CHANGED")
+        })
+        fireEvent.click(await button("Montar atlas"))
+        expect(await screen.findByText(/em 14 chamadas de IA/)).toBeTruthy()
+        expect(writes()).toHaveLength(1)
+        fireEvent.click(await button("Montar atlas"))
+        await waitFor(() => expect(writes().at(-1)!.data).toEqual({ estimate: "e2" }))
+    })
+
+    it("um lugar que nenhum texto situa explica isso e aceita ficar no nível principal", async () => {
+        const [item] = await review(doubt({ kind: "parent", title: "Baróvia", entryId: ID(11), reason: "unplaced", options: [] }))
+        expect(item!.textContent).toContain("Os textos não dizem onde ele fica")
+        fireEvent.click(within(item!).getByRole("button", { name: "Baróvia fica no nível principal" }))
+        await waitFor(() => expect(writes()).toEqual([expect.objectContaining({ url: "/campaigns/c1/atlas/assembly/review", data: { id: "r-parent", action: "accept", target: null } })]))
+    })
+
+    it("sem a IA, o atlas vazio continua sendo criado à mão", async () => {
+        atlas = { canEdit: true, places: [], journeys: [] }
+        assembly.ai = { text: false, vision: false }
+        renderWithQueryClient(<Preparation />)
+        await button("Criar o primeiro lugar")
+        expect(screen.queryByRole("button", { name: /Montar atlas/ })).toBeNull()
+    })
+
+    it("em andamento, diz a etapa e deixa parar", async () => {
+        asMaster()
+        assembly = { ...assembly, state: "running", revision: 2, progress: { stage: "reading", done: 2, total: 7 } }
+        renderWithQueryClient(<Preparation />)
+        expect(await screen.findByText(/Lendo os mapas \(3 de 7\)…/)).toBeTruthy()
+        expect(screen.queryByRole("button", { name: /com IA/ })).toBeNull()
+        fireEvent.click(await button("Parar"))
+        await waitFor(() => expect(writes()).toEqual([expect.objectContaining({ method: "delete", url: "/campaigns/c1/atlas/assembly" })]))
+    })
+
+    it("uma falha explica o motivo e oferece tentar de novo", async () => {
+        asMaster()
+        assembly = { ...assembly, state: "failed", revision: 3, failure: "A IA não respondeu." }
+        renderWithQueryClient(<Preparation />)
+        expect(await screen.findByText("A IA não respondeu.")).toBeTruthy()
+        fireEvent.click(await button("Tentar de novo"))
+        // O pedido só é liberado depois da estimativa.
+        await screen.findByText(/Custo estimado/)
+        fireEvent.click(await button("Montar atlas"))
+        await waitFor(() => expect(writes()[0]?.headers).toMatchObject({ "If-Match": "3" }))
+    })
+
+    it("cada dúvida mostra o motivo e se resolve com um toque", async () => {
+        const items = await review(
+            doubt({ kind: "parent", reason: "ambiguous", options: [{ entryId: ID(12), title: "Vallaki" }] }),
+            doubt({ kind: "map", id: "page|x", title: "Livro, Página 10", source: { materialId: "m", version: 1, page: 10 }, options: [], name: "", failure: "A leitura foi interrompida.", charged: true } as never),
+        )
+        expect(items[0]!.textContent).toContain("mais de um lugar")
+        fireEvent.click(within(items[0]!).getByRole("button", { name: "Porão fica em Vallaki" }))
+        await waitFor(() => expect(writes()).toEqual([expect.objectContaining({ url: "/campaigns/c1/atlas/assembly/review", data: { id: "r-parent", action: "accept", target: ID(12) } })]))
+        // Ler de novo pode ser cobrado: só depois de confirmar.
+        fireEvent.click(await button("Ler de novo Livro, Página 10"))
+        expect(await screen.findByText(/pode gerar outra cobrança/)).toBeTruthy()
+        expect(writes()).toHaveLength(1)
+        fireEvent.click(await button("Ler de novo"))
+        await waitFor(() => expect(writes().at(-1)!.data).toEqual({ id: "page|x", action: "retry" }))
+    })
+
+    it("um ponto incerto abre no mapa dele e só é salvo onde o mestre marcar", async () => {
+        const [item] = await review(doubt({ kind: "point", placeId: ID(1), placeTitle: "Baróvia", read: "", point: null }))
+        fireEvent.click(within(item!).getByRole("button", { name: "Posicionar Porão" }))
+        await ready()
+        tap(400, 300)
+        fireEvent.click(await button(/^Salvar/))
+        await waitFor(() => expect(writes()).toEqual([expect.objectContaining({ method: "post", url: `/campaigns/c1/atlas/nodes/${ID(1)}/marks`, data: expect.objectContaining({ entryId: ID(14), shape: "point" }) })]))
+    })
+
+    it("o que mudou depois da confirmação espera outra, com o custo de agora", async () => {
+        asMaster()
+        assembly = { ...assembly, state: "ready", revision: 2, left: { places: 0, maps: 0, texts: 2 } }
+        estimate = { ...estimate, places: 2, pages: 0, maps: 0, calls: 1 }
+        renderWithQueryClient(<Preparation />)
+        await screen.findByText("2 textos novos ou alterados esperam sua confirmação do custo.")
+        fireEvent.click(screen.getByRole("button", { name: "Continuar" }))
+        await screen.findByText(/Custo estimado: .*em 1 chamada de IA/)
+        expect(writes()).toEqual([])
+    })
+
+    it("“Ver como jogador” não mostra nada da montagem", async () => {
+        asMaster()
+        assembly = { ...assembly, state: "failed", revision: 3, failure: "A IA não respondeu.", review: [doubt({ kind: "new" })] }
+        renderWithQueryClient(<JournalAtlas campaignId="c1" />)
+        await items()
+        expect(screen.queryByText(/para revisar/)).toBeNull()
+        expect(http.get.mock.calls.some(([url]) => String(url).includes("assembly"))).toBe(false)
+    })
 })

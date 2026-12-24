@@ -14,7 +14,7 @@ referências, as origens e o agente da [estruturação](campaign-structure.md) (
 | `campaign_chapter_preps` (`models/chapters.ts`) | Uma por capítulo (`_id` = id do capítulo): escolhas, estado, `revision`, `generation`, posse, lote, contexto congelado, divisões em sessões e impactos |
 | `campaign_chapter_parts` | Cada parte da proposta: `machine`, `edit`, `update`, decisão, bloqueio e `last` (como ela ficou no plano da última vez) |
 | `campaign_structure_stages` | Respostas da IA, as mesmas da estruturação: pedido igual não é pago duas vezes. `rounds` liga a resposta às rodadas de capítulo que já contam com ela |
-| `PlanNode.brief` (capítulo) | O capítulo aplicado: até 40 trechos `{ id, section, title, text, entryId, ways, requires }` e 100 mil caracteres ao todo |
+| `PlanNode.brief` (capítulo) | O capítulo aplicado: trechos `{ id, section, title, text, entryId, ways, requires }`, com até 100 mil caracteres ao todo. A quantidade não limita o mestre: uma rodada propõe até 60 (30 só do elenco) e a trava técnica é 150 |
 | `PlanNode.session` (sessão) | `{ minutes, size, covers }`: tempo ou tamanho, e as situações e marcos previstos |
 | `campaign_plans.pacing` | Duração e ritmo escolhidos da última vez. Fica **fora do conteúdo versionado** |
 

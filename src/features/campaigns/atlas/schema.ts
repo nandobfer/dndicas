@@ -69,7 +69,8 @@ export const markInputSchema = z
     .refine((value) => value.entryId || value.label || value.shape === "path" || value.shape === "area", "Dê um nome ou escolha um registro.")
 export const markChangesSchema = z.strictObject(markFields).partial()
 
-export const STOP_SOURCES = ["manual", "entry", "play"] as const
+/** `plan`: veio do roteiro, no itinerário que a IA propôs (DND-155). */
+export const STOP_SOURCES = ["manual", "entry", "play", "plan"] as const
 const stop = z.strictObject({
     id: z.uuid(),
     entryId: objectId,

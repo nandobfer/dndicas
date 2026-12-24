@@ -72,5 +72,10 @@ export async function register() {
         void import("@/features/campaigns/server/divergence/recovery")
             .then(({ recoverDivergences }) => recoverDivergences())
             .catch((error: unknown) => logger.error({ reason: (error as Error)?.name }, "[boot] Falha ao retomar a análise de divergências"))
+
+        // DND-155: atlas cuja montagem o reinício interrompeu.
+        void import("@/features/campaigns/server/atlas/assembly/recovery")
+            .then(({ recoverAssemblies }) => recoverAssemblies())
+            .catch((error: unknown) => logger.error({ reason: (error as Error)?.name }, "[boot] Falha ao retomar a montagem do atlas"))
     }
 }

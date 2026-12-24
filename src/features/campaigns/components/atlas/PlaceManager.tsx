@@ -11,6 +11,7 @@ import type { AtlasActions } from "../../hooks/useCampaignAtlas"
 import type { JournalMemberOption } from "../../journal/types"
 import type { Campaign } from "../../types"
 import { EntryPicker, type PickedEntry } from "../journal/EntryPicker"
+import { GeneratePlaceMap } from "./GeneratePlaceMap"
 import { LevelSelect, ParentSelect, PlaceMapDialog, PlayerImageDialog } from "./PlaceDialogs"
 import { PlaceScenes } from "./PlaceScenes"
 import { VisibilityField } from "./VisibilityField"
@@ -128,6 +129,7 @@ export function PlaceManager({ campaign, place, places, card, members, actions, 
                     <Button size="sm" variant="outline" disabled={busy} onClick={() => show("map")}>
                         <ImagePlus aria-hidden /> {map ? "Trocar imagem" : "Escolher imagem"}
                     </Button>
+                    {card?.master && <GeneratePlaceMap campaign={campaign} place={place} brief={card.master.brief} actions={actions} />}
                     {map && (
                         <Button size="sm" variant="ghost" disabled={busy} onClick={() => show("drop-map")}>
                             <ImageOff aria-hidden /> Tirar imagem
@@ -158,7 +160,7 @@ export function PlaceManager({ campaign, place, places, card, members, actions, 
                     </div>
                 )}
             </section>
-            <PlaceScenes campaign={campaign} place={place} scenes={card?.master?.scenes ?? []} actions={actions} onMaps={onMaps} />
+            <PlaceScenes campaign={campaign} place={place} scenes={card?.master?.scenes ?? []} planned={card?.master?.planned ?? []} actions={actions} onMaps={onMaps} />
             {!master.missing && <PersonForm campaignId={campaign.id} entryId={place.entryId} linked={(card?.npcs ?? []).map((npc) => npc.id)} actions={actions} />}
             <Button size="sm" variant="ghost" disabled={busy} onClick={() => show("remove")}>
                 <Trash2 aria-hidden /> Tirar do atlas

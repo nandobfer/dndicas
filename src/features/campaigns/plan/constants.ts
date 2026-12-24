@@ -54,9 +54,9 @@ export const PLAN_LIMITS = {
     commands: 200,
     facts: 300,
     versionName: 80,
-    /** Capítulo preparado (DND-129): blocos, texto de cada um e as formas de resolver uma situação ou chegar a uma descoberta. */
-    blocks: 40,
-    /** Todo o texto dos blocos de um capítulo: 40 capítulos cheios ainda cabem no documento do plano. */
+    /** Capítulo preparado (DND-129): blocos (só uma trava contra abuso; uma rodada da IA propõe até 60 e as seguintes somam), texto de cada um e as formas de resolver uma situação ou chegar a uma descoberta. */
+    blocks: 150,
+    /** Todo o texto dos blocos de um capítulo, que é o limite de verdade: 40 capítulos cheios ainda cabem no documento do plano. */
     brief: 100_000,
     block: 2000,
     ways: 6,

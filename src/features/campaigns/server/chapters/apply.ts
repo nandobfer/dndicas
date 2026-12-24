@@ -29,6 +29,7 @@ import { nodeChanges, onlyNews } from "../structure/approve"
 import { blankSheet, linked, longText, plain, sheetInput, textOf, type Resolve } from "../structure/sheets"
 import { chapterConflict, chapterMissing, chapterRunning } from "./access"
 import { storeParts, type StoredPart } from "./parts"
+import { requestAssembly } from "../atlas/assembly/request"
 import { auditChapter, notifyChapters } from "./realtime"
 import { planDocOf } from "./round"
 import { chapterState, type ChapterState } from "./state"
@@ -257,4 +258,5 @@ export async function applyChapter(campaignId: string, userId: string, chapterId
     if (created) await notifyJournal(viewer.campaignId, viewer.ownerId, { kind: "owner" })
     await notifyPlan(viewer.campaignId, viewer.ownerId)
     await notifyChapters(viewer.campaignId, viewer.ownerId)
+    await requestAssembly(viewer.campaignId, viewer.ownerId, "chapter")
 }

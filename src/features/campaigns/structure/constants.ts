@@ -69,6 +69,7 @@ export const STRUCTURE_FAILURES = {
     provider: "O serviço de IA falhou. Tente de novo: o que já ficou pronto é aproveitado.",
     timeout: "A IA demorou demais. Tente de novo: o que já ficou pronto é aproveitado.",
     invalid: "A IA respondeu de um jeito que não dá para usar. Tente de novo.",
+    interrupted: "A IA recebeu o pedido, mas a resposta se perdeu ou não deu para usar. Ele pode ter sido cobrado, e tentar de novo pode gerar outra cobrança.",
     access: "A estruturação parou porque a campanha foi arquivada ou o acesso mudou.",
     empty: "Os materiais escolhidos não têm texto lido e não há uma ideia escrita. Escolha outro material ou escreva uma ideia.",
     internal: "Algo deu errado. Tente de novo.",

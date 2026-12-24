@@ -1,13 +1,13 @@
 "use client"
 
-import { DoorOpen, EyeOff, MapPin, TriangleAlert } from "lucide-react"
+import { CircleHelp, DoorOpen, EyeOff, MapPin, TriangleAlert } from "lucide-react"
 import { cn } from "@/lib/utils"
 import { ATLAS_LEVEL_LABELS } from "../../atlas/constants"
 import { outline } from "../../atlas/tree"
 import type { AtlasPlaceDto } from "../../atlas/types"
 
 /** Todos os lugares em hierarquia. Funciona sem o mapa: o nome abre o cartão, a porta abre o mapa interno. */
-export function AtlasTree({ places, current, spot, onShow, onOpen }: { places: readonly AtlasPlaceDto[]; /** O lugar cujo mapa está aberto. */ current: string | null; /** O registro com o cartão aberto. */ spot: string | null; onShow: (place: AtlasPlaceDto) => void; onOpen: (place: AtlasPlaceDto) => void }) {
+export function AtlasTree({ places, current, spot, review, onShow, onOpen }: { places: readonly AtlasPlaceDto[]; /** Registros que esperam a conferência do mestre. */ review?: ReadonlySet<string>; /** O lugar cujo mapa está aberto. */ current: string | null; /** O registro com o cartão aberto. */ spot: string | null; onShow: (place: AtlasPlaceDto) => void; onOpen: (place: AtlasPlaceDto) => void }) {
     return (
         <nav aria-label="Lugares do atlas" className="h-full overflow-y-auto overscroll-contain rounded-xl border border-white/10 bg-black/20 p-1.5">
             <ul className="space-y-0.5">
@@ -31,6 +31,7 @@ export function AtlasTree({ places, current, spot, onShow, onOpen }: { places: r
                                     <span className="block truncate">{place.title}</span>
                                     {place.level && <span className="block truncate text-[11px] font-normal text-white/50">{ATLAS_LEVEL_LABELS[place.level]}</span>}
                                 </span>
+                                {review?.has(place.entryId) && <CircleHelp className="size-3.5 shrink-0 text-sky-300" aria-label="Para revisar" />}
                                 {master?.visibility.mode === "master" && <EyeOff className="size-3.5 shrink-0 text-amber-300/80" aria-label="Só mestre" />}
                                 {(master?.missing || master?.entryHidden) && <TriangleAlert className="size-3.5 shrink-0 text-amber-300" aria-label={master.missing ? "O registro foi excluído" : "O registro do diário está oculto"} />}
                             </button>
