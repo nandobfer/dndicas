@@ -72,38 +72,41 @@ export const chapterApplySchema = z.strictObject({ planRevision: revision, expec
 
 /* ------------------------------------------------------------------ respostas da IA */
 
-const { word, name, list, optional, codes, segment, segments } = aiShape
+const { word, name, every, cites, segment, segments } = aiShape
 const same = z.string().nullish().transform((value) => value ?? null)
 const block = z.object({ is: same, title: name(), text: segments })
-const ways = optional(segment.extend({ via: same }), PLAN_LIMITS.ways)
+/** Nada é cortado aqui (DND-161): o que passar do que o plano aceita continua em outro bloco. */
+const ways = every(segment.extend({ via: same }))
 export type AiWay = z.infer<typeof ways>[number]
 
-export const situationsOutput = z.object({
+/** A continuação pode não trazer situação nenhuma; a primeira resposta, não. */
+export const situationsMoreOutput = z.object({
     opening: segments,
-    goals: optional(block, 4),
-    conflicts: optional(block, 4),
-    situations: list(block.extend({ ways, after: codes(10) }), L.situations).refine((rows) => rows.length > 0),
-    revelations: optional(block.extend({ ways }), L.revelations),
-    cast: optional(z.object({ is: same, kind: z.enum(CAST_KINDS), name: name(), aliases: optional(name(80), S.aliases), role: word(300), facts: codes(30) }), L.cast),
+    goals: every(block),
+    conflicts: every(block),
+    situations: every(block.extend({ ways, after: every(z.string()) })),
+    revelations: every(block.extend({ ways })),
+    cast: every(z.object({ is: same, kind: z.enum(CAST_KINDS), name: name(), aliases: every(name(80)), role: word(S.segment), facts: cites })),
 })
+export const situationsOutput = situationsMoreOutput.refine((value) => value.situations.length > 0)
 export type SituationsOutput = z.infer<typeof situationsOutput>
-export const waysOutput = z.object({ revelations: list(z.object({ code: z.string(), ways }), L.revelations) })
+export const waysOutput = z.object({ revelations: z.array(z.object({ code: z.string(), ways })) })
 
-const sheet = sheetShape.extend({ scope: z.enum(["main", "side"]).nullish().catch(null).transform((value) => value ?? null), participants: codes(S.involved) })
+const sheet = sheetShape.extend({ scope: z.enum(["main", "side"]).nullish().catch(null).transform((value) => value ?? null), participants: every(z.string()) })
 export type AiCastSheet = z.infer<typeof sheet>
-export const chapterCastOutput = z.object({ sheets: optional(sheet.extend({ code: z.string() }), 40), roles: optional(z.object({ code: z.string(), text: segments }), 40) })
+export const chapterCastOutput = z.object({ sheets: every(sheet.extend({ code: z.string() })), roles: every(z.object({ code: z.string(), text: segments })) })
 
 const milestone = milestoneShape.extend({ situation: same })
 export type AiRouteMilestone = z.infer<typeof milestone>
 export const routesOutput = z.object({
-    milestones: optional(milestone.extend({ is: same }), L.milestones),
+    milestones: every(milestone.extend({ is: same })),
     success: segments,
     failure: segments,
     future: segments,
-    impacts: optional(z.object({ chapter: z.string(), reason: word(300).refine(Boolean) }), 20),
+    impacts: every(z.object({ chapter: z.string(), reason: word(S.segment).refine(Boolean) })),
 })
 
-export const minutesOutput = z.object({ units: list(z.object({ code: z.string(), minutes: z.coerce.number().transform((value) => Math.min(360, Math.max(5, Math.round(value)))), stop: z.coerce.number().int().min(0).max(3).catch(1) }), 60) })
-export const namesOutput = z.object({ sessions: list(z.object({ code: z.string(), title: name(), summary: word(1200).nullish().transform((value) => value ?? "") }), L.sessions * 2) })
+export const minutesOutput = z.object({ units: z.array(z.object({ code: z.string(), minutes: z.coerce.number().transform((value) => Math.min(360, Math.max(5, Math.round(value)))), stop: z.coerce.number().int().min(0).max(3).catch(1) })) })
+export const namesOutput = z.object({ sessions: z.array(z.object({ code: z.string(), title: name(), summary: word(1200).nullish().transform((value) => value ?? "") })) })
 
-export const partRedoOutput = { block: z.object({ title: name(), text: segments, ways }), milestone, cast: sheet.extend({ title: name(), aliases: optional(name(80), S.aliases) }) }
+export const partRedoOutput = { block: z.object({ title: name(), text: segments, ways }), milestone, cast: sheet.extend({ title: name(), aliases: every(name(80)) }) }

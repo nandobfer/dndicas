@@ -8,21 +8,23 @@ import { effectivePart, updatedPart, type PartContent } from "../../chapters/typ
 import { chapterPreps, type ChapterPrepDoc, type ChapterScope } from "../../models/chapters"
 import { materials } from "../../models/materials"
 import { sessions as recordings } from "../../models/recordings"
-import { structureStages } from "../../models/structure"
 import type { PlanContent } from "../../plan/types"
 import type { StructureRecordDto } from "../../structure/dto"
 import type { Master } from "../materials/access"
 import { contentOf } from "../plan/plan"
-import { stageId } from "../structure/ai"
-import { CHARS_PER_TOKEN, costDto, paidRows, priceOf, type PaidRow } from "../structure/costs"
-import { readInstructions, readPrompt } from "../structure/prompts"
+import { settleBudget } from "../structure/capacity"
+import { costDto, paidRows, priceOf, type PaidRow } from "../structure/costs"
+import { estimateCondensed, estimateReads } from "../structure/estimate"
+import { StageError } from "../structure/job"
 import { idsOf, segmentsOf, sourcesDto } from "../structure/queries"
 import { excerptOf } from "../world/records"
 import { chapterMissing } from "./access"
-import { partyOf } from "./context"
+import { buildContext, partyOf } from "./context"
+import { contextRoom } from "./fit"
 import type { StoredPart } from "./parts"
 import { planDocOf } from "./round"
 import { chosenScopes, citedScopes, scopeBlocks } from "./scope"
+import { TEXTS } from "./stages"
 import { chapterState } from "./state"
 
 /** Leituras da preparação de capítulos (DND-129). Os DTOs são montados campo a campo; posse, contexto e estado interno não saem do servidor. */
@@ -175,23 +177,30 @@ const STEPS = [
 ]
 /** No modo Fiel, os textos passam por mais um pedido, que os confere com as fontes. */
 const CHECKED = 5
-const READ_OUTPUT = 3000
+/** Um capítulo que não dá mais para preparar é recusado ao começar; a estimativa só deixa de contar o contexto. */
+export const uncounted = (error: unknown) => {
+    if (error instanceof StageError) return null
+    throw error
+}
 
 export async function estimateChapters(master: Master, input: ChapterStartInput): Promise<ChapterEstimateDto> {
     const { campaignId } = master
     const [{ settings }, plan, party] = await Promise.all([loadCampaignStructurer(), planDocOf(campaignId), partyDto(campaignId)])
     const content = contentOf(plan)
-    const instructions = readInstructions(settings.structurer.instructions)
+    const own = settings.structurer.instructions
+    const budget = await settleBudget(undefined, settings)
     const rows = await Promise.all(
         input.chapters.map(async (chapter) => {
             const node = requireChapter(content, chapter.id)
             const scopes = await scopesOf(campaignId, content, chapter)
             const { blocks } = await scopeBlocks(campaignId, scopes)
-            const requests = blocks.map((block) => readPrompt(block)).map((prompt) => ({ id: stageId(campaignId, "scope", { instructions, prompt }), size: instructions.length + prompt.length }))
-            const known = new Set((await structureStages().find({ _id: { $in: requests.map((row) => row.id) } }, { projection: { _id: 1 } }).toArray()).map((row) => row._id))
-            const reads = requests.filter((row) => !known.has(row.id)).map((row) => ({ input: Math.ceil(row.size / CHARS_PER_TOKEN), output: READ_OUTPUT }))
+            const { reads, size } = await estimateReads(campaignId, blocks, own, "scope")
+            const config = { ...input, scopes }
+            // O que a rodada vai levar além do trecho: o contexto da campanha e o que já se sabe do resto dos materiais.
+            const context = await buildContext({ _id: chapter.id, campaignId, config }, settings).then(({ context }) => context).catch(uncounted)
+            const condensed = context ? estimateCondensed(size, context.sources.facts, TEXTS.map((key) => context[key] ?? ""), contextRoom(budget), budget) : []
             const checks = input.freedom === "faithful" ? STEPS.slice(0, CHECKED).map(({ output }) => ({ input: 12_000 + output, output: 300 })) : []
-            return { id: chapter.id, scopes: await scopeDtos(campaignId, scopes), warning: levelWarning(party, node.levels), requests: [...reads, ...STEPS, ...checks] }
+            return { id: chapter.id, scopes: await scopeDtos(campaignId, scopes), warning: levelWarning(party, node.levels), requests: [...reads, ...condensed, ...STEPS, ...checks] }
         }),
     )
     const prices = await priceOf(settings, rows.map((row) => row.requests))

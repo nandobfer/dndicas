@@ -20,15 +20,15 @@ import { contentOf } from "../plan/plan"
 import { StageError } from "../structure/job"
 import { excerptOf } from "../world/records"
 import { loadParts, type StoredPart } from "./parts"
+import { SECRET } from "./fit"
 import { freezeSources } from "./scope"
 import { partsNow } from "./state"
 
 /**
  * O que a IA sabe da campanha ao preparar um capítulo (DND-129), separado por quanto vale: o que aconteceu, a situação de agora, o
- * que o mestre escreveu e o que é só plano. É montado uma vez por rodada, para que a retomada repita os mesmos pedidos.
+ * que o mestre escreveu e o que é só plano. É montado uma vez por rodada, para que a retomada repita os mesmos pedidos. Fica inteiro
+ * (DND-161): o que não couber num pedido é resumido na hora dele (`fit.ts`), nunca cortado.
  */
-const SIZE = { happened: 14_000, plan: 14_000, master: 14_000, story: 10_000 }
-const RECORDS = 60
 export const CHAPTER_RECORDS: ReadonlySet<string> = new Set(["npc", "character", "faction", "location", "item", "quest", "clue", "secret", "encounter"])
 
 export const clean = (text: string) => withoutJournalLinks(text).replace(/\s+/g, " ").trim()
@@ -58,11 +58,17 @@ export async function partyOf(campaignId: string): Promise<{ name: string; class
 const partLine = (part: StoredPart) => {
     const content = effectivePart(part)
     const texts = [content.segments, content.ways, content.conditions, content.choices, content.consequences].flat().map((row) => clean(row.text))
-    return `${part.section ? PLAN_SECTION_LABELS[part.section] : CHAPTER_PART_LABELS[part.kind]} — ${content.title}: ${cut(texts.join(" "), 900)}`
+    return `${part.section ? PLAN_SECTION_LABELS[part.section] : CHAPTER_PART_LABELS[part.kind]} — ${content.title}: ${texts.join(" ")}`
 }
-export const nodeLine = (node: PlanNode, max = 600) => `${PLAN_KIND_LABELS[node.kind]} — ${node.title}${node.summary ? `: ${cut(clean(node.summary), max)}` : ""}`
+export const nodeLine = (node: PlanNode) => `${PLAN_KIND_LABELS[node.kind]} — ${node.title}${node.summary ? `: ${clean(node.summary)}` : ""}`
+/** O papel de cada registro na lista de nomes; a ficha inteira de quem tem mais do que isso vai à parte. */
+const ROLE = 200
+/** Com muitos registros, a lista de nomes pode ter de ir sem os papéis: aí todos vão à parte. */
+const CROWD = 120
+export const sheetRows = (records: readonly { title: string; body: string }[]) => rows(records.map(({ title, body }) => clean(body).length > (records.length > CROWD ? 0 : ROLE) && `${title}: ${clean(body)}`))
+export const roleText = (body: string | undefined) => excerptOf(body ?? "", ROLE)
 
-export async function buildContext(doc: ChapterPrepDoc, settings: CampaignStructurerSettings): Promise<{ context: ChapterContext; known: ChapterPrepDoc["known"] }> {
+export async function buildContext(doc: Pick<ChapterPrepDoc, "_id" | "campaignId" | "config">, settings: CampaignStructurerSettings): Promise<{ context: ChapterContext; known: ChapterPrepDoc["known"] }> {
     const { campaignId, _id: chapterId } = doc
     const [plan, state, stored, party, records, told] = await Promise.all([
         CampaignPlans.findOne({ campaignId }).lean<CampaignPlanDoc>(),
@@ -75,7 +81,7 @@ export async function buildContext(doc: ChapterPrepDoc, settings: CampaignStruct
     const content = contentOf(plan)
     const tree = planTree(content)
     const chapter = tree.byId.get(chapterId)
-    const facts = await readFacts(campaignId, content)
+    const facts = await readFacts(campaignId, content, true)
     const lived = new Set(facts.map((fact) => fact.entryId))
     if (chapter?.kind !== "chapter" || hasHappened(chapter, lived)) throw new StageError("access", true)
     // O texto que o mestre mudou no plano é o que a IA lê, e não o que a preparação tinha escrito.
@@ -85,7 +91,7 @@ export async function buildContext(doc: ChapterPrepDoc, settings: CampaignStruct
 
     const chapters = tree.childrenOf(null).filter((node) => node.kind === "chapter")
     const at = chapters.indexOf(chapter)
-    const brief = (node: PlanNode) => rows([nodeLine(node, 1200), ...node.brief.map((block) => `- ${PLAN_SECTION_LABELS[block.section]}${block.title ? ` — ${block.title}` : ""}: ${cut(clean(block.text), 300)}`), ...tree.subtreeOf(node.id).filter((row) => row.kind === "milestone").map((row) => `- ${nodeLine(row, 200)}`)])
+    const brief = (node: PlanNode) => rows([nodeLine(node), ...node.brief.map((block) => `- ${PLAN_SECTION_LABELS[block.section]}${block.title ? ` — ${block.title}` : ""}: ${clean([block.text, ...block.ways.map((way) => way.text)].join(" "))}`), ...tree.subtreeOf(node.id).filter((row) => row.kind === "milestone").map((row) => `- ${nodeLine(row)}`)])
     const story = content.story && rows([...STORY_PARTS.map((part) => content.story![part] && `${STORY_PART_LABELS[part]}: ${clean(content.story![part])}`), ...content.story.endings.map((ending) => `Desfecho possível — ${ending.title}: ${clean(ending.text)}`)])
     const arcs = content.arcs.filter((arc) => chapter.arcIds.includes(arc.id)).map((arc) => `Arco — ${arc.title}: ${clean(arc.summary)}`)
 
@@ -97,26 +103,27 @@ export async function buildContext(doc: ChapterPrepDoc, settings: CampaignStruct
     const cited = new Set(tree.subtreeOf(chapterId).flatMap(entriesOf))
     const usable = records.filter((record) => CHAPTER_RECORDS.has(record.kind))
     const text = [chapter.title, chapter.summary, doc.config.guidance, ...inside.flatMap((node) => [node.title, node.summary]), ...chapter.brief.flatMap((block) => [block.title, block.text])].map(clean).join("\n")
-    const near = [...new Set([...usable.filter((record) => record.entry && cited.has(record.entry.id)), ...relevantRecords(usable, [], text, RECORDS)])].slice(0, RECORDS)
+    const near = [...new Set([...usable.filter((record) => record.entry && cited.has(record.entry.id)), ...relevantRecords(usable, [], text, Infinity)])]
     // A análise não lista encontros: os desta preparação entram pela própria parte.
     const encounters = parts.filter((part) => part.applied && !records.some((record) => record.entry?.id === part.applied!.entryId))
 
     const context = {
         chapter: { title: chapter.title, summary: clean(chapter.summary), levels: chapter.levels ? `do ${chapter.levels.from} ao ${chapter.levels.to}` : "" },
         happened: rows([
-            fitRows(facts.map((fact) => `${fact.label ? `${fact.label} — ` : ""}${fact.title}${fact.masterOnly ? " (os jogadores não sabem)" : ""}: ${fact.excerpt}`), SIZE.happened, true),
-            ...inside.filter((node) => held.has(node.id) || isLived(content, node.id, lived)).map((node) => `Já jogado neste capítulo: ${nodeLine(node, 300)}`),
+            ...facts.map((fact) => `${fact.label ? `${fact.label} — ` : ""}${fact.title}${fact.masterOnly ? SECRET : ""}: ${fact.excerpt}`),
+            ...inside.filter((node) => held.has(node.id) || isLived(content, node.id, lived)).map((node) => `Já jogado neste capítulo: ${nodeLine(node)}`),
         ]),
         now: stateText(state?.publication),
         draft: state?.dirty ? stateText(state.draft) : "",
-        master: fitRows([...byMaster.map(partLine), ...manual.map((node) => nodeLine(node))], SIZE.master),
-        story: cut(rows([story, ...arcs]), SIZE.story),
+        master: rows([...byMaster.map(partLine), ...manual.map(nodeLine)]),
+        story: rows([story, ...arcs]),
         arcs: told,
-        before: fitRows(chapters.slice(0, at).map(brief), SIZE.plan, true),
-        after: fitRows(chapters.slice(at + 1).map((node) => nodeLine(node, 500)), SIZE.plan),
+        before: rows(chapters.slice(0, at).map(brief)),
+        after: rows(chapters.slice(at + 1).map(nodeLine)),
         party: party.map((row) => rows([`${row.name || "Personagem"}: ${row.className || "classe não informada"}, nível ${row.level}`])).join("\n"),
+        sheets: sheetRows(near.map((record) => ({ title: record.title, body: record.entry?.body ?? "" }))),
         records: [
-            ...near.map((record) => ({ id: record.id, kind: record.kind as string, title: record.title, role: record.entry ? excerptOf(record.entry.body, 200) : "", entryId: record.entry?.id ?? null })),
+            ...near.map((record) => ({ id: record.id, kind: record.kind as string, title: record.title, role: roleText(record.entry?.body), entryId: record.entry?.id ?? null })),
             ...encounters.map((part) => ({ id: `entry:${part.applied!.entryId}`, kind: part.kind as string, title: effectivePart(part).title, role: "", entryId: part.applied!.entryId })),
         ],
         chapters: chapters.filter((node) => node !== chapter).map((node) => ({ id: node.id, title: node.title })),

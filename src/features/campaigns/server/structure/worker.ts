@@ -8,6 +8,7 @@ import { runIdentification } from "./identify"
 import { loadItems, saveRedo, saveRound } from "./items"
 import { backoff, commit, failureOf, free, LEASE, leased, LostLease, type Job } from "./job"
 import { notifyStructure } from "./realtime"
+import { roundSpent } from "./costs"
 import { generate, regenerate } from "./stages"
 import { wakeStructure } from "./wake"
 
@@ -80,7 +81,10 @@ async function run(job: Job) {
         if (item) return saveRedo(job, item.id, await regenerate(job, item, items, redo.guidance))
         return commit(job, { state: "ready" }, { unset: ["redo", "failure"], bump: true })
     }
-    await saveRound(job, await generate(job))
+    const result = await generate(job)
+    const saved = await saveRound(job, result)
+    // Só contagens: nem campanha, nem nomes, nem textos.
+    logger.info({ module: "campaign-structure", ...result.counts, ...saved, seconds: Math.round((Date.now() - job.doc.startedAt) / 1000), ...(await roundSpent("campaign-structure", campaignId, job.doc.round ?? 0)) }, "Estruturação concluída.")
     await structureStages().deleteMany({ campaignId, updatedAt: { $lt: Date.now() - KEEP } })
 }
 

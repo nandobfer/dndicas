@@ -1,6 +1,6 @@
 import type { ClientSession } from "mongoose"
 import mongoose from "mongoose"
-import { mergePart, mergeParts, type PartDraft } from "../../chapters/merge"
+import { mergeParts, redoPart, type PartDraft } from "../../chapters/merge"
 import { closestOption, settleOptions, withSuggestions } from "../../chapters/options"
 import { openSessions, placesOf, unitsOf } from "../../chapters/preview"
 import { draftSessions, fitSessions, heldUnits, orderUnits, sessionUnits, type SessionUnit } from "../../chapters/sessions"
@@ -60,21 +60,21 @@ export async function saveRound(job: ChapterJob, generated: Generated) {
         const kept = refitOptions([...current, ...mine], job.doc.chosen, units, config).options
         await commit(
             job,
-            { state: "ready", attempts: 0, gaps: generated.gaps, trimmed: generated.trimmed, told: generated.told, finishedAt: Date.now(), ...withSuggestions(kept, job.doc.chosen, suggested, units, config) },
+            { state: "ready", attempts: 0, gaps: generated.gaps, trimmed: 0, told: generated.told, finishedAt: Date.now(), ...withSuggestions(kept, job.doc.chosen, suggested, units, config) },
             { unset: ["failure", "redo"], bump: true, session },
         )
         await storeParts(campaignId, chapterId, parts, session)
     })
 }
 
-export async function saveRedo(job: ChapterJob, id: string, draft: PartDraft) {
+export async function saveRedo(job: ChapterJob, id: string, drafts: readonly PartDraft[]) {
     const { campaignId, _id: chapterId, config } = job.doc
     await mongoose.connection.transaction(async (session) => {
         await requireAccess(job)
         const content = contentOf(await planDocOf(campaignId, session))
         const lived = await livedEntries(campaignId, content, session)
         const held = heldUnits(content, chapterId, lived)
-        const parts = (await loadParts(campaignId, chapterId, session)).map((part): StoredPart => (part.id === id ? mergePart(part, draft, held) : part))
+        const parts = redoPart(await loadParts(campaignId, chapterId, session), id, drafts, (draft) => newPartId(draft.kind), held) as StoredPart[]
         await commit(job, { state: "ready", attempts: 0, finishedAt: Date.now(), ...refitOptions(job.doc.options, job.doc.chosen, currentUnits(parts, content, chapterId, lived), config) }, { unset: ["failure", "redo"], bump: true, session })
         await storeParts(campaignId, chapterId, parts, session)
     })

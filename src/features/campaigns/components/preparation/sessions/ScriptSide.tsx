@@ -136,7 +136,7 @@ export function ScriptSide() {
                             Ficou de fora por falta de leitura: {plural(gap.parts, ["parte", "partes"])} de “{gap.title}”.
                         </p>
                     ))}
-                    {trimmed > 0 && <p className="text-xs text-amber-200">Ficou de fora por falta de espaço: {plural(trimmed, ["parte", "partes"])} das fontes. Escolha um trecho menor ao preparar de novo.</p>}
+                    {trimmed > 0 && <p className="text-xs text-amber-200">Ficou de fora por falta de espaço: {plural(trimmed, ["parte", "partes"])} das fontes. Prepare de novo para usar todas.</p>}
                     <PrepCosts run={dto.run} />
                 </Part>
             )}

@@ -7,7 +7,7 @@ import { instance } from "@/features/campaigns/server/materials/uploads"
 
 /** Estruturador simulado (DND-128): responde lendo os códigos do próprio pedido, como a IA faria. */
 type Call = { instructions: string; prompt: string; consumption: { origin: string; subject: string }; consumptionKey: string; endUser?: string }
-export type Stage = "read" | "foundation" | "cast" | "outline" | "milestones" | "redo" | "check" | "identify"
+export type Stage = "read" | "foundation" | "cast" | "outline" | "milestones" | "redo" | "check" | "identify" | "survey" | "unify" | "story" | "cover" | "condense"
 type Answers = Partial<Record<Stage, (prompt: string) => unknown>>
 
 const MARKS: [Stage, string][] = [
@@ -19,20 +19,29 @@ const MARKS: [Stage, string][] = [
     ["redo", "Reescreva só o item pedido"],
     ["check", "Confira se cada trecho"],
     ["identify", "Ache no texto quem"],
+    ["survey", "Levante quem e o que aparece"],
+    ["unify", "Compare os nomes"],
+    ["story", "Escreva a história da campanha"],
+    ["cover", "Escreva o que faltou"],
+    ["condense", "Resuma os fatos"],
 ]
 export const stageOf = (instructions: string) => MARKS.find(([, mark]) => instructions.includes(mark))![0]
 
 export const ai = {
     settings: defaults as CampaignStructurerSettings,
     available: true,
+    /** Janela de contexto do modelo; nula, o provedor não informa. */
+    window: null as number | null,
     answers: {} as Answers,
     /** Chamado antes de cada resposta: dá para falhar ou mexer na proposta no meio da rodada. */
     before: null as ((stage: Stage) => unknown) | null,
+    /** Por que a resposta terminou: `length`, veio cortada. */
+    finish: null as ((stage: Stage, prompt: string) => string | undefined) | null,
     generate: vi.fn(async ({ instructions, prompt }: Call) => {
         const stage = stageOf(instructions)
         await ai.before?.(stage)
         const answer = ai.answers[stage]?.(prompt) ?? {}
-        return { text: typeof answer === "string" ? answer : JSON.stringify(answer) }
+        return { text: typeof answer === "string" ? answer : JSON.stringify(answer), finishReason: ai.finish?.(stage, prompt) ?? "stop" }
     }),
 }
 export const calls = () => ai.generate.mock.calls.map(([call]) => stageOf(call.instructions))
@@ -40,6 +49,7 @@ export const promptsOf = (stage: Stage) => ai.generate.mock.calls.filter(([call]
 export const stream = { generateAiText: ai.generate }
 export const structurer = {
     loadCampaignStructurer: async () => ({ settings: ai.settings, isDefault: false, updatedAt: null }),
+    structurerWindow: async () => ai.window,
     structurerAvailability: async () => ({ available: ai.available, reason: null }),
 }
 
@@ -121,6 +131,8 @@ export const claimsOf = (prompt: string) => /<trechos>\n([\s\S]*?)\n<\/trechos>/
 export const resetStructurer = () => {
     ai.available = true
     ai.before = null
+    ai.finish = null
+    ai.window = null
     ai.answers = { ...story, check: (prompt) => ({ supported: claimsOf(prompt).map((row) => row.n) }) }
     ai.settings = { ...defaults, attempts: 2, concurrency: 1, structurer: { ...defaults.structurer, enabled: true, provider: "openai", model: "mestre" } }
 }

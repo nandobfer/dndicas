@@ -67,6 +67,8 @@ export const ARC_FAILURES: Record<StructureFailure, string> = {
     unavailable: "O Estruturador de campanhas está desligado ou sem conexão. O tempo e os relógios continuam funcionando à mão.",
     provider: `O serviço de IA falhou. ${RETRY}`,
     timeout: `A IA demorou demais. ${RETRY}`,
+    length: "A resposta da IA veio cortada, mesmo com o pedido no menor tamanho. Tente de novo.",
+    size: "Há informação demais para o modelo do Estruturador de campanhas ler de uma vez. Peça a quem administra o Dndicas para escolher um modelo com contexto maior.",
     invalid: "A IA respondeu de um jeito que não dá para usar. Nada foi gravado. Tente de novo.",
     interrupted: "A resposta da IA se perdeu no caminho. O pedido pode ter sido cobrado, e tentar de novo pode gerar outra cobrança.",
     access: "A leitura parou porque a campanha foi arquivada ou o acesso mudou.",

@@ -52,24 +52,43 @@ async function store(campaignId: string, before: readonly StoredItem[], after: r
 }
 
 /** Resultado de uma rodada inteira, sobre os itens como estão agora: o que o mestre decidiu enquanto ela corria continua valendo. */
-export async function saveRound(job: Job, { drafts, contradictions, gaps, trimmed }: Generated) {
+export async function saveRound(job: Job, { drafts, contradictions, gaps, settle, doubts }: Generated): Promise<{ missing: number }> {
     const campaignId = job.doc._id
-    await mongoose.connection.transaction(async (session) => {
+    return mongoose.connection.transaction(async (session) => {
         const before = await loadItems(campaignId, session)
-        await commit(job, { state: "ready", attempts: 0, contradictions, gaps, trimmed, finishedAt: Date.now() }, { unset: ["failure", "redo"], bump: true, session })
         // `mergeStructure` devolve os próprios itens, com `applied` junto.
-        await store(campaignId, before, mergeStructure(before, drafts, (draft) => draft.id ?? newId(draft.kind)), session)
+        const { items, missing } = settle(mergeStructure(before, drafts, (draft) => draft.id ?? newId(draft.kind)))
+        await commit(job, { state: "ready", attempts: 0, contradictions, gaps, missing, doubts, trimmed: 0, finishedAt: Date.now() }, { unset: ["failure", "redo"], bump: true, session })
+        await store(campaignId, before, items, session)
+        return { missing: missing.length }
     })
 }
 
-export async function saveRedo(job: Job, id: string, draft: StructureDraft) {
+export async function saveRedo(job: Job, id: string, [draft, ...more]: StructureDraft[]) {
     await mongoose.connection.transaction(async (session) => {
-        const [item] = (await structureItems().find({ campaignId: job.doc._id, _id: id }, { session }).toArray()).map(itemOf)
+        const items = await loadItems(job.doc._id, session)
+        const item = items.find((row) => row.id === id)
         await commit(job, { state: "ready", attempts: 0, finishedAt: Date.now() }, { unset: ["failure", "redo"], bump: true, session })
-        if (item) await writeItem(job.doc._id, mergeItem(item, { ...draft, content: keepClauseIds(item.machine, draft.content) }), session)
+        if (!item || !draft) return
+        await writeItem(job.doc._id, mergeItem(item, { ...draft, content: keepClauseIds(item.machine, draft.content) }), session)
+        // Continuações de uma ficha grande demais.
+        for (const page of more) {
+            const old = items.find((row) => row.id === page.id)
+            if (old) await writeItem(job.doc._id, mergeItem(old, page), session)
+            else await addItem(job.doc._id, { id: page.id!, kind: page.kind, content: page.content }, items.length, session)
+        }
     })
 }
 
 export async function writeItem(campaignId: string, { id, ...item }: StoredItem, session: ClientSession) {
     await structureItems().updateOne({ _id: id, campaignId }, { $set: { ...item, updatedAt: Date.now() } }, { session })
+}
+
+export async function dropItem(campaignId: string, id: string, session: ClientSession) {
+    await structureItems().deleteOne({ _id: id, campaignId }, { session })
+}
+
+/** Ficha nova fora de uma rodada. */
+export async function addItem(campaignId: string, { id, kind, content, included }: { id: string; kind: StructureItem["kind"]; content: StructureContent; included?: true }, at: number, session: ClientSession) {
+    await structureItems().insertOne({ _id: id, campaignId, at, updatedAt: Date.now(), kind, section: null, machine: content, edit: null, update: null, news: false, alerts: [], status: "pending", locked: false, target: "new", options: [], ...(included ? { included } : {}) }, { session })
 }

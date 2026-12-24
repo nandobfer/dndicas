@@ -1,7 +1,8 @@
 import { loadCampaignStructurer, structurerAvailability } from "@/features/ai/server/campaign-structurer"
 import { materials, parts, versions, type PartDoc } from "../../models/materials"
-import { structures, structureStages, type StructureConfig, type StructureDoc } from "../../models/structure"
+import { structures, type StructureConfig, type StructureDoc } from "../../models/structure"
 import { STRUCTURE_FAILURES, STRUCTURE_STAGES } from "../../structure/constants"
+import { planCalls } from "../../structure/calls"
 import type { StructureDto, StructureEstimateDto, StructureItemDto, StructureRecordDto, StructureRunDto } from "../../structure/dto"
 import type { StructureStartInput } from "../../structure/schema"
 import { effective, type Segment, type StructureContent } from "../../structure/types"
@@ -10,11 +11,11 @@ import { journalLinkTargets } from "../journal/markdown"
 import type { Master } from "../materials/access"
 import { houseRulesOf } from "../plan/house-rules"
 import { excerptOf } from "../world/records"
-import { stageId } from "./ai"
 import { loadBlocks, loadSources } from "./blocks"
 import { CHARS_PER_TOKEN, costDto, paidRows, priceOf } from "./costs"
+import { settleBudget } from "./capacity"
+import { estimateCast, estimateReads } from "./estimate"
 import { loadItems, settleItem, type StoredItem } from "./items"
-import { readInstructions, readPrompt } from "./prompts"
 
 /** Leituras da estruturação (DND-128). Os DTOs são montados campo a campo; posse, hash e estado interno não saem do servidor. */
 const ORIGIN = "campaign-structure"
@@ -42,10 +43,10 @@ export async function readStructure(master: Master): Promise<StructureDto> {
     const wanted = new Set(items.flatMap((item) => [...item.options, ...(item.target ? [item.target] : [])]))
     const cited = new Set(items.flatMap((item) => [...idsOf(effective(item)), ...idsOf(item.update ?? {}), ...(item.applied ? [item.applied.entryId] : [])]))
     const contents = items.flatMap((item) => [item.machine, item.edit ?? {}, item.update ?? {}])
-    const refs = [...contents.flatMap(segmentsOf), ...doc.contradictions.flatMap((row) => [row.kept, row.dropped])].flatMap((segment) => segment.sources)
+    const refs = [...contents.flatMap(segmentsOf), ...doc.contradictions.flatMap((row) => [row.kept, row.dropped]), ...(doc.missing ?? []).flatMap((row) => [...row.segments, ...(row.unchecked ?? [])])].flatMap((segment) => segment.sources)
     return {
         ...base,
-        run: await runDto(doc),
+        run: await runDto(doc, own),
         items: items.map(itemDto),
         records: records.filter((record) => wanted.has(record.id) || (record.entry && cited.has(record.entry.id))).map((record): StructureRecordDto => ({ id: record.id, entryId: record.entry?.id ?? null, kind: record.kind, title: record.title, excerpt: excerptOf(record.entry?.body ?? "", 120) })),
         sources: await sourcesDto(campaignId, refs),
@@ -68,7 +69,7 @@ export async function sourcesDto(campaignId: string, refs: { materialId: string;
     return { titles: Object.fromEntries(docs.map((doc) => [doc._id, doc.title])), labels: Object.fromEntries(rows.map((row) => [wanted.get(row._id)!, row.label])) }
 }
 
-async function runDto(doc: StructureDoc): Promise<StructureRunDto> {
+async function runDto(doc: StructureDoc, own: ReadonlySet<string>): Promise<StructureRunDto> {
     const { config } = doc
     const [docs, cost, houseRules] = await Promise.all([
         materials().find({ campaignId: doc._id, _id: { $in: config.materials.map((row) => row.materialId) } }, { projection: { title: 1, current: 1 } }).toArray(),
@@ -86,6 +87,8 @@ async function runDto(doc: StructureDoc): Promise<StructureRunDto> {
         redoing: doc.state === "running" ? (doc.redo?.item ?? null) : null,
         gaps: doc.gaps.map((gap) => ({ ...gap, title: byId.get(gap.materialId)?.title ?? "Material excluído" })),
         trimmed: doc.trimmed,
+        missing: (doc.missing ?? []).map(({ id, kind, name, segments, unchecked = [] }) => ({ id, kind, name, segments, unchecked })),
+        doubts: (doc.doubts ?? []).filter((row) => own.has(row.a) && own.has(row.b)).map(({ id, a, b, reason }) => ({ id, a, b, reason })),
         contradictions: doc.contradictions.map((row) => ({ ...row, swapped: doc.swapped.includes(row.id) })),
         outdated: config.materials.filter((row) => byId.has(row.materialId) && byId.get(row.materialId)!.current !== row.version).length,
         ...cost,
@@ -110,24 +113,22 @@ export async function configOf(campaignId: string, input: StructureStartInput): 
 
 /* ------------------------------------------------------------------ estimativa */
 
-/** Tamanho comum de cada pedido depois da leitura, enquanto não há gasto real. */
-const STEP_TOKENS = { input: 30_000, output: 5000 }
-const READ_OUTPUT = 3000
-/** Elenco e capítulos comuns, enquanto não há uma proposta para medir. */
-const USUAL = { castGroups: 3, chapters: 9 }
+/** Tamanho comum das respostas, enquanto não há gasto real, e do que acompanha os fatos em cada pedido. */
+const STEP = { output: 5000, frame: 12_000 }
 
 /** Chamadas e custo previstos. As leituras já feitas não contam: o mesmo pedido não é pago de novo. */
 export async function estimateStructure(master: Master, input: StructureStartInput): Promise<StructureEstimateDto> {
     const { campaignId } = master
     const [{ settings }, config] = await Promise.all([loadCampaignStructurer(), configOf(campaignId, input)])
-    const { blocks } = await loadBlocks(campaignId, config, await loadSources(campaignId, config))
-    const instructions = readInstructions(settings.structurer.instructions)
-    const requests = blocks.map((block) => readPrompt(block)).map((prompt) => ({ id: stageId(campaignId, "read", { instructions, prompt }), size: instructions.length + prompt.length }))
-    const known = new Set((await structureStages().find({ _id: { $in: requests.map((row) => row.id) } }, { projection: { _id: 1 } }).toArray()).map((row) => row._id))
-    const reads = requests.filter((row) => !known.has(row.id))
-    // No modo Fiel, cada resposta passa por mais um pedido, que a confere com as fontes.
-    const steps = (2 + USUAL.castGroups + Math.ceil((config.chapters ?? USUAL.chapters) / 3)) * (config.freedom === "faithful" ? 2 : 1)
-    const calls = reads.length + steps
-    const requested = [...reads.map((row) => ({ input: Math.ceil(row.size / CHARS_PER_TOKEN), output: READ_OUTPUT })), ...Array.from({ length: steps }, () => STEP_TOKENS)]
-    return { calls, usd: (await priceOf(settings, [requested]))[0] ?? null }
+    const own = settings.structurer.instructions
+    const [{ blocks }, budget] = await Promise.all([loadSources(campaignId, config).then((sources) => loadBlocks(campaignId, config, sources)), settleBudget(undefined, settings)])
+    const { reads, size, known, unread } = await estimateReads(campaignId, blocks, own, "read")
+    const facts = size.facts
+    const chars = size.chars + config.idea.length + config.houseRules.length
+    const { stages, total } = planCalls({ facts, chars }, budget, { chapters: config.chapters, faithful: config.freedom === "faithful", cast: estimateCast(known, unread, budget) })
+    const count = Object.values(stages).reduce((sum, row) => sum + row, 0)
+    // Cada fato passa pelo levantamento e pela ficha dele; a história e os capítulos leem o conjunto, resumido quando não cabe.
+    const each = Math.ceil((chars * 2 + 2 * Math.min(chars, budget.facts) + count * STEP.frame) / CHARS_PER_TOKEN / count)
+    const requested = [...reads, ...Array.from({ length: total }, () => ({ input: each, output: STEP.output }))]
+    return { calls: reads.length + total, usd: (await priceOf(settings, [requested]))[0] ?? null }
 }

@@ -226,6 +226,11 @@ export function ProposalPanel({ item, focus, onClose, className }: { item: Struc
                         )}
                         {pending && isSheet(item.kind) && <TargetField item={item} />}
                         <ProposalContent item={item} />
+                        {Boolean(item.holds?.length) && (
+                            <Section title="Também conta sobre" hint="Nomes lidos nos materiais que ficaram aqui, sem ficha própria.">
+                                <p className="break-words text-sm text-white/75">{item.holds!.join(", ")}</p>
+                            </Section>
+                        )}
                         {pending && item.original && !item.news && editable && (
                             <Button size="sm" variant="ghost" disabled={actions.busy} onClick={() => void actions.command({ type: "revert", id: item.id })}>
                                 <Undo2 aria-hidden /> Voltar ao texto da IA

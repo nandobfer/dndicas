@@ -56,6 +56,9 @@ ${JSON_ONLY} Formato:
 - quote: cópia exata de uma frase curta desse trecho que comprove o fato, sem mudar nenhuma palavra.
 No máximo 80 fatos; prefira os que mudam a história.`,
     )
+/** Bloco que rendeu o máximo de fatos: outro pedido, com chave própria, traz os que ficaram de fora. O primeiro não muda, para não ser pago de novo. */
+export const readMoreInstructions = (own: string) => `${readInstructions(own)}\nEsta é uma continuação: os fatos de <ja_listados> já foram aproveitados. Liste só os que ainda faltam, mesmo os menores. Se não faltar nenhum, responda {"facts":[]}.`
+export const readMorePrompt = (block: Block, done: readonly string[]) => join(readPrompt(block), fenced("ja_listados", done.map(line).join("\n")))
 export const readPrompt = (block: Block) => join(`Material: ${line(block.title)}`, ...block.passages.map((passage) => fenced("material", `[${passage.code}] ${line(passage.label)}\n${passage.text}`)))
 
 /* ------------------------------------------------------------------ contexto comum */
@@ -70,7 +73,98 @@ export const decisions = (rows: Context["decisions"]) => fenced("decisoes", rows
 export const known = (rows: string) => fenced("ja_existe", rows)
 export const IS = '"is": o código do item de <ja_existe> que este atualiza, ou null se for novo. Mantenha o que já existe em vez de criar outro parecido.'
 
+/** Continuação de uma lista que veio cheia. Vai no fim do pedido. */
+export const already = (done: readonly string[]) => done.length > 0 && join(fenced("ja_escritos", done.map(line).join("\n")), "Esta é uma continuação: tudo o que está em <ja_escritos> já foi aproveitado. Traga em cada lista só o que falta e deixe os outros campos vazios. Se não faltar nada, responda com as listas vazias.")
+
+/** Quando a resposta inteira não cabe, cada pedido traz só alguns campos dela. */
+export const onlyFields = (fields: readonly string[]) => fields.length > 0 && `Este pedido traz só uma parte da resposta: preencha ${fields.join(", ")} e deixe os outros campos como listas vazias.`
+
+/** Um campo só que ainda não cabe vem aos poucos: alguns itens por pedido ou, no limite, um item em pedaços. */
+export interface Portion {
+    items: number
+    /** Só quando o item vem em pedaços: entradas por lista dele e tamanho de cada texto. */
+    piece: { rows: number; chars: number } | null
+    /** O que já veio do item que ainda pode ter mais. */
+    open: string | null
+}
+export const portioned = (portion?: Portion | null) =>
+    !!portion &&
+    join(
+        portion.open && fenced("incompleto", portion.open),
+        portion.piece
+            ? `Traga um item só e, dele, no máximo ${portion.piece.rows} ${portion.piece.rows === 1 ? "entrada" : "entradas"} em cada lista e textos de até ${portion.piece.chars} caracteres, sem deixar texto pela metade. Os próximos pedidos trazem o resto.`
+            : `Traga no máximo ${portion.items} ${portion.items === 1 ? "item" : "itens"}. Os próximos pedidos trazem os outros.`,
+        portion.open && "O item de <incompleto> ainda pode ter mais, mesmo estando em <ja_escritos>: repita o nome dele, traga só o que falta e deixe vazio o que já está completo. Um texto que não acabou continua no mesmo campo, de onde parou. Se ele não tiver mais nada, passe ao próximo item.",
+        "Se não faltar nada, responda com a lista vazia.",
+    )
+
+/* ------------------------------------------------------------------ condensar */
+
+export const condenseInstructions = () =>
+    join(
+        DATA_ONLY,
+        `Resuma os fatos de <fatos> em menos linhas, sem perder nomes, lugares, causas, números, segredos nem contradições. Junte numa linha só fatos do mesmo assunto.
+${JSON_ONLY} Formato: {"lines":[{"text":"","codes":["E1","E2"]}]}
+- codes: os códigos de todos os fatos que a linha resume. Todo código de <fatos> precisa aparecer em alguma linha.
+- Fatos que se contradizem ficam em linhas separadas. Não acrescente nada que não esteja nos fatos.`,
+    )
+export const condensePrompt = (rows: readonly FactRow[], max: number) => join(`Use no máximo ${max} caracteres somando todas as linhas.`, fenced("fatos", factRows(rows)))
+
 /* ------------------------------------------------------------------ história e elenco */
+
+/** Itens por lista numa parte do levantamento. */
+export const SURVEY_LIST = 60
+const CAST_RULES = `role: o papel em uma frase. facts: os fatos sobre ele. Duas pessoas diferentes com o mesmo nome são dois itens; a mesma pessoa com dois nomes é um item com aliases.`
+const MINOR = `- minor: o que aparece nos fatos com nome próprio, mas cabe na ficha de outro: salas, tesouros, objetos menores e figurantes. {"kind":"item","name":"","within":"nome exato de um item de cast","facts":["E1"]}.`
+const CONTRADICTIONS = "- contradictions: fatos que não podem ser verdade ao mesmo tempo. keep é o que você usou, drop é o que ficou de fora, reason explica em uma frase."
+const STORY_RULES = `- story: listas de trechos. synopsis resume a campanha; premise é o ponto de partida; context é a situação do mundo; tone é o clima; conflict é a força contrária e o que está em jogo.
+- endings: 2 a ${L.endings} desfechos possíveis, sem escolher um.`
+
+/** Uma parte dos fatos: quem e o que aparece nela, e o resumo que as etapas seguintes usam. */
+export const surveyInstructions = (own: string, freedom: StructureFreedom) =>
+    join(
+        base(own, freedom),
+        `Os fatos da campanha não cabem num pedido só. Levante quem e o que aparece nesta parte e resuma todos os fatos dela.
+${JSON_ONLY} Formato:
+{"cast":[{"is":null,"kind":"npc","name":"","aliases":[],"role":"","facts":["E1"]}],
+"minor":[{"kind":"location","name":"","within":"","facts":["E1"]}],
+"notes":[{"text":"","codes":["E1","E2"]}],
+"contradictions":[{"topic":"","reason":"","keep":"E1","drop":"E2"}]}
+- cast: npc, faction, location, item ou quest: toda pessoa, missão, facção e lugar importante para a história, mesmo citado uma vez só. ${CAST_RULES} Até ${SURVEY_LIST}.
+${MINOR} Até ${SURVEY_LIST}.
+- notes: o resumo dos fatos. codes: todos os fatos que a linha resume; todo código desta parte precisa aparecer em alguma linha. Fatos que se contradizem ficam em linhas separadas.
+- ${IS}
+${CONTRADICTIONS}`,
+    )
+export const surveyPrompt = (context: Context, input: { list: string; max: number; done: readonly string[] }) =>
+    join(decisions(context.decisions), known(input.list), fenced("fatos", factRows(context.facts)), `Resumo com no máximo ${input.max} caracteres somando todas as linhas de notes.`, already(input.done))
+
+export const unifyInstructions = () =>
+    join(
+        DATA_ONLY,
+        `Compare os nomes de <nomes>, levantados de partes diferentes do mesmo material, e ache os que são a mesma pessoa ou coisa: nome traduzido, título, apelido, nome incompleto ou outra grafia. Cada linha traz o código, o tipo, o nome, os apelidos e o papel.
+${JSON_ONLY} Formato: {"same":[{"a":"U1","b":"U7"}],"different":[{"a":"U2","b":"U9"}],"doubt":[{"a":"U3","b":"U8","reason":""}]}
+- same: só com certeza.
+- different: dois com o mesmo nome e papéis que não combinam. Nomes iguais do mesmo tipo são unidos, a menos que você os ponha aqui ou em doubt.
+- doubt: podem ser o mesmo, mas não dá para ter certeza. reason: o motivo, em uma frase para o mestre.`,
+    )
+export const unifyPrompt = (rows: string) => fenced("nomes", rows)
+
+/** A história quando o elenco já foi levantado por partes: os fatos chegam resumidos. */
+export const storyInstructions = (own: string, freedom: StructureFreedom) =>
+    join(
+        base(own, freedom),
+        `Escreva a história da campanha com o elenco já definido. Uma linha de <fatos> pode resumir vários fatos: cite só os códigos que sustentam o trecho.
+${SEGMENTS}
+${REFS}
+${JSON_ONLY} Formato:
+{"story":{"synopsis":[],"premise":[],"context":[],"tone":[],"conflict":[]},
+"endings":[{"title":"","text":[]}],
+"contradictions":[{"topic":"","reason":"","keep":"E1","drop":"E2"}]}
+${STORY_RULES}
+${CONTRADICTIONS}`,
+    )
+
 
 export const foundationInstructions = (own: string, freedom: StructureFreedom) =>
     join(
@@ -81,21 +175,23 @@ ${JSON_ONLY} Formato:
 {"story":{"synopsis":[],"premise":[],"context":[],"tone":[],"conflict":[]},
 "endings":[{"title":"","text":[]}],
 "cast":[{"is":null,"kind":"npc","name":"","aliases":[],"role":"","facts":["E1"]}],
+"minor":[{"kind":"location","name":"","within":"","facts":["E1"]}],
 "contradictions":[{"topic":"","reason":"","keep":"E1","drop":"E2"}]}
-- story: listas de trechos. synopsis resume a campanha; premise é o ponto de partida; context é a situação do mundo; tone é o clima; conflict é a força contrária e o que está em jogo.
-- endings: 2 a ${L.endings} desfechos possíveis, sem escolher um.
-- cast: npc, faction, location, item ou quest. Só quem importa para a história, até ${L.cast}. role: o papel em uma frase. facts: os fatos sobre ele. Duas pessoas diferentes com o mesmo nome são dois itens; a mesma pessoa com dois nomes é um item com aliases.
+${STORY_RULES}
+- cast: npc, faction, location, item ou quest: toda pessoa, missão, facção e lugar importante para a história. Até ${L.cast}. ${CAST_RULES}
+${MINOR}
 - ${IS}
-- contradictions: fatos que não podem ser verdade ao mesmo tempo. keep é o que você usou, drop é o que ficou de fora, reason explica em uma frase.`,
+${CONTRADICTIONS}`,
     )
-export const foundationPrompt = (context: Context, input: { idea: string; rules: string; levels: PlanLevels | null; book: RefBook }) =>
+export const foundationPrompt = (context: Context, input: { idea: string; rules: string; levels: PlanLevels | null; list: string; /** O elenco já definido, em vez do que já existia. */ settled?: boolean; done?: readonly string[] }) =>
     join(
         fenced("ideia", input.idea),
         fenced("regras_da_casa", input.rules),
         input.levels && `Níveis dos personagens na campanha: do ${input.levels.from} ao ${input.levels.to}.`,
         decisions(context.decisions),
-        known(bookRows(input.book)),
+        input.settled ? fenced("lista", input.list) : known(input.list),
         fenced("fatos", factRows(context.facts)),
+        already(input.done ?? []),
     )
 
 /* ------------------------------------------------------------------ fichas */
@@ -103,17 +199,19 @@ export const foundationPrompt = (context: Context, input: { idea: string; rules:
 /** Exceção a `SEGMENTS`, comum à preparação de capítulos. Fica fora dele: mudá-lo faria pagar de novo as outras etapas. */
 export const QUEST_TEXTS = `- steps: só para missões. Exceção à regra dos trechos: lista de textos simples, um por etapa, sem "cites" nem "invented", com nomes em vez de códigos. Exemplo de formato: ["Achar a entrada da mina","Libertar o prisioneiro"]. Se não for missão, [].
 - reward: só para missões. Também exceção: um texto simples, sem "cites" nem "invented", com nomes em vez de códigos. Exemplo de formato: "200 PO e a gratidão da vila". Se não for missão, "".`
-const SHEET_COMMON = `- text: quem é ou o que é, em até 4 trechos.
-- motivation: um trecho com o que a pessoa ou a facção quer, ou null.
+const SHEET_TEXT = "- text: quem é ou o que é, com tudo o que os fatos dizem dele. Use quantos trechos precisar."
+const SHEET_BEFORE_TEXT = "- text: quem é ou o que é, em até 4 trechos."
+const SHEET_COMMON = `- motivation: um trecho com o que a pessoa ou a facção quer, ou null.
 - location: código do local onde fica, ou null.
 - relations: ligações com outros da lista: {"to":"N2","label":"irmão de"}.`
-const SHEET = `${SHEET_COMMON}\n${QUEST_TEXTS}`
+const SHEET = `${SHEET_TEXT}\n${SHEET_COMMON}\n${QUEST_TEXTS}`
 /**
  * Como o pedido era antes da DND-151, letra por letra: é por ele que se acham as respostas já pagas. Pode sair quando elas tiverem expirado
  * (30 dias sem uso).
  */
-const SHEET_BEFORE = `${SHEET_COMMON}\n- steps e reward: só para missões.`
+const SHEET_BEFORE = `${SHEET_BEFORE_TEXT}\n${SHEET_COMMON}\n- steps e reward: só para missões.`
 const SHEET_FIELDS = '"text":[],"motivation":null,"location":null,"relations":[],"steps":[],"reward":""'
+const CAST_EXTRA = `\n- <incorporar>, se houver, lista o que não terá ficha própria: conte cada um no text da ficha indicada, com o nome dele e citando os fatos dele.\n- "contradictions", ao lado de "sheets": fatos sobre o mesmo item que não podem ser verdade ao mesmo tempo: [{"topic":"","reason":"","keep":"E1","drop":"E2"}], ou [].`
 export const castInstructions = (own: string, freedom: StructureFreedom, sheet = SHEET) =>
     join(
         base(own, freedom),
@@ -121,11 +219,25 @@ export const castInstructions = (own: string, freedom: StructureFreedom, sheet =
 ${SEGMENTS}
 ${REFS}
 ${JSON_ONLY} Formato: {"sheets":[{"code":"N1",${SHEET_FIELDS}}]}
-${sheet}`,
+${sheet}${sheet === SHEET ? CAST_EXTRA : ""}`,
     )
 export const castInstructionsBefore = (own: string, freedom: StructureFreedom) => castInstructions(own, freedom, SHEET_BEFORE)
-export const castPrompt = (context: Context, input: { story: string; wanted: string[]; book: RefBook; roles: ReadonlyMap<string, string> }) =>
-    join(fenced("historia", input.story), fenced("lista", bookRows(input.book, input.roles)), `<pedidos>${input.wanted.join(", ")}</pedidos>`, decisions(context.decisions), fenced("fatos", factRows(context.facts)))
+export const castPrompt = (context: Context, input: { story: string; wanted: string[]; list: string; inside?: string }) =>
+    join(fenced("historia", input.story), fenced("lista", input.list), `<pedidos>${input.wanted.join(", ")}</pedidos>`, fenced("incorporar", input.inside ?? ""), decisions(context.decisions), fenced("fatos", factRows(context.facts)))
+
+/** Nomes lidos que nenhuma ficha nem marco usou. */
+export const coverInstructions = (own: string, freedom: StructureFreedom) =>
+    join(
+        base(own, freedom),
+        `Os itens de <faltou> estão nos materiais e ainda não aparecem na proposta. Escreva o que faltou: para cada um, uma ficha própria ou, se for só uma sala, um objeto menor ou um figurante, um trecho dentro de um item da lista.
+${SEGMENTS}
+${REFS}
+${JSON_ONLY} Formato: {"sheets":[{"code":"U1",${SHEET_FIELDS}}],"into":[{"codes":["U2"],"to":"L1","text":[]}]}
+- Todo código de <faltou> vai em "sheets" ou em "into".
+- into: to é o código da lista que recebe o trecho; o texto traz o nome de cada item e cita os fatos dele.
+${SHEET}`,
+    )
+export const coverPrompt = (context: Context, input: { list: string; wanted: string }) => join(fenced("lista", input.list), fenced("faltou", input.wanted), decisions(context.decisions), fenced("fatos", factRows(context.facts)))
 
 /* ------------------------------------------------------------------ capítulos */
 
@@ -144,15 +256,16 @@ ${JSON_ONLY} Formato:
 ${CHAPTER}
 - ${IS}`,
     )
-export const outlinePrompt = (context: Context, input: { story: string; book: RefBook; roles: ReadonlyMap<string, string>; levels: PlanLevels | null; chapters: number | null; existing: string }) =>
+export const outlinePrompt = (context: Context, input: { story: string; list: string; levels: PlanLevels | null; chapters: number | null; existing: string; done?: readonly string[] }) =>
     join(
         fenced("historia", input.story),
         input.chapters ? `Quantidade de capítulos: ${input.chapters}.` : `Escolha a quantidade de capítulos pelo tamanho da história, até ${L.chapters}.`,
         input.levels && `Níveis: do ${input.levels.from} ao ${input.levels.to}, sem voltar atrás.`,
-        fenced("lista", bookRows(input.book, input.roles)),
+        fenced("lista", input.list),
         known(input.existing),
         decisions(context.decisions),
         fenced("fatos", factRows(context.facts)),
+        already(input.done ?? []),
     )
 
 /* ------------------------------------------------------------------ marcos */
@@ -174,8 +287,8 @@ ${JSON_ONLY} Formato: {"milestones":[{"is":null,"chapter":"C1",${MILESTONE_FIELD
 ${MILESTONE}
 - ${IS}`,
     )
-export const milestonesPrompt = (context: Context, input: { story: string; book: RefBook; roles: ReadonlyMap<string, string>; wanted: string[]; existing: string }) =>
-    join(fenced("historia", input.story), fenced("lista", bookRows(input.book, input.roles)), `<pedidos>${input.wanted.join(", ")}</pedidos>`, known(input.existing), decisions(context.decisions), fenced("fatos", factRows(context.facts)))
+export const milestonesPrompt = (context: Context, input: { story: string; list: string; wanted: string[]; existing: string; done?: readonly string[] }) =>
+    join(fenced("historia", input.story), fenced("lista", input.list), `<pedidos>${input.wanted.join(", ")}</pedidos>`, known(input.existing), decisions(context.decisions), fenced("fatos", factRows(context.facts)), already(input.done ?? []))
 
 /* ------------------------------------------------------------------ refazer um item */
 
@@ -190,8 +303,8 @@ const REDO = {
 export type RedoShape = keyof typeof REDO
 export const redoInstructions = (own: string, freedom: StructureFreedom, shape: RedoShape, rules: string = REDO[shape][1]) => join(base(own, freedom), `Reescreva só o item pedido, seguindo a orientação do mestre e sem contradizer o resto da campanha.\n${SEGMENTS}\n${REFS}\n${JSON_ONLY} Formato: ${REDO[shape][0]}\n${rules}`)
 export const redoSheetInstructionsBefore = (own: string, freedom: StructureFreedom) => redoInstructions(own, freedom, "sheet", SHEET_BEFORE)
-export const redoPrompt = (context: Context, input: { story: string; label: string; current: string; guidance: string; book: RefBook }) =>
-    join(fenced("historia", input.story), fenced("lista", bookRows(input.book)), `Item: ${line(input.label)}`, fenced("texto_atual", input.current), fenced("orientacao", input.guidance || "Escreva outra versão."), decisions(context.decisions), fenced("fatos", factRows(context.facts)))
+export const redoPrompt = (context: Context, input: { story: string; label: string; current: string; guidance: string; list: string }) =>
+    join(fenced("historia", input.story), fenced("lista", input.list), `Item: ${line(input.label)}`, fenced("texto_atual", input.current), fenced("orientacao", input.guidance || "Escreva outra versão."), decisions(context.decisions), fenced("fatos", factRows(context.facts)))
 
 /* ------------------------------------------------------------------ conferir a sustentação (modo Fiel) */
 

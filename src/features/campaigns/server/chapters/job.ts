@@ -42,6 +42,7 @@ export const asks =
                 ownerId: job.doc.ownerId,
                 settings: job.settings,
                 signal: job.signal,
+                budget: job.doc.budget,
                 origin: "campaign-chapters",
                 round: `${job.doc._id}:${job.doc.round}`,
                 keyOf: (name, hash) => `chapters:${job.doc._id}:${job.doc.round}:${name}:${hash}:${job.claim}`,

@@ -225,6 +225,14 @@ function Suggestion({ block, suggestion, own, waiting, title }: { block: PrepBlo
             {suggestion.content.title && suggestion.content.title !== block.content.title && <p className="text-sm font-medium text-white">{suggestion.content.title}</p>}
             <BlockText content={suggestion.content} trace={suggestion.trace} known={dto} />
             <BlockAlerts alerts={suggestion.alerts} />
+            {suggestion.more?.map((row, i) => (
+                <div key={i} className="space-y-2 border-t border-violet-400/20 pt-3">
+                    {row.content.title && <p className="text-sm font-medium text-white">{row.content.title}</p>}
+                    <BlockText content={row.content} trace={row.trace} known={dto} />
+                    <BlockAlerts alerts={row.alerts} />
+                </div>
+            ))}
+            {Boolean(suggestion.more?.length) && <p className="text-xs text-white/60">O texto não cabe num trecho só: ao usar esta versão, o restante entra logo depois dele.</p>}
             {own && (
                 <div className="flex flex-wrap gap-2">
                     <Button size="sm" disabled={actions.busy || waiting} onClick={() => decide(true)}>

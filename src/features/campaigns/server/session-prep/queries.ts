@@ -14,9 +14,9 @@ import { Assets } from "../../models/media"
 import { Scenes } from "../../models/scenes"
 import { bodyImages } from "../../journal/blocks"
 import { sessionBlocks, sessionPreps, type SessionPrepDoc, type SessionVersionDoc } from "../../models/session-prep"
-import { structureStages } from "../../models/structure"
 import { planTree } from "../../plan/tree"
-import { partyDto, recentOf, scopeDtos } from "../chapters/queries"
+import { contextRoom } from "../chapters/fit"
+import { partyDto, recentOf, scopeDtos, uncounted } from "../chapters/queries"
 import { planDocOf } from "../chapters/round"
 import { scopeBlocks } from "../chapters/scope"
 import { catalogImages, catalogNames } from "../journal/catalog"
@@ -28,13 +28,15 @@ import { LISTED } from "../materials/queries"
 import { castPlaces } from "../cast/places"
 import { houseRulesOf } from "../plan/house-rules"
 import { contentOf } from "../plan/plan"
-import { stageId } from "../structure/ai"
-import { CHARS_PER_TOKEN, costDto, paidRows, priceOf, type PaidRow } from "../structure/costs"
-import { readInstructions, readPrompt } from "../structure/prompts"
+import { settleBudget } from "../structure/capacity"
+import { costDto, paidRows, priceOf, type PaidRow } from "../structure/costs"
+import { estimateCondensed, estimateReads } from "../structure/estimate"
 import { sourcesDto } from "../structure/queries"
 import { requireOpenSession, requireSession, isPlayed } from "./access"
 import { scenesOf } from "./blocks"
 import { scopesOf } from "./commands"
+import { buildContext } from "./context"
+import { TEXTS } from "./stages"
 import { listPrepVersions, loadPrepVersion, readScript } from "./versions"
 import { hasHappened } from "../../plan/view"
 import { livedEntries } from "../plan/facts"
@@ -120,7 +122,7 @@ export async function readPreps(master: Master): Promise<SessionPrepsDto> {
 
 /** O que os textos e as referências citam, com nome: o que foi excluído não vem. */
 export async function citedOf(master: Master, blocks: readonly PrepBlock[], extra: readonly string[] = []) {
-    const contents = blocks.flatMap((block) => [block.content, ...(block.suggestion ? [block.suggestion.content] : [])])
+    const contents = blocks.flatMap((block) => [block.content, ...(block.suggestion ? [block.suggestion, ...(block.suggestion.more ?? [])].map((row) => row.content) : [])])
     const refs = contents.flatMap(refsOf)
     return citedIn(master, contents.flatMap(textsOf), refs, extra)
 }
@@ -164,7 +166,7 @@ export async function readPrep(master: Master, sessionId: string): Promise<Sessi
     const gaps = doc?.gaps ?? []
     const titles = new Map((await materials().find({ campaignId, _id: { $in: gaps.map((gap) => gap.materialId) } }, { projection: { title: 1 } }).toArray()).map((row) => [row._id, row.title]))
     const config = doc?.config ?? { minutes: plan?.pacing?.minutes ?? null, pace: plan?.pacing?.pace ?? "normal", freedom: "balanced" as const, guidance: "", scopes: [] }
-    const traces = blocks.flatMap((block) => [...block.trace, ...(block.suggestion?.trace ?? [])])
+    const traces = blocks.flatMap((block) => [...block.trace, ...(block.suggestion ? [block.suggestion, ...(block.suggestion.more ?? [])].flatMap((row) => row.trace) : [])])
     return {
         campaignId,
         canEdit: master.status === "active",
@@ -205,25 +207,25 @@ const OUTLINE = { input: 26_000, output: 3500 }
 const SCENE = { input: 24_000, output: 3500 }
 const REST = [{ input: 12_000, output: 1000 }, { input: 5000, output: 800 }, { input: 24_000, output: 3500 }]
 const USUAL_SCENES = 5
-const READ_OUTPUT = 3000
 
 export async function estimatePreps(master: Master, input: PrepStartInput): Promise<PrepEstimateDto> {
     const { campaignId } = master
     const [{ settings }, plan] = await Promise.all([loadCampaignStructurer(), planDocOf(campaignId)])
     const content = contentOf(plan)
     const lived = await livedEntries(campaignId, content)
-    const instructions = readInstructions(settings.structurer.instructions)
+    const own = settings.structurer.instructions
+    const budget = await settleBudget(undefined, settings)
     const rows = await Promise.all(
         input.sessions.map(async (row) => {
             requireOpenSession(content, row.id, lived)
             const scopes = await scopesOf(campaignId, content, row)
             const { blocks } = await scopeBlocks(campaignId, scopes)
-            const requests = blocks.map((block) => readPrompt(block)).map((prompt) => ({ id: stageId(campaignId, "scope", { instructions, prompt }), size: instructions.length + prompt.length }))
-            const known = new Set((await structureStages().find({ _id: { $in: requests.map((item) => item.id) } }, { projection: { _id: 1 } }).toArray()).map((item) => item._id))
-            const reads = requests.filter((item) => !known.has(item.id)).map((item) => ({ input: Math.ceil(item.size / CHARS_PER_TOKEN), output: READ_OUTPUT }))
+            const { reads, size } = await estimateReads(campaignId, blocks, own, "scope")
+            const context = await buildContext({ _id: row.id, campaignId, config: { ...input, scopes }, waits: [], alone: [], wrote: [] }, settings).catch(uncounted)
+            const condensed = context ? estimateCondensed(size, context.sources.facts, TEXTS.map((key) => context[key] ?? ""), contextRoom(budget), budget) : []
             const steps = [OUTLINE, ...Array.from({ length: Math.max(USUAL_SCENES, scenesOf(content, row.id).length) }, () => SCENE), ...REST]
             const checks = input.freedom === "faithful" ? steps.map(({ output }) => ({ input: 12_000 + output, output: 300 })) : []
-            return { id: row.id, scopes: await scopeDtos(campaignId, scopes), requests: [...reads, ...steps, ...checks] }
+            return { id: row.id, scopes: await scopeDtos(campaignId, scopes), requests: [...reads, ...condensed, ...steps, ...checks] }
         }),
     )
     const prices = await priceOf(settings, rows.map((row) => row.requests))

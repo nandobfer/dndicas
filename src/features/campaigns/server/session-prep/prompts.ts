@@ -1,8 +1,7 @@
 import type { PrepContext } from "../../models/session-prep"
 import { PREP_BLOCK_LABELS, PREP_LIMITS as L, SCENE_TYPES, type PrepBlockKind, type PrepRewrite } from "../../session-prep/constants"
 import type { StructureFreedom } from "../../structure/constants"
-import type { RefBook } from "../../structure/refs"
-import { base, bookRows, DATA_ONLY, decisions, factRows, fenced, IS, join, JSON_ONLY, known, line, REFS, SEGMENTS, type Context } from "../structure/prompts"
+import { already, base, DATA_ONLY, decisions, factRows, fenced, IS, join, JSON_ONLY, known, line, onlyFields, portioned, REFS, SEGMENTS, type Context, type Portion } from "../structure/prompts"
 
 /** Pedidos da preparação de sessões (DND-130). Tudo o que vem da campanha entra como dado delimitado. */
 
@@ -11,6 +10,7 @@ const TRUTH = `Quanto vale cada bloco:
 - <rascunho_do_mestre> são anotações dele sobre o agora, ainda não publicadas.
 - <do_mestre> é o que o mestre escreveu ou travou neste roteiro: mantenha e construa em volta, sem repetir.
 - <regras_da_casa> valem mais que as regras do jogo.
+- <fichas_da_campanha> é o que o mestre sabe de quem já existe. Os jogadores podem não saber.
 - <historia>, <capitulo>, <sessoes_anteriores> e <sessoes_seguintes> são planos, que os jogadores ainda podem mudar.
 - <arcos_e_tempo> traz a data da história e o que NPCs, facções e tramas pretendem longe do grupo. É intenção secreta do mestre, não fato: use para dar pressa e coerência, sem afirmar que já aconteceu, sem mover relógios e sem entregar aos jogadores.
 Trabalhe só na sessão pedida.`
@@ -32,10 +32,18 @@ export const contextBlocks = (context: PrepContext) =>
         fenced("arcos_e_tempo", context.arcs ?? ""),
         fenced("sessoes_anteriores", context.before),
         fenced("sessoes_seguintes", context.after),
+        fenced("fichas_da_campanha", context.sheets ?? ""),
         fenced("grupo", context.party),
     )
 const footer = (facts: Context) => join(decisions(facts.decisions), fenced("fatos", factRows(facts.facts)))
 const refused = (titles: readonly string[]) => fenced("fora", titles.map((title) => `- ${line(title)}`).join("\n"))
+/** Parte de uma resposta que não coube inteira. */
+interface Sliced {
+    done?: readonly string[]
+    only?: readonly string[]
+    portion?: Portion | null
+}
+const sliced = ({ done = [], only = [], portion }: Sliced) => join(already(done), onlyFields(only), portioned(portion))
 const guided = (guidance: string) => fenced("orientacao", guidance)
 
 /* ------------------------------------------------------------------ cenas */
@@ -54,11 +62,11 @@ ${JSON_ONLY} Formato:
 - minutes: tempo de mesa. As obrigatórias, somadas, precisam caber na duração pedida; com as opcionais, preencham a noite.
 - summary: o que está em jogo, em 1 ou 2 trechos.
 - involved: códigos de quem e do que aparece. covers: códigos de <previsto> que a cena resolve; tudo o que está previsto precisa de uma cena.
-- clues: até 10. code: o código dela, se já estiver em <lista>, ou null. truth: a verdade por trás. important: true quando a história emperra sem ela. scenes: títulos das cenas em que pode ser descoberta; uma importante, em pelo menos ${L.routes}.
+- clues: até ${L.clues}. code: o código dela, se já estiver em <lista>, ou null. truth: a verdade por trás. important: true quando a história emperra sem ela. scenes: títulos das cenas em que pode ser descoberta; uma importante, em pelo menos ${L.routes}.
 - ${IS} As cenas de <ja_existe> marcadas como “do mestre” ficam: devolva-as com o código. Não traga de volta o que está em <fora>.`,
     )
-export const outlinePrompt = (context: PrepContext, facts: Context, input: { book: RefBook; roles: ReadonlyMap<string, string>; planned: string; existing: string; out: readonly string[]; time: string; guidance: string }) =>
-    join(contextBlocks(context), `Duração e ritmo: ${input.time}`, fenced("previsto", input.planned), fenced("lista", bookRows(input.book, input.roles)), known(input.existing), refused(input.out), guided(input.guidance), footer(facts))
+export const outlinePrompt = (context: PrepContext, facts: Context, input: { list: string; planned: string; existing: string; out: readonly string[]; time: string; guidance: string } & Sliced) =>
+    join(contextBlocks(context), `Duração e ritmo: ${input.time}`, fenced("previsto", input.planned), fenced("lista", input.list), known(input.existing), refused(input.out), guided(input.guidance), footer(facts), sliced(input))
 
 const NPC = '{"is":null,"name":"","objective":null,"knows":null,"hides":null,"attitude":null,"play":null}'
 const CLUE = `{"is":null,"name":"","important":true,"truth":null,"reveals":null,"ways":[{"text":"","cites":[],"invented":false,"via":null}]}`
@@ -78,7 +86,7 @@ ${SEGMENTS}
 ${REFS}
 ${JSON_ONLY} Formato:
 {"aloud":[],"development":[],"npcs":[${NPC}],"clues":[${CLUE}],"encounters":[${ENCOUNTER}],"rewards":[${REWARD}],"pace":[],"alternatives":[{"title":"","text":[]}],"notes":[]}
-- aloud: o que o mestre lê em voz alta ao começar a cena, em 1 ou 2 trechos: só o que os personagens percebem. Nunca revele segredo, nome que eles não conhecem, intenção oculta nem nada de <so_o_mestre_sabe>.
+- aloud: o que o mestre lê em voz alta ao começar a cena, em 1 ou 2 trechos: só o que os personagens percebem. Nunca revele segredo, nome que eles não conhecem, intenção oculta nem nada de <so_o_mestre_sabe> ou que só o mestre saiba de <fichas_da_campanha>.
 - development: como a cena começa, o que muda enquanto ela corre e como pode terminar.
 ${NPC_RULES}
 ${CLUE_RULES} Use as de <pistas_da_cena>.
@@ -89,9 +97,8 @@ ${REWARD_RULES}
 - notes: lembretes privados do mestre, só se houver.
 - ${IS} Não traga de volta o que está em <fora>. Não repita o que é de outra cena.`,
     )
-export interface SceneInput {
-    book: RefBook
-    roles: ReadonlyMap<string, string>
+export interface SceneInput extends Sliced {
+    list: string
     /** Todas as cenas, em ordem. */
     outline: string
     scene: string
@@ -101,7 +108,7 @@ export interface SceneInput {
     guidance: string
 }
 export const scenePrompt = (context: PrepContext, facts: Context, input: SceneInput) =>
-    join(contextBlocks(context), fenced("cenas", input.outline), fenced("lista", bookRows(input.book, input.roles)), fenced("cena_pedida", input.scene), fenced("pistas_da_cena", input.clues), known(input.existing), refused(input.out), guided(input.guidance), footer(facts))
+    join(contextBlocks(context), fenced("cenas", input.outline), fenced("lista", input.list), fenced("cena_pedida", input.scene), fenced("pistas_da_cena", input.clues), known(input.existing), refused(input.out), guided(input.guidance), footer(facts), sliced(input))
 
 export const clueWaysInstructions = (own: string, freedom: StructureFreedom) =>
     join(
@@ -113,8 +120,8 @@ ${JSON_ONLY} Formato: {"clues":[{"code":"X1","ways":[{"text":"","cites":[],"inve
 - via: código de quem ou do que leva à pista, diferente dos que já estão nela; null se ninguém.
 - scene: código da cena em que isso acontece.`,
     )
-export const clueWaysPrompt = (context: PrepContext, facts: Context, input: { book: RefBook; roles: ReadonlyMap<string, string>; outline: string; wanted: readonly string[] }) =>
-    join(contextBlocks(context), fenced("cenas", input.outline), fenced("lista", bookRows(input.book, input.roles)), fenced("pedidos", input.wanted.join("\n")), footer(facts))
+export const clueWaysPrompt = (context: PrepContext, facts: Context, input: { list: string; outline: string; wanted: readonly string[] }) =>
+    join(contextBlocks(context), fenced("cenas", input.outline), fenced("lista", input.list), fenced("pedidos", input.wanted.join("\n")), footer(facts))
 
 /* ------------------------------------------------------------------ começo e fim */
 
@@ -144,8 +151,8 @@ ${JSON_ONLY} Formato:
 - endings: 2 ou 3 pontos em que dá para encerrar a noite, inclusive um para se o tempo acabar antes.
 - hooks: 1 a 3 ganchos para a próxima sessão, sem decidir o que o grupo fará.`,
     )
-export const framePrompt = (context: PrepContext, facts: Context, input: { book: RefBook; roles: ReadonlyMap<string, string>; outline: string; characters: string; out: readonly string[]; guidance: string }) =>
-    join(contextBlocks(context), fenced("cenas", input.outline), fenced("personagens_dos_jogadores", input.characters), fenced("lista", bookRows(input.book, input.roles)), refused(input.out), guided(input.guidance), footer(facts))
+export const framePrompt = (context: PrepContext, facts: Context, input: { list: string; outline: string; characters: string; out: readonly string[]; guidance: string } & Sliced) =>
+    join(contextBlocks(context), fenced("cenas", input.outline), fenced("personagens_dos_jogadores", input.characters), fenced("lista", input.list), refused(input.out), guided(input.guidance), footer(facts), sliced(input))
 
 /* ------------------------------------------------------------------ um trecho só */
 
@@ -162,8 +169,8 @@ const MODES: Record<PrepRewrite, string> = {
     deepen: "Aprofunde o trecho pedido: acrescente detalhes úteis na mesa, sem mudar nem repetir o que já está nele.",
     alternative: "Escreva uma alternativa ao trecho pedido: outra ideia que sirva ao mesmo propósito na cena.",
 }
-const ALOUD = "Este trecho é lido aos jogadores: nunca revele segredo, intenção oculta nem nada de <so_o_mestre_sabe>."
+const ALOUD = "Este trecho é lido aos jogadores: nunca revele segredo, intenção oculta nem nada de <so_o_mestre_sabe> ou que só o mestre saiba de <fichas_da_campanha>."
 export const rewriteInstructions = (own: string, freedom: StructureFreedom, shape: RewriteShape, mode: PrepRewrite, aloud: boolean) =>
-    join(intro(own, freedom), `${MODES[mode]} Não contradiga o resto do roteiro.${aloud ? ` ${ALOUD}` : ""}\n${SEGMENTS}\n${REFS}\n${JSON_ONLY} Formato: ${SHAPES[shape][0]}\n${SHAPES[shape][1]}`)
-export const rewritePrompt = (context: PrepContext, facts: Context, input: { kind: PrepBlockKind; title: string; current: string; outline: string; book: RefBook; roles: ReadonlyMap<string, string>; guidance: string }) =>
-    join(contextBlocks(context), fenced("cenas", input.outline), fenced("lista", bookRows(input.book, input.roles)), `Trecho: ${PREP_BLOCK_LABELS[input.kind]}${input.title ? ` — ${line(input.title)}` : ""}`, fenced("texto_atual", input.current), guided(input.guidance), footer(facts))
+    join(intro(own, freedom), `${MODES[mode]} Não contradiga o resto do roteiro. Use até ${shape === "text" ? L.text : L.field} caracteres em cada texto.${aloud ? ` ${ALOUD}` : ""}\n${SEGMENTS}\n${REFS}\n${JSON_ONLY} Formato: ${SHAPES[shape][0]}\n${SHAPES[shape][1]}`)
+export const rewritePrompt = (context: PrepContext, facts: Context, input: { kind: PrepBlockKind; title: string; current: string; outline: string; list: string; guidance: string }) =>
+    join(contextBlocks(context), fenced("cenas", input.outline), fenced("lista", input.list), `Trecho: ${PREP_BLOCK_LABELS[input.kind]}${input.title ? ` — ${line(input.title)}` : ""}`, fenced("texto_atual", input.current), guided(input.guidance), footer(facts))

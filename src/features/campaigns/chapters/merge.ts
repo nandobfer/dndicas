@@ -57,14 +57,25 @@ export function missingPart(part: ChapterPart, held: ReadonlySet<string> = new S
     return part.alerts.includes("gone") ? part : { ...part, alerts: [...part.alerts, "gone"] }
 }
 
+/** Parte que nasce de um rascunho novo. */
+export const newPart = (draft: PartDraft, id: string): ChapterPart => ({ id, kind: draft.kind, section: draft.section, machine: draft.content, edit: null, update: null, news: false, alerts: draft.alerts, status: "pending", locked: false, target: draft.target, options: draft.options, last: null })
+
+/** Refazer uma parte só: o que passou do espaço dela continua em partes novas, logo depois. A que o mestre fechou não muda nem ganha continuação. */
+export function redoPart(parts: readonly ChapterPart[], id: string, [first, ...rest]: readonly PartDraft[], create: (draft: PartDraft) => string, held: ReadonlySet<string> = new Set()): ChapterPart[] {
+    return parts.flatMap((part) => {
+        if (part.id !== id || !first) return [part]
+        const closed = part.locked || part.status === "rejected" || held.has(id) || (part.status === "approved" && isCast(part.kind))
+        return [mergePart(part, first, held), ...(closed ? [] : rest.map((draft) => newPart(draft, draft.id ?? create(draft))))]
+    })
+}
+
 export function mergeParts(parts: readonly ChapterPart[], drafts: readonly PartDraft[], create: (draft: PartDraft) => string, held: ReadonlySet<string> = new Set()): ChapterPart[] {
     const matches = matchParts(parts, drafts)
     const seen = new Set(matches.flatMap((part) => (part ? [part.id] : [])))
     return [
         ...drafts.map((draft, i): ChapterPart => {
             const part = matches[i]
-            if (part) return mergePart(part, draft, held)
-            return { id: create(draft), kind: draft.kind, section: draft.section, machine: draft.content, edit: null, update: null, news: false, alerts: draft.alerts, status: "pending", locked: false, target: draft.target, options: draft.options, last: null }
+            return part ? mergePart(part, draft, held) : newPart(draft, create(draft))
         }),
         ...parts.filter((part) => !seen.has(part.id)).flatMap((part) => missingPart(part, held) ?? []),
     ]

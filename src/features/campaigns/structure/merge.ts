@@ -31,10 +31,10 @@ interface Known {
     id: string
     kind: string
     section: string | null
-    machine: { title: string }
+    machine: { title: string; aliases?: readonly string[] }
     edit: { title?: string } | null
 }
-type Incoming = Pick<Known, "kind" | "section"> & { id: string | null; content: { title: string } }
+type Incoming = Pick<Known, "kind" | "section"> & { id: string | null; content: { title: string; aliases?: readonly string[] } }
 const slot = (item: { kind: string; section: string | null }) => `${item.kind}:${item.section ?? ""}`
 
 /** Qual item cada rascunho atualiza. O código da IA só vale para o mesmo tipo; sem ele, decide o nome, se for único. `alone`: seções com um item só. */
@@ -55,7 +55,11 @@ export function matchDrafts<T extends Known>(items: readonly T[], drafts: readon
         if (draft.section && alone(draft.section)) return take(peers[0])
         const key = nameKey(draft.content.title)
         const named = peers.filter((item) => [item.machine.title, item.edit?.title].some((title) => title && nameKey(title) === key))
-        return take(named.length === 1 ? named[0] : undefined)
+        if (named.length) return take(named.length === 1 ? named[0] : undefined)
+        // Nome traduzido ou unido noutra rodada: o apelido também reconhece, se for de um só.
+        const other = new Set((draft.content.aliases ?? []).map(nameKey))
+        const known = peers.filter((item) => (item.machine.aliases ?? []).some((alias) => nameKey(alias) === key) || other.has(nameKey(item.machine.title)))
+        return take(known.length === 1 ? known[0] : undefined)
     })
 }
 

@@ -48,7 +48,12 @@ referências, as origens e o agente da [estruturação](campaign-structure.md) (
 
 - Etapas: `scope` (lê só as páginas do capítulo) → `situations` → `cast` → `routes` → `sessions` → `check` (só no modo Fiel).
 - O trecho das fontes vem das páginas que o capítulo cita, ampliadas para a seção do livro. O mestre corrige antes de gastar. Do resto dos
-  materiais entram só os fatos já pagos na estruturação.
+  materiais entram os fatos já pagos na estruturação que tenham a ver com o capítulo.
+- **Nada é cortado por tamanho** ([regras comuns](campaign-structure.md#tamanho-dos-pedidos-dnd-161)). O trecho e o contexto são congelados inteiros e só
+  são resumidos ao montar o pedido (`fit.ts`), quando não cabem. O que o grupo sabe e o que só o mestre sabe são resumidos **em pedidos separados**.
+  Acima de 4 MB, o contexto é guardado em pedaços em `campaign_structure_stages` (`frozen.ts`), porque o banco aceita até 16 MB por documento.
+- Lista no máximo do pedido é continuada, e o bloco longo demais segue em outro, também ao refazer uma parte só (`redoPart`). Refazer leva inteiros os fatos
+  de onde o texto saiu e, do resto do trecho, o resumo.
 - O contexto (`context.ts`) é **congelado no começo da rodada**, em blocos separados: o que aconteceu (entradas marcadas "Já aconteceu"; as só do mestre
   levam "(os jogadores não sabem)"), a situação de agora, o rascunho
   da situação à parte, o que ele escreveu ou bloqueou, o plano, o grupo e as fontes (nome dos materiais, páginas lidas, fatos já pagos e
@@ -96,5 +101,5 @@ simulação de usuário recebe 404 e campanha arquivada é só consulta. `campai
 
 ## Testes
 
-`tests/backend/campaigns/chapters/` (sessões, partes, vista e servidor, com a IA simulada em `mocks.ts`) e
+`tests/backend/campaigns/chapters/` (sessões, partes, vista, servidor e o trecho grande em `all-facts.test.ts`, com a IA simulada em `mocks.ts`) e
 `tests/frontend/campaigns/chapters/`. Conferência no navegador em `docs/campaigns/validacao-dnd-129.md`.

@@ -3,6 +3,7 @@ import type { ChapterPartKind, ChapterStage } from "../chapters/constants"
 import type { ChapterPart, PlanPacing, SessionOption } from "../chapters/types"
 import type { PlanSection } from "../plan/constants"
 import type { Source } from "../server/structure/blocks"
+import type { Budget } from "../server/structure/capacity"
 import type { Fact, Reading } from "../server/structure/reading"
 import type { StructureFailure, StructureFreedom, StructureState } from "../structure/constants"
 
@@ -32,6 +33,8 @@ export type ChapterContext = {
     before: string
     after: string
     party: string
+    /** O texto inteiro das fichas de `records` que não cabem numa frase. */
+    sheets?: string
     /** Quem e o que já existe na campanha. */
     records: { id: string; kind: string; title: string; role: string; entryId: string | null }[]
     /** Os outros capítulos, para conexões e impactos. */
@@ -59,6 +62,8 @@ export type ChapterPrepDoc = {
     /** Cada início abre uma geração: o resultado de uma anterior nunca é gravado. */
     generation: number
     round: number
+    /** Tamanho dos pedidos: a retomada divide do mesmo jeito. */
+    budget?: Budget
     redo?: { part: string; guidance: string }
     /** Capítulos preparados juntos. */
     batch: string
@@ -66,11 +71,13 @@ export type ChapterPrepDoc = {
     waits: string[]
     /** Algum deles falhou ou foi parado: este seguiu só com a estrutura. */
     alone: string[]
+    /** Nulo também quando ele é grande demais para ficar aqui (`frozen.ts`). */
     context: ChapterContext | null
     /** A proposta no início da rodada. `out`: recusado, tirado do plano ou já jogado; só serve para não voltar. */
     known: { id: string; kind: ChapterPartKind; section: PlanSection | null; title: string; target: string | null; /** Ficha aplicada. */ entryId: string | null; out: boolean }[]
     progress: { stage: ChapterStage; done: number; total: number }
     gaps: { materialId: string; parts: number }[]
+    /** Informações que não couberam nas rodadas anteriores à DND-161. */
     trimmed: number
     options: SessionOption[]
     chosen: string | null

@@ -60,6 +60,10 @@ export interface StructureItem {
     options: string[]
     /** O mestre escolheu o destino. Sem isso, o vínculo é automático e só vale enquanto não houver outro registro tão provável. */
     picked?: boolean
+    /** Nomes lidos nas fontes que estão contados aqui, sem ficha própria. */
+    holds?: string[]
+    /** O mestre pediu esta ficha: ela não sai da proposta porque a IA contou a pessoa em outro lugar. */
+    included?: true
 }
 
 export const emptyContent = (title: string, order = 0): StructureContent => ({

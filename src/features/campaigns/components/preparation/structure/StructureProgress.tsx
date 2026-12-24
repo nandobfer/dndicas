@@ -4,7 +4,7 @@ import { AlertTriangle, Check, Loader2, RotateCcw, Square } from "lucide-react"
 import { Button } from "@/components/ui/opex/button"
 import { cn } from "@/lib/utils"
 import type { StructureActions } from "../../../hooks/useCampaignStructure"
-import { STRUCTURE_STAGE_LABELS, STRUCTURE_STAGES } from "../../../structure/constants"
+import { STRUCTURE_STAGE_LABELS, STRUCTURE_STAGES, type StructureStage } from "../../../structure/constants"
 import type { StructureRunDto } from "../../../structure/dto"
 import { costText, ProgressBar } from "../materials/materials-ui"
 
@@ -26,12 +26,15 @@ export function StageCosts({ run }: { run: StructureRunDto }) {
     )
 }
 
+/** Etapas que só existem quando os materiais não cabem num pedido, ou quando falta alguém na proposta. */
+const SPLIT_STAGES: ReadonlySet<StructureStage> = new Set(["survey", "unify", "cover"])
+
 /** O que a IA está fazendo agora. Dá para sair e voltar. */
 export function StructureProgress({ run, title, editable, actions }: { run: StructureRunDto; title: string | null; editable: boolean; actions: StructureActions }) {
     const { stage, done, total } = run.progress
     const at = STRUCTURE_STAGES.indexOf(stage)
     // Um item refeito sozinho não passa pelas outras etapas.
-    const stages = run.redoing || !run.config.materials.length ? [] : STRUCTURE_STAGES
+    const stages = run.redoing || !run.config.materials.length ? [] : STRUCTURE_STAGES.filter((step) => !SPLIT_STAGES.has(step) || step === stage || run.round.stages[step])
     const label = run.redoing ? `Refazendo ${title ? `“${title}”` : "o item"}` : STRUCTURE_STAGE_LABELS[stage]
     return (
         <section aria-label="Andamento da estruturação" className="space-y-3 rounded-2xl border border-primary/40 bg-primary/10 p-4" data-testid="structure-progress">
@@ -53,9 +56,9 @@ export function StructureProgress({ run, title, editable, actions }: { run: Stru
             {total > 1 && <ProgressBar value={Math.round((done / total) * 100)} label={label} />}
             {stages.length > 0 && (
                 <ol className="flex flex-wrap gap-x-4 gap-y-1 text-xs">
-                    {stages.map((step, i) => (
-                        <li key={step} aria-current={i === at ? "step" : undefined} className={cn("flex items-center gap-1", i < at ? "text-emerald-200" : i === at ? "font-medium text-white" : "text-white/45")}>
-                            {i < at && <Check className="size-3" aria-hidden />} {STRUCTURE_STAGE_LABELS[step]}
+                    {stages.map((step) => (
+                        <li key={step} aria-current={step === stage ? "step" : undefined} className={cn("flex items-center gap-1", STRUCTURE_STAGES.indexOf(step) < at ? "text-emerald-200" : step === stage ? "font-medium text-white" : "text-white/45")}>
+                            {STRUCTURE_STAGES.indexOf(step) < at && <Check className="size-3" aria-hidden />} {STRUCTURE_STAGE_LABELS[step]}
                         </li>
                     ))}
                 </ol>

@@ -16,13 +16,14 @@ const select = { kind: 1, visibility: 1, createdAt: 1, "publication.kind": 1, ..
 
 const linked = (content: Pick<PlanContent, "nodes">) => [...new Set(content.nodes.flatMap((node) => node.entryId ?? []))]
 
-export async function readFacts(campaignId: string, content: Pick<PlanContent, "nodes">): Promise<PlanFactDto[]> {
+/** `whole`: todos, com o texto inteiro, para as preparações; a tela lê os mais recentes, com um trecho de cada. */
+export async function readFacts(campaignId: string, content: Pick<PlanContent, "nodes">, whole = false): Promise<PlanFactDto[]> {
     const ids = linked(content)
     const [placed, others] = await Promise.all([
         ids.length ? JournalEntries.find({ ...happened(campaignId), _id: { $in: ids } }).select(select).lean<FactRow[]>() : [],
         JournalEntries.find({ ...happened(campaignId), _id: { $nin: ids } })
             .sort({ createdAt: -1, _id: -1 })
-            .limit(PLAN_LIMITS.facts)
+            .limit(whole ? 0 : PLAN_LIMITS.facts)
             .select(select)
             .lean<FactRow[]>(),
     ])
@@ -33,7 +34,7 @@ export async function readFacts(campaignId: string, content: Pick<PlanContent, "
         .sort((a, b) => (order(a) === order(b) ? a.row.createdAt.getTime() - b.row.createdAt.getTime() : order(a) - order(b)))
         .map((item) => {
             const { title, body, timeline, refs } = contentOf(item)
-            return { entryId: String(item.row._id), kind: item.read?.kind ?? item.row.kind, title, excerpt: excerptOf(body, 280), label: timeline?.label ?? "", refs: refs ?? [], masterOnly: !item.read }
+            return { entryId: String(item.row._id), kind: item.read?.kind ?? item.row.kind, title, excerpt: excerptOf(body, whole ? Infinity : 280), label: timeline?.label ?? "", refs: refs ?? [], masterOnly: !item.read }
         })
 }
 
