@@ -6,6 +6,7 @@ import { toast } from "sonner"
 import { renderWithQueryClient } from "../../test-utils"
 import { flowState } from "../../../helpers/xyflow"
 import { add, childrenOf, node, P, plan } from "../../../backend/campaigns/plan/build"
+import { noDivergences } from "../plan/divergences"
 import type { ChapterDto, ChapterPartDto, ChapterRunDto, ChaptersDto } from "@/features/campaigns/chapters/dto"
 import type { ChapterCommand } from "@/features/campaigns/chapters/schema"
 import { emptyPart, type PartContent } from "@/features/campaigns/chapters/types"
@@ -135,6 +136,7 @@ beforeEach(() => {
     }
     http.get.mockImplementation(async (url: string) => {
         if (url === "/campaigns/c1/plan") return ok(server)
+        if (url === "/campaigns/c1/divergences") return ok(noDivergences())
         if (url === "/campaigns/c1/chapters") return ok(list)
         if (url === `/campaigns/c1/chapters/${P("Cripta")}`) return ok(detail)
         return ok({ items: [], more: false })

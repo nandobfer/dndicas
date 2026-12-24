@@ -1,6 +1,7 @@
 "use client"
 
 import { useState } from "react"
+import Link from "next/link"
 import { ClipboardCheck } from "lucide-react"
 import { EmptyState } from "@/components/feedback/EmptyState"
 import { GlassCard } from "@/components/ui/glass-card"
@@ -13,7 +14,9 @@ import { isPublishable, REVIEW_GROUPS, reviewGroupOf, reviewGroups, type ReviewG
 import type { AnalysisItem, SessionAnalysis } from "../../analysis/types"
 import { useAnalysisReview, type OnChanged, type useAnalysisCommand } from "../../hooks/useSessionAnalysis"
 import type { Campaign } from "../../types"
+import { preparationHref } from "../../world/links"
 import { CheckboxField } from "../CheckboxField"
+import { DivergenceSummary } from "../preparation/timeline/compare/DivergenceSummary"
 import { AnalysisHistory, versionContents } from "./AnalysisHistory"
 import { BatchApplyDialog } from "./BatchApplyDialog"
 import { FactButton } from "./OutsideStory"
@@ -51,6 +54,11 @@ export function AnalysisReview({ c, analysis: a, editable, command, onFact }: { 
         <div className="space-y-4" data-testid="analysis-review">
             <Publication analysis={a} editable={editable} command={command} />
             <AnalysisHistory c={c} analysis={a} />
+            <DivergenceSummary campaignId={c.id} enabled={c.me.role === "owner" && items.length > 0 && !pendingCount(a.items)}>
+                <Button size="sm" variant="outline" asChild>
+                    <Link href={preparationHref(c.id, { area: "linha-do-tempo", compare: true })}>Comparar com o plano</Link>
+                </Button>
+            </DivergenceSummary>
             <GlassCard className="space-y-3 p-4">
                 <OptionTabs aria-label="Situação" className="flex-wrap sm:w-fit" options={statusFilters} value={status} onChange={(value) => {
                     setStatus(value)

@@ -13,6 +13,7 @@ import {
     CAMPAIGN_MATERIALS_JOB_ID,
     CAMPAIGN_CHAPTERS_JOB_ID,
     CAMPAIGN_CAST_JOB_ID, CAMPAIGN_SESSIONS_JOB_ID,
+    CAMPAIGN_DIVERGENCES_JOB_ID,
     CAMPAIGN_SCENE_PREP_JOB_ID,
     CAMPAIGN_READY_JOB_ID,
     CAMPAIGN_STRUCTURE_JOB_ID,
@@ -63,6 +64,7 @@ const APP_JOBS: Readonly<Record<string, InternalJobRunner>> = {
     [CAMPAIGN_CAST_JOB_ID]: async () => `${await (await import("@/features/campaigns/server/cast/recovery")).recoverCast()} participante(s) do elenco retomado(s)`,
     [CAMPAIGN_SESSIONS_JOB_ID]: async () => `${await (await import("@/features/campaigns/server/session-prep/recovery")).recoverPreps()} preparação(ões) de sessão retomada(s)`,
     [CAMPAIGN_READY_JOB_ID]: async () => `${await (await import("@/features/campaigns/server/ready/recovery")).recoverReady()} preparação(ões) para jogar retomada(s)`,
+    [CAMPAIGN_DIVERGENCES_JOB_ID]: async () => `${await (await import("@/features/campaigns/server/divergence/recovery")).recoverDivergences()} análise(s) de divergências retomada(s)`,
     [CAMPAIGN_ATLAS_JOB_ID]: async () => `${await (await import("@/features/campaigns/server/atlas/assembly/recovery")).recoverAssemblies()} montagem(ns) de atlas retomada(s)`,
     [CAMPAIGN_SCENE_PREP_JOB_ID]: async () => {
         const { cleanPlaces, recoverPlaces } = await import("@/features/campaigns/server/scene-prep/recovery")

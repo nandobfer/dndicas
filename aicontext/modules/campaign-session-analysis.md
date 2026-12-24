@@ -114,6 +114,8 @@ e contexto nunca entram em texto que pode ser publicado. Evidência leva `from` 
   planejada só é dada como vivida se o mestre disse que ela terminou.
 - **Situação atual** (`apply-state.ts`): um item por campo, aprovado à parte, vale na hora para o grupo todo e não publica o rascunho dos outros campos.
 
+- Aprovar, rejeitar, reabrir ou retirar refaz a [comparação com o plano](campaign-divergences.md) (DND-133), e o fim da revisão mostra o resumo dela.
+
 ### Corrigir e retirar
 
 - Aprovar guarda a **contribuição** (`analysis/contribution.ts`): o trecho exato e o antes/depois de cada campo. "Corrigir" troca só esse trecho,
