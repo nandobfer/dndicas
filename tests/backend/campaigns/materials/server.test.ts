@@ -36,6 +36,13 @@ vi.mock("@/features/campaigns/server/materials/review", async (original) => {
         },
     }
 })
+/** A retomada dispara uma passada sem esperar por ela: o teste precisa esperar, ou ela corre junto do `drain` e vaza para o próximo. */
+const sweeps = vi.hoisted(() => [] as Promise<void>[])
+vi.mock("@/features/campaigns/server/materials/worker", async (original) => {
+    const real = await original<typeof import("@/features/campaigns/server/materials/worker")>()
+    return { ...real, sweepMaterials: (...args: Parameters<typeof real.sweepMaterials>) => sweeps[sweeps.push(real.sweepMaterials(...args)) - 1] }
+})
+const settleSweeps = () => Promise.allSettled(sweeps.splice(0))
 vi.mock("@/features/ai/server/material-reader", async () => (await import("./mocks")).readerModule)
 vi.mock("@/features/ai/server/session-transcription", async () => (await import("./mocks")).speechModule)
 vi.mock("@/lib/ai/stream", async () => (await import("./mocks")).stream)
@@ -49,6 +56,7 @@ beforeAll(() => {
     holdMaterialsWorker(true)
 })
 beforeEach(async () => {
+    await settleSweeps()
     for (const collection of [materials(), versions(), parts(), marks(), conflicts()] as { deleteMany: (filter: object) => Promise<unknown> }[]) await collection.deleteMany({})
     await AiConsumption.deleteMany({})
     resetAi()
@@ -77,6 +85,7 @@ async function send(name: string, body: Buffer | string, over: Record<string, un
 const text = (title: string, body: string, over: Record<string, unknown> = {}) => read(api("texts", "POST", { batch: randomUUID(), title, text: body, ...over }), 201) as Promise<UploadResultDto>
 /** Passa a fila até ela esvaziar, sem esperar os intervalos entre as tentativas. */
 async function drain(times = 12) {
+    await settleSweeps()
     for (let i = 0; i < times; i++) {
         await sweepMaterials({ schedule: false })
         await versions().updateMany({ state: { $in: ["queued", "reading"] } }, { $set: { next: 0 } })
