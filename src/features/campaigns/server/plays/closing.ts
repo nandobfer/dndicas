@@ -22,6 +22,7 @@ import { withoutJournalLinks } from "../journal/markdown"
 import { loadViewer, noteVisibilityFilter } from "../journal/visibility"
 import type { Master } from "../materials/access"
 import { contentOf } from "../plan/plan"
+import { keepPlayed } from "../plan/versions"
 import { loadNotes, loadPlay, playConflict, usedScript } from "./access"
 import { change, closingOf, handOver, keepScript } from "./commands"
 import { summaryDto } from "./queries"
@@ -110,7 +111,7 @@ export async function registerPlay(master: Master, input: ManualPlayInput, opera
             title: input.title || planned!.node.title,
             chapter: planned?.chapter ?? "",
             status: "closed",
-            versions: [{ version: planned ? await planned.save() : null, at: input.startedAt, summary: planned?.node.summary ?? "" }],
+            versions: [{ ...(planned ? await planned.save() : { version: null, plan: await keepPlayed(viewer, session) }), at: input.startedAt, summary: planned?.node.summary ?? "" }],
             current,
             scenes,
             clues,
@@ -141,7 +142,7 @@ export async function linkPlan(master: Master, id: string, sessionId: string | n
         if (play.sessionId === sessionId) return false
         if (play.versions.length >= L.versions) throw new DomainError(400, "Esta partida já trocou de roteiro vezes demais.", "PLAY_LIMIT")
         const planned = sessionId === null ? null : await keepScript(viewer, sessionId, session)
-        const version = { version: planned ? await planned.save() : null, at: Date.now(), summary: planned?.node.summary ?? "" }
+        const version = { ...(planned ? await planned.save() : { version: null, plan: await keepPlayed(viewer, session) }), at: Date.now(), summary: planned?.node.summary ?? "" }
         await redoPlan(play, session)
         return { sessionId, title: planned?.node.title ?? play.title, chapter: planned?.chapter ?? "", versions: [...play.versions, version] }
     })

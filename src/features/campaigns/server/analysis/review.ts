@@ -12,6 +12,7 @@ import { Assets } from "../../models/media"
 import { events, type AppliedEntry } from "../../models/recordings"
 import { analyses, items, type Evidence, type ItemDoc } from "../../models/session-analysis"
 import { missing } from "../access"
+import { factsChanged } from "../divergence/queue"
 import { ownerTransaction } from "../journal/entries"
 import type { JournalViewer } from "../journal/visibility"
 import { applyPlan, planReviewOf, withdrawPlan } from "./apply-plan"
@@ -60,6 +61,8 @@ export const reviewCommand = z.discriminatedUnion("kind", [
     z.strictObject({ ...many, kind: z.literal("visibility"), visibility: journalVisibilitySchema }),
 ])
 type Review = z.infer<typeof reviewCommand>
+/** O que muda os fatos confirmados: a comparação com o plano é refeita (DND-133). */
+const FACTS: ReadonlySet<Review["kind"]> = new Set(["apply", "apply-plan", "withdraw", "approve", "reject", "reopen"])
 /** Um fato que nenhuma fonte trouxe, escrito pelo mestre. */
 export const factCommand = z.strictObject({ operation: z.uuid(), title: line(140).min(1, "Dê um título."), text: line(6000).min(1, "Conte o que aconteceu."), kind: z.enum(JOURNAL_PROPOSAL_KINDS).default("event") })
 
@@ -110,6 +113,7 @@ export async function reviewItems(id: string, user: string, rid: string, input: 
         for (const done of result.after) await done().catch(() => logger.warn({ session: rid }, "Aviso da revisão pendente."))
         await auditAnalysis(user, result.viewer.campaignId, { recording: rid, kind, items: refs.map((ref) => ref.id) })
         await notifyAnalysis({ _id: rid, campaignId: result.viewer.campaignId, createdBy: user })
+        if (FACTS.has(input.kind)) await factsChanged(result.viewer.campaignId, result.viewer.ownerId)
     }
     return result.entry ? recorded(result.entry) : { warning: null }
 }

@@ -1,3 +1,4 @@
+import { isDeepStrictEqual } from "node:util"
 import type { ClientSession } from "mongoose"
 import { recordAudit } from "@/lib/db"
 import { DomainError } from "@/lib/api/route"
@@ -29,6 +30,22 @@ export async function snapshot(viewer: Pick<JournalViewer, "campaignId" | "userI
         const old = await CampaignPlanVersions.find({ campaignId, kind: { $in: ["auto", "restore"] } }).sort({ version: -1 }).skip(PLAN_LIMITS.autoVersions).select({ _id: 1 }).session(session).lean()
         if (old.length) await CampaignPlanVersions.deleteMany({ _id: { $in: old.map((row) => row._id) } }, { session })
     }
+    return version
+}
+
+/**
+ * O plano como está agora, para a partida que começa a usá-lo (DND-133). Se uma versão que nunca é apagada já diz o mesmo, vale o
+ * número dela. Não muda a revisão do plano: nada do que o mestre está editando vira conflito.
+ */
+export async function keepPlayed(viewer: Pick<JournalViewer, "campaignId" | "userId">, session: ClientSession): Promise<number | null> {
+    const { campaignId } = viewer
+    const doc = await CampaignPlans.findOne({ campaignId }).session(session).lean<CampaignPlanDoc>()
+    if (!doc?.nodes.length) return null
+    const content = contentOf(doc)
+    const known = await CampaignPlanVersions.find({ campaignId, kind: { $in: ["original", "manual", "play"] } }).sort({ version: -1 }).limit(1).session(session).lean<CampaignPlanVersionDoc[]>()
+    if (known[0] && isDeepStrictEqual(contentOf(known[0].content), content)) return known[0].version
+    const version = await snapshot(viewer, doc.lastVersion + 1, "play", content, session)
+    await CampaignPlans.updateOne({ campaignId }, { $set: { lastVersion: version } }, { session, timestamps: false })
     return version
 }
 

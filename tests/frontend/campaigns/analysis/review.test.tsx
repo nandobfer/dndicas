@@ -7,6 +7,7 @@ import type { Campaign } from "@/features/campaigns/types"
 
 const state = vi.hoisted(() => ({ review: vi.fn(), command: vi.fn(), version: vi.fn(), batch: vi.fn(), fact: vi.fn(), resolve: vi.fn(), conflict: null as null | { command: { kind: string }; unknown?: boolean } }))
 vi.mock("@/features/campaigns/hooks/useSessionAnalysis", () => ({ useAnalysisReview: () => ({ pending: false, send: state.review, conflict: state.conflict, resolve: state.resolve }), useBatchApply: () => ({ isPending: false, mutate: state.batch }), useFact: () => ({ isPending: false, mutateAsync: vi.fn() }), useAnalysisVersion: state.version, useAnalysisImage: () => ({ pending: false, send: vi.fn() }), analysisImageUrl: () => "/img" }))
+vi.mock("@/features/campaigns/hooks/useCampaignDivergences", () => ({ useCampaignDivergences: () => ({ data: undefined, isError: false }) }))
 
 vi.mock("@/components/ui/glass-window", () => ({ GlassWindow: ({ children }: { children: React.ReactNode }) => children }))
 

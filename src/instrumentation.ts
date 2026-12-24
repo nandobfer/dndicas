@@ -68,6 +68,11 @@ export async function register() {
             .then(({ recoverPlaces }) => recoverPlaces())
             .catch((error: unknown) => logger.error({ reason: (error as Error)?.name }, "[boot] Falha ao retomar a preparação dos lugares"))
 
+        // DND-133: análises de divergências que o reinício interrompeu.
+        void import("@/features/campaigns/server/divergence/recovery")
+            .then(({ recoverDivergences }) => recoverDivergences())
+            .catch((error: unknown) => logger.error({ reason: (error as Error)?.name }, "[boot] Falha ao retomar a análise de divergências"))
+
         // DND-155: atlas cuja montagem o reinício interrompeu.
         void import("@/features/campaigns/server/atlas/assembly/recovery")
             .then(({ recoverAssemblies }) => recoverAssemblies())

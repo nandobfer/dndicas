@@ -10,6 +10,7 @@ import type { PlanNode } from "../../../plan/types"
 import type { PlanLevel } from "../../../plan/view"
 import { ChapterBadge } from "../chapters/ChapterRuns"
 import { PickMark } from "../chapters/ChapterPicking"
+import { CompareMarks } from "./compare/CompareMarks"
 import { useTimeline, useTimelineActions, useTimelineChapters } from "./timeline-context"
 import { Cast, countsText, IssueMark, NowBadge, PLAN_ICONS, STAGE_BORDERS, StageBadge, useGrow } from "./timeline-ui"
 
@@ -41,7 +42,7 @@ export function anchorsOf(node: PlanNode, parentKind: PlanNode["kind"] | null, b
 const at = ({ x, y }: { x: number; y: number }): CSSProperties => ({ left: x, top: y, right: "auto", bottom: "auto", transform: "translate(-50%, -50%)", width: HANDLE, height: HANDLE })
 
 const PlanCard = memo(function PlanCard({ id }: NodeProps) {
-    const { tree, layout, stages, summaries, issues, content, filter, images, scenes } = useTimeline()
+    const { tree, layout, stages, summaries, issues, content, filter, images, scenes, compare } = useTimeline()
     const { editable, menu, unsaved } = useTimelineActions()
     const { level, selected, active, dragging, target, grip } = useContext(MapFocusContext)
     const chapters = useTimelineChapters()
@@ -51,6 +52,7 @@ const PlanCard = memo(function PlanCard({ id }: NodeProps) {
     const origin = chapters?.growth && layout.boxes.get(chapters.growth.chapterId)
     const grown = useGrow(root, id, origin && box ? { x: origin.x + origin.width / 2 - box.x - box.width / 2, y: origin.y - box.y } : { x: 0, y: 0 })
     if (!node || !box) return null
+    const ghost = compare?.ghosts.get(id)
     const stage = stages.get(id)!
     const summary = summaries.get(id)!
     const Icon = PLAN_ICONS[node.kind]
@@ -66,12 +68,13 @@ const PlanCard = memo(function PlanCard({ id }: NodeProps) {
     const marks = (
         <>
             {current && <NowBadge />}
-            {stage === "lived" && <StageBadge stage={stage} />}
+            {stage === "lived" && !ghost && <StageBadge stage={stage} />}
+            <CompareMarks id={id} folded={closed && !leaf} />
             {level !== "far" && <ChapterBadge node={node} className="normal-case tracking-normal" />}
             <IssueMark count={issues.get(id)?.length ?? 0} />
         </>
     )
-    const handle = cn("!rounded-full !border-2 !border-background !bg-primary transition-opacity", editable ? "opacity-0 group-hover:opacity-100 pointer-coarse:!pointer-events-none pointer-coarse:!opacity-0" : "!pointer-events-none !opacity-0")
+    const handle = cn("!rounded-full !border-2 !border-background !bg-primary transition-opacity", editable && !ghost ? "opacity-0 group-hover:opacity-100 pointer-coarse:!pointer-events-none pointer-coarse:!opacity-0" : "!pointer-events-none !opacity-0")
     return (
         <div
             ref={root}
@@ -81,6 +84,8 @@ const PlanCard = memo(function PlanCard({ id }: NodeProps) {
             data-kind={node.kind}
             data-stage={stage}
             data-current={current || undefined}
+            data-ghost={ghost}
+            data-hidden={compare?.hidden.has(id) || undefined}
             data-dimmed={filter ? !filter.matches.has(id) && !filter.kept.has(id) : undefined}
             className={cn(
                 "group relative size-full cursor-pointer rounded-2xl text-white transition-[opacity,box-shadow] duration-200 motion-reduce:transition-none",
@@ -88,6 +93,9 @@ const PlanCard = memo(function PlanCard({ id }: NodeProps) {
                 { chapter: "bg-white/[0.03]", session: "bg-white/[0.05]", scene: "bg-zinc-900/90", event: "rounded-lg bg-zinc-800/90", milestone: "bg-primary/15" }[node.kind],
                 filter && !filter.matches.has(id) && (filter.kept.has(id) ? "opacity-70" : "opacity-20"),
                 dragging === id && "opacity-40",
+                ghost === "original" && "border-dotted border-violet-300/80 bg-transparent",
+                compare?.fresh.has(id) && "ring-4 ring-emerald-300/70",
+                compare?.hidden.has(id) && "pointer-events-none !opacity-0",
             )}
             style={{
                 borderWidth: px(1.5),
@@ -97,7 +105,7 @@ const PlanCard = memo(function PlanCard({ id }: NodeProps) {
             }}
         >
             <div className={cn("flex overflow-hidden", closed && level === "far" ? "flex-col items-center justify-center text-center" : "items-start")} style={{ height: header, padding: node.kind === "event" ? "0 8px" : px(9), gap: px(6), alignItems: node.kind === "event" ? "center" : undefined, fontSize: px(small ? 10 : 11) }}>
-                {editable && grip && (
+                {editable && grip && !ghost && (
                     <span
                         aria-hidden
                         data-testid={`plan-grip-${id}`}
@@ -140,9 +148,10 @@ const PlanCard = memo(function PlanCard({ id }: NodeProps) {
                         </p>
                     )}
                 </div>
+                {node.kind === "event" && <CompareMarks id={id} />}
                 {node.kind === "event" && (current || stage === "lived") && (current ? <NowBadge /> : <StageBadge stage={stage} />)}
                 {node.kind === "event" && <IssueMark count={issues.get(id)?.length ?? 0} />}
-                {menu && (
+                {menu && !ghost && (
                     <button
                         type="button"
                         tabIndex={-1}
@@ -158,8 +167,8 @@ const PlanCard = memo(function PlanCard({ id }: NodeProps) {
                     </button>
                 )}
             </div>
-            <Handle id="in" type="target" position={anchors.in.position} style={at(anchors.in)} isConnectable={editable} className={handle} />
-            <Handle id="out" type="source" position={anchors.out.position} style={at(anchors.out)} isConnectable={editable} className={handle} title="Arraste até outro item para criar um caminho" />
+            <Handle id="in" type="target" position={anchors.in.position} style={at(anchors.in)} isConnectable={editable && !ghost} className={handle} />
+            <Handle id="out" type="source" position={anchors.out.position} style={at(anchors.out)} isConnectable={editable && !ghost} className={handle} title="Arraste até outro item para criar um caminho" />
         </div>
     )
 })

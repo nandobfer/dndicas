@@ -2,7 +2,8 @@
 
 Área "Linha do tempo" da [central de preparação](campaign-preparation.md): o roteiro que o mestre planeja, com capítulos, sessões,
 cenas, acontecimentos e marcos, num mapa com zoom semântico, numa linha com ramificações e numa lista equivalente. Só o mestre vê. A geração por IA é da
-[estruturação](campaign-structure.md) (DND-128) e da [preparação de capítulos](campaign-chapters.md) (DND-129); a comparação automática entre plano e história é etapa seguinte.
+[estruturação](campaign-structure.md) (DND-128) e da [preparação de capítulos](campaign-chapters.md) (DND-129); a comparação entre plano e história é das
+[divergências](campaign-divergences.md) (DND-133).
 
 ## Dados
 
@@ -65,6 +66,7 @@ passa por `applyEdit`, que aplica o lote e recusa o que põe uma situação ante
 ## Versões
 
 - `original`: definido pelo mestre ou guardado sozinho antes do primeiro "Agora" ou "Aconteceu". Depois não muda mais.
+- `play` ("Usado em jogo"): guardada quando uma partida começa, passa a usar o roteiro atual ou é registrada. Nunca é apagada.
 - `manual`: com nome. `auto`: antes de excluir e quando a edição volta depois de 10 minutos parada. `restore`: antes de restaurar. As
   duas últimas guardam as 50 mais recentes; o original e as com nome nunca são apagadas.
 - Restaurar troca a intenção, não a história (`restoredContent`): "Aconteceu" e "Agora" ficam nos itens que continuam existindo.
@@ -93,7 +95,7 @@ toda escrita devolve o plano inteiro.
 - Mapa, linha ou lista: a lista é o padrão quando o **contêiner** é estreito (a janela da mesa é estreita mesmo em tela grande). Tudo o que se
   faz arrastando existe no menu do item. No toque, arrastar só move a câmera.
 - O menu prende o foco enquanto está aberto: ação que leva o foco a outro lugar passa por `later` em `PlanItemMenu`.
-- URL: `item`, `entidade` e `visao` (`world/links.ts`). O texto por salvar segura o fechamento da janela (`PreparationCloseGuard`).
+- URL: `item`, `entidade`, `visao`, `comparar` e `desvio` (`world/links.ts`). O texto por salvar segura o fechamento da janela (`PreparationCloseGuard`).
 - "Preparar capítulos" liga a escolha em lote no mapa, na linha e na lista; o selo do capítulo mostra o andamento e "Aprofundado" (DND-129).
 - "Próxima sessão" na visão geral vem de `nextSession` (`plan/view.ts`).
 

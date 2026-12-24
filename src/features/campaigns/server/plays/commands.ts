@@ -4,7 +4,7 @@ import { DomainError } from "@/lib/api/route"
 import { logger } from "@/lib/logger"
 import { CampaignModel } from "../../models"
 import { JournalNotes } from "../../models/journal"
-import { playNotes, plays, type PlayDoc } from "../../models/plays"
+import { playNotes, plays, type PlayDoc, type PlayVersion } from "../../models/plays"
 import { emptyClosing, type PlayClosing } from "../../play/closing"
 import type { ClosingInput } from "../../play/closing-schema"
 import { NOTE_KIND_LABELS, PLAY_LIMITS as L } from "../../play/constants"
@@ -12,10 +12,12 @@ import { applyPlay, emptyPlay, isFresh, sameScript } from "../../play/rules"
 import type { PlayCommand } from "../../play/types"
 import { queuePlayAnalysis } from "../analysis/worker"
 import { planDocOf } from "../chapters/round"
+import { factsChanged } from "../divergence/queue"
 import { ownerTransaction } from "../journal/entries"
 import { noteVisibilityFilter, type JournalViewer } from "../journal/visibility"
 import type { Master } from "../materials/access"
 import { contentOf } from "../plan/plan"
+import { keepPlayed } from "../plan/versions"
 import { blockMissing, requireSession } from "../session-prep/access"
 import { ensurePrep, readScript, snapshotPrep } from "../session-prep/versions"
 import { loadPlay, noteOf, playClosed, playConflict, playOpen, stateOf, usedScript } from "./access"
@@ -30,25 +32,27 @@ export const remember = (operation: string) => ({ $push: { operations: { $each: 
 
 /** Muda a partida numa transação; `fn` devolve `false` quando não havia o que mudar. */
 export async function change(master: Master, id: string, operation: string, audit: Record<string, unknown>, fn: (play: PlayDoc, viewer: JournalViewer, session: ClientSession) => Promise<Partial<PlayDoc> | false>) {
-    const { viewer, changed } = await ownerTransaction(master.campaignId, master.userId, async (viewer, session) => {
+    const { viewer, changed, closed } = await ownerTransaction(master.campaignId, master.userId, async (viewer, session) => {
         const play = await loadPlay(viewer.campaignId, id, session)
-        if (play.operations.includes(operation)) return { viewer, changed: false }
+        if (play.operations.includes(operation)) return { viewer, changed: false, closed: false }
         const $set = await fn(play, viewer, session)
-        if (!$set) return { viewer, changed: false }
+        if (!$set) return { viewer, changed: false, closed: false }
         await plays().updateOne({ _id: id, campaignId: viewer.campaignId }, { ...remember(operation), ...(Object.keys($set).length ? { $set } : {}) }, { session })
-        return { viewer, changed: true }
+        return { viewer, changed: true, closed: ($set.status ?? play.status) === "closed" }
     })
     if (!changed) return
     await auditPlay(master.userId, id, audit)
     await notifyPlay(viewer.campaignId, viewer.ownerId)
     await handOver(id)
+    // Durante o jogo o mestre ainda está marcando: só a partida encerrada conta para a comparação com o plano.
+    if (closed) await factsChanged(viewer.campaignId, viewer.ownerId)
 }
 /** Entrega à análise o que ficou pendente. Se falhar, a rotina de retomada repete: a pendência está gravada na partida. */
 export const handOver = (id: string) => queuePlayAnalysis(id).catch(() => logger.warn({ play: id }, "Fila da análise pendente."))
 /** Mudou o que a análise lê depois de ela existir: volta à fila, que só a marca como desatualizada. */
 const reread = (play: Pick<PlayDoc, "status" | "analysisId">): Partial<PlayDoc> => (play.status === "closed" && play.analysisId ? { analyze: randomUUID() } : {})
 
-/** Guarda o roteiro de agora como a versão que a partida usa. Sem nada escrito, não há versão. */
+/** Guarda o roteiro e o plano de agora como as versões que a partida usa. Sem nada escrito, não há versão do roteiro. */
 export async function keepScript(viewer: JournalViewer, sessionId: string, session: ClientSession) {
     const content = contentOf(await planDocOf(viewer.campaignId, session))
     const node = requireSession(content, sessionId)
@@ -58,10 +62,11 @@ export async function keepScript(viewer: JournalViewer, sessionId: string, sessi
         node,
         chapter: content.nodes.find((row) => row.id === node.parentId)?.title ?? "",
         script,
-        save: async () => {
-            if (!written) return null
+        save: async (): Promise<Pick<PlayVersion, "version" | "plan">> => {
+            const plan = await keepPlayed(viewer, session)
+            if (!written) return { version: null, plan }
             await ensurePrep(viewer.campaignId, viewer.ownerId, sessionId, session)
-            return snapshotPrep(viewer.campaignId, sessionId, "play", script, session)
+            return { version: await snapshotPrep(viewer.campaignId, sessionId, "play", script, session), plan }
         },
     }
 }
@@ -79,7 +84,7 @@ export async function startPlay(master: Master, sessionId: string, operation: st
         const now = Date.now()
         const { current, scenes, clues } = emptyPlay()
         await plays().insertOne(
-            { _id: id, campaignId, sessionId, title: node.title, chapter, status: "open", versions: [{ version: await save(), at: now, summary: node.summary }], current, scenes, clues, recordings: await openRecording(campaignId, session), operations: [operation], revision: 1, startedAt: now, endedAt: null, createdBy: viewer.userId },
+            { _id: id, campaignId, sessionId, title: node.title, chapter, status: "open", versions: [{ ...(await save()), at: now, summary: node.summary }], current, scenes, clues, recordings: await openRecording(campaignId, session), operations: [operation], revision: 1, startedAt: now, endedAt: null, createdBy: viewer.userId },
             { session },
         )
         return { viewer, id, created: true }
@@ -123,10 +128,10 @@ export const adoptScript = (master: Master, id: string, operation: string) =>
         const { summary } = play.versions.at(-1)!
         if (sameScript({ ...(await usedScript(play, session)), summary }, { ...script, summary: node.summary })) return false
         if (play.versions.length >= L.versions) throw new DomainError(400, "Esta partida já trocou de roteiro vezes demais. Encerre-a e comece outra.", "PLAY_LIMIT")
-        const version = await save()
+        const saved = await save()
         // Uma cena que saiu do roteiro não pode continuar em jogo.
         const gone = play.current.sceneId && !script.scenes.some((scene) => scene.id === play.current.sceneId)
-        return { versions: [...play.versions, { version, at: Date.now(), summary: node.summary }], ...(gone ? { current: { sceneId: null, revision: play.current.revision + 1 } } : {}) }
+        return { versions: [...play.versions, { ...saved, at: Date.now(), summary: node.summary }], ...(gone ? { current: { sceneId: null, revision: play.current.revision + 1 } } : {}) }
     })
 
 export const linkRecording = (master: Master, id: string, recordingId: string, operation: string) =>
