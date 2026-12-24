@@ -151,6 +151,7 @@ describe("trazer para uma campanha que já existe", () => {
         const body = request(into(world.other), { selection: only({ nodes: [s.fight] }) })
         const seen = await preview(body)
         expect(seen.counts).toMatchObject({ encounters: 1, npcs: 1, scenes: 1, maps: 1 })
+        expect(seen.free).toBeGreaterThan(0)
         await copy(body)
         const { nodes } = await planOf(world.other)
         expect(nodes.map((node) => node.title).sort()).toEqual(["Capítulo 1", "Noite 1", "Salão"])

@@ -1,0 +1,96 @@
+# Biblioteca de aventuras e reutilização entre campanhas (DND-146)
+
+O mestre guarda a preparação de uma campanha como **aventura** e a usa para começar outras, ou leva só alguns capítulos, cenas, encontros
+e registros a uma campanha que já existe. Vai **só a preparação**: nada do que um grupo viveu passa a outro. Depois da cópia não há
+sincronização; cada lado segue sozinho.
+
+## Aventura
+
+- É uma `Campaign` com `kind: "adventure"`. Ausente vale `campaign`: não houve migração de dados.
+- Tem só o vínculo do mestre e é editada na mesma [Preparação](campaign-preparation.md). Em `/campanhas`, fica em **Aventuras**.
+- **Não é jogada.** `requirePlayable` (`server/adventures/playable.ts`) recusa com `409 ADVENTURE_ONLY` convite, mesa, publicação de cena,
+  partida, combate, encontro, entrega, dados, chamada, gravação, personagem de jogador e reconstrução do histórico.
+  **Entrada de jogo nova chama `requirePlayable`, não `requireActiveCampaign`,** e entra em `playable.test.ts`.
+
+## Coleção nova nas campanhas
+
+`adventures/registry.ts` diz o que a cópia faz com cada coleção `campaign_*`: `copy` (vai, limpa), `reset` (começa do zero) ou `never` (é do
+grupo, de uma pessoa ou de uma execução). **Um teste falha se surgir uma coleção sem decisão.** Uma coleção `copy` também precisa entrar na
+leitura (`read.ts`), no grafo (`graph.ts`), na limpeza (`clean/`) e na montagem (`assemble.ts`). Se ela tem arquivo, a chave dele também é
+trocada ali. Os relógios (DND-141) entram por este caminho.
+
+## O que volta ao começo
+
+| Conteúdo | No destino |
+| --- | --- |
+| Plano | sem cena atual, sem cenas cumpridas nem vínculo com o que foi jogado |
+| Diário | tudo "Só mestre", sem publicação, versões, situação da partida nem "com quem está" que veio de uma entrega; `[!revelado]` volta a `[!revelar]` e as tarefas marcadas ficam por fazer |
+| Fichas de NPC | vida cheia, sem condições, controlador ou permissões |
+| Encontros e elenco | por iniciar, sem o grupo nem desfecho; posições preparadas |
+| Cenas | fora da mesa, sem névoa explorada nem desenhos; na cena que já foi à mesa, todas as portas voltam fechadas |
+| Tokens | só na preparação, como estavam antes da primeira mudança ao vivo (`tokenBefore`). Se o histórico não guarda mais, o token fica fora e conta em `lost`. Personagem de jogador nunca vai |
+| Atlas | lugares e marcas só para o mestre, sem jornadas |
+
+A descrição da campanha não passa de uma campanha para outra, porque o grupo a lê.
+
+**Texto livre não tem detecção segura.** Se o mestre escreveu à mão o que o grupo fez, a tela só aponta os registros que citam personagens
+dos jogadores.
+
+## Versão
+
+- **Preparação revisada** (padrão): o texto de agora. O que a revisão da sessão mudou aparece em "Mudou com o jogo", com o texto anterior
+  escolhido.
+- **Versão original**: o plano original, o roteiro de quando a partida começou e, em cada registro, o último texto de antes da primeira
+  partida. O Diário guarda até 50 versões: sem a de antes, vai o texto atual, com aviso. Sem plano original, a opção fica desativada.
+- `current` traz os registros em que o mestre preferiu o texto de agora. O que nasceu no jogo vem desmarcado. Regras em `baseline.ts`, puro.
+
+## Ids e vínculos
+
+- Todo id do destino vem de `derive(cópia, id da origem)`: refazer uma etapa grava os mesmos documentos.
+- `adventures/refs.ts` troca os ids em campos, links (`#diario:`) e chaves compostas com **um mapa só**. O que não está no mapa, como o
+  catálogo, fica como está. Vários `_id` são o id do item do plano: copiar sem trocar sobrescreveria a origem.
+- Antes de gravar, qualquer id da origem que tenha sobrado interrompe a cópia (`DanglingError`).
+- Item citado e fora da escolha vira texto, sem link. A prévia mostra antes: Vai junto, Recomendado e Ficará como texto.
+- `campaign_copy_origins` guarda a identidade de cada item e **atravessa a aventura**: trazer o capítulo 1 e depois o 2 reaproveita o mesmo
+  NPC, como o mestre o deixou no destino. Nome igual sem a mesma identidade só gera aviso; nunca junta.
+
+## Fila (`server/adventures/worker.ts`)
+
+`campaign_copies` tem o pedido, a etapa, a posse e o prazo; `campaign_copy_docs`, os documentos e arquivos separados.
+
+1. **Separar** (`read`): lê a origem num instante só, limpa, troca os ids e confere os limites.
+2. **Arquivos** (`files`): cada arquivo é **copiado para uma chave do destino**. Apagar de um lado não afeta o outro.
+3. **Leitura dos materiais** (`heavy`): as partes já lidas, sem pagar de novo.
+4. **Concluir** (`finish`): numa campanha nova, a campanha e o vínculo do mestre entram por último, então nada abre antes. Numa existente,
+   tudo entra numa transação, que confere de novo dono, situação, espaço e plano. Se o destino mudou, a cópia volta a separar.
+
+- Dono da origem **e** do destino, conferido ao abrir, em cada etapa e na conclusão.
+- `X-Operation` é única por pessoa: repetir o pedido devolve a mesma cópia.
+- Parar ou falhar apaga só os arquivos e documentos daquela cópia. Falha do armazenamento guarda o que já foi feito por
+  24 h, para "Tentar de novo"; as de `FINAL_COPY_FAILURES` limpam na hora, e tentar de novo separa outra vez.
+- Retomada na subida do servidor, na leitura da tela (a cada 15 s, no máximo) e na rotina `campaign-copies-recovery` (1 min).
+- Limites: os de materiais (5 GB), plano e atlas do destino, e 4.000 documentos numa campanha existente (`COPY_LIMITS`).
+
+## Segundo grupo
+
+- `expectedParty` (quantidade, nível e dificuldade) vale para a conta dos [encontros](campaign-encounters.md) enquanto não há fichas de
+  jogadores; com elas, valem elas. Nos encontros aparece como "Grupo previsto".
+- Ao criar a campanha, os níveis dos capítulos são deslocados pela diferença, de 1 a 20 (`adventures/levels.ts`).
+- "Ajustar para este grupo" mostra cada encontro com a sugestão de `encounters/difficulty.ts`. Só muda com o clique do mestre, sem IA.
+
+## API e acesso
+
+`/api/campaigns/adventures/[[...path]]`: `GET sources`, `GET sources/:id?version=`, `POST preview`, `GET|POST copies`, `GET copies/:id`,
+`POST copies/:id/{cancel,retry}`, `GET|PUT party/:campaignId`. Sem chave nova no [Perfix](perfix.md): `campaigns.play` e propriedade.
+Jogador e simulação de usuário recebem recusa sem nome nem contagem. `campaigns.copies.changed` vai só ao mestre, com o id da cópia.
+Auditoria (`CopiaPreparacao`) e logs levam ids, contagens, versão e código do erro.
+
+## Telas (`components/adventures/`)
+
+`CopyWizard` (origem e versão, conteúdo, dependências, confirmação) abre em "Nova campanha" e na Visão geral (`ReuseBlock`). `CopiesPanel`
+mostra o andamento em `/campanhas` e na Preparação. `PartyDialog` é o "Ajustar para este grupo".
+
+## Testes
+
+`tests/backend/campaigns/adventures/` e `tests/frontend/campaigns/adventures.test.tsx`. O armazenamento é sempre simulado: desenvolvimento e
+produção usam o mesmo bucket.

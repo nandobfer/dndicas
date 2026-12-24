@@ -5,11 +5,13 @@ import { firstLevel, forLevel } from "../../adventures/levels"
 import type { CopyRequest } from "../../adventures/schema"
 import { PICKABLE, type PickableType } from "../../adventures/selection"
 import type { CopyContentDto, CopyDto, CopyPreviewDto, CopyRefDto, CopySourceDto } from "../../adventures/types"
+import { MATERIAL_LIMITS } from "../../materials/constants"
 import { CampaignModel } from "../../models"
 import { copies, type CopyDoc } from "../../models/adventures"
 import { JournalEntries } from "../../models/journal"
 import { missing } from "../access"
 import { loadMaster } from "../materials/access"
+import { usedBytes } from "../materials/uploads"
 import { originalMissing } from "./baseline"
 import { authorizeCopy } from "./commands"
 import { buildGraph, type GraphItem } from "./graph"
@@ -72,6 +74,7 @@ export async function previewCopy(userId: string, request: CopyRequest): Promise
     return {
         counts: assembled.counts,
         bytes: assembled.bytes,
+        free: Math.max(0, MATERIAL_LIMITS.campaignBytes - (target.kind === "existing" ? await usedBytes(targetId) : 0)),
         needed: refs(choice.needed.filter((id) => !reused.has(id))),
         recommended: refs(choice.recommended.filter((id) => !reused.has(id))),
         asText: refs(choice.asText.filter((id) => !reused.has(id))),

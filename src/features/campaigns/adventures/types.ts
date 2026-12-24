@@ -45,6 +45,8 @@ export interface CopyRefDto {
 export interface CopyPreviewDto {
     counts: Record<string, number>
     bytes: number
+    /** Quanto o destino ainda aceita de materiais, antes desta cópia. */
+    free: number
     needed: CopyRefDto[]
     recommended: CopyRefDto[]
     asText: CopyRefDto[]

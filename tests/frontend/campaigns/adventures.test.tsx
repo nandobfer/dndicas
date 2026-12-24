@@ -31,6 +31,7 @@ const content: CopyContentDto = { source: { id: "adv", name: "Ponte partida", ki
 const preview: CopyPreviewDto = {
     counts: { chapters: 1, sessions: 1, entries: 1 },
     bytes: 2048,
+    free: 5 * 1024 ** 3,
     needed: [],
     recommended: [],
     asText: [],
@@ -91,6 +92,7 @@ describe("janela de cópia", () => {
         expect(await screen.findByText(/Nada falta/)).toBeTruthy()
         await next("Confirmação")
         expect(screen.getByLabelText(/Nome da aventura/)).toHaveValue("Ravenloft")
+        expect(screen.getByText(/^5 GB para materiais$/)).toBeTruthy()
         expect(posts("copies")).toHaveLength(0)
         fireEvent.click(button("Salvar aventura"))
         await waitFor(() => expect(close).toHaveBeenCalled())

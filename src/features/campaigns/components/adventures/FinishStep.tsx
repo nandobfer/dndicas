@@ -70,6 +70,7 @@ export function FinishStep({
                     {kind === "existing" && <Row label="Destino">{target}</Row>}
                     <Row label="Vai">{countTexts(preview.counts).join(", ") || "Só o que já está no destino"}</Row>
                     <Row label="Espaço">{sizeText(preview.bytes)}</Row>
+                    <Row label="Livre no destino">{preview.free ? `${sizeText(preview.free)} para materiais` : "Sem espaço para materiais"}</Row>
                 </dl>
             ) : (
                 <div role="status" aria-label="Conferindo a cópia" className="space-y-2">
