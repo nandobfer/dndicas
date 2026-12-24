@@ -6,6 +6,7 @@ import { logger } from "@/lib/logger"
 import { chapterPreps, type ChapterPrepDoc } from "../../models/chapters"
 import { instance } from "../materials/uploads"
 import { settleBudget } from "../structure/capacity"
+import { roundSpent } from "../structure/costs"
 import { backoff, failureOf, free, LEASE, leased, LostLease } from "../structure/job"
 import { buildContext } from "./context"
 import { freeze, thaw } from "./frozen"
@@ -99,7 +100,11 @@ async function run(job: ChapterJob) {
     }
     const { redo } = job.doc
     if (redo) return saveRedo(job, redo.part, await rewrite(job, redo.part, redo.guidance))
-    await saveRound(job, await prepare(job))
+    const generated = await prepare(job)
+    await saveRound(job, generated)
+    const { campaignId, _id: chapterId, round, startedAt } = job.doc
+    // Só contagens: nem campanha, nem nomes, nem textos.
+    logger.info({ module: "campaign-chapters", ...generated.counts, seconds: Math.round((Date.now() - startedAt) / 1000), ...(await roundSpent("campaign-chapters", campaignId, round, chapterId)) }, "Preparação de capítulo concluída.")
 }
 
 /** Repetir só ajuda quando o motivo é passageiro; o que já foi respondido continua guardado. */

@@ -31,6 +31,12 @@ export function costDto<S extends string>(rows: readonly PaidRow[], round: numbe
     return { cost: costSum(rows), round: { ...costSum(now), stages: Object.fromEntries(stages) as Partial<Record<S, CostDto>> } }
 }
 
+/** Chamadas e custo de uma rodada, para o registro dela; sem poder ler o gasto, ele sai sem isso. */
+export const roundSpent = (origin: string, campaignId: string, round: number, owner?: string) =>
+    paidRows(origin, campaignId)
+        .then((rows) => costSum(rows.filter((row) => row._id.round === String(round) && (owner === undefined || row._id.owner === owner))))
+        .catch(() => ({}))
+
 export const CHARS_PER_TOKEN = 3.5
 /** Custo previsto de cada grupo de pedidos; `null` no que não tem preço conhecido. */
 export async function priceOf(settings: { structurer: Pick<CampaignStructurerSettings["structurer"], "provider" | "model"> }, groups: readonly (readonly { input: number; output: number }[])[]): Promise<(number | null)[]> {

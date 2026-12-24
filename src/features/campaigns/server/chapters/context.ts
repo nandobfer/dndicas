@@ -68,7 +68,7 @@ const CROWD = 120
 export const sheetRows = (records: readonly { title: string; body: string }[]) => rows(records.map(({ title, body }) => clean(body).length > (records.length > CROWD ? 0 : ROLE) && `${title}: ${clean(body)}`))
 export const roleText = (body: string | undefined) => excerptOf(body ?? "", ROLE)
 
-export async function buildContext(doc: ChapterPrepDoc, settings: CampaignStructurerSettings): Promise<{ context: ChapterContext; known: ChapterPrepDoc["known"] }> {
+export async function buildContext(doc: Pick<ChapterPrepDoc, "_id" | "campaignId" | "config">, settings: CampaignStructurerSettings): Promise<{ context: ChapterContext; known: ChapterPrepDoc["known"] }> {
     const { campaignId, _id: chapterId } = doc
     const [plan, state, stored, party, records, told] = await Promise.all([
         CampaignPlans.findOne({ campaignId }).lean<CampaignPlanDoc>(),

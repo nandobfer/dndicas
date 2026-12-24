@@ -35,6 +35,8 @@ export interface Generated {
     scenes: ProposedScene[]
     drafts: BlockDraft[]
     gaps: SessionPrepDoc["gaps"]
+    /** Só contagens, para acompanhar o uso das fontes. */
+    counts: Record<string, number>
 }
 export type Rewritten = { type: "scene"; id: string; drafts: BlockDraft[] } | { type: "block"; id: string; draft: BlockDraft; mode: RewriteInput["mode"] }
 
@@ -80,7 +82,7 @@ const read = (job: PrepJob) => {
 }
 
 /** Os textos da campanha que um pedido leva, no espaço reservado a eles. Cada um é resumido sozinho: o que o grupo sabe não se mistura com o que só o mestre sabe. */
-const TEXTS = ["told", "secret", "now", "draft", "master", "chapterBrief", "story", "arcs", "before", "after", "sheets"] as const satisfies readonly (keyof PrepContext)[]
+export const TEXTS = ["told", "secret", "now", "draft", "master", "chapterBrief", "story", "arcs", "before", "after", "sheets"] as const satisfies readonly (keyof PrepContext)[]
 type WriteStage = "outline" | "scene" | "frame"
 /** O que todos os pedidos da rodada repetem, resumido uma vez só se não couber. */
 interface Desk {
@@ -343,7 +345,7 @@ export async function prepare(job: PrepJob): Promise<Generated> {
     await progress(job, "frame", 1, 2)
     const rest = await frame(job, desk, setups, drafts)
     if (config.freedom === "faithful") await progress(job, "check", 1, 1)
-    return { scenes: scenes.map(({ id, title, summary, involved, kept }) => ({ id, title, summary, involved, kept })), drafts: [...start, ...rest, ...drafts], gaps }
+    return { scenes: scenes.map(({ id, title, summary, involved, kept }) => ({ id, title, summary, involved, kept })), drafts: [...start, ...rest, ...drafts], gaps, counts: { facts: reading.facts.length, scenes: scenes.length, blocks: start.length + rest.length + drafts.length } }
 }
 
 /* ------------------------------------------------------------------ só um trecho */

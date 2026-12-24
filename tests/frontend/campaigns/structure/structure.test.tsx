@@ -37,7 +37,7 @@ const item = (id: string, kind: StructureItemDto["kind"], title: string, content
     id, kind, section: null, content: { ...emptyContent(title), ...content }, original: null, update: null, news: false, alerts: [], status: "pending", locked: false, target: "new", options: [], entryId: null, ...over,
 })
 const run = (over: Partial<StructureRunDto> = {}): StructureRunDto => ({
-    revision: 7, state: "ready", failure: null, config: { materials: [BOOK], idea: "", houseRules: "", freedom: "balanced", levels: null, chapters: null }, progress: { stage: "check", done: 1, total: 1 }, redoing: null, gaps: [], trimmed: 0, contradictions: [], outdated: 0, cost: { usd: 0.4, calls: 6 }, round: { usd: 0.1, calls: 2, stages: { cast: { usd: 0.1, calls: 1 }, outline: { usd: null, calls: 1 } } }, finishedAt: "2026-12-20T12:00:00Z", reviewedAt: null, ...over,
+    revision: 7, state: "ready", failure: null, config: { materials: [BOOK], idea: "", houseRules: "", freedom: "balanced", levels: null, chapters: null }, progress: { stage: "check", done: 1, total: 1 }, redoing: null, gaps: [], trimmed: 0, missing: [], doubts: [], contradictions: [], outdated: 0, cost: { usd: 0.4, calls: 6 }, round: { usd: 0.1, calls: 2, stages: { cast: { usd: 0.1, calls: 1 }, outline: { usd: null, calls: 1 } } }, finishedAt: "2026-12-20T12:00:00Z", reviewedAt: null, ...over,
 })
 
 let server: StructureDto
@@ -341,5 +341,54 @@ describe("contradições", () => {
         expect(sent("commands")[0]!.body).toEqual({ type: "swap", id: "x1", swapped: true })
         click(screen, "Atualizar a proposta")
         expect(await screen.findByTestId("structure-setup")).toBeTruthy()
+    })
+})
+
+describe("cobertura das fontes", () => {
+    const missing = Array.from({ length: 23 }, (_, i) => ({ id: `f${i}`, kind: "npc" as const, name: `Figurante ${i}`, segments: [fromBook(`Guarda a torre ${i}.`, `A torre ${i} tem um guarda.`)] }))
+
+    it("lista pelo nome quem ficou sem lugar, com a fonte, e deixa incluir ou dispensar", async () => {
+        server = { ...server, run: run({ missing }) }
+        show("area=estruturar&aba=decisoes")
+        const section = within(await screen.findByRole("region", { name: "Lido e não usado" }))
+        expect(section.getAllByRole("listitem")).toHaveLength(20)
+        click(section, "Mostrar mais (3)")
+        const first = within(section.getByRole("listitem", { name: "Figurante 0" }))
+        click(first, "Ver o que foi lido e a fonte")
+        click(first, /Do material/)
+        expect(await screen.findByText("A torre 0 tem um guarda.")).toBeTruthy()
+        click(first, "Incluir na proposta")
+        await waitFor(() => expect(sent("commands")).toHaveLength(1))
+        const last = within(section.getByRole("listitem", { name: "Figurante 22" }))
+        await waitFor(() => expect((last.getByRole("button", { name: "Dispensar" }) as HTMLButtonElement).disabled).toBe(false))
+        click(last, "Dispensar")
+        await waitFor(() => expect(sent("commands").map((row) => row.body)).toEqual([{ type: "include", id: "f0" }, { type: "dismiss", id: "f22" }]))
+    })
+
+    it("pergunta quando duas fichas podem ser a mesma pessoa", async () => {
+        server = { ...server, items: [...server.items, item(OTHER, "npc", "O Duque")], run: run({ doubts: [{ id: "d1", a: DUKE, b: OTHER, reason: "O texto usa os dois nomes." }] }) }
+        show("area=estruturar&aba=decisoes")
+        const section = within(await screen.findByRole("region", { name: "Podem ser a mesma coisa" }))
+        expect(section.getByText("O texto usa os dois nomes.")).toBeTruthy()
+        click(section, "É a mesma: juntar")
+        await waitFor(() => expect(sent("commands")[0]!.body).toEqual({ type: "identity", id: "d1", same: true }))
+    })
+
+    it("elenco grande aparece aos poucos, e a busca acha quem ainda não apareceu", async () => {
+        const crowd = Array.from({ length: 130 }, (_, i) => item(E(100 + i), "npc", `Pessoa ${String(i).padStart(3, "0")}`, { order: i }))
+        server = { ...server, items: crowd }
+        show("area=estruturar&aba=elenco")
+        const cast = async () => within(await screen.findByRole("list", { name: "Elenco" })).getAllByRole("listitem")
+        expect(await cast()).toHaveLength(60)
+        click(screen, "Mostrar mais (70)")
+        expect(await cast()).toHaveLength(120)
+        fireEvent.change(screen.getByRole("textbox", { name: "Buscar no elenco" }), { target: { value: "Pessoa 129" } })
+        await waitFor(async () => expect(await cast()).toHaveLength(1))
+    })
+
+    it("a ficha diz de quem mais ela fala", async () => {
+        patch(DUKE, { holds: ["Mordomo Edrin"] })
+        show(`area=estruturar&aba=elenco&proposta=${DUKE}`)
+        expect(await (await panel()).findByText("Mordomo Edrin")).toBeTruthy()
     })
 })

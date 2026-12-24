@@ -34,3 +34,6 @@ export function planCalls({ facts, chars }: ReadingSize, budget: { facts: number
     // No modo Fiel, cada resposta passa por mais um pedido, que a confere com as fontes.
     return { parts, stages, total: Object.values(stages).reduce((sum, count) => sum + count, 0) * (faithful ? 2 : 1) }
 }
+
+/** Pedidos que resumem o que não cabe em `room`; zero quando cabe. */
+export const condenseCalls = ({ facts, chars }: ReadingSize, room: number, budget: { share: number; count: number }) => (chars <= room ? 0 : Math.max(Math.ceil(chars / budget.share), Math.ceil(facts / budget.count)))

@@ -37,6 +37,8 @@ export interface Generated {
     divisions: SessionDraft[][]
     gaps: ChapterPrepDoc["gaps"]
     told: ChapterPrepDoc["told"]
+    /** Só contagens, para acompanhar o uso das fontes. */
+    counts: Record<string, number>
 }
 
 const CAST_GROUP = 10
@@ -188,7 +190,7 @@ async function settleMembers(job: ChapterJob, reading: Reading, book: RefBook, r
 }
 
 /** Os textos da campanha que um pedido leva, no espaço reservado a eles. */
-const TEXTS = ["happened", "now", "draft", "master", "story", "arcs", "before", "after", "sheets"] as const satisfies readonly (keyof ChapterContext)[]
+export const TEXTS = ["happened", "now", "draft", "master", "story", "arcs", "before", "after", "sheets"] as const satisfies readonly (keyof ChapterContext)[]
 /** O que todos os pedidos da rodada repetem: o contexto e os fatos, resumidos uma vez só se não couberem. */
 async function settleReading(job: ChapterJob, found: Reading, stage: "situations" | "cast" | "routes") {
     const ask = condenser(asks(job), stage)
@@ -394,7 +396,7 @@ export async function prepare(job: ChapterJob): Promise<Generated> {
 
     const divisions = await sessionsFor(job, drafts.filter((draft) => !outIds.has(draft.id ?? "")))
     if (config.freedom === "faithful") await progress(job, "check", 1, 1)
-    return { drafts, divisions, gaps, told: [...new Map(impacts.map((row) => [row.chapterId, row])).values()] }
+    return { drafts, divisions, gaps, told: [...new Map(impacts.map((row) => [row.chapterId, row])).values()], counts: { facts: reading.facts.length, items: drafts.length } }
 }
 
 /** Itens ou sessões por pedido. */

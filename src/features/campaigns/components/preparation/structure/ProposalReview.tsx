@@ -19,24 +19,15 @@ import { plural } from "../materials/materials-ui"
 import { TimelineActionsProvider, TimelineModelProvider, useTimelineModel, type TimelineActions, type TimelineSource } from "../timeline/timeline-context"
 import { TimelineCanvas } from "../timeline/TimelineCanvas"
 import { TimelineList } from "../timeline/TimelineList"
+import { DoubtsSection, MissingSection } from "./CoverageSection"
+import { OpenTitle } from "./OpenTitle"
 import { StatusBadge, TargetField } from "./ProposalPanel"
 import { OriginSummary, Segments, SegmentView } from "./ProposalText"
+import { ShowMore, useShown } from "./ShowMore"
 import { CAST_GRID } from "./StructureSkeletons"
 import { useStructure } from "./structure-context"
 
 const byOrder = (a: StructureItemDto, b: StructureItemDto) => STRUCTURE_KINDS.indexOf(a.kind) - STRUCTURE_KINDS.indexOf(b.kind) || a.content.order - b.content.order
-/** Botão invisível sobre o cartão: abre o item sem engolir os links do texto. */
-const opener = "rounded text-left font-semibold text-white outline-none underline-offset-2 hover:underline focus-visible:ring-2 focus-visible:ring-primary/60"
-
-function OpenTitle({ item }: { item: StructureItemDto }) {
-    const { open } = useStructure()
-    return (
-        <button type="button" data-proposal={item.id} className={opener} onClick={() => open(item.id)}>
-            {titleOf(item)}
-        </button>
-    )
-}
-
 /** Aprova de uma vez o que está à vista. */
 export function ApproveSection({ section, label }: { section: StructureSection; label: string }) {
     const { dto, editable, running, actions, approve } = useStructure()
@@ -137,21 +128,31 @@ export function RouteTab({ campaign, mode, onMode, selected }: { campaign: Campa
     )
 }
 
+/** Um livro grande rende centenas de fichas: elas aparecem aos poucos. */
+const CAST_PAGE = 60
+
 export function CastTab({ selected }: { selected: string | null }) {
     const { dto } = useStructure()
     const [kind, setKind] = useState<SheetKind | "all">("all")
     const [term, setTerm] = useState("")
     const all = dto.items.filter((item) => sectionOf(item.kind) === "elenco").sort(byOrder)
     const key = nameKey(term)
-    const shown = all.filter((item) => (kind === "all" || item.kind === kind) && (!key || [item.content.title, ...item.content.aliases].some((name) => nameKey(name).includes(key))))
+    const found = all.filter((item) => (kind === "all" || item.kind === kind) && (!key || [item.content.title, ...item.content.aliases].some((name) => nameKey(name).includes(key))))
+    const { shown, left, more, reset } = useShown(found, CAST_PAGE, found.findIndex((item) => item.id === selected))
     const options = [{ value: "all" as const, label: `Todos (${all.length})` }, ...SHEET_KINDS.flatMap((value) => (all.some((item) => item.kind === value) ? [{ value, label: `${STRUCTURE_KIND_LABELS[value]} (${all.filter((item) => item.kind === value).length})` }] : []))]
     if (!all.length) return <EmptyState card size="sm" icon={Users} title="Ninguém no elenco desta proposta." />
     return (
         <div className="space-y-3">
             <div className="flex flex-wrap items-center gap-2">
-                <GlassSelector size="sm" value={kind} options={options} onChange={(next) => setKind(next as SheetKind | "all")} layoutId="structure-cast-kind" />
+                <GlassSelector size="sm" value={kind} options={options} onChange={(next) => {
+                    reset()
+                    setKind(next as SheetKind | "all")
+                }} layoutId="structure-cast-kind" />
                 <div className="mr-auto w-full min-w-44 sm:w-60">
-                    <SearchInput value={term} onChange={setTerm} debounceMs={150} placeholder="Buscar pelo nome..." aria-label="Buscar no elenco" />
+                    <SearchInput value={term} onChange={(next) => {
+                        reset()
+                        setTerm(next)
+                    }} debounceMs={150} placeholder="Buscar pelo nome..." aria-label="Buscar no elenco" />
                 </div>
                 <ApproveSection section="elenco" label="Aprovar o elenco" />
             </div>
@@ -190,6 +191,7 @@ export function CastTab({ selected }: { selected: string | null }) {
                     }}
                 />
             )}
+            <ShowMore left={left} onClick={more} />
         </div>
     )
 }
@@ -199,8 +201,8 @@ export function useDecisions() {
     const { dto, run } = useStructure()
     return useMemo(() => {
         const decisions = pendingDecisions(dto.items)
-        return { ...decisions, count: decisions.targets.length + decisions.updates.length + decisions.news.length + decisions.alerts.length + run.contradictions.length }
-    }, [dto.items, run.contradictions])
+        return { ...decisions, count: decisions.targets.length + decisions.updates.length + decisions.news.length + decisions.alerts.length + run.contradictions.length + run.missing.length + run.doubts.length }
+    }, [dto.items, run.contradictions, run.missing, run.doubts])
 }
 
 function ItemList({ title, hint, items }: { title: string; hint: string; items: readonly StructureItemDto[] }) {
@@ -270,6 +272,8 @@ export function DecisionsTab({ onUpdate }: { onUpdate: () => void }) {
                     </ul>
                 </section>
             )}
+            <DoubtsSection />
+            <MissingSection />
             {run.contradictions.length > 0 && (
                 <section aria-label="Contradições" className="space-y-3 rounded-2xl border border-white/10 bg-white/[0.03] p-4">
                     <h4 className="font-semibold text-white">

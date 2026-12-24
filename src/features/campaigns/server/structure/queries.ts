@@ -2,7 +2,7 @@ import { loadCampaignStructurer, structurerAvailability } from "@/features/ai/se
 import { materials, parts, versions, type PartDoc } from "../../models/materials"
 import { structures, type StructureConfig, type StructureDoc } from "../../models/structure"
 import { STRUCTURE_FAILURES, STRUCTURE_STAGES } from "../../structure/constants"
-import { FACT_CHARS, planCalls, USUAL_FACTS } from "../../structure/calls"
+import { planCalls } from "../../structure/calls"
 import type { StructureDto, StructureEstimateDto, StructureItemDto, StructureRecordDto, StructureRunDto } from "../../structure/dto"
 import type { StructureStartInput } from "../../structure/schema"
 import { effective, type Segment, type StructureContent } from "../../structure/types"
@@ -14,9 +14,8 @@ import { excerptOf } from "../world/records"
 import { loadBlocks, loadSources } from "./blocks"
 import { CHARS_PER_TOKEN, costDto, paidRows, priceOf } from "./costs"
 import { settleBudget } from "./capacity"
+import { estimateReads } from "./estimate"
 import { loadItems, settleItem, type StoredItem } from "./items"
-import { paidBlocks } from "./paid"
-import { readInstructions, readPrompt } from "./prompts"
 
 /** Leituras da estruturação (DND-128). Os DTOs são montados campo a campo; posse, hash e estado interno não saem do servidor. */
 const ORIGIN = "campaign-structure"
@@ -116,7 +115,6 @@ export async function configOf(campaignId: string, input: StructureStartInput): 
 
 /** Tamanho comum das respostas, enquanto não há gasto real, e do que acompanha os fatos em cada pedido. */
 const STEP = { output: 5000, frame: 12_000 }
-const READ_OUTPUT = 3000
 
 /** Chamadas e custo previstos. As leituras já feitas não contam: o mesmo pedido não é pago de novo. */
 export async function estimateStructure(master: Master, input: StructureStartInput): Promise<StructureEstimateDto> {
@@ -124,11 +122,9 @@ export async function estimateStructure(master: Master, input: StructureStartInp
     const [{ settings }, config] = await Promise.all([loadCampaignStructurer(), configOf(campaignId, input)])
     const own = settings.structurer.instructions
     const [{ blocks }, budget] = await Promise.all([loadSources(campaignId, config).then((sources) => loadBlocks(campaignId, config, sources)), settleBudget(undefined, settings)])
-    const paid = await paidBlocks(campaignId, blocks, own)
-    const instructions = readInstructions(own).length
-    const reads = blocks.flatMap((block, i) => (paid[i]!.owed ? [{ input: Math.ceil((instructions + readPrompt(block).length + (paid[i]!.owed === "more" ? FACT_CHARS * paid[i]!.facts.length : 0)) / CHARS_PER_TOKEN), output: READ_OUTPUT }] : []))
-    const facts = paid.reduce((sum, row) => sum + (row.owed === "all" ? USUAL_FACTS : row.facts.length), 0)
-    const chars = paid.reduce((sum, row) => sum + (row.owed === "all" ? USUAL_FACTS * FACT_CHARS : row.facts.reduce((total, fact) => total + fact.text.length + fact.name.length + 60, 0)), config.idea.length + config.houseRules.length)
+    const { reads, size } = await estimateReads(campaignId, blocks, own, "read")
+    const facts = size.facts
+    const chars = size.chars + config.idea.length + config.houseRules.length
     const { stages, total } = planCalls({ facts, chars }, budget, { chapters: config.chapters, faithful: config.freedom === "faithful" })
     const count = Object.values(stages).reduce((sum, row) => sum + row, 0)
     // Cada fato passa pelo levantamento e pela ficha dele; a história e os capítulos leem o conjunto, resumido quando não cabe.

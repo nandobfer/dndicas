@@ -10,6 +10,7 @@ import { requestDistribution } from "../cast/distribution/request"
 import { instance } from "../materials/uploads"
 import { notifyPlan } from "../plan/realtime"
 import { settleBudget } from "../structure/capacity"
+import { roundSpent } from "../structure/costs"
 import { backoff, failureOf, free, LEASE, leased, LostLease } from "../structure/job"
 import { buildContext } from "./context"
 import { commit, type PrepJob } from "./job"
@@ -100,7 +101,9 @@ async function run(job: PrepJob) {
     }
     const { rewrite: wanted, campaignId, ownerId } = job.doc
     if (wanted) return saveRewrite(job, await rewrite(job, wanted))
-    await saveRound(job, await prepare(job))
+    const generated = await prepare(job)
+    await saveRound(job, generated)
+    logger.info({ module: "campaign-sessions", ...generated.counts, seconds: Math.round((Date.now() - job.doc.startedAt) / 1000), ...(await roundSpent("campaign-sessions", campaignId, job.doc.round, job.doc._id)) }, "Preparação de sessão concluída.")
     await notifyPlan(campaignId, ownerId)
     await requestAssembly(campaignId, ownerId, "session")
     await requestDistribution(campaignId, ownerId, job.doc._id)

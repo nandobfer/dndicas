@@ -1,11 +1,12 @@
 import { vi } from "vitest"
 import { defaults, type CampaignStructurerSettings } from "@/features/ai/campaign-structurer"
 import { block, structurer as chapterStructurer, ai as chapterAi } from "../chapters/mocks"
+import { reader } from "../structure/big"
 import { claimsOf, code, part } from "../structure/mocks"
 
 /** Preparador de sessões simulado (DND-130): responde lendo os códigos do próprio pedido, como a IA faria. */
 type Call = { instructions: string; prompt: string; consumption: { origin: string; subject: string }; consumptionKey: string; endUser?: string }
-export type Stage = "read" | "outline" | "scene" | "ways" | "recap" | "frame" | "rewrite" | "check"
+export type Stage = "read" | "outline" | "scene" | "ways" | "recap" | "frame" | "rewrite" | "check" | "condense"
 type Answers = Partial<Record<Stage, (prompt: string, instructions: string) => unknown>>
 
 const MARKS: [Stage, string][] = [
@@ -16,6 +17,7 @@ const MARKS: [Stage, string][] = [
     ["recap", "Escreva a recapitulação"],
     ["frame", "já estão prontas"],
     ["check", "Confira se cada trecho"],
+    ["condense", "Resuma os fatos"],
     ["rewrite", "o trecho pedido"],
 ]
 const stageOf = (instructions: string) => MARKS.find(([, mark]) => instructions.includes(mark))?.[0] ?? "rewrite"
@@ -91,6 +93,6 @@ export const resetPreps = () => {
     agent.broken = false
     ai.before = null
     ai.take = 1
-    ai.answers = { ...story, check: (prompt) => ({ supported: claimsOf(prompt).map((row) => row.n) }) }
+    ai.answers = { ...story, condense: reader.condense!, check: (prompt) => ({ supported: claimsOf(prompt).map((row) => row.n) }) }
     agent.settings = { ...defaults, attempts: 2, concurrency: 1, structurer: { ...defaults.structurer, enabled: true, provider: "openai", model: "mestre" } } as CampaignStructurerSettings
 }

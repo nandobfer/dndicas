@@ -102,7 +102,7 @@ export function refsOf(content: PrepContent): PrepRef[] {
     return []
 }
 /** Nada escrito: não ocupa lugar no roteiro. O de ritmo vale pela duração, mesmo sem texto. */
-export const isBlank = (content: PrepContent) => content.kind !== "pace" && !textsOf(content).length && (isTextBlock(content.kind) || !refsOf(content).length) && !(content.kind === "reward" && hasCoins(content.coins))
+export const isBlank = (content: PrepContent) => content.kind !== "pace" && !textsOf(content).length && (isTextBlock(content.kind) || !refsOf(content).length) && !(content.kind === "reward" && (content.items.length > 0 || hasCoins(content.coins))) && !(content.kind === "encounter" && content.participants.length > 0)
 
 export const sameRef = (a: PrepRef | null, b: PrepRef | null) => (a && b ? a.type === b.type && a.id === b.id : a === b)
 /** Formas de chegar à pista que não dependem da mesma pessoa, objeto ou registro. */

@@ -67,7 +67,7 @@ async function peopleOf(campaignId: string, records: readonly WikiRecord[]) {
     })
 }
 
-export async function buildContext(doc: SessionPrepDoc, settings: CampaignStructurerSettings): Promise<PrepContext> {
+export async function buildContext(doc: Pick<SessionPrepDoc, "_id" | "campaignId" | "config" | "waits" | "alone" | "wrote">, settings: CampaignStructurerSettings): Promise<PrepContext> {
     const { campaignId, _id: sessionId } = doc
     const [plan, state, records, arcs] = await Promise.all([CampaignPlans.findOne({ campaignId }).lean<CampaignPlanDoc>(), JournalStates.findOne({ campaignId }).lean<JournalStateDoc>(), loadRecords(campaignId, null), arcsContext(campaignId)])
     const content = contentOf(plan)
