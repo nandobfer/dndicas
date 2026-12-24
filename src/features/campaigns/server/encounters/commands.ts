@@ -7,6 +7,7 @@ import { CampaignModel } from "../../models"
 import { encounters, type EncounterDoc } from "../../models/encounters"
 import { Characters, Npcs } from "../../models/preparation"
 import { Scenes } from "../../models/scenes"
+import { holdPlan } from "../cast/distribution/hold"
 import { requestDistribution } from "../cast/distribution/request"
 import { saveFight } from "../combat"
 import { recordFight } from "../combat-facts"
@@ -37,6 +38,7 @@ export async function editEncounter(master: Master, sessionId: string, blockId: 
         try {
             const plan = editPlan(doc, command, { names: new Map(units.map((unit) => [unit.key, unit.name])), heroes: new Set(heroes.map((hero) => hero.characterId)), mapKey: scene?.mapKey ?? null })
             await saveEncounter({ ...doc, ...plan }, session)
+            await holdPlan(campaignId, session)
         } catch (error) {
             if (error instanceof PlanError) throw new DomainError(400, error.message, "INVALID_PLAN")
             throw error

@@ -2,12 +2,15 @@ import mongoose from "mongoose"
 import { distributions } from "../../../models/cast-distribution"
 import { instance } from "../../materials/uploads"
 import { free } from "../../structure/job"
+import { measureLots } from "./metrics"
 import { wakeDistributions } from "./wake"
 
 /** Retomada (DND-157), na subida do servidor, na leitura da tela e na rotina de 1 minuto: a fila e a posse estão no banco. */
 export async function recoverDistributions(): Promise<number> {
     if (mongoose.connection.readyState !== 1) return 0
     const resumed = await distributions().countDocuments({ instance: instance(), busy: true, ...free(Date.now()) })
+    // Pedidos à IA que terminaram, ou foram parados, sem que o resumo saísse: a sessão já não está em andamento.
+    for (const { _id } of await distributions().find({ instance: instance(), "lots.0": { $exists: true } }, { projection: { _id: 1 } }).toArray()) await measureLots(_id)
     // Sem esperar: uma análise pode levar minutos.
     if (resumed) void import("./worker").then(({ sweepDistributions }) => sweepDistributions()).catch(() => undefined)
     return resumed
@@ -19,5 +22,6 @@ export async function resumeDistribution(sessionId: string) {
     const now = Date.now()
     if (now - (checked.get(sessionId) ?? 0) < 15000) return
     checked.set(sessionId, now)
+    await measureLots(sessionId)
     if (await distributions().findOne({ _id: sessionId, busy: true, ...free(now) }, { projection: { _id: 1 } })) wakeDistributions()
 }

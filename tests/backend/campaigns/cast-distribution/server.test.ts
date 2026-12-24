@@ -20,7 +20,8 @@ import { Scenes } from "@/features/campaigns/models/scenes"
 import { sessionBlocks, sessionPreps } from "@/features/campaigns/models/session-prep"
 import { structureStages } from "@/features/campaigns/models/structure"
 import { TokenOps, Tokens } from "@/features/campaigns/models/tokens"
-import { recoverDistributions } from "@/features/campaigns/server/cast/distribution/recovery"
+import { closeQueue } from "@/features/campaigns/server/cast/distribution/queue"
+import { recoverDistributions, resumeDistribution } from "@/features/campaigns/server/cast/distribution/recovery"
 import { sweepDistributions } from "@/features/campaigns/server/cast/distribution/worker"
 import { castRoute } from "@/features/campaigns/server/cast/route"
 import { holdCastWorker } from "@/features/campaigns/server/cast/wake"
@@ -356,24 +357,58 @@ describe("sem IA", () => {
         expect(await names(sceneId)).toEqual(["Tobias"])
     })
 
-    it("religar a cena enquanto a sobra é retirada não perde o token", async () => {
+    /** Outra aba grava depois da conferência e antes da retirada. */
+    async function dropWhile(key: string, other: () => Promise<unknown>) {
+        const update = CampaignPlans.updateOne.bind(CampaignPlans) as (...args: unknown[]) => unknown
+        const spy = vi.spyOn(CampaignPlans, "updateOne").mockImplementationOnce((async (...args: unknown[]) => {
+            await other()
+            return update(...args)
+        }) as never)
+        expect((await send("edit", { type: "left", key, sceneId, keep: false }, 409)).code).toBe("TOKEN_IN_USE")
+        spy.mockRestore()
+        expect((await tokens(sceneId)).map((row) => row.position)).toEqual([cell(3, 3)])
+    }
+
+    it.each<[string, () => Promise<unknown>]>([
+        ["religar a cena", () => linkScene("Portão", sceneId)],
+        ["escrever outro trecho", () => write("Fosso", person("Tobias"))],
+        [
+            "dar a ficha dele a outra pessoa",
+            async () => {
+                await read(cast(ONE))
+                const [tobias, mira] = await Promise.all(["Tobias", "Mira"].map((name) => castMembers().findOne({ sessionId: ONE, name })))
+                await read(cast(`${ONE}/${mira!._id}/update`, "POST", { sheet: { kind: "linked", npcId: tobias!.slots[0]!.npcId } }, { rev: mira!.revision }))
+            },
+        ],
+    ])("%s enquanto a sobra é retirada não perde o token", async (_name, other) => {
         await linkScene("Portão", sceneId)
         await write("Portão", person("Tobias"))
         await prepareCast()
         await sweep()
         const { key } = of(await load(), "Tobias")
         await send("edit", { type: "move", key, position: cell(3, 3) })
+        await write("Fosso", person("Mira"))
+        await linkScene("Fosso", sceneId)
         await linkScene("Portão", await makeScene("Outro mapa"))
         await sweep()
-        const update = CampaignPlans.updateOne.bind(CampaignPlans) as (...args: unknown[]) => unknown
-        // A outra aba grava depois da conferência e antes da retirada.
-        const spy = vi.spyOn(CampaignPlans, "updateOne").mockImplementationOnce((async (...args: unknown[]) => {
-            await linkScene("Portão", sceneId)
-            return update(...args)
-        }) as never)
-        expect((await send("edit", { type: "left", key, sceneId, keep: false }, 409)).code).toBe("TOKEN_IN_USE")
-        spy.mockRestore()
-        expect((await tokens(sceneId)).map((row) => row.position)).toEqual([cell(3, 3)])
+        expect(of(await load(), "Tobias").left).toEqual([{ sceneId, live: false }])
+        await dropWhile(key, other)
+    })
+
+    it.each([["já tinha plano", true], ["ainda não tinha plano", false]])("trocar a cena do encontro enquanto a sobra é retirada não perde o token (%s)", async (_name, planned) => {
+        await linkScene("Portão", sceneId)
+        const block = await write("Portão", fight(1))
+        await prepareCast()
+        await sweep()
+        const move = async (id: string) => read(fights(`${ONE}/${block}/edit`, "POST", { type: "scene", sceneId: id }, { rev: ((await read(fights(`${ONE}/${block}`))) as EncounterDto).revision }))
+        const { key } = (await load()).occurrences[0]!
+        await send("edit", { type: "move", key, position: cell(3, 3) })
+        const next = await makeScene("Outro mapa")
+        await (planned ? move(next) : linkScene("Portão", next))
+        expect(await encounters().countDocuments({ _id: block })).toBe(planned ? 1 : 0)
+        await sweep()
+        expect((await load()).occurrences[0]).toMatchObject({ sceneId: next, left: [{ sceneId, live: false }] })
+        await dropWhile(key, () => move(sceneId))
     })
 
     it("a sobra que outra sessão usa no mesmo mapa também não sai", async () => {
@@ -754,6 +789,43 @@ describe("com IA", () => {
         await sweep()
         expect(lots()).toEqual([expect.objectContaining({ scenes: 1, failures: { stopped: 1 }, unknownCost: 0 })])
         expect((await distributions().findOne({ _id: ONE }))!.lots).toEqual([])
+        info.mockRestore()
+    })
+
+    it("o pedido encerrado sem o resumo, porque o servidor caiu, ganha o seu na retomada, uma vez só", async () => {
+        await ready()
+        const info = vi.spyOn(logger, "info")
+        const lots = () => info.mock.calls.map(([row]) => row as Record<string, unknown>).filter((row) => row.operation === "elenco/posicionar")
+        /** Parado, e o servidor caiu logo depois de gravar isso. */
+        const cut = async (play: string) => {
+            await rewrite(play)
+            await ask([sceneId])
+            const doc = (await distributions().findOne({ _id: ONE }))!
+            await distributions().updateOne({ _id: ONE }, { $set: { busy: false, auto: null, ...closeQueue(doc, "stopped") }, $unset: { claim: 1, until: 1 } })
+            info.mockClear()
+        }
+        await cut("Espera na ponte.")
+        expect(await recoverDistributions()).toBe(0)
+        expect(lots()).toEqual([expect.objectContaining({ scenes: 1, failures: { stopped: 1 } })])
+        await recoverDistributions()
+        expect(lots()).toHaveLength(1)
+
+        // A leitura da tela também o encontra, sem esperar a rotina.
+        await cut("Espera na torre.")
+        const now = Date.now()
+        const clock = vi.spyOn(Date, "now").mockImplementation(() => now + 60_000)
+        await resumeDistribution(ONE)
+        clock.mockRestore()
+        expect(lots()).toHaveLength(1)
+
+        // Um pedido ainda em curso não é resumido pela metade.
+        await rewrite("Espera na cripta.")
+        await ask([sceneId])
+        info.mockClear()
+        await distributions().updateOne({ _id: ONE }, { $set: { claim: "outro", until: Date.now() + 60_000 } })
+        await recoverDistributions()
+        expect(lots()).toEqual([])
+        expect((await distributions().findOne({ _id: ONE }))!.lots).toHaveLength(1)
         info.mockRestore()
     })
 

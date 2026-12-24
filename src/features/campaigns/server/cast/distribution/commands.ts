@@ -9,7 +9,6 @@ import { footprint } from "../../../encounters/placement"
 import { gridToWorld, worldToGrid } from "../../../maps/geometry"
 import { castMembers } from "../../../models/cast"
 import { distributions, idleDistribution } from "../../../models/cast-distribution"
-import { CampaignPlans } from "../../../models/plan"
 import type { Token } from "../../../tokens/schema"
 import { missing } from "../../access"
 import { ownerTransaction } from "../../journal/entries"
@@ -20,6 +19,7 @@ import { syncCast } from "../sync"
 import { modelOf, PlacementError, placementOf } from "./ai"
 import { announceScene, distributeScene, newTokenId, saveRecords, sceneGone, writeTokens } from "./apply"
 import { loadBoard, loadDistribution, planScene, recordOf, type Distribution, type SceneBoard, type TableScene } from "./load"
+import { holdDestinations } from "./hold"
 import { measureLots } from "./metrics"
 import { closeQueue, queueAnalyses, unchanged } from "./queue"
 import { askDistribution } from "./request"
@@ -91,8 +91,8 @@ export async function editOccurrence(master: Master, sessionId: string, edit: Oc
                 if (token.live) throw refuse("Este token já foi publicado. Mude-o pela mesa.", "TOKEN_LIVE")
                 if (token.conflict) throw refuse(REASONS.conflict, "TOKEN_CONFLICT")
                 if (await usedElsewhere(state, edit.sceneId, old.npcId, session)) throw inUse()
-                // Escrever no plano serializa com quem religa uma cena agora: um dos dois recomeça e relê o que o outro gravou.
-                await CampaignPlans.updateOne({ campaignId }, { $set: { updatedAt: new Date() } }, { session, timestamps: false })
+                // Quem mudar o destino dele agora disputa com esta retirada: uma das duas recomeça.
+                await holdDestinations(campaignId, session)
                 await writeTokens(master, board, [{ id: token.id, before: token.value, after: null }], session)
             }
             await saveRecords(state, [{ ...record, left: record.left.filter((item) => item !== old), placed: record.placed.filter((item) => item !== old) }], session)

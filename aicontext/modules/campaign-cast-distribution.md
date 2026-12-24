@@ -22,6 +22,9 @@ mestre, e as reservas do [encontro](campaign-encounters.md) (emboscada, reforço
 - O que é sobra se **calcula na hora** (`leftBehind`): soma a `left` os tokens de `placed` em mapa que o roteiro já não usa. Assim o aviso aparece mesmo com o
   mapa antigo aberto na mesa, onde a fila não mexe, e some se o mapa voltar ao roteiro. **Tirar de lá** confere isso na própria transação, também nas outras
   sessões, e responde 409 `TOKEN_IN_USE` se o token voltou a ser usado.
+- A conferência só vale se ninguém mudar o destino no meio dela. A retirada escreve no plano e no preparo das sessões (`hold.ts`) e na campanha
+  (`writeTokens`), para disputar com quem os muda, e a edição do encontro chama `holdPlan`. **Caminho novo que mude em que mapa uma ficha é usada, sem gravar um
+  desses três, precisa chamá-lo na mesma transação.**
 - A posição marcada no encontro prende o **token**, e não a linha (`pinnedTokens`, `movableTokens`): nenhuma cena do roteiro que o usa oferece mover, e o
   servidor recusa.
 
@@ -71,7 +74,7 @@ mestre, e as reservas do [encontro](campaign-encounters.md) (emboscada, reforço
 
 Um `logger.info` por lote, com `operation` `elenco/distribuir` (uma passada da fila, com quem ainda não tem mapa) ou `elenco/posicionar` (um pedido à IA, com todas as
 cenas dele). `queue.ts` grava as cenas do pedido **de uma vez**, com o mesmo `lot`; cada resultado entra em `lots` junto com o estado da análise, e o resumo sai quando a
-última cena termina, em qualquer passada. Campos: elegíveis, resolvidos, pendentes por motivo, ajustes manuais, tempo, falha,
+última cena termina, em qualquer passada. Se o servidor cair entre encerrar o pedido e registrá-lo, a retomada emite o que faltou, mesmo com a sessão já parada. Campos: elegíveis, resolvidos, pendentes por motivo, ajustes manuais, tempo, falha,
 reuso, custo e pedidos sem custo conhecido, ambiente e versão. **Nunca** leva ids, nomes, textos, mapas, posições ou pedidos à IA.
 Limite: não há coletor de métricas de negócio; a leitura é pelos logs, e `version` só separa publicações se `APP_VERSION` subir.
 

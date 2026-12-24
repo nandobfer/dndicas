@@ -24,9 +24,10 @@ const environment = () => {
 const PENDING = new Set(["review", "waiting-sheet", "waiting-map"])
 
 /** Uma falha ao medir nunca muda o resultado de quem mede. */
-async function emit(operation: "elenco/distribuir" | "elenco/posicionar", message: string, fields: () => object | Promise<object>) {
+async function emit(operation: "elenco/distribuir" | "elenco/posicionar", message: string, fields: () => object | null | Promise<object | null>) {
     try {
-        logger.info({ module: "campaign-distribution", operation, environment: environment(), version: APP_VERSION, ...(await fields()) }, message)
+        const row = await fields()
+        if (row) logger.info({ module: "campaign-distribution", operation, environment: environment(), version: APP_VERSION, ...row }, message)
     } catch {
         // Sem registro deste lote.
     }
@@ -42,8 +43,8 @@ export const measureDistribution = ({ outcomes, ...lot }: Lot & { outcomes: read
 
 /** Paradas antes do envio: não há custo a descobrir. */
 const FREE = new Set<AnalysisFailure | null>(["unavailable", "access", "size", "estimate", "stopped"])
-/** Todas as cenas de uma confirmação, num registro só. Custo sem registro ou sem preço conta em `unknownCost` e nunca vira zero. */
-const measurePlacement = (campaignId: string, sessionId: string, results: readonly AnalysisResult[]) =>
+/** Todas as cenas de uma confirmação, num registro só. Custo sem registro ou sem preço conta em `unknownCost` e nunca vira zero. `take`: tira o pedido da lista, só depois de tudo calculado. */
+const measurePlacement = (campaignId: string, sessionId: string, results: readonly AnalysisResult[], take: () => Promise<boolean>) =>
     emit("elenco/posicionar", "Elenco posicionado com IA.", async () => {
         const paid = (await paidRows(PLACEMENT_ORIGIN, campaignId).catch(() => [])).filter((row) => row._id.owner === sessionId)
         const pending: Record<string, number> = {}, failures: Record<string, number> = {}
@@ -58,6 +59,7 @@ const measurePlacement = (campaignId: string, sessionId: string, results: readon
             usd += rows.reduce((sum, row) => sum + row.usd, 0)
         }
         const eligible = results.reduce((sum, row) => sum + row.people, 0)
+        if (!(await take())) return null
         return { ms: results.reduce((sum, row) => sum + row.ms, 0), scenes: results.length, changes: results.reduce((sum, row) => sum + row.changes, 0), eligible, resolved: eligible - total(pending), pending, failures, reused: results.filter((row) => row.reused).length, usd, unknownCost }
     })
 
@@ -67,10 +69,9 @@ export async function measureLots(sessionId: string) {
         const doc = await distributions().findOne({ _id: sessionId }, { projection: { campaignId: 1, lots: 1 } })
         for (const { id, scenes, results } of doc?.lots ?? []) {
             if (results.length < scenes) continue
-            const taken = await distributions().updateOne({ _id: sessionId, "lots.id": id }, { $pull: { lots: { id } } })
-            if (taken.modifiedCount) await measurePlacement(doc!.campaignId, sessionId, results)
+            await measurePlacement(doc!.campaignId, sessionId, results, async () => (await distributions().updateOne({ _id: sessionId, "lots.id": id }, { $pull: { lots: { id } } })).modifiedCount > 0)
         }
     } catch {
-        // Sem banco agora: o pedido continua na lista para a próxima passada.
+        // Sem banco agora: o pedido continua na lista para a próxima passada ou para a retomada.
     }
 }
