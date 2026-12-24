@@ -1,0 +1,81 @@
+# Módulo: Ajustes da preparação (DND-134)
+
+Quando a história muda de rumo, propõe ajustes no que já está preparado e ainda não foi jogado. O mestre confere, aplica e desfaz. Parte da
+[comparação com a história](campaign-divergences.md): é ela que diz o que mudou, com que evidência e o que isso alcança.
+
+**Nunca mudam aqui:** a história vivida, o diário, o plano original e a cena publicada. Nada vai para o jogador.
+
+## O que pode mudar (`reconcile/scope.ts`, puro)
+
+Um item só recebe proposta se está preparado, não foi jogado e é alcançado por uma divergência que vale.
+
+| Situação | O que acontece |
+|---|---|
+| Sessão ou capítulo só sugerido | Nunca recebe proposta. Lê o diário atualizado quando for preparado |
+| Marco do capítulo previsto numa sessão sugerida | Pode mudar, porque é texto do capítulo. A sessão não muda |
+| Cena jogada, pista encontrada, texto geral de sessão já começada | `played`: não muda |
+| Cena na mesa, em qualquer andar | `live`: não muda enquanto estiver lá |
+| Encontro já iniciado | `fighting`: não muda |
+| Travado ou protegido pelo mestre | `locked`, `protected`: só o aviso, sem texto proposto |
+| Escrito ou editado pelo mestre (`mine`) | Recebe proposta, mas fica fora do aceite em lote |
+| Afetado, mas fora do escopo escolhido | Aviso com atalho para ampliar |
+
+O escopo inicial é a próxima sessão preparada e o capítulo dela.
+
+## Itens e decisões
+
+- Item (`Target`): nó do plano, parte do capítulo (`brief`) ou trecho do roteiro (`script`).
+- Causa: `mark` = `key` da divergência + `stamp` do fato. O que foi tratado vale para aquela `mark`: se o fato mudar, o item volta a pedir revisão.
+- Ação da proposta: `adapt` (só os campos necessários; ids, mapa, imagem, elenco e plano do encontro continuam), `keep` (nada a mudar, com o motivo) ou
+  `archive`.
+- Decisão do mestre: aceitar (com ou sem editar), pedir outra, manter o original, rejeitar ou proteger. Aceitar **não grava** na preparação: só a
+  aplicação grava. Rejeitar deixa o item pendente; manter o original encerra a pendência para aquela causa.
+- Todo item vai com um `stamp` do que o mestre viu. Se algo mudou, o servidor recusa. Se o texto mudou depois da proposta, `clashes` faz a tela mostrar
+  antes, proposta e agora, e o mestre escolhe.
+
+## Aplicar, desfazer e reaproveitar (`server/reconcile/`)
+
+- `apply.ts`: uma transação para o plano e para os roteiros de todas as sessões. Confere tudo de novo e grava tudo ou nada.
+- `write.ts`: `Writer` guarda uma cópia do plano e de cada roteiro antes de gravar, com o tipo `reconcile`, que a limpeza das versões automáticas não
+  apaga. Qualquer gravação nova de ajustes passa por ele. Avisos e redistribuição do elenco só depois do commit (`wrote`).
+- `undo.ts`: volta **campo a campo**. O que ainda está como a aplicação deixou volta sozinho; o que foi editado depois só volta se o mestre marcar; o que já
+  foi jogado fica. Restaurar a versão inteira apagaria edições posteriores, por isso não é usada aqui.
+- Arquivar tira a cena do plano e guarda tudo em `campaign_reconcile_shelf`: nós, trechos, plano do encontro e as ligações cortadas
+  (`reconcile/archive.ts`). A cena da mesa, o mapa e as imagens não são apagados.
+- `reuse.ts`: copia uma cena ou um encontro guardado ou não jogado para uma **sessão já preparada**, com ids novos e os mesmos recursos. Resultado e estado de combate não vão.
+- `X-Operation` é o id da aplicação. Repetir, ou pedir duas vezes ao mesmo tempo, não grava de novo.
+
+## IA
+
+- Só roda quando o mestre pede. Agente **Estruturador de campanhas**, origem de consumo `campaign-reconcile`, com um pedido por sessão ou capítulo.
+- Responde por códigos curtos. Item, campo ou citação fora do que foi enviado é descartado. Pedido idêntico já respondido não é pago de novo.
+- Os itens protegidos vão no pedido como fixos: a IA adapta o resto em volta deles.
+- Fila, posse e falha ficam em `campaign_reconcile_runs`. `recoverReconcile` retoma na subida do servidor, na leitura da tela (a cada 15 s, no máximo) e
+  na rotina `campaign-reconcile-recovery`.
+
+## Dados (`models/reconcile.ts`)
+
+`campaign_reconcile_runs` (rodada), `_items` (proposta e decisão por item), `_applications` (histórico, com antes e depois por campo), `_guards` (protegido e
+já tratado) e `_shelf` (guardados).
+
+## API (`/api/campaigns/[id]/reconcile/[[...path]]`)
+
+`GET /`, `POST propose`, `another`, `decide`, `apply`, `undo/[aplicação]` e `reuse`. Toda escrita leva `X-Operation` e devolve a tela refeita. `propose` e `another`
+levam também `If-Match` com a revisão da rodada.
+
+Sem chave nova no [Perfix](perfix.md): `campaigns.play`, vínculo ativo e propriedade da campanha. O curinga e a simulação não dão acesso. Campanha
+arquivada só consulta. `campaigns.reconcile.changed` vai só ao mestre, com `{ campaignId }`. Auditoria e logs não levam textos.
+
+## Tela (`components/preparation/timeline/reconcile/`)
+
+- Abre dentro da linha do tempo com `ajustes=sim`, ou `ajustes=<item>` para ir direto a ele. Entradas: a barra da comparação e "Ajustar" no painel de cada
+  divergência.
+- Regras de botões, limites e textos em `reconcile/view.ts`; os componentes só desenham.
+- Recusado pelo servidor, o texto em edição continua na tela. Sem resposta, o mesmo pedido repetido leva o mesmo `X-Operation`.
+- Depois de aplicar, só os itens mudados se destacam na linha do tempo. Com movimento reduzido, sem animação.
+- Na comparação, item tratado ou protegido vem com `handled` e sai da contagem de revisão (`withHandled`, em `source.ts`).
+
+## Testes
+
+`tests/backend/campaigns/reconcile/` (`rules` e `server`, com a IA simulada em `mocks.ts`) e `tests/frontend/campaigns/reconcile/`. Roteiro manual:
+[validação da DND-134](../../docs/campaigns/validacao-dnd-134.md).

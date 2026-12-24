@@ -10,6 +10,7 @@ import { linksBetween } from "../../reconcile/related"
 import { defaultPlaces } from "../../reconcile/scope"
 import type { PrepBlock } from "../../session-prep/types"
 import type { Master } from "../materials/access"
+import { citedIn } from "../session-prep/queries"
 import { costSum, paidRows } from "../structure/costs"
 import { isMine, nextOf, type View } from "./board"
 import { ignoredIn } from "./reuse"
@@ -93,25 +94,32 @@ export async function readReconcile(master: Master): Promise<ReconcileDto> {
     const views = [...state.views.values()]
     const shown = views.filter((view) => view.guard?.protected ? view.target.hold === "protected" : view.pending.length > 0 && view.target.hold !== "played")
     const marks = new Set(shown.flatMap((view) => view.pending.map((cause) => cause.mark)))
+    const targets = shown.map((view) => targetDto(view, state, links))
+    const applications = applied.map((doc): ReconcileApplicationDto => ({
+        id: doc._id, kind: doc.kind, at: doc.at, planVersion: doc.planVersion, sessionVersions: doc.sessionVersions, undone: doc.undone && { at: doc.undone.at, left: doc.undone.left.length },
+        changes: doc.changes.map((change) => {
+            const target = state.targets.get(change.targetId)
+            return { id: change.targetId, type: change.type, title: change.title, label: change.label, placeId: change.placeId, labels: target ? fieldLabels(target.subject) : {}, before: change.type === "text" ? change.before : {}, after: change.type === "text" ? change.after : {} }
+        }),
+        marks: doc.changes.map((change) => ({ id: change.targetId, marks: change.marks })),
+        undo: undoDto(doc, state, shelf),
+    }))
+    const { entries, images, catalogImages } = await citedIn(master, [
+        ...targets.flatMap(({ now, item }) => [now, ...(item ? [item.base, item.fields] : [])].flatMap((fields) => Object.values(fields))),
+        ...applications.flatMap(({ changes, undo }) => [...changes.flatMap(({ before, after }) => [...Object.values(before), ...Object.values(after)]), ...(undo?.edited ?? []).map((row) => row.now)]),
+    ])
     return {
         campaignId,
         canEdit: master.status === "active",
         places: placesOf(state),
         scope: defaultPlaces(state.board, state.targets, state.affects.causes),
         causes: [...state.affects.info.values()].filter((row) => marks.has(row.mark)),
-        targets: shown.map((view) => targetDto(view, state, links)),
+        targets,
         kept: views.flatMap((view) => (view.kept.length && !view.pending.length && !view.target.hold ? [{ id: view.target.id, stamp: view.stamp, label: subjectLabel(view.target.subject), title: view.target.title, placeId: view.target.placeId }] : [])),
         context: state.affects.context,
-        applications: applied.map((doc): ReconcileApplicationDto => ({
-            id: doc._id, kind: doc.kind, at: doc.at, planVersion: doc.planVersion, sessionVersions: doc.sessionVersions, undone: doc.undone && { at: doc.undone.at, left: doc.undone.left.length },
-            changes: doc.changes.map((change) => {
-                const target = state.targets.get(change.targetId)
-                return { id: change.targetId, type: change.type, title: change.title, label: change.label, placeId: change.placeId, labels: target ? fieldLabels(target.subject) : {}, before: change.type === "text" ? change.before : {}, after: change.type === "text" ? change.after : {} }
-            }),
-            marks: doc.changes.map((change) => ({ id: change.targetId, marks: change.marks })),
-            undo: undoDto(doc, state, shelf),
-        })),
+        applications,
         reusable: reusableOf(state, shelf),
+        cited: { entries, images, catalogImages },
         run: {
             state: run?.state ?? "idle",
             revision: run?.revision ?? 0,

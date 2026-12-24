@@ -1,7 +1,8 @@
 # Módulo: Divergências entre plano e história (DND-133)
 
 Compara o que a mesa jogou com o que estava planejado, dentro da [linha do tempo](campaign-timeline.md). Mostra a causa, a fonte, o efeito e o
-que ainda precisa de revisão. Só o mestre vê. **Nada aqui muda o plano, o diário ou as partidas.**
+que ainda precisa de revisão. Só o mestre vê. **Nada aqui muda o plano, o diário ou as partidas**: quem ajusta a preparação são os
+[ajustes](campaign-reconcile.md) (DND-134). O item já ajustado, conferido ou protegido vem com `handled` e sai da contagem de revisão.
 
 ## Duas camadas
 

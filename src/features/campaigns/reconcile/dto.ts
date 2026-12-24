@@ -1,4 +1,4 @@
-import type { FactSource } from "../divergence/types"
+import type { JournalAttachmentDto, JournalMentionDto } from "../journal/types"
 import type { PlanKind } from "../plan/constants"
 import type { StructureFailure } from "../structure/constants"
 import type { CostDto } from "../structure/dto"
@@ -120,5 +120,7 @@ export interface ReconcileDto {
     context: { id: string; title: string; placeId: string }[]
     applications: ReconcileApplicationDto[]
     reusable: ReusableDto[]
+    /** O que os textos citam, com nome. */
+    cited: { entries: JournalMentionDto[]; images: JournalAttachmentDto[]; catalogImages: Record<string, string> }
     run: ReconcileRunDto
 }

@@ -4,7 +4,7 @@ import { isLived } from "../../chapters/sessions"
 import type { JournalAttachmentDto } from "../../journal/types"
 import type { PrepBlockDto, PrepEstimateDto, PrepRunDto, PrepVersionDetailDto, PrepVersionDto, SessionPrepDto, SessionPrepsDto } from "../../session-prep/dto"
 import { PREP_FAILURES, PREP_STAGES } from "../../session-prep/constants"
-import type { PrepStartInput } from "../../session-prep/schema"
+import type { PrepRef, PrepStartInput } from "../../session-prep/schema"
 import { resourcesOf, type TableStock } from "../../session-prep/resources"
 import { timingOf } from "../../session-prep/timing"
 import { refsOf, textsOf, type PrepBlock } from "../../session-prep/types"
@@ -122,7 +122,9 @@ export async function readPreps(master: Master): Promise<SessionPrepsDto> {
 export async function citedOf(master: Master, blocks: readonly PrepBlock[], extra: readonly string[] = []) {
     const contents = blocks.flatMap((block) => [block.content, ...(block.suggestion ? [block.suggestion.content] : [])])
     const refs = contents.flatMap(refsOf)
-    const texts = contents.flatMap(textsOf)
+    return citedIn(master, contents.flatMap(textsOf), refs, extra)
+}
+export async function citedIn(master: Master, texts: readonly string[], refs: readonly PrepRef[] = [], extra: readonly string[] = []) {
     const shown = [...new Set(texts.flatMap(bodyImages))]
     const ids = [...new Set([...extra, ...refs.flatMap((ref) => (ref.type === "entry" ? [ref.id] : [])), ...texts.flatMap((text) => journalLinkTargets(text).flatMap((target) => ("entryId" in target ? [target.entryId] : [])))])].filter((id) => /^[a-f0-9]{24}$/.test(id))
     const [viewer, docs, names, assets, thumbnails] = await Promise.all([
@@ -130,7 +132,7 @@ export async function citedOf(master: Master, blocks: readonly PrepBlock[], extr
         ids.length ? JournalEntries.find({ campaignId: master.campaignId, deletedAt: null, _id: { $in: ids } }).select({ kind: 1, visibility: 1, "draft.title": 1, "draft.status": 1, "draft.subject": 1, "draft.attachments": 1, "publication.version": 1 }).lean<JournalEntryDoc[]>() : [],
         catalogNames(refs.flatMap((ref) => (ref.type === "catalog" ? [{ kind: ref.kind, id: ref.id }] : []))),
         shown.length ? Assets.find({ campaignId: master.campaignId, status: "ready", mime: /^image\//, _id: { $in: shown } }).select({ name: 1, mime: 1, thumbnail: 1 }).lean() : [],
-        catalogImages(texts),
+        catalogImages([...texts]),
     ])
     const images = assets.map((asset): JournalAttachmentDto => {
         const url = withBasePath(`/api/campaigns/${master.campaignId}/media/${String(asset._id)}`)

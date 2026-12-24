@@ -105,6 +105,11 @@ simulação de usuário recebe 404 e campanha arquivada é só consulta. `campai
 - Quando o trecho inteiro veio do mesmo lugar, a origem aparece uma vez no fim (`sharedOrigin`), não em cada campo.
 - A linha do tempo, o painel do capítulo e "Próxima sessão", na visão geral, abrem o roteiro.
 
+## Edição dentro de outra transação
+
+`openScript` e `rewritten` (`server/session-prep/edit.ts`) servem a quem já tem uma transação aberta, como os [ajustes](campaign-reconcile.md) (DND-134),
+que gravam várias sessões e o plano juntos. A versão `reconcile` guarda o roteiro de antes e não sai na limpeza das automáticas.
+
 ## Testes
 
 `tests/backend/campaigns/session-prep/` (regras e servidor, com a IA simulada em `mocks.ts`) e `tests/frontend/campaigns/sessions/`.
