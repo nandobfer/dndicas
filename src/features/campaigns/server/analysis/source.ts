@@ -4,6 +4,7 @@ import type { Span } from "../../analysis/feats"
 import { plays, type PlayDoc } from "../../models/plays"
 import { sessions, transcripts, type Recording } from "../../models/recordings"
 import { analyses, type Evidence } from "../../models/session-analysis"
+import type { PlayWhen } from "../../play/when"
 import type { TranscriptStatus } from "../../recordings/transcript-types"
 import { loadWritten } from "./notes"
 
@@ -75,7 +76,7 @@ export async function loadSource(campaignId: string, id: string, session?: Clien
 }
 
 /** Quando foi cada análise e o que o grupo pode ouvir dela, para as listas. As que perderam a gravação e a partida ficam de fora. */
-export async function sourceHeads(campaignId: string, ids: string[]): Promise<Map<string, { startedAt: number; /** Da partida: vem do plano e é só do mestre. */ title: string; played: boolean; shared: Set<string> }>> {
+export async function sourceHeads(campaignId: string, ids: string[]): Promise<Map<string, { startedAt: number; /** Data incerta de uma sessão reconstruída sem gravação. */ when?: PlayWhen; /** Da partida: vem do plano e é só do mestre. */ title: string; played: boolean; shared: Set<string> }>> {
     if (!ids.length) return new Map()
     const linked = await plays().find({ campaignId, $or: [{ analysisId: { $in: ids } }, { analysisId: { $exists: false }, $or: [{ _id: { $in: ids } }, { recordings: { $in: ids } }] }] }).sort({ startedAt: 1 }).toArray()
     const recorded = await sessions()
@@ -88,7 +89,7 @@ export async function sourceHeads(campaignId: string, ids: string[]): Promise<Ma
             const play = linked.find((row) => row.analysisId === id) ?? linked.find((row) => !row.analysisId && (row._id === id || row.recordings.includes(id)))
             const own = (play ? play.recordings : [id]).flatMap((rid) => byId.get(rid) ?? [])
             if (!own.length && !play) return []
-            return [[id, { startedAt: Math.min(...own.map((r) => r.startedAt), ...(play ? [play.startedAt] : [])), title: play?.title ?? "", played: !!play, shared: sharedRecordings({ recordings: own as Recording[] }) }] as const]
+            return [[id, { startedAt: Math.min(...own.map((r) => r.startedAt), ...(play ? [play.startedAt] : [])), ...(play?.when && !own.length ? { when: play.when } : {}), title: play?.title ?? "", played: !!play, shared: sharedRecordings({ recordings: own as Recording[] }) }] as const]
         }),
     )
 }
@@ -117,7 +118,8 @@ export const sharedRecordings = (source: Pick<AnalysisSource, "recordings">) => 
  */
 export function spansOf({ recordings, play }: Pick<AnalysisSource, "recordings" | "play">): Span[] {
     const recorded = recordings.flatMap((r) => r.intervals.map((i) => ({ start: i.start, end: i.cutoff ?? i.end ?? r.endedAt })))
-    if (!play) return recorded
+    // Numa data estimada, o que a mesa registrou naquele intervalo é de outra noite.
+    if (!play || play.when) return recorded
     const free: Span[] = []
     let from = play.startedAt
     for (const { startedAt, endedAt } of recordings) {

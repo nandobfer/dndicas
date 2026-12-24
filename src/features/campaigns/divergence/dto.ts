@@ -5,7 +5,7 @@ import type { DivergenceSummary } from "./decisions"
 import type { DivergenceResult, Night, PlanPiece } from "./types"
 
 /** O que a tela do mestre recebe (DND-133). Módulo puro. */
-export type NightDto = Pick<Night, "id" | "analysisId" | "sessionId" | "title" | "startedAt" | "finished" | "open" | "approximate">
+export type NightDto = Pick<Night, "id" | "analysisId" | "sessionId" | "title" | "startedAt" | "when" | "finished" | "open" | "approximate">
 export type SpentDto = CostDto & { stages: Partial<Record<DivergenceStage, CostDto>> }
 export interface DivergenceRunDto {
     state: DivergenceRunState

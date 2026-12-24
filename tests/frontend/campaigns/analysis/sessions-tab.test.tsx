@@ -38,3 +38,14 @@ it("o mestre vê o que falta revisar", () => {
     fireEvent.click(screen.getByRole("button", { name: "Registrar sessão" }))
     expect(screen.getByRole("dialog", { name: "Registrar sessão" })).toBeTruthy()
 })
+
+it("a sessão reconstruída nunca mostra um dia que ninguém sabe", () => {
+    show({
+        owner: true,
+        drafts: [{ recordingId: "t", startedAt: 1_700_000_000_000, when: { precision: "unknown", text: "" }, title: "A taverna", status: "review", pending: 1 }],
+        sessions: [{ recordingId: "s", startedAt: 1_700_000_000_000, when: { precision: "approximate", text: "verão de 2024" }, version: 1, publishedAt: 1, title: "A ponte", summary: "" }],
+    })
+    expect(screen.getByRole("link", { name: "A taverna de data desconhecida" })).toBeTruthy()
+    expect(screen.getByText("por volta de verão de 2024")).toBeTruthy()
+    expect(document.body.textContent).not.toContain("14/11/2023")
+})

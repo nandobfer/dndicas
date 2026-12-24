@@ -40,7 +40,7 @@ export function TargetField({ item }: { item: StructureItemDto }) {
 }
 
 /** A quem a ficha se refere: uma que já existe ou uma nova. */
-export function TargetChoice({ item, kindLabel, records: all, editable, busy, onChoose, hint }: { item: { kind: string; target: string | null; options: readonly string[] }; kindLabel: string; records: readonly StructureRecordDto[]; editable: boolean; busy: boolean; onChoose: (target: string) => void; /** O que acontece com o registro escolhido. */ hint: string }) {
+export function TargetChoice({ item, kindLabel, records: all, editable, busy, onChoose, hint, title = "A quem se refere", question = "Já existe registro com este nome. Escolha para não misturar duas pessoas ou lugares." }: { item: { kind: string; target: string | null; options: readonly string[] }; kindLabel: string; records: readonly StructureRecordDto[]; editable: boolean; busy: boolean; onChoose: (target: string) => void; /** O que acontece com o registro escolhido. */ hint: string; title?: string; /** Enquanto ninguém escolheu. */ question?: string }) {
     const { campaignId } = useProposalText()
     const [other, setOther] = useState(false)
     const [wrong, setWrong] = useState(false)
@@ -58,8 +58,8 @@ export function TargetChoice({ item, kindLabel, records: all, editable, busy, on
         )
     }
     return (
-        <Section title="A quem se refere" hint={item.target === null ? "Já existe registro com este nome. Escolha para não misturar duas pessoas ou lugares." : item.target === "new" ? undefined : hint}>
-            <div role="radiogroup" aria-label="A quem se refere" className="space-y-1.5">
+        <Section title={title} hint={item.target === null ? question : item.target === "new" ? undefined : hint}>
+            <div role="radiogroup" aria-label={title} className="space-y-1.5">
                 {records.map((record) => option(record.id, record.title, record.excerpt ? `${JOURNAL_ENTRY_KIND_LABELS[record.kind]} · ${record.excerpt}` : `${JOURNAL_ENTRY_KIND_LABELS[record.kind]} que já existe na campanha`))}
                 {option("new", `Criar ${records.length ? "outro registro" : "um registro novo"}`, "Só você vê até mudar “Quem vê”")}
             </div>

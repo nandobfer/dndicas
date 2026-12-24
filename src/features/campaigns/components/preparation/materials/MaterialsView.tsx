@@ -48,13 +48,13 @@ export function MaterialsView({ campaign, navigation, active }: { campaign: Camp
     const close = () => setDialog(null)
     const open = (ref: MaterialRef, term?: string) => {
         close()
-        go({ area: "materiais", material: ref.materialId, version: ref.version, place: formatPlace(ref), fromProposal: false, ...(term !== undefined ? { term: term.slice(0, MATERIAL_LIMITS.queryMax) } : {}) })
+        go({ area: "materiais", material: ref.materialId, version: ref.version, place: formatPlace(ref), fromProposal: false, fromHistory: false, ...(term !== undefined ? { term: term.slice(0, MATERIAL_LIMITS.queryMax) } : {}) })
     }
     const handlers: MaterialHandlers = {
         editable,
         canRead: ({ kind }) => Boolean(kind === "audio" ? data?.ai.speech.available : data?.ai.available),
         busy: actions.retry.isPending || actions.join.isPending || actions.patch.isPending,
-        open: (material) => go({ material, version: null, place: null, fromProposal: false }),
+        open: (material) => go({ material, version: null, place: null, fromProposal: false, fromHistory: false }),
         edit: (material) => setDialog({ type: "edit", material }),
         replace: (material) => setDialog({ type: "replace", material }),
         remove: (material) => setDialog({ type: "remove", material }),

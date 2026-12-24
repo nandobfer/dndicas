@@ -12,6 +12,8 @@ jogadores sem aprovação e publicação. Página: `/campanhas/[id]/sessoes/[rec
   `play.analysisId`, não muda. `canonicalId` leva as outras gravações da partida à mesma revisão.
 - A partida entra na fila (`queuePlayAnalysis`) ao ser encerrada e quando nenhuma gravação dela espera transcrição. Até lá a pendência fica
   em `play.analyze` e `recoverAnalyses` a retoma. Sem fala nem texto do mestre, a análise fica `disabled`: a revisão abre e aceita fatos à mão.
+- Partida reconstruída do [histórico](campaign-history.md) (`origin: "import"`) **só entra na fila quando o mestre pede** "Analisar esta sessão"
+  (`awaitsRequest`), nem corrigir o resumo a coloca lá. A data dela pode ser incerta: mostre-a com `playDate`/`playOf` (`play/when.ts`).
 
 ### O que comprova e o que só dá contexto
 

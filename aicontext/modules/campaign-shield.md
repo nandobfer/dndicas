@@ -8,7 +8,7 @@ fatos e abre cenas, combate e imagens. Nada dela chega aos jogadores.
 | O que | Onde fica | Quando nasce |
 |---|---|---|
 | **Sessão planejada** | nó `session` de `campaign_plans` e o roteiro | no planejamento |
-| **Partida** | `campaign_plays` | ao clicar em **Começar partida** ou em **Registrar sessão** (DND-132) |
+| **Partida** | `campaign_plays` | ao clicar em **Começar partida** ou em **Registrar sessão** (DND-132), ou ao aprovar uma sessão do [histórico](campaign-history.md) (DND-145, `origin: "import"`) |
 | **Gravação** | `campaign_recording_sessions` | só pelo [controle de gravação](campaign-recordings.md) |
 
 - **Consultar não grava nada**: nem partida, nem versão, nem gravação, nem cena ativa.

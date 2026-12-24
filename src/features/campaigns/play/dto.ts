@@ -4,6 +4,7 @@ import type { AnalysisStatus } from "../analysis/constants"
 import type { PlayClosing } from "./closing"
 import type { SceneMark } from "./constants"
 import type { PlayNote, PlayState } from "./types"
+import type { PlayWhen } from "./when"
 
 /** O que o Escudo do Mestre recebe (DND-131). Só o mestre lê. */
 export interface PlaySummaryDto {
@@ -14,6 +15,8 @@ export interface PlaySummaryDto {
     chapter: string
     status: "open" | "closed"
     startedAt: number
+    /** Data incerta: a tela nunca mostra `startedAt` como um dia certo. */
+    when?: PlayWhen
     endedAt: number | null
 }
 export interface PlaySessionDto {

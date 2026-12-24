@@ -6,7 +6,7 @@ import { MemberModel } from "../../models"
 import { plays, type PlayDoc } from "../../models/plays"
 import { analyses, stages } from "../../models/session-analysis"
 import { ACTIVE_ANALYSIS } from "../../analysis/constants"
-import { emptyClosing } from "../../play/closing"
+import { awaitsRequest, emptyClosing } from "../../play/closing"
 import type { ClosingInput, ManualPlayInput } from "../../play/closing-schema"
 import { PLAY_LIMITS as L } from "../../play/constants"
 import type { ClosingDto } from "../../play/dto"
@@ -85,7 +85,7 @@ export async function saveClosing(master: Master, id: string, input: ClosingInpu
         const closing = await closingOf(viewer, play, input, session)
         // Dizer se a sessão terminou não muda o que a análise lê, só a comparação com o roteiro.
         if (play.status === "closed" && before.finished !== closing.finished) await redoPlan(play, session)
-        return { closing, ...(play.status === "closed" && read(before) !== read(closing) ? { analyze: randomUUID() } : {}) }
+        return { closing, ...(play.status === "closed" && !awaitsRequest(play) && read(before) !== read(closing) ? { analyze: randomUUID() } : {}) }
     })
     await announcePlan(master.campaignId, id)
 }
@@ -133,6 +133,15 @@ export async function registerPlay(master: Master, input: ManualPlayInput, opera
         await handOver(id)
     }
     return id
+}
+
+/** Entrega à análise uma sessão reconstruída do histórico (DND-145). Pedir de novo não muda nada. */
+export async function analyzePlay(master: Master, id: string, operation: string) {
+    await change(master, id, operation, { action: "analisar" }, async (play, _viewer, session) => {
+        if (!awaitsRequest(play)) return false
+        if (!(await materialOf(play, session)).ready && !play.recordings.length) throw new DomainError(400, "Conte o que aconteceu nesta sessão antes de pedir a análise.", "NOTHING_TO_READ")
+        return { analyze: randomUUID() }
+    })
 }
 
 /** Liga a partida a outra sessão do plano, ou a nenhuma. O que já foi decidido na revisão fica; só a comparação com o roteiro é refeita. */

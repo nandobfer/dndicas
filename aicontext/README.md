@@ -7,6 +7,7 @@
 - [Linha do tempo da campanha](modules/campaign-timeline.md): plano do mestre em mapa, linha e lista, passado confirmado pelo diário, dependências e versões (DND-126, DND-149).
 - [Divergências entre plano e história](modules/campaign-divergences.md): o que mudou de rumo, com causa, fonte e efeito, e a comparação entre original, vivido e atual (DND-133).
 - [Estruturação da campanha](modules/campaign-structure.md): proposta de história, roteiro e elenco a partir dos materiais e da ideia do mestre, origem de cada trecho, homônimos, aprovação e identificação de nomes (DND-128).
+- [Histórico da campanha](modules/campaign-history.md): reconstrução de uma campanha em andamento a partir de resumos, notas, diário e sessões, com data incerta, revisão, importação e retirada (DND-145).
 - [Preparação de capítulos](modules/campaign-chapters.md): um capítulo aprofundado por vez ou em lote, revisão, sessões, impactos e aplicação só no próprio capítulo (DND-129).
 - [Preparação de sessões](modules/campaign-sessions.md): roteiro de cada sessão com começo, cenas e fim, preparo em lote, edição e reordenação, trechos refeitos ou travados, recursos da mesa e versões (DND-130).
 - [Elenco da sessão](modules/campaign-cast.md): fichas, retratos e tokens de quem o roteiro cita, grupos com PV próprio, NPCs recorrentes, custo antes e retomada (DND-135).

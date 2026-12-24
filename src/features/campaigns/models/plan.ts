@@ -24,6 +24,8 @@ export interface CampaignPlanDoc extends StoredPlanContent {
     houseRules?: string
     /** Sessões que foram unidas a outra (DND-130). Fica fora do conteúdo, mas cada versão guarda as que valiam nela. */
     joins?: Joins
+    /** Sessões reconstruídas que se ligaram ao plano (DND-145): só serve para essa gravação colidir com uma edição simultânea. */
+    linked?: number
 }
 
 const content = {
@@ -47,6 +49,7 @@ const plan = new Schema<CampaignPlanDoc>(
         pacing: { type: Schema.Types.Mixed },
         houseRules: { type: String },
         joins: { type: Schema.Types.Mixed },
+        linked: { type: Number },
     },
     { timestamps: true, collection: "campaign_plans", minimize: false },
 )
