@@ -18,6 +18,7 @@ import type { ChooseInput, CorrectInput, ExposureInput, InspectInput, PlaceStart
 import type { PlaceSource } from "../../scene-prep/schema"
 import { missing } from "../access"
 import { announceAtlas, lockAtlas, trackAtlas } from "../atlas/realtime"
+import { floorAt } from "../floors/access"
 import type { Master } from "../materials/access"
 import { instance } from "../materials/uploads"
 import { conflict } from "../media/access"
@@ -251,7 +252,7 @@ export async function setExposure(master: Master, { target, id, versionId, expos
 }
 
 /** Corrige a imagem de um mapa pronto: cobrir mantém a grade, as paredes e as cenas; recortar ou girar pede outra calibração. */
-export async function correctMap(master: Master, mapId: string, operation: string, { versionId, edit, exposure, scenes }: CorrectInput): Promise<CorrectionDto> {
+export async function correctMap(master: Master, mapId: string, operation: string, { versionId, edit, exposure, scenes, confirmed }: CorrectInput): Promise<CorrectionDto> {
     const { campaignId, userId } = master
     if (isUntouched(edit)) throw new DomainError(400, "Recorte, gire ou cubra alguma área antes de salvar.")
     const kept = keepsGeometry(edit)
@@ -267,6 +268,10 @@ export async function correctMap(master: Master, mapId: string, operation: strin
     const versions = await MapVersions.find({ campaignId, mapId, assetId: String(asset._id) }).select("_id").lean()
     const using = await Scenes.find({ campaignId, _id: { $in: scenes }, mapVersionId: { $in: versions.map((row) => String(row._id)) } }).select("mapVersionId").lean()
     if (!done && using.length !== scenes.length) throw conflict()
+    // Antes de gerar o arquivo: a imagem corrigida entraria na mesa agora, e ela é só do mestre.
+    const table = (await CampaignModel.findById(campaignId).select("table").lean())?.table
+    if (exposure === "master" && !confirmed && table && using.some((row) => floorAt({ table }, String(row._id))))
+        throw new DomainError(409, `“${map.name}” ficará como “Só mestre”, e uma das cenas está na mesa. Confirme para mostrar a imagem inteira aos jogadores.`, "MASTER_ONLY")
 
     const dir = await mkdtemp(join(tmpdir(), "dndicas-place-"))
     let saved: Awaited<ReturnType<typeof storeMap>>
@@ -282,7 +287,7 @@ export async function correctMap(master: Master, mapId: string, operation: strin
     const { v } = await snapshot(campaignId, mapId, saved.versionId)
     await MapAssets.updateOne({ campaignId, _id: v.assetId }, exposureChange(exposure))
     let swapped = 0
-    if (v.calibrated) for (const row of using) swapped += Number(await swapSceneMap({ campaignId, actor: userId, sceneId: String(row._id), mapId, from: row.mapVersionId, versionId: saved.versionId, operation: `${operation}:${row._id}` }))
+    if (v.calibrated) for (const row of using) swapped += Number(await swapSceneMap({ campaignId, actor: userId, sceneId: String(row._id), mapId, from: row.mapVersionId, versionId: saved.versionId, operation: `${operation}:${row._id}`, confirmed }))
     await notifyScenes(campaignId, userId)
     await announcePlace(master, mapId, "corrigir-mapa", { covers: edit.covers.length, kept, exposure, scenes: swapped })
     if (swapped) await requestDistribution(campaignId, userId)

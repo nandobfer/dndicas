@@ -85,7 +85,7 @@ function Distribution({ campaign, navigation, dto, refreshing }: { campaign: Cam
                     </>
                 )}
             </p>
-            <p className="text-xs text-white/60">Tudo fica no rascunho das cenas. Os jogadores só veem quando você publicar, e o que você ajusta não muda sozinho.</p>
+            <p className="text-xs text-white/60">Tudo fica no rascunho das cenas. Os jogadores só veem quando você ativar a cena ou, na que já está na mesa, usar “Aplicar na mesa” em Cenas. O que você ajusta não muda sozinho.</p>
             {dto.failed && !dto.busy && (
                 <p role="alert" className="rounded-xl border border-red-400/25 bg-red-500/10 px-3 py-2 text-sm text-red-100">
                     A distribuição falhou. O que já estava nas cenas não mudou. Use “Distribuir elenco” para tentar de novo.

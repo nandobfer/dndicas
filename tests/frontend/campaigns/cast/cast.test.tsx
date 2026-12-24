@@ -247,9 +247,9 @@ describe("levar à cena", () => {
         const dialog = within(await screen.findByTestId("cast-place"))
         expect(dialog.getByText(/2 tokens entram/)).toBeTruthy()
         expect(dialog.getByText(/1 já está nela e é pulado/)).toBeTruthy()
-        expect(dialog.getByText(/Esta cena está aberta na mesa/)).toBeTruthy()
+        expect(dialog.getByText(/os tokens entram na hora/)).toBeTruthy()
         fireEvent.click(dialog.getByRole("button", { name: "Levar à cena" }))
-        await waitFor(() => expect(sent("place")).toEqual([{ body: { sceneId: "c-1", items: [{ id: "goblin", revision: 2 }] }, seen: undefined }]))
+        await waitFor(() => expect(sent("place")).toEqual([{ body: { sceneId: "c-1", live: true, items: [{ id: "goblin", revision: 2 }] }, seen: undefined }]))
     })
     it("confirma quem estava na tela ao abrir e, no conflito, volta ao elenco", async () => {
         const client = new QueryClient()
@@ -262,7 +262,7 @@ describe("levar à cena", () => {
         rejects = [refused(409, "O elenco mudou em outra janela.", "REVISION_CONFLICT")]
         fireEvent.click(dialog.getByRole("button", { name: "Levar à cena" }))
         await waitFor(() => expect(screen.queryByTestId("cast-place")).toBeNull())
-        expect(sent("place")).toEqual([{ body: { sceneId: "c-1", items: [{ id: "goblin", revision: 2 }] }, seen: undefined }])
+        expect(sent("place")).toEqual([{ body: { sceneId: "c-1", live: true, items: [{ id: "goblin", revision: 2 }] }, seen: undefined }])
     })
     it("se alguém saiu do roteiro, fecha e reabre só com quem ficou", async () => {
         const ruivo = member("Ruivo", { sheets: [sheet(1, { npcId: "r1" })] })

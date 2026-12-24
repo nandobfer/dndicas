@@ -66,10 +66,15 @@ export const correctSchema = z.strictObject({
     edit: imageEditSchema,
     exposure: z.enum(EXPOSURES).nullable(),
     scenes: z.array(objectId).max(50),
+    /** Uma das cenas está na mesa e a imagem nova fica “Só mestre”: o mestre confirmou que o grupo a verá (DND-159). */
+    confirmed: z.boolean().default(false),
 })
 export type CorrectInput = z.infer<typeof correctSchema>
 /** `seen`: o que o roteiro ligava quando o mestre pediu. Uma confirmação de troca só vale para aquela cena. */
-export const linkSchema = z.strictObject({ name, replace: z.boolean().default(false), seen: z.strictObject({ sceneId: z.string().max(100).nullable(), planRevision: z.int().min(0) }) })
+export const linkSchema = z.strictObject({ name, replace: z.boolean().default(false), seen: z.strictObject({ sceneId: z.string().max(100).nullable(), planRevision: z.int().min(0) }),
+    /** A cena está na mesa e o mapa novo é “Só mestre”: o mestre confirmou que o grupo o verá (DND-159). */
+    confirmed: z.boolean().default(false),
+})
 export type LinkInput = z.infer<typeof linkSchema>
 /** A cena vista por um jogador, pelo personagem dele ou por um ponto que não é gravado. */
 export const previewSchema = z.union([

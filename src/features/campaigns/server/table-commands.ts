@@ -25,6 +25,7 @@ import { missing, requireCampaignMember } from "./access"
 import { markSeen } from "./encounters/seen"
 import { invalid, forbidden } from "./preparation"
 import { advance, requireFloor, sequenceOf } from "./floors/access"
+import { shareTable } from "./floors/hub"
 import { floorContext } from "./floors/passages"
 import { privateHeaders } from "./table"
 import { conflict } from "./token-scenes"
@@ -35,7 +36,9 @@ import { drawingChanges } from "./drawing-commands"
 import { resolveActing } from "./acting"
 import { tokenAccess } from "./token-access"
 import { visibilityMeter } from "./token-metrics"
-import { invalidatePreviews, notifyTokens } from "./token-realtime"
+import { liveSceneMeter } from "./attempt-meter"
+import { reservedTokens } from "./encounters/reserved"
+import { invalidatePreviews, publishTokens } from "./token-realtime"
 import { notify } from "./tool-realtime"
 import { roomScene, type RoomScene } from "./realtime/vision-scene"
 import { requirePlayable } from "./adventures/playable"
@@ -60,7 +63,9 @@ export async function commitTable(
     const campaignId = String((await requireCampaignMember(id, actor)).campaign._id)
     const { kind, cmd } = input
     const accessVersion = headers.get("X-Access-Version")
-    const measure = visibilityMeter(kind === "tokens" ? cmd : undefined)
+    // Paredes, luz e elenco são preparação da cena em jogo. Mover um token ou abrir uma porta é jogar, e não entra nessa conta.
+    const preparing = (kind === "barriers" && cmd.action !== "operate") || kind === "vision" || (kind === "tokens" && cmd.action === "place")
+    const measure = preparing ? liveSceneMeter() : visibilityMeter(kind === "tokens" ? cmd : undefined)
     const attempt = mongoose.connection
         .transaction(
             async (session) => {
@@ -154,6 +159,13 @@ export async function commitTable(
                 if (needTokens) {
                     const list = [...tokens.values()]
                     if (kind === "tokens" && cmd.action === "create") list.push(newToken(cmd.origin, "", 1, cmd.position, 1))
+                    if (kind === "tokens" && cmd.action === "place") {
+                        const cast = cmd.items.map(({ npcId, name }) => newToken({ kind: "npc", npcId, name }, "", 1, cmd.position, 1))
+                        const reserved = await reservedTokens(campaignId, sceneId, session)
+                        // Quem um encontro guarda só entra quando o mestre o inicia ou chama o reforço.
+                        if (cast.some((token) => reserved(token, false))) throw conflict()
+                        list.push(...cast)
+                    }
                     if(kind==='tokens'&&cmd.action==='replaceImage')list.push(newToken({kind:'image',name:'Imagem',assetId:cmd.assetId},'',1,{x:0,y:0},1))
                     for (const d of deltas) if (d.token && !d.token.carried) for (const t of [d.token.before, d.token.after]) if (t) list.push(t)
                     const access = await tokenAccess(campaignId, memberId, owner, list, session, "", version)
@@ -441,7 +453,9 @@ export async function commitTable(
         )
     const { tc, dc, cursor, sceneId, revision, created, tokenRevision, drawingRevision } = result
     if (result.projection) capture?.(result.projection)
-    if (!live) invalidateRooms(campaignId, sceneId)
+    // Desenhos vivem no documento da sala, que recomeça; o resto ela relê sem fechar.
+    if (!live && dc.length) invalidateRooms(campaignId, sceneId)
+    else if (!live) shareTable({ campaignId, kind: "scene", sceneId })
     if (tc.length || result.barriers) invalidatePreviews(campaignId, cursor.sequence, sceneId)
     await recordAudit({
         userId: actor,
@@ -462,12 +476,11 @@ export async function commitTable(
         },
     })
     let synced = true
-    if (!live && result.barriers) synced = await notifyTokens(campaignId, undefined, false, sceneId)
+    if (!live && result.barriers) synced = await publishTokens(campaignId, undefined, sceneId)
     if (!live && tc.length)
-        synced = await notifyTokens(
+        synced = await publishTokens(
             campaignId,
             tc.every((c) => [c.before, c.after].every((t) => !t || (!visible(t) && !t.light?.enabled))) ? result.ownerId : undefined,
-            false,
             sceneId,
         )
     if (!live && dc.length) synced = (await notify(campaignId, undefined, sceneId)) && synced

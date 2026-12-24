@@ -128,6 +128,11 @@ export const apply = z.strictObject({
     revision: z.int().positive().optional(),
     stamp: z.string().optional(),
     replace: z.boolean(),
+    /** O mestre viu que a cena está na mesa e que o grupo recebe a mudança na hora (DND-159). */
+    live: z.boolean().default(false),
+    /** Confirmação para mostrar um mapa “Só mestre”, com o que a tela exibiu ao pedir (`publicationStamp`). */
+    confirmed: z.boolean().default(false),
+    publication: z.string().max(200).optional(),
 })
 export type Stage = "plan" | "image" | "detect" | "review"
 export type UnavailableReason = "disabled" | "model" | "provider" | "references"

@@ -113,7 +113,7 @@ export function SceneCard({ group, rows, editable, running, ai, actions, openMap
                     {openMap === row.id && <SceneMap key={`${row.id}:${row.image}`} scene={row} rows={[]} editable={false} actions={actions} picked={null} onPick={() => undefined} />}
                 </div>
             ))}
-            {visible.length > 0 && <p className="text-xs text-amber-200">Ao publicar, os jogadores verão: {visible.join(", ")}.</p>}
+            {visible.length > 0 && <p className="text-xs text-amber-200">Ao ativar, os jogadores verão: {visible.join(", ")}.</p>}
         </section>
     )
 }

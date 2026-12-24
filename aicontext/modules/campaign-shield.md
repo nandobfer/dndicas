@@ -33,9 +33,14 @@ fatos e abre cenas, combate e imagens. Nada dela chega aos jogadores.
 
 - **Consultada**: o que o mestre está lendo. Só no navegador dele.
 - **Em jogo**: `current` da partida, em qualquer ordem. Marcas: concluída, adiada e pulada; retomar põe em jogo e tira a marca.
-- **Na mesa**: o que os jogadores veem. Só muda em **Publicar na mesa**, com confirmação e pelo comando de cenas que já existia.
+- **Na mesa**: o mapa que os jogadores veem. **Pôr em jogo** e **Retomar** trocam partida e mapa juntos, num toque ([DND-159](campaign-scenes.md)).
+  Só um mapa "Só mestre" pede confirmação.
 
-Abrir combate, pôr token, apresentar imagem e publicar cena são sempre cliques próprios. Marcar uma pista não a mostra a ninguém:
+As duas últimas podem divergir: cena sem mapa ligado não mexe na mesa, e o mestre pode ativar outra cena pela biblioteca. O Escudo diz qual mapa
+a mesa mostra e oferece **Mostrar este mapa**. Sem conexão, mapa excluído ou cena pendente, resta **Conduzir sem trocar o mapa**, que muda só a
+partida.
+
+Abrir combate, pôr token e apresentar imagem são sempre cliques próprios. Consultar uma cena nunca troca o mapa. Marcar uma pista não a mostra a ninguém:
 "Contar no diário", ao lado da pista descoberta, abre a informação já preenchida, e o mestre escolhe quem recebe ([conhecimento por jogador](campaign-knowledge.md)).
 
 ## Dados
@@ -60,7 +65,9 @@ Abrir combate, pôr token, apresentar imagem e publicar cena são sempre cliques
   **antes** dos registros, para a revisão nunca ser mais nova que o conteúdo.
 - `play/rules.ts` é puro e roda nos dois lados: a tela mostra o resultado antes da resposta.
 - `play/queue.ts` guarda em `sessionStorage` o que ainda não foi confirmado e reenvia em ordem. Só marcas e registros entram nela.
-  **Ação que muda a mesa nunca entra na fila**: publicar uma cena minutos depois seria uma surpresa para o grupo.
+  **Ação que muda a mesa nunca entra na fila**: trocar o mapa minutos depois seria uma surpresa para o grupo. Pôr em jogo com mapa vai direto
+  (`activate` no corpo de `:id/current`), espera a fila esvaziar e, se falhar, não muda nada. Sem resposta, o mestre
+  [confere a mesa](campaign-scenes.md#sem-resposta) antes de continuar.
 - O que foi recusado espera o mestre: descartar ou aplicar por cima. Os comandos seguintes sobre os mesmos itens esperam junto.
 - **Encerrar** só libera com tudo salvo. Encerrada, a partida não aceita marcas, mas aceita registros e correções.
 - `paused` (mesa reconectando) bloqueia só o que muda a mesa e o encerramento. A condução continua pela fila.

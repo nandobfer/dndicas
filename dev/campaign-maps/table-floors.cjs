@@ -191,7 +191,7 @@ exports.run = async ({ pages, route, base, out, command, scene, mapId, mapVersio
     await m.locator("[data-glass-window]").filter({ hasText: /^Lugar: / }).locator("button:has(svg.lucide-x)").first().click()
     await shot(m, "preparacao-cenas")
 
-    // 3. Publicar leva os dois andares. Cada um abre o seu.
+    // 3. Ativar leva os dois andares. Cada um abre o seu.
     entrance = (await read(m, "/scenes")).items.find((s) => s.id === scene)
     const table = await read(m, "/table")
     await command(`/scenes/${scene}/activate`, {}, entrance.revision, table.version)

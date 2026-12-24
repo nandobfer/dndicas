@@ -41,7 +41,7 @@ export function PlacesDialog({ sessionId, dto, editable, actions, onOpen, onClos
             <GlassModalContent size="full" data-testid="places-dialog">
                 <GlassModalHeader>
                     <GlassModalTitle>Lugares da sessão</GlassModalTitle>
-                    <GlassModalDescription>Busca mapas e imagens para várias cenas de uma vez, em privado. Nada é gerado, publicado nem ligado sem você, e o mapa ativo da mesa não muda.</GlassModalDescription>
+                    <GlassModalDescription>Busca mapas e imagens para várias cenas de uma vez, em privado. Nada é gerado, mostrado nem ligado sem você, e o mapa ativo da mesa não muda.</GlassModalDescription>
                 </GlassModalHeader>
                 <div className="mt-4 max-h-[60dvh] space-y-4 overflow-y-auto pr-1">
                     {!dto.places.length && <EmptyState card size="sm" title="Nenhuma cena nesta sessão" description="Crie as cenas no roteiro antes de preparar os lugares." />}

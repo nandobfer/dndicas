@@ -82,7 +82,7 @@ export const confirmations = {
     }),
     save: (): Confirmation => ({
         title: "Salvar o mapa?",
-        description: "A versão aprovada entra na biblioteca de mapas da campanha. Nada é publicado aos jogadores.",
+        description: "A versão aprovada entra na biblioteca de mapas da campanha. Nada aparece para os jogadores.",
         confirmLabel: "Salvar mapa",
     }),
     discard: (): Confirmation => ({
@@ -130,24 +130,33 @@ export const confirmations = {
     apply: (
         scene: string | undefined,
         replace: boolean,
-        detail: { mapSwap?: boolean; walls?: number; doors?: number; summary?: { added: number; preserved: number; removed: number } } = {},
+        detail: { mapSwap?: boolean; walls?: number; doors?: number; summary?: { added: number; preserved: number; removed: number }; live?: boolean } = {},
     ): Confirmation => {
         const items: string[] = []
-        if (replace && detail.mapSwap) items.push("O mapa e a escala privados da cena também serão trocados pelos deste battlemap.")
+        if (replace && detail.mapSwap) items.push(detail.live ? "O mapa e a escala da cena também serão trocados pelos deste battlemap. Os tokens ficam nas mesmas coordenadas: confira o alinhamento." : "O mapa e a escala privados da cena também serão trocados pelos deste battlemap.")
         if (replace && (detail.walls || detail.doors))
-            items.push(`Serão substituídas ${detail.walls ?? 0} paredes e ${detail.doors ?? 0} portas da preparação atual.`)
+            items.push(`Serão substituídas ${detail.walls ?? 0} paredes e ${detail.doors ?? 0} portas ${detail.live ? "da mesa" : "da preparação atual"}.`)
         if (detail.summary)
             items.push(
                 `Paredes: ${detail.summary.added} adicionadas, ${detail.summary.preserved} mantidas e ${detail.summary.removed} removidas.`,
             )
         return {
-            title: replace ? `Substituir a preparação de ${scene}?` : scene ? `Aplicar em ${scene}?` : "Aplicar numa cena nova?",
-            description: replace
-                ? "A preparação privada da cena será substituída. A publicação atual é mantida; publique pela biblioteca de cenas."
-                : "O mapa entra como preparação privada da cena. A publicação atual é mantida; publique pela biblioteca de cenas.",
-            confirmLabel: replace ? "Substituir preparação" : "Aplicar à cena",
+            title: replace ? `Substituir ${detail.live ? "o que está na mesa em" : "a preparação de"} ${scene}?` : scene ? `Aplicar em ${scene}?` : "Aplicar numa cena nova?",
+            description: detail.live
+                ? "Esta cena está na mesa: o grupo recebe a mudança na hora. Portas secretas continuam escondidas."
+                : replace
+                  ? "A preparação privada da cena será substituída. Os jogadores só veem quando você ativar a cena."
+                  : "O mapa entra como preparação privada da cena. Os jogadores só veem quando você ativar a cena.",
+            confirmLabel: replace ? (detail.live ? "Substituir na mesa" : "Substituir preparação") : detail.live ? "Aplicar na mesa" : "Aplicar à cena",
             variant: replace ? "destructive" : "default",
             items: items.length ? items : undefined,
         }
     },
+    /** O mapa é “Só mestre” e a cena está na mesa: `reason` é a recusa do servidor, com o nome dele. */
+    expose: (reason: string): Confirmation => ({
+        title: "Mostrar este mapa aos jogadores?",
+        description: reason,
+        confirmLabel: "Mostrar aos jogadores",
+        variant: "destructive",
+    }),
 } as const

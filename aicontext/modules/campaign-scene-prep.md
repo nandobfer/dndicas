@@ -3,7 +3,7 @@
 Cada cena do [roteiro da sessão](campaign-sessions.md) pode ganhar um mapa jogável, uma imagem de ambientação ou os dois. O mestre escolhe a
 imagem no que a campanha já tem, recorta, cobre segredos, decide se ela pode ir aos jogadores e liga o resultado ao roteiro. Só o mestre vê.
 
-**Nada é publicado daqui.** A cena nasce privada e o mapa ativo da mesa não muda. A IA só sugere: não escolhe origem, não confirma grade,
+**A cena nasce privada**, e a mesa não muda. Só corrigir ou trocar a imagem de uma cena que [já está na mesa](campaign-scenes.md) aparece na hora, com aviso. A IA só sugere: não escolhe origem, não confirma grade,
 não decide o que os jogadores podem ver e não gera arte sozinha.
 
 ## Dados
@@ -98,9 +98,9 @@ mão ou pede à IA; nada é gerado ao abrir a janela.
 
 O arquivo do mapa vai inteiro para o jogador (DND-107): rótulos e portas secretas impressos aparecem mesmo no escuro. Por isso:
 
-- Publicar uma cena, apresentar uma imagem ou usar o Escudo com algo "Só mestre" responde 409 `MASTER_ONLY` até o mestre confirmar
+- Ativar uma cena, trocar o mapa da que está na mesa, apresentar uma imagem ou usar o Escudo com algo "Só mestre" responde 409 `MASTER_ONLY` até o mestre confirmar
   (`server/exposure.ts`, `MasterOnlyCheck.tsx`). O servidor confere; a tela só pergunta.
-- **A confirmação de publicar vale só para o que a janela mostrou.** A tela envia `X-Publication` (`publicationStamp`: cada andar, com a versão
+- **A confirmação vale só para o que a janela mostrou.** A tela envia `X-Publication` (`publicationStamp`: cada andar, com a versão
   do mapa e a marca) junto com `X-Confirm-Exposure`. Se qualquer andar mudou, a resposta é 409 `PUBLICATION_CHANGED` e a janela pergunta de
   novo. Sem `X-Publication`, a confirmação é ignorada.
 - **A conferência vale só para o arquivo mostrado.** `review` marca o arquivo de `image.versionId`, junto com a revisão, em uma transação. A
@@ -130,7 +130,7 @@ levam ação, contagens e códigos, nunca nomes nem textos do material.
 - No roteiro, cada cena mostra a situação do lugar e abre a janela; **Lugares** prepara até 20 cenas. Se a consulta falha, o roteiro continua
   e oferece nova tentativa.
 - `PlaceWindow` tem cinco etapas: Origem, Imagem, Jogadores, Mapa e Conferir. Grade, paredes, portas e luz continuam nos editores de sempre.
-- O visor de materiais tem **Recortar**, e o menu de um mapa tem **Corrigir imagem**, que pode levar a correção às cenas privadas que a usam.
+- O visor de materiais tem **Recortar**, e o menu de um mapa tem **Corrigir imagem**, que pode levar a correção às cenas que a usam; as que estão na mesa aparecem marcadas.
 
 Ligar ou trocar o mapa de uma cena do roteiro pede a [distribuição do elenco](campaign-cast-distribution.md) (DND-157), só no rascunho.
 

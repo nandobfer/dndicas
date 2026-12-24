@@ -11,20 +11,26 @@ import { CropForScene } from "@/features/campaigns/components/preparation/scene-
 import { PlacesDialog } from "@/features/campaigns/components/preparation/scene-prep/PlacesDialog"
 import { usePlaceActions, usePlaces } from "@/features/campaigns/hooks/useCampaignScenePrep"
 import { SceneActions } from "@/features/campaigns/components/shield/SceneActions"
+import { useSceneOnTable } from "@/features/campaigns/components/shield/SceneOnTable"
 import { ShieldProvider } from "@/features/campaigns/components/shield/shield-context"
 import { initialGrid, type MapItem } from "@/features/campaigns/maps/schema"
 import type { LinkedSceneDto, PlaceDto, PlaceRunDto, PlacesDto } from "@/features/campaigns/scene-prep/dto"
 import { NO_EDIT, type ImageEdit } from "@/features/campaigns/scene-prep/schema"
 import type { Campaign } from "@/features/campaigns/types"
+import { emptyPlay } from "@/features/campaigns/play/rules"
 
 const http = vi.hoisted(() => ({ get: vi.fn(), post: vi.fn(), patch: vi.fn(), put: vi.fn(), delete: vi.fn() }))
 const scenes = vi.hoisted(() => ({ save: vi.fn(), exposure: undefined as string | undefined, attic: undefined as string | undefined }))
 const tableNow = vi.hoisted(() => () => ({
     items: [
-        { id: "cena1", name: "Cripta", mapName: "Planta da cripta", mapVersionId: "v1", revision: 2, thumbnail: "/t", exposure: scenes.exposure },
-        ...(scenes.attic ? [{ id: "cena2", name: "Sótão", mapName: scenes.attic, mapVersionId: scenes.attic, revision: 1, thumbnail: "/t", exposure: "master" }] : []),
+        { id: "cena1", name: "Cripta", mapName: "Planta da cripta", mapVersionId: "v1", revision: 2, thumbnail: "/t", exposure: scenes.exposure, state: "ready", missing: [], pending: null, live: null },
+        ...(scenes.attic ? [{ id: "cena2", name: "Sótão", mapName: scenes.attic, mapVersionId: scenes.attic, revision: 1, thumbnail: "/t", exposure: "master", state: "ready", missing: [], pending: null, live: null }] : []),
     ],
+    broken: [],
+    published: [],
+    active: null,
     version: 3,
+    selection: 1,
 }))
 const floorsNow = vi.hoisted(() => () => (scenes.attic ? [{ id: "casa", name: "Casa", floors: [{ sceneId: "cena1" }, { sceneId: "cena2" }] }] : []))
 vi.mock("sonner", () => ({ toast: { error: vi.fn(), success: vi.fn(), info: vi.fn(), warning: vi.fn() } }))
@@ -201,7 +207,7 @@ describe("Preparar lugar", () => {
         fireEvent.click(yes)
         await waitFor(() => expect(sent(`${CRYPT}/link`)).toHaveLength(2))
         const seen = { sceneId: "outra", planRevision: 7 }
-        expect(sent(`${CRYPT}/link`)).toEqual([{ name: "Cripta", replace: false, seen }, { name: "Cripta", replace: true, seen }])
+        expect(sent(`${CRYPT}/link`)).toEqual([{ name: "Cripta", replace: false, confirmed: false, seen }, { name: "Cripta", replace: true, confirmed: false, seen }])
         expect(http.post.mock.calls.filter(([url]) => String(url).endsWith("/link")).map(([, , config]) => config.headers["If-Match"])).toEqual([4, 4])
         await waitFor(() => expect(screen.queryByRole("button", { name: "Criar outra e trocar" })).toBeNull())
     })
@@ -332,43 +338,48 @@ describe("recortar pelo material", () => {
     })
 })
 
-describe("publicar um mapa “Só mestre”", () => {
-    const scene = { id: CRYPT, title: "Cripta", sceneId: "cena1", imageId: null }
-    const shield = { campaign, paused: false, script: { session: { id: S }, scenes: [scene], blocks: [] }, openScript: vi.fn() }
-    const publish = async () => {
-        renderWithQueryClient(<ShieldProvider value={shield as never}><SceneActions scene={scene as never} /></ShieldProvider>)
-        fireEvent.click(await screen.findByRole("button", { name: /Publicar/ }))
-        return screen.findByRole("alertdialog")
+describe("ativar um mapa “Só mestre”", () => {
+    const scene = { id: CRYPT, title: "Cripta", sceneId: "cena1", imageId: null, link: "linked" }
+    const shield = { campaign, paused: false, unsent: false, running: false, play: null, state: emptyPlay(), script: { session: { id: S }, scenes: [scene], blocks: [] }, openScript: vi.fn(), openScenes: vi.fn(), send: vi.fn() }
+    const url = "/campaigns/c1/scenes/cena1/activate"
+    const activations = () => http.post.mock.calls.filter(([path]) => path === url).map(([, , config]) => config.headers as Record<string, unknown>)
+    function Host() {
+        return <SceneActions scene={scene as never} table={useSceneOnTable(scene as never)} />
     }
-    it("exige a segunda confirmação e a envia", async () => {
+    const show = async () => {
+        renderWithQueryClient(<ShieldProvider value={shield as never}><Host /></ShieldProvider>)
+        fireEvent.click(await screen.findByRole("button", { name: /Mostrar este mapa/ }))
+        return within(await screen.findByRole("alertdialog"))
+    }
+    const go = (dialog: { getByRole: typeof screen.getByRole }) => dialog.getByRole("button", { name: "Ativar cena" }) as HTMLButtonElement
+    it("pede a confirmação, e voltar não envia nada", async () => {
         scenes.exposure = "master"
-        scenes.save.mockResolvedValue(undefined)
-        const dialog = await publish()
-        const confirm = within(dialog).getByRole("button", { name: /Publicar/ }) as HTMLButtonElement
-        expect(confirm.disabled).toBe(true)
-        fireEvent.click(within(dialog).getByRole("checkbox", { name: /mesmo assim/ }))
-        await act(async () => void fireEvent.click(confirm))
-        expect(scenes.save).toHaveBeenCalledWith(expect.objectContaining({ action: "activate", confirmed: true, publication: "cena1:v1:master" }))
+        const dialog = await show()
+        expect(go(dialog).disabled).toBe(true)
+        fireEvent.click(dialog.getByRole("button", { name: "Voltar" }))
+        await waitFor(() => expect(screen.queryByRole("alertdialog")).toBeNull())
+        expect(activations()).toEqual([])
     })
     it("um andar trocado com a janela aberta pede outra confirmação, com o que há agora", async () => {
         scenes.exposure = "master"
         scenes.attic = "Sótão claro"
-        const dialog = await publish()
-        fireEvent.click(within(dialog).getByRole("checkbox", { name: /mesmo assim/ }))
+        const dialog = await show()
+        fireEvent.click(dialog.getByRole("checkbox", { name: /mesmo assim/ }))
         // A lista muda por baixo: a janela continua mostrando, e confirmando, o que mostrou ao abrir.
         scenes.attic = "Sótão secreto"
-        scenes.save.mockRejectedValueOnce(refused("O que vai para a mesa mudou.", "PUBLICATION_CHANGED"))
-        const go = () => within(dialog).getByRole("button", { name: /Publicar/ }) as HTMLButtonElement
-        await act(async () => void fireEvent.click(go()))
-        expect(scenes.save.mock.calls[0]![0].publication).toContain("cena2:Sótão claro:master")
-        expect(await within(dialog).findByText(/“Sótão secreto”/)).toBeTruthy()
-        expect(within(dialog).getByRole("alert").textContent).toContain("mudou")
-        expect(go().disabled).toBe(true)
-        fireEvent.click(within(dialog).getByRole("checkbox", { name: /mesmo assim/ }))
-        scenes.save.mockResolvedValue(undefined)
-        await act(async () => void fireEvent.click(go()))
-        const [first, second] = scenes.save.mock.calls.map(([command]) => command)
-        expect(second.publication).toContain("cena2:Sótão secreto:master")
-        expect(second.operation).not.toBe(first.operation)
+        http.post.mockRejectedValueOnce(refused("O que vai para a mesa mudou.", "PUBLICATION_CHANGED"))
+        await act(async () => void fireEvent.click(go(dialog)))
+        await screen.findByText(/“Sótão secreto”/)
+        const again = within(screen.getByRole("alertdialog"))
+        expect(again.getByRole("alert").textContent).toContain("mudou")
+        expect(go(again).disabled).toBe(true)
+        fireEvent.click(again.getByRole("checkbox", { name: /mesmo assim/ }))
+        http.post.mockResolvedValueOnce(ok(null))
+        await act(async () => void fireEvent.click(go(again)))
+        const [first, second] = activations()
+        expect(first).toMatchObject({ "X-Confirm-Exposure": "true", "X-Table-Version": 3, "If-Match": 2 })
+        expect(first!["X-Publication"]).toContain("cena2:Sótão claro:master")
+        expect(second!["X-Publication"]).toContain("cena2:Sótão secreto:master")
+        expect(second!["X-Operation"]).not.toBe(first!["X-Operation"])
     })
 })

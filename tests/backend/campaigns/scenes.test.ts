@@ -10,6 +10,7 @@ import { GET as scenes } from "@/app/api/campaigns/[id]/scenes/[[...path]]/route
 import { GET as table } from "@/app/api/campaigns/[id]/table/route"
 import { GET as image } from "@/app/api/campaigns/[id]/table/image/[version]/route"
 import { DomainError } from "@/lib/api/route"
+import { offTable } from "./legacy-draft"
 import { archiveCampaign } from "@/features/campaigns/server/campaigns"
 const m = vi.hoisted(() => ({ publish: vi.fn(), audit: vi.fn(), get: vi.fn() }))
 vi.mock("@/lib/db", () => ({ dbConnect: vi.fn(), recordAudit: m.audit }))
@@ -96,7 +97,9 @@ it("preserva publicação, cópia e versão imutável até exclusão explícita"
     const b = (await (await call(a + "/duplicate", "POST")).json()).data.id
     expect((await call(b, "PATCH", "Segredo B")).status).toBe(200)
     expect((await (await call(a)).json()).data).toMatchObject({ name: "A", mapVersionId })
-    await call(a, "PATCH", "Segredo A")
+    // Uma janela que ainda via a cena fora da mesa não expõe o nome novo sem querer.
+    const stale = await call(a, "PATCH", "Segredo A")
+    expect([stale.status, (await stale.json()).code]).toEqual([409, "SCENE_ON_TABLE"])
     expect(JSON.stringify(m.publish.mock.calls)).not.toMatch(/Segredo|player|blocked/)
     actor = "player"
     const dto = (await (await state()).json()).data
@@ -104,13 +107,14 @@ it("preserva publicação, cópia e versão imutável até exclusão explícita"
     expect(JSON.stringify(dto)).not.toMatch(new RegExp(`Segredo|${b}|${mapId}|secret|${mapVersionId}`))
     actor = "owner"
     expect((await call(b, "DELETE", "", 1, 2)).status).toBe(200)
-    expect((await call(a + "/activate", "POST", "", 1, 2)).status).toBe(200)
-    expect((await file()).status).toBe(404)
+    expect((await call(a + "/activate", "POST", "", 1)).status).toBe(200)
+    expect((await (await state()).json()).data.version).toBe(1)
     const op = crypto.randomUUID()
-    for (let j = 0; j < 2; j++) expect((await call(a, "DELETE", "", 2, 2, op)).status).toBe(200)
-    expect((await (await state()).json()).data).toEqual({ version: 3, activeScene: null })
+    for (let j = 0; j < 2; j++) expect((await call(a, "DELETE", "", 1, 1, op)).status).toBe(200)
+    expect((await file()).status).toBe(404)
+    expect((await (await state()).json()).data).toEqual({ version: 2, activeScene: null })
 })
-it("mostra o mapa da publicação mesmo quando a única preparação muda de nome e mapa", async () => {
+it("mostra separado o que está na mesa e o nome e o mapa que ficaram guardados", async () => {
     const a = await create()
     expect((await call(a + "/activate", "POST")).status).toBe(200)
     const original = (await (await call()).json()).data.items[0]
@@ -121,11 +125,20 @@ it("mostra o mapa da publicação mesmo quando a única preparação muda de nom
     mapVersionId = String((await MapVersions.create({ ...entry, mapId, version: 2, assetId, grid: initialGrid, calibrated: true }))._id)
     map.currentVersionId = mapVersionId
     await map.save()
-    expect((await call(a, "PATCH", "Cripta")).status).toBe(200)
+    expect((await offTable(id, () => call(a, "PATCH", "Cripta"))).status).toBe(200)
     const { active, items } = (await (await call()).json()).data
     expect(active).toMatchObject({ name: "A", mapName: "mapa secreto", mapVersion: 1, thumbnail: original.thumbnail })
     expect(items[0]).toMatchObject({ name: "Cripta", mapName: "Ruínas", mapVersion: 2 })
     expect(items[0].thumbnail).not.toBe(active.thumbnail)
+    expect(items[0]).toMatchObject({
+        state: "active",
+        live: { name: "A", mapName: "mapa secreto", mapVersion: 1, thumbnail: original.thumbnail },
+        pending: { name: { from: "A", to: "Cripta" }, map: { from: "mapa secreto · v1", to: "Ruínas · v2" } },
+    })
+    const blocked = await call(a, "PATCH", "Outra", 1, 2)
+    expect([blocked.status, (await blocked.json()).code]).toEqual([409, "SCENE_MAP_PENDING"])
+    expect((await call(a + "/apply", "POST", "", 1, 2)).status).toBe(200)
+    expect((await (await call()).json()).data).toMatchObject({ version: 2, active: { name: "Cripta", mapName: "Ruínas" }, items: [{ live: null, pending: null }] })
 })
 it("recusa calibração pendente, mapa estranho e campanha arquivada", async () => {
     await MapVersions.updateOne({ _id: mapVersionId }, { calibrated: false })
@@ -146,8 +159,10 @@ it("serializa repetições, edições e ativações", async () => {
     const a = (await pair[0].json()).data.id,
         b = await create()
     expect((await Promise.all([a, b].map((x) => call(x + "/activate", "POST")))).map((r) => r.status).sort()).toEqual([200, 409])
-    expect((await Promise.all(["X", "Y"].map((x) => call(a, "PATCH", x)))).map((r) => r.status).sort()).toEqual([200, 409])
-    const race = await Promise.all([call(b + "/activate", "POST", "", 1), call(b, "DELETE", "", 1)])
+    const active = (await (await state()).json()).data.activeScene.id,
+        other = active === a ? b : a
+    expect((await Promise.all(["X", "Y"].map((x) => call(other, "PATCH", x)))).map((r) => r.status).sort()).toEqual([200, 409])
+    const race = await Promise.all([call(other + "/activate", "POST", "", 1, 2), call(other, "DELETE", "", 1, 2)])
     expect(race.map((r) => r.status).sort()).toEqual([200, 409])
 })
 it("nega acesso sem permissão ou vínculo e reserva preparação ao mestre", async () => {

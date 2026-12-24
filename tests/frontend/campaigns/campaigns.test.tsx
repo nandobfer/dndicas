@@ -78,10 +78,11 @@ it('oferece chamada no lobby ativo e não solicita ingresso na abertura',async()
  await screen.findByText('Ilha')
  expect(screen.queryByText('Voz e vídeo')).toBeNull()
 })
+const noScenes = { items: [], broken: [], published: [], active: null, version: 0 }
 it.each([me,player])('entra sem cena e volta sem sair da campanha: $name',async(member)=>{
- api.get.mockImplementation(async(path:string)=>ok(path.endsWith('/table')?{version:0,activeScene:null}:{...campaign,me:member}))
+ api.get.mockImplementation(async(path:string)=>ok(path.endsWith('/table')?{version:0,activeScene:null}:path.endsWith('/scenes')?noScenes:{...campaign,me:member}))
  const view=renderWithQueryClient(<CampaignPage campaignId="c1" table/>)
- expect(await screen.findByText(member===me?'Nenhuma cena publicada.':'Aguardando uma cena.',{}, {timeout:10000})).toBeTruthy()
+ expect(await screen.findByText(member===me?'Nenhuma cena ativa':'Aguardando uma cena',{}, {timeout:10000})).toBeTruthy()
  expect(!!screen.queryByText('Criar cena')).toBe(member===me)
  expect(screen.getByText('Voltar ao lobby').closest('a')?.getAttribute('href')).toBe('/campanhas/c1')
  expect(api.post).not.toHaveBeenCalled();view.unmount()
@@ -91,6 +92,7 @@ it.each([me, player])("consulta rolagens após a exclusão da cena ativa: $name"
     api.get.mockImplementation(async (path: string) => {
         if (path.endsWith("/table")) return ok({ version: 3, activeScene: null })
         if (path.endsWith("/table/rolls")) return ok({ items: [{ sequence: 2, author: me, result }], more: false })
+        if (path.endsWith("/scenes")) return ok(noScenes)
         return ok({ ...campaign, me: member })
     })
     renderWithQueryClient(<CampaignPage campaignId="c1" table />)

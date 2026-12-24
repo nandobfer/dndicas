@@ -38,7 +38,7 @@ export function discardLines(summary?: DiscardSummary) {
     lines.push(
         summary.walls || summary.doors
             ? `Serão perdidas as diferenças do rascunho em ${count(summary.walls, "parede", "paredes")} e ${count(summary.doors, "porta", "portas")}.`
-            : "O rascunho não tem diferenças de paredes e portas em relação à mesa publicada.",
+            : "O rascunho não tem diferenças de paredes e portas em relação ao que está na mesa.",
     )
     for (const s of summary.settings ?? []) lines.push(`${s.label} volta de ${s.from} para ${s.to}.`)
     lines.push(
@@ -47,7 +47,7 @@ export function discardLines(summary?: DiscardSummary) {
             : "Não há histórico privado de desfazer/refazer a perder.",
     )
     lines.push(
-        `Continua publicado: ${count(summary.published.walls, "parede", "paredes")} e ${count(summary.published.doors, "porta", "portas")}.`,
+        `Continua na mesa: ${count(summary.published.walls, "parede", "paredes")} e ${count(summary.published.doors, "porta", "portas")}.`,
     )
     return lines
 }

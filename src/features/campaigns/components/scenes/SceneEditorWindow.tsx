@@ -4,15 +4,21 @@ import { onlineManager } from "@tanstack/react-query"
 import { Button } from "@/components/ui/opex/button"
 import { Input } from "@/components/ui/opex/input"
 import { ConfirmDialog } from "@/components/ui/opex/confirm-dialog"
-import { apiErrorMessage } from "@/lib/api"
+import { apiErrorCode, apiErrorMessage } from "@/lib/api"
+import { cn } from "@/core/utils"
 import { randomId } from "@/lib/random-id"
 import type { Campaign } from "../../types"
-import type { Scene } from "../../scenes/schema"
+import { publicationStamp } from "../../scenes/publish"
+import type { BrokenScene, Scene } from "../../scenes/schema"
 import type { Command } from "../../hooks/useCampaignScenes"
 import { useCampaignMaps } from "../../hooks/useCampaignMaps"
+import { MasterOnlyCheck } from "../preparation/scene-prep/MasterOnlyCheck"
 import { SceneViewport } from "../maps/SceneViewport"
 import { TokenWorkspace } from "../tokens/TokenWorkspace"
 import { PreparationCloseGuard, PreparationWindow } from "../table/PreparationWindow"
+
+/** O mapa escolhido: o da cena ou um da biblioteca, que ainda não tem situação na mesa. */
+type Choice = Omit<Scene, "state" | "floor" | "missing" | "pending" | "live">
 
 const Battlemap = lazy(() => import("../battlemaps/BattlemapWindow"))
 
@@ -36,6 +42,8 @@ async function reloadAfterDiscard(reload: () => Promise<Scene | undefined>) {
 export function SceneEditorWindow({
     campaign,
     initial,
+    broken,
+    table,
     close,
     save,
     locked,
@@ -47,6 +55,10 @@ export function SceneEditorWindow({
 }: {
     campaign: Campaign
     initial?: Scene
+    /** Cena que perdeu o mapa: só falta escolher outro. */
+    broken?: BrokenScene
+    /** Versão da mesa enquanto a cena está nela: o que for salvo vale na hora (DND-159). */
+    table?: number
     close: () => void
     save: (cmd: Command) => Promise<void>
     locked: boolean
@@ -59,17 +71,21 @@ export function SceneEditorWindow({
     const [base, setBase] = useState(initial),
         [battle, prepare] = useState(false),
         [restore, setRestore] = useState<"loading" | "failed">(),
-        [name, rename] = useState(initial?.name ?? ""),
-        [map, pick] = useState(initial),
+        [name, rename] = useState((initial ?? broken)?.name ?? ""),
+        [map, pick] = useState<Choice | undefined>(initial),
         [error, fail] = useState(""),
         [discard, ask] = useState<() => void>(),
         [conflict, block] = useState(false),
         [remote, compare] = useState<Scene>(),
-        [replaceMap, setReplaceMap] = useState(false)
+        [replaceMap, setReplaceMap] = useState(false),
+        [allowed, allow] = useState(false)
     const lib = useCampaignMaps(campaign, locked),
         op = useRef("")
     const busy = saving || restore === "loading"
-    const dirty = name !== (base?.name ?? "") || map?.mapVersionId !== base?.mapVersionId
+    const onTable = table !== undefined
+    /** Trocar o mapa da cena em jogo mostra a imagem inteira aos jogadores. */
+    const secret = onTable && map && map.mapVersionId !== base?.mapVersionId && map.exposure === "master" ? [map.mapName] : []
+    const dirty = name !== ((base ?? broken)?.name ?? "") || map?.mapVersionId !== base?.mapVersionId
     function requestClose(finish: () => void) {
         if (busy) return
         if (dirty) ask(() => finish)
@@ -83,8 +99,10 @@ export function SceneEditorWindow({
         op.current ||= randomId()
         try {
             await save({
-                action: base ? "edit" : "create",
-                scene: base,
+                action: base || broken ? "edit" : "create",
+                scene: base ?? broken,
+                version: table,
+                ...(secret.length && base ? { confirmed: allowed, publication: publicationStamp([{ id: base.id, mapVersionId: map.mapVersionId, exposure: map.exposure }]) } : {}),
                 operation: op.current,
                 input: {
                     name: name.trim(),
@@ -94,20 +112,23 @@ export function SceneEditorWindow({
             })
             close()
         } catch (e) {
-            block(isAxiosError(e) && e.response?.status === 409)
+            // Exposição e mapa guardado se resolvem sem reler a cena: o que foi digitado continua valendo.
+            block(isAxiosError(e) && e.response?.status === 409 && !["MASTER_ONLY", "PUBLICATION_CHANGED", "SCENE_MAP_PENDING"].includes(apiErrorCode(e) ?? ""))
+            op.current = ""
             fail(apiErrorMessage(e, "Falha ao salvar. Tente novamente."))
         }
     }
     function submit() {
         if (!map) return
         if (base && map.mapVersionId !== base.mapVersionId) {
+            allow(false)
             setReplaceMap(true)
             return
         }
         void persist()
     }
     return (
-        <PreparationWindow editor hidden={!visible} title={`Preparando: ${name || "Nova cena"}`} close={leave}>
+        <PreparationWindow editor hidden={!visible} title={`${onTable ? "Na mesa" : "Preparando"}: ${name || "Nova cena"}`} close={leave}>
             {base && battle && (
                 <Suspense>
                     <Battlemap
@@ -131,6 +152,12 @@ export function SceneEditorWindow({
                     if (e.key === "Escape" && !e.defaultPrevented) leave()
                 }}
             >
+                {base && (
+                    <p role="status" className={cn("rounded-xl border px-3 py-2 text-sm", onTable ? "border-primary/40 bg-primary/10" : "border-white/10 bg-white/5 text-white/70")}>
+                        {onTable ? "Na mesa: o que você salvar aparece para o grupo na hora. Tokens ocultos e portas secretas continuam escondidos." : "Fora da mesa: o que você salvar vale na próxima ativação."}
+                    </p>
+                )}
+                {broken && <p className="text-sm text-amber-100">O mapa desta cena não existe mais. Escolha outro para voltar a usá-la.</p>}
                 <Input
                     aria-label="Nome da cena"
                     placeholder="Nome da cena"
@@ -152,6 +179,7 @@ export function SceneEditorWindow({
                         {base && base.mapVersionId === map.mapVersionId ? (
                             <TokenWorkspace
                                 draft
+                                live={table}
                                 publication={base.revision}
                                 reload={async () => {
                                     block(true)
@@ -294,7 +322,7 @@ export function SceneEditorWindow({
                         Cancelar
                     </Button>
                     <Button disabled={locked || busy || !dirty || !name.trim() || !map || conflict} onClick={submit}>
-                        Salvar preparação
+                        {onTable ? "Salvar na mesa" : "Salvar preparação"}
                     </Button>
                 </div>
             </div>
@@ -304,13 +332,16 @@ export function SceneEditorWindow({
                     if (!open) setReplaceMap(false)
                 }}
                 title="Trocar o mapa desta cena?"
-                description="Os desenhos, textos, anotações, paredes e portas manterão as coordenadas atuais. Confira o alinhamento das barreiras com o novo mapa antes de publicar."
+                description={`Tokens, desenhos, textos, anotações, paredes e portas mantêm as coordenadas atuais. ${onTable ? "O grupo vê o novo mapa na hora: confira o alinhamento logo depois de salvar." : "Confira o alinhamento com o novo mapa antes de ativar a cena."}`}
                 confirmLabel="Salvar com novo mapa"
+                confirmDisabled={secret.length > 0 && !allowed}
                 onConfirm={() => {
                     setReplaceMap(false)
                     void persist()
                 }}
-            />
+            >
+                <MasterOnlyCheck names={secret} checked={allowed} onChange={allow} />
+            </ConfirmDialog>
             <ConfirmDialog
                 open={!!discard}
                 onOpenChange={(open) => {

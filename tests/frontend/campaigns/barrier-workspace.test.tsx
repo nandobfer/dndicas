@@ -136,10 +136,10 @@ it.each([false, true])("com carimbo vazio não abre o descarte ao entrar no edit
 it("a mesa publicada n\u00e3o oferece descarte e avisa s\u00f3 o mestre da prepara\u00e7\u00e3o pendente", () => {
     setup(true, 35, true, false, true, { draft: false, view: { conflict: true, pending: true } })
     expect(screen.queryByText("Descartar rascunho")).toBeNull()
-    expect(screen.getByRole("status").textContent).toContain("Publicar altera\u00e7\u00f5es")
+    expect(screen.getByRole("status").textContent).toContain("Altera\u00e7\u00f5es fora da mesa")
     cleanup()
     setup(true, 35, true, false, false, { draft: false })
-    expect(screen.queryByText(/prepara\u00e7\u00e3o privada nesta cena/)).toBeNull()
+    expect(screen.queryByText(/guarda altera\u00e7\u00f5es/)).toBeNull()
 })
 it("descarte confirmado envia uma \u00fanica vez, reabre e n\u00e3o deixa camada bloqueando a p\u00e1gina", async () => {
     const { send, unmount } = setup(true, 35, true, false, true)
@@ -180,7 +180,7 @@ it("a confirma\u00e7\u00e3o de descarte mostra mapa restaurado, perdas, hist\u00
     expect(text).toContain("O mapa da cena volta de Caverna \u00b7 v2 para Pra\u00e7a \u00b7 v1, com a grade anterior.")
     expect(text).toContain("3 paredes e 1 porta")
     expect(text).toContain("hist\u00f3rico privado de desfazer/refazer (4 entradas)")
-    expect(text).toContain("Continua publicado: 2 paredes e 0 portas.")
+    expect(text).toContain("Continua na mesa: 2 paredes e 0 portas.")
     expect(text).toContain("Luz ambiente volta de escurid\u00e3o para luz plena.")
     expect(text).toContain("Jogadores abrem e fecham portas volta de sim para n\u00e3o.")
     cleanup()

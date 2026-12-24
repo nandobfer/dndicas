@@ -1,20 +1,24 @@
 import { createHash } from "node:crypto"
 import mongoose from "mongoose"
 import { DomainError } from "@/lib/api/route"
-import { MemberModel } from "../../models"
+import { CampaignModel, MemberModel } from "../../models"
 import { Maps, MapAssets, MapVersions } from "../../models/maps"
 import { Assets } from "../../models/media"
 import { SceneOperations, Scenes } from "../../models/scenes"
 import { scenePreps } from "../../models/scene-prep"
 import { sourceKey } from "../../scene-prep/candidates"
+import { publicationStamp } from "../../scenes/publish"
 import { needsImage, needsMap } from "../../scene-prep/constants"
 import { sameGeometry } from "../../scene-prep/edit"
 import type { LinkInput } from "../../scene-prep/schema"
 import { missing, requireCampaignOwner } from "../access"
-import { loadBarriers } from "../barrier-scenes"
+import { liveSceneMeter } from "../attempt-meter"
 import { requestDistribution } from "../cast/distribution/request"
+import { floorAt } from "../floors/access"
 import type { Master } from "../materials/access"
 import { snapshot } from "../maps"
+import { announceEdit } from "../scene-notice"
+import { editedGeometry, requireSettledMap, writeLiveBarrier } from "../scene-table"
 import { calibrated, runSceneCommand } from "../scenes"
 import { linkResources } from "../session-prep/edit"
 import { placeConflict, placeNode, placeRunning } from "./access"
@@ -22,35 +26,39 @@ import { groundOf, markPlace } from "./ground"
 import { auditPlace, notifyPlaces } from "./realtime"
 
 /**
- * Troca só a imagem do mapa de uma cena privada, com as paredes, as portas e a luz dela (DND-136). Vai para a preparação da cena:
- * a mesa publicada não muda até o mestre ativar de novo, e a troca pode ser desfeita em Paredes e portas. `from`: a versão cujas
- * coordenadas quem chama já comparou com a nova.
+ * Troca só a imagem do mapa de uma cena, com as paredes, as portas e a luz dela (DND-136). Fora da mesa, vai para a preparação e pode ser
+ * desfeita em Paredes e portas. Na mesa, o grupo vê a imagem nova na hora, e uma "Só mestre" pede `confirmed` (DND-159). `from`: a versão
+ * cujas coordenadas quem chama já comparou com a nova.
  */
-export async function swapSceneMap({ campaignId, actor, sceneId, mapId, from, versionId, operation }: { campaignId: string; actor: string; sceneId: string; mapId: string; from: string; versionId: string; operation: string }): Promise<boolean> {
+export async function swapSceneMap({ campaignId, actor, sceneId, mapId, from, versionId, operation, confirmed = false }: { campaignId: string; actor: string; sceneId: string; mapId: string; from: string; versionId: string; operation: string; confirmed?: boolean }): Promise<boolean> {
     const { writePrivateBarrier } = await import("../barriers")
-    return mongoose.connection.transaction(async (session) => {
+    let live = false
+    const attempt = mongoose.connection.transaction(async (session) => {
         const campaign = await requireCampaignOwner(campaignId, actor, session)
         const [scene, member] = await Promise.all([Scenes.findOne({ campaignId, _id: sceneId }).session(session), MemberModel.findOne({ campaignId, userId: actor, status: "joined", role: "owner" }).select("_id").session(session).lean()])
         if (!scene || !member) throw missing()
-        if (scene.mapVersionId === versionId) return false
+        const { graph, stamp, onTable } = await editedGeometry(campaign, { campaignId, sceneId }, session)
+        live = onTable
+        if (scene.mapVersionId === versionId) return null
         if (scene.mapVersionId !== from) throw new DomainError(409, "O mapa desta cena mudou em outra janela. Confira a cena e tente de novo.", "REVISION_CONFLICT")
+        if (onTable) await requireSettledMap(campaign, scene, session)
         const grid = await calibrated(campaignId, mapId, versionId, true, session)
-        const row = await loadBarriers({ campaignId, sceneId }, session)
         const maps = { before: { mapId: scene.mapId, mapVersionId: scene.mapVersionId, grid: scene.grid }, after: { mapId, mapVersionId: versionId, grid } }
         scene.set(maps.after)
-        const who = { campaignId, sceneId, actor, memberId: String(member._id), version: -1 }
-        await writePrivateBarrier({
-            campaign,
-            scene,
-            who,
-            maps,
-            cmd: { action: "replace", stamp: row.draftStamp ?? row.stamp, graph: row.draft ?? row.live },
-            operation,
-            signature: createHash("sha256").update(JSON.stringify([who, "image", versionId])).digest("hex"),
-            session,
-        })
-        return true
+        const who = { campaignId, sceneId, actor, memberId: String(member._id) }
+        const signature = createHash("sha256").update(JSON.stringify([{ ...who, version: -1 }, "image", versionId])).digest("hex")
+        if (!onTable) {
+            await writePrivateBarrier({ campaign, scene, who: { ...who, version: -1 }, maps, cmd: { action: "replace", stamp, graph }, operation, signature, session })
+            return {}
+        }
+        const { asset } = await snapshot(campaignId, mapId, versionId, session)
+        const publication = publicationStamp([{ id: sceneId, mapVersionId: versionId, exposure: asset.exposure }])
+        const { moved } = await writeLiveBarrier({ campaign, scene, who, stamp, graph, operation, signature, session, remap: true, confirmed, publication })
+        return { version: moved ? campaign.table!.version : undefined }
     })
+    const done = await liveSceneMeter(() => live)(attempt, (value) => !value)
+    if (done && live) await announceEdit(campaignId, actor, sceneId, { live, moved: done.version })
+    return !!done
 }
 
 /** A imagem de onde vêm as coordenadas de uma versão: uma cobertura (`kept`) continua nas da versão que ela cobriu. */
@@ -72,10 +80,10 @@ export async function sameCoordinates(campaignId: string, a: string, b: string):
 }
 
 /**
- * Liga ao roteiro o que a preparação produziu: a cena da mesa, a imagem de ambientação ou as duas, numa só mudança do plano. A cena
- * nasce privada, e o mapa ativo da mesa não muda.
+ * Liga ao roteiro o que a preparação produziu: a cena da mesa, a imagem de ambientação ou as duas, numa só mudança do plano. Uma cena
+ * nova nasce privada; a que já está na mesa passa a mostrar a imagem corrigida na hora.
  */
-export async function linkPlace(master: Master, sceneId: string, revision: number, { name, replace, seen }: LinkInput) {
+export async function linkPlace(master: Master, sceneId: string, revision: number, { name, replace, seen, confirmed }: LinkInput) {
     const { campaignId, userId } = master
     const doc = await scenePreps().findOne({ _id: sceneId, campaignId })
     if (!doc || doc.revision !== revision) throw placeConflict()
@@ -106,7 +114,7 @@ export async function linkPlace(master: Master, sceneId: string, revision: numbe
         if (current?.mapVersionId === target.mapVersionId) changes.sceneId = String(current._id)
         else if (current && current.mapId === target.mapId && String(current._id) === doc.scene.sceneId && (await sameCoordinates(campaignId, current.mapVersionId, target.mapVersionId))) {
             // A mesma cena, com a imagem corrigida ou a grade recalibrada: tokens, paredes e luz continuam nela.
-            await swapSceneMap({ campaignId, actor: userId, sceneId: String(current._id), mapId: target.mapId, from: current.mapVersionId, versionId: target.mapVersionId, operation: `place:${sceneId}:swap:${target.mapVersionId}:${current.revision}` })
+            await swapSceneMap({ campaignId, actor: userId, sceneId: String(current._id), mapId: target.mapId, from: current.mapVersionId, versionId: target.mapVersionId, operation: `place:${sceneId}:swap:${target.mapVersionId}:${current.revision}`, confirmed })
             changes.sceneId = String(current._id)
         } else {
             if (current && !replace) throw new DomainError(409, `O roteiro já usa a cena “${current.name}”. Confirme para criar outra e ligar no lugar dela; a atual continua na lista de cenas.`, "SCENE_LINKED")
@@ -128,10 +136,11 @@ export async function linkPlace(master: Master, sceneId: string, revision: numbe
     await requestDistribution(campaignId, userId, sessionId)
 }
 
-/** Cenas privadas que usam a mesma imagem de uma versão do mapa: podem receber a imagem corrigida. */
+/** Cenas que usam a mesma imagem de uma versão do mapa: podem receber a imagem corrigida. */
 export async function scenesUsing(campaignId: string, mapId: string, versionId: string) {
     const { asset } = await snapshot(campaignId, mapId, versionId)
     const versions = await MapVersions.find({ campaignId, mapId, assetId: String(asset._id) }).select("_id").lean()
     const rows = await Scenes.find({ campaignId, mapVersionId: { $in: versions.map((row) => String(row._id)) } }).select("name").sort({ updatedAt: -1 }).limit(50).lean()
-    return rows.map((row) => ({ id: String(row._id), name: row.name }))
+    const table = (await CampaignModel.findById(campaignId).select("table").lean())?.table
+    return rows.map((row) => ({ id: String(row._id), name: row.name, onTable: !!table && !!floorAt({ table }, String(row._id)) }))
 }

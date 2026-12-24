@@ -31,6 +31,7 @@ import { TableDock } from "./TableDock"
 import { TableParticipants } from "./TableParticipants"
 import { TableQuality } from "./TableQuality"
 import { useCampaignFloors } from "../../hooks/useCampaignFloors"
+import { EmptyTable } from "./EmptyTable"
 import { FloorCurtain } from "../floors/FloorCurtain"
 import { FloorRequests } from "../floors/FloorRequests"
 import { FloorSwitcher } from "../floors/FloorSwitcher"
@@ -150,7 +151,7 @@ export default function CampaignTable({
                         )}
                         {owner && (
                             <>
-                                {!table.lost && <ShieldButton campaign={campaign} paused={disconnected} openScript={(script) => prepare("central", { area: "sessoes", script })} />}
+                                {!table.lost && <ShieldButton campaign={campaign} paused={disconnected} openScript={(script) => prepare("central", { area: "sessoes", script })} openScenes={() => prepare("scenes", { area: "cenas" })} />}
                                 <Button size="sm" variant="outline" onClick={() => prepare("central")} disabled={!table.data} aria-haspopup="dialog">
                                     <Compass />
                                     Preparação
@@ -200,24 +201,16 @@ export default function CampaignTable({
                     <MapIcon className="size-10 text-primary" />
                     {table.data ? (
                         <>
-                            <h2 className="text-xl font-semibold">{owner ? "Nenhuma cena publicada." : "Aguardando uma cena."}</h2>
-                            <p className="text-muted-foreground">
-                                {owner ? "Prepare uma cena para começar a aventura." : "O mestre ainda não publicou uma cena nesta mesa."}
-                            </p>
+                            <h2 className="text-xl font-semibold">{owner ? "Nenhuma cena ativa" : "Aguardando uma cena"}</h2>
+                            {owner ? (
+                                <EmptyTable campaign={campaign} paused={disconnected} disabled={!!panel || disconnected} open={(section) => prepare(section, { area: "cenas" })} />
+                            ) : (
+                                <p className="text-muted-foreground">O mapa aparece aqui quando o mestre escolher uma cena.</p>
+                            )}
                             <Button variant="secondary" aria-expanded={history} onClick={() => showHistory(!history)}>
                                 Histórico de dados
                             </Button>
                             {history && <SceneLessHistory campaign={campaign} close={() => showHistory(false)} />}
-                            {owner && (
-                                <div className="flex gap-2">
-                                    <Button disabled={!!panel || disconnected} onClick={() => prepare("create", { area: "cenas" })}>
-                                        Criar cena
-                                    </Button>
-                                    <Button variant="secondary" onClick={() => prepare("scenes", { area: "cenas" })}>
-                                        Abrir cenas
-                                    </Button>
-                                </div>
-                            )}
                         </>
                     ) : !disconnected ? (
                         "Carregando mesa…"

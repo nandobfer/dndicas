@@ -13,7 +13,7 @@ import { PreparationWindow } from "../table/PreparationWindow"
 import { ShieldWindow } from "./ShieldWindow"
 
 /** Escudo do Mestre na mesa (DND-131). A fila de salvamento vive aqui: fechar a janela não interrompe o que falta enviar. */
-export function ShieldButton({ campaign, paused, openScript }: { campaign: Campaign; paused: boolean; openScript: (sessionId: string) => void }) {
+export function ShieldButton({ campaign, paused, openScript, openScenes }: { campaign: Campaign; paused: boolean; openScript: (sessionId: string) => void; openScenes: () => void }) {
     const [view, set] = useShieldState(campaign.me.userId, campaign.id)
     const queue = usePlayQueue(campaign.id)
     const [attention, call] = useState(0)
@@ -49,7 +49,7 @@ export function ShieldButton({ campaign, paused, openScript }: { campaign: Campa
             <AnimatePresence>
                 {view.open && (
                     <PreparationWindow key="shield" title="Escudo do Mestre" size="shield" attention={attention} close={() => set({ open: false })} layout={view.layout} onLayoutChange={(layout) => set({ layout })}>
-                        <ShieldWindow campaign={campaign} paused={paused} view={view} set={set} queue={queue} openScript={openScript} />
+                        <ShieldWindow campaign={campaign} paused={paused} view={view} set={set} queue={queue} openScript={openScript} openScenes={openScenes} />
                     </PreparationWindow>
                 )}
             </AnimatePresence>

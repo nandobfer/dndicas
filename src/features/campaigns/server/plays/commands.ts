@@ -9,6 +9,7 @@ import { emptyClosing, type PlayClosing } from "../../play/closing"
 import type { ClosingInput } from "../../play/closing-schema"
 import { NOTE_KIND_LABELS, PLAY_LIMITS as L } from "../../play/constants"
 import { applyPlay, emptyPlay, isFresh, sameScript } from "../../play/rules"
+import type { PlayActivation } from "../../play/schema"
 import type { PlayCommand } from "../../play/types"
 import { closePlayTime } from "../arcs/calendar"
 import { notifyArcs } from "../arcs/realtime"
@@ -16,7 +17,7 @@ import { queuePlayAnalysis } from "../analysis/worker"
 import { planDocOf } from "../chapters/round"
 import { factsChanged } from "../facts-changed"
 import { ownerTransaction } from "../journal/entries"
-import { noteVisibilityFilter, type JournalViewer } from "../journal/visibility"
+import { loadViewer, noteVisibilityFilter, type JournalViewer } from "../journal/visibility"
 import type { Master } from "../materials/access"
 import { contentOf } from "../plan/plan"
 import { keepPlayed } from "../plan/versions"
@@ -26,23 +27,31 @@ import { loadPlay, noteOf, playClosed, playConflict, playOpen, stateOf, usedScri
 import { auditPlay, notifyPlay } from "./realtime"
 import { openRecording, requireRecording } from "./recordings"
 import { requirePlayable } from "../adventures/playable"
+import { Scenes } from "../../models/scenes"
+import { objectId } from "../../scenes/schema"
+import { activationMeter } from "../attempt-meter"
+import { holdPlan } from "../cast/distribution/hold"
+import { runSceneCommand } from "../scenes"
 
 /**
- * Comandos da partida (DND-131). Nenhum muda o plano, o diário, a cena da mesa ou a gravação. Cada um lembra a sua operação: repetir o
- * pedido devolve o estado de agora, sem aplicar de novo.
+ * Comandos da partida (DND-131). Nenhum muda o plano, o diário ou a gravação, e só `playOnTable` muda a cena da mesa. Cada um lembra a sua
+ * operação: repetir o pedido devolve o estado de agora, sem aplicar de novo.
  */
 export const remember = (operation: string) => ({ $push: { operations: { $each: [operation], $slice: -L.operations } }, $inc: { revision: 1 } })
 
+type Edit = (play: PlayDoc, viewer: JournalViewer, session: ClientSession) => Promise<Partial<PlayDoc> | false>
+async function changeIn(viewer: JournalViewer, id: string, operation: string, fn: Edit, session: ClientSession) {
+    const play = await loadPlay(viewer.campaignId, id, session)
+    if (play.operations.includes(operation)) return { viewer, changed: false, closed: false }
+    const $set = await fn(play, viewer, session)
+    if (!$set) return { viewer, changed: false, closed: false }
+    await plays().updateOne({ _id: id, campaignId: viewer.campaignId }, { ...remember(operation), ...(Object.keys($set).length ? { $set } : {}) }, { session })
+    return { viewer, changed: true, closed: ($set.status ?? play.status) === "closed" }
+}
 /** Muda a partida numa transação; `fn` devolve `false` quando não havia o que mudar. */
-export async function change(master: Master, id: string, operation: string, audit: Record<string, unknown>, fn: (play: PlayDoc, viewer: JournalViewer, session: ClientSession) => Promise<Partial<PlayDoc> | false>) {
-    const { viewer, changed, closed } = await ownerTransaction(master.campaignId, master.userId, async (viewer, session) => {
-        const play = await loadPlay(viewer.campaignId, id, session)
-        if (play.operations.includes(operation)) return { viewer, changed: false, closed: false }
-        const $set = await fn(play, viewer, session)
-        if (!$set) return { viewer, changed: false, closed: false }
-        await plays().updateOne({ _id: id, campaignId: viewer.campaignId }, { ...remember(operation), ...(Object.keys($set).length ? { $set } : {}) }, { session })
-        return { viewer, changed: true, closed: ($set.status ?? play.status) === "closed" }
-    })
+export const change = async (master: Master, id: string, operation: string, audit: Record<string, unknown>, fn: Edit) =>
+    announceChange(master, id, audit, await ownerTransaction(master.campaignId, master.userId, (viewer, session) => changeIn(viewer, id, operation, fn, session)))
+async function announceChange(master: Master, id: string, audit: Record<string, unknown>, { viewer, changed, closed }: Awaited<ReturnType<typeof changeIn>>) {
     if (!changed) return
     await auditPlay(master.userId, id, audit)
     await notifyPlay(viewer.campaignId, viewer.ownerId)
@@ -170,8 +179,62 @@ async function requireTarget(play: PlayDoc, command: PlayCommand, session: Clien
 
 const AUDIT = { current: "cena-em-jogo", scene: "marcar-cena", clue: "marcar-pista", "note-add": "registrar", "note-edit": "editar-registro", "note-remove": "excluir-registro" } as const
 
-export const applyToPlay = (master: Master, id: string, operation: string, command: PlayCommand) =>
-    change(master, id, operation, { action: AUDIT[command.type], ...("kind" in command ? { kind: NOTE_KIND_LABELS[command.kind] } : {}) }, async (play, { campaignId }, session) => {
+const auditOf = (command: PlayCommand) => ({ action: AUDIT[command.type], ...("kind" in command ? { kind: NOTE_KIND_LABELS[command.kind] } : {}) })
+export const applyToPlay = (master: Master, id: string, operation: string, command: PlayCommand) => change(master, id, operation, auditOf(command), editOf(id, command))
+
+/** A cena da mesa ligada agora a esta cena do roteiro. O vínculo é o do plano; a cópia da partida só vale para o que saiu dele. */
+async function linkedScene(play: PlayDoc, sceneId: string, session?: ClientSession): Promise<string> {
+    const [{ scenes }, plan] = await Promise.all([usedScript(play, session), planDocOf(play.campaignId, session)])
+    const used = scenes.find((scene) => scene.id === sceneId)
+    if (!used) throw new DomainError(404, "Esta cena não está no roteiro desta partida.", "NOT_FOUND")
+    const link = (contentOf(plan).nodes.find((node) => node.id === sceneId) ?? used).sceneId
+    if (!link || !objectId.safeParse(link).success) throw new DomainError(409, "Esta cena não tem mapa ligado. Ligue um mapa ou conduza sem trocar o da mesa.", "SCENE_UNLINKED")
+    return link
+}
+const linkChanged = () => new DomainError(409, "O mapa ligado a esta cena mudou em outra janela. Confira o mapa de agora e tente de novo.", "SCENE_LINK_CHANGED")
+/**
+ * Põe a cena em jogo e leva o mapa dela para a mesa, na mesma transação: ou as duas coisas mudam, ou nenhuma (DND-159). O pedido diz qual
+ * cena da mesa a tela mostrava, e em que revisão: se o vínculo, a cena ou a mesa mudaram, nada muda. A tentativa conta desde aqui, para que
+ * uma recusa antes da transação também entre na medição.
+ */
+export async function playOnTable(master: Master, id: string, operation: string, command: Extract<PlayCommand, { type: "current" }>, activation: PlayActivation) {
+    const done = await activationMeter()(activateLinked(master, id, operation, command, activation), (value) => value === "repeated")
+    if (done !== "repeated") await announceChange(master, id, auditOf(command), done)
+}
+async function activateLinked(master: Master, id: string, operation: string, command: Extract<PlayCommand, { type: "current" }>, { scene, tableVersion, tableSelection, confirmed, publication }: PlayActivation) {
+    const { campaignId } = master
+    const play = await loadPlay(campaignId, id)
+    if (play.operations.includes(operation)) return "repeated"
+    if (play.status === "closed") throw playClosed()
+    if ((await linkedScene(play, command.sceneId!)) !== scene.id) throw linkChanged()
+    if (!(await Scenes.exists({ _id: scene.id, campaignId }))) throw new DomainError(409, "O mapa ligado a esta cena foi excluído. Ligue outro mapa ou conduza sem trocar o da mesa.", "SCENE_LINK_LOST")
+    let done: Awaited<ReturnType<typeof changeIn>> | undefined
+    await runSceneCommand({
+        campaignId,
+        actor: master.userId,
+        action: "activate",
+        target: scene.id,
+        revision: scene.revision,
+        expected: String(tableVersion),
+        selection: String(tableSelection),
+        operation,
+        confirmed,
+        publication,
+        measured: true,
+        within: async (_, session) => {
+            const viewer = await loadViewer(campaignId, master.userId, session)
+            // O vínculo pode ter mudado entre a leitura e a transação, ou enquanto ela corre: a escrita no plano faz uma das duas recomeçar.
+            await holdPlan(campaignId, session)
+            if ((await linkedScene(await loadPlay(campaignId, id, session), command.sceneId!, session)) !== scene.id) throw linkChanged()
+            done = await changeIn(viewer, id, operation, editOf(id, command), session)
+        },
+    })
+    return done ?? "repeated"
+}
+
+const editOf =
+    (id: string, command: PlayCommand): Edit =>
+    async (play, { campaignId }, session) => {
         const onNote = command.type === "note-add" || command.type === "note-edit" || command.type === "note-remove"
         // Depois de encerrada, o mestre ainda completa o que anotou; a condução, não.
         if (play.status === "closed" && !onNote) throw playClosed()
@@ -197,4 +260,4 @@ export const applyToPlay = (master: Master, id: string, operation: string, comma
         // Só o que a análise lê: os fatos, e as anotações que o mestre autorizou.
         const read = [note?.kind, "kind" in command ? command.kind : null].includes("fact") || play.closing?.notes.includes(command.id)
         return read ? reread(play) : {}
-    })
+    }

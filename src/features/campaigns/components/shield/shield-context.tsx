@@ -19,10 +19,14 @@ export interface Shield {
     writable: boolean
     /** Sem conexão com a mesa: o que muda a mesa espera ela voltar. */
     paused: boolean
+    /** Ainda há marcas e anotações a caminho do servidor. */
+    unsent: boolean
     view: ShieldState
     set: SetShield
     send: (command: PlayCommand) => void
     openScript: (sessionId: string) => void
+    /** A área Cenas da preparação. */
+    openScenes: () => void
 }
 const Context = createContext<Shield | null>(null)
 export const ShieldProvider = Context.Provider

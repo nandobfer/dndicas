@@ -10,7 +10,7 @@ import type { PlayCommand } from "../../play/types"
 import { missing } from "../access"
 import { loadMaster, requireWritable } from "../materials/access"
 import { analyzePlay, linkPlan, readClosing, registerPlay, saveClosing } from "./closing"
-import { adoptScript, applyToPlay, endPlay, linkRecording, startPlay, unlinkRecording } from "./commands"
+import { adoptScript, applyToPlay, endPlay, linkRecording, playOnTable, startPlay, unlinkRecording } from "./commands"
 import { readCurrentScript, readPlay, readPlays, readPlayState } from "./queries"
 
 /**
@@ -48,8 +48,13 @@ export const playsRoute = withRoute<{ id: string }>(async ({ req, params }) => {
         if (first === "manual" && !second && req.method === "POST") return reply(await readClosing(master, await registerPlay(master, manualPlaySchema.parse(await body()), operation)), 201)
         const id = uuid.parse(first)
         const route = [req.method, second, third && "*"].filter(Boolean).join(" ")
+        if (route === "POST current") {
+            const { activate, ...input } = currentSchema.parse(await body())
+            const current = { type: "current" as const, ...input, revision: revision() }
+            await (activate ? playOnTable(master, id, operation, current, activate) : applyToPlay(master, id, operation, current))
+            return reply(await readPlayState(master, id))
+        }
         const command = async (): Promise<PlayCommand | null> => {
-            if (route === "POST current") return { type: "current", ...currentSchema.parse(await body()), revision: revision() }
             if (route === "POST scenes *") return { type: "scene", sceneId: uuid.parse(third), ...sceneMarkSchema.parse(await body()), revision: revision() }
             if (route === "POST clues *") return { type: "clue", blockId: uuid.parse(third), ...clueSchema.parse(await body()), revision: revision() }
             if (route === "POST notes") return { type: "note-add", ...noteAddSchema.parse(await body()) }

@@ -7,7 +7,8 @@ São duas perguntas separadas, cada uma com o seu selo na tela: **de onde vem a 
 **quem é** (só neste encontro, grupo ou recorrente).
 
 **Nada aparece aos jogadores sozinho.** As fichas nascem em NPCs da campanha, visíveis só para o mestre, e os tokens entram no rascunho da
-cena. Quem vai para que cena, sozinho ou com IA, está em [elenco nas cenas](campaign-cast-distribution.md) (DND-157). Balancear o combate é do
+cena. **Exceção:** "Levar à cena" na que [está na mesa](campaign-scenes.md) põe os tokens em jogo na hora. A janela lista quem o grupo passará a
+ver, e quem um encontro reserva continua guardado. Quem vai para que cena, sozinho ou com IA, está em [elenco nas cenas](campaign-cast-distribution.md) (DND-157). Balancear o combate é do
 [encontro](campaign-encounters.md).
 
 ## Dados

@@ -132,7 +132,7 @@ export function PlaceEditorWindow({
                     <p className="rounded-xl border border-sky-400/30 bg-sky-500/10 p-3 text-sm">
                         {tab === "passages"
                             ? "Este lugar está na mesa: uma passagem salva vale na hora."
-                            : "Este lugar está na mesa: mudanças nos andares valem na próxima publicação."}
+                            : "Este lugar está na mesa: nome, ordem e altura dos andares valem ao salvar. Um andar novo só entra quando você o ativar em Cenas."}
                     </p>
                 )}
                 {tab === "floors" ? (

@@ -13,7 +13,8 @@ import { Barriers } from "@/features/campaigns/models/barriers"
 import { TableOps } from "@/features/campaigns/models/table-operations"
 import { GET } from "@/app/api/campaigns/[id]/battlemaps/[[...path]]/route"
 import { route as barriers } from "@/features/campaigns/server/barriers"
-import { sceneRoute } from "@/features/campaigns/server/scenes"
+import { runSceneCommand, sceneRoute } from "@/features/campaigns/server/scenes"
+import { offTable } from "./legacy-draft"
 import { initialGrid } from "@/features/campaigns/maps/schema"
 import { append } from "@/features/campaigns/battlemaps/geometry"
 import { emptyGraph } from "@/features/campaigns/barriers/schema"
@@ -39,7 +40,7 @@ vi.mock("@/lib/storage/s3", () => ({
     getFileObject: async (key: string) => ({ body: m.files.get(key) }),
     deleteFile: vi.fn(),
 }))
-vi.mock("@/features/campaigns/server/table-realtime", () => ({ notifyScenes: m.publish }))
+vi.mock("@/features/campaigns/server/table-realtime", () => ({ notifyScenes: m.publish, authorizedUsers: async () => [], floorUsers: async () => [] }))
 vi.mock("@/features/ai/server/battlemaps", () => ({
     loadBattlemap: async () => {
         const model = { enabled: true, provider: "openai", model: "vision", instructions: "sem grade" }
@@ -375,7 +376,7 @@ it("exige resolver a troca A → B antes de salvar C pelo editor de cenas", asyn
     expect((await discard(5)).status).toBe(409)
     expect(await Scenes.findById(sceneId).lean()).toMatchObject({ ...link(c), grid: c.grid, revision: 5 })
 })
-it("descarta mapa e grade junto com as barreiras sem desfazer a abertura ao vivo", async () => {
+it("descarta o mapa e as barreiras guardados na cena da mesa sem desfazer a abertura ao vivo", async () => {
     const d = await correctedMap(),
         grid = { ...initialGrid, size: 60, rotation: 1 }
     const link = { mapId: String(new mongoose.Types.ObjectId()), mapVersionId: String(new mongoose.Types.ObjectId()), grid }
@@ -389,14 +390,14 @@ it("descarta mapa e grade junto com as barreiras sem desfazer a abertura ao vivo
         { _id: id },
         { table: { version: 1, activeScene: { ...link, sceneId, name: "Entrada", sceneRevision: 1 } } },
     )
-    const applied = await update(d, "apply", { name: "Entrada", sceneId, revision: 1, stamp: "antes", replace: true })
+    const choice = { name: "Entrada", sceneId, revision: 1, stamp: "antes", replace: true }
+    // Quem abriu a janela com a cena guardada precisa saber que agora o grupo vê o resultado na hora.
+    const refused = await call(d.id + "/apply", choice, d.revision)
+    expect([refused.status, (await refused.json()).code]).toEqual([409, "SCENE_ON_TABLE"])
+    const applied = await offTable(id, () => update(d, "apply", choice))
     expect((await Scenes.findById(sceneId))?.mapId).toBe(d.mapId)
     await Barriers.updateOne(scope, { $set: { "live.doors.0.open": true, stamp: "aberta" } })
-    const params = Promise.resolve({ id, sceneId, path: ["commands"] })
-    const r = await barriers(request("POST", applied.sceneRevision!, { action: "discard", stamp: applied.stamp }, crypto.randomUUID()), {
-        params,
-    })
-    expect(r.status).toBe(200)
+    await runSceneCommand({ campaignId: id, actor: "owner", action: "discard-pending", target: sceneId, revision: applied.sceneRevision!, expected: "1", operation: crypto.randomUUID() })
     expect(await Scenes.findById(sceneId).lean()).toMatchObject(link)
     const after = await Barriers.findOne(scope).orFail()
     expect(after.draft).toBeUndefined()
@@ -811,6 +812,26 @@ it("cena existente usa as paredes do battlemap mesclando ajustes, recusa conflit
     const undo = await prep(sceneId, 2, { action: "undo", stamp: merged.draftStamp, operation: after.undo })
     expect(undo.status).toBe(200)
     expect((await Barriers.findOne(scope).orFail()).draft?.walls).toHaveLength(1)
+})
+it("na cena da mesa, usa as paredes do mapa em jogo e não leva junto o mapa e o nome guardados", async () => {
+    const [d, stored] = [await correctedMap(), await correctedMap()]
+    const link = (map: Draft) => ({ mapId: map.mapId!, mapVersionId: map.versionId!, grid: map.grid })
+    const scene = await Scenes.create({ campaignId: id, ...link(stored), name: "Ruínas", revision: 2 })
+    const sceneId = String(scene._id),
+        scope = { campaignId: id, sceneId },
+        kept = emptyGraph()
+    append(kept, { a: { x: 700, y: 700 }, b: { x: 800, y: 700 } })
+    await Barriers.create({ ...scope, stamp: "", live: emptyGraph(), base: emptyGraph(), draft: kept, draftStamp: "guardado" })
+    await CampaignModel.updateOne({ _id: id }, { table: { version: 1, activeScene: { ...link(d), sceneId, name: "Praça", sceneRevision: 1 } } })
+    // O mapa guardado não tem paredes salvas: a oferta e o comando olham só para o que está em jogo.
+    await Versions.updateMany({ campaignId: id, "data.versionId": stored.versionId }, { $unset: { "data.lastSaved": 1 } })
+    expect((await (await prep(sceneId, 1)).json()).data).toMatchObject({ battlemap: true })
+    expect((await prep(sceneId, 1, { action: "battlemap", stamp: "" })).status).toBe(200)
+    expect((await CampaignModel.findById(id).lean())!.table).toMatchObject({ version: 1, activeScene: { ...link(d), name: "Praça" } })
+    expect(await Scenes.findById(sceneId).lean()).toMatchObject({ ...link(stored), name: "Ruínas" })
+    const row = await Barriers.findOne(scope).orFail()
+    expect(row.live.walls).toHaveLength(d.current.graph.walls.length)
+    expect([row.draftStamp, row.draft!.walls.length]).toEqual(["guardado", 1])
 })
 it("recusa as paredes do battlemap quando cruzam uma parede da cena, sem gravar", async () => {
     const d = await correctedMap()
