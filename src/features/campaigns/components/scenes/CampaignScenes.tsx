@@ -44,7 +44,8 @@ export function CampaignScenes({
         [placeEditor, editPlace] = useState<{ id?: string }>()
     const placeOf = (id: string) => places.items.find((p) => p.floors.some((f) => f.sceneId === id)),
         published = list.data?.published ?? []
-    const activation = useActivateScene(campaign, { list, places })
+    // Um pedido do Escudo também se confere aqui, mas só lá se repete: ele muda a partida, e não só o mapa.
+    const activation = useActivateScene(campaign, { list, places, shows: (target) => !target.play })
     const [confirm, ask] = useState<{ cmd: Command; title: string; description: string; label: string }>(),
         [error, fail] = useState("")
     const writable = campaign.status === "active"

@@ -41,6 +41,8 @@ não serve**: o pedido pode terminar logo depois da leitura.
 Sem conseguir perguntar, a tela diz que não sabe, oferece **Conferir a mesa** e não deixa ativar nem conduzir até ter o desfecho. O pedido
 pendente, a caminho ou sem desfecho, é da campanha na aba, e não da tela que o mandou (`useActivationHeld`): voltar à lista do Escudo, abrir
 outra cena ou abrir Cenas não o esquece. Recarregar a página esquece.
+Qualquer uma das telas confere o pedido, mas um pedido do Escudo só se repete no Escudo: ele também põe a cena em jogo e tira a marca dela. Em
+Cenas, a recusa dele sai por aviso, sem **Tentar de novo**.
 
 ### Pelo Escudo
 

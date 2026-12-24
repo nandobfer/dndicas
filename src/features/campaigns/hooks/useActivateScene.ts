@@ -157,7 +157,7 @@ export function useActivateScene(
         pending.set({ lost: undefined })
         toast.dismiss(operation)
         if (applied) landed(sent)
-        else refused(target, `A mesa não respondeu: “${name}” não foi para lá, e nada mudou. Tente de novo.`)
+        else refused(target, `A mesa não respondeu: “${name}” não foi para lá, e nada mudou. Tente de novo${target.play ? " pelo Escudo" : ""}.`)
     }
     /** Pergunta de novo pelo pedido que ficou sem resposta. */
     function check() {

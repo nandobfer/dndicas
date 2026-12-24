@@ -17,6 +17,7 @@ import type { Campaign } from "@/features/campaigns/types"
 import { initialGrid } from "@/features/campaigns/maps/schema"
 import type { Library, Scene } from "@/features/campaigns/scenes/schema"
 import { CombatProvider } from "@/features/campaigns/components/combat/CombatProvider"
+import { CampaignScenes } from "@/features/campaigns/components/scenes/CampaignScenes"
 import { ShieldButton } from "@/features/campaigns/components/shield/ShieldButton"
 import { PreparationWindow } from "@/features/campaigns/components/table/PreparationWindow"
 import { DiceContext, type TableDice } from "@/features/campaigns/hooks/useCampaignDice"
@@ -33,7 +34,7 @@ vi.mock("@/features/campaigns/components/journal/editor/JournalMarkdownEditor", 
     JournalMarkdownEditor: ({ label, value, onChange }: { label: string; value: string; onChange: (text: string) => void }) => <textarea aria-label={label} value={value} onChange={(event) => onChange(event.target.value)} />,
 }))
 vi.mock("@/features/campaigns/hooks/useCampaignScenes", () => ({
-    useCampaignScenes: () => ({ list: { data: table.library, paused: table.paused, lost: false, refetch: async () => ({ data: table.library }) }, save: table.save, locked: table.paused || !table.library, busy: false }),
+    useCampaignScenes: () => ({ list: { data: table.library, paused: table.paused, lost: false, refetch: async () => ({ data: table.library }) }, save: table.save, locked: table.paused || !table.library, busy: false, requiredRevision: {}, isCurrent: () => true }),
 }))
 vi.mock("@/features/campaigns/hooks/useCampaignCombat", () => ({ useCampaignCombat: () => ({ snapshot: { encounter: "e1", status: "ended", round: 0, revision: 1, sequence: 1, actors: [] }, suspended: false, busy: false, send: table.save }) }))
 vi.mock("@/features/campaigns/components/preparation/CampaignPreparation", () => ({ CampaignPreparation: () => null }))
@@ -169,6 +170,17 @@ function Client() {
         cache.client = client
     }, [client])
     return null
+}
+/** A biblioteca de Cenas, aberta depois do Escudo. */
+function Shelf() {
+    const [open, set] = useState(false)
+    return open ? (
+        <section aria-label="Biblioteca">
+            <CampaignScenes campaign={campaign} paused={false} visible maps={vi.fn()} />
+        </section>
+    ) : (
+        <button onClick={() => set(true)}>Abrir biblioteca</button>
+    )
 }
 const mount = (rest?: ReactNode, paused = false) =>
     renderWithQueryClient(
@@ -539,6 +551,29 @@ describe("na mesa", () => {
         fireEvent.click(press(back))
         expect(await within(back).findByText("Em jogo")).toBeTruthy()
         expect(posts(current)).toHaveLength(1)
+    })
+
+    it("conferir em Cenas um pedido do Escudo não o repete de lá: a biblioteca só troca o mapa", async () => {
+        change({ scenes: { [P("Portão")]: { mark: "done", at, revision: 1 } } })
+        http.post.mockRejectedValueOnce(offline()).mockRejectedValueOnce(offline())
+        await openShield(<Shelf />)
+        const portao = await openScene("Portão")
+        fireEvent.click(within(portao).getByRole("button", { name: "Retomar cena" }))
+        await refusal(portao, /ainda não dá para saber/)
+        fireEvent.click(screen.getByRole("button", { name: "Abrir biblioteca" }))
+        const shelf = within(screen.getByRole("region", { name: "Biblioteca" }))
+        fireEvent.click(await shelf.findByRole("button", { name: "Conferir a mesa" }))
+        await waitFor(() => expect(table.toast.error).toHaveBeenLastCalledWith(expect.stringContaining("nada mudou. Tente de novo pelo Escudo.")))
+        expect(posts(settle)).toHaveLength(2)
+        expect(shelf.queryByRole("alert")).toBeNull()
+        expect(shelf.queryByRole("button", { name: "Tentar de novo" })).toBeNull()
+        // O que a biblioteca oferece é só o mapa: a partida e a marca da cena ficam como estavam.
+        fireEvent.click(shelf.getByRole("button", { name: "Ativar cena" }))
+        await waitFor(() => expect(posts("/campaigns/c1/scenes/cena1/activate")).toHaveLength(1))
+        expect(posts(current)).toHaveLength(1)
+        expect(play.state).toMatchObject({ current: { sceneId: null }, scenes: { [P("Portão")]: { mark: "done" } } })
+        // No Escudo, a ação continua à mão.
+        await waitFor(() => expect(within(portao).getByRole<HTMLButtonElement>("button", { name: "Retomar cena" }).disabled).toBe(false))
     })
 
     it("uma condução recusada antes também espera o desfecho para ser reaplicada", async () => {
