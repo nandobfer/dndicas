@@ -1,8 +1,7 @@
 import { CHAPTER_LIMITS as L } from "../../chapters/constants"
 import type { ChapterContext } from "../../models/chapters"
-import type { RefBook } from "../../structure/refs"
 import type { StructureFreedom } from "../../structure/constants"
-import { base, bookRows, decisions, factRows, fenced, IS, join, JSON_ONLY, known, line, QUEST_TEXTS, REFS, SEGMENTS, type Context } from "../structure/prompts"
+import { already, base, decisions, factRows, fenced, IS, join, JSON_ONLY, known, line, QUEST_TEXTS, REFS, SEGMENTS, type Context } from "../structure/prompts"
 
 /** Pedidos da preparação de capítulos (DND-129). Como na estruturação, tudo o que vem da campanha entra como dado delimitado. */
 
@@ -10,6 +9,7 @@ const TRUTH = `Quanto vale cada bloco:
 - <aconteceu> e <situacao_atual> são fatos da mesa: nunca os contradiga nem proponha de novo algo que já aconteceu. O que vem com "(os jogadores não sabem)" é segredo do mestre: não conte com o grupo saber nem o entregue sem querer.
 - <rascunho_do_mestre> são anotações dele sobre o agora, ainda não publicadas: leve em conta, mas não trate como acontecido.
 - <do_mestre> é o que o mestre escreveu ou travou neste capítulo: mantenha e construa em volta.
+- <fichas_da_campanha> é o que o mestre sabe de quem já existe. Os jogadores podem não saber.
 - <historia>, <capitulos_anteriores> e <capitulos_seguintes> são planos, que os jogadores ainda podem mudar.
 - <arcos_e_tempo> traz a data da história e o que NPCs, facções e tramas pretendem longe do grupo. É intenção secreta do mestre, não fato: use para dar pressa e coerência, sem afirmar que já aconteceu, sem mover relógios e sem entregar aos jogadores.
 Trabalhe só no capítulo pedido. Não escreva nada para os outros capítulos.`
@@ -28,6 +28,7 @@ export const chapterBlocks = (context: ChapterContext) =>
         fenced("arcos_e_tempo", context.arcs ?? ""),
         fenced("capitulos_anteriores", context.before),
         fenced("capitulos_seguintes", context.after),
+        fenced("fichas_da_campanha", context.sheets ?? ""),
         fenced("grupo", context.party),
     )
 const footer = (context: Context) => join(decisions(context.decisions), fenced("fatos", factRows(context.facts)))
@@ -59,8 +60,8 @@ ${WAYS}
 - cast: quem e o que este capítulo usa, até ${L.cast}: npc, faction, location, item, quest, clue (pista), secret (segredo) ou encounter (encontro possível). role: o papel no capítulo, em uma frase. facts: os fatos sobre ele. Inclua uma missão principal quando houver.
 - ${IS} Não traga de volta o que está em <fora>.`,
     )
-export const situationsPrompt = (context: ChapterContext, facts: Context, input: { book: RefBook; roles: ReadonlyMap<string, string>; loose: readonly { label: string; title: string }[]; out: readonly string[] }) =>
-    join(chapterBlocks(context), known([bookRows(input.book, input.roles), ...input.loose.map((row) => `— | ${row.label} | ${line(row.title)}`)].filter(Boolean).join("\n")), refused(input.out), footer(facts))
+export const situationsPrompt = (context: ChapterContext, facts: Context, input: { list: string; loose: readonly { label: string; title: string }[]; out: readonly string[]; done?: readonly string[] }) =>
+    join(chapterBlocks(context), known([input.list, ...input.loose.map((row) => `— | ${row.label} | ${line(row.title)}`)].filter(Boolean).join("\n")), refused(input.out), footer(facts), already(input.done ?? []))
 
 export const waysInstructions = (own: string, freedom: StructureFreedom) =>
     join(
@@ -71,8 +72,8 @@ ${REFS}
 ${JSON_ONLY} Formato: {"revelations":[{"code":"R1","ways":[{"text":"","cites":[],"invented":false,"via":null}]}]}
 - via: código de quem ou do que leva à descoberta, diferente dos que já estão nela; null se ninguém.`,
     )
-export const waysPrompt = (context: ChapterContext, facts: Context, input: { book: RefBook; roles: ReadonlyMap<string, string>; wanted: readonly string[] }) =>
-    join(chapterBlocks(context), fenced("lista", bookRows(input.book, input.roles)), fenced("pedidos", input.wanted.join("\n")), footer(facts))
+export const waysPrompt = (context: ChapterContext, facts: Context, input: { list: string; wanted: readonly string[] }) =>
+    join(chapterBlocks(context), fenced("lista", input.list), fenced("pedidos", input.wanted.join("\n")), footer(facts))
 
 /* ------------------------------------------------------------------ elenco */
 
@@ -94,8 +95,8 @@ ${JSON_ONLY} Formato: {"sheets":[{"code":"N1",${SHEET_FIELDS}}],"roles":[{"code"
 ${SHEET}
 - roles: até 2 trechos, sem repetir quem ele é.`,
     )
-export const chapterCastPrompt = (context: ChapterContext, facts: Context, input: { situations: string; book: RefBook; roles: ReadonlyMap<string, string>; sheets: readonly string[]; present: readonly string[] }) =>
-    join(chapterBlocks(context), fenced("situacoes", input.situations), fenced("lista", bookRows(input.book, input.roles)), fenced("fichas", input.sheets.join(", ")), fenced("papeis", input.present.join(", ")), footer(facts))
+export const chapterCastPrompt = (context: ChapterContext, facts: Context, input: { situations: string; list: string; sheets: readonly string[]; present: readonly string[] }) =>
+    join(chapterBlocks(context), fenced("situacoes", input.situations), fenced("lista", input.list), fenced("fichas", input.sheets.join(", ")), fenced("papeis", input.present.join(", ")), footer(facts))
 
 /* ------------------------------------------------------------------ marcos e consequências */
 
@@ -122,8 +123,8 @@ ${MILESTONE}
 - future: o que fica plantado para depois, em até 2 trechos.
 - impacts: outros capítulos que talvez precisem de revisão por causa deste, com o motivo em uma frase. Não reescreva esses capítulos.`,
     )
-export const routesPrompt = (context: ChapterContext, facts: Context, input: { situations: string; book: RefBook; roles: ReadonlyMap<string, string>; existing: string; out: readonly string[] }) =>
-    join(chapterBlocks(context), fenced("situacoes", input.situations), fenced("lista", bookRows(input.book, input.roles)), known(input.existing), refused(input.out), footer(facts))
+export const routesPrompt = (context: ChapterContext, facts: Context, input: { situations: string; list: string; existing: string; out: readonly string[]; done?: readonly string[] }) =>
+    join(chapterBlocks(context), fenced("situacoes", input.situations), fenced("lista", input.list), known(input.existing), refused(input.out), footer(facts), already(input.done ?? []))
 
 /* ------------------------------------------------------------------ sessões */
 
@@ -133,7 +134,7 @@ export interface UnitRow {
     title: string
     text: string
 }
-const unitRows = (rows: readonly UnitRow[]) => rows.map((row) => `${row.code} | ${row.label} | ${line(row.title)} | ${line(row.text).slice(0, 600)}`).join("\n")
+export const unitRows = (rows: readonly UnitRow[]) => rows.map((row) => `${row.code} | ${row.label} | ${line(row.title)} | ${line(row.text)}`).join("\n")
 export const minutesInstructions = (own: string, freedom: StructureFreedom) =>
     join(
         base(own, freedom),
@@ -165,5 +166,5 @@ const REDO = {
 } as const
 export type PartShape = keyof typeof REDO
 export const partRedoInstructions = (own: string, freedom: StructureFreedom, shape: PartShape) => join(intro(own, freedom), `Reescreva só o item pedido, seguindo a orientação do mestre e sem contradizer o resto do capítulo.\n${SEGMENTS}\n${REFS}\n${JSON_ONLY} Formato: ${REDO[shape][0]}\n${REDO[shape][1]}`)
-export const partRedoPrompt = (context: ChapterContext, facts: Context, input: { label: string; current: string; guidance: string; book: RefBook; roles: ReadonlyMap<string, string> }) =>
-    join(chapterBlocks(context), fenced("lista", bookRows(input.book, input.roles)), `Item: ${line(input.label)}`, fenced("texto_atual", input.current), fenced("orientacao", input.guidance || "Escreva outra versão."), footer(facts))
+export const partRedoPrompt = (context: ChapterContext, facts: Context, input: { label: string; current: string; guidance: string; list: string }) =>
+    join(chapterBlocks(context), fenced("lista", input.list), `Item: ${line(input.label)}`, fenced("texto_atual", input.current), fenced("orientacao", input.guidance || "Escreva outra versão."), footer(facts))

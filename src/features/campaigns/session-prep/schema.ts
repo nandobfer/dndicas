@@ -130,13 +130,15 @@ export const resourceSchema = z.strictObject({ kind: z.enum(["scene", "image"]),
 
 /* ------------------------------------------------------------------ respostas da IA */
 
-const { word, name, list, optional, codes, segment, segments } = aiShape
+/** Nenhuma lista é cortada aqui (DND-161): o que passar do que um bloco aceita continua em outro. */
+const { word, name, every, segment, segments } = aiShape
 const same = z.string().nullish().transform((value) => value ?? null)
 const minutes = z.coerce.number().transform((value) => Math.min(360, Math.max(5, Math.round(value))))
 const amount = z.coerce.number().int().min(1).max(L.count).nullish().catch(null).transform((value) => value ?? 1)
 
-export const sceneOutlineOutput = z.object({
-    scenes: list(
+/** A continuação pode não trazer cena nenhuma; a primeira resposta, não. */
+export const sceneOutlineMoreOutput = z.object({
+    scenes: every(
         z.object({
             is: same,
             title: name(),
@@ -144,28 +146,28 @@ export const sceneOutlineOutput = z.object({
             required: z.boolean().nullish().transform((value) => value ?? true),
             minutes,
             summary: segments,
-            involved: codes(S.involved),
-            covers: codes(12),
+            involved: every(z.string()),
+            covers: every(z.string()),
         }),
-        L.scenes,
-    ).refine((rows) => rows.length > 0),
-    clues: optional(z.object({ code: same, title: name(), truth: segment, important: z.boolean().nullish().transform(Boolean), scenes: codes(6) }), 10),
+    ),
+    clues: every(z.object({ code: same, title: name(), truth: segment, important: z.boolean().nullish().transform(Boolean), scenes: every(z.string()) })),
 })
+export const sceneOutlineOutput = sceneOutlineMoreOutput.refine((value) => value.scenes.length > 0)
 export type SceneOutline = z.infer<typeof sceneOutlineOutput>["scenes"][number]
 export type ClueOutline = z.infer<typeof sceneOutlineOutput>["clues"][number]
 
 const one = segment.nullish().transform((value) => value ?? null)
 const npcShape = { is: same, name: name(), objective: one, knows: one, hides: one, attitude: one, play: one }
 const wayRow = segment.extend({ via: same })
-const clueShape = { is: same, name: name(), important: z.boolean().nullish().transform(Boolean), truth: one, reveals: one, ways: optional(wayRow, L.ways) }
+const clueShape = { is: same, name: name(), important: z.boolean().nullish().transform(Boolean), truth: one, reveals: one, ways: every(wayRow) }
 const encounterShape = {
     is: same,
     name: name(),
     type: z.enum(ENCOUNTER_TYPES).catch("social"),
-    participants: optional(z.object({ who: name(), count: amount, role: word(300) }), L.participants),
+    participants: every(z.object({ who: name(), count: amount, role: word(L.row) })),
     objective: one,
     terrain: one,
-    checks: optional(segment, L.checks),
+    checks: every(segment),
     strategies: one,
     escape: one,
     surrender: one,
@@ -173,7 +175,7 @@ const encounterShape = {
 }
 const coinAmount = z.coerce.number().int().min(0).max(REWARD_LIMITS.coins).nullish().catch(null).transform((value) => value ?? 0)
 const coins = z.object({ pp: coinAmount, gp: coinAmount, ep: coinAmount, sp: coinAmount, cp: coinAmount }).nullish().catch(null).transform((value) => value ?? null)
-const rewardShape = { is: same, name: name(), text: segments, items: optional(z.object({ who: name(), count: amount, type: z.enum(REWARD_TYPES).nullish().catch(null).transform((value) => value ?? "treasure") }), L.items), coins }
+const rewardShape = { is: same, name: name(), text: segments, items: every(z.object({ who: name(), count: amount, type: z.enum(REWARD_TYPES).nullish().catch(null).transform((value) => value ?? "treasure") })), coins }
 const textShape = { title: word(L.title).nullish().transform((value) => value ?? ""), text: segments }
 const npc = z.object(npcShape)
 const clue = z.object(clueShape)
@@ -189,24 +191,24 @@ export type AiProse = z.infer<typeof prose>
 export const sceneOutput = z.object({
     aloud: segments,
     development: segments,
-    npcs: optional(npc, 8),
-    clues: optional(clue, 6),
-    encounters: optional(encounter, 3),
-    rewards: optional(reward, 4),
+    npcs: every(npc),
+    clues: every(clue),
+    encounters: every(encounter),
+    rewards: every(reward),
     pace: segments,
-    alternatives: optional(prose, 3),
+    alternatives: every(prose),
     notes: segments,
 })
 export type SceneOutput = z.infer<typeof sceneOutput>
-export const clueWaysOutput = z.object({ clues: list(z.object({ code: z.string(), ways: optional(wayRow.extend({ scene: same }), L.ways) }), 12) })
+export const clueWaysOutput = z.object({ clues: z.array(z.object({ code: z.string(), ways: every(wayRow.extend({ scene: same })) })) })
 export const recapOutput = z.object({ recap: segments })
 export const frameOutput = z.object({
     resume: segments,
     opening: segments,
     notes: segments,
-    spotlights: optional(z.object({ character: z.string(), scene: same, text: segments }), 6),
-    endings: optional(prose, 4),
-    hooks: optional(prose, 4),
+    spotlights: every(z.object({ character: z.string(), scene: same, text: segments })),
+    endings: every(prose),
+    hooks: every(prose),
 })
 /** Refazer um trecho: a forma de cada tipo. */
 export const rewriteOutput = { text: prose, npc, clue, encounter, reward }

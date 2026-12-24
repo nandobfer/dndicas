@@ -56,13 +56,13 @@ export const CHAPTER_LIMITS = {
     /** Trechos de material por capítulo, e páginas em cada um. */
     scopes: 6,
     pages: 60,
-    /** Situações, elenco e marcos que uma preparação propõe. */
+    /** Situações, elenco e marcos por pedido: chegando ao máximo, outro pedido traz os que faltam. */
     situations: 10,
     revelations: 8,
     cast: 30,
     milestones: 8,
     /** Fichas novas numa aplicação. */
-    sheets: 30,
+    sheets: 120,
     /** Formas independentes de chegar a uma descoberta importante. */
     routes: 2,
     sessions: 12,

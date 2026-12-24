@@ -37,6 +37,8 @@ export interface Reading {
     budget: Budget
     /** Pedidos ao mesmo tempo. */
     width: number
+    /** O que nunca é resumido junto: o que o grupo sabe e o que só o mestre sabe. */
+    apart?: (row: FactRow) => string
     /** Resumos já pagos nesta rodada, do maior para o menor. Cada linha traz os códigos do que resume. */
     digest?: readonly (() => Promise<FactRow[]>)[]
 }
@@ -96,8 +98,6 @@ export interface Wanted {
     codes?: ReadonlySet<string>
     names?: readonly string[]
     also?: (fact: Fact) => boolean
-    /** O que nunca é resumido junto. */
-    apart?: (row: FactRow) => string
 }
 /** O que interessa a um pedido menor: os do mestre e os citados; e os que falam destes nomes. Nada é cortado aqui. */
 export function pertinent(facts: readonly Fact[], { codes = new Set(), names = [], also = () => false }: Wanted): { own: Fact[]; rest: Fact[] } {
@@ -114,7 +114,7 @@ export async function gather(reading: Reading, ask: AskCondensed, wanted: Wanted
         const kept = new Set([...own, ...rest])
         return { ...reading.context, facts: reading.facts.filter((fact) => kept.has(fact)) }
     }
-    const short = (rows: readonly FactRow[], space: number) => condense({ rows, room: space, budget: reading.budget, width: reading.width, ask, apart: wanted.apart })
+    const short = (rows: readonly FactRow[], space: number) => condense({ rows, room: space, budget: reading.budget, width: reading.width, ask, apart: reading.apart })
     const first = sizeOf(own) <= room * 0.8 ? own : await short(own, room * (rest.length ? 0.7 : 1))
     if (!rest.length) return { ...reading.context, facts: first }
     const left = room - sizeOf(first)
@@ -134,17 +134,18 @@ export async function overview(reading: Reading, ask: AskCondensed, room: number
         if (sizeOf(rows) <= room) break
         rows = await level()
     }
-    return { ...reading.context, facts: await condense({ rows, room, budget: reading.budget, width: reading.width, ask }) }
+    return { ...reading.context, facts: await condense({ rows, room, budget: reading.budget, width: reading.width, ask, apart: reading.apart }) }
 }
 
-/** Texto já escrito nesta rodada (a história, os capítulos) no espaço de outro pedido. */
-export async function shorten(reading: Pick<Reading, "budget" | "width">, ask: AskCondensed, text: string, room: number, apart?: (line: string) => string): Promise<string> {
+/** Texto já escrito (a história, os capítulos, o diário) no espaço de outro pedido. As linhas com `mark` são resumidas à parte e continuam com ela. */
+export async function shorten(reading: Pick<Reading, "budget" | "width">, ask: AskCondensed, text: string, room: number, mark = ""): Promise<string> {
     if (text.length <= room) return text
     const lines = text.split("\n").filter((row) => row.trim())
     const rows = lines.flatMap((row) => slices(row, L.segment).map((piece) => ({ text: piece.text.trim(), from: row })))
     const from = new Map(rows.map((row, i) => [`P${i + 1}`, row.from]))
-    const short = await condense({ rows: rows.map((row, i) => ({ code: `P${i + 1}`, kind: "texto", name: "", text: row.text, label: "" })), room, budget: reading.budget, width: reading.width, ask, apart: apart && ((row) => apart(from.get(codesOf(row)[0]!)!)) })
-    return short.map((row) => row.text).join("\n")
+    const marked = (row: FactRow) => Boolean(mark) && from.get(codesOf(row)[0]!)!.includes(mark)
+    const short = await condense({ rows: rows.map((row, i) => ({ code: `P${i + 1}`, kind: "texto", name: "", text: row.text, label: "" })), room, budget: reading.budget, width: reading.width, ask, apart: (row) => String(marked(row)) })
+    return short.map((row) => (marked(row) && !row.text.includes(mark) ? `${row.text}${mark}` : row.text)).join("\n")
 }
 
 /** A lista de nomes de um pedido. Se não couber, perde primeiro os papéis e depois quem não tem a ver com o pedido; os códigos não mudam. */

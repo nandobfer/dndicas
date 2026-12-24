@@ -17,36 +17,36 @@ import { isMine } from "../../session-prep/scenes"
 import { refsOf, textsOf, type PrepBlock } from "../../session-prep/types"
 import { loadRecords } from "../analysis/records"
 import { arcsContext } from "../arcs/context"
-import { CHAPTER_RECORDS, clean, cut, fitRows, nodeLine, rows, stateText } from "../chapters/context"
+import { CHAPTER_RECORDS, clean, nodeLine, roleText, rows, sheetRows, stateText } from "../chapters/context"
 import { freezeSources } from "../chapters/scope"
 import { readFacts, livedEntries } from "../plan/facts"
 import { contentOf } from "../plan/plan"
 import { StageError } from "../structure/job"
-import { excerptOf } from "../world/records"
 import { loadPrepBlocks, scenesOf } from "./blocks"
 
 /**
  * O que a IA sabe da campanha ao preparar uma sessão (DND-130). O que o grupo todo lê fica separado do que só o mestre ou
- * alguns jogadores sabem: a recapitulação é escrita sem nunca receber o segundo. É montado uma vez por rodada.
+ * alguns jogadores sabem: a recapitulação é escrita sem nunca receber o segundo. É montado uma vez por rodada e fica
+ * inteiro (DND-161): o que não couber num pedido é resumido na hora dele, nunca cortado.
  */
-const SIZE = { told: 12_000, secret: 8000, plan: 12_000, master: 14_000, story: 8000, chapter: 10_000, character: 1800 }
-const RECORDS = 60
 
 const briefText = (block: PlanBlock) => clean([block.text, ...block.ways.map((way) => way.text)].join(" "))
 const milestoneText = ({ summary, milestone }: PlanNode) => clean([summary, ...[milestone?.conditions, milestone?.choices, milestone?.consequences].flatMap((list) => (list ?? []).map((row) => row.text))].join(" "))
-export const blockLine = ({ content }: Pick<PrepBlock, "content">, max = 900) => `${PREP_BLOCK_LABELS[content.kind]}${content.title ? ` — ${content.title}` : ""}: ${cut(clean(textsOf(content).join(" ")), max)}`
+export const blockLine = ({ content }: Pick<PrepBlock, "content">) => `${PREP_BLOCK_LABELS[content.kind]}${content.title ? ` — ${content.title}` : ""}: ${clean(textsOf(content).join(" "))}`
 
 /** Onde a sessão para e o que ela deixa em aberto: é disso que a seguinte parte. */
 const OUTCOME: ReadonlySet<PrepBlock["content"]["kind"]> = new Set(["ending", "hook"])
 
-/** O roteiro em texto, na ordem em que se lê. O desfecho tem lugar garantido: se não couber tudo, o que falta é detalhe de cena. */
-export function scriptText(scenes: readonly PlanNode[], blocks: readonly PrepBlock[], max: number): string {
+/** O roteiro em texto, na ordem em que se lê, com o desfecho no fim. */
+function scriptText(scenes: readonly PlanNode[], blocks: readonly PrepBlock[]): string {
     const alive = blocks.filter((block) => !block.removed)
-    const lines = (list: readonly PrepBlock[]) => list.map((block) => `- ${blockLine(block, 300)}`)
+    const lines = (list: readonly PrepBlock[]) => list.map((block) => `- ${blockLine(block)}`)
     const own = alive.filter((block) => !block.sceneId)
-    const outcome = fitRows(lines(own.filter((block) => OUTCOME.has(block.content.kind))), max)
-    const rest = [...scenes.flatMap((scene) => [nodeLine(scene, 400), ...lines(alive.filter((block) => block.sceneId === scene.id))]), ...lines(own.filter((block) => !OUTCOME.has(block.content.kind)))]
-    return rows([fitRows(rest, Math.max(0, max - outcome.length - 1)), outcome])
+    return rows([
+        ...scenes.flatMap((scene) => [nodeLine(scene), ...lines(alive.filter((block) => block.sceneId === scene.id))]),
+        ...lines(own.filter((block) => !OUTCOME.has(block.content.kind))),
+        ...lines(own.filter((block) => OUTCOME.has(block.content.kind))),
+    ])
 }
 
 async function peopleOf(campaignId: string, records: readonly WikiRecord[]) {
@@ -62,7 +62,7 @@ async function peopleOf(campaignId: string, records: readonly WikiRecord[]) {
             name: sheet?.name || "Personagem",
             line: `${sheet?.name || "Personagem"}: ${sheet?.class || "classe não informada"}, nível ${sheet?.level ?? 1}`,
             entryId: records.find((record) => record.subject?.kind === "character" && record.subject.id === id)?.entry?.id ?? null,
-            text: cut(rows(traits.map(([label, value]) => value?.trim() && `${label}: ${clean(value)}`)), SIZE.character),
+            text: rows(traits.map(([label, value]) => value?.trim() && `${label}: ${clean(value)}`)),
         }
     })
 }
@@ -86,10 +86,10 @@ export async function buildContext(doc: SessionPrepDoc, settings: CampaignStruct
     const scriptOf = async (node: PlanNode | undefined) => {
         if (!node) return ""
         const own = scenesOf(content, node.id)
-        return scriptText(own, await loadPrepBlocks(campaignId, node.id, own.map((scene) => scene.id)), SIZE.plan / 2)
+        return scriptText(own, await loadPrepBlocks(campaignId, node.id, own.map((scene) => scene.id)))
     }
     const [facts, blocks, previousScript, leadScript, people] = await Promise.all([
-        readFacts(campaignId, content),
+        readFacts(campaignId, content, true),
         loadPrepBlocks(campaignId, sessionId, scenes.map((scene) => scene.id)),
         scriptOf(previous),
         scriptOf(lead),
@@ -105,9 +105,9 @@ export async function buildContext(doc: SessionPrepDoc, settings: CampaignStruct
     const planned = new Set([...(session.session?.covers ?? []).map((cover) => cover.id), ...tree.childrenOf(sessionId).flatMap((node) => (node.kind === "milestone" ? [node.id] : []))])
     const covers = [...planned].flatMap((id): PrepContext["covers"] => {
         const block = brief.get(id)
-        if (block) return [{ id, label: PLAN_SECTION_LABELS[block.section], title: block.title || PLAN_SECTION_LABELS[block.section], text: cut(briefText(block), 1500) }]
+        if (block) return [{ id, label: PLAN_SECTION_LABELS[block.section], title: block.title || PLAN_SECTION_LABELS[block.section], text: briefText(block) }]
         const node = tree.byId.get(id)
-        return node ? [{ id, label: PLAN_KIND_LABELS[node.kind], title: node.title, text: cut(milestoneText(node), 1500) }] : []
+        return node ? [{ id, label: PLAN_KIND_LABELS[node.kind], title: node.title, text: milestoneText(node) }] : []
     })
     const covered = new Set(covers.map((row) => row.id))
     const elsewhere = chapter.brief.filter((block) => !covered.has(block.id))
@@ -123,34 +123,35 @@ export async function buildContext(doc: SessionPrepDoc, settings: CampaignStruct
     const around = new Set([...chapter.involved, ...briefEntries(chapter.brief)])
     const text = [session.title, session.summary, doc.config.guidance, ...covers.flatMap((row) => [row.title, row.text]), ...scenes.flatMap((scene) => [scene.title, scene.summary])].map(clean).join("\n")
     const cited = (ids: ReadonlySet<string>) => usable.filter((record) => record.entry && ids.has(record.entry.id))
-    const chosen = [...new Set([...cited(near), ...relevantRecords(usable, [], text, RECORDS), ...cited(around)])].slice(0, RECORDS)
+    const chosen = [...new Set([...cited(near), ...relevantRecords(usable, [], text, Infinity), ...cited(around)])]
     // A lista de registros não traz encontros: os do capítulo são buscados à parte.
-    const encounters = await JournalEntries.find({ campaignId, deletedAt: null, kind: "encounter", _id: { $in: [...near, ...around] } }).select({ "draft.title": 1, "draft.body": 1 }).limit(20).lean<Pick<JournalEntryDoc, "_id" | "draft">[]>()
+    const encounters = await JournalEntries.find({ campaignId, deletedAt: null, kind: "encounter", _id: { $in: [...near, ...around] } }).select({ "draft.title": 1, "draft.body": 1 }).lean<Pick<JournalEntryDoc, "_id" | "draft">[]>()
 
     const story = content.story && rows([...STORY_PARTS.map((part) => content.story![part] && `${STORY_PART_LABELS[part]}: ${clean(content.story![part])}`)])
     const spotlight = new Map(spotlightOf(people, facts.filter((fact) => !fact.masterOnly)).map((row) => [row.id, row]))
     const context = {
         session: { title: session.title, summary: clean(session.summary), chapter: chapter.title, chapterSummary: clean(chapter.summary), levels: chapter.levels ? `do ${chapter.levels.from} ao ${chapter.levels.to}` : "" },
         covers,
-        chapterBrief: fitRows(elsewhere.map((block) => `${PLAN_SECTION_LABELS[block.section]}${block.title ? ` — ${block.title}` : ""}: ${cut(briefText(block), 500)}`), SIZE.chapter),
-        told: fitRows(facts.filter(isTold).map(factLine), SIZE.told, true),
-        secret: fitRows(facts.filter((fact) => !isTold(fact)).map(factLine), SIZE.secret, true),
+        chapterBrief: rows(elsewhere.map((block) => `${PLAN_SECTION_LABELS[block.section]}${block.title ? ` — ${block.title}` : ""}: ${briefText(block)}`)),
+        told: rows(facts.filter(isTold).map(factLine)),
+        secret: rows(facts.filter((fact) => !isTold(fact)).map(factLine)),
         now: stateText(state?.publication),
         draft: state?.dirty ? stateText(state.draft) : "",
-        master: fitRows([...alive.filter((block) => block.edited || block.locked).map((block) => blockLine(block)), ...manual.map((node) => nodeLine(node))], SIZE.master),
-        story: cut(story ?? "", SIZE.story),
+        master: rows([...alive.filter((block) => block.edited || block.locked).map(blockLine), ...manual.map(nodeLine)]),
+        story: story ?? "",
         arcs,
         before: rows([
-            fitRows(sessions.slice(0, Math.max(0, at - 1)).map((node) => nodeLine(node, 300)), SIZE.plan / 2, true),
-            lead && rows([`Preparada agora, antes desta e com outras no meio: ${nodeLine(lead, 1200)}`, leadScript]),
-            previous && rows([`Sessão anterior: ${nodeLine(previous, 1200)}`, previousScript]),
+            ...sessions.slice(0, Math.max(0, at - 1)).map(nodeLine),
+            lead && rows([`Preparada agora, antes desta e com outras no meio: ${nodeLine(lead)}`, leadScript]),
+            previous && rows([`Sessão anterior: ${nodeLine(previous)}`, previousScript]),
         ]),
-        after: fitRows(sessions.slice(at + 1).map((node) => nodeLine(node, 400)), SIZE.plan / 2),
+        after: rows(sessions.slice(at + 1).map(nodeLine)),
         party: people.map((person) => person.line).join("\n"),
+        sheets: sheetRows([...chosen.map((record) => ({ title: record.title, body: record.entry?.body ?? "" })), ...encounters.map((row) => ({ title: row.draft.title, body: row.draft.body ?? "" }))]),
         characters: people.map(({ id, name, text }) => ({ id, name, text, seen: spotlight.get(id)!.seen, low: spotlight.get(id)!.low })),
         records: [
-            ...chosen.map((record) => ({ id: record.id, kind: record.kind as string, title: record.title, role: record.entry ? excerptOf(record.entry.body, 300) : "", entryId: record.entry?.id ?? null })),
-            ...encounters.map((row) => ({ id: `entry:${String(row._id)}`, kind: "encounter", title: row.draft.title, role: excerptOf(row.draft.body, 300), entryId: String(row._id) })),
+            ...chosen.map((record) => ({ id: record.id, kind: record.kind as string, title: record.title, role: roleText(record.entry?.body), entryId: record.entry?.id ?? null })),
+            ...encounters.map((row) => ({ id: `entry:${String(row._id)}`, kind: "encounter", title: row.draft.title, role: roleText(row.draft.body), entryId: String(row._id) })),
         ],
         scenes: scenes.map((node) => {
             const { id, title, summary } = node

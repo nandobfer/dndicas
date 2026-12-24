@@ -60,7 +60,7 @@ export async function saveRound(job: ChapterJob, generated: Generated) {
         const kept = refitOptions([...current, ...mine], job.doc.chosen, units, config).options
         await commit(
             job,
-            { state: "ready", attempts: 0, gaps: generated.gaps, trimmed: generated.trimmed, told: generated.told, finishedAt: Date.now(), ...withSuggestions(kept, job.doc.chosen, suggested, units, config) },
+            { state: "ready", attempts: 0, gaps: generated.gaps, trimmed: 0, told: generated.told, finishedAt: Date.now(), ...withSuggestions(kept, job.doc.chosen, suggested, units, config) },
             { unset: ["failure", "redo"], bump: true, session },
         )
         await storeParts(campaignId, chapterId, parts, session)

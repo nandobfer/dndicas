@@ -62,6 +62,12 @@ export async function divide<T, R>(items: readonly T[], ask: (items: readonly T[
     }
 }
 
+/** Só faz quando alguém precisar, e uma vez só. */
+export const once = <T,>(make: () => Promise<T>) => {
+    let made: Promise<T> | undefined
+    return () => (made ??= make())
+}
+
 /** Vezes que uma lista cheia é continuada. */
 const TURNS = 3
 interface Named {

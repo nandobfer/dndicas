@@ -17,7 +17,7 @@ import { readBlock } from "./paid"
 import { commit, StageError, TooLong, type Job } from "./job"
 import { bookRows, castInstructions, castInstructionsBefore, castPrompt, coverInstructions, coverPrompt, foundationInstructions, foundationPrompt, milestonesInstructions, milestonesPrompt, outlineInstructions, outlinePrompt, redoInstructions, redoPrompt, redoSheetInstructionsBefore, storyInstructions, type RedoShape } from "./prompts"
 import { condenser, confirmed, draftOf, factsOf, fromRecord, gather, lanes, listFor, listRoom, masterFacts, mentionedIn, newId, overview, plain, REFERABLE, resolver, settleCast, SHEET_REFS, sheetContent, sheetPages, shorten, stands, target, writer, writeStage, type Cited, type Claim, type Fact, type Member, type Reading, type Resolve, type RunStage, type Writer } from "./reading"
-import { complete, condense, divide, fits, partition, sizeOf } from "./split"
+import { complete, condense, divide, fits, once, partition, sizeOf } from "./split"
 import { found, survey, unify, type Found } from "./survey"
 
 export { factsOf, fitFacts, newId, settleCast } from "./reading"
@@ -140,10 +140,6 @@ function milestoneContent(write: Writer, row: AiMilestone, order: number, parent
 const entityId = (name: string) => sha256(entityKey(name)).slice(0, 24)
 const upper = (codes: readonly string[]) => codes.map((code) => code.trim().toUpperCase())
 const bare = (code: string) => code.replace(/^\[\[|(?:\|.*)?\]\]$/g, "").trim()
-const once = <T,>(make: () => Promise<T>) => {
-    let made: Promise<T> | undefined
-    return () => (made ??= make())
-}
 
 /** Registros da campanha que os fatos citam pelo nome. Num texto grande, a procura rápida basta: a lista só orienta. */
 function citedRecords(records: WikiRecord[], facts: readonly Fact[]): WikiRecord[] {

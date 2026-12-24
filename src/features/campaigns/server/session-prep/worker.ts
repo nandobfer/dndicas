@@ -3,11 +3,13 @@ import mongoose from "mongoose"
 import { defaults } from "@/features/ai/campaign-structurer"
 import { loadCampaignStructurer } from "@/features/ai/server/campaign-structurer"
 import { logger } from "@/lib/logger"
-import { sessionPreps, type SessionPrepDoc } from "../../models/session-prep"
+import { sessionPreps, type PrepContext, type SessionPrepDoc } from "../../models/session-prep"
 import { requestAssembly } from "../atlas/assembly/request"
+import { freeze, thaw } from "../chapters/frozen"
 import { requestDistribution } from "../cast/distribution/request"
 import { instance } from "../materials/uploads"
 import { notifyPlan } from "../plan/realtime"
+import { settleBudget } from "../structure/capacity"
 import { backoff, failureOf, free, LEASE, leased, LostLease } from "../structure/job"
 import { buildContext } from "./context"
 import { commit, type PrepJob } from "./job"
@@ -88,10 +90,13 @@ async function held(job: PrepJob): Promise<boolean> {
 
 async function run(job: PrepJob) {
     if (await held(job)) return
+    const budget = await settleBudget(job.doc.budget, job.settings)
+    if (budget !== job.doc.budget) await commit(job, { budget })
+    job.doc.budget = budget
     if (!job.doc.context) {
-        const context = await buildContext(job.doc, job.settings)
+        const context = (await thaw<PrepContext>(job.doc)) ?? (await buildContext(job.doc, job.settings))
         job.doc.context = context
-        await commit(job, { context })
+        if (!(await freeze(job.doc, context))) await commit(job, { context })
     }
     const { rewrite: wanted, campaignId, ownerId } = job.doc
     if (wanted) return saveRewrite(job, await rewrite(job, wanted))

@@ -28,7 +28,7 @@ async function openPlan({ doc: { campaignId, _id, ownerId } }: PrepJob, session:
     return { plan, content }
 }
 
-export async function saveRound(job: PrepJob, { scenes, drafts, gaps, trimmed }: Generated) {
+export async function saveRound(job: PrepJob, { scenes, drafts, gaps }: Generated) {
     const { campaignId, _id: sessionId, ownerId, context } = job.doc
     await mongoose.connection.transaction(async (session) => {
         const { plan, content } = await openPlan(job, session)
@@ -48,7 +48,7 @@ export async function saveRound(job: PrepJob, { scenes, drafts, gaps, trimmed }:
         await storePlan(viewer, plan, next.plan, { operation: `session:${randomUUID()}`, lastVersion, originalVersion: plan.originalVersion }, session)
         const placed = drafts.filter((draft) => !draft.sceneId || next.scenes.has(draft.sceneId))
         await storePrepBlocks(campaignId, script.blocks, mergeBlocks(script.blocks.filter((block) => !block.sceneId || next.scenes.has(block.sceneId)), placed, randomUUID, sessionId), session)
-        await commit(job, { state: "ready", attempts: 0, gaps, trimmed, wrote: next.wrote, finishedAt: Date.now() }, { unset: ["failure", "rewrite"], bump: true, session })
+        await commit(job, { state: "ready", attempts: 0, gaps, trimmed: 0, wrote: next.wrote, finishedAt: Date.now() }, { unset: ["failure", "rewrite"], bump: true, session })
     })
 }
 

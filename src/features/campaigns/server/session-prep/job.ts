@@ -45,6 +45,7 @@ export const asks =
                 ownerId: job.doc.ownerId,
                 settings: job.settings,
                 signal: job.signal,
+                budget: job.doc.budget,
                 origin: "campaign-sessions",
                 round: `${job.doc._id}:${job.doc.round}`,
                 fresh: FRESH,

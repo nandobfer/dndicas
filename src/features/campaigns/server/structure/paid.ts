@@ -32,9 +32,9 @@ export interface PaidBlock {
     owed: "all" | "more" | null
 }
 /** O que já foi pago de cada bloco, sem pagar mais nada. */
-export async function paidBlocks(campaignId: string, blocks: readonly Block[], own: string): Promise<PaidBlock[]> {
+export async function paidBlocks(campaignId: string, blocks: readonly Block[], own: string, stage: "read" | "scope" = "read"): Promise<PaidBlock[]> {
     const instructions = readInstructions(own)
-    const ids = blocks.map((block) => stageId(campaignId, "read", { instructions, prompt: readPrompt(block) }))
+    const ids = blocks.map((block) => stageId(campaignId, stage, { instructions, prompt: readPrompt(block) }))
     const kept = new Map((await structureStages().find({ _id: { $in: ids } }).toArray()).map((row) => [row._id, row]))
     const load = async (id: string): Promise<StageDoc | null> => kept.get(id) ?? (await structureStages().findOne({ _id: id }))
     return Promise.all(
@@ -44,7 +44,7 @@ export async function paidBlocks(campaignId: string, blocks: readonly Block[], o
             if (!first) return { facts: [], owed: "all" }
             try {
                 const facts = await readBlock(block, own, async (request) => {
-                    const row = await load(stageId(campaignId, "read", request))
+                    const row = await load(stageId(campaignId, stage, request))
                     if (row?.refused && request.divisible) throw new TooLong()
                     const output = readOutput.safeParse(row?.output)
                     if (!output.success) throw new Unpaid()

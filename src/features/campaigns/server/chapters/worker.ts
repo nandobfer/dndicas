@@ -5,8 +5,10 @@ import { loadCampaignStructurer } from "@/features/ai/server/campaign-structurer
 import { logger } from "@/lib/logger"
 import { chapterPreps, type ChapterPrepDoc } from "../../models/chapters"
 import { instance } from "../materials/uploads"
+import { settleBudget } from "../structure/capacity"
 import { backoff, failureOf, free, LEASE, leased, LostLease } from "../structure/job"
 import { buildContext } from "./context"
+import { freeze, thaw } from "./frozen"
 import { commit, type ChapterJob } from "./job"
 import { notifyChapters } from "./realtime"
 import { saveRedo, saveRound } from "./round"
@@ -85,10 +87,15 @@ async function held(job: ChapterJob): Promise<boolean> {
 
 async function run(job: ChapterJob) {
     if (await held(job)) return
+    const budget = await settleBudget(job.doc.budget, job.settings)
+    if (budget !== job.doc.budget) await commit(job, { budget })
+    job.doc.budget = budget
     if (!job.doc.context?.sources) {
-        const { context, known } = await buildContext(job.doc, job.settings)
+        const kept = await thaw<Awaited<ReturnType<typeof buildContext>>>(job.doc)
+        const { context, known } = kept ?? (await buildContext(job.doc, job.settings))
         Object.assign(job.doc, { context, known })
-        await commit(job, { context, known })
+        const apart = kept !== null || (await freeze(job.doc, { context, known }))
+        await commit(job, { context: apart ? null : context, known })
     }
     const { redo } = job.doc
     if (redo) return saveRedo(job, redo.part, await rewrite(job, redo.part, redo.guidance))

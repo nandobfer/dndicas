@@ -80,6 +80,8 @@ export const PREP_LIMITS = {
     field: 1500,
     row: 600,
     scenes: 10,
+    /** Pistas por pedido: chegando ao máximo, outro pedido traz as que faltam. */
+    clues: 10,
     /** Blocos numa cena, ou da própria sessão. */
     blocks: 30,
     participants: 12,
