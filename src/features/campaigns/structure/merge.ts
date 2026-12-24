@@ -16,6 +16,8 @@ export interface StructureDraft {
     alerts: StructureAlert[]
     target: string | null
     options: string[]
+    /** Nomes contados dentro deste item, sem ficha própria. */
+    holds?: string[]
 }
 
 const same = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b)
@@ -31,10 +33,10 @@ interface Known {
     id: string
     kind: string
     section: string | null
-    machine: { title: string }
+    machine: { title: string; aliases?: readonly string[] }
     edit: { title?: string } | null
 }
-type Incoming = Pick<Known, "kind" | "section"> & { id: string | null; content: { title: string } }
+type Incoming = Pick<Known, "kind" | "section"> & { id: string | null; content: { title: string; aliases?: readonly string[] } }
 const slot = (item: { kind: string; section: string | null }) => `${item.kind}:${item.section ?? ""}`
 
 /** Qual item cada rascunho atualiza. O código da IA só vale para o mesmo tipo; sem ele, decide o nome, se for único. `alone`: seções com um item só. */
@@ -55,22 +57,27 @@ export function matchDrafts<T extends Known>(items: readonly T[], drafts: readon
         if (draft.section && alone(draft.section)) return take(peers[0])
         const key = nameKey(draft.content.title)
         const named = peers.filter((item) => [item.machine.title, item.edit?.title].some((title) => title && nameKey(title) === key))
-        return take(named.length === 1 ? named[0] : undefined)
+        if (named.length) return take(named.length === 1 ? named[0] : undefined)
+        // Nome traduzido ou unido noutra rodada: o apelido também reconhece, se for de um só.
+        const other = new Set((draft.content.aliases ?? []).map(nameKey))
+        const known = peers.filter((item) => (item.machine.aliases ?? []).some((alias) => nameKey(alias) === key) || other.has(nameKey(item.machine.title)))
+        return take(known.length === 1 ? known[0] : undefined)
     })
 }
 
 /** Item que já existia diante da nova versão dele. */
 export function mergeItem(item: StructureItem, draft: StructureDraft): StructureItem {
     if (item.locked || item.status === "rejected") return item
+    const holds = draft.holds ? { holds: draft.holds } : {}
     if (item.status === "approved") {
         // Os ids das frases mudam a cada geração, mas o texto igual não é novidade: `keepClauseIds` já os manteve.
         const update = changedFields(item.machine, draft.content)
-        return { ...item, update: update && { ...item.update, ...update }, alerts: item.alerts.filter((alert) => alert !== "gone") }
+        return { ...item, ...holds, update: update && { ...item.update, ...update }, alerts: item.alerts.filter((alert) => alert !== "gone") }
     }
     const changed = changedFields(item.machine, draft.content) !== null
     // A escolha do mestre entre homônimos fica; só o que ainda estava em aberto acompanha a nova leitura.
     const choice = item.target ? { target: item.target, options: item.options } : { target: draft.target, options: draft.options }
-    return { ...item, ...choice, machine: draft.content, news: item.edit ? item.news || changed : false, alerts: draft.alerts }
+    return { ...item, ...choice, ...holds, machine: draft.content, news: item.edit ? item.news || changed : false, alerts: draft.alerts }
 }
 
 /** Item que a nova leitura não trouxe mais; `null` = sai da proposta. */
@@ -101,7 +108,7 @@ export function mergeStructure(items: readonly StructureItem[], drafts: readonly
         ...drafts.map((draft, i): StructureItem => {
             const item = matches[i]
             if (item) return mergeItem(item, { ...draft, content: keepClauseIds(item.machine, draft.content) })
-            return { id: create(draft), kind: draft.kind, section: draft.section, machine: draft.content, edit: null, update: null, news: false, alerts: draft.alerts, status: "pending", locked: false, target: draft.target, options: draft.options }
+            return { id: create(draft), kind: draft.kind, section: draft.section, machine: draft.content, edit: null, update: null, news: false, alerts: draft.alerts, status: "pending", locked: false, target: draft.target, options: draft.options, ...(draft.holds ? { holds: draft.holds } : {}) }
         }),
         ...items.filter((item) => !seen.has(item.id)).flatMap((item) => missingItem(item) ?? []),
     ]

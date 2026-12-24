@@ -8,6 +8,7 @@ import { runIdentification } from "./identify"
 import { loadItems, saveRedo, saveRound } from "./items"
 import { backoff, commit, failureOf, free, LEASE, leased, LostLease, type Job } from "./job"
 import { notifyStructure } from "./realtime"
+import { paidRows, costSum } from "./costs"
 import { generate, regenerate } from "./stages"
 import { wakeStructure } from "./wake"
 
@@ -80,9 +81,18 @@ async function run(job: Job) {
         if (item) return saveRedo(job, item.id, await regenerate(job, item, items, redo.guidance))
         return commit(job, { state: "ready" }, { unset: ["redo", "failure"], bump: true })
     }
-    await saveRound(job, await generate(job))
+    const result = await generate(job)
+    await saveRound(job, result)
+    // Só contagens: nem campanha, nem nomes, nem textos.
+    logger.info({ module: "campaign-structure", ...result.counts, seconds: Math.round((Date.now() - job.doc.startedAt) / 1000), ...(await roundSpent(job.doc)) }, "Estruturação concluída.")
     await structureStages().deleteMany({ campaignId, updatedAt: { $lt: Date.now() - KEEP } })
 }
+
+/** Chamadas e custo desta rodada; sem poder ler o gasto, o registro sai sem ele. */
+const roundSpent = (doc: StructureDoc) =>
+    paidRows("campaign-structure", doc._id)
+        .then((rows) => costSum(rows.filter((row) => row._id.round === String(doc.round ?? 0))))
+        .catch(() => ({}))
 
 /** Repetir só ajuda quando o motivo é passageiro; o que já foi respondido continua guardado. */
 async function fail(job: Job, error: unknown) {

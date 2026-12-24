@@ -1,5 +1,6 @@
 import mongoose from "mongoose"
-import type { StorySection, StructureFailure, StructureFreedom, StructureKind, StructureStage, StructureState } from "../structure/constants"
+import type { SheetKind, StorySection, StructureFailure, StructureFreedom, StructureKind, StructureStage, StructureState } from "../structure/constants"
+import type { Budget } from "../server/structure/capacity"
 import type { Segment, StructureItem } from "../structure/types"
 import type { PlanLevels } from "../plan/schema"
 
@@ -20,6 +21,12 @@ export type StructureConfig = {
 /** Contradição entre fontes ou com o que o mestre escreveu: os dois lados, e qual está valendo. */
 export type Contradiction = { id: string; topic: string; reason: string; kept: Segment; dropped: Segment }
 
+/** `segments`: os fatos lidos, com a origem de cada um. */
+export type MissingEntity = { id: string; kind: SheetKind; name: string; aliases: string[]; segments: Segment[] }
+export type Doubt = { id: string; a: string; b: string; reason: string }
+/** Cada lado é `<tipo>:<nome normalizado>`. */
+export type Identity = { a: string; b: string; same: boolean }
+
 export type StructureDoc = {
     /** A própria campanha. */
     _id: string
@@ -37,14 +44,24 @@ export type StructureDoc = {
     /** Refazer só um item, com a orientação do mestre. */
     redo?: { item: string; guidance: string }
     /** Proposta no início da rodada: o que o mestre mexe durante ela não muda os pedidos já pagos. */
-    known: { id: string; kind: StructureKind; section: StorySection | null; title: string; target: string | null }[]
+    known: { id: string; kind: StructureKind; section: StorySection | null; title: string; target: string | null; aliases?: string[]; /** Decidido, bloqueado ou editado: fica na proposta de qualquer jeito. */ kept?: true; /** Ficha que o mestre incluiu a partir dos fatos lidos. */ included?: true }[]
+    /** Tamanho dos pedidos desta rodada: a retomada divide do mesmo jeito. */
+    budget?: Budget
     progress: { stage: StructureStage; done: number; total: number }
-    /** Páginas dos materiais que não estavam lidas, e fatos que não couberam. */
+    /** Páginas dos materiais que não estavam lidas. `trimmed`: fatos que não couberam nas rodadas anteriores à DND-161. */
     gaps: { materialId: string; parts: number }[]
     trimmed: number
     contradictions: Contradiction[]
     /** Contradições em que o mestre escolheu o outro lado. */
     swapped: string[]
+    /** Nomes lidos que a proposta não usou, com o que as fontes dizem deles. */
+    missing?: MissingEntity[]
+    /** Nomes que o mestre dispensou (`missing[].id`): não voltam. */
+    dismissed?: string[]
+    /** Pares de fichas que podem ser a mesma coisa. */
+    doubts?: Doubt[]
+    /** O que o mestre já respondeu sobre pares de nomes. */
+    identities?: Identity[]
     attempts: number
     next: number
     claim?: string
@@ -66,6 +83,9 @@ export type StageDoc = {
     /** Etapa da estruturação (DND-128) ou da preparação de um capítulo (DND-129). */
     stage: string
     output: unknown
+    /** O pedido inteiro não coube na resposta ou no tempo: a retomada já o faz dividido. `slow`: vezes em que passou do tempo. */
+    refused?: true
+    slow?: number
     /** Pedidos de rodadas que já contam com esta resposta (`StageJob.round`): continuam com ela se as instruções do agente mudarem. */
     rounds?: string[]
     updatedAt: number

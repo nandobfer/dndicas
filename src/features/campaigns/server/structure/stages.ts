@@ -1,19 +1,24 @@
-import { relevantRecords } from "../../analysis/matching"
+import { nameScore, relevantRecords, type WikiRecord } from "../../analysis/matching"
 import { nameKey } from "../../journal/aliases"
-import type { Contradiction, StructureDoc } from "../../models/structure"
+import type { Contradiction, Doubt, MissingEntity, StructureDoc } from "../../models/structure"
 import type { PlanLevels } from "../../plan/schema"
-import { isSheet, STORY_SECTION_LABELS, STORY_SECTIONS, STRUCTURE_LIMITS as L, type SheetKind, type StructureKind, type StructureStage } from "../../structure/constants"
+import { isSheet, STORY_SECTION_LABELS, STORY_SECTIONS, STRUCTURE_KIND_LABELS, STRUCTURE_LIMITS as L, type SheetKind, type StructureKind, type StructureStage } from "../../structure/constants"
+import { coverageOf, entitiesOf, entityKey, type Placed } from "../../structure/coverage"
 import { matchDrafts, type StructureDraft } from "../../structure/merge"
-import { pickRefs, refBook, type RefBook, type RefKind } from "../../structure/refs"
-import { castOutput, foundationOutput, milestonesOutput, outlineOutput, readOutput, redoOutput, type AiChapter, type AiMilestone, type AiSegment } from "../../structure/schema"
+import { pickRefs, plainRefs, refBook, type RefBook, type RefKind } from "../../structure/refs"
+import { castOutput, coverOutput, foundationOutput, milestonesOutput, outlineMoreOutput, outlineOutput, readOutput, redoOutput, storyOutput, type AiChapter, type AiContradiction, type AiMilestone, type AiMinor, type AiSegment, type AiSheet } from "../../structure/schema"
 import { effective, emptyContent, type Segment, type StructureContent, type StructureItem } from "../../structure/types"
 import { loadRecords } from "../analysis/records"
 import { sha256 } from "../materials/job"
 import { progress, runStage } from "./ai"
 import { decidedConflicts, loadBlocks, loadSources, passageAt } from "./blocks"
-import { StageError, type Job } from "./job"
-import { castInstructions, castInstructionsBefore, castPrompt, foundationInstructions, foundationPrompt, milestonesInstructions, milestonesPrompt, outlineInstructions, outlinePrompt, readInstructions, readPrompt, redoInstructions, redoPrompt, redoSheetInstructionsBefore, type RedoShape } from "./prompts"
-import { confirmed, draftOf, factsOf, fitFacts, fromRecord, lanes, masterFacts, newId, plain, REFERABLE, resolver, settleCast, share, SHEET_REFS, sheetContent, stands, target, writer, writeStage, type Claim, type Fact, type Member, type Reading, type Resolve, type RunStage, type Writer } from "./reading"
+import { roomFor, settleBudget } from "./capacity"
+import { readBlock } from "./paid"
+import { commit, StageError, TooLong, type Job } from "./job"
+import { bookRows, castInstructions, castInstructionsBefore, castPrompt, coverInstructions, coverPrompt, foundationInstructions, foundationPrompt, milestonesInstructions, milestonesPrompt, outlineInstructions, outlinePrompt, redoInstructions, redoPrompt, redoSheetInstructionsBefore, storyInstructions, type RedoShape } from "./prompts"
+import { condenser, confirmed, draftOf, factsOf, fromRecord, gather, lanes, listFor, listRoom, masterFacts, mentionedIn, newId, overview, plain, REFERABLE, resolver, settleCast, SHEET_REFS, sheetContent, sheetPages, shorten, stands, target, writer, writeStage, type Cited, type Claim, type Fact, type Member, type Reading, type Resolve, type RunStage, type Writer } from "./reading"
+import { complete, condense, divide, fits, partition, sizeOf } from "./split"
+import { found, survey, unify, type Found } from "./survey"
 
 export { factsOf, fitFacts, newId, settleCast } from "./reading"
 
@@ -23,49 +28,57 @@ export interface Generated {
     drafts: StructureDraft[]
     contradictions: Contradiction[]
     gaps: StructureDoc["gaps"]
-    trimmed: number
+    missing: MissingEntity[]
+    doubts: Doubt[]
+    /** Só contagens, para acompanhar o uso das fontes. */
+    counts: Record<string, number>
 }
 
-/** Caracteres de fatos por pedido. */
-const FACTS = 120_000
 const CAST_GROUP = 10
 const CHAPTER_GROUP = 3
+/** Nomes por pedido do que faltou, e quantas vezes ele é feito. */
+const COVER_GROUP = 15
+const COVER_TURNS = 2
+/** A história e os capítulos já escritos, dentro dos pedidos seguintes. */
+const STORY = 16_000
+const CHAPTERS = 14_000
 interface Round extends Reading {
     /** Contradições em que o mestre já trocou de lado. */
     swapped: Contradiction[]
     gaps: StructureDoc["gaps"]
-    trimmed: number
 }
 
 const asks = (job: Job): RunStage<StructureStage> => (stage, schema, request) => runStage(job, stage, schema, request)
 
 async function read(job: Job): Promise<Round> {
     const { config, _id: campaignId, contradictions, swapped } = job.doc
+    const budget = await settleBudget(job.doc.budget, job.settings)
+    if (budget !== job.doc.budget) await commit(job, { budget })
+    job.doc.budget = budget
     const sources = await loadSources(campaignId, config)
     const [{ blocks, gaps }, conflicts] = await Promise.all([loadBlocks(campaignId, config, sources), decidedConflicts(campaignId, config)])
     if (!blocks.length && !config.idea) throw new StageError("empty", true)
-    const instructions = readInstructions(job.settings.structurer.instructions)
     let done = 0
     if (blocks.length) await progress(job, "read", 0, blocks.length)
-    const found = await lanes(blocks, job.settings.concurrency, async (block) => {
-        const output = await runStage(job, "read", readOutput, { instructions, prompt: readPrompt(block) })
+    const lists = await lanes(blocks, job.settings.concurrency, async (block) => {
+        const rows = await readBlock(block, job.settings.structurer.instructions, (request) => runStage(job, "read", readOutput, request))
         await progress(job, "read", ++done, blocks.length)
-        return factsOf(block, output.facts, sources.find((source) => source.materialId === block.materialId)?.master ?? false)
+        return factsOf(block, rows, sources.find((source) => source.materialId === block.materialId)?.master ?? false)
     })
     const own = [...masterFacts(config.idea, "ideia do mestre", 0)]
     own.push(...masterFacts(config.houseRules, "regra da casa", own.length))
-    const { kept, trimmed } = fitFacts(found, FACTS)
-    const facts = [...own, ...found.flat().filter((fact) => kept.has(fact))].map((fact, i): Fact => (fact.code ? fact : { ...fact, code: `E${i - own.length + 1}` }))
-    const chosen = await standing(job, contradictions.filter((row) => swapped.includes(row.id)))
+    const facts = [...own, ...lists.flat().map((fact, i): Fact => ({ ...fact, code: `E${i + 1}` }))]
+    const desk = { budget, width: job.settings.concurrency }
+    const chosen = await standing(job, contradictions.filter((row) => swapped.includes(row.id)), desk)
     const reversed = chosen.map((row) => ({ topic: row.topic, keep: row.dropped.text, drop: row.kept.text }))
-    return { facts, byCode: new Map(facts.map((fact) => [fact.code, fact])), supported: new Set(), swapped: chosen, context: { freedom: config.freedom, facts, decisions: [...reversed, ...conflicts] }, gaps, trimmed }
+    return { ...desk, facts, byCode: new Map(facts.map((fact) => [fact.code, fact])), supported: new Set(), swapped: chosen, context: { freedom: config.freedom, facts, decisions: [...reversed, ...conflicts] }, gaps }
 }
 
 /**
  * Contradições de antes que ainda podem orientar esta rodada. No modo Fiel, cada lado que veio de um material é conferido de novo: a
  * escolha pode ser de uma rodada mais livre. O texto conferido é o da fonte do próprio lado, nunca o de um fato parecido. O que o mestre escreveu, sem fonte, vale por ser dele.
  */
-async function standing(job: Job, rows: Contradiction[]): Promise<Contradiction[]> {
+async function standing(job: Job, rows: Contradiction[], desk: Pick<Reading, "budget" | "width">): Promise<Contradiction[]> {
     if (job.doc.config.freedom !== "faithful") return rows
     const evidence = new Map<string, string>()
     const claims: Claim[] = []
@@ -76,14 +89,14 @@ async function standing(job: Job, rows: Contradiction[]): Promise<Contradiction[
             evidence.set(code, (await Promise.all(sources.map((source) => passageAt(job.doc._id, source)))).join(" … "))
             claims.push({ key: `${row.id}:${side}`, text, codes: [code] })
         }
-    const sides = new Set(await confirmed(asks(job), claims, evidence))
+    const sides = new Set(await confirmed(asks(job), claims, evidence, desk))
     const refused = claims.filter((claim) => !sides.has(claim.key)).map((claim) => claim.key)
     return rows.filter((row) => !refused.some((key) => key.startsWith(`${row.id}:`)))
 }
 
 /** Quem já estava na proposta, na forma que a correspondência espera. */
 const knownItems = (doc: StructureDoc): StructureItem[] =>
-    doc.known.map(({ id, kind, section, title, target }) => ({ id, kind, section, machine: emptyContent(title), edit: null, update: null, news: false, alerts: [], status: "pending", locked: false, target, options: [] }))
+    doc.known.map(({ id, kind, section, title, target, aliases = [] }) => ({ id, kind, section, machine: { ...emptyContent(title), aliases }, edit: null, update: null, news: false, alerts: [], status: "pending", locked: false, target, options: [] }))
 /** O id definitivo de cada rascunho, antes de escrever os textos que o citam. */
 function reserve(items: readonly StructureItem[], drafts: readonly StructureDraft[]): string[] {
     return matchDrafts(items, drafts).map((item, i) => item?.id ?? newId(drafts[i]!.kind))
@@ -101,25 +114,44 @@ function levelsOf(from: number | null | undefined, to: number | null | undefined
 function chapterContent(write: Writer, row: AiChapter, order: number, limits: PlanLevels | null, arc: Resolve): StructureContent {
     const arcs = row.arcs.map(arc)
     if (arcs.includes(null)) write.miss()
-    return { ...emptyContent(row.title, order), segments: write.segments(row.text), levels: levelsOf(row.from, row.to, limits), arcs: [...new Set(arcs.flatMap((id) => id ?? []))], involved: write.refs(row.involved, SHEET_REFS, L.involved) }
+    return { ...emptyContent(row.title, order), segments: write.segments(row.text), levels: levelsOf(row.from, row.to, limits), arcs: [...new Set(arcs.flatMap((id) => id ?? []))], involved: write.refs(row.involved, SHEET_REFS) }
 }
 function milestoneContent(write: Writer, row: AiMilestone, order: number, parent: string, self: string, resolve: { before: Resolve; next: Resolve }): StructureContent {
     const requires = row.requires.map(resolve.before)
     if (requires.some((id) => !id)) write.miss()
+    // Frases além do que um marco aceita continuam no texto dele.
+    const extra = [row.conditions, row.choices, row.consequences].flatMap((list) => list.slice(L.clauses))
     return {
         ...emptyContent(row.title, order),
         parent,
-        segments: write.segments(row.text),
-        involved: write.refs(row.involved, SHEET_REFS, L.involved),
+        segments: write.segments([...row.text, ...extra]),
+        involved: write.refs(row.involved, SHEET_REFS),
         requires: [...new Set(requires.flatMap((id) => (id && id !== self ? [id] : [])))],
-        conditions: write.clauses(row.conditions),
-        choices: row.choices.flatMap((choice) => {
+        conditions: write.clauses(row.conditions.slice(0, L.clauses)),
+        choices: row.choices.slice(0, L.clauses).flatMap((choice) => {
             const to = choice.to ? resolve.next(choice.to) : null
             if (choice.to && !to) write.miss()
             return write.clauses([choice]).map((clause) => ({ ...clause, target: to === self ? null : to }))
         }),
-        consequences: write.clauses(row.consequences),
+        consequences: write.clauses(row.consequences.slice(0, L.clauses)),
     }
+}
+
+const entityId = (name: string) => sha256(entityKey(name)).slice(0, 24)
+const upper = (codes: readonly string[]) => codes.map((code) => code.trim().toUpperCase())
+const bare = (code: string) => code.replace(/^\[\[|(?:\|.*)?\]\]$/g, "").trim()
+const once = <T,>(make: () => Promise<T>) => {
+    let made: Promise<T> | undefined
+    return () => (made ??= make())
+}
+
+/** Registros da campanha que os fatos citam pelo nome. Num texto grande, a procura rápida basta: a lista só orienta. */
+function citedRecords(records: WikiRecord[], facts: readonly Fact[]): WikiRecord[] {
+    const text = facts.map((fact) => fact.text).join("\n")
+    const names = [...new Set(facts.flatMap((fact) => (fact.name ? [fact.name] : [])))]
+    if (text.length <= 60_000 && names.length <= 300) return relevantRecords(records, names, text, Infinity)
+    const key = nameKey(text)
+    return records.filter((record) => record.names.some((name) => key.includes(nameKey(name))) || names.some((name) => nameScore(name, record) > 0) || (record.kind === "quest" && record.entry?.status === "active"))
 }
 
 /** Uma rodada inteira. */
@@ -127,30 +159,66 @@ export async function generate(job: Job): Promise<Generated> {
     const { doc, settings } = job
     const { config } = doc
     const own = settings.structurer.instructions
+    const run = asks(job)
     const reading = await read(job)
+    const { budget, width } = reading
     const { context, facts } = reading
+    const faithful = config.freedom === "faithful"
     const items = knownItems(doc)
     const records = (await loadRecords(doc._id, null)).filter((record) => REFERABLE.has(record.kind))
     const known = new Set(items.flatMap((item) => [`entry:${item.id}`, ...(item.target ? [item.target] : [])]))
-    const text = facts.map((fact) => fact.text).join("\n").slice(0, 60_000)
-    const names = [...new Set(facts.flatMap((fact) => (fact.name ? [fact.name] : [])))].slice(0, 300)
-    const related = relevantRecords(records, names, text, 60).filter((record) => !known.has(record.id))
+    const related = citedRecords(records, facts).filter((record) => !known.has(record.id))
+    const everything = facts.map((fact) => `${fact.name} ${fact.text}`).join("\n")
 
-    await progress(job, "foundation", 0, 1)
     const sheets = items.filter((item) => isSheet(item.kind))
     const existing = refBook([...sheets.map((item) => target(item.id, item.kind, item.machine.title)), ...related.map(fromRecord)])
     // Um fato lido também pode não dizer o que a citação dele diz: os lados de uma contradição passam pela mesma conferência.
-    const sidesOf = (row: { keep: string; drop: string }) => [row.keep, row.drop].flatMap((code) => reading.byCode.get(code.trim().toUpperCase()) ?? [])
+    const sideOf = (code: string) => upper(code.split(/[\s,;]+/)).flatMap((one) => reading.byCode.get(one) ?? [])[0]
     const factOf = (fact: Fact): AiSegment => ({ text: fact.text, cites: [fact.code], invented: false })
-    const roleOf = (row: { role: string; facts: string[] }): AiSegment => ({ text: row.role, cites: row.facts, invented: false })
-    const foundation = await writeStage(asks(job), reading, existing, "foundation", foundationOutput, { instructions: foundationInstructions(own, config.freedom), prompt: foundationPrompt(context, { idea: config.idea, rules: config.houseRules, levels: config.levels, book: existing }) }, (output) => [...output.cast.map(roleOf), ...output.contradictions.flatMap(sidesOf).filter((fact) => fact.sources.length).map(factOf)])
+    const checked = (row: AiContradiction) => [row.keep, row.drop].flatMap((code) => sideOf(code) ?? []).filter((fact) => fact.sources.length).map(factOf)
 
-    // O elenco ganha identidade antes das fichas, para que todas possam citar todas.
-    const cast = foundation.cast.filter((row) => config.freedom !== "faithful" || row.facts.some((code) => reading.byCode.has(code.trim().toUpperCase())))
-    const claims = cast.map((row) => (row.is ? existing.get(row.is.replace(/^\[\[|\]\]$/g, ""))?.id : undefined) ?? null)
-    const ids = reserve(items, cast.map((row, i) => draftOf(row.kind, emptyContent(row.name), { id: claims[i]! })))
-    const settled = settleCast(cast.map((row, i) => ({ ...row, claimed: related.find((record) => (record.entry?.id ?? record.id) === claims[i])?.id ?? null })), records.filter((record) => !ids.includes(record.entry?.id ?? "")))
-    const members = cast.map((row, i): Member => ({ ...row, role: plain(reading, existing, [roleOf(row)]), id: ids[i]!, facts: new Set(row.facts.map((code) => code.trim().toUpperCase())), ...settled[i]! }))
+    // 1. Quem e o que faz parte: num pedido só, junto com a história, ou levantado por partes.
+    const listed = listFor(existing, new Map(), listRoom(budget), mentionedIn(everything))
+    const input = { idea: config.idea, rules: config.houseRules, levels: config.levels, list: listed }
+    const instructions = foundationInstructions(own, config.freedom)
+    const count1 = facts.filter((fact) => !fact.code.startsWith("M")).length
+    const together = async () => {
+        await progress(job, "foundation", 0, 1)
+        const { value, full } = await complete(
+            (done) => writeStage(run, reading, existing, "foundation", foundationOutput, { instructions, prompt: foundationPrompt(context, { ...input, done }), divisible: count1 > 1 }, (output) => [...output.cast.map((row) => ({ text: row.role, cites: row.facts, invented: false })), ...output.contradictions.flatMap(checked)]),
+            [
+                { key: "cast", max: L.cast },
+                { key: "minor", max: L.cast },
+                { key: "contradictions", max: L.contradictions },
+            ],
+        )
+        if (full && count1 > 1) throw new TooLong()
+        return value
+    }
+    const whole = fits(facts, roomFor(budget, budget.facts, instructions, foundationPrompt({ ...context, facts: [] }, input)), budget.count)
+    const first = whole
+        ? await together().catch((error: unknown) => {
+              // A resposta não coube: as partes são menores que o pedido inteiro.
+              if (error instanceof TooLong && count1 > 1) return null
+              throw error
+          })
+        : null
+    const levy = first
+        ? { parts: [first.cast.map(found)], minor: first.minor, contradictions: first.contradictions, notes: null }
+        : await survey(run, reading, { own, book: existing, list: listed, count: whole ? Math.ceil(count1 / 2) : budget.count, checked, step: (done, total) => progress(job, "survey", done, total) })
+    if (levy.notes) {
+        const notes = levy.notes
+        reading.digest = [async () => notes, once(() => condense({ rows: notes, room: Math.floor(budget.share * 0.4), budget, width, ask: condenser(run, "survey") }))]
+    }
+    const { cast, doubts } = await unify(run, reading, levy.parts.map((part) => part.filter((row) => !faithful || upper(row.facts).some((code) => reading.byCode.has(code)))), doc.identities ?? [], (done, total) => progress(job, "unify", done, total))
+
+    // 2. O elenco ganha identidade antes dos textos, para que todos possam citar todos.
+    const claims = cast.map((row) => (row.is ? existing.get(bare(row.is))?.id : undefined) ?? null)
+    const ids = reserve(items, cast.map((row, i) => draftOf(row.kind, { ...emptyContent(row.name), aliases: row.aliases }, { id: claims[i]! })))
+    const free = (taken: readonly string[]) => records.filter((record) => !taken.includes(record.entry?.id ?? ""))
+    const settled = settleCast(cast.map((row, i) => ({ ...row, claimed: related.find((record) => (record.entry?.id ?? record.id) === claims[i])?.id ?? null })), free(ids))
+    const rolesOf = (row: Found) => row.roles.map((role) => ({ ...role, text: plainRefs(role.text, existing) }))
+    const members = cast.map((row, i): Member & { roles: AiSegment[] } => ({ ...row, roles: rolesOf(row), role: plain(reading, existing, row.roles), id: ids[i]!, facts: new Set(upper(row.facts)), ...settled[i]! }))
     const joined = new Set(members.flatMap((member) => (member.target?.startsWith("entry:") ? [member.target.slice(6)] : [])))
     const people = [
         ...members.map((member) => target(member.id, member.kind, member.name)),
@@ -159,55 +227,115 @@ export async function generate(job: Job): Promise<Generated> {
     ]
     const roles = new Map(members.map((member) => [member.id, member.role]))
     const roster = refBook(people)
-    const story = [...STORY_SECTIONS.map((section) => `${STORY_SECTION_LABELS[section]}: ${plain(reading, existing, foundation.story[section])}`), ...foundation.endings.map((ending) => `Desfecho possível — ${ending.title}: ${plain(reading, existing, ending.text)}`)].join("\n").slice(0, 16_000)
+    const names = (book: RefBook, ...texts: string[]) => listFor(book, roles, listRoom(budget), mentionedIn(...texts))
+    const contradictory: AiContradiction[] = [...levy.contradictions]
+
+    // 3. A história. Cada resposta é lida com os códigos do pedido dela.
+    const told = first ?? (await (async () => {
+        await progress(job, "foundation", 0, 1)
+        const request = { ...input, list: names(roster, everything), settled: true }
+        const instructions = storyInstructions(own, config.freedom)
+        const all = await overview(reading, condenser(run, "foundation"), roomFor(budget, budget.facts, instructions, foundationPrompt({ ...context, facts: [] }, request)))
+        const output = await writeStage(run, reading, roster, "foundation", storyOutput, { instructions, prompt: foundationPrompt(all, request) }, (output) => output.contradictions.flatMap(checked))
+        contradictory.push(...output.contradictions)
+        return output
+    })())
+    const telling = first ? existing : roster
+    const story = await shorten(reading, condenser(run, "foundation"), [...STORY_SECTIONS.map((section) => `${STORY_SECTION_LABELS[section]}: ${plain(reading, telling, told.story[section])}`), ...told.endings.map((ending) => `Desfecho possível — ${ending.title}: ${plain(reading, telling, ending.text)}`)].join("\n"), STORY)
 
     const drafts: StructureDraft[] = []
+    /** Os fatos que cada texto final cita. */
+    const proof = new Map<StructureDraft, Cited[]>()
     const push = (kind: StructureKind, build: (write: Writer) => StructureContent, over: Partial<StructureDraft>, book: RefBook) => {
         const write = writer(reading, book)
-        const content = build(write)
-        drafts.push(draftOf(kind, content, { ...over, alerts: write.alerts() }))
+        const draft = draftOf(kind, build(write), over)
+        draft.alerts = write.alerts()
+        drafts.push(draft)
+        proof.set(draft, write.cited)
+        return draft
     }
-    // Cada resposta é lida com os códigos do pedido dela: aqui os do que já existia, e não os do elenco novo.
-    STORY_SECTIONS.forEach((section, order) => push("story", (write) => ({ ...emptyContent(STORY_SECTION_LABELS[section], order), segments: write.segments(foundation.story[section]) }), { section }, existing))
-    foundation.endings.forEach((ending, order) => push("ending", (write) => ({ ...emptyContent(ending.title, order), segments: write.segments(ending.text) }), { id: null }, existing))
+    STORY_SECTIONS.forEach((section, order) => push("story", (write) => ({ ...emptyContent(STORY_SECTION_LABELS[section], order), segments: write.segments(told.story[section]) }), { section }, telling))
+    told.endings.forEach((ending, order) => push("ending", (write) => ({ ...emptyContent(ending.title, order), segments: write.segments(ending.text) }), { id: null }, telling))
     // Parte da história ou desfecho sem nada aproveitável não ocupa lugar na revisão.
-    const told = drafts.filter((draft) => draft.content.segments.length)
-    drafts.splice(0, drafts.length, ...told)
+    const kept1 = drafts.filter((draft) => draft.content.segments.length)
+    drafts.splice(0, drafts.length, ...kept1)
 
-    const groups = Array.from({ length: Math.ceil(members.length / CAST_GROUP) }, (_, i) => members.slice(i * CAST_GROUP, (i + 1) * CAST_GROUP))
+    // 4. As fichas, em grupos do tamanho dos fatos delas. Quem não terá ficha é contado dentro de outra.
+    const byName = new Map<string, (typeof members)[number] | null>()
+    for (const member of members) for (const name of new Set([member.name, ...member.aliases].map(entityKey))) byName.set(name, byName.has(name) ? null : member)
+    const minors = levy.minor.map((row) => ({ ...row, facts: upper(row.facts).filter((code) => reading.byCode.has(code)) }))
+    const holderOf = (row: AiMinor, left = 5): (typeof members)[number] | null => {
+        const parent = byName.get(entityKey(row.within))
+        if (parent || !left) return parent ?? null
+        const next = minors.find((other) => other !== row && entityKey(other.name) === entityKey(row.within))
+        return next ? holderOf(next, left - 1) : null
+    }
+    const inside = new Map<string, AiMinor[]>()
+    for (const row of minors) {
+        const holder = byName.has(entityKey(row.name)) ? null : holderOf(row)
+        if (!holder) continue
+        inside.set(holder.id, [...(inside.get(holder.id) ?? []), row])
+        for (const code of row.facts) holder.facts.add(code)
+    }
+    const castRules = castInstructions(own, config.freedom)
+    const castRoom = roomFor(budget, budget.share, castRules, story, "x".repeat(Math.min(listRoom(budget), bookRows(roster, roles).length)))
+    const weight = (codes: ReadonlySet<string>) => sizeOf([...codes].flatMap((code) => reading.byCode.get(code) ?? []))
+    const groups = partition(members, (member) => Math.min(castRoom, weight(member.facts)), castRoom, CAST_GROUP)
+    const written = new Map<string, AiSheet>()
+    const writeSheets = async (group: readonly (typeof members)[number][], divisible: boolean, again = true): Promise<void> => {
+        const said = group.flatMap((member) => (inside.has(member.id) ? [`${roster.codeOf(member.id)}: ${inside.get(member.id)!.map((row) => `${row.name}${row.facts.length ? ` (${row.facts.join(" ")})` : ""}`).join("; ")}`] : [])).join("\n")
+        const wanted = group.map((member) => roster.codeOf(member.id)!)
+        const list = names(roster, story, said, ...group.flatMap((member) => [member.name, ...[...member.facts].map((code) => reading.byCode.get(code)?.text ?? "")]))
+        const room = roomFor(budget, budget.share, castRules, castPrompt({ ...context, facts: [] }, { story, wanted, list, inside: said }))
+        const own2 = await gather(reading, condenser(run, "cast"), { codes: new Set(group.flatMap((member) => [...member.facts])), names: group.flatMap((member) => [member.name, ...member.aliases]) }, room)
+        const output = await writeStage(run, reading, roster, "cast", castOutput, { instructions: castRules, earlier: [castInstructionsBefore(own, config.freedom)], prompt: castPrompt(own2, { story, wanted, list, inside: said }), divisible }, (output) => output.contradictions.flatMap(checked))
+        contradictory.push(...output.contradictions)
+        const asked = new Set(group.map((member) => member.id))
+        for (const sheet of output.sheets) {
+            const id = roster.get(bare(sheet.code))?.id
+            if (id && asked.has(id)) written.set(id, sheet)
+        }
+        // Ficha pedida que não veio é pedida mais uma vez, sozinha com as outras que faltaram.
+        const missing = group.filter((member) => !written.has(member.id))
+        if (again && missing.length && missing.length < group.length) await divide(missing, (part, divisible) => writeSheets(part, divisible, false))
+    }
     let done = 0
     if (groups.length) await progress(job, "cast", 0, groups.length)
-    const answers = await lanes(groups, settings.concurrency, async (group) => {
-        const facts = share(reading, new Set(group.flatMap((member) => [...member.facts])), group.flatMap((member) => [member.name, ...member.aliases]))
-        const output = await writeStage(asks(job), reading, roster, "cast", castOutput, { instructions: castInstructions(own, config.freedom), earlier: [castInstructionsBefore(own, config.freedom)], prompt: castPrompt(facts, { story, wanted: group.map((member) => roster.codeOf(member.id)!), book: roster, roles }) })
+    await lanes(groups, width, async (group) => {
+        await divide(group, (part, divisible) => writeSheets(part, divisible))
         await progress(job, "cast", ++done, groups.length)
-        return output.sheets
     })
-    const written = new Map(answers.flat().map((sheet) => [roster.get(sheet.code.replace(/^\[\[|\]\]$/g, ""))?.id, sheet]))
     members.forEach((member, order) =>
         push(
             member.kind,
             (write) => {
                 const content = sheetContent(write, member.name, member.aliases, order, member.kind, written.get(member.id), member.id)
                 // Sem ficha escrita, fica ao menos o papel que a história lhe deu.
-                return content.segments.length || !member.role ? content : { ...content, segments: write.segments([{ text: member.role, cites: [...member.facts], invented: false }]) }
+                return content.segments.length || !member.role ? content : { ...content, segments: write.segments(member.roles) }
             },
             { id: member.id, target: member.target, options: member.options },
             roster,
         ),
     )
 
+    // 5. Arcos e capítulos.
     await progress(job, "outline", 0, 1)
     const route = items.filter((item) => ["arc", "chapter", "milestone"].includes(item.kind)).map((item) => target(item.id, item.kind, item.machine.title))
     const book = refBook([...people, ...route])
-    const listed = (kinds: StructureKind[]) => book.rows.filter((row) => kinds.includes(row.target.kind as StructureKind)).map((row) => `${row.code} | ${row.target.title}`).join("\n")
-    const outline = await writeStage(asks(job), reading, book, "outline", outlineOutput, {
-        instructions: outlineInstructions(own, config.freedom),
-        prompt: outlinePrompt(context, { story, book: roster, roles, levels: config.levels, chapters: config.chapters, existing: listed(["arc", "chapter"]) }),
-    })
+    const outlineRules = outlineInstructions(own, config.freedom)
+    const outlined = { story, list: names(roster, story), levels: config.levels, chapters: config.chapters, existing: book.rows.filter((row) => ["arc", "chapter"].includes(row.target.kind)).map((row) => `${row.code} | ${row.target.title}`).join("\n") }
+    const overall = await overview(reading, condenser(run, "outline"), roomFor(budget, budget.facts, outlineRules, outlinePrompt({ ...context, facts: [] }, outlined)))
+    const { value: outline } = await complete(
+        (done) => writeStage(run, reading, book, "outline", done.length ? outlineMoreOutput : outlineOutput, { instructions: outlineRules, prompt: outlinePrompt(overall, { ...outlined, done }) }),
+        [
+            { key: "arcs", max: L.arcs },
+            // A quantidade pedida pelo mestre não é uma lista cheia.
+            { key: "chapters", max: config.chapters ? Infinity : L.chapters },
+        ],
+    )
     const claimed = (code: string | null, kind: RefKind) => {
-        const found = code ? book.get(code.replace(/^\[\[|\]\]$/g, "")) : undefined
-        return found?.kind === kind ? found.id : null
+        const target = code ? book.get(bare(code)) : undefined
+        return target?.kind === kind ? target.id : null
     }
     const arcIds = reserve(items, outline.arcs.map((arc) => draftOf("arc", emptyContent(arc.title), { id: claimed(arc.is, "arc") })))
     const chapterIds = reserve(items, outline.chapters.map((chapter) => draftOf("chapter", emptyContent(chapter.title), { id: claimed(chapter.is, "chapter") })))
@@ -220,27 +348,42 @@ export async function generate(job: Job): Promise<Generated> {
     outline.arcs.forEach((arc, order) => push("arc", (write) => ({ ...emptyContent(arc.title, order), segments: write.segments(arc.text) }), { id: arcIds[order]! }, book))
     outline.chapters.forEach((chapter, order) => push("chapter", (write) => chapterContent(write, chapter, order, config.levels, arcOf), { id: chapterIds[order]! }, book))
 
-    // Em série: os marcos de um capítulo podem depender dos anteriores.
+    // 6. Marcos, em série: os de um capítulo podem depender dos anteriores.
     const chapters = outline.chapters.map((chapter, i) => ({ ...chapter, id: chapterIds[i]! }))
     const total = Math.ceil(chapters.length / CHAPTER_GROUP)
     const milestones: { id: string; title: string }[] = []
+    const chapterText = chapters.map((chapter) => plain(reading, book, chapter.text))
+    const milestoneRules = milestonesInstructions(own, config.freedom)
     for (let at = 0; at < total; at++) {
         await progress(job, "milestones", at, total)
         const group = chapters.slice(at * CHAPTER_GROUP, (at + 1) * CHAPTER_GROUP)
         const stage = refBook([...people, ...chapters.map((chapter) => target(chapter.id, "chapter", chapter.title)), ...milestones.map((milestone) => target(milestone.id, "milestone", milestone.title)), ...route.filter((row) => row.kind === "milestone")])
-        const present = new Set(group.flatMap((chapter) => pickRefs(chapter.involved, roster, SHEET_REFS).ids))
-        const facts = share(reading, new Set(group.flatMap((chapter) => chapter.text.flatMap((row) => row.cites.map((code) => code.trim().toUpperCase())))), members.filter((member) => present.has(member.id)).map((member) => member.name), (fact) => fact.kind === "event" || fact.kind === "quest")
-        const { milestones: rows } = await writeStage(asks(job), reading, stage, "milestones", milestonesOutput, {
-            instructions: milestonesInstructions(own, config.freedom),
-            prompt: milestonesPrompt(facts, {
-                story: `${story}\n\nCapítulos:\n${chapters.map((chapter) => `${stage.codeOf(chapter.id)} ${chapter.title}: ${plain(reading, book, chapter.text)}`).join("\n")}`.slice(0, 30_000),
-                book: stage,
-                roles,
-                wanted: group.map((chapter) => stage.codeOf(chapter.id)!),
-                existing: stage.rows.filter((row) => row.target.kind === "milestone" && !milestones.some((milestone) => milestone.id === row.target.id)).map((row) => `${row.code} | ${row.target.title}`).join("\n"),
-            }),
-        })
-        const placed = group.flatMap((chapter) => rows.filter((row) => stage.get(row.chapter.replace(/^\[\[|\]\]$/g, ""))?.id === chapter.id).slice(0, L.milestones).map((row, order) => ({ row, order, chapter: chapter.id })))
+        const lines = chapters.map((chapter, i) => `${stage.codeOf(chapter.id)} ${chapter.title}: ${chapterText[i]}`)
+        const written = lines.join("\n")
+        // Quando os textos não cabem, todos os capítulos continuam na lista, com os textos resumidos à parte.
+        const route1 = written.length <= CHAPTERS ? written : `${chapters.map((chapter) => `${stage.codeOf(chapter.id)} ${chapter.title}`).join("\n")}\n\nResumo dos capítulos:\n${await shorten(reading, condenser(run, "milestones"), chapters.map((chapter, i) => `${chapter.title}: ${chapterText[i]}`).join("\n"), CHAPTERS)}`
+        const rows = (
+            await divide(group, async (part, divisible) => {
+                const present = new Set(part.flatMap((chapter) => pickRefs(chapter.involved, roster, SHEET_REFS).ids))
+                const request = {
+                    story: `${story}\n\nCapítulos:\n${route1}`,
+                    list: names(stage, story, written),
+                    wanted: part.map((chapter) => stage.codeOf(chapter.id)!),
+                    existing: stage.rows.filter((row) => row.target.kind === "milestone" && !milestones.some((milestone) => milestone.id === row.target.id)).map((row) => `${row.code} | ${row.target.title}`).join("\n"),
+                }
+                const facts = await gather(
+                    reading,
+                    condenser(run, "milestones"),
+                    { codes: new Set(part.flatMap((chapter) => chapter.text.flatMap((row) => upper(row.cites)))), names: members.filter((member) => present.has(member.id)).map((member) => member.name), also: (fact) => fact.kind === "event" || fact.kind === "quest" },
+                    roomFor(budget, budget.share, milestoneRules, milestonesPrompt({ ...context, facts: [] }, request)),
+                )
+                const byChapter = (list: readonly { chapter: string }[]) => part.some((chapter) => list.filter((row) => stage.get(bare(row.chapter))?.id === chapter.id).length >= L.milestones)
+                const { value, full } = await complete((done) => writeStage(run, reading, stage, "milestones", milestonesOutput, { instructions: milestoneRules, prompt: milestonesPrompt(facts, { ...request, done }), divisible }), [{ key: "milestones", max: Infinity, full: byChapter, label: (row: { chapter: string; title: string }) => `${row.chapter} ${row.title}` }])
+                if (full && divisible) throw new TooLong()
+                return value.milestones
+            })
+        ).flat()
+        const placed = group.flatMap((chapter) => rows.filter((row) => stage.get(bare(row.chapter))?.id === chapter.id).map((row, order) => ({ row, order, chapter: chapter.id })))
         const taken = new Set(milestones.map((milestone) => milestone.id))
         const reserved = reserve(items.filter((item) => !taken.has(item.id)), placed.map(({ row }) => draftOf("milestone", emptyContent(row.title), { id: row.is ? (stage.get(row.is)?.id ?? null) : null })))
         const titles = new Map([...milestones.map((milestone) => [nameKey(milestone.title), milestone.id] as const), ...placed.map(({ row }, i) => [nameKey(row.title), reserved[i]!] as const)])
@@ -262,46 +405,153 @@ export async function generate(job: Job): Promise<Generated> {
         })
         milestones.push(...placed.map(({ row }, i) => ({ id: reserved[i]!, title: row.title })))
     }
-    await progress(job, "check", 0, 1)
 
-    const contradictions = foundation.contradictions.flatMap((row): Contradiction[] => {
-        const [keep, drop] = sidesOf(row)
+    // 7. Tudo o que os materiais citam pelo nome tem de estar em alguma ficha ou marco.
+    const dismissed = new Set(doc.dismissed ?? [])
+    const decided = new Set([...doc.known.flatMap((row) => (row.kept ? [row.title, ...(row.aliases ?? [])].map(entityKey) : []))])
+    const entities = entitiesOf(facts, minors).filter((entity) => !dismissed.has(entityId(entity.name)))
+    const filled = ({ content }: StructureDraft) => content.segments.length > 0 || Boolean(content.motivation) || content.steps.length > 0
+    const check = () =>
+        coverageOf(
+            entities,
+            drafts
+                .filter((draft) => isSheet(draft.kind) || draft.kind === "milestone")
+                .map((draft): Placed => ({ id: draft.id!, sheet: isSheet(draft.kind) && filled(draft), names: [draft.content.title, ...draft.content.aliases], cited: proof.get(draft)!, loose: [...draft.content.steps, draft.content.reward].join("\n") })),
+            decided,
+        )
+    const emptySheet = (name: string) => drafts.find((draft) => isSheet(draft.kind) && !filled(draft) && entityKey(draft.content.title) === entityKey(name))
+    let coverage = check()
+    const before = coverage.missing.length
+    const coverRules = coverInstructions(own, config.freedom)
+    for (let turn = 0; turn < COVER_TURNS && coverage.missing.length; turn++) {
+        const book = refBook([...people, ...milestones.map((milestone) => target(milestone.id, "milestone", milestone.title))])
+        const coverRoom = roomFor(budget, budget.share, coverRules, "x".repeat(Math.min(listRoom(budget), bookRows(book, roles).length)))
+        const groups = partition(coverage.missing, (entity) => Math.min(coverRoom, weight(entity.codes) + 60), coverRoom, COVER_GROUP)
+        let done = 0
+        await progress(job, "cover", 0, groups.length)
+        const answers = await lanes(groups, width, async (group) => {
+            const answer = await divide(group, async (part, divisible) => {
+                const wanted = part.map((entity, i) => `U${i + 1} | ${STRUCTURE_KIND_LABELS[entity.kind]} | ${entity.name} | ${[...entity.codes].join(" ")}`).join("\n")
+                const request = { wanted, list: names(book, story, ...part.flatMap((entity) => [...entity.codes].map((code) => reading.byCode.get(code)?.text ?? ""))) }
+                const facts = await gather(reading, condenser(run, "cover"), { codes: new Set(part.flatMap((entity) => [...entity.codes])) }, roomFor(budget, budget.share, coverRules, coverPrompt({ ...context, facts: [] }, request)))
+                return { part, output: await writeStage(run, reading, book, "cover", coverOutput, { instructions: coverRules, prompt: coverPrompt(facts, request), divisible }) }
+            })
+            await progress(job, "cover", ++done, groups.length)
+            return answer
+        })
+        for (const { part, output } of answers.flat()) {
+            for (const { to, text } of output.into) {
+                const id = book.get(bare(to))?.id
+                const draft = id && drafts.find((row) => row.id === id)
+                if (!draft) continue
+                const write = writer(reading, book)
+                draft.content = { ...draft.content, segments: [...draft.content.segments, ...write.segments(text)] }
+                draft.alerts = [...new Set([...draft.alerts, ...write.alerts()])]
+                proof.get(draft)!.push(...write.cited)
+            }
+            for (const sheet of output.sheets) {
+                const entity = part[Number(/^U(\d+)$/i.exec(bare(sheet.code))?.[1] ?? 0) - 1]
+                if (!entity) continue
+                const old = emptySheet(entity.name)
+                if (!old && drafts.some((draft) => isSheet(draft.kind) && entityKey(draft.content.title) === entityKey(entity.name))) continue
+                const id = old?.id ?? reserve(items.filter((item) => !drafts.some((draft) => draft.id === item.id)), [draftOf(entity.kind, emptyContent(entity.name))])[0]!
+                const write = writer(reading, book)
+                const content = sheetContent(write, entity.name, old?.content.aliases ?? [], old?.content.order ?? drafts.filter((draft) => isSheet(draft.kind)).length, entity.kind, sheet, id)
+                if (!content.segments.length) continue
+                if (old) {
+                    old.content = content
+                    old.alerts = write.alerts()
+                    proof.set(old, write.cited)
+                    continue
+                }
+                const [place] = settleCast([{ kind: entity.kind, name: entity.name, aliases: [], claimed: null }], free([...ids, id]))
+                const draft = draftOf(entity.kind, content, { id, alerts: write.alerts(), ...place! })
+                drafts.push(draft)
+                proof.set(draft, write.cited)
+                people.push(target(id, entity.kind, entity.name))
+            }
+        }
+        coverage = check()
+    }
+    /** O que foi lido sobre alguém, sem passar pela IA. */
+    const readings = (codes: ReadonlySet<string>) => [...codes].flatMap((code) => reading.byCode.get(code) ?? []).map(({ text, origin, sources }): Segment => ({ text, origin, sources }))
+    // Ficha que ficou em branco leva ao menos o que foi lido sobre ela.
+    for (const entity of coverage.missing) {
+        const draft = emptySheet(entity.name)
+        if (draft) draft.content = { ...draft.content, segments: readings(entity.codes) }
+    }
+    // Quem o mestre incluiu à mão continua com ficha, mesmo que a IA o tenha contado em outro lugar.
+    for (const item of doc.known.filter((row) => row.included)) {
+        const names = [item.title, ...(item.aliases ?? [])].map(entityKey)
+        if (drafts.some((draft) => isSheet(draft.kind) && (draft.id === item.id || names.includes(entityKey(draft.content.title))))) continue
+        const codes = new Set(entities.flatMap((entity) => (names.includes(entityKey(entity.name)) ? [...entity.codes] : [])))
+        if (!codes.size) continue
+        const draft = draftOf(item.kind, { ...emptyContent(item.title, drafts.filter((row) => isSheet(row.kind)).length), aliases: item.aliases ?? [], segments: readings(codes) }, { id: item.id })
+        drafts.push(draft)
+        proof.set(draft, [])
+    }
+    coverage = check()
+    for (const draft of drafts) if (isSheet(draft.kind) || draft.kind === "milestone") draft.holds = coverage.holds.get(draft.id!) ?? []
+    const missing = coverage.missing.map((entity): MissingEntity => ({ id: entityId(entity.name), kind: entity.kind, name: entity.name, aliases: [], segments: readings(entity.codes) }))
+
+    await progress(job, "check", 0, 1)
+    const contradictions = contradictory.flatMap((row): Contradiction[] => {
+        const [keep, drop] = [sideOf(row.keep), sideOf(row.drop)]
         if (!keep || !drop || keep === drop) return []
         if ([keep, drop].some((fact) => fact.sources.length && !stands(reading, existing, factOf(fact)))) return []
         const side = ({ text, origin, sources }: Fact): Segment => ({ text, origin, sources })
         return [{ id: pairId(keep.text, drop.text), topic: row.topic, reason: row.reason, kept: side(keep), dropped: side(drop) }]
     })
     const all = [...reading.swapped, ...contradictions]
-    return { drafts, contradictions: all.filter((row, i) => all.findIndex((other) => other.id === row.id) === i).slice(0, L.contradictions), gaps: reading.gaps, trimmed: reading.trimmed }
+    const paged = drafts.flatMap((draft) => (isSheet(draft.kind) ? pagesOf(draft, items) : [draft]))
+    return {
+        drafts: paged,
+        contradictions: all.filter((row, i) => all.findIndex((other) => other.id === row.id) === i),
+        gaps: reading.gaps,
+        missing,
+        doubts: doubts.map((row) => ({ id: sha256(...[members[row.a]!.id, members[row.b]!.id].sort().flatMap((id) => [id, "\0"])).slice(0, 24), a: members[row.a]!.id, b: members[row.b]!.id, reason: row.reason })),
+        counts: { facts: facts.length, cited: new Set([...proof.values()].flat().flatMap((row) => row.codes)).size, parts: first ? 1 : levy.parts.length, members: members.length, entities: entities.length, completed: before - missing.length, missing: missing.length },
+    }
 }
 
-/** Refaz só um item, com a orientação do mestre. As leituras já pagas são reaproveitadas. */
-export async function regenerate(job: Job, item: StructureItem, all: readonly StructureItem[], guidance: string): Promise<StructureDraft> {
+/** A ficha e as continuações dela, quando passa do que o diário aceita. */
+function pagesOf(draft: StructureDraft, items: readonly StructureItem[]): StructureDraft[] {
+    const pages = sheetPages(draft.content, draft.id!, (title) => reserve(items, [draftOf(draft.kind, emptyContent(title))])[0]!)
+    return pages.map(({ id, content }, i) => (i ? draftOf(draft.kind, content, { id }) : { ...draft, content }))
+}
+
+/** Refaz só um item, com a orientação do mestre. As leituras já pagas são reaproveitadas. Uma ficha grande demais volta com as continuações. */
+export async function regenerate(job: Job, item: StructureItem, all: readonly StructureItem[], guidance: string): Promise<StructureDraft[]> {
     const { config } = job.doc
     const reading = await read(job)
+    const run = asks(job)
+    const stage = isSheet(item.kind) ? "cast" : "outline"
+    const ask = condenser(run, stage)
     await progress(job, isSheet(item.kind) ? "cast" : item.kind === "milestone" ? "milestones" : item.kind === "story" || item.kind === "ending" ? "foundation" : "outline", 0, 1)
     const current = effective(item)
     const alive = all.filter((other) => other.status !== "rejected")
     const book = refBook(alive.filter((other) => !["story", "ending"].includes(other.kind)).map((other) => target(other.id, other.kind, effective(other).title)))
-    const story = alive.filter((other) => other.kind === "story").map((other) => `${effective(other).title}: ${effective(other).segments.map((row) => row.text).join(" ")}`).join("\n").slice(0, 16_000)
+    const story = await shorten(reading, ask, alive.filter((other) => other.kind === "story").map((other) => `${effective(other).title}: ${effective(other).segments.map((row) => row.text).join(" ")}`).join("\n"), STORY)
     const shape: RedoShape = isSheet(item.kind) ? "sheet" : (item.kind as Exclude<StructureKind, SheetKind>)
-    const context = share(reading, new Set(), [current.title, ...current.aliases], (fact) => !isSheet(item.kind) && (fact.kind === "event" || fact.kind === "theme"))
     const texts = [current.segments, current.conditions, current.choices, current.consequences].flat().map((row) => row.text)
-    const request = { instructions: redoInstructions(job.settings.structurer.instructions, config.freedom, shape), prompt: redoPrompt(context, { story, label: current.title, current: texts.join("\n\n"), guidance, book }) }
-    const stage = isSheet(item.kind) ? "cast" : "outline"
+    const rules = redoInstructions(job.settings.structurer.instructions, config.freedom, shape)
+    const now = { story, label: current.title, current: texts.join("\n\n"), guidance, list: listFor(book, new Map(), listRoom(reading.budget), mentionedIn(story, current.title, ...texts, guidance)) }
+    // O que a proposta já conta dentro deste item continua fazendo parte dele.
+    const context = await gather(reading, ask, { names: [current.title, ...current.aliases, ...(item.holds ?? [])], also: (fact) => !isSheet(item.kind) && (fact.kind === "event" || fact.kind === "theme") }, roomFor(reading.budget, reading.budget.share, rules, redoPrompt({ ...reading.context, facts: [] }, now)))
+    const request = { instructions: rules, prompt: redoPrompt(context, now) }
     const write = writer(reading, book)
     const titled = (row: { title: string; text: AiSegment[] }) => ({ ...item.machine, title: row.title, segments: write.segments(row.text) })
     const content = await (async (): Promise<StructureContent> => {
         switch (shape) {
             case "story":
-                return { ...item.machine, segments: write.segments((await writeStage(asks(job), reading, book, stage, redoOutput.story, request)).text) }
+                return { ...item.machine, segments: write.segments((await writeStage(run, reading, book, stage, redoOutput.story, request)).text) }
             case "ending":
             case "arc":
-                return titled(await writeStage(asks(job), reading, book, stage, redoOutput[shape], request))
+                return titled(await writeStage(run, reading, book, stage, redoOutput[shape], request))
             case "chapter":
-                return chapterContent(write, await writeStage(asks(job), reading, book, stage, redoOutput.chapter, request), item.machine.order, config.levels, resolver(book, ["arc"], new Map()))
+                return chapterContent(write, await writeStage(run, reading, book, stage, redoOutput.chapter, request), item.machine.order, config.levels, resolver(book, ["arc"], new Map()))
             case "milestone": {
-                const row = await writeStage(asks(job), reading, book, stage, redoOutput.milestone, request)
+                const row = await writeStage(run, reading, book, stage, redoOutput.milestone, request)
                 const position = new Map(alive.filter((other) => other.kind === "chapter").map((other) => [other.id, effective(other).order]))
                 const place = (other: StructureItem) => (position.get(effective(other).parent ?? "") ?? 0) * 1000 + effective(other).order
                 const earlier = new Set(alive.filter((other) => other.kind === "milestone" && place(other) < place(item)).map((other) => other.id))
@@ -315,10 +565,11 @@ export async function regenerate(job: Job, item: StructureItem, all: readonly St
                 })
             }
             case "sheet": {
-                const row = await writeStage(asks(job), reading, book, stage, redoOutput.sheet, { ...request, earlier: [redoSheetInstructionsBefore(job.settings.structurer.instructions, config.freedom)] })
+                const row = await writeStage(run, reading, book, stage, redoOutput.sheet, { ...request, earlier: [redoSheetInstructionsBefore(job.settings.structurer.instructions, config.freedom)] })
                 return sheetContent(write, row.title, row.aliases, item.machine.order, item.kind as SheetKind, row, item.id)
             }
         }
     })()
-    return draftOf(item.kind, content, { id: item.id, section: item.section, alerts: write.alerts(), target: item.target, options: item.options })
+    const draft = draftOf(item.kind, content, { id: item.id, section: item.section, alerts: write.alerts(), target: item.target, options: item.options })
+    return isSheet(item.kind) ? pagesOf(draft, all) : [draft]
 }

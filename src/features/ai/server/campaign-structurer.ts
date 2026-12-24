@@ -14,6 +14,13 @@ export async function structurerAvailability(settings: CampaignStructurerSetting
     return availability(settings.structurer, '"Estruturador de campanhas"')
 }
 
+/** Janela de contexto do modelo, em tokens; `null` quando o provedor não a informa. */
+export async function structurerWindow({ structurer: { provider, model } }: CampaignStructurerSettings): Promise<number | null> {
+    if (!provider || !model) return null
+    const { listAiModels } = await import("@/lib/ai/catalog")
+    return (await listAiModels(provider)).find((row) => row.id === model)?.contextWindow ?? null
+}
+
 export async function campaignStructurerDto() {
     const loaded = await loadCampaignStructurer()
     return { ...loaded, availability: await structurerAvailability(loaded.settings) }

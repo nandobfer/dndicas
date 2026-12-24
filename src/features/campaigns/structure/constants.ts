@@ -52,14 +52,17 @@ export const STRUCTURE_STATES = ["running", "ready", "failed", "canceled"] as co
 export type StructureState = (typeof STRUCTURE_STATES)[number]
 
 /** Etapas na ordem em que o mestre as vê. */
-export const STRUCTURE_STAGES = ["read", "foundation", "cast", "outline", "milestones", "check"] as const
+export const STRUCTURE_STAGES = ["read", "survey", "unify", "foundation", "cast", "outline", "milestones", "cover", "check"] as const
 export type StructureStage = (typeof STRUCTURE_STAGES)[number]
 export const STRUCTURE_STAGE_LABELS: Record<StructureStage, string> = {
     read: "Lendo os materiais",
+    survey: "Levantando quem e o que aparece",
+    unify: "Juntando nomes repetidos",
     foundation: "Escrevendo a história",
     cast: "Montando o elenco",
     outline: "Organizando os capítulos",
     milestones: "Definindo os marcos",
+    cover: "Completando o que faltou",
     check: "Conferindo tudo",
 }
 
@@ -68,6 +71,8 @@ export const STRUCTURE_FAILURES = {
     unavailable: "O Estruturador de campanhas está desligado ou sem conexão. Peça a quem administra o Dndicas para conferir em Integrações › Agentes.",
     provider: "O serviço de IA falhou. Tente de novo: o que já ficou pronto é aproveitado.",
     timeout: "A IA demorou demais. Tente de novo: o que já ficou pronto é aproveitado.",
+    length: "A resposta da IA veio cortada, mesmo com o pedido no menor tamanho. Tente de novo ou peça a quem administra o Dndicas para aumentar o limite de resposta do Estruturador de campanhas.",
+    size: "Há informação demais para o modelo do Estruturador de campanhas ler de uma vez. Nada foi descartado: peça a quem administra o Dndicas para escolher um modelo com contexto maior.",
     invalid: "A IA respondeu de um jeito que não dá para usar. Tente de novo.",
     interrupted: "A IA recebeu o pedido, mas a resposta se perdeu ou não deu para usar. Ele pode ter sido cobrado, e tentar de novo pode gerar outra cobrança.",
     access: "A estruturação parou porque a campanha foi arquivada ou o acesso mudou.",
@@ -86,23 +91,29 @@ export const STRUCTURE_LIMITS = {
     evidence: 400,
     /** Um trecho com a sua origem. */
     segment: 3000,
-    segments: 12,
+    segments: 40,
+    /** Texto de uma ficha: o diário aceita 20 mil, e sobra espaço para os links e a missão. O que passa vai para outra ficha. */
+    sheet: 16_000,
     refs: 6,
     quote: 400,
-    clauses: 8,
-    involved: 20,
-    relations: 12,
-    aliases: 8,
+    clauses: 20,
+    involved: 40,
+    relations: 30,
+    aliases: 12,
     steps: 12,
     step: 200,
     reward: 1000,
     chapters: 40,
     endings: 8,
     arcs: 12,
+    /** Máximo por pedido: chegando nele, outro pedido traz os que faltam. */
     milestones: 6,
     cast: 150,
-    level: 20,
+    facts: 80,
     contradictions: 20,
+    level: 20,
+    /** Itens decididos de uma vez na revisão. */
+    batch: 2000,
     /** Texto do diário enviado para identificar quem é citado. */
     identify: 20_000,
 } as const

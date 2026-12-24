@@ -1,6 +1,6 @@
 import type { JournalEntryKind } from "../journal/constants"
 import type { PlanLevels } from "../plan/schema"
-import type { StructureFreedom, StructureStage, StructureState } from "./constants"
+import type { SheetKind, StructureFreedom, StructureStage, StructureState } from "./constants"
 import type { Place } from "./identify"
 import type { Segment, StructureContent, StructureItem } from "./types"
 
@@ -34,6 +34,21 @@ export interface ContradictionDto {
     swapped: boolean
 }
 
+/** Alguém que os materiais citam e a proposta não usou, com o que foi lido. */
+export interface MissingDto {
+    id: string
+    kind: SheetKind
+    name: string
+    segments: Segment[]
+}
+/** Duas fichas que podem ser a mesma coisa. */
+export interface DoubtDto {
+    id: string
+    a: string
+    b: string
+    reason: string
+}
+
 /** `usd` nulo: alguma chamada não teve o preço informado. */
 export interface CostDto {
     usd: number | null
@@ -49,7 +64,10 @@ export interface StructureRunDto {
     /** Item sendo refeito sozinho. */
     redoing: string | null
     gaps: { materialId: string; title: string; parts: number }[]
+    /** Informações que não couberam. Só em propostas anteriores à DND-161: hoje nada é cortado. */
     trimmed: number
+    missing: MissingDto[]
+    doubts: DoubtDto[]
     contradictions: ContradictionDto[]
     /** Materiais com versão mais nova do que a usada. */
     outdated: number
