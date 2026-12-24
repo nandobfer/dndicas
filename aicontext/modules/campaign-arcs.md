@@ -68,8 +68,8 @@ resposta guardada. Só uma resposta sem acerto para o par conta como "não atend
 ## Quem mais usa
 
 - [Encerramento da partida](campaign-shield.md#encerrar-e-registrar-dnd-132): "Quanto tempo passou na história?" (`elapsed`). Ausente, não mexe; nulo, apaga.
-  Vai com `elapsedVersion`, o id e a revisão do trecho que o mestre via (nula: não havia): o calendário corrige o trecho, ou o exclui e registra outro,
-  sem mudar a revisão do encerramento. Só a revisão não basta: um trecho novo recomeça na 1.
+  Vai com `elapsedVersion`, o id, a ordem de criação e a revisão do trecho que o mestre via (nula: não havia): o calendário corrige o trecho, ou o exclui e registra outro,
+  sem mudar a revisão do encerramento. Id e revisão não bastam: o id vem do pedido, pode ser reutilizado, e um trecho novo recomeça na revisão 1.
 - `arcsContext` entra nos pedidos de [capítulos](campaign-chapters.md) e [sessões](campaign-sessions.md) como intenção secreta. A recapitulação lida para o grupo
   **não** recebe esse bloco.
 - A Visão geral da Preparação mostra a data atual e o que falta revisar.

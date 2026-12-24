@@ -332,20 +332,20 @@ describe("tempo no encerramento", () => {
         await save({ elapsedVersion: null }, 409)
         await save({}, 400)
         expect((await load()).now).toBe(3 * DAY)
-        await save({ elapsedVersion: `${span!.id}:${span!.revision + 1}` }, 200)
+        await save({ elapsedVersion: `${span!.id}:${span!.order}:${span!.revision + 1}` }, 200)
         expect((await load()).now).toBe(2 * DAY)
     })
 
-    it("um trecho excluído e registrado de novo não é o que o formulário antigo viu", async () => {
+    it.each([["com outro id", false], ["com o mesmo id", true]])("um trecho excluído e registrado de novo, %s, não é o que o formulário antigo viu", async (_, same) => {
         const id = await play("Viajaram.", 4 * DAY)
         const open = (await read(playApi(`${id}/closing`))) as { elapsedVersion: string; closing: { revision: number } }
         const [span] = (await load()).spans
         await read(api(`spans/${span!.id}`, "DELETE", undefined, { rev: span!.revision }))
-        const again = await put(`spans/${randomUUID()}`, spanOf(3 * DAY, { kind: "session", playId: id }))
+        const again = await put(`spans/${same ? span!.id : randomUUID()}`, spanOf(3 * DAY, { kind: "session", playId: id }))
         expect(again.spans[0]!.revision).toBe(span!.revision)
         const old = { summary: "Viajaram.", notes: [], without: [], shared: [], finished: null, elapsed: 2 * DAY, elapsedVersion: open.elapsedVersion }
         expect(((await read(playApi(`${id}/closing`, "POST", old, { rev: open.closing.revision }), 409)) as { code: string }).code).toBe("REVISION_CONFLICT")
-        expect((await load()).now).toBe(3 * DAY)
+        expect(await load()).toMatchObject({ now: 3 * DAY, spans: [{ id: again.spans[0]!.id, hours: 3 * DAY, revision: 1 }] })
     })
 })
 

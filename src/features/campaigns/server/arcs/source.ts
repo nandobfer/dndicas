@@ -127,7 +127,7 @@ export function openProposals(story: Story): ProposalDto[] {
     return propose(story).map((row) => {
         const clock = story.clocks.find(({ id }) => id === row.clockId)
         const span = story.spans.find(({ playId }) => playId === row.playId)
-        const basis = clock ? [clock.segments, decidedEvents(clock, story.moves), completionEffects(clock, story.clocks)] : [span ? spanVersion(span.id, span.revision) : null]
+        const basis = clock ? [clock.segments, decidedEvents(clock, story.moves), completionEffects(clock, story.clocks)] : [span ? spanVersion(span.id, span) : null]
         return { ...row, version: stampOf(row, storyDate(story.time.calendar, row.at), basis, story.facts.get(row.factId ?? "")?.revision ?? null) }
     })
 }
