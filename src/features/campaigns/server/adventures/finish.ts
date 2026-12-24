@@ -14,6 +14,7 @@ import { lockAtlas } from "../atlas/realtime"
 import { contentOf, storePlan } from "../plan/plan"
 import { snapshot } from "../plan/versions"
 import { mayCopy } from "./access"
+import { requiredBy } from "./assemble"
 import { alive, commit, CopyError, type CopyJob } from "./job"
 import { readSourceMaster } from "./read"
 import { derive } from "./remap"
@@ -30,7 +31,7 @@ const originsOf = (copy: CopyDoc, pieces: readonly DocPiece[]): CopyOriginDoc[] 
     const row = (origin: string, itemId: string, collection: string): CopyOriginDoc => ({ _id: `${copy.targetId}:${origin}`, campaignId: copy.targetId, origin, itemId, collection, copyId: copy._id })
     return pieces.flatMap((piece) => (piece.identity ? [row(piece.identity, String(piece.collection === "campaign_battlemap_versions" ? piece.doc.id : piece.doc._id), piece.collection)] : []))
 }
-const planOrigins = (copy: CopyDoc): CopyOriginDoc[] => (copy.plan?.origins ?? []).map(({ itemId, identity, partial }) => ({ _id: `${copy.targetId}:${identity}`, campaignId: copy.targetId, origin: identity, itemId, collection: "campaign_plans", copyId: copy._id, ...(partial ? { partial } : {}) }))
+const planOrigins = (copy: CopyDoc): CopyOriginDoc[] => (copy.plan?.origins ?? []).map(({ itemId, identity, partial, requires }) => ({ _id: `${copy.targetId}:${identity}`, campaignId: copy.targetId, origin: identity, itemId, collection: "campaign_plans", copyId: copy._id, ...(partial ? { partial, requires: requires ?? [] } : {}) }))
 
 const model = (name: string) => mongoose.connection.collection(name)
 async function write(pieces: readonly DocPiece[], session?: ClientSession) {
@@ -102,22 +103,50 @@ const joinBy = <T>(mine: readonly T[], theirs: readonly T[], id: (row: T) => str
     const known = new Set(mine.map(id))
     return [...mine, ...theirs.filter((row) => !known.has(id(row)))]
 }
+/**
+ * Os pré-requisitos que ficaram de fora na primeira cópia voltam para o grupo de onde saíram. Os que tinham vindo são do mestre: o que ele tirou
+ * não volta, e o que ele pôs fica. `came`: os que o item trouxe antes.
+ */
+function joinRequires(mine: PlanNode["requires"], theirs: PlanNode["requires"], came: ReadonlySet<string>): PlanNode["requires"] {
+    const groups = mine.map((group) => ({ ...group }))
+    const rows = theirs.map(({ mode, nodeIds }) => ({ mode, had: nodeIds.filter((id) => came.has(id)), late: nodeIds.filter((id) => !came.has(id)) }))
+    const pairs = new Map<number, number>()
+    const pair = (fits: (group: string[], had: string[]) => boolean) =>
+        rows.forEach(({ mode, had }, i) => {
+            if (pairs.has(i) || !had.length) return
+            const found = groups.findIndex((group, at) => group.mode === mode && ![...pairs.values()].includes(at) && fits(group.nodeIds, had))
+            if (found >= 0) pairs.set(i, found)
+        })
+    // Primeiro os grupos que o mestre não mexeu; depois os que ele mudou e ainda têm algo do original.
+    pair((group, had) => group.length === had.length && had.every((id) => group.includes(id)))
+    pair((group, had) => had.some((id) => group.includes(id)))
+    rows.forEach(({ mode, had, late }, i) => {
+        if (!late.length) return
+        const group = groups[pairs.get(i) ?? -1]
+        if (group) group.nodeIds = [...new Set([...group.nodeIds, ...late])]
+        // De um "qualquer um destes" que o mestre desfez, nada volta: sobraria uma exigência mais dura do que a que ele tirou.
+        else if (mode === "all" || !had.length) groups.push({ mode, nodeIds: late })
+    })
+    return groups
+}
 /** O item veio antes só como lugar de outro: recebe o que ficou de fora, e o que o mestre já escreveu nele vem primeiro. */
-function fillNode(node: PlanNode, from: PlanNode): PlanNode {
+function fillNode(node: PlanNode, from: PlanNode, came: ReadonlySet<string>): PlanNode {
     return {
         ...node,
         involved: joinBy(node.involved, from.involved, (id) => id).slice(0, PLAN_LIMITS.involved),
         sceneId: node.sceneId ?? from.sceneId,
-        requires: node.requires.length ? node.requires : from.requires,
+        requires: joinRequires(node.requires, from.requires, came),
         brief: joinBy(node.brief, from.brief, (block) => block.id),
         session: node.session && from.session ? { ...node.session, covers: joinBy(node.session.covers, from.session.covers, (cover) => cover.id).slice(0, PLAN_LIMITS.covers) } : (node.session ?? from.session),
     }
 }
 
+/** Item do plano que está sendo completado → os pré-requisitos que ele já tinha trazido. */
+export type Came = ReadonlyMap<string, ReadonlySet<string>>
 /** O que chega entra depois do que o plano já tem em cada lugar. */
-export function mergePlans(before: PlanContent, incoming: PlanContent, fills: readonly PlanFill[] = []): PlanContent {
+export function mergePlans(before: PlanContent, incoming: PlanContent, fills: readonly PlanFill[] = [], came: Came = new Map()): PlanContent {
     const filled = new Map(fills.map(({ node }) => [node.id, node]))
-    const current = { ...before, nodes: before.nodes.map((node) => (filled.has(node.id) ? fillNode(node, filled.get(node.id)!) : node)) }
+    const current = { ...before, nodes: before.nodes.map((node) => (filled.has(node.id) ? fillNode(node, filled.get(node.id)!, came.get(node.id) ?? new Set()) : node)) }
     const last = new Map<string | null, number>()
     for (const node of current.nodes) last.set(node.parentId, Math.max(last.get(node.parentId) ?? 0, node.order + 1))
     const nodes = [...incoming.nodes].sort((a, b) => a.order - b.order).map((node) => {
@@ -153,9 +182,9 @@ async function finishExisting(job: CopyJob) {
             if (issue) throw new CopyError(issue)
             await write(pieces, session)
             await recordOrigins(origins, session)
-            await settleFills(copy, session)
+            const came = await settleFills(copy, session)
             await joinCast(copy, pieces, session)
-            await joinPlan(copy, session)
+            await joinPlan(copy, came, session)
             await commit(job, finished(copy), session)
         })
     } catch (error) {
@@ -172,12 +201,17 @@ async function finishExisting(job: CopyJob) {
 }
 
 /** Outra cópia já completou o mesmo item? Completado por inteiro, ele não recebe mais nada. */
-async function settleFills({ targetId, plan }: CopyDoc, session: ClientSession) {
+async function settleFills({ targetId, plan }: CopyDoc, session: ClientSession): Promise<Came> {
     const fills = plan!.fills
-    if (!fills.length) return
+    if (!fills.length) return new Map()
     const waiting = { campaignId: targetId, collection: "campaign_plans", partial: true as const }
-    if ((await copyOrigins().countDocuments({ ...waiting, itemId: { $in: fills.map(({ node }) => node.id) } }, { session })) < fills.length) throw new Changed()
-    await copyOrigins().updateMany({ ...waiting, itemId: { $in: fills.flatMap(({ node, whole }) => (whole ? [node.id] : [])) } }, { $unset: { partial: 1 } }, { session })
+    const rows = await copyOrigins().find({ ...waiting, itemId: { $in: fills.map(({ node }) => node.id) } }, { session }).toArray()
+    if (rows.length < fills.length) throw new Changed()
+    await copyOrigins().bulkWrite(
+        fills.map(({ node, whole }) => ({ updateOne: { filter: { ...waiting, itemId: node.id }, update: whole ? { $unset: { partial: 1, requires: 1 } } : { $addToSet: { requires: { $each: requiredBy(node) } } } } })),
+        { session },
+    )
+    return new Map(rows.map((row) => [row.itemId, new Set(row.requires)]))
 }
 
 async function joinCast({ joined, targetId }: CopyDoc, pieces: readonly DocPiece[], session: ClientSession) {
@@ -191,14 +225,15 @@ async function joinCast({ joined, targetId }: CopyDoc, pieces: readonly DocPiece
     if (sessions.length) await sessionPreps().updateMany({ _id: { $in: sessions }, campaignId: targetId }, { $inc: { revision: 1 }, $set: { updatedAt: Date.now() } }, { session })
 }
 
-async function joinPlan({ _id: operation, targetId, ownerId, plan }: CopyDoc, session: ClientSession) {
+async function joinPlan({ _id: operation, targetId, ownerId, plan }: CopyDoc, came: Came, session: ClientSession) {
     const { content, pacing, houseRules, fills } = plan!
     if (!fills.length && !content.nodes.length && !content.arcs.length && !content.paths.length) return
     const viewer = { campaignId: targetId, userId: ownerId }
     const doc = await CampaignPlans.findOne({ campaignId: targetId }).session(session).lean<CampaignPlanDoc>()
     const before = contentOf(doc)
-    const after = mergePlans(before, content, fills)
-    if (after.nodes.some((node) => node.brief.length > PLAN_LIMITS.blocks)) throw new CopyError("limit")
+    const after = mergePlans(before, content, fills, came)
+    const full = ({ brief, requires }: PlanNode) => brief.length > PLAN_LIMITS.blocks || requires.length > PLAN_LIMITS.groups || requires.some((group) => group.nodeIds.length > PLAN_LIMITS.requires)
+    if (after.nodes.some(full)) throw new CopyError("limit")
     const lastVersion = doc && before.nodes.length ? await snapshot(viewer, doc.lastVersion + 1, "auto", before, session) : (doc?.lastVersion ?? 0)
     await storePlan(viewer, doc, after, { operation, lastVersion }, session)
     // Ritmo e regras da casa são da campanha: só preenchem o que ela ainda não tem.

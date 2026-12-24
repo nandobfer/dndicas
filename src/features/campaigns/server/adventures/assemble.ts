@@ -5,7 +5,7 @@ import type { CopiedCollection } from "../../adventures/registry"
 import type { CopyChoice } from "../../adventures/selection"
 import type { PlanFill, PlanOrigin } from "../../models/adventures"
 import type { CastMemberDoc } from "../../models/cast"
-import type { PlanContent } from "../../plan/types"
+import type { PlanContent, PlanNode } from "../../plan/types"
 import * as board from "./clean/board"
 import { cleanMember, cleanNpc, cleanOccurrence } from "./clean/cast"
 import type { CleanContext } from "./clean/common"
@@ -92,6 +92,9 @@ export function countItems(graph: Graph, choice: Pick<CopyChoice, "going" | "she
 
 /** Sem identidade própria, mas outros documentos apontam para eles. */
 const HELD: ReadonlySet<CopiedCollection> = new Set(["campaign_cast_members", "campaign_atlas_nodes"])
+
+/** De quais itens do plano este depende. */
+export const requiredBy = (node: Pick<PlanNode, "requires">) => [...new Set(node.requires.flatMap((group) => group.nodeIds))]
 
 export class DanglingError extends Error {}
 
@@ -266,7 +269,11 @@ function assembleOnce({ source, graph, choice, remap, reused, identities, partia
         plan,
         pacing: source.plan?.pacing ?? null,
         houseRules: source.houseRules,
-        planOrigins: origins.map((row) => ({ itemId: remap.docId(row.id), identity: identities.get(row.id) ?? row.id, ...(choice.shells.has(row.id) || partial.has(row.id) ? { partial: true as const } : {}) })),
+        planOrigins: origins.map((row) => ({
+            itemId: remap.docId(row.id),
+            identity: identities.get(row.id) ?? row.id,
+            ...(choice.shells.has(row.id) || partial.has(row.id) ? { partial: true as const, requires: remap.doc("requires" in row ? requiredBy(row) : []) } : {}),
+        })),
         fills,
         joined,
         ...countItems(graph, choice, { has: (id) => reused.has(id) || dropped.has(id) }),

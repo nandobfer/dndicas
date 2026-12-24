@@ -47,7 +47,8 @@ export type CopyDoc = {
     finishedAt?: number
 }
 
-export type PlanOrigin = { itemId: string; identity: string; partial?: true }
+/** `requires`: os pré-requisitos, com os ids do destino, que um item parcial trouxe. Os outros ainda faltam, e não foi o mestre quem os tirou. */
+export type PlanOrigin = { itemId: string; identity: string; partial?: true; requires?: string[] }
 /** Item do plano que só tinha vindo como lugar de outro e agora recebe o que falta. `whole`: a origem o tem por inteiro. */
 export type PlanFill = { node: PlanNode; whole: boolean }
 
@@ -76,6 +77,8 @@ export type CopyOriginDoc = {
     copyId: string
     /** Item do plano que veio só para dar lugar a outro, sem o que está escrito nele: uma cópia dele inteiro ainda o completa. */
     partial?: true
+    /** De quais itens ele já chegou dependendo, enquanto é parcial. */
+    requires?: string[]
 }
 
 const collection = <T extends { _id: string }>(name: string) => mongoose.connection.collection<T>(name)

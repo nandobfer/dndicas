@@ -20,6 +20,7 @@ import type { Change, Operation, Row } from "../../models/tokens"
 import { missing } from "../access"
 import { tokenFields } from "../table-history"
 import { houseRulesOf } from "../plan/house-rules"
+import { stepsInOrder } from "./clean/board"
 import type { BattlemapRow, MapAssetRow, MapRow, MapVersionRow, SceneRow, TokenAssetRow, TokenPast, TokenStep } from "./clean/board"
 import type { NpcRow } from "./clean/cast"
 import type { HolderBefore } from "./clean/journal"
@@ -237,16 +238,19 @@ async function readTable(all: ReadAll) {
         const born = new Set(created.flatMap((ref) => (ref.type === "token" ? [ref.id] : [])))
         for (const [id, fields] of touched) push(id, { at: String(_id), sceneId, sequence, fields, born: born.has(id), before: kept.get(`${operation}:${id}`)?.before })
     }
-    const blanks = new Map<string, { at: string; sequence: number }[]>()
+    const blanks = new Map<string, { sequence: number }[]>()
     for (const { _id, sceneId, sequence, changes: own = [] } of legacy) {
         const at = String(_id)
-        if (!own.length) blanks.set(sceneId, [...(blanks.get(sceneId) ?? []), { at, sequence }])
+        if (!own.length) blanks.set(sceneId, [...(blanks.get(sceneId) ?? []), { sequence }])
         for (const change of own) push(change.id, { at, sceneId, sequence, fields: fieldsOf(change), before: change.before })
     }
+    // `before` é o token no instante da troca: a revisão dele diz depois de que mudanças ela aconteceu.
     for (const { _id, from, moved } of crossings) for (const { id, before } of moved) push(id, { at: String(_id), sceneId: from, sequence: before.revision + 1, fields: new Set(["position", "groupId"]), crossed: true, before })
-    for (const row of steps.values()) row.sort((a, b) => (a.at < b.at ? -1 : a.at > b.at ? 1 : 0))
     return {
-        tokens: new Map<string, TokenPast>([...steps].map(([id, rows]) => [id, { steps: rows, blanks: blanks.get(rows[0]!.sceneId) ?? [] }])),
+        tokens: new Map<string, TokenPast>([...steps].map(([id, found]) => {
+            const rows = stepsInOrder(found)
+            return [id, { steps: rows, blanks: blanks.get(rows[0]!.sceneId) ?? [] }]
+        })),
         blanks,
         touched: new Set([...operations, ...legacy].map((row) => row.sceneId)),
     }

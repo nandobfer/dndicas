@@ -57,6 +57,8 @@ dos jogadores.
   desfaz o que mudou no destino.
 - Capítulo ou sessão que só vem para dar lugar a um item escolhido fica marcado `partial` em `campaign_copy_origins`. Uma cópia posterior
   dele inteiro o completa uma vez ("Vai ser completado"): entra o que falta, e o que o mestre escreveu lá fica.
+  `requires`, na mesma marca, guarda os pré-requisitos que ele já trouxe: os que ficaram de fora voltam ao grupo de origem, e os que o mestre
+  tirou no destino não voltam.
 - Um vínculo só vale se o outro lado entra **de verdade** ou já está no destino (`assemble` repete a montagem até sobrar só isso). Cena da
   mesa sem o mapa não vai, e a prévia diz: "Não vai sem o mapa" e "Fica por preparar".
 
@@ -65,6 +67,9 @@ dos jogadores.
 `tokenBefore` (`clean/board.ts`) não olha a revisão: publicar a cena de novo dá outra ao token, com o lugar em que o grupo o deixou. Cada
 campo mudado na mesa volta ao valor de antes da **primeira** mudança dele, lida das operações da mesa (atuais e de antes da T19) e das
 trocas de andar; o que o mestre mudou depois na preparação continua. Sem o lugar de antes no histórico, o token fica de fora com aviso.
+
+A ordem das mudanças numa cena é a do contador da mesa, não a do registro (`stepsInOrder`): o pedido de troca de andar nasce antes, mas o
+token só sai do lugar na aprovação, e pode ter andado nesse meio-tempo.
 
 ## Fila (`server/adventures/worker.ts`)
 

@@ -30,12 +30,16 @@ import { tools } from "@/features/campaigns/server/tools"
 import { GESTURE_TTL } from "@/features/campaigns/table/gestures"
 import { Assembly, type Batch, type Fragment } from "@/features/campaigns/vision/reconciliation"
 import { Doc } from "yjs"
+import { adventureRoute } from "@/features/campaigns/server/adventures/route"
+import { sweepCopies } from "@/features/campaigns/server/adventures/worker"
+import { holdCopyWorker } from "@/features/campaigns/server/adventures/wake"
+import type { CopyDto } from "@/features/campaigns/adventures/types"
 import { POST as editTable } from "@/app/api/campaigns/[id]/table/commands/route"
 
 const m = vi.hoisted(() => ({ actor: "gm", publish: vi.fn(), audit: vi.fn() }))
 vi.mock("@/lib/db", () => ({ dbConnect: vi.fn(), recordAudit: m.audit }))
 vi.mock("@/lib/pusher/channels", () => ({ publishToChannels: m.publish }))
-vi.mock("@/lib/storage/s3", () => ({ getFileObject: vi.fn() }))
+vi.mock("@/lib/storage/s3", () => ({ getFileObject: vi.fn(), copyFile: vi.fn(), deleteFile: vi.fn() }))
 vi.mock("@/features/auth/server/actor", () => ({ requirePermissionActor: async () => ({ id: m.actor }) }))
 vi.mock("@/features/perfix/server/access", () => ({
     roleRows: async () => [{ id: "r", ativo: true, permissoes: ["campaigns.play"] }],
@@ -478,6 +482,44 @@ it("o pedido espera o mestre, é conferido de novo e pode ser recusado ou cancel
     expect((await go("gm", { action: "approve", target }, upper)).status).toBe(200)
     expect(await (await go("gm", { action: "approve", target })).json()).toMatchObject({ data: { status: "done", repeated: true } })
     expect((await floor("ana")).current).toBe(upper)
+})
+it.each([
+    ["andou", "aprovou"],
+    ["andou", "trouxe de volta"],
+    ["ficou parado", "aprovou"],
+    ["ficou parado", "trouxe de volta"],
+])("a aventura copiada depois de um pedido em que o NPC %s e o mestre %s não leva posição de jogo", async (walk, end) => {
+    holdCopyWorker(true)
+    const stairs = await addPassage({ mode: "request" }),
+        target = uuid(),
+        access = (await CampaignModel.findById(id).lean())!.accessVersion
+    expect(await (await cross("ana", stairs, [wolf], { operation: target })).json()).toMatchObject({ data: { status: "pending" } })
+    if (walk === "andou") {
+        const cmd = { action: "move", targets: [{ id: wolf.id, revision: wolf.revision }], position: { x: 175, y: 175 }, free: false }
+        const res = await as("ana", () => editTable(req("POST", { kind: "tokens", cmd }, { "If-Match": String(version), "X-Access-Version": String(access), "X-Scene": ground }), at()))
+        expect(res.status).toBe(200)
+        expect((await stored(wolf))[0].live!.position).toEqual({ x: 175, y: 175 })
+    }
+    expect((await go("gm", { action: "approve", target })).status).toBe(200)
+    expect((await stored(wolf))[0].sceneId).toBe(upper)
+    if (end === "trouxe de volta") expect((await go("gm", { action: "return", target }, upper)).status).toBe(200)
+
+    const call = async (path: string[], body?: object) => {
+        const res = await as("gm", () => (adventureRoute as unknown as typeof transitions)(req(body ? "POST" : "GET", body, {}, `http://localhost/api/campaigns/adventures/${path.join("/")}`), at(path) as never))
+        const json = await res.json()
+        expect(res.status, JSON.stringify(json)).toBeLessThan(300)
+        return json.data as CopyDto
+    }
+    const { id: copy } = await call(["copies"], { sourceId: id, version: "prepared", selection: { all: true, nodes: [], entries: [], scenes: [], maps: [], materials: [], without: [] }, target: { kind: "adventure", name: "Farol" }, current: [] })
+    await sweepCopies({ schedule: false })
+    const done = await call(["copies", copy])
+    expect(done.state).toBe("ready")
+    const base = done.target.id
+    const saved = await Tokens.find({ campaignId: base }).lean()
+    // Quem andou perdeu o lugar de antes quando a troca apagou o desfazer: melhor faltar do que levar onde o grupo o deixou.
+    if (walk === "andou") return expect(saved).toEqual([])
+    expect(saved).toMatchObject([{ live: null, draft: { name: "Lobo", position: wolf.position } }])
+    expect((await Scenes.findById(saved[0].sceneId).lean())!.name).toBe("Térreo")
 })
 it("liberar vale pela passagem de agora: trancada, secreta, só do mestre ou atrás de parede não passa", async () => {
     const stairs = await addPassage({ mode: "request" }),

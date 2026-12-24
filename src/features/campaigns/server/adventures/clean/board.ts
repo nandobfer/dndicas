@@ -79,9 +79,10 @@ export function cleanBarriers(doc: WithId<BarrierRow>, ctx: CleanContext, { play
 
 /** Uma mudança de um token na mesa. O nome dos campos fica guardado mesmo depois que o histórico reversível é apagado. */
 export interface TokenStep {
-    /** Id do registro: a ordem em que aconteceram, também entre andares. */
+    /** Id do registro: quando ele nasceu. Ordena mudanças de andares diferentes. */
     at: string
     sceneId: string
+    /** Contador da mesa nesta cena quando o token mudou: só cresce, e só vale dentro dela. */
     sequence: number
     fields: ReadonlySet<string>
     /** O token nasceu nesta mudança. */
@@ -94,10 +95,27 @@ export interface TokenStep {
 export interface TokenPast {
     /** Da mais antiga à mais nova. */
     steps: readonly TokenStep[]
-    /** Mudanças da cena, de antes da T19, que não dizem mais de quem foram. */
-    blanks: readonly Pick<TokenStep, "at" | "sequence">[]
+    /** Mudanças da primeira cena, de antes da T19, que não dizem mais de quem foram. */
+    blanks: readonly Pick<TokenStep, "sequence">[]
 }
 export const NO_PAST: TokenPast = { steps: [], blanks: [] }
+
+/**
+ * As mudanças de um token na ordem em que ele mudou. O registro de uma troca de andar nasce com o pedido, mas o token só sai do lugar quando o
+ * mestre aprova: numa mesma cena, quem ordena é o contador da mesa, e a troca nunca vem antes do que ela já encontrou feito.
+ */
+export function stepsInOrder(steps: readonly TokenStep[]): TokenStep[] {
+    const last = new Map<string, string>()
+    return [...steps]
+        .sort((a, b) => a.sequence - b.sequence)
+        .map((step) => {
+            const before = last.get(step.sceneId)
+            const at = before && before > step.at ? before : step.at
+            last.set(step.sceneId, at)
+            return { ...step, at }
+        })
+        .sort((a, b) => (a.at < b.at ? -1 : a.at > b.at ? 1 : a.sequence - b.sequence))
+}
 
 /**
  * O token como o mestre o preparou, e em que cena. A revisão não diz se ele mudou na mesa: publicar a cena de novo dá outra a ele, com o
@@ -110,7 +128,7 @@ export function tokenBefore(row: Pick<Row, "sceneId" | "live" | "draft" | "base"
     const value = draft === null ? null : (draft ?? live)
     if (!value) return null
     const [first] = steps
-    if (live && blanks.some((blank) => blank.sequence <= value.revision && (!first || blank.at < first.at))) return { token: "lost", sceneId }
+    if (live && blanks.some((blank) => blank.sequence < (first?.sequence ?? value.revision + 1))) return { token: "lost", sceneId }
     if (!first) return { token: value, sceneId }
     if (first.born || first.before === null) return null
     // Preparado a partir de como estava antes de a mesa mexer nele.

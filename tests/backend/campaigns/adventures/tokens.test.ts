@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest"
-import { tokenBefore, type TokenPast, type TokenStep } from "@/features/campaigns/server/adventures/clean/board"
+import { stepsInOrder, tokenBefore, type TokenPast, type TokenStep } from "@/features/campaigns/server/adventures/clean/board"
 import { inParallel } from "@/features/campaigns/server/adventures/files"
 import type { Token } from "@/features/campaigns/tokens/schema"
 
@@ -20,7 +20,7 @@ describe("o token como o mestre o preparou", () => {
     })
     it("sem o lugar de antes no histórico, fica de fora com aviso, mesmo republicado", () => {
         expect(tokenBefore(row(token({ position: moved, revision: 12 })), past(step(8, ["position"])))).toMatchObject({ token: "lost" })
-        expect(tokenBefore(row(token({ position: moved, revision: 12 })), { steps: [], blanks: [{ at: "0008", sequence: 8 }] })).toMatchObject({ token: "lost" })
+        expect(tokenBefore(row(token({ position: moved, revision: 12 })), { steps: [], blanks: [{ sequence: 8 }] })).toMatchObject({ token: "lost" })
     })
     it("o lugar que o mestre escolheu depois, na preparação, vale", () => {
         const base = token({ position: moved, revision: 8 })
@@ -32,6 +32,18 @@ describe("o token como o mestre o preparou", () => {
     it("trocou de andar: volta ao andar e ao lugar de onde saiu", () => {
         const live = token({ position: moved, revision: 12 })
         expect(tokenBefore({ ...row(live), sceneId: "torre" }, past(step(8, ["position", "groupId"], { crossed: true, before: token() })))).toMatchObject({ token: { position: { x: 100 } }, sceneId: "salao" })
+    })
+    it("pedido de troca de andar aberto antes de o grupo mexer no token: a troca só conta quando aconteceu", () => {
+        const crossed = step(10, ["position", "groupId"], { at: "0005", crossed: true, before: token({ position: { x: 400, y: 0 }, revision: 9 }) })
+        const walked = step(9, ["position"], { at: "0007", before: token() })
+        expect(stepsInOrder([crossed, walked]).map((item) => item.sequence)).toEqual([9, 10])
+        const up = { ...row(token({ position: moved, revision: 3 })), sceneId: "torre" }
+        expect(tokenBefore(up, past(...stepsInOrder([crossed, walked])))).toMatchObject({ token: { position: { x: 100 } }, sceneId: "salao" })
+        // Mesmo quando a mudança do meio já não diz de quem foi.
+        expect(tokenBefore(up, { steps: [crossed], blanks: [{ sequence: 9 }] })).toMatchObject({ token: "lost" })
+        // Entre andares, os contadores não se comparam: vale quando aconteceu.
+        const upstairs = step(2, ["position"], { at: "0011", sceneId: "torre", before: token({ position: moved }) })
+        expect(stepsInOrder([upstairs, crossed, walked]).map((item) => item.sequence)).toEqual([9, 10, 2])
     })
     it("nascido na mesa ou já tirado da preparação não vai; intocado vai como está", () => {
         expect(tokenBefore(row(token({ revision: 12 })), past(step(8, ["name"], { born: true })))).toBeNull()

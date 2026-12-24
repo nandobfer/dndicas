@@ -5,7 +5,7 @@ import { idsOf } from "@/features/campaigns/adventures/refs"
 import { ATLAS_LIMITS } from "@/features/campaigns/atlas/constants"
 import { MATERIAL_LIMITS } from "@/features/campaigns/materials/constants"
 import { CampaignModel, MemberModel } from "@/features/campaigns/models"
-import { copies, copyPieces } from "@/features/campaigns/models/adventures"
+import { copies, copyOrigins, copyPieces } from "@/features/campaigns/models/adventures"
 import { AtlasNodes } from "@/features/campaigns/models/atlas"
 import { castMembers } from "@/features/campaigns/models/cast"
 import { encounters } from "@/features/campaigns/models/encounters"
@@ -25,7 +25,7 @@ import { holdCopyWorker } from "@/features/campaigns/server/adventures/wake"
 import { sweepCopies } from "@/features/campaigns/server/adventures/worker"
 import { getCampaignDetail, listMyCampaigns } from "@/features/campaigns/server/dto"
 import { sceneTokens } from "@/features/campaigns/server/token-scenes"
-import { add, P, plan } from "../plan/build"
+import { add, all, any, P, plan } from "../plan/build"
 import { addEntry, op, read, setupWorld, world } from "../world/fixture"
 import { audit, publish, state, storage, U } from "../world/mocks"
 import { adventure, api, ask, campaign, clear, copy, dump, entriesOf, into, LIVED, only, planOf, request, seed, settle, SPELL, status, titled, type Seeded } from "./fixture"
@@ -226,6 +226,29 @@ describe("trazer para uma campanha que já existe", () => {
         await copy(body)
         expect((await planOf(world.other)).nodes.find((node) => node.title === "Noite 1")!.involved).toEqual([])
         expect(await sessionBlocks().countDocuments({ campaignId: world.other })).toBe(2)
+    })
+
+    it("o pré-requisito que ficou de fora com o encontro chega com o capítulo, sem desfazer o que o mestre mudou", async () => {
+        const { nodes } = await planOf(world.id)
+        const more = plan(add("Capítulo 1", "chapter"), add("Noite 1", "session", "Capítulo 1"), add("Vestíbulo", "scene", "Noite 1"), add("Capela", "scene", "Noite 1")).nodes.filter((node) => node.kind === "scene").map((node, i) => ({ ...node, order: i + 1 }))
+        const needs = [all("Vestíbulo", "Capela"), any("Vestíbulo", "Capela"), all("Capela")]
+        await CampaignPlans.updateOne({ campaignId: world.id }, { $set: { nodes: [...nodes.map((node) => (node.id === P("Salão") ? { ...node, requires: needs } : node)), ...more] } })
+        await MemberModel.create({ userId: U.gm, campaignId: (await CampaignModel.create({ name: "Terceira", ownerId: U.gm }))._id, role: "owner", primaryColor: "#eeeeee" })
+        const third = String((await CampaignModel.findOne({ name: "Terceira" }).sort({ _id: -1 }).lean())!._id)
+        const titles = async (id: string) => {
+            const rows = (await planOf(id)).nodes
+            return rows.find((node) => node.title === "Salão")!.requires.map((group) => [group.mode, ...group.nodeIds.map((need) => rows.find((node) => node.id === need)!.title)])
+        }
+        for (const id of [world.other, third]) {
+            await copy(request(into(id), { selection: only({ nodes: [s.fight, P("Vestíbulo")] }) }))
+            expect(await titles(id)).toEqual([["all", "Vestíbulo"], ["any", "Vestíbulo"]])
+        }
+        // Numa delas o mestre tira o que tinha vindo.
+        await CampaignPlans.updateOne({ campaignId: third, "nodes.title": "Salão" }, { $set: { "nodes.$.requires": [] } })
+        for (const id of [world.other, third]) await copy(request(into(id), { selection: only({ nodes: [P("Capítulo 1")] }) }))
+        expect(await titles(world.other)).toEqual([["all", "Vestíbulo", "Capela"], ["any", "Vestíbulo", "Capela"], ["all", "Capela"]])
+        expect(await titles(third)).toEqual([["all", "Capela"], ["all", "Capela"]])
+        expect(await copyOrigins().countDocuments({ campaignId: { $in: [world.other, third] }, $or: [{ partial: true }, { requires: { $exists: true } }] })).toBe(0)
     })
 
     it("o encontro escolhido depois do capítulo é o que já está lá", async () => {
