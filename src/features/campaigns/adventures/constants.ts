@@ -33,7 +33,7 @@ export const COPY_FAILURES = {
     space: "Não há espaço suficiente na campanha de destino. Deixe materiais de fora ou libere espaço.",
     limit: "O que foi escolhido não cabe na campanha de destino. Escolha menos itens.",
     changed: "O plano da campanha de destino mudou várias vezes durante a cópia. Tente de novo.",
-    cycle: "O que foi escolhido cria, no plano da campanha de destino, uma exigência que nunca seria cumprida. Mude uma delas no plano e tente de novo:",
+    cycle: "O que foi escolhido cria, no plano da campanha de destino, uma exigência que nunca seria cumprida. Traga junto o caminho que ficou de fora ou mude uma delas no plano e tente de novo:",
     internal: "Algo deu errado na cópia. Tente de novo.",
 } as const
 export type CopyFailure = keyof typeof COPY_FAILURES

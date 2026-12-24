@@ -31,8 +31,8 @@ export type CopyDoc = {
     reused?: { collection: CopiedCollection; id: string }[]
     /** Quem do elenco do destino passa a aparecer também nos trechos trazidos. */
     joined?: { memberId: string; places: CastMemberDoc["places"] }[]
-    /** Plano que entra no destino, já com os ids dele. */
-    plan?: { content: PlanContent; pacing: unknown; houseRules: string; origins: PlanOrigin[]; fills: PlanFill[] }
+    /** Plano que entra no destino, já com os ids dele. `impossible`: do que entra ou é completado, o que já nunca acontecia no plano inteiro da origem. */
+    plan?: { content: PlanContent; pacing: unknown; houseRules: string; origins: PlanOrigin[]; fills: PlanFill[]; impossible: string[] }
     /** Capa da campanha nova. */
     cover?: { key: string; url: string } | null
     /** Tokens que ficaram de fora porque a posição de antes do jogo se perdeu. */

@@ -153,6 +153,8 @@ describe("aventura já jogada, usada por dois grupos", () => {
     })
 })
 
+/** Tudo o que a campanha guarda, com as marcas do que veio de outra (o `dump` as deixa de fora). */
+const kept = async (campaignId: string) => ({ ...(await dump(campaignId)), origins: await copyOrigins().find({ campaignId }).sort({ _id: 1 }).toArray() })
 describe("trazer para uma campanha que já existe", () => {
     it("traz um capítulo e depois outro sem duplicar quem é dos dois", async () => {
         await copy(request(into(world.other), { selection: only({ nodes: [P("Capítulo 1")] }) }))
@@ -259,7 +261,7 @@ describe("trazer para uma campanha que já existe", () => {
         const hall = (await planOf(world.other)).nodes.find((node) => node.title === "Salão")!
         const needs = (requires: object[]) => CampaignPlans.updateOne({ campaignId: world.other, "nodes.title": "Vestíbulo" }, { $set: { "nodes.$.requires": requires } })
         await needs([{ mode: "all", nodeIds: [hall.id] }])
-        const before = await dump(world.other)
+        const before = await kept(world.other)
 
         const { id } = await ask(request(into(world.other), { selection: only({ nodes: [P("Capítulo 1")] }) }))
         await settle()
@@ -267,14 +269,34 @@ describe("trazer para uma campanha que já existe", () => {
         expect(stopped).toMatchObject({ state: "failed", failure: { code: "cycle" } })
         for (const name of ["Salão", "Capela", "Vestíbulo"]) expect(stopped.failure!.message).toContain(`“${name}”`)
         expect(text(audit.mock.calls)).not.toContain("Capela")
-        const plans = (rows: typeof before) => ({ plan: rows.campaign_plans, origins: rows.campaign_copy_origins, entries: rows.campaign_journal_entries?.length })
-        expect(plans(await dump(world.other))).toEqual(plans(before))
+        expect(await kept(world.other)).toEqual(before)
 
         await needs([])
         await read(api(`copies/${id}/retry`, "POST"))
         await settle()
         expect(await status(id)).toMatchObject({ state: "ready", failure: null })
         expect((await planOf(world.other)).nodes.find((node) => node.id === hall.id)!.requires).toHaveLength(1)
+    })
+
+    it("deixar de fora a única saída de uma volta também para a cópia; com ela junto, conclui", async () => {
+        const { nodes } = await planOf(world.id)
+        const more = plan(add("Capítulo 1", "chapter"), add("Noite 1", "session", "Capítulo 1"), add("Salão", "scene", "Noite 1"), add("Capela", "scene", "Noite 1", { requires: [all("Salão")] })).nodes.filter((node) => node.title === "Capela").map((node) => ({ ...node, order: 1 }))
+        const out = plan(add("Fuga", "chapter"), add("Saída", "scene", "Fuga")).nodes.map((node) => (node.parentId ? node : { ...node, order: 9 }))
+        await CampaignPlans.updateOne({ campaignId: world.id }, { $set: { nodes: [...nodes.map((node) => (node.id === P("Salão") ? { ...node, requires: [any("Capela", "Saída")] } : node)), ...more, ...out] } })
+        await copy(request(into(world.other), { selection: only({ nodes: [s.fight] }) }))
+        const before = await kept(world.other)
+        expect(before.origins.filter((row) => row.partial)).not.toHaveLength(0)
+
+        const { id } = await ask(request(into(world.other), { selection: only({ nodes: [P("Capítulo 1")] }) }))
+        await settle()
+        const stopped = await status(id)
+        expect(stopped).toMatchObject({ state: "failed", failure: { code: "cycle" } })
+        for (const name of ["Salão", "Capela"]) expect(stopped.failure!.message).toContain(`“${name}”`)
+        expect(await kept(world.other)).toEqual(before)
+
+        await copy(request(into(world.other), { selection: only({ nodes: [P("Capítulo 1"), P("Saída")] }) }))
+        const rows = (await planOf(world.other)).nodes
+        expect(rows.find((node) => node.title === "Salão")!.requires.map((group) => [group.mode, ...group.nodeIds.map((need) => rows.find((node) => node.id === need)!.title)])).toEqual([["any", "Capela", "Saída"]])
     })
 
     it("o encontro escolhido depois do capítulo é o que já está lá", async () => {

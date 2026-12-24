@@ -5,6 +5,7 @@ import type { CopiedCollection } from "../../adventures/registry"
 import type { CopyChoice } from "../../adventures/selection"
 import type { PlanFill, PlanOrigin } from "../../models/adventures"
 import type { CastMemberDoc } from "../../models/cast"
+import { impossibleNodes } from "../../plan/reachability"
 import type { PlanContent, PlanNode } from "../../plan/types"
 import * as board from "./clean/board"
 import { cleanMember, cleanNpc, cleanOccurrence } from "./clean/cast"
@@ -42,6 +43,8 @@ export interface Assembled {
     planOrigins: PlanOrigin[]
     /** O que falta em itens do plano que o destino só tinha como lugar de outros. */
     fills: PlanFill[]
+    /** Do que entra ou é completado, o que já nunca acontecia no plano inteiro da origem, antes de separar o que foi escolhido. */
+    impossible: string[]
     /** Quem do elenco do destino passa a aparecer também nos trechos trazidos. */
     joined: { memberId: string; places: CastMemberDoc["places"] }[]
     counts: Record<string, number>
@@ -252,6 +255,8 @@ function assembleOnce({ source, graph, choice, remap, reused, identities, partia
         paths: levelled.paths.filter((path) => !(reused.has(path.from) && reused.has(path.to))),
     })
     const fills = remap.doc(levelled.nodes.filter((node) => filling.has(node.id)).map((node) => ({ node, whole: !partial.has(node.id) })))
+    const arriving = new Set([...plan.nodes, ...fills.map(({ node }) => node)].map((node) => node.id))
+    const impossible = remap.doc([...impossibleNodes(graph.content)]).filter((id) => arriving.has(id))
     if (leftovers([plan, fills], forbidden).length) throw new DanglingError("campaign_plans")
 
     const without = (id: string | null | undefined) => Boolean(id) && graph.items.has(id!) && !has(id)
@@ -275,6 +280,7 @@ function assembleOnce({ source, graph, choice, remap, reused, identities, partia
             ...(choice.shells.has(row.id) || partial.has(row.id) ? { partial: true as const, requires: remap.doc("requires" in row ? requiredBy(row) : []) } : {}),
         })),
         fills,
+        impossible,
         joined,
         ...countItems(graph, choice, { has: (id) => reused.has(id) || dropped.has(id) }),
         lost,

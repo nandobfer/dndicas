@@ -81,7 +81,7 @@ export async function readStage(job: CopyJob) {
         lost: assembled.lost,
         reused: used,
         joined: assembled.joined,
-        plan: { content: assembled.plan, pacing: assembled.pacing, houseRules: assembled.houseRules, origins: assembled.planOrigins, fills: assembled.fills },
+        plan: { content: assembled.plan, pacing: assembled.pacing, houseRules: assembled.houseRules, origins: assembled.planOrigins, fills: assembled.fills, impossible: assembled.impossible },
         cover: cover ? { key: cover.key, url: cover.url } : null,
     })
 }

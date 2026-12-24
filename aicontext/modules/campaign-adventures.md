@@ -60,7 +60,9 @@ dos jogadores.
   `requires`, na mesma marca, guarda os pré-requisitos que ele já trouxe: os que ficaram de fora voltam ao grupo de origem, e os que o mestre
   tirou no destino não voltam.
 - O plano que resulta da junção segue a regra da edição (`newImpossible`, como `applyPlan`): se o que chega torna um item impossível, a cópia
-  para com `cycle`, nada é gravado e a mensagem diz quais itens formam a volta. O que já era impossível no destino ou na origem não impede.
+  para com `cycle`, nada é gravado e a mensagem diz quais itens formam a volta. O que já era impossível no destino não impede,
+  nem o que já era no **plano inteiro** da origem (`plan.impossible`, calculado antes de separar o que foi escolhido) e veio com o motivo.
+  Deixar de fora a única saída de um "qualquer um destes" é um motivo novo, e a cópia para.
 - Um vínculo só vale se o outro lado entra **de verdade** ou já está no destino (`assemble` repete a montagem até sobrar só isso). Cena da
   mesa sem o mapa não vai, e a prévia diz: "Não vai sem o mapa" e "Fica por preparar".
 
