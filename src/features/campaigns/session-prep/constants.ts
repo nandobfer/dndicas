@@ -61,9 +61,9 @@ export const PREP_REWRITES = ["redo", "deepen", "alternative"] as const
 export type PrepRewrite = (typeof PREP_REWRITES)[number]
 export const PREP_REWRITE_LABELS: Record<PrepRewrite, string> = { redo: "Refazer", deepen: "Aprofundar", alternative: "Pedir alternativa" }
 
-export const PREP_VERSION_KINDS = ["auto", "manual", "restore", "play"] as const
+export const PREP_VERSION_KINDS = ["auto", "manual", "restore", "play", "reconcile"] as const
 export type PrepVersionKind = (typeof PREP_VERSION_KINDS)[number]
-export const PREP_VERSION_LABELS: Record<PrepVersionKind, string> = { auto: "Cópia automática", manual: "Versão salva", restore: "Antes de restaurar", play: "Usada na partida" }
+export const PREP_VERSION_LABELS: Record<PrepVersionKind, string> = { auto: "Cópia automática", manual: "Versão salva", restore: "Antes de restaurar", play: "Usada na partida", reconcile: "Antes dos ajustes" }
 
 export const PREP_FAILURES: Record<StructureFailure, string> = {
     ...STRUCTURE_FAILURES,

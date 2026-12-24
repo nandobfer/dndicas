@@ -129,7 +129,8 @@ export interface TimelineChapters {
     picking: ReadonlySet<string> | null
     pick: (id: string) => void
     /** O que acabou de entrar no capítulo, na ordem em que aparece. */
-    growth: { chapterId: string; order: ReadonlyMap<string, number> } | null
+    /** `pulse`: já estavam no lugar e só mudaram (DND-134). */
+    growth: { chapterId: string; order: ReadonlyMap<string, number>; pulse?: boolean } | null
     /** Quanto o grupo joga, em minutos. */
     target: number | null
 }

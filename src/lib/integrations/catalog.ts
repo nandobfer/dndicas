@@ -166,6 +166,8 @@ export const CAMPAIGN_SCENE_PREP_JOB_ID = "campaign-scene-prep-recovery"
 export const CAMPAIGN_READY_JOB_ID = "campaign-ready-recovery"
 /** Divergências do plano (DND-133): retoma as análises que pararam no meio. */
 export const CAMPAIGN_DIVERGENCES_JOB_ID = "campaign-divergences-recovery"
+/** Ajustes da preparação futura (DND-134): retoma as rodadas que pararam no meio. */
+export const CAMPAIGN_RECONCILE_JOB_ID = "campaign-reconcile-recovery"
 /** Montagem do atlas pela IA (DND-155): retoma as que pararam e pede as que uma aprovação recente perdeu. */
 export const CAMPAIGN_ATLAS_JOB_ID = "campaign-atlas-recovery"
 /** Reconstrução do histórico (DND-145): retoma as leituras que pararam no meio. */
@@ -271,6 +273,13 @@ export const DEFAULT_CRON_JOBS: CronJobConfig[] = [
     {
         id: CAMPAIGN_DIVERGENCES_JOB_ID,
         label: "Retomar a análise de divergências das campanhas",
+        kind: "internal",
+        schedule: { type: "interval", minutes: 1 },
+        enabled: true,
+    },
+    {
+        id: CAMPAIGN_RECONCILE_JOB_ID,
+        label: "Retomar os ajustes da preparação das campanhas",
         kind: "internal",
         schedule: { type: "interval", minutes: 1 },
         enabled: true,

@@ -16,6 +16,8 @@ import { applyPlan } from "@/features/campaigns/plan/commands"
 import { planIssues } from "@/features/campaigns/plan/reachability"
 import { PLAN_STAGE_LABELS } from "@/features/campaigns/plan/view"
 import { parsePreparation, preparationQuery, type PreparationLocation } from "@/features/campaigns/world/links"
+import { movePreparation, PreparationNavigationProvider } from "@/features/campaigns/components/preparation/preparation-navigation"
+import { summaryOf } from "@/features/campaigns/divergence/decisions"
 import { DivergenceSummary } from "@/features/campaigns/components/preparation/timeline/compare/DivergenceSummary"
 import { TimelineView } from "@/features/campaigns/components/preparation/timeline/TimelineView"
 
@@ -77,14 +79,18 @@ function Screen({ start, as }: { start: string; as: Campaign }) {
             go: (next: Partial<PreparationLocation>) =>
                 setNow((before) => {
                     // Passa pelo endereço, como na página: o que não couber nele se perde.
-                    location = parsePreparation(new URLSearchParams(preparationQuery({ ...before, ...next })))
+                    location = parsePreparation(new URLSearchParams(preparationQuery(movePreparation(before, next))))
                     return location
                 }),
             windowed: false,
         }),
         [now],
     )
-    return <TimelineView campaign={as} navigation={navigation} active />
+    return (
+        <PreparationNavigationProvider value={navigation}>
+            <TimelineView campaign={as} navigation={navigation} active />
+        </PreparationNavigationProvider>
+    )
 }
 async function open(start = "", as = campaign) {
     renderWithQueryClient(<Screen start={`area=linha-do-tempo&${start}`} as={as} />)
@@ -377,6 +383,28 @@ describe("Painel da divergência", () => {
         expect(await screen.findByTestId("plan-item-panel")).toBeTruthy()
         expect(location).toMatchObject({ item: P("Torre"), divergence: null })
         expect(within(screen.getByTestId("plan-item-panel")).getByRole("region", { name: "Divergências" }).textContent).toContain("Farol")
+    })
+
+    it("leva aos ajustes pela barra ou pelo item; o já tratado não oferece de novo nem conta na revisão", async () => {
+        await compare()
+        openOmission()
+        fireEvent.click(within(await screen.findByTestId("divergence-panel")).getByRole("button", { name: "Ajustar Torre" }))
+        await screen.findByTestId("reconcile-review")
+        expect(location.adjust).toBe(P("Torre"))
+        cleanup()
+
+        const treated = divergences.divergences.map((item) => ({ ...item, affected: item.affected.map((row) => ({ ...row, handled: true as const })) }))
+        divergences = { ...divergences, divergences: treated, summary: summaryOf(treated) }
+        const bar = await compare()
+        expect(bar.textContent).not.toContain("precisar de revisão")
+        openOmission()
+        const panel = await screen.findByTestId("divergence-panel")
+        expect(within(panel).getByText("Você já tratou isto.")).toBeTruthy()
+        expect(within(panel).queryByRole("button", { name: "Ajustar Torre" })).toBeNull()
+        fireEvent.click(within(bar).getByRole("button", { name: "Ajustar a preparação" }))
+        await waitFor(() => expect(location.adjust).toBe("sim"))
+        expect(movePreparation(location, { area: "mundo" }).adjust).toBe("sim")
+        expect(movePreparation(location, { area: "linha-do-tempo", item: P("Torre") }).adjust).toBeNull()
     })
 
     it("leva da fala ao instante da gravação", async () => {

@@ -4,6 +4,7 @@ import type { matchDecisionSchema, VerdictDecisionInput } from "../../divergence
 import { divergenceDecisions, type DivergenceDecisionDoc } from "../../models/divergences"
 import { ownerTransaction } from "../journal/entries"
 import type { Master } from "../materials/access"
+import { holdDivergences } from "./hold"
 import { divergenceConflict } from "./queue"
 import { auditDivergences, notifyDivergences } from "./realtime"
 import { toResult } from "./queries"
@@ -21,6 +22,7 @@ async function decide(master: Master, revision: number, operation: string, choic
         const known = await divergenceDecisions().findOne({ _id }, { session })
         if (known?.operation === operation) return { viewer, changed: false }
         if ((known?.revision ?? 0) !== revision) throw divergenceConflict()
+        await holdDivergences(campaignId, session)
         const { kind, key, ...value } = choice
         await divergenceDecisions().updateOne({ _id }, { $set: { ...value, stamp, operation, revision: revision + 1, updatedAt: Date.now(), updatedBy: userId }, $setOnInsert: { kind, key, campaignId } } as never, { upsert: true, session })
         return { viewer, changed: true }

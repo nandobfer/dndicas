@@ -3,7 +3,7 @@
 Área "Linha do tempo" da [central de preparação](campaign-preparation.md): o roteiro que o mestre planeja, com capítulos, sessões,
 cenas, acontecimentos e marcos, num mapa com zoom semântico, numa linha com ramificações e numa lista equivalente. Só o mestre vê. A geração por IA é da
 [estruturação](campaign-structure.md) (DND-128) e da [preparação de capítulos](campaign-chapters.md) (DND-129); a comparação entre plano e história é das
-[divergências](campaign-divergences.md) (DND-133).
+[divergências](campaign-divergences.md) (DND-133), e a revisão dos ajustes, em [ajustes da preparação](campaign-reconcile.md) (DND-134).
 
 ## Dados
 

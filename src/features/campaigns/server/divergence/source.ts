@@ -1,3 +1,4 @@
+import type { ClientSession } from "mongoose"
 import { JOURNAL_DETAIL_LABELS } from "../../journal/details"
 import { JOURNAL_STATUS_LABELS } from "../../journal/constants"
 import { divergenceDecisions, divergenceReadings, type DivergenceDecisionDoc, type DivergenceReadingDoc } from "../../models/divergences"
@@ -30,6 +31,13 @@ export function targetStamp({ tree }: PlanGraph, { nodeId, title, text }: Unit, 
     const chapter = kind === "effect" ? holderOf(tree, nodeId, "chapter") : undefined
     return stampOf(title, text, tree.ancestorsOf(nodeId).map((node) => node.title), chapter ? [chapter.title, chapter.summary] : null)
 }
+/** Leituras juntas; dentro de uma transação, uma de cada vez, porque a sessão não aceita leituras simultâneas. */
+async function reads<T extends unknown[]>(session: ClientSession | undefined, ...tasks: { [K in keyof T]: () => PromiseLike<T[K]> }): Promise<T> {
+    if (!session) return Promise.all(tasks.map((task) => task())) as Promise<T>
+    const out: unknown[] = []
+    for (const task of tasks) out.push(await task())
+    return out as T
+}
 const NO_SOURCE: FactSource = { playId: null, analysisId: null, itemId: null, entryId: null, recordingId: null, at: null, lineId: null }
 
 type Reviewed = Pick<ItemDoc, "_id" | "session" | "group" | "order" | "machine" | "edit" | "evidence" | "applied" | "linked">
@@ -61,8 +69,8 @@ const completed = ({ content }: Copy) => contentOf({ ...content, nodes: content.
 const usedDuring = ({ versions, endedAt }: PlayDoc) => versions.filter((row, i) => i === 0 || endedAt === null || row.at < endedAt)
 
 /** As cópias do plano que as partidas usaram e, nas que não guardaram nenhuma, a que mais se aproxima. */
-async function usedPlans(campaignId: string, list: readonly PlayDoc[], original: number | null) {
-    const heads = await CampaignPlanVersions.find({ campaignId }).select({ version: 1, createdAt: 1 }).sort({ version: 1 }).lean<Pick<Copy, "version" | "createdAt">[]>()
+async function usedPlans(campaignId: string, list: readonly PlayDoc[], original: number | null, session?: ClientSession) {
+    const heads = await CampaignPlanVersions.find({ campaignId }).select({ version: 1, createdAt: 1 }).sort({ version: 1 }).session(session ?? null).lean<Pick<Copy, "version" | "createdAt">[]>()
     const known = new Set(heads.map((row) => row.version))
     const near = (at: number) => heads.filter((row) => row.createdAt.getTime() <= at).at(-1)?.version
     const choice = new Map(
@@ -79,7 +87,7 @@ async function usedPlans(campaignId: string, list: readonly PlayDoc[], original:
         }),
     )
     const versions = [...new Set([...[...choice.values()].flatMap((used) => used.flatMap((row) => row.version ?? [])), ...(original === null ? [] : [original])])]
-    const rows = versions.length ? await CampaignPlanVersions.find({ campaignId, version: { $in: versions } }).select(WITHOUT_TEXT).lean<Copy[]>() : []
+    const rows = versions.length ? await CampaignPlanVersions.find({ campaignId, version: { $in: versions } }).select(WITHOUT_TEXT).session(session ?? null).lean<Copy[]>() : []
     const contents = new Map<number, PlanBase>(rows.map((row) => [row.version, completed(row)]))
     const read = (version: number | null) => (version === null ? null : (contents.get(version) ?? null))
     return {
@@ -125,10 +133,10 @@ function changesOf({ entryId, session, now, before }: Moment, names: ReadonlyMap
 }
 
 /** Depois da revisão, o mestre pode excluir a entrada que conta o fato ou desmarcar "Já aconteceu": ele deixa de contar. */
-async function stillHappened(campaignId: string, reviewed: readonly Reviewed[]): Promise<Reviewed[]> {
+async function stillHappened(campaignId: string, reviewed: readonly Reviewed[], session?: ClientSession): Promise<Reviewed[]> {
     const entryOf = (item: Reviewed) => (item.group === "plan" ? item.applied?.entryId : undefined)
     const ids = [...new Set(reviewed.flatMap((item) => entryOf(item) ?? []))]
-    const live = new Set(ids.length ? (await JournalEntries.distinct("_id", { campaignId, deletedAt: null, happened: true, _id: { $in: ids } })).map(String) : [])
+    const live = new Set(ids.length ? (await JournalEntries.distinct("_id", { campaignId, deletedAt: null, happened: true, _id: { $in: ids } }).session(session ?? null)).map(String) : [])
     return reviewed.filter((item) => {
         const entryId = entryOf(item)
         return !entryId || live.has(entryId)
@@ -136,13 +144,14 @@ async function stillHappened(campaignId: string, reviewed: readonly Reviewed[]):
 }
 
 /** Acontecimentos que o mestre aprovou na reconstrução do histórico (DND-145), pela partida de cada um. O que ele não confirmou não conta. */
-async function importedOutcomes(campaignId: string, { nodes }: Pick<PlanContent, "nodes">, told: ReadonlySet<string>): Promise<Map<string, NightOutcome[]>> {
-    const rows = await historyItems().find({ campaignId, kind: "event", status: "approved", "applied.uncertain": false, "applied.entry": { $exists: true } }).sort({ pos: 1, _id: 1 }).toArray()
+async function importedOutcomes(campaignId: string, { nodes }: Pick<PlanContent, "nodes">, told: ReadonlySet<string>, session?: ClientSession): Promise<Map<string, NightOutcome[]>> {
+    const rows = await historyItems().find({ campaignId, kind: "event", status: "approved", "applied.uncertain": false, "applied.entry": { $exists: true } }, { session }).sort({ pos: 1, _id: 1 }).toArray()
     if (!rows.length) return new Map()
-    const [held, live] = await Promise.all([
-        historyItems().find({ campaignId, kind: "session" }, { projection: { machine: 1, applied: 1 } }).toArray(),
-        JournalEntries.distinct("_id", { campaignId, deletedAt: null, happened: true, _id: { $in: rows.map((row) => row.applied!.entry!.id) } }),
-    ])
+    const [held, live] = await reads(
+        session,
+        () => historyItems().find({ campaignId, kind: "session" }, { session, projection: { machine: 1, applied: 1 } }).toArray(),
+        () => JournalEntries.distinct("_id", { campaignId, deletedAt: null, happened: true, _id: { $in: rows.map((row) => row.applied!.entry!.id) } }).session(session ?? null),
+    )
     const playOf = new Map(held.map((row) => [row._id, row.applied?.play?.id ?? row.machine.play]))
     const alive = new Set(live.map(String))
     const kinds = new Map(nodes.map((node) => [node.id, node.kind]))
@@ -170,38 +179,41 @@ export interface DivergenceSource extends DivergenceInput {
 }
 
 /** Os trechos do plano e os do roteiro que o mestre já tirou. */
-async function loadPieces(campaignId: string, content: PlanContent): Promise<{ pieces: PlanPiece[]; removed: PlanPiece[] }> {
-    const blocks = await sessionBlocks().find({ campaignId, sessionId: { $ne: null }, "content.kind": { $in: ["clue", "encounter"] } }).sort({ sessionId: 1, order: 1 }).toArray()
+async function loadPieces(campaignId: string, content: PlanContent, session?: ClientSession): Promise<{ pieces: PlanPiece[]; removed: PlanPiece[] }> {
+    const blocks = await sessionBlocks().find({ campaignId, sessionId: { $ne: null }, "content.kind": { $in: ["clue", "encounter"] } }, { session }).sort({ sessionId: 1, order: 1 }).toArray()
     const written = (removed: boolean) => blocks.flatMap((block) => (block.removed === removed ? (pieceOf({ id: block._id, sceneId: block.sceneId, sessionId: block.sessionId!, content: block.content }) ?? []) : []))
     return { pieces: [...situationsOf(content), ...written(false)], removed: written(true) }
 }
 
-export async function loadDivergenceSource(campaignId: string): Promise<DivergenceSource> {
-    const [doc, list, moments, readings, decisions] = await Promise.all([
-        CampaignPlans.findOne({ campaignId }).lean<CampaignPlanDoc>(),
-        plays().find({ campaignId }).sort({ startedAt: 1, _id: 1 }).toArray(),
-        JournalMoments.find({ campaignId }).select({ entryId: 1, session: 1, startedAt: 1, ...LAYER("now"), ...LAYER("before") }).lean<Moment[]>(),
-        divergenceReadings().find({ campaignId }).toArray(),
-        divergenceDecisions().find({ campaignId }).toArray(),
-    ])
+/** Com `session`, tudo é da mesma revisão: a da transação de quem vai gravar a partir daqui (DND-134). */
+export async function loadDivergenceSource(campaignId: string, session?: ClientSession): Promise<DivergenceSource> {
+    const [doc, list, moments, readings, decisions] = await reads(
+        session,
+        () => CampaignPlans.findOne({ campaignId }).session(session ?? null).lean<CampaignPlanDoc>().exec(),
+        () => plays().find({ campaignId }, { session }).sort({ startedAt: 1, _id: 1 }).toArray(),
+        () => JournalMoments.find({ campaignId }).select({ entryId: 1, session: 1, startedAt: 1, ...LAYER("now"), ...LAYER("before") }).session(session ?? null).lean<Moment[]>().exec(),
+        () => divergenceReadings().find({ campaignId }, { session }).toArray(),
+        () => divergenceDecisions().find({ campaignId }, { session }).toArray(),
+    )
     const current = contentOf(doc)
     // A análise da partida de antes da DND-132 tem o id dela ou o da gravação.
     const analyses = new Map(list.flatMap((play) => (play.analysisId ? [play.analysisId] : [play._id, ...play.recordings]).map((id) => [id, play] as const)))
     const loose = [...new Set(moments.flatMap((row) => (analyses.has(row.session) ? [] : [row.session])))]
     const ids = [...new Set(moments.flatMap((row) => [row.entryId, ...detailed(row.now), ...(row.before ? detailed(row.before) : [])]))]
-    const [{ pieces, removed }, lived, plans, approved, entries, heads] = await Promise.all([
-        loadPieces(campaignId, current),
-        livedEntries(campaignId, current),
-        usedPlans(campaignId, list, doc?.originalVersion ?? null),
-        items()
-            .find({ campaignId, session: { $in: [...analyses.keys(), ...loose] }, status: "approved", $or: [{ group: "plan" }, { "applied.entryId": { $exists: true } }] }, { projection: { session: 1, group: 1, order: 1, machine: 1, edit: 1, evidence: 1, applied: 1, linked: 1 } })
+    const [{ pieces, removed }, lived, plans, approved, entries, heads] = await reads(
+        session,
+        () => loadPieces(campaignId, current, session),
+        () => livedEntries(campaignId, current, session),
+        () => usedPlans(campaignId, list, doc?.originalVersion ?? null, session),
+        () => items()
+            .find({ campaignId, session: { $in: [...analyses.keys(), ...loose] }, status: "approved", $or: [{ group: "plan" }, { "applied.entryId": { $exists: true } }] }, { session, projection: { session: 1, group: 1, order: 1, machine: 1, edit: 1, evidence: 1, applied: 1, linked: 1 } })
             .sort({ session: 1, order: 1, _id: 1 })
             .toArray() as Promise<Reviewed[]>,
-        JournalEntries.find({ campaignId, deletedAt: null, _id: { $in: ids } }).select({ "draft.title": 1 }).lean<{ _id: unknown; draft: { title: string } }[]>(),
-        sourceHeads(campaignId, loose),
-    ])
-    const reviewed = await stillHappened(campaignId, approved)
-    const imported = await importedOutcomes(campaignId, current, new Set(reviewed.flatMap((item) => (item.group === "plan" ? (item.applied?.entryId ?? []) : []))))
+        () => JournalEntries.find({ campaignId, deletedAt: null, _id: { $in: ids } }).select({ "draft.title": 1 }).session(session ?? null).lean<{ _id: unknown; draft: { title: string } }[]>().exec(),
+        () => sourceHeads(campaignId, loose, session),
+    )
+    const reviewed = await stillHappened(campaignId, approved, session)
+    const imported = await importedOutcomes(campaignId, current, new Set(reviewed.flatMap((item) => (item.group === "plan" ? (item.applied?.entryId ?? []) : []))), session)
     const names = new Map(entries.map((row) => [String(row._id), row.draft.title]))
     const former = [...plans.situations, ...removed]
     // Uma pista entregue continua entregue, mesmo que depois saia do roteiro.

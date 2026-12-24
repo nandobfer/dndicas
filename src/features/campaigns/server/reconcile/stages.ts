@@ -1,0 +1,90 @@
+import { HOLD_LABELS, type ReconcileAction } from "../../reconcile/constants"
+import { hideLinks, showLinks } from "../../reconcile/links"
+import { fieldLabels, readFields, subjectLabel, usable, type Fields } from "../../reconcile/patch"
+import { adaptOutput, type AdaptRow } from "../../reconcile/schema"
+import type { CauseInfo, Target } from "../../reconcile/types"
+import { planTree } from "../../plan/tree"
+import { withoutJournalLinks } from "../journal/markdown"
+import type { View } from "./board"
+import { asks, type ReconcileJob } from "./job"
+import { adaptInstructions, adaptPrompt, anotherInstructions, type AdaptRequest } from "./prompts"
+import type { ReconcileSource } from "./source"
+
+/** Propostas de um lugar por vez (DND-134). Nada é gravado aqui, e o que a IA citar fora da lista é descartado. */
+export interface Proposal {
+    view: View
+    action: ReconcileAction
+    fields: Fields
+    reason: string
+    evidence: string[]
+}
+
+const cut = (text: string, max: number) => (text.length > max ? `${text.slice(0, max - 1)}…` : text)
+const plain = (text: string, max: number) => cut(withoutJournalLinks(text).replace(/\s+/g, " ").trim(), max)
+/** Itens por pedido: mais que isto, a resposta corre o risco de vir cortada. */
+export const PER_CALL = 16
+
+const textOf = (target: Target) => plain(Object.entries(readFields(target.subject)).flatMap(([key, text]) => (key === "title" || !text ? [] : [text])).join(" "), 400)
+
+export async function proposeFor(job: ReconcileJob, state: ReconcileSource, placeId: string, views: readonly View[], another?: { guidance: string }): Promise<Proposal[]> {
+    const tree = planTree(state.board.content)
+    const place = tree.byId.get(placeId)!
+    const chapter = place.kind === "session" ? tree.byId.get(place.parentId ?? "") : undefined
+    const marks = [...new Set(views.flatMap((view) => view.pending.map((cause) => cause.mark)))]
+    const causes = marks.map((mark, i) => ({ code: `C${i + 1}`, info: state.affects.info.get(mark)! }))
+    const codeOf = new Map(causes.map((row) => [row.info.mark, row.code]))
+    const asked = views.map((view, i) => {
+        const known: string[] = []
+        const labels = fieldLabels(view.target.subject)
+        const keys = Object.keys(view.now)
+        const hidden = (fields: Fields) => Object.entries(fields).map(([key, text]) => ({ field: String(keys.indexOf(key) + 1), text: hideLinks(text, known) }))
+        const fields = hidden(view.now).map((row, at) => ({ field: row.field, label: labels[keys[at]!]!, text: row.text }))
+        const earlier = another && view.item ? [...view.item.earlier, view.item.fields].filter((row) => Object.keys(row).length).map(hidden) : undefined
+        return { code: `T${i + 1}`, view, known, keys, fields, earlier }
+    })
+    const mine = new Set(views.map((view) => view.target.id))
+    const near = [...state.targets.values()].filter((target) => target.placeId === placeId && !mine.has(target.id))
+    const line = (info: CauseInfo) => ({ title: info.title, cause: info.cause, effect: info.effect, facts: info.facts.map((fact) => `${fact.night} | ${fact.title} | ${plain(fact.text, 500)}`) })
+    const request: AdaptRequest = {
+        place: [`${place.kind === "session" ? "Sessão" : "Capítulo"} “${place.title}”`, plain(place.summary, 600), chapter && `No capítulo “${chapter.title}”: ${plain(chapter.summary, 600)}`].filter(Boolean).join(". "),
+        causes: causes.map(({ code, info }) => ({ code, ...line(info) })),
+        fixed: near.filter((target) => target.hold).map((target) => ({ kind: subjectLabel(target.subject), title: target.title, why: HOLD_LABELS[target.hold!], text: textOf(target) })),
+        around: near.filter((target) => !target.hold).map((target) => ({ kind: subjectLabel(target.subject), title: target.title, text: cut(textOf(target), 160) })),
+        items: asked.map(({ code, view, fields, earlier }) => ({
+            item: code,
+            kind: subjectLabel(view.target.subject),
+            place: view.target.scene && view.target.scene.id !== view.target.id ? `Cena “${view.target.scene.title}”` : place.title,
+            causes: view.pending.map((cause) => ({ code: codeOf.get(cause.mark)!, how: cause.how })),
+            canArchive: view.target.archivable,
+            fields,
+            ...(earlier ? { earlier } : {}),
+        })),
+        ...(another?.guidance ? { guidance: another.guidance } : {}),
+    }
+    const own = job.settings.structurer.instructions
+    const { items } = await asks(job)(another ? "reconcile-another" : "reconcile-adapt", adaptOutput, { instructions: another ? anotherInstructions(own) : adaptInstructions(own), prompt: adaptPrompt(request) })
+    const rows = new Map<string, AdaptRow>()
+    for (const row of items) if (!rows.has(row.item.trim().toUpperCase())) rows.set(row.item.trim().toUpperCase(), row)
+
+    const read = asked.map(({ code, view, known, keys }): Proposal => {
+        const nothing: Proposal = { view, action: "none", fields: {}, reason: "", evidence: [] }
+        const row = rows.get(code)
+        if (!row) return nothing
+        const cited = new Set(row.causes.map((value) => value.trim().toUpperCase()))
+        const evidence = view.pending.flatMap((cause) => (cited.has(codeOf.get(cause.mark)!) ? [cause.mark] : []))
+        const said = { view, reason: row.why, evidence }
+        if (row.action === "keep") return { ...said, action: "keep", fields: {} }
+        // Mudar ou arquivar sem dizer que acontecimento justifica não é uma proposta.
+        if (!evidence.length) return nothing
+        if (row.action === "archive") return view.target.archivable ? { ...said, action: "archive", fields: {} } : nothing
+        const proposed = Object.fromEntries(row.fields.flatMap(({ field, text }) => (keys[Number(field) - 1] ? [[keys[Number(field) - 1]!, showLinks(text, known).trim()]] : [])))
+        const fields = usable(view.target.subject, proposed)
+        return fields && Object.keys(fields).length ? { ...said, action: "adapt", fields } : nothing
+    })
+    // Uma cena arquivada leva o que está nela: os trechos não têm ajuste próprio.
+    const archived = new Map(read.flatMap((row) => (row.action === "archive" && row.view.target.kind === "node" ? [[row.view.target.id, row] as const] : [])))
+    return read.map((row) => {
+        const scene = row.view.target.scene && row.view.target.scene.id !== row.view.target.id ? archived.get(row.view.target.scene.id) : undefined
+        return scene ? { ...row, action: "keep", fields: {}, reason: "A proposta é arquivar a cena inteira, e este trecho vai junto com ela.", evidence: scene.evidence } : row
+    })
+}

@@ -2,7 +2,7 @@
 
 import { useEffect, useRef, useState, type ReactNode } from "react"
 import Link from "next/link"
-import { Check, ClipboardCheck, EyeOff, Mic, Pencil, RotateCcw, TriangleAlert, X } from "lucide-react"
+import { Check, ClipboardCheck, EyeOff, Mic, Pencil, PencilLine, RotateCcw, TriangleAlert, X } from "lucide-react"
 import { Button } from "@/components/ui/opex/button"
 import { OptionTabs } from "@/components/ui/opex/option-tabs"
 import { SearchPicker } from "@/components/ui/opex/search-picker"
@@ -182,7 +182,7 @@ export function GhostPanel({ view, id, onClose, className }: { view: ComparisonV
     )
 }
 
-function Sources({ sources }: { sources: readonly FactSource[] }) {
+export function Sources({ sources }: { sources: readonly FactSource[] }) {
     const { campaign } = useTimelineActions()
     const windowed = usePreparationNavigation()?.windowed
     // Dentro da janela da mesa, sair dela perderia a mesa.
@@ -209,6 +209,7 @@ function Sources({ sources }: { sources: readonly FactSource[] }) {
 
 function AffectedItem({ item, view }: { item: Affected; view: ComparisonView }) {
     const { open } = useTimelineActions()
+    const navigation = usePreparationNavigation()
     const home = view.data.pieces.find((piece) => piece.id === item.unitId)?.nodeId ?? item.unitId
     return (
         <li className="space-y-1 rounded-lg border border-white/10 bg-black/20 p-2">
@@ -226,6 +227,17 @@ function AffectedItem({ item, view }: { item: Affected; view: ComparisonView }) 
                         </li>
                     ))}
                 </ol>
+            )}
+            {item.handled ? (
+                <p className="text-xs text-emerald-200">Você já tratou isto.</p>
+            ) : (
+                item.impact === "review" &&
+                view.data.canEdit &&
+                navigation && (
+                    <Button size="sm" variant="ghost" aria-label={`Ajustar ${item.title}`} onClick={() => navigation.go({ adjust: item.unitId })}>
+                        <PencilLine aria-hidden /> Ajustar este item
+                    </Button>
+                )
             )}
             {item.why && (
                 <p className="text-xs text-violet-200">

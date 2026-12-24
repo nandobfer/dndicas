@@ -16,6 +16,7 @@ import { campaignPlanKey } from "./useCampaignPlan"
 import { campaignAtlasKey } from "./useCampaignAtlas"
 import { campaignPlaysKey } from "./useCampaignPlay"
 import { campaignDivergencesKey } from "./useCampaignDivergences"
+import { campaignReconcileKey } from "./useReconciliation"
 import { campaignCastKey } from "./useCampaignCast"
 import { campaignEncountersKey } from "./useCampaignEncounters"
 import { campaignReadyKey } from "./useCampaignReady"
@@ -151,6 +152,11 @@ export function useCampaignRealtime(userId: string | null | undefined, id?: stri
             void client.invalidateQueries({ queryKey: campaignDivergencesKey(userId, campaignId) })
         }
         divergenceEvents.forEach((event) => channel.bind(event, divergences))
+        const reconcileEvents = [...divergenceEvents, CAMPAIGN_EVENTS.reconcile]
+        const reconcile = ({ campaignId }: { campaignId: string }) => {
+            void client.invalidateQueries({ queryKey: campaignReconcileKey(userId, campaignId) })
+        }
+        reconcileEvents.forEach((event) => channel.bind(event, reconcile))
         // A conferência junta o estado de cada recurso da sessão; os prêmios seguem o roteiro, a partida e as fichas.
         const readyEvents = [...new Set([CAMPAIGN_EVENTS.ready, ...encounterEvents, ...placeEvents, CAMPAIGN_EVENTS.journal, CAMPAIGN_EVENTS.play])]
         const ready = ({ campaignId }: { campaignId: string }) => {
@@ -217,6 +223,7 @@ export function useCampaignRealtime(userId: string | null | undefined, id?: stri
             playEvents.forEach((event) => channel.unbind(event, plays))
             atlasEvents.forEach((event) => channel.unbind(event, atlas))
             divergenceEvents.forEach((event) => channel.unbind(event, divergences))
+            reconcileEvents.forEach((event) => channel.unbind(event, reconcile))
             readyEvents.forEach((event) => channel.unbind(event, ready))
             rewardEvents.forEach((event) => channel.unbind(event, rewards))
             channel.unbind(CAMPAIGN_EVENTS.received, received)
