@@ -16,6 +16,7 @@ import type { ClosingDto } from "../../play/dto"
 import { clockOf, dayOf, periodOf } from "../../play/period"
 import { CheckboxField } from "../CheckboxField"
 import { DialogActions, FormError, GuardedModal, ReviewStep } from "./ClosingDialog"
+import { ElapsedField } from "./ElapsedField"
 import { dateOf, FinishedField, SummaryField } from "./ClosingSources"
 
 const NO_PLAN = "none"
@@ -32,6 +33,7 @@ function initial(from?: RegisterStart) {
         recordings: from ? [from.recordingId] : ([] as string[]),
         summary: "",
         finished: null as boolean | null,
+        elapsed: null as number | null,
     }
 }
 
@@ -52,7 +54,7 @@ export function RegisterPlayDialog({ campaignId, from, onClose }: { campaignId: 
     const send = () => {
         if (problem || !period) return
         actions.mutate(
-            { type: "register", input: { sessionId: planned ? form.session : null, title: form.title.trim(), startedAt: period.startedAt, endedAt: period.endedAt, recordings: form.recordings, summary: form.summary.trim(), finished: planned ? form.finished : null } },
+            { type: "register", input: { sessionId: planned ? form.session : null, title: form.title.trim(), startedAt: period.startedAt, endedAt: period.endedAt, recordings: form.recordings, summary: form.summary.trim(), finished: planned ? form.finished : null, elapsed: form.elapsed } },
             { onSuccess: (dto) => setDone(dto as ClosingDto) },
         )
     }
@@ -112,6 +114,7 @@ export function RegisterPlayDialog({ campaignId, from, onClose }: { campaignId: 
                         {period?.overnight && <p className="text-xs text-white/60">Terminou no dia seguinte.</p>}
                         {planned && <FinishedField value={form.finished} onChange={(finished) => set({ finished })} />}
                         <SummaryField value={form.summary} onChange={(summary) => set({ summary })} />
+                        <ElapsedField value={form.elapsed} onChange={(elapsed) => set({ elapsed })} />
                         {recordings.length > 0 && (
                             <fieldset className="space-y-1">
                                 <legend className="block font-semibold text-white">Gravações desta sessão</legend>
