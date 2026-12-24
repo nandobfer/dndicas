@@ -37,7 +37,7 @@ const show = async (windowed = false) => {
 beforeEach(() => {
     vi.clearAllMocks()
     sessionStorage.clear()
-    estimate = { pending: 2, parts: [{ key: "sheets", label: "Fichas escritas", count: 1, usd: 0.02 }, { key: "maps", label: "Mapas gerados, no máximo", count: 1, usd: null }], usd: 0.02, partial: true, quota: null, unknownRest: false }
+    estimate = { pending: 2, parts: [{ key: "sheets", label: "Fichas escritas", count: 1, usd: 0.02 }, { key: "maps", label: "Mapas gerados, no máximo", count: 1, usd: null }], usd: 0.02, partial: true, unknownRest: false }
     dto = {
         campaignId: "c1",
         sessionId: "s1",
@@ -92,7 +92,7 @@ describe("conferência da sessão", () => {
         expect(posts("start")[0]!.headers?.["X-Operation"]).toBeTruthy()
     })
     it("com um mapa a procurar e nada a pagar, o Reuso pode começar; sem trabalho nenhum, não", async () => {
-        estimate = { pending: 1, parts: [{ key: "search", label: "Lugares a procurar no que já existe", count: 1, usd: 0 }], usd: 0, partial: false, quota: null, unknownRest: false }
+        estimate = { pending: 1, parts: [{ key: "search", label: "Lugares a procurar no que já existe", count: 1, usd: 0 }], usd: 0, partial: false, unknownRest: false }
         await show()
         const open = async () => {
             fireEvent.click(screen.getByRole("button", { name: "Preparar tudo para jogar" }))

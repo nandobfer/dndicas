@@ -407,6 +407,20 @@ describe("preparar tudo", () => {
         expect(image.generate).toHaveBeenCalledTimes(pictures + 1)
         expect(writer.generate).toHaveBeenCalledTimes(sheets)
     })
+    it.each(["unknown", "provider", "oversize", "storage"] as const)("o retrato com falha “%s” pode ter sido cobrado e não é pedido de novo sozinho", async (failure) => {
+        await write(GATE, fight())
+        image.fail = "after"
+        await run("full", { scenes: [GATE], only: (await load()).items.filter((row) => row.kind === "cast").map((row) => row.key) })
+        await castMembers().updateMany({ "image.state": "failed" }, { $set: { "image.failure": failure } })
+        const pictures = image.generate.mock.calls.length
+        expect(pictures).toBeGreaterThan(0)
+        image.fail = null
+        await read(api(`${ONE}/cancel`, "POST", {}, { operation: (await readyRuns().findOne({ _id: ONE }))!.operation }))
+        await read(api(`${ONE}/start`, "POST", body("full", { scenes: [GATE] }), { operation: op() }), 202)
+        await turn()
+        await turn()
+        expect(image.generate).toHaveBeenCalledTimes(pictures)
+    })
 
     it("com teto, o que não tem preço ou não cabe fica de fora e diz por quê", async () => {
         await write(GATE, fight())

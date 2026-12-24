@@ -55,8 +55,6 @@ export interface ReadyEstimateDto {
     usd: number
     /** Há algo sem estimativa. */
     partial: boolean
-    /** Gerações de imagem que ainda cabem hoje; nulo quando não se aplica. */
-    quota: number | null
     /** Sem roteiro, ainda não dá para saber o resto. */
     unknownRest: boolean
 }

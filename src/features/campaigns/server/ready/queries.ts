@@ -62,5 +62,5 @@ export async function estimateReady(master: Master, sessionId: string, scope: Re
         ...(maps ? [{ key: "maps" as const, label: "Mapas gerados, no máximo", count: maps, usd: null }] : []),
         ...(documents.length ? [{ key: "documents" as const, label: "Registros de documento", count: documents.length, usd: 0 }] : []),
     ]
-    return { pending: steps.length, parts, usd: parts.reduce((sum, part) => sum + (part.usd ?? 0), 0), partial: parts.some((part) => part.usd === null), quota: sheets?.images ? sheets.quota : null, unknownRest: script !== null }
+    return { pending: steps.length, parts, usd: parts.reduce((sum, part) => sum + (part.usd ?? 0), 0), partial: parts.some((part) => part.usd === null), unknownRest: script !== null }
 }

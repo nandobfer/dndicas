@@ -1,4 +1,4 @@
-import type { PrepareImages } from "../../cast/constants"
+import type { ImageFailure, PrepareImages } from "../../cast/constants"
 import { castMembers, type CastMemberDoc } from "../../models/cast"
 import type { ReadyStep } from "../../models/ready"
 import { SCRIPT_KEY, type ReadyLevel } from "../../ready/constants"
@@ -13,9 +13,11 @@ import { draftsOf, type ReadyState } from "./sources"
 /** O que "Preparar tudo" pediria a cada fila (DND-138). Só escolhe: quem prepara é a fila de cada recurso. */
 
 export const LEVEL_IMAGES: Record<ReadyLevel, PrepareImages> = { narrative: "none", reuse: "existing", full: "generate" }
+/** Falhas em que o pedido chegou a sair para o provedor. */
+const CHARGEABLE: readonly ImageFailure[] = ["unknown", "provider", "oversize", "storage"]
 const step = ({ key, name }: { key: string; name: string }): ReadyStep => ({ key, name, state: "pending", note: "" })
 /** Pode ter sido cobrada: só volta a ser pedida quando o mestre toca em "Tentar de novo" neste participante. */
-export const uncertain = (doc: Pick<CastMemberDoc, "image">) => doc.image.state === "failed" && doc.image.failure === "unknown"
+export const uncertain = ({ image }: Pick<CastMemberDoc, "image">) => image.state === "failed" && !!image.failure && CHARGEABLE.includes(image.failure)
 
 export interface Scope {
     level: ReadyLevel

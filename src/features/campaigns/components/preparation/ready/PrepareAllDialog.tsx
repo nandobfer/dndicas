@@ -39,7 +39,6 @@ function Estimate({ data }: { data: ReadyEstimateDto }) {
                 ))}
             </ul>
             <p className="mt-2 font-medium text-white">{!priced ? "Não há como estimar o custo antes." : `Custo estimado: ${costText(data.usd)}${data.partial ? ", mais o que está sem estimativa" : ""}.`}</p>
-            {data.quota !== null && <p className="text-xs text-white/60">{data.quota === 1 ? "Hoje cabe mais 1 imagem gerada" : `Hoje cabem mais ${data.quota} imagens geradas`} na cota da campanha.</p>}
             {data.unknownRest && <p className="text-xs text-white/60">O roteiro vem primeiro. O elenco, os lugares e os documentos dele só têm custo conhecido depois.</p>}
         </>
     )
