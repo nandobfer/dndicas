@@ -37,6 +37,9 @@ planejado por conta própria.
 - **Nota que deixou de ser compartilhada depois da proposta** (`history/notes.ts`, `goneNotes`): conferida em toda leitura da tela e em toda gravação. O que
   veio dela aparece sem título, texto nem citação (aviso `hidden`) e não pode ser aprovado nem editado (`SOURCE_HIDDEN`) até uma nova leitura das fontes,
   que esquece o que só ela contava. O que já foi aprovado fica, sem a citação.
+  - Cada item guarda em `machine.notes` as notas de onde saiu, **mesmo quando a citação não foi encontrada nelas**. Só o servidor usa: não vai no DTO.
+  - Se outra fonte ainda conta o item, sai o texto que o mestre escreveu em cima da nota e ficam as outras escolhas dele: sessão, quem participa, item do
+    plano, tipo, data e ordem.
 - Fonte que sumiu ou deixou de ser acessível fica de fora e é contada (`missing`); página não lida aparece em `gaps`.
 
 ## Regras puras (`history/`)
@@ -44,7 +47,8 @@ planejado por conta própria.
 - `chronology.ts`: lê datas em português ("12/03/2024", "verão de 2024") e ordena. O instante calculado **só serve para ordenar**.
 - `identity.ts`: um nome só é ligado sozinho a um registro com o mesmo nome e sem rival. Apelido afirmado pela IA vira opção para o mestre.
 - `compose.ts`: do que a IA leu à proposta. Quem decide a partida de um fato, a data e a certeza é o servidor. A sessão de um
-  acontecimento é a dos trechos que ele cita; se eles são de sessões diferentes, ou a IA disse outra, fica o aviso `session` e ele não entra em conjunto.
+  acontecimento é a dos trechos que ele cita; se a IA disse outra, fica o aviso `session` e ele não entra em conjunto. Se os trechos são de sessões
+  diferentes, ele fica sem sessão e só é aprovado (`SESSION_UNDECIDED`) depois que o mestre escolher uma ou disser que não tem.
 - `merge.ts`: nova rodada sobre a mesma proposta (tabela abaixo).
 - `view.ts`: o que pede resposta, o que pode ir em conjunto e o que entra junto. **A tela e o servidor usam as mesmas funções.**
 
@@ -58,7 +62,7 @@ A citação é conferida no texto da fonte. Uma data só vale se estiver escrita
 
 | Item | Nova rodada |
 |---|---|
-| Aberto | Acompanha a proposta nova; o que o mestre escreveu ou escolheu fica por cima |
+| Aberto | Acompanha a proposta nova; o que o mestre escreveu ou escolheu fica por cima. Se a sessão que ele escolheu saiu da proposta, volta o aviso `session` |
 | Aberto que saiu das fontes | Some, a menos que o mestre tenha mexido nele (aviso `gone`) |
 | Aprovado | Ganha `update` só se cita outro trecho. A mesma fonte com outras palavras não é novidade |
 | Rejeitado, ponto atual aprovado | Não muda |
@@ -97,7 +101,8 @@ Cada item tem a **própria transação**. Se algo mudou desde que o mestre viu (
 - "Aprovar como não confirmado" grava o texto começando por "Não confirmado:", não marca como acontecido e não toca no plano. Contradição respondida com
   "Não sei" obriga isso nos dois lados. O lado que perdeu não volta nem é aprovado (`CONTRADICTION`) enquanto a resposta não mudar.
 - Entrada que já tem o máximo de fontes não perde nenhuma: o item espera, com o motivo (`SOURCES_FULL`).
-- Sessão ou acontecimento com item do plano só entra se o plano ainda é o que o mestre viu e o item existe (`PLAN_ITEM_MISSING`).
+- Sessão ou acontecimento com item do plano só entra se o plano ainda é o que o mestre viu e o item existe (`PLAN_ITEM_MISSING`). A sessão
+  soma em `linked` do plano, na mesma transação, só para colidir com uma edição simultânea: sem essa gravação, ler o plano não bastaria.
 - Entrada nova nasce "Só mestre". Texto acrescentado a uma que os jogadores leem entra como bloco `[!segredo]`, a menos que o id dela venha em `share`.
 - O plano nunca é reescrito: entra só o vínculo, e item ligado a outro acontecimento não é trocado. Antes da primeira mudança de cada rodada fica uma
   versão `import` ("Antes da reconstrução"), que nunca é apagada.

@@ -6,7 +6,7 @@ import { isOpen, UNCERTAIN_PREFIX } from "../../history/constants"
 import { targetItem } from "../../history/identity"
 import type { HistoryApproveInput } from "../../history/schema"
 import { effective, type HistoryApplied, type HistoryContent, type HistoryItem } from "../../history/types"
-import { conflictsOf, isBatchable, isUndecided, LOST, lostTo, mustBeUncertain, sessionPlaces, withNeeded } from "../../history/view"
+import { conflictsOf, isBatchable, isUndecided, LOST, lostTo, mustBeUncertain, needsSession, sessionPlaces, withNeeded } from "../../history/view"
 import { JOURNAL_LIMITS, type JournalEntryKind } from "../../journal/constants"
 import { sourceKey } from "../../journal/sources"
 import type { JournalEntryDoc } from "../../models/journal"
@@ -114,6 +114,7 @@ async function applyOne(viewer: JournalViewer, session: ClientSession, id: strin
     }
     if (item.kind === "contradiction") throw refuse("Diga qual dos lados vale.")
     if (!update && isUndecided(item)) throw refuse("Diga primeiro a quem ou a que este item se refere.", "UNDECIDED")
+    if (!update && needsSession(item)) throw refuse("As fontes apontam para sessões diferentes. Escolha a sessão, ou “Sem sessão definida”, antes de aprovar.", "SESSION_UNDECIDED")
     const uncertain = wish || mustBeUncertain(item, items) || Boolean(update && item.applied?.uncertain)
     if (!uncertain && !update && conflictsOf(item, items).some((row) => row.choice === null)) throw refuse("Há uma contradição sem resposta sobre isto. Resolva-a, ou aprove como não confirmado.", "CONTRADICTION")
 

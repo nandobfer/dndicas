@@ -47,7 +47,7 @@ async function readFacts(job: HistoryJob, blocks: readonly HistoryBlock[]): Prom
             if (!source && block.role === "book") return []
             // Uma data só vale se estiver escrita no trecho.
             const dated = when && nameKey(passage.text).includes(nameKey(when)) ? when : ""
-            return [{ ...fact, code: "", label: `${block.title}, ${passage.label}`, when: passage.date || dated, source, play: passage.play, entry: passage.entry }]
+            return [{ ...fact, code: "", label: `${block.title}, ${passage.label}`, when: passage.date || dated, source, play: passage.play, entry: passage.entry, note: passage.note }]
         })
     })
 }

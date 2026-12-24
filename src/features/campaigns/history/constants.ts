@@ -34,7 +34,7 @@ export const UNCERTAIN_PREFIX = "Não confirmado: "
 
 /**
  * `gone`: saiu das fontes, mas o mestre já tinha mexido; `date`: a data da fonte contradiz a ordem; `linked`: o item do plano já conta outro
- * acontecimento; `session`: os trechos citados não são da sessão proposta; `hidden`: veio de uma nota que o mestre não pode mais ler (só na
+ * acontecimento; `session`: não é certo em qual sessão foi; `hidden`: veio de uma nota que o mestre não pode mais ler (só na
  * leitura, nunca gravado).
  */
 export const HISTORY_ALERTS = ["gone", "date", "linked", "session", "hidden"] as const
@@ -43,7 +43,7 @@ export const HISTORY_ALERT_LABELS: Record<HistoryAlert, string> = {
     gone: "As fontes escolhidas não citam mais isto. O que você mudou foi mantido.",
     date: "A data da fonte não combina com a ordem das sessões. Confira a data e a posição.",
     linked: "O item do plano já está ligado a outro acontecimento e não será trocado.",
-    session: "Os trechos citados apontam para outra sessão. Confira em qual isto aconteceu.",
+    session: "Não é certo em qual sessão isto aconteceu. Confira antes de aprovar.",
     hidden: "Isto veio de uma nota que não está mais disponível para você. Atualize o histórico para ler as fontes de novo.",
 }
 

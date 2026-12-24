@@ -150,6 +150,20 @@ describe("nova rodada", () => {
         expect(alias!.options).toEqual([`item:${npc!.id}`, "entry:1"])
     })
 
+    it("a sessão que o mestre escolheu e saiu da proposta não some calada", () => {
+        const stored = [item("s", { kind: "session" }), item("e", { edit: { session: "s", title: "Do mestre" } })]
+        const { items, removed } = mergeHistory(stored, [draft("e")], ids())
+        expect(removed).toEqual(["s"])
+        expect(items).toMatchObject([{ id: "e", edit: { title: "Do mestre" }, alerts: ["session"] }])
+        expect(items[0]!.edit).not.toHaveProperty("session")
+    })
+
+    it("atualização que não sabe a sessão mantém a que o mestre aprovou", () => {
+        const stored = [item("s", { kind: "session", status: "approved" }), item("e", { status: "approved", machine: content({ title: "e", session: "s" }) })]
+        const { items } = mergeHistory(stored, [draft("s", { kind: "session" }), draft("e", { sources: [cite("e"), cite("nova")], alerts: ["session"] })], ids())
+        expect(items.find((row) => row.id === "e")!.update!.machine.session).toBe("s")
+    })
+
     it("uma sessão que virou partida é reconhecida pela partida", () => {
         const stored = [item("s", { kind: "session", status: "approved", applied: { at: 1, batch: "b", uncertain: false, play: { id: "p1", revision: 1 } } })]
         const { items } = mergeHistory(stored, [draft("nova", { kind: "session", known: true, machine: content({ play: "p1" }) })], ids())

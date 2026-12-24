@@ -23,6 +23,8 @@ export interface HistoryFact {
     source: HistorySource | null
     play: string | null
     entry: string | null
+    /** Nota de onde o fato saiu, tenha a citação sido encontrada ou não. */
+    note: string | null
 }
 export interface Play {
     _id: string
@@ -38,6 +40,8 @@ export interface SessionRow {
     title: string
     summary: string
     facts: HistoryFact[]
+    /** Notas de onde o título e o resumo saíram. */
+    notes: string[]
     date: ReadDate | null
     order: number
 }
@@ -46,20 +50,16 @@ export const LOOSE = "J0"
 
 const pick = (codes: readonly string[], byCode: ReadonlyMap<string, HistoryFact>) => [...new Set(codes.map((code) => code.trim().toUpperCase()))].flatMap((code) => byCode.get(code) ?? [])
 function sourcesOf(facts: readonly HistoryFact[]): HistorySource[] {
-    const all = [...new Map(facts.flatMap((fact) => (fact.source ? [[historySourceKey(fact.source), fact.source] as const] : []))).values()]
-    if (all.length <= L.sources) return all
-    // Toda nota usada continua citada: é por aqui que o texto tirado dela some quando deixa de ser compartilhada.
-    const kept = new Set<HistorySource>([...new Map(all.flatMap((source) => (source.kind === "note" ? [[source.id, source] as const] : []))).values()].slice(0, L.sources))
-    for (const source of all) if (kept.size < L.sources) kept.add(source)
-    return all.filter((source) => kept.has(source))
+    return [...new Map(facts.flatMap((fact) => (fact.source ? [[historySourceKey(fact.source), fact.source] as const] : []))).values()].slice(0, L.sources)
 }
+const notesOf = (facts: readonly HistoryFact[]) => [...new Set(facts.flatMap((fact) => fact.note ?? []))]
 /** Identidade de um item: os trechos que ele cita; sem nenhum, o título. */
 const fingerprintOf = (sources: readonly HistorySource[], title: string) => (sources.length ? sources.map(historySourceKey).sort().join("|") : `titulo:${nameKey(title)}`)
 const dayKey = (at: number) => new Date(at - 3 * 3600_000).toISOString().slice(0, 10)
 
 export function composeSessions(outline: OutlineOutput, facts: readonly HistoryFact[], plays: readonly Play[], now: number): { rows: SessionRow[]; loose: HistoryFact[] } {
     const byCode = new Map(facts.map((fact) => [fact.code, fact]))
-    const known = plays.map((play, i): SessionRow => ({ key: `play:${play._id}`, code: `J${i + 1}`, play, title: play.title, summary: "", facts: facts.filter((fact) => fact.play === play._id), date: null, order: 0 }))
+    const known = plays.map((play, i): SessionRow => ({ key: `play:${play._id}`, code: `J${i + 1}`, play, title: play.title, summary: "", facts: facts.filter((fact) => fact.play === play._id), notes: [], date: null, order: 0 }))
     const placed = new Set(known.flatMap((row) => row.facts))
     const rows: SessionRow[] = []
     let count = plays.length
@@ -78,7 +78,7 @@ export function composeSessions(outline: OutlineOutput, facts: readonly HistoryF
             if (!rows.includes(played)) rows.push(played)
         } else if (own.length) {
             count++
-            rows.push({ key: `session:${count}`, code: `J${count}`, play: null, title: session.title || `Sessão ${rows.length + 1}`, summary: session.summary, facts: own, date, order: 0 })
+            rows.push({ key: `session:${count}`, code: `J${count}`, play: null, title: session.title || `Sessão ${rows.length + 1}`, summary: session.summary, facts: own, notes: notesOf(cited), date, order: 0 })
         }
     }
     const all = [...rows, ...known.filter((row) => !rows.includes(row))].map((row) => ({ row, at: row.play?.startedAt ?? row.date?.at ?? null, fixed: row.play !== null || row.date?.when.precision === "day" }))
@@ -138,6 +138,9 @@ export function composeHistory(input: ComposeInput): HistoryDraft[] {
         return { node, book: row?.reason && (node || sources.length) ? { reason: row.reason, sources } : null }
     }
 
+    // Um texto sem nenhum fato citado pode ter saído de qualquer uma das notas lidas.
+    const notesFrom = (...groups: readonly (readonly HistoryFact[])[]) => notesOf(groups.every((group) => group.length) ? groups.flat() : facts)
+
     const places = placeSessions(sessions.map((row) => ({ at: row.play?.startedAt ?? row.date?.at ?? null, fixed: row.play !== null || row.date?.when.precision === "day", slack: row.date?.slack ?? 0 })), now)
     const bySession = new Map(sessions.map((row) => [row.code, row]))
     const out: HistoryDraft[] = sessions.map((row, i): HistoryDraft => {
@@ -154,7 +157,7 @@ export function composeHistory(input: ComposeInput): HistoryDraft[] {
             certainty,
             sources,
             alerts: places[i]!.off ? ["date"] : [],
-            machine: { ...EMPTY_CONTENT, title: row.title, text: row.summary, reason: certainty === "inferred" ? "A sessão foi montada a partir das fontes, mas elas não dizem o dia exato." : "", order: row.order, when, at: row.date?.at ?? null, node: kind === "session" ? node : null, book },
+            machine: { ...EMPTY_CONTENT, title: row.title, text: row.summary, reason: certainty === "inferred" ? "A sessão foi montada a partir das fontes, mas elas não dizem o dia exato." : "", order: row.order, when, at: row.date?.at ?? null, node: kind === "session" ? node : null, book, notes: row.notes },
         }
     })
 
@@ -175,6 +178,8 @@ export function composeHistory(input: ComposeInput): HistoryDraft[] {
         const { target, options } = settled.get(row.key)!
         const cited = claim ? pick(claim.facts, byCode) : []
         const sources = sourcesOf(cited.length ? cited : row.facts)
+        // O nome é da nota quando só ela o cita, ainda que o texto venha de outra fonte.
+        const notes = notesFrom(cited.length ? [...cited, ...(row.facts.every((fact) => fact.note) ? row.facts : [])] : row.facts)
         const record = target ? recordOf.get(target) : undefined
         const text = claim?.text ?? ""
         const recorded = record?.kind as HistoryEntity | undefined
@@ -188,7 +193,7 @@ export function composeHistory(input: ComposeInput): HistoryDraft[] {
             options,
             sources,
             alerts: [],
-            machine: { ...EMPTY_CONTENT, title: row.name, text, reason: target === null ? (claim?.reason || "O nome é parecido com outro que já existe.") : "", order, entity: (recorded && HISTORY_ENTITIES.includes(recorded) ? recorded : null) ?? claim?.kind ?? row.kind ?? "npc" },
+            machine: { ...EMPTY_CONTENT, title: row.name, text, reason: target === null ? (claim?.reason || "O nome é parecido com outro que já existe.") : "", order, entity: (recorded && HISTORY_ENTITIES.includes(recorded) ? recorded : null) ?? claim?.kind ?? row.kind ?? "npc", notes },
         })
     })
 
@@ -196,10 +201,10 @@ export function composeHistory(input: ComposeInput): HistoryDraft[] {
     const homeOf = new Map(sessions.flatMap((row) => row.facts.map((fact) => [fact.code, row] as const)))
     const events = input.events.flatMap((event, i): HistoryDraft[] => {
         const cited = pick(event.facts, byCode)
-        // A sessão é a dos trechos citados, diga a IA o que disser. Trechos de sessões diferentes são uma pergunta para o mestre.
+        // A sessão é a dos trechos citados, diga a IA o que disser. Com trechos de sessões diferentes, quem escolhe é o mestre.
         const claimed = bySession.get(event.session.trim().toUpperCase())
         const homes = [...new Set(cited.flatMap((fact) => homeOf.get(fact.code) ?? []))]
-        const session = homes.length === 1 ? homes[0] : !homes.length || (claimed && homes.includes(claimed)) ? claimed : undefined
+        const session = homes.length > 1 ? undefined : (homes[0] ?? claimed)
         const clash = homes.length > 1 || (homes.length === 1 && claimed !== undefined && claimed !== homes[0])
         const sources = sourcesOf(cited)
         const told = [...new Set(cited.flatMap((fact) => fact.entry ?? []))].map((id) => `entry:${id}`)
@@ -226,12 +231,13 @@ export function composeHistory(input: ComposeInput): HistoryDraft[] {
                     ...EMPTY_CONTENT,
                     title: event.title,
                     text: event.text,
-                    reason: found.target === null ? "O diário já tem um acontecimento parecido. Diga se é o mesmo." : !sources.length ? "Nenhuma das fontes escolhidas diz isto." : event.deduced ? "Parte disto foi deduzida." : clash ? "Os trechos citados não são todos da sessão proposta." : !session ? "As fontes não dizem em que sessão foi." : !homes.length ? "A sessão foi deduzida." : !dated ? "A data da sessão não é certa." : "",
+                    reason: found.target === null ? "O diário já tem um acontecimento parecido. Diga se é o mesmo." : !sources.length ? "Nenhuma das fontes escolhidas diz isto." : event.deduced ? "Parte disto foi deduzida." : homes.length > 1 ? "Os trechos citados são de sessões diferentes. Diga em qual isto aconteceu." : clash ? "Os trechos citados não são da sessão que a IA indicou." : !session ? "As fontes não dizem em que sessão foi." : !homes.length ? "A sessão foi deduzida." : !dated ? "A data da sessão não é certa." : "",
                     order: i,
                     session: session?.key ?? null,
                     involved: [...new Set(event.involved.map(nameKey))].filter((key) => names.has(key)),
                     node,
                     book,
+                    notes: notesFrom(cited),
                 },
             },
         ]
@@ -259,7 +265,7 @@ export function composeHistory(input: ComposeInput): HistoryDraft[] {
                 options: [],
                 sources: [...left, ...right].slice(0, L.sources),
                 alerts: [],
-                machine: { ...EMPTY_CONTENT, title: row.topic, reason: row.reason, order, sides: [{ item: one, text: row.a.text, sources: left }, { item: same ? null : two, text: row.b.text, sources: right }] },
+                machine: { ...EMPTY_CONTENT, title: row.topic, reason: row.reason, order, sides: [{ item: one, text: row.a.text, sources: left, notes: notesOf(a) }, { item: same ? null : two, text: row.b.text, sources: right, notes: notesOf(b) }] },
             },
         ]
     })
@@ -270,7 +276,8 @@ export function composeHistory(input: ComposeInput): HistoryDraft[] {
     // Sem resposta da IA o item nasce vazio: é nele que o mestre escreve onde o grupo está.
     if (point || current || out.length) {
         const loose = point?.loose ?? []
-        const sources = sourcesOf(pick([...(point?.facts ?? []), ...loose.flatMap((row) => row.facts)], byCode))
+        const told = point ? [...(point.title || point.text ? [point.facts] : []), ...loose.map((row) => row.facts)].map((codes) => pick(codes, byCode)) : []
+        const sources = sourcesOf(told.flat())
         out.push({
             key: "point",
             kind: "point",
@@ -280,7 +287,7 @@ export function composeHistory(input: ComposeInput): HistoryDraft[] {
             options: [],
             sources,
             alerts: [],
-            machine: { ...EMPTY_CONTENT, title: point?.title || "Onde o grupo está", text: point?.text ?? "", reason: point || current ? "Deduzido das fontes mais recentes. Confirme antes de seguir." : "As fontes não dizem onde o grupo está. Escreva antes de confirmar.", node: current, loose: loose.map((row) => row.text) },
+            machine: { ...EMPTY_CONTENT, title: point?.title || "Onde o grupo está", text: point?.text ?? "", reason: point || current ? "Deduzido das fontes mais recentes. Confirme antes de seguir." : "As fontes não dizem onde o grupo está. Escreva antes de confirmar.", node: current, loose: loose.map((row) => row.text), notes: notesFrom(...told) },
         })
     }
     return out

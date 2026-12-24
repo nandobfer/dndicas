@@ -23,10 +23,12 @@ export function lostTo<T extends Item>(item: Pick<Item, "id">, items: readonly T
 export const LOST = "Você respondeu que o outro lado desta contradição é que vale. Mude a resposta antes de trazer este de volta."
 /** A sessão que o mestre escolheu responde o aviso sobre ela. */
 export const alertsOf = ({ alerts, edit }: Pick<Item, "alerts" | "edit">): HistoryAlert[] => alerts.filter((alert) => alert !== "session" || edit?.session === undefined)
+/** Os trechos citados são de sessões diferentes: o mestre escolhe uma, ou diz que fica sem sessão. */
+export const needsSession = (item: Pick<Item, "kind" | "machine" | "alerts" | "edit">) => item.kind === "event" && item.machine.session === null && alertsOf(item).includes("session")
 export const mustBeUncertain = (item: Pick<Item, "id">, items: readonly Item[]) => conflictsOf(item, items).some((row) => row.choice === "unsure")
 
 /** Pede uma resposta do mestre antes de entrar: é o que a aba "Decisões" mostra. */
-export const needsAnswer = (item: Item) => isOpen(item.status) && (item.kind === "contradiction" ? item.choice === null : isUndecided(item) || (item.kind !== "next" && item.certainty === "unknown"))
+export const needsAnswer = (item: Item) => isOpen(item.status) && (item.kind === "contradiction" ? item.choice === null : isUndecided(item) || needsSession(item) || (item.kind !== "next" && item.certainty === "unknown"))
 
 /** Só o que tem fonte, está decidido e não contradiz nada entra junto com outros. */
 export function isBatchable(item: Item, items: readonly Item[]) {

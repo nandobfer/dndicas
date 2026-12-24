@@ -16,6 +16,8 @@ export interface HistorySide {
     item: string | null
     text: string
     sources: HistorySource[]
+    /** Como em `HistoryContent`. */
+    notes?: string[]
 }
 
 /** Cada tipo usa só os campos que fazem sentido para ele; os demais ficam vazios. */
@@ -47,6 +49,8 @@ export interface HistoryContent {
     /** Próxima preparação: até três capítulos em linhas gerais e uma sessão. */
     chapters: { title: string; text: string }[]
     next: { title: string; text: string } | null
+    /** Notas de onde o texto saiu, mesmo quando a citação não foi achada nelas. Só o servidor usa: não vai para a tela. */
+    notes?: string[]
 }
 export const EMPTY_CONTENT: HistoryContent = { title: "", text: "", reason: "", order: 0, when: null, at: null, play: null, session: null, involved: [], node: null, entity: null, book: null, sides: null, loose: [], chapters: [], next: null }
 

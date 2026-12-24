@@ -4,7 +4,7 @@ import { HISTORY_FAILURES, HISTORY_LIMITS as L, HISTORY_STAGES, roleOf } from ".
 import type { HistoryChoicesDto, HistoryDto, HistoryEstimateDto, HistoryItemDto, HistoryRunDto } from "../../history/dto"
 import { veilNotes } from "../../history/notes"
 import type { HistoryStartInput } from "../../history/schema"
-import { effective, sourceId, type HistoryItem, type HistorySource } from "../../history/types"
+import { effective, sourceId, type HistoryContent, type HistoryItem, type HistorySide, type HistorySource } from "../../history/types"
 import { alertsOf, sessionPlaces } from "../../history/view"
 import { histories, type HistoryDoc } from "../../models/history"
 import { JournalEntries, JournalNotes, JournalStates, type JournalEntryDoc, type JournalNoteDoc, type JournalStateDoc } from "../../models/journal"
@@ -29,8 +29,12 @@ import { readInstructions, readPrompt } from "./prompts"
 import { configOf, loadPlays, loadReading } from "./sources"
 
 /** Leituras da reconstrução (DND-145). Os DTOs são montados campo a campo; posse, identidade interna e o que a retirada usa não saem. */
+const shown = (content: HistoryContent): HistoryContent => {
+    const side = (row: HistorySide): HistorySide => ({ ...row, notes: undefined })
+    return { ...content, notes: undefined, sides: content.sides && [side(content.sides[0]), side(content.sides[1])] }
+}
 const itemDto = ({ id, kind, status, certainty, machine, edit, sources, target, options, chosen, choice, alerts, update, applied, revision }: HistoryItem): HistoryItemDto => ({
-    id, kind, status, certainty, machine, edit, sources, target, options, chosen, choice, alerts: alertsOf({ alerts, edit }), update, revision,
+    id, kind, status, certainty, machine: shown(machine), edit, sources, target, options, chosen, choice, alerts: alertsOf({ alerts, edit }), update: update && { ...update, machine: shown(update.machine) }, revision,
     applied: applied && { at: applied.at, batch: applied.batch, uncertain: applied.uncertain, ...(applied.entry ? { entry: { id: applied.entry.id } } : {}), ...(applied.play ? { play: { id: applied.play.id } } : {}) },
 })
 

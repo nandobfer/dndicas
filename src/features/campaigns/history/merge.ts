@@ -1,6 +1,6 @@
 import { isOpen } from "./constants"
 import { itemTarget, targetItem } from "./identity"
-import { historySourceKey, sourceId, type HistoryContent, type HistoryDraft, type HistoryItem } from "./types"
+import { effective, historySourceKey, sourceId, type HistoryContent, type HistoryDraft, type HistoryItem } from "./types"
 
 /**
  * Nova rodada sobre a mesma proposta (DND-145): o que o mestre decidiu não volta como novidade, e nada é duplicado. Um item é o
@@ -52,6 +52,16 @@ const remap = (content: HistoryContent, idOf: (key: string) => string | null): H
     ],
 })
 
+/** A sessão que o mestre escolheu saiu da proposta: volta a valer a das fontes, com o aviso para ele conferir. */
+function cleanEdit({ edit, alerts }: HistoryItem, alive: (id: string) => boolean): Partial<HistoryItem> {
+    if (!edit) return {}
+    const { session, ...rest } = edit
+    const lost = Boolean(session && !alive(session))
+    if (!lost && (edit.involved ?? []).every(alive)) return {}
+    const next = { ...(lost ? rest : edit), ...(edit.involved ? { involved: edit.involved.filter(alive) } : {}) }
+    return { edit: Object.keys(next).length ? next : null, ...(lost && !alerts.includes("session") ? { alerts: [...alerts, "session"] } : {}) }
+}
+
 export interface Merged {
     items: HistoryItem[]
     removed: string[]
@@ -79,7 +89,9 @@ export function mergeHistory(stored: readonly HistoryItem[], drafts: readonly Hi
         if (item.status === "approved") {
             // Só outra fonte ou outro trecho é novidade: a mesma fonte contada com outras palavras não é.
             const fresh = !draft.known && item.kind !== "point" && item.kind !== "next" && !sameKeys(keysOf(item.sources), keysOf(draft.sources))
-            return fresh ? { ...item, update: { machine, sources: draft.sources }, revision: item.revision + 1 } : item
+            // Fontes que não decidem a sessão não desfazem a que o mestre aprovou.
+            const settled = draft.alerts.includes("session") && machine.session === null ? { ...machine, session: effective(item).session } : machine
+            return fresh ? { ...item, update: { machine: settled, sources: draft.sources }, revision: item.revision + 1 } : item
         }
         // Continua aberto: a proposta é a nova, e o que o mestre escreveu ou escolheu fica por cima.
         return { ...item, ...proposal, status: draft.known ? "known" : item.status === "known" ? "pending" : item.status, target: item.chosen ? item.target : draft.target && targetOf(draft.target), revision: item.revision + 1 }
@@ -101,7 +113,7 @@ export function mergeHistory(stored: readonly HistoryItem[], drafts: readonly Hi
             const { session, involved } = item.machine
             const pointed = targetItem(item.target)
             const clean = { ...item.machine, session: session && alive(session) ? session : null, involved: involved.filter(alive) }
-            return { ...item, machine: session === clean.session && involved.length === clean.involved.length ? item.machine : clean, ...(pointed && !alive(pointed) ? { target: null, chosen: false } : {}) }
+            return { ...item, ...cleanEdit(item, alive), machine: session === clean.session && involved.length === clean.involved.length ? item.machine : clean, ...(pointed && !alive(pointed) ? { target: null, chosen: false } : {}) }
         }),
     }
 }

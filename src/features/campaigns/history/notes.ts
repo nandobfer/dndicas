@@ -1,8 +1,8 @@
-import { EMPTY_CONTENT, type HistoryItem, type HistorySource } from "./types"
+import { EMPTY_CONTENT, type HistoryContent, type HistoryItem, type HistorySide, type HistorySource } from "./types"
 
 /**
- * Notas que deixaram de ser compartilhadas (DND-145): o que a proposta tirou delas some da leitura e não é aprovado até as fontes serem
- * lidas de novo. O que já entrou na campanha é do mestre e fica, sem a citação. Módulo puro.
+ * Notas que deixaram de ser compartilhadas (DND-145): o que a proposta tirou delas, com a citação encontrada ou não, some da leitura e não é
+ * aprovado até as fontes serem lidas de novo. O que já entrou na campanha é do mestre e fica, sem a citação. Módulo puro.
  */
 type Part = Pick<HistoryItem, "machine" | "sources">
 type Notes = ReadonlySet<string>
@@ -13,13 +13,15 @@ export const CHOSEN_VERSION = /\n*Versão que vale: [^\n]*$/
 
 const sourcesIn = ({ machine, sources }: Part) => [...sources, ...(machine.book?.sources ?? []), ...(machine.sides ?? []).flatMap((side) => side.sources)]
 const isGone = (source: HistorySource, gone: Notes) => source.kind === "note" && gone.has(source.id)
-const cites = (part: Part, gone: Notes) => sourcesIn(part).some((source) => isGone(source, gone))
-export const notesIn = (items: readonly HistoryItem[]) => [...new Set(items.flatMap((item) => [item, ...(item.update ? [item.update] : [])]).flatMap((part) => sourcesIn(part).flatMap((source) => (source.kind === "note" ? [source.id] : []))))]
+const notesOf = (part: Part) => [...(part.machine.notes ?? []), ...(part.machine.sides ?? []).flatMap((side) => side.notes ?? []), ...sourcesIn(part).flatMap((source) => (source.kind === "note" ? [source.id] : []))]
+const cites = (part: Part, gone: Notes) => notesOf(part).some((id) => gone.has(id))
+export const notesIn = (items: readonly HistoryItem[]) => [...new Set(items.flatMap((item) => [item, ...(item.update ? [item.update] : [])]).flatMap(notesOf))]
 
+const fromNotes = ({ notes, sources }: HistorySide, gone: Notes) => (notes ?? []).some((id) => gone.has(id)) || sources.some((source) => isGone(source, gone))
 /** O item não cita a nota, mas o texto dele termina com a versão que veio dela. */
 const borrows = (item: HistoryItem, items: readonly HistoryItem[], gone: Notes) =>
     CHOSEN_VERSION.test(item.edit?.text ?? "") &&
-    items.some(({ kind, choice, machine: { sides } }) => kind === "contradiction" && (choice === "a" || choice === "b") && sides?.some((side) => side.item === item.id) && sides[choice === "a" ? 0 : 1].sources.some((source) => isGone(source, gone)))
+    items.some(({ kind, choice, machine: { sides } }) => kind === "contradiction" && (choice === "a" || choice === "b") && sides?.some((side) => side.item === item.id) && fromNotes(sides[choice === "a" ? 0 : 1], gone))
 const withoutVersion = (item: HistoryItem): HistoryItem => ({ ...item, edit: { ...item.edit, text: item.edit!.text!.replace(CHOSEN_VERSION, "") } })
 
 /** O que falta decidir depende de uma nota que o mestre não pode mais ler: só uma leitura nova resolve. */
@@ -38,7 +40,14 @@ export function veilNotes(item: HistoryItem, items: readonly HistoryItem[], gone
     return { ...next, edit: null, options: [], machine: { ...EMPTY_CONTENT, title: HIDDEN_TITLE, order, play, session, node, entity, when: item.kind === "session" ? { precision: "unknown", text: "" } : null, sides: sides && [blank(0), blank(1)] } }
 }
 
-/** Antes de uma rodada nova: sai o que foi escrito ou respondido em cima da nota. `lost`: o que só fica se as outras fontes ainda o contarem. */
+/** Escolhas do mestre que não repetem o que a nota dizia: continuam valendo se outra fonte ainda contar o item. */
+const DECISIONS: readonly (keyof HistoryContent)[] = ["session", "involved", "node", "entity", "when", "at", "order"]
+function decisionsOf(edit: HistoryItem["edit"]): HistoryItem["edit"] {
+    const kept = Object.entries(edit ?? {}).filter(([key]) => DECISIONS.includes(key as keyof HistoryContent))
+    return kept.length ? Object.fromEntries(kept) : null
+}
+
+/** Antes de uma rodada nova: sai o que foi escrito ou respondido em cima da nota, e ficam as outras escolhas do mestre. `lost`: o que só fica se as outras fontes ainda o contarem. */
 export function forgetNotes(items: readonly HistoryItem[], gone: Notes): { items: HistoryItem[]; lost: ReadonlySet<string> } {
     const lost = new Set<string>()
     if (!gone.size) return { items: [...items], lost }
@@ -49,7 +58,7 @@ export function forgetNotes(items: readonly HistoryItem[], gone: Notes): { items
             if (item.applied || item.status === "rejected") return now
             if (!cites(item, gone)) return borrows(item, items, gone) ? withoutVersion(now) : now
             lost.add(item.id)
-            return { ...now, edit: null, ...(item.kind === "contradiction" ? { status: "pending" as const, choice: null, update: null } : {}) }
+            return { ...now, edit: decisionsOf(item.edit), ...(item.kind === "contradiction" ? { status: "pending" as const, choice: null, update: null } : {}) }
         }),
     }
 }

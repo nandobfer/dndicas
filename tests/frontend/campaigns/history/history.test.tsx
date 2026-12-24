@@ -342,6 +342,16 @@ describe("o que não pode ser aprovado agora", () => {
         expect(location.proposal).toBe(CLASH)
     })
 
+    it("com trechos de sessões diferentes, pede a sessão antes de liberar a aprovação", async () => {
+        patch(FALL, { alerts: ["session"], machine: { ...EMPTY_CONTENT, title: "A queda da ponte", text: "A ponte caiu." } })
+        show(`area=historico&proposta=${FALL}`)
+        const box = await panel()
+        expect((box.getByRole("button", { name: "Aprovar" }) as HTMLButtonElement).disabled).toBe(true)
+        expect(box.getByText(/diga em qual sessão isto aconteceu, ou deixe sem sessão/)).toBeTruthy()
+        click(box, "Editar")
+        expect(box.getByRole("combobox", { name: "Sessão em que aconteceu" }).textContent).toContain("Escolha")
+    })
+
     it("o que veio de uma nota indisponível diz o motivo e só pode ser rejeitado", async () => {
         patch(FALL, { alerts: ["hidden"], sources: [], machine: { ...EMPTY_CONTENT, title: "Nota indisponível" } })
         show(`area=historico&proposta=${FALL}`)

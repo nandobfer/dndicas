@@ -38,6 +38,8 @@ export interface HistoryPassage {
     play: string | null
     /** Acontecimento do diário que o trecho conta. */
     entry: string | null
+    /** Nota em que o trecho está. */
+    note: string | null
     /** Data que o próprio registro tem, sem depender do texto. */
     date: string
     cite: (quote: string) => HistorySource | null
@@ -77,6 +79,7 @@ function passagesOf(kind: "entry" | "play" | "analysis" | "note", id: string, la
         text: piece.text,
         play: null,
         entry: null,
+        note: kind === "note" ? id : null,
         date: "",
         ...more,
         cite: (quote) => {
@@ -116,6 +119,7 @@ async function readMaterials(campaignId: string, config: HistoryConfig) {
                 text: passage.text,
                 play: null,
                 entry: null,
+                note: null,
                 date: "",
                 cite: (quote) => {
                     const [source] = verifyQuote(passage, quote).sources

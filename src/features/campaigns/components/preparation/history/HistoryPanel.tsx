@@ -10,7 +10,7 @@ import type { HistoryItemDto } from "../../../history/dto"
 import { itemTarget, targetItem } from "../../../history/identity"
 import { historyEditSchema } from "../../../history/schema"
 import { effective, type HistoryContent } from "../../../history/types"
-import { conflictsOf, entryOf, isUndecided, lostTo } from "../../../history/view"
+import { conflictsOf, entryOf, isUndecided, lostTo, needsSession } from "../../../history/view"
 import { JOURNAL_ENTRY_KIND_LABELS } from "../../../journal/constants"
 import type { StructureRecordDto } from "../../../structure/dto"
 import { TargetChoice } from "../structure/ProposalPanel"
@@ -166,7 +166,7 @@ function Links({ item }: { item: HistoryItemDto }) {
     return (
         <dl className="space-y-3">
             {item.kind === "session" && line("Data", sessionDate(item, dto.sessions))}
-            {item.kind === "event" && line("Sessão", night ? link(night) : "Sem sessão definida")}
+            {item.kind === "event" && line("Sessão", night ? link(night) : needsSession(item) ? "Falta escolher" : "Sem sessão definida")}
             {item.kind === "entity" && line("Tipo", JOURNAL_ENTRY_KIND_LABELS[now.entity ?? "npc"])}
             {names.length > 0 && line("Quem participa", names.map(link))}
             {node && line("No plano", node.title)}
@@ -260,6 +260,7 @@ export function HistoryPanel({ item, focus, onClose, className }: { item: Histor
     const conflicts = conflictsOf(item, dto.items).filter((row) => row.choice === null)
     const blank = item.kind === "point" && !now.text && !now.node && !now.loose.length
     const undecided = isUndecided(item)
+    const homeless = needsSession(item)
     const lost = lostTo(item, dto.items)
     // Veio de uma nota que não pode mais ser lida: só dá para rejeitar, ou ler as fontes de novo.
     const hidden = item.alerts.includes("hidden")
@@ -400,7 +401,7 @@ export function HistoryPanel({ item, focus, onClose, className }: { item: Histor
                         <>
                             {item.kind !== "contradiction" && !hidden && (
                                 <>
-                                    <Button size="sm" disabled={actions.busy || undecided || blank || lost !== undefined} onClick={() => approve([item.id], false)}>
+                                    <Button size="sm" disabled={actions.busy || undecided || homeless || blank || lost !== undefined} onClick={() => approve([item.id], false)}>
                                         <Check aria-hidden /> {item.kind === "point" ? "Confirmar" : "Aprovar"}
                                     </Button>
                                     <Button size="sm" variant="outline" onClick={() => setDraft(item.id, { form: {}, base: item.revision })}>
@@ -416,7 +417,7 @@ export function HistoryPanel({ item, focus, onClose, className }: { item: Histor
                             <Button size="sm" variant="ghost" className="ml-auto text-red-300 hover:text-red-200" disabled={actions.busy} onClick={() => status("rejected")}>
                                 Rejeitar
                             </Button>
-                            {!hidden && (undecided || blank) && <p className="basis-full text-xs text-amber-200">{undecided ? "Escolha acima antes de aprovar." : "Escreva onde o grupo está antes de confirmar."}</p>}
+                            {!hidden && (undecided || homeless || blank) && <p className="basis-full text-xs text-amber-200">{undecided ? "Escolha acima antes de aprovar." : homeless ? "Edite e diga em qual sessão isto aconteceu, ou deixe sem sessão, antes de aprovar." : "Escreva onde o grupo está antes de confirmar."}</p>}
                         </>
                     )}
                     {item.status === "rejected" && editable && !lost && (

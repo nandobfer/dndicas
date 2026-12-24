@@ -9,6 +9,7 @@ import { HISTORY_ENTITIES, HISTORY_LIMITS as L, type HistoryEntity } from "../..
 import type { HistoryItemDto } from "../../../history/dto"
 import type { HistoryEdit } from "../../../history/schema"
 import { effective } from "../../../history/types"
+import { needsSession } from "../../../history/view"
 import { JOURNAL_ENTRY_KIND_LABELS } from "../../../journal/constants"
 import { PLAN_KIND_LABELS } from "../../../plan/constants"
 import { sessionDate } from "./history-ui"
@@ -72,7 +73,7 @@ export function HistoryFields({ item, form, onChange }: { item: HistoryItemDto; 
             )}
             {kind === "event" && (
                 <Field label="Sessão em que aconteceu">
-                    <Choice label="Sessão em que aconteceu" value={(form.session === undefined ? now.session : form.session) ?? NONE} onChange={(value) => onChange({ session: value === NONE ? null : value })} options={[{ value: NONE, label: "Sem sessão definida" }, ...dto.sessions.flatMap(({ id }) => (items.has(id) ? [{ value: id, label: `${effective(items.get(id)!).title} · ${sessionDate(items.get(id)!, dto.sessions)}` }] : []))]} />
+                    <Choice label="Sessão em que aconteceu" value={form.session === undefined && needsSession(item) ? "" : ((form.session === undefined ? now.session : form.session) ?? NONE)} onChange={(value) => onChange({ session: value === NONE ? null : value })} options={[{ value: NONE, label: "Sem sessão definida" }, ...dto.sessions.flatMap(({ id }) => (items.has(id) ? [{ value: id, label: `${effective(items.get(id)!).title} · ${sessionDate(items.get(id)!, dto.sessions)}` }] : []))]} />
                 </Field>
             )}
             {kind === "entity" && (

@@ -27,13 +27,18 @@ export const loadPlan = (campaignId: string, session: ClientSession) => Campaign
 
 const nodeMissing = () => new DomainError(409, "O item do plano escolhido não existe mais. Escolha outro, ou nenhum.", "PLAN_ITEM_MISSING")
 
-/** O item do plano que o mestre viu na sessão. Se o plano mudou ou ele saiu, a sessão não entra sem o vínculo mostrado. */
+/**
+ * O item do plano que o mestre viu na sessão. Se o plano mudou ou ele saiu, a sessão não entra sem o vínculo mostrado. A gravação sobre a
+ * revisão conferida existe para colidir com uma edição simultânea: só ler deixaria a partida apontar para o que acabou de sair do plano.
+ */
 export async function planNode(campaignId: string, id: string, seen: PlanSeen, session: ClientSession) {
     const doc = await loadPlan(campaignId, session)
     if ((doc?.revision ?? 0) !== seen.plan) throw planConflict()
     const { byId, ancestorsOf } = planTree(contentOf(doc))
     const node = byId.get(id)
     if (!node) throw nodeMissing()
+    const held = await CampaignPlans.updateOne({ campaignId, revision: seen.plan }, { $inc: { linked: 1 } }, { session, timestamps: false })
+    if (!held.matchedCount) throw planConflict()
     return { node, chapter: ancestorsOf(id).find((row) => row.kind === "chapter")?.title ?? "" }
 }
 
