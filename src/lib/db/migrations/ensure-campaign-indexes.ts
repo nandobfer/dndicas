@@ -29,6 +29,7 @@ import { sceneDescriptionIndexes } from "@/features/campaigns/models/scene-descr
 import { scenePrepIndexes } from "@/features/campaigns/models/scene-prep"
 import { assemblyIndexes } from "@/features/campaigns/models/atlas-assembly"
 import { atlasIndexes } from "@/features/campaigns/models/atlas"
+import { adventureIndexes } from "@/features/campaigns/models/adventures"
 import { playIndexes } from "@/features/campaigns/models/plays"
 import { CampaignPlans, CampaignPlanVersions } from "@/features/campaigns/models/plan"
 import { JournalEntries, JournalNotes, JournalStates, JournalVersions } from "@/features/campaigns/models/journal"
@@ -65,7 +66,7 @@ export async function ensureCampaignIndexes(): Promise<void> {
         MapPlaybacks.createIndexes(),
         Places.createIndexes(), Passages.createIndexes(), FloorSeats.createIndexes(), Transitions.createIndexes(),
         CombatFacts.createIndexes(), analysisIndexes(),
-        materialIndexes(), structureIndexes(), historyIndexes(), chapterIndexes(), sessionPrepIndexes(), castIndexes(), distributionIndexes(), encounterIndexes(), scenePrepIndexes(), sceneDescriptionIndexes(), playIndexes(), rewardIndexes(), readyIndexes(), atlasIndexes(), divergenceIndexes(), reconcileIndexes(), assemblyIndexes(),
+        materialIndexes(), structureIndexes(), historyIndexes(), chapterIndexes(), sessionPrepIndexes(), castIndexes(), distributionIndexes(), encounterIndexes(), scenePrepIndexes(), sceneDescriptionIndexes(), playIndexes(), rewardIndexes(), readyIndexes(), atlasIndexes(), divergenceIndexes(), reconcileIndexes(), assemblyIndexes(), adventureIndexes(),
     ])
 }
 import { Barriers } from "@/features/campaigns/models/barriers"

@@ -23,6 +23,7 @@ import { ensurePrep, readScript, snapshotPrep } from "../session-prep/versions"
 import { loadPlay, noteOf, playClosed, playConflict, playOpen, stateOf, usedScript } from "./access"
 import { auditPlay, notifyPlay } from "./realtime"
 import { openRecording, requireRecording } from "./recordings"
+import { requirePlayable } from "../adventures/playable"
 
 /**
  * Comandos da partida (DND-131). Nenhum muda o plano, o diário, a cena da mesa ou a gravação. Cada um lembra a sua operação: repetir o
@@ -73,6 +74,7 @@ export async function keepScript(viewer: JournalViewer, sessionId: string, sessi
 
 export async function startPlay(master: Master, sessionId: string, operation: string): Promise<string> {
     const { viewer, id, created } = await ownerTransaction(master.campaignId, master.userId, async (viewer, session) => {
+        requirePlayable(viewer)
         const { campaignId } = viewer
         const known = await plays().findOne({ campaignId, operations: operation }, { session, projection: { _id: 1 } })
         if (known) return { viewer, id: known._id, created: false }

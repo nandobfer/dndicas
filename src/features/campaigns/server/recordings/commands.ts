@@ -15,6 +15,7 @@ import { wake } from "./recovery"
 import { interrupt } from "./reconciliation"
 import { linkToOpenPlay } from "../plays/recordings"
 import { notifyPlay } from "../plays/realtime"
+import { requirePlayable } from "../adventures/playable"
 export const base = z.strictObject({
     operation: z.uuid(),
     revision: z.int().nonnegative(),
@@ -40,6 +41,7 @@ export async function execute(id: string, user: string, action: Action, input: z
     async function save(storage = "") {
         return mongoose.connection.transaction(async (session) => {
             const c = await guard(campaignId, user, session)
+            if (action === "start") requirePlayable(c)
             const previous = await events().findOne({ _id: key }, { session })
             if (previous) {
                 if (previous.kind !== action || previous.actor !== user || (rid && previous.session !== rid)) throw conflict()

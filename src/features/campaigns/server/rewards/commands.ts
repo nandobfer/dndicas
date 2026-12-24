@@ -23,6 +23,7 @@ import { followHolder, openPlay, recordFact, withdrawFact } from "./history"
 import { auditReward, notifyReceived, notifyRewards } from "./realtime"
 import { rewardBlocks } from "./script"
 import { addItem, addSheetCoins, itemFields, loadSheets, receiversOf, sheetName, takeFromSheet, type Sheet } from "./sheet"
+import { requirePlayable } from "../adventures/playable"
 
 /**
  * Entregar, transferir e desfazer (DND-138). Ficha, posse, registro no diário, fato da partida e lançamento são gravados juntos ou não
@@ -54,6 +55,7 @@ const fresh = (campaignId: string, sessionId: string, blockId: string): RewardDo
 
 async function run(master: Master, operation: string, fn: (viewer: JournalViewer, session: ClientSession) => Promise<Work>): Promise<void> {
     const { viewer, done } = await ownerTransaction(master.campaignId, master.userId, async (viewer, session): Promise<Outcome> => {
+        requirePlayable(viewer)
         const { campaignId } = viewer
         if (await rewardMoves().findOne({ campaignId, operation }, { session, projection: { _id: 1 } })) return { viewer, done: null }
         const { doc, move, sheets } = await fn(viewer, session)

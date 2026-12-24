@@ -12,7 +12,7 @@ import { Changes } from "../../models/table-operations"
 import { Tokens, type Row } from "../../models/tokens"
 import { membersOf, withoutGroup } from "../../tokens/groups"
 import type { Token } from "../../tokens/schema"
-import { requireActiveCampaign, requireCampaignMember } from "../access"
+import { requireCampaignMember } from "../access"
 import { readBarrierGeometry } from "../barrier-scenes"
 import { markSeen } from "../encounters/seen"
 import { exploreActive } from "../exploration"
@@ -23,6 +23,7 @@ import { projectScene } from "../vision-projection"
 import { advance, floorAt, multi, requireFloor, seating, sequenceOf, type Floor } from "./access"
 import { floorContext, passageViews } from "./passages"
 import { announceMove, notifyFloors } from "./realtime"
+import { requirePlayable } from "../adventures/playable"
 
 type Campaign = Awaited<ReturnType<typeof requireCampaignMember>>["campaign"]
 type Actor = { id: string; realUserId?: string }
@@ -161,7 +162,7 @@ export async function transition(
     const signature = JSON.stringify([actor, realUserId, input])
     const run = async (session: ClientSession) => {
         const { campaign, member } = await requireCampaignMember(id, actor, session)
-        requireActiveCampaign(campaign.status)
+        requirePlayable(campaign)
         const campaignId = String(campaign._id),
             memberId = String(member._id),
             owner = member.role === "owner" && campaign.ownerId === actor

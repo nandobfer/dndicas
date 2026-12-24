@@ -9,12 +9,13 @@ import { rollDice } from "@/features/dice-roller/server/dice-engine"
 import { answer, intent, type Entry } from "../dice/schema"
 import { linked } from "../combat/schema"
 import { DiceRolls, type RecordRoll } from "../models/dice-rolls"
-import { missing, requireActiveCampaign, requireCampaignMember } from "./access"
+import { missing, requireCampaignMember } from "./access"
 import { requireFloor } from "./floors/access"
 import { resolveActing } from "./acting"
 import { publicRoll } from "./dice-dto"
 import { canReadRoll, readableRolls, resolveDestination, type RollReader } from "./dice-access"
 import { privateHeaders } from "./table"
+import { requirePlayable } from "./adventures/playable"
 
 type Scope = { id: string; sceneId: string; version: number; accessVersion: number }
 const conflict = () => new DomainError(409, "A mesa ou a rolagem mudou. Confira a composição.")
@@ -31,7 +32,7 @@ export async function commitRoll(scope: Scope, actor: { id: string; realUserId: 
         mongoose.connection.transaction(
             async (session) => {
                 const { campaign, member } = await requireCampaignMember(campaignId, actor.id, session)
-                requireActiveCampaign(campaign.status)
+                requirePlayable(campaign)
                 if (campaign.accessVersion !== accessVersion || campaign.table?.version !== version) throw conflict()
                 await requireFloor(campaign, member, sceneId, session)
                 const who = { memberId: String(member._id), actor: actor.id, realUserId: actor.realUserId, sceneId, version, accessVersion }
