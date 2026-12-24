@@ -11,17 +11,20 @@ import { createMark } from "../marks"
 import { createPlace, updatePlace } from "../nodes"
 import { announceAtlas, auditAtlas } from "../realtime"
 import { atlasConflict } from "../store"
+import { requireEstimate } from "./queries"
 import { startAssembly } from "./request"
 
 /** O que o mestre pede e decide sobre a montagem do atlas (DND-155). Cada decisão passa pelos mesmos comandos das edições à mão. */
 
 const settled = () => new DomainError(409, "Este item já foi resolvido.", "REVIEW_SETTLED")
 
-export async function startByMaster(master: Master, expected?: number) {
+/** `estimate`: a estimativa que ele confirmou. A montagem não paga nada além dela. */
+export async function startByMaster(master: Master, estimate: string | null, expected?: number) {
     requireWritable(master)
     const { campaignId, userId } = master
     if (!(await structurerAvailability((await loadCampaignStructurer()).settings)).available) throw new DomainError(409, STRUCTURE_FAILURES.unavailable, "AI_UNAVAILABLE")
-    if (!(await startAssembly(campaignId, userId, "master", { expected }))) throw atlasConflict()
+    const confirmed = await requireEstimate(master, estimate)
+    if (!(await startAssembly(campaignId, userId, "master", { expected, confirmed }))) throw atlasConflict()
     await auditAtlas(userId, "LugarAtlas", campaignId, "ATUALIZAR", { campaignId, action: "iniciar-montagem" })
     await announceAtlas(campaignId, userId, [])
     return null
@@ -29,6 +32,7 @@ export async function startByMaster(master: Master, expected?: number) {
 
 /** O que já entrou no atlas fica. Uma leitura já enviada ainda pode ser cobrada. */
 export async function cancelAssembly(master: Master) {
+    requireWritable(master)
     const { campaignId, userId } = master
     const now = Date.now()
     const saved = await assemblies().updateOne({ _id: campaignId, state: "running" }, { $set: { state: "canceled", updatedAt: now, finishedAt: now }, $inc: { revision: 1, generation: 1 }, $unset: { claim: 1, until: 1, again: 1 } })

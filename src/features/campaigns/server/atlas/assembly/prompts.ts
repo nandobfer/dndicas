@@ -12,10 +12,11 @@ export const placesInstructions = (own: string) =>
         DATA_ONLY,
         `Organize os lugares de uma campanha de RPG num atlas: diga o que fica fisicamente dentro do quê. Trabalhe só com o que os textos dizem.
 ${JSON_ONLY} Formato:
-{"places":[{"code":"L1","level":"city","number":"","links":[{"to":"L2","type":"inside","quote":""}]}],"scenes":[{"code":"C1","place":"L1","quote":""}]}
+{"places":[{"code":"L1","level":"city","number":"","top":"","links":[{"to":"L2","type":"inside","quote":""}]}],"scenes":[{"code":"C1","place":"L1","quote":""}]}
 - places: um item para cada lugar de <lugares>, com os códigos de <lista>. Nunca invente um código.
 - level: ${LEVELS} ou null se não der para saber.
 - number: o número ou a letra da área no mapa, só se o texto disser ("área 4"); senão, vazio.
+- top: só quando o texto mostrar que este lugar é o nível mais alto da campanha (o mundo, o continente ou a região onde tudo se passa, ou o cenário único da aventura), a cópia exata do pedaço curto que mostra isso. Vazio se o texto não disser: não achar quem o contém não faz dele o mais alto.
 - links: cada relação deste lugar com outro da lista. type:
   - inside: este lugar fica fisicamente dentro do outro ("fica em", "dentro de", "bairro de", "sala de").
   - contains: o outro fica dentro deste ("contém", "abriga").
@@ -59,5 +60,5 @@ Responda só JSON: {"map":[x0,y0,x1,y1]|null,"labels":[{"text":"","area":[x0,y0,
 Coordenadas em milésimos de cada eixo, de 0 a 1000, a partir do canto superior esquerdo da página.
 map: a área do mapa, sem margens, títulos nem texto corrido em volta. null se for a página inteira.
 labels: cada nome de lugar, número ou letra de sala escrito dentro do mapa, exatamente como está. Deixe de fora a legenda, a escala e os títulos.
-area: onde o texto está escrito. point: o símbolo ou o meio do lugar que ele nomeia; null se não houver um símbolo próprio.
+area: onde o texto está escrito. point: o símbolo ou o meio do lugar que ele nomeia; null se não houver um símbolo próprio. Nunca repita em point a posição do texto.
 sure: false quando a leitura ou a posição for duvidosa. Não invente nomes nem posições.`

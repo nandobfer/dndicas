@@ -26,6 +26,8 @@ export type AssemblyDoc = {
     requestedAt: number
     /** Algo foi aprovado durante a montagem: ao terminar, ela confere de novo. */
     again?: boolean
+    /** Pedidos de texto enviados e ainda sem resposta aproveitada: podem ter sido cobrados, e só o mestre os manda de novo. */
+    asked?: string[]
     /** Quantos mapas esta montagem ainda pode ler. */
     budget: number
     progress: { stage: AssemblyStage; done: number; total: number }
@@ -62,6 +64,8 @@ export type PlacementDoc = {
     claims: Claim[]
     level: AtlasLevel | null
     number: string
+    /** Trecho que mostra que ele é o nível mais alto; vazio se o texto não diz. */
+    top: string
     /** A IA o pôs no atlas. */
     placed?: boolean
     /** O mestre o tirou: nunca volta sozinho. */
@@ -97,7 +101,11 @@ export type AtlasPageDoc = {
     /** Lugar que o mapa mostra e que ainda não está no diário. */
     name: string
     level: AtlasLevel | null
-    /** O mestre disse de que lugar é o mapa: vale mesmo num lugar já liberado. */
+    /** Os locais que a IA tinha para escolher quando a classificou: com outros, uma página sem lugar é vista de novo. */
+    book?: string
+    /** Passada que a enviou: só ela grava a resposta. */
+    claim?: string
+    /** O mestre disse de que lugar é o mapa: vale mesmo num lugar já liberado, até ele mudar a imagem do lugar à mão. */
     confirmed?: boolean
     reading?: { area: Rect | null; labels: MapLabel[] }
     map?: { mapId: string; versionId: string }
@@ -111,7 +119,7 @@ export const assemblies = () => collection<AssemblyDoc>("campaign_atlas_assembli
     atlasPages = () => collection<AtlasPageDoc>("campaign_atlas_pages")
 
 /** Registro de um local que a IA ainda não leu. */
-export const blankPlacement = (campaignId: string, entryId: string): PlacementDoc => ({ _id: placementId(campaignId, entryId), campaignId, entryId, digest: "", claims: [], level: null, number: "", by: {}, unmarked: [], doubts: [], dismissed: [], corrected: [], updatedAt: Date.now() })
+export const blankPlacement = (campaignId: string, entryId: string): PlacementDoc => ({ _id: placementId(campaignId, entryId), campaignId, entryId, digest: "", claims: [], level: null, number: "", top: "", by: {}, unmarked: [], doubts: [], dismissed: [], corrected: [], updatedAt: Date.now() })
 export const placementId = (campaignId: string, entryId: string) => `${campaignId}:${entryId}`
 export const pageId = (campaignId: string, page: { materialId: string; version: number; page: number }) => `${campaignId}:${page.materialId}:${page.version}:${page.page}`
 

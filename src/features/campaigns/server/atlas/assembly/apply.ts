@@ -1,6 +1,6 @@
 import type { AnyBulkWriteOperation, ClientSession } from "mongoose"
 import { Types } from "mongoose"
-import { decideParents, matchLabels, placedParent, toImage } from "../../../atlas/assembly"
+import { decideParents, foundIn, matchLabels, placedParent, toImage } from "../../../atlas/assembly"
 import { ASSEMBLY_LIMITS } from "../../../atlas/assembly-schema"
 import { ATLAS_COLORS, ATLAS_LIMITS as L, type AtlasLevel } from "../../../atlas/constants"
 import { ancestorsOf, makesCycle } from "../../../atlas/tree"
@@ -43,7 +43,9 @@ export async function placePlaces(job: AssemblyJob): Promise<void> {
         // Tirados antes de a montagem existir: também foi o mestre quem decidiu.
         const withheld = new Set(((await Atlases.findOne({ campaignId }).select("withheld").session(session).lean())?.withheld ?? []).map((row) => row.entryId))
         const read = places.filter((place) => rows.get(place.id)?.digest)
-        const decisions = decideParents(new Map(read.map((place) => [place.id, rows.get(place.id)!.claims])), new Map(places.map((place) => [place.id, `${place.title} ${place.text}`])))
+        const texts = new Map(places.map((place) => [place.id, `${place.title} ${place.text}`]))
+        const tops = new Set(read.filter(({ id }) => foundIn(texts.get(id)!, rows.get(id)!.top)).map(({ id }) => id))
+        const decisions = decideParents(new Map(read.map((place) => [place.id, rows.get(place.id)!.claims])), texts, tops)
 
         const byEntry = new Map(nodes.map((node) => [node.entryId, node]))
         const absent = read.filter(({ id }) => !byEntry.has(id) && !rows.get(id)!.removed && !withheld.has(id))
@@ -82,9 +84,12 @@ export async function placePlaces(job: AssemblyJob): Promise<void> {
             if (!nodeId || row.by.parent) continue
             const node = byEntry.get(place.id)
             const doubt = decisions.get(place.id)!.doubt
+            const unplaced = doubt?.reason === "unplaced"
             // Quem o mestre já situou à mão não gera dúvida.
-            if (node && !row.placed && node.parentId) continue
-            if (doubt) {
+            if (node && !row.placed && (node.parentId || unplaced)) continue
+            // Quem nasceu de um mapa já é conferido por isso.
+            const told = unplaced && (row.dismissed.includes("new") || row.doubts.some(({ kind }) => kind === "new"))
+            if (doubt && !told) {
                 const options = doubt.options.slice(0, ASSEMBLY_LIMITS.options)
                 flag(place.id, { key: parentKey(options), kind: "parent", reason: doubt.reason, options })
             }
@@ -160,8 +165,10 @@ export async function attachMap(job: AssemblyJob, page: AtlasPageDoc, edit: Pick
         if (!node) return { state: "none", points: 0 }
         const nodeId = String(node._id)
         if (node.masterVersionId !== versionId) {
-            if (node.mapId || (own?.by.map && !page.confirmed)) return { state: "none", points: 0 }
-            if (node.visibility.mode !== "master" && !page.confirmed) {
+            // A decisão pode ter mudado enquanto o mapa era lido.
+            const confirmed = !!(await atlasPages().findOne({ _id: page._id }, { projection: { confirmed: 1 }, session }))?.confirmed
+            if (node.mapId || (own?.by.map && !confirmed)) return { state: "none", points: 0 }
+            if (node.visibility.mode !== "master" && !confirmed) {
                 await atlasPages().updateOne({ _id: page._id }, { $set: { options: [page.entryId!] } }, { session })
                 return { state: "doubt", points: 0 }
             }
@@ -198,7 +205,7 @@ export async function attachMap(job: AssemblyJob, page: AtlasPageDoc, edit: Pick
                 if (rest.length < next.doubts.length) next = { ...next, doubts: rest }
             } else {
                 const point = match ? toImage(match.label, edit, { width, height }) : null
-                if (match?.certain && point && free > 0) {
+                if (match?.certain && match.label.exact && point && free > 0) {
                     free--
                     points.push({ ...common(viewer), operation: aiOperation(nodeId, id), nodeId, shape: "point", entryId: id, label: "", points: [point], color: ATLAS_COLORS[0] })
                     next = { ...next, doubts: rest }

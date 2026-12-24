@@ -56,7 +56,7 @@ export function AssemblyDialog({ campaignId, assembly, onClose }: { campaignId: 
             confirmLabel="Montar atlas"
             pending={assembly.busy}
             confirmDisabled={!data && !isError}
-            onConfirm={() => void assembly.start().then((ok) => ok && onClose())}
+            onConfirm={() => void assembly.start(data?.reference ?? null).then((ok) => ok && onClose())}
         >
             {data ? (
                 <p className="text-sm text-muted-foreground">{data.calls ? `Custo estimado: ${costText(data.usd)}, em ${plural(data.calls, ["chamada", "chamadas"])} de IA. Mapas novos nunca são gerados sozinhos.` : "Não há nada novo para a IA ler: a organização só é conferida, sem custo."}</p>

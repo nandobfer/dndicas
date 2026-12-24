@@ -9,18 +9,19 @@ import { Maps, MapAssets } from "@/features/campaigns/models/maps"
 import { materials, parts, versions, type MaterialDoc, type PartDoc, type VersionDoc } from "@/features/campaigns/models/materials"
 import { CampaignPlans } from "@/features/campaigns/models/plan"
 import { structures, structureStages, type StructureDoc } from "@/features/campaigns/models/structure"
+import { Scenes } from "@/features/campaigns/models/scenes"
 import { requestAssembly } from "@/features/campaigns/server/atlas/assembly/request"
 import { recoverAssemblies } from "@/features/campaigns/server/atlas/assembly/recovery"
 import { sweepAssemblies } from "@/features/campaigns/server/atlas/assembly/worker"
 import { instance } from "@/features/campaigns/server/materials/uploads"
 import { logger } from "@/lib/logger"
 import { pdf } from "../materials/files"
-import { files } from "../materials/mocks"
+import { files, store } from "../materials/mocks"
 import { add, plan } from "../plan/build"
 import { ai, resetStructurer } from "../structure/mocks"
 import { editEntry, read, setupWorld, world } from "../world/fixture"
 import { U } from "../world/mocks"
-import { addJourney, addLocation, addMap, addMark, addPlace, atlas, buildRegion, imageOf, mapOf, overview, party, patchPlace, stop } from "./fixture"
+import { addJourney, addLocation, addMap, addMark, addPlace, atlas, buildRegion, card, imageOf, mapOf, overview, party, patchPlace, stop } from "./fixture"
 
 const vision = vi.hoisted(() => ({ available: true }))
 vi.mock("@/lib/db", async () => (await import("../world/mocks")).db)
@@ -41,24 +42,32 @@ beforeAll(() => {
 
 /** O que a IA simulada sabe: o vínculo de cada lugar, de que lugar é cada página e o que está escrito nos mapas, na ordem lida. */
 type Link = [to: string, type: string, quote: string]
-const known = { links: {} as Record<string, Link[]>, numbers: {} as Record<string, string>, scenes: {} as Record<string, [string, string]>, pages: {} as Record<string, { place?: string; name?: string; sure?: boolean }>, readings: [] as (unknown[] | Error)[] }
+const known = { links: {} as Record<string, Link[]>, numbers: {} as Record<string, string>, tops: {} as Record<string, string>, scenes: {} as Record<string, [string, string]>, pages: {} as Record<string, { place?: string; name?: string; sure?: boolean }>, readings: [] as (unknown[] | Error)[] }
 type Call = { instructions: string; prompt: string; messages?: unknown; dispatch: () => Promise<void> }
 const block = (prompt: string, tag: string) => new RegExp(`<${tag}>\\n([\\s\\S]*?)\\n</${tag}>`).exec(prompt)?.[1] ?? ""
 const kind = (call: Call) => (call.messages ? "reading" : call.instructions.includes("Organize os lugares") ? "places" : "maps")
 const calls = (only?: string) => (ai.generate.mock.calls as unknown as [Call][]).map(([call]) => kind(call)).filter((row) => !only || row === only)
+/** Pedidos que saíram de fato: um barrado antes do envio não conta. */
+let sent = 0
+/** Algo que acontece depois da cobrança de um mapa e antes da resposta. */
+let seen: (() => Promise<unknown>) | null = null
 const label = (text: string, x: number, y: number, sure = true) => ({ text, area: [x - 20, y - 10, x + 20, y + 10], point: [x, y], sure })
 
 beforeEach(async () => {
     files.clear()
     resetStructurer()
     vision.available = true
-    Object.assign(known, { links: {}, numbers: {}, scenes: {}, pages: {}, readings: [] })
+    seen = null
+    sent = 0
+    Object.assign(known, { links: {}, numbers: {}, tops: {}, scenes: {}, pages: {}, readings: [] })
     ai.generate.mockImplementation((async (call: Call) => {
         await ai.before?.(kind(call) as never)
         await call.dispatch()
+        sent++
         if (kind(call) === "reading") {
             const labels = known.readings.shift() ?? []
             if (labels instanceof Error) throw labels
+            await seen?.()
             return { text: JSON.stringify({ map: null, labels }) }
         }
         const codes = new Map(block(call.prompt, "lista").split("\n").map((row) => row.split(" | ")).map(([code, title]) => [title!, code!]))
@@ -71,7 +80,7 @@ beforeEach(async () => {
             }) }) }
         }
         return { text: JSON.stringify({
-            places: items("lugares").map(({ code, title }) => ({ code, level: null, number: known.numbers[title] ?? "", links: (known.links[title] ?? []).map(([to, type, quote]) => ({ to: codes.get(to) ?? "L999", type, quote })) })),
+            places: items("lugares").map(({ code, title }) => ({ code, level: null, number: known.numbers[title] ?? "", top: known.tops[title] ?? "", links: (known.links[title] ?? []).map(([to, type, quote]) => ({ to: codes.get(to) ?? "L999", type, quote })) })),
             scenes: items("cenas").map(({ code, title }) => ({ code, place: codes.get(known.scenes[title]?.[0] ?? "") ?? null, quote: known.scenes[title]?.[1] ?? "" })),
         }) }
     }) as never)
@@ -84,7 +93,7 @@ const work = async () => {
     await assemblies().updateMany({}, { $set: { next: 0 } })
     await sweepAssemblies({ schedule: false })
 }
-const begin = async () => read(atlas("assembly", "POST", undefined, { rev: (await status()).revision }))
+const begin = async () => read(atlas("assembly", "POST", { estimate: (await estimate()).reference }, { rev: (await status()).revision }))
 const assemble = async () => {
     await begin()
     await work()
@@ -117,15 +126,18 @@ async function buildCoast() {
     for (const [title, body] of Object.entries(bodies)) entries[title] = await addLocation(title, { body })
     known.links = { Phandalin: [["Costa da Espada", "inside", "Fica na Costa da Espada"]], "Estalagem Stonehill": [["Phandalin", "inside", "Fica em Phandalin"]], "Wave Echo Cave": [["Phandalin", "near", "A um dia de viagem de Phandalin"]], "Twin Pools Cave": [["Wave Echo Cave", "inside", "dentro de Wave Echo Cave"], ["Cidade inventada", "inside", "Área 4"]] }
     known.numbers = { "Twin Pools Cave": "4" }
+    known.tops = { "Costa da Espada": "Região do norte" }
     return entries as Record<keyof typeof bodies, { id: string; revision: number }>
 }
 const TREE = { "Costa da Espada": null, Phandalin: "Costa da Espada", "Estalagem Stonehill": "Phandalin", "Wave Echo Cave": null, "Twin Pools Cave": "Wave Echo Cave" }
+/** Uma viagem até Phandalin não diz onde a caverna fica. */
+const LOOSE = expect.objectContaining({ kind: "parent", title: "Wave Echo Cave", reason: "unplaced", options: [] })
 
 describe("lugares", () => {
     it("monta a hierarquia do que já foi aprovado, tudo só do mestre, e repetir não cobra nem duplica", async () => {
         await buildCoast()
         expect(await estimate()).toMatchObject({ places: 5, maps: 0, calls: 1 })
-        expect(await assemble()).toMatchObject({ state: "ready", review: [], failure: null, left: { places: 0, maps: 0 } })
+        expect(await assemble()).toMatchObject({ state: "ready", review: [LOOSE], failure: null, left: { places: 0, maps: 0 } })
         expect(await tree()).toEqual(TREE)
         expect((await overview()).places.every((place) => place.master!.visibility.mode === "master")).toBe(true)
         expect(await tree(U.A)).toEqual({})
@@ -147,6 +159,22 @@ describe("lugares", () => {
         await decide(review[0]!, { action: "dismiss" }, 409)
         await assemble()
         expect((await status()).review).toEqual([])
+    })
+
+    it("sem nada que diga onde ele fica, o lugar espera a conferência, e confirmar o topo vale para sempre", async () => {
+        const entries = await buildCoast()
+        // A IA esqueceu dele: também não é uma posição resolvida.
+        delete known.links["Estalagem Stonehill"]
+        const { review } = await assemble()
+        expect(review.map((row) => [row.title, (row as { reason?: string }).reason]).sort()).toEqual([["Estalagem Stonehill", "unplaced"], ["Wave Echo Cave", "unplaced"]])
+        const cave = review.find((row) => row.title === "Wave Echo Cave")!
+        const order = (await overview()).places.map((place) => place.title)
+        await decide(cave, { action: "accept", target: null })
+        expect((await overview()).places.map((place) => place.title)).toEqual(order)
+        await decide((await status()).review[0]!, { action: "accept", target: entries.Phandalin.id })
+        await editEntry(entries["Wave Echo Cave"].id, entries["Wave Echo Cave"].revision, { kind: "location", title: "Wave Echo Cave", body: "A um dia de viagem de Phandalin, ao leste." })
+        expect((await assemble()).review).toEqual([])
+        expect(await tree()).toEqual(TREE)
     })
 
     it("um lugar aprovado depois entra no atlas que já existe, lido sozinho", async () => {
@@ -177,8 +205,8 @@ describe("mapas", () => {
         const cave = await mapOf((await placeNamed("Wave Echo Cave")).id)
         expect(cave.marks).toEqual([at("Twin Pools Cave", cave.image!.width / 2, cave.image!.height / 2)])
         // A posição duvidosa não vira ponto: espera o mestre, já com a sugestão.
-        expect(review).toEqual([expect.objectContaining({ kind: "point", title: "Wave Echo Cave", placeId: coast.id, read: "Wave Echo Cave", point: { x: expect.any(Number), y: expect.any(Number) } })])
-        await decide(review[0]!, { action: "accept" })
+        expect(review.filter((row) => row.kind !== "parent")).toEqual([expect.objectContaining({ kind: "point", title: "Wave Echo Cave", placeId: coast.id, read: "Wave Echo Cave", point: { x: expect.any(Number), y: expect.any(Number) } })])
+        await decide(review.find((row) => row.kind === "point")!, { action: "accept" })
         expect((await mapOf(coast.id)).marks.map((mark) => mark.entryId)).toContain(entries["Wave Echo Cave"].id)
         // Nada muda para os jogadores: a imagem nasce sem conferência e sem versão para eles.
         expect(await tree(U.A)).toEqual({})
@@ -191,14 +219,53 @@ describe("mapas", () => {
     it("um mapa sem lugar certo espera o mestre dizer de onde ele é", async () => {
         const entries = await buildCoast()
         await addBook("Planta sem nome")
-        const { review } = await assemble()
-        expect(review).toEqual([expect.objectContaining({ kind: "map", title: "Livro, Página 1", options: [], failure: null, charged: false })])
+        const review = (await assemble()).review.filter((row) => row.kind === "map")
+        expect(review).toEqual([expect.objectContaining({ title: "Livro, Página 1", options: [], failure: null, charged: false })])
         expect(calls("reading")).toEqual([])
         await decide(review[0]!, { action: "accept", target: entries.Phandalin.id })
         known.readings = [[label("Estalagem Stonehill", 100, 100)]]
         await work()
         expect((await mapOf((await placeNamed("Phandalin")).id)).marks).toEqual([expect.objectContaining({ title: "Estalagem Stonehill" })])
-        expect((await status()).review).toEqual([])
+        expect((await status()).review).toEqual([LOOSE])
+    })
+
+    it("uma página sem lugar é vista de novo quando o lugar dela é aprovado, sem ler duas vezes a mesma imagem", async () => {
+        await buildCoast()
+        await addBook("Planta do templo")
+        expect((await assemble()).review.map((row) => row.kind)).toContain("map")
+        // Nada mudou: ela não é classificada de novo.
+        expect(await estimate()).toMatchObject({ pages: 0, calls: 0 })
+        await assemble()
+        expect(calls("maps")).toHaveLength(1)
+        await addLocation("Templo de Tymora", { body: "Fica em Phandalin." })
+        known.links["Templo de Tymora"] = [["Phandalin", "inside", "Fica em Phandalin"]]
+        known.pages = { "Planta do templo": { place: "Templo de Tymora" } }
+        expect(await estimate()).toMatchObject({ places: 1, pages: 1, maps: 1, calls: 3 })
+        const { review } = await assemble()
+        expect(review.map((row) => row.kind)).not.toContain("map")
+        expect(await placeNamed("Templo de Tymora")).toMatchObject({ parentId: (await placeNamed("Phandalin")).id, hasMap: true })
+        expect([calls("maps").length, calls("reading").length]).toEqual([2, 1])
+    })
+
+    it("uma página dispensada não volta, nem com lugares novos", async () => {
+        await buildCoast()
+        await addBook("Planta do templo")
+        await decide((await assemble()).review.find((row) => row.kind === "map")!, { action: "dismiss" })
+        await addLocation("Templo de Tymora", { body: "Fica em Phandalin." })
+        known.pages = { "Planta do templo": { place: "Templo de Tymora" } }
+        expect(await estimate()).toMatchObject({ pages: 0, maps: 0 })
+        await assemble()
+        expect([await Maps.countDocuments(), calls("reading").length]).toEqual([0, 0])
+    })
+
+    it("só o ponto apontado no mapa é gravado: onde o nome está escrito vira sugestão, e fora da página não há posição", async () => {
+        await buildCoast()
+        await addBook("Mapa da região")
+        known.pages = { "Mapa da região": { place: "Costa da Espada" } }
+        known.readings = [[{ ...label("Phandalin", 300, 300), point: null }, { text: "Wave Echo Cave", area: null, point: [-20, 500], sure: true }]]
+        const points = (await assemble()).review.filter((row) => row.kind === "point")
+        expect(points.map((row) => [row.title, !!(row as { point?: unknown }).point]).sort()).toEqual([["Phandalin", true], ["Wave Echo Cave", false]])
+        expect(await AtlasMarks.countDocuments()).toBe(0)
     })
 
     it("cria o lugar que só o mapa conhece quando ele mostra dois lugares da campanha, e avisa", async () => {
@@ -221,12 +288,13 @@ describe("mapas", () => {
         const { state, review } = await assemble()
         expect(state).toBe("ready")
         expect(await placeNamed("Wave Echo Cave")).toMatchObject({ hasMap: true })
-        expect(review).toEqual([expect.objectContaining({ kind: "map", failure: expect.stringContaining("pode ter sido cobrada"), charged: true })])
+        const [lost] = review.filter((row) => row.kind === "map")
+        expect(lost).toEqual(expect.objectContaining({ kind: "map", failure: expect.stringContaining("pode ter sido cobrada"), charged: true }))
         expect(JSON.stringify(review)).not.toContain("segredo")
         await assemble()
         expect(calls("reading")).toHaveLength(2)
         known.readings = [[label("Phandalin", 500, 500)]]
-        await decide(review[0]!, { action: "retry" })
+        await decide(lost!, { action: "retry" })
         await work()
         expect(await placeNamed("Costa da Espada")).toMatchObject({ hasMap: true })
         expect(calls("reading")).toHaveLength(3)
@@ -267,8 +335,27 @@ describe("o mestre vence", () => {
         expect(await tree()).toEqual({ ...rest, "Estalagem Stonehill": "Costa da Espada" })
         expect((await mapOf(coast!.id)).marks).toEqual([])
         expect((await AtlasNodes.findById(coast!.id).lean())!.mapId).toBe(other.mapId)
-        expect((await status()).review).toEqual([])
+        expect((await status()).review).toEqual([LOOSE])
         expect(await placements().countDocuments({ "corrected.0": { $exists: true } })).toBeGreaterThanOrEqual(3)
+    })
+
+    it("o mapa que ele confirmou e depois tirou, ou trocou, não volta", async () => {
+        const entries = await buildCoast()
+        await addBook("Planta sem nome")
+        const ask = (await assemble()).review.find((row) => row.kind === "map")!
+        await decide(ask, { action: "accept", target: entries.Phandalin.id })
+        await work()
+        const city = await placeNamed("Phandalin")
+        expect(city.hasMap).toBe(true)
+        await patchPlace(city.id, { map: null })
+        await assemble()
+        expect(await placeNamed("Phandalin")).toMatchObject({ hasMap: false })
+        const other = await addMap({ name: "Minha cidade" })
+        await patchPlace(city.id, { map: imageOf(other) })
+        await patchPlace(city.id, { map: null })
+        await assemble()
+        expect(await placeNamed("Phandalin")).toMatchObject({ hasMap: false })
+        expect(calls("reading")).toHaveLength(1)
     })
 
     it("num lugar posto à mão, a IA só preenche o mapa que falta e sugere a hierarquia", async () => {
@@ -312,15 +399,41 @@ describe("privacidade", () => {
 
     it("só o dono vê e comanda a montagem, e só com a campanha ativa e a IA ligada", async () => {
         await buildCoast()
-        for (const [path, method, body] of [["assembly", "GET"], ["assembly/estimate", "GET"], ["assembly", "POST"], ["assembly", "DELETE"], ["assembly/review", "POST", { id: "x", action: "dismiss" }]] as const) await read(atlas(path, method, body, { as: U.A }), 403)
+        for (const [path, method, body] of [["assembly", "GET"], ["assembly/estimate", "GET"], ["assembly", "POST", { estimate: null }], ["assembly", "DELETE"], ["assembly/review", "POST", { id: "x", action: "dismiss" }]] as const) await read(atlas(path, method, body, { as: U.A }), 403)
         ai.available = false
-        expect(await read(atlas("assembly", "POST"), 409)).toMatchObject({ code: "AI_UNAVAILABLE" })
+        expect(await read(atlas("assembly", "POST", { estimate: null }), 409)).toMatchObject({ code: "AI_UNAVAILABLE" })
         await requestAssembly(world.id, U.gm, "structure")
         expect(await assemblies().countDocuments()).toBe(0)
         ai.available = true
         await CampaignModel.updateOne({ _id: world.id }, { $set: { status: "archived" } })
-        await read(atlas("assembly", "POST"), 409)
+        await read(atlas("assembly", "POST", { estimate: null }), 409)
         expect(await status()).toMatchObject({ canEdit: false, state: null })
+    })
+
+    it("arquivada no meio da montagem, a campanha também não aceita a parada", async () => {
+        await buildCoast()
+        await begin()
+        const before = await assemblies().findOne({ _id: world.id })
+        await CampaignModel.updateOne({ _id: world.id }, { $set: { status: "archived" } })
+        await read(atlas("assembly", "DELETE"), 409)
+        expect(await assemblies().findOne({ _id: world.id })).toEqual(before)
+    })
+
+    it("o custo confirmado é o do trabalho: se ele mudou, nada começa e a estimativa nova volta", async () => {
+        await buildCoast()
+        const { reference } = await estimate()
+        await read(atlas("assembly", "POST", {}), 400)
+        await addLocation("Ruínas", { body: "Ficam longe." })
+        const refused = await read(atlas("assembly", "POST", { estimate: reference }), 409)
+        expect(refused).toMatchObject({ code: "ESTIMATE_CHANGED" })
+        expect(await assemblies().countDocuments()).toBe(0)
+        const now = await estimate()
+        expect(now).toMatchObject({ places: 6 })
+        expect(now.reference).not.toBe(reference)
+        // Uma página nova também muda o que seria pago.
+        await addBook("Mapa da região")
+        expect(await read(atlas("assembly", "POST", { estimate: now.reference }), 409)).toMatchObject({ code: "ESTIMATE_CHANGED" })
+        await begin()
     })
 
     it("o registro de conclusão só leva ids e números", async () => {
@@ -329,7 +442,7 @@ describe("privacidade", () => {
         await assemble()
         const rows = info.mock.calls.filter(([data]) => (data as { module?: string }).module === "campaign-atlas")
         expect(rows).toHaveLength(1)
-        expect(rows[0]![0]).toMatchObject({ campaignId: world.id, trigger: "master", placed: 5, review: 0, corrected: 0, maps: 0, failed: 0 })
+        expect(rows[0]![0]).toMatchObject({ campaignId: world.id, trigger: "master", placed: 5, review: 1, corrected: 0, maps: 0, failed: 0 })
         expect(JSON.stringify(rows)).not.toMatch(/Phandalin|Costa|Cave/)
     })
 })
@@ -356,6 +469,7 @@ describe("fila e retomada", () => {
         await addBook("Mapa da região")
         known.pages = { "Mapa da região": { place: "Costa da Espada" } }
         ai.before = (stage) => {
+            // Antes do envio: nada foi cobrado, e a etapa se repete sozinha.
             if ((stage as string) === "maps") throw new Error("fora do ar")
         }
         await begin()
@@ -380,6 +494,90 @@ describe("fila e retomada", () => {
         await work()
         expect(calls("reading")).toHaveLength(1)
         expect((await status()).review).toContainEqual(expect.objectContaining({ kind: "map", charged: true }))
+    })
+
+    it("um pedido de texto que pode ter sido cobrado só sai de novo quando o mestre manda", async () => {
+        await buildCoast()
+        const answer = ai.generate.getMockImplementation()!
+        // Resposta que não dá para usar: já foi paga.
+        ai.generate.mockImplementation((async (call: Call) => {
+            await call.dispatch()
+            sent++
+            return { text: "não sei" }
+        }) as never)
+        await begin()
+        await work()
+        await work()
+        expect(await status()).toMatchObject({ state: "failed", failure: expect.stringContaining("pode ter sido cobrado") })
+        // Uma aprovação nova não o manda de novo sozinha.
+        await requestAssembly(world.id, U.gm, "structure")
+        await work()
+        expect((await status()).state).toBe("failed")
+        expect(sent).toBe(1)
+        ai.generate.mockImplementation(answer)
+        expect(await assemble()).toMatchObject({ state: "ready" })
+        expect(sent).toBe(2)
+    })
+
+    it("uma queda entre o envio e a gravação do texto não o manda de novo", async () => {
+        await buildCoast()
+        await begin()
+        const answer = ai.generate.getMockImplementation()!
+        ai.generate.mockImplementation((async (call: Call) => {
+            await call.dispatch()
+            sent++
+            // Outra passada assume no lugar desta, que caiu.
+            await assemblies().updateOne({ _id: world.id }, { $set: { claim: "outra", until: Date.now() - 1 } })
+            throw new Error("queda")
+        }) as never)
+        await work()
+        ai.generate.mockImplementation(answer)
+        await work()
+        expect(sent).toBe(1)
+        expect(await status()).toMatchObject({ state: "failed", failure: expect.stringContaining("pode ter sido cobrado") })
+    })
+
+    it("parar durante o envio da imagem não deixa um mapa na biblioteca nem muda a página", async () => {
+        await buildCoast()
+        await addBook("Mapa da região")
+        known.pages = { "Mapa da região": { place: "Costa da Espada" } }
+        const upload = store.uploadFile.getMockImplementation()!
+        let stopped = false
+        store.uploadFile.mockImplementation(async (key, body) => {
+            await upload(key, body)
+            if (stopped) return
+            stopped = true
+            await read(atlas("assembly", "DELETE"))
+        })
+        try {
+            await assemble()
+        } finally {
+            store.uploadFile.mockImplementation(upload)
+        }
+        expect(stopped).toBe(true)
+        expect((await status()).state).toBe("canceled")
+        expect(await Maps.countDocuments()).toBe(0)
+        expect((await atlasPages().findOne({}))!).toMatchObject({ state: "read" })
+        expect((await atlasPages().findOne({}))!.map).toBeUndefined()
+        expect(await placeNamed("Costa da Espada")).toMatchObject({ hasMap: false })
+        // A leitura já paga vale na próxima.
+        await assemble()
+        expect(await placeNamed("Costa da Espada")).toMatchObject({ hasMap: true })
+        expect(calls("reading")).toHaveLength(1)
+    })
+
+    it("parar durante a leitura de um mapa guarda só a leitura paga", async () => {
+        await buildCoast()
+        await addBook("Mapa da região")
+        known.pages = { "Mapa da região": { place: "Costa da Espada" } }
+        seen = () => read(atlas("assembly", "DELETE"))
+        await assemble()
+        seen = null
+        expect((await status()).state).toBe("canceled")
+        expect(await Maps.countDocuments()).toBe(0)
+        await assemble()
+        expect(calls("reading")).toHaveLength(1)
+        expect(await placeNamed("Costa da Espada")).toMatchObject({ hasMap: true })
     })
 
     it("parar no meio não grava mais nada", async () => {
@@ -415,6 +613,27 @@ describe("itinerário", () => {
         await assemble()
         expect(await AtlasJourneys.countDocuments()).toBe(1)
     })
+    it("o cartão do lugar continua com a cena depois que ela vai para a mesa, até o roteiro ou o mestre dizer outra coisa", async () => {
+        const entries = await story()
+        await assemble()
+        const twin = entries["Twin Pools Cave"].id
+        expect((await card(twin)).master).toMatchObject({ planned: [{ title: "Os lagos", guess: true }], scenes: [] })
+        const map = await addMap()
+        const scene = await Scenes.create({ campaignId: world.id, name: "Lagos gêmeos", mapId: map.mapId, mapVersionId: map.versionId, revision: 1, createdBy: U.gm, updatedBy: U.gm })
+        const sceneId = String(scene._id)
+        const change = (set: object) => CampaignPlans.updateOne({ campaignId: world.id, "nodes.title": "Os lagos" }, { $set: set })
+        await change({ "nodes.$.sceneId": sceneId })
+        expect((await card(twin)).master).toMatchObject({ planned: [], scenes: [{ id: sceneId, from: "plan", guess: true }] })
+        // O mestre ligou a cena a outro lugar: o palpite não vale mais.
+        const cave = await placeNamed("Wave Echo Cave")
+        await AtlasNodes.updateOne({ _id: cave.id }, { $set: { sceneIds: [sceneId] } })
+        expect((await card(twin)).master!.scenes).toEqual([])
+        await AtlasNodes.updateOne({ _id: cave.id }, { $set: { sceneIds: [] } })
+        // O roteiro passou a citar um local.
+        await change({ "nodes.$.involved": [entries.Phandalin.id] })
+        expect((await card(twin)).master!.scenes).toEqual([])
+        expect((await card(entries.Phandalin.id)).master!.scenes).toEqual([expect.objectContaining({ id: sceneId, from: "plan" })])
+    })
     it("editado ou apagado pelo mestre, a IA não mexe mais", async () => {
         const entries = await story()
         await assemble()
@@ -428,22 +647,102 @@ describe("itinerário", () => {
     })
 })
 
-it("uma campanha já estruturada, com 40 lugares e 7 mapas, é montada sem ler nem estruturar de novo", async () => {
-    const names = Array.from({ length: 40 }, (_, i) => `Lugar ${String.fromCharCode(65 + (i % 26))}${i}`)
-    for (const [i, name] of names.entries()) await addLocation(name, { body: i % 5 ? `Fica em ${names[i - (i % 5)]}.` : "" })
-    known.links = Object.fromEntries(names.flatMap((name, i) => (i % 5 ? [[name, [[names[i - (i % 5)]!, "inside", `Fica em ${names[i - (i % 5)]}`]]]] : []))) as typeof known.links
-    const pages = Array.from({ length: 7 }, (_, i) => `Planta ${i} do livro`)
-    await addBook(...pages)
-    known.pages = Object.fromEntries(pages.map((page, i) => [page, { place: names[i * 5]! }]))
-    known.readings = pages.map((_, i) => [label(names[i * 5 + 1]!, 300, 300)])
+/** Nomes de Phandelver and Below: o que cada lugar diz de si, e o que a IA entendeu. */
+const inside = (to: string, body = `Fica em ${to}.`): { body: string; links: Link[] } => ({ body, links: [[to, "inside", body.replace(/\.$/, "")]] })
+const PHANDELVER: Record<string, { body: string; links?: Link[]; top?: string; number?: string }> = {
+    "Costa da Espada": { body: "A região onde toda a aventura se passa.", top: "região onde toda a aventura se passa" },
+    ...Object.fromEntries(["Neverwinter", "Phandalin", "Thundertree", "Cragmaw Castle", "Wave Echo Cave", "Trilha Triboar", "Conyberry", "Gibbet Crossing", "Zorzula's Rest"].map((name) => [name, inside("Costa da Espada")])),
+    ...Object.fromEntries(["Estalagem Stonehill", "Santuário da Sorte", "Mansão Tresendar", "Casa da Prefeitura", "Provisões Barthen", "Escudo de Leão", "Alojamento dos Mineiros", "Pomar Edermath", "Gigante Adormecido"].map((name) => [name, inside("Phandalin")])),
+    "Esconderijo dos Redbrand": inside("Mansão Tresendar", "Debaixo da Mansão Tresendar."),
+    ...Object.fromEntries(["Adega", "Barracão", "Cripta de Tresendar"].map((name, i) => [name, { ...inside("Esconderijo dos Redbrand"), number: String(i + 1) }])),
+    "Esconderijo Cragmaw": inside("Trilha Triboar", "Perto do fim da trilha, na Trilha Triboar."),
+    ...Object.fromEntries(["Twin Pools Cave", "Caverna de Klarg"].map((name, i) => [name, { ...inside("Esconderijo Cragmaw"), number: String(i + 7) }])),
+    ...Object.fromEntries(["Salão do Trono", "Capela de Maglubiyet"].map((name, i) => [name, { ...inside("Cragmaw Castle"), number: String(i + 1) }])),
+    ...Object.fromEntries(["Forja das Magias", "Templo de Dumathoin", "Caverna Estrelada"].map((name, i) => [name, { ...inside("Wave Echo Cave"), number: String(i + 1) }])),
+    ...Object.fromEntries(["Torre do Dragão", "Cabana do Druida"].map((name) => [name, inside("Thundertree")])),
+    Underdark: { body: "O mundo subterrâneo, uma região à parte da superfície.", top: "uma região à parte da superfície" },
+    Gibbous: { body: "Fica em Underdark. Um portal leva a Wave Echo Cave.", links: [["Underdark", "inside", "Fica em Underdark"], ["Wave Echo Cave", "portal", "Um portal leva a Wave Echo Cave"]] },
+    ...Object.fromEntries(["Illithinoch", "Fane of the Crystal"].map((name) => [name, inside("Underdark")])),
+    ...Object.fromEntries(["Câmara do Obelisco", "Laboratório Mental"].map((name, i) => [name, { ...inside("Illithinoch"), number: String(i + 1) }])),
+    "Santuário Distante": { body: "Destino do portal de Gibbous.", links: [["Gibbous", "portal", "Destino do portal de Gibbous"]] },
+}
+const learn = async (book: typeof PHANDELVER) => {
+    for (const [title, { body, number }] of Object.entries(book)) await addLocation(title, { body: number ? `Área ${number}. ${body}` : body })
+    for (const [title, { links, top, number }] of Object.entries(book)) {
+        if (links) known.links[title] = links
+        if (top) known.tops[title] = top
+        if (number) known.numbers[title] = number
+    }
+}
+const parentOf = (book: typeof PHANDELVER) => Object.fromEntries(Object.entries(book).map(([title, { links }]) => [title, links?.find(([, type]) => type === "inside")?.[0] ?? null]))
+/** Quem fica direto num lugar com mapa e não está escrito nele: o mestre posiciona, nada é inventado. */
+const unwritten = (book: typeof PHANDELVER, shown: Record<string, string[]>) => Object.entries(parentOf(book)).flatMap(([title, parent]) => (parent && shown[parent] && !shown[parent].includes(title) && !shown[parent].includes(book[title]!.number ?? "") ? [title] : [])).sort()
+const unsettled = (review: AssemblyReviewDto[]) => ({ points: review.filter((row) => row.kind === "point").map((row) => row.title).sort(), rest: review.filter((row) => row.kind !== "point") })
+const marksOn = async (title: string) => (await mapOf((await placeNamed(title)).id)).marks
+
+it("Phandelver, já estruturada: 40 locais, Underdark à parte e 7 mapas, sem ler nem estruturar de novo", async () => {
+    expect(Object.keys(PHANDELVER)).toHaveLength(40)
+    await learn(PHANDELVER)
+    /** Página → o lugar que ela mostra e tudo o que está escrito nela. */
+    const book: [string, string, ReturnType<typeof label>[]][] = [
+        ["Região, página 10", "Costa da Espada", [label("Neverwinter", 200, 150), label("PHANDALIN", 620, 540), label("Thundertree", 420, 300), label("Mar das Espadas", 60, 500)]],
+        ["Vila, página 26", "Phandalin", [label("Estalagem Stonehill", 400, 400), label("Mansão Tresendar", 800, 300)]],
+        ["Masmorra, página 69", "Esconderijo dos Redbrand", [label("1", 100, 100), label("2", 500, 200), label("3", 800, 800)]],
+        ["Masmorra, página 91", "Esconderijo Cragmaw", [label("7", 300, 300), label("8", 700, 300)]],
+        ["Masmorra, página 111", "Cragmaw Castle", [label("1", 300, 300), label("2", 700, 300)]],
+        ["Masmorra, página 130", "Wave Echo Cave", [label("1", 300, 300), label("2", 700, 300), label("3", 500, 700)]],
+        ["Masmorra, página 151", "Illithinoch", [label("1", 300, 300), label("2", 700, 300)]],
+    ]
+    await addBook(...book.map(([page]) => page))
+    known.pages = Object.fromEntries(book.map(([page, place]) => [page, { place }]))
+    known.readings = book.map(([, , labels]) => labels)
     const before = await parts().find().toArray()
     const { calls: planned } = await estimate()
-    await assemble()
-    expect(calls()).toEqual(["places", "places", "maps", ...pages.map(() => "reading")])
+    const { review } = await assemble()
+    expect(calls()).toEqual(["places", "places", "maps", ...book.map(() => "reading")])
     expect(planned).toBe(calls().length)
-    const { places } = await overview()
-    expect([places.length, places.filter((place) => place.hasMap).length, places.filter((place) => place.parentId).length]).toEqual([40, 7, 32])
-    expect(await AtlasMarks.countDocuments()).toBe(7)
+    expect(await tree()).toEqual(parentOf(PHANDELVER))
+    // Só o destino do portal ficou sem lugar: o portal não o põe dentro de Gibbous.
+    const { points, rest } = unsettled(review)
+    expect(rest).toEqual([expect.objectContaining({ kind: "parent", title: "Santuário Distante", reason: "unplaced" })])
+    const shown = Object.fromEntries(book.map(([, place, labels]) => [place, labels.map(({ text }) => (text === "PHANDALIN" ? "Phandalin" : text))]))
+    expect(points).toEqual(unwritten(PHANDELVER, shown))
+    expect(points).toContain("Cragmaw Castle")
+    for (const [, place, labels] of book) expect(await marksOn(place)).toHaveLength(labels.filter(({ text }) => text !== "Mar das Espadas").length)
+    const region = await mapOf((await placeNamed("Costa da Espada")).id)
+    const { width, height } = region.image!
+    expect(region.marks).toHaveLength(3)
+    expect(region.marks).toEqual(expect.arrayContaining([at("Neverwinter", width * 0.2, height * 0.15), at("Phandalin", width * 0.62, height * 0.54)]))
+    expect((await marksOn("Illithinoch")).map((mark) => mark.title).sort()).toEqual(["Câmara do Obelisco", "Laboratório Mental"])
+    expect((await overview()).places.filter((place) => place.hasMap)).toHaveLength(7)
+    expect(await tree(U.A)).toEqual({})
     expect(await parts().find().toArray()).toEqual(before)
     expect(await structures().countDocuments()).toBe(0)
+})
+
+it("A Most Potent Brew: da cidade à cervejaria, com o bar, a entrada do porão e as salas de baixo", async () => {
+    const brewery = "Cervejaria Wizard's Tower"
+    const BREW: typeof PHANDELVER = {
+        "Baldur's Gate": { body: "A cidade onde a aventura inteira se passa.", top: "cidade onde a aventura inteira se passa" },
+        [brewery]: inside("Baldur's Gate"),
+        Bar: { ...inside(brewery), number: "1" },
+        "Entrada do porão": { body: `Fica em ${brewery}. A escada leva a Porão da cervejaria.`, links: [[brewery, "inside", `Fica em ${brewery}`], ["Porão da cervejaria", "path", "A escada leva a Porão da cervejaria"]], number: "2" },
+        "Porão da cervejaria": inside(brewery),
+        "Laboratório do mago": { ...inside("Porão da cervejaria"), number: "3" },
+        "Sala das centopeias": { ...inside("Porão da cervejaria"), number: "4" },
+        "Sala do enigma": { ...inside("Porão da cervejaria"), number: "5" },
+        "Estrada dos Vinhedos": { body: "Leva a Baldur's Gate.", links: [["Baldur's Gate", "path", "Leva a Baldur's Gate"]] },
+    }
+    await learn(BREW)
+    await addBook("Térreo da cervejaria", "Porão e ruínas")
+    known.pages = { "Térreo da cervejaria": { place: brewery }, "Porão e ruínas": { place: "Porão da cervejaria" } }
+    known.readings = [[label("1", 300, 400), label("2", 800, 700)], [label("3", 200, 200), label("4", 500, 500), label("5", 800, 800)]]
+    const { review } = await assemble()
+    expect(await tree()).toEqual(parentOf(BREW))
+    const ground = await mapOf((await placeNamed(brewery)).id)
+    expect(ground.marks).toHaveLength(2)
+    expect(ground.marks).toEqual(expect.arrayContaining([at("Bar", ground.image!.width * 0.3, ground.image!.height * 0.4), at("Entrada do porão", ground.image!.width * 0.8, ground.image!.height * 0.7)]))
+    expect((await marksOn("Porão da cervejaria")).map((mark) => mark.title).sort()).toEqual(["Laboratório do mago", "Sala das centopeias", "Sala do enigma"])
+    expect(unsettled(review)).toEqual({ points: ["Porão da cervejaria"], rest: [expect.objectContaining({ kind: "parent", title: "Estrada dos Vinhedos", reason: "unplaced" })] })
+    expect(calls()).toEqual(["places", "maps", "reading", "reading"])
 })

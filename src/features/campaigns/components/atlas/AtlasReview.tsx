@@ -24,6 +24,7 @@ const PARENT: Record<Item<"parent">["reason"], string> = {
     ambiguous: "Os textos o situam em mais de um lugar. Onde ele fica?",
     uncertain: "O texto não deixa claro onde ele fica.",
     cycle: "Os textos se contradizem sobre quem fica dentro de quem.",
+    unplaced: "Os textos não dizem onde ele fica. Situe-o ou confirme que ele fica no nível principal.",
     manual: "Você o colocou à mão. Os textos sugerem outro lugar.",
     released: "Os textos sugerem outro lugar. Como ele já está liberado, mudar pode alterar o que os jogadores veem.",
 }
@@ -31,7 +32,7 @@ const PARENT: Record<Item<"parent">["reason"], string> = {
 function explain(item: AssemblyReviewDto): string {
     if (item.kind === "parent") return PARENT[item.reason]
     if (item.kind === "hidden") return "Os jogadores já veem este local num ponto ou numa rota. No atlas ele entra como “Só mestre”, e some para eles até você liberar."
-    if (item.kind === "new") return "Este lugar saiu de um mapa e não estava no diário. Confira o nome."
+    if (item.kind === "new") return "Este lugar saiu de um mapa, não estava no diário e entrou no nível principal. Confira o nome e onde ele fica."
     if (item.kind === "point") return item.point ? `No mapa de ${item.placeTitle}, a IA leu “${item.read}”, mas sem certeza.` : item.read ? `A IA leu “${item.read}” no mapa de ${item.placeTitle}, sem uma posição segura.` : `A IA não o encontrou no mapa de ${item.placeTitle}.`
     if (item.failure) return item.failure
     return item.name ? `O mapa parece ser de “${item.name}”, que não está no diário. Escolha um lugar ou dispense.` : "A IA não teve certeza de que lugar é este mapa."
@@ -57,6 +58,7 @@ export function AtlasReview({ items, places, assembly, onShow, onPosition, onSou
             return (
                 <>
                     {item.options.map((option) => <span key={option.entryId} className="contents">{act(`Fica em ${option.title}`, <Check aria-hidden />, () => void decide({ id, action: "accept", target: option.entryId }), "outline", `${title} fica em ${option.title}`)}</span>)}
+                    {place && !place.parentId && act("Fica no nível principal", <Check aria-hidden />, () => void decide({ id, action: "accept", target: null }), "outline", `${title} fica no nível principal`)}
                     {place && act("Mover", <MapPin aria-hidden />, () => onShow(place), "outline", `Mover ${title}`)}
                 </>
             )

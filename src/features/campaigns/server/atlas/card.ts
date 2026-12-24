@@ -28,27 +28,39 @@ const citing = (viewer: JournalViewer, entryId: string, kinds: JournalEntryKind[
         .limit(ATLAS_LIMITS.related)
         .lean<JournalEntryDoc[]>()
 
-/** Cenas que o mestre ligou ao lugar e as do roteiro que o envolvem. Uma cena excluída some da lista. */
-async function scenesOf(campaignId: string, entryId: string, linked: readonly string[], plan: PlanContent): Promise<AtlasSceneDto[]> {
-    const planned = plan.nodes.flatMap((node) => (node.sceneId && entriesOf(node).includes(entryId) ? [node.sceneId] : []))
-    const ids = [...new Set([...linked, ...planned])]
+/**
+ * O que do roteiro se passa no lugar, com ou sem cena na mesa. O que o roteiro e o mestre dizem hoje vale mais que o palpite da montagem:
+ * ele só serve para uma cena que não cita nenhum local nem foi ligada a outro lugar.
+ */
+async function storyOf(campaignId: string, entryId: string, plan: PlanContent) {
+    const doc = await assemblies().findOne({ _id: campaignId }, { projection: { scenes: 1 } })
+    const guessed = new Set((doc?.scenes ?? []).flatMap((scene) => (scene.entryId === entryId ? [scene.id] : [])))
+    const maybe = plan.nodes.filter((node) => guessed.has(node.id) && !entriesOf(node).includes(entryId))
+    const [locations, nodes] = maybe.length
+        ? await Promise.all([
+              JournalEntries.find({ campaignId, deletedAt: null, kind: "location", _id: { $in: maybe.flatMap(entriesOf) } }).select("_id").lean(),
+              AtlasNodes.find({ campaignId, entryId: { $ne: entryId }, sceneIds: { $in: maybe.flatMap((node) => node.sceneId ?? []) } }).select("sceneIds").lean(),
+          ])
+        : [[], []]
+    const places = new Set(locations.map((row) => String(row._id)))
+    const elsewhere = new Set(nodes.flatMap((node) => node.sceneIds))
+    const guesses = new Set(maybe.filter((node) => !entriesOf(node).some((id) => places.has(id)) && !(node.sceneId && elsewhere.has(node.sceneId))).map((node) => node.id))
+    return plan.nodes.flatMap((node) => (guesses.has(node.id) || entriesOf(node).includes(entryId) ? [{ node, guess: guesses.has(node.id) }] : []))
+}
+type Story = Awaited<ReturnType<typeof storyOf>>
+
+/** Cenas que o mestre ligou ao lugar e as do roteiro que se passam nele. Uma cena excluída some da lista. */
+async function scenesOf(campaignId: string, linked: readonly string[], story: Story): Promise<AtlasSceneDto[]> {
+    const planned = new Map<string, boolean>()
+    for (const { node, guess } of story) if (node.sceneId) planned.set(node.sceneId, guess && planned.get(node.sceneId) !== false)
+    const ids = [...new Set([...linked, ...planned.keys()])]
     const rows = ids.length ? await Scenes.find({ campaignId, _id: { $in: ids } }).lean() : []
     const byId = new Map(rows.map((row) => [String(row._id), row]))
     return ids.flatMap((id): AtlasSceneDto[] => {
         const row = byId.get(id)
         if (!row) return []
-        return [{ id, name: row.name, revision: row.revision, thumbnailUrl: withBasePath(`/api/campaigns/${campaignId}/maps/${row.mapId}/versions/${row.mapVersionId}/thumbnail`), from: linked.includes(id) ? "atlas" : "plan" }]
-    })
-}
-
-/** Cenas do roteiro que ainda não estão na mesa: as que citam o lugar e as que a montagem da IA situou nele. */
-async function plannedOf(campaignId: string, entryId: string, plan: PlanContent) {
-    const doc = await assemblies().findOne({ _id: campaignId }, { projection: { scenes: 1 } })
-    const guessed = new Set((doc?.scenes ?? []).flatMap((scene) => (scene.entryId === entryId ? [scene.id] : [])))
-    return plan.nodes.flatMap((node) => {
-        if (node.kind !== "scene" || node.sceneId) return []
-        const cites = entriesOf(node).includes(entryId)
-        return cites || guessed.has(node.id) ? [{ id: node.id, title: node.title, guess: !cites }] : []
+        const atlas = linked.includes(id)
+        return [{ id, name: row.name, revision: row.revision, thumbnailUrl: withBasePath(`/api/campaigns/${campaignId}/maps/${row.mapId}/versions/${row.mapVersionId}/thumbnail`), from: atlas ? "atlas" : "plan", ...(!atlas && planned.get(id) ? { guess: true } : {}) }]
     })
 }
 
@@ -83,7 +95,10 @@ export async function readCard(viewer: JournalViewer, entryId: string): Promise<
     const cited = kindOf(doc, viewer) === "location" && !node?.mapId ? doc.draft.details?.map : null
     const map = cited ? await Maps.findOne({ campaignId, _id: cited, status: "active" }).select("name currentVersionId").lean() : null
     const plan = planContent(await CampaignPlans.findOne({ campaignId }).lean<CampaignPlanDoc>())
-    const [scenes, planned] = await Promise.all([scenesOf(campaignId, entryId, node?.sceneIds ?? [], plan), plannedOf(campaignId, entryId, plan)])
+    const story = await storyOf(campaignId, entryId, plan)
+    const scenes = await scenesOf(campaignId, node?.sceneIds ?? [], story)
+    // As que ainda não estão na mesa.
+    const planned = story.flatMap(({ node, guess }) => (node.kind === "scene" && !node.sceneId ? [{ id: node.id, title: node.title, guess }] : []))
     card.master = { scenes, planned, brief: excerptOf(doc.draft.body, 3000), suggestedMap: map ? { id: String(map._id), versionId: map.currentVersionId, name: map.name } : null }
     return card
 }

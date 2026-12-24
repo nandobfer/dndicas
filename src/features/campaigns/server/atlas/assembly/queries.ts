@@ -1,4 +1,5 @@
 import { loadCampaignStructurer, structurerAvailability } from "@/features/ai/server/campaign-structurer"
+import { DomainError } from "@/lib/api/route"
 import { ASSEMBLY_LIMITS as L, PAID_FAILURES, readingFailure } from "../../../atlas/assembly-schema"
 import type { AssemblyDto, AssemblyEstimateDto, AssemblyReviewDto } from "../../../atlas/types"
 import { AtlasNodes } from "../../../models/atlas"
@@ -6,6 +7,7 @@ import { assemblies, atlasPages, placements, type AtlasPageDoc, type PlacementDo
 import { JournalEntries } from "../../../models/journal"
 import { STRUCTURE_FAILURES } from "../../../structure/constants"
 import type { Master } from "../../materials/access"
+import { sha256 } from "../../materials/job"
 import { loadInspector } from "../../scene-prep/inspect"
 import { costSum, paidRows, priceOf } from "../../structure/costs"
 import { ASSEMBLY_ORIGIN } from "./job"
@@ -76,13 +78,29 @@ function pageDto(page: Omit<AtlasPageDoc, "reading">, titles: ReadonlyMap<string
     }
 }
 
-/** O que uma montagem faria agora e quanto custaria. Nada é chamado nem gravado. */
-export async function estimateAssembly({ campaignId }: Master): Promise<AssemblyEstimateDto> {
+/** O que uma montagem faria agora. `reference` muda com qualquer coisa que mude o que iria para a IA, ou quem a leria. */
+async function workOf(campaignId: string) {
     const [{ settings }, inspector, doc] = await Promise.all([loadCampaignStructurer(), loadInspector(), assemblies().findOne({ _id: campaignId }, { projection: { scenes: 1 } })])
     const pending = await pendingReading(campaignId, doc?.scenes ?? [])
-    const queued = await atlasPages().countDocuments({ campaignId, state: "queued" })
-    const maps = inspector.available ? Math.min(L.maps, queued + pending.pages.length) : 0
-    const requests = textRequests(settings.structurer.instructions, pending)
+    const queued = (await atlasPages().find({ campaignId, state: "queued" }, { projection: { _id: 1 } }).sort({ _id: 1 }).toArray()).map((row) => row._id)
+    const maps = inspector.available ? Math.min(L.maps, queued.length + pending.unread.length) : 0
+    const { instructions, provider, model } = settings.structurer
+    const requests = textRequests(instructions, pending)
+    const digests = (rows: readonly { id: string; digest: string }[]) => rows.map(({ id, digest }) => [id, digest])
+    const reference = sha256(JSON.stringify([instructions, provider, model, pending.book, digests(pending.fresh), digests(pending.scenes), pending.pages.map((page) => [page.materialId, page.version, page.page]), maps && [inspector.settings.provider, inspector.settings.model, queued, pending.unread]]))
+    return { settings, inspector, pending, requests, maps, reference, pages: pending.pages.length + pending.back.length + queued.length, calls: requests.length + maps }
+}
+
+/** O que uma montagem faria agora e quanto custaria. Nada é chamado nem gravado. */
+export async function estimateAssembly({ campaignId }: Master): Promise<AssemblyEstimateDto> {
+    const { settings, inspector, pending, requests, maps, reference, pages, calls } = await workOf(campaignId)
     const [text, reading] = await Promise.all([requests.length ? priceOf(settings, [requests]).then(([usd]) => usd ?? null) : 0, maps ? readingPrice(inspector.settings) : 0])
-    return { places: pending.fresh.length, scenes: pending.scenes.length, pages: pending.pages.length + queued, maps, calls: requests.length + maps, usd: text === null || reading === null ? null : text + reading * maps }
+    return { places: pending.fresh.length, scenes: pending.scenes.length, pages, maps, calls, usd: text === null || reading === null ? null : text + reading * maps, reference }
+}
+
+/** O que o mestre confirmou ainda é o que seria pago? Se não for, ele recebe a estimativa de agora, e nada começa. */
+export async function requireEstimate(master: Master, reference: string | null): Promise<{ maps: number }> {
+    const work = await workOf(master.campaignId)
+    if (reference !== null && work.calls && work.reference !== reference) throw new DomainError(409, "O que a IA vai ler mudou desde a estimativa. Confira o custo de agora e confirme de novo.", "ESTIMATE_CHANGED", await estimateAssembly(master))
+    return { maps: work.maps }
 }

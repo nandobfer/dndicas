@@ -1,5 +1,5 @@
 import type { ClientSession } from "mongoose"
-import { blankPlacement, placementId, placements, type PlacementDoc, type PlacementField } from "../../../models/atlas-assembly"
+import { atlasPages, blankPlacement, placementId, placements, type PlacementDoc, type PlacementField } from "../../../models/atlas-assembly"
 
 /**
  * O que o mestre decide à mão no atlas (DND-155), gravado na transação da própria edição: a montagem seguinte nunca desfaz, ressuscita nem
@@ -20,17 +20,22 @@ const plus = (list: readonly string[], ...items: string[]) => [...new Set([...li
 export const placedByMaster = (campaignId: string, entryId: string, session: ClientSession) =>
     change(campaignId, entryId, session, (row) => ({ placed: false, removed: false, by: {}, doubts: row.doubts.filter((doubt) => doubt.kind === "point") }))
 
-export const changedByMaster = (campaignId: string, entryId: string, fields: readonly PlacementField[], moved: readonly PlacementField[], session: ClientSession) =>
-    fields.length
-        ? change(campaignId, entryId, session, (row) => ({
-              by: { ...row.by, ...Object.fromEntries(fields.map((field) => [field, true])) },
-              doubts: fields.includes("parent") ? row.doubts.filter((doubt) => doubt.kind !== "parent") : row.doubts,
-              corrected: row.placed ? plus(row.corrected, ...moved) : row.corrected,
-          }))
-        : Promise.resolve()
+/** "Este mapa é daqui" vale até a próxima decisão à mão sobre a imagem: depois dela, a montagem não a põe de volta. */
+const unconfirm = (campaignId: string, entryId: string, session: ClientSession) => atlasPages().updateMany({ campaignId, entryId, confirmed: true }, { $unset: { confirmed: 1 } }, { session })
+
+export async function changedByMaster(campaignId: string, entryId: string, fields: readonly PlacementField[], moved: readonly PlacementField[], session: ClientSession) {
+    if (!fields.length) return
+    if (fields.includes("map")) await unconfirm(campaignId, entryId, session)
+    await change(campaignId, entryId, session, (row) => ({
+        by: { ...row.by, ...Object.fromEntries(fields.map((field) => [field, true])) },
+        doubts: fields.includes("parent") ? row.doubts.filter((doubt) => doubt.kind !== "parent") : row.doubts,
+        corrected: row.placed ? plus(row.corrected, ...moved) : row.corrected,
+    }))
+}
 
 export const removedByMaster = (campaignId: string, entryId: string, nodeId: string, session: ClientSession) =>
     Promise.all([
+        unconfirm(campaignId, entryId, session),
         change(campaignId, entryId, session, (row) => ({ removed: true, placed: false, doubts: [], corrected: row.placed ? plus(row.corrected, "removed") : row.corrected })),
         // O mapa dele saiu junto: ninguém mais espera um ponto ali.
         placements().updateMany({ campaignId, entryId: { $ne: entryId }, "doubts.nodeId": nodeId }, { $pull: { doubts: { nodeId } } as never }, { session }),

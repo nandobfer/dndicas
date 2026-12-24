@@ -9,7 +9,7 @@ import { objectId } from "../../scenes/schema"
 import { missing } from "../access"
 import { loadViewer } from "../journal/visibility"
 import { loadMaster } from "../materials/access"
-import { reviewInputSchema } from "../../atlas/assembly-schema"
+import { reviewInputSchema, startInputSchema } from "../../atlas/assembly-schema"
 import { cancelAssembly, decideReview, startByMaster } from "./assembly/review"
 import { estimateAssembly, readAssembly } from "./assembly/queries"
 import { readCard } from "./card"
@@ -47,7 +47,7 @@ export const atlasRoute = withRoute<{ id: string }>(async ({ req, params }) => {
             if (method === "GET" && !target) return reply(await readAssembly(master))
             if (method === "GET" && target === "estimate") return reply(await estimateAssembly(master))
             const operation = z.uuid().parse(req.headers.get("X-Operation"))
-            if (method === "POST" && !target) return reply(await startByMaster(master, z.coerce.number().int().min(0).optional().parse(req.headers.get("If-Match") ?? undefined)))
+            if (method === "POST" && !target) return reply(await startByMaster(master, startInputSchema.parse(await req.json().catch(() => null)).estimate, z.coerce.number().int().min(0).optional().parse(req.headers.get("If-Match") ?? undefined)))
             if (method === "DELETE" && !target) return reply(await cancelAssembly(master))
             if (method === "POST" && target === "review") return reply(await decideReview(master, operation, reviewInputSchema.parse(await req.json().catch(() => null))))
             throw missing()

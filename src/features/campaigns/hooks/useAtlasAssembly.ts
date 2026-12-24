@@ -53,7 +53,8 @@ export function useAtlasAssembly(campaignId: string) {
         data,
         failed: query.isError && !data,
         busy: isPending,
-        start: () => send({ method: "post", revision: data?.revision }),
+        /** `estimate`: a referência da estimativa na tela. Se o trabalho mudou, nada começa e ela é calculada de novo. */
+        start: (estimate: string | null) => send({ method: "post", body: { estimate }, revision: data?.revision }),
         cancel: () => send({ method: "delete" }),
         decide: (body: ReviewDecision) => send({ method: "post", path: "/review", body }),
     }

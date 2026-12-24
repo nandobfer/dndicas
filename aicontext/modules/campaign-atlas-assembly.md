@@ -9,7 +9,8 @@ Fora daqui: gerar mapas sozinha, rota percorrida, reler PDF, refazer a [estrutur
 
 Uma montagem por campanha. Aprovar a estruturação (`approveItems`), aplicar um capítulo (`applyChapter`) e gravar a preparação de uma sessão chamam `requestAssembly`
 **depois do commit**: um erro ali só vai ao log e nunca impede nem desfaz a aprovação. Um pedido durante a montagem marca `again`, e ela confere de novo no fim.
-Campanhas já estruturadas usam o botão "Montar atlas com IA", que mostra a estimativa antes.
+Campanhas já estruturadas usam o botão "Montar atlas com IA", que mostra a estimativa antes. O pedido leva a
+`reference` dela: se o que iria para a IA mudou (textos, cenas, páginas, modelo ou instruções), nada começa (`ESTIMATE_CHANGED`) e a tela mostra o custo de agora.
 
 A fila segue o molde da estruturação (posse renovada, espera crescente). A retomada tem os três pontos de sempre: subida do servidor, leitura da tela e a rotina de
 1 minuto, que também acha uma aprovação recente cujo pedido se perdeu.
@@ -28,7 +29,8 @@ Cada uma grava ao terminar: uma falha adiante preserva o que já entrou.
 
 1. **Lugares** (`stages.ts`, agente Estruturador): classifica cada relação em contém, caminho, portal, proximidade ou incerta. Só o texto novo ou mudado vai à IA.
 2. **Gravação** (`apply.ts`): uma transação para todos os lugares.
-3. **De que lugar é cada mapa**: pelo título e pela descrição que a leitura do material já guardou.
+3. **De que lugar é cada mapa**: pelo título e pela descrição que a leitura do material já guardou. Uma página sem lugar é vista de novo
+   quando os locais mudam (`book`), e a que esperava um lugar entrar no atlas volta sozinha. A dispensada e a que o mestre decidiu, não.
 4. **Leitura dos mapas** (`vision.ts`, agente Battlemaps › Detecção e conferência): uma chamada por página, até `ASSEMBLY_LIMITS.maps` por montagem.
 5. **Itinerário** (`itinerary.ts`): pela ordem do roteiro, sem IA.
 
@@ -36,7 +38,10 @@ Cada uma grava ao terminar: uma falha adiante preserva o que já entrou.
 
 - um código de lugar que não existe é descartado, e um trecho citado que não está no texto vira dúvida;
 - dois lugares possíveis ou um círculo deixam o lugar no nível principal, para revisar;
-- só vira ponto o nome lido com certeza, que é de um lugar só e cai dentro da imagem. O resto vai para a revisão, **nunca para uma posição inventada**;
+- sem ninguém que o contenha, o lugar só está resolvido se o texto mostrar que ele é o nível mais alto (`top`, com trecho conferido). Ligação de viagem ou de portal, ou
+  um lugar que a IA omitiu, vira `unplaced` na revisão;
+- só vira ponto o nome lido com certeza, que é de um lugar só, com a posição que a IA apontou (`exact`) dentro da imagem. Onde o nome está escrito é só uma sugestão, e
+  uma coordenada fora da página é descartada, não levada para a borda. O resto vai para a revisão, **nunca para uma posição inventada**;
 - um lugar fora do diário só nasce de um mapa que mostra ao menos dois lugares conhecidos, e vai para a revisão.
 
 ## O mestre vence
@@ -45,6 +50,7 @@ Cada uma grava ao terminar: uma falha adiante preserva o que já entrou.
 dali; sem isso, a montagem seguinte a desfaz.
 
 - Mudar quem contém, o nível ou o mapa marca aquele campo como do mestre. Um lugar tirado não volta, e os filhos dele sobem.
+- "Este mapa é daqui" (`confirmed`) vale até a próxima mudança à mão da imagem do lugar: tirado depois, o mapa não volta.
 - Num lugar posto à mão, a IA só preenche o mapa vazio; outra hierarquia vira sugestão.
 - O itinerário editado ou apagado deixa de ser da IA (`journey.revision`).
 - O nome é o do diário, e a IA nunca o muda.
@@ -61,13 +67,19 @@ dali; sem isso, a montagem seguinte a desfaz.
 
 ## Custo
 
-Origem de consumo `campaign-atlas`. Uma resposta de texto já paga é reaproveitada na retomada (`payStage`). Na leitura de mapas, o envio é gravado **antes** da chamada:
-sem resposta, ela não se repete sozinha, e "Ler de novo" avisa que pode haver outra cobrança. Não mude os prompts da estruturação para servir ao atlas: isso invalida
+Origem de consumo `campaign-atlas`. Uma resposta de texto já paga é reaproveitada na retomada (`payStage`). O envio, de texto (`asked`) ou de mapa (página em
+`sent`), é gravado **antes** da chamada: sem resposta aproveitável, ele não se repete sozinho. O texto só sai de novo quando o mestre confirma outra montagem, e "Ler de
+novo", no mapa, avisa que pode haver outra cobrança.
+
+**Parar vale na hora**: toda gravação confere a posse na mesma transação (`guarded`, `assemblyWrite`), inclusive a do mapa na biblioteca (`conclude` de `storeMap`). A única
+exceção é a leitura já paga de uma página, guardada para não ser cobrada de novo.
+
+ Não mude os prompts da estruturação para servir ao atlas: isso invalida
 respostas já pagas.
 
 ## API
 
-Em `/api/campaigns/[id]/atlas/assembly`, só para o dono: `GET` (andamento e revisão), `GET /estimate`, `POST` (montar ou continuar), `DELETE` (parar) e
+Em `/api/campaigns/[id]/atlas/assembly`, só para o dono: `GET` (andamento e revisão), `GET /estimate`, `POST` (montar ou continuar, com `estimate`), `DELETE` (parar) e
 `POST /review` (`accept`, `dismiss`, `retry`).
 
 ## Tela
@@ -75,6 +87,7 @@ Em `/api/campaigns/[id]/atlas/assembly`, só para o dono: `GET` (andamento e rev
 - `AtlasAssembly.tsx`: andamento, estimativa e botões. No atlas vazio, montar é a ação principal e "Criar à mão", a secundária. Sem a IA, vale o caminho manual.
 - `AtlasReview.tsx`: o painel "N para revisar". Posicionar abre um rascunho no mapa certo, e salvar o ponto encerra a dúvida.
 - `GeneratePlaceMap.tsx`: um lugar sem mapa abre o Battlemaps já com nome e descrição. Nada é gerado sem o mestre pedir.
+- `PlaceScenes.tsx`: a cena situada pela IA continua no cartão depois de ir para a mesa ("sugestão da IA"), até o roteiro citar um local ou o mestre ligá-la a outro lugar.
 
 ## Testes
 

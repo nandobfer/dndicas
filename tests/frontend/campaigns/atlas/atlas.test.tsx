@@ -100,7 +100,7 @@ beforeEach(() => {
     fail = {}
     suggestions = []
     assembly = { canEdit: true, state: null, revision: 0, progress: { stage: "places", done: 0, total: 0 }, failure: null, ai: { text: true, vision: true }, left: { places: 0, maps: 0 }, review: [], cost: { usd: 0, calls: 0 }, finishedAt: null }
-    estimate = { places: 40, scenes: 0, pages: 7, maps: 7, calls: 10, usd: 0.42 }
+    estimate = { places: 40, scenes: 0, pages: 7, maps: 7, calls: 10, usd: 0.42, reference: "e1" }
     http.get.mockImplementation(async (url: string) => {
         if (fail[url]) throw fail[url]
         const [, , , area, kind, id] = url.split("/")
@@ -457,8 +457,31 @@ describe("montagem pela IA", () => {
         expect(dialog.textContent).toContain("40 locais do diário para situar")
         expect(writes()).toEqual([])
         fireEvent.click(within(dialog).getByRole("button", { name: "Montar atlas" }))
-        await waitFor(() => expect(writes()).toEqual([expect.objectContaining({ method: "post", url: "/campaigns/c1/atlas/assembly" })]))
+        await waitFor(() => expect(writes()).toEqual([expect.objectContaining({ method: "post", url: "/campaigns/c1/atlas/assembly", data: { estimate: "e1" } })]))
         expect(writes()[0]!.headers).not.toHaveProperty("If-Match")
+    })
+
+    it("se o trabalho mudou desde a estimativa, mostra o custo de agora e pede para confirmar de novo", async () => {
+        atlas = { canEdit: true, places: [], journeys: [] }
+        renderWithQueryClient(<Preparation />)
+        fireEvent.click((await screen.findAllByRole("button", { name: "Montar atlas com IA" })).at(-1)!)
+        await screen.findByText(/em 10 chamadas de IA/)
+        http.request.mockImplementationOnce(async () => {
+            estimate = { ...estimate, places: 55, calls: 14, reference: "e2" }
+            throw failure(409, "O que a IA vai ler mudou.", "ESTIMATE_CHANGED")
+        })
+        fireEvent.click(await button("Montar atlas"))
+        expect(await screen.findByText(/em 14 chamadas de IA/)).toBeTruthy()
+        expect(writes()).toHaveLength(1)
+        fireEvent.click(await button("Montar atlas"))
+        await waitFor(() => expect(writes().at(-1)!.data).toEqual({ estimate: "e2" }))
+    })
+
+    it("um lugar que nenhum texto situa explica isso e aceita ficar no nível principal", async () => {
+        const [item] = await review(doubt({ kind: "parent", title: "Baróvia", entryId: ID(11), reason: "unplaced", options: [] }))
+        expect(item!.textContent).toContain("Os textos não dizem onde ele fica")
+        fireEvent.click(within(item!).getByRole("button", { name: "Baróvia fica no nível principal" }))
+        await waitFor(() => expect(writes()).toEqual([expect.objectContaining({ url: "/campaigns/c1/atlas/assembly/review", data: { id: "r-parent", action: "accept", target: null } })]))
     })
 
     it("sem a IA, o atlas vazio continua sendo criado à mão", async () => {

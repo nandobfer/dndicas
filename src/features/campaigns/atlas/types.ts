@@ -94,6 +94,8 @@ export interface AtlasSceneDto {
     thumbnailUrl: string
     /** `atlas`: ligada pelo mestre ao lugar. `plan`: uma cena do roteiro que envolve o lugar. */
     from: "atlas" | "plan"
+    /** Só a montagem da IA diz que a cena do roteiro se passa aqui. */
+    guess?: boolean
 }
 
 export interface AtlasCardDto extends JournalPreviewDto {
@@ -131,7 +133,7 @@ export interface AtlasSavedDto {
 
 /** Montagem do atlas pela IA (DND-155), só do mestre. */
 export type AssemblyReviewDto = { /** Identifica a dúvida nas decisões do mestre. */ id: string; title: string } & (
-    | { kind: "parent"; entryId: string; reason: "ambiguous" | "uncertain" | "cycle" | "manual" | "released"; options: { entryId: string; title: string }[] }
+    | { kind: "parent"; entryId: string; reason: "ambiguous" | "uncertain" | "cycle" | "unplaced" | "manual" | "released"; options: { entryId: string; title: string }[] }
     | { kind: "hidden"; entryId: string } | { kind: "new"; entryId: string }
     | { kind: "point"; entryId: string; /** O mapa em que o ponto falta. */ placeId: string; placeTitle: string; /** O que está escrito no mapa. */ read: string; point: AtlasPoint | null }
     | { kind: "map"; source: { materialId: string; version: number; page: number }; options: { entryId: string; title: string }[]; /** Nome que o mapa parece ter, fora do diário. */ name: string; failure: string | null; /** Ler de novo pode ser cobrado outra vez. */ charged: boolean }
@@ -161,4 +163,6 @@ export interface AssemblyEstimateDto {
     maps: number
     calls: number
     usd: number | null
+    /** Identifica este trabalho: volta no pedido, e o custo confirmado é o deste. */
+    reference: string
 }

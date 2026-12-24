@@ -37,7 +37,7 @@ const level = z.enum(ATLAS_LEVELS).nullish().catch(null).transform((value) => va
 const rows = <T extends z.ZodType>(item: T) => z.array(z.unknown()).transform((list) => list.flatMap((value) => { const read = item.safeParse(value); return read.success ? [read.data] : [] }))
 
 export const placesAnswerSchema = z.object({
-    places: rows(z.object({ code, level, number: short(12).nullish().transform((value) => value ?? ""), links: rows(z.object({ to: code, type: z.enum(LINK_TYPES).catch("unsure"), quote: short(ASSEMBLY_LIMITS.quote) })).default([]) })),
+    places: rows(z.object({ code, level, number: short(12).nullish().transform((value) => value ?? ""), top: short(ASSEMBLY_LIMITS.quote).nullish().transform((value) => value ?? ""), links: rows(z.object({ to: code, type: z.enum(LINK_TYPES).catch("unsure"), quote: short(ASSEMBLY_LIMITS.quote) })).default([]) })),
     scenes: rows(z.object({ code, place: code.nullish().transform((value) => value ?? null), quote: short(ASSEMBLY_LIMITS.quote).nullish().transform((value) => value ?? "") })).default([]),
 })
 export const pagesAnswerSchema = z.object({
@@ -45,11 +45,16 @@ export const pagesAnswerSchema = z.object({
 })
 
 const n = z.number().min(-50).max(1050)
+/** Fora da página não há ponto: ele não é levado para a borda. */
+const inPage = z.number().min(0).max(1000)
 const box = z.tuple([n, n, n, n])
 export const readingAnswerSchema = z.object({
     map: box.nullish().catch(null),
-    labels: rows(z.object({ text: short(120), area: box.nullish().catch(null), point: z.tuple([n, n]).nullish().catch(null), sure: z.boolean().catch(false) })),
+    labels: rows(z.object({ text: short(120), area: box.nullish().catch(null), point: z.tuple([inPage, inPage]).nullish().catch(null), sure: z.boolean().catch(false) })),
 })
+
+/** `estimate`: a referência da estimativa que o mestre viu; nula quando não deu para calculá-la, e ele aceitou assim mesmo. */
+export const startInputSchema = z.strictObject({ estimate: z.string().min(1).max(100).nullable() })
 
 const point = z.strictObject({ x: z.number().min(0).max(100_000), y: z.number().min(0).max(100_000) })
 /** Por que um mapa não foi lido, dito a quem está no atlas. */

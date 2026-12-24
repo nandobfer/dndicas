@@ -150,8 +150,10 @@ export async function updatePlace(master: Master, id: string, revision: number, 
             if (parentId) await requireNode(campaignId, parentId, session)
             if (makesCycle(tree, id, parentId)) throw new DomainError(400, "Um lugar não pode ficar dentro dele mesmo.", "PLACE_CYCLE")
             set.parentId = parentId
-            const siblings = nodes.filter((row) => row.parentId === parentId && String(row._id) !== id).map((row) => String(row._id))
-            siblings.splice(changes.index ?? siblings.length, 0, id)
+            const held = nodes.filter((row) => row.parentId === parentId).map((row) => String(row._id))
+            const siblings = held.filter((sibling) => sibling !== id)
+            // Confirmar onde ele já está não o leva para o fim.
+            siblings.splice(changes.index ?? (held.includes(id) ? held.indexOf(id) : siblings.length), 0, id)
             await saveOrder(campaignId, siblings, session)
         }
 

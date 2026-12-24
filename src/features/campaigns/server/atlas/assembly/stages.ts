@@ -1,8 +1,10 @@
 import { foundIn } from "../../../atlas/assembly"
 import { ASSEMBLY_LIMITS as L, pagesAnswerSchema, placesAnswerSchema } from "../../../atlas/assembly-schema"
+import { AtlasNodes } from "../../../models/atlas"
 import { atlasPages, blankPlacement, pageId, placements, type AtlasPageDoc } from "../../../models/atlas-assembly"
+import { sha256 } from "../../materials/job"
 import { CHARS_PER_TOKEN } from "../../structure/costs"
-import { ask, commit, progress, type AssemblyJob } from "./job"
+import { ask, commit, guarded, progress, type AssemblyJob } from "./job"
 import { loadMapPages, loadPlaces, loadPlan, placelessScenes, type PlaceText } from "./context"
 import { mapsInstructions, mapsPrompt, placesInstructions, placesPrompt } from "./prompts"
 
@@ -11,6 +13,19 @@ import { mapsInstructions, mapsPrompt, placesInstructions, placesPrompt } from "
 const bookOf = (places: readonly PlaceText[]) => places.map((place, i) => ({ code: `L${i + 1}`, id: place.id, title: place.title, place }))
 const chunk = <T>(list: readonly T[], size: number) => Array.from({ length: Math.ceil(list.length / size) }, (_, i) => list.slice(i * size, (i + 1) * size))
 
+const digestOf = (places: readonly PlaceText[]) => sha256(JSON.stringify(places.map(({ id, names }) => [id, names])))
+
+/** Páginas que já sabem de que lugar são e só esperavam ele entrar no atlas, sem mapa e só do mestre. */
+async function awaited(campaignId: string, rows: readonly Pick<AtlasPageDoc, "_id" | "state" | "entryId" | "confirmed">[]) {
+    const waiting = rows.filter((row) => row.state === "doubt" && row.entryId)
+    if (!waiting.length) return []
+    const entries = waiting.map((row) => row.entryId!)
+    const nodes = await AtlasNodes.find({ campaignId, entryId: { $in: entries }, mapId: null, "visibility.mode": "master" }).select("entryId").lean()
+    const own = new Set((await placements().find({ campaignId, entryId: { $in: entries }, "by.map": true }, { projection: { entryId: 1 } }).toArray()).map((row) => row.entryId))
+    const ready = new Set(nodes.map((node) => node.entryId))
+    return waiting.filter((row) => ready.has(row.entryId!) && (row.confirmed || !own.has(row.entryId!)))
+}
+
 /** O que ainda falta ler, para o trabalho e para a estimativa. */
 export async function pendingReading(campaignId: string, scenes: readonly { id: string; digest: string }[]) {
     const places = await loadPlaces(campaignId)
@@ -18,9 +33,19 @@ export async function pendingReading(campaignId: string, scenes: readonly { id: 
     const plan = await loadPlan(campaignId)
     const seen = new Map(scenes.map((scene) => [scene.id, scene.digest]))
     const loose = placelessScenes(plan, new Set(places.map((place) => place.id)))
-    const paged = new Set((await atlasPages().find({ campaignId }, { projection: { _id: 1 } }).toArray()).map((row) => row._id))
-    const pages = places.length ? (await loadMapPages(campaignId)).filter((page) => !paged.has(pageId(campaignId, page))) : []
-    return { places, fresh: places.filter((place) => known.get(place.id) !== place.digest), scenes: places.length ? loose.filter((scene) => seen.get(scene.id) !== scene.digest) : [], loose, pages }
+    const rows = await atlasPages().find({ campaignId }, { projection: { state: 1, entryId: 1, confirmed: 1, book: 1, "reading.area": 1 } }).toArray()
+    const sorted = new Map(rows.map((row) => [row._id, row]))
+    const book = digestOf(places)
+    // Uma página sem lugar é vista de novo quando os locais mudam. A dispensada e a que o mestre decidiu, não.
+    const open = (id: string) => {
+        const row = sorted.get(id)
+        return !row || (row.state === "doubt" && !row.entryId && !row.confirmed && row.book !== book)
+    }
+    const pages = places.length ? (await loadMapPages(campaignId)).filter((page) => open(pageId(campaignId, page))) : []
+    const back = await awaited(campaignId, rows)
+    /** Mapas que ainda não têm leitura: só eles custam uma chamada de imagem. */
+    const unread = [...pages.map((page) => pageId(campaignId, page)), ...back.map((row) => row._id)].filter((id) => !sorted.get(id)?.reading)
+    return { book, back: back.map((row) => row._id), unread, known: new Set(sorted.keys()), places, fresh: places.filter((place) => known.get(place.id) !== place.digest), scenes: places.length ? loose.filter((scene) => seen.get(scene.id) !== scene.digest) : [], loose, pages }
 }
 
 /** Tamanho previsto dos pedidos de texto, com as mesmas instruções e textos que iriam para a IA. */
@@ -64,12 +89,12 @@ export async function readPlaces(job: AssemblyJob) {
             const row = before.get(place.id) ?? blankPlacement(campaignId, place.id)
             const own = read.get(place.code)
             const number = own?.number && `${place.title} ${place.text}`.toLowerCase().includes(own.number.toLowerCase()) ? own.number : ""
-            return { id: row._id, set: { digest: place.digest, claims: [...claimsOf(place.code), ...row.claims.filter((claim) => claim.map)], level: own?.level ?? row.level, number, updatedAt: Date.now() }, blank: row }
+            return { id: row._id, set: { digest: place.digest, claims: [...claimsOf(place.code), ...row.claims.filter((claim) => claim.map)], level: own?.level ?? row.level, number, top: own?.top ?? "", updatedAt: Date.now() }, blank: row }
         })
         if (rows.length)
             await placements().bulkWrite(
                 rows.map(({ id, set, blank }) => {
-                    const { _id, digest: _d, claims: _c, level: _l, number: _n, updatedAt: _u, ...rest } = blank
+                    const { _id, digest: _d, claims: _c, level: _l, number: _n, top: _t, updatedAt: _u, ...rest } = blank
                     return { updateOne: { filter: { _id: id }, update: { $set: set, $setOnInsert: rest }, upsert: true } }
                 }),
             )
@@ -87,7 +112,10 @@ export async function readPlaces(job: AssemblyJob) {
 /** De que lugar é cada mapa dos materiais. Um lugar fica com a primeira página dele; as outras esperam o mestre. */
 export async function sortPages(job: AssemblyJob) {
     const { _id: campaignId } = job.doc
-    const { places, pages } = await pendingReading(campaignId, job.doc.scenes)
+    const { places, pages, back, book: digest, known, unread } = await pendingReading(campaignId, job.doc.scenes)
+    const read = (id: string) => known.has(id) && !unread.includes(id)
+    if (back.length)
+        await guarded(job, (session) => atlasPages().bulkWrite(back.map((_id) => ({ updateOne: { filter: { _id, state: "doubt" }, update: { $set: { state: read(_id) ? ("read" as const) : ("queued" as const), attempts: 0, updatedAt: Date.now() } } } })), { session }))
     if (!pages.length) return
     const book = bookOf(places).map((row) => ({ ...row, pages: row.place.pages.length ? `páginas ${[...new Set(row.place.pages.map((ref) => ref.page))].slice(0, 6).join(", ")}` : "" }))
     const codes = new Map(book.map((row) => [row.code, row.id]))
@@ -96,15 +124,18 @@ export async function sortPages(job: AssemblyJob) {
     for (const [i, batch] of batches.entries()) {
         await progress(job, "maps", i, batches.length)
         const answer = await ask(job, "maps", pagesAnswerSchema, { instructions: mapsInstructions(job.settings.structurer.instructions), prompt: mapsPrompt(book, batch) })
-        const read = new Map(answer.pages.map((row) => [row.code, row]))
+        const found = new Map(answer.pages.map((row) => [row.code, row]))
         const docs = batch.map((page): AtlasPageDoc => {
-            const row = read.get(page.code)
+            const row = found.get(page.code)
             const entryId = codes.get(row?.place ?? "") ?? null
             const mine = !!entryId && !!row?.sure && !taken.has(entryId)
             if (mine) taken.add(entryId)
             const name = !entryId && row?.sure ? row.name : ""
-            return { _id: pageId(campaignId, page), campaignId, materialId: page.materialId, version: page.version, page: page.page, title: page.title, label: page.label, state: mine || name ? "queued" : "doubt", entryId: mine ? entryId : null, options: entryId && !mine ? [entryId] : [], name, level: row?.level ?? null, attempts: 0, updatedAt: Date.now() }
+            const _id = pageId(campaignId, page)
+            // A leitura que a página já tem continua valendo.
+            return { _id, campaignId, materialId: page.materialId, version: page.version, page: page.page, title: page.title, label: page.label, state: mine || name ? (read(_id) ? "read" : "queued") : "doubt", entryId: mine ? entryId : null, options: entryId && !mine ? [entryId] : [], name, level: row?.level ?? null, book: digest, attempts: 0, updatedAt: Date.now() }
         })
-        await atlasPages().bulkWrite(docs.map(({ _id, ...doc }) => ({ updateOne: { filter: { _id }, update: { $setOnInsert: doc }, upsert: true } })))
+        // O que o mestre decidiu durante o pedido continua como ele deixou.
+        await guarded(job, (session) => atlasPages().bulkWrite(docs.map(({ _id, ...doc }) => ({ updateOne: known.has(_id) ? { filter: { _id, state: "doubt" as const, entryId: null }, update: { $set: doc } } : { filter: { _id }, update: { $setOnInsert: doc }, upsert: true } })), { session }))
     }
 }

@@ -14,7 +14,8 @@ export interface Claim {
     quote: string
     map?: true
 }
-export type ParentReason = "ambiguous" | "uncertain" | "cycle"
+/** `unplaced`: nada diz onde ele fica, nem que é o nível mais alto. */
+export type ParentReason = "ambiguous" | "uncertain" | "cycle" | "unplaced"
 export interface ParentDecision {
     parent: string | null
     doubt: { reason: ParentReason; options: string[] } | null
@@ -24,9 +25,9 @@ export const foundIn = (text: string, quote: string) => nameKey(quote).length >=
 
 /**
  * Quem contém cada lugar. Só vale uma ligação de contenção com o trecho encontrado no texto de um dos dois. Dois continentes possíveis, uma
- * dúvida ou um círculo deixam o lugar no topo, com as opções para o mestre.
+ * dúvida ou um círculo deixam o lugar no topo, com as opções para o mestre. Sem continente, só quem está em `tops` tem a posição resolvida.
  */
-export function decideParents(claims: ReadonlyMap<string, readonly Claim[]>, textOf: ReadonlyMap<string, string>): Map<string, ParentDecision> {
+export function decideParents(claims: ReadonlyMap<string, readonly Claim[]>, textOf: ReadonlyMap<string, string>, tops: ReadonlySet<string>): Map<string, ParentDecision> {
     const sure = new Map<string, Set<string>>()
     const maybe = new Map<string, Set<string>>()
     /** Visto no mapa de uma região: só vale para quem o texto não situa. */
@@ -61,7 +62,8 @@ export function decideParents(claims: ReadonlyMap<string, readonly Claim[]>, tex
         const nearest = options.filter((option) => !options.some((other) => other !== option && above(other).has(option)))
         if (options.length && nearest.length === 1) decisions.set(id, { parent: nearest[0]!, doubt: null })
         else if (options.length) decisions.set(id, { parent: null, doubt: { reason: nearest.length ? "ambiguous" : "cycle", options: nearest.length ? nearest : options } })
-        else decisions.set(id, { parent: null, doubt: loose.length ? { reason: "uncertain", options: loose } : null })
+        else if (loose.length) decisions.set(id, { parent: null, doubt: { reason: "uncertain", options: loose } })
+        else decisions.set(id, { parent: null, doubt: tops.has(id) ? null : { reason: "unplaced", options: [] } })
     }
     for (const id of textOf.keys()) {
         const ring: string[] = []
@@ -86,7 +88,10 @@ export interface MapLabel {
     text: string
     x: number
     y: number
+    /** O texto foi lido com clareza. */
     sure: boolean
+    /** A IA apontou o lugar no mapa. Sem isso, o ponto é só onde o nome está escrito, e nunca é gravado sozinho. */
+    exact: boolean
 }
 export interface LabelTarget {
     id: string
@@ -98,6 +103,7 @@ export interface LabelTarget {
 }
 export interface LabelMatch {
     label: MapLabel
+    /** De quem é o nome. A posição é outra conta: `label.exact`. */
     certain: boolean
 }
 

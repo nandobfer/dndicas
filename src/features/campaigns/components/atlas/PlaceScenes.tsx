@@ -71,7 +71,7 @@ export function PlaceScenes({ campaign, place, scenes, planned, actions, onMaps 
                             <img src={scene.thumbnailUrl} alt="" loading="lazy" className="h-10 w-14 shrink-0 rounded-md bg-black/40 object-cover" />
                             <span className="min-w-0 flex-1">
                                 <span className="block truncate text-sm text-white">{scene.name}</span>
-                                {scene.from === "plan" && <span className="block text-[11px] text-white/60">Do roteiro</span>}
+                                {scene.from === "plan" && <span className="block text-[11px] text-white/60">Do roteiro{scene.guess && " · sugestão da IA"}</span>}
                             </span>
                             <Button size="sm" variant="outline" aria-label={`Preparar ${scene.name}`} onClick={() => setOpen(scene.id)}>
                                 <Clapperboard aria-hidden /> Preparar

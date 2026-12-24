@@ -18,7 +18,7 @@ const TEXTS = {
 }
 const texts = new Map(Object.entries(TEXTS))
 const claim = (to: string, type: Claim["type"], quote: string): Claim => ({ to, type, quote })
-const decide = (claims: Record<string, Claim[]>) => decideParents(new Map(Object.entries(claims)), texts)
+const decide = (claims: Record<string, Claim[]>, ...tops: string[]) => decideParents(new Map(Object.entries(claims)), texts, new Set(tops))
 
 describe("quem contém cada lugar", () => {
     it("“fica em”, “contém” e “dentro de” aninham; caminho, distância e portal, não", () => {
@@ -30,7 +30,14 @@ describe("quem contém cada lugar", () => {
             portal: [claim("caverna", "portal", "Destino do portal de Wave Echo Cave")],
         })
         expect(Object.fromEntries([...found].map(([id, { parent }]) => [id, parent]))).toEqual({ baia: null, phandalin: "baia", taverna: "phandalin", caverna: null, gemeas: null, portal: null })
-        expect([...found.values()].every(({ doubt }) => !doubt)).toBe(true)
+        // Ligação não é posição: sem quem o contenha, o lugar fica no topo e pede a conferência do mestre.
+        for (const id of ["caverna", "gemeas", "portal"]) expect(found.get(id)!.doubt).toEqual({ reason: "unplaced", options: [] })
+    })
+
+    it("no topo, só quem o texto diz ser o nível mais alto está resolvido; sem vínculo nenhum, é dúvida", () => {
+        const found = decide({ baia: [], caverna: [] }, "baia")
+        expect(found.get("baia")).toEqual({ parent: null, doubt: null })
+        expect(found.get("caverna")).toEqual({ parent: null, doubt: { reason: "unplaced", options: [] } })
     })
 
     it("um trecho que não está no texto vira dúvida, e um código inventado não vale nada", () => {
@@ -66,7 +73,7 @@ describe("quem contém cada lugar", () => {
 })
 
 describe("nomes e números do mapa", () => {
-    const label = (text: string, sure = true): MapLabel => ({ text, x: 0.5, y: 0.5, sure })
+    const label = (text: string, sure = true): MapLabel => ({ text, x: 0.5, y: 0.5, sure, exact: true })
     const target = (id: string, name: string, over: Partial<LabelTarget> = {}): LabelTarget => ({ id, names: [name], number: "", inside: false, ...over })
     const certain = (labels: MapLabel[], targets: LabelTarget[]) => Object.fromEntries([...matchLabels(labels, targets)].map(([id, match]) => [id, match.certain]))
 
@@ -94,15 +101,21 @@ describe("nomes e números do mapa", () => {
 describe("respostas da IA", () => {
     it("um item fora do formato é descartado sem perder os outros; sem a lista, é inválida", () => {
         const read = placesAnswerSchema.parse({ places: [{ code: "L1", level: "galaxia", links: [{ to: "L2", type: "talvez", quote: "x" }, 7] }, "lixo"] })
-        expect(read).toEqual({ places: [{ code: "L1", level: null, number: "", links: [{ to: "L2", type: "unsure", quote: "x" }] }], scenes: [] })
+        expect(read).toEqual({ places: [{ code: "L1", level: null, number: "", top: "", links: [{ to: "L2", type: "unsure", quote: "x" }] }], scenes: [] })
         expect(placesAnswerSchema.safeParse({}).success).toBe(false)
         expect(pagesAnswerSchema.parse({ pages: [{ code: "P1" }] }).pages[0]).toMatchObject({ place: null, name: "", sure: false })
     })
 
-    it("a leitura vira frações da página, e um rótulo sem posição nunca é certo", () => {
-        const read = parseReading('```json\n{"map":[900,100,100,900],"labels":[{"text":"A","area":[200,200,400,400],"point":null,"sure":true},{"text":"B","area":null,"point":null,"sure":true},{"text":"C","area":[1,2],"point":[5000,1],"sure":true}]}\n```')
+    it("a leitura vira frações da página, e só o ponto que a IA apontou dentro dela é uma posição", () => {
+        const read = parseReading('```json\n{"map":[900,100,100,900],"labels":[{"text":"A","area":[200,200,400,400],"point":null,"sure":true},{"text":"B","area":null,"point":null,"sure":true},{"text":"C","area":[1,2],"point":[5000,1],"sure":true},{"text":"D","area":[10,10,30,30],"point":[-20,500],"sure":true},{"text":"E","area":null,"point":[0,1000],"sure":true}]}\n```')
         expect(read.area).toEqual({ x: 0.1, y: 0.1, w: 0.8, h: 0.8 })
-        expect(read.labels).toEqual([{ text: "A", x: 0.3, y: 0.3, sure: true }, { text: "B", x: -1, y: -1, sure: false }, { text: "C", x: -1, y: -1, sure: false }])
+        expect(read.labels).toEqual([
+            { text: "A", x: 0.3, y: 0.3, sure: true, exact: false },
+            { text: "B", x: -1, y: -1, sure: true, exact: false },
+            { text: "C", x: -1, y: -1, sure: true, exact: false },
+            { text: "D", x: 0.02, y: 0.02, sure: true, exact: false },
+            { text: "E", x: 0, y: 1, sure: true, exact: true },
+        ])
         expect(() => parseReading("não sei")).toThrow()
     })
 })
