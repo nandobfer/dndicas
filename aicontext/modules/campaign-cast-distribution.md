@@ -74,7 +74,7 @@ mestre, e as reservas do [encontro](campaign-encounters.md) (emboscada, reforço
 
 Um `logger.info` por lote, com `operation` `elenco/distribuir` (uma passada da fila, com quem ainda não tem mapa) ou `elenco/posicionar` (um pedido à IA, com todas as
 cenas dele). `queue.ts` grava as cenas do pedido **de uma vez**, com o mesmo `lot`; cada resultado entra em `lots` junto com o estado da análise, e o resumo sai quando a
-última cena termina, em qualquer passada. Se o servidor cair entre encerrar o pedido e registrá-lo, a retomada emite o que faltou, mesmo com a sessão já parada. Campos: elegíveis, resolvidos, pendentes por motivo, ajustes manuais, tempo, falha,
+última cena termina, em qualquer passada. Se o servidor cair entre encerrar o pedido e registrá-lo, a retomada emite o que faltou, mesmo com a sessão já parada. Ela acorda a fila antes: falha ao procurar resumos nunca a impede. Campos: elegíveis, resolvidos, pendentes por motivo, ajustes manuais, tempo, falha,
 reuso, custo e pedidos sem custo conhecido, ambiente e versão. **Nunca** leva ids, nomes, textos, mapas, posições ou pedidos à IA.
 Limite: não há coletor de métricas de negócio; a leitura é pelos logs, e `version` só separa publicações se `APP_VERSION` subir.
 

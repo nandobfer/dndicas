@@ -1,4 +1,5 @@
 import { randomUUID } from "node:crypto"
+import mongoose from "mongoose"
 import { beforeEach, describe, expect, it, vi } from "vitest"
 import AuditLog from "@/core/database/audit-log"
 import { emptyGraph } from "@/features/campaigns/barriers/schema"
@@ -827,6 +828,29 @@ describe("com IA", () => {
         expect(lots()).toEqual([])
         expect((await distributions().findOne({ _id: ONE }))!.lots).toHaveLength(1)
         info.mockRestore()
+    })
+
+    it("a falha ao procurar resumos pendentes não impede a retomada da fila", async () => {
+        await ready()
+        placing({ Mira: { presence: "here", cell: [3, 4] } })
+        await ask([sceneId])
+        await distributions().updateOne({ _id: ONE }, { $set: { next: 0, claim: "antigo", until: 1 } })
+        const { prototype } = mongoose.mongo.Collection
+        const find = prototype.find
+        let failed = 0
+        const spy = vi.spyOn(prototype, "find").mockImplementation(function (this: unknown, ...args: unknown[]) {
+            const cursor = (find as (...args: unknown[]) => { toArray: () => Promise<unknown> }).apply(this, args)
+            if (args[0] && "lots.0" in (args[0] as object)) cursor.toArray = async () => { failed++; throw new Error("banco fora do ar") }
+            return cursor
+        } as never)
+        try {
+            expect(await recoverDistributions()).toBe(1)
+            expect(failed).toBe(1)
+            await vi.waitFor(async () => expect((await distributions().findOne({ _id: ONE }))!.busy).toBe(false))
+        } finally {
+            spy.mockRestore()
+        }
+        expect((await load()).scenes[0]!.analysis!.state).toBe("done")
     })
 
     it("falha ou resposta inútil mantém a distribuição sem IA e não paga de novo sozinha", async () => {
