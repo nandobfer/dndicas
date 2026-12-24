@@ -1,7 +1,15 @@
 #!/usr/bin/env bash
-# Executado no diretório do Compose adotado no servidor, via SSH.
+# Executado pelo runner no diretório do Compose do servidor, com o overlay do mesmo checkout da imagem.
 set -euo pipefail
 [[ ${1:-} =~ ^sha256:[0-9a-f]{64}$ ]] || { echo 'Digest inválido.' >&2; exit 1; }
+base="$PWD/docker-compose.yaml"
+overlay=${2:-}
+[[ -f $base && -r $base && $overlay == /* && -f $overlay && -r $overlay ]] || {
+    echo 'Compose do servidor ou overlay de produção indisponível.' >&2
+    exit 1
+}
+# O primeiro arquivo mantém a resolução do .env e dos caminhos relativos no servidor.
+export COMPOSE_FILE="$base:$overlay"
 image="nandoburgos/dndicas@$1"
 command -v curl >/dev/null
 docker compose config --quiet

@@ -1,16 +1,21 @@
 import { spawnSync } from 'node:child_process';
-import { readFileSync } from 'node:fs';
+import { copyFileSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join, resolve } from 'node:path';
 import { describe, expect, it } from 'vitest';
 
 const digest = `sha256:${'a'.repeat(64)}`;
 const script = readFileSync('scripts/deploy-production.sh', 'utf8');
+const overlay = resolve('deploy/docker-compose.production.yaml');
 
-function deploy(env: Record<string, string> = {}, ref = digest) {
+function deploy(env: Record<string, string> = {}, ref = digest, cwd = process.cwd(), override = overlay) {
     // Funções locais substituem Docker, HTTP e espera. Sem rede ou acesso ao daemon.
     const mocks = `
         docker() {
             echo "docker $*" >&2
+            if [[ $1 == compose ]]; then echo "$2: $COMPOSE_FILE" >&2; fi
             case "$1 $2" in
+                'compose config') return "$CONFIG" ;;
                 'image inspect') echo expected ;;
                 'compose ps') echo container ;;
                 'inspect --format') echo "$ACTIVE" ;;
@@ -23,13 +28,49 @@ function deploy(env: Record<string, string> = {}, ref = digest) {
         }
         sleep() { :; }
     `;
-    return spawnSync('/bin/bash', ['-c', mocks + script, 'deploy', ref], {
-        env: { NODE_ENV: 'test', PATH: '/nonexistent', ACTIVE: 'expected', PULL: '0', READY: '2', ...env },
+    return spawnSync('/bin/bash', ['-c', mocks + script, 'deploy', ref, override], {
+        cwd,
+        env: { NODE_ENV: 'test', PATH: '/nonexistent', ACTIVE: 'expected', PULL: '0', READY: '2', CONFIG: '0', ...env },
         encoding: 'utf8', timeout: 20_000,
     });
 }
 
 describe('publicação do Dndicas', () => {
+    it('usa a base do servidor e o overlay do checkout em todos os comandos Compose', () => {
+        const host = mkdtempSync(join(tmpdir(), 'dndicas deploy-'));
+        try {
+            const base = join(host, 'docker-compose.yaml');
+            const missing = deploy({}, digest, host);
+            expect(missing.status).toBe(1);
+            expect(missing.stderr).not.toContain('docker ');
+            copyFileSync('docker-compose.yaml', base);
+            const result = deploy({ COMPOSE_FILE: 'antigo.yaml' }, digest, host);
+            expect(result.status, result.stderr).toBe(0);
+            for (const command of ['config', 'up', 'ps']) {
+                expect(result.stderr).toContain(`${command}: ${base}:${overlay}`);
+            }
+        } finally {
+            rmSync(host, { recursive: true, force: true });
+        }
+    });
+
+    it('recusa overlay ausente ou configuração inválida antes do pull', () => {
+        for (const result of [deploy({}, digest, process.cwd(), overlay + '.ausente'), deploy({ CONFIG: '1' })]) {
+            expect(result.status).toBe(1);
+            expect(result.stderr).not.toContain('docker pull');
+        }
+    });
+
+    it('mantém o overlay restrito à produção com origem em runtime e sem publicar a porta privada', () => {
+        const production = readFileSync(overlay, 'utf8');
+        expect(production).toContain('NEXT_PUBLIC_APP_URL: ${NEXT_PUBLIC_APP_URL:-https://dndicas.com.br}');
+        expect(production).toContain('COMPOSE_PROJECT_NAME: ${COMPOSE_PROJECT_NAME:?');
+        expect(production).toContain('- prometheus-network');
+        expect(production).toMatch(/prometheus-network:\s+external: true/);
+        expect(production).not.toContain('ports:');
+        expect(readFileSync('docker-compose.yaml', 'utf8')).not.toContain('prometheus-network');
+    });
+
     it('usa o digest do build, recria uma vez e aguarda HTTP 200', () => {
         const result = deploy();
         expect(result.status, result.stderr).toBe(0);
@@ -78,7 +119,9 @@ describe('publicação do Dndicas', () => {
         expect(release).toContain('needs: [vitest, typecheck, build]');
         expect(release).toContain('runs-on: [self-hosted, deploy-srv]');
         expect(release).toContain('needs.build.outputs.digest');
-        expect(release).toContain('scripts/deploy-production.sh');
+        expect(release).toContain('DEPLOY_PATH: /home/dndicas');
+        expect(release).toContain('cd "$DEPLOY_PATH"');
+        expect(release).toContain('bash "$GITHUB_WORKSPACE/scripts/deploy-production.sh" "$DIGEST" "$GITHUB_WORKSPACE/deploy/docker-compose.production.yaml"');
         expect(workflow).not.toMatch(/SSH_PRIVATE_KEY|DEPLOY_HOST|ssh-agent/);
         // Credenciais do Docker Hub ficam fora do servidor: a promoção roda num runner do GitHub.
         expect(release).not.toContain('DOCKERHUB_TOKEN');

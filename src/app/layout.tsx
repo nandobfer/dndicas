@@ -1,4 +1,5 @@
-import Script from "next/script";
+import { Suspense } from "react"
+import { Analytics } from "@/lib/observability/Analytics"
 import type { Metadata, Viewport } from "next";
 import { ServiceWorkerRegistrar } from '@/features/pwa/components/ServiceWorkerRegistrar'
 import { BACKGROUND, NAME } from '@/features/pwa/constants'
@@ -43,10 +44,8 @@ export default async function RootLayout({
     const [pusherConfig, analytics] = await Promise.all([getPusherPublicConfig(), getAnalyticsConfig()])
     return (
         <html lang="pt-BR" className="dark">
-            <head>
-                {analytics && <Script id="umami-analytics" src={analytics.scriptUrl} data-website-id={analytics.websiteId} strategy="afterInteractive" />}
-            </head>
             <body className={cn("min-h-screen bg-background font-sans antialiased")}>
+                {analytics && <Suspense fallback={null}><Analytics {...analytics} /></Suspense>}
                 <PusherConfigBridge config={pusherConfig} />
                 <ChunkLoadRecovery />
                 <ServiceWorkerRegistrar />

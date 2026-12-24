@@ -34,10 +34,41 @@ token em `/home/burgos/github-runner/runner.env`, 600). Runner fora do ar = o jo
 ele voltar (Levantar/Redeploy no Opex). O job `Promote latest` roda depois num runner do GitHub,
 para as credenciais do Docker Hub não irem ao servidor.
 
-`scripts/deploy-production.sh` usa o Compose e `.env` já instalados em `DEPLOY_PATH` (padrão
-`/home/dndicas`); alterações nesses arquivos precisam ser aplicadas à parte. O script baixa por
+O job entra em `DEPLOY_PATH` (`/home/dndicas`) e chama `scripts/deploy-production.sh` do checkout com
+o digest e o caminho absoluto de `$GITHUB_WORKSPACE/deploy/docker-compose.production.yaml`. O script
+confere a leitura dos dois arquivos e define `COMPOSE_FILE` para `config`, `up` e `ps`: primeiro
+`$DEPLOY_PATH/docker-compose.yaml` (base, `.env` e caminhos relativos do servidor), depois o overlay
+da revisão publicada. Falha de leitura ou de configuração interrompe o deploy antes do pull. O script baixa por
 digest, aponta o alias local `nandoburgos/dndicas:latest` usado pelo Compose para a imagem baixada,
 recria `dndicas` sem build nem outro pull e confere o ID da imagem do container. Exige HTTP 200
 em `http://127.0.0.1:4005/` (30 tentativas, até 5 s por requisição, intervalo de 3 s).
 Só então o job `Promote latest` promove o mesmo digest a `latest` no Docker Hub. Se o healthcheck falhar,
 o job falha sem rollback automático: confira o container e seus logs antes de intervir.
+
+## Prometheus em produção
+
+O deploy da `main` aplica o overlay automaticamente, sem copiar arquivos para o host. O serviço
+`dndicas` mantém as redes da base e entra também na rede externa `prometheus-network`. A única porta
+publicada continua sendo a da aplicação. O alvo interno é `http://dndicas:9464/metrics`. As prévias
+continuam usando apenas a base. Uma recriação manual por fora do workflow precisa indicar os dois
+arquivos na mesma ordem para manter essa rede.
+
+O estágio final do Dockerfile não herda `NEXT_PUBLIC_APP_URL` do build. O overlay repassa ao processo
+`COMPOSE_PROJECT_NAME` e `NEXT_PUBLIC_APP_URL` (valor do ambiente ou `.env`; se vazio ou ausente, usa
+`https://dndicas.com.br`). A verificação lê o ambiente do processo em runtime. Uma origem explícita
+divergente desliga a telemetria.
+
+`instrumentation.ts` inicia o servidor no processo Node apenas com a identidade de produção confirmada
+(`NODE_ENV=production`, projeto Compose `dndicas`, `NEXT_PUBLIC_APP_URL` com origem `https://dndicas.com.br`,
+sem as variáveis de prévia preenchidas), a mesma verificação usada pelo [Umami](integrations.md#umami).
+O HTTP de métricas é independente do Next e aceita `GET /metrics` apenas do socket `192.168.176.10`
+(também IPv4 mapeado em IPv6). Cabeçalhos de proxy não concedem acesso. Se o IP do Prometheus mudar,
+atualize a verificação em `src/lib/observability/prometheus.ts`. Não há recurso de usuário ou permissão Perfix nova.
+
+`http.server.request.start` do Node observa as requisições HTTP do processo, exceto a porta de métricas.
+`dndicas_http_requests_total` classifica o resultado no fechamento (`success` inclui redirecionamentos,
+`client_error`, `server_error`, `aborted`). `dndicas_http_request_duration_seconds` é um histograma por
+operação e `dndicas_http_requests_in_flight` conta as abertas. Operações são grupos fixos (ex.: criação
+e ingresso em campanhas, publicação de cena, leituras e escritas na mesa, histórico de rolagens, busca).
+Não há URLs, IDs ou detalhes de erro nas séries. Mensagens WebSocket não entram nas contagens HTTP.
+Uptime, CPU acumulada, RSS e heap vêm do próprio processo a cada coleta. As séries reiniciam com o processo.
