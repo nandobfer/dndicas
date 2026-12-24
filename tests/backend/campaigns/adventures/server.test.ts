@@ -555,15 +555,15 @@ describe("interrupção e retomada", () => {
         })
     })
 
-    describe("quem perdeu a posse volta entre apagar as páginas e as marcas, depois de outro concluir", () => {
-        /** Suspende a primeira exclusão de marcas. O servidor desfaz sozinho a transação que ficou parada. */
-        const suspend = () => {
-            const rows = mongoose.connection.collection("campaign_material_marks")
-            const real = rows.deleteMany.bind(rows)
+    describe("quem perdeu a posse volta no meio de uma exclusão, depois de outro concluir", () => {
+        /** Suspende a primeira exclusão nesta coleção. O servidor desfaz sozinho a transação que ficou parada. */
+        const suspend = (name: string, method: "deleteMany" | "deleteOne" = "deleteMany") => {
+            const rows = mongoose.connection.collection(name)
+            const real = rows[method].bind(rows)
             let wake = () => {}
             const gate = new Promise<void>((done) => (wake = done))
             const stopped = new Promise<void>((reached) => {
-                vi.spyOn(rows, "deleteMany").mockImplementationOnce(async (filter, options) => {
+                vi.spyOn(rows, method).mockImplementationOnce(async (filter, options) => {
                     if (options?.session) await mongoose.connection.db!.admin().command({ killSessions: [options.session.id] })
                     reached()
                     await gate
@@ -583,12 +583,26 @@ describe("interrupção e retomada", () => {
             expect(await versions().countDocuments({ campaignId: world.other })).toBe(1)
         }
 
-        it("ao separar de novo", async () => {
+        /** A cópia falhou, a limpeza parou no meio, o mestre tentou de novo e outra passada concluiu. */
+        const retried = async (id: string) => {
+            await copies().updateOne({ _id: id }, { $set: { until: 0 } })
+            await read(api(`copies/${id}/retry`, "POST"))
+            const job = { copy: await take(id, "nova"), signal: new AbortController().signal }
+            for (const stage of [readStage, filesStage, heavyStage, finishStage]) await stage(job)
+            expect(await status(id)).toMatchObject({ state: "ready" })
+        }
+        const fail = async (id: string) => {
+            CRASHES.finish(id)
+            await settle()
+            await copies().updateOne({ _id: id }, { $set: { state: "failed", failure: "changed", dirty: true, until: 0 } })
+        }
+
+        it("ao separar de novo, as páginas e as marcas ficam", async () => {
             const { id } = await book()
             CRASHES.finish(id)
             await settle()
             await copies().updateOne({ _id: id }, { $set: { stage: "read" } })
-            const { stopped, wake } = suspend()
+            const { stopped, wake } = suspend("campaign_material_marks")
             const late = expect(readStage({ copy: await take(id, "antiga"), signal: new AbortController().signal })).rejects.toBeInstanceOf(LostLease)
             await stopped
             await copies().updateOne({ _id: id }, { $set: { until: 0 } })
@@ -600,24 +614,34 @@ describe("interrupção e retomada", () => {
             await whole()
         })
 
-        it("ao limpar uma cópia que falhou e que o mestre retomou", async () => {
+        it("ao limpar uma cópia que falhou e que o mestre retomou, as páginas e as marcas ficam", async () => {
             const { id } = await book()
-            CRASHES.finish(id)
-            await settle()
-            await copies().updateOne({ _id: id }, { $set: { state: "failed", failure: "changed", dirty: true, until: 0 } })
-            const { stopped, wake } = suspend()
+            await fail(id)
+            const { stopped, wake } = suspend("campaign_material_marks")
             const late = settle()
             await stopped
-            await copies().updateOne({ _id: id }, { $set: { until: 0 } })
-            await read(api(`copies/${id}/retry`, "POST"))
-            const copy = await take(id, "nova")
-            const job = { copy, signal: new AbortController().signal }
-            for (const stage of [readStage, filesStage, heavyStage, finishStage]) await stage(job)
-            expect(await status(id)).toMatchObject({ state: "ready" })
+            await retried(id)
             await whole()
             wake()
             await late
             await whole()
+        })
+
+        it("ao limpar uma campanha nova que o mestre retomou e já editou, o plano e as marcas de origem ficam", async () => {
+            const { id, target } = await ask(request(campaign("Mesa nova")))
+            await fail(id)
+            const { stopped, wake } = suspend("campaign_plans", "deleteOne")
+            const late = settle()
+            await stopped
+            await retried(id)
+            await CampaignPlans.updateOne({ campaignId: target.id, "nodes.title": "Salão" }, { $set: { "nodes.$.title": "Salão reformado" }, $inc: { revision: 1 } })
+            const before = await kept(target.id)
+            expect(before.origins).not.toHaveLength(0)
+            wake()
+            await late
+            expect((await planOf(target.id)).nodes.map((node) => node.title)).toContain("Salão reformado")
+            expect(await kept(target.id)).toEqual(before)
+            expect(await status(id)).toMatchObject({ state: "ready" })
         })
     })
 

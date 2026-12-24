@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto"
-import mongoose from "mongoose"
+import mongoose, { type ClientSession } from "mongoose"
 import { logger } from "@/lib/logger"
 import { COPY_LIMITS as L, FINAL_COPY_FAILURES } from "../../adventures/constants"
 import { copies, copyOrigins, copyPieces, type CopyDoc } from "../../models/adventures"
@@ -96,6 +96,10 @@ async function announce(copy: CopyDoc) {
 async function clean(copy: CopyDoc) {
     const { _id: copyId, targetId, request } = copy
     const mine = { _id: copyId, claim: copy.claim! }
+    /** Grava a posse na transação que apaga: quem volta depois de outro retomar a cópia não tira nada do que ele concluiu. */
+    const hold = async (session: ClientSession) => {
+        if (!(await copies().updateOne(mine, { $set: { until: Date.now() + L.leaseMs } }, { session })).matchedCount) throw new LostLease()
+    }
     try {
         await leased(
             () => copies().updateOne(mine, { $set: { until: Date.now() + L.leaseMs } }),
@@ -122,13 +126,13 @@ async function clean(copy: CopyDoc) {
                         if (batch.length >= L.batch) await flush()
                     }
                     await flush()
-                    await dropReading(targetId, versions, async (session) => {
-                        if (!(await copies().updateOne(mine, { $set: { until: Date.now() + L.leaseMs } }, { session })).matchedCount) throw new LostLease()
-                    })
-                    if (request.target.kind !== "existing") {
-                        await CampaignPlans.deleteOne({ campaignId: targetId })
-                        await copyOrigins().deleteMany({ campaignId: targetId, copyId })
-                    }
+                    await dropReading(targetId, versions, hold)
+                    if (request.target.kind !== "existing")
+                        await mongoose.connection.transaction(async (session) => {
+                            await hold(session)
+                            await CampaignPlans.deleteOne({ campaignId: targetId }, { session })
+                            await copyOrigins().deleteMany({ campaignId: targetId, copyId }, { session })
+                        })
                 }
                 if (signal.aborted) return
                 // O armazenamento falhou em apagar algo: a lista fica para a próxima passada.
