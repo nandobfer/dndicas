@@ -31,9 +31,10 @@ export const SESSION_SIZES = ["short", "medium", "long"] as const
 export type SessionSize = (typeof SESSION_SIZES)[number]
 export const SESSION_SIZE_LABELS: Record<SessionSize, string> = { short: "Curta", medium: "Média", long: "Longa" }
 
-export const PLAN_VERSION_KINDS = ["original", "manual", "auto", "restore"] as const
+/** `play`: o plano como estava quando uma partida o usou (DND-133). Como o original e as com nome, nunca sai sozinha. */
+export const PLAN_VERSION_KINDS = ["original", "manual", "auto", "restore", "play"] as const
 export type PlanVersionKind = (typeof PLAN_VERSION_KINDS)[number]
-export const PLAN_VERSION_LABELS: Record<PlanVersionKind, string> = { original: "Plano original", manual: "Versão salva", auto: "Cópia automática", restore: "Antes de restaurar" }
+export const PLAN_VERSION_LABELS: Record<PlanVersionKind, string> = { original: "Plano original", manual: "Versão salva", auto: "Cópia automática", restore: "Antes de restaurar", play: "Usado em jogo" }
 
 export const PLAN_LIMITS = {
     nodes: 600,
