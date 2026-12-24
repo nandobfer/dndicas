@@ -8,6 +8,7 @@ import type { Campaign } from "../../types"
 import { DEFAULT_ENVIRONMENT } from "../../battlemaps/environment"
 import { BLANK_SETUP, type Brief, type Draft, type Setup } from "../../battlemaps/schema"
 import { battlemapFlow, RUNNING_LABELS, STEP_LABELS, type Action, type StepId } from "../../battlemaps/flow"
+import { stageMinutes } from "../../battlemaps/stages"
 import { useCampaignBattlemaps } from "../../hooks/useCampaignBattlemaps"
 import { usePlaceDescription, type PlaceDescriptionState } from "../../hooks/usePlaceDescription"
 import { PreparationCloseGuard, PreparationWindow } from "../table/PreparationWindow"
@@ -193,7 +194,7 @@ function BattlemapWorkspace({ campaign, source, request, draft: opened, place, o
                                             <Loader2 className="h-5 w-5 shrink-0 animate-spin text-primary" aria-hidden />
                                             <div>
                                                 <p className="font-medium">{RUNNING_LABELS[flow.running]}</p>
-                                                <p className="text-xs text-muted-foreground">Você pode fechar a janela e retomar depois; o rascunho fica preservado.</p>
+                                                <p className="text-xs text-muted-foreground">Pode levar até {stageMinutes(flow.running)} minutos. Você pode fechar a janela e retomar depois; o rascunho fica preservado.</p>
                                             </div>
                                         </section>
                                     )}

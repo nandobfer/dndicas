@@ -29,8 +29,8 @@ export function useSessionAnalysis(c: Campaign, rid: string) {
         refetchInterval: (q) => {
             if (!q.state.data) return false
             if (["queued", "running"].includes(q.state.data.status)) return 5000
-            // As ilustrações seguem depois da análise; quem espera cota só muda pelo aviso.
-            return q.state.data.stages?.some((s) => s.state === "pending" && s.code !== "quota") ? 5000 : false
+            // As ilustrações seguem depois da análise.
+            return q.state.data.stages?.some((s) => s.state === "pending") ? 5000 : false
         },
         queryFn: async ({ signal }) => unwrapApi((await api.get<ApiResponse<SessionAnalysis>>(root(c, rid), { signal })).data),
     })

@@ -17,10 +17,10 @@ const drawn = (environment?: Environment) =>
     environment === "mixed" ? "o terreno, os caminhos, os obstáculos e a construção acessível" : isOpen(environment) ? "o terreno, os caminhos e os obstáculos, sem salas nem portas," : "salas, paredes e portas"
 
 export const confirmations = {
-    /** Descrição do lugar da cena (DND-154). `manual`: há um texto do mestre que a IA vai substituir. */
-    describe: (manual: boolean): Confirmation => ({
+    /** Descrição do lugar da cena (DND-154). `manual`: há um texto do mestre que a IA vai substituir. `sized`: colunas e linhas ajustadas por ele, que ficam. */
+    describe: (manual: boolean, sized = false): Confirmation => ({
         title: "Gerar a descrição do lugar?",
-        description: `A IA lê a cena e descreve só o lugar em que ela acontece. ${CHARGE}${manual ? " O texto que você escreveu será substituído." : ""}`,
+        description: `A IA lê a cena, descreve só o lugar em que ela acontece e sugere o tamanho do mapa. ${CHARGE}${manual ? " O texto que você escreveu será substituído." : ""}${sized ? " As colunas e linhas que você ajustou ficam como estão." : ""}`,
         confirmLabel: "Gerar descrição",
         variant: manual ? "destructive" : "default",
     }),

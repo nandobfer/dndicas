@@ -2,6 +2,7 @@ import { z } from "zod"
 import { campaignRatios } from "@/lib/ai/providers"
 import { framing } from "../tokens/schema"
 import type { Exposure } from "../scene-prep/constants"
+import type { ImageCause } from "./failures"
 export const id = z.string().regex(/^[a-f0-9]{24}$/)
 export const title = z.string().trim().min(1).max(120)
 export const selection = z.strictObject({ assetId: id, framing })
@@ -44,5 +45,5 @@ export type Material = {
     exposure?: Exposure
     createdAt: string
 }
-export type Job = { id: string; status: string; assetId?: string; counts: boolean; createdAt: string }
-export type Availability = { available: boolean; references: boolean; ratios: ImageRequest["ratio"][]; remaining: number; next?: number; /** Só para o mestre. */ model?: string }
+export type Job = { id: string; status: string; assetId?: string; counts: boolean; /** Só na falha. */ cause?: ImageCause; createdAt: string }
+export type Availability = { available: boolean; references: boolean; ratios: ImageRequest["ratio"][]; /** Só para o mestre. */ model?: string }

@@ -1,15 +1,18 @@
 import type { ClientSession } from "mongoose"
 import { DomainError } from "@/lib/api/route"
+import { AiProviderError } from "@/lib/ai/errors"
 import { logger } from "@/lib/logger"
 import { campaignImageRatios, imageModelSupportsReferences } from "@/lib/ai/providers"
 import { withTimeout } from "@/features/ai/server/image-runtime"
 import { noLettering } from "@/features/ai/image-prompts"
 import { Jobs, Assets } from "../../models/media"
 import { Characters, Npcs } from "../../models/preparation"
+import { providerLimited } from "../../battlemaps/provider-limit"
 import { requestImage, requestScene, storedImageRequest, type Availability, type ImageRequest, type Job, type SceneRequest } from "../../media/schema"
 import { missing } from "../access"
 import { asset, actor, mutate, denied, conflict, checkGeneratorAccess, type Actor } from "./access"
 import { reference, store } from "./files"
+import type { ImageCause } from "../../media/failures"
 import { notice } from "./realtime"
 const unavailable = () => new DomainError(409, "Gerador indisponível. Envie uma imagem ou escolha na biblioteca.")
 export async function settings() {
@@ -21,38 +24,14 @@ export async function settings() {
         model: s.model,
         ratios: campaignImageRatios(s.provider, s.model),
         references: imageModelSupportsReferences(s.provider, s.model),
-        campaign: s.campaignLimit ?? 10,
-        user: s.campaignUserLimit ?? 10,
     }
-}
-const day = 86400000
-// Cota da mídia da campanha. Battlemaps não entram nela nem são bloqueados por ela (DND-115).
-export async function quota(a: Actor, limits: { campaign: number; user: number }, session: ClientSession | null = null) {
-    const all = await Jobs.find({
-        campaignId: a.campaignId,
-        battlemap: { $exists: false },
-        analysis: { $ne: true },
-        counts: true,
-        createdAt: { $gt: new Date(Date.now() - day) },
-    })
-        .select("createdBy createdAt")
-        .sort({ createdAt: 1 })
-        .session(session)
-        .lean()
-    const mine = all.filter((j) => j.createdBy === a.userId)
-    const remaining = Math.max(0, Math.min(limits.campaign - all.length, limits.user - mine.length))
-    const next = Math.max(
-        all[all.length - limits.campaign]?.createdAt.getTime() || 0,
-        mine[mine.length - limits.user]?.createdAt.getTime() || 0,
-    )
-    return { remaining, next: next && limits.campaign && limits.user ? next + day : undefined }
 }
 export async function availability(a: Actor): Promise<Availability> {
     try {
         const s = await settings()
-        return { available: true, ratios: s.ratios, references: s.references, ...(await quota(a, s)), ...(a.owner ? { model: s.model } : {}) }
+        return { available: true, ratios: s.ratios, references: s.references, ...(a.owner ? { model: s.model } : {}) }
     } catch {
-        return { available: false, ratios: [], references: false, remaining: 0 }
+        return { available: false, ratios: [], references: false }
     }
 }
 async function material(a: Actor, id: string, s: ClientSession | null) {
@@ -107,6 +86,7 @@ const dto = (j: Row): Job => ({
     counts: j.counts,
     status: j.status,
     assetId: j.assetId ?? undefined,
+    ...(j.cause ? { cause: j.cause } : {}),
 })
 export const reserve = async (a: Actor, operation: string, data: unknown) => dto(await reserveJob(a, operation, requestImage.parse(data)))
 export const reserveScene = (a: Actor, operation: string, data: SceneRequest) => reserveJob(a, operation, requestScene.parse(data))
@@ -125,7 +105,6 @@ async function reserveJob(a: Actor, operation: string, input: ImageRequest | Sce
                 if (input.references.length && !config.references)
                     throw new DomainError(409, "O modelo mudou. Remova as referências e confirme novamente.")
                 await resolve(a, input, session)
-                if (!(await quota(a, config, session)).remaining) throw new DomainError(429, "Cota esgotada. Aguarde a próxima liberação.")
                 return new Jobs({ ...filter, request, memberId: a.memberId, status: "queued" }).save({ session })
             })
         })())
@@ -135,55 +114,71 @@ async function reserveJob(a: Actor, operation: string, input: ImageRequest | Sce
 }
 /** Devolve à fila um job que falhou antes de chegar ao provedor. Depois do envio, nunca: pode ter sido cobrado. */
 export async function requeueUnsent(a: Actor, id: string) {
-    const config = await settings()
-    const job = await mutate(a, async (session) => {
-        if (!(await quota(a, config, session)).remaining) throw new DomainError(429, "Cota esgotada. Aguarde a próxima liberação.")
-        return Jobs.findOneAndUpdate(
+    await settings()
+    const job = await mutate(a, (session) =>
+        Jobs.findOneAndUpdate(
             { _id: id, campaignId: a.campaignId, status: "failed", dispatched: { $ne: true } },
-            { $set: { status: "queued", counts: true }, $unset: { startedAt: 1, completedAt: 1 } },
+            { $set: { status: "queued", counts: true }, $unset: { startedAt: 1, completedAt: 1, cause: 1 } },
             { session, returnDocument: "after" },
-        )
-    })
+        ),
+    )
     if (job) schedule(job)
 }
 const waiting = new Map<string, Row>()
-let running = 0
+/** A planta pode levar 10 minutos: com vagas próprias, ela não segura as imagens das outras campanhas (DND-156). */
+const lanes = { plan: 0, image: 0 }
+const LANE = 2
+const laneOf = (j: Row): keyof typeof lanes => (j.battlemap && j.request === "plan" ? "plan" : "image")
 export function schedule(j: Row) {
     if (j.status !== "queued") return
     waiting.set(String(j._id), j)
     drain()
 }
 function drain() {
-    while (running < 2 && waiting.size) {
-        const job = waiting.values().next().value!
-        waiting.delete(String(job._id))
-        running++
+    for (const [id, job] of waiting) {
+        const lane = laneOf(job)
+        if (lanes[lane] >= LANE) continue
+        waiting.delete(id)
+        lanes[lane]++
         void run(job)
             .catch(() => logger.warn("Falha ao processar geração da campanha"))
             .finally(() => {
-                running--
+                lanes[lane]--
                 drain()
             })
     }
+}
+/** Onde a geração estava: antes do gerador ou ao guardar, conferindo o gerador, ou à espera do provedor. */
+type Phase = "local" | "config" | "provider"
+function causeOf(error: unknown, phase: Phase): ImageCause {
+    if (phase === "local") return "local"
+    if (providerLimited(error)) return "limit"
+    // Recusa nossa depois da resposta não é falha do provedor.
+    if (phase === "provider") return !(error instanceof DomainError) ? "provider" : error.code === "AI_IMAGE_TOO_LARGE" ? "oversize" : "local"
+    return error instanceof DomainError || error instanceof AiProviderError ? "config" : "local"
 }
 async function run(j: Row) {
     if (j.battlemap) return (await import("../battlemaps/jobs")).execute(j)
     const id = String(j._id),
         { campaignId, createdBy } = j
     if (!(await Jobs.updateOne({ _id: id, status: "queued" }, { status: "running", startedAt: new Date() })).modifiedCount) return
-    let a: Actor | undefined
+    let a: Actor | undefined,
+        phase: Phase = "local"
     try {
         const user = await actor(campaignId, createdBy, null, true)
         a = user
         if (user.memberId !== j.memberId) throw denied()
         await notice(user, "generation")
-        const input = storedImageRequest.parse(JSON.parse(j.request)),
-            config = await settings()
+        const input = storedImageRequest.parse(JSON.parse(j.request))
+        phase = "config"
+        const config = await settings()
         if (!config.ratios.includes(input.ratio) || (input.references.length && !config.references)) throw unavailable()
+        phase = "local"
         const keys = await resolve(user, input)
         await checkGeneratorAccess(createdBy)
         const referenceImages = await Promise.all(keys.map(reference))
         const { generateAndStoreDndImage } = await import("@/features/ai/server/image-generator")
+        phase = "config"
         await withTimeout(
             (signal) =>
                 generateAndStoreDndImage({
@@ -207,6 +202,7 @@ async function run(j: Row) {
                         model: config.model,
                         dedupKey: `campaign-image:${id}`,
                         dispatch: async () => {
+                            phase = "local"
                             const now = await actor(campaignId, createdBy, null, true)
                             if (now.memberId !== j.memberId || JSON.stringify(keys) !== JSON.stringify(await resolve(now, input)))
                                 throw denied()
@@ -221,8 +217,10 @@ async function run(j: Row) {
                                 ).modifiedCount
                             )
                                 throw conflict()
+                            phase = "provider"
                         },
                         save: async (image) => {
+                            phase = "local"
                             signal.throwIfAborted()
                             if (
                                 !(await Jobs.updateOne({ _id: id, status: "running" }, { status: "saving", responseId: image.responseId }))
@@ -249,10 +247,11 @@ async function run(j: Row) {
             180000,
         )
     } catch (err) {
+        const cause = causeOf(err, phase)
         const job = await Jobs.findById(id)
         if (job && job.status !== "done")
-            await Jobs.updateOne({ _id: id, status: job.status }, { status: "failed", counts: !!job.dispatched, completedAt: new Date() })
-        logger.warn({ generationId: id, code: err instanceof DomainError ? err.status : "generation" }, "Falha na geração de campanha")
+            await Jobs.updateOne({ _id: id, status: job.status }, { status: "failed", counts: !!job.dispatched, cause, completedAt: new Date() })
+        logger.warn({ generationId: id, cause, sent: !!job?.dispatched, code: err instanceof DomainError ? err.status : "generation" }, "Falha na geração de campanha")
     } finally {
         if (a) await notice(a, "generation")
     }
@@ -268,6 +267,7 @@ export async function settleStale(filter: { campaignId: string } & Record<string
                 status: saved ? "done" : "failed",
                 counts: !!saved || !!job.dispatched,
                 assetId: saved ? String(saved._id) : undefined,
+                ...(saved ? {} : { cause: "interrupted" }),
                 completedAt: new Date(),
             },
         )
