@@ -210,7 +210,10 @@ export function simulate(base: CoherenceBase, hypothesis: Hypothesis): Simulatio
     // O caminho escolhido fecha os outros: o que caiu com eles aparece, mesmo sem ninguém depender dele.
     const lost = [...after.closed].flatMap(([id, closing]): Impact[] => (before.closed.has(id) || closing.why === "skipped" || impacts.has(`finding:quest:node:${id}`) ? [] : [{ id: `unit:${id}`, group: closing.why === "path" ? "direct" : "indirect", title: `${quote(after.graph.tree.byId.get(id)!.title)} não aconteceria mais`, text: closing.why === "path" ? "Fica no caminho que ficaria para trás." : "Fica num lugar que não aconteceria mais.", chain: [title, ...(closing.by && closing.why !== "path" ? [quote(after.graph.tree.byId.get(closing.by)?.title ?? "")] : []), quote(after.graph.tree.byId.get(id)!.title)], place: { kind: after.targets.has(id) ? "target" : "node", id }, basis: closing.by ? [{ kind: "node", id: closing.by }] : [], suggestion: "", targets: [] }]))
     add(lost)
-    add(affected.filter((row) => !told.has(row.unitId) && !past(row.unitId)).map((row) => fromAffected(row, after, title)))
+    // Quem ainda tem outra opção não perde nada: aparece só entre os caminhos alternativos.
+    const others = alternatives(before, after, title)
+    const kept = new Set(others.map((row) => row.id))
+    add(affected.filter((row) => !told.has(row.unitId) && !past(row.unitId) && !kept.has(`route:${row.unitId}`)).map((row) => fromAffected(row, after, title)))
     // Quem volta ou um item que troca de mãos não desfaz vínculos: só quem sai e o vínculo que termina mexem com os outros.
     if (hypothesis.type === "being" && hypothesis.status !== "alive") add(throughBonds(base, hypothesis.entryId, title, null))
     if (hypothesis.type === "bond") add(throughBonds(base, hypothesis.entryId, title, hypothesis.relation))
@@ -224,7 +227,7 @@ export function simulate(base: CoherenceBase, hypothesis: Hypothesis): Simulatio
                 }),
             ),
         )
-    add(alternatives(before, after, title))
+    add(others)
     add(throughArcs(after, [...impacts.values()], title))
 
     const sorted = [...impacts.values()].sort((a, b) => IMPACT_GROUPS.indexOf(a.group) - IMPACT_GROUPS.indexOf(b.group))
