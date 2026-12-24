@@ -44,7 +44,8 @@ Abrir combate, pôr token, apresentar imagem e publicar cena são sempre cliques
   revisão da partida decide isso.
 - **Versão usada**: começar grava uma cópia do roteiro com o motivo `play` em `campaign_session_versions`. A limpeza automática não a
   apaga, e o escudo lê sempre essa cópia. O resumo da sessão no plano, que a Retomada mostra, fica guardado em `versions` da partida, com
-  ou sem roteiro. Se o roteiro ou o resumo mudar, aparece **Usar o roteiro atual**: guarda outra cópia, mantém as marcas e registra o
+  ou sem roteiro. A partida guarda também a versão do plano inteiro (`versions[].plan`), que a
+  [comparação com a história](campaign-divergences.md) lê. Se o roteiro ou o resumo mudar, aparece **Usar o roteiro atual**: guarda outra cópia, mantém as marcas e registra o
   horário das duas.
 
 ## Comandos e reconexão

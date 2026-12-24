@@ -19,6 +19,8 @@ import { JournalEntries } from "../../models/journal"
 import { conflict, createEntryIn, entryCreated, ownerTransaction } from "../journal/entries"
 import { publicOf, type JournalViewer } from "../journal/visibility"
 import type { Master } from "../materials/access"
+import { factsChanged } from "../divergence/queue"
+import { keepPlayed } from "../plan/versions"
 import { notifyPlay } from "../plays/realtime"
 import { applyNext, applyPoint, linkEvent, planNode, type PlanSeen } from "./apply-plan"
 import { historyConflict, historyMissing, loadItems, ownEntries, settleItem, writeItem } from "./items"
@@ -74,13 +76,12 @@ export async function approveItems(master: Master, input: HistoryApproveInput, o
         const before = { entries: new Map(context.entries), plan: context.plan, state: context.state }
         const back = () => Object.assign(context, { ...before, entries: new Map(before.entries) })
         try {
-            const { viewer, done } = await ownerTransaction(campaignId, userId, async (viewer, session) => {
+            const done = await ownerTransaction(campaignId, userId, async (viewer, session) => {
                 back()
-                return { viewer, done: await applyOne(viewer, session, id, seen.get(id), input.uncertain, context) }
+                return applyOne(viewer, session, id, seen.get(id), input.uncertain, context)
             })
             for (const run of done) await run()
             result.applied.push(id)
-            void viewer
         } catch (error) {
             back()
             if (!(error instanceof DomainError)) throw error
@@ -88,6 +89,7 @@ export async function approveItems(master: Master, input: HistoryApproveInput, o
         }
     }
     if (result.applied.length) await notifyHistory(campaignId, userId)
+    if (result.applied.some((id) => byId.get(id)?.kind === "event")) await factsChanged(campaignId, userId)
     return result
 }
 
@@ -150,7 +152,7 @@ export interface Run {
 async function applySession({ viewer, session, item, items, content, applied, context, done, uncertain }: Run, before: HistoryApplied | null) {
     const { campaignId, userId, ownerId } = viewer
     done.push(() => notifyPlay(campaignId, ownerId))
-    const closing = { ...emptyClosing(), summary: content.text, finished: true, revision: 1, updatedAt: Date.now() }
+    const closing = { ...emptyClosing(), summary: content.text, revision: 1, updatedAt: Date.now() }
     if (before?.play) {
         const { id, revision } = before.play
         const saved = await plays().updateOne({ _id: id, campaignId, revision }, { $set: { title: content.title, closing }, $inc: { revision: 1 } }, { session })
@@ -171,7 +173,7 @@ async function applySession({ viewer, session, item, items, content, applied, co
         title: content.title,
         chapter: planned?.chapter ?? "",
         status: "closed",
-        versions: [{ version: null, at, summary: planned?.node.summary ?? "" }],
+        versions: [{ version: null, plan: await keepPlayed(viewer, session), at, summary: planned?.node.summary ?? "" }],
         current,
         scenes,
         clues,

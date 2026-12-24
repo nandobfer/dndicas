@@ -20,6 +20,7 @@ import { CampaignJournalTargetLink } from "../../journal/journal-navigation"
 import { RegisterPlayButton } from "../../closing/RegisterPlayButton"
 import { PreparationState } from "../PreparationState"
 import type { PreparationNavigation } from "../preparation-navigation"
+import { DivergenceSummary } from "../timeline/compare/DivergenceSummary"
 import { OverviewSkeleton } from "../world/WorldSkeletons"
 
 const sessionDate = (at: number) => new Date(at).toLocaleString("pt-BR", { dateStyle: "long", timeStyle: "short" })
@@ -49,6 +50,11 @@ export function PreparationOverview({ campaign, navigation, active }: { campaign
                             </div>
                         )}
                         <NextStep campaign={campaign} data={data} navigation={navigation} />
+                        <DivergenceSummary campaignId={campaign.id} enabled={active}>
+                            <Button size="sm" variant="outline" onClick={() => navigation.go({ area: "linha-do-tempo", compare: true, divergence: null, item: null })}>
+                                Comparar <ArrowRight aria-hidden />
+                            </Button>
+                        </DivergenceSummary>
                         <div className="grid items-start gap-4 lg:grid-cols-2">
                             <div className="min-w-0 space-y-4">
                                 {summary.data && (

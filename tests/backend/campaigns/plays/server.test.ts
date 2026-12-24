@@ -3,7 +3,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest"
 import { NextRequest } from "next/server"
 import { CampaignModel, MemberModel } from "@/features/campaigns/models"
 import { JournalEntries } from "@/features/campaigns/models/journal"
-import { CampaignPlans, type CampaignPlanDoc } from "@/features/campaigns/models/plan"
+import { CampaignPlans, CampaignPlanVersions, type CampaignPlanDoc, type CampaignPlanVersionDoc } from "@/features/campaigns/models/plan"
 import { playNotes, plays } from "@/features/campaigns/models/plays"
 import { events, sessions, type Recording } from "@/features/campaigns/models/recordings"
 import { Scenes } from "@/features/campaigns/models/scenes"
@@ -34,7 +34,7 @@ vi.mock("@/features/campaigns/server/table-realtime", async (original) => ({ ...
 
 setupWorld()
 beforeEach(async () => {
-    await Promise.all([plays().deleteMany({}), playNotes().deleteMany({}), sessions().deleteMany({}), events().deleteMany({}), sessionPreps().deleteMany({}), sessionBlocks().deleteMany({}), sessionVersions().deleteMany({}), CampaignPlans.deleteMany({}), Scenes.deleteMany({})])
+    await Promise.all([plays().deleteMany({}), playNotes().deleteMany({}), sessions().deleteMany({}), events().deleteMany({}), sessionPreps().deleteMany({}), sessionBlocks().deleteMany({}), sessionVersions().deleteMany({}), CampaignPlans.deleteMany({}), CampaignPlanVersions.deleteMany({}), Scenes.deleteMany({})])
     await CampaignPlans.create({ campaignId: world.id, ...plan(add("A cripta", "chapter"), add("Descida", "session", "A cripta"), add("Portão", "scene", "Descida"), add("Altar", "scene", "Descida"), add("Fuga", "scene", "Descida"), add("Ritual", "session", "A cripta")), revision: 1, editedAt: new Date(), updatedBy: U.gm })
     await sessionBlocks().insertMany([
         { _id: P("runas"), campaignId: world.id, sessionId: P("Descida"), sceneId: P("Portão"), order: 0, content: { ...emptyBlock("aloud"), text: "Runas brilham." }, trace: [], alerts: [], edited: true, locked: false, removed: false, suggestion: null, revision: 1, updatedAt: 1 },
@@ -75,8 +75,8 @@ describe("consultar e começar", () => {
         expect(publish).not.toHaveBeenCalled()
 
         await start()
-        // Começar também não toca no plano, no diário, na mesa nem na gravação.
-        expect(await CampaignPlans.findOne({ campaignId: world.id }).lean()).toEqual(before)
+        // Começar também não toca no plano, no diário, na mesa nem na gravação: só guarda a cópia do plano usada em jogo.
+        expect(await CampaignPlans.findOne({ campaignId: world.id }).lean()).toEqual({ ...before, lastVersion: before!.lastVersion + 1 })
         expect(await JournalEntries.countDocuments({ campaignId: world.id })).toBe(0)
         expect(await sessions().countDocuments({})).toBe(0)
         expect((await CampaignModel.findById(world.id).lean()) as object).not.toHaveProperty("activeSceneId", expect.any(String))
@@ -126,6 +126,23 @@ describe("consultar e começar", () => {
 })
 
 describe("versão usada", () => {
+    it("guarda também o plano inteiro, e só repete a cópia quando ele mudou", async () => {
+        const played = async (id: string) => (await plays().findOne({ _id: id }))!.versions.at(-1)!.plan
+        const copies = () => CampaignPlanVersions.find({ campaignId: world.id, kind: "play" }).sort({ version: 1 }).lean<CampaignPlanVersionDoc[]>()
+        const first = (await start()).play.id
+        await read(api(`${first}/end`, "POST", {}))
+        const second = (await start()).play.id
+        await read(api(`${second}/end`, "POST", {}))
+        expect(await played(second)).toBe(await played(first))
+        expect(await copies()).toHaveLength(1)
+
+        await mutate(update("Altar", { title: "Altar partido" }))
+        const third = (await start()).play.id
+        expect(await played(third)).not.toBe(await played(first))
+        const titles = (await copies()).map((copy) => copy.content.nodes.find((node) => node.id === P("Altar"))!.title)
+        expect(titles).toEqual(["Altar", "Altar partido"])
+    })
+
     it("sobrevive à limpeza, à edição do roteiro e à saída da sessão do plano", async () => {
         const { play, versions, changed } = await start()
         expect(changed).toBe(false)

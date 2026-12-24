@@ -1,7 +1,7 @@
 "use client"
 
 import { useMemo } from "react"
-import { Filter, History, List, Loader2, Map as MapIcon, MapPin, Plus, Route, ScrollText, Sparkles, Spline, Waypoints, X } from "lucide-react"
+import { Filter, GitCompareArrows, History, List, Loader2, Map as MapIcon, MapPin, Plus, Route, ScrollText, Sparkles, Spline, Waypoints, X } from "lucide-react"
 import { Button } from "@/components/ui/opex/button"
 import { SearchPicker } from "@/components/ui/opex/search-picker"
 import { GlassSelector } from "@/components/ui/glass-selector"
@@ -20,7 +20,7 @@ const MODES = [
 ]
 const KEYS: (keyof JournalMentionDto)[] = ["title"]
 
-export function TimelineToolbar({ mode, entity, saving, refreshing, onMode, onEntity, onPick }: { mode: TimelineViewMode; entity: string | null; saving: boolean; refreshing: boolean; onMode: (mode: TimelineViewMode) => void; onEntity: (id: string | null) => void; /** Começa a escolha dos capítulos a preparar. */ onPick: () => void }) {
+export function TimelineToolbar({ mode, entity, saving, refreshing, comparing, onCompare, onMode, onEntity, onPick }: { mode: TimelineViewMode; entity: string | null; saving: boolean; refreshing: boolean; /** As camadas estão sobrepostas. */ comparing: boolean; /** Nulo: não há o que comparar, como numa versão antiga. */ onCompare: (() => void) | null; onMode: (mode: TimelineViewMode) => void; onEntity: (id: string | null) => void; /** Começa a escolha dos capítulos a preparar. */ onPick: () => void }) {
     const { content, facts, entries, filter } = useTimeline()
     const { editable, add, ask, open } = useTimelineActions()
     const chapters = useTimelineChapters()
@@ -72,6 +72,11 @@ export function TimelineToolbar({ mode, entity, saving, refreshing, onMode, onEn
                     <div role="group" aria-label="Como ver o plano">
                         <GlassSelector size="sm" value={mode} options={MODES} onChange={(next) => onMode(next as TimelineViewMode)} layoutId="timeline-view-mode" />
                     </div>
+                    {onCompare && (
+                        <Button type="button" size="sm" variant={comparing ? "default" : "outline"} aria-pressed={comparing} onClick={onCompare}>
+                            <GitCompareArrows aria-hidden /> Comparar
+                        </Button>
+                    )}
                 </>
             }
             actions={

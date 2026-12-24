@@ -20,6 +20,7 @@ export const AI_CONSUMPTION_ORIGIN_LABELS: Record<string, string> = {
     "campaign-chapters": "Estruturador de campanhas — Preparação de capítulos",
     "campaign-sessions": "Estruturador de campanhas — Preparação de sessões",
     "campaign-cast": "Estruturador de campanhas — Elenco da sessão",
+    "campaign-divergences": "Estruturador de campanhas — Divergências do plano",
     "campaign-atlas": "Estruturador de campanhas — Montagem do atlas",
     "campaign-history": "Estruturador de campanhas — Reconstrução do histórico",
     "campaign-scene-prep": "Battlemaps — Conferência do lugar da cena",

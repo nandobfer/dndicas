@@ -4,6 +4,9 @@ import type { NoteKind } from "../play/constants"
 import type { PlayState } from "../play/types"
 import type { PlayWhen } from "../play/when"
 
+/** `plan`: a versão do plano inteiro naquele momento (DND-133). Ausente nas partidas de antes dela; `null`, o plano estava vazio. */
+export type PlayVersion = { version: number | null; at: number; summary: string; plan?: number | null }
+
 /** Sessões jogadas, conduzidas pelo Escudo do Mestre (DND-131), registradas depois (DND-132) ou reconstruídas do histórico (DND-145). Só do mestre. Uma aberta por campanha. */
 export type PlayDoc = Pick<PlayState, "current" | "scenes" | "clues"> & {
     _id: string
@@ -17,7 +20,7 @@ export type PlayDoc = Pick<PlayState, "current" | "scenes" | "clues"> & {
     chapter: string
     status: "open" | "closed"
     /** Cada versão do roteiro usada, com o resumo da sessão no plano; `null`: não havia roteiro. */
-    versions: { version: number | null; at: number; summary: string }[]
+    versions: PlayVersion[]
     recordings: string[]
     /** O que o mestre entregou à revisão. Ausente até ele preencher. */
     closing?: PlayClosing

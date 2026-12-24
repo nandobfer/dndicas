@@ -13,6 +13,7 @@ import { deleteEntryIn, entryDeleted, ownerTransaction } from "../journal/entrie
 import { setStateDraft, stateDrafted } from "../journal/state"
 import type { JournalViewer } from "../journal/visibility"
 import type { Master } from "../materials/access"
+import { factsChanged } from "../divergence/queue"
 import { livedEntries } from "../plan/facts"
 import { contentOf } from "../plan/plan"
 import { notifyPlay } from "../plays/realtime"
@@ -61,6 +62,7 @@ async function withdrawAll({ campaignId, userId }: Master, items: readonly Histo
         result.kept.push(...reasons.map((reason) => ({ id, title, reason, whole })))
     }
     await notifyHistory(campaignId, userId)
+    if (items.some((item) => item.kind === "event")) await factsChanged(campaignId, userId)
     return result
 }
 

@@ -7,6 +7,7 @@ import { toast } from "sonner"
 import { renderWithQueryClient } from "../../test-utils"
 import { flowItems, flowState, setViewport } from "../../../helpers/xyflow"
 import { add, connect, move, node, nameOf, P, plan, update } from "../../../backend/campaigns/plan/build"
+import { noDivergences } from "./divergences"
 import type { Campaign } from "@/features/campaigns/types"
 import type { PlanCommand } from "@/features/campaigns/plan/schema"
 import type { CampaignPlanDto, PlanFactDto } from "@/features/campaigns/plan/types"
@@ -70,6 +71,7 @@ beforeEach(() => {
     server = { ...content, campaignId: "c1", revision: 4, canEdit: true, originalVersion: 1, facts: [], entries: [{ id: E(1), kind: "npc", title: "Bartolomeu", portraitUrl: null } as CampaignPlanDto["entries"][number]], scenes: [], images: [], issues: planIssues(content) }
     http.get.mockImplementation(async (url: string) => {
         if (url === "/campaigns/c1/plan") return ok(server)
+        if (url === "/campaigns/c1/divergences") return ok(noDivergences())
         if (url === "/campaigns/c1/chapters") return ok({ campaignId: "c1", canEdit: true, ai: { available: true, reason: null }, pacing: null, recent: null, party: null, runs: [] })
         if (url.endsWith("/plan/versions")) return ok([{ version: 1, kind: "original", name: "", createdAt: "2026-12-01T12:00:00Z", counts: { chapter: 1 } }])
         if (url.endsWith("/plan/versions/1")) return ok({ version: 1, kind: "original", name: "", createdAt: "2026-12-01T12:00:00Z", counts: { chapter: 1 }, ...plan(add("Rascunho", "chapter")), entries: [], facts: [], scenes: [], images: [] })

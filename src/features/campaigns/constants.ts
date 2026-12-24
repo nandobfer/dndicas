@@ -22,6 +22,8 @@ export const CAMPAIGN_EVENTS = {
     scenePrep: 'campaigns.scene-prep.changed',
     play: 'campaigns.play.changed',
     atlas: 'campaigns.atlas.changed',
+    /** Divergências entre o plano e a história: só do mestre. */
+    divergences: 'campaigns.divergences.changed',
     tools:'campaigns.tools.changed',
     tokens: 'campaigns.tokens.changed',
     preview: 'campaigns.tokens.preview',
