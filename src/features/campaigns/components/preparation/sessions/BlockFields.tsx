@@ -14,11 +14,14 @@ import type { JournalCatalogKind } from "../../../journal/constants"
 import type { JournalMentionDto } from "../../../journal/types"
 import { PLAN_LIMITS } from "../../../plan/constants"
 import { ENCOUNTER_TYPES, PREP_LIMITS as L, SCENE_TYPE_LABELS, SCENE_TYPES, type EncounterType, type SceneType } from "../../../session-prep/constants"
+import { REWARD_TYPE_LABELS, REWARD_TYPES, type RewardType } from "../../../rewards/constants"
+import { hasCoins } from "../../../rewards/rules"
 import type { PrepContent, PrepRef } from "../../../session-prep/schema"
 import { fieldsOf, fieldValue, withField } from "../../../session-prep/types"
 import { catalogKey } from "../../../session-prep/view"
 import { CatalogPicker } from "../../journal/CatalogPicker"
 import { EntryPicker } from "../../journal/EntryPicker"
+import { CoinFields } from "../../rewards/CoinFields"
 import { JournalMarkdownEditor } from "../../journal/editor/JournalMarkdownEditor"
 import type { Known } from "./BlockText"
 import { RefBadge } from "./BlockText"
@@ -217,15 +220,17 @@ export function BlockFields({ id, content, known, onChange, onMention }: Props) 
                     {(check, put, i) => editor(`check-${check.id}`, `Teste ${i + 1}`, check.text, (text) => put({ text }), L.row, true)}
                 </Rows>
             )}
+            {content.kind === "reward" && <CoinFields label="Moedas para o grupo" value={content.coins ?? null} onChange={(coins) => onChange({ ...content, coins: hasCoins(coins) ? coins : undefined })} />}
             {content.kind === "reward" && (
-                <Rows title="Item ou documento" add="Item ou documento" rows={content.items} max={L.items} create={() => ({ id: randomId(), name: "", ref: null, count: 1 })} onChange={(items) => onChange({ ...content, items })}>
+                <Rows title="Prêmio" add="Prêmio" rows={content.items} max={L.items} create={() => ({ id: randomId(), name: "", ref: null, count: 1, type: "treasure" as RewardType })} onChange={(items) => onChange({ ...content, items })}>
                     {(item, put, i) => (
                         <>
+                            <OptionTabs<RewardType> aria-label={`Tipo do item ${i + 1}`} className="flex-wrap" size="xs" value={item.type ?? "treasure"} options={REWARD_TYPES.map((value) => ({ value, label: REWARD_TYPE_LABELS[value] }))} onChange={(type) => put({ type, ...(type === "document" || type === "narrative" ? { count: 1 } : {}) })} />
                             <div className="flex gap-2">
-                                <CountInput name={item.name} value={item.count} onChange={(count) => put({ count })} />
+                                {item.type !== "document" && item.type !== "narrative" && <CountInput name={item.name} value={item.count} onChange={(count) => put({ count })} />}
                                 <Input aria-label={`Nome do item ${i + 1}`} placeholder="Nome" maxLength={L.title} value={item.name} onChange={(event) => put({ name: event.target.value })} />
                             </div>
-                            <RefField label={`O que é o item ${i + 1}`} name={item.name} value={item.ref} catalog="item" known={known} onChange={(ref, learned) => onChange({ ...content, items: content.items.map((row) => (row.id === item.id ? { ...row, ref, name: row.name.trim() || !learned?.title ? row.name : learned.title.slice(0, L.title) } : row)) }, learned)} />
+                            <RefField label={`O que é o item ${i + 1}`} name={item.name} value={item.ref} catalog={item.type === "document" || item.type === "narrative" ? null : "item"} known={known} onChange={(ref, learned) => onChange({ ...content, items: content.items.map((row) => (row.id === item.id ? { ...row, ref, name: row.name.trim() || !learned?.title ? row.name : learned.title.slice(0, L.title) } : row)) }, learned)} />
                         </>
                     )}
                 </Rows>

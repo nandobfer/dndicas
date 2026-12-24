@@ -18,6 +18,8 @@ import { campaignPlaysKey } from "./useCampaignPlay"
 import { campaignDivergencesKey } from "./useCampaignDivergences"
 import { campaignCastKey } from "./useCampaignCast"
 import { campaignEncountersKey } from "./useCampaignEncounters"
+import { campaignReadyKey } from "./useCampaignReady"
+import { campaignRewardsKey } from "./useCampaignRewards"
 import { preparationOverviewKey } from "./useCampaignWorld"
 
 export function useCampaignRealtime(userId: string | null | undefined, id?: string) {
@@ -143,6 +145,21 @@ export function useCampaignRealtime(userId: string | null | undefined, id?: stri
             void client.invalidateQueries({ queryKey: campaignDivergencesKey(userId, campaignId) })
         }
         divergenceEvents.forEach((event) => channel.bind(event, divergences))
+        // A conferência junta o estado de cada recurso da sessão; os prêmios seguem o roteiro, a partida e as fichas.
+        const readyEvents = [...new Set([CAMPAIGN_EVENTS.ready, ...encounterEvents, ...placeEvents, CAMPAIGN_EVENTS.journal, CAMPAIGN_EVENTS.play])]
+        const ready = ({ campaignId }: { campaignId: string }) => {
+            void client.invalidateQueries({ queryKey: campaignReadyKey(userId, campaignId) })
+        }
+        readyEvents.forEach((event) => channel.bind(event, ready))
+        const rewardEvents = [CAMPAIGN_EVENTS.rewards, CAMPAIGN_EVENTS.sessionPrep, CAMPAIGN_EVENTS.plan, CAMPAIGN_EVENTS.play, CAMPAIGN_EVENTS.characters]
+        const rewards = ({ campaignId }: { campaignId: string }) => {
+            void client.invalidateQueries({ queryKey: campaignRewardsKey(userId, campaignId) })
+        }
+        rewardEvents.forEach((event) => channel.bind(event, rewards))
+        const received = () => {
+            toast.info("Você recebeu algo novo na ficha.")
+        }
+        channel.bind(CAMPAIGN_EVENTS.received, received)
         overviewEvents.forEach((event) => channel.bind(event, overview))
         planEvents.forEach((event) => channel.bind(event, plan))
         events.forEach((event) => channel.bind(event, refresh))
@@ -194,6 +211,9 @@ export function useCampaignRealtime(userId: string | null | undefined, id?: stri
             playEvents.forEach((event) => channel.unbind(event, plays))
             atlasEvents.forEach((event) => channel.unbind(event, atlas))
             divergenceEvents.forEach((event) => channel.unbind(event, divergences))
+            readyEvents.forEach((event) => channel.unbind(event, ready))
+            rewardEvents.forEach((event) => channel.unbind(event, rewards))
+            channel.unbind(CAMPAIGN_EVENTS.received, received)
             overviewEvents.forEach((event) => channel.unbind(event, overview))
             planEvents.forEach((event) => channel.unbind(event, plan))
             events.forEach((event) => channel.unbind(event, refresh))

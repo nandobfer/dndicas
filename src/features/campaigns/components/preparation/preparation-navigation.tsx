@@ -41,7 +41,7 @@ export function useUrlPreparationNavigation(): PreparationNavigation {
             const query = preparationQuery(next)
             if (query === preparationQuery(before)) return
             const url = `${window.location.pathname}${query ? `?${query}` : ""}`
-            const step = (["area", "record", "item", "material", "version", "place", "proposal", "prep", "script", "cast", "encounter", "atlas"] as const).some((field) => next[field] !== before[field])
+            const step = (["area", "record", "item", "material", "version", "place", "proposal", "prep", "script", "cast", "ready", "encounter", "atlas"] as const).some((field) => next[field] !== before[field])
             if (step && !replace) window.history.pushState(null, "", url)
             else window.history.replaceState(null, "", url)
             show(next)
