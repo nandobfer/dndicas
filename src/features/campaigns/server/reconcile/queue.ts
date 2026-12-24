@@ -1,0 +1,74 @@
+import type { ClientSession } from "mongoose"
+import { DomainError } from "@/lib/api/route"
+import { loadCampaignStructurer, structurerAvailability } from "@/features/ai/server/campaign-structurer"
+import { RECONCILE_LIMITS as L } from "../../reconcile/constants"
+import type { anotherSchema } from "../../reconcile/schema"
+import { reconcileRuns, type ReconcileRunDoc } from "../../models/reconcile"
+import { ownerTransaction } from "../journal/entries"
+import type { Master } from "../materials/access"
+import { instance } from "../materials/uploads"
+import type { z } from "zod"
+import { inputOf, type View } from "./board"
+import { auditReconcile, notifyReconcile } from "./realtime"
+import { loadReconcileSource } from "./source"
+import { wakeReconcile } from "./wake"
+
+/** Quando a IA propõe ajustes (DND-134): só a pedido do mestre, porque cada rodada é cobrada. */
+export const reconcileConflict = () => new DomainError(409, "Isto mudou em outra janela. Confira como está agora e tente de novo.", "REVISION_CONFLICT")
+
+const fresh = (campaignId: string, ownerId: string, now: number): ReconcileRunDoc => ({
+    _id: campaignId, instance: instance(), ownerId, state: "idle", revision: 0, generation: 0, round: 0, request: { places: [], target: null }, left: 0,
+    progress: { done: 0, total: 1 }, operation: "", attempts: 0, next: now, startedAt: now, updatedAt: now,
+})
+
+/** Falta uma proposta: não há nenhuma, ou o texto ou o que aconteceu mudou desde a que há. O que o mestre reescreveu não é trocado. */
+export const lacks = (view: View) => !view.target.hold && view.pending.length > 0 && (!view.item || (!view.item.edit && view.item.input !== inputOf(view)))
+
+/** O que a rodada lê, na ordem do plano. O que passar do limite fica para a próxima. */
+export function wanted(views: ReadonlyMap<string, View>, places: readonly string[]): { now: View[]; left: number } {
+    const chosen = new Set(places)
+    const rows = [...views.values()].filter((view) => chosen.has(view.target.placeId) && lacks(view))
+    return { now: rows.slice(0, L.items), left: Math.max(0, rows.length - L.items) }
+}
+
+async function start(master: Master, revision: number, operation: string, request: ReconcileRunDoc["request"]): Promise<boolean> {
+    const { campaignId, userId } = master
+    if (!(await structurerAvailability((await loadCampaignStructurer()).settings)).available) throw new DomainError(409, "O Estruturador de campanhas está desligado ou sem conexão.", "AGENT_UNAVAILABLE")
+    return ownerTransaction(campaignId, userId, async (viewer, session: ClientSession) => {
+        const now = Date.now()
+        await reconcileRuns().updateOne({ _id: campaignId }, { $setOnInsert: fresh(campaignId, viewer.ownerId, now) }, { upsert: true, session })
+        const run = await reconcileRuns().findOne({ _id: campaignId }, { session })
+        if (run!.operation === operation) return false
+        const saved = await reconcileRuns().updateOne(
+            { _id: campaignId, revision, state: { $ne: "running" } },
+            { $set: { state: "running", ownerId: viewer.ownerId, instance: instance(), request, operation, left: 0, attempts: 0, next: now, startedAt: now, updatedAt: now, progress: { done: 0, total: 1 } }, $inc: { revision: 1, generation: 1, round: 1 }, $unset: { claim: 1, until: 1, failure: 1 } },
+            { session },
+        )
+        if (!saved.matchedCount) throw reconcileConflict()
+        return true
+    })
+}
+
+/** Com as mesmas entradas, as propostas que já existem são as mesmas: nada é pedido de novo nem cobrado. */
+export async function propose(master: Master, revision: number, operation: string, places: string[]) {
+    const { views } = await loadReconcileSource(master.campaignId)
+    if (!wanted(views, places).now.length) {
+        if ([...views.values()].some((view) => places.includes(view.target.placeId) && !view.target.hold && view.pending.length)) return
+        throw new DomainError(400, "Não há nada para ajustar neste escopo.", "NOTHING_TO_DO")
+    }
+    if (!(await start(master, revision, operation, { places, target: null }))) return
+    await auditReconcile(master.userId, master.campaignId, { action: "propor", places: places.length })
+    await notifyReconcile(master.campaignId, master.userId)
+    wakeReconcile()
+}
+
+export async function proposeAnother(master: Master, revision: number, operation: string, { item, guidance }: z.output<typeof anotherSchema>) {
+    const { views } = await loadReconcileSource(master.campaignId)
+    const view = views.get(item.id)
+    if ((await reconcileRuns().findOne({ _id: master.campaignId, operation }, { projection: { _id: 1 } }))) return
+    if (!view || view.stamp !== item.stamp || view.target.hold || !view.pending.length) throw reconcileConflict()
+    if (!(await start(master, revision, operation, { places: [view.target.placeId], target: { id: item.id, guidance } }))) return
+    await auditReconcile(master.userId, master.campaignId, { action: "pedir-outra" })
+    await notifyReconcile(master.campaignId, master.userId)
+    wakeReconcile()
+}

@@ -152,6 +152,8 @@ export interface Affected {
     why?: { text: string; confidence: Confidence }
     /** Sessão ou, fora de uma, capítulo que o mestre abriria para revisar. */
     placeId: string
+    /** O mestre já ajustou, conferiu ou protegeu tudo o que há para rever aqui (DND-134). */
+    handled?: true
 }
 
 export interface Divergence {
