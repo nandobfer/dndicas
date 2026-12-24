@@ -16,7 +16,7 @@ export function night(content: PlanContent, id: string, session: string | null, 
     })
     return { id, analysisId: `analise-${id}`, sessionId: session && P(session), title: id, startedAt: 0, finished: false, open: false, plan: content, approximate: false, outcomes, changes: [], ...extra }
 }
-export const change = (playId: string, entryId: string, before: string, after: string, extra: Partial<NightChange> = {}): NightChange => ({ id: `${entryId}:status`, kind: "world", entryId, entry: "Brakka", label: "Situação", before, after, source: { ...source(playId, entryId), entryId }, stamp: "1", ...extra })
+export const change = (playId: string, entryId: string, before: string, after: string, extra: Partial<NightChange> = {}): NightChange => ({ id: `${entryId}:status:${playId}`, slot: `${entryId}:status`, kind: "world", entryId, entry: "Brakka", label: "Situação", before, after, source: { ...source(playId, entryId), entryId }, stamp: "1", ...extra })
 
 export const input = (current: PlanContent, nights: Night[], extra: Partial<DivergenceInput> = {}): DivergenceInput => ({
     current,

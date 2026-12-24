@@ -345,12 +345,12 @@ function detours(story: Story): Draft[] {
 /** O que mudou no mundo e nas relações, por ficha e por noite. Só a última mudança de um campo ainda pesa no que vem. */
 function shifts(story: Story): Draft[] {
     const { nights } = story.input
-    const latest = new Map(nights.flatMap((night) => night.changes.map((change) => [change.id, night.id] as const)))
+    const latest = new Map(nights.flatMap((night) => night.changes.map((change) => [change.slot, night.id] as const)))
     return nights.flatMap((night) => {
         const groups = Map.groupBy(night.changes, (change) => `${change.kind}:${change.entryId}`)
         return [...groups.values()].map((changes): Draft => {
             const [first] = changes
-            const current = changes.some((change) => latest.get(change.id) === night.id)
+            const current = changes.some((change) => latest.get(change.slot) === night.id)
             return {
                 kind: first!.kind,
                 of: `${first!.entryId}:${night.id}`,

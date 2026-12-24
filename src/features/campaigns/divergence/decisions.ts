@@ -6,7 +6,8 @@ export function applyVerdicts(divergences: readonly Divergence[], decisions: rea
     return divergences.map((divergence) => {
         const decision = byKey.get(divergence.key)
         // O caminho reconhecido e o falso positivo continuam no histórico, sem pedir nada à preparação.
-        return decision ? { ...divergence, verdict: decision.verdict, changed: decision.stamp !== divergence.stamp, revision: decision.revision, impact: "none", affected: [] } : divergence
+        if (!decision?.verdict) return decision ? { ...divergence, revision: decision.revision } : divergence
+        return { ...divergence, verdict: decision.verdict, changed: decision.stamp !== divergence.stamp, revision: decision.revision, impact: "none", affected: [] }
     })
 }
 

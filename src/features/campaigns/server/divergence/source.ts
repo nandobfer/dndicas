@@ -1,0 +1,198 @@
+import { JOURNAL_DETAIL_LABELS } from "../../journal/details"
+import { JOURNAL_STATUS_LABELS } from "../../journal/constants"
+import { divergenceDecisions, divergenceReadings, type DivergenceDecisionDoc, type DivergenceReadingDoc } from "../../models/divergences"
+import { JournalEntries } from "../../models/journal"
+import { JournalMoments, type JournalMomentDoc, type MomentLayer } from "../../models/journal-moments"
+import { CampaignPlans, CampaignPlanVersions, type CampaignPlanDoc, type CampaignPlanVersionDoc } from "../../models/plan"
+import { plays, type PlayDoc } from "../../models/plays"
+import { items, type ItemDoc } from "../../models/session-analysis"
+import { sessionBlocks } from "../../models/session-prep"
+import { pieceOf, situationsOf } from "../../divergence/pieces"
+import type { DivergenceInput, FactSource, Night, NightChange, NightOutcome, PlanPiece } from "../../divergence/types"
+import type { PlanContent } from "../../plan/types"
+import { recordingOf, sourceHeads } from "../analysis/source"
+import { planReviewOf } from "../analysis/apply-plan"
+import { sha256 } from "../materials/job"
+import { livedEntries } from "../plan/facts"
+import { contentOf } from "../plan/plan"
+
+/**
+ * O que a comparação lê (DND-133): partidas em ordem, resultados que o mestre aprovou na revisão, épocas do diário e as versões do plano.
+ * Só lê: nada do plano, do diário ou das partidas é gravado a partir daqui.
+ */
+const stampOf = (...parts: unknown[]) => sha256(JSON.stringify(parts)).slice(0, 16)
+const NO_SOURCE: FactSource = { playId: null, analysisId: null, itemId: null, entryId: null, recordingId: null, at: null, lineId: null }
+
+type Reviewed = Pick<ItemDoc, "_id" | "session" | "group" | "order" | "machine" | "edit" | "evidence" | "applied" | "linked">
+function sourceOf(item: Reviewed, playId: string | null): FactSource {
+    const evidence = item.evidence.find((row) => recordingOf(item.session, row)) ?? item.evidence[0]
+    return { playId, analysisId: item.session, itemId: item._id, entryId: item.applied?.entryId ?? null, recordingId: evidence ? recordingOf(item.session, evidence) : null, at: evidence?.at ?? null, lineId: evidence?.lineId ?? null }
+}
+function outcomeOf(item: Reviewed, playId: string): NightOutcome {
+    const { nodeId, kind, title, text, outcome } = planReviewOf(item)
+    return { id: `item:${item._id}`, nodeId, kind, title, text, outcome, source: sourceOf(item, playId), stamp: stampOf(nodeId, title, text, outcome) }
+}
+
+/** As pistas entregues no Escudo. Só depois de encerrar: até lá o mestre ainda está marcando. */
+const foundClues = ({ _id, status, clues }: PlayDoc, pieces: ReadonlyMap<string, PlanPiece>): NightOutcome[] =>
+    status === "open"
+        ? []
+        : Object.entries(clues).flatMap(([id, { found, at }]): NightOutcome[] => {
+              const piece = pieces.get(id)
+              return found && piece ? [{ id: `clue:${_id}:${id}`, nodeId: id, kind: null, title: piece.title, text: "", outcome: "happened", source: { ...NO_SOURCE, playId: _id, at }, stamp: "found" }] : []
+          })
+
+type PlanBase = Pick<PlanContent, "nodes" | "paths">
+type Copy = Pick<CampaignPlanVersionDoc, "version" | "content" | "createdAt">
+const WITHOUT_TEXT = { "content.nodes.brief": 0, "content.story": 0 }
+
+/** As cópias do plano que as partidas usaram e, nas que não guardaram nenhuma, a que mais se aproxima. */
+async function usedPlans(campaignId: string, list: readonly PlayDoc[], original: number | null) {
+    const heads = await CampaignPlanVersions.find({ campaignId }).select({ version: 1, createdAt: 1 }).sort({ version: 1 }).lean<Pick<Copy, "version" | "createdAt">[]>()
+    const known = new Set(heads.map((row) => row.version))
+    const choice = new Map(
+        list.map((play) => {
+            const used = play.versions.at(-1)?.plan
+            // Registrada depois de jogada: a cópia é do dia do registro, não da noite.
+            const later = play.origin === "manual"
+            if (used === null && !later) return [play._id, { version: null, approximate: false }]
+            if (used && !later && known.has(used)) return [play._id, { version: used, approximate: false }]
+            const near = heads.filter((row) => row.createdAt.getTime() <= play.startedAt).at(-1)?.version ?? original ?? used ?? null
+            return [play._id, { version: near, approximate: true }]
+        }),
+    )
+    const versions = [...new Set([...[...choice.values()].flatMap((row) => row.version ?? []), ...(original === null ? [] : [original])])]
+    const rows = versions.length ? await CampaignPlanVersions.find({ campaignId, version: { $in: versions } }).select(WITHOUT_TEXT).lean<Copy[]>() : []
+    const contents = new Map<number, PlanBase>(rows.map((row) => [row.version, contentOf(row.content)]))
+    const read = (version: number | null) => (version === null ? null : (contents.get(version) ?? null))
+    return { original: read(original), of: (id: string) => ({ plan: read(choice.get(id)!.version), approximate: choice.get(id)!.approximate }) }
+}
+
+const LAYER = (root: "now" | "before") => ({ [`${root}.kind`]: 1, [`${root}.draft.status`]: 1, [`${root}.draft.relations`]: 1, [`${root}.draft.details`]: 1 })
+type Moment = Pick<JournalMomentDoc, "entryId" | "session" | "startedAt" | "now" | "before">
+type Slot = { slot: string; kind: NightChange["kind"]; label: string; value: string }
+
+const detailed = (layer: Pick<MomentLayer, "draft">) => [layer.draft.details?.location, layer.draft.details?.holder, ...(layer.draft.relations ?? []).map((row) => row.entryId)].flatMap((id) => (id ? [id] : []))
+function slotsOf({ draft }: Pick<MomentLayer, "draft">, names: ReadonlyMap<string, string>): Slot[] {
+    const { status, relations = [], details } = draft
+    const name = (id: string | null | undefined) => (id ? (names.get(id) ?? "Ficha removida") : "")
+    return [
+        { slot: "status", kind: "world", label: "Situação", value: status ? JOURNAL_STATUS_LABELS[status] : "" },
+        { slot: "location", kind: "world", label: JOURNAL_DETAIL_LABELS.location, value: name(details?.location) },
+        { slot: "holder", kind: "world", label: JOURNAL_DETAIL_LABELS.holder, value: name(details?.holder) },
+        { slot: "bond", kind: "relation", label: JOURNAL_DETAIL_LABELS.bond, value: details?.bond ?? "" },
+        ...relations.map((row): Slot => ({ slot: `relation-${row.entryId}`, kind: "relation", label: `Relação com ${name(row.entryId)}`, value: row.label || "ligação sem descrição" })),
+    ]
+}
+
+/** O que cada ficha era no começo da sessão e o que ficou sendo. A que nasceu nela não mudou: é nova. */
+function changesOf({ entryId, session, now, before }: Moment, names: ReadonlyMap<string, string>, source: FactSource): NightChange[] {
+    const entry = names.get(entryId)
+    if (!before || !entry) return []
+    const was = new Map(slotsOf(before, names).map((row) => [row.slot, row]))
+    const is = new Map(slotsOf(now, names).map((row) => [row.slot, row]))
+    return [...new Map([...was, ...is]).values()].flatMap(({ slot, kind, label }): NightChange[] => {
+        const from = was.get(slot)?.value ?? ""
+        const to = is.get(slot)?.value ?? ""
+        return from === to ? [] : [{ id: `${entryId}:${slot}:${session}`, slot: `${entryId}:${slot}`, kind, entryId, entry, label, before: from, after: to, source, stamp: stampOf(from, to) }]
+    })
+}
+
+const dayOf = (at: number) => new Intl.DateTimeFormat("pt-BR", { timeZone: "America/Sao_Paulo", dateStyle: "short" }).format(at)
+
+export interface DivergenceSource extends DivergenceInput {
+    campaignId: string
+    plan: { revision: number; originalVersion: number | null }
+    /** Leituras da IA que perderam a base: o fato mudou ou deixou de valer. */
+    outdated: number
+}
+
+export async function loadPieces(campaignId: string, content: PlanContent): Promise<PlanPiece[]> {
+    const blocks = await sessionBlocks().find({ campaignId, removed: false, sessionId: { $ne: null }, "content.kind": { $in: ["clue", "encounter"] } }).sort({ sessionId: 1, order: 1 }).toArray()
+    return [...situationsOf(content), ...blocks.flatMap((block) => pieceOf({ id: block._id, sceneId: block.sceneId, sessionId: block.sessionId!, content: block.content }) ?? [])]
+}
+
+export async function loadDivergenceSource(campaignId: string): Promise<DivergenceSource> {
+    const [doc, list, moments, readings, decisions] = await Promise.all([
+        CampaignPlans.findOne({ campaignId }).lean<CampaignPlanDoc>(),
+        plays().find({ campaignId }).sort({ startedAt: 1, _id: 1 }).toArray(),
+        JournalMoments.find({ campaignId }).select({ entryId: 1, session: 1, startedAt: 1, ...LAYER("now"), ...LAYER("before") }).lean<Moment[]>(),
+        divergenceReadings().find({ campaignId }).toArray(),
+        divergenceDecisions().find({ campaignId }).toArray(),
+    ])
+    const current = contentOf(doc)
+    // A análise da partida de antes da DND-132 tem o id dela ou o da gravação.
+    const analyses = new Map(list.flatMap((play) => (play.analysisId ? [play.analysisId] : [play._id, ...play.recordings]).map((id) => [id, play] as const)))
+    const loose = [...new Set(moments.flatMap((row) => (analyses.has(row.session) ? [] : [row.session])))]
+    const ids = [...new Set(moments.flatMap((row) => [row.entryId, ...detailed(row.now), ...(row.before ? detailed(row.before) : [])]))]
+    const [pieces, lived, plans, reviewed, entries, heads] = await Promise.all([
+        loadPieces(campaignId, current),
+        livedEntries(campaignId, current),
+        usedPlans(campaignId, list, doc?.originalVersion ?? null),
+        items()
+            .find({ campaignId, session: { $in: [...analyses.keys(), ...loose] }, status: "approved", $or: [{ group: "plan" }, { "applied.entryId": { $exists: true } }] }, { projection: { session: 1, group: 1, order: 1, machine: 1, edit: 1, evidence: 1, applied: 1, linked: 1 } })
+            .sort({ session: 1, order: 1, _id: 1 })
+            .toArray() as Promise<Reviewed[]>,
+        JournalEntries.find({ campaignId, deletedAt: null, _id: { $in: ids } }).select({ "draft.title": 1 }).lean<{ _id: unknown; draft: { title: string } }[]>(),
+        sourceHeads(campaignId, loose),
+    ])
+    const names = new Map(entries.map((row) => [String(row._id), row.draft.title]))
+    const pieceById = new Map(pieces.map((piece) => [piece.id, piece]))
+    const reviewedOf = Map.groupBy(reviewed, (item) => analyses.get(item.session)?._id ?? item.session)
+    const momentsOf = Map.groupBy(moments, (row) => analyses.get(row.session)?._id ?? row.session)
+    const told = (id: string, playId: string | null) =>
+        (momentsOf.get(id) ?? []).flatMap((row) => {
+            const item = (reviewedOf.get(id) ?? []).find((other) => other.group !== "plan" && other.applied?.entryId === row.entryId)
+            return changesOf(row, names, item ? sourceOf(item, playId) : { ...NO_SOURCE, playId, analysisId: row.session, entryId: row.entryId })
+        })
+
+    const nights = [
+        ...list.map((play): Night => ({
+            id: play._id,
+            analysisId: play.analysisId ?? reviewedOf.get(play._id)?.[0]?.session ?? null,
+            sessionId: play.sessionId,
+            title: play.title || `Sessão de ${dayOf(play.startedAt)}`,
+            startedAt: play.startedAt,
+            finished: play.closing?.finished === true,
+            open: play.status === "open",
+            ...plans.of(play._id),
+            outcomes: [...(reviewedOf.get(play._id) ?? []).filter((item) => item.group === "plan").map((item) => outcomeOf(item, play._id)), ...foundClues(play, pieceById)],
+            changes: told(play._id, play._id),
+        })),
+        // Gravação revisada sem partida: não fala do roteiro, mas muda o mundo.
+        ...loose.flatMap((id): Night[] => {
+            const head = heads.get(id)
+            const changes = head ? told(id, null) : []
+            return head && changes.length ? [{ id, analysisId: id, sessionId: null, title: `Sessão de ${dayOf(head.startedAt)}`, startedAt: head.startedAt, finished: false, open: false, plan: null, approximate: false, outcomes: [], changes }] : []
+        }),
+    ].sort((a, b) => a.startedAt - b.startedAt)
+
+    const stamps = new Map(nights.flatMap((night) => [...night.outcomes, ...night.changes].map((fact) => [fact.id, fact.stamp] as const)))
+    const valid = readings.filter((row) => stamps.get(row.factId) === row.stamp)
+    return {
+        campaignId,
+        plan: { revision: doc?.revision ?? 0, originalVersion: doc?.originalVersion ?? null },
+        current,
+        original: plans.original,
+        pieces,
+        lived,
+        nights,
+        readings: {
+            matches: valid.flatMap((row) => (row.kind === "match" ? [matchOf(row)] : [])),
+            effects: valid.flatMap((row) => (row.kind === "effect" ? [effectOf(row)] : [])),
+        },
+        decisions: {
+            matches: decisions.flatMap((row) => (row.kind === "match" ? [{ factId: row.key, unitId: row.unitId, way: row.way, cleared: row.cleared, stamp: row.stamp, revision: row.revision }] : [])),
+            verdicts: decisions.flatMap((row: DivergenceDecisionDoc) => (row.kind === "verdict" ? [{ key: row.key, verdict: row.verdict, stamp: row.stamp, revision: row.revision }] : [])),
+        },
+        outdated: readings.length - valid.length,
+    }
+}
+const matchOf = ({ factId, unitId, way, confidence, why }: Extract<DivergenceReadingDoc, { kind: "match" }>) => ({ factId, unitId, way, confidence, why })
+const effectOf = ({ factId, unitId, contradicts, confidence, why }: Extract<DivergenceReadingDoc, { kind: "effect" }>) => ({ factId, unitId, contradicts, confidence, why })
+
+/** Resumo dos fatos: se não mudou, não há o que ler de novo. */
+export const factsHash = ({ nights }: Pick<DivergenceInput, "nights">) =>
+    stampOf(nights.flatMap((night) => [...night.outcomes.filter((row) => row.outcome === "happened" || row.outcome === "improvised"), ...night.changes].map((fact) => [fact.id, fact.stamp])))
+/** O que do plano a IA leu: editar só ele oferece uma nova leitura, sem fazê-la sozinho. */
+export const planHash = ({ current, pieces }: Pick<DivergenceInput, "current" | "pieces">) => stampOf(current.nodes.map((node) => [node.id, node.parentId, node.title, node.summary]), pieces.map((piece) => [piece.id, piece.title, piece.text]))

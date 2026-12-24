@@ -48,8 +48,10 @@ export interface NightOutcome {
     stamp: string
 }
 export interface NightChange {
-    /** `<entrada>:<campo>`. */
+    /** `<entrada>:<campo>:<sessão>`: o mesmo campo pode mudar em mais de uma noite. */
     id: string
+    /** `<entrada>:<campo>`. Só a última noite que o mudou ainda pesa no que vem. */
+    slot: string
     kind: "world" | "relation"
     entryId: string
     entry: string
@@ -99,12 +101,15 @@ export interface MatchDecision {
     factId: string
     unitId: string | null
     way: MatchWay
+    /** Desfeita: volta a valer a revisão ou a IA. Fica guardada pela revisão dela. */
+    cleared: boolean
     stamp: string
     revision: number
 }
 export interface VerdictDecision {
     key: string
-    verdict: Verdict
+    /** `null`: desfeita. */
+    verdict: Verdict | null
     stamp: string
     revision: number
 }

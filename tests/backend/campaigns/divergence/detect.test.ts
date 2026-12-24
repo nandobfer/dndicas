@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest"
 import { summaryOf, summaryText } from "@/features/campaigns/divergence/decisions"
 import { situationsOf } from "@/features/campaigns/divergence/pieces"
+import type { PlanRequirement } from "@/features/campaigns/plan/schema"
 import type { MatchReading } from "@/features/campaigns/divergence/types"
 import { add, all, any, connect, P, plan, remove } from "../plan/build"
 import { change, clue, detect, input, kinds, night, one, touched } from "./build"
@@ -94,7 +95,7 @@ describe("substituição", () => {
     })
     it("um improviso que o mestre pôs no lugar do item não invalida quem o exigia", () => {
         const needs = plan(add("cap", "chapter"), add("s1", "session", "cap"), add("duelo", "scene", "s1", done), add("s2", "session", "cap", { ...done, requires: [all("duelo")] }))
-        const value = input(needs, [night(needs, "n1", "s1", [["improvised", "acordo de paz"]])], { decisions: { matches: [{ factId: "n1/acordo de paz", unitId: P("duelo"), way: "replaces", stamp: "1", revision: 1 }], verdicts: [] } })
+        const value = input(needs, [night(needs, "n1", "s1", [["improvised", "acordo de paz"]])], { decisions: { matches: [{ factId: "n1/acordo de paz", unitId: P("duelo"), way: "replaces", cleared: false, stamp: "1", revision: 1 }], verdicts: [] } })
         expect(kinds(value)).toEqual(["substitution duelo"])
         expect(one(value, "substitution").by).toBe("master")
         expect(touched(value, "substitution")).toContain("s2:review")
@@ -102,7 +103,7 @@ describe("substituição", () => {
 })
 
 describe("invalidação", () => {
-    const needs = (group: ReturnType<typeof all>) => plan(add("cap", "chapter"), add("s1", "session", "cap"), add("a", "scene", "s1"), add("b", "scene", "s1"), add("s2", "session", "cap", { ...done, requires: [group] }), add("s3", "session", "cap", { requires: [all("s2")] }))
+    const needs = (group: PlanRequirement) => plan(add("cap", "chapter"), add("s1", "session", "cap"), add("a", "scene", "s1"), add("b", "scene", "s1"), add("s2", "session", "cap", { ...done, requires: [group] }), add("s3", "session", "cap", { requires: [all("s2")] }))
     it("“todas” perde com uma só; “qualquer uma”, apenas quando nenhuma resta", () => {
         const [strict, loose] = [needs(all("a", "b")), needs(any("a", "b"))]
         expect(kinds(input(strict, [night(strict, "n", "s1", [["skipped", "a"]])]), "invalidation")).toEqual(["invalidation s2"])
@@ -187,14 +188,14 @@ describe("decisões do mestre", () => {
         expect(detect(input(base, [edited], { decisions: { matches: [], verdicts: [{ key, verdict: "accepted", stamp: "1", revision: 1 }] } })).divergences[0]).toMatchObject({ verdict: "accepted", changed: true })
     })
     it("corrigir para outro item, ou para nenhum, vale mais que a revisão", () => {
-        const match = (unitId: string | null) => input(base, [played], { decisions: { matches: [{ factId: "n1/espiao", unitId, way: "is", stamp: "1", revision: 1 }], verdicts: [] } })
+        const match = (unitId: string | null) => input(base, [played], { decisions: { matches: [{ factId: "n1/espiao", unitId, way: "is", cleared: false, stamp: "1", revision: 1 }], verdicts: [] } })
         expect(kinds(match(P("porta")))).toEqual([])
         expect(detect(match(P("porta"))).states).toMatchObject({ [P("porta")]: "lived", [P("espiao")]: "ahead" })
         expect(kinds(match(null))).toEqual(["branch espiao"])
     })
     it("a correção para um item que saiu do plano volta ao que a revisão disse", () => {
         const less = plan(...[], add("cripta", "chapter"), add("s1", "session", "cripta"), add("porta", "scene", "s1"), add("espiao", "scene", "s1"), remove("porta"))
-        const value = input(less, [night(less, "n1", "s1", [["happened", "espiao"]])], { decisions: { matches: [{ factId: "n1/espiao", unitId: P("porta"), way: "is", stamp: "1", revision: 1 }], verdicts: [] } })
+        const value = input(less, [night(less, "n1", "s1", [["happened", "espiao"]])], { decisions: { matches: [{ factId: "n1/espiao", unitId: P("porta"), way: "is", cleared: false, stamp: "1", revision: 1 }], verdicts: [] } })
         expect(detect(value).matches[0]).toMatchObject({ unitId: P("espiao"), by: "review" })
     })
 })

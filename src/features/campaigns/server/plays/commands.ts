@@ -12,6 +12,7 @@ import { applyPlay, emptyPlay, isFresh, sameScript } from "../../play/rules"
 import type { PlayCommand } from "../../play/types"
 import { queuePlayAnalysis } from "../analysis/worker"
 import { planDocOf } from "../chapters/round"
+import { factsChanged } from "../divergence/queue"
 import { ownerTransaction } from "../journal/entries"
 import { noteVisibilityFilter, type JournalViewer } from "../journal/visibility"
 import type { Master } from "../materials/access"
@@ -31,18 +32,20 @@ export const remember = (operation: string) => ({ $push: { operations: { $each: 
 
 /** Muda a partida numa transação; `fn` devolve `false` quando não havia o que mudar. */
 export async function change(master: Master, id: string, operation: string, audit: Record<string, unknown>, fn: (play: PlayDoc, viewer: JournalViewer, session: ClientSession) => Promise<Partial<PlayDoc> | false>) {
-    const { viewer, changed } = await ownerTransaction(master.campaignId, master.userId, async (viewer, session) => {
+    const { viewer, changed, closed } = await ownerTransaction(master.campaignId, master.userId, async (viewer, session) => {
         const play = await loadPlay(viewer.campaignId, id, session)
-        if (play.operations.includes(operation)) return { viewer, changed: false }
+        if (play.operations.includes(operation)) return { viewer, changed: false, closed: false }
         const $set = await fn(play, viewer, session)
-        if (!$set) return { viewer, changed: false }
+        if (!$set) return { viewer, changed: false, closed: false }
         await plays().updateOne({ _id: id, campaignId: viewer.campaignId }, { ...remember(operation), ...(Object.keys($set).length ? { $set } : {}) }, { session })
-        return { viewer, changed: true }
+        return { viewer, changed: true, closed: ($set.status ?? play.status) === "closed" }
     })
     if (!changed) return
     await auditPlay(master.userId, id, audit)
     await notifyPlay(viewer.campaignId, viewer.ownerId)
     await handOver(id)
+    // Durante o jogo o mestre ainda está marcando: só a partida encerrada conta para a comparação com o plano.
+    if (closed) await factsChanged(viewer.campaignId, viewer.ownerId)
 }
 /** Entrega à análise o que ficou pendente. Se falhar, a rotina de retomada repete: a pendência está gravada na partida. */
 export const handOver = (id: string) => queuePlayAnalysis(id).catch(() => logger.warn({ play: id }, "Fila da análise pendente."))

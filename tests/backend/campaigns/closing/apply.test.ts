@@ -575,12 +575,13 @@ describe("roteiro", () => {
         const id = await play()
         const portao = find(await view(id), "Portão", "plan")
         expect(portao.plan).toMatchObject({ nodeId: SCENE, outcome: "happened", suggestions: [] })
+        const { lastVersion } = (await CampaignPlans.findOne({ campaignId: world.id }).lean())!
         await post(id, { kind: "apply-plan", ...refOf(portao), entry: "new" })
         const saved = (await entry("Portão"))!
         expect(saved).toMatchObject({ kind: "event", happened: true, draft: { body: "O portão foi aberto." } })
         expect((await node(SCENE)).entryId).toBe(String(saved._id))
         const doc = (await CampaignPlans.findOne({ campaignId: world.id }).lean())!
-        expect(doc.lastVersion).toBe(1)
+        expect(doc.lastVersion).toBe(lastVersion + 1)
         await post(id, { kind: "withdraw", ...refOf(find(await view(id), "Portão", "plan")) })
         expect((await node(SCENE)).entryId).toBeNull()
         expect((await plays().findOne({ _id: id }))!.scenes[SCENE]!.mark).toBeNull()

@@ -70,7 +70,7 @@ export function planGraph(content: Pick<PlanContent, "nodes" | "paths">, pieces:
         for (const [id, from] of sources) if (["session", "chapter"].includes(tree.byId.get(id)!.kind)) for (const source of from) link(source, id)
     }
     const next = new Map<string, string[]>()
-    const sources = new Map([...links].map(([to, from]) => [to, [...from]] as const))
+    const sources = new Map([...links].map(([to, from]): [string, string[]] => [to, [...from]]))
     for (const [to, from] of sources) for (const id of from) push(next, id, to)
 
     const forks = new Map<string, Set<string>>()

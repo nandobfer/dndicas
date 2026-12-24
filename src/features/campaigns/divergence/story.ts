@@ -39,7 +39,7 @@ function matchesOf(input: DivergenceInput, graph: PlanGraph): FactMatch[] {
             const own = { factId: outcome.id, title: outcome.title, nightId: night.id, stamp: outcome.stamp }
             const decision = decisions.get(outcome.id)
             // Uma escolha cujo item saiu do plano volta a valer como a revisão disse.
-            if (decision && (decision.unitId === null || graph.units.has(decision.unitId))) return { ...own, unitId: decision.unitId, way: decision.way, by: "master", confidence: "sure", why: "", changed: decision.stamp !== outcome.stamp, revision: decision.revision }
+            if (decision && !decision.cleared && (decision.unitId === null || graph.units.has(decision.unitId))) return { ...own, unitId: decision.unitId, way: decision.way, by: "master", confidence: "sure", why: "", changed: decision.stamp !== outcome.stamp, revision: decision.revision }
             const base = { ...own, changed: false, revision: decision?.revision ?? 0 }
             if (outcome.nodeId) return { ...base, unitId: outcome.nodeId, way: "is", by: "review", confidence: "sure", why: "" }
             const reading = readings.get(outcome.id)
