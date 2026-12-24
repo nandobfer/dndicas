@@ -81,6 +81,14 @@ export async function heavyStage(job: CopyJob) {
     await commit(job, { stage: "finish" })
 }
 
+/** Apaga do destino as páginas e as marcas destas versões, que são ids da própria cópia. */
+export async function dropReading(campaignId: string, versionIds: readonly string[]) {
+    if (!versionIds.length) return
+    const theirs = { campaignId, version: { $in: [...versionIds] } }
+    await parts().deleteMany(theirs)
+    await marks().deleteMany(theirs)
+}
+
 type Rows = PartDoc | MarkDoc
 async function rewrite<T extends Rows>(job: CopyJob, rowsOf: () => ReturnType<typeof parts> | ReturnType<typeof marks>, from: string, move: (doc: T) => T) {
     const model = rowsOf() as unknown as ReturnType<typeof parts>

@@ -11,7 +11,7 @@ import { castMembers } from "@/features/campaigns/models/cast"
 import { encounters } from "@/features/campaigns/models/encounters"
 import { JournalEntries, JournalVersions } from "@/features/campaigns/models/journal"
 import { MapAssets, Maps } from "@/features/campaigns/models/maps"
-import { materials, parts, versions, type MaterialDoc, type VersionDoc } from "@/features/campaigns/models/materials"
+import { marks, materials, parts, versions, type MaterialDoc, type PartDoc, type VersionDoc } from "@/features/campaigns/models/materials"
 import { CampaignPlans } from "@/features/campaigns/models/plan"
 import { Npcs } from "@/features/campaigns/models/preparation"
 import { sceneDescriptions } from "@/features/campaigns/models/scene-description"
@@ -499,14 +499,14 @@ describe("interrupção e retomada", () => {
 
     describe("separada pela versão anterior do servidor, que não guardava o que já era impossível na origem", () => {
         /** Os arquivos já chegaram quando o servidor é trocado. */
-        const separated = async (set: object) => {
+        const separated = async (set: object, stage: "heavy" | "finish" = "heavy") => {
             await withExit()
             await copy(request(into(world.other), { selection: only({ nodes: [s.fight] }) }))
             const before = await kept(world.other)
             const { id } = await ask(request(into(world.other), { selection: only({ nodes: [P("Capítulo 1")], materials: [s.material] }) }))
-            CRASHES.heavy(id)
+            CRASHES[stage](id)
             await settle()
-            await copies().updateOne({ _id: id, state: "running", stage: "heavy" }, { $unset: { "plan.impossible": 1, claim: 1, until: 1 }, $set: set })
+            await copies().updateOne({ _id: id, state: "running", stage }, { $unset: { "plan.impossible": 1, claim: 1, until: 1 }, $set: set })
             expect((await copies().findOne({ _id: id }))!.plan).not.toHaveProperty("impossible")
             expect(await copyPieces().countDocuments({ copyId: id, type: "file", done: true })).toBeGreaterThan(0)
             storage.copyFile.mockClear()
@@ -531,6 +531,23 @@ describe("interrupção e retomada", () => {
             expect(await status(id)).toMatchObject({ state: "ready", failure: null })
             expect((await planOf(world.other)).nodes.find((node) => node.title === "Capela")!.requires).toEqual([])
             expect(storage.copyFile).not.toHaveBeenCalled()
+            for (const rows of [parts(), marks()]) expect(await rows.countDocuments({ campaignId: world.other })).toBe(await rows.countDocuments({ campaignId: world.id }))
+        })
+
+        it("o material excluído da origem nesse meio-tempo não deixa páginas nem marcas no destino", async () => {
+            await parts().insertOne({ _id: "de outro material:1", campaignId: world.other, version: "de outro material", n: 1 } as unknown as PartDoc)
+            const { id } = await separated({ next: 0 }, "finish")
+            for (const rows of [parts(), marks()]) expect(await rows.countDocuments({ campaignId: world.other, version: { $ne: "de outro material" } })).toBeGreaterThan(0)
+            await CampaignPlans.updateOne({ campaignId: world.id, "nodes.id": P("Capela") }, { $set: { "nodes.$.requires": [] } })
+            for (const rows of [materials(), versions(), parts(), marks()]) await rows.deleteMany({ campaignId: world.id })
+            await settle()
+            expect(await status(id)).toMatchObject({ state: "ready", failure: null })
+            await settle()
+            expect((await copies().findOne({ _id: id }))!.dirty).toBe(false)
+            expect((await planOf(world.other)).nodes.map((node) => node.title)).toContain("Capela")
+            expect(await versions().countDocuments({ campaignId: world.other })).toBe(0)
+            expect((await parts().find({ campaignId: world.other }).toArray()).map((row) => row.version)).toEqual(["de outro material"])
+            expect(await marks().countDocuments({ campaignId: world.other })).toBe(0)
         })
     })
 

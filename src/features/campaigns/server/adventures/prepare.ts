@@ -8,7 +8,7 @@ import { copyPieces, type CopyDoc, type CopyPieceDoc } from "../../models/advent
 import { instance } from "../materials/uploads"
 import { assemble, DanglingError, type Assembled } from "./assemble"
 import { originalMissing } from "./baseline"
-import { dropFiles } from "./files"
+import { dropFiles, dropReading } from "./files"
 import { buildGraph, type Graph } from "./graph"
 import { alive, commit, CopyError, type CopyJob } from "./job"
 import { readSource, type Source } from "./read"
@@ -95,13 +95,19 @@ async function coverOf({ request, sourceId, targetId, cover }: CopyDoc) {
     return { from: row.coverKey, key: `campaigns/${targetId}/${version}`, url: `/api/campaigns/${targetId}/cover?v=${version}` }
 }
 
-/** Refazer a leitura aproveita os arquivos que já foram copiados e apaga os que não servem mais. */
+/**
+ * Refazer a leitura aproveita os arquivos que já foram copiados e apaga os que não servem mais. As páginas e as marcas dos materiais saem todas,
+ * enquanto a lista de antes ainda diz quais são: as que continuam são gravadas de novo depois dos arquivos.
+ */
 async function savePieces(job: CopyJob, { docs, files }: Assembled) {
     const copyId = job.copy._id
     const before = (await copyPieces().find({ copyId, type: "file" }).toArray()).filter((row) => row.type === "file")
     const copied = new Map(before.map((row) => [row.to, row]))
     const wanted = new Set(files.map((row) => row.to))
     await dropFiles(before.filter((row) => !wanted.has(row.to)).map((row) => row.to))
+    alive(job)
+    const read = await copyPieces().find({ copyId, type: "doc", collection: "campaign_material_versions" }, { projection: { type: 1, "doc._id": 1 } }).toArray()
+    await dropReading(job.copy.targetId, read.flatMap((row) => (row.type === "doc" ? [String(row.doc._id)] : [])))
     alive(job)
     await copyPieces().deleteMany({ copyId })
     const pieces: CopyPieceDoc[] = [

@@ -4,12 +4,11 @@ import { logger } from "@/lib/logger"
 import { COPY_LIMITS as L, FINAL_COPY_FAILURES } from "../../adventures/constants"
 import { copies, copyOrigins, copyPieces, type CopyDoc } from "../../models/adventures"
 import { CampaignPlans } from "../../models/plan"
-import { marks, parts } from "../../models/materials"
 import { instance } from "../materials/uploads"
 import { changed } from "../realtime"
 import { backoff, free, leased, LostLease } from "../structure/job"
 import { mayCopy } from "./access"
-import { dropFiles, filesStage, heavyStage } from "./files"
+import { dropFiles, dropReading, filesStage, heavyStage } from "./files"
 import { finishStage } from "./finish"
 import { commit, CopyError, type CopyJob } from "./job"
 import { auditCopy, notifyCopy } from "./notify"
@@ -123,8 +122,7 @@ async function clean(copy: CopyDoc) {
                         if (batch.length >= L.batch) await flush()
                     }
                     await flush()
-                    await parts().deleteMany({ campaignId: targetId, version: { $in: versions } })
-                    await marks().deleteMany({ campaignId: targetId, version: { $in: versions } })
+                    await dropReading(targetId, versions)
                     if (request.target.kind !== "existing") {
                         await CampaignPlans.deleteOne({ campaignId: targetId })
                         await copyOrigins().deleteMany({ campaignId: targetId, copyId })
