@@ -3,19 +3,22 @@ import { defineTool, OpexToolError, type OpexToolContext, type OpexToolDef } fro
 import { excerptAround } from "@/features/campaign-shared/journal/search"
 import { analysisSections, natureLabels, recapSections } from "../../analysis/constants"
 import type { AnalysisItem } from "../../analysis/types"
-import { playDate } from "../../play/when"
+import { playDate, type PlayWhen } from "../../play/when"
 import { campaignRoutes } from "../../routes"
 import { lines, sessions, transcripts } from "../../models/recordings"
 import { normalizeSearch } from "../../recordings/transcript-types"
 import { CAMPAIGNS_JOURNAL_AGENT_PERMISSION, JOURNAL_ENTRY_KINDS, JOURNAL_ENTRY_KIND_LABELS, JOURNAL_LIMITS, JOURNAL_STATUS_LABELS, JOURNAL_VISIBILITY_LABELS } from "../../journal/constants"
+import { KNOWLEDGE_KIND_LABELS, KNOWLEDGE_SHOWN_LABELS, KNOWLEDGE_TRUTH_LABELS, type JournalKnowledgeDto } from "../../journal/knowledge"
 import { entryLink, noteLink } from "../../journal/links"
-import type { JournalEntryDto, JournalStateDto } from "../../journal/types"
+import type { ChronologyEntityDto, ChronologyGroupDto, JournalEntryDto, JournalStateDto } from "../../journal/types"
 import type { JournalEntryDoc } from "../../models/journal"
 import { publishedSessions, type PublishedSession } from "../analysis/queries"
 import { effectiveText } from "../recordings/transcription/queries"
 import { analysisRef, blockRefs, journalViewerOf } from "./agent-refs"
+import { chronology, summaryItem } from "./chronology"
 import { linkTargets, recordingLink } from "./dto"
 import { getEntry, listEntries } from "./entries"
+import { knowledgeRef } from "./knowledge-view"
 import { searchJournal, summary, visibleSources } from "./search"
 import { withoutJournalLinks } from "./markdown"
 import { readState } from "./state"
@@ -57,6 +60,27 @@ function entrySummary(entry: Pick<JournalEntryDto, "id" | "kind" | "title" | "st
     }
 }
 
+const quando = (startedAt: number, when?: PlayWhen) => ({ quando: new Date(startedAt).toISOString(), ...(when && when.precision !== "day" ? { dataIncerta: `O horário de \`quando\` só dá a ordem. Diga: ${playDate(startedAt, when, String)}.` } : {}) })
+
+/** O que a pessoa sabe, já registrado como fonte: retirar ou corrigir redige a resposta. */
+function knowledgeOf(context: OpexToolContext, item: JournalKnowledgeDto) {
+    context.journalRefs?.knowledge.add(knowledgeRef(item))
+    const links = linkTargets(item.text)
+    links.entries.forEach((target) => note(context, "entries", target))
+    links.notes.forEach((target) => note(context, "notes", target))
+    const { how, session, who, names } = item.discovery
+    return {
+        tipo: KNOWLEDGE_KIND_LABELS[item.kind],
+        ...(item.text ? { texto: item.text } : {}),
+        ...(item.identity ? { identidade: item.identity.name } : {}),
+        ...(item.shown === "confirmed" ? {} : { apresentadaComo: item.shown === "belief" && item.believer ? `Crença de ${item.believer.title}` : KNOWLEDGE_SHOWN_LABELS[item.shown] }),
+        ...(how ? { comoDescobriu: how } : {}),
+        ...(session ? quando(session.startedAt, session.when) : {}),
+        ...(who === "you" ? { quemDescobriu: "quem conversa" } : names.length ? { quemDescobriu: names.join(", ") } : {}),
+        ...(item.master ? { mestre: { verdade: KNOWLEDGE_TRUTH_LABELS[item.master.truth], quemSabe: item.master.to } } : {}),
+    }
+}
+
 const searchTool = defineTool({
     ...common,
     name: "search_campaign_journal",
@@ -68,7 +92,10 @@ const searchTool = defineTool({
         const viewer = await viewerOf(context)
         // Um item além do limite: `haMais` depende dele, então ele também entra nas referências.
         const limit = JOURNAL_LIMITS.searchGroup
-        const result = await searchJournal(viewer, input.consulta, limit + 1, (doc) => noteBlocks(context, viewer, doc))
+        const result = await searchJournal(viewer, input.consulta, limit + 1, (doc, known) => {
+            noteBlocks(context, viewer, doc)
+            known.forEach(({ dto }) => context.journalRefs?.knowledge.add(knowledgeRef(dto)))
+        })
         result.entries.items.forEach((item) => note(context, "entries", item.id))
         result.notes.items.forEach((item) => note(context, "notes", item.id))
         return {
@@ -84,7 +111,7 @@ const getTool = defineTool({
     ...common,
     name: "get_campaign_journal_entry",
     label: "Ler entrada do diário",
-    description: "Lê uma entrada do diário desta campanha pelo id (de search_campaign_journal ou list_campaign_journal): corpo, relações, fontes gravadas e o `link` para citar.",
+    description: "Lê uma entrada do diário desta campanha pelo id (de search_campaign_journal ou list_campaign_journal): corpo, relações, fontes gravadas, `oQueSeSabe` (o que quem conversa descobriu sobre ela) e o `link` para citar.",
     input: z.strictObject({ id: z.string().regex(/^[a-f0-9]{24}$/i, "Id inválido.") }),
     async execute(input, context) {
         const viewer = await viewerOf(context)
@@ -103,6 +130,7 @@ const getTool = defineTool({
             ...entrySummary(entry),
             texto: entry.body,
             tags: entry.tags,
+            ...(entry.knowledge?.length ? { oQueSeSabe: entry.knowledge.map((item) => knowledgeOf(context, item)) } : {}),
             relacoes: entry.relations.map((relation) => ({ titulo: relation.title, tipo: JOURNAL_ENTRY_KIND_LABELS[relation.kind], rotulo: relation.label, link: entryLink(relation.kind, relation.entryId) })),
             vinculo: entry.subject ? { tipo: entry.subject.kind === "npc" ? "NPC" : "Personagem", nome: entry.subject.name } : null,
             fontes: recorded.map((source) => ({ sessaoGravada: source.recordingId, link: source.link })),
@@ -163,6 +191,45 @@ const stateTool = defineTool({
     },
 })
 
+const chronologyTool = defineTool({
+    ...common,
+    name: "get_campaign_timeline",
+    label: "Linha do tempo",
+    description: "O que aconteceu na campanha, sessão por sessão, da mais recente à mais antiga: acontecimentos, o que foi descoberto (como e por quem) e quem ou o que apareceu, com o `link` de cada item. `semSessao` traz o que não tem sessão definida. Use para perguntas sobre quando, em que ordem ou como algo foi descoberto.",
+    input: z.strictObject({ continuarDe: z.string().regex(/^\d{1,6}$/).optional().describe("Campo `continuarDe` da resposta anterior, para ver as sessões mais antigas") }),
+    async execute(input, context) {
+        const viewer = await viewerOf(context)
+        const page = await chronology(viewer, input.continuarDe ?? null, {
+            onEntry: (doc) => noteBlocks(context, viewer, doc),
+            onSession: (session, published) => {
+                const summary = published && summaryItem(published)
+                if (published) noteItems(context, published.recordingId, summary ? [summary] : published.items.slice(0, 1))
+                else if (session.shared && !viewer.owner) note(context, "recordings", session.shared)
+            },
+        })
+        const item = (entry: ChronologyEntityDto) => {
+            note(context, "entries", entry.id)
+            return { tipo: JOURNAL_ENTRY_KIND_LABELS[entry.kind], titulo: entry.title, link: entryLink(entry.kind, entry.id) }
+        }
+        const groupOf = (group: ChronologyGroupDto) => ({
+            acontecimentos: group.events.map((event) => ({
+                ...item(event),
+                ...(event.label ? { epoca: event.label } : {}),
+                // O texto de uma época fica de fora: a referência do bloco revelado é a do texto de hoje.
+                ...(event.shown === "today" && event.excerpt ? { trecho: event.excerpt } : {}),
+                ...(event.master?.left ? { mestre: { jogadoresNaoVeem: event.master.left === "private" ? "só o mestre vê" : "ainda não aconteceu" } } : {}),
+            })),
+            descobertas: group.discoveries.map(({ entry, knowledge }) => ({ sobre: item(entry), ...knowledgeOf(context, knowledge) })),
+            apareceram: group.entities.map(item),
+        })
+        return {
+            sessoes: page.sessions.map((session) => ({ ...quando(session.session.startedAt, session.session.when), ...(session.title ? { titulo: session.title } : {}), ...(session.summary ? { resumo: session.summary.slice(0, 600) } : {}), ...(session.link ? { link: session.link } : {}), ...groupOf(session) })),
+            ...(page.others ? { semSessao: groupOf(page.others) } : {}),
+            continuarDe: page.next,
+        }
+    },
+})
+
 const escape = (value: string) => value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")
 
 const transcriptTool = defineTool({
@@ -200,7 +267,7 @@ function noteItems(context: OpexToolContext, recordingId: string, items: Analysi
     items.forEach((item) => note(context, "analyses", analysisRef(recordingId, item)))
     return items
 }
-const sessionHead = (campaignId: string, session: PublishedSession) => ({ id: session.recordingId, quando: new Date(session.startedAt).toISOString(), ...(session.when && session.when.precision !== "day" ? { dataIncerta: `O horário de \`quando\` só dá a ordem. Diga: ${playDate(session.startedAt, session.when, String)}.` } : {}), link: campaignRoutes.analysis(campaignId, session.recordingId) })
+const sessionHead = (campaignId: string, session: PublishedSession) => ({ id: session.recordingId, ...quando(session.startedAt, session.when), link: campaignRoutes.analysis(campaignId, session.recordingId) })
 const featOf = ({ section, content }: AnalysisItem) => ({
     feito: content.title ?? "",
     jogadores: (content.members ?? []).map((member) => member.name),
@@ -269,7 +336,7 @@ const analysisTool = defineTool({
     },
 })
 
-export const campaignJournalTools = [searchTool, getTool, listTool, stateTool, transcriptTool, sessionsTool, analysisTool] as OpexToolDef<unknown>[]
+export const campaignJournalTools = [searchTool, getTool, listTool, stateTool, chronologyTool, transcriptTool, sessionsTool, analysisTool] as OpexToolDef<unknown>[]
 
 /** Bloco do prompt de sistema com a pessoa numa campanha (estável enquanto ela estiver lá). */
 export function campaignJournalInstructions(campaignName: string, owner: boolean): string {
@@ -280,7 +347,8 @@ export function campaignJournalInstructions(campaignName: string, owner: boolean
         "- Cite cada informação da campanha como [Título](link), usando exatamente o `link` devolvido pela ferramenta.",
         '- Se as ferramentas não trouxerem a informação, responda: "Não encontrei isso no diário da campanha."',
         "- Nas análises das sessões, o que vem com `natureza` é plano ou hipótese: nunca apresente como fato. Diga quando um feito foi sugerido pela IA.",
+        "- `apresentadaComo` diz como a informação chegou à pessoa: trate rumor e crença como tal, nunca como fato confirmado.",
         "- No diário você só consulta: não narra, não joga, não decide pelo mestre e não promete alterar o diário.",
-        owner ? "- Quem conversa é o mestre: as entradas que só ele vê aparecem marcadas (`soMestre`, `mestre.quemVe`), e `mestre.jogadoresLeemTextoAnterior` diz que os jogadores ainda leem outro texto. No texto, os blocos que começam com `[!segredo]` ou `[!revelar]` são só do mestre: avise sempre que usar algo deles. Deixe claro quando os jogadores não veem a fonte. Das análises de sessões, você só lê o que já foi publicado." : "- Quem conversa é um jogador: você só enxerga o que o mestre liberou para ele.",
+        owner ? "- Quem conversa é o mestre: as entradas que só ele vê aparecem marcadas (`soMestre`, `mestre.quemVe`), e `mestre.jogadoresLeemTextoAnterior` diz que os jogadores ainda leem outro texto. No texto, os blocos que começam com `[!segredo]` ou `[!revelar]` são só do mestre: avise sempre que usar algo deles. Deixe claro quando os jogadores não veem a fonte. `mestre.verdade` e `mestre.quemSabe` dizem se a informação é verdadeira e quem a recebeu. Das análises de sessões, você só lê o que já foi publicado." : "- Quem conversa é um jogador: você só enxerga o que o mestre liberou para ele. Não diga que outra pessoa sabe algo diferente nem que existe algo oculto.",
     ].join("\n")
 }

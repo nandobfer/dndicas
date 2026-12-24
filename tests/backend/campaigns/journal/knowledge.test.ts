@@ -1,0 +1,319 @@
+import { randomUUID } from "node:crypto"
+import { describe, expect, it, vi } from "vitest"
+import type { EntryKnowledgeDto, JournalKnowledgeDto } from "@/features/campaigns/journal/knowledge"
+import type { ChronologyDto, JournalEntryDto, JournalMentionOption, JournalMomentsDto, JournalPreviewDto, JournalSearchDto } from "@/features/campaigns/journal/types"
+import { MemberModel } from "@/features/campaigns/models"
+import { JournalEntries } from "@/features/campaigns/models/journal"
+import { JournalMoments } from "@/features/campaigns/models/journal-moments"
+import { JournalKnowledge } from "@/features/campaigns/models/knowledge"
+import { Assets } from "@/features/campaigns/models/media"
+import { plays } from "@/features/campaigns/models/plays"
+import { sessions } from "@/features/campaigns/models/recordings"
+import { removeMember } from "@/features/campaigns/server/members"
+import { deployment } from "@/lib/integrations/deployment"
+import { addEntry, editEntry, happen, journal, op, party, read, setupWorld, world } from "../world/fixture"
+import { audit, publish, U } from "../world/mocks"
+
+vi.mock("@/lib/db", async () => (await import("../world/mocks")).db)
+vi.mock("@/core/database/db", async () => (await import("../world/mocks")).coreDb)
+vi.mock("@/lib/pusher/channels", async () => (await import("../world/mocks")).pusher)
+vi.mock("@/lib/storage/s3", async () => (await import("../world/mocks")).storage)
+vi.mock("@/features/auth/server/actor", async () => (await import("../world/mocks")).actor)
+
+setupWorld()
+
+const T = 1_700_000_000_000
+const DAY = 86_400_000
+const at = (kind: string, id: string, label: string) => `[${label}](#diario:${kind}:${id})`
+const get = <R,>(path: string, as = U.A, status = 200) => read(journal(path, "GET", undefined, { as }), status) as Promise<R>
+const only = (...ids: string[]) => ({ mode: "members", memberIds: ids })
+const grant = (to: string, over: Record<string, unknown> = {}) => ({ to, how: "", session: null, by: [], ...over })
+const fact = (text: string, grants: unknown[], over: Record<string, unknown> = {}) => ({ kind: "fact", text, grants, ...over })
+const base = (entryId: string) => `entries/${entryId}/knowledge`
+const tell = (entryId: string, knowledge: object, over: { release?: number; status?: number; operation?: string } = {}) =>
+    read(journal(base(entryId), "POST", { knowledge, release: over.release ?? null }, { operation: over.operation }), over.status ?? 201) as Promise<EntryKnowledgeDto>
+const correct = (entryId: string, id: string, rev: number, knowledge: object, status = 200) => read(journal(`${base(entryId)}/${id}`, "PATCH", { knowledge }, { rev }), status)
+const revoke = (entryId: string, id: string, rev: number, from: "all" | string[] = "all", status = 200) => read(journal(`${base(entryId)}/${id}/revoke`, "POST", { from }, { rev }), status)
+const erase = (entryId: string, id: string, rev: number, status = 200) => read(journal(`${base(entryId)}/${id}`, "DELETE", undefined, { rev }), status)
+const known = async (entryId: string, as = U.A) => (await get<JournalEntryDto>(`entries/${entryId}`, as)).knowledge ?? []
+
+async function play(day: number, title = `Sessão ${day}`) {
+    const _id = randomUUID()
+    await plays().insertOne({ _id, campaignId: world.id, sessionId: null, title, chapter: "", status: "closed", versions: [], current: null, scenes: {}, clues: {}, recordings: [], operations: [], revision: 1, startedAt: T + day * DAY, endedAt: T + day * DAY + 1000, createdBy: U.gm } as never)
+    return _id
+}
+const source = (playId: string) => ({ kind: "play", playId, at: null })
+
+/** Todas as leituras de um jogador, cruas. */
+async function everything(as: string, entryIds: string[], terms: string[]) {
+    const paths = ["summary", "entries", "chronology", "gallery", "mentions?q=", "state", "notes", ...terms.flatMap((term) => [`search?q=${encodeURIComponent(term)}`, `mentions?q=${encodeURIComponent(term)}`]), ...entryIds.flatMap((id) => ["", "/preview", "/moments", "/knowledge"].map((tail) => `entries/${id}${tail}`))]
+    const texts = await Promise.all(paths.map(async (path) => (await journal(path, "GET", undefined, { as })).text()))
+    // A busca devolve o próprio termo pedido.
+    return texts.join("\n").replace(/"query":"[^"]*"/g, "")
+}
+
+describe("conhecimento por pessoa", () => {
+    it("dois jogadores veem o mesmo NPC, só um sabe da traição, e revogar tira a informação de todas as leituras", async () => {
+        const session = await play(2)
+        const cult = await addEntry({ kind: "faction", title: "Culto do Corvo", visibility: only(world.a) })
+        const npc = await addEntry({ title: "Mirella", body: "Guia do grupo.", visibility: party, sources: [source(session)] })
+        const created = await tell(npc.id, fact(`Ela trai o grupo pelo ${at("faction", cult.id, "Culto do Corvo")}.`, [grant(world.a, { how: "Leu a carta escondida", session, by: [world.a] })], { truth: "true" }))
+        const ids = [npc.id, cult.id]
+        const terms = ["trai", "carta", "Corvo", "Mirella"]
+
+        const mine = await get<JournalEntryDto>(`entries/${npc.id}`)
+        expect(mine.knowledge).toEqual([expect.objectContaining({ kind: "fact", shown: "confirmed", mentions: [expect.objectContaining({ id: cult.id })], discovery: expect.objectContaining({ how: "Leu a carta escondida", who: "you", names: [], session: { id: session, startedAt: T + 2 * DAY } }) })])
+        expect((await get<JournalPreviewDto>(`entries/${npc.id}/preview`)).entry.knowledge).toHaveLength(1)
+        expect((await get<JournalSearchDto>("search?q=trai")).entries.items).toMatchObject([{ id: npc.id, excerpt: expect.stringContaining("trai o grupo") }])
+        expect((await get<ChronologyDto>("chronology")).sessions[0]!.discoveries).toMatchObject([{ entry: { id: npc.id }, knowledge: { text: expect.stringContaining("trai") } }])
+
+        const trace = new RegExp(`trai o|carta|Corvo|${cult.id}|${created.items[0]!.id}|"knowledge"|"truth"|"master"`)
+        expect(await everything(U.B, ids, terms)).not.toMatch(trace)
+        expect((await get<JournalSearchDto>("search?q=trai", U.B)).entries).toEqual({ hasMore: false, items: [] })
+        expect((await get<JournalEntryDto>(`entries/${npc.id}`, U.B)).title).toBe("Mirella")
+
+        await revoke(npc.id, created.items[0]!.id, 1)
+        expect(await everything(U.A, [npc.id], ["trai", "carta"])).not.toMatch(/trai o|carta|"knowledge"/)
+        // O registro continua com o mestre, com quem a perdeu no histórico.
+        expect((await get<EntryKnowledgeDto>(base(npc.id), U.gm)).items[0]).toMatchObject({ grants: [], history: [{ action: "revoke", removed: [world.a] }, { action: "create", added: [world.a] }] })
+        expect(JSON.stringify(audit.mock.calls)).not.toMatch(/trai|carta|Mirella/)
+    })
+
+    it("uma informação falsa chega com o mesmo formato de uma verdadeira, sem nada que a denuncie", async () => {
+        const [entry, npc] = [await addEntry({ title: "Barão", visibility: party }), await addEntry({ title: "Estalajadeira" })]
+        const grants = [grant(world.a)]
+        await tell(entry.id, fact("O barão é um vampiro.", grants, { truth: "true" }))
+        const lie = await tell(entry.id, fact("O barão é um lobisomem.", grants, { truth: "false", npcs: [{ entryId: npc.id, stance: "denies", note: "Conhece o segredo" }] }))
+        const [real, fake] = await known(entry.id)
+        const same = { id: "", text: "", discovery: null }
+        expect({ ...fake, ...same }).toEqual({ ...real, ...same })
+        expect(await everything(U.A, [entry.id], ["barao"])).not.toMatch(/truth|false,"npcs|Conhece o segredo|Estalajadeira|denies/)
+        expect(lie.items.map((item) => item.truth)).toEqual(["true", "false"])
+        expect((await get<EntryKnowledgeDto>(base(npc.id), U.gm)).known).toMatchObject([{ entry: { id: entry.id }, stance: "denies", note: "Conhece o segredo" }])
+    })
+
+    it("a crença só diz de quem é a quem vê essa pessoa", async () => {
+        const [entry, gossip] = [await addEntry({ title: "Moinho", visibility: party }), await addEntry({ title: "Velha Ismark", visibility: only(world.a) })]
+        await tell(entry.id, fact("Bruxas moram ali.", [grant("party")], { shown: "belief", believerId: gossip.id }))
+        expect((await known(entry.id))[0]!.believer).toMatchObject({ title: "Velha Ismark" })
+        expect((await known(entry.id, U.B))[0]).toMatchObject({ shown: "belief", believer: null })
+        expect(await everything(U.B, [entry.id], ["bruxas"])).not.toMatch(new RegExp(`Ismark|${gossip.id}`))
+    })
+
+    it("a identidade revelada traz o nome só a quem a recebeu, na entrada, na busca e no `@`", async () => {
+        const secret = [{ name: "Conde Strahd", secret: true }]
+        const entry = await addEntry({ title: "O Viajante", body: "Capa preta.", aliases: secret, visibility: party })
+        const created = await tell(entry.id, { kind: "identity", identity: { alias: "conde strahd" }, grants: [grant(world.a)] })
+        const found = async (as: string) => [(await get<JournalMentionOption[]>("mentions?q=strahd", as)).map((item) => [item.id, item.alias]), (await get<JournalSearchDto>("search?q=strahd", as)).entries.items.map((item) => item.id)]
+        expect(await get<JournalEntryDto>(`entries/${entry.id}`)).toMatchObject({ aliases: ["Conde Strahd"], knowledge: [{ identity: { name: "Conde Strahd", entry: null } }] })
+        expect(await found(U.A)).toEqual([[[entry.id, "Conde Strahd"]], [entry.id]])
+        expect(await found(U.B)).toEqual([[], []])
+        expect(await everything(U.B, [entry.id], ["strahd"])).not.toMatch(/Strahd/)
+        await revoke(entry.id, created.items[0]!.id, 1)
+        expect(await found(U.A)).toEqual([[], []])
+        expect(await everything(U.A, [entry.id], ["strahd"])).not.toMatch(/Strahd/)
+    })
+
+    it("um apelido secreto escrito no texto sai oculto para quem não o recebeu, e o mestre é avisado antes", async () => {
+        const entry = await addEntry({ title: "O Viajante", aliases: [{ name: "Strahd", secret: true }], visibility: party })
+        const input = fact("Strahd matou o prefeito.", [grant("party", { how: "Strahd confessou" })])
+        const preview = (await read(journal(`${base(entry.id)}/preview`, "POST", { knowledge: input, memberId: world.a }))) as { visible: boolean; item: JournalKnowledgeDto; warnings: string[] }
+        expect(preview).toMatchObject({ visible: true, item: { text: "[oculto] matou o prefeito.", discovery: { how: "[oculto] confessou" } }, warnings: [expect.stringContaining("Strahd")] })
+        expect(await JournalKnowledge.countDocuments({ campaignId: world.id })).toBe(0)
+        await tell(entry.id, input)
+        const { id: _shown, ...shown } = (await known(entry.id))[0]!
+        const { id: _previewed, ...previewed } = preview.item
+        expect({ ...shown, discovery: { ...shown.discovery, at: "" } }).toEqual({ ...previewed, discovery: { ...previewed.discovery, at: "" } })
+        expect(await everything(U.A, [entry.id], ["prefeito"])).not.toContain("Strahd")
+    })
+
+    it("quem descobriu só tem nome numa informação do grupo todo", async () => {
+        const entry = await addEntry({ title: "Cripta", visibility: party })
+        await tell(entry.id, fact("Há um alçapão.", [grant("party", { by: [world.a] })]))
+        await tell(entry.id, fact("O alçapão tem veneno.", [grant(world.b, { by: [world.a] })]))
+        const [group, single] = await known(entry.id, U.B)
+        expect(group!.discovery).toMatchObject({ who: "group", names: ["Jogador"] })
+        expect(single!.discovery).toMatchObject({ who: null, names: [] })
+        expect((await known(entry.id)).map((item) => item.discovery.who)).toEqual(["you"])
+    })
+})
+
+describe("quem recebe", () => {
+    it("a informação sobre uma entrada oculta não chega nem avisa; liberar junto só soma leitores", async () => {
+        const entry = await addEntry({ title: "Espião", visibility: only(world.b) })
+        publish.mockClear()
+        const waiting = await tell(entry.id, fact("Carrega um punhal.", [grant(world.a)]))
+        expect(waiting.items[0]!.waiting).toEqual([world.a])
+        await get(`entries/${entry.id}`, U.A, 404)
+        expect(await everything(U.A, [], ["punhal"])).not.toMatch(/punhal|Espião/)
+        expect(publish.mock.calls).toEqual([[[`private-campaigns-u-${U.gm}`], "campaigns.journal.changed", { campaignId: world.id }]])
+
+        const { id } = waiting.items[0]!
+        await tell(entry.id, fact("É canhoto.", [grant(world.a)]), { release: entry.revision + 5, status: 409 })
+        await tell(entry.id, fact("É canhoto.", [grant(world.a)]), { release: waiting.revision })
+        expect((await JournalEntries.findById(entry.id).lean())!.visibility).toMatchObject({ mode: "members", memberIds: [world.b, world.a] })
+        expect((await known(entry.id)).map((item) => item.text)).toEqual(["Carrega um punhal.", "É canhoto."])
+        expect(id).toBeTruthy()
+    })
+
+    it("avisa só quem é afetado: quem ganhou recebe a novidade, quem perdeu descarta o que tinha, sem dizer o quê", async () => {
+        const entry = await addEntry({ title: "Ponte", visibility: party })
+        publish.mockClear()
+        const { items } = await tell(entry.id, fact("Vai cair.", [grant(world.a)]))
+        const sent = () => publish.mock.calls.map(([channels, , payload]) => [channels, payload])
+        const [gm, ana, bia] = [U.gm, U.A, U.B].map((user) => `private-campaigns-u-${user}`)
+        expect(sent()).toEqual([[[gm], { campaignId: world.id }], [[ana], { campaignId: world.id, news: true }]])
+        publish.mockClear()
+        await correct(entry.id, items[0]!.id, 1, fact("Vai cair.", [grant(world.b)]))
+        expect(sent()).toEqual(expect.arrayContaining([[[ana], { campaignId: world.id, revoked: true }], [[bia], { campaignId: world.id, news: true }]]))
+        publish.mockClear()
+        await correct(entry.id, items[0]!.id, 2, fact("Já caiu.", [grant(world.b)]))
+        expect(sent()).toEqual([[[gm], { campaignId: world.id }], [[bia], { campaignId: world.id, revoked: true }]])
+    })
+
+    it("tirar uma pessoa do que é do grupo deixa os outros jogadores", async () => {
+        const entry = await addEntry({ title: "Ponte", visibility: party })
+        const { items } = await tell(entry.id, fact("Vai cair.", [grant("party", { how: "Ouviram o estalo" })]))
+        await revoke(entry.id, items[0]!.id, 1, [world.a])
+        expect(await known(entry.id)).toEqual([])
+        expect((await known(entry.id, U.B))[0]!.discovery).toMatchObject({ how: "Ouviram o estalo", who: null })
+    })
+
+    it("quem sai perde o que sabia, e um novo convite não devolve", async () => {
+        const entry = await addEntry({ title: "Ponte", visibility: party })
+        await tell(entry.id, fact("Vai cair.", [grant(world.a), grant(world.b, { by: [world.a, world.b] })]))
+        await removeMember(world.id, U.A)
+        const [row] = await JournalKnowledge.find({ campaignId: world.id }).lean()
+        expect(row!.grants).toMatchObject([{ to: world.b, by: [world.b] }])
+        expect(row!.history.at(-1)).toMatchObject({ action: "leave", removed: [world.a] })
+        await MemberModel.updateOne({ _id: world.a }, { $set: { status: "joined" } })
+        expect(await known(entry.id)).toEqual([])
+    })
+
+    it("jogador não lê o registro nem escreve; revisão antiga e referências de fora são recusadas; repetir não duplica", async () => {
+        const [entry, foreign] = [await addEntry({ title: "Ponte", visibility: party }), await addEntry({ title: "De outra mesa" }, { campaign: world.other })]
+        const operation = op()
+        const input = fact("Vai cair.", [grant(world.a)])
+        const { items } = await tell(entry.id, input, { operation })
+        expect((await tell(entry.id, input, { operation })).items).toHaveLength(1)
+        const { id } = items[0]!
+        await get(base(entry.id), U.A, 404)
+        for (const [path, method, body] of [["", "POST", { knowledge: input }], [`/${id}`, "PATCH", { knowledge: input }], [`/${id}`, "DELETE", undefined], [`/${id}/revoke`, "POST", { from: "all" }], ["/preview", "POST", { knowledge: input, memberId: world.b }]] as const)
+            expect((await journal(`${base(entry.id)}${path}`, method, body, { as: U.A })).status, `${method} ${path}`).toBe(403)
+        await correct(entry.id, id, 1, fact("Já caiu.", [grant(world.a)]))
+        await correct(entry.id, id, 1, input, 409)
+        await revoke(entry.id, id, 1, "all", 409)
+        await tell(entry.id, fact("x", [], { believerId: foreign.id, shown: "belief" }), { status: 400 })
+        await tell(entry.id, fact(`Ver ${at("npc", foreign.id, "alguém")}`, []), { status: 400 })
+        await tell(entry.id, fact("x", [grant("c".repeat(24))]), { status: 400 })
+        await tell(entry.id, fact("x", [grant(world.a, { session: "nada" })]), { status: 400 })
+        await tell(entry.id, fact("> [!segredo] x", [grant(world.a)]), { status: 400 })
+        await tell(entry.id, { kind: "identity", identity: { alias: "Ninguém" }, grants: [] }, { status: 400 })
+        await erase(entry.id, id, 2)
+        expect(await known(entry.id)).toEqual([])
+        await erase(entry.id, id, 3, 404)
+    })
+})
+
+describe("na época", () => {
+    it("o que se soube depois não aparece na sessão anterior, e revogar tira também do passado", async () => {
+        const [second, fifth] = [await play(2), await play(5)]
+        const entry = await addEntry({ title: "Mirella", body: "Guia.", visibility: party })
+        const doc = (await JournalEntries.findById(entry.id).lean())!
+        const layer = { kind: "npc", happened: false, draft: doc.draft, made: {} }
+        for (const [session, day] of [[second, 2], [fifth, 5]] as const) await JournalMoments.create({ campaignId: world.id, entryId: entry.id, session, startedAt: T + day * DAY, now: layer, before: null, publication: doc.publication, readers: [world.a, world.b], closed: false, dirty: false })
+        const { items } = await tell(entry.id, fact("Trai o grupo.", [grant(world.a, { session: fifth })]))
+        const texts = async (as = U.A) => Object.fromEntries((await get<JournalMomentsDto>(`entries/${entry.id}/moments`, as)).moments.map((row) => [Math.round((row.startedAt - T) / DAY), (row.entry.knowledge ?? []).map((item) => item.text)]))
+        expect(await texts()).toEqual({ 2: [], 5: ["Trai o grupo."] })
+        expect(await texts(U.B)).toEqual({ 2: [], 5: [] })
+        await revoke(entry.id, items[0]!.id, 1)
+        expect(await texts()).toEqual({ 2: [], 5: [] })
+    })
+})
+
+describe("linha do tempo", () => {
+    it("traz o que aconteceu por sessão, sem futuro, número, contagem ou lacuna do que está oculto", async () => {
+        const [first, second] = [await play(1, "Plano: a emboscada"), await play(2, "Plano: o baile")]
+        const event = async (title: string, order: number, over: Record<string, unknown> = {}) => addEntry({ kind: "event", title, body: `${title}.`, visibility: party, happened: true, timeline: { order, label: "" }, ...over })
+        const fall = await event("A queda", 2, { sources: [source(first)], timeline: { order: 2, label: "Dia 1" } })
+        await event("Segredo do duque", 3, { visibility: { mode: "master", memberIds: [] }, sources: [source(second)] })
+        await event("Chegada", 5, { sources: [source(first)] })
+        await event("O que virá", 9, { happened: false })
+        const lost = await event("Baile", 7, { sources: [source(second)] })
+
+        const page = await get<ChronologyDto>("chronology")
+        const raw = JSON.stringify(page)
+        // Sem nada publicado nem visto naquelas sessões, o jogador não fica sabendo delas.
+        expect(page).toMatchObject({ sessions: [], next: null, others: { events: [{ title: "A queda" }, { title: "Chegada" }, { title: "Baile" }] } })
+        expect(raw).not.toMatch(/duque|virá|order|master|Plano/)
+        await tell(fall.id, { kind: "presence", grants: [grant("party", { session: first })] })
+        const now = await get<ChronologyDto>("chronology", U.B)
+        expect(now.sessions.map((row) => [row.session.startedAt, row.title, row.events.map((item) => item.title), row.discoveries.length])).toEqual([[T + DAY, "", ["A queda", "Chegada"], 1]])
+        expect(now.others!.events.map((item) => item.id)).toEqual([lost.id])
+        expect(JSON.stringify(now)).not.toContain(second)
+
+        const master = await get<ChronologyDto>("chronology", U.gm)
+        expect(master.sessions.map((row) => row.title)).toEqual(["Plano: o baile", "Plano: a emboscada"])
+        expect(master.sessions[0]!.events.map((item) => [item.title, item.master!.left])).toEqual([["Segredo do duque", "private"], ["Baile", null]])
+        expect(master.others!.events).toMatchObject([{ title: "O que virá", master: { left: "future" } }])
+        await happen(master.others!.events[0]!.id, master.others!.events[0]!.master!.revision)
+        expect((await get<ChronologyDto>("chronology")).others!.events.map((item) => item.title)).toContain("O que virá")
+        expect((await get<JournalEntryDto>(`entries/${fall.id}`)).timeline).toEqual({ label: "Dia 1" })
+    })
+
+    it("pagina por sessão, com o que não tem sessão só na primeira página", async () => {
+        for (let day = 1; day <= 10; day++) await addEntry({ kind: "event", title: `Fato ${day}`, happened: true, visibility: party, sources: [source(await play(day))] })
+        await addEntry({ kind: "event", title: "Solto", happened: true, visibility: party })
+        const first = await get<ChronologyDto>("chronology", U.gm)
+        expect([first.sessions.length, first.sessions[0]!.events[0]!.title, first.others!.events.length]).toEqual([8, "Fato 10", 1])
+        const last = await get<ChronologyDto>(`chronology?cursor=${first.next}`, U.gm)
+        expect([last.sessions.map((row) => row.events[0]!.title), last.others, last.next]).toEqual([["Fato 2", "Fato 1"], null, null])
+    })
+})
+
+describe("ver como jogador", () => {
+    it("o mestre recebe exatamente o que o jogador recebe, exceto as notas particulares, e não escreve nada", async () => {
+        const image = String((await Assets.collection.insertOne({ campaignId: world.id, name: "Retrato de Strahd", mime: "image/png", size: 1, status: "ready", key: op(), revision: 1, createdBy: U.gm, operation: op(), hash: op() } as never)).insertedId)
+        const entry = await addEntry({ title: "O Viajante", aliases: [{ name: "Strahd", secret: true }], attachments: [image], visibility: only(world.a) })
+        await tell(entry.id, fact("Teme espelhos.", [grant(world.a)]))
+        await read(journal("notes", "POST", { title: "Só minha", body: "Desconfio de todos" }, { as: U.A }), 201)
+        await read(journal("notes", "POST", { title: "Ao mestre", body: "Posso ajudar", sharedWithMaster: true }, { as: U.A }), 201)
+        const strip = (value: unknown) => JSON.stringify(value).replaceAll(`as=${world.a}&`, "").replaceAll(`?as=${world.a}`, "").replaceAll(`&as=${world.a}`, "")
+        for (const path of [`entries/${entry.id}`, "entries", "chronology", "gallery", "search?q=espelhos", "mentions?q=viajante", `entries/${entry.id}/preview`]) {
+            const own = await get(path)
+            expect(strip(await get(`${path}${path.includes("?") ? "&" : "?"}as=${world.a}`, U.gm)), path).toBe(JSON.stringify(own))
+            // O nome do arquivo também não conta o apelido secreto.
+            expect(JSON.stringify(own)).not.toContain("Strahd")
+        }
+        const [file] = await get<{ url: string }[]>(`gallery?as=${world.a}`, U.gm)
+        expect(file!.url).toContain(`as=${world.a}`)
+        const notes = await (await journal(`notes?as=${world.a}`, "GET")).text()
+        expect(notes).toContain("Ao mestre")
+        expect(`${notes}${await (await journal(`search?q=desconfio&as=${world.a}`, "GET")).text()}`).not.toMatch(/Só minha|de todos/)
+
+        await get(`entries/${entry.id}?as=${world.b}`, U.gm, 404)
+        await get(`entries?as=${world.b}`, U.A, 403)
+        expect((await journal(`entries/${entry.id}?as=${world.a}`, "PATCH", {}, {})).status).toBe(400)
+        expect((await journal(`notes?as=${world.a}`, "POST", { title: "x", body: "y" })).status).toBe(400)
+    })
+})
+
+describe("vazamentos corrigidos", () => {
+    it("um termo que só casa com o que virou secreto não conta nem em “há mais”", async () => {
+        const late = await addEntry({ title: "Velho", aliases: [{ name: "Azalin", secret: false }], visibility: party })
+        for (let index = 0; index < 12; index++) await addEntry({ kind: "event", title: `Conversa ${index}`, body: `Falaram com ${at("npc", late.id, "Azalin")}.`, visibility: party })
+        await editEntry(late.id, late.revision, { title: "Velho", visibility: party, aliases: [{ name: "Azalin", secret: true }] })
+        expect((await get<JournalSearchDto>("search?q=azalin")).entries).toEqual({ hasMore: false, items: [] })
+    })
+
+    it("a sessão que o jogador pode ouvir aparece com o link dela; a privada, não", async () => {
+        const instance = deployment("livekit").instance
+        const [shared, hidden] = [randomUUID(), randomUUID()]
+        await sessions().insertMany([{ _id: shared, instance, campaignId: world.id, open: false, visibility: "campaign", startedAt: T }, { _id: hidden, instance, campaignId: world.id, open: false, visibility: "owner", startedAt: T + DAY }] as never)
+        for (const id of [shared, hidden]) await addEntry({ kind: "event", title: `Fato ${id === shared}`, happened: true, visibility: party, sources: [{ kind: "recording", recordingId: id, at: null }] })
+        const page = await get<ChronologyDto>("chronology")
+        expect(page.sessions.map((row) => row.link)).toEqual([expect.stringContaining(shared)])
+        expect(JSON.stringify(page)).not.toContain(hidden)
+        expect(page.others!.events.map((item) => item.title)).toEqual(["Fato false"])
+    })
+})

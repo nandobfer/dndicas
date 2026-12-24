@@ -21,15 +21,6 @@ import { contentOf, journalVisibilityFilter, kindOf, publicOf, type JournalViewe
 export const placeMissing = () => new DomainError(404, "Este lugar não está no atlas.", "PLACE_NOT_FOUND")
 export const DELETED_TITLE = "Registro excluído"
 
-/** "Ver como jogador": a mesma leitura que essa pessoa faria. Só o dono pode pedir. */
-export async function viewAs(viewer: JournalViewer, memberId: string | null): Promise<JournalViewer> {
-    if (!memberId) return viewer
-    if (!viewer.owner) throw ownerOnly()
-    const member = mongoose.isObjectIdOrHexString(memberId) ? await MemberModel.findOne({ _id: memberId, campaignId: viewer.campaignId, status: "joined", role: "player" }).select("userId").lean() : null
-    if (!member) throw new DomainError(404, "Este participante não está mais na campanha.", "NOT_FOUND")
-    return { ...viewer, owner: false, memberId: String(member._id), userId: member.userId }
-}
-
 /**
  * Tudo o que decide o que um leitor vê sai do mesmo instante do banco: uma remoção confirmada entre duas consultas nunca mostra o ponto sem
  * a retenção dele. Dentro da sessão, as consultas vão uma de cada vez.

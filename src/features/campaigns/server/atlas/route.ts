@@ -7,6 +7,7 @@ import { CAMPAIGNS_PLAY_PERMISSION } from "../../constants"
 import { journeyChangesSchema, journeyInputSchema, markChangesSchema, markInputSchema, placeChangesSchema, placeInputSchema, placeLossSchema, placePersonSchema, placeSceneSchema } from "../../atlas/schema"
 import { objectId } from "../../scenes/schema"
 import { missing } from "../access"
+import { requireOwnView, viewAs } from "../journal/view-as"
 import { loadViewer } from "../journal/visibility"
 import { loadMaster } from "../materials/access"
 import { reviewInputSchema, startInputSchema } from "../../atlas/assembly-schema"
@@ -17,7 +18,7 @@ import { placeImage } from "./files"
 import { createJourney, removeJourney, suggestStops, updateJourney } from "./journeys"
 import { createMark, removeMark, updateMark } from "./marks"
 import { addScene, createPlace, linkPerson, removePlace, updatePlace } from "./nodes"
-import { readAtlas, readMap, viewAs } from "./view"
+import { readAtlas, readMap } from "./view"
 
 /**
  * `/api/campaigns/[id]/atlas/[[...path]]` (DND-140). Ler: `campaigns.play` e vínculo ativo, com a projeção de cada leitor. Escrever:
@@ -40,6 +41,7 @@ export const atlasRoute = withRoute<{ id: string }>(async ({ req, params }) => {
     const account = await atlasAccount()
     const query = req.nextUrl.searchParams
     try {
+        requireOwnView(method, query.get("as"))
         // `assembly` (DND-155) é só do dono, também na leitura: o jogador não sabe que ela existe.
         if (section === "assembly") {
             const master = await loadMaster(params.id, account.id)

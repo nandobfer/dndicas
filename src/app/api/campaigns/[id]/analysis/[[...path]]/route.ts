@@ -8,6 +8,7 @@ import { analysisCommand, reprocessAnalysis, retryAnalysis, retryCommand, startA
 import { analysisImage, commandImage, imageCommand, readReferences } from "@/features/campaigns/server/analysis/image-commands"
 import { publishAnalysis, unpublishAnalysis } from "@/features/campaigns/server/analysis/publish"
 import { readAnalysis, readSessions, readVersion } from "@/features/campaigns/server/analysis/queries"
+import { requireOwnView } from "@/features/campaigns/server/journal/view-as"
 import { addFact, factCommand, reviewCommand, reviewItems } from "@/features/campaigns/server/analysis/review"
 
 const noStore = { headers: { "Cache-Control": "private, no-store" } }
@@ -19,7 +20,9 @@ async function handle(req: NextRequest, id: string, user: string, path: string[]
     const [rid, action, item, asset] = path
     if (rid && action === "images" && item && asset && path.length === 4 && req.method === "GET")
         return analysisImage(id, async () => (await authorizeCall(req)).user, rid, item, asset, req.nextUrl.searchParams.has("thumbnail"))
-    if (!rid && req.method === "GET") return ok(await readSessions(id, user), noStore)
+    const as = req.nextUrl.searchParams.get("as")
+    requireOwnView(req.method, as)
+    if (!rid && req.method === "GET") return ok(await readSessions(id, user, as), noStore)
     if (!rid || path.length > 2) throw missing()
     const version = req.nextUrl.searchParams.get("version")
     if (req.method === "GET" && !action && version !== null) {

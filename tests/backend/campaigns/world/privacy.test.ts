@@ -14,7 +14,7 @@ vi.mock("@/features/auth/server/actor", async () => (await import("./mocks")).ac
 
 setupWorld()
 
-const PLAYER_READS = ["summary", "entries", "entries?kind=clue,secret,npc", "timeline", "gallery", "search?q=ireena", "search?q=vampiro"]
+const PLAYER_READS = ["summary", "entries", "entries?kind=clue,secret,npc", "chronology", "gallery", "search?q=ireena", "search?q=vampiro"]
 const seen = async (user: string) => (await Promise.all(PLAYER_READS.map(async (path) => (await journal(path, "GET", undefined, { as: user })).text()))).join("\n")
 
 describe("central só do mestre", () => {

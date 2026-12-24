@@ -18,6 +18,8 @@ export interface JournalViewer {
     ownerId: string
     name: string
     status: "active" | "archived"
+    /** O mestre olha pela visão deste jogador (`view-as.ts`). */
+    inspected?: true
 }
 
 export async function loadViewer(campaignId: string, userId: string, session: ClientSession | null = null): Promise<JournalViewer> {
@@ -44,10 +46,10 @@ export function journalVisibilityFilter(viewer: Pick<JournalViewer, "campaignId"
     }
 }
 
-/** Notas: as do próprio leitor; o mestre também lê (sem editar) as compartilhadas com ele. */
-export function noteVisibilityFilter(viewer: Pick<JournalViewer, "campaignId" | "memberId" | "owner">): QueryFilter<JournalNoteDoc> {
+/** Notas: as do próprio leitor; o mestre também lê (sem editar) as compartilhadas com ele, e só essas quando olha pela visão do jogador. */
+export function noteVisibilityFilter(viewer: Pick<JournalViewer, "campaignId" | "memberId" | "owner" | "inspected">): QueryFilter<JournalNoteDoc> {
     if (viewer.owner) return { campaignId: viewer.campaignId, $or: [{ memberId: viewer.memberId }, { sharedWithMaster: true }] }
-    return { campaignId: viewer.campaignId, memberId: viewer.memberId }
+    return { campaignId: viewer.campaignId, memberId: viewer.memberId, ...(viewer.inspected ? { sharedWithMaster: true } : {}) }
 }
 
 /** A cópia que algum jogador lê hoje. A que sobrou numa entrada "Só mestre" (de antes da DND-153) não conta. */

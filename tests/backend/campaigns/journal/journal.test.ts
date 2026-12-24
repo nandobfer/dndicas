@@ -118,7 +118,7 @@ describe("visibilidade das entradas", () => {
         const summary = await data(call("summary", "GET", undefined, { as: U.A }))
         expect(summary.counts.npc).toBe(0)
         expect(summary.members).toBeUndefined()
-        expect(await data(call("timeline", "GET", undefined, { as: U.A }))).toEqual([])
+        expect(await data(call("chronology", "GET", undefined, { as: U.A }))).toEqual({ sessions: [], others: null, next: null })
     })
 
     it("salvar já vale para o grupo, para os destinatários escolhidos ou só para o mestre", async () => {
@@ -193,13 +193,13 @@ describe("visibilidade das entradas", () => {
 
     it("trechos da busca, da cronologia e das notas não levam o destino dos links internos", async () => {
         const hidden = await create({ title: "Covil secreto", kind: "location", visibility: master })
-        const main = await create({ title: "Rumores", kind: "event", body: `Fale do [covil](#diario:location:${hidden.id}) hoje.`, timeline: { order: 1, label: "Dia 1" } })
+        const main = await create({ title: "Rumores", kind: "event", happened: true, body: `Fale do [covil](#diario:location:${hidden.id}) hoje.`, timeline: { order: 1, label: "Dia 1" } })
         await data(call("notes", "POST", { title: "Minha", body: `Rever o [covil](#diario:location:${hidden.id})`, entryId: null, sharedWithMaster: false }, { as: U.A }), 201)
         const found = await data(call("search?q=covil", "GET", undefined, { as: U.A }))
         expect(found.entries.items[0].excerpt).toBe("Fale do covil hoje.")
         expect(found.notes.items[0].excerpt).toBe("Rever o covil")
-        const line = await data(call("timeline", "GET", undefined, { as: U.A }))
-        expect(line[0].excerpt).toBe("Fale do covil hoje.")
+        const line = await data(call("chronology", "GET", undefined, { as: U.A }))
+        expect(line.others.events[0].excerpt).toBe("Fale do covil hoje.")
         expect(JSON.stringify([found, line])).not.toMatch(new RegExp(`${hidden.id}|#diario`))
         // O índice também não guarda o destino: o id e o tipo do alvo não são pesquisáveis.
         for (const q of [hidden.id, "diario:location"]) expect((await data(call(`search?q=${q}`, "GET", undefined, { as: U.A }))).entries.items).toEqual([])
@@ -226,11 +226,11 @@ describe("visibilidade das entradas", () => {
         await data(call(`entries/${created.id}`, "PATCH", entry({ title: "Carta", visibility: { mode: "members", memberIds: [b] } }), { rev: created.revision }))
         expect((await call(`entries/${created.id}`, "GET", undefined, { as: U.A })).status).toBe(404)
         expect((await data(call(`entries/${created.id}`, "GET", undefined, { as: U.B }))).title).toBe("Carta")
-        expect(m.publish).toHaveBeenCalledTimes(1)
-        const [channels, event, payload] = m.publish.mock.calls[0]!
-        expect(new Set(channels)).toEqual(new Set([U.gm, U.A, U.B].map(campaignsUserChannel)))
-        expect(event).toBe(CAMPAIGN_EVENTS.journal)
-        expect(payload).toEqual({ campaignId: id })
+        // Quem perdeu o acesso descarta o que tinha na tela; o aviso não diz o quê.
+        expect(m.publish.mock.calls).toEqual([
+            [[U.gm, U.B].map(campaignsUserChannel), CAMPAIGN_EVENTS.journal, { campaignId: id }],
+            [[campaignsUserChannel(U.A)], CAMPAIGN_EVENTS.journal, { campaignId: id, revoked: true }],
+        ])
     })
 
     it("o que os jogadores não leem avisa só o mestre, e a auditoria não leva título nem corpo", async () => {

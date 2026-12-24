@@ -11,11 +11,12 @@ import { hashOf } from "../analysis/items"
 import { journalVisibilityFilter, noteVisibilityFilter, visibleRecordings, type JournalViewer } from "./visibility"
 import { journalAgentViewer } from "./agent-scope"
 import { linkTargets, rewriteLinks, visibleRefs } from "./dto"
+import { visibleKnowledge } from "./knowledge-view"
 import { withoutJournalLinks } from "./markdown"
 
 /**
  * Fontes das respostas do Agente Opex que consultaram o diário (DND-102). Cada resposta guarda as campanhas e os ids de
- * entradas, notas, sessões gravadas, itens de análises publicadas (DND-103) e blocos revelados (DND-125) que as ferramentas
+ * entradas, notas, sessões gravadas, itens de análises publicadas (DND-103), blocos revelados (DND-125) e informações (DND-142) que as ferramentas
  * trouxeram, mais os herdados do histórico e do resumo enviados ao modelo; o título e o resumo guardam os seus. A conversa é a mesma dentro e fora da campanha: perdida uma fonte, tudo o
  * que depende dela sai redigido onde quer que seja lida (tela, stream e histórico do modelo). Links internos inventados
  * viram texto puro antes de gravar.
@@ -31,13 +32,14 @@ export interface JournalRefs {
     recordings: Set<string>
     analyses: Set<string>
     blocks: Set<string>
+    knowledge: Set<string>
 }
 
 type StoredRefs = IOpexJournalRefs | null | undefined
 
-export const emptyJournalRefs = (): JournalRefs => ({ campaigns: new Set(), entries: new Set(), notes: new Set(), recordings: new Set(), analyses: new Set(), blocks: new Set() })
+export const emptyJournalRefs = (): JournalRefs => ({ campaigns: new Set(), entries: new Set(), notes: new Set(), recordings: new Set(), analyses: new Set(), blocks: new Set(), knowledge: new Set() })
 
-export const storedRefs = (refs: JournalRefs): IOpexJournalRefs => ({ campaigns: [...refs.campaigns], entries: [...refs.entries], notes: [...refs.notes], recordings: [...refs.recordings], analyses: [...refs.analyses], blocks: [...refs.blocks] })
+export const storedRefs = (refs: JournalRefs): IOpexJournalRefs => ({ campaigns: [...refs.campaigns], entries: [...refs.entries], notes: [...refs.notes], recordings: [...refs.recordings], analyses: [...refs.analyses], blocks: [...refs.blocks], knowledge: [...refs.knowledge] })
 
 /** O leitor da campanha do escopo, revalidado. */
 export async function journalViewerOf(scope: OpexServerScope): Promise<JournalViewer> {
@@ -94,20 +96,22 @@ async function lostRefs(scope: OpexServerScope, list: StoredRefs[]): Promise<boo
     const [entries, notes, recordings] = [all("entries"), all("notes"), all("recordings")]
     const analyses = all("analyses")
     const blocks = all("blocks")
+    const knowledge = all("knowledge")
     const visible = await Promise.all(
         [...viewers.values()].map(async (viewer) => {
-            const [entryRows, noteRows, recordingRows, analysisRows, blockRows] = await Promise.all([
+            const [entryRows, noteRows, recordingRows, analysisRows, blockRows, knownRows] = await Promise.all([
                 entries.length ? JournalEntries.find({ ...journalVisibilityFilter(viewer), _id: { $in: entries } }).select({ _id: 1 }).lean() : [],
                 notes.length ? JournalNotes.find({ ...noteVisibilityFilter(viewer), _id: { $in: notes } }).select({ _id: 1 }).lean() : [],
                 visibleRecordings(viewer, recordings),
                 visibleAnalyses(viewer, analyses as string[]),
                 visibleBlocks(viewer, blocks),
+                visibleKnowledge(viewer, knowledge),
             ])
-            return [...entryRows.map((row) => String(row._id)), ...noteRows.map((row) => String(row._id)), ...recordingRows.keys(), ...analysisRows, ...blockRows]
+            return [...entryRows.map((row) => String(row._id)), ...noteRows.map((row) => String(row._id)), ...recordingRows.keys(), ...analysisRows, ...blockRows, ...knownRows]
         }),
     )
     const seen = new Set(visible.flat())
-    return list.map((refs) => Boolean(refs) && ((refs!.campaigns ?? []).some((id) => !viewers.has(id)) || [...refs!.entries, ...refs!.notes, ...refs!.recordings, ...(refs!.analyses ?? []), ...(refs!.blocks ?? [])].some((id) => !seen.has(id))))
+    return list.map((refs) => Boolean(refs) && ((refs!.campaigns ?? []).some((id) => !viewers.has(id)) || [...refs!.entries, ...refs!.notes, ...refs!.recordings, ...(refs!.analyses ?? []), ...(refs!.blocks ?? []), ...(refs!.knowledge ?? [])].some((id) => !seen.has(id))))
 }
 
 /** O leitor perdeu alguma das fontes de que o turno depende? */
@@ -123,6 +127,7 @@ export function inheritJournalRefs(into: JournalRefs, refs: StoredRefs): void {
     refs?.recordings.forEach((id) => into.recordings.add(id))
     refs?.analyses?.forEach((id) => into.analyses.add(id))
     refs?.blocks?.forEach((id) => into.blocks.add(id))
+    refs?.knowledge?.forEach((id) => into.knowledge.add(id))
 }
 
 /** DTO da sessão: mensagens que dependem de fonte perdida saem só com o aviso. */

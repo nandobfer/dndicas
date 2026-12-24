@@ -7,14 +7,16 @@ import { Characters, Npcs } from "../../models/preparation"
 import { JournalEntries, JournalNotes, type JournalEntryContent, type JournalEntryDoc } from "../../models/journal"
 import { JournalMoments } from "../../models/journal-moments"
 import { campaignRoutes } from "../../routes"
-import { HIDDEN_ALIAS, mentions } from "../../journal/aliases"
+import { HIDDEN_ALIAS, mentions, nameKey } from "../../journal/aliases"
 import { bodyImages, withoutHiddenBlocks } from "../../journal/blocks"
 import type { JournalEntryKind } from "../../journal/constants"
 import { detailEntries, detailsOf, detailTexts, type JournalDetails } from "../../journal/details"
 import { entryLink, noteLink } from "../../journal/links"
 import { sourceOf } from "../../journal/sources"
 import type { JournalAttachmentDto, JournalDetailsDto, JournalEntryDraftDto, JournalEntryDto, JournalMentionDto, JournalParticipantDto, JournalSourceDto } from "../../journal/types"
+import { secretNames } from "./blocks"
 import { catalogImages, catalogNames } from "./catalog"
+import { knowledgeFor, knownNames, knownUntil, type KnowledgeMoment } from "./knowledge-view"
 import { journalLinkTargets, rewriteJournalLinks, withoutJournalLinks } from "./markdown"
 import { subjectKey, subjectRef } from "./subjects"
 import { contentOf, isPending, kindOf, journalVisibilityFilter, noteVisibilityFilter, publicOf, visibleRecordings, type JournalViewer } from "./visibility"
@@ -110,7 +112,7 @@ function mentionDto(viewer: JournalViewer, doc: RefDoc, subjects: Subjects): Jou
     const id = String(doc._id)
     const content = contentOf(doc, viewer)
     const portrait = content?.subject && (viewer.owner ? subjects.get(subjectKey(content.subject))?.portrait : content.subject.portraitKey)
-    return { id, kind: kindOf(doc, viewer), title: content?.title ?? "", status: content?.status ?? null, portraitUrl: portrait ? portraitUrl(viewer.campaignId, id) : null }
+    return { id, kind: kindOf(doc, viewer), title: content?.title ?? "", status: content?.status ?? null, portraitUrl: portrait ? portraitUrl(viewer, id) : null }
 }
 
 /** Badges de entradas que o leitor já vê (`docs` vem de uma consulta com o filtro de visibilidade). */
@@ -151,13 +153,24 @@ function unseenBy(doc: JournalEntryDoc, refs: VisibleRefs): string[] {
 /** A cópia do retrato para os jogadores não saiu: salvar de novo repete a tentativa. */
 const portraitFailed = (doc: JournalEntryDoc) => Boolean(publicOf(doc)?.subject?.portraitSource && !publicOf(doc)?.subject?.portraitKey)
 
-const fileUrl = (campaignId: string, entryId: string, assetId: string, thumbnail = false) => withBasePath(`/api/campaigns/${campaignId}/journal/entries/${entryId}/attachments/${assetId}${thumbnail ? "?thumbnail=1" : ""}`)
-export const portraitUrl = (campaignId: string, entryId: string) => withBasePath(`/api/campaigns/${campaignId}/journal/entries/${entryId}/portrait`)
+/** Pela visão de um jogador, o arquivo também é conferido com as permissões dele. */
+const entryFile = ({ campaignId, memberId, inspected }: JournalViewer, entryId: string, file: string, query: string[] = []) => {
+    const search = [...query, ...(inspected ? [`as=${memberId}`] : [])].join("&")
+    return withBasePath(`/api/campaigns/${campaignId}/journal/entries/${entryId}/${file}${search ? `?${search}` : ""}`)
+}
+export const fileUrl = (viewer: JournalViewer, entryId: string, assetId: string, thumbnail = false) => entryFile(viewer, entryId, `attachments/${assetId}`, thumbnail ? ["thumbnail=1"] : [])
+const portraitUrl = (viewer: JournalViewer, entryId: string) => entryFile(viewer, entryId, "portrait")
+/** Nome do arquivo para o leitor: "duque-aldric.png" entregaria o apelido secreto. */
+export function fileName(viewer: Pick<JournalViewer, "owner">, { name, mime }: { name: string; mime: string }, secrets: string[]): string {
+    const words = name.replace(/[^\p{L}\p{N}\p{M}]+/gu, " ")
+    if (viewer.owner || !secrets.some((secret) => mentions(name, secret) || mentions(words, secret.replace(/[^\p{L}\p{N}\p{M}]+/gu, " ")))) return name
+    return mime.startsWith("image/") ? "Imagem" : "Arquivo"
+}
 export const recordingLink = (campaignId: string, recordingId: string, at: number | null) => `${campaignRoutes.recording(campaignId, recordingId)}${at ? `?at=${at}` : ""}`
 
-const attachmentDto = (viewer: JournalViewer, entryId: string, asset: { _id: unknown; name: string; mime: string; thumbnail?: string | null }): JournalAttachmentDto => {
+const attachmentDto = (viewer: JournalViewer, entryId: string, asset: { _id: unknown; name: string; mime: string; thumbnail?: string | null }, secrets: string[] = []): JournalAttachmentDto => {
     const id = String(asset._id)
-    return { id, name: asset.name, mime: asset.mime, url: fileUrl(viewer.campaignId, entryId, id), thumbnailUrl: asset.thumbnail ? fileUrl(viewer.campaignId, entryId, id, true) : null }
+    return { id, name: fileName(viewer, asset, secrets), mime: asset.mime, url: fileUrl(viewer, entryId, id), thumbnailUrl: asset.thumbnail ? fileUrl(viewer, entryId, id, true) : null }
 }
 const loadAssets = async (viewer: JournalViewer, ids: string[]) =>
     new Map(ids.length ? (await Assets.find({ _id: { $in: [...new Set(ids)] }, campaignId: viewer.campaignId, status: "ready" }).select({ name: 1, mime: 1, thumbnail: 1 }).lean()).map((asset) => [String(asset._id), asset]) : [])
@@ -175,15 +188,20 @@ const monsterImages = (details: JournalDetails | null | undefined, monsters: Awa
 /** As épocas que o leitor pode ver. */
 export const momentsFor = ({ campaignId, owner, memberId }: JournalViewer) => ({ campaignId, ...(owner ? {} : { closed: false, publication: { $ne: null }, readers: memberId }) })
 
-/** `shorten` encurta o texto antes de resolver o que ele cita (tooltip). */
-export async function entryDtos(viewer: JournalViewer, docs: JournalEntryDoc[], shorten?: (body: string) => string): Promise<JournalEntryDto[]> {
+export interface EntryDtoOptions {
+    /** Encurta o texto antes de resolver o que ele cita (tooltip). */
+    shorten?: (body: string) => string
+    /** Época de cada documento: entra só o que a pessoa já sabia até ali. */
+    until?: Map<JournalEntryDoc, KnowledgeMoment>
+}
+export async function entryDtos(viewer: JournalViewer, docs: JournalEntryDoc[], { shorten, until }: EntryDtoOptions = {}): Promise<JournalEntryDto[]> {
     const rows = docs.flatMap((doc) => {
         const content = contentOf(doc, viewer)
         return content ? [{ doc, content, body: shorten ? shorten(content.body) : content.body }] : []
     })
     const links = rows.map(({ body }) => linkTargets(body))
     const mapIds = viewer.owner ? rows.flatMap(({ content }) => content.details?.map ?? []) : []
-    const [refs, secrets, assets, recordings, monsters, maps, pictures, past] = await Promise.all([
+    const [refs, secrets, assets, recordings, monsters, maps, pictures, past, knowledge] = await Promise.all([
         visibleRefs(viewer, rows.flatMap(({ content }, i) => [...links[i]!.entries, ...content.relations.map((relation) => relation.entryId), ...detailEntries(content.details)]), links.flatMap((link) => link.notes)),
         // O apelido pode ter virado secreto depois da publicação: o rótulo é conferido em toda leitura.
         viewer.owner ? undefined : targetSecrets(viewer.campaignId, rows.map(({ body }) => body)),
@@ -193,6 +211,7 @@ export async function entryDtos(viewer: JournalViewer, docs: JournalEntryDoc[], 
         mapIds.length ? Maps.find({ campaignId: viewer.campaignId, status: "active", _id: { $in: mapIds } }).select({ name: 1 }).lean() : [],
         catalogImages(rows.map(({ body }) => body)),
         rows.length ? JournalMoments.distinct("entryId", { ...momentsFor(viewer), entryId: { $in: rows.map(({ doc }) => String(doc._id)) } }) : [],
+        knowledgeFor(viewer, [...new Set(rows.map(({ doc }) => String(doc._id)))]),
     ])
     const subjects = await loadSubjects(viewer, [...rows.map(({ doc }) => doc), ...refs.docs])
     const badges = new Map(refs.docs.map((doc) => [String(doc._id), mentionDto(viewer, doc, subjects)]))
@@ -226,10 +245,14 @@ export async function entryDtos(viewer: JournalViewer, docs: JournalEntryDoc[], 
         // Até a existência de uma ficha pode revelar algo ("O Encapuzado" ligado à ficha do Duque): o vínculo é só do mestre, e o
         // jogador recebe apenas o retrato publicado, sem saber de onde veio.
         const sheet = viewer.owner && content.subject ? subjects.get(subjectKey(content.subject)) : undefined
+        const hidden = secretNames(doc.draft)
         const file = (assetId: string) => {
             const asset = assets.get(assetId)
-            return asset ? [attachmentDto(viewer, id, asset)] : []
+            return asset ? [attachmentDto(viewer, id, asset, hidden)] : []
         }
+        const known = knownUntil(knowledge.get(id), until?.get(doc))
+        const aliases = (content.aliases ?? []).flatMap((alias) => (alias.secret ? [] : [alias.name]))
+        const named = new Set([content.title, ...aliases].map(nameKey))
         const dto: JournalEntryDto = {
             id,
             kind: kindOf(doc, viewer),
@@ -237,7 +260,8 @@ export async function entryDtos(viewer: JournalViewer, docs: JournalEntryDoc[], 
             title: content.title,
             body: rewriteLinks(body, refs, secrets),
             tags: [...content.tags],
-            aliases: (content.aliases ?? []).flatMap((alias) => (alias.secret ? [] : [alias.name])),
+            // Para o mestre, a identidade revelada continua entre os apelidos secretos.
+            aliases: viewer.owner ? aliases : [...aliases, ...knownNames(known).filter((name) => !named.has(nameKey(name)))],
             relations: content.relations.flatMap((relation) => {
                 const target = refs.entries.get(relation.entryId)
                 return target && relation.entryId !== id ? [{ entryId: relation.entryId, kind: target.kind, title: target.title, label: relation.label }] : []
@@ -255,7 +279,9 @@ export async function entryDtos(viewer: JournalViewer, docs: JournalEntryDoc[], 
                 return recordings.has(source.recordingId) ? [{ ...sourceOf(source), link: recordingLink(viewer.campaignId, source.recordingId, source.at ?? null) }] : []
             }),
             ...(remembered.has(id) ? { moments: true as const } : {}),
-            timeline: content.timeline ? { order: content.timeline.order, label: content.timeline.label } : null,
+            ...(known.length ? { knowledge: known.map((item) => item.dto) } : {}),
+            // Um salto na ordem diria ao jogador que há algo oculto no meio.
+            timeline: viewer.owner ? (content.timeline ? { order: content.timeline.order, label: content.timeline.label } : null) : content.timeline?.label ? { label: content.timeline.label } : null,
             publishedAt: publicOf(doc)?.publishedAt ? new Date(publicOf(doc)!.publishedAt).toISOString() : null,
         }
         if (viewer.owner)

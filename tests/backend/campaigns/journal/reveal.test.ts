@@ -41,7 +41,7 @@ describe("revelar e recolher documento", () => {
         const shown = await act(doc.id, "reveal", { to: [world.a] }, doc.revision)
         expect(shown.visibility).toEqual({ mode: "members", memberIds: [world.a] })
         expect([await sees(doc.id, U.A), await sees(doc.id, U.B)]).toEqual([true, false])
-        for (const path of ["entries", "search?q=anoitecer", "mentions?q=Carta", "timeline", "gallery"]) expect(await text(path, U.B), path).not.toMatch(/duque|cripta/i)
+        for (const path of ["entries", "search?q=anoitecer", "mentions?q=Carta", "chronology", "gallery"]) expect(await text(path, U.B), path).not.toMatch(/duque|cripta/i)
         const url = `entries/${doc.id}/attachments/${asset}`
         expect((await journal(url, "GET", undefined, { as: U.A })).status).toBe(200)
         expect((await journal(url, "GET", undefined, { as: U.B })).status).toBe(404)
