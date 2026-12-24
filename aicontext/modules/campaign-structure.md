@@ -94,7 +94,7 @@ os [capítulos](campaign-chapters.md) e as [sessões](campaign-sessions.md). O [
   a origem dele. Só acaba quando um pedido não traz nada novo; não há teto de pedidos enquanto houver novidade. O que já foi escrito vai no pedido
   seguinte só até onde couber (`recent`): das entradas antigas fica o começo ou a contagem, e a última diz de onde continuar.
   Se a IA repetir algo que ficou fora do pedido, isso **não** encerra a lista: a entrada passa a aparecer inteira (`recall`) e o pedido é refeito. Só a
-  resposta vazia, ou com o que ela já via, quer dizer que acabou. Se as repetições não couberem todas, a rodada para com `size`.
+  resposta vazia, ou com o que ela já via, quer dizer que acabou. Repetir é ser igual pela mesma regra da continuação, não ter o mesmo nome. Se as repetições não couberem todas, a rodada para com `size`.
 - Continuação só descarta o que é igual em nome **e em fatos** (`sameMember`). Homônimo com outros fatos vai para a união.
 - Resposta cortada pelo provedor (`finishReason: "length"`) nunca é aproveitada. Ela, ou o segundo tempo esgotado no mesmo pedido, marca o pedido
   como recusado em `campaign_structure_stages`: a retomada vai direto às metades.

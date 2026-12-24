@@ -246,12 +246,15 @@ async function inPortions({ ask, out, wrote, label, recall, moved }: Portions): 
         open = null
     }
 }
+/** A linha de <ja_escritos> do item de um pedido de antes que este repete. */
+export type Known = (key: string, row: unknown) => string | undefined
 export interface SliceSpec<T, F> {
     facts: readonly F[]
     /** Caracteres de um pedido inteiro. */
     total: number
     /** O que pedidos de antes já escreveram. */
     earlier?: readonly string[]
+    known?: Known
     request: (facts: F[], slice: Slice) => Pick<StageRequest, "instructions" | "prompt">
     send: (request: StageRequest, slice: Slice) => Promise<T>
 }
@@ -259,7 +262,7 @@ export interface SliceSpec<T, F> {
  * Uma resposta de várias listas. Se ela não couber, cada pedido traz parte dos campos; num campo só, parte dos fatos; e, com um fato só,
  * parte da lista. O seguinte sabe o que já veio, no espaço que o resto do pedido deixar.
  */
-export async function inSlices<T extends object, F>(keys: readonly (keyof T & string)[], { facts, total, earlier = [], request, send }: SliceSpec<T, F>): Promise<T> {
+export async function inSlices<T extends object, F>(keys: readonly (keyof T & string)[], { facts, total, earlier = [], known, request, send }: SliceSpec<T, F>): Promise<T> {
     const done = [...earlier]
     const pinned = new Set<string>()
     /** O que voltou desde a última novidade. */
@@ -294,8 +297,11 @@ export async function inSlices<T extends object, F>(keys: readonly (keyof T & st
     const wrote = (key: string) => (row: Row) => {
         if (briefOf(row)) done.push(label(key)(row))
     }
-    /** O que já foi escrito com o mesmo nome; quem pediu antes pode ter posto os códigos ao lado dele. */
-    const written = (key: string, row: Row) => done.find((entry) => entry === label(key)(row) || entry.startsWith(`${label(key)(row)} (`))
+    /** O que este item repete. O mesmo nome não basta: um homônimo, ou outra parte do mesmo item, é novidade. */
+    const written = (key: string, row: Row) => {
+        const own = repeated(row, out[key]!)
+        return own ? label(key)(own) : known?.(key, row)
+    }
     const write = async (only: readonly (keyof T & string)[], rows: readonly F[], divisible: boolean): Promise<void> => {
         const { answer, hidden } = await ask(rows, only.length === keys.length ? [] : only, divisible)
         const old = only.flatMap((key) => (answer[key] as Row[]).map((row) => written(key, row)))
@@ -375,21 +381,27 @@ export const samePair = <T extends { topic: string; keep: string; drop: string }
  * Lista que veio com o máximo pedido pode ter mais: outro pedido traz só o que falta. `done` são os itens que já vieram; `full`: continuava
  * cheia no fim, e quem pede deve dividir. `turns`: o que cada pedido trouxe de novo.
  */
-export async function complete<T extends object>(ask: (done: readonly string[]) => Promise<T>, lists: readonly ListSpec<T>[]): Promise<{ value: T; full: boolean; turns: T[] }> {
+export async function complete<T extends object>(ask: (done: readonly string[], known: Known) => Promise<T>, lists: readonly ListSpec<T>[]): Promise<{ value: T; full: boolean; turns: T[] }> {
     const labelOf = (spec: ListSpec<T>, row: unknown) => (spec.label ? spec.label(row as never) : ((row as Named).name ?? (row as Named).title ?? (row as Named).topic ?? (row as Named).text ?? ""))
     const rowsOf = (answer: T, spec: ListSpec<T>) => answer[spec.key] as unknown[]
     const isFull = (answer: T) => lists.some((spec) => (spec.full ? spec.full(rowsOf(answer, spec) as never[]) : rowsOf(answer, spec).length >= spec.max))
-    let last = await ask([])
+    const repeats = (spec: ListSpec<T>, row: unknown, earlier: unknown[]) => (spec.repeats ? spec.repeats(row as never, earlier as never[]) : earlier.some((old) => nameKey(labelOf(spec, old)) === nameKey(labelOf(spec, row))))
+    const entryOf = (spec: ListSpec<T>, row: unknown) => `${String(spec.key)}: ${labelOf(spec, row)}`
+    let last = await ask([], () => undefined)
     const value = { ...last }
+    const known: Known = (key, row) => {
+        const spec = lists.find((one) => one.key === key)
+        const old = spec && rowsOf(value, spec).find((one) => repeats(spec, row, [one]))
+        return spec && old ? entryOf(spec, old) : undefined
+    }
     const turns = [last]
     for (let turn = 0; turn < TURNS && isFull(last); turn++) {
         // Quem diz se ainda há mais é a resposta como veio, com os repetidos.
-        last = await ask(lists.flatMap((spec) => rowsOf(value, spec).map((row) => `${String(spec.key)}: ${labelOf(spec, row)}`)))
+        last = await ask(lists.flatMap((spec) => rowsOf(value, spec).map((row) => entryOf(spec, row))), known)
         const news = { ...last }
         for (const spec of lists) {
             const earlier = rowsOf(value, spec)
-            const seen = new Set(earlier.map((row) => nameKey(labelOf(spec, row))))
-            const fresh = rowsOf(last, spec).filter((row) => !(spec.repeats ? spec.repeats(row as never, earlier as never[]) : seen.has(nameKey(labelOf(spec, row)))))
+            const fresh = rowsOf(last, spec).filter((row) => !repeats(spec, row, earlier))
             Object.assign(news, { [spec.key]: fresh })
             Object.assign(value, { [spec.key]: [...earlier, ...fresh] })
         }

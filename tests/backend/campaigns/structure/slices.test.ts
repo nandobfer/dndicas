@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from "vitest"
 import { already, join, portioned } from "@/features/campaigns/server/structure/prompts"
-import { complete, inSlices } from "@/features/campaigns/server/structure/split"
+import { complete, inSlices, memberLabel, sameMember } from "@/features/campaigns/server/structure/split"
 import { StageError } from "@/features/campaigns/server/structure/job"
 
 vi.mock("@/lib/db", async () => (await import("../world/mocks")).db)
@@ -96,11 +96,12 @@ describe("histórico de uma resposta em partes", () => {
     it("a continuação de uma lista cheia também mostra o que a IA repetiu", async () => {
         const names = Array.from({ length: 180 }, (_, i) => `${"Cripta do duque ".repeat(3)}nº ${i}.`)
         const { value } = await complete<Answer>(
-            (earlier) =>
+            (earlier, known) =>
                 inSlices<Answer, string>(["people"], {
                     facts: ["um fato"],
                     total: TOTAL,
                     earlier,
+                    known,
                     request: (facts, { done, portion }) => ({ instructions: "x".repeat(1500), prompt: join(facts.join(), already(done), portioned(portion)) }),
                     send: async ({ prompt }) => {
                         const written = block(prompt, "ja_escritos")
@@ -112,5 +113,67 @@ describe("histórico de uma resposta em partes", () => {
             [{ key: "people", max: 60 }],
         )
         expect(value.people.map((row) => row.name)).toEqual(names)
+    })
+
+    interface Cast {
+        cast: { kind: string; name: string; facts: string[] }[]
+    }
+    const crowd = Array.from({ length: 180 }, (_, i) => ({ kind: "npc", name: i ? `${"Guarda da cripta do duque ".repeat(3)}nº ${i}` : "Mira", facts: [`E${i + 1}`] }))
+    /** Duas respostas cheias tiram a primeira Mira do histórico; as seguintes são as do teste, e depois delas a IA não tem mais nada. */
+    const cast = async (...answers: Cast["cast"][]) => {
+        const prompts: string[] = []
+        const { value } = await complete<Cast>(
+            (earlier, known) =>
+                inSlices<Cast, string>(["cast"], {
+                    facts: ["um fato"],
+                    total: TOTAL,
+                    earlier,
+                    known,
+                    request: (facts, { done }) => ({ instructions: "x".repeat(1500), prompt: join(facts.join(), already(done)) }),
+                    send: async ({ prompt }) => {
+                        prompts.push(prompt)
+                        const turn = prompts.length - 1
+                        return { cast: turn < 2 ? crowd.slice(turn * 90, turn * 90 + 90) : (answers[turn - 2] ?? []) }
+                    },
+                }),
+            [{ key: "cast", max: 90, label: memberLabel, repeats: sameMember }],
+        )
+        expect(block(prompts[2]!, "ja_escritos")).not.toContain("Mira")
+        return { cast: value.cast, prompts }
+    }
+
+    it("um homônimo com fatos novos, ou de outro tipo, entra no elenco mesmo com o primeiro fora do histórico", async () => {
+        for (const other of [{ kind: "npc", name: "Mira", facts: ["E900"] }, { kind: "npc", name: "Mira", facts: ["E1", "E900"] }, { kind: "location", name: "Mira", facts: ["E1"] }]) {
+            const { cast: found, prompts } = await cast([other])
+            expect(found).toEqual([...crowd, other])
+            expect(prompts).toHaveLength(3)
+        }
+    })
+
+    it("a mesma pessoa repetida volta ao histórico, e o homônimo que vem depois entra", async () => {
+        const other = { kind: "npc", name: "Mira", facts: ["E900"] }
+        const { cast: found, prompts } = await cast([{ kind: "npc", name: "mira", facts: ["e1"] }], [other])
+        expect(block(prompts[3]!, "ja_escritos")).toContain("Mira (E1)")
+        expect(found).toEqual([...crowd, other])
+    })
+
+    it("outra parte de um item que saiu do histórico não é tomada por repetição", async () => {
+        const names = Array.from({ length: 179 }, (_, i) => `${"Guarda da cripta do duque ".repeat(3)}nº ${i}`)
+        const calls: string[][] = []
+        const value = await inSlices<Answer, string>(["people"], {
+            facts: ["a", "b"],
+            total: TOTAL,
+            request: (facts, { done }) => ({ instructions: "x".repeat(1500), prompt: join(facts.join(), already(done)) }),
+            send: async ({ prompt }) => {
+                const facts = prompt.split("\n")[0]!.split(",")
+                if (facts.length > 1) throw new StageError("length")
+                calls.push(facts)
+                if (facts[0] === "a") return { people: ["Mira", ...names].map((name) => ({ name, checks: [] })) }
+                expect(block(prompt, "ja_escritos")).not.toContain("Mira")
+                return { people: [{ name: "Mira", checks: [{ text: "Só no segundo fato." }] }] }
+            },
+        })
+        expect(calls).toHaveLength(2)
+        expect(value.people.at(-1)).toEqual({ name: "Mira", checks: [{ text: "Só no segundo fato." }] })
     })
 })

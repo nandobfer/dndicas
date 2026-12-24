@@ -228,11 +228,12 @@ export async function prepare(job: ChapterJob): Promise<Generated> {
     const asked = { list: names(existing, roles, ...reading.facts.map((fact) => fact.text)), loose, out: outTitles((part) => part.kind !== "milestone") }
     const whole = await factsFor(reading, situationRules, (facts) => situationsPrompt(context, facts, asked), (room) => overview(reading, condenser(run, "situations"), room))
     const { value: told } = await complete<SituationsOutput>(
-        (earlier) =>
+        (earlier, known) =>
             inSlices<SituationsOutput, Context["facts"][number]>(SITUATION_FIELDS, {
                 facts: whole.facts,
                 total: budget.total,
                 earlier,
+                known,
                 request: (rows, slice) => ({ instructions: situationRules, prompt: situationsPrompt(context, { ...whole, facts: rows }, { ...asked, ...slice }) }),
                 send: (request, { done, only }) => {
                     const more = done.length > 0 || (only.length > 0 && !only.includes("situations"))

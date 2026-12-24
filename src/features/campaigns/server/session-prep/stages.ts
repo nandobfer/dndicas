@@ -300,11 +300,12 @@ export async function prepare(job: PrepJob): Promise<Generated> {
     }
     const whole = await factsFor(reading, rules, (facts) => outlinePrompt(context, facts, input), (room) => overview(reading, condenser(asks(job), "outline"), room))
     const { value: told } = await complete<Outline>(
-        (earlier) =>
+        (earlier, known) =>
             inSlices<Outline, Context["facts"][number]>(["scenes", "clues"], {
                 facts: whole.facts,
                 total: reading.budget.total,
                 earlier,
+                known,
                 request: (rows, slice) => ({ instructions: rules, prompt: outlinePrompt(context, { ...whole, facts: rows }, { ...input, ...slice }) }),
                 send: (request, { done }) => writeStage(asks(job), reading, book, "outline", done.length ? sceneOutlineMoreOutput : sceneOutlineOutput, request),
             }),
