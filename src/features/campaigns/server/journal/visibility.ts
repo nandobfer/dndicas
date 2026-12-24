@@ -1,5 +1,6 @@
 import type { ClientSession, QueryFilter } from "mongoose"
 import { deployment } from "@/lib/integrations/deployment"
+import type { CampaignKind } from "../../adventures/constants"
 import type { JournalEntryDoc, JournalNoteDoc } from "../../models/journal"
 import { sessions } from "../../models/recordings"
 import { requireCampaignMember } from "../access"
@@ -18,6 +19,8 @@ export interface JournalViewer {
     ownerId: string
     name: string
     status: "active" | "archived"
+    /** Uma aventura (DND-146) é só preparação: `requirePlayable` recusa jogar nela. */
+    kind?: CampaignKind | null
     /** O mestre olha pela visão deste jogador (`view-as.ts`). */
     inspected?: true
 }
@@ -32,6 +35,7 @@ export async function loadViewer(campaignId: string, userId: string, session: Cl
         ownerId: campaign.ownerId,
         name: campaign.name,
         status: campaign.status as "active" | "archived",
+        kind: campaign.kind as CampaignKind | null | undefined,
     }
 }
 

@@ -22,6 +22,7 @@ import { campaignCastKey } from "./useCampaignCast"
 import { campaignEncountersKey } from "./useCampaignEncounters"
 import { campaignReadyKey } from "./useCampaignReady"
 import { campaignRewardsKey } from "./useCampaignRewards"
+import { campaignCopiesKey } from "./useAdventures"
 import { campaignImprovisationsKey } from "./useImprovisations"
 import { preparationOverviewKey } from "./useCampaignWorld"
 
@@ -190,6 +191,8 @@ export function useCampaignRealtime(userId: string | null | undefined, id?: stri
             void client.invalidateQueries({ queryKey: campaignReadyKey(userId, campaignId) })
         }
         readyEvents.forEach((event) => channel.bind(event, ready))
+        const copies = () => void client.invalidateQueries({ queryKey: campaignCopiesKey(userId) })
+        channel.bind(CAMPAIGN_EVENTS.copies, copies)
         const rewardEvents = [CAMPAIGN_EVENTS.rewards, CAMPAIGN_EVENTS.sessionPrep, CAMPAIGN_EVENTS.plan, CAMPAIGN_EVENTS.play, CAMPAIGN_EVENTS.characters]
         const rewards = ({ campaignId }: { campaignId: string }) => {
             void client.invalidateQueries({ queryKey: campaignRewardsKey(userId, campaignId) })
@@ -266,6 +269,7 @@ export function useCampaignRealtime(userId: string | null | undefined, id?: stri
             rewardEvents.forEach((event) => channel.unbind(event, rewards))
             improvisationEvents.forEach((event) => channel.unbind(event, improvisations))
             channel.unbind(CAMPAIGN_EVENTS.received, received)
+            channel.unbind(CAMPAIGN_EVENTS.copies, copies)
             overviewEvents.forEach((event) => channel.unbind(event, overview))
             planEvents.forEach((event) => channel.unbind(event, plan))
             events.forEach((event) => channel.unbind(event, refresh))

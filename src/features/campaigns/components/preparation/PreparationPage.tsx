@@ -25,7 +25,7 @@ export function PreparationPage({ campaignId }: { campaignId: string }) {
     const campaign = query.data
     const back = (
         <Link href={campaignRoutes.detail(campaignId)} className="inline-flex items-center gap-1 text-sm text-white/60 hover:text-white">
-            <ArrowLeft className="h-4 w-4" aria-hidden /> Voltar à campanha
+            <ArrowLeft className="h-4 w-4" aria-hidden /> {campaign?.kind === "adventure" ? "Voltar à aventura" : "Voltar à campanha"}
         </Link>
     )
     if (query.isLoading) return <PreparationSkeleton />
@@ -54,6 +54,7 @@ function Central({ campaign, paused, back }: { campaign: Campaign; paused: boole
     const navigation = useUrlPreparationNavigation()
     const presence = useCampaignPresence(campaign, false)
     const active = campaign.status === "active"
+    const adventure = campaign.kind === "adventure"
     const { go } = navigation
     // "Abrir na preparação" na janela do diário aberta por cima desta página.
     useEffect(
@@ -72,11 +73,11 @@ function Central({ campaign, paused, back }: { campaign: Campaign; paused: boole
                 <div className="flex flex-wrap items-center gap-2">
                     <Compass className="h-6 w-6 shrink-0" style={{ color: campaign.me.primaryColor }} aria-hidden />
                     <h1 className="min-w-0 break-words text-2xl font-semibold text-white">{campaign.name}</h1>
-                    <span className="text-sm text-white/60">Preparação do mestre</span>
+                    <span className="text-sm text-white/60">{adventure ? "Aventura" : "Preparação do mestre"}</span>
                     {!active && <RarityChip color="#9CA3AF">Arquivada</RarityChip>}
                     <div className="flex flex-wrap gap-2 sm:ml-auto">
                         <CampaignJournalButton campaignId={campaign.id} />
-                        {active && (
+                        {active && !adventure && (
                             <Button asChild size="sm">
                                 <Link href={campaignRoutes.table(campaign.id)}>
                                     <Swords aria-hidden /> Entrar na mesa

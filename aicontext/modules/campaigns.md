@@ -1,5 +1,7 @@
 # Campanhas com mestre humano
 
+Uma campanha pode ser uma [aventura](campaign-adventures.md) (`kind: "adventure"`, DND-146): só preparação, que não é jogada. Toda entrada de jogo chama `requirePlayable`, e toda coleção `campaign_*` nova precisa de uma decisão em `adventures/registry.ts`.
+
 O lobby e a mesa abrem o [diário da campanha](campaign-journal.md) numa janela de vidro (página própria em `/campanhas/[id]/diario`).
 
 O lobby e a mesa compartilham as [sessões gravadas](campaign-recordings.md). Uma sessão aberta ou em finalização impede arquivar a campanha. Depois da transcrição, a [análise da sessão](campaign-session-analysis.md) fica pronta para o mestre revisar e publicar.

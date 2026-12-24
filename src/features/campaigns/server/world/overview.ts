@@ -68,12 +68,12 @@ export async function readOverview(viewer: JournalViewer): Promise<PreparationOv
         }),
         block("table", async () => {
             const [campaign, players, scenes] = await Promise.all([
-                CampaignModel.findById(campaignId).select({ "table.activeScene.sceneId": 1, "table.activeScene.name": 1 }).lean(),
+                CampaignModel.findById(campaignId).select({ kind: 1, "table.activeScene.sceneId": 1, "table.activeScene.name": 1 }).lean(),
                 MemberModel.countDocuments({ campaignId, status: "joined", role: "player" }),
                 Scenes.countDocuments({ campaignId }),
             ])
             const active = campaign?.table?.activeScene
-            return { scene: active ? { id: String(active.sceneId), name: String(active.name ?? "Cena") } : null, players, scenes }
+            return { scene: active ? { id: String(active.sceneId), name: String(active.name ?? "Cena") } : null, players, scenes, adventure: campaign?.kind === "adventure" }
         }),
         block("world", async () => {
             const select = { kind: 1, "draft.title": 1 } as const
@@ -94,6 +94,7 @@ export async function readOverview(viewer: JournalViewer): Promise<PreparationOv
         state && session && table && world
             ? nextAction({
                   archived: viewer.status !== "active",
+                  adventure: table.adventure,
                   players: table.players,
                   review: session.last?.review ?? false,
                   lastSessionAt: session.last ? (session.last.endedAt ?? session.last.startedAt) : null,

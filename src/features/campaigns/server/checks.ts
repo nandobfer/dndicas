@@ -14,12 +14,13 @@ import { Characters } from "../models/preparation"
 import { Tokens } from "../models/tokens"
 import { visible } from "../tokens/permissions"
 import type { Token } from "../tokens/schema"
-import { missing, requireActiveCampaign, requireCampaignMember } from "./access"
+import { missing, requireCampaignMember } from "./access"
 import { requireFloor } from "./floors/access"
 import { canReadRoll, type RollReader } from "./dice-access"
 import { publicRoll } from "./dice-dto"
 import { forbidden, invalid } from "./preparation"
 import { privateHeaders } from "./table"
+import { requirePlayable } from "./adventures/playable"
 
 type Scope = { id: string; sceneId: string; version: number; accessVersion: number }
 type Actor = { id: string; realUserId: string }
@@ -33,7 +34,7 @@ const RECENT = 20
 
 async function master(scope: Scope, actor: Actor, session: ClientSession) {
     const { campaign, member } = await requireCampaignMember(scope.id, actor.id, session)
-    requireActiveCampaign(campaign.status)
+    requirePlayable(campaign)
     if (campaign.ownerId !== actor.id || member.role !== "owner") throw forbidden()
     if (campaign.accessVersion !== scope.accessVersion || campaign.table?.version !== scope.version)
         throw conflict()

@@ -3,6 +3,7 @@ import { Crown, UserRound } from "lucide-react"
 import { CampaignCardLayout } from "@/features/campaign-shared/components/CampaignCardLayout"
 import { StaticMemberAvatar, RarityChip } from "@/features/campaign-shared/components/visuals"
 import { rarityColors } from "@/lib/config/colors"
+import { levelsText } from "../adventures/labels"
 import type { Campaign } from "../types"
 import { campaignRoutes } from "../routes"
 
@@ -12,7 +13,8 @@ export function CampaignBadges({ campaign }: { campaign: Campaign }) {
     return (
         <>
             <RarityChip color={rarityColors.rare}>D&amp;D</RarityChip>
-            <RarityChip color={active ? rarityColors.uncommon : rarityColors.common}>{active ? "Ativa" : "Arquivada"}</RarityChip>
+            {campaign.kind === "adventure" && <RarityChip color={rarityColors.veryRare}>Aventura</RarityChip>}
+            {(campaign.kind !== "adventure" || !active) && <RarityChip color={active ? rarityColors.uncommon : rarityColors.common}>{active ? "Ativa" : "Arquivada"}</RarityChip>}
             <RarityChip color={owner ? rarityColors.legendary : rarityColors.veryRare}>
                 {owner ? (
                     <>
@@ -29,6 +31,13 @@ export function CampaignBadges({ campaign }: { campaign: Campaign }) {
         </>
     )
 }
+const plural = (count: number, one: string, many: string) => `${count} ${count === 1 ? one : many}`
+/** Níveis e tamanho da aventura, de onde veio e as campanhas que nasceram dela. */
+function reuseLines({ adventure, origin }: Campaign): string[] {
+    const { levels, chapters = 0, sessions = 0, created = [] } = adventure ?? {}
+    const size = [levels && levelsText(levels), chapters && plural(chapters, "capítulo", "capítulos"), sessions && plural(sessions, "sessão", "sessões")].filter(Boolean).join(" · ")
+    return [size && size[0]!.toUpperCase() + size.slice(1), origin && `A partir de “${origin.name}”`, created.length > 0 && `Campanhas criadas: ${created.map((row) => row.name).join(", ")}`].filter((line): line is string => !!line)
+}
 export function CampaignCard({ campaign, index }: { campaign: Campaign; index: number }) {
     return (
         <CampaignCardLayout
@@ -39,7 +48,16 @@ export function CampaignCard({ campaign, index }: { campaign: Campaign; index: n
             color={campaign.me.primaryColor}
             subtitle={<p className="text-xs text-white/60">Mestre: {campaign.ownerName}</p>}
             badges={<CampaignBadges campaign={campaign} />}
-            detail={<p className="line-clamp-2 break-words [overflow-wrap:anywhere]">{campaign.description}</p>}
+            detail={
+                <div className="min-w-0 space-y-1">
+                    {campaign.description && <p className="line-clamp-2 break-words [overflow-wrap:anywhere]">{campaign.description}</p>}
+                    {reuseLines(campaign).map((line) => (
+                        <p key={line} className="line-clamp-2 break-words text-xs text-white/60">
+                            {line}
+                        </p>
+                    ))}
+                </div>
+            }
             avatar={(m) => <StaticMemberAvatar key={m.id} name={m.name} color={m.primaryColor} imageUrl={m.avatarUrl} />}
         />
     )

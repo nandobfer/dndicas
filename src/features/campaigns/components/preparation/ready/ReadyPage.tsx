@@ -114,7 +114,7 @@ function Ready({ campaign, navigation, dto, refreshing, stale }: { campaign: Cam
                                 <Sparkles aria-hidden /> Preparar tudo para jogar
                             </Button>
                         )}
-                        {campaign.status === "active" && (
+                        {campaign.status === "active" && campaign.kind !== "adventure" && (
                             <Button size="sm" variant="outline" onClick={() => setOpening(true)}>
                                 <DoorOpen aria-hidden /> Abrir a mesa
                             </Button>

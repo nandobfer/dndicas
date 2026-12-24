@@ -17,6 +17,7 @@ import { cleanup, uploadCampaignImage } from "./covers"
 import { copyPortrait } from "./npc-create"
 import type { EntryChange } from "./journal/publication"
 import { LevelUpError } from "@/features/character-sheets/level-up/level-up-context"
+import { requirePlayable } from "./adventures/playable"
 
 type Kind = "characters" | "npcs"
 export async function notifySheet(id: string, ownerId: string, event: Kind | "control", members: Effect["members"]) {
@@ -108,6 +109,7 @@ export function preparationRoute(kind: Kind, run: (ctx: Context) => Promise<Resu
             }
             if (write) {
                 requireActiveCampaign(campaign.status)
+                if (kind === "characters") requirePlayable(campaign)
                 if (!preflight) {
                     campaign.revision++
                     await campaign.save({ session })

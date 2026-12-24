@@ -87,7 +87,10 @@ export function CampaignPreparation({
     const central = owner ? navigation : undefined
     const initial: PreparationTab = start && owner ? "scenes" : "characters"
     const [local, setLocal] = useState<PreparationTab>(initial)
-    const tab = central ? AREA_TABS[central.location.area] : local
+    // Uma aventura (DND-146) é só preparação: não tem jogadores nem história vivida.
+    const adventure = campaign.kind === "adventure"
+    const wanted = central ? AREA_TABS[central.location.area] : local
+    const tab = adventure && (wanted === "history" || wanted === "characters") ? (central ? "overview" : "npcs") : wanted
     const [visited, setVisited] = useState<ReadonlySet<PreparationTab>>(() => new Set([tab]))
     if (!visited.has(tab)) setVisited(new Set(visited).add(tab))
     const show = (next: PreparationTab) => (central ? central.go({ area: TAB_AREAS[next], fromNetwork: false }) : setLocal(next))
@@ -125,10 +128,10 @@ export function CampaignPreparation({
                                       { id: "network" as const, label: "Rede", icon: Waypoints },
                                       { id: "materials" as const, label: "Materiais", icon: FileStack },
                                       { id: "structure" as const, label: "Estruturar", icon: Sparkles },
-                                      { id: "history" as const, label: "Histórico", icon: Past },
+                                      ...(adventure ? [] : [{ id: "history" as const, label: "Histórico", icon: Past }]),
                                   ]
                                 : []),
-                            { id: "characters", label: "Personagens", icon: Users },
+                            ...(adventure ? [] : [{ id: "characters" as const, label: "Personagens", icon: Users }]),
                             { id: "npcs", label: "NPCs", icon: Shield },
                             ...(owner ? [{ id: "maps" as const, label: "Mapas", icon: MapIcon }] : []),
                             ...(owner ? [{ id: "scenes" as const, label: "Cenas", icon: Layers }] : []),

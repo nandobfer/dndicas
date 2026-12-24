@@ -36,6 +36,8 @@ export const CAMPAIGN_EVENTS = {
     arcs: 'campaigns.arcs.changed',
     /** Ajustes da preparação futura: só do mestre. */
     reconcile: 'campaigns.reconcile.changed',
+    /** Andamento de uma cópia de preparação: só de quem a pediu. */
+    copies: 'campaigns.copies.changed',
     tools:'campaigns.tools.changed',
     tokens: 'campaigns.tokens.changed',
     preview: 'campaigns.tokens.preview',

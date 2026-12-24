@@ -19,6 +19,7 @@
 - [Encontros prontos para jogar](modules/campaign-encounters.md): dificuldade com a conta à mostra, posições conferidas no mapa, reforços, início sem duplicar nada e desfecho sem luta (DND-137).
 - [Recompensas e documentos](modules/campaign-rewards.md): entrega com posse única refletida na ficha, transferir e desfazer, e documentos revelados por destinatário (DND-138).
 - [Conferência da sessão](modules/campaign-ready.md): o que está pronto, falta ou mudou, e "Preparar tudo para jogar" com custo, teto, retomada e abertura explícita da mesa (DND-138).
+- [Biblioteca de aventuras](modules/campaign-adventures.md): preparação guardada para começar outras campanhas ou levar trechos a uma existente, o que vai e o que nunca vai, cópia com retomada e ajuste para o segundo grupo. **Leia ao criar coleção `campaign_*` ou entrada de jogo** (DND-146).
 - [Atlas da campanha](modules/campaign-atlas.md): mapas do mundo ao interior de uma construção ligados aos locais do diário, rotas percorridas e planejadas, e o que cada jogador recebe (DND-140).
 - [Rede de relacionamentos](modules/campaign-network.md): vínculos entre os registros do diário, com natureza, contexto, história por sessão e o que cada jogador recebe (DND-139).
 - [Montagem do atlas pela IA](modules/campaign-atlas-assembly.md): lugares, hierarquia, mapas dos materiais, pontos e itinerário a partir do que já foi aprovado, sem desfazer o que o mestre decidiu (DND-155).

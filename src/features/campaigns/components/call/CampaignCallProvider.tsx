@@ -16,7 +16,7 @@ export function CampaignScope({ id, children }: { id: string; children: ReactNod
     const denied = isAxiosError(query.error) && [401, 403, 404].includes(query.error.response?.status ?? 0)
     return (
         <CampaignQuery.Provider value={query}>
-            {c?.status === "active" && !denied ? (
+            {c?.status === "active" && c.kind !== "adventure" && !denied ? (
                 <CampaignCallProvider campaign={c} key={`${c.id}:${c.me.userId}:${c.me.id}`}>
                     <RecordingProvider campaign={c}>{children}</RecordingProvider>
                 </CampaignCallProvider>

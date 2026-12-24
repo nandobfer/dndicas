@@ -5,19 +5,20 @@ import { withBasePath } from "@/lib/base-path"
 import { CAMPAIGNS_PLAY_PERMISSION } from "../constants"
 import { gridSchema } from "../maps/schema"
 import { objectId } from "../scenes/schema"
-import { missing, requireActiveCampaign, requireCampaignMember } from "./access"
+import { missing, requireCampaignMember } from "./access"
 import { multi, requireFloor, sequenceOf, wantedScene } from "./floors/access"
 import { snapshot, videoOf } from "./maps"
 import { readAsset } from "./map-assets"
 import { z } from "zod"
 import { loadBarriers } from "./barrier-scenes"
 import { MemberModel } from "../models"
+import { requirePlayable } from "./adventures/playable"
 
 export const privateHeaders = { "Cache-Control": "private, no-store", "X-Content-Type-Options": "nosniff" }
 async function current(id: string, wanted?: string | null) {
     const actor = await requirePermissionActor(CAMPAIGNS_PLAY_PERMISSION)
     const { campaign, member } = await requireCampaignMember(id, actor.id)
-    requireActiveCampaign(campaign.status)
+    requirePlayable(campaign)
     const scene = campaign.table?.activeScene ? await requireFloor(campaign, member, wanted) : undefined
     return {
         actor: actor.id,

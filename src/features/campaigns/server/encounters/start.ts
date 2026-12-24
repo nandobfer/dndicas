@@ -29,6 +29,7 @@ import { encounterConflict, saveEncounter } from "./commands"
 import { arrivalOf, isMine, loadEncounter, readEncounterScript, type Arrival, type EncounterState } from "./load"
 import { auditEncounter, notifyEncounters } from "./realtime"
 import { enterTokens, markEntered, markSeen } from "./seen"
+import { requirePlayable } from "../adventures/playable"
 
 /**
  * O que leva o encontro para a mesa (DND-137): iniciar, chamar um reforço e revelar. Cada pedido é uma transação só, com o identificador
@@ -134,7 +135,9 @@ async function finish(master: Master, blockId: string, action: string, done: Don
 
 export async function startEncounter(master: Master, sessionId: string, blockId: string, revision: number, input: StartInput, playId: string | null = null) {
     const script = await readEncounterScript(master, sessionId, blockId, playId)
-    const done = await ownerTransaction(master.campaignId, master.userId, async ({ campaignId, userId }, session): Promise<Done> => {
+    const done = await ownerTransaction(master.campaignId, master.userId, async (viewer, session): Promise<Done> => {
+        requirePlayable(viewer)
+        const { campaignId, userId } = viewer
         const state = await loadEncounter(master, sessionId, blockId, script, session)
         const old = answered(state, input.operation, "start")
         if (old) return { result: old, repeat: true }
@@ -174,7 +177,9 @@ export async function startEncounter(master: Master, sessionId: string, blockId:
 
 export async function applyWave(master: Master, sessionId: string, blockId: string, revision: number, input: WaveRunInput, playId: string | null = null) {
     const script = await readEncounterScript(master, sessionId, blockId, playId)
-    const done = await ownerTransaction(master.campaignId, master.userId, async ({ campaignId, userId }, session): Promise<Done> => {
+    const done = await ownerTransaction(master.campaignId, master.userId, async (viewer, session): Promise<Done> => {
+        requirePlayable(viewer)
+        const { campaignId, userId } = viewer
         const state = await loadEncounter(master, sessionId, blockId, script, session)
         const old = answered(state, input.operation, "wave")
         if (old) return { result: old, repeat: true }
@@ -213,7 +218,9 @@ export async function applyWave(master: Master, sessionId: string, blockId: stri
 /** Mostra aos jogadores as criaturas escondidas que já estão na mesa. */
 export async function revealUnits(master: Master, sessionId: string, blockId: string, revision: number, input: RevealInput, playId: string | null = null) {
     const script = await readEncounterScript(master, sessionId, blockId, playId)
-    const done = await ownerTransaction(master.campaignId, master.userId, async ({ campaignId }, session): Promise<Done> => {
+    const done = await ownerTransaction(master.campaignId, master.userId, async (viewer, session): Promise<Done> => {
+        requirePlayable(viewer)
+        const { campaignId } = viewer
         const state = await loadEncounter(master, sessionId, blockId, script, session)
         const old = answered(state, input.operation, "reveal")
         if (old) return { result: old, repeat: true }

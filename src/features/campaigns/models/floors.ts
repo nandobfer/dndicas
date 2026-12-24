@@ -76,6 +76,9 @@ export type TransitionRow = {
     to: string
     tokens: { id: string; name: string }[]
     moved: Moved[]
+    /** Contador do andar de onde os tokens saíram, na troca e na volta: diz depois de que mudanças cada uma aconteceu. Ausente nas antigas. */
+    departure?: number
+    returnDeparture?: number
     memberId: string
     actor: string
     realUserId?: string
@@ -96,6 +99,8 @@ const transition = new Schema<TransitionRow>(
         to: { type: String, required: true },
         tokens: [{ _id: false, id: String, name: String }],
         moved: [Schema.Types.Mixed],
+        departure: Number,
+        returnDeparture: Number,
         memberId: { type: String, required: true },
         actor: { type: String, required: true },
         realUserId: String,

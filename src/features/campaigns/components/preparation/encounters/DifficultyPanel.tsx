@@ -6,6 +6,7 @@ import { Button } from "@/components/ui/opex/button"
 import { OptionTabs } from "@/components/ui/opex/option-tabs"
 import { Switch } from "@/components/ui/opex/switch"
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/core/ui/select"
+import { countedHeroes } from "../../../adventures/party"
 import { DIFFICULTIES, RATING_LABELS, SIDES, SIDE_LABELS, TERRAINS, TERRAIN_LABELS, type Side, type Terrain } from "../../../encounters/constants"
 import { assess, suggest } from "../../../encounters/difficulty"
 import type { EncounterDto } from "../../../encounters/dto"
@@ -18,8 +19,9 @@ const START = "inicio"
 const MIXED = "misto"
 
 export function DifficultyPanel({ dto, actions, editable, openCast }: PanelProps & { openCast: () => void }) {
-    const { units, heroes, waves, terrain, target } = dto
-    const assessment = useMemo(() => assess(units, heroes, waves, terrain), [units, heroes, waves, terrain])
+    const { units, heroes, waves, terrain, target, expected } = dto
+    const counting = useMemo(() => countedHeroes(heroes, expected ?? null), [heroes, expected])
+    const assessment = useMemo(() => assess(units, counting, waves, terrain), [units, counting, waves, terrain])
     const suggestion = useMemo(() => suggest(units, assessment, target), [units, assessment, target])
     const { budget, stages, counted, gaps, warnings } = assessment
     const listed = groupUnits(units.filter((unit) => unit.listed))
@@ -47,7 +49,9 @@ export function DifficultyPanel({ dto, actions, editable, openCast }: PanelProps
                             ))}
                         </ul>
                     ) : (
-                        <p className="text-sm text-white/60">Nenhum personagem na campanha ainda.</p>
+                        <p className="text-sm text-white/60">
+                            Nenhum personagem na campanha ainda.{expected && ` A conta usa o grupo previsto: ${plural(expected.size, "personagem", "personagens")} de nível ${expected.level}.`}
+                        </p>
                     )}
                 </Panel>
             </div>

@@ -27,6 +27,7 @@ import { readVision, knownDoor } from "./vision-projection"
 import { DomainError } from "@/lib/api/route"
 import { mergeSaved, missingFrom, savedGeometry } from "./battlemaps/geometry"
 import { revertedSettings } from "../barriers/discard"
+import { requirePlayable } from "./adventures/playable"
 
 export async function readProjection(who: Scope, owner: boolean, session: ClientSession) {
     const row = await loadBarriers({ campaignId: who.campaignId, sceneId: who.sceneId }, session)
@@ -107,7 +108,8 @@ export const route = withRoute<{ id: string; sceneId?: string }>(async ({ params
     if (write && (!cmd || !operation || cmd.action === "operate" || Buffer.byteLength(JSON.stringify(cmd)) > 1_000_000)) throw invalid()
     const result = await mongoose.connection.transaction(async (session) => {
         const { campaign, member } = await requireCampaignMember(campaignId, actor, session)
-        requireActiveCampaign(campaign.status)
+        if (draft) requireActiveCampaign(campaign.status)
+        else requirePlayable(campaign)
         if (draft) await requireCampaignOwner(campaignId, actor, session)
         const floor = draft ? undefined : await requireFloor(campaign, member, wantedScene(req), session),
             sceneId = params.sceneId ?? floor!.sceneId

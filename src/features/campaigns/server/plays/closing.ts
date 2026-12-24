@@ -30,6 +30,7 @@ import { change, closingOf, handOver, keepScript } from "./commands"
 import { summaryDto } from "./queries"
 import { auditPlay, notifyPlay } from "./realtime"
 import { recordingsOf, requireRecording } from "./recordings"
+import { requirePlayable } from "../adventures/playable"
 
 /**
  * Encerramento da partida (DND-132): o que o mestre entrega à revisão, a sessão jogada sem o Escudo e a troca da sessão do plano.
@@ -100,6 +101,7 @@ export async function saveClosing(master: Master, id: string, input: ClosingInpu
 export async function registerPlay(master: Master, input: ManualPlayInput, operation: string): Promise<string> {
     if (input.startedAt > Date.now()) throw new DomainError(400, "Escolha uma data que já passou.")
     const { id, viewer, created } = await ownerTransaction(master.campaignId, master.userId, async (viewer, session) => {
+        requirePlayable(viewer)
         const { campaignId } = viewer
         const known = await plays().findOne({ campaignId, operations: operation }, { session, projection: { _id: 1 } })
         if (known) return { id: known._id, viewer, created: false }
