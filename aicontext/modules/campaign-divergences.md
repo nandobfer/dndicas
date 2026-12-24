@@ -1,7 +1,8 @@
 # Módulo: Divergências entre plano e história (DND-133)
 
 Compara o que a mesa jogou com o que estava planejado, dentro da [linha do tempo](campaign-timeline.md). Mostra a causa, a fonte, o efeito e o
-que ainda precisa de revisão. Só o mestre vê. **Nada aqui muda o plano, o diário ou as partidas.**
+que ainda precisa de revisão. Só o mestre vê. **Nada aqui muda o plano, o diário ou as partidas**: quem ajusta a preparação são os
+[ajustes](campaign-reconcile.md) (DND-134). O item já ajustado, conferido ou protegido vem com `handled` e sai da contagem de revisão.
 
 ## Duas camadas
 
@@ -57,7 +58,8 @@ valendo, só sem impacto nas preparações. `former` traz as situações e os tr
 | `campaign_divergence_decisions` | O que o mestre decidiu, por fato ou por divergência |
 
 A `key` de uma divergência é estável (tipo e do que ela fala): é por ela que a decisão sobrevive ao recálculo. Se o fato mudar depois, a decisão
-fica, com `changed`. Mudar o formato da `key` ou o id de um fato solta as decisões já gravadas.
+fica, com `changed`. Gravação nova de decisão ou de leitura precisa chamar `holdDivergences` na transação: é o que impede a [reconciliação](campaign-reconcile.md)
+de aplicar com base numa divergência descartada no mesmo instante. Mudar o formato da `key` ou o id de um fato solta as decisões já gravadas.
 
 ## Análise da IA (`server/divergence/`)
 

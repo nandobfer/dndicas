@@ -19,7 +19,7 @@ export interface DivergenceSummary {
 }
 export function summaryOf(divergences: readonly Pick<Divergence, "verdict" | "affected">[]): DivergenceSummary {
     const kept = divergences.filter((row) => row.verdict !== "dismissed")
-    return { turns: kept.length, review: new Set(kept.flatMap((row) => row.affected.flatMap((item) => (item.impact === "review" ? [item.unitId] : [])))).size }
+    return { turns: kept.length, review: new Set(kept.flatMap((row) => row.affected.flatMap((item) => (item.impact === "review" && !item.handled ? [item.unitId] : [])))).size }
 }
 const plural = (count: number, one: string, many: string) => `${count} ${count === 1 ? one : many}`
 export const summaryText = ({ turns, review }: DivergenceSummary) =>

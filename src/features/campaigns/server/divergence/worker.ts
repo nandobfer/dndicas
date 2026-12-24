@@ -9,6 +9,7 @@ import { instance } from "../materials/uploads"
 import { backoff, failureOf, free, LEASE, leased, LostLease } from "../structure/job"
 import { commit, type DivergenceJob } from "./job"
 import { notifyDivergences } from "./realtime"
+import { holdDivergences } from "./hold"
 import { factsHash, loadDivergenceSource, planHash } from "./source"
 import { readEffects, readMatches } from "./stages"
 import { wakeDivergences } from "./wake"
@@ -74,6 +75,7 @@ async function save(job: DivergenceJob, kind: Reading["kind"], rows: Reading[]) 
     const docs = rows.map((row) => ({ ...row, _id: [campaignId, kind, row.factId, ...(row.kind === "effect" ? [row.unitId] : [])].join(":"), campaignId, generation, createdAt: Date.now() }) as DivergenceReadingDoc)
     await mongoose.connection.transaction(async (session) => {
         await commit(job, {}, { session })
+        await holdDivergences(campaignId, session)
         await divergenceReadings().deleteMany({ campaignId, kind }, { session })
         if (docs.length) await divergenceReadings().insertMany(docs, { session })
     })

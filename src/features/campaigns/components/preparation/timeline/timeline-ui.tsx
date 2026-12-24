@@ -115,13 +115,14 @@ export function PlanItemSelect({ value, onChange, accepts, label, placeholder = 
 }
 
 const GROW = { ms: 520, step: 70, most: 700 }
-/** O que acabou de entrar num capítulo sai de dentro dele até o seu lugar, um depois do outro. Com movimento reduzido, já aparece no lugar. */
+/** O que acabou de entrar num capítulo sai de dentro dele até o seu lugar, um depois do outro; o que só mudou acende no lugar. Com movimento reduzido, já aparece no lugar. */
 export function useGrow(ref: RefObject<HTMLElement | null>, id: string, from: { x: number; y: number }): true | undefined {
-    const order = useTimelineChapters()?.growth?.order.get(id)
+    const growth = useTimelineChapters()?.growth
+    const order = growth?.order.get(id)
     useLayoutEffect(() => {
         const element = ref.current
         if (order === undefined || !element?.animate || window.matchMedia?.("(prefers-reduced-motion: reduce)").matches) return
-        const animation = element.animate([{ opacity: 0, transform: `translate(${from.x}px, ${from.y}px) scale(0.35)` }, {}], { duration: GROW.ms, delay: Math.min(GROW.most, order * GROW.step), easing: "cubic-bezier(0.22, 1, 0.36, 1)", fill: "backwards" })
+        const animation = element.animate(growth?.pulse ? [{}, { filter: "brightness(1.6)", transform: "scale(1.04)" }, {}] : [{ opacity: 0, transform: `translate(${from.x}px, ${from.y}px) scale(0.35)` }, {}], { duration: GROW.ms, delay: Math.min(GROW.most, order * GROW.step), easing: "cubic-bezier(0.22, 1, 0.36, 1)", fill: "backwards" })
         return () => animation.cancel()
         // O ponto de partida é o do momento em que o item entrou.
         // eslint-disable-next-line react-hooks/exhaustive-deps
