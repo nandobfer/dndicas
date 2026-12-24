@@ -534,6 +534,17 @@ describe("Linha do tempo — mapa", () => {
         expect(setViewport.calls).toHaveLength(before + 1)
     })
 
+    it("numa versão antiga, a faixa do arco não leva ao painel dele", async () => {
+        const answer = http.get.getMockImplementation()!
+        const past = plan(add("Pacto", "chapter"))
+        http.get.mockImplementation(async (url: string) => (url.endsWith("/plan/versions/1") ? ok({ version: 1, kind: "original", name: "", createdAt: "2026-12-01T12:00:00Z", counts: { chapter: 1 }, ...past, arcs: [{ id: P("barao"), title: "A vingança do barão", color: "#aa3355", summary: "" }], nodes: past.nodes.map((item) => ({ ...item, arcIds: [P("barao")] })), entries: [], facts: [], scenes: [], images: [] }) : answer(url)))
+        await open("visao=mapa")
+        fireEvent.click(screen.getByRole("button", { name: "Versões" }))
+        fireEvent.click(await screen.findByRole("button", { name: /^Ver Plano original/ }))
+        expect(await screen.findByTestId(`plan-arc-${P("barao")}`)).toBeTruthy()
+        expect(screen.queryByRole("button", { name: "Abrir o arco A vingança do barão" })).toBeNull()
+    })
+
     it("ligar dois itens cria o caminho", async () => {
         await open("visao=mapa")
         act(() => flowItems.connect!({ source: P("Porto"), target: P("Taverna") }))

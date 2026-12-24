@@ -178,13 +178,16 @@ function Timeline({ campaign, navigation, data, plan, active }: { campaign: Camp
             },
             menu: (id, { x, y }) => setMenu({ id, x, y }),
             ask,
-            openArc: (id) => {
-                ask(null)
-                go({ area: "arcos-e-tempo", arcs: "arcos", arc: id })
-            },
+            openArc:
+                viewing === null
+                    ? (id) => {
+                          ask(null)
+                          go({ area: "arcos-e-tempo", arcs: "arcos", arc: id })
+                      }
+                    : undefined,
             unsaved,
         }
-    }, [campaign, editable, data, run, open, go, unsaved, setMenu, ask])
+    }, [campaign, editable, data, run, open, go, unsaved, setMenu, ask, viewing])
 
     const draft = node && viewing === null && !comparison.readOnly ? drafts.get(node.id) : undefined
     const setDraft = (id: string, next: TimelineDraft | null) =>
