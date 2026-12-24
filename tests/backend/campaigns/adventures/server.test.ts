@@ -1,0 +1,357 @@
+import mongoose from "mongoose"
+import { beforeEach, describe, expect, it, vi } from "vitest"
+import type { CopyContentDto, CopyPreviewDto } from "@/features/campaigns/adventures/types"
+import { idsOf } from "@/features/campaigns/adventures/refs"
+import { CampaignModel, MemberModel } from "@/features/campaigns/models"
+import { copies, copyPieces } from "@/features/campaigns/models/adventures"
+import { castMembers } from "@/features/campaigns/models/cast"
+import { encounters } from "@/features/campaigns/models/encounters"
+import { JournalEntries, JournalVersions } from "@/features/campaigns/models/journal"
+import { MapAssets } from "@/features/campaigns/models/maps"
+import { parts, versions } from "@/features/campaigns/models/materials"
+import { CampaignPlans } from "@/features/campaigns/models/plan"
+import { Npcs } from "@/features/campaigns/models/preparation"
+import { Tokens } from "@/features/campaigns/models/tokens"
+import { archiveCampaign } from "@/features/campaigns/server/campaigns"
+import { recoverCopies } from "@/features/campaigns/server/adventures/recovery"
+import { holdCopyWorker } from "@/features/campaigns/server/adventures/wake"
+import { getCampaignDetail, listMyCampaigns } from "@/features/campaigns/server/dto"
+import { add, P, plan } from "../plan/build"
+import { addEntry, op, read, setupWorld, world } from "../world/fixture"
+import { audit, publish, state, storage, U } from "../world/mocks"
+import { adventure, api, ask, campaign, clear, copy, dump, entriesOf, into, LIVED, only, planOf, request, seed, settle, SPELL, status, titled, type Seeded } from "./fixture"
+
+vi.mock("@/lib/db", async () => (await import("../world/mocks")).db)
+vi.mock("@/core/database/db", async () => (await import("../world/mocks")).coreDb)
+vi.mock("@/lib/pusher/channels", async () => (await import("../world/mocks")).pusher)
+vi.mock("@/lib/storage/s3", async () => (await import("../world/mocks")).storage)
+vi.mock("@/features/auth/server/actor", async () => (await import("../world/mocks")).actor)
+vi.mock("@/features/livekit/server/events", () => ({ scheduleReview: vi.fn() }))
+const access = vi.hoisted(() => ({ blocked: new Set<string>() }))
+vi.mock("@/features/campaigns/server/table-realtime", async (original) => ({ ...(await original<object>()), authorizedUsers: async () => Object.values((await import("../world/mocks")).U).filter((id) => !access.blocked.has(id)), notifyScenes: vi.fn() }))
+
+let s: Seeded
+setupWorld()
+beforeEach(async () => {
+    holdCopyWorker(true)
+    access.blocked.clear()
+    storage.copyFile.mockReset().mockResolvedValue(undefined)
+    storage.deleteFile.mockReset().mockResolvedValue(undefined)
+    await clear()
+    s = await seed()
+    vi.clearAllMocks()
+})
+const text = (value: unknown) => JSON.stringify(value)
+const preview = (body: object, code = 200) => read(api("preview", "POST", body), code) as Promise<CopyPreviewDto>
+
+describe("aventura já jogada, usada por dois grupos", () => {
+    it("guarda só a preparação e abre duas campanhas independentes", async () => {
+        const base = await copy(request(adventure()))
+        const one = await copy(request(campaign("Mesa de quinta"), { sourceId: base }))
+        const two = await copy(request(campaign("Mesa de sábado"), { sourceId: base }))
+        const origin = new Set([...idsOf(Object.values(await dump(world.id)).flat().map((row) => row._id)), world.id])
+        origin.delete(U.gm)
+        for (const id of [base, one, two]) {
+            const everything = await dump(id)
+            for (const mark of LIVED) expect(text(everything), mark).not.toContain(mark)
+            expect([...idsOf(everything)].filter((found) => origin.has(found))).toEqual([])
+            for (const name of ["campaign_characters", "campaign_plays", "campaign_journal_notes", "campaign_journal_moments", "campaign_journal_entry_versions", "campaign_plan_versions"]) expect(everything[name], name).toBeUndefined()
+            const members = await MemberModel.find({ campaignId: id }).lean()
+            expect(members.map((row) => [row.userId, row.role])).toEqual([[U.gm, "owner"]])
+        }
+
+        // Numa o vilão vira aliado; na outra o item é entregue. Nenhuma muda a outra.
+        const ally = await titled(one, "Duque Varn")
+        await JournalEntries.updateOne({ _id: ally._id }, { $set: { "draft.body": "Agora é aliado." } })
+        await JournalEntries.updateOne({ campaignId: two, "draft.title": "Cetro" }, { $set: { "draft.details": { holder: String((await titled(two, "Duque Varn"))._id) } } })
+        expect((await titled(two, "Duque Varn")).draft.body).toContain("Senhor da ponte")
+        expect((await titled(base, "Duque Varn")).draft.body).toContain("Senhor da ponte")
+        expect((await titled(one, "Cetro")).draft.details?.holder ?? null).toBeNull()
+
+        await archiveCampaign(one, U.gm)
+        expect((await getCampaignDetail(two, U.gm)).status).toBe("active")
+        expect((await getCampaignDetail(world.id, U.gm)).status).toBe("active")
+    })
+
+    it("devolve ao começo tokens, vida, segredos e o andamento do plano", async () => {
+        const id = await copy(request(adventure()))
+        const saved = await planOf(id)
+        expect(saved.currentNodeId).toBeNull()
+        expect(saved.nodes.map((node) => [node.title, node.status, node.entryId])).toEqual(expect.arrayContaining([["Salão", "suggested", null]]))
+        expect(saved.houseRules).toBe("Sem ressurreição.")
+        const crypt = await titled(id, "Cripta")
+        expect(crypt.draft.body).toContain("O duque é um lich.")
+        expect(crypt.draft.body).not.toContain("[!revelado")
+        expect(crypt).toMatchObject({ publication: null, happened: false, visibility: { mode: "master", memberIds: [] } })
+        const goblin = (await Npcs.findOne({ campaignId: id, "statBlock.name": "Goblin" }).lean())!
+        expect(goblin).toMatchObject({ hpCurrent: goblin.hpMax, conditions: [], permissions: { read: false, edit: false, move: false } })
+        expect(goblin.controllerMemberId).toBeUndefined()
+        const tokens = await Tokens.find({ campaignId: id }).lean()
+        expect(tokens).toHaveLength(1)
+        expect(tokens[0]).toMatchObject({ live: null, draft: { name: "Goblin", npcId: String(goblin._id), position: { x: 100, y: 10 } } })
+        const fight = (await encounters().findOne({ campaignId: id }))!
+        expect(fight).toMatchObject({ started: null, outcome: null, party: [], units: [{ position: { x: 50, y: 60 } }] })
+        const member = (await castMembers().findOne({ campaignId: id }))!
+        expect(fight.units[0]!.key).toBe(`${member._id}:1`)
+        expect(member).toMatchObject({ control: { memberId: null }, slots: [{ npcId: String(goblin._id) }] })
+    })
+
+    it("refaz os vínculos e mantém o que é do catálogo", async () => {
+        const id = await copy(request(adventure()))
+        const [duke, item, crypt] = await Promise.all(["Duque Varn", "Cetro", "Cripta"].map((title) => titled(id, title)))
+        expect(item!.draft.body).toBe(`Pertence a [Duque](#diario:${duke!._id}).`)
+        expect(item!.draft.catalog).toEqual({ kind: "item", id: SPELL })
+        expect(duke!.draft.relations[0]!.entryId).toBe(String(item!._id))
+        expect(duke!.draft.refs).toContain(String(item!._id))
+        expect(await Npcs.exists({ _id: duke!.draft.subject!.id, campaignId: id })).toBeTruthy()
+        const night = (await planOf(id)).nodes.find((node) => node.title === "Noite 1")!
+        expect(new Set(night.involved)).toEqual(new Set([String(duke!._id), String(crypt!._id)]))
+    })
+
+    it("copia os arquivos para chaves próprias", async () => {
+        const id = await copy(request(adventure()))
+        const keys = storage.copyFile.mock.calls as unknown as [string, string][]
+        expect(keys.map(([from]) => from).sort()).toEqual([`campaigns/${world.id}/maps/a`, `campaigns/${world.id}/maps/t`, expect.stringContaining("/materials/")])
+        for (const [, to] of keys) expect(to.startsWith(`campaigns/${id}/`)).toBe(true)
+        const asset = (await MapAssets.findOne({ campaignId: id }).lean())!
+        const book = (await versions().findOne({ campaignId: id }))!
+        expect(keys.map(([, to]) => to).sort()).toEqual([asset.storageKey, asset.thumbnailKey, book.key].sort())
+        expect(await parts().countDocuments({ campaignId: id, version: book._id })).toBe(1)
+        expect(storage.deleteFile).not.toHaveBeenCalled()
+        expect(await copyPieces().countDocuments({})).toBe(0)
+    })
+})
+
+describe("trazer para uma campanha que já existe", () => {
+    it("traz um capítulo e depois outro sem duplicar quem é dos dois", async () => {
+        await copy(request(into(world.other), { selection: only({ nodes: [P("Capítulo 1")] }) }))
+        const duke = await titled(world.other, "Duque Varn")
+        await JournalEntries.updateOne({ _id: duke._id }, { $set: { "draft.body": "Mudou neste grupo." } })
+        const body = request(into(world.other), { selection: only({ nodes: [P("Capítulo 2")] }) })
+        expect((await preview(body)).reused.map((row) => row.title)).toContain("Duque Varn")
+        await copy(body)
+        const dukes = (await entriesOf(world.other)).filter((row) => row.draft.title === "Duque Varn")
+        expect(dukes).toHaveLength(1)
+        expect(dukes[0]!.draft.body).toBe("Mudou neste grupo.")
+        expect(await Npcs.countDocuments({ campaignId: world.other, "statBlock.name": "Duque Varn" })).toBe(1)
+        const { nodes, paths } = await planOf(world.other)
+        expect(nodes.filter((node) => node.kind === "chapter").map((node) => [node.title, node.order])).toEqual([["Capítulo 1", 0], ["Capítulo 2", 1]])
+        expect(nodes.find((node) => node.title === "Noite 2")!.involved).toEqual([String(duke._id)])
+        expect(paths).toHaveLength(1)
+    })
+
+    it("atravessa a aventura: a mesma pessoa vinda da base e da campanha é uma só", async () => {
+        const base = await copy(request(adventure()))
+        await copy(request(into(world.other), { selection: only({ entries: [s.duke] }) }))
+        await copy(request(into(world.other), { sourceId: base, selection: only({ nodes: [(await planOf(base)).nodes.find((node) => node.title === "Capítulo 2")!.id] }) }))
+        expect((await entriesOf(world.other)).filter((row) => row.draft.title === "Duque Varn")).toHaveLength(1)
+    })
+
+    it("leva um encontro sozinho com o que ele precisa, e avisa do resto", async () => {
+        const body = request(into(world.other), { selection: only({ nodes: [s.fight] }) })
+        const seen = await preview(body)
+        expect(seen.counts).toMatchObject({ encounters: 1, npcs: 1, scenes: 1, maps: 1 })
+        await copy(body)
+        const { nodes } = await planOf(world.other)
+        expect(nodes.map((node) => node.title).sort()).toEqual(["Capítulo 1", "Noite 1", "Salão"])
+        expect(await encounters().countDocuments({ campaignId: world.other })).toBe(1)
+        expect(await entriesOf(world.other)).toHaveLength(0)
+        expect(await castMembers().countDocuments({ campaignId: world.other })).toBe(1)
+    })
+
+    it("aponta o que falta e o nome igual, e nunca junta por nome", async () => {
+        await addEntry({ title: "duque varn" }, { campaign: world.other })
+        const seen = await preview(request(into(world.other), { selection: only({ entries: [s.hidden] }) }))
+        expect(seen.asText.map((row) => row.title)).toContain("Duque Varn")
+        const body = request(into(world.other), { selection: only({ entries: [s.duke], without: [s.item] }) })
+        expect((await preview(body)).sameNames.map((row) => row.title)).toEqual(["Duque Varn"])
+        await copy(body)
+        expect((await entriesOf(world.other)).filter((row) => /duque varn/i.test(row.draft.title))).toHaveLength(2)
+        await copy(request(into(world.other), { selection: only({ entries: [s.hidden], without: [s.duke, s.item] }) }))
+        expect((await titled(world.other, "Cripta")).draft.body).toContain("Onde vive ")
+    })
+})
+
+describe("versão original", () => {
+    it("usa o texto de antes do jogo, ou o de agora quando o mestre pede", async () => {
+        const before = (await JournalEntries.findById(s.duke).lean())!
+        await JournalVersions.create({ campaignId: world.id, entryId: s.duke, version: 1, snapshot: { ...before.draft, body: "Como era antes.", kind: "npc" }, visibility: before.visibility, publishedBy: U.gm, publishedAt: before.createdAt })
+        await JournalEntries.collection.updateOne({ _id: before._id }, { $set: { "draft.body": "Mudou com o jogo.", updatedAt: new Date(Date.now() + 60_000) } })
+        const body = request(adventure(), { version: "original" })
+        expect((await preview(body)).changed).toMatchObject([{ title: "Duque Varn", lost: false, usesCurrent: false }])
+        expect((await titled(await copy(body), "Duque Varn")).draft.body).toBe("Como era antes.")
+        expect((await titled(await copy({ ...body, current: [s.duke] }), "Duque Varn")).draft.body).toBe("Mudou com o jogo.")
+    })
+
+    it("sem plano original, explica e recusa", async () => {
+        const content = (await read(api(`sources/${world.other}?version=original`))) as CopyContentDto
+        expect(content.originalMissing).toMatch(/plano original/)
+        expect((await ask(request(adventure(), { sourceId: world.other, version: "original" }), op(), 409)).code).toBe("NO_ORIGINAL")
+    })
+})
+
+describe("segundo grupo", () => {
+    it("desloca os níveis dos capítulos e guarda o grupo previsto", async () => {
+        const target = campaign("Nível alto", { size: 5, level: 18, difficulty: "high" })
+        expect((await preview(request(target))).levels.map((row) => row.to)).toEqual([{ from: 18, to: 19 }, { from: 20, to: 20 }])
+        const id = await copy(request(target))
+        expect((await planOf(id)).nodes.filter((node) => node.kind === "chapter").map((node) => node.levels)).toEqual([{ from: 18, to: 19 }, { from: 20, to: 20 }])
+        expect((await planOf(world.id)).nodes.find((node) => node.title === "Capítulo 1")!.levels).toEqual({ from: 3, to: 4 })
+        const group = await read(api(`party/${id}`))
+        expect(group).toMatchObject({ expected: { size: 5, level: 18 }, heroes: [], total: 1, items: [{ title: "Emboscada", enemies: 1, goal: "high" }] })
+        expect((await read(api(`party/${id}`, "PUT", { party: { size: 1, level: 1, difficulty: "low" } }))).expected).toEqual({ size: 1, level: 1, difficulty: "low" })
+    })
+})
+
+describe("interrupção e retomada", () => {
+    const nothing = async (id: string) => {
+        expect(Object.keys(await dump(id))).toEqual([])
+        expect(await CampaignModel.exists({ _id: id })).toBeNull()
+    }
+
+    it("repetir o pedido devolve a mesma cópia", async () => {
+        const operation = op()
+        const [a, b] = await Promise.all([ask(request(adventure()), operation), ask(request(adventure()), operation)])
+        expect(a!.id).toBe(b!.id)
+        await settle()
+        expect((await ask(request(adventure()), operation)).id).toBe(a!.id)
+        await settle()
+        expect(await copies().countDocuments({})).toBe(1)
+        expect(await CampaignModel.countDocuments({ copiedFrom: world.id })).toBe(1)
+    })
+
+    it("o armazenamento falha no meio: nada aparece, e a retomada aproveita o que já foi", async () => {
+        storage.copyFile.mockResolvedValueOnce(undefined).mockRejectedValue(new Error("fora"))
+        const { id } = await ask(request(adventure()))
+        for (let i = 0; i < 5; i++) await settle()
+        const failed = await status(id)
+        expect(failed).toMatchObject({ state: "failed", failure: { code: "storage" } })
+        expect(await CampaignModel.exists({ _id: failed.target.id })).toBeNull()
+        storage.copyFile.mockReset().mockResolvedValue(undefined)
+        await read(api(`copies/${id}/retry`, "POST"))
+        await settle()
+        expect((await status(id)).state).toBe("ready")
+        expect(storage.copyFile.mock.calls.length).toBeLessThan(3)
+        expect(await entriesOf(failed.target.id)).toHaveLength(3)
+    })
+
+    /** O processo morre no meio de uma gravação: a posse fica com ele até vencer, e nada mais dele chega ao banco. */
+    const die = async (id: string) => {
+        await copies().updateOne({ _id: id }, { $set: { claim: "processo que caiu", until: Date.now() + 60_000 } })
+        throw new Error("o processo caiu")
+    }
+    const dieAt = (name: string, id: string) => vi.spyOn(mongoose.connection.collection(name), "bulkWrite").mockImplementationOnce(() => die(id) as never)
+    const resume = async (id: string) => {
+        await copies().updateOne({ _id: id }, { $set: { until: 0, next: 0 } })
+        expect(await recoverCopies()).toBe(1)
+        await vi.waitFor(async () => expect((await status(id)).state).toBe("ready"))
+    }
+    const CRASHES: Record<"read" | "files" | "heavy" | "finish", (id: string) => unknown> = {
+        read: (id) => dieAt("campaign_copy_docs", id),
+        files: (id) => storage.copyFile.mockResolvedValueOnce(undefined).mockImplementationOnce(() => die(id)),
+        heavy: (id) => dieAt("campaign_material_marks", id),
+        // Os documentos já estão gravados; a campanha ainda não.
+        finish: (id) => dieAt("campaign_copy_origins", id),
+    }
+
+    it.each(["read", "files", "heavy", "finish"] as const)("o servidor cai na etapa %s e a cópia termina uma vez só", async (stage) => {
+        const whole = await dump(await copy(request(adventure())))
+        storage.copyFile.mockClear()
+        const { id, target } = await ask(request(adventure("De novo")))
+        CRASHES[stage](id)
+        await settle()
+        expect((await copies().findOne({ _id: id }))!).toMatchObject({ state: "running", stage, claim: "processo que caiu" })
+        expect(await CampaignModel.exists({ _id: target.id })).toBeNull()
+        expect((await listMyCampaigns(U.gm)).some((row) => row.id === target.id)).toBe(false)
+        await resume(id)
+        const count = (rows: object) => Object.fromEntries(Object.entries(rows).map(([name, docs]) => [name, (docs as unknown[]).length]))
+        const after = await dump(target.id)
+        expect(count(after)).toEqual(count(whole))
+        expect(new Set(storage.copyFile.mock.calls.map((call) => (call as unknown[])[1])).size).toBe(3)
+    })
+
+    it("o servidor cai ao gravar numa campanha que já existe: nada entra pela metade", async () => {
+        await CampaignPlans.create({ campaignId: world.other, ...plan(add("Já existia", "chapter")), revision: 1, editedAt: new Date(), updatedBy: U.gm })
+        const { id } = await ask(request(into(world.other)))
+        CRASHES.finish(id)
+        await settle()
+        expect(Object.keys(await dump(world.other)).filter((name) => !["campaign_members", "campaign_material_parts", "campaign_material_marks"].includes(name))).toEqual(["campaign_plans"])
+        expect(await entriesOf(world.other)).toHaveLength(0)
+        expect((await planOf(world.other)).nodes.map((node) => node.title)).toEqual(["Já existia"])
+        await resume(id)
+        expect(await entriesOf(world.other)).toHaveLength(3)
+        expect((await planOf(world.other)).nodes.filter((node) => node.kind === "chapter").map((node) => node.title)).toEqual(["Já existia", "Capítulo 1", "Capítulo 2"])
+    })
+
+    it("parar apaga só o que era da cópia", async () => {
+        const before = text(await dump(world.id))
+        storage.copyFile.mockRejectedValue(new Error("fora"))
+        const { id, target } = await ask(request(adventure()))
+        await settle()
+        await read(api(`copies/${id}/cancel`, "POST"))
+        await settle()
+        await nothing(target.id)
+        expect(await copyPieces().countDocuments({})).toBe(0)
+        for (const [key] of storage.deleteFile.mock.calls as unknown as [string][]) expect(key.startsWith(`campaigns/${target.id}/`)).toBe(true)
+        expect(text(await dump(world.id))).toBe(before)
+    })
+
+    it("arquivar o destino ou perder o acesso no meio impede a conclusão", async () => {
+        const before = text((await dump(world.other)).campaign_journal_entries ?? [])
+        storage.copyFile.mockImplementationOnce(async () => void (await CampaignModel.updateOne({ _id: world.other }, { $set: { status: "archived" } })))
+        const { id } = await ask(request(into(world.other)))
+        await settle()
+        expect(await status(id)).toMatchObject({ state: "failed", failure: { code: "access" } })
+        expect(text((await dump(world.other)).campaign_journal_entries ?? [])).toBe(before)
+
+        storage.copyFile.mockImplementationOnce(async () => void access.blocked.add(U.gm))
+        const other = await ask(request(adventure()))
+        await settle()
+        expect(await status(other.id)).toMatchObject({ state: "failed", failure: { code: "access" } })
+        await settle()
+        await nothing(other.target.id)
+    })
+})
+
+describe("quem pode", () => {
+    it("jogador e estranho não descobrem nada, nem a aventura", async () => {
+        const base = await copy(request(adventure()))
+        for (const path of [`sources/${world.id}`, `sources/${base}`, `party/${base}`]) {
+            const res = await api(path, "GET", undefined, { as: U.A })
+            expect([403, 404]).toContain(res.status)
+            expect(await res.text()).not.toMatch(/Varn|Cripta|Ravenloft/)
+        }
+        for (const target of [adventure(), into(world.other)]) expect([403, 404]).toContain((await api("copies", "POST", request(target), { as: U.A })).status)
+        expect(await read(api("sources", "GET", undefined, { as: U.A }))).toEqual([])
+        expect(await read(api("copies", "GET", undefined, { as: U.A }))).toEqual([])
+        expect((await listMyCampaigns(U.A)).some((row) => row.id === base || row.kind === "adventure")).toBe(false)
+        const mine = (await copies().findOne({}))!._id
+        expect((await api(`copies/${mine}/cancel`, "POST", undefined, { as: U.A })).status).toBe(404)
+        state.user = U.gm
+        state.realUserId = U.admin
+        expect((await api("sources")).status).toBe(404)
+    })
+
+    it("avisa só o mestre, e a auditoria não leva nome nem texto", async () => {
+        await copy(request(adventure("Nome da base")))
+        const events = publish.mock.calls.filter(([, name]) => name === "campaigns.copies.changed")
+        expect(events.length).toBeGreaterThan(0)
+        for (const [channels, , data] of events) {
+            expect(channels).toEqual([expect.stringContaining(U.gm)])
+            expect(Object.keys(data as object)).toEqual(["copyId"])
+        }
+        const rows = audit.mock.calls.filter(([row]) => (row as { entidade: string }).entidade === "CopiaPreparacao")
+        expect(rows).toHaveLength(2)
+        expect(text(rows)).not.toMatch(/Nome da base|Varn|Cripta/)
+    })
+
+    it("a lista mostra a origem e as campanhas criadas só para o dono", async () => {
+        const base = await copy(request(adventure()))
+        const id = await copy(request(campaign("Mesa nova"), { sourceId: base }))
+        await MemberModel.create({ campaignId: id, userId: U.A, role: "player", primaryColor: "#eeeeee" })
+        const list = await listMyCampaigns(U.gm)
+        expect(list.find((row) => row.id === base)).toMatchObject({ kind: "adventure", adventure: { levels: { from: 3, to: 6 }, chapters: 2, sessions: 2, created: [{ id, name: "Mesa nova" }] } })
+        expect(list.find((row) => row.id === id)!.origin).toEqual({ id: base, name: "Base da cripta" })
+        expect((await getCampaignDetail(id, U.A)).origin).toBeUndefined()
+    })
+})
