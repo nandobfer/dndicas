@@ -10,6 +10,7 @@ import { affectsOf, preparedSessions, reach } from "../../reconcile/scope"
 import type { Affects } from "../../reconcile/types"
 import { holdDivergences } from "../divergence/hold"
 import { loadDivergenceSource, type DivergenceSource } from "../divergence/source"
+import { withRequests } from "./requests"
 import { loadBoard, viewsOf, type Loaded, type View } from "./board"
 
 /** O que a história pede da preparação (DND-134): a comparação de agora, os itens que ela alcança e o que já se decidiu. Só lê. */
@@ -25,7 +26,7 @@ export async function loadReconcileSource(campaignId: string, session?: ClientSe
     const [source, loaded] = session ? [await loadDivergenceSource(campaignId, session), await loadBoard(campaignId, session)] : await Promise.all([loadDivergenceSource(campaignId), loadBoard(campaignId)])
     const result = detectDivergences(source)
     const sessions = preparedSessions(loaded.board)
-    const affects = affectsOf(source, result.divergences, loaded.targets, sessions)
+    const affects = await withRequests(campaignId, loaded, affectsOf(source, result.divergences, loaded.targets, sessions), session)
     return { ...loaded, source, result, affects, sessions, views: viewsOf(loaded, affects) }
 }
 

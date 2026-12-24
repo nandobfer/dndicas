@@ -13,12 +13,14 @@ import { Checkbox } from "@/core/ui/checkbox"
 import { cn } from "@/lib/utils"
 import { HOLD_LABELS, RECONCILE_LIMITS as L } from "../../../../reconcile/constants"
 import type { ReconcileTargetDto } from "../../../../reconcile/dto"
-import { changed, sameFields, untouched } from "../../../../reconcile/patch"
+import { changed, isLink, sameFields, untouched } from "../../../../reconcile/patch"
 import { CARD_STATE_LABELS, canSelect, cardState, fieldLimit, isShort, RESOURCE_LABELS, type CardState } from "../../../../reconcile/view"
+import type { PickedEntry } from "../../../journal/EntryPicker"
 import { JournalMarkdownEditor } from "../../../journal/editor/JournalMarkdownEditor"
 import { Sources } from "../compare/DivergencePanel"
 import { Section } from "../timeline-ui"
 import { FieldsDiff } from "./FieldText"
+import { LinkField } from "./LinkField"
 import { useReconcile } from "./reconcile-context"
 
 const notice = "flex items-start gap-1.5 rounded-lg border border-amber-400/25 bg-amber-500/10 p-2 text-xs text-amber-100"
@@ -91,6 +93,13 @@ export function TargetCard({ row, selected, onSelect, focus }: { row: ReconcileT
                         <li key={key} className={cn("space-y-1 border-l-2 pl-3", cited ? "border-primary/70" : "border-white/15")}>
                             <p className="break-words font-medium">{info?.title ?? "Algo mudou na história"}</p>
                             {how && <p className="break-words text-xs text-white/70">{how}</p>}
+                            {info?.request && (
+                                <>
+                                    <p className="whitespace-pre-line break-words text-white/80">{info.request.text}</p>
+                                    <p className="text-xs text-white/60">{info.request.from === "check" ? "Você pediu na verificação de coerência." : "Você pediu a partir de uma simulação. A hipótese não aconteceu e não faz parte do pedido."}</p>
+                                    {info.request.aged && <p className="text-xs text-amber-100">O que justificava este pedido mudou depois. Confira se ele ainda faz sentido.</p>}
+                                </>
+                            )}
                             {info?.facts.map((fact) => (
                                 <p key={`${fact.night}:${fact.title}`} className="break-words text-xs text-white/60">
                                     {fact.night}: {fact.title}
@@ -105,7 +114,7 @@ export function TargetCard({ row, selected, onSelect, focus }: { row: ReconcileT
             {row.hold && <p className={notice}>{row.hold === "protected" ? "Nenhuma proposta é feita para este item. A IA adapta o resto em volta dele, sem contar que o grupo chegue até aqui." : row.hold === "locked" ? "Este trecho continua como está. Para receber uma proposta, destrave-o na preparação." : "O que já está em jogo não muda por aqui."}</p>}
             {state === "outdated" && (
                 <p role="status" className={notice}>
-                    <TriangleAlert className="mt-px size-3.5 shrink-0" aria-hidden /> O que aconteceu mudou depois desta proposta. Peça outra, ou edite o texto você mesmo.
+                    <TriangleAlert className="mt-px size-3.5 shrink-0" aria-hidden /> O motivo da revisão mudou depois desta proposta. Peça outra, ou edite o texto você mesmo.
                 </p>
             )}
             {state === "conflict" && (
@@ -178,7 +187,7 @@ function Archiving({ row }: { row: ReconcileTargetDto }) {
 }
 
 function Editor({ row }: { row: ReconcileTargetDto }) {
-    const { dto, actions, drafts, setDraft } = useReconcile()
+    const { dto, actions, causes, drafts, setDraft } = useReconcile()
     const [error, setError] = useState<string | null>(null)
     const id = useId()
     const draft = drafts.get(row.id)!
@@ -191,7 +200,7 @@ function Editor({ row }: { row: ReconcileTargetDto }) {
     const save = async () => {
         // A primeira vez só avisa; salvar de novo é escolha dele, já com o texto de agora à vista.
         if (moved) {
-            setDraft(row.id, { base: row.now, proposed, fields: draft.fields })
+            setDraft(row.id, { ...draft, base: row.now, proposed })
             return setError(CHANGED)
         }
         const fields = changed(row.now, { ...proposed, ...draft.fields })
@@ -200,19 +209,22 @@ function Editor({ row }: { row: ReconcileTargetDto }) {
         setError(null)
         if (await actions.run({ path: "decide", body: { action: "accept", items: [{ id: row.id, stamp: row.stamp }], fields } })) setDraft(row.id, null)
     }
-    const put = (key: string, value: string) => {
+    const put = (key: string, value: string, picked?: PickedEntry) => {
         const rest = { ...draft.fields }
         delete rest[key]
         // Voltar ao que o campo já teria sem ele é o mesmo que não ter editado.
-        setDraft(row.id, { ...draft, fields: value === without(key) ? rest : { ...rest, [key]: value } })
+        setDraft(row.id, { ...draft, ...(picked ? { names: { ...draft.names, [picked.id]: picked } } : {}), fields: value === without(key) ? rest : { ...rest, [key]: value } })
     }
     // Os campos vazios que a proposta não preenche só ocupariam a tela.
-    const keys = Object.keys(row.now).filter((key) => row.now[key] || shown(key) || row.item?.fields[key] || key === "title" || key === "summary" || key === "text")
+    // As ligações só mudam por um pedido do mestre, ou quando a proposta já as muda.
+    const asked = row.causes.some((cause) => causes.get(cause.mark)?.request)
+    const keys = Object.keys(row.now).filter((key) => isLink(key) ? asked || row.item?.fields[key] !== undefined : row.now[key] || shown(key) || row.item?.fields[key] || key === "title" || key === "summary" || key === "text")
     return (
         <Section title="Seu texto" hint="Vale o que você escrever aqui. Entra na preparação quando você aplicar.">
             <div className="space-y-3" inert={actions.pending}>
                 {keys.map((key) => {
                     const label = row.labels[key] ?? "Texto"
+                    if (isLink(key)) return <LinkField key={key} id={`${id}-${key}`} field={key} label={label} value={shown(key)} placeId={row.placeId} names={draft.names ?? {}} onChange={(value, picked) => put(key, value, picked)} />
                     const max = fieldLimit(row.kind, key)
                     return isShort(key) ? (
                         <div key={key} className="space-y-1.5">

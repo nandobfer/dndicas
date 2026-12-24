@@ -125,6 +125,6 @@ export interface ReconcileDto {
     applications: ReconcileApplicationDto[]
     reusable: ReusableDto[]
     /** O que os textos citam, com nome. */
-    cited: { entries: JournalMentionDto[]; images: JournalAttachmentDto[]; catalogImages: Record<string, string> }
+    cited: { entries: JournalMentionDto[]; images: JournalAttachmentDto[]; catalogImages: Record<string, string>; /** Itens do catálogo, por `tipo:id`. */ catalog: Record<string, string>; /** As cenas de cada sessão, para uma forma de descobrir. */ scenes: { id: string; title: string; placeId: string }[] }
     run: ReconcileRunDto
 }

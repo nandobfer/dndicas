@@ -48,7 +48,7 @@ export const FormError = ({ children }: { children: ReactNode }) => (
 )
 
 /** Só fecha com o que foi escrito já salvo ou descartado de propósito. */
-export function GuardedModal({ title, description, dirty, busy, onClose, children }: { title: string; description: string; dirty: boolean; busy: boolean; onClose: () => void; /** Recebe o fechar que confere antes. */ children: (close: () => void) => ReactNode }) {
+export function GuardedModal({ title, description, dirty, busy, size = "lg", onClose, children }: { title: string; description: string; dirty: boolean; busy: boolean; size?: "lg" | "full"; onClose: () => void; /** Recebe o fechar que confere antes. */ children: (close: () => void) => ReactNode }) {
     const [leaving, leave] = useState(false)
     const close = () => {
         if (busy) return
@@ -58,7 +58,7 @@ export function GuardedModal({ title, description, dirty, busy, onClose, childre
     return (
         <>
             <GlassModal open onOpenChange={(open) => !open && close()}>
-                <GlassModalContent size="lg">
+                <GlassModalContent size={size}>
                     <GlassModalHeader>
                         <GlassModalTitle>{title}</GlassModalTitle>
                         <GlassModalDescription>{description}</GlassModalDescription>

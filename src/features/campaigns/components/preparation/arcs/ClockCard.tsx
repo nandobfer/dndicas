@@ -13,6 +13,9 @@ import { ClockDial } from "./ClockDial"
 import { ClockEditor } from "./ClockEditor"
 import { MoveDialog } from "./MoveDialog"
 import { useArcs } from "./arcs-context"
+import { cn } from "@/lib/utils"
+import { MARKED } from "../../../hooks/useMarkedPlace"
+import { markOf } from "../../../world/links"
 
 const ICONS: Record<TriggerKind, LucideIcon> = { time: Timer, fact: BookOpenCheck, clock: Workflow }
 
@@ -30,7 +33,7 @@ export function ClockCard({ clock, showArc = true }: { clock: ClockDto; showArc?
     const arc = clock.arcId ? arcs.get(clock.arcId) : undefined
     const waiting = data.proposals.filter((row) => row.clockId === clock.id).length
     return (
-        <article aria-label={clock.title} data-testid="clock-card" className="flex min-w-0 flex-col gap-3 rounded-xl border border-white/10 bg-white/[0.03] p-3">
+        <article aria-label={clock.title} data-testid="clock-card" data-mark={markOf("clock", clock.id)} className={cn(MARKED, "flex min-w-0 flex-col gap-3 rounded-xl border border-white/10 bg-white/[0.03] p-3")}>
             <div className="flex items-start gap-3">
                 <ClockDial value={clock.value} segments={clock.segments} color={arc?.color} />
                 <div className="min-w-0 flex-1 space-y-1">

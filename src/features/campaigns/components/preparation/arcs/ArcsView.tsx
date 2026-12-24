@@ -11,7 +11,7 @@ import { useCampaignArcs } from "../../../hooks/useCampaignArcs"
 import { useCampaignPlan } from "../../../hooks/useCampaignPlan"
 import { lostAccess } from "../../../hooks/useCampaignWorld"
 import type { Campaign } from "../../../types"
-import type { ArcsSection } from "../../../world/links"
+import { markOf, type ArcsSection } from "../../../world/links"
 import type { PlanNode } from "../../../plan/types"
 import { PreparationState } from "../PreparationState"
 import type { PreparationNavigation } from "../preparation-navigation"
@@ -23,6 +23,8 @@ import { ClockEditor } from "./ClockEditor"
 import { ReviewView } from "./ReviewView"
 import { SpanDialog } from "./TimeDialogs"
 import { ArcsProvider, useArcs } from "./arcs-context"
+import { cn } from "@/lib/utils"
+import { MARKED } from "../../../hooks/useMarkedPlace"
 
 const NO_NODES: readonly PlanNode[] = []
 
@@ -68,7 +70,7 @@ function Today() {
     const [adding, setAdding] = useState(false)
     const calendar = data.calendar.value
     return (
-        <section aria-label="Data atual da história" className="flex flex-wrap items-center gap-3 rounded-2xl border border-primary/40 bg-primary/10 p-4">
+        <section aria-label="Data atual da história" data-mark={markOf("span", "now")} className={cn(MARKED, "flex flex-wrap items-center gap-3 rounded-2xl border border-primary/40 bg-primary/10 p-4")}>
             <CalendarClock className="size-6 shrink-0 text-primary" aria-hidden />
             <div className="mr-auto min-w-0">
                 <p className="text-xs text-white/60">Data atual da história</p>

@@ -17,6 +17,9 @@ import type { CampaignPlanDto, PlanContent } from "@/features/campaigns/plan/typ
 import type { Segment } from "@/features/campaigns/structure/types"
 import type { Campaign } from "@/features/campaigns/types"
 import { parsePreparation, type PreparationLocation } from "@/features/campaigns/world/links"
+import { locatePlace, placeKey } from "@/features/campaigns/coherence/places"
+import { PlaceButton } from "@/features/campaigns/components/preparation/coherence/coherence-ui"
+import { movePreparation, PreparationNavigationProvider } from "@/features/campaigns/components/preparation/preparation-navigation"
 import { TimelineView } from "@/features/campaigns/components/preparation/timeline/TimelineView"
 
 const http = vi.hoisted(() => ({ get: vi.fn(), post: vi.fn(), patch: vi.fn(), put: vi.fn(), delete: vi.fn() }))
@@ -239,6 +242,33 @@ describe("Preparar capítulos — pedir", () => {
         fireEvent.click(target!)
         expect(await screen.findByText(/1 capítulo escolhido/)).toBeTruthy()
         expect(location.item).toBeNull()
+    })
+})
+
+describe("Preparar capítulos — vindo da Coerência", () => {
+    function Both() {
+        const [now, setNow] = useState(() => parsePreparation(new URLSearchParams(`area=linha-do-tempo&visao=lista&preparo=${P("Cripta")}`)))
+        const navigation = useMemo(() => ({ location: now, go: (next: Partial<PreparationLocation>) => setNow((before) => movePreparation(before, next)), windowed: false }), [now])
+        const target = { kind: "node" as const, id: P("Torre") }
+        const at = locatePlace({ targets: new Map(), knowledge: [], entries: new Map(), regions: new Map() }, target)!
+        return (
+            <PreparationNavigationProvider value={navigation}>
+                <button onClick={() => navigation.go({ area: "coerencia" })}>Ir à coerência</button>
+                <PlaceButton place={target} places={{ [placeKey(target)]: at }} label="Abrir trecho" name="Abrir trecho: Torre" />
+                <TimelineView campaign={campaign} navigation={navigation} active={now.area === "linha-do-tempo"} />
+            </PreparationNavigationProvider>
+        )
+    }
+
+    it("“Abrir trecho” de um item do plano fecha a revisão que estava aberta e mostra o item", async () => {
+        setRun(detail.run)
+        renderWithQueryClient(<Both />)
+        await screen.findByRole("heading", { name: "Cripta" })
+        fireEvent.click(screen.getByRole("button", { name: "Ir à coerência" }))
+        fireEvent.click(screen.getByRole("button", { name: /^Abrir trecho/ }))
+        await waitFor(() => expect(row("Torre")).toBeTruthy())
+        expect(row("Torre").getAttribute("aria-pressed") ?? row("Torre").getAttribute("aria-expanded")).toBe("true")
+        expect(screen.queryByRole("article", { name: "Porta selada" })).toBeNull()
     })
 })
 

@@ -16,7 +16,7 @@ export interface Ask {
     settings: CampaignStructurerSettings
     userId: string
     /** Identificar nomes e preparar capítulos, sessões ou elenco têm as suas: o gasto da proposta soma só `campaign-structure`. */
-    origin: "campaign-structure" | "campaign-entity-linking" | "campaign-chapters" | "campaign-sessions" | "campaign-cast" | "campaign-divergences" | "campaign-arcs" | "campaign-reconcile" | "campaign-atlas" | "campaign-history" | "campaign-cast-placement"
+    origin: "campaign-structure" | "campaign-entity-linking" | "campaign-chapters" | "campaign-sessions" | "campaign-cast" | "campaign-divergences" | "campaign-arcs" | "campaign-reconcile" | "campaign-atlas" | "campaign-history" | "campaign-cast-placement" | "campaign-coherence"
     subject: string
     key: string
     signal: AbortSignal
@@ -66,6 +66,8 @@ export interface StageRequest {
     earlier?: readonly string[]
     /** Quem pede sabe dividir este pedido em menores (`divide`). */
     divisible?: boolean
+    /** A resposta bruta não fica guardada nem é reaproveitada: quem pede guarda só o que validou, no lugar que pode apagar (DND-143). */
+    unstored?: boolean
 }
 /** O que um trabalho em segundo plano precisa oferecer para pagar um pedido: posse, chave do gasto e a conta de falhas. */
 export interface StageJob<S extends string> {
@@ -103,12 +105,13 @@ export const stageId = (campaignId: string, stage: string, { instructions, promp
 
 /** Resposta de uma etapa. O mesmo pedido, com o mesmo conteúdo, nunca é pago duas vezes nesta campanha (nas etapas `fresh`, na mesma rodada). */
 export async function payStage<S extends string, T extends z.ZodType>(job: StageJob<S>, stage: S, schema: T, request: StageRequest): Promise<z.infer<T>> {
+    if (request.unstored && (request.divisible || job.budget || job.round)) throw new Error("Um pedido sem registro não se divide nem se liga a uma rodada.")
     const id = stageId(job.campaignId, job.round && job.fresh?.has(stage) ? `${stage}:${job.round}` : stage, request)
     // Sem as instruções na chave: na mesma rodada, a etapa e o pedido dizem qual é a resposta.
     const bound = job.round && `${job.campaignId}:${job.round}:${sha256(stage, "\0", request.prompt)}`
     const binding = bound ? { $addToSet: { rounds: bound } } : {}
     const ids = [id, ...(request.earlier ?? []).map((instructions) => stageId(job.campaignId, stage, { instructions, prompt: request.prompt }))]
-    const paid = await structureStages().find({ _id: { $in: ids } }).toArray()
+    const paid = request.unstored ? [] : await structureStages().find({ _id: { $in: ids } }).toArray()
     // A desta rodada vem antes da que outra pagou com as instruções de agora, e esta antes da paga com as anteriores.
     const known = [...(bound ? await structureStages().find({ rounds: bound }).toArray() : []), ...ids.flatMap((id) => paid.find((row) => row._id === id) ?? [])]
     for (const row of known) {
@@ -145,6 +148,7 @@ export async function payStage<S extends string, T extends z.ZodType>(job: Stage
         throw new StageError("invalid")
     }
     await job.settled()
+    if (request.unstored) return parsed.data
     await structureStages().updateOne({ _id: id }, { $set: { campaignId: job.campaignId, stage, output: raw, updatedAt: Date.now() }, $unset: { refused: 1, slow: 1 }, ...binding }, { upsert: true })
     return parsed.data
 }

@@ -1,9 +1,10 @@
 "use client"
 import { useId, useLayoutEffect, useRef, useState, lazy, Suspense } from "react"
 import { MotionConfig } from "framer-motion"
-import { ClipboardList, Compass, FileStack, Globe2, History as Past, Hourglass, Layers, MapPinned, Route, Users, Shield, Sparkles, Waypoints, Map as MapIcon } from "lucide-react"
+import { ClipboardList, Compass, FileStack, Globe2, History as Past, Hourglass, Layers, MapPinned, Route, ScanSearch, Users, Shield, Sparkles, Waypoints, Map as MapIcon } from "lucide-react"
 import { CampaignMaps } from "../maps/CampaignMaps"
 import { IntegrationTabs } from "@/features/integrations/components/tabs/IntegrationTabs"
+import { useMarkedPlace } from "../../hooks/useMarkedPlace"
 import type { Campaign } from "../../types"
 import type { PreparationArea } from "../../world/constants"
 import { CampaignCharacters } from "./CampaignCharacters"
@@ -24,12 +25,17 @@ import { AtlasSkeleton } from "../atlas/AtlasSkeleton"
 import { NetworkSkeleton } from "../network/NetworkSkeleton"
 import { SessionsSkeleton } from "./sessions/SessionsSkeleton"
 import { ArcsSkeleton } from "./arcs/ArcsSkeleton"
+import { CoherenceSkeleton } from "./coherence/CoherenceSkeleton"
 
 const Scenes = lazy(() => import("../scenes/CampaignScenes").then((m) => ({ default: m.CampaignScenes })))
 
 const Timeline = lazy(() => import("./timeline/TimelineView").then((m) => ({ default: m.TimelineView })))
 
 const Arcs = lazy(() => import("./arcs/ArcsView").then((m) => ({ default: m.ArcsView })))
+
+const Coherence = lazy(() => import("./coherence/CoherenceView").then((m) => ({ default: m.CoherenceView })))
+
+const Simulation = lazy(() => import("./coherence/SimulationPanel").then((m) => ({ default: m.SimulationPanel })))
 
 const Materials = lazy(() => import("./materials/MaterialsView").then((m) => ({ default: m.MaterialsView })))
 
@@ -47,6 +53,7 @@ const AREA_TABS: Record<PreparationArea, PreparationTab> = {
     "visao-geral": "overview",
     "linha-do-tempo": "timeline",
     "arcos-e-tempo": "arcs",
+    coerencia: "coherence",
     sessoes: "sessions",
     mundo: "world",
     atlas: "atlas",
@@ -67,7 +74,7 @@ const TAB_AREAS = Object.fromEntries(Object.entries(AREA_TABS).map(([area, tab])
  * filtros, página, prévia e janelas abertas. O `IntegrationTabs` é só a barra: o painel dele recria o conteúdo a cada
  * troca, por isso fica vazio e oculto, e o conteúdo mora nos `PreparationPanel`.
  *
- * Com `navigation` (página e janela da mesa, só para o mestre) ela vira a central: ganha "Visão geral", "Linha do tempo", "Arcos e tempo", "Sessões", "Mundo", "Atlas", "Rede", "Materiais", "Estruturar" e "Histórico", e a posição
+ * Com `navigation` (página e janela da mesa, só para o mestre) ela vira a central: ganha "Visão geral", "Linha do tempo", "Arcos e tempo", "Coerência", "Sessões", "Mundo", "Atlas", "Rede", "Materiais", "Estruturar" e "Histórico", e a posição
  * vem de fora. Sem ela (lobby e combate), continua com as abas de sempre e estado próprio.
  */
 export function CampaignPreparation({
@@ -96,6 +103,7 @@ export function CampaignPreparation({
     const show = (next: PreparationTab) => (central ? central.go({ area: TAB_AREAS[next], fromNetwork: false }) : setLocal(next))
     const mounted = (id: PreparationTab) => visited.has(id)
     const root = useRef<HTMLElement>(null)
+    useMarkedPlace(central?.location.mark ?? null)
     // IDs únicos por instância: a mesa pode montar duas Preparações ao mesmo tempo (Cenas e combate, uma delas minimizada).
     const scope = "preparation-" + useId().replace(/[^a-zA-Z0-9]/g, "")
     // O IntegrationTabs gera IDs fixos (`integration-tab-{id}`) e aponta `aria-controls` para o painel interno dele (vazio e
@@ -122,6 +130,7 @@ export function CampaignPreparation({
                                       { id: "overview" as const, label: "Visão geral", icon: Compass },
                                       { id: "timeline" as const, label: "Linha do tempo", icon: Route },
                                       { id: "arcs" as const, label: "Arcos e tempo", icon: Hourglass },
+                                      { id: "coherence" as const, label: "Coerência", icon: ScanSearch },
                                       { id: "sessions" as const, label: "Sessões", icon: ClipboardList },
                                       { id: "world" as const, label: "Mundo", icon: Globe2 },
                                       { id: "atlas" as const, label: "Atlas", icon: MapPinned },
@@ -165,6 +174,18 @@ export function CampaignPreparation({
                             <Arcs campaign={campaign} navigation={central} active={tab === "arcs"} />
                         </Suspense>
                     </PreparationPanel>
+                )}
+                {central && mounted("coherence") && (
+                    <PreparationPanel scope={scope} id="coherence" active={tab === "coherence"}>
+                        <Suspense fallback={<CoherenceSkeleton />}>
+                            <Coherence campaign={campaign} navigation={central} active={tab === "coherence"} />
+                        </Suspense>
+                    </PreparationPanel>
+                )}
+                {central?.location.simulate && (
+                    <Suspense fallback={null}>
+                        <Simulation key={central.location.simulate} campaign={campaign} navigation={central} subject={central.location.simulate} />
+                    </Suspense>
                 )}
                 {central && mounted("sessions") && (
                     <PreparationPanel scope={scope} id="sessions" active={tab === "sessions"}>

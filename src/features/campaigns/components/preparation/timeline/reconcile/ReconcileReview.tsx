@@ -154,7 +154,7 @@ function Review({ campaign, item, drafts, setDraft, onVersion, dto, actions, ref
                     <ul className="list-disc space-y-0.5 pl-4">
                         {behind.slice(0, 8).map(({ id, why, target }) => (
                             <li key={id} className="break-words">
-                                {target.title || target.label} {why === "link" ? "depende do que mudou" : "vem do mesmo acontecimento"}
+                                {target.title || target.label} {why === "link" ? "depende do que mudou" : "tem o mesmo motivo de revisão"}
                             </li>
                         ))}
                     </ul>
@@ -220,7 +220,7 @@ function Review({ campaign, item, drafts, setDraft, onVersion, dto, actions, ref
                     size="sm"
                     icon={GitCompareArrows}
                     title={outside.length ? "Nada para revisar neste escopo." : "A preparação acompanha a história."}
-                    description={outside.length ? "Inclua outros lugares no escopo para ver o que o jogo alcançou neles." : "Quando algo jogado alcançar o que você já preparou, os itens a revisar aparecem aqui."}
+                    description={outside.length ? "Inclua outros lugares no escopo para ver o que o jogo alcançou neles." : "Quando algo jogado alcançar o que você já preparou, ou você encaminhar um ajuste da Coerência, os itens a revisar aparecem aqui."}
                 />
             )}
             <Kept />

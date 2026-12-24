@@ -49,7 +49,7 @@ const base = (extra: Partial<ReconcileDto> = {}): ReconcileDto => ({
     scope: [P("Emboscada")],
     causes: [{ mark: "m1", title: "Vela virou guia", cause: "Na mesa, Vela mudou de lado.", effect: "", facts: [{ night: "Noite 1", title: "Vela", text: "Agora é aliada." }], sources: [] }] as unknown as ReconcileDto["causes"],
     targets: [target("Beco", "Emboscada"), target("Ruínas", "Ruínas", { label: "Capítulo" })],
-    kept: [], context: [{ id: P("Torre"), title: "Torre", placeId: P("Ruínas") }], applications: [], reusable: [], cited: { entries: [], images: [], catalogImages: {} },
+    kept: [], context: [{ id: P("Torre"), title: "Torre", placeId: P("Ruínas") }], applications: [], reusable: [], cited: { entries: [], images: [], catalogImages: {}, catalog: {}, scenes: [] },
     run: { state: "ready", revision: 5, failure: null, progress: null, left: 0, finishedAt: 1, available: true, cost: none, round: none }, ...extra,
 })
 
@@ -109,6 +109,50 @@ describe("Ajustes da preparação", () => {
         expect(screen.getByText(/quando você os preparar: Torre/)).toBeTruthy()
         press("Incluir tudo")
         expect(cards()).toHaveLength(2)
+    })
+
+    it("um pedido do mestre mostra o que ele pediu, de onde veio e se o motivo mudou, sem passar por acontecimento", async () => {
+        const request = (from: "check" | "simulation", aged: boolean) => ({ key: "k1", mark: "m1", title: "Ajuste que você pediu", cause: "", effect: "", facts: [], sources: [], request: { id: "r1", from, text: "Dê outra fonte para esta pista.", aged } })
+        dto = base({ causes: [request("simulation", true)], targets: [target("Beco", "Emboscada", { causes: [{ key: "k1", mark: "m1", how: "" }] })] })
+        await open()
+        const beco = card("Beco")
+        for (const text of ["Dê outra fonte para esta pista.", /A hipótese não aconteceu/, /O que justificava este pedido mudou depois/]) expect(within(beco).getByText(text)).toBeTruthy()
+        cleanup()
+        dto = base({ causes: [request("check", false)] })
+        await open()
+        expect(within(card("Beco")).getByText("Você pediu na verificação de coerência.")).toBeTruthy()
+        expect(within(card("Beco")).queryByText(/mudou depois/)).toBeNull()
+    })
+
+    it("num pedido do mestre, a fonte aparece pelo nome e pode ser trocada; num acontecimento, só o texto", async () => {
+        const [mira, tobias, ana] = ["a", "b", "c"].map((char) => char.repeat(24)) as [string, string, string]
+        const source = `link:source:${P("forma")}`
+        const place = `link:scene:${P("forma")}`
+        const named = (id: string, title: string) => ({ id, title, kind: "npc", status: null, portraitUrl: null }) as ReconcileDto["cited"]["entries"][number]
+        const clue = target("Selo", "Emboscada", { kind: "script", label: "Pista", labels: { title: "Nome", [source]: "Fonte da forma 1", [place]: "Cena da forma 1" }, now: { title: "Selo", [source]: `entry:${mira}`, [place]: "" }, item: proposal({ base: { title: "Selo", [source]: `entry:${mira}`, [place]: "" }, fields: { [source]: `entry:${tobias}` } }) })
+        const cited = { ...base().cited, entries: [named(mira, "Mira"), named(tobias, "Tobias")], scenes: [{ id: P("Beco"), title: "Beco", placeId: P("Emboscada") }] }
+        const request = { key: "k1", mark: "m1", title: "Ajuste que você pediu", cause: "", effect: "", facts: [], sources: [], request: { id: "r1", from: "check" as const, text: "Troque a fonte.", aged: false } }
+        dto = base({ targets: [clue], cited, causes: [request] })
+        const other = http.get.getMockImplementation()!
+        http.get.mockImplementation(async (url: string, config: unknown) => (url === "/campaigns/c1/journal/search" ? ok({ entries: { items: [named(ana, "Ana")], next: null } }) : other(url, config)))
+        await open()
+        const selo = card("Selo")
+        for (const text of ["Mira", "Tobias"]) expect(within(selo).getByText(text)).toBeTruthy()
+        expect(selo.textContent).not.toMatch(/entry:/)
+        press(/^Editar/, selo)
+        const [field] = within(selo).getAllByTestId("adjust-link")
+        expect(field!.textContent).toContain("Tobias")
+        expect(within(selo).getByLabelText("Cena da forma 1").textContent).toContain("Em qualquer cena")
+        fireEvent.click(within(field!).getByRole("button", { name: /Tobias/ }))
+        fireEvent.change(await within(field!).findByPlaceholderText("Buscar na campanha…"), { target: { value: "Ana" } })
+        fireEvent.click(await screen.findByRole("option", { name: /^Ana/ }))
+        press(/^Salvar|^Aceitar com/, selo)
+        await waitFor(() => expect(posts()[0]).toMatchObject({ path: "decide", body: { action: "accept", fields: { [source]: `entry:${ana}` } } }))
+        cleanup()
+        dto = base({ targets: [{ ...clue, item: proposal({ base: { title: "Selo" }, fields: { title: "O selo" } }) }], cited })
+        await open()
+        press(/^Editar/, card("Selo"))
+        expect(within(card("Selo")).queryAllByTestId("adjust-link")).toEqual([])
     })
 
     it("vindo de um item, abre o lugar dele e leva o foco até lá", async () => {
@@ -177,7 +221,7 @@ describe("Ajustes da preparação", () => {
         dto = base({ targets: [target("Ruínas", "Ruínas")], applications: [application()] })
         press("Aplicar", dialog)
         await waitFor(() => expect(posts()[1]).toMatchObject({ path: "apply", body: { items: [{ id: P("Beco"), stamp: stamp(2) }] } }))
-        expect((await screen.findByRole("region", { name: "Pendências relacionadas" })).textContent).toContain("Ruínas vem do mesmo acontecimento")
+        expect((await screen.findByRole("region", { name: "Pendências relacionadas" })).textContent).toContain("Ruínas tem o mesmo motivo de revisão")
         press("Linha do tempo")
         await waitFor(() => expect(location.adjust).toBeNull())
         await screen.findByRole("group", { name: "Como ver o plano" })

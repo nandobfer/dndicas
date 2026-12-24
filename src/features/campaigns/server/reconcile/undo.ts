@@ -6,12 +6,13 @@ import { hasHappened } from "../../plan/view"
 import { changedRequires, joinLinks, restoreCommands, type CutLinks } from "../../reconcile/archive"
 import { HOLD_LABELS } from "../../reconcile/constants"
 import type { ReconcileApplicationDto, UndoRowDto } from "../../reconcile/dto"
-import { fieldLabels, readFields, rollback, sameFields, usable, writeBrief, writeNode, writeScript, type Fields } from "../../reconcile/patch"
+import { fieldLabels, isLink, linkRefs, readFields, rollback, sameFields, usable, writeBrief, writeNode, writeScript, type Fields } from "../../reconcile/patch"
 import type { undoSchema } from "../../reconcile/schema"
 import type { Board } from "../../reconcile/types"
 import { ownerTransaction } from "../journal/entries"
 import type { Master } from "../materials/access"
 import { rewritten } from "../session-prep/edit"
+import { existingEntries } from "../session-prep/versions"
 import type { z } from "zod"
 import { digest, loadBoard, rowId, type Loaded } from "./board"
 import { reconcileConflict } from "./queue"
@@ -177,6 +178,11 @@ async function revert(writer: Writer, { board }: Loaded, steps: readonly Step[],
     const coming = new Set(archived.flatMap(({ change }) => shelf.get(change.targetId)!.nodes.map((node) => node.id)))
     const texts = new Map(steps.flatMap(({ change }) => (change.type === "text" ? [[change.targetId, change] as const] : [])))
 
+    // Uma ligação com um registro já excluído não tem para onde voltar: ela fica como está, e o texto volta.
+    const cited = steps.flatMap(({ change }) => (change.type === "text" ? linkRefs(change.before).flatMap((ref) => (ref.type === "entry" ? [ref.id] : [])) : []))
+    const alive = await existingEntries(campaignId, [...new Set(cited)], session)
+    const lost = (key: string, value: string) => isLink(key) && linkRefs({ [key]: value }).some((ref) => ref.type === "entry" && !alive.has(ref.id))
+
     for (const { change, back, edited, stuck } of steps) {
         const { targetId } = change
         if (stuck || change.type === "settled" || change.type === "archived") continue
@@ -184,7 +190,8 @@ async function revert(writer: Writer, { board }: Loaded, steps: readonly Step[],
         // O texto de uma cena que volta agora é tratado com ela.
         if (coming.has(targetId) || coming.has(block?.sceneId ?? "")) continue
         if (change.type === "text") {
-            const fields = { ...back, ...Object.fromEntries(edited.flatMap((row) => (chosen.has(row.id) ? [[row.id.slice(targetId.length + 1), row.before]] : []))) }
+            const wanted = { ...back, ...Object.fromEntries(edited.flatMap((row) => (chosen.has(row.id) ? [[row.id.slice(targetId.length + 1), row.before]] : []))) }
+            const fields = Object.fromEntries(Object.entries(wanted).filter(([key, value]) => !lost(key, value)))
             if (!Object.keys(fields).length) continue
             const node = content.nodes.find((row) => row.id === targetId || row.brief.some((part) => part.id === targetId))
             if (change.kind === "script") {

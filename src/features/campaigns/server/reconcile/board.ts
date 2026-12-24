@@ -8,7 +8,7 @@ import { plays } from "../../models/plays"
 import { reconcileGuards, reconcileItems, type ReconcileGuardDoc, type ReconcileItemDoc } from "../../models/reconcile"
 import { sessionBlocks, sessionPreps } from "../../models/session-prep"
 import { cutLinks } from "../../reconcile/archive"
-import { clashes, readFields, type Fields } from "../../reconcile/patch"
+import { clashes, readFields, textsIn, type Fields } from "../../reconcile/patch"
 import { targetsOf } from "../../reconcile/scope"
 import type { Affects, Board, Cause, Table, Target } from "../../reconcile/types"
 import { planDocOf } from "../chapters/round"
@@ -112,7 +112,10 @@ export const nextOf = ({ edit, fields }: Pick<ReconcileItemDoc, "edit" | "fields
 export const isMine = ({ target, item }: Pick<View, "target" | "item">, targets: ReadonlyMap<string, Target>) =>
     target.mine || (item?.action === "archive" && target.kind === "node" && [...targets.values()].some((row) => row.scene?.id === target.id && row.mine))
 const marksIn = (causes: readonly Cause[]) => causes.map((row) => row.mark).sort()
-export const inputOf = ({ pending, now }: Pick<View, "pending" | "now">) => digest(marksIn(pending), now)
+/** Um pedido do mestre (DND-143) pode trocar as ligações do item; o que aconteceu só pede texto, e uma ligação que muda não refaz a leitura paga. */
+export const REQUEST = "request:"
+export const isAsked = ({ pending }: Pick<View, "pending">) => pending.some((cause) => cause.key.startsWith(REQUEST))
+export const inputOf = (view: Pick<View, "pending" | "now">) => digest(marksIn(view.pending), isAsked(view) ? view.now : textsIn(view.now))
 
 /** O que arquivar este item leva: a cena com os itens e os trechos dela e o que apontava para ela, ou o trecho inteiro. */
 export function takesOf({ content, blocks }: Pick<Board, "content" | "blocks">, { id, kind }: Pick<Target, "id" | "kind">): string {

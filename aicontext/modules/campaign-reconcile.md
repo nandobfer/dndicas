@@ -1,7 +1,8 @@
 # Módulo: Ajustes da preparação (DND-134)
 
 Quando a história muda de rumo, propõe ajustes no que já está preparado e ainda não foi jogado. O mestre confere, aplica e desfaz. Parte da
-[comparação com a história](campaign-divergences.md): é ela que diz o que mudou, com que evidência e o que isso alcança.
+[comparação com a história](campaign-divergences.md): é ela que diz o que mudou, com que evidência e o que isso alcança. A outra entrada são os
+[pedidos do mestre](#pedidos-do-mestre-dnd-143).
 
 **Nunca mudam aqui:** a história vivida, o diário, o plano original e a cena publicada. Nada vai para o jogador.
 
@@ -28,7 +29,7 @@ Pedido à IA, lista, lote e aplicação valem só para o escopo: o que foi aceit
 
 - Item (`Target`): nó do plano, parte do capítulo (`brief`) ou trecho do roteiro (`script`).
 - Causa: `mark` = `key` da divergência + `stamp` do fato. O que foi tratado vale para aquela `mark`: se o fato mudar, o item volta a pedir revisão.
-- Ação da proposta: `adapt` (só os campos necessários; ids, mapa, imagem, elenco e plano do encontro continuam), `keep` (nada a mudar, com o motivo) ou
+- Ação da proposta: `adapt` (só os campos necessários; mapa, imagem, fichas e plano do encontro continuam), `keep` (nada a mudar, com o motivo) ou
   `archive`.
 - Decisão do mestre: aceitar (com ou sem editar), pedir outra, manter o original, rejeitar ou proteger. Aceitar **não grava** na preparação: só a
   aplicação grava. Rejeitar deixa o item pendente; manter o original encerra a pendência para aquela causa.
@@ -38,6 +39,24 @@ Pedido à IA, lista, lote e aplicação valem só para o escopo: o que foi aceit
   em outra janela, fica o texto de agora, e o proposto só entra se ele escrever.
 - Aceitar um arquivamento guarda o resumo do que sai junto (`takesOf`: itens, trechos e ligações cortadas). Se isso mudar, o aceite deixa de valer
   (`reopened`) e o mestre confere de novo.
+
+## Pedidos do mestre (DND-143)
+
+A [coerência e a simulação](campaign-coherence.md) encaminham ajustes para cá. Cada um é um documento em `campaign_reconcile_requests`, com o texto que o
+mestre confirmou, os itens e a base (`basis`) que o justificava.
+
+- `withRequests` (`server/reconcile/requests.ts`) os soma às causas das divergências, com `CauseInfo.request`. Daí em diante valem as mesmas travas,
+  conflitos, aplicação e desfazer.
+- **Um pedido não é um acontecimento.** `facts` e `sources` ficam vazios, e a IA o recebe em `<pedidos-do-mestre>`, separado de `<acontecimentos>`. Sem pedidos,
+  o texto enviado à IA é o de antes, e as respostas já pagas continuam valendo.
+- A `mark` leva o `stamp` da base: se ela muda, a proposta fica desatualizada. O texto dos próprios itens fica fora da base, para a aplicação não reabrir
+  o pedido. Um pedido atendido não volta sozinho; quem conta o que há de novo é a verificação.
+- **Só um pedido troca ligações.** `reconcile/patch.ts` trata como campos `link:` a fonte e a cena de uma forma de descobrir, o NPC do trecho, quem participa, a
+  recompensa e os envolvidos, com as mesmas travas, conflitos e desfazer do texto. A IA as recebe por código, em `<ligacoes>`
+  (`server/reconcile/choices.ts`), e um código fora da lista derruba a proposta inteira do item, porque o texto diria uma coisa, e a ligação, outra; quem morreu ou sumiu não é oferecido. No editor, elas são seletores por nome.
+  Por acontecimento, a proposta continua mudando só o texto, e uma ligação que muda não refaz a leitura paga.
+- Ao desfazer, uma ligação com registro já excluído fica como está; o resto volta.
+- `holdRequests` segura a base durante a aplicação, como `holdFacts` faz com os fatos.
 
 ## Aplicar, desfazer e reaproveitar (`server/reconcile/`)
 
@@ -69,7 +88,7 @@ Pedido à IA, lista, lote e aplicação valem só para o escopo: o que foi aceit
 ## Dados (`models/reconcile.ts`)
 
 `campaign_reconcile_runs` (rodada), `_items` (proposta e decisão por item), `_applications` (histórico, com antes e depois por campo), `_guards` (protegido e
-já tratado) e `_shelf` (guardados).
+já tratado), `_shelf` (guardados) e `_requests` (pedidos do mestre).
 
 ## API (`/api/campaigns/[id]/reconcile/[[...path]]`)
 

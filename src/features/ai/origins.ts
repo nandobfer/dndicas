@@ -24,6 +24,7 @@ export const AI_CONSUMPTION_ORIGIN_LABELS: Record<string, string> = {
     "campaign-cast-placement": "Estruturador de campanhas — Posicionamento do elenco",
     "campaign-divergences": "Estruturador de campanhas — Divergências do plano",
     "campaign-arcs": "Estruturador de campanhas — Tempo, relógios e arcos",
+    "campaign-coherence": "Estruturador de campanhas — Coerência e simulação",
     "campaign-reconcile": "Estruturador de campanhas — Ajustes da preparação",
     "campaign-atlas": "Estruturador de campanhas — Montagem do atlas",
     "campaign-history": "Estruturador de campanhas — Reconstrução do histórico",

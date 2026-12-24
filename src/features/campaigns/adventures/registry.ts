@@ -108,6 +108,13 @@ export const COPY_RULES = {
     campaign_reconcile_guards: "never",
     campaign_reconcile_applications: "never",
     campaign_reconcile_shelf: "never",
+    campaign_reconcile_requests: "never",
+    // Coerência (DND-143): o que foi verificado, ignorado ou suposto vale só para esta campanha
+    campaign_coherence_runs: "never",
+    campaign_coherence_checks: "never",
+    campaign_coherence_readings: "never",
+    campaign_coherence_decisions: "never",
+    campaign_simulations: "never",
     campaign_recording_sessions: "never",
     campaign_recording_participants: "never",
     campaign_recording_segments: "never",

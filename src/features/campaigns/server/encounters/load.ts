@@ -139,6 +139,13 @@ async function loadScene(campaignId: string, sceneId: string, floors: readonly F
     return { id: sceneId, name: scene.name, width: map.width, height: map.height, grid, mapId, mapVersionId, floor, mapKey: mapKeyOf(sceneId, mapVersionId, grid), walls: segments.length ? spatialIndex(segments) : null, wallStamp: barriers.stamp ?? "", rows }
 }
 
+/** Nível de desafio e XP da ficha; nulo quando ela não diz. */
+export function challengeOf(statBlock: unknown): { cr: string | null; xp: number | null } {
+    const { challengeRating, experienceOverride } = (statBlock ?? {}) as { challengeRating?: unknown; experienceOverride?: number }
+    const cr = challengeRating === undefined || challengeRating === "" ? null : String(challengeRating)
+    return { cr, xp: cr === null ? null : typeof experienceOverride === "number" ? experienceOverride : getMonsterXp(cr) || null }
+}
+
 const sideOf = (token: Token, grid: Grid) => {
     const { width, height } = footprint(token, grid)
     return Math.max(width, height)
@@ -201,14 +208,14 @@ export async function loadEncounter(master: Master, sessionId: string, blockId: 
     const units = slots.map(({ member, slot }): Unit => {
         const key = `${member._id}:${slot.n}`
         const npc = slot.npcId ? npcs.get(slot.npcId) : undefined
-        const block = (npc?.statBlock ?? {}) as { name?: string; size?: string; challengeRating?: unknown; experienceOverride?: number }
+        const block = (npc?.statBlock ?? {}) as { name?: string; size?: string }
         const plan = plans.get(key)
         plans.delete(key)
         const total = member.slots.length
         const name = block.name || (total > 1 ? `${member.name} ${slot.n}` : member.name)
         labels.set(key, (member.token.name ? (total > 1 ? `${member.token.name} ${slot.n}` : member.token.name) : name).slice(0, 120))
         if (npc?.controllerMemberId) delegated.add(key)
-        const cr = block.challengeRating === undefined || block.challengeRating === "" ? null : String(block.challengeRating)
+        const { cr, xp } = challengeOf(npc?.statBlock)
         const mark = npc && `npc:${slot.npcId}`
         const token = mark ? live.get(mark) : undefined, prepared = mark ? draft.get(mark) : undefined
         const own = token ?? prepared
@@ -228,7 +235,7 @@ export async function loadEncounter(master: Master, sessionId: string, blockId: 
             size: own ? sideOf(own, scene!.grid) : member.token.side ?? tokenSide(block.size),
             kin: npc?.sourceKind === "monster" && npc.sourceId ? `monster:${npc.sourceId}` : `cast:${member._id}`,
             cr,
-            xp: cr === null ? null : typeof block.experienceOverride === "number" ? block.experienceOverride : getMonsterXp(cr) || null,
+            xp,
             hp: npc ? { current: npc.hpCurrent, max: npc.hpMax } : null,
             conditions: npc?.conditions ?? [],
             lit: !!own?.light?.enabled,
