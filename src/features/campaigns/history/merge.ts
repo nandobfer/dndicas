@@ -1,6 +1,6 @@
 import { isOpen } from "./constants"
 import { itemTarget, targetItem } from "./identity"
-import { historySourceKey, type HistoryContent, type HistoryDraft, type HistoryItem } from "./types"
+import { historySourceKey, sourceId, type HistoryContent, type HistoryDraft, type HistoryItem } from "./types"
 
 /**
  * Nova rodada sobre a mesma proposta (DND-145): o que o mestre decidiu não volta como novidade, e nada é duplicado. Um item é o
@@ -32,6 +32,13 @@ function matchDrafts(stored: readonly HistoryItem[], drafts: readonly HistoryDra
         .filter((row) => row.count > 0)
         .sort((a, b) => b.count - a.count)
     for (const { draft, item } of shared) if (!pairs.has(draft) && free.has(item)) take(draft, item)
+    // Nenhum trecho em comum, mas é o mesmo documento falando da mesma entrada: o texto da fonte mudou.
+    const documents = (sources: HistoryItem["sources"]) => new Set(sources.map((source) => `${source.kind}:${sourceId(source)}`))
+    for (const draft of drafts) {
+        if (pairs.has(draft) || draft.kind !== "event" || !draft.target?.startsWith("entry:")) continue
+        const from = documents(draft.sources)
+        take(draft, [...free].find((item) => item.kind === "event" && item.applied?.entry && `entry:${item.applied.entry.id}` === draft.target && [...documents(item.sources)].some((id) => from.has(id))))
+    }
     return pairs
 }
 

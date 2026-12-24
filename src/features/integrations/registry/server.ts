@@ -16,6 +16,7 @@ import {
     CAMPAIGN_DIVERGENCES_JOB_ID,
     CAMPAIGN_SCENE_PREP_JOB_ID,
     CAMPAIGN_STRUCTURE_JOB_ID,
+    CAMPAIGN_HISTORY_JOB_ID,
     ENGRAMIND_CAMPAIGN_SYNC_JOB_ID,
     INTEGRATION_IDS,
     LIVEKIT_JOB,
@@ -59,6 +60,7 @@ const APP_JOBS: Readonly<Record<string, InternalJobRunner>> = {
         const { linked, resumed } = await (await import("@/features/campaigns/server/structure/recovery")).recoverStructures()
         return `${resumed} estruturação(ões) retomada(s) · ${linked} ficha(s) ligada(s)`
     },
+    [CAMPAIGN_HISTORY_JOB_ID]: async () => `${await (await import("@/features/campaigns/server/history/recovery")).recoverHistories()} reconstrução(ões) de histórico retomada(s)`,
     [CAMPAIGN_CHAPTERS_JOB_ID]: async () => `${await (await import("@/features/campaigns/server/chapters/recovery")).recoverChapters()} preparação(ões) de capítulo retomada(s)`,
     [CAMPAIGN_CAST_JOB_ID]: async () => `${await (await import("@/features/campaigns/server/cast/recovery")).recoverCast()} participante(s) do elenco retomado(s)`,
     [CAMPAIGN_SESSIONS_JOB_ID]: async () => `${await (await import("@/features/campaigns/server/session-prep/recovery")).recoverPreps()} preparação(ões) de sessão retomada(s)`,

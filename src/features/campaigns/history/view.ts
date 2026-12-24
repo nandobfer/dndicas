@@ -5,7 +5,7 @@ import { targetItem } from "./identity"
 import { effective, type HistoryItem } from "./types"
 
 /** O que falta decidir e o que pode ser aprovado, igual na tela e no servidor (DND-145). Módulo puro. */
-type Item = Pick<HistoryItem, "id" | "kind" | "status" | "certainty" | "machine" | "edit" | "target" | "choice" | "applied" | "alerts">
+type Item = Pick<HistoryItem, "id" | "kind" | "status" | "certainty" | "machine" | "edit" | "target" | "choice" | "alerts"> & { applied: { uncertain: boolean; play?: { id: string } } | null }
 
 /** Aprovado pelo mestre vale como confirmado, a não ser que ele tenha dito que não tem certeza. */
 export const certaintyOf = ({ status, certainty, applied }: Pick<Item, "status" | "certainty" | "applied">): HistoryCertainty => (status === "approved" && !applied?.uncertain ? "confirmed" : certainty)

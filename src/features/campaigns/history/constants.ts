@@ -1,4 +1,5 @@
 import type { MaterialCategory } from "../materials/constants"
+import { STRUCTURE_FAILURES, type StructureFailure } from "../structure/constants"
 
 /** Reconstrução do histórico (DND-145): o que já aconteceu numa campanha em andamento. Tudo é proposta até o mestre aprovar. */
 
@@ -52,6 +53,12 @@ export const HISTORY_STAGE_LABELS: Record<HistoryStage, string> = {
     identities: "Reconhecendo quem é quem",
     relate: "Comparando com o plano e o livro",
     future: "Sugerindo a próxima preparação",
+}
+
+export const HISTORY_FAILURES: Record<StructureFailure, string> = {
+    ...STRUCTURE_FAILURES,
+    access: "A leitura parou porque a campanha foi arquivada ou o acesso mudou.",
+    empty: "As fontes escolhidas não contam nada que já tenha sido jogado. Escolha resumos, notas ou sessões da campanha.",
 }
 
 /** O que cada categoria de material conta: o que já foi jogado, ou o livro em que a campanha se baseia. */

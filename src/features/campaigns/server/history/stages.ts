@@ -1,4 +1,4 @@
-import type { HistoryDraft } from "../../history/types"
+import { historySourceKey, type HistoryDraft } from "../../history/types"
 import { composeHistory, composeSessions, LOOSE, namesOf, type HistoryFact } from "../../history/compose"
 import { HISTORY_LIMITS as L } from "../../history/constants"
 import { eventsOutput, identitiesOutput, outlineOutput, readOutput, relateOutput, type EventsOutput } from "../../history/schema"
@@ -14,6 +14,8 @@ import { contentOf } from "../plan/plan"
 import { StageError } from "../structure/job"
 import { line } from "../structure/prompts"
 import { fitFacts, lanes } from "../structure/reading"
+import { ownText, rereadItems } from "./imported"
+import { loadItems } from "./items"
 import { progress, runStage, type HistoryJob } from "./job"
 import { eventsInstructions, eventsPrompt, identitiesInstructions, identitiesPrompt, outlineInstructions, outlinePrompt, readInstructions, readPrompt, relateInstructions, relatePrompt } from "./prompts"
 import { loadPlays, loadReading, type HistoryBlock } from "./sources"
@@ -65,7 +67,10 @@ export async function rebuild(job: HistoryJob): Promise<Round> {
     const of = (role: HistoryBlock["role"]) => groups.filter((_, i) => blocks[i]!.role === role)
     const told = fitFacts(of("history"), L.facts)
     const written = fitFacts(of("book"), L.book)
-    const facts = coded(of("history").flat().filter((fact) => told.kept.has(fact)), "E")
+    const stored = await loadItems(campaignId)
+    // Trecho que já virou uma partida é dela, mesmo que a IA não a reconheça.
+    const imported = new Map(stored.flatMap((item) => (item.kind === "session" && item.applied?.play ? item.sources.map((source) => [historySourceKey(source), item.applied!.play!.id] as const) : [])))
+    const facts = coded(of("history").flat().filter((fact) => told.kept.has(fact)), "E").map((fact) => ({ ...fact, play: fact.play ?? (fact.source && imported.get(historySourceKey(fact.source))) ?? null }))
     const bookFacts = coded(of("book").flat().filter((fact) => written.kept.has(fact)), "B")
     if (!facts.length) throw new StageError("empty", true)
 
@@ -79,7 +84,9 @@ export async function rebuild(job: HistoryJob): Promise<Round> {
     const text = facts.map((fact) => `${fact.name} ${fact.text}`).join("\n")
     const cited = new Set(facts.flatMap((fact) => fact.entry ?? []))
     const eventRecords = [...happened.filter((record) => cited.has(record.entry?.id ?? "")), ...relevantRecords(happened, [], text, L.records).filter((record) => !cited.has(record.entry?.id ?? ""))].slice(0, L.records)
-    const events = await readEvents(job, [...rows.filter((row) => row.facts.length), ...(loose.length ? [{ code: LOOSE, title: "Sem sessão definida", facts: loose }] : [])], eventRecords)
+    const before = ownText(rereadItems(stored, doc.config))
+    const bodyOf = (record: WikiRecord) => line(record.entry ? before.of(record.entry.id, record.entry.body) : "").slice(0, 300)
+    const events = await readEvents(job, [...rows.filter((row) => row.facts.length), ...(loose.length ? [{ code: LOOSE, title: "Sem sessão definida", facts: loose }] : [])], eventRecords, bodyOf)
 
     const names = namesOf(facts, events)
     await progress(job, "identities", 0, 1)
@@ -89,7 +96,7 @@ export async function rebuild(job: HistoryJob): Promise<Round> {
               instructions: identitiesInstructions(own),
               prompt: identitiesPrompt(
                   names.map((row, i) => `N${i + 1} | ${row.kind ?? "—"} | ${line(row.name)}`).join("\n"),
-                  candidates.map((record, i) => `R${i + 1} | ${record.kind} | ${record.names.map(line).join(" / ")} | ${line(record.entry?.body ?? "").slice(0, 300)}`).join("\n"),
+                  candidates.map((record, i) => `R${i + 1} | ${record.kind} | ${record.names.map(line).join(" / ")} | ${bodyOf(record)}`).join("\n"),
                   facts.filter((fact) => names.some((row) => row.facts.includes(fact))),
               ),
           })).names
@@ -116,7 +123,7 @@ export async function rebuild(job: HistoryJob): Promise<Round> {
         })
     }
     return {
-        drafts: composeHistory({ facts, outline, sessions: rows, events, eventRecords, names, identities, records: candidates, people, relate, bookFacts, plan, nodeCodes, now }),
+        drafts: composeHistory({ facts, outline, sessions: rows, events, eventRecords, happened, names, identities, records: candidates, people, relate, bookFacts, plan, nodeCodes, now }),
         kinds: REBUILT,
         facts: { gaps, missing, trimmed: told.trimmed + written.trimmed },
     }
@@ -124,7 +131,7 @@ export async function rebuild(job: HistoryJob): Promise<Round> {
 const PREFIX: Record<PlanKind, string> = { chapter: "C", session: "S", scene: "Q", event: "A", milestone: "K" }
 
 /** Sessões agrupadas em pedidos de tamanho parecido: um histórico longo não depende de uma resposta só. */
-async function readEvents(job: HistoryJob, rows: readonly { code: string; title: string; facts: readonly HistoryFact[] }[], records: readonly WikiRecord[]): Promise<EventsOutput["events"]> {
+async function readEvents(job: HistoryJob, rows: readonly { code: string; title: string; facts: readonly HistoryFact[] }[], records: readonly WikiRecord[], bodyOf: (record: WikiRecord) => string): Promise<EventsOutput["events"]> {
     const groups: (typeof rows)[number][][] = []
     let left = 0
     for (const row of rows) {
@@ -136,7 +143,7 @@ async function readEvents(job: HistoryJob, rows: readonly { code: string; title:
         groups.at(-1)!.push(row)
         left -= wanted
     }
-    const known = records.map((record, i) => `Y${i + 1} | ${line(record.title)} | ${line(record.entry?.body ?? "").slice(0, 300)}`).join("\n")
+    const known = records.map((record, i) => `Y${i + 1} | ${line(record.title)} | ${bodyOf(record)}`).join("\n")
     const instructions = eventsInstructions(job.settings.structurer.instructions)
     let done = 0
     const answers = await lanes(groups, job.settings.concurrency, async (group) => {

@@ -71,6 +71,7 @@ export function useCampaignRealtime(userId: string | null | undefined, id?: stri
             npcs = invalidate("npcs"),
             analysis = invalidate("analysis"),
             structure = invalidate("structure"),
+            history = invalidate("history"),
             chapters = invalidate("chapters"),
             sessions = invalidate("sessions"),
             places = invalidate("scene-prep"),
@@ -78,6 +79,7 @@ export function useCampaignRealtime(userId: string | null | undefined, id?: stri
             materials = (event: { campaignId: string }) => {
                 invalidate("materials")(event)
                 structure(event)
+                history(event)
                 chapters(event)
             },
             // A revisão compara as propostas com o diário de agora.
@@ -85,6 +87,7 @@ export function useCampaignRealtime(userId: string | null | undefined, id?: stri
                 invalidate("journal")(event)
                 analysis(event)
                 structure(event)
+                history(event)
                 chapters(event)
                 sessions(event)
             }
@@ -104,6 +107,9 @@ export function useCampaignRealtime(userId: string | null | undefined, id?: stri
         channel.bind(CAMPAIGN_EVENTS.analysis, analysis)
         channel.bind(CAMPAIGN_EVENTS.materials, materials)
         channel.bind(CAMPAIGN_EVENTS.structure, structure)
+        // A reconstrução compara a proposta com o plano, as partidas e o diário de agora.
+        const historyEvents = [CAMPAIGN_EVENTS.history, CAMPAIGN_EVENTS.plan, CAMPAIGN_EVENTS.play]
+        historyEvents.forEach((event) => channel.bind(event, history))
         // A revisão de um capítulo compara a proposta com o plano de agora.
         const chapterEvents = [CAMPAIGN_EVENTS.chapters, CAMPAIGN_EVENTS.plan]
         chapterEvents.forEach((event) => channel.bind(event, chapters))
@@ -209,6 +215,7 @@ export function useCampaignRealtime(userId: string | null | undefined, id?: stri
             channel.unbind(CAMPAIGN_EVENTS.analysis, analysis)
             channel.unbind(CAMPAIGN_EVENTS.materials, materials)
             channel.unbind(CAMPAIGN_EVENTS.structure, structure)
+            historyEvents.forEach((event) => channel.unbind(event, history))
             chapterEvents.forEach((event) => channel.unbind(event, chapters))
             sessionEvents.forEach((event) => channel.unbind(event, sessions))
             placeEvents.forEach((event) => channel.unbind(event, places))

@@ -1,0 +1,445 @@
+import { randomUUID } from "node:crypto"
+import { beforeEach, describe, expect, it, vi } from "vitest"
+import AuditLog from "@/core/database/audit-log"
+import type { HistoryApplyDto, HistoryChoicesDto, HistoryDto, HistoryEstimateDto, HistoryItemDto, HistoryWithdrawDto } from "@/features/campaigns/history/dto"
+import { effective } from "@/features/campaigns/history/types"
+import { isBatchable, needsAnswer } from "@/features/campaigns/history/view"
+import { CampaignModel } from "@/features/campaigns/models"
+import { histories, historyItems } from "@/features/campaigns/models/history"
+import { JournalEntries, JournalNotes, JournalStates } from "@/features/campaigns/models/journal"
+import { CampaignPlans, CampaignPlanVersions } from "@/features/campaigns/models/plan"
+import { plays } from "@/features/campaigns/models/plays"
+import { structureStages } from "@/features/campaigns/models/structure"
+import { holdDivergenceWorker } from "@/features/campaigns/server/divergence/wake"
+import { recoverHistories } from "@/features/campaigns/server/history/recovery"
+import { historyRoute } from "@/features/campaigns/server/history/route"
+import { holdHistoryWorker } from "@/features/campaigns/server/history/wake"
+import { sweepHistories } from "@/features/campaigns/server/history/worker"
+import { planRoute } from "@/features/campaigns/server/plan/route"
+import type { PlanContent } from "@/features/campaigns/plan/types"
+import { AiConsumption } from "@/lib/db/models/AiConsumption"
+import { publish, state, U } from "../world/mocks"
+import { addEntry, caller, editEntry, party, read, setupWorld, world, type Handler } from "../world/fixture"
+import { addMaterial, addVersion } from "../structure/mocks"
+import { ai, BOOK, calls, DIARY, promptsOf, RECAP, resetHistory } from "./mocks"
+
+vi.mock("@/lib/db", async () => (await import("../world/mocks")).db)
+vi.mock("@/core/database/db", async () => (await import("../world/mocks")).coreDb)
+vi.mock("@/lib/pusher/channels", async () => (await import("../world/mocks")).pusher)
+vi.mock("@/lib/storage/s3", async () => (await import("../world/mocks")).storage)
+vi.mock("@/features/auth/server/actor", async () => (await import("../world/mocks")).actor)
+vi.mock("@/lib/ai/stream", async () => (await import("./mocks")).stream)
+vi.mock("@/features/ai/server/campaign-structurer", async () => (await import("./mocks")).structurer)
+// Quem ainda pode jogar vem do Perfix; aqui, todos.
+vi.mock("@/features/campaigns/server/table-realtime", async (original) => ({ ...(await original<object>()), authorizedUsers: async () => Object.values(U) }))
+
+setupWorld()
+beforeEach(async () => {
+    resetHistory()
+    holdHistoryWorker(true)
+    holdDivergenceWorker(true)
+    await Promise.all([histories().deleteMany({}), historyItems().deleteMany({}), plays().deleteMany({}), structureStages().deleteMany({}), AuditLog.deleteMany({}), AiConsumption.deleteMany({})])
+})
+
+const api = caller("history", historyRoute as unknown as Handler)
+const plan = caller("plan", planRoute as unknown as Handler)
+type Options = Parameters<typeof api>[3]
+const load = () => read(api("")) as Promise<HistoryDto>
+const input = (over: Record<string, unknown> = {}) => ({ materials: [], journal: false, plays: [], analyses: [], notes: [], ...over })
+const work = async () => {
+    await histories().updateMany({}, { $set: { next: 0 } })
+    await sweepHistories({ schedule: false })
+}
+const run = async (body: Record<string, unknown>) => {
+    await read(api("start", "POST", input(body), { rev: (await load()).run?.revision ?? 0 }))
+    await work()
+    return load()
+}
+const library = async () => ({ diary: await addMaterial(world.id, "Diário antigo", DIARY, { category: "history" }), recap: await addMaterial(world.id, "Resumo antigo", RECAP, { category: "notes" }) })
+const item = (dto: HistoryDto, title: string, kind?: HistoryItemDto["kind"]) => {
+    const found = dto.items.find((row) => effective(row).title === title && (!kind || row.kind === kind))
+    if (!found) throw new Error(`${title}: ${dto.items.map((row) => effective(row).title).join(", ")}`)
+    return found
+}
+const seen = ({ id, revision }: { id: string; revision: number }) => ({ id, revision })
+const command = (body: unknown, status = 200) => read(api("commands", "POST", body), status) as Promise<HistoryDto & { code: string }>
+const approval = (dto: HistoryDto, items: readonly HistoryItemDto[], over: Record<string, unknown> = {}) => ({
+    items: items.map(seen),
+    seen: { entries: Object.fromEntries(dto.records.flatMap((row) => (row.entry ? [[row.entry.id, row.entry.revision]] : []))), plan: dto.plan.revision, state: dto.state.revision },
+    ...over,
+})
+const approve = async (items: readonly HistoryItemDto[] | null, over: Record<string, unknown> = {}, options: Options = {}, dto?: HistoryDto) => {
+    const now = dto ?? (await load())
+    return read(api("approve", "POST", approval(now, items ?? now.items.filter((row) => isBatchable(row, now.items)), { batch: items === null, ...over }), options)) as Promise<{ result: HistoryApplyDto; history: HistoryDto }>
+}
+const withdraw = (body: unknown, status = 200) => read(api("withdraw", "POST", body), status) as Promise<{ result: HistoryWithdrawDto; history: HistoryDto }>
+/** As decisões que o cenário pede: a contradição e quem é "O Duque". */
+const decide = async () => {
+    let dto = await load()
+    dto = await command({ type: "choose", item: seen(item(dto, "O Duque morreu?")), choice: "a" })
+    return command({ type: "target", item: seen(item(dto, "O Duque")), target: `item:${item(dto, "Duque Varn").id}` })
+}
+const entries = async () => JournalEntries.find({ campaignId: world.id, deletedAt: null }).sort({ "draft.timeline.order": 1 }).lean()
+const entry = async (title: string) => (await entries()).find((row) => row.draft.title === title)!
+const planOf = async (commands: unknown[]) => read(plan("commands", "POST", { commands }, { rev: 0 }))
+const PONTE = randomUUID()
+const CRIPTA = randomUUID()
+const NOITE = randomUUID()
+
+describe("acesso", () => {
+    it("é só do mestre, mesmo para quem tem `*`, e respeita campanha arquivada", async () => {
+        const attempts: [string, string, unknown?][] = [["", "GET"], ["sources", "GET"], ["estimate", "POST", input({ journal: true })], ["start", "POST", input({ journal: true })], ["cancel", "POST", {}], ["future", "POST", {}], ["withdraw", "POST", { batch: randomUUID() }]]
+        for (const [path, method, body] of attempts) {
+            await read(api(path, method, body, { as: U.A }), 403)
+            state.permissions = ["*", "campaigns.play"]
+            await read(api(path, method, body, { as: U.admin }), 404)
+            state.permissions = ["campaigns.play"]
+            state.realUserId = U.admin
+            await read(api(path, method, body), 404)
+            state.realUserId = undefined
+        }
+        await read(api("nada", "POST", {}), 404)
+        await CampaignModel.updateOne({ _id: world.id }, { $set: { status: "archived" } })
+        expect(await load()).toMatchObject({ canEdit: false, run: null })
+        expect((await read(api("start", "POST", input({ journal: true }), { rev: 0 }), 409)).code).toBe("ARCHIVED")
+    })
+
+    it("material de outra campanha e nota não compartilhada não são lidos", async () => {
+        const other = await addMaterial(world.other, "Segredo", DIARY, { category: "history" })
+        await read(api("start", "POST", input({ materials: [other] }), { rev: 0 }), 400)
+        const note = (over: Record<string, unknown>) => JournalNotes.create({ campaignId: world.id, memberId: world.a, userId: U.A, title: "Só minha", body: "O Duque é meu pai.", entryId: null, sharedWithMaster: false, search: "", revision: 1, operation: randomUUID(), ...over })
+        const secret = await note({})
+        const shared = await note({ title: "Para o mestre", sharedWithMaster: true })
+        const choices = (await read(api("sources"))) as HistoryChoicesDto
+        expect(choices.notes).toMatchObject([{ id: String(shared._id), mine: false }])
+        const { diary } = await library()
+        const dto = await run({ materials: [diary], notes: [String(secret._id)] })
+        expect(dto.run).toMatchObject({ state: "ready", missing: 1 })
+        expect(JSON.stringify(ai.generate.mock.calls)).not.toContain("meu pai")
+    })
+})
+
+describe("da fonte à proposta", () => {
+    it("separa sessões, datas, nomes e contradições sem gravar nada na campanha", async () => {
+        const { diary, recap } = await library()
+        const book = await addMaterial(world.id, "Aventura", BOOK)
+        const dto = await run({ materials: [diary, recap, book] })
+        expect(dto.run).toMatchObject({ state: "ready", failure: null, gaps: [], missing: 0 })
+        expect(calls()).toEqual(["read", "read", "read", "outline", "events", "identities", "relate"])
+        expect(ai.generate.mock.calls[0]![0]).toMatchObject({ consumption: { origin: "campaign-history", subject: world.id } })
+
+        const order = dto.sessions.map(({ id }) => effective(dto.items.find((row) => row.id === id)!).title)
+        expect(order).toEqual(["Chegada a Ravena", "A queda da ponte", "O amuleto"])
+        expect(item(dto, "Chegada a Ravena")).toMatchObject({ certainty: "confirmed", machine: { when: { precision: "day", text: "12/03/2024" } } })
+        expect(item(dto, "A queda da ponte")).toMatchObject({ certainty: "inferred", machine: { when: { precision: "unknown", text: "" }, at: null } })
+        expect(item(dto, "O amuleto", "session")).toMatchObject({ certainty: "inferred", machine: { when: { precision: "approximate", text: "Verão de 2025" } } })
+        const at = dto.sessions.map((row) => row.at)
+        expect(at[0]).toBeLessThan(at[1]!)
+        expect(at[1]).toBeLessThan(at[2]!)
+
+        // O que a fonte não diz aparece, mas nunca como certo nem no conjunto.
+        const dragon = item(dto, "O dragão")
+        expect(dragon).toMatchObject({ certainty: "unknown", sources: [] })
+        expect(needsAnswer(dragon)).toBe(true)
+        expect(isBatchable(dragon, dto.items)).toBe(false)
+        // O apelido que a IA afirma vira pergunta.
+        const duke = item(dto, "Duque Varn")
+        expect(item(dto, "O Duque")).toMatchObject({ target: null, options: [`item:${duke.id}`] })
+        expect(item(dto, "O Duque morreu?")).toMatchObject({ kind: "contradiction", choice: null })
+        expect(isBatchable(item(dto, "O Duque morre"), dto.items)).toBe(false)
+        // O livro só é comparado: nada dele vira acontecimento.
+        expect(item(dto, "O Duque morre").machine.book).toMatchObject({ reason: "No livro ele vive até o fim.", sources: [{ kind: "material", materialId: book }] })
+        expect(JSON.stringify(dto.items)).not.toContain("Estrahd")
+        expect(dto.sources.titles[`material:${diary}`]).toBe("Diário antigo")
+
+        expect(await entries()).toHaveLength(0)
+        expect(await plays().countDocuments({})).toBe(0)
+        expect(await CampaignPlans.countDocuments({ campaignId: world.id })).toBe(0)
+        for (const [channels] of publish.mock.calls) expect(channels).toEqual([expect.stringContaining(U.gm)])
+    })
+
+    it("partida e acontecimento que já existem são reconhecidos, não duplicados", async () => {
+        const { diary } = await library()
+        const { id } = await addEntry({ kind: "event", title: "A ponte cai", body: "A ponte caiu." })
+        await JournalEntries.updateOne({ _id: id }, { $set: { happened: true } })
+        const played = randomUUID()
+        await plays().insertOne({ _id: played, campaignId: world.id, sessionId: null, origin: "manual", title: "Chegada", chapter: "", status: "closed", versions: [], current: null, scenes: {}, clues: {}, recordings: [], operations: [], revision: 1, startedAt: Date.UTC(2024, 2, 12, 23), endedAt: Date.UTC(2024, 2, 13, 2), createdBy: U.gm } as never)
+        const dto = await run({ materials: [diary], journal: true, plays: [played] })
+        expect(item(dto, "Chegada")).toMatchObject({ kind: "session", status: "known", machine: { play: played } })
+        expect(dto.items.some((row) => row.kind === "session" && effective(row).title === "Chegada a Ravena")).toBe(false)
+        expect(effective(item(dto, "O grupo chega a Ravena")).session).toBe(item(dto, "Chegada").id)
+        expect(item(dto, "A ponte cai").target).toBe(`entry:${id}`)
+        await approve([item(dto, "A ponte cai")])
+        expect((await entries()).filter((row) => row.kind === "event")).toHaveLength(1)
+    })
+
+    it("página que não foi lida vira lacuna, e fonte sem nada jogado diz isso", async () => {
+        const { diary } = await library()
+        const lost = await addMaterial(world.id, "Digitalizado", "", { category: "history", state: "failed" })
+        expect((await run({ materials: [diary, lost] })).run!.gaps).toMatchObject([{ materialId: lost, title: "Digitalizado", parts: 1 }])
+        await histories().deleteMany({})
+        const book = await addMaterial(world.id, "Aventura", BOOK)
+        expect((await run({ materials: [book] })).run).toMatchObject({ state: "failed", failure: expect.stringContaining("já tenha sido jogado") })
+    })
+
+    it("queda no meio é retomada sem pagar de novo o que já foi respondido", async () => {
+        const { diary } = await library()
+        ai.before = (stage) => {
+            if (stage === "identities") throw new Error("caiu")
+        }
+        expect((await run({ materials: [diary] })).run!.state).toBe("running")
+        ai.before = null
+        const before = calls().length
+        holdHistoryWorker(false)
+        await histories().updateMany({}, { $set: { next: 0 } })
+        expect(await recoverHistories()).toBe(1)
+        await vi.waitFor(async () => expect((await load()).run!.state).toBe("ready"))
+        expect(calls().slice(before)).toEqual(["identities"])
+    })
+
+    it("a estimativa não conta o que já foi lido", async () => {
+        const { diary, recap } = await library()
+        const first = (await read(api("estimate", "POST", input({ materials: [diary, recap] })))) as HistoryEstimateDto
+        await run({ materials: [diary, recap] })
+        const again = (await read(api("estimate", "POST", input({ materials: [diary, recap] })))) as HistoryEstimateDto
+        expect(first.calls - again.calls).toBe(2)
+    })
+})
+
+describe("aprovação", () => {
+    it("o conjunto leva só o que tem fonte e está decidido; o resto espera", async () => {
+        const { diary, recap } = await library()
+        await run({ materials: [diary, recap] })
+        const { history } = await approve(null)
+        for (const title of ["O dragão", "O Duque", "O Duque morre", "O Duque morreu?"]) expect(item(history, title).status).toBe("pending")
+        for (const title of ["Chegada a Ravena", "A ponte cai", "Mira", "Duque Varn"]) expect(item(history, title).status).toBe("approved")
+    })
+
+    it("vira diário, partidas e ponto atual, tudo só do mestre e com as datas incertas à vista", async () => {
+        const { diary, recap } = await library()
+        await run({ materials: [diary, recap] })
+        const decided = await decide()
+        expect(item(decided, "O Duque sobrevive").status).toBe("rejected")
+        const { result, history } = await approve(null)
+        expect(result.left).toEqual([])
+        const events = (await entries()).filter((row) => row.kind === "event")
+        expect(events.map((row) => row.draft.title)).toEqual(["O grupo chega a Ravena", "A ponte cai", "O Duque morre", "Mira entrega o amuleto"])
+        for (const row of await entries()) expect(row).toMatchObject({ visibility: { mode: "master" }, publication: null })
+        expect(events.every((row) => row.happened)).toBe(true)
+        const duke = await entry("Duque Varn")
+        expect(duke.draft.aliases).toMatchObject([{ name: "O Duque", secret: true }])
+        expect((await entry("O Duque morre")).draft.relations).toMatchObject([{ entryId: String(duke._id) }])
+
+        const played = await plays().find({ campaignId: world.id }).sort({ startedAt: 1 }).toArray()
+        expect(played.map(({ title, origin, when, analysisId, analyze }) => ({ title, origin, precision: when?.precision, analysisId, analyze }))).toEqual([
+            { title: "Chegada a Ravena", origin: "import", precision: "day", analysisId: undefined, analyze: undefined },
+            { title: "A queda da ponte", origin: "import", precision: "unknown", analysisId: undefined, analyze: undefined },
+            { title: "O amuleto", origin: "import", precision: "approximate", analysisId: undefined, analyze: undefined },
+        ])
+        expect((await JournalStates.findOne({ campaignId: world.id }).lean())).toMatchObject({ draft: { situation: "O grupo descansa em Ravena.", pendingDecision: "- Quem derrubou a ponte?" }, publication: null })
+        expect(history.run!.state).toBe("ready")
+        // A auditoria não leva textos.
+        expect(JSON.stringify(await AuditLog.find({ collectionName: "HistoricoCampanha" }).lean())).not.toContain("Duque")
+    })
+
+    it("sem certeza entra como não confirmado e não conta como acontecido", async () => {
+        const { diary } = await library()
+        const dto = await run({ materials: [diary] })
+        const { history } = await approve([item(dto, "O dragão")], { uncertain: true })
+        expect(item(history, "O dragão").applied).toMatchObject({ uncertain: true })
+        expect(await entry("O dragão")).toMatchObject({ happened: false, draft: { body: "Não confirmado: Um dragão queimou a cidade." } })
+    })
+
+    it("a mesma operação repetida não grava de novo", async () => {
+        const { diary } = await library()
+        const dto = await run({ materials: [diary] })
+        const operation = randomUUID()
+        const mira = [item(dto, "Mira")]
+        await approve(mira, {}, { operation }, dto)
+        const again = await approve(mira, {}, { operation }, dto)
+        expect(again.result).toEqual({ applied: [mira[0]!.id], left: [] })
+        expect(await entries()).toHaveLength(1)
+    })
+
+    it("texto novo em entrada que os jogadores leem fica em segredo, salvo se o mestre liberar", async () => {
+        const { diary } = await library()
+        const [mira, duke] = [await addEntry({ title: "Mira", body: "Uma guia.", visibility: party }), await addEntry({ title: "Duque Varn", body: "Um nobre.", visibility: party })]
+        const dto = await run({ materials: [diary] })
+        await approve([item(dto, "Mira"), item(dto, "Duque Varn")], { share: [duke.id] })
+        const [hidden, open] = [(await JournalEntries.findById(mira.id).lean())!, (await JournalEntries.findById(duke.id).lean())!]
+        expect(hidden.draft.body).toContain("> [!segredo]\n> Ajuda o grupo.")
+        expect(JSON.stringify(hidden.publication)).not.toContain("Ajuda o grupo")
+        expect(JSON.stringify(open.publication)).toContain("Senhor de Ravena")
+    })
+
+    it("entrada editada em outra janela para só aquele item", async () => {
+        const { diary } = await library()
+        const mira = await addEntry({ title: "Mira", body: "Uma guia." })
+        const dto = await run({ materials: [diary] })
+        await editEntry(mira.id, mira.revision, { title: "Mira", body: "Uma guia do rio." })
+        const { result } = await approve([item(dto, "Mira"), item(dto, "Duque Varn")], {}, {}, dto)
+        expect(result.applied).toEqual([item(dto, "Duque Varn").id])
+        expect(result.left).toMatchObject([{ id: item(dto, "Mira").id, code: "REVISION_CONFLICT" }])
+        expect((await JournalEntries.findById(mira.id).lean())!.draft.body).toBe("Uma guia do rio.")
+    })
+
+    it("liga o plano ao que aconteceu, guarda o original e não reescreve o que estava planejado", async () => {
+        await planOf([
+            { type: "add", id: CRIPTA, kind: "chapter", parentId: null, index: null, changes: { title: "Capítulo da cripta" } },
+            { type: "add", id: PONTE, kind: "milestone", parentId: CRIPTA, index: null, changes: { title: "Travessia da ponte", summary: "O grupo atravessa em paz." } },
+            { type: "add", id: NOITE, kind: "session", parentId: CRIPTA, index: null, changes: { title: "Noite da cripta", summary: "Descer aos túmulos." } },
+        ])
+        const { diary } = await library()
+        await run({ materials: [diary] })
+        await approve(null)
+        const now = (await CampaignPlans.findOne({ campaignId: world.id }).lean())!
+        expect(now.nodes.find((node) => node.id === PONTE)).toMatchObject({ summary: "O grupo atravessa em paz.", entryId: String((await entry("A ponte cai"))._id) })
+        expect(now.currentNodeId).toBe(CRIPTA)
+        const original = (await CampaignPlanVersions.findOne({ campaignId: world.id, kind: "original" }).lean())!
+        expect((original.content as PlanContent).nodes.find((node) => node.id === PONTE)!.entryId).toBeNull()
+
+        const dto = await load()
+        await read(api("future", "POST", {}, { rev: dto.run!.revision }))
+        await work()
+        const next = (await load()).items.find((row) => row.kind === "next")!
+        expect(effective(next)).toMatchObject({ title: "Noite da cripta", node: NOITE, text: "O Duque não está mais lá.", next: null })
+    })
+})
+
+describe("nova rodada", () => {
+    it("com as mesmas fontes não paga leituras, não duplica e respeita o que foi decidido", async () => {
+        const { diary, recap } = await library()
+        await run({ materials: [diary, recap] })
+        await decide()
+        let dto = await load()
+        await command({ type: "status", items: [seen(item(dto, "O dragão"))], status: "rejected" })
+        await approve(null)
+        const count = (await entries()).length
+        ai.generate.mockClear()
+        dto = await run({ materials: [diary, recap] })
+        expect(calls()).not.toContain("read")
+        expect(dto.items.filter((row) => row.status === "pending").map((row) => effective(row).title)).toEqual([])
+        expect(item(dto, "O dragão").status).toBe("rejected")
+        expect(dto.items.filter((row) => row.update)).toEqual([])
+        expect(await entries()).toHaveLength(count)
+        expect(await plays().countDocuments({ campaignId: world.id })).toBe(3)
+    })
+
+    it("não lê como fonte o que ela mesma escreveu, só o que o mestre acrescentou", async () => {
+        const { diary } = await library()
+        await run({ materials: [diary] })
+        await approve(null)
+        const imported = (await plays().find({ campaignId: world.id }).toArray()).map((play) => play._id)
+        ai.generate.mockClear()
+        let dto = await run({ materials: [diary], journal: true, plays: imported })
+        expect(calls()).not.toContain("read")
+        expect(dto.items.filter((row) => row.update)).toEqual([])
+        const bridge = await entry("A ponte cai")
+        await editEntry(String(bridge._id), bridge.revision, { kind: "event", title: "A ponte cai", body: `${bridge.draft.body}\n\nUm sino tocou.`, happened: true, timeline: bridge.draft.timeline, relations: bridge.draft.relations, sources: bridge.draft.sources })
+        dto = await run({ materials: [diary], journal: true })
+        expect(promptsOf("read")).toHaveLength(1)
+        expect(promptsOf("read")[0]).toContain("Um sino tocou.")
+        expect(promptsOf("read")[0]).not.toContain("durante a fuga")
+        expect(dto.run!.state).toBe("ready")
+    })
+
+    it("fonte com outra versão vira atualização sugerida, e aceitar troca só o que foi importado", async () => {
+        const { diary } = await library()
+        await run({ materials: [diary] })
+        await approve(null)
+        const bridge = await entry("A ponte cai")
+        await editEntry(String(bridge._id), bridge.revision, { kind: "event", title: "A ponte cai", body: `${bridge.draft.body}\n\nNota minha.`, happened: true, timeline: bridge.draft.timeline, relations: bridge.draft.relations, sources: bridge.draft.sources })
+        await addVersion(world.id, diary, DIARY.replace("a ponte de Ravena caiu durante a fuga", "a ponte de Ravena caiu ao amanhecer"))
+        const read1 = ai.answers.read!
+        ai.answers.read = (prompt) => JSON.parse(JSON.stringify(read1(prompt)).replace("caiu durante a fuga", "caiu ao amanhecer")) as unknown
+        const events = ai.answers.events!
+        ai.answers.events = (prompt) => JSON.parse(JSON.stringify(events(prompt)).replace("A ponte caiu durante a fuga.", "A ponte caiu ao amanhecer.")) as unknown
+        let dto = await run({ materials: [diary] })
+        expect(item(dto, "A ponte cai").update!.machine.text).toBe("A ponte caiu ao amanhecer.")
+        const { result } = await approve([item(dto, "A ponte cai")])
+        expect(result.left).toEqual([])
+        expect((await JournalEntries.findById(bridge._id).lean())!.draft.body).toBe("A ponte caiu ao amanhecer.\n\nNota minha.")
+        dto = await load()
+        expect(item(dto, "A ponte cai").update).toBeNull()
+    })
+})
+
+describe("decisões", () => {
+    it("move sessões, corrige a data como o mestre escreve e recusa a revisão antiga", async () => {
+        const { diary } = await library()
+        let dto = await run({ materials: [diary] })
+        const old = item(dto, "A queda da ponte")
+        dto = await command({ type: "move", item: seen(old), after: item(dto, "O amuleto", "session").id })
+        expect(dto.sessions.at(-1)!.id).toBe(old.id)
+        expect((await command({ type: "move", item: seen(old), after: null }, 409)).code).toBe("REVISION_CONFLICT")
+        dto = await command({ type: "edit", item: seen(item(dto, "A queda da ponte")), changes: { date: "20/04/2024" } })
+        expect(effective(item(dto, "A queda da ponte"))).toMatchObject({ when: { precision: "day" } })
+        expect(dto.sessions[1]!.id).toBe(old.id)
+        await command({ type: "move", item: seen(item(dto, "A queda da ponte")), after: null }, 409)
+        await command({ type: "edit", item: seen(item(dto, "Mira")), changes: { date: "2024" } }, 400)
+    })
+
+    it("mudar de ideia numa contradição traz o outro lado de volta; sem saber, os dois entram como não confirmados", async () => {
+        const { diary, recap } = await library()
+        let dto = await run({ materials: [diary, recap] })
+        dto = await command({ type: "choose", item: seen(item(dto, "O Duque morreu?")), choice: "b" })
+        expect(item(dto, "O Duque morre").status).toBe("rejected")
+        dto = await command({ type: "choose", item: seen(item(dto, "O Duque morreu?")), choice: "unsure" })
+        expect(item(dto, "O Duque morre").status).toBe("pending")
+        const { history } = await approve([item(dto, "O Duque morre"), item(dto, "O Duque sobrevive")])
+        expect(item(history, "O Duque morre").applied).toMatchObject({ uncertain: true })
+        expect(await entry("O Duque sobrevive")).toMatchObject({ happened: false })
+    })
+})
+
+describe("retirada", () => {
+    it("desfazer a importação tira tudo o que ela pôs, inclusive o ponto atual", async () => {
+        await planOf([{ type: "add", id: CRIPTA, kind: "chapter", parentId: null, index: null, changes: { title: "Capítulo da cripta" } }])
+        const duke = await addEntry({ title: "Duque Varn", body: "Um nobre." })
+        const { diary } = await library()
+        await run({ materials: [diary] })
+        const operation = randomUUID()
+        await approve(null, {}, { operation })
+        const { result, history } = await withdraw({ batch: operation })
+        expect(result.kept).toEqual([])
+        expect(await entries()).toMatchObject([{ draft: { title: "Duque Varn", body: "Um nobre.", aliases: [] } }])
+        expect(String((await entries())[0]!._id)).toBe(duke.id)
+        expect(await plays().countDocuments({ campaignId: world.id })).toBe(0)
+        expect((await CampaignPlans.findOne({ campaignId: world.id }).lean())!.currentNodeId).toBeNull()
+        expect((await JournalStates.findOne({ campaignId: world.id }).lean())!.draft.situation).toBe("")
+        expect(history.items.some((row) => row.applied)).toBe(false)
+        await withdraw({ batch: operation }, 404)
+    })
+
+    it("o que o mestre mudou depois fica e é listado", async () => {
+        const { diary } = await library()
+        await run({ materials: [diary] })
+        const operation = randomUUID()
+        await approve(null, {}, { operation })
+        const mira = await entry("Mira")
+        await editEntry(String(mira._id), mira.revision, { title: "Mira", body: "Traidora." })
+        await plays().updateOne({ campaignId: world.id, title: "O amuleto" }, { $inc: { revision: 1 } })
+        const { result } = await withdraw({ batch: operation })
+        expect(result.kept.map(({ title, whole }) => [title, whole])).toEqual(expect.arrayContaining([["Mira", false], ["O amuleto", true]]))
+        expect(await entries()).toMatchObject([{ draft: { title: "Mira", body: "Traidora." } }])
+        expect(await plays().countDocuments({ campaignId: world.id })).toBe(1)
+    })
+})
+
+describe("próxima preparação", () => {
+    it("só depois do ponto atual; sem plano, propõe capítulos em linhas gerais e uma sessão, e sai inteira", async () => {
+        const { diary } = await library()
+        const dto = await run({ materials: [diary] })
+        expect((await read(api("future", "POST", {}, { rev: dto.run!.revision }), 409)).code).toBe("POINT_REQUIRED")
+        await approve([item(dto, "Ravena, depois da queda")])
+        await read(api("future", "POST", {}, { rev: dto.run!.revision }))
+        await work()
+        const next = item(await load(), "Os escombros")
+        expect(next).toMatchObject({ kind: "next", certainty: "inferred" })
+        const { history } = await approve([next])
+        const nodes = (await CampaignPlans.findOne({ campaignId: world.id }).lean())!.nodes
+        expect(nodes.map(({ kind, title, status }) => [kind, title, status])).toEqual([["chapter", "Quem derrubou a ponte", "suggested"], ["session", "Os escombros", "suggested"]])
+        await withdraw({ item: seen(item(history, "Os escombros")) })
+        expect((await CampaignPlans.findOne({ campaignId: world.id }).lean())!.nodes).toEqual([])
+    })
+})

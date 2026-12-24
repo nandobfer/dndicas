@@ -61,7 +61,8 @@ export function composeSessions(outline: OutlineOutput, facts: readonly HistoryF
         const fact = session.date ? byCode.get(session.date) : undefined
         const date = fact?.when ? readDate(fact.when, now) : null
         const sameDay = date?.when.precision === "day" ? plays.filter((play) => (!play.when || play.when.precision === "day") && dayKey(play.startedAt) === dayKey(date.at!)) : []
-        const played = known.find((row) => row.code === session.is) ?? (sameDay.length === 1 ? known.find((row) => row.play === sameDay[0]) : undefined)
+        const told = new Set(cited.flatMap((row) => row.play ?? []))
+        const played = known.find((row) => row.code === session.is) ?? (sameDay.length === 1 ? known.find((row) => row.play === sameDay[0]) : told.size === 1 ? known.find((row) => told.has(row.play!._id)) : undefined)
         // O que uma partida conta é daquela partida, diga a IA o que disser.
         const own = cited.filter((row) => !placed.has(row))
         for (const row of own) placed.add(row)
@@ -100,6 +101,8 @@ export interface ComposeInput {
     events: EventsOutput["events"]
     /** Acontecimentos do diário, na ordem dos códigos `Y1…`. */
     eventRecords: readonly WikiRecord[]
+    /** Todos os acontecimentos do diário: um título igual vale mesmo sem ter ido para a IA. */
+    happened: readonly WikiRecord[]
     names: ReturnType<typeof namesOf>
     identities: IdentitiesOutput["names"]
     /** Registros da campanha, na ordem dos códigos `R1…`. */
@@ -182,7 +185,7 @@ export function composeHistory(input: ComposeInput): HistoryDraft[] {
         })
     })
 
-    const titled = input.eventRecords.map(({ id, title }) => ({ id, names: [title] }))
+    const titled = input.happened.map(({ id, title }) => ({ id, names: [title] }))
     const events = input.events.flatMap((event, i): HistoryDraft[] => {
         const session = bySession.get(event.session.trim().toUpperCase())
         const cited = pick(event.facts, byCode)

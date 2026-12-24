@@ -18,6 +18,8 @@ import { withoutJournalLinks } from "../journal/markdown"
 import { loadViewer, noteVisibilityFilter } from "../journal/visibility"
 import { analysisIdOf } from "../analysis/source"
 import { loadBlocks, loadSources, slices } from "../structure/blocks"
+import { ownText } from "./imported"
+import { loadItems } from "./items"
 
 /**
  * O que a reconstrução lê (DND-145): materiais, o que o diário já conta, partidas, análises e notas escolhidas. Cada trecho sabe citar a
@@ -128,10 +130,14 @@ async function readMaterials(campaignId: string, config: HistoryConfig) {
 async function readEntries(campaignId: string, known: readonly KnownPlay[]) {
     const docs = await JournalEntries.find({ campaignId, deletedAt: null, happened: true, kind: { $ne: "encounter" } }).sort({ "draft.timeline.order": 1, _id: 1 }).limit(ENTRIES).lean<JournalEntryDoc[]>()
     const played = new Set(known.map((play) => play._id))
+    const own = ownText(await loadItems(campaignId))
     return docs.flatMap((doc) => {
         const id = String(doc._id)
         const from = new Set((doc.draft.sources ?? []).flatMap((source) => (source.kind === "play" && played.has(source.playId) ? [source.playId] : [])))
-        const text = withoutJournalLinks(doc.draft.body).trim() || doc.draft.title
+        const body = own.of(id, doc.draft.body)
+        // O que a própria reconstrução escreveu não é fonte dela mesma; o que o mestre acrescentou é.
+        if (!body && own.has(id)) return []
+        const text = withoutJournalLinks(body).trim() || doc.draft.title
         return passagesOf("entry", id, `Diário: ${doc.draft.title}`, text, { play: from.size === 1 ? [...from][0]! : null, entry: doc.kind === "event" ? id : null })
     })
 }
@@ -154,7 +160,9 @@ async function readPlays(campaignId: string, ids: readonly string[]) {
     const passages: Omit<HistoryPassage, "code">[] = []
     for (const play of docs) {
         const more = { play: play._id, date: play.when?.precision === "unknown" ? "" : day(play.startedAt, play.when) }
-        const { proven } = await loadWritten({ campaignId, play, endedAt: play.endedAt ?? play.startedAt })
+        // O resumo que a reconstrução escreveu, e o mestre não mudou, não é fonte dela mesma.
+        const imported = play.origin === "import" && play.closing?.revision === 1
+        const { proven } = imported ? { proven: [] } : await loadWritten({ campaignId, play, endedAt: play.endedAt ?? play.startedAt })
         passages.push(...passagesOf("play", play._id, `Sessão: ${play.title}`, proven.map((row) => row.text).join("\n\n"), more))
         passages.push(...(await analysisPassages(campaignId, await analysisIdOf(play), `Análise: ${play.title}`, more)))
     }

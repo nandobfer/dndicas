@@ -49,6 +49,11 @@ export async function register() {
             .then(({ recoverStructures }) => recoverStructures())
             .catch((error: unknown) => logger.error({ reason: (error as Error)?.name }, "[boot] Falha ao retomar a estruturação das campanhas"))
 
+        // DND-145: reconstruções do histórico que o reinício interrompeu.
+        void import("@/features/campaigns/server/history/recovery")
+            .then(({ recoverHistories }) => recoverHistories())
+            .catch((error: unknown) => logger.error({ reason: (error as Error)?.name }, "[boot] Falha ao retomar a reconstrução do histórico"))
+
         // DND-129: capítulos cuja preparação o reinício interrompeu.
         void import("@/features/campaigns/server/chapters/recovery")
             .then(({ recoverChapters }) => recoverChapters())
