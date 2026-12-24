@@ -55,6 +55,13 @@ revalidado no banco (`loadActor`). Cada ferramenta declara `minRole` (ou herda d
 - Uma ação de campanha só é confirmada com a mesma campanha aberta: em outra tela responde 409 e continua pendente. Cancelar funciona em
   qualquer lugar.
 - `decideAction` refaz o escopo antes de executar: identidade real, permissões, vínculo e propriedade. Mudou, a ação é recusada.
+- `describeAction` devolve a frase **e a entrada com as escolhas já decididas**: é essa entrada que fica guardada e executa. A confirmação vale
+  pelo que a pessoa leu, mesmo que os dados mudem até o clique.
+- Título e resumo guardam as campanhas de onde saíram (`summaryCampaigns`), inclusive o título de reserva, feito da pergunta quando a geração falha.
+- Anexo guarda a campanha aberta ao anexar. Em outra, ele não é listado, lido nem enviado (`OPEX_FILE_OTHER_CAMPAIGN`). Anexo antigo segue a
+  origem da mensagem dele; sem origem conhecida, só passa numa conversa que nunca esteve em campanha.
+- Pedido de `requestOpexCompose` e texto devolvido por um envio recusado levam a campanha de origem: com outra aberta, esperam no campo com um
+  aviso e não saem. "Tentar de novo" também só aparece na campanha da pergunta.
 - A auditoria da confirmação de uma ação de campanha não leva o resumo, que poderia trazer títulos privados.
 
 ## Ferramentas (`server/tools/*`)

@@ -119,7 +119,7 @@ async function startTurn(sessionId: string, followUp: OpexFollowUp, actorId: str
     const userId = new Types.ObjectId()
     let files: IOpexFileRef[]
     try {
-        files = await claimOpexFiles(sessionId, userId, followUp.fileIds ?? [], settings.files)
+        files = await claimOpexFiles(sessionId, userId, followUp.fileIds ?? [], settings.files, campaignOf(scope)?.id ?? null)
     } catch (error) {
         await OpexSession.updateOne({ _id: sessionId }, { $set: { status: claimed.status, lastError: claimed.lastError }, $inc: { nextSeq: -2, messageCount: -2 } })
         throw error

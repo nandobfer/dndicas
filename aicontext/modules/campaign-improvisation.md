@@ -34,7 +34,10 @@ ligado ao que a campanha já tem. Nada entra na história sem ele incorporar, e 
   muda. Repetir, mesmo ao mesmo tempo, devolve o primeiro resultado.
 - Registros nascem **Só mestre**. O id de cada um é reservado no rascunho, então os trechos já apontam para ele.
 - **Nome repetido**: uma correspondência única vem marcada como "usar este"; com mais de uma, o mestre escolhe. Um registro que já existia
-  nunca é alterado: o que o improviso dizia dele vira nota na cena.
+  nunca é alterado: o que o improviso dizia dele (texto, estoque e segredo) vira nota na cena, em mais de uma se não couber. **Só no mundo** não
+  há onde guardar isso: a combinação é recusada (`IMPROVISATION_LOSES_TEXT`), e o formulário avisa antes.
+- **Escolhas presas à confirmação**: a tela e a ferramenta enviam a decisão de cada registro (usar qual, ou criar) e o destino. Se um registro
+  escolhido sumir ou mudar de tipo até o clique, a incorporação é recusada em vez de escolher outro.
 - **Destino**: a cena em que nasceu, outra cena, cena nova ou só no mundo. Cena já jogada não é reescrita.
 - **Partida aberta**: se o roteiro em jogo era o atual, a partida passa a usar o novo e o Escudo mostra o improviso na hora. Havendo outra
   mudança pendente, nada troca sozinho e continua o aviso **Usar o roteiro atual**. `result.play` diz o que houve: `updated`, `pending`,
@@ -69,9 +72,11 @@ ligado ao que a campanha já tem. Nada entra na história sem ele incorporar, e 
 - `ImprovisationCard` é o mesmo no chat e na lista **Improvisos** da cena. Lê o rascunho atual pelo id, então uma conversa antiga mostra a
   situação de hoje. Fora da campanha, o chat mostra só o aviso de onde abrir.
 - **Editar e incorporar ficam dentro do cartão**: a janela comum e os popovers (z-50) abririam atrás do chat (z-70). O `Select` já abre acima.
+- O texto em edição fica guardado (`improvisation/edit.ts`) enquanto a página estiver aberta. A cópia sai quando o envio dá certo, mesmo com o
+  chat fechado; o que foi escrito durante o envio continua, já sobre a revisão nova.
 - `BlockFields`, do roteiro, recebe `campaignId` e as cenas por propriedade e pode ser usado fora do editor do roteiro.
 
 ## Testes
 
-`tests/backend/campaigns/improvisation/`, `tests/frontend/campaigns/improvisation/` e `tests/frontend/opex-agent/compose.test.tsx`. Conferência
-no navegador em `docs/campaigns/validacao-dnd-144.md`.
+`tests/backend/campaigns/improvisation/`, `tests/frontend/campaigns/improvisation/`, `tests/frontend/opex-agent/compose.test.tsx` e
+`tests/backend/opex-agent/titler.test.ts`. Conferência no navegador em `docs/campaigns/validacao-dnd-144.md`.

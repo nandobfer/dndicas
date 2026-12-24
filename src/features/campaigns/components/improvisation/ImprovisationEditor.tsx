@@ -1,6 +1,6 @@
 "use client"
 
-import { useState } from "react"
+import { useEffect, useRef, useState, useSyncExternalStore } from "react"
 import { Library, Loader2, Plus, Save, X } from "lucide-react"
 import { Button } from "@/components/ui/opex/button"
 import { Field } from "@/components/ui/opex/field"
@@ -10,7 +10,7 @@ import { randomId } from "@/lib/random-id"
 import { JOURNAL_ENTRY_KIND_LABELS } from "../../journal/constants"
 import type { JournalMentionDto } from "../../journal/types"
 import { IMPROVISATION_LIMITS as L } from "../../improvisation/constants"
-import { draftOf, emptyStock, keepDraft, keptDraft, quantityOf, sameShape, type ImprovisationDraft } from "../../improvisation/edit"
+import { draftOf, emptyStock, keepDraft, keptDraft, quantityOf, sameShape, subscribeDrafts, type ImprovisationDraft } from "../../improvisation/edit"
 import type { ImprovisationEdit, StockRow } from "../../improvisation/schema"
 import type { ImprovisationDto } from "../../improvisation/types"
 import { useImprovisationAction } from "../../hooks/useImprovisations"
@@ -25,21 +25,22 @@ const group = "space-y-3 rounded-xl border border-white/10 p-3"
 
 /** Os textos do improviso, no próprio cartão. Nada é salvo sozinho; um erro ou uma mudança de fora não apaga o que o mestre escreveu. */
 export function ImprovisationEditor({ dto, onClose }: { dto: ImprovisationDto; onClose: () => void }) {
-    const [draft, setDraft] = useState(() => keptDraft(dto.id) ?? draftOf(dto))
+    const [start] = useState(() => draftOf(dto))
+    const kept = useSyncExternalStore(
+        subscribeDrafts,
+        () => keptDraft(dto.id),
+        () => null,
+    )
+    const draft = kept ?? start
     const action = useImprovisationAction(dto.campaignId, dto.id)
     const { edit } = draft
-    const conflict = draft.revision !== dto.revision && !action.isPending
+    const conflict = dto.revision > draft.revision && !action.isPending
     const settled = dto.status !== "draft"
     const fits = !settled && sameShape(edit, dto.content)
 
     const saved = knownOf(dto)
     const known = { ...saved, entries: [...saved.entries, ...draft.picked.filter((entry) => !saved.entries.some((row) => row.id === entry.id))], catalog: { ...saved.catalog, ...draft.names }, fresh: edit.records }
-    const put = (change: (now: ImprovisationDraft) => ImprovisationDraft) =>
-        setDraft((now) => {
-            const next = change(now)
-            keepDraft(dto.id, next)
-            return next
-        })
+    const put = (change: (now: ImprovisationDraft) => ImprovisationDraft) => keepDraft(dto.id, change(keptDraft(dto.id) ?? start))
     const change = (next: Partial<ImprovisationEdit>) => put((now) => ({ ...now, edit: { ...now.edit, ...next } }))
     const record = (id: string, next: Partial<EditedRecord>) => put((now) => ({ ...now, edit: { ...now.edit, records: now.edit.records.map((row) => (row.id === id ? { ...row, ...next } : row)) } }))
     const mention = (entry: JournalMentionDto) => put((now) => ({ ...now, picked: [...now.picked, entry] }))
@@ -47,7 +48,22 @@ export function ImprovisationEditor({ dto, onClose }: { dto: ImprovisationDto; o
         keepDraft(dto.id, null)
         onClose()
     }
-    const save = () => action.mutate({ type: "edit", revision: conflict ? dto.revision : draft.revision, input: edit }, { onSuccess: close })
+    // A cópia saiu porque foi salva, mesmo por um envio feito antes de este editor abrir: não há mais o que editar.
+    const written = useRef(false)
+    useEffect(() => {
+        if (written.current && !kept) onClose()
+        written.current = Boolean(kept)
+    })
+    const save = () =>
+        action.mutate(
+            { type: "edit", revision: conflict ? dto.revision : draft.revision, input: edit },
+            {
+                // O que ele escreveu durante o envio continua aberto.
+                onSuccess: () => {
+                    if (!keptDraft(dto.id)) onClose()
+                },
+            },
+        )
     const editor = (id: string, label: string, value: string, max: number, set: (text: string) => void) => (
         <JournalMarkdownEditor campaignId={dto.campaignId} id={`improvisation-${id}`} label={label} value={value} maxLength={max} mentions={known.entries} images={known.images} catalogImages={known.catalogImages} compact identify={false} onChange={set} onMention={mention} />
     )

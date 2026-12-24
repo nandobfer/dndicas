@@ -3,7 +3,7 @@ import { defineTool, OpexToolError, type OpexToolContext, type OpexToolDef } fro
 import { DIFFICULTIES, RATING_LABELS } from "../../encounters/constants"
 import { assess, suggest } from "../../encounters/difficulty"
 import { IMPROVISATION_LABELS, IMPROVISATION_STATUS_LABELS } from "../../improvisation/constants"
-import { improvisationGap } from "../../improvisation/rules"
+import { improvisationGap, lostInWorld } from "../../improvisation/rules"
 import type { ImprovisationDestination, ImprovisationPlace, ImprovisedDifficulty, IncorporateInput } from "../../improvisation/schema"
 import type { ImprovisationDto } from "../../improvisation/types"
 import { CAMPAIGNS_JOURNAL_AGENT_PERMISSION, JOURNAL_ENTRY_KIND_LABELS } from "../../journal/constants"
@@ -16,6 +16,7 @@ import { hasHappened } from "../../plan/view"
 import { NOTE_KIND_LABELS, SCENE_MARK_LABELS } from "../../play/constants"
 import { shieldTarget } from "../../play/view"
 import { PREP_BLOCK_LABELS } from "../../session-prep/constants"
+import { loadIdentities } from "../analysis/records"
 import { planDocOf } from "../chapters/round"
 import { readEncounter } from "../encounters/queries"
 import { journalViewerOf } from "../journal/agent-refs"
@@ -30,7 +31,7 @@ import { readScript } from "../session-prep/versions"
 import { contentFrom, destinationInput, improvisationInput, improvisationTarget, uuid, type ImprovisationInput } from "./agent-schema"
 import { createImprovisation, loadImprovisation, rewriteImprovisation } from "./drafts"
 import { incorporateImprovisation } from "./incorporate"
-import { partyLevels, previewImprovisation, readImprovisation } from "./queries"
+import { fitsRecord, matchesOf, partyLevels, previewImprovisation, readImprovisation } from "./queries"
 
 /**
  * Ferramentas do improviso no Agente Opex (DND-144). Só o mestre, com a campanha aberta: identidade, vínculo, permissões e propriedade são
@@ -313,9 +314,15 @@ async function incorporation(master: Master, input: Incorporate): Promise<{ dto:
         if (!wanted.cena || !session) throw new OpexToolError("Informe em `cena` uma cena do plano desta campanha.")
         return { dto, choices, destination: { type: "scene", sessionId: session.id, sceneId: wanted.cena }, where: `na cena “${content.nodes.find((node) => node.id === wanted.cena)!.title}”` }
     }
-    if (dto.place?.sceneId) return { dto, choices, destination: undefined, where: `na cena “${dto.place.sceneTitle}”` }
+    if (dto.place?.sceneId) return { dto, choices, destination: { type: "scene", sessionId: dto.place.sessionId, sceneId: dto.place.sceneId }, where: `na cena “${dto.place.sceneTitle}”` }
     if (dto.content.blocks.length) throw new OpexToolError("Diga em `destino` a cena em que este improviso entra.")
-    return { dto, choices, destination: undefined, where: dto.content.records.length ? "só no mundo, sem mexer no roteiro" : "no encontro" }
+    return dto.content.records.length ? { dto, choices, destination: { type: "world" }, where: "só no mundo, sem mexer no roteiro" } : { dto, choices, destination: undefined, where: "no encontro" }
+}
+/** O destino na forma da entrada da ferramenta, para a confirmação guardar o lugar que mostrou. */
+function destinoOf(destination: ImprovisationDestination | undefined): Incorporate["destino"] {
+    if (!destination) return undefined
+    if (destination.type === "world") return { tipo: "mundo" }
+    return destination.type === "scene" ? { tipo: "cena", cena: destination.sceneId } : { tipo: "nova-cena", sessao: destination.sessionId, titulo: destination.title }
 }
 const plural = (count: number, one: string, many: string) => `${count} ${count === 1 ? one : many}`
 
@@ -330,23 +337,38 @@ const incorporateTool = defineTool({
     input: incorporateInput,
     async describeAction(input, context) {
         const master = await masterOf(context, true)
-        const [{ dto, choices, where }, preview] = await Promise.all([incorporation(master, input), previewImprovisation(master, input.improvisacaoId)])
-        if (dto.status === "discarded") throw new OpexToolError("Este improviso foi descartado.")
-        if (dto.revision !== input.revisao && dto.status === "draft") throw new OpexToolError("O mestre mudou este improviso. Leia de novo com get_campaign_play_context antes de incorporar.")
+        const { dto, choices, destination, where } = await incorporation(master, input)
+        if (dto.status !== "draft") throw new OpexToolError(`Este improviso já foi ${dto.status === "discarded" ? "descartado" : "incorporado"}.`)
+        if (dto.revision !== input.revisao) throw new OpexToolError("O mestre mudou este improviso. Leia de novo com get_campaign_play_context antes de incorporar.")
         const { records, blocks, difficulty, title } = dto.content
-        const known = records.flatMap((record) => {
-            const match = preview.matches.find((row) => row.recordId === record.id)
-            const target = choices[record.id] ?? match?.suggested
-            return target && target !== "new" ? [match?.options.find((row) => row.entryId === target)?.title ?? record.title] : []
+        const known = await loadIdentities(master.campaignId)
+        const matches = matchesOf(records, known)
+        // Cada registro sai daqui decidido: a confirmação vale pelas entradas que o mestre leu, mesmo que o diário mude até o clique.
+        const decided = records.map((record, at) => {
+            const { suggested, options } = matches[at]!
+            const wanted = choices[record.id] ?? suggested
+            if (!wanted && options.length > 1) throw new OpexToolError(`Já existem registros parecidos com “${record.title}”: ${options.map((row) => `“${row.title}” (${row.entryId})`).join(", ")}. Pergunte ao mestre qual usar e informe em \`registros\`, ou \`nova\` para criar.`)
+            if (!wanted || wanted === "new") return { record, entry: null }
+            const entry = known.find((row) => row.entry?.id === wanted)
+            if (!entry?.entry || !fitsRecord(record, entry)) throw new OpexToolError(`O registro escolhido para “${record.title}” não existe mais ou é de outro tipo.`)
+            return { record, entry: { id: entry.entry.id, title: entry.title } }
         })
-        const fresh = records.length - known.length
+        const used = decided.flatMap(({ entry }) => entry ?? [])
+        const world = destination?.type === "world"
+        const lost = world && lostInWorld(records, (id) => decided.some((row) => row.record.id === id && row.entry))
+        if (lost) throw new OpexToolError(lost)
+        const fresh = records.length - used.length
+        const trechos = plural(blocks.length, "trecho", "trechos")
         const parts = [
             fresh ? `cria ${plural(fresh, "registro no diário, só para o mestre", "registros no diário, só para o mestre")}` : "",
-            known.length ? `usa ${known.map((name) => `“${name}”`).join(", ")}, que já ${known.length === 1 ? "existe" : "existem"}` : "",
-            blocks.length ? `leva ${plural(blocks.length, "trecho", "trechos")} para o roteiro` : "",
+            used.length ? `usa ${used.map((entry) => `“${entry.title}”`).join(", ")}, que já ${used.length === 1 ? "existe" : "existem"}` : "",
+            blocks.length ? (world ? `deixa de fora ${trechos} de roteiro` : `leva ${trechos} para o roteiro`) : "",
             difficulty ? `deixa “${difficulty.title}” em ${difficulty.after}` : "",
         ].filter(Boolean)
-        return `Incorporar “${title}” ${where}: ${parts.join("; ")}. Nada é revelado aos jogadores; fichas e retratos continuam no Elenco.`
+        return {
+            summary: `Incorporar “${title}” ${where}: ${parts.join("; ")}. Nada é revelado aos jogadores; fichas e retratos continuam no Elenco.`,
+            input: { ...input, destino: destinoOf(destination), registros: decided.map(({ record, entry }) => ({ chave: record.key, entrada: entry?.id ?? "nova" })) },
+        }
     },
     async execute(input, context) {
         const master = await masterOf(context, true)

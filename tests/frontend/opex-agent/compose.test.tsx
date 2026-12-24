@@ -13,19 +13,20 @@ const m = vi.hoisted(() => ({
     http: { get: vi.fn(), post: vi.fn() },
     campaignId: "00000000000000000000000a" as string | null,
     live: null as object | null,
+    loading: false,
 }))
 vi.mock("@/features/opex-agent/components/OpexScopeProvider", () => ({ OPEX_SETTINGS_PAGE_HREF: "/", useOpexScope: () => ({ http: m.http, apiBase: "/opex", queryPrefix: "opex-agent", campaignId: m.campaignId, role: "user" }) }))
-vi.mock("@/features/opex-agent/hooks/useOpexSettings", () => ({ useOpexView: () => ({ data: { availability: { available: true, reason: null }, files: DEFAULT_OPEX_AGENT_SETTINGS.files } }) }))
+vi.mock("@/features/opex-agent/hooks/useOpexSettings", () => ({ useOpexView: () => ({ data: m.loading ? undefined : { availability: { available: true, reason: null }, files: DEFAULT_OPEX_AGENT_SETTINGS.files } }) }))
 vi.mock("@/features/opex-agent/hooks/useOpexStream", () => ({ useOpexStream: () => ({ live: m.live, settled: null, status: m.live ? "running" : "idle", connected: true }) }))
 vi.mock("@/features/opex-agent/hooks/useOpexUploads", () => ({ useOpexUploads: () => ({ items: [], ready: [], enqueue: vi.fn(), retry: vi.fn(), remove: vi.fn(), clearSent: vi.fn() }) }))
-vi.mock("@/features/opex-agent/components/chat/OpexMessageList", async (original) => ({ ...(await original<object>()), OpexMessageList: () => null }))
 vi.mock("sonner", () => ({ toast: { error: vi.fn(), success: vi.fn() } }))
 
 const C = "00000000000000000000000a"
 const session = { id: "s1", title: "Mesa", status: "idle", messageCount: 0, lastMessageAt: "2026-01-01T00:00:00.000Z" }
 const scene: OpexFocusItem = { kind: "scene", id: "00000000-0000-4000-8000-000000000001", label: "Praça" }
 const open: OpexFocusItem = { kind: "session", id: "00000000-0000-4000-8000-000000000002", label: "Chegada" }
-const request: OpexComposeRequest = { text: "Improvise um rumor.", focus: [scene] }
+const OTHER = "00000000000000000000000b"
+const request: OpexComposeRequest = { text: "Improvise um rumor.", campaignId: C, focus: [scene] }
 const ok = (data: unknown) => ({ data: { success: true, data } })
 const field = () => screen.getByRole("textbox") as HTMLTextAreaElement
 const type = (value: string) => fireEvent.change(field(), { target: { value } })
@@ -40,6 +41,7 @@ function Screen({ children }: { children: React.ReactNode }) {
 beforeEach(() => {
     m.campaignId = C
     m.live = null
+    m.loading = false
     m.http.get.mockReset().mockResolvedValue(ok({ session, messages: [] }))
     m.http.post.mockReset().mockResolvedValue(ok({ session, message: null }))
 })
@@ -87,10 +89,67 @@ describe("pedido vindo da tela numa conversa aberta", () => {
         expect(m.http.post).not.toHaveBeenCalled()
     })
 
-    it("fora da campanha, nenhum foco sai", async () => {
-        m.campaignId = null
-        renderWithQueryClient(<OpexChat sessionId="s1" request={request} />)
-        await waitFor(() => expect(m.http.post).toHaveBeenCalled())
-        expect(m.http.post.mock.calls[0]![1]).toMatchObject({ campaignId: null, focus: [] })
+    it("a pessoa troca de campanha enquanto o chat carrega: nada sai, e o pedido espera ela voltar", async () => {
+        m.loading = true
+        const { rerender } = renderWithQueryClient(<OpexChat sessionId="s1" request={request} />)
+        await waitFor(() => expect(m.http.get).toHaveBeenCalled())
+        for (const elsewhere of [OTHER, null]) {
+            m.loading = false
+            m.campaignId = elsewhere
+            rerender(<OpexChat sessionId="s1" request={request} />)
+            await waitFor(() => expect(field().value).toBe(request.text))
+            expect(screen.getByText(/Este texto é de outra campanha/)).toBeTruthy()
+            fireEvent.keyDown(field(), { key: "Enter" })
+            expect(m.http.post).not.toHaveBeenCalled()
+        }
+        m.campaignId = C
+        rerender(<OpexChat sessionId="s1" request={request} />)
+        fireEvent.click(screen.getByRole("button", { name: "Enviar mensagem" }))
+        await waitFor(() => expect(m.http.post).toHaveBeenCalledTimes(1))
+        const body = m.http.post.mock.calls[0]![1]
+        expect(body).toMatchObject({ text: request.text, campaignId: C })
+        expect(ids(body.focus)).toEqual([{ kind: "scene", id: scene.id }])
+    })
+
+    it("envio recusado e troca de campanha: o texto volta ao campo, mas só sai na campanha dele", async () => {
+        m.http.post.mockRejectedValueOnce(new Error("ocupado"))
+        const { rerender } = renderWithQueryClient(<OpexChat sessionId="s1" request={request} />)
+        await waitFor(() => expect(field().value).toBe(request.text))
+        m.campaignId = OTHER
+        rerender(<OpexChat sessionId="s1" request={request} />)
+        fireEvent.keyDown(field(), { key: "Enter" })
+        expect(m.http.post).toHaveBeenCalledTimes(1)
+        // Apagar o texto solta o campo.
+        type("")
+        type("Olá")
+        fireEvent.keyDown(field(), { key: "Enter" })
+        await waitFor(() => expect(m.http.post).toHaveBeenCalledTimes(2))
+        expect(m.http.post.mock.calls[1]![1]).toMatchObject({ text: "Olá", campaignId: OTHER, focus: [] })
+    })
+
+    it("a origem do texto vai junto quando a conversa nova vira uma aba", async () => {
+        const created = vi.fn()
+        m.http.post.mockRejectedValueOnce(new Error("sem rede"))
+        const view = renderWithQueryClient(<OpexDraftChat onCreated={created} request={request} />)
+        await waitFor(() => expect(field().value).toBe(request.text))
+        fireEvent.change(view.container.querySelector("input[type=file]")!, { target: { files: [new File(["x"], "a.txt")] } })
+        await waitFor(() => expect(created).toHaveBeenCalled())
+        const [, draft] = created.mock.calls[0]!
+        view.unmount()
+        m.campaignId = OTHER
+        renderWithQueryClient(<OpexChat sessionId="s1" initialDraft={draft} />)
+        expect(await screen.findByText(/Este texto é de outra campanha/)).toBeTruthy()
+        expect(field().value).toBe(request.text)
+    })
+
+    it("“Tentar de novo” não reenvia em outra campanha a pergunta feita nesta", async () => {
+        const base = { kind: "message", job: null, files: [], parts: [], error: null, usage: null, durationMs: null, model: null, campaignId: C, createdAt: "2026-01-01T00:00:00.000Z" }
+        const messages = [{ ...base, id: "q", role: "user", text: "Quem é a bruxa?", status: "complete" }, { ...base, id: "a", role: "assistant", text: "", status: "error", error: "caiu" }]
+        m.http.get.mockResolvedValue(ok({ session, messages }))
+        const { rerender } = renderWithQueryClient(<OpexChat sessionId="s1" />)
+        expect(await screen.findByRole("button", { name: /Tentar/ })).toBeTruthy()
+        m.campaignId = OTHER
+        rerender(<OpexChat sessionId="s1" />)
+        expect(screen.queryByRole("button", { name: /Tentar/ })).toBeNull()
     })
 })

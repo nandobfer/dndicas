@@ -105,6 +105,8 @@ export interface IOpexFile {
     sessionId: Types.ObjectId
     /** Mensagem que usou o arquivo; `null` enquanto pendente. */
     messageId: Types.ObjectId | null
+    /** Campanha aberta quando o arquivo foi anexado (DND-144); `null` = fora de campanha, ausente = anexo antigo, sem origem registrada. */
+    campaignId?: string | null
     pending: boolean
     /** Envio confirmado no storage (objeto promovido para `key`). */
     ready: boolean
@@ -208,6 +210,7 @@ const OpexFileSchema = new Schema<IOpexFile>(
     {
         sessionId: { type: Schema.Types.ObjectId, required: true, index: true },
         messageId: { type: Schema.Types.ObjectId, default: null },
+        campaignId: { type: String },
         pending: { type: Boolean, default: true },
         ready: { type: Boolean, default: false },
         name: { type: String, required: true },

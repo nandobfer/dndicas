@@ -67,7 +67,8 @@ export async function refreshSessionTitle(sessionId: string, settings: OpexAgent
     if (!parsed) {
         if (error || text) log.info({ sessionId, err: error ?? "resposta inválida" }, "[opex] título/resumo não gerado")
         if (session.title !== OPEX_DEFAULT_TITLE || session.titleSource === "manual") return
-        await OpexSession.updateOne({ _id: session._id }, { $set: { title: fallbackTitle(turn.userText) } })
+        // O começo da mensagem carrega a mesma origem do título gerado (DND-144).
+        await OpexSession.updateOne({ _id: session._id }, { $set: { title: fallbackTitle(turn.userText), summaryCampaigns: campaignId ? [campaignId] : [], journalRefs: turn.journalRefs ?? null } })
         await publishSessionUpdated(sessionId)
         return
     }

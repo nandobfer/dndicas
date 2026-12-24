@@ -27,14 +27,14 @@ export function destinationFrom({ type, sessionId, sceneId, title }: PlaceChoice
     return sceneId && session.scenes.some((row) => row.id === sceneId) ? { type, sessionId: session.id, sceneId } : undefined
 }
 
-/** `pending`: há registro parecido e o mestre ainda não disse qual usar. */
+/** A decisão de cada registro, inclusive criar: o servidor não escolhe nada que a tela não mostrou. `pending`: há parecido e falta o mestre dizer qual usar. */
 export function choicesFrom(matches: readonly ImprovisationMatch[], picked: Readonly<Record<string, string>>): { choices: Record<string, string>; pending: string[] } {
     const choices: Record<string, string> = {}
     const pending: string[] = []
     for (const { recordId, suggested, options } of matches) {
-        const choice = picked[recordId] ?? suggested
+        const choice = picked[recordId] ?? suggested ?? (options.length ? null : "new")
         if (choice) choices[recordId] = choice
-        else if (options.length) pending.push(recordId)
+        else pending.push(recordId)
     }
     return { choices, pending }
 }

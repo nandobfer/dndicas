@@ -30,17 +30,35 @@ export function summaryFromOtherCampaign(session: { summaryCampaigns?: string[];
     return [...(session.summaryCampaigns ?? []), ...(session.journalRefs?.campaigns ?? [])].some((id) => id !== campaignId)
 }
 
+type StoredOrigin = CampaignOrigin & { role: "user" | "assistant" }
+
+/** Resposta que diz de onde veio uma pergunta antiga, de quando só a resposta guardava a campanha. */
+const answerTo = <M extends StoredOrigin>(stored: readonly M[], index: number): M | null => {
+    const item = stored[index]!
+    const next = stored[index + 1]
+    return item.role === "user" && item.campaignId === undefined && next?.role === "assistant" ? next : null
+}
+
+/** A mensagem (ou, na pergunta antiga, a resposta dela) nasceu de outra campanha? */
+export function messageFromOtherCampaign(stored: readonly StoredOrigin[], index: number, campaignId: string | null): boolean {
+    const answer = answerTo(stored, index)
+    return fromOtherCampaign(stored[index]!, campaignId) || Boolean(answer && fromOtherCampaign(answer, campaignId))
+}
+
+/** Dá para dizer de qual campanha (ou de nenhuma) a mensagem veio? */
+export function messageOriginKnown(stored: readonly StoredOrigin[], index: number): boolean {
+    return [stored[index]!, answerTo(stored, index)].some((item) => Boolean(item) && (item!.campaignId !== undefined || Boolean(item!.journalRefs)))
+}
+
 /**
  * Isola as campanhas no que vai ao modelo (DND-144): mensagem de outra campanha vira um aviso neutro, sem texto, arquivos,
  * resultados de ferramenta nem fontes a herdar. Na tela a conversa continua inteira. Perguntas antigas não guardavam a
  * campanha: valem pela resposta que receberam.
  */
-export function omitOtherCampaigns<M extends CampaignOrigin & { role: "user" | "assistant"; modelMessages: string }>(stored: readonly M[], campaignId: string | null): M[] {
-    return stored.map((item, index) => {
-        const next = stored[index + 1]
-        const foreign = fromOtherCampaign(item, campaignId) || (item.role === "user" && item.campaignId === undefined && next?.role === "assistant" && fromOtherCampaign(next, campaignId))
-        return foreign ? { ...item, modelMessages: JSON.stringify([{ role: item.role, content: OTHER_CAMPAIGN_TEXT }]), journalRefs: null } : item
-    })
+export function omitOtherCampaigns<M extends StoredOrigin & { modelMessages: string }>(stored: readonly M[], campaignId: string | null): M[] {
+    return stored.map((item, index) =>
+        messageFromOtherCampaign(stored, index, campaignId) ? { ...item, modelMessages: JSON.stringify([{ role: item.role, content: OTHER_CAMPAIGN_TEXT }]), journalRefs: null } : item,
+    )
 }
 
 export interface SelectedHistory {

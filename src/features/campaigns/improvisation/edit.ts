@@ -33,4 +33,19 @@ export const emptyStock = (id: string): StockRow => ({ id, name: "", itemId: nul
 
 const kept = new Map<string, ImprovisationDraft>()
 export const keptDraft = (id: string) => kept.get(id) ?? null
-export const keepDraft = (id: string, draft: ImprovisationDraft | null) => void (draft ? kept.set(id, draft) : kept.delete(id))
+const listeners = new Set<() => void>()
+export function keepDraft(id: string, draft: ImprovisationDraft | null): void {
+    if (draft) kept.set(id, draft)
+    else if (!kept.delete(id)) return
+    for (const listener of listeners) listener()
+}
+export const subscribeDrafts = (listener: () => void) => {
+    listeners.add(listener)
+    return () => void listeners.delete(listener)
+}
+
+/** A edição enviada foi salva, com o editor aberto ou não: a cópia sai. Se o mestre continuou escrevendo durante o envio, ela fica e parte do que foi salvo. */
+export function settleDraft(id: string, sent: ImprovisationEdit, revision: number): void {
+    const draft = kept.get(id)
+    if (draft) keepDraft(id, draft.edit === sent ? null : { ...draft, revision })
+}

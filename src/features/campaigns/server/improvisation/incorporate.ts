@@ -2,7 +2,7 @@ import { randomUUID } from "node:crypto"
 import type { ClientSession } from "mongoose"
 import { DomainError } from "@/lib/api/route"
 import { PLAY_LIMITS } from "../../play/constants"
-import { creationOrder, inScene, isCited, movedEntries, noteFor, recordBody, withEntries } from "../../improvisation/rules"
+import { creationOrder, inScene, isCited, lostInWorld, movedEntries, notesFor, recordBody, withEntries } from "../../improvisation/rules"
 import { incorporateSchema, type ImprovisationContent, type ImprovisationDestination, type IncorporateInput } from "../../improvisation/schema"
 import type { ImprovisationResult } from "../../improvisation/types"
 import { JOURNAL_LIMITS } from "../../journal/constants"
@@ -27,7 +27,7 @@ import { storePrepBlocks } from "../session-prep/blocks"
 import { announce } from "../session-prep/commands"
 import { addSceneIn, openScript, placedBlock, rewritten, type Editing } from "../session-prep/edit"
 import { improvisationConflict, improvisationSettled, loadImprovisation } from "./drafts"
-import { matchesOf } from "./queries"
+import { fitsRecord, matchesOf } from "./queries"
 import { auditImprovisation, notifyImprovisations } from "./realtime"
 
 /**
@@ -51,8 +51,7 @@ async function placeRecords(viewer: JournalViewer, session: ClientSession, doc: 
         if (choice === "new") continue
         if (choice) {
             const entry = known.find((row) => row.entry?.id === choice)
-            const fits = entry && (entry.kind === record.kind || (record.kind === "npc" && entry.kind === "character"))
-            if (!fits) throw new DomainError(400, `O registro escolhido para “${record.title}” não existe mais ou é de outro tipo.`, "INVALID_REFERENCE")
+            if (!entry || !fitsRecord(record, entry)) throw new DomainError(400, `O registro escolhido para “${record.title}” não existe mais ou é de outro tipo.`, "INVALID_REFERENCE")
             targets.set(record.id, choice)
         } else if (suggested) targets.set(record.id, suggested)
         else if (options.length > 1) throw chooseFirst(record.title)
@@ -103,7 +102,8 @@ async function placeBlocks(editing: Editing, content: ImprovisationContent, entr
     for (const { recordId, entryId, created } of entries) {
         const record = content.records.find((row) => row.id === recordId)!
         if (!created && !recordBody(record)) continue
-        if (!created || !isCited(recordId, content)) await add(randomUUID(), noteFor(record, entryId, created))
+        if (created && isCited(recordId, content)) continue
+        for (const note of notesFor(record, entryId, created)) await add(randomUUID(), note)
     }
     await storePrepBlocks(editing.viewer.campaignId, editing.blocks, blocks, editing.session)
 }
@@ -142,6 +142,8 @@ export async function incorporateImprovisation(master: Master, id: string, revis
         const clean = open ? (await compareScript(open, viewer, session)).same : false
 
         const entries = await placeRecords(viewer, session, doc, input.choices)
+        const lost = destination.type === "world" && lostInWorld(content.records, (id) => entries.some((row) => row.recordId === id && !row.created))
+        if (lost) throw new DomainError(400, lost, "IMPROVISATION_LOSES_TEXT")
         let sceneId: string | null = null
         if (writes) {
             const { sessionId } = destination

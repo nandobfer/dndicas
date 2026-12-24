@@ -12,7 +12,7 @@ import { cn } from "@/lib/utils"
 import { IMPROVISATION_KINDS, IMPROVISATION_LABELS, IMPROVISATION_LIMITS, IMPROVISATION_REQUESTS, type ImprovisationKind } from "../../improvisation/constants"
 
 /** Pede um improviso para a cena aberta no Agente Opex que já existe. O pedido usa IA; abrir o menu, não. */
-export function ImproviseMenu({ focus, encounter }: { focus: readonly OpexFocusItem[]; encounter: boolean }) {
+export function ImproviseMenu({ campaignId, focus, encounter }: { campaignId: string; focus: readonly OpexFocusItem[]; encounter: boolean }) {
     const id = useId()
     const [open, setOpen] = useState(false)
     const [kind, setKind] = useState<ImprovisationKind>("npc")
@@ -25,7 +25,7 @@ export function ImproviseMenu({ focus, encounter }: { focus: readonly OpexFocusI
     const kinds = IMPROVISATION_KINDS.filter((value) => encounter || value !== "difficulty")
     const send = () => {
         const text = [IMPROVISATION_REQUESTS[kind], guidance.trim()].filter(Boolean).join("\n\n")
-        if (!requestOpexCompose({ text, focus })) return void toast.error("O Agente Opex não está disponível agora. Seu texto continua aqui.")
+        if (!requestOpexCompose({ text, campaignId, focus })) return void toast.error("O Agente Opex não está disponível agora. Seu texto continua aqui.")
         setOpen(false)
         setGuidance("")
     }

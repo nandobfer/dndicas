@@ -135,12 +135,13 @@ export async function readImprovisations(master: Master, filter: { session?: str
 }
 
 type Identity = Awaited<ReturnType<typeof loadIdentities>>[number]
+/** A entrada pode receber o registro: mesmo tipo, ou um personagem no lugar de um NPC. */
+export const fitsRecord = (record: Pick<ImprovisedRecord, "kind">, row: Identity) => row.kind === record.kind || (record.kind === "npc" && row.kind === "character")
 /** Entradas que podem ser a mesma pessoa, lugar ou coisa. Só um nome igual e único vale sem o mestre escolher. */
 export function matchesOf(records: readonly ImprovisedRecord[], known: readonly Identity[]): ImprovisationMatch[] {
     return records.map((record) => {
-        const people = record.kind === "npc"
         const likely = known
-            .flatMap((row) => (row.entry && (row.kind === record.kind || (people && row.kind === "character")) ? [{ row, entryId: row.entry.id, score: nameScore(record.title, row) }] : []))
+            .flatMap((row) => (row.entry && fitsRecord(record, row) ? [{ row, entryId: row.entry.id, score: nameScore(record.title, row) }] : []))
             .filter((item) => item.score > 0)
             .sort((a, b) => b.score - a.score)
         const same = likely.filter((item) => item.score === 1)

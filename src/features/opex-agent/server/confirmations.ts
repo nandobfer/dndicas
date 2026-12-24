@@ -56,7 +56,8 @@ export function toConfirmationDto(doc: Pick<ActionDoc, "_id" | "summary" | "stat
 export async function requestConfirmation(sessionId: string, messageId: string, tool: OpexTool, input: unknown, toolCallId: string, context?: OpexToolContext): Promise<OpexConfirmationDto> {
     await opexDb()
     const parsed = tool.input.parse(input)
-    const summary = (context && (await tool.describeAction?.(parsed, context))) ?? tool.summarize?.(parsed) ?? tool.label
+    const shown = context && (await tool.describeAction?.(parsed, context))
+    const summary = shown?.summary ?? tool.summarize?.(parsed) ?? tool.label
     const campaign = context?.scope.kind === "user" ? context.scope.campaign : undefined
     // O card cita a campanha: perdido o acesso a ela, a resposta sai redigida.
     if (campaign && toolNeedsCampaign(tool)) context?.journalRefs?.campaigns.add(campaign.id)
@@ -67,7 +68,7 @@ export async function requestConfirmation(sessionId: string, messageId: string, 
         toolName: tool.name,
         campaignId: campaign?.id ?? null,
         memberId: campaign?.memberId ?? null,
-        input: sealInput(tool, parsed),
+        input: sealInput(tool, shown ? shown.input : parsed),
         summary,
         status: "pending",
         expiresAt: new Date(Date.now() + OPEX_ACTION_TTL_MS),

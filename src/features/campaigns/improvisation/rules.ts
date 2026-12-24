@@ -21,12 +21,31 @@ export function recordBody({ text, stock, secret }: Pick<ImprovisedRecord, "text
     const table = stockTable(stock)
     return [text, table && `**Estoque**\n\n${table}`, secret && hidden(secret)].filter(Boolean).join("\n\n")
 }
+/** Linhas de estoque por nota: mesmo com os maiores nomes e preços, a tabela cabe numa. */
+const STOCK_ROWS = 10
 /**
- * Nota da cena que leva ao registro. De quem já tinha entrada, leva também o que foi escrito aqui: o texto dele no diário não muda.
+ * Notas da cena que levam ao registro. De quem já tinha entrada, levam também o que foi escrito aqui: o texto dele no diário não muda.
+ * O que não cabe numa nota continua na seguinte.
  */
-export function noteFor(record: ImprovisedRecord, entryId: string, created: boolean): PrepContent {
-    const link = `[${cell(record.title)}](${entryLink(record.kind, entryId)})`
-    return { kind: "notes", title: record.title.slice(0, PREP_LIMITS.title), text: [link, created ? "" : recordBody(record)].filter(Boolean).join("\n\n").slice(0, PREP_LIMITS.text) }
+export function notesFor(record: ImprovisedRecord, entryId: string, created: boolean): PrepContent[] {
+    const { text, stock, secret } = record
+    const tables = Array.from({ length: Math.ceil(stock.length / STOCK_ROWS) }, (_, i) => stockTable(stock.slice(i * STOCK_ROWS, (i + 1) * STOCK_ROWS)))
+    const body = created ? [] : [text, ...tables.map((table, i) => `**Estoque${i ? " (continuação)" : ""}**\n\n${table}`), secret && hidden(secret)].filter(Boolean)
+    const notes = [`[${cell(record.title)}](${entryLink(record.kind, entryId)})`]
+    for (const part of body) {
+        const joined = `${notes.at(-1)}\n\n${part}`
+        if (joined.length <= PREP_LIMITS.text) notes[notes.length - 1] = joined
+        else notes.push(part)
+    }
+    return notes.map((note, i) => ({ kind: "notes", title: `${record.title}${i ? " (continuação)" : ""}`.slice(0, PREP_LIMITS.title), text: note }))
+}
+
+/**
+ * O que foi escrito sobre quem já tem entrada só tem onde ficar numa cena. Fora dela, o motivo para não incorporar; nulo, nada se perde.
+ */
+export function lostInWorld(records: readonly ImprovisedRecord[], reused: (recordId: string) => boolean): string | null {
+    const lost = records.filter((record) => reused(record.id) && recordBody(record)).map((record) => `“${record.title}”`)
+    return lost.length ? `O que foi escrito aqui sobre ${lost.join(", ")} se perderia: a entrada que já existe não muda, e só no mundo não há onde guardar. Escolha uma cena ou crie um registro novo.` : null
 }
 
 /** O trecho com as referências nas entradas escolhidas. Os ids são únicos: trocá-los no conteúdo inteiro alcança também os links do texto. */

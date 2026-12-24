@@ -4,6 +4,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query"
 import { useAuth } from "@/core/hooks/useAuth"
 import { api, unwrapApi } from "@/lib/api"
 import type { ApiResponse } from "@/lib/types/api"
+import { settleDraft } from "../improvisation/edit"
 import type { ImprovisationEdit, IncorporateInput } from "../improvisation/schema"
 import type { ImprovisationDto, ImprovisationPreviewDto, ImprovisationsDto } from "../improvisation/types"
 
@@ -59,7 +60,11 @@ export function useImprovisationAction(campaignId: string, id: string) {
             }
             return unwrapApi((await send()).data)
         },
-        onSuccess: (data) => client.setQueryData([...key, id], data),
+        // Aqui, e não em quem pediu: vale mesmo que o chat tenha sido fechado antes da resposta.
+        onSuccess: (data, request) => {
+            client.setQueryData([...key, id], data)
+            if (request.type === "edit") settleDraft(id, request.input, data.revision)
+        },
         // Também no erro: um conflito precisa mostrar o que está salvo agora.
         // Sem esperar a releitura: quem pediu responde antes de o rascunho sair da lista da cena.
         onSettled: () => void client.invalidateQueries({ queryKey: key }),

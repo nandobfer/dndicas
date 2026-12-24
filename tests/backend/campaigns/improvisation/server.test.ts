@@ -200,6 +200,27 @@ describe("incorporar", () => {
         expect((await incorporate(nowhere._id, {}, 1, 400)).code).toBe("IMPROVISATION_DESTINATION")
     })
 
+    it("só no mundo, recusa perder o que foi escrito sobre quem já existe; numa cena, tudo fica na nota", async () => {
+        const known = await addEntry({ title: "Empório da Coruja", kind: "location", body: "Fechado." })
+        const place = record({ secret: "O porão leva à cripta.", stock: [{ id: randomUUID(), name: "Corda", itemId: null, price: "1 PO", quantity: 3 }] })
+        const draft = await make(content({ records: [place] }), null)
+        const before = await written()
+        const refused = await incorporate(draft._id, { destination: { type: "world" }, choices: { [place.id]: known.id } }, 1, 400)
+        expect(refused.code).toBe("IMPROVISATION_LOSES_TEXT")
+        expect(await written()).toEqual(before)
+        expect(await get(draft._id)).toMatchObject({ status: "draft", revision: 1 })
+        await incorporate(draft._id, { destination: { type: "scene", ...HERE }, choices: { [place.id]: known.id } })
+        const note = await sessionBlocks().findOne({ sceneId: HERE.sceneId, "content.kind": "notes" })
+        for (const text of ["Uma loja torta.", "| Corda | 1 PO | 3 |", "O porão leva à cripta."]) expect((note!.content as { text: string }).text).toContain(text)
+
+        // Como registro novo, o mundo guarda tudo no próprio diário.
+        const fresh = record({ secret: "O sótão." })
+        const { result } = await incorporate((await make(content({ records: [fresh] }), null))._id, { destination: { type: "world" }, choices: { [fresh.id]: "new" } })
+        const saved = await entry(result!.entries[0]!.entryId)
+        expect(saved!.draft.body).toContain("Uma loja torta.")
+        expect(saved!.draft.body).toContain("O sótão.")
+    })
+
     it("adaptar troca o trecho lido; se ele mudou depois, recusa", async () => {
         const old = { ...emptyBlock("aloud"), text: "Runas brilham." } as PrepContent
         const adapt = () => make(content({ blocks: [block({ ...old, text: "As runas apagam." } as PrepContent, { id: P("runas"), revision: 1, before: old })] }))

@@ -5,7 +5,7 @@ import { renderWithQueryClient } from "../../test-utils"
 import ImprovisationCard from "@/features/campaigns/components/improvisation/ImprovisationCard"
 import { SceneImprovisations } from "@/features/campaigns/components/shield/SceneImprovisations"
 import { ShieldProvider, type Shield } from "@/features/campaigns/components/shield/shield-context"
-import { keepDraft } from "@/features/campaigns/improvisation/edit"
+import { keepDraft, keptDraft } from "@/features/campaigns/improvisation/edit"
 import type { ImprovisationDto, ImprovisationPreviewDto } from "@/features/campaigns/improvisation/types"
 import type { PlayScriptDto } from "@/features/campaigns/play/dto"
 import type { Campaign } from "@/features/campaigns/types"
@@ -136,6 +136,80 @@ describe("cartão do improviso", () => {
         renderWithQueryClient(<ImprovisationCard campaignId={C} id={ID} />)
         expect(await screen.findByDisplayValue("Loja falida")).toBeTruthy()
     })
+    const held = () => {
+        let answer: (value: unknown) => void = () => undefined
+        let fail: (error: unknown) => void = () => undefined
+        http.patch.mockImplementationOnce(() => new Promise((resolve, reject) => ([answer, fail] = [resolve, reject])))
+        return { save: () => answer(ok((dto = shop({ revision: 3 })))), refuse: () => fail(refused(502, "Fora do ar.", "UNAVAILABLE")) }
+    }
+    const title = () => screen.getByLabelText("Título do improviso")
+    const typed = (value: string) => fireEvent.change(title(), { target: { value } })
+    it.each([
+        ["depois de fechar", false],
+        ["com o editor já reaberto", true],
+    ])("salvo %s o chat, a cópia antiga não volta como conflito", async (_when, reopen) => {
+        const sending = held()
+        const { unmount } = await card()
+        click("Editar")
+        typed("Loja falida")
+        click("Salvar")
+        await waitFor(() => expect(http.patch).toHaveBeenCalled())
+        unmount()
+        if (reopen) {
+            renderWithQueryClient(<ImprovisationCard campaignId={C} id={ID} />)
+            expect(await screen.findByDisplayValue("Loja falida")).toBeTruthy()
+        }
+        await act(async () => sending.save())
+        await waitFor(() => expect(keptDraft(ID)).toBeNull())
+        if (!reopen) renderWithQueryClient(<ImprovisationCard campaignId={C} id={ID} />)
+        expect(await screen.findByRole("button", { name: "Editar" })).toBeTruthy()
+        expect(screen.queryByRole("form", { name: "Editar o improviso" })).toBeNull()
+    })
+    it("o que foi escrito durante o envio continua aberto, sem conflito com a própria gravação", async () => {
+        const sending = held()
+        await card()
+        click("Editar")
+        typed("Loja falida")
+        click("Salvar")
+        await waitFor(() => expect(http.patch).toHaveBeenCalled())
+        typed("Loja falida e vazia")
+        await act(async () => sending.save())
+        await waitFor(() => expect(screen.getByRole("button", { name: "Salvar" })).toHaveProperty("disabled", false))
+        expect(title()).toHaveProperty("value", "Loja falida e vazia")
+        expect(screen.queryByRole("alert")).toBeNull()
+        click("Salvar")
+        await waitFor(() => expect(http.patch).toHaveBeenCalledTimes(2))
+        expect(http.patch.mock.calls[1]![2].headers["If-Match"]).toBe("3")
+    })
+    it("recusado depois de fechar o chat, o texto continua guardado", async () => {
+        const sending = held()
+        const { unmount } = await card()
+        click("Editar")
+        typed("Loja falida")
+        click("Salvar")
+        await waitFor(() => expect(http.patch).toHaveBeenCalled())
+        unmount()
+        await act(async () => sending.refuse())
+        renderWithQueryClient(<ImprovisationCard campaignId={C} id={ID} />)
+        expect(await screen.findByDisplayValue("Loja falida")).toBeTruthy()
+    })
+    it("só no mundo, não deixa perder o que foi escrito sobre quem já existe", async () => {
+        preview.matches = [{ recordId: KEEPER, suggested: oid(21), options: [{ entryId: oid(21), title: "Bildrath", kind: "npc" }] }, { recordId: SHOP, suggested: null, options: [] }]
+        await card()
+        click("Incorporar")
+        const form = within(await screen.findByRole("form", { name: "Incorporar o improviso" }))
+        const button = () => form.getByRole("button", { name: "Incorporar" })
+        expect(button()).toHaveProperty("disabled", false)
+        fireEvent.click(form.getByText("Só no mundo"))
+        expect(form.getByRole("alert").textContent).toContain("“Bildrath” se perderia")
+        expect(button()).toHaveProperty("disabled", true)
+        fireEvent.click(form.getByRole("combobox", { name: "Registro de Bildrath" }))
+        fireEvent.click(await screen.findByRole("option", { name: /Criar um registro novo/ }))
+        await waitFor(() => expect(form.queryByRole("alert")).toBeNull())
+        fireEvent.click(button())
+        await waitFor(() => expect(http.post).toHaveBeenCalled())
+        expect(http.post.mock.calls[0]![1]).toEqual({ destination: { type: "world" }, choices: { [KEEPER]: "new", [SHOP]: "new" } })
+    })
     it("num conflito mantém o texto e só salva por cima quando o mestre pede", async () => {
         http.patch.mockImplementationOnce(async () => {
             dto = shop({ revision: 5 })
@@ -222,7 +296,7 @@ describe("improvisar na cena do Escudo", () => {
         fireEvent.change(screen.getByLabelText("Orientação (opcional)"), { target: { value: "sobre o burgomestre" } })
         click("Pedir ao Agente Opex")
         stop()
-        expect(asked).toEqual([{ text: "Improvise um rumor que o grupo pode ouvir agora.\n\nsobre o burgomestre", focus: [{ kind: "session", id: SESSION, label: "Chegada" }, { kind: "scene", id: SCENE, label: "Praça" }] }])
+        expect(asked).toEqual([{ text: "Improvise um rumor que o grupo pode ouvir agora.\n\nsobre o burgomestre", campaignId: C, focus: [{ kind: "session", id: SESSION, label: "Chegada" }, { kind: "scene", id: SCENE, label: "Praça" }] }])
         expect(screen.queryByRole("form", { name: "Improvisar nesta cena" })).toBeNull()
     })
     it("sem o Agente Opex, avisa e mantém o que foi escrito", () => {

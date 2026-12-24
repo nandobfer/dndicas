@@ -8,8 +8,18 @@ const COMPOSE_EVENT = "opex:compose"
 
 export interface OpexComposeRequest {
     text: string
+    /** Campanha de onde saiu o pedido: só vai ao agente com ela aberta. */
+    campaignId: string
     /** Vai com a mensagem mesmo que a pessoa tenha tirado a etiqueta do campo: foi daqui que ela pediu. */
     focus: readonly OpexFocusItem[]
+}
+
+/** De onde veio um texto que voltou ao campo: enviar de novo exige a mesma campanha. */
+export type OpexTextOrigin = Pick<OpexComposeRequest, "campaignId" | "focus">
+/** O que está escrito no campo, com a origem do que não foi digitado ali. */
+export interface OpexDraftText {
+    text: string
+    origins: readonly OpexTextOrigin[]
 }
 
 /** `true` = o chat abriu com o pedido. */

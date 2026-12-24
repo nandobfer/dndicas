@@ -184,6 +184,7 @@ export const reserveOpexFileSchema = z.object({
     name: z.string().trim().min(1, "Informe o nome do arquivo").max(300, "Nome muito longo"),
     size: z.number({ error: "Informe o tamanho do arquivo" }).int().min(1, "O arquivo está vazio"),
     mediaType: z.string().trim().max(200).optional(),
+    campaignId: campaignContext,
 })
 export type ReserveOpexFileInput = z.infer<typeof reserveOpexFileSchema>
 

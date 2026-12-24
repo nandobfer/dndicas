@@ -48,8 +48,11 @@ export interface OpexToolDef<I = unknown> {
     /** Frase do card de confirmação ("Excluir o apontamento de 2 h da GO-DEV-12"). */
     // Sintaxe de método: permite guardar ferramentas de entradas diferentes numa lista `OpexTool`.
     summarize?(input: I): string
-    /** Frase que depende do banco (ex.: o nome do improviso); vence `summarize`. */
-    describeAction?(input: I, context: OpexToolContext): Promise<string>
+    /**
+     * Frase que depende do banco (ex.: o nome do improviso); vence `summarize`. `input` é a entrada com as escolhas que a frase mostrou já
+     * decididas: é ela que fica guardada e executa, para a confirmação valer exatamente pelo que a pessoa leu.
+     */
+    describeAction?(input: I, context: OpexToolContext): Promise<{ summary: string; input: I }>
     /** Entrada sem segredos para exibir e guardar no histórico (padrão: a própria entrada). */
     redact?(input: I): unknown
     execute(input: I, context: OpexToolContext): Promise<unknown>

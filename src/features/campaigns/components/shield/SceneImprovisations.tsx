@@ -22,7 +22,7 @@ export function SceneImprovisations({ scene }: { scene: PlayScriptDto["scenes"][
     const items = query.data?.items ?? []
     return (
         <section aria-label="Improvisos" className="space-y-2">
-            {campaign.status === "active" && <ImproviseMenu focus={focus} encounter={hasEncounter(script.blocks, scene.id)} />}
+            {campaign.status === "active" && <ImproviseMenu campaignId={campaign.id} focus={focus} encounter={hasEncounter(script.blocks, scene.id)} />}
             {query.isLoading && <Skeleton role="status" aria-label="Carregando os improvisos" className="h-14 rounded-2xl bg-white/[0.07] motion-reduce:animate-none" />}
             {query.isError && !query.data && (
                 <p className="flex flex-wrap items-center gap-2 text-xs text-white/70">

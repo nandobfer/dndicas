@@ -13,6 +13,7 @@ import { Skeleton } from "@/core/ui/skeleton"
 import { apiErrorMessage } from "@/lib/api"
 import { JOURNAL_ENTRY_KIND_LABELS } from "../../journal/constants"
 import { choicesFrom, destinationFrom, PLAY_TEXT, startingPlace, type PlaceChoice } from "../../improvisation/incorporation"
+import { lostInWorld } from "../../improvisation/rules"
 import type { ImprovisationDto, ImprovisationPreviewDto } from "../../improvisation/types"
 import { useImprovisationAction, useImprovisationPreview } from "../../hooks/useImprovisations"
 import { PLAN_LIMITS } from "../../plan/constants"
@@ -57,6 +58,7 @@ function Choices({ dto, preview, onClose }: { dto: ImprovisationDto; preview: Im
     const session = preview.sessions.find((row) => row.id === place.sessionId)
     const destination = destinationFrom(place, preview, written)
     const { choices, pending } = choicesFrom(preview.matches, picked)
+    const lost = destination?.type === "world" ? lostInWorld(records, (id) => Boolean(choices[id]) && choices[id] !== "new") : null
     const similar = preview.matches.filter((match) => match.options.length > 0)
     const types = [
         ...(preview.sessions.some((row) => row.scenes.length) ? [{ value: "scene" as const, label: "Numa cena" }] : []),
@@ -70,7 +72,7 @@ function Choices({ dto, preview, onClose }: { dto: ImprovisationDto; preview: Im
             onSubmit={(event) => {
                 event.preventDefault()
                 event.stopPropagation()
-                if (destination === undefined || pending.length) return
+                if (destination === undefined || pending.length || lost) return
                 action.mutate({ type: "incorporate", revision: dto.revision, input: { ...(destination ? { destination } : {}), choices } }, {
                     onSuccess: ({ result }) => {
                         const play = result && PLAY_TEXT[result.play]
@@ -149,6 +151,11 @@ function Choices({ dto, preview, onClose }: { dto: ImprovisationDto; preview: Im
                     </div>
                 )
             })}
+            {lost && (
+                <p role="alert" className="rounded-lg border border-amber-400/25 bg-amber-500/10 p-2 text-xs text-amber-100">
+                    {lost}
+                </p>
+            )}
             <p className="text-xs text-white/60">
                 {records.length > 0 && "Os registros nascem só para o mestre. "}
                 {difficulty && `“${difficulty.title}” passa para ${difficulty.after}. `}
@@ -163,7 +170,7 @@ function Choices({ dto, preview, onClose }: { dto: ImprovisationDto; preview: Im
                 <Button type="button" size="sm" variant="ghost" className="pointer-coarse:min-h-11" disabled={action.isPending} onClick={onClose}>
                     Voltar
                 </Button>
-                <Button type="submit" size="sm" className="pointer-coarse:min-h-11" disabled={action.isPending || destination === undefined || pending.length > 0}>
+                <Button type="submit" size="sm" className="pointer-coarse:min-h-11" disabled={action.isPending || destination === undefined || pending.length > 0 || Boolean(lost)}>
                     {action.isPending ? <Loader2 className="animate-spin motion-reduce:animate-none" aria-hidden /> : <Check aria-hidden />} Incorporar
                 </Button>
             </div>

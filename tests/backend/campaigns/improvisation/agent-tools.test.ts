@@ -183,13 +183,13 @@ describe("preparar", () => {
 })
 
 describe("incorporar com confirmação", () => {
-    async function ask() {
+    async function ask(extra: object = {}) {
         const city = await addEntry({ title: "Vallaki", kind: "location" })
         await start()
         const { improvisacaoId } = await run("prepare_campaign_improvisation", shopInput(city.id))
         const scope = await scopeOf()
         const session = await OpexSession.create({ userId: U.gm, title: "Mesa", status: "idle", nextSeq: 0, messageCount: 0 })
-        const confirmation = await requestConfirmation(String(session._id), new Types.ObjectId().toHexString(), findOpexTool("incorporate_campaign_improvisation")!, { improvisacaoId, revisao: 1 }, "call", contextOf(scope))
+        const confirmation = await requestConfirmation(String(session._id), new Types.ObjectId().toHexString(), findOpexTool("incorporate_campaign_improvisation")!, { improvisacaoId, revisao: 1, ...extra }, "call", contextOf(scope))
         return { improvisacaoId, scope, confirmation, decide: (decision: "confirm" | "cancel", screen: string | null) => decideAction(confirmation.actionId, decision, U.gm, actorOf(U.gm), screen) }
     }
     const statusOf = async (id: string) => (await improvisations().findOne({ _id: id }))!.status
@@ -205,6 +205,35 @@ describe("incorporar com confirmação", () => {
         expect(JSON.stringify(audit.mock.calls)).not.toMatch(/Empório|Bram|moinho|bruxa/)
         await expect(decide("confirm", world.id)).rejects.toMatchObject({ code: "OPEX_ACTION_DECIDED" })
         expect(await JournalEntries.countDocuments({ campaignId: world.id })).toBe(4)
+    })
+
+    it("o diário mudou entre o cartão e o clique: valem os registros que o cartão mostrou", async () => {
+        const known = await addEntry({ title: "Bram", kind: "npc", body: "O velho Bram." })
+        const { improvisacaoId, confirmation, decide } = await ask()
+        expect(confirmation.summary).toContain("usa “Bram”, que já existe")
+        // O escolhido ganha outro nome, e aparece alguém com o nome de um registro que o cartão disse criar.
+        await JournalEntries.updateOne({ _id: known.id }, { $set: { "draft.title": "Ezmerelda" } })
+        const shop = await addEntry({ title: "Empório da Coruja", kind: "location" })
+        expect(await decide("confirm", world.id)).toMatchObject({ status: "confirmed", error: null })
+        const { entries } = (await improvisations().findOne({ _id: improvisacaoId }))!.result!
+        expect(entries.filter((row) => !row.created).map((row) => row.entryId)).toEqual([known.id])
+        expect(entries.map((row) => row.entryId)).not.toContain(shop.id)
+    })
+
+    it("o registro escolhido sumiu depois do cartão: recusa sem criar outro no lugar", async () => {
+        const known = await addEntry({ title: "Bram", kind: "npc" })
+        const { improvisacaoId, decide } = await ask()
+        await JournalEntries.deleteOne({ _id: known.id })
+        const before = await written()
+        expect(await decide("confirm", world.id)).toMatchObject({ status: "failed" })
+        expect(await written()).toEqual(before)
+        expect(await statusOf(improvisacaoId)).toBe("draft")
+    })
+
+    it("nem chega a pedir confirmação se o texto sobre quem já existe se perderia", async () => {
+        await addEntry({ title: "Bram", kind: "npc" })
+        await expect(ask({ destino: { tipo: "mundo" } })).rejects.toThrow("“Bram” se perderia")
+        expect(await OpexPendingAction.countDocuments({})).toBe(0)
     })
 
     it("trocar de campanha com a confirmação aberta não grava nada e deixa a ação valendo na dela", async () => {

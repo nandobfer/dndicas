@@ -104,6 +104,7 @@ export function useSendOpexMessage(sessionId: string) {
                 usage: null,
                 durationMs: null,
                 model: null,
+                campaignId,
                 createdAt: new Date().toISOString(),
             }
             if (previous) queryClient.setQueryData<OpexSessionDetailDto>(key, { session: { ...previous.session, status: "running", lastError: null }, messages: [...previous.messages, optimistic] })
