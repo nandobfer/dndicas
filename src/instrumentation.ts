@@ -103,6 +103,11 @@ export async function register() {
             .then(({ recoverArcs }) => recoverArcs())
             .catch((error: unknown) => logger.error({ reason: (error as Error)?.name }, "[boot] Falha ao retomar a leitura do tempo e dos relógios"))
 
+        // DND-143: leituras de coerência que o reinício interrompeu.
+        void import("@/features/campaigns/server/coherence/recovery")
+            .then(({ recoverCoherence }) => recoverCoherence())
+            .catch((error: unknown) => logger.error({ reason: (error as Error)?.name }, "[boot] Falha ao retomar a leitura de coerência"))
+
         // DND-134: rodadas de ajustes da preparação que o reinício interrompeu.
         void import("@/features/campaigns/server/reconcile/recovery")
             .then(({ recoverReconcile }) => recoverReconcile())

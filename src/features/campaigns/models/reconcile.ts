@@ -1,4 +1,5 @@
 import mongoose from "mongoose"
+import type { Place } from "../coherence/types"
 import type { EncounterPlan } from "../encounters/types"
 import type { PlanPath, PlanRequirement } from "../plan/schema"
 import type { PlanNode } from "../plan/types"
@@ -121,11 +122,32 @@ export type ReconcileShelfDoc = {
     at: number
 }
 
+/**
+ * Ajuste que o mestre pediu a partir da verificação ou da simulação (DND-143): entra ao lado das divergências, com a mesma conferência. Da
+ * simulação vem só o texto que ele confirmou, nunca a hipótese.
+ */
+export type ReconcileRequestDoc = {
+    _id: string
+    campaignId: string
+    from: "check" | "simulation"
+    /** Achado de onde veio. Nulo na simulação. */
+    finding: string | null
+    title: string
+    text: string
+    targets: string[]
+    /** Em que o pedido se apoia, fora o texto dos próprios itens, e como estava. */
+    basis: Place[]
+    stamp: string
+    by: string
+    at: number
+}
+
 const collection = <T extends { _id: string }>(name: string) => mongoose.connection.collection<T>(name)
 export const reconcileRuns = () => collection<ReconcileRunDoc>("campaign_reconcile_runs"),
     reconcileItems = () => collection<ReconcileItemDoc>("campaign_reconcile_items"),
     reconcileGuards = () => collection<ReconcileGuardDoc>("campaign_reconcile_guards"),
     reconcileApplications = () => collection<ReconcileApplicationDoc>("campaign_reconcile_applications"),
+    reconcileRequests = () => collection<ReconcileRequestDoc>("campaign_reconcile_requests"),
     reconcileShelf = () => collection<ReconcileShelfDoc>("campaign_reconcile_shelf")
 
 export async function reconcileIndexes() {
@@ -134,6 +156,7 @@ export async function reconcileIndexes() {
         reconcileItems().createIndex({ campaignId: 1 }),
         reconcileGuards().createIndex({ campaignId: 1 }),
         reconcileApplications().createIndex({ campaignId: 1, at: -1 }),
+        reconcileRequests().createIndex({ campaignId: 1, at: 1 }),
         reconcileShelf().createIndex({ campaignId: 1, at: -1 }),
     ])
 }

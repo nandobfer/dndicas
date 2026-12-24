@@ -11,6 +11,7 @@ import type { z } from "zod"
 import { nextOf, rowId, type View } from "./board"
 import { reconcileConflict } from "./queue"
 import { auditReconcile } from "./realtime"
+import { holdRequests } from "./requests"
 import { settle } from "./review"
 import { holdFacts, loadReconcileSource } from "./source"
 import { isDone, once, shelve, Writer, wrote } from "./write"
@@ -42,7 +43,9 @@ export async function applyItems(master: Master, operation: string, { items }: z
             const loaded = await loadReconcileSource(campaignId, session)
             const rows = items.map(({ id, stamp }) => ready(loaded.views.get(id), stamp))
             const marks = new Set(rows.flatMap(({ view }) => view.pending.map((cause) => cause.mark)))
-            await holdFacts(campaignId, [...marks].flatMap((mark) => loaded.affects.info.get(mark)!.sources), session)
+            const causes = [...marks].map((mark) => loaded.affects.info.get(mark)!)
+            await holdFacts(campaignId, causes.flatMap((cause) => cause.sources), session)
+            await holdRequests(campaignId, causes.flatMap((cause) => cause.request?.id ?? []), session)
             const writer = new Writer(viewer, session, operation, "reconcile")
             const { content } = loaded.board
             const changes: ReconcileChange[] = []

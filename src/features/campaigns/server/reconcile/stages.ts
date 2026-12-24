@@ -47,7 +47,8 @@ export async function proposeFor(job: ReconcileJob, state: ReconcileSource, plac
     const line = (info: CauseInfo) => ({ title: info.title, cause: info.cause, effect: info.effect, facts: info.facts.map((fact) => `${fact.night} | ${fact.title} | ${plain(fact.text, 500)}`) })
     const request: AdaptRequest = {
         place: [`${place.kind === "session" ? "Sessão" : "Capítulo"} “${place.title}”`, plain(place.summary, 600), chapter && `No capítulo “${chapter.title}”: ${plain(chapter.summary, 600)}`].filter(Boolean).join(". "),
-        causes: causes.map(({ code, info }) => ({ code, ...line(info) })),
+        causes: causes.flatMap(({ code, info }) => (info.request ? [] : [{ code, ...line(info) }])),
+        requests: causes.flatMap(({ code, info }) => (info.request ? [{ code, text: info.request.text }] : [])),
         fixed: near.filter((target) => target.hold).map((target) => ({ kind: subjectLabel(target.subject), title: target.title, why: HOLD_LABELS[target.hold!], text: textOf(target) })),
         around: near.filter((target) => !target.hold).map((target) => ({ kind: subjectLabel(target.subject), title: target.title, text: cut(textOf(target), 160) })),
         items: asked.map(({ code, view, fields, earlier }) => ({
@@ -62,7 +63,8 @@ export async function proposeFor(job: ReconcileJob, state: ReconcileSource, plac
         ...(another?.guidance ? { guidance: another.guidance } : {}),
     }
     const own = job.settings.structurer.instructions
-    const { items } = await asks(job)(another ? "reconcile-another" : "reconcile-adapt", adaptOutput, { instructions: another ? anotherInstructions(own) : adaptInstructions(own), prompt: adaptPrompt(request) })
+    const asking = request.requests.length > 0
+    const { items } = await asks(job)(another ? "reconcile-another" : "reconcile-adapt", adaptOutput, { instructions: another ? anotherInstructions(own, asking) : adaptInstructions(own, asking), prompt: adaptPrompt(request) })
     const rows = new Map<string, AdaptRow>()
     for (const row of items) if (!rows.has(row.item.trim().toUpperCase())) rows.set(row.item.trim().toUpperCase(), row)
 

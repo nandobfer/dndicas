@@ -73,6 +73,16 @@ export interface CauseInfo {
     /** O que a sessão registrou, para quem confere. */
     facts: { title: string; text: string; night: string }[]
     sources: FactSource[]
+    /** Pedido do mestre, e não algo que aconteceu (DND-143). */
+    request?: RequestInfo
+}
+export interface RequestInfo {
+    id: string
+    from: "check" | "simulation"
+    /** O ajuste que ele confirmou. */
+    text: string
+    /** O que o justificava mudou depois do pedido. */
+    aged: boolean
 }
 export interface Affects {
     /** Causas de cada item que se pode ajustar. */
