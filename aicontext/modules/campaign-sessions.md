@@ -24,6 +24,8 @@ dos [capítulos](campaign-chapters.md) (DND-129).
   as fichas, os retratos e os tokens saem do [elenco da sessão](campaign-cast.md) (DND-135), e o mapa e a imagem de cada cena, da
   [preparação do lugar](campaign-scene-prep.md) (DND-136). Dificuldade, posições e reforços são do
   [encontro](campaign-encounters.md) (DND-137).
+- O trecho "Recompensa ou documento" só diz o que se promete: moedas, itens e o tipo de cada linha. Entregar e revelar ficam em
+  [recompensas](campaign-rewards.md), e o que falta para jogar, na [conferência](campaign-ready.md) (DND-138).
 - Remover um trecho o marca (`removed`): ele pode ser restaurado, e a IA não o traz de volta.
 
 ## Regras puras (`session-prep/`)
