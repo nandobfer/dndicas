@@ -18,12 +18,12 @@ const Context = createContext<PreparationNavigation | null>(null)
 export const PreparationNavigationProvider = Context.Provider
 export const usePreparationNavigation = () => useContext(Context)
 
-/** Ir a um item ou à comparação fecha os ajustes, que ocupam o lugar da linha do tempo (DND-134). */
-export const movePreparation = (before: PreparationLocation, change: Partial<PreparationLocation>): PreparationLocation => ({ ...before, ...(change.item || change.divergence || change.compare ? { adjust: null } : {}), ...change })
+/** Ir a um item ou à comparação fecha os ajustes, que ocupam o lugar da linha do tempo (DND-134). Ir a uma área fecha a simulação, que fica por cima dela (DND-143). */
+export const movePreparation = (before: PreparationLocation, change: Partial<PreparationLocation>): PreparationLocation => ({ ...before, ...(change.item || change.divergence || change.compare ? { adjust: null } : {}), ...(change.area ? { simulate: null } : {}), ...change })
 
 /**
  * O estado é local e a URL o acompanha (a History API do navegador, que o Next integra): a tela responde na hora e a busca
- * não disputa com uma navegação pendente. Trocar de área, de registro, de item do plano ou da proposta, dos ajustes, de lugar num material de mapa no atlas ou de lugar na rede cria um passo no histórico; filtros, não.
+ * não disputa com uma navegação pendente. Trocar de área, de registro, de item do plano ou da proposta, dos ajustes, da simulação, de lugar num material de mapa no atlas ou de lugar na rede cria um passo no histórico; filtros, não.
  */
 export function useUrlPreparationNavigation(): PreparationNavigation {
     const params = useSearchParams()
@@ -45,7 +45,7 @@ export function useUrlPreparationNavigation(): PreparationNavigation {
             const query = preparationQuery(next)
             if (query === preparationQuery(before)) return
             const url = `${window.location.pathname}${query ? `?${query}` : ""}`
-            const step = (["area", "record", "item", "material", "version", "place", "proposal", "prep", "adjust", "script", "cast", "castScenes", "ready", "encounter", "atlas"] as const).some((field) => next[field] !== before[field]) || isNetworkStep(before.network, next.network)
+            const step = (["area", "record", "item", "material", "version", "place", "proposal", "prep", "adjust", "script", "cast", "castScenes", "ready", "encounter", "simulate", "atlas"] as const).some((field) => next[field] !== before[field]) || isNetworkStep(before.network, next.network)
             if (step && !replace) window.history.pushState(null, "", url)
             else window.history.replaceState(null, "", url)
             show(next)

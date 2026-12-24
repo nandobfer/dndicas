@@ -1,7 +1,7 @@
 "use client"
 
 import { useEffect, useRef, useState, type ReactNode } from "react"
-import { ArrowLeft, FileUser, Globe2, Library, Link2, Link2Off, MapPinned, PenLine, TriangleAlert, Waypoints, type LucideIcon } from "lucide-react"
+import { ArrowLeft, FileUser, FlaskConical, Globe2, Library, Link2, Link2Off, MapPinned, PenLine, TriangleAlert, Waypoints, type LucideIcon } from "lucide-react"
 import { Button } from "@/components/ui/opex/button"
 import { ConfirmDialog } from "@/components/ui/opex/confirm-dialog"
 import { EmptyState } from "@/components/feedback/EmptyState"
@@ -141,6 +141,11 @@ export function WorldRecordPanel({ campaignId, id, color, onBack }: { campaignId
                             <Button size="sm" variant="outline" onClick={() => navigation.go({ area: "rede", network: { ...navigation.location.network, focus: id, pair: null, to: null, at: null } })}>
                                 <Waypoints aria-hidden /> Ver na rede
                             </Button>
+                            {["npc", "character", "item"].includes(data.entry.kind) && (
+                                <Button size="sm" variant="outline" onClick={() => navigation.go({ simulate: id })}>
+                                    <FlaskConical aria-hidden /> E se…
+                                </Button>
+                            )}
                         </div>
                     )}
                     <Warnings campaignId={campaignId} record={data} />

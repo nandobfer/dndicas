@@ -23,6 +23,7 @@ import { RegisterPlayButton } from "../../closing/RegisterPlayButton"
 import { PreparationState } from "../PreparationState"
 import type { PreparationNavigation } from "../preparation-navigation"
 import { ArcsSummary } from "../arcs/ArcsSummary"
+import { CoherenceSummary } from "../coherence/CoherenceSummary"
 import { DivergenceSummary } from "../timeline/compare/DivergenceSummary"
 import { OverviewSkeleton } from "../world/WorldSkeletons"
 
@@ -61,6 +62,7 @@ export function PreparationOverview({ campaign, navigation, active }: { campaign
                             </Button>
                         </DivergenceSummary>
                         <ArcsSummary campaignId={campaign.id} enabled={active} navigation={navigation} />
+                        <CoherenceSummary campaignId={campaign.id} enabled={active} navigation={navigation} />
                         <div className="grid items-start gap-4 lg:grid-cols-2">
                             <div className="min-w-0 space-y-4">
                                 {!adventure && summary.data && (

@@ -2,7 +2,7 @@
 
 import { useRef } from "react"
 import { createPortal } from "react-dom"
-import { ArrowDown, ArrowUp, CircleCheck, CircleDashed, FolderInput, ClipboardList, GitBranch, GitMerge, MapPin, MapPinOff, PanelRight, Scissors, Sparkles, Trash2 } from "lucide-react"
+import { ArrowDown, ArrowUp, CircleCheck, CircleDashed, FolderInput, ClipboardList, FlaskConical, GitBranch, GitMerge, MapPin, MapPinOff, PanelRight, Scissors, Sparkles, Trash2 } from "lucide-react"
 import { DropdownMenuSeparator } from "@radix-ui/react-dropdown-menu"
 import { GlassDropdownMenu, GlassDropdownMenuContent, GlassDropdownMenuItem, GlassDropdownMenuTrigger } from "@/components/ui/glass-dropdown-menu"
 import { childKindsOf, PLAN_KIND_LABELS } from "../../../plan/constants"
@@ -64,6 +64,11 @@ export function PlanItemMenu({ state, onClose }: { state: MenuState; onClose: ()
                 {node.kind === "session" && navigation && (
                     <GlassDropdownMenuItem onSelect={() => later(() => navigation.go({ area: "sessoes", script: id }))}>
                         <ClipboardList aria-hidden /> Abrir roteiro
+                    </GlassDropdownMenuItem>
+                )}
+                {(node.kind === "scene" || node.kind === "session") && navigation && (
+                    <GlassDropdownMenuItem onSelect={() => later(() => navigation.go({ simulate: id }))}>
+                        <FlaskConical aria-hidden /> E se…
                     </GlassDropdownMenuItem>
                 )}
                 {preparation && (
