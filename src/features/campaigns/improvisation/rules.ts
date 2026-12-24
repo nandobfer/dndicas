@@ -1,0 +1,74 @@
+import { MENTION_HREF_PREFIX } from "@/features/opex-agent/mentions"
+import { entryLink } from "../journal/links"
+import { fitsPlace, PREP_LIMITS } from "../session-prep/constants"
+import type { PrepContent } from "../session-prep/schema"
+import { refsOf } from "../session-prep/types"
+import type { ImprovisationContent, ImprovisationEdit, ImprovisedRecord, StockRow } from "./schema"
+
+/** Contas dos improvisos (DND-144). Módulo puro: a tela e o servidor fazem a mesma leitura. */
+
+const cell = (text: string) => text.replace(/\s+/g, " ").replace(/[\\|[\]]/g, "\\$&").trim()
+const stockName = ({ name, itemId }: StockRow) => (itemId ? `[${cell(name)}](${MENTION_HREF_PREFIX}Item:${itemId})` : cell(name))
+
+/** O estoque como tabela do diário. Vender ou dar baixa é com o mestre: nada aqui muda sozinho. */
+export const stockTable = (stock: readonly StockRow[]): string =>
+    stock.length ? ["| Item | Preço | Quantidade |", "| --- | --- | --- |", ...stock.map((row) => `| ${stockName(row)} | ${cell(row.price) || "a combinar"} | ${row.quantity ?? "à vontade"} |`)].join("\n") : ""
+const hidden = (text: string) => ["> [!segredo]", ...text.split("\n").map((line) => (line.trim() ? `> ${line}` : ">"))].join("\n")
+
+/** Texto da entrada do diário: o que é dito, o estoque e, num bloco que nunca é compartilhado, o segredo. */
+export function recordBody({ text, stock, secret }: Pick<ImprovisedRecord, "text" | "stock" | "secret">): string {
+    const table = stockTable(stock)
+    return [text, table && `**Estoque**\n\n${table}`, secret && hidden(secret)].filter(Boolean).join("\n\n")
+}
+/**
+ * Nota da cena que leva ao registro. De quem já tinha entrada, leva também o que foi escrito aqui: o texto dele no diário não muda.
+ */
+export function noteFor(record: ImprovisedRecord, entryId: string, created: boolean): PrepContent {
+    const link = `[${cell(record.title)}](${entryLink(record.kind, entryId)})`
+    return { kind: "notes", title: record.title.slice(0, PREP_LIMITS.title), text: [link, created ? "" : recordBody(record)].filter(Boolean).join("\n\n").slice(0, PREP_LIMITS.text) }
+}
+
+/** O trecho com as referências nas entradas escolhidas. Os ids são únicos: trocá-los no conteúdo inteiro alcança também os links do texto. */
+export const withEntries = (content: PrepContent, swap: ReadonlyMap<string, string>): PrepContent =>
+    swap.size ? (JSON.parse([...swap].reduce((text, [from, to]) => text.replaceAll(from, to), JSON.stringify(content))) as PrepContent) : content
+/** O registro é citado por algum trecho do improviso. */
+export const isCited = (recordId: string, { blocks }: Pick<ImprovisationContent, "blocks">) => blocks.some((block) => refsOf(block.content).some((ref) => ref.type === "entry" && ref.id === recordId))
+
+/**
+ * Ordem de criação: cada registro depois dos que ele cita, porque a relação só aponta para uma entrada que existe. Num círculo, o
+ * primeiro sai na frente.
+ */
+export function creationOrder(records: readonly ImprovisedRecord[]): ImprovisedRecord[] {
+    const left = [...records]
+    const done: ImprovisedRecord[] = []
+    while (left.length) {
+        const waiting = new Set(left.map((record) => record.id))
+        const at = left.findIndex((record) => !record.relations.some((relation) => relation.entryId !== record.id && waiting.has(relation.entryId)))
+        done.push(...left.splice(Math.max(0, at), 1))
+    }
+    return done
+}
+
+/** Entradas do diário citadas fora do próprio improviso. */
+export function citedEntries({ records, blocks }: Pick<ImprovisationContent, "records" | "blocks">): string[] {
+    const own = new Set(records.map((record) => record.id))
+    const refs = blocks.flatMap((block) => refsOf(block.content).flatMap((ref) => (ref.type === "entry" ? [ref.id] : [])))
+    return [...new Set([...records.flatMap((record) => record.relations.map((relation) => relation.entryId)), ...refs])].filter((id) => !own.has(id))
+}
+/** Definições do catálogo citadas, na forma que `catalogNames` recebe. */
+export function citedCatalog({ records, blocks }: Pick<ImprovisationContent, "records" | "blocks">): { kind: "monster" | "item"; id: string }[] {
+    return [...records.flatMap((record) => record.stock.flatMap((row) => (row.itemId ? [{ kind: "item" as const, id: row.itemId }] : []))), ...blocks.flatMap((block) => refsOf(block.content).flatMap((ref) => (ref.type === "catalog" ? [{ kind: ref.kind, id: ref.id }] : [])))]
+}
+
+/** Onde o trecho fica: na cena quando o tipo cabe nela; senão, na sessão. */
+export const inScene = (content: Pick<PrepContent, "kind">) => fitsPlace(content.kind, true)
+
+/** Os textos do mestre sobre o que está guardado: só o que a tela deixa mudar, sem criar nem tirar nada que ela não conheça. */
+export function edited(content: ImprovisationContent, input: ImprovisationEdit): ImprovisationContent {
+    const records = new Map(input.records.map((row) => [row.id, row]))
+    const blocks = new Map(input.blocks.map((row) => [row.id, row]))
+    const kept = content.records.filter((row) => records.has(row.id))
+    const gone = new Set(content.records.filter((row) => !records.has(row.id)).map((row) => row.id))
+    const next = { ...content, title: input.title, records: kept.map((row) => ({ ...row, ...records.get(row.id)!, relations: row.relations.filter((relation) => !gone.has(relation.entryId)) })) }
+    return { ...next, blocks: content.blocks.flatMap((row) => (blocks.has(row.id) ? [{ ...row, content: blocks.get(row.id)!.content }] : [])) }
+}
