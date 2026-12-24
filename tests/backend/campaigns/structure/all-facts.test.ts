@@ -10,6 +10,7 @@ import { castParts, unify } from "@/features/campaigns/server/structure/survey"
 import { holdStructureWorker } from "@/features/campaigns/server/structure/wake"
 import { sweepStructures } from "@/features/campaigns/server/structure/worker"
 import { planCalls } from "@/features/campaigns/structure/calls"
+import { estimateCast } from "@/features/campaigns/server/structure/estimate"
 import { coverageOf, entitiesOf } from "@/features/campaigns/structure/coverage"
 import type { StructureDto, StructureEstimateDto } from "@/features/campaigns/structure/dto"
 import { isSheet } from "@/features/campaigns/structure/constants"
@@ -190,12 +191,12 @@ describe("leituras", () => {
         expect(sha256(readInstructions("Seja breve."), readPrompt(block))).toBe("e6a54757899cb51f8240426969df82c966cf5a168e72f9bad916ede142d9aac4")
     })
     it("bloco com o máximo de fatos recebe só um complemento, também quando a leitura já estava paga", async () => {
-        const book = await addMaterial(world.id, "Denso", bigBook(1, 100, 0))
+        const book = await addMaterial(world.id, "Denso", bigBook(1, 90, 0))
         const dto = await run({ materials: [book] })
         const [whole, more] = promptsOf("read")
         expect(promptsOf("read").length).toBe(2)
         expect(more).toContain("<ja_listados>")
-        expect(names(dto)).toHaveLength(33)
+        expect(names(dto)).toHaveLength(30)
 
         // Como era antes: só a primeira resposta guardada.
         const call = ai.generate.mock.calls.map(([call]) => call).find((call) => call.prompt === more)!
@@ -325,8 +326,32 @@ describe("união do elenco", () => {
 
     it("a previsão conta um pedido por par de grupos quando o elenco não cabe numa lista", () => {
         const budget = { facts: 120_000, share: 45_000, count: 250 }
-        const plan = (facts: number) => planCalls({ facts, chars: facts * 250 }, budget, { chapters: null, faithful: false }).stages.unify
-        expect([plan(100), plan(1118), plan(4000)]).toEqual([0, 1, 6])
+        const plan = (known: { about: string | null; chars: number }[], unread = 0) => {
+            const cast = estimateCast(known, unread, budget)
+            return { cast, unify: planCalls({ facts: known.length + unread, chars: known.length * 150 + unread * 290 }, budget, { chapters: null, faithful: false, cast }).stages.unify }
+        }
+        // Nada lido ainda: vale a proporção comum.
+        expect([plan([], 100), plan([], 1118), plan([], 4000)].map((row) => row.unify)).toEqual([0, 1, 6])
+        // Já lido: valem os nomes. 750 pessoas são seis grupos de 125, e quinze pares.
+        const people = Array.from({ length: 750 }, (_, i) => ({ about: `npc:pessoa ${i}`, chars: 150 }))
+        expect(plan(people)).toEqual({ cast: { listed: 750, sheets: 750 }, unify: 15 })
+        // O mesmo nome em todas as partes conta uma vez em cada, e só uma ficha; fato sem nome não conta; o que falta ler soma.
+        expect(plan(people.map((row, i) => ({ ...row, about: i % 2 ? "npc:ana" : null }))).cast).toEqual({ listed: 3, sheets: 1 })
+        expect(plan(people, 80).cast).toEqual({ listed: 760, sheets: 760 })
+    })
+})
+
+describe("continuação da leitura", () => {
+    it("duas citações do mesmo fato em lugares diferentes valem as duas; a mesma citação repetida, não", async () => {
+        const text = "A Rainha Ilde governa o vale. Muitos anos depois, Ilde ainda governa o vale."
+        const book = await addMaterial(world.id, "Livro", text)
+        const fact = (quote: string) => ({ kind: "npc", name: "Rainha Ilde", text: "Ilde governa o vale.", passage: "S1", quote })
+        const filler = Array.from({ length: 79 }, (_, i) => ({ kind: "other", name: "", text: `Detalhe ${i}.`, passage: "S1", quote: "A Rainha Ilde governa o vale" }))
+        ai.answers.read = (prompt) => ({ facts: prompt.includes("<ja_listados>") ? [fact("A Rainha Ilde governa o vale"), fact("Ilde ainda governa o vale")] : [fact("A Rainha Ilde governa o vale"), ...filler] })
+        await run({ materials: [book] })
+        expect(promptsOf("read")).toHaveLength(2)
+        const rows = promptsOf("foundation")[0]!.split("\n").filter((row) => row.includes("Ilde governa o vale."))
+        expect(rows).toHaveLength(2)
     })
 })
 

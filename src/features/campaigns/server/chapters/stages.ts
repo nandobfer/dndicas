@@ -232,7 +232,7 @@ export async function prepare(job: ChapterJob): Promise<Generated> {
             inSlices<SituationsOutput, Context["facts"][number]>(SITUATION_FIELDS, whole.facts, (rows, slice) => {
                 const done = [...earlier, ...slice.done]
                 const more = done.length > 0 || (slice.only.length > 0 && !slice.only.includes("situations"))
-                return writeStage(run, reading, existing, "situations", more ? situationsMoreOutput : situationsOutput, { instructions: situationRules, prompt: situationsPrompt(context, { ...whole, facts: rows }, { ...asked, done, only: slice.only }), divisible: slice.divisible }, (output) => output.cast.map(roleOf))
+                return writeStage(run, reading, existing, "situations", more ? situationsMoreOutput : situationsOutput, { instructions: situationRules, prompt: situationsPrompt(context, { ...whole, facts: rows }, { ...asked, done, only: slice.only, portion: slice.portion }), divisible: slice.divisible }, (output) => output.cast.map(roleOf))
             }),
         [
             { key: "situations", max: L.situations },

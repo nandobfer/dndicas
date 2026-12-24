@@ -14,7 +14,7 @@ import { excerptOf } from "../world/records"
 import { loadBlocks, loadSources } from "./blocks"
 import { CHARS_PER_TOKEN, costDto, paidRows, priceOf } from "./costs"
 import { settleBudget } from "./capacity"
-import { estimateReads } from "./estimate"
+import { estimateCast, estimateReads } from "./estimate"
 import { loadItems, settleItem, type StoredItem } from "./items"
 
 /** Leituras da estruturação (DND-128). Os DTOs são montados campo a campo; posse, hash e estado interno não saem do servidor. */
@@ -122,10 +122,10 @@ export async function estimateStructure(master: Master, input: StructureStartInp
     const [{ settings }, config] = await Promise.all([loadCampaignStructurer(), configOf(campaignId, input)])
     const own = settings.structurer.instructions
     const [{ blocks }, budget] = await Promise.all([loadSources(campaignId, config).then((sources) => loadBlocks(campaignId, config, sources)), settleBudget(undefined, settings)])
-    const { reads, size } = await estimateReads(campaignId, blocks, own, "read")
+    const { reads, size, known, unread } = await estimateReads(campaignId, blocks, own, "read")
     const facts = size.facts
     const chars = size.chars + config.idea.length + config.houseRules.length
-    const { stages, total } = planCalls({ facts, chars }, budget, { chapters: config.chapters, faithful: config.freedom === "faithful" })
+    const { stages, total } = planCalls({ facts, chars }, budget, { chapters: config.chapters, faithful: config.freedom === "faithful", cast: estimateCast(known, unread, budget) })
     const count = Object.values(stages).reduce((sum, row) => sum + row, 0)
     // Cada fato passa pelo levantamento e pela ficha dele; a história e os capítulos leem o conjunto, resumido quando não cabe.
     const each = Math.ceil((chars * 2 + 2 * Math.min(chars, budget.facts) + count * STEP.frame) / CHARS_PER_TOKEN / count)

@@ -89,7 +89,8 @@ os [capítulos](campaign-chapters.md) e as [sessões](campaign-sessions.md). O [
 - `split.ts`: `partition` agrupa na ordem das fontes. `condense` devolve os fatos intactos quando cabem; senão, cada grupo vira linhas com os códigos `E…` de
   origem, e o servidor confere se todos voltaram. O que faltar é pedido de novo e, se persistir, segue inteiro. `complete` continua a lista que veio
   no máximo do pedido, contando também os itens repetidos da resposta. `divide` refaz em metades o que não coube na ida ou na volta. `inSlices` faz isso
-  com uma resposta de várias listas: primeiro por campos e, num campo só, por fatos.
+  com uma resposta de várias listas: primeiro por campos, num campo só por fatos e, com um fato só, por partes da lista (`Portion`): poucos
+  itens por pedido e, se nem um item couber, um item em pedaços, juntados pelo servidor. Só acaba quando um pedido não traz nada novo.
 - Continuação só descarta o que é igual em nome **e em fatos** (`sameMember`). Homônimo com outros fatos vai para a união.
 - Resposta cortada pelo provedor (`finishReason: "length"`) nunca é aproveitada. Ela, ou o segundo tempo esgotado no mesmo pedido, marca o pedido
   como recusado em `campaign_structure_stages`: a retomada vai direto às metades.
@@ -100,6 +101,7 @@ os [capítulos](campaign-chapters.md) e as [sessões](campaign-sessions.md). O [
 - Trecho acima de 3 mil caracteres vira dois com as mesmas origens, e a ficha longa demais continua em outra, ligada à primeira.
 - **`readInstructions`, `readPrompt`, `BLOCK` e `PASSAGE` não podem mudar**: um teste fixa o hash. A leitura que veio com 80 fatos ou mais recebe só um
   complemento, com chave própria (`paid.ts`). A resposta é guardada bruta, então o que a IA mandou além do pedido é recuperado sem custo.
+  Na continuação, só é repetido o mesmo fato citado no mesmo lugar da fonte: outra citação dele é outra origem, e fica.
 - **Lista ou texto do esquema não corta em silêncio.** Ao criar um máximo novo, diga o que acontece com o excedente: continuação, outro item ou outro campo.
 
 ### Cobertura
@@ -163,6 +165,7 @@ serve para achá-la de novo se for única agora e também no texto inteiro de qu
 - O gasto aparece em três contas: campanha, rodada atual e cada etapa da rodada. A rodada e a etapa vão na chave do registro de consumo
   (`structure:<campanha>:<rodada>:<etapa>:…`), que `costOf` lê de volta: **não mude um lado sem o outro**.
 - A estimativa conta os pedidos extras do tamanho dos materiais (`estimate.ts`): usa os fatos já lidos e, em bloco não lido, a média de 35.
+  O elenco sai dos nomes já lidos, contados em cada parte em que aparecem; a proporção de uma ficha a cada oito fatos vale só para o que falta ler.
 - Cada rodada concluída deixa um registro no `logger`, só com contagens: fatos, partes, fichas, pendências, duração, chamadas e custo.
 - Sem base de preço, a estimativa e o gasto são `null` e a tela diz que não há como calcular. **Nunca zero.**
 

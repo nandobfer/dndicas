@@ -1,7 +1,7 @@
 import type { PrepContext } from "../../models/session-prep"
 import { PREP_BLOCK_LABELS, PREP_LIMITS as L, SCENE_TYPES, type PrepBlockKind, type PrepRewrite } from "../../session-prep/constants"
 import type { StructureFreedom } from "../../structure/constants"
-import { already, base, DATA_ONLY, decisions, factRows, fenced, IS, join, JSON_ONLY, known, line, onlyFields, REFS, SEGMENTS, type Context } from "../structure/prompts"
+import { already, base, DATA_ONLY, decisions, factRows, fenced, IS, join, JSON_ONLY, known, line, onlyFields, portioned, REFS, SEGMENTS, type Context, type Portion } from "../structure/prompts"
 
 /** Pedidos da preparação de sessões (DND-130). Tudo o que vem da campanha entra como dado delimitado. */
 
@@ -41,8 +41,9 @@ const refused = (titles: readonly string[]) => fenced("fora", titles.map((title)
 interface Sliced {
     done?: readonly string[]
     only?: readonly string[]
+    portion?: Portion | null
 }
-const sliced = ({ done = [], only = [] }: Sliced) => join(already(done), onlyFields(only))
+const sliced = ({ done = [], only = [], portion }: Sliced) => join(already(done), onlyFields(only), portioned(portion))
 const guided = (guidance: string) => fenced("orientacao", guidance)
 
 /* ------------------------------------------------------------------ cenas */

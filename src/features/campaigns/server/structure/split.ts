@@ -1,7 +1,7 @@
 import { nameKey } from "../../journal/aliases"
 import type { Budget } from "./capacity"
-import { StageError } from "./job"
-import type { FactRow } from "./prompts"
+import { StageError, TooLong } from "./job"
+import type { FactRow, Portion } from "./prompts"
 
 /** Dividir, condensar e continuar pedidos (DND-161): o que não cabe num pedido vai em outros, e nenhum fato sai sem deixar o código. */
 
@@ -51,13 +51,14 @@ export function partition<T>(items: readonly T[], size: (item: T) => number, roo
     return out
 }
 
+/** O pedido passou do limite, na ida ou na volta: um menor ocupa menos nas duas. */
+const oversized = (error: unknown) => error instanceof StageError && ["length", "size"].includes(error.code)
 /** Faz o pedido; se a resposta não couber, refaz com cada metade. Com um item só, não há mais o que dividir. */
 export async function divide<T, R>(items: readonly T[], ask: (items: readonly T[], divisible: boolean) => Promise<R>): Promise<R[]> {
     try {
         return [await ask(items, items.length > 1)]
     } catch (error) {
-        // O pedido pode passar do limite na ida ou na volta: metade dos itens ocupa menos nas duas.
-        if (!(error instanceof StageError && ["length", "size"].includes(error.code)) || items.length < 2) throw error
+        if (!oversized(error) || items.length < 2) throw error
         const half = Math.ceil(items.length / 2)
         return [...(await divide(items.slice(0, half), ask)), ...(await divide(items.slice(half), ask))]
     }
@@ -69,28 +70,117 @@ export interface Slice {
     /** O que os pedidos anteriores já escreveram. */
     done: readonly string[]
     divisible: boolean
+    /** Um campo só que vem aos poucos. */
+    portion: Portion | null
 }
 /** Para dizer o que já foi escrito basta o começo do texto. */
 const BRIEF = 160
+type Row = Record<string, unknown>
+const isText = (value: unknown): value is { text: string } => typeof (value as Row | null)?.text === "string"
+/** Como o item é reconhecido no pedido seguinte. */
+function briefOf(value: unknown): string {
+    if (typeof value === "string") return value.slice(0, BRIEF)
+    const row = (value ?? {}) as Row
+    const name = [row.name, row.title, row.who, row.character].find((one): one is string => typeof one === "string" && one !== "")
+    if (name) return row.character && row.scene ? `${name} (${String(row.scene)})` : name
+    return isText(row) ? row.text.slice(0, BRIEF) : Array.isArray(row.text) && row.text.length ? briefOf(row.text[0]) : ""
+}
+const same = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b)
+const isEmpty = (value: unknown): boolean => value === null || value === undefined || value === "" || (typeof value === "object" && (Array.isArray(value) ? !value.length : !isText(value) && Object.values(value).every((one) => !one)))
+/** Junta ao item o pedaço que veio depois. Nulo: é outro item, ou o pedaço contradiz o que já veio. */
+function joined(item: Row, piece: Row): Row | null {
+    if (!briefOf(item) || nameKey(briefOf(item)) !== nameKey(briefOf(piece)) || item.kind !== piece.kind || (item.is && piece.is && item.is !== piece.is)) return null
+    const out = { ...item }
+    for (const [key, value] of Object.entries(piece)) {
+        const old = item[key]
+        if (isEmpty(value) || same(old, value)) continue
+        if (isEmpty(old)) out[key] = value
+        else if (Array.isArray(old) && Array.isArray(value)) out[key] = [...old, ...value.filter((row) => !old.some((one) => same(one, row)))]
+        else if (isText(old) && isText(value) && old.text.includes(value.text)) continue
+        // Dois textos no mesmo campo podem ter origens diferentes: o segundo fica num item próprio.
+        else if (typeof value === "object" || key === "text") return null
+    }
+    return out
+}
+const adds = (row: Row, earlier: readonly Row[]) => !earlier.some((item) => same(joined(item, row), item) || same(item, row))
+const writtenOf = (item: Row) => [briefOf(item), ...Object.entries(item).flatMap(([key, value]) => (typeof value !== "object" || isEmpty(value) ? [] : [`${key}: ${Array.isArray(value) ? value.map(briefOf).join("; ") : "já escrito"}`]))].join("\n")
+
+const PORTIONS: readonly Omit<Portion, "open">[] = [
+    { items: 6, piece: null },
+    { items: 2, piece: null },
+    { items: 1, piece: null },
+    { items: 1, piece: { rows: 4, chars: 600 } },
+    { items: 1, piece: { rows: 1, chars: 300 } },
+]
+/** Uma lista que não acaba depois de tantos pedidos para a rodada com o motivo, em vez de seguir sem o resto. */
+const PORTION_TURNS = 60
+/** Uma lista que não cabe nem sozinha, com um fato só: vem aos poucos, cada vez menos por pedido, até acabar. `out` já tem o que veio antes. */
+async function inPortions(ask: (portion: Portion, divisible: boolean) => Promise<Row[]>, out: Row[], wrote: (row: Row) => void): Promise<void> {
+    let level = 0
+    /** O item que ainda pode ter mais; sempre o último de `out`. */
+    let open: Row | null = null
+    for (let turn = 0; turn < PORTION_TURNS; turn++) {
+        const size = PORTIONS[level]!
+        const smaller = level < PORTIONS.length - 1
+        let rows: Row[]
+        try {
+            rows = await ask({ ...size, open: open && writtenOf(open) }, smaller)
+        } catch (error) {
+            if (!oversized(error) || !smaller) throw error
+            level++
+            continue
+        }
+        let news = false
+        for (const row of rows) {
+            const whole: Row | null = open && joined(open, row)
+            if (whole) {
+                news ||= !same(whole, open)
+                out[out.length - 1] = open = whole
+            } else if (adds(row, out)) {
+                out.push(row)
+                wrote(row)
+                if (size.piece) open = row
+                news = true
+            }
+        }
+        // Só para quando um pedido não traz nada novo: vir menos do que cabia não quer dizer que acabou.
+        if (news) continue
+        if (!open) return
+        // Este item acabou; ainda pode haver outros.
+        open = null
+    }
+    throw new TooLong()
+}
 /**
- * Uma resposta de várias listas. Se ela não couber, cada pedido traz parte dos campos e, num campo só, parte dos fatos; o seguinte sabe
- * o que já veio.
+ * Uma resposta de várias listas. Se ela não couber, cada pedido traz parte dos campos; num campo só, parte dos fatos; e, com um fato só,
+ * parte da lista. O seguinte sabe o que já veio.
  */
 export async function inSlices<T extends object, F>(keys: readonly (keyof T & string)[], facts: readonly F[], ask: (facts: F[], slice: Slice) => Promise<T>): Promise<T> {
     const done: string[] = []
-    const out = Object.fromEntries(keys.map((key) => [key, [] as unknown[]]))
-    const labelOf = (row: Named) => row.name ?? row.title ?? (row.text && typeof row.text === "string" ? row.text.slice(0, BRIEF) : "")
+    const out = Object.fromEntries(keys.map((key) => [key, [] as Row[]]))
+    const wrote = (key: string) => (row: Row) => {
+        if (briefOf(row)) done.push(`${key}: ${briefOf(row)}`)
+    }
     const write = async (only: readonly (keyof T & string)[], rows: readonly F[], divisible: boolean) => {
-        const answer = await ask([...rows], { only: only.length === keys.length ? [] : only, done: [...done], divisible })
+        const answer = await ask([...rows], { only: only.length === keys.length ? [] : only, done: [...done], divisible, portion: null })
         for (const key of only) {
-            const news = answer[key] as unknown[]
+            const news = answer[key] as Row[]
             out[key]!.push(...news)
-            done.push(...news.flatMap((row) => (labelOf(row as Named) ? [`${key}: ${labelOf(row as Named)}`] : [])))
+            news.forEach(wrote(key))
         }
     }
     await divide(keys, async (only) => {
         if (only.length > 1) await write(only, facts, true)
-        else await divide(facts, (rows, divisible) => write(only, rows, divisible))
+        else
+            await divide(facts, async (rows, more) => {
+                try {
+                    await write(only, rows, true)
+                } catch (error) {
+                    if (more || !oversized(error)) throw error
+                    const key = only[0]!
+                    await inPortions(async (portion, divisible) => (await ask([...rows], { only, done: [...done], divisible, portion }))[key] as Row[], out[key]!, wrote(key))
+                }
+            })
     })
     return out as T
 }

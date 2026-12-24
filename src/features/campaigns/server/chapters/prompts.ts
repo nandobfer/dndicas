@@ -1,7 +1,7 @@
 import { CHAPTER_LIMITS as L } from "../../chapters/constants"
 import type { ChapterContext } from "../../models/chapters"
 import type { StructureFreedom } from "../../structure/constants"
-import { already, base, decisions, factRows, fenced, IS, join, JSON_ONLY, known, line, onlyFields, QUEST_TEXTS, REFS, SEGMENTS, type Context } from "../structure/prompts"
+import { already, base, decisions, factRows, fenced, IS, join, JSON_ONLY, known, line, onlyFields, portioned, QUEST_TEXTS, REFS, SEGMENTS, type Context, type Portion } from "../structure/prompts"
 
 /** Pedidos da preparação de capítulos (DND-129). Como na estruturação, tudo o que vem da campanha entra como dado delimitado. */
 
@@ -60,8 +60,8 @@ ${WAYS}
 - cast: quem e o que este capítulo usa, até ${L.cast}: npc, faction, location, item, quest, clue (pista), secret (segredo) ou encounter (encontro possível). role: o papel no capítulo, em uma frase. facts: os fatos sobre ele. Inclua uma missão principal quando houver.
 - ${IS} Não traga de volta o que está em <fora>.`,
     )
-export const situationsPrompt = (context: ChapterContext, facts: Context, input: { list: string; loose: readonly { label: string; title: string }[]; out: readonly string[]; done?: readonly string[]; only?: readonly string[] }) =>
-    join(chapterBlocks(context), known([input.list, ...input.loose.map((row) => `— | ${row.label} | ${line(row.title)}`)].filter(Boolean).join("\n")), refused(input.out), footer(facts), already(input.done ?? []), onlyFields(input.only ?? []))
+export const situationsPrompt = (context: ChapterContext, facts: Context, input: { list: string; loose: readonly { label: string; title: string }[]; out: readonly string[]; done?: readonly string[]; only?: readonly string[]; portion?: Portion | null }) =>
+    join(chapterBlocks(context), known([input.list, ...input.loose.map((row) => `— | ${row.label} | ${line(row.title)}`)].filter(Boolean).join("\n")), refused(input.out), footer(facts), already(input.done ?? []), onlyFields(input.only ?? []), portioned(input.portion))
 
 export const waysInstructions = (own: string, freedom: StructureFreedom) =>
     join(

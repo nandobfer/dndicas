@@ -79,6 +79,25 @@ export const already = (done: readonly string[]) => done.length > 0 && join(fenc
 /** Quando a resposta inteira não cabe, cada pedido traz só alguns campos dela. */
 export const onlyFields = (fields: readonly string[]) => fields.length > 0 && `Este pedido traz só uma parte da resposta: preencha ${fields.join(", ")} e deixe os outros campos como listas vazias.`
 
+/** Um campo só que ainda não cabe vem aos poucos: alguns itens por pedido ou, no limite, um item em pedaços. */
+export interface Portion {
+    items: number
+    /** Só quando o item vem em pedaços: entradas por lista dele e tamanho de cada texto. */
+    piece: { rows: number; chars: number } | null
+    /** O que já veio do item que ainda pode ter mais. */
+    open: string | null
+}
+export const portioned = (portion?: Portion | null) =>
+    !!portion &&
+    join(
+        portion.open && fenced("incompleto", portion.open),
+        portion.piece
+            ? `Traga um item só e, dele, no máximo ${portion.piece.rows} ${portion.piece.rows === 1 ? "entrada" : "entradas"} em cada lista e textos de até ${portion.piece.chars} caracteres, sem deixar texto pela metade. Os próximos pedidos trazem o resto.`
+            : `Traga no máximo ${portion.items} ${portion.items === 1 ? "item" : "itens"}. Os próximos pedidos trazem os outros.`,
+        portion.open && "O item de <incompleto> ainda pode ter mais, mesmo estando em <ja_escritos>: repita o nome dele, traga só o que falta e deixe vazio o que já veio. Se ele não tiver mais nada, passe ao próximo item.",
+        "Se não faltar nada, responda com a lista vazia.",
+    )
+
 /* ------------------------------------------------------------------ condensar */
 
 export const condenseInstructions = () =>

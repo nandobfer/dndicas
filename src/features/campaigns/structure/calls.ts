@@ -4,14 +4,20 @@ export interface ReadingSize {
     facts: number
     chars: number
 }
+/** Quantos nomes a união compara, com os que se repetem entre as partes, e quantas fichas saem dela. */
+export interface CastSize {
+    listed: number
+    sheets: number
+}
 /** Fatos por bloco ainda não lido, e o tamanho de cada um num pedido. */
 export const USUAL_FACTS = 35
 export const FACT_CHARS = 290
 /** O elenco e os capítulos comuns, enquanto não há proposta para medir. */
 const USUAL_CHAPTERS = 9
 const USUAL_CAST_GROUPS = 3
-/** Um a cada tantos fatos costuma virar ficha. */
+/** Um a cada tantos fatos costuma virar ficha: vale só para o que ainda não foi lido. */
 const FACTS_PER_MEMBER = 8
+export const usualMembers = (facts: number) => Math.ceil(facts / FACTS_PER_MEMBER)
 /** Tamanho de um nome na lista que a união do elenco compara. */
 const MEMBER_CHARS = 150
 
@@ -32,15 +38,14 @@ export interface CallPlan {
     stages: { survey: number; unify: number; foundation: number; cast: number; outline: number; milestones: number; cover: number }
     total: number
 }
-export function planCalls({ facts, chars }: ReadingSize, budget: { facts: number; share: number; count: number }, { chapters, faithful }: { chapters: number | null; faithful: boolean }): CallPlan {
+export function planCalls({ facts, chars }: ReadingSize, budget: { facts: number; share: number; count: number }, { chapters, faithful, cast }: { chapters: number | null; faithful: boolean; cast: CastSize }): CallPlan {
     const parts = Math.max(1, Math.ceil(chars / budget.facts), Math.ceil(facts / budget.count))
     const split = parts > 1
-    const members = Math.ceil(facts / FACTS_PER_MEMBER)
     const stages = {
         survey: split ? parts + 1 : 0,
-        unify: split ? unifyCalls(members, budget) : 0,
+        unify: split ? unifyCalls(cast.listed, budget) : 0,
         foundation: 1,
-        cast: Math.max(USUAL_CAST_GROUPS, Math.ceil(members / 10), Math.ceil(chars / budget.share)),
+        cast: Math.max(USUAL_CAST_GROUPS, Math.ceil(cast.sheets / 10), Math.ceil(chars / budget.share)),
         outline: 1,
         milestones: Math.ceil((chapters ?? USUAL_CHAPTERS) / 3),
         cover: split ? Math.ceil(parts / 2) : 0,

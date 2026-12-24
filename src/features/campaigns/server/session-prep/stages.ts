@@ -291,7 +291,7 @@ export async function prepare(job: PrepJob): Promise<Generated> {
         (earlier) =>
             inSlices<Outline, Context["facts"][number]>(["scenes", "clues"], whole.facts, (rows, slice) => {
                 const done = [...earlier, ...slice.done]
-                return writeStage(asks(job), reading, book, "outline", done.length ? sceneOutlineMoreOutput : sceneOutlineOutput, { instructions: rules, prompt: outlinePrompt(context, { ...whole, facts: rows }, { ...input, done, only: slice.only }), divisible: slice.divisible })
+                return writeStage(asks(job), reading, book, "outline", done.length ? sceneOutlineMoreOutput : sceneOutlineOutput, { instructions: rules, prompt: outlinePrompt(context, { ...whole, facts: rows }, { ...input, done, only: slice.only, portion: slice.portion }), divisible: slice.divisible })
             }),
         [{ key: "clues", max: L.clues }],
     )

@@ -1,6 +1,7 @@
 import { nameKey } from "../../journal/aliases"
 import { readOutput, type ReadOutput } from "../../structure/schema"
 import { STRUCTURE_LIMITS as L } from "../../structure/constants"
+import { locateQuote } from "../../materials/text"
 import { structureStages, type StageDoc } from "../../models/structure"
 import { stageId, type StageRequest } from "./ai"
 import type { Block } from "./blocks"
@@ -11,7 +12,15 @@ import { complete, divide } from "./split"
 /** Leitura de um bloco dos materiais, comum à estruturação e às preparações, e o que dela já está pago. */
 
 type FactRead = ReadOutput["facts"][number]
-const identityOf = (row: FactRead) => [row.passage.trim().toUpperCase(), nameKey(row.name), nameKey(row.text)].join("|")
+/** O mesmo fato, dito no mesmo lugar da fonte. Outra citação válida dele é outra origem, e continua valendo. */
+const identityIn = (passages: readonly Block["passages"][number][]) => {
+    const texts = new Map(passages.map((passage) => [passage.code, passage.text]))
+    return (row: FactRead) => {
+        const passage = row.passage.trim().toUpperCase()
+        const at = locateQuote(texts.get(passage) ?? "", row.quote)
+        return [passage, nameKey(row.name), nameKey(row.text), at ? `${at.start}-${at.end}` : nameKey(row.quote)].join("|")
+    }
+}
 type AskRead = (request: StageRequest) => Promise<ReadOutput>
 /**
  * Os fatos de um bloco. O pedido inteiro não mudou com a DND-161, para não ser pago de novo; se ele veio com o máximo de fatos, outro
@@ -20,7 +29,7 @@ type AskRead = (request: StageRequest) => Promise<ReadOutput>
 export async function readBlock(block: Block, own: string, ask: AskRead): Promise<ReadOutput["facts"]> {
     const answers = await divide(block.passages, async (passages, divisible) => {
         const part = { ...block, passages: [...passages] }
-        // O mesmo texto em outro trecho é outra origem, e continua valendo.
+        const identityOf = identityIn(passages)
         const label = (row: FactRead) => `${row.passage} | ${row.text}`
         const repeats = (row: FactRead, earlier: readonly FactRead[]) => earlier.some((other) => identityOf(other) === identityOf(row))
         const { value, full } = await complete(

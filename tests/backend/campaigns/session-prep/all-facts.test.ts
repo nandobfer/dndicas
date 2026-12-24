@@ -210,6 +210,72 @@ describe("resposta cortada", () => {
             expect(new Set([...texts.matchAll(/Caso (\d{4})/g)].map((found) => found[1])).size).toBe(30)
         }
     })
+
+    /** A lista de encontros não cabe nem sozinha: responde o que o pedido permite, a partir do que ele diz que já veio. */
+    const small = (fits: (max: { items: number; rows: number | null }) => boolean) => {
+        const base = story.scene!
+        const all = ["Emboscada", "Duelo"].map((name) => ({ is: null, name, type: "combat", objective: part(`${name} na cripta.`, [], true), participants: Array.from({ length: 5 }, (_, i) => ({ who: `${name} guarda ${i}`, count: 1, role: "Vigia" })), checks: Array.from({ length: 5 }, (_, i) => part(`${name} teste ${i}.`, [], true)) }))
+        const sizeIn = (prompt: string) => {
+            const rows = /no máximo (\d+) entradas? em cada lista/.exec(prompt)?.[1]
+            const items = /Traga no máximo (\d+) ite/.exec(prompt)?.[1]
+            return { items: rows ? 1 : Number(items ?? 99), rows: rows ? Number(rows) : null }
+        }
+        const encounters = (prompt: string) => {
+            const { items, rows } = sizeIn(prompt)
+            const done = block(prompt, "ja_escritos") ?? ""
+            const open = block(prompt, "incompleto") ?? ""
+            if (rows === null) return all.filter((row) => !done.includes(`encounters: ${row.name}`)).slice(0, items)
+            const left = <T,>(list: T[], label: (row: T) => string) => list.filter((row) => !open.includes(label(row))).slice(0, rows)
+            const now = all.find((row) => open.startsWith(row.name))
+            const more = now && { ...now, objective: null, participants: left(now.participants, (row) => row.who), checks: left(now.checks, (row) => row.text) }
+            if (more && (more.participants.length || more.checks.length)) return [more]
+            const next = all.find((row) => !done.includes(`encounters: ${row.name}`))
+            return next ? [{ ...next, participants: next.participants.slice(0, rows), checks: next.checks.slice(0, rows) }] : []
+        }
+        ai.answers = {
+            ...ai.answers,
+            scene: (prompt) => {
+                const answer = { ...(base(prompt, "") as object), encounters: encounters(prompt) }
+                return only(prompt).length ? Object.fromEntries(Object.entries(answer).filter(([key]) => only(prompt).includes(key))) : answer
+            },
+        }
+        ai.finish = (stage, prompt) => (stage === "scene" && (only(prompt).length !== 1 || (only(prompt)[0] === "encounters" && !fits(sizeIn(prompt)))) ? "length" : undefined)
+    }
+    const expectWhole = (dto: Awaited<ReturnType<typeof run>>) => {
+        expect(dto.run?.state).toBe("ready")
+        for (const scene of dto.scenes) {
+            const rows = dto.blocks.flatMap((row) => (row.sceneId === scene.id && row.content.kind === "encounter" ? [row.content] : []))
+            expect(rows.map((row) => row.title)).toEqual(["Emboscada", "Duelo"])
+            for (const row of rows) {
+                expect(row.participants.map((one) => one.name)).toEqual(Array.from({ length: 5 }, (_, i) => `${row.title} guarda ${i}`))
+                for (let i = 0; i < 5; i++) expect(row.checks.map((one) => one.text).join("\n").split(`${row.title} teste ${i}.`)).toHaveLength(2)
+                expect(row.objective).toContain("na cripta")
+            }
+        }
+    }
+
+    it("sem fatos para dividir, a lista de um campo só vem item por item", async () => {
+        await seed()
+        small(({ items }) => items === 1)
+        expectWhole(await run(null))
+    })
+
+    it("e, se nem um item cabe, ele vem em pedaços; a retomada não paga de novo o que já veio nem o que já se sabe que não cabe", async () => {
+        await seed()
+        small(({ rows }) => rows === 1)
+        let pieces = 0
+        ai.before = (stage) => {
+            if (stage === "scene" && promptsOf("scene").at(-1)?.includes("<incompleto>") && ++pieces === 4) throw new Error("fora do ar")
+        }
+        await read(api("start", "POST", body(null)), 202)
+        await sweepPreps({ schedule: false })
+        expect((await load()).run?.state).toBe("running")
+        await settle()
+        expectWhole(await load())
+        const all = ai.generate.mock.calls.map(([call]) => call.instructions + call.prompt)
+        // Só o pedido que falhou se repete.
+        expect(all.length - new Set(all).size).toBe(1)
+    })
 })
 
 describe("sigilo", () => {
