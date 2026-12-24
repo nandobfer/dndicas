@@ -34,7 +34,7 @@ type Props = {
     disabled: boolean
     actions?: (point: Point) => void
 }
-/** Ferramenta ativa e os comandos que no desktop dependem de Shift, Ctrl, F, Backspace, Enter, Esc ou botão direito. */
+/** Ferramenta ativa e os comandos que no desktop dependem de Shift, Ctrl, F, Backspace, Enter, Esc ou botão direito. Vale na mesa e na preparação. */
 export function TableModeBar({ tools, walls, compact, draft: preparing, grid, selected, disabled, actions }: Props) {
     const { mode, modifiers, setModifiers, touchDraft: draft } = tools
     const menu = useRef<HTMLButtonElement>(null)

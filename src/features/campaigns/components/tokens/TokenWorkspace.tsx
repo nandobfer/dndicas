@@ -12,6 +12,7 @@ import { FogTools } from "../vision/FogTools"
 import { BarrierTools } from "../barriers/BarrierTools"
 import { doorActions, doorAt, touchDoor } from "../../barriers/door-menu"
 import { usePendingPreparation, useCampaignBarriers, type BarrierSaved } from "../../hooks/useCampaignBarriers"
+import { isMenuKey } from "../../table/editor/commands"
 import { tokenRef } from "../../table/editor/selection"
 import { useActingToken } from "../../hooks/useActingToken"
 import { TableContextMenu } from "../tools/TableContextMenu"
@@ -34,8 +35,7 @@ import type { Campaign } from "../../types"
 import { useCampaignTokens } from "../../hooks/useCampaignTokens"
 import { useTokenInteraction } from "../../hooks/useTokenInteraction"
 import { origin, references, type Origin, type Command } from "../../tokens/schema"
-import { hitTestToken, touchToken } from "../../tokens/geometry"
-import { TOUCH_REACH } from "../../table/touch"
+import { hitTestToken } from "../../tokens/geometry"
 import { TokenToolbar, type Panel } from "./TokenToolbar"
 import { useTableLayout } from "../../hooks/useTableLayout"
 import { useLocalPlayback, useMapPlayback } from "../../hooks/useMapPlayback"
@@ -194,6 +194,8 @@ function Session({
     const saving = barriers.isPending || tokenBlocked || (!draft && (drawings.blocked || !!drawings.failed)),
         busy = saving || moving
     const table = useTableEditor(campaign, publication, map.grid, control, tools, items, drawings, busy, {
+        draft,
+        concealed: !visible,
         stamp: data?.barriers?.stamp,
         undo: data?.undo ? () => history("undo") : undefined,
         redo: data?.redo ? () => history("redo") : undefined,
@@ -215,7 +217,7 @@ function Session({
         floors: floors?.state?.floors.filter((f) => f.id !== map.id),
         transfer: (tokens, to) => floors?.send({ action: "transfer", to, tokens }),
         doors:
-            data?.barriers && !(draft && editingWalls)
+            data?.barriers && !draft
                 ? {
                       at: (p, zoom, touch) =>
                           touch
@@ -340,7 +342,12 @@ function Session({
     }
     function shortcut(e: KeyboardEvent) {
         if (blocked) return false
+        if (isMenuKey(e) && !editingWalls && !placing && !table.menu) {
+            open(undefined)
+            return table.openActions()
+        }
         if (!draft) return table.shortcut(e)
+        if (table.menu) return false
         if ((e.metaKey || e.ctrlKey) && e.code === "KeyZ") history(e.shiftKey ? "redo" : "undo")
         else if (owner && t && e.key === "Delete") remove()
         else if (owner && t && (e.metaKey || e.ctrlKey) && e.code === "KeyD") submit({ action: "duplicate", targets })
@@ -355,6 +362,7 @@ function Session({
         {
             owner,
             selected,
+            affected: table.affected,
             stamp: data?.barriers?.stamp,
             walls,
             draft,
@@ -429,22 +437,13 @@ function Session({
     }, [control, passages, switching, owner])
     // Depois dos efeitos que entregam tokens e visão ao Canvas: daqui em diante ele pinta este quadro.
     useLayoutEffect(() => room?.rendered(board), [room, board])
-    /** Menu do botão direito e do toque longo na preparação: abre o painel do token sob o ponto. */
-    function inspectAt(p: Point | undefined, touch = false) {
-        const hit = p && (touch ? touchToken(items, p, map.grid.size, TOUCH_REACH / control!.camera().zoom) : hitTestToken(items, p, map.grid.size))
-        if (!hit || !(owner || hit.canFrame)) return false
-        select([hit.id])
-        open("inspect")
-        return true
-    }
     // Toque longo: o mesmo caminho do botão direito, só em Selecionar e Mover câmera.
     const hold = useRef<(client: Point) => boolean>(() => false)
     useLayoutEffect(() => {
         hold.current = (client) => {
             if (placing || !control) return false
             if (editingWalls) return !draft && table.openMenu(client, "doors", true)
-            if (draft) return inspectAt(control.toWorldClient(client.x, client.y), true)
-            return ["select", "pan"].includes(tools.mode) && table.openMenu(client, undefined, true)
+            return (draft || ["select", "pan"].includes(tools.mode)) && table.openMenu(client, undefined, true)
         }
     })
     useLayoutEffect(() => control?.onHold?.((client) => hold.current(client)), [control])
@@ -564,26 +563,27 @@ function Session({
                     if (!draft) table.context(e, "doors")
                     return
                 }
-                if (!draft) {
-                    if (e.target === control?.element()) {
-                        place(undefined)
-                        open(undefined)
-                        table.context(e)
-                    }
-                    return
+                if (e.target === control?.element()) {
+                    place(undefined)
+                    open(undefined)
+                    table.context(e)
                 }
-                if (inspectAt(world(e))) e.preventDefault()
             }}
         >
-            {!draft && table.menu && (
+            {table.menu && (
                 <TableContextMenu
+                    key={table.menu.turn ?? 0}
                     point={table.menu.point}
+                    title={table.title}
                     actions={table.options}
                     common={table.common.filter(
-                        (a) => (table.editor.refs.length && !table.menu?.door) || ["Colar aqui", "Desfazer", "Refazer"].includes(a.label),
+                        (a) =>
+                            ((table.editor.refs.length && !table.menu?.door) || ["Colar aqui", "Desfazer", "Refazer"].includes(a.label)) &&
+                            !(draft && ["Copiar", "Colar aqui"].includes(a.label)),
                     )}
                     close={table.close}
                     focus={table.focus}
+                    highlight={table.highlight}
                 />
             )}
             {!draft && table.confirm && (
@@ -799,16 +799,17 @@ function Session({
                     )}
                 </>
             )}
-            {(compact || large) && control && !watch && (!draft || editingWalls) && (
+            {(compact || large) && control && !watch && (
                 <TableModeBar
-                    tools={tools}
+                    // Na preparação, mover a câmera é um estado próprio, fora das ferramentas da mesa.
+                    tools={draft && pan ? { ...tools, mode: "pan" } : tools}
                     walls={editingWalls}
                     compact={compact}
                     draft={draft}
                     grid={map.grid.enabled}
                     selected={tools.selection.length}
                     disabled={blocked || moving}
-                    actions={draft ? undefined : table.openActions}
+                    actions={table.openActions}
                 />
             )}
             {!draft && drawingConfirm && (

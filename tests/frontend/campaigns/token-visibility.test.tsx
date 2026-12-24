@@ -1,0 +1,301 @@
+/** @vitest-environment happy-dom */
+import { useLayoutEffect, useRef } from "react"
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query"
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react"
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
+import { SceneEditorWindow } from "@/features/campaigns/components/scenes/SceneEditorWindow"
+import { TokenWorkspace } from "@/features/campaigns/components/tokens/TokenWorkspace"
+import { useTokenInteraction } from "@/features/campaigns/hooks/useTokenInteraction"
+import { COMPACT_QUERY } from "@/features/campaigns/hooks/useTableLayout"
+import { initialGrid } from "@/features/campaigns/maps/schema"
+import { TableContext, TableSession } from "@/features/campaigns/table/realtime/session"
+import { newToken, type Board, type View } from "@/features/campaigns/tokens/schema"
+import { fragments } from "@/features/campaigns/vision/reconciliation"
+import type { Campaign } from "@/features/campaigns/types"
+
+const m = vi.hoisted(() => ({ get: vi.fn(), post: vi.fn(), error: vi.fn(), hold: { current: undefined as undefined | ((p: { x: number; y: number }) => boolean) } }))
+vi.mock("@/lib/api", () => ({ api: { get: m.get, post: m.post }, unwrapApi: (x: unknown) => x, apiErrorMessage: (_: unknown, text: string) => text }))
+vi.mock("sonner", () => ({ toast: { error: m.error, warning: vi.fn(), success: vi.fn() } }))
+vi.mock("@/features/campaigns/hooks/usePreparation", () => ({ usePreparation: () => ({ rows: [], query: {} }) }))
+vi.mock("@/features/campaigns/hooks/useCampaignPlaces", () => ({ useCampaignPlaces: () => ({ items: [], ready: true }) }))
+vi.mock("@/features/campaigns/hooks/useCampaignMaps", () => ({ useCampaignMaps: () => ({ q: "", list: { data: { items: [] } } }) }))
+vi.mock("@/features/campaigns/hooks/useTokenRealtime", () => ({ useTokenRealtime: () => ({ frames: [] }) }))
+vi.mock("@/features/campaigns/hooks/useTokenInteraction", () => ({ useTokenInteraction: vi.fn() }))
+// O mapa falso usa a própria posição do ponteiro como posição no mundo.
+vi.mock("@/features/campaigns/components/maps/MapViewport", () => ({
+    MapViewport: ({ onControl }: { onControl: (c: object) => void }) => {
+        const ref = useRef<HTMLCanvasElement>(null)
+        useLayoutEffect(() => {
+            const still = document.createElement("img")
+            onControl({
+                element: () => ref.current,
+                addTool: () => vi.fn(),
+                camera: () => ({ x: 0, y: 0, zoom: 1 }),
+                toScreen: (p: object) => p,
+                toWorldClient: (x: number, y: number) => ({ x, y }),
+                focus: vi.fn(), cancel: vi.fn(), invalidate: vi.fn(), register: () => vi.fn(),
+                source: () => still, still: () => still,
+                onHold: (f: typeof m.hold.current) => {
+                    m.hold.current = f
+                    return () => {}
+                },
+            })
+        }, [onControl])
+        return <canvas ref={ref} aria-label="Mapa" />
+    },
+}))
+const campaign = { id: "c", me: { id: "m", role: "owner", userId: "u" }, members: [] } as unknown as Campaign
+const scene = {
+    id: "s", name: "Torre", revision: 2, width: 600, height: 400, mapId: "a", mapName: "Planta", mapVersion: 1,
+    mapVersionId: "v1", grid: initialGrid, thumbnail: "/thumb", image: "/map", imageRevision: 1,
+}
+const token = (id: string, x: number, patch: Partial<View> = {}) =>
+    ({
+        ...newToken({ kind: "npc", npcId: "n", name: id }, id, 1, { x, y: 35 }, 1),
+        color: "#ffffff",
+        canMove: true,
+        canFrame: true,
+        ...patch,
+    }) as View
+const actions = () => vi.mocked(useTokenInteraction).mock.lastCall![1]
+const chosen = () => actions().selected.map((t) => t.id)
+const right = (x: number) => fireEvent.contextMenu(screen.getByLabelText("Mapa"), { clientX: x, clientY: 35 })
+const item = (name: string | RegExp) => screen.findByRole("menuitem", { name })
+const cleanup: (() => void)[] = []
+beforeEach(() => {
+    vi.clearAllMocks()
+    m.hold.current = undefined
+    const context = vi.spyOn(HTMLCanvasElement.prototype, "getContext").mockReturnValue({
+        drawImage: vi.fn(), clearRect: vi.fn(), fillRect: vi.fn(),
+    } as unknown as CanvasRenderingContext2D)
+    cleanup.push(() => context.mockRestore())
+})
+afterEach(() => {
+    cleanup.splice(0).forEach((off) => off())
+    vi.unstubAllGlobals()
+})
+function table(first: View[], role: "owner" | "player" = "owner") {
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } }),
+        who = { ...campaign, me: { ...campaign.me, role } } as Campaign
+    m.get.mockReturnValue(new Promise(() => {}))
+    const room = new TableSession(who, scene.id, 1, client, vi.fn())
+    room.ready = true
+    room.bindCanvas(vi.fn())
+    let revision = 0
+    const publish = (items: View[]) => {
+        revision++
+        const board: Board = { version: 1, revision, sequence: revision, conflicts: [], items, vision: { shared: true, empty: false } }
+        for (const part of fragments({ board, revision, replace: true }, revision))
+            act(() => room.receive(part as unknown as Parameters<TableSession["receive"]>[0]))
+    }
+    publish(first)
+    const command = vi.spyOn(room, "command")
+    const view = render(
+        <QueryClientProvider client={client}>
+            <TableContext.Provider value={room}>
+                <TokenWorkspace campaign={who} map={scene} publication={1} paused={false} />
+            </TableContext.Provider>
+        </QueryClientProvider>,
+    )
+    cleanup.push(() => {
+        view.unmount()
+        room.disconnect()
+        client.clear()
+    })
+    return { publish, command }
+}
+function preparation(first: View[]) {
+    let version = 2,
+        items = first
+    m.get.mockImplementation(async () => ({ data: { version, revision: version, items, conflicts: [] } }))
+    m.post.mockImplementation(async (_: string, cmd: { action: string; hidden: boolean; targets: { id: string }[] }) => {
+        version++
+        if (cmd.action === "visibility")
+            items = items.map((t) => (cmd.targets.some((r) => r.id === t.id) ? { ...t, hidden: cmd.hidden, revision: t.revision + 1 } : t))
+        return { data: { synced: true, sceneRevision: version } }
+    })
+    const close = vi.fn(),
+        client = new QueryClient()
+    const view = render(
+        <QueryClientProvider client={client}>
+            <SceneEditorWindow campaign={campaign} initial={scene} close={close} save={vi.fn()} locked={false} busy={false} maps={vi.fn()} reload={async () => scene} visible />
+        </QueryClientProvider>,
+    )
+    cleanup.push(() => {
+        view.unmount()
+        client.clear()
+    })
+    return { close, ready: () => waitFor(() => expect(actions().items).toHaveLength(items.length)) }
+}
+
+describe("mesa publicada", () => {
+    it("mostra e oculta o NPC pelo botão direito, na hora, e mantém a seleção", async () => {
+        const { publish, command } = table([token("Goblin", 35, { hidden: true })])
+        const first = Promise.withResolvers<never>()
+        command.mockReturnValueOnce(first.promise)
+        right(35)
+        expect(await screen.findByText("Goblin · Oculto dos jogadores")).toBeTruthy()
+        expect(screen.getAllByRole("menuitem")[0]).toHaveTextContent("Mostrar aos jogadores")
+        fireEvent.click(await item("Mostrar aos jogadores"))
+        await waitFor(() => expect(command).toHaveBeenCalledExactlyOnceWith("tokens", { action: "visibility", scope: "single", hidden: false, targets: [{ id: "Goblin", revision: 1 }] }, expect.any(String)))
+        // O mapa do mestre muda antes da resposta.
+        await waitFor(() => expect(actions().items[0].hidden).toBe(false))
+        await act(async () => first.resolve({ revision: 2, synced: true } as never))
+        publish([token("Goblin", 35, { revision: 2 })])
+        await waitFor(() => expect(actions().blocked).toBe(false))
+        expect(chosen()).toEqual(["Goblin"])
+        right(35)
+        command.mockResolvedValueOnce({ revision: 3, synced: true } as never)
+        fireEvent.click(await item("Ocultar dos jogadores"))
+        await waitFor(() => expect(command).toHaveBeenLastCalledWith("tokens", expect.objectContaining({ hidden: true, targets: [{ id: "Goblin", revision: 2 }] }), expect.any(String)))
+        publish([token("Goblin", 35, { hidden: true, revision: 3 })])
+        await waitFor(() => expect(actions().blocked).toBe(false))
+    })
+    it("devolve o estado oficial, mantém a seleção e orienta quando o servidor recusa", async () => {
+        const { command } = table([token("Goblin", 35, { hidden: true })])
+        const refused = Promise.withResolvers<never>()
+        command.mockReturnValueOnce(refused.promise)
+        right(35)
+        fireEvent.click(await item("Mostrar aos jogadores"))
+        await waitFor(() => expect(actions().items[0].hidden).toBe(false))
+        await act(async () => refused.reject(Error("recusado")))
+        await waitFor(() => expect(actions().items[0].hidden).toBe(true))
+        expect(chosen()).toEqual(["Goblin"])
+        expect(m.error).toHaveBeenCalledExactlyOnceWith(expect.stringMatching(/Nada foi alterado.*tente de novo/))
+        right(35)
+        expect(await item("Mostrar aos jogadores")).toBeTruthy()
+    })
+    it("abrir o menu num item da seleção mantém todos, e a ação vale para eles numa só chamada", async () => {
+        const items = [token("a", 35, { hidden: true }), token("b", 175), token("c", 315)]
+        const { command } = table(items)
+        act(() => actions().select(["a", "b"]))
+        right(175)
+        expect(await screen.findByText("2 selecionados · 1 oculto, 1 visível")).toBeTruthy()
+        expect(chosen()).toEqual(["a", "b"])
+        command.mockReturnValueOnce(new Promise(() => {}))
+        fireEvent.click(await item("Ocultar selecionados (2)"))
+        await waitFor(() => expect(command).toHaveBeenCalledOnce())
+        expect(command.mock.calls[0][1]).toEqual({ action: "visibility", scope: "selection", hidden: true, targets: [{ id: "a", revision: 1 }, { id: "b", revision: 1 }] })
+    })
+    it("contorna no mapa só quem a ação em foco muda e limpa ao fechar", async () => {
+        table([token("a", 35, { groupId: "g" }), token("b", 175, { groupId: "g" }), token("luz", 315, { groupId: "g", kind: "pseudo", layer: "master", hidden: true } as Partial<View>)])
+        right(35)
+        const group = await item(/^Ocultar grupo \(2\)/),
+            own = await item(/^Ocultar dos jogadores/)
+        act(() => group.focus())
+        expect(actions().affected).toEqual(["a", "b"])
+        act(() => own.focus())
+        expect(actions().affected).toEqual(["a"])
+        fireEvent.keyDown(own, { key: "Escape" })
+        await waitFor(() => expect(screen.queryByRole("menu")).toBeNull())
+        expect(actions().affected).toBeUndefined()
+        expect(chosen()).toEqual(["a"])
+    })
+    it("com tokens sobrepostos, escolhe o de baixo sem fechar o menu e mostra o estado de cada um", async () => {
+        table([token("cima", 35, { order: 2 }), token("baixo", 35, { order: 1, hidden: true })])
+        right(35)
+        expect(await screen.findByText("cima · Visível aos jogadores")).toBeTruthy()
+        fireEvent.click(await item("Selecionar sob o ponteiro"))
+        const under = await item(/Token · baixo/)
+        expect(within(under).getByText("Oculto dos jogadores")).toBeTruthy()
+        fireEvent.click(under)
+        expect(await screen.findByText("baixo · Oculto dos jogadores")).toBeTruthy()
+        expect(await item("Mostrar aos jogadores")).toBeTruthy()
+        expect(chosen()).toEqual(["baixo"])
+    })
+    it("fecha o menu quando o alvo sai da mesa", async () => {
+        const { publish } = table([token("a", 35), token("b", 175)])
+        right(35)
+        await item("Ocultar dos jogadores")
+        publish([token("b", 175)])
+        await waitFor(() => expect(screen.queryByRole("menu")).toBeNull())
+        expect(chosen()).toEqual([])
+    })
+    it("abre pelo toque longo e pela tecla de menu sobre a seleção", async () => {
+        table([token("a", 35), token("b", 175)])
+        act(() => expect(m.hold.current!({ x: 35, y: 35 })).toBe(true))
+        fireEvent.keyDown(await item("Ocultar dos jogadores"), { key: "Escape" })
+        await waitFor(() => expect(screen.queryByRole("menu")).toBeNull())
+        act(() => actions().select(["a", "b"]))
+        act(() => expect(actions().shortcut(new KeyboardEvent("keydown", { key: "F10", shiftKey: true }))).toBe(true))
+        expect(await item("Ocultar selecionados (2)")).toBeTruthy()
+        expect(chosen()).toEqual(["a", "b"])
+    })
+    it("não mostra estado nem visibilidade ao jogador, e o mapa vazio mantém o menu dele", async () => {
+        table([token("Lia", 35)], "player")
+        right(35)
+        expect(await item("Enquadrar")).toBeTruthy()
+        const menu = screen.getByRole("menu")
+        expect(menu.textContent).not.toMatch(/jogadores|Mostrar|Ocultar|camada|Bloquear/)
+        fireEvent.keyDown(menu, { key: "Escape" })
+        await waitFor(() => expect(screen.queryByRole("menu")).toBeNull())
+        right(500)
+        expect(await item(/Medir a partir daqui/)).toBeTruthy()
+        expect(screen.queryByRole("menuitem", { name: /Adicionar token|Chamar atenção/ })).toBeNull()
+    })
+})
+describe("preparação", () => {
+    it("mostra e oculta só no rascunho, sem perder a seleção depois de gravar", async () => {
+        const { ready } = preparation([token("Goblin", 35, { hidden: true })])
+        await ready()
+        right(35)
+        expect(await screen.findByText("Goblin · Oculto dos jogadores")).toBeTruthy()
+        fireEvent.click(await item("Mostrar aos jogadores"))
+        await waitFor(() => expect(m.post).toHaveBeenCalledOnce())
+        expect(m.post.mock.calls[0]).toEqual([
+            "/campaigns/c/scenes/s/tokens/commands",
+            { action: "visibility", scope: "single", hidden: false, targets: [{ id: "Goblin", revision: 1 }] },
+            expect.anything(),
+        ])
+        await waitFor(() => expect(actions().items[0]).toMatchObject({ hidden: false, revision: 2 }))
+        await waitFor(() => expect(actions().blocked).toBe(false))
+        expect(chosen()).toEqual(["Goblin"])
+        right(35)
+        fireEvent.click(await item("Ocultar dos jogadores"))
+        await waitFor(() => expect(m.post).toHaveBeenCalledTimes(2))
+        expect(m.post.mock.calls[1][1]).toMatchObject({ hidden: true, targets: [{ id: "Goblin", revision: 2 }] })
+        await waitFor(() => expect(actions().blocked).toBe(false))
+    })
+    it("não oferece combate, apontar nem a área de transferência da mesa, e duplica no rascunho", async () => {
+        const { ready } = preparation([token("Goblin", 35)])
+        await ready()
+        right(500)
+        expect(await item("Adicionar token")).toBeTruthy()
+        const names = () => screen.getAllByRole("menuitem").map((el) => el.textContent)
+        expect(names().join()).not.toMatch(/Apontar|Medir|Desenhar|atenção|Copiar|Colar/)
+        fireEvent.keyDown(screen.getByRole("menu"), { key: "Escape" })
+        await waitFor(() => expect(screen.queryByRole("menu")).toBeNull())
+        right(35)
+        await item("Propriedades")
+        expect(names().join()).not.toMatch(/Combate|Abrir ficha|Copiar|Colar/)
+        fireEvent.click(await item(/^Duplicar/))
+        await waitFor(() => expect(m.post).toHaveBeenCalledOnce())
+        expect(m.post.mock.calls[0].slice(0, 2)).toEqual(["/campaigns/c/scenes/s/tokens/commands", { action: "duplicate", targets: [{ id: "Goblin", revision: 1 }] }])
+    })
+    it("Esc fecha só o menu, e minimizar a janela também o fecha", async () => {
+        const { ready, close } = preparation([token("Goblin", 35)])
+        await ready()
+        right(35)
+        fireEvent.keyDown(await item("Ocultar dos jogadores"), { key: "Escape" })
+        await waitFor(() => expect(screen.queryByRole("menu")).toBeNull())
+        expect(close).not.toHaveBeenCalled()
+        expect(screen.getByText("Preparando: Torre")).toBeTruthy()
+        right(35)
+        await item("Ocultar dos jogadores")
+        fireEvent.click(screen.getByLabelText("Minimizar janela Preparando: Torre"))
+        await waitFor(() => expect(screen.queryByRole("menu")).toBeNull())
+    })
+    it("oferece Múltipla e Ações em tela de toque", async () => {
+        vi.stubGlobal("matchMedia", (query: string) => ({ matches: query === COMPACT_QUERY, media: query, addEventListener: vi.fn(), removeEventListener: vi.fn(), addListener: vi.fn(), removeListener: vi.fn() }))
+        const { ready } = preparation([token("a", 35), token("b", 175)])
+        await ready()
+        expect(screen.getByRole("button", { name: "Múltipla" })).toBeTruthy()
+        act(() => actions().select(["a", "b"]))
+        fireEvent.click(screen.getByRole("button", { name: "Ações · 2" }))
+        expect(await item("Ocultar selecionados (2)")).toBeTruthy()
+        fireEvent.keyDown(screen.getByRole("menu"), { key: "Escape" })
+        await waitFor(() => expect(screen.queryByRole("menu")).toBeNull())
+        act(() => expect(m.hold.current!({ x: 35, y: 35 })).toBe(true))
+        expect(await item("Ocultar selecionados (2)")).toBeTruthy()
+    })
+})
