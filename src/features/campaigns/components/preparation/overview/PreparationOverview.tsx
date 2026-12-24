@@ -2,7 +2,7 @@
 
 import { useState, type ReactNode } from "react"
 import Link from "next/link"
-import { ArrowRight, BookMarked, CalendarDays, ClipboardList, Compass, Globe2, Layers, Mic, Route, TriangleAlert, type LucideIcon } from "lucide-react"
+import { ArrowRight, BookMarked, CalendarDays, ClipboardList, Compass, Globe2, History, Layers, Mic, Route, TriangleAlert, type LucideIcon } from "lucide-react"
 import { Button } from "@/components/ui/opex/button"
 import { JOURNAL_ENTRY_KIND_LABELS, type JournalEntryKind } from "../../../journal/constants"
 import { useCampaignJournalSummary } from "../../../hooks/useCampaignJournal"
@@ -159,8 +159,13 @@ function Stopped({ campaignId, data, navigation }: { campaignId: string; data: P
                         )}
                     </dd>
                     {data.status === "active" && (
-                        <dd className="pt-1">
+                        <dd className="flex flex-wrap gap-2 pt-1">
                             <RegisterPlayButton campaignId={campaignId} />
+                            {!session && !failed.includes("session") && (
+                                <Button size="sm" variant="ghost" onClick={() => navigation.go({ area: "historico" })}>
+                                    <History aria-hidden /> A campanha já começou? Reconstrua o histórico
+                                </Button>
+                            )}
                         </dd>
                     )}
                 </div>

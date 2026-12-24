@@ -28,6 +28,8 @@ export interface PreparationLocation {
     /** Estruturar: a aba da revisão e o item da proposta aberto (DND-128). */
     section: StructureSection | null
     proposal: string | null
+    /** Histórico: a aba da revisão (DND-145). O item aberto também usa `proposal`. */
+    history: HistorySection | null
     /** Capítulo cuja preparação está aberta sobre a linha do tempo, e a aba dela (DND-129). A parte aberta também usa `proposal`. */
     prep: string | null
     tab: ChapterTab | null
@@ -42,10 +44,15 @@ export interface PreparationLocation {
     spot: string | null
     /** O material foi aberto a partir da proposta ou do roteiro: o botão de voltar leva a ele. */
     fromProposal: boolean
+    /** O mesmo, a partir do histórico. */
+    fromHistory: boolean
 }
 
 export const STRUCTURE_SECTIONS = ["historia", "linha", "elenco", "decisoes"] as const
 export type StructureSection = (typeof STRUCTURE_SECTIONS)[number]
+
+export const HISTORY_SECTIONS = ["decisoes", "sessoes", "quem", "ponto"] as const
+export type HistorySection = (typeof HISTORY_SECTIONS)[number]
 
 export const CHAPTER_TABS = ["situacoes", "elenco", "sessoes", "impactos"] as const
 export type ChapterTab = (typeof CHAPTER_TABS)[number]
@@ -53,7 +60,7 @@ export type ChapterTab = (typeof CHAPTER_TABS)[number]
 export const TIMELINE_VIEWS = ["mapa", "linha", "lista"] as const
 export type TimelineViewMode = (typeof TIMELINE_VIEWS)[number]
 
-export const PREPARATION_START: PreparationLocation = { area: PREPARATION_DEFAULT_AREA, kind: null, status: null, audience: null, q: "", record: null, item: null, entity: null, view: null, compare: false, divergence: null, material: null, version: null, place: null, term: "", section: null, proposal: null, prep: null, tab: null, script: null, cast: false, encounter: null, atlas: null, spot: null, fromProposal: false }
+export const PREPARATION_START: PreparationLocation = { area: PREPARATION_DEFAULT_AREA, kind: null, status: null, audience: null, q: "", record: null, item: null, entity: null, view: null, compare: false, divergence: null, material: null, version: null, place: null, term: "", section: null, proposal: null, history: null, prep: null, tab: null, script: null, cast: false, encounter: null, atlas: null, spot: null, fromProposal: false, fromHistory: false }
 
 /** Lê `?area=&tipo=&situacao=&quem=&busca=&registro=&item=&entidade=&visao=&comparar=&desvio=&material=&versao=&local=&termo=&aba=&proposta=&preparo=&roteiro=&elenco=&encontro=&lugar=&ponto=&volta=`; valores desconhecidos são ignorados. */
 export function parsePreparation(params: URLSearchParams): PreparationLocation {
@@ -79,8 +86,10 @@ export function parsePreparation(params: URLSearchParams): PreparationLocation {
     const preparing = prep && /^[0-9a-f-]{36}$/.test(prep) ? prep : null
     const opened = isMaterialId(material) ? material : null
     const id = (name: string) => (/^[a-f0-9]{24}$/.test(params.get(name) ?? "") ? params.get(name) : null)
+    const at: PreparationArea = (PREPARATION_AREAS as readonly string[]).includes(area ?? "") ? (area as PreparationArea) : record ? "mundo" : opened ? "materiais" : PREPARATION_DEFAULT_AREA
+    const past = at === "historico" || (at === "materiais" && !!opened && params.get("volta") === "historico")
     return {
-        area: (PREPARATION_AREAS as readonly string[]).includes(area ?? "") ? (area as PreparationArea) : record ? "mundo" : opened ? "materiais" : PREPARATION_DEFAULT_AREA,
+        area: at,
         kind: known,
         status: known && (statusesOf(known) as readonly string[]).includes(status ?? "") ? (status as JournalEntryStatus) : null,
         audience: (JOURNAL_VISIBILITY_MODES as readonly string[]).includes(audience ?? "") ? (audience as JournalVisibilityMode) : null,
@@ -95,18 +104,20 @@ export function parsePreparation(params: URLSearchParams): PreparationLocation {
         version: opened && /^[1-9]\d{0,4}$/.test(version ?? "") ? Number(version) : null,
         place: opened && place ? formatPlace(place) : null,
         term: (params.get("termo") ?? "").slice(0, 100),
-        section: !preparing && (STRUCTURE_SECTIONS as readonly string[]).includes(section ?? "") ? (section as StructureSection) : null,
+        section: !preparing && !past && (STRUCTURE_SECTIONS as readonly string[]).includes(section ?? "") ? (section as StructureSection) : null,
         // Fichas usam o id da entrada que vão virar; o que é do plano, o id do item do plano.
         proposal: proposal && /^(?:[a-f0-9]{24}|[0-9a-f-]{36})$/.test(proposal) ? proposal : null,
+        history: past && (HISTORY_SECTIONS as readonly string[]).includes(section ?? "") ? (section as HistorySection) : null,
         prep: preparing,
         // `aba` é a da tela aberta: os nomes das duas podem coincidir.
-        tab: preparing && (CHAPTER_TABS as readonly string[]).includes(section ?? "") ? (section as ChapterTab) : null,
+        tab: preparing && !past && (CHAPTER_TABS as readonly string[]).includes(section ?? "") ? (section as ChapterTab) : null,
         script: written,
         cast: written !== null && params.get("elenco") === "mesa",
         encounter: written && encounter && /^[0-9a-f-]{36}$/.test(encounter) ? encounter : null,
         atlas: id("lugar"),
         spot: id("ponto"),
         fromProposal: !!opened && params.get("volta") === "proposta",
+        fromHistory: !!opened && params.get("volta") === "historico",
     }
 }
 
@@ -129,7 +140,9 @@ export function preparationQuery(location: PreparationLocation): string {
     if (location.place) params.set("local", location.place)
     if (location.term) params.set("termo", location.term)
     if (location.prep) params.set("preparo", location.prep)
-    const tab = location.prep ? location.tab : location.section
+    // Com uma fonte aberta a partir do histórico, a aba dele fica guardada para a volta.
+    const past = location.area === "historico" || (location.area === "materiais" && location.fromHistory && !location.fromProposal && location.material !== null)
+    const tab = past ? location.history : location.prep ? location.tab : location.section
     if (tab) params.set("aba", tab)
     if (location.proposal) params.set("proposta", location.proposal)
     if (location.script) params.set("roteiro", location.script)
@@ -138,6 +151,7 @@ export function preparationQuery(location: PreparationLocation): string {
     if (location.atlas) params.set("lugar", location.atlas)
     if (location.spot) params.set("ponto", location.spot)
     if (location.fromProposal && location.material) params.set("volta", "proposta")
+    else if (location.fromHistory && location.material) params.set("volta", "historico")
     return params.toString()
 }
 

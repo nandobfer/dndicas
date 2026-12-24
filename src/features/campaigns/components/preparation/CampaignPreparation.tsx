@@ -1,7 +1,7 @@
 "use client"
 import { useId, useLayoutEffect, useRef, useState, lazy, Suspense } from "react"
 import { MotionConfig } from "framer-motion"
-import { ClipboardList, Compass, FileStack, Globe2, Layers, MapPinned, Route, Users, Shield, Sparkles, Map as MapIcon } from "lucide-react"
+import { ClipboardList, Compass, FileStack, Globe2, History as Past, Layers, MapPinned, Route, Users, Shield, Sparkles, Map as MapIcon } from "lucide-react"
 import { CampaignMaps } from "../maps/CampaignMaps"
 import { IntegrationTabs } from "@/features/integrations/components/tabs/IntegrationTabs"
 import type { Campaign } from "../../types"
@@ -19,6 +19,7 @@ import { WorldView } from "./world/WorldView"
 import { TimelineSkeleton } from "./timeline/TimelineSkeleton"
 import { MaterialsSkeleton } from "./materials/MaterialsSkeletons"
 import { StructureSkeleton } from "./structure/StructureSkeletons"
+import { HistorySkeleton } from "./history/HistorySkeletons"
 import { AtlasSkeleton } from "../atlas/AtlasSkeleton"
 import { SessionsSkeleton } from "./sessions/SessionsSkeleton"
 
@@ -29,6 +30,8 @@ const Timeline = lazy(() => import("./timeline/TimelineView").then((m) => ({ def
 const Materials = lazy(() => import("./materials/MaterialsView").then((m) => ({ default: m.MaterialsView })))
 
 const Structure = lazy(() => import("./structure/StructureView").then((m) => ({ default: m.StructureView })))
+
+const History = lazy(() => import("./history/HistoryView").then((m) => ({ default: m.HistoryView })))
 
 const Sessions = lazy(() => import("./sessions/SessionsView").then((m) => ({ default: m.SessionsView })))
 
@@ -42,6 +45,7 @@ const AREA_TABS: Record<PreparationArea, PreparationTab> = {
     atlas: "atlas",
     materiais: "materials",
     estruturar: "structure",
+    historico: "history",
     personagens: "characters",
     npcs: "npcs",
     mapas: "maps",
@@ -55,7 +59,7 @@ const TAB_AREAS = Object.fromEntries(Object.entries(AREA_TABS).map(([area, tab])
  * filtros, página, prévia e janelas abertas. O `IntegrationTabs` é só a barra: o painel dele recria o conteúdo a cada
  * troca, por isso fica vazio e oculto, e o conteúdo mora nos `PreparationPanel`.
  *
- * Com `navigation` (página e janela da mesa, só para o mestre) ela vira a central: ganha "Visão geral", "Linha do tempo", "Sessões", "Mundo", "Atlas", "Materiais" e "Estruturar", e a posição
+ * Com `navigation` (página e janela da mesa, só para o mestre) ela vira a central: ganha "Visão geral", "Linha do tempo", "Sessões", "Mundo", "Atlas", "Materiais", "Estruturar" e "Histórico", e a posição
  * vem de fora. Sem ela (lobby e combate), continua com as abas de sempre e estado próprio.
  */
 export function CampaignPreparation({
@@ -111,6 +115,7 @@ export function CampaignPreparation({
                                       { id: "atlas" as const, label: "Atlas", icon: MapPinned },
                                       { id: "materials" as const, label: "Materiais", icon: FileStack },
                                       { id: "structure" as const, label: "Estruturar", icon: Sparkles },
+                                      { id: "history" as const, label: "Histórico", icon: Past },
                                   ]
                                 : []),
                             { id: "characters", label: "Personagens", icon: Users },
@@ -173,6 +178,13 @@ export function CampaignPreparation({
                     <PreparationPanel scope={scope} id="structure" active={tab === "structure"}>
                         <Suspense fallback={<StructureSkeleton />}>
                             <Structure campaign={campaign} navigation={central} active={tab === "structure"} />
+                        </Suspense>
+                    </PreparationPanel>
+                )}
+                {central && mounted("history") && (
+                    <PreparationPanel scope={scope} id="history" active={tab === "history"}>
+                        <Suspense fallback={<HistorySkeleton />}>
+                            <History campaign={campaign} navigation={central} active={tab === "history"} />
                         </Suspense>
                     </PreparationPanel>
                 )}

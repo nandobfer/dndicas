@@ -255,7 +255,8 @@ export function composeHistory(input: ComposeInput): HistoryDraft[] {
 
     const { point } = input.outline
     const current = input.nodeCodes.get(input.relate?.current ?? "") ?? null
-    if (point || current) {
+    // Sem resposta da IA o item nasce vazio: é nele que o mestre escreve onde o grupo está.
+    if (point || current || out.length) {
         const loose = point?.loose ?? []
         const sources = sourcesOf(pick([...(point?.facts ?? []), ...loose.flatMap((row) => row.facts)], byCode))
         out.push({
@@ -267,7 +268,7 @@ export function composeHistory(input: ComposeInput): HistoryDraft[] {
             options: [],
             sources,
             alerts: [],
-            machine: { ...EMPTY_CONTENT, title: point?.title || "Onde o grupo está", text: point?.text ?? "", reason: "Deduzido das fontes mais recentes. Confirme antes de seguir.", node: current, loose: loose.map((row) => row.text) },
+            machine: { ...EMPTY_CONTENT, title: point?.title || "Onde o grupo está", text: point?.text ?? "", reason: point || current ? "Deduzido das fontes mais recentes. Confirme antes de seguir." : "As fontes não dizem onde o grupo está. Escreva antes de confirmar.", node: current, loose: loose.map((row) => row.text) },
         })
     }
     return out

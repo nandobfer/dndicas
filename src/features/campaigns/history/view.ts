@@ -1,6 +1,8 @@
 import type { PlanContent } from "../plan/types"
 import { orderSessions, placeSessions, readDate } from "./chronology"
+import type { HistorySection } from "../world/links"
 import { isOpen, type HistoryCertainty, type HistoryKind } from "./constants"
+import type { HistoryDto, HistoryItemDto, HistoryRecordDto } from "./dto"
 import { targetItem } from "./identity"
 import { effective, type HistoryItem } from "./types"
 
@@ -78,4 +80,61 @@ export function nextPlanned({ nodes, currentNodeId }: Pick<PlanContent, "nodes" 
     const at = currentNodeId ? sequence.findIndex((node) => node.id === currentNodeId) : -1
     const rest = sequence.slice(Math.max(0, at)).filter((node) => node.kind === "session" && alive(node.id))
     return (rest.find((node) => node.id !== currentNodeId) ?? rest[0])?.id ?? null
+}
+
+/* ------------------------------------------------------------------ tela */
+
+export const HISTORY_SECTION_LABELS: Record<HistorySection, string> = { decisoes: "Decisões", sessoes: "Sessões", quem: "Quem é quem", ponto: "Ponto atual" }
+/** Aba em que cada item mora. O que espera resposta aparece também em "Decisões". */
+export const historySection = (kind: HistoryKind): HistorySection => (kind === "contradiction" ? "decisoes" : kind === "entity" ? "quem" : kind === "point" || kind === "next" ? "ponto" : "sessoes")
+
+export const asks = (item: HistoryItemDto) => needsAnswer(item) || item.update !== null || (isOpen(item.status) && item.alerts.length > 0)
+
+/** A entrada do diário em que o item vai escrever, ou já escreveu; `null`: nasce uma nova, ou o item não escreve no diário. */
+export function entryOf(item: HistoryItemDto, { items, records }: Pick<HistoryDto, "items" | "records">): HistoryRecordDto | null {
+    if (item.kind !== "entity" && item.kind !== "event") return null
+    const pointed = targetItem(item.target)
+    const other = pointed ? items.find((row) => row.id === pointed) : undefined
+    const written = item.applied?.entry?.id ?? other?.applied?.entry?.id
+    if (written) return records.find((row) => row.entry?.id === written) ?? null
+    if (other) return entryOf(other, { items, records })
+    return records.find((row) => row.id === item.target && row.entry) ?? null
+}
+
+export interface ApprovalPreview {
+    /** O que entra, na ordem. */
+    enters: HistoryItemDto[]
+    /** O que entra junto porque os escolhidos dependem. */
+    added: HistoryItemDto[]
+    /** Entradas que alguém além do mestre já lê. */
+    readers: { entry: string; title: string; mode: NonNullable<HistoryRecordDto["entry"]>["visibility"] }[]
+    /** Revisões que o mestre viu, por entrada. */
+    entries: Record<string, number>
+    /** Aprovado mesmo assim, entra como não confirmado. */
+    uncertain: HistoryItemDto[]
+}
+/** O que a aprovação vai gravar, com a mesma regra do servidor. `batch`: só o que tem fonte e não tem conflito. */
+export function previewHistory(ids: readonly string[], dto: Pick<HistoryDto, "items" | "records">, batch: boolean): ApprovalPreview {
+    const byId = new Map(dto.items.map((item) => [item.id, item]))
+    const updates = ids.filter((id) => byId.get(id)?.update)
+    const rest = ids.filter((id) => !updates.includes(id) && (!batch || isBatchable(byId.get(id)!, dto.items)))
+    const enters = [...updates, ...withNeeded(rest, dto.items)].map((id) => byId.get(id)!).filter((item) => !batch || ids.includes(item.id) || isBatchable(item, dto.items))
+    const touched = [...new Map(enters.flatMap((item) => {
+        const record = entryOf(item, dto)
+        return record?.entry ? [[record.entry.id, record] as const] : []
+    })).values()]
+    return {
+        enters,
+        added: enters.filter((item) => !ids.includes(item.id)),
+        readers: touched.flatMap(({ title, entry }) => (entry && entry.visibility !== "master" ? [{ entry: entry.id, title, mode: entry.visibility }] : [])),
+        entries: Object.fromEntries(touched.map(({ entry }) => [entry!.id, entry!.revision])),
+        uncertain: enters.filter((item) => mustBeUncertain(item, dto.items)),
+    }
+}
+
+/** Cada aprovação que ainda tem algo na campanha, da mais nova para a mais antiga. */
+export function importsOf(items: readonly HistoryItemDto[]): { batch: string; at: number; items: HistoryItemDto[] }[] {
+    const groups = new Map<string, HistoryItemDto[]>()
+    for (const item of items) if (item.applied) groups.set(item.applied.batch, [...(groups.get(item.applied.batch) ?? []), item])
+    return [...groups].map(([batch, rows]) => ({ batch, at: Math.max(...rows.map((row) => row.applied!.at)), items: rows })).sort((a, b) => b.at - a.at)
 }

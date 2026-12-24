@@ -57,6 +57,7 @@ export async function linkEvent({ viewer, session, context, done, applied }: Run
 
 /** O ponto atual que o mestre confirmou: o "Agora" do plano e a situação no rascunho dele, sem publicar nada. */
 export async function applyPoint({ viewer, session, content, context, done, applied, uncertain }: Run) {
+    if (!content.text && !content.node && !content.loose.length) throw new DomainError(400, "Escreva onde o grupo está antes de confirmar.")
     const doc = await loadPlan(viewer.campaignId, session)
     const before = doc?.currentNodeId ?? null
     if (content.node && !uncertain && before !== content.node) {
