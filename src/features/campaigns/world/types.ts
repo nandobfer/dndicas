@@ -74,7 +74,8 @@ export interface PreparationOverviewDto {
     /** Blocos que não carregaram; os demais continuam válidos. */
     failed: OverviewBlock[]
     state: JournalStateDto | null
-    session: { id: string; startedAt: number; endedAt: number | null; review: boolean } | null
+    /** A última sessão jogada. `id` é o da análise; `recording`, a última gravação dela. */
+    session: { id: string; recording: string | null; title: string; startedAt: number; endedAt: number | null; review: boolean } | null
     chapter: { id: string; title: string; excerpt: string; masterOnly: boolean } | null
     scene: { id: string; name: string } | null
     /** Próxima sessão do plano (DND-126); nula sem plano ou quando todas já aconteceram. */

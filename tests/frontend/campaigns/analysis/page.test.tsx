@@ -1,12 +1,12 @@
 /** @vitest-environment happy-dom */
 import { beforeEach, describe, expect, it, vi } from "vitest"
-import { fireEvent, render, screen, within } from "@testing-library/react"
+import { act, fireEvent, render, screen, within } from "@testing-library/react"
 import { AnalysisPage, SessionAnalysisCard } from "@/features/campaigns/components/analysis/AnalysisPage"
 import type { AnalysisItem, SessionAnalysis } from "@/features/campaigns/analysis/types"
 import type { Campaign } from "@/features/campaigns/types"
 
-const state = vi.hoisted(() => ({ query: {} as Record<string, unknown>, send: vi.fn(), campaign: {} as unknown }))
-vi.mock("@/features/campaigns/hooks/useSessionAnalysis", () => ({ useSessionAnalysis: () => state.query, useAnalysisImage: () => ({ pending: false, send: vi.fn() }), useAnalysisCommand: () => ({ pending: false, send: state.send }) }))
+const state = vi.hoisted(() => ({ query: {} as Record<string, unknown>, send: vi.fn(), fact: vi.fn(), campaign: {} as unknown }))
+vi.mock("@/features/campaigns/hooks/useSessionAnalysis", () => ({ useSessionAnalysis: () => state.query, useAnalysisImage: () => ({ pending: false, send: vi.fn() }), useAnalysisCommand: () => ({ pending: false, send: state.send }), useAnalysisReview: () => ({ pending: false, send: vi.fn(), conflict: null }), useBatchApply: () => ({ isPending: false, mutate: vi.fn() }), useFact: () => ({ isPending: false, mutateAsync: state.fact }) }))
 vi.mock("@/features/campaigns/hooks/useCampaignRealtime", () => ({ useCampaignRealtime: () => ({}) }))
 vi.mock("@/features/campaigns/components/call/CampaignCallProvider", async () => {
     const { createContext } = await import("react")
@@ -50,7 +50,73 @@ const campaign = (status = "active") => ({ id: "c", status, me: { id: "m", userI
 
 beforeEach(() => {
     state.send.mockReset()
+    state.fact.mockReset()
     state.campaign = campaign()
+})
+
+describe("sessão sem nenhum item", () => {
+    const type = () => {
+        fireEvent.click(screen.getByRole("button", { name: "Registrar um fato" }))
+        const dialog = within(screen.getByRole("alertdialog"))
+        fireEvent.change(dialog.getByLabelText("Título"), { target: { value: "A aliança" } })
+        fireEvent.change(dialog.getByLabelText("O que aconteceu"), { target: { value: "Mira aceitou." } })
+    }
+    const register = () => fireEvent.click(within(screen.getByRole("alertdialog")).getByRole("button", { name: "Registrar" }))
+    const fill = () => {
+        type()
+        register()
+    }
+
+    it("o primeiro resultado da análise não fecha o formulário nem apaga o que o mestre digitava", async () => {
+        state.fact.mockResolvedValue({ item: "f" })
+        const { rerender } = show(master({ status: "running", items: [] }))
+        type()
+        state.query = { ...state.query, data: master({ status: "running", items }) }
+        rerender(<AnalysisPage rid="s" />)
+        // As abas já tomaram o lugar do estado vazio.
+        expect(screen.getByRole("tab", { name: /Resumo/, hidden: true })).toBeTruthy()
+        register()
+        await act(async () => {})
+        expect(state.fact.mock.calls[0]![0]).toMatchObject({ title: "A aliança", text: "Mira aceitou." })
+        expect(screen.queryByRole("alertdialog")).toBeNull()
+    })
+
+    it("não registra sem dizer o que aconteceu", () => {
+        show(master({ items: [] }))
+        fireEvent.click(screen.getByRole("button", { name: "Registrar um fato" }))
+        fireEvent.change(within(screen.getByRole("alertdialog")).getByLabelText("Título"), { target: { value: "A aliança" } })
+        register()
+        expect(state.fact).not.toHaveBeenCalled()
+    })
+
+    it("o mestre registra o primeiro fato e cai na revisão, mesmo sem IA", async () => {
+        const fact = item({ id: "f", group: "highlight", section: "highlight", content: { title: "A aliança" }, review: { status: "pending", revision: 1, alerts: [], visibility: { mode: "master", memberIds: [] }, machine: null } })
+        const saved = Promise.withResolvers<void>()
+        state.fact.mockReturnValue(saved.promise)
+        const { rerender } = show(master({ items: [], agent: { available: false, reason: null } }))
+        fill()
+        // A lista recarregada chega antes de o pedido terminar: o botão do estado vazio já saiu da tela.
+        state.query = { ...state.query, data: master({ items: [fact] }) }
+        rerender(<AnalysisPage rid="s" />)
+        await act(async () => saved.resolve())
+        expect(state.fact.mock.calls[0]![0]).toMatchObject({ title: "A aliança", text: "Mira aceitou." })
+        expect(screen.getByRole("tab", { name: /Revisão/ }).getAttribute("aria-selected")).toBe("true")
+    })
+
+    it("se falhar, o texto digitado fica no formulário", async () => {
+        state.fact.mockRejectedValue(new Error("rede"))
+        show(master({ items: [] }))
+        fill()
+        await act(async () => {})
+        expect(within(screen.getByRole("alertdialog")).getByLabelText<HTMLTextAreaElement>("O que aconteceu").value).toBe("Mira aceitou.")
+    })
+
+    it("jogador e campanha arquivada não têm o botão", () => {
+        show(master({ items: [], owner: false })).unmount()
+        state.campaign = campaign("archived")
+        show(master({ items: [] }))
+        expect(screen.queryByRole("button", { name: "Registrar um fato" })).toBeNull()
+    })
 })
 
 describe("mestre", () => {
@@ -68,7 +134,7 @@ describe("mestre", () => {
 
     it("avisa que a transcrição mudou e só reprocessa depois de confirmar", () => {
         show(master({ status: "review", stale: true, incomplete: true }))
-        expect(screen.getByText(/A transcrição mudou depois desta análise/)).toBeTruthy()
+        expect(screen.getByText(/As gravações ou as fontes mudaram depois desta análise/)).toBeTruthy()
         expect(screen.getByText(/A transcrição está incompleta/)).toBeTruthy()
         fireEvent.click(screen.getByRole("button", { name: "Reprocessar" }))
         expect(state.send).not.toHaveBeenCalled()

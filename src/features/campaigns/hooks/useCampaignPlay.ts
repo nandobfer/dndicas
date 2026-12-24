@@ -161,7 +161,7 @@ export function usePlayQueue(campaignId: string) {
 }
 export type PlayQueueControl = ReturnType<typeof usePlayQueue>
 
-type Action = { type: "start"; sessionId: string } | { type: "end" | "script"; id: string } | { type: "link" | "unlink"; id: string; recordingId: string }
+type Action = { type: "start"; sessionId: string } | { type: "script"; id: string } | { type: "link" | "unlink"; id: string; recordingId: string }
 const requestFor = (action: Action) =>
     action.type === "start"
         ? { method: "POST", path: "", data: { sessionId: action.sessionId } }
@@ -169,7 +169,7 @@ const requestFor = (action: Action) =>
           ? { method: action.type === "link" ? "POST" : "DELETE", path: `/${action.id}/recordings/${action.recordingId}` }
           : { method: "POST", path: `/${action.id}/${action.type}` }
 
-/** Começar, encerrar, trocar de roteiro e vincular gravação: na hora ou não acontecem, nunca ficam para depois. */
+/** Começar, trocar de roteiro e vincular gravação: na hora ou não acontecem, nunca ficam para depois. */
 export function usePlayActions(campaignId: string) {
     const { userId } = useAuth()
     const client = useQueryClient()

@@ -1,7 +1,7 @@
 "use client"
 
 import { useCallback, useMemo, useState } from "react"
-import { Loader2, Mic, X } from "lucide-react"
+import { Loader2, Mic, NotebookPen, X } from "lucide-react"
 import { toast } from "sonner"
 import { Button } from "@/components/ui/opex/button"
 import { ConfirmDialog } from "@/components/ui/opex/confirm-dialog"
@@ -16,6 +16,7 @@ import { JOURNAL_ENTRY_KIND_LABELS, JOURNAL_ENTRY_KINDS, JOURNAL_LIMITS, JOURNAL
 import { HIDDEN_ALIAS, type JournalAlias } from "../../journal/aliases"
 import { detailsOf, emptyDetails, type JournalDetails } from "../../journal/details"
 import type { JournalEntryInput } from "../../journal/schema"
+import { sourceKey } from "../../journal/sources"
 import type { JournalEntryDraftDto, JournalEntryDto, JournalMemberOption, JournalMentionDto } from "../../journal/types"
 import { isJournalConflict, useCampaignJournalActions, useCampaignJournalDraft, useCampaignJournalSubjects } from "../../hooks/useCampaignJournal"
 import { useWorldMatches } from "../../hooks/useCampaignWorld"
@@ -373,8 +374,9 @@ function EditorForm({ campaignId, draft, start, played, members, onClose, onSave
                         {form.sources.length > 0 && (
                             <ul className="flex flex-wrap gap-1.5">
                                 {form.sources.map((source, index) => (
-                                    <li key={`${source.recordingId}:${source.at}:${index}`} className="inline-flex items-center gap-1 rounded-full border border-white/10 px-2 py-0.5 text-xs">
-                                        <Mic className="h-3 w-3" aria-hidden /> Sessão gravada{at(source.at)}
+                                    <li key={sourceKey(source)} className="inline-flex items-center gap-1 rounded-full border border-white/10 px-2 py-0.5 text-xs">
+                                        {source.kind === "play" ? <NotebookPen className="h-3 w-3" aria-hidden /> : <Mic className="h-3 w-3" aria-hidden />} {source.kind === "play" ? "Sessão registrada" : "Sessão gravada"}
+                                        {at(source.at)}
                                         <button type="button" className="rounded-full p-0.5 hover:bg-white/10" onClick={() => set("sources", form.sources.filter((_, i) => i !== index))} aria-label="Remover fonte">
                                             <X className="h-3 w-3" aria-hidden />
                                         </button>

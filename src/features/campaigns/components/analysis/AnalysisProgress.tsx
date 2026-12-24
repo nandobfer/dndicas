@@ -46,7 +46,7 @@ export function AnalysisProgress({ analysis: a, editable, command }: { analysis:
             <header className="space-y-1">
                 <h2 className="font-semibold">Processamento</h2>
                 <p role="status">{analysisHeadline(a)}</p>
-                {a.stale && <p className="text-sm text-amber-300">A transcrição mudou depois desta análise. Reprocesse para atualizar.</p>}
+                {a.stale && <p className="text-sm text-amber-300">As gravações ou as fontes mudaram depois desta análise. Reprocesse para atualizar.</p>}
                 {a.incomplete && <p className="text-sm text-amber-300">A transcrição está incompleta ou indisponível: a análise pode não cobrir a sessão inteira.</p>}
                 {a.agent && !a.agent.available && a.agent.reason && <p className="text-xs text-muted-foreground">{a.agent.reason}</p>}
             </header>

@@ -3,6 +3,7 @@ import { mergeAliases, nameKey } from "../../journal/aliases"
 import { JOURNAL_LIMITS as J, type JournalEntryKind } from "../../journal/constants"
 import { detailsOf, emptyDetails, JOURNAL_DETAIL_LIMITS as D, type JournalDetails } from "../../journal/details"
 import { entryLink } from "../../journal/links"
+import { sourceOf } from "../../journal/sources"
 import { journalEntryInputSchema, type JournalEntryInput } from "../../journal/schema"
 import type { JournalEntryDoc } from "../../models/journal"
 import type { Segment, StructureContent } from "../../structure/types"
@@ -42,7 +43,7 @@ export const inputOf = (doc: JournalEntryDoc): JournalEntryInput => {
         attachments: [...draft.attachments],
         subject: draft.subject ? subjectRef(draft.subject) : null,
         catalog: draft.catalog ? { kind: draft.catalog.kind, id: draft.catalog.id } : null,
-        sources: draft.sources.map((row) => ({ kind: "recording" as const, recordingId: row.recordingId, at: row.at ?? null, lineId: row.lineId ?? null })),
+        sources: draft.sources.map(sourceOf),
         timeline: draft.timeline ? { order: draft.timeline.order, label: draft.timeline.label ?? "" } : null,
         details: draft.details ?? null,
         visibility: { mode: doc.visibility.mode, memberIds: [...doc.visibility.memberIds] },

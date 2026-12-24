@@ -99,7 +99,7 @@ export function JournalView({ summary, color, start }: { summary: JournalSummary
                             <JournalAtlas campaignId={campaignId} />
                         </Suspense>
                     )}
-                    {tab === "sessoes" && <JournalSessions campaignId={campaignId} />}
+                    {tab === "sessoes" && <JournalSessions campaignId={campaignId} editable={summary.status === "active"} />}
                     {tab === "cronologia" && <JournalTimeline campaignId={campaignId} color={color} />}
                     {tab === "galeria" && <JournalGallery campaignId={campaignId} color={color} />}
                     {tab === "notas" && <JournalNotes campaignId={campaignId} color={color} owner={summary.canEdit} />}

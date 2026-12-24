@@ -4,10 +4,12 @@ import { DomainError, withRoute } from "@/lib/api/route"
 import { ok } from "@/lib/api/responses"
 import { logger } from "@/lib/logger"
 import { CAMPAIGNS_PLAY_PERMISSION } from "../../constants"
+import { closingSchema, manualPlaySchema, planLinkSchema, playEndSchema } from "../../play/closing-schema"
 import { clueSchema, currentSchema, noteAddSchema, noteEditSchema, playStartSchema, sceneMarkSchema } from "../../play/schema"
 import type { PlayCommand } from "../../play/types"
 import { missing } from "../access"
 import { loadMaster, requireWritable } from "../materials/access"
+import { linkPlan, readClosing, registerPlay, saveClosing } from "./closing"
 import { adoptScript, applyToPlay, endPlay, linkRecording, startPlay, unlinkRecording } from "./commands"
 import { readCurrentScript, readPlay, readPlays, readPlayState } from "./queries"
 
@@ -31,6 +33,7 @@ export const playsRoute = withRoute<{ id: string }>(async ({ req, params }) => {
         if (path.length > 3) throw missing()
         if (req.method === "GET") {
             if (!first) return reply(await readPlays(master))
+            if (second === "closing" && !third) return reply(await readClosing(master, uuid.parse(first)))
             if (second) throw missing()
             if (first === "script") return reply(await readCurrentScript(master, uuid.parse(req.nextUrl.searchParams.get("session"))))
             return reply(await readPlay(master, uuid.parse(first)))
@@ -42,6 +45,7 @@ export const playsRoute = withRoute<{ id: string }>(async ({ req, params }) => {
             if (req.method !== "POST") throw missing()
             return reply(await readPlay(master, await startPlay(master, playStartSchema.parse(await body()).sessionId, operation)), 201)
         }
+        if (first === "manual" && !second && req.method === "POST") return reply(await readClosing(master, await registerPlay(master, manualPlaySchema.parse(await body()), operation)), 201)
         const id = uuid.parse(first)
         const route = [req.method, second, third && "*"].filter(Boolean).join(" ")
         const command = async (): Promise<PlayCommand | null> => {
@@ -58,8 +62,13 @@ export const playsRoute = withRoute<{ id: string }>(async ({ req, params }) => {
             await applyToPlay(master, id, operation, change)
             return reply(await readPlayState(master, id))
         }
+        if (route === "POST closing") await saveClosing(master, id, closingSchema.parse(await body()), revision(), operation)
+        else if (route === "POST plan") await linkPlan(master, id, planLinkSchema.parse(await body()).sessionId, operation)
+        if (route === "POST closing" || route === "POST plan") return reply(await readClosing(master, id))
         if (route === "POST script") await adoptScript(master, id, operation)
-        else if (route === "POST end") await endPlay(master, id, operation)
+        else if (route === "POST end") {
+            await endPlay(master, id, operation, playEndSchema.parse((await body()) ?? {}).closing)
+        }
         else if (route === "POST recordings *") await linkRecording(master, id, uuid.parse(third), operation)
         else if (route === "DELETE recordings *") await unlinkRecording(master, id, uuid.parse(third), operation)
         else throw missing()

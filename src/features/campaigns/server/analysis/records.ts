@@ -1,5 +1,6 @@
 import type { ClientSession } from "mongoose"
 import type { WikiRecord } from "../../analysis/matching"
+import { wikiDetailsOf } from "../../analysis/wiki"
 import { nameKey } from "../../journal/aliases"
 import { JournalEntries, type JournalEntryDoc } from "../../models/journal"
 import { subjectRef } from "../journal/subjects"
@@ -21,6 +22,8 @@ const entriesOf = (campaignId: string, fields: Record<string, 1>, session: Clien
 export async function loadRecords(campaignId: string, recording: string | null, session: ClientSession | null = null): Promise<WikiRecord[]> {
     const docs = await entriesOf(campaignId, { kind: 1, draft: 1, "publication.version": 1, revision: 1, dirty: 1, visibility: 1 }, session).lean<JournalEntryDoc[]>()
     // Sem gravação (DND-128), só não há os papéis de quem participou dela.
+    const titles = new Map(docs.map((doc) => [String(doc._id), doc.draft.title]))
+    const titleOf = (id: string | null | undefined) => titles.get(id ?? "") ?? null
     return identify(docs, await loadCast(campaignId, recording ?? "", session), (doc): Entry => ({
         id: String(doc._id),
         revision: doc.revision,
@@ -29,6 +32,7 @@ export async function loadRecords(campaignId: string, recording: string | null, 
         aliases: aliasesOf(doc),
         attachments: [...doc.draft.attachments],
         timeline: !!doc.draft.timeline,
+        details: doc.draft.details ? wikiDetailsOf(doc.kind, { ...doc.draft.details, holder: titleOf(doc.draft.details.holder), location: titleOf(doc.draft.details.location) }) : null,
         pending: isPending(doc),
         visibility: { mode: doc.visibility.mode, memberIds: [...doc.visibility.memberIds] },
     }))

@@ -94,7 +94,7 @@ export function codeOf(prompt: string, text: string) {
     return prompt.split("\n").find((row) => /^[A-Z]\d+ \| /.test(row) && row.includes(text))?.split(" | ")[0] ?? "X0"
 }
 export const stageOf = (prompt: string) =>
-    prompt.startsWith("Extraia") ? "digest" : prompt.startsWith("Escreva a recap") ? "recap" : prompt.startsWith("Liste os pontos") ? "points" : prompt.startsWith("Analise") ? "analysis" : prompt.startsWith("Sugira feitos") ? "feats" : prompt.startsWith("Escolha até") ? "highlights" : wikiGroupOfPrompt(prompt) ? "wiki" : "other"
+    prompt.startsWith("Extraia") ? "digest" : prompt.startsWith("Escreva a recap") ? "recap" : prompt.startsWith("Liste os pontos") ? "points" : prompt.startsWith("Analise") ? "analysis" : prompt.startsWith("Sugira feitos") ? "feats" : prompt.startsWith("Escolha até") ? "highlights" : wikiGroupOfPrompt(prompt) ? "wiki" : prompt.startsWith("Descreva como a campanha") ? "state" : "other"
 /** Grupo de entidades pedido por um prompt de propostas para o diário. */
 export const wikiGroupOfPrompt = (prompt: string) => (prompt.startsWith("Proponha o que registrar") ? WIKI_GROUPS.find((group) => prompt.split("\n")[0]!.includes(`sobre ${wikiGroups[group].label} `)) : undefined)
 /** Respostas coerentes com a cena padrão, com o modelo afirmando demais: o plano de Garrick vem como `ocorreu`. */
@@ -130,5 +130,6 @@ export function answerFor(prompt: string): string {
             ],
         })
     if (stageOf(prompt) === "wiki") return JSON.stringify({ entries: [] })
+    if (stageOf(prompt) === "state") return JSON.stringify({ items: [] })
     return "{}"
 }

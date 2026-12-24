@@ -62,7 +62,7 @@ describe("fila e gatilho", () => {
         expect((await transcripts().findOne({ _id: "s1" }))!.analyze).toBeUndefined()
         await drain()
         expect(mock.generate.mock.calls.map(([request]) => stageOf(request.prompt)).at(0)).toBe("digest")
-        expect(mock.generate).toHaveBeenCalledTimes(10)
+        expect(mock.generate).toHaveBeenCalledTimes(12)
         const dto = await readAnalysis(world.campaignId, "a", "s1")
         expect(dto).toMatchObject({ status: "review", owner: true, stale: false, incomplete: false })
         expect(dto.stages!.map((s) => [s.key, s.state])).toEqual([
@@ -73,10 +73,12 @@ describe("fila e gatilho", () => {
             ["analysis", "done"],
             ["feats", "done"],
             ["highlights", "done"],
+            ["wiki:findings", "done"],
             ["wiki:people", "done"],
             ["wiki:places", "done"],
             ["wiki:quests", "done"],
             ["wiki:story", "done"],
+            ["state", "done"],
         ])
         expect(dto.stages![1]).toMatchObject({ model: "m", usage: { input: 10, output: 5, cost: 0.01 } })
         // Consumo na origem própria, em nome do dono, e sem ficha nem nota do mestre no texto enviado.
@@ -94,7 +96,7 @@ describe("fila e gatilho", () => {
         await recoverAnalyses()
         await drain()
         expect((await analysis()).status).toBe("review")
-        expect(mock.generate).toHaveBeenCalledTimes(10)
+        expect(mock.generate).toHaveBeenCalledTimes(12)
     })
 
     it("com o início manual, espera o mestre; a operação repetida não reinicia", async () => {

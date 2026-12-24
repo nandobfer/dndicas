@@ -1,10 +1,13 @@
 import mongoose from "mongoose"
 import type { AnalysisAlert, AnalysisFailure, AnalysisStatus, ItemStatus, Nature } from "../analysis/constants"
+import type { Contribution } from "../analysis/contribution"
+import type { EvidenceOrigin } from "../analysis/origins"
+import type { SceneMark } from "../play/constants"
 import type { JournalVisibilityMode } from "../journal/constants"
 import type { CampaignRatio } from "@/lib/ai/providers"
 
 /**
- * Análise das sessões gravadas (DND-103). `_id` da análise = id da gravação. As etapas guardam a saída da máquina; os
+ * Análise das sessões (DND-103). `_id` da análise = id da gravação ou, sem gravação, o da partida (DND-132). As etapas guardam a saída da máquina; os
  * itens guardam o que o mestre revisa; as versões são os snapshots publicados, a única fonte dos jogadores e do agente.
  */
 export type AnalysisDoc = {
@@ -51,8 +54,11 @@ export type StageDoc = {
     updatedAt: number
 }
 
-/** Sem `lineId`, a evidência é um fato da mesa (rolagem ou combate) naquele instante. */
-export type Evidence = { lineId: string | null; at: number }
+/**
+ * Sem `lineId` nem `from`, a evidência é um fato da mesa (rolagem ou combate) naquele instante. `recording` só aparece quando não é a
+ * gravação que dá o id à análise; `null`: nada foi gravado ali. `ref` identifica o trecho escrito, que não tem fala.
+ */
+export type Evidence = { lineId: string | null; at: number; recording?: string | null; from?: EvidenceOrigin; ref?: string }
 /** Ilustração de um destaque. `assetId` é a imagem em uso; `generation` muda a cada pedido, nunca numa retomada. */
 export type ItemImage = {
     generation: number
@@ -62,12 +68,27 @@ export type ItemImage = {
     assetId?: string
     model?: string
 }
+/** A entrada do diário que a aprovação criou ou atualizou. Antes da DND-132, só `entryId` e `at`. */
+export type Applied = {
+    entryId: string
+    at: number
+    /** O que a proposta acrescentou, para corrigir ou retirar só isso. */
+    made?: Contribution
+    /** Título com que foi aprovada: a correção só muda o da entrada se o mestre mudou este. */
+    title?: string
+    /** A entrada nasceu desta aprovação. */
+    created?: boolean
+    /** Última revisão em que só a análise tinha gravado a entrada: igual à de agora, o mestre não mexeu nela. */
+    revision?: number
+}
+/** Nome citado que ainda não tem entrada: a ligação é completada quando a proposta dele for aprovada. */
+export type Waiting = { field: "relation" | "holder" | "location"; name: string; label: string }
 export type ItemVisibility = { mode: JournalVisibilityMode; memberIds: string[] }
 export type ItemDoc = {
     _id: string
     session: string
     campaignId: string
-    group: "recap" | "analysis" | "feat" | "highlight" | "wiki"
+    group: "recap" | "analysis" | "feat" | "highlight" | "wiki" | "plan" | "state" | "outside"
     section: string
     /** Etapa que gerou o item. */
     stage: string
@@ -84,8 +105,19 @@ export type ItemDoc = {
     alerts: AnalysisAlert[]
     /** Só nos destaques. */
     image?: ItemImage
-    /** Só nas propostas: a entrada do diário que a aprovação criou ou atualizou. */
-    applied?: { entryId: string; at: number }
+    /** Nas propostas para o diário e no resultado do roteiro que criou um acontecimento. */
+    applied?: Applied
+    waiting?: Waiting[]
+    /** Item do plano ligado a uma entrada pela aprovação. */
+    linked?: { nodeId: string; entryId: string; before: string | null }
+    /** Marca da cena na partida antes da aprovação. */
+    marked?: { before: SceneMark | null; after: SceneMark }
+    /** Situação atual: o que o campo dizia antes da aprovação. */
+    stated?: { before: string; after: string; published: string | null }
+    /** Escrito pelo mestre: nenhuma etapa o troca nem o apaga. */
+    manual?: true
+    /** "Isto aconteceu": a proposta que nasceu deste item. */
+    became?: string
     visibility: ItemVisibility
     revision: number
     updatedAt: number
@@ -117,6 +149,7 @@ export async function analysisIndexes() {
         items().createIndex({ session: 1, group: 1, fingerprint: 1 }, { unique: true }),
         items().createIndex({ session: 1, status: 1 }),
         items().createIndex({ campaignId: 1, "image.assetId": 1 }, { sparse: true }),
+        items().createIndex({ campaignId: 1, "applied.entryId": 1 }, { sparse: true }),
         stages().createIndex({ instance: 1, state: 1, next: 1 }, { partialFilterExpression: { instance: { $exists: true } } }),
         versions().createIndex({ session: 1, version: -1 }, { unique: true }),
         versions().createIndex({ campaignId: 1, publishedAt: -1 }),

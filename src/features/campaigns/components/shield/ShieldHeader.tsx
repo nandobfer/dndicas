@@ -1,14 +1,16 @@
 "use client"
 
 import { useEffect, useState } from "react"
-import { CircleAlert, CircleStop, CloudOff, Loader2 } from "lucide-react"
+import Link from "next/link"
+import { CircleAlert, CircleStop, ClipboardCheck, CloudOff, Loader2 } from "lucide-react"
 import { Button } from "@/components/ui/opex/button"
-import { ConfirmDialog } from "@/components/ui/opex/confirm-dialog"
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/core/ui/select"
 import type { PlayDto, PlaysDto } from "../../play/dto"
 import type { PlayQueue } from "../../play/queue"
 import { elapsed, type ShieldTarget } from "../../play/view"
 import type { SetShield } from "../../hooks/useShieldState"
+import { campaignRoutes } from "../../routes"
+import { ClosingDialog } from "../closing/ClosingDialog"
 import { plural, shortDate } from "../preparation/materials/materials-ui"
 
 const dateOf = (at: number) => shortDate(new Date(at).toISOString())
@@ -52,7 +54,7 @@ function Clock({ since }: { since: number }) {
 }
 
 /** A partida e a gravação, uma em cada linha: encerrar uma não encerra a outra. */
-export function PlayStatus({ dto, busy, unsent, paused, onEnd }: { dto: PlayDto; busy: boolean; /** Encerrada, a partida não aceita mais marcas: o que falta salvar vai antes. */ unsent: boolean; paused: boolean; onEnd: () => Promise<unknown> }) {
+export function PlayStatus({ campaignId, dto, busy, unsent, paused, onEnding }: { campaignId: string; dto: PlayDto; busy: boolean; /** Encerrada, a partida não aceita mais marcas: o que falta salvar vai antes. */ unsent: boolean; paused: boolean; onEnding: () => void }) {
     const [ending, end] = useState(false)
     const { play, recordings } = dto
     const live = recordings.some((recording) => !recording.endedAt)
@@ -67,19 +69,21 @@ export function PlayStatus({ dto, busy, unsent, paused, onEnd }: { dto: PlayDto;
                 </p>
             </div>
             {play.status === "open" && dto.canEdit && (
-                <Button size="sm" variant="ghost" disabled={busy || paused || unsent} onClick={() => end(true)}>
+                <Button size="sm" variant="ghost" disabled={busy || paused || unsent} onClick={() => {
+                        onEnding()
+                        end(true)
+                    }}>
                     <CircleStop aria-hidden /> Encerrar
                 </Button>
             )}
-            <ConfirmDialog
-                open={ending}
-                onOpenChange={end}
-                title="Encerrar a partida?"
-                description={`As marcas e os registros ficam guardados. ${live ? "A gravação continua até você encerrá-la no controle dela." : ""}`}
-                confirmLabel="Encerrar partida"
-                pending={busy}
-                onConfirm={() => void onEnd().then(() => end(false))}
-            />
+            {play.status === "closed" && (
+                <Button size="sm" variant="ghost" asChild>
+                    <Link href={campaignRoutes.analysis(campaignId, play.id)} target="_blank" rel="noreferrer">
+                        <ClipboardCheck aria-hidden /> Revisar
+                    </Link>
+                </Button>
+            )}
+            {ending && <ClosingDialog campaignId={campaignId} playId={play.id} newTab ending onClose={() => end(false)} />}
         </div>
     )
 }

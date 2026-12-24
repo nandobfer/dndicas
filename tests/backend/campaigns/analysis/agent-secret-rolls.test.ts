@@ -97,7 +97,8 @@ const critical = (rollId: string, sequence: number, visibility: string) => ({
     visibility,
     readers: [world.members.b],
 })
-const leak = /(Autor|Rotulo)-(secreta|privada)|9731/
+// O total só conta solto: um UUID sorteado também pode ter "9731" no meio.
+const leak = /(Autor|Rotulo)-(secreta|privada)|(?<![\da-f])9731(?![\da-f])/
 async function publishSession() {
     await DiceRolls.collection.insertMany([critical("aberta", 1, "public"), critical("secreta", 2, "secret"), critical("privada", 3, "private")] as never[])
     await queueAnalysis(await seedSession(world))
@@ -108,7 +109,7 @@ async function publishSession() {
     }
     const command = async () => ({ operation: op(), revision: (await analyses().findOne({ _id: "s1" }))!.revision })
     const review = async (input: object) => {
-        const rows = (await readAnalysis(world.campaignId, "a", "s1", false)).items.filter((item) => item.group !== "wiki")
+        const rows = (await readAnalysis(world.campaignId, "a", "s1", false)).items.filter((item) => !["wiki", "plan", "state", "outside"].includes(item.group))
         const items = rows.map((item) => ({ id: item.id, revision: item.review!.revision }))
         await reviewItems(world.campaignId, "a", "s1", reviewCommand.parse({ operation: op(), items, ...input }))
     }

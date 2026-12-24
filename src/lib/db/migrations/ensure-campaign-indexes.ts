@@ -26,6 +26,7 @@ import { atlasIndexes } from "@/features/campaigns/models/atlas"
 import { playIndexes } from "@/features/campaigns/models/plays"
 import { CampaignPlans, CampaignPlanVersions } from "@/features/campaigns/models/plan"
 import { JournalEntries, JournalNotes, JournalStates, JournalVersions } from "@/features/campaigns/models/journal"
+import { JournalMoments } from "@/features/campaigns/models/journal-moments"
 
 /** Garante a unicidade mesmo quando os modelos são carregados antes da conexão. */
 export async function ensureCampaignIndexes(): Promise<void> {
@@ -52,7 +53,7 @@ export async function ensureCampaignIndexes(): Promise<void> {
         Characters.createIndexes(),
         Npcs.createIndexes(),
         HpPreviews.createIndexes(),
-        JournalEntries.createIndexes(), JournalVersions.createIndexes(), JournalStates.createIndexes(), JournalNotes.createIndexes(),
+        JournalEntries.createIndexes(), JournalVersions.createIndexes(), JournalStates.createIndexes(), JournalNotes.createIndexes(), JournalMoments.createIndexes(),
         CampaignPlans.createIndexes(), CampaignPlanVersions.createIndexes(),
         SoundStates.createIndexes(), SoundTracks.createIndexes(),
         MapPlaybacks.createIndexes(),

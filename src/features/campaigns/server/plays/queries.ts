@@ -1,5 +1,5 @@
 import { plays, type PlayDoc } from "../../models/plays"
-import { sessionBlocks, sessionVersions, type SessionVersionDoc } from "../../models/session-prep"
+import { sessionBlocks, sessionVersions } from "../../models/session-prep"
 import { isLived } from "../../chapters/sessions"
 import { PLAY_LIMITS as L } from "../../play/constants"
 import type { PlayDto, PlayScriptDto, PlayStateDto, PlaySummaryDto, PlaysDto } from "../../play/dto"
@@ -7,7 +7,6 @@ import { sameScript } from "../../play/rules"
 import { planTree } from "../../plan/tree"
 import type { PlanContent } from "../../plan/types"
 import { resourcesOf } from "../../session-prep/resources"
-import type { PrepBlock } from "../../session-prep/types"
 import { planDocOf } from "../chapters/round"
 import { journalLinkTargets } from "../journal/markdown"
 import type { Master } from "../materials/access"
@@ -16,12 +15,12 @@ import { contentOf } from "../plan/plan"
 import { requireSession } from "../session-prep/access"
 import { scenesOf } from "../session-prep/blocks"
 import { blockDto, citedOf, stockOf } from "../session-prep/queries"
-import { loadPrepVersion, readScript } from "../session-prep/versions"
-import { loadNotes, loadPlay, stateOf } from "./access"
+import { readScript } from "../session-prep/versions"
+import { loadNotes, loadPlay, stateOf, usedScript, type UsedScript } from "./access"
 import { recordingsOf } from "./recordings"
 
 /** Leituras do Escudo do Mestre (DND-131). Nenhuma cria partida, versão ou qualquer outra coisa. */
-const summaryDto = ({ _id: id, sessionId, title, chapter, status, startedAt, endedAt }: PlayDoc): PlaySummaryDto => ({ id, sessionId, title, chapter, status, startedAt, endedAt })
+export const summaryDto = ({ _id: id, sessionId, title, chapter, status, startedAt, endedAt }: PlayDoc): PlaySummaryDto => ({ id, sessionId, title, chapter, status, startedAt, endedAt })
 
 export async function readPlays(master: Master): Promise<PlaysDto> {
     const { campaignId } = master
@@ -49,15 +48,10 @@ export async function readPlays(master: Master): Promise<PlaysDto> {
     }
 }
 
-interface Script {
-    scenes: SessionVersionDoc["scenes"]
-    blocks: readonly PrepBlock[]
-}
-const EMPTY: Script = { scenes: [], blocks: [] }
-const summaryOf = (content: PlanContent, sessionId: string) => content.nodes.find((node) => node.id === sessionId && node.kind === "session")?.summary
+const summaryOf = (content: PlanContent, sessionId: string | null) => content.nodes.find((node) => node.id === sessionId && node.kind === "session")?.summary
 
 /** O texto vem do roteiro pedido; nomes, fichas e recursos ligados são os de agora. */
-async function scriptDto(master: Master, content: PlanContent, head: PlayScriptDto["session"], script: Script, { play = null, texts = [] }: { play?: PlayDoc | null; texts?: string[] } = {}): Promise<PlayScriptDto> {
+async function scriptDto(master: Master, content: PlanContent, head: PlayScriptDto["session"], script: UsedScript, { play = null, texts = [] }: { play?: PlayDoc | null; texts?: string[] } = {}): Promise<PlayScriptDto> {
     const { campaignId } = master
     const blocks = script.blocks.filter((block) => !block.removed)
     const last = await plays().find({ campaignId, status: "closed", ...(play ? { startedAt: { $lt: play.startedAt } } : {}) }).sort({ startedAt: -1 }).limit(1).next()
@@ -65,7 +59,7 @@ async function scriptDto(master: Master, content: PlanContent, head: PlayScriptD
     const mentioned = [...texts, ...(previous?.facts ?? [])].flatMap((text) => journalLinkTargets(text).flatMap((target) => ("entryId" in target ? [target.entryId] : [])))
     const [{ docs, ...cited }, past] = await Promise.all([
         citedOf(master, blocks, [...script.scenes.flatMap((scene) => scene.involved), ...mentioned]),
-        plays().find({ campaignId, sessionId: head.id, status: "closed", ...(play ? { _id: { $ne: play._id } } : {}) }, { projection: { scenes: 1 } }).sort({ startedAt: 1 }).toArray(),
+        head.id === null ? [] : plays().find({ campaignId, sessionId: head.id, status: "closed", ...(play ? { _id: { $ne: play._id } } : {}) }, { projection: { scenes: 1 } }).sort({ startedAt: 1 }).toArray(),
     ])
     const stock = await stockOf(campaignId, docs)
     const live = new Map(content.nodes.map((node) => [node.id, node]))
@@ -83,8 +77,8 @@ async function scriptDto(master: Master, content: PlanContent, head: PlayScriptD
     }
 }
 async function previousDto(play: PlayDoc): Promise<NonNullable<PlayScriptDto["previous"]>> {
-    const { version } = play.versions.at(-1)!
-    const [notes, doc] = await Promise.all([loadNotes(play.campaignId, play._id), version === null ? null : sessionVersions().findOne({ campaignId: play.campaignId, sessionId: play.sessionId, version }, { projection: { "scenes.id": 1, "scenes.title": 1 } })])
+    const version = play.versions.at(-1)?.version ?? null
+    const [notes, doc] = await Promise.all([loadNotes(play.campaignId, play._id), version === null || play.sessionId === null ? null : sessionVersions().findOne({ campaignId: play.campaignId, sessionId: play.sessionId, version }, { projection: { "scenes.id": 1, "scenes.title": 1 } })])
     return { ...summaryDto(play), postponed: (doc?.scenes ?? []).flatMap((scene) => (play.scenes[scene.id]?.mark === "postponed" ? [scene.title] : [])), facts: notes.filter((note) => note.kind === "fact").map((note) => note.text) }
 }
 const headOf = (content: PlanContent, id: string): PlayScriptDto["session"] => {
@@ -105,8 +99,8 @@ export async function readPlay(master: Master, id: string): Promise<PlayDto> {
     const [plan, notes] = await Promise.all([planDocOf(campaignId), loadNotes(campaignId, id)])
     const content = contentOf(plan)
     const planned = summaryOf(content, play.sessionId)
-    const { version, summary } = play.versions.at(-1)!
-    const [used, now, recordings] = await Promise.all([version === null ? EMPTY : loadPrepVersion(campaignId, play.sessionId, version), planned !== undefined ? readScript(campaignId, play.sessionId, content) : null, recordingsOf(campaignId, play.recordings)])
+    const summary = play.versions.at(-1)?.summary ?? ""
+    const [used, now, recordings] = await Promise.all([usedScript(play), planned !== undefined && play.sessionId !== null ? readScript(campaignId, play.sessionId, content) : null, recordingsOf(campaignId, play.recordings)])
     return {
         campaignId,
         canEdit: master.status === "active",

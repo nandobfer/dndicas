@@ -16,6 +16,7 @@ import { KIND_ICONS } from "../../journal/JournalEntryList"
 import { JournalMasterProvider } from "../../journal/JournalMasterProvider"
 import { JournalStateAside, JournalStateEditor } from "../../journal/JournalStateAside"
 import { CampaignJournalTargetLink } from "../../journal/journal-navigation"
+import { RegisterPlayButton } from "../../closing/RegisterPlayButton"
 import { PreparationState } from "../PreparationState"
 import type { PreparationNavigation } from "../preparation-navigation"
 import { OverviewSkeleton } from "../world/WorldSkeletons"
@@ -139,17 +140,22 @@ function Stopped({ campaignId, data, navigation }: { campaignId: string; data: P
             <dl className="space-y-3">
                 <div className="space-y-0.5">
                     <dt className="flex items-center gap-1.5 text-xs text-white/50">
-                        <Mic className="size-3.5" aria-hidden /> Última sessão gravada
+                        <Mic className="size-3.5" aria-hidden /> Última sessão
                     </dt>
                     <dd>
                         {session ? (
-                            <Link href={campaignRoutes.recording(campaignId, session.id)} {...(navigation.windowed ? { target: "_blank", rel: "noreferrer" } : {})} className="text-sm text-white/90 underline-offset-2 hover:underline">
-                                {sessionDate(session.startedAt)}
+                            <Link href={session.recording ? campaignRoutes.recording(campaignId, session.recording) : campaignRoutes.analysis(campaignId, session.id)} {...(navigation.windowed ? { target: "_blank", rel: "noreferrer" } : {})} className="text-sm text-white/90 underline-offset-2 hover:underline">
+                                {[session.title, sessionDate(session.startedAt)].filter(Boolean).join(" · ")}
                             </Link>
                         ) : (
-                            missing(failed.includes("session") ? "Não foi possível consultar." : "Nenhuma sessão gravada ainda.")
+                            missing(failed.includes("session") ? "Não foi possível consultar." : "Nenhuma sessão registrada ainda.")
                         )}
                     </dd>
+                    {data.status === "active" && (
+                        <dd className="pt-1">
+                            <RegisterPlayButton campaignId={campaignId} />
+                        </dd>
+                    )}
                 </div>
                 <div className="space-y-0.5">
                     <dt className="flex items-center gap-1.5 text-xs text-white/50">

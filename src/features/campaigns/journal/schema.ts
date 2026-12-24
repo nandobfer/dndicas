@@ -16,12 +16,11 @@ export const journalVisibilitySchema = z.strictObject({
     memberIds: z.array(objectId).max(L.members).default([]),
 })
 
-export const journalSourceSchema = z.strictObject({
-    kind: z.literal("recording"),
-    recordingId: uuidLike,
-    at: z.number().int().nonnegative().nullable().default(null),
-    lineId: uuidLike.nullable().default(null),
-})
+const sourceAt = z.number().int().nonnegative().nullable().default(null)
+export const journalSourceSchema = z.discriminatedUnion("kind", [
+    z.strictObject({ kind: z.literal("recording"), recordingId: uuidLike, at: sourceAt, lineId: uuidLike.nullable().default(null) }),
+    z.strictObject({ kind: z.literal("play"), playId: uuidLike, at: sourceAt, lineId: z.null().default(null) }),
+])
 
 export const journalEntryInputSchema = z
     .strictObject({

@@ -1,7 +1,7 @@
 import { DomainError } from "@/lib/api/route"
 import type { z } from "zod"
 import { events } from "../../models/recordings"
-import { analyses, items, versions, type AnalysisVersionDoc, type ItemVisibility } from "../../models/session-analysis"
+import { analyses, items, versions, type AnalysisVersionDoc, type ItemDoc, type ItemVisibility } from "../../models/session-analysis"
 import { missing } from "../access"
 import { ownerTransaction } from "../journal/entries"
 import { analysisConflict, auditAnalysis, operationKey, type analysisCommand } from "./commands"
@@ -13,7 +13,8 @@ import { notifyAnalysis } from "./realtime"
  * de novo cria outra versão; despublicar tira do ar sem apagar o histórico. As propostas são publicadas pelo diário.
  */
 type Input = z.infer<typeof analysisCommand>
-const order = ["recap", "analysis", "feat", "highlight"]
+/** O que vai para os jogadores numa versão: propostas, roteiro, situação e o que ficou fora da história têm destino próprio. */
+const order: ItemDoc["group"][] = ["recap", "analysis", "feat", "highlight"]
 
 export const publishAnalysis = (id: string, user: string, rid: string, input: Input) => command(id, user, rid, input, "analysis-publish")
 export const unpublishAnalysis = (id: string, user: string, rid: string, input: Input) => command(id, user, rid, input, "analysis-unpublish")
@@ -34,7 +35,7 @@ async function command(id: string, user: string, rid: string, input: Input, kind
         const affected: { visibility: ItemVisibility }[] = [...(live?.items ?? [])]
         let version = 0
         if (kind === "analysis-publish") {
-            const approved = (await items().find({ session: rid, status: "approved", group: { $ne: "wiki" } }, { session }).toArray()).sort((a, b) => order.indexOf(a.group) - order.indexOf(b.group) || a.order - b.order || a._id.localeCompare(b._id))
+            const approved = (await items().find({ session: rid, status: "approved", group: { $in: order } }, { session }).toArray()).sort((a, b) => order.indexOf(a.group) - order.indexOf(b.group) || a.order - b.order || a._id.localeCompare(b._id))
             if (!approved.length) throw new DomainError(409, "Aprove ao menos um item antes de publicar.")
             if (approved.every((item) => item.visibility.mode === "master")) throw new DomainError(409, "Tudo o que foi aprovado está como “Só mestre”. Escolha quem vê antes de publicar.")
             const [last] = await versions().find({ session: rid }, { session }).sort({ version: -1 }).limit(1).toArray()

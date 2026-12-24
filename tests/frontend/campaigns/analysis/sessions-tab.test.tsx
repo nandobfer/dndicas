@@ -1,14 +1,15 @@
 /** @vitest-environment happy-dom */
 import { beforeEach, expect, it, vi } from "vitest"
-import { render, screen, within } from "@testing-library/react"
+import { fireEvent, render, screen, within } from "@testing-library/react"
 import { JournalSessions } from "@/features/campaigns/components/journal/JournalSessions"
 import type { SessionsOverview } from "@/features/campaigns/analysis/types"
 
 const state = vi.hoisted(() => ({ query: {} as Record<string, unknown> }))
+vi.mock("@/features/campaigns/components/closing/RegisterPlayDialog", () => ({ RegisterPlayDialog: () => <div role="dialog" aria-label="Registrar sessão" /> }))
 vi.mock("@/features/campaigns/hooks/useSessionAnalysis", () => ({ useAnalyzedSessions: () => state.query }))
 const show = (data: Partial<SessionsOverview>) => {
     state.query = { data: { owner: false, sessions: [], feats: [], hooks: [], ...data }, isError: false }
-    render(<JournalSessions campaignId="c" />)
+    render(<JournalSessions campaignId="c" editable />)
 }
 beforeEach(() => {
     state.query = {}
@@ -25,11 +26,15 @@ it("lista as sessões publicadas com os feitos e as pontas soltas, ligados à an
     expect(feats.getByText("Bia (2)")).toBeTruthy()
     expect(feats.getAllByText("(sugerido pela IA)")).toHaveLength(1)
     expect(within(screen.getByRole("region", { name: "Pontas soltas" })).getByText(/Quem abriu o portão\?/)).toBeTruthy()
-    expect(screen.queryByText("Para revisar")).toBeNull()
+    expect(screen.queryByText("Para revisar ou publicar")).toBeNull()
+    expect(screen.queryByRole("button", { name: "Registrar sessão" })).toBeNull()
 })
 
 it("o mestre vê o que falta revisar", () => {
-    show({ owner: true, drafts: [{ recordingId: "s", startedAt: 1_700_000_000_000, status: "review", pending: 4 }] })
-    expect(screen.getByRole("list", { name: "Análises para revisar" }).textContent).toContain("Pronta para revisão · 4 pendentes")
+    show({ owner: true, drafts: [{ recordingId: "s", startedAt: 1_700_000_000_000, title: "O altar", status: "review", pending: 4 }, { recordingId: "t", startedAt: 1_700_000_000_000, title: "A taverna", status: "review", pending: 0 }] })
+    expect(screen.getByRole("list", { name: "Análises para revisar" }).textContent).toContain("O altar de 14/11/2023 · Pronta para revisão · 4 pendentes")
+    expect(screen.getByRole("list", { name: "Análises para revisar" }).textContent).toContain("A taverna de 14/11/2023 · Revisada, ainda não publicada")
     expect(screen.getByText("Nenhuma sessão publicada")).toBeTruthy()
+    fireEvent.click(screen.getByRole("button", { name: "Registrar sessão" }))
+    expect(screen.getByRole("dialog", { name: "Registrar sessão" })).toBeTruthy()
 })

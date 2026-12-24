@@ -74,6 +74,8 @@ export async function removeMember(requestId: string, userId: string, memberId?:
             { $pull: { "visibility.memberIds": String(target._id) }, $inc: { revision: 1 } },
             { session },
         )
+        const { JournalMoments } = await import("../models/journal-moments")
+        await JournalMoments.updateMany({ campaignId: id, $or: [{ readers: String(target._id) }, { "before.readers": String(target._id) }] }, { $pull: { readers: String(target._id), "before.readers": String(target._id) } }, { session })
         // Análises de sessão (DND-103): o mesmo vale para os itens em revisão e para as versões publicadas.
         const { items, versions } = await import("../models/session-analysis")
         const gone = String(target._id)

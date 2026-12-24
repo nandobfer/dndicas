@@ -18,6 +18,9 @@ const itemNames: Record<AnalysisItem["group"], [one: string, many: string]> = {
     feat: ["feito", "feitos"],
     highlight: ["destaque", "destaques"],
     wiki: ["proposta", "propostas"],
+    plan: ["item do roteiro", "itens do roteiro"],
+    state: ["mudança na situação", "mudanças na situação"],
+    outside: ["item fora da história", "itens fora da história"],
 }
 /** "2 itens do resumo, 1 feito": os itens de uma versão por tipo. */
 export const versionContents = (items: ItemCount) =>

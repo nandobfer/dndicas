@@ -9,7 +9,7 @@ import type { ApiResponse } from "@/lib/types/api"
 import { JOURNAL_LIMITS, type JournalEntryKind, type JournalEntryStatus } from "../journal/constants"
 import type { JournalEntryInput, JournalNoteInput, JournalStateInput } from "../journal/schema"
 import type { Summary as RecordingSummary } from "../recordings/types"
-import type { JournalEntryDraftDto, JournalEntryDto, JournalEntryPage, JournalGalleryItem, JournalNoteDto, JournalSearchDto, JournalStateDto, JournalSubjectOption, JournalSummaryDto, JournalTimelineItem, JournalVersionDto } from "../journal/types"
+import type { JournalEntryDraftDto, JournalEntryDto, JournalEntryPage, JournalGalleryItem, JournalMomentsDto, JournalNoteDto, JournalSearchDto, JournalStateDto, JournalSubjectOption, JournalSummaryDto, JournalTimelineItem, JournalVersionDto } from "../journal/types"
 
 /**
  * Diário das campanhas com mestre humano (DND-102). As chaves ficam sob `["campaigns", userId, campaignId, "journal"]`:
@@ -75,6 +75,29 @@ export function useCampaignJournalVersions(campaignId: string, entryId: string |
         queryKey: [...key, "versions", entryId],
         queryFn: async ({ signal }) => unwrapApi((await api.get<ApiResponse<JournalVersionDto[]>>(`${path(campaignId)}/entries/${entryId}/versions`, { signal })).data),
         enabled: Boolean(entryId),
+    })
+}
+
+/** Como a entrada estava ao fim de cada sessão revisada, só com o que o leitor pode ver. */
+export function useEntryMoments(campaignId: string, entryId: string | null) {
+    const key = useKey(campaignId)
+    return useQuery({
+        queryKey: [...key, "moments", entryId],
+        queryFn: async ({ signal }) => unwrapApi((await api.get<ApiResponse<JournalMomentsDto>>(`${path(campaignId)}/entries/${entryId}/moments`, { signal })).data),
+        enabled: Boolean(entryId),
+        retry: false,
+    })
+}
+
+export function useHideMoments(campaignId: string) {
+    const key = useKey(campaignId)
+    const client = useQueryClient()
+    return useMutation({
+        retry: false,
+        mutationFn: async (entryId: string) => unwrapApi((await api.post<ApiResponse<{ hidden: number }>>(`${path(campaignId)}/entries/${entryId}/moments/hide`)).data),
+        onSuccess: () => toast.success("Os jogadores veem só o texto de hoje."),
+        onError: (error) => toast.error(apiErrorMessage(error, "Não foi possível ocultar. Tente de novo.")),
+        onSettled: () => client.invalidateQueries({ queryKey: [...key, "moments"] }),
     })
 }
 

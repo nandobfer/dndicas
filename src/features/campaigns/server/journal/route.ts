@@ -11,6 +11,7 @@ import { changeBlock } from "./blocks"
 import { createEntry, deleteEntry, getEntry, getEntryDraft, listEntries, listVersions, restoreVersion, setHappened, updateEntry } from "./entries"
 import { attachmentFile, portraitFile, subjects } from "./files"
 import { searchMentions } from "./mentions"
+import { hideMoments, readMoments } from "./moments"
 import { createNote, deleteNote, listNotes, updateNote } from "./notes"
 import { entryPreview } from "./preview"
 import { gallery, searchJournal, summary, timeline } from "./search"
@@ -92,6 +93,8 @@ export const journalRoute = withRoute<{ id: string }>(async ({ req, params }) =>
             if (third === "preview" && !fourth && method === "GET") return reply(await entryPreview(viewer, second))
             if (third === "blocks" && !fourth && method === "POST") return reply(await changeBlock(campaignId, account.id, second, revision(), journalBlockSchema.parse(await body())))
             if (third === "happened" && !fourth && method === "POST") return reply(await setHappened(campaignId, account.id, second, revision(), journalHappenedSchema.parse(await body()).happened))
+            if (third === "moments" && !fourth && method === "GET") return reply(await readMoments(viewer, second))
+            if (third === "moments" && fourth === "hide" && !fifth && method === "POST") return reply(await hideMoments(campaignId, account.id, second))
             if (third === "versions" && !fourth && method === "GET") return reply(await listVersions(viewer, second))
             if (third === "versions" && fourth && fifth === "restore" && method === "POST") return reply(await restoreVersion(campaignId, account.id, second, z.coerce.number().int().positive().parse(fourth), revision()))
             if (third === "attachments" && fourth && !fifth && method === "GET") return await attachmentFile(viewer, second, fourth, query.get("thumbnail") === "1", recheck)

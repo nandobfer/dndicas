@@ -110,6 +110,7 @@ function ShieldBody({ campaign, paused, view, set, queue, openScript, canEdit, b
         return { operation: item.operation, text: commandText(command, script), reason: item.reason, again: next && (running || (shield.writable && "id" in next)) ? again : null, discard: () => queue.discard(item.operation) }
     })
     const start = async () => {
+        if (script.session.id === null) return
         const started = await actions.run({ type: "start", sessionId: script.session.id })
         if (started) set({ playId: null, sessionId: null })
     }
@@ -118,15 +119,13 @@ function ShieldBody({ campaign, paused, view, set, queue, openScript, canEdit, b
         <>
             {dto ? (
                 <PlayStatus
+                    campaignId={campaign.id}
                     dto={dto}
                     busy={actions.busy}
                     unsent={own.pending.length > 0}
                     paused={paused}
-                    onEnd={() => {
-                        // Encerrada, ela continua na tela em vez de dar lugar à próxima sessão.
-                        set({ playId: dto.play.id })
-                        return actions.run({ type: "end", id: dto.play.id })
-                    }}
+                    // Fixada antes: o aviso do encerramento pode chegar antes da resposta, e ela não pode dar lugar à próxima sessão.
+                    onEnding={() => set({ playId: dto.play.id })}
                 />
             ) : (
                 <p className="text-xs text-white/60">{script.session.chapter && `${script.session.chapter} · `}Só consulta: nada é salvo até você começar a partida.</p>
