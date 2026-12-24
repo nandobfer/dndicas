@@ -10,7 +10,6 @@ import { Atlases, AtlasJourneys, AtlasMarks, AtlasNodes, type AtlasJourneyDoc, t
 import { JournalEntries, type JournalEntryDoc } from "../../models/journal"
 import { Maps, MapAssets, MapVersions, type Asset } from "../../models/maps"
 import { Scenes } from "../../models/scenes"
-import { ownerOnly } from "../journal/entries"
 import { contentOf, journalVisibilityFilter, kindOf, publicOf, type JournalViewer } from "../journal/visibility"
 
 /**

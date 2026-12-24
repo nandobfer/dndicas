@@ -191,7 +191,7 @@ export async function entryKnowledge(viewer: JournalViewer, entryId: string): Pr
         revision: entry.revision,
         items: await masterDtos(viewer, rows, entry, sessions),
         known: await knownBy(viewer, entryId, about),
-        sessions: sessions.list.map((session) => ({ ...sessionDto(viewer, session), title: session.title })),
+        sessions: sessions.list.map((session) => ({ ...sessionDto(viewer, session), title: session.title, ...(session.play ? { play: session.play } : {}) })),
     }
 }
 

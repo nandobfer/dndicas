@@ -14,6 +14,7 @@ import { useJournalPreview } from "../../../hooks/useJournalMentions"
 import { EntryDetails } from "../EntryDetails"
 import { JournalBody } from "../JournalBody"
 import { EntryStatusChip } from "../journal-ui"
+import { KnowledgeList } from "../knowledge/KnowledgeList"
 import { InsidePreviewContext, JournalMentionsProvider, useEntityDetails } from "./entity-context"
 import { JournalMentionBadge, MentionCardsContext } from "./JournalMentionBadge"
 
@@ -53,7 +54,7 @@ function PreviewContent({ campaignId, preview, inline }: { campaignId: string; p
     const details = useEntityDetails()
     const { entry, sheet, lastSeen, imageUrl } = preview
     const Icon = KIND_ICONS[entry.kind]
-    const empty = !entry.body.trim() && !entry.details && !entry.relations.length && !sheet && !lastSeen
+    const empty = !entry.body.trim() && !entry.details && !entry.relations.length && !sheet && !lastSeen && !entry.knowledge?.length
     return (
         <div className="space-y-3 text-sm">
             <header className="flex gap-3">
@@ -80,6 +81,7 @@ function PreviewContent({ campaignId, preview, inline }: { campaignId: string; p
                 {entry.body}
             </JournalBody>
             <EntryDetails campaignId={campaignId} details={entry.details} />
+            <KnowledgeList campaignId={campaignId} items={entry.knowledge} title={entry.master ? "O que se sabe" : undefined} />
             {(lastSeen || sheet || entry.relations.length > 0) && (
                 <dl className="space-y-2 text-xs [&_dt]:mb-0.5 [&_dt]:font-semibold [&_dt]:text-white/50">
                     {lastSeen && (

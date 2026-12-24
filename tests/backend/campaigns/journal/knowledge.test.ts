@@ -220,7 +220,7 @@ describe("na época", () => {
         const [second, fifth] = [await play(2), await play(5)]
         const entry = await addEntry({ title: "Mirella", body: "Guia.", visibility: party })
         const doc = (await JournalEntries.findById(entry.id).lean())!
-        const layer = { kind: "npc", happened: false, draft: doc.draft, made: {} }
+        const layer = { kind: "npc" as const, happened: false, draft: doc.draft, made: {} }
         for (const [session, day] of [[second, 2], [fifth, 5]] as const) await JournalMoments.create({ campaignId: world.id, entryId: entry.id, session, startedAt: T + day * DAY, now: layer, before: null, publication: doc.publication, readers: [world.a, world.b], closed: false, dirty: false })
         const { items } = await tell(entry.id, fact("Trai o grupo.", [grant(world.a, { session: fifth })]))
         const texts = async (as = U.A) => Object.fromEntries((await get<JournalMomentsDto>(`entries/${entry.id}/moments`, as)).moments.map((row) => [Math.round((row.startedAt - T) / DAY), (row.entry.knowledge ?? []).map((item) => item.text)]))

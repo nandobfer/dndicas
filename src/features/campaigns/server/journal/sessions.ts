@@ -10,6 +10,8 @@ import type { JournalViewer } from "./visibility"
 /** Uma sessão jogada: a partida com as gravações dela ou uma gravação solta (DND-142). `id` é o da análise, como em `analysis/source.ts`. */
 export interface CampaignSession {
     id: string
+    /** A partida registrada; ausente numa gravação solta. */
+    play?: string
     startedAt: number
     /** Data incerta: só vale sem gravação. */
     when?: PlayWhen
@@ -47,6 +49,7 @@ export async function campaignSessions(campaignId: string, session?: ClientSessi
         add(
             {
                 id,
+                play: play._id,
                 startedAt: Math.min(play.startedAt, ...own.map((row) => row.startedAt)),
                 ...(play.when && !own.length ? { when: play.when } : {}),
                 title: play.title,

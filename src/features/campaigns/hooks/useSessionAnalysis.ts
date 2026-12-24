@@ -16,6 +16,7 @@ import { campaignPlanKey } from "./useCampaignPlan"
 import { campaignPlaysKey } from "./useCampaignPlay"
 import { preparationOverviewKey } from "./useCampaignWorld"
 import { base, readMedia } from "./useCampaignMedia"
+import { useViewAs, viewAsKey, viewAsParams } from "./useViewAs"
 
 /** Análise da sessão (DND-103). As chaves ficam sob `[..., "analysis"]`, invalidadas pelo `campaigns.analysis.changed`. */
 const root = (c: Campaign, rid: string) => `/campaigns/${c.id}/analysis/${encodeURIComponent(rid)}`
@@ -48,10 +49,11 @@ export function useAnalysisVersion(c: Campaign, rid: string, version: number) {
 /** Aba Sessões do diário. */
 export function useAnalyzedSessions(campaignId: string) {
     const { userId } = useAuth()
+    const as = useViewAs()
     return useQuery<SessionsOverview>({
-        queryKey: ["campaigns", userId, campaignId, "analysis", "sessions"],
+        queryKey: ["campaigns", userId, campaignId, "analysis", "sessions", ...viewAsKey(as)],
         retry: false,
-        queryFn: async ({ signal }) => unwrapApi((await api.get<ApiResponse<SessionsOverview>>(`/campaigns/${campaignId}/analysis`, { signal })).data),
+        queryFn: async ({ signal }) => unwrapApi((await api.get<ApiResponse<SessionsOverview>>(`/campaigns/${campaignId}/analysis`, { signal, params: viewAsParams(as) })).data),
     })
 }
 

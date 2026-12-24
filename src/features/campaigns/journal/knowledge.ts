@@ -166,7 +166,7 @@ export interface EntryKnowledgeDto {
     /** O que esta entrada (um NPC) sabe, acredita, suspeita ou nega sobre outras. */
     known: { id: string; entry: JournalMentionDto; stance: KnowledgeStance; note: string; text: string }[]
     /** Sessões em que algo pode ter sido descoberto, da mais recente para a mais antiga. */
-    sessions: (KnowledgeSessionDto & { title: string })[]
+    sessions: (KnowledgeSessionDto & { title: string; /** A partida, para chegar aqui pelo Escudo. */ play?: string })[]
 }
 
 /** Quem vê a entrada: `null` = o grupo todo. */

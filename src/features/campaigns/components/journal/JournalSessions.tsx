@@ -7,6 +7,7 @@ import { ErrorState } from "@/components/feedback/ErrorState"
 import { GlassCard } from "@/components/ui/glass-card"
 import { Skeleton } from "@/components/ui/opex/skeleton"
 import { analysisLabels, recapSections } from "../../analysis/constants"
+import { useViewAs } from "../../hooks/useViewAs"
 import { useAnalyzedSessions } from "../../hooks/useSessionAnalysis"
 import { playDate, playOf, type PlayWhen } from "../../play/when"
 import { campaignRoutes } from "../../routes"
@@ -17,12 +18,14 @@ const day = ({ startedAt, when }: { startedAt: number; when?: PlayWhen }) => pla
 
 /** Aba Sessões (DND-103): análises publicadas, feitos por jogador e o que ficou em aberto. O mestre vê o que falta revisar. */
 export function JournalSessions({ campaignId, editable }: { campaignId: string; /** A campanha está em jogo. */ editable: boolean }) {
+    const viewing = useViewAs() !== null
     const { data, isError, refetch } = useAnalyzedSessions(campaignId)
     if (isError) return <ErrorState title="Não foi possível carregar as sessões" onRetry={() => void refetch()} />
     if (!data) return <Skeleton className="h-64 w-full rounded-xl" aria-label="Carregando sessões" />
     const href = (rid: string) => campaignRoutes.analysis(campaignId, rid)
     const dates = new Map(data.sessions.map((s) => [s.recordingId, day(s)]))
-    const when = (rid: string) => (
+    // A página da análise é a do mestre: pela visão de um jogador, os links ficam desligados.
+    const when = (rid: string) => viewing ? dates.get(rid) : (
         <Link className="text-primary hover:underline" href={href(rid)}>
             {dates.get(rid)}
         </Link>
@@ -56,9 +59,13 @@ export function JournalSessions({ campaignId, editable }: { campaignId: string; 
                         <li key={s.recordingId}>
                             <GlassCard className="space-y-1 p-4">
                                 <h3 className="font-semibold">
-                                    <Link className="hover:underline" href={href(s.recordingId)}>
-                                        {s.title || playOf("Sessão", s.startedAt, s.when, exact)}
-                                    </Link>
+                                    {viewing ? (
+                                        s.title || playOf("Sessão", s.startedAt, s.when, exact)
+                                    ) : (
+                                        <Link className="hover:underline" href={href(s.recordingId)}>
+                                            {s.title || playOf("Sessão", s.startedAt, s.when, exact)}
+                                        </Link>
+                                    )}
                                 </h3>
                                 <p className="text-xs text-muted-foreground">{day(s)}</p>
                                 {s.summary && <p className="line-clamp-4 whitespace-pre-wrap text-sm">{s.summary}</p>}

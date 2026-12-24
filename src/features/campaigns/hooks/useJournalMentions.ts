@@ -11,18 +11,20 @@ import type { JournalEntryKind } from "../journal/constants"
 import type { JournalBlockAction } from "../journal/schema"
 import type { JournalEntryDraftDto, JournalMentionOption, JournalPreviewDto } from "../journal/types"
 import { campaignJournalKey, isJournalConflict, loadJournalEntry } from "./useCampaignJournal"
+import { useViewAs, viewAsKey, viewAsParams } from "./useViewAs"
 
 /** Leituras das menções do diário (DND-125), sob a chave do diário: o aviso de mudança renova tooltips e detalhes abertos. */
 
 const MENTION_DEBOUNCE_MS = 200
 
-export const journalPreviewKey = (userId: string | null | undefined, campaignId: string, entryId: string) => [...campaignJournalKey(userId, campaignId), "preview", entryId] as const
+export const journalPreviewKey = (userId: string | null | undefined, campaignId: string, entryId: string, as: string | null = null) => [...campaignJournalKey(userId, campaignId), ...viewAsKey(as), "preview", entryId] as const
 
 export function useJournalPreview(campaignId: string, entryId: string, enabled = true) {
     const { userId } = useAuth()
+    const as = useViewAs()
     return useQuery({
-        queryKey: journalPreviewKey(userId, campaignId, entryId),
-        queryFn: async ({ signal }) => unwrapApi((await api.get<ApiResponse<JournalPreviewDto>>(`/campaigns/${campaignId}/journal/entries/${entryId}/preview`, { signal })).data),
+        queryKey: journalPreviewKey(userId, campaignId, entryId, as),
+        queryFn: async ({ signal }) => unwrapApi((await api.get<ApiResponse<JournalPreviewDto>>(`/campaigns/${campaignId}/journal/entries/${entryId}/preview`, { signal, params: viewAsParams(as) })).data),
         enabled,
         staleTime: 30_000,
         retry: false,
@@ -31,7 +33,8 @@ export function useJournalPreview(campaignId: string, entryId: string, enabled =
 
 export function useCampaignJournalEntry(campaignId: string, entryId: string) {
     const { userId } = useAuth()
-    return useQuery({ queryKey: [...campaignJournalKey(userId, campaignId), "entry", entryId], queryFn: () => loadJournalEntry(campaignId, entryId), retry: false })
+    const as = useViewAs()
+    return useQuery({ queryKey: [...campaignJournalKey(userId, campaignId), ...viewAsKey(as), "entry", entryId], queryFn: () => loadJournalEntry(campaignId, entryId, as), retry: false })
 }
 
 /** Busca do `@`: campanha e catálogo separados, para um falhar sem esconder o outro. */

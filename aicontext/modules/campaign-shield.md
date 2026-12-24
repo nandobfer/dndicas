@@ -34,7 +34,8 @@ fatos e abre cenas, combate e imagens. Nada dela chega aos jogadores.
 - **Em jogo**: `current` da partida, em qualquer ordem. Marcas: concluída, adiada e pulada; retomar põe em jogo e tira a marca.
 - **Na mesa**: o que os jogadores veem. Só muda em **Publicar na mesa**, com confirmação e pelo comando de cenas que já existia.
 
-Abrir combate, pôr token, apresentar imagem e publicar cena são sempre cliques próprios. Marcar uma pista não a mostra a ninguém.
+Abrir combate, pôr token, apresentar imagem e publicar cena são sempre cliques próprios. Marcar uma pista não a mostra a ninguém:
+"Contar no diário", ao lado da pista descoberta, abre a informação já preenchida, e o mestre escolhe quem recebe ([conhecimento por jogador](campaign-knowledge.md)).
 
 ## Dados
 

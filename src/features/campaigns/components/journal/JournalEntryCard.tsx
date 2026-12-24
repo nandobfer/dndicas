@@ -16,6 +16,8 @@ import { usePreparationNavigation } from "../preparation/preparation-navigation"
 import { EntryDetails } from "./EntryDetails"
 import { EntryMoments, usePastEntry } from "./EntryMoments"
 import { JournalBody } from "./JournalBody"
+import { KnowledgeList } from "./knowledge/KnowledgeList"
+import { MasterKnowledge } from "./knowledge/MasterKnowledge"
 import { JournalMasterContext, useJournalMaster, type JournalMasterActions } from "./journal-master"
 import { CampaignJournalTargetLink } from "./journal-navigation"
 import { EntryKindChip, EntryStatusChip, MasterBadges, TagList } from "./journal-ui"
@@ -60,6 +62,8 @@ export function JournalEntryCard({ entry, campaignId, color, highlighted, showKi
                     <JournalBody campaignId={campaignId} mentions={shown.mentions} images={shown.images} catalogImages={shown.catalogImages} entry={shown}>
                         {shown.body}
                     </JournalBody>
+                    {/* Numa época, o que se sabia até ela; as mudanças do mestre valem para hoje. */}
+                    {entry.master && master && past.session === null ? <MasterKnowledge campaignId={campaignId} entryId={entry.id} count={entry.knowledge?.length ?? 0} /> : <KnowledgeList campaignId={campaignId} items={shown.knowledge} title={entry.master ? "O que se sabe" : undefined} />}
                     <EntryDetails campaignId={campaignId} details={shown.details} catalogImages={shown.catalogImages} />
                     {shown.relations.length > 0 && (
                         <ul className="flex flex-wrap gap-1.5 text-xs" aria-label="Relações">

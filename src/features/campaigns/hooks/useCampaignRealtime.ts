@@ -85,9 +85,14 @@ export function useCampaignRealtime(userId: string | null | undefined, id?: stri
                 chapters(event)
             },
             // A revisão compara as propostas com o diário de agora.
-            journal = (event: { campaignId: string }) => {
-                invalidate("journal")(event)
-                analysis(event)
+            journal = (event: { campaignId: string; revoked?: true; news?: true }) => {
+                // Quem perdeu o acesso não continua com o texto antigo na tela, nem se a nova leitura falhar.
+                if (event.revoked) for (const section of ["journal", "analysis", "atlas"]) void client.resetQueries({ queryKey: ["campaigns", userId, event.campaignId, section] })
+                else {
+                    invalidate("journal")(event)
+                    analysis(event)
+                }
+                if (event.news) toast.info("Há algo novo no seu diário.", { id: `journal-news-${event.campaignId}` })
                 structure(event)
                 history(event)
                 chapters(event)

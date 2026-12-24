@@ -3,6 +3,7 @@ import mongoose, { Types } from "mongoose"
 import { MongoMemoryReplSet } from "mongodb-memory-server"
 import { CampaignModel, MemberModel } from "@/features/campaigns/models"
 import { JournalEntries, JournalStates } from "@/features/campaigns/models/journal"
+import { JournalKnowledge } from "@/features/campaigns/models/knowledge"
 import { ensureCampaignIndexes } from "@/lib/db/migrations/ensure-campaign-indexes"
 import { foldAccents } from "@/features/campaign-shared/journal/search"
 import type { Actor } from "@/features/auth/server/actor"
@@ -14,7 +15,7 @@ import { createSession, getSessionDetail, listSessions } from "@/features/opex-a
 import { OpexMessage, OpexSession } from "@/lib/db/models/Opex"
 import { campaignJournalTools } from "@/features/campaigns/server/journal/agent-tools"
 import { campaignJournalScope } from "@/features/campaigns/server/journal/agent-scope"
-import { JOURNAL_REDACTED_TEXT, emptyJournalRefs, redactJournalHistory, sanitizeJournalLinks } from "@/features/campaigns/server/journal/agent-refs"
+import { JOURNAL_REDACTED_TEXT, emptyJournalRefs, journalRefsLost, redactJournalHistory, sanitizeJournalLinks, storedRefs } from "@/features/campaigns/server/journal/agent-refs"
 import { AccessAudit, AccessRole } from "@/features/perfix/server/models"
 import { grantCampaignsJournalAgent } from "@/lib/db/migrations/grant-campaigns-journal-agent"
 
@@ -60,6 +61,12 @@ async function seed(title: string, options: { visibility?: Visibility; published
         updatedBy: U.gm,
         operation: crypto.randomUUID(),
     })
+    return String(doc._id)
+}
+
+/** Uma informação sobre a entrada, só para a Ana (`a`). */
+async function tell(entryId: string, text: string) {
+    const doc = await JournalKnowledge.create({ campaignId: id, entryId, kind: "fact", text, search: foldAccents(text), shown: "rumor", truth: "false", grants: [{ to: a, how: "Leu a carta", session: null, by: [], at: new Date() }], createdBy: U.gm, updatedBy: U.gm, operation: crypto.randomUUID() })
     return String(doc._id)
 }
 
@@ -164,6 +171,23 @@ describe("ferramentas de consulta", () => {
         expect((await run("get_campaign_state", {}, contextFor(await scopeFor(U.A)))).cena).toBe("No covil")
     })
 
+    it("o que se sabe sai só para quem recebeu, com a verdade só para o mestre, na entrada, na busca e na linha do tempo", async () => {
+        const entry = await seed("Mirella")
+        const known = await tell(entry, "Ela trai o grupo.")
+        for (const [name, input] of [["get_campaign_journal_entry", { id: entry }], ["search_campaign_journal", { consulta: "trai" }], ["get_campaign_timeline", {}]] as const) {
+            const mine = contextFor(await scopeFor(U.A))
+            const result = JSON.stringify(await run(name, input, mine))
+            expect(result, name).toContain("trai o grupo")
+            expect(result, name).not.toMatch(/"mestre"|Falsa/)
+            expect([...mine.journalRefs!.knowledge], name).toEqual([expect.stringMatching(new RegExp(`^${known}/`))])
+            const other = contextFor(await scopeFor(U.B))
+            expect(JSON.stringify(await run(name, input, other)), name).not.toMatch(/trai o|carta|oQueSeSabe/)
+            expect(other.journalRefs!.knowledge.size, name).toBe(0)
+        }
+        const master = JSON.stringify(await run("get_campaign_journal_entry", { id: entry }, contextFor(await scopeFor(U.gm))))
+        expect(master).toContain('"verdade":"Falsa"')
+    })
+
     it("perdeu o vínculo no meio da conversa: a ferramenta recusa", async () => {
         const context = contextFor(await scopeFor(U.A))
         await MemberModel.updateOne({ _id: a }, { $set: { status: "removed" } })
@@ -191,6 +215,27 @@ describe("retomada da conversa", () => {
         expect(detail.messages[0]!.text).toBe("Qual a pista?")
         const history = await redactJournalHistory(scope, await OpexMessage.find({ sessionId }).sort({ seq: 1 }).lean())
         expect(history[1]!.modelMessages).toBe(JSON.stringify([{ role: "assistant", content: JOURNAL_REDACTED_TEXT }]))
+    })
+
+    it.each([
+        ["retirada", { grants: [] }],
+        ["corrigida", { text: "Ela é leal." }],
+        ["excluída", { deletedAt: new Date() }],
+    ])("informação %s interrompe a resposta em andamento e redige a que já a usou", async (_name, change) => {
+        const entry = await seed("Mirella")
+        const known = await tell(entry, "Ela trai o grupo.")
+        const scope = await scopeFor(U.A)
+        const context = contextFor(scope)
+        await run("get_campaign_journal_entry", { id: entry }, context)
+        const session = await createSession(U.A, scope)
+        await OpexMessage.create({ sessionId: new Types.ObjectId(session.id), seq: 1, role: "assistant", text: "Ela trai o grupo.", modelMessages: "[]", journalRefs: storedRefs(context.journalRefs!) })
+        expect(await journalRefsLost(scope, context.journalRefs!)).toBe(false)
+        expect((await getSessionDetail(session.id, scope)).messages[0]!.text).toBe("Ela trai o grupo.")
+
+        await JournalKnowledge.updateOne({ _id: known }, { $set: change })
+        // A entrada continua visível: só a informação mudou.
+        expect(await journalRefsLost(scope, context.journalRefs!)).toBe(true)
+        expect((await getSessionDetail(session.id, scope)).messages[0]!.text).toBe(JOURNAL_REDACTED_TEXT)
     })
 
     it("o link que fica na resposta vira fonte dela, inclusive dentro das mensagens do modelo", async () => {

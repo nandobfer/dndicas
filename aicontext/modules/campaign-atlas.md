@@ -28,7 +28,7 @@ O lugar **é** a entrada `location` do diário: nome, texto, relações e "Quem 
 ## Privacidade
 
 Tudo nasce "Só mestre". O que sai para cada leitor é montado em **um lugar só**, `server/atlas/view.ts`, por lista explícita de campos. "Ver como jogador"
-(`?as=<membro>`, só do dono) usa a mesma função: se a prévia não mostra, o jogador não recebe.
+(`?as=<membro>`, só do dono, `server/journal/view-as.ts`, comum ao Diário e às Sessões) usa a mesma função: se a prévia não mostra, o jogador não recebe.
 
 - **Duas chaves.** Um lugar ou ponto só aparece se ele **e** a entrada do diário forem visíveis para aquele leitor. Revelar o ponto nunca revela
   a entrada. Ponto de lugar oculto também não sai.
