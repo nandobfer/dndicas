@@ -43,7 +43,8 @@ export const COPY_RULES = {
     campaign_token_assets: "copy",
     campaign_places: "copy",
     campaign_passages: "copy",
-    campaign_atlases: "copy",
+    // Só a disputa de edição da hierarquia: os lugares estão nos nós.
+    campaign_atlases: "reset",
     campaign_atlas_nodes: "copy",
     campaign_atlas_marks: "copy",
     campaign_atlas_journeys: "never",

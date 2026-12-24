@@ -4,7 +4,7 @@
  */
 const TOKEN = /(?<![0-9a-f])(?:[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}|[0-9a-f]{24})(?![0-9a-f])/gi
 
-export type IdMap = ReadonlyMap<string, string>
+export type IdMap = Pick<ReadonlyMap<string, string>, "get">
 
 /** Ids citados num texto, na ordem e em minúsculas. */
 export const idsIn = (text: string): string[] => (text.match(TOKEN) ?? []).map((id) => id.toLowerCase())
@@ -32,7 +32,8 @@ export function swapIds<T>(value: T, ids: IdMap, hex: (id: string) => unknown): 
         }
         if (Array.isArray(item)) return item.map(visit)
         if (!isPlain(item)) return item
-        return Object.fromEntries(Object.entries(item).map(([key, inner]) => [swapText(key, ids), visit(inner)]))
+        // O driver gravaria `undefined` como nulo.
+        return Object.fromEntries(Object.entries(item).flatMap(([key, inner]) => (inner === undefined ? [] : [[swapText(key, ids), visit(inner)]])))
     }
     return visit(value) as T
 }

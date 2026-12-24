@@ -4,7 +4,7 @@ import type { Versions } from "../../../models/battlemaps"
 import type { PassageRow, PlaceRow } from "../../../models/floors"
 import type { MapAssets, Maps, MapVersions } from "../../../models/maps"
 import type { Scenes } from "../../../models/scenes"
-import type { Operation, Row, TokenAssets } from "../../../models/tokens"
+import type { Change, Row, TokenAssets } from "../../../models/tokens"
 import type { Graph } from "../../../barriers/schema"
 import type { Content } from "../../../battlemaps/schema"
 import type { Token } from "../../../tokens/schema"
@@ -76,29 +76,25 @@ export function cleanBarriers(doc: WithId<BarrierRow>, ctx: CleanContext, { play
     return { ...without(doc, "draft", "base", "baseMap", "draftStamp"), live: played ? closed(graph) : graph, stamp }
 }
 
-/** O que o histórico da mesa diz de uma cena: a primeira mudança ao vivo e as mudanças que ainda estão guardadas. */
+/** O que o histórico da mesa diz de uma cena. Toda mudança ao vivo grava a própria sequência na revisão do token. */
 export interface LiveTokens {
-    /** Sequência da primeira mudança ao vivo; nula, nada mudou na mesa. */
-    first: number | null
+    /** Sequência de cada mudança ao vivo, mesmo as que o histórico já esvaziou. */
+    sequences: ReadonlySet<number>
     /** Mudanças ao vivo ainda guardadas, da mais antiga à mais nova. */
-    operations: readonly Pick<Operation, "sequence" | "changes">[]
+    changes: readonly Change[]
 }
 /**
  * O token como estava antes de o grupo jogar. `lost`: ele mudou na mesa e o histórico não guarda mais como era, então fica de fora e o mestre
  * é avisado. `null`: nasceu na mesa ou o mestre já o tinha tirado da preparação.
  */
-export function tokenBefore(row: Pick<Row, "id" | "live" | "draft">, live: LiveTokens): Token | null | "lost" {
-    const now = row.draft === undefined ? row.live : row.draft
-    if (live.first === null) return now
-    const { first } = live
+export function tokenBefore(row: Pick<Row, "id" | "live" | "draft">, { sequences, changes }: LiveTokens): Token | null | "lost" {
     if (row.draft === null) return null
-    // A preparação ainda não publicada é do mestre, e não do jogo; sem ela, vale o token que ninguém tocou na mesa.
-    if (row.draft && !row.live) return row.draft
-    if (row.live && row.live.revision < first) return now
-    const change = live.operations.flatMap(({ changes }) => changes).find(({ id }) => id === row.id)
+    // Só na preparação, ou publicado por ela e intocado desde então.
+    if (!row.live || !sequences.has(row.live.revision)) return row.draft ?? row.live
+    const change = changes.find(({ id }) => id === row.id)
     if (!change) return "lost"
     if (!change.before) return null
-    return change.before.revision < first ? change.before : "lost"
+    return sequences.has(change.before.revision) ? "lost" : change.before
 }
 
 /** No destino, todo token está só na preparação da cena, como numa cena que nunca foi publicada. */
