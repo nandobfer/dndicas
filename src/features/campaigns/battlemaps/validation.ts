@@ -2,10 +2,13 @@ import { graph, type Graph, type Segment } from "../barriers/schema"
 import { validateBarrierGraph } from "../barriers/graph"
 import { diff, projectPointToSegment, span, wallsOf, length, resolveBlockingSegments } from "../barriers/geometry"
 import { sweepToken, spatialIndex } from "../barriers/collision"
-import { gridToWorld, type Point } from "../maps/geometry"
+import { gridToWorld, worldToGrid, type Point } from "../maps/geometry"
+import { circulation, contours } from "./contours"
 import { isOpen } from "./environment"
 import { occupancy, TERRAIN } from "./open-plan"
-import type { Draft, Content } from "./schema"
+import { isFree, type FreePlan } from "./plan-v2"
+import { describeProblem, limited, type Problem } from "./problems"
+import type { Draft, Content, Layout } from "./schema"
 
 const cross = ({ a, b }: Segment, p: Point) => {
     const u = diff(b, a),
@@ -32,7 +35,33 @@ export function intersects(s: Segment, t: Segment) {
         interior(s.b, t)
     )
 }
-export function validate(d: Draft, c: Content) {
+/** Motivo de a geometria não valer, já em linguagem de tela. */
+export const validate = (d: Draft, c: Content) => inspect(d, c)?.message
+/** Com `problems` nas plantas por contornos, para a correção apontar o campo. */
+export function inspect(d: Draft, c: Content): { message: string; problems: Problem[] } | undefined {
+    const message = structure(d, c)
+    if (message) return { message, problems: [] }
+    if (!c.plan) return
+    if (isFree(c.plan)) {
+        const problems = narrowDoors(c.graph, d.grid.size).length ? [{ phase: "geometry", path: "accesses", reason: "narrow" } as const] : walk(d, c.graph, c.plan)
+        return problems.length ? { message: limited(problems).map(describeProblem).join(" "), problems: limited(problems) } : undefined
+    }
+    if (narrowDoors(c.graph, d.grid.size).length || !reachable(d, c.graph, c.plan))
+        return {
+            message: isOpen(c.plan.environment)
+                ? "Há construções ou portas sem passagem livre de uma célula a partir do terreno."
+                : "Há ambientes sem passagem livre de uma célula até a entrada.",
+            problems: [],
+        }
+}
+const openDoors = (g: Graph) => resolveBlockingSegments({ ...g, doors: g.doors.map((o) => ({ ...o, open: true, locked: false })) })
+/** Circulação da planta por contornos sobre as paredes atuais, que o mestre pode ter ajustado. */
+function walk(d: Draft, g: Graph, plan: FreePlan) {
+    const { columns, rows } = d.settings,
+        { area, portals } = contours(plan, columns, rows)
+    return circulation(plan, area, openDoors(g).map(({ a, b }) => ({ a: worldToGrid(d.grid, a), b: worldToGrid(d.grid, b) })), portals, columns, rows)
+}
+function structure(d: Draft, c: Content) {
     const g = c.graph,
         inside = (p: Point) => p.x >= 0 && p.y >= 0 && p.x <= d.width && p.y <= d.height
     if (
@@ -46,13 +75,9 @@ export function validate(d: Draft, c: Content) {
     const lines = [...wallsOf(g).values()]
     for (let i = 0; i < lines.length; i++)
         for (let j = 0; j < i; j++) if (intersects(lines[i], lines[j])) return "Divida as paredes nos cruzamentos e remova sobreposições."
-    if (c.plan && (narrowDoors(g, d.grid.size).length || !reachable(d, g, c.plan)))
-        return isOpen(c.plan.environment)
-            ? "Há construções ou portas sem passagem livre de uma célula a partir do terreno."
-            : "Há ambientes sem passagem livre de uma célula até a entrada."
 }
 /** Terreno por onde o grupo chega: a borda do mapa ou, se ela estiver toda ocupada, qualquer trecho aberto. */
-function openGround(plan: NonNullable<Content["plan"]>, columns: number, rows: number) {
+function openGround(plan: Layout, columns: number, rows: number) {
     const cell = occupancy(plan, columns, rows),
         floor = new Set<number>(),
         terrain: number[] = [],
@@ -68,13 +93,13 @@ function openGround(plan: NonNullable<Content["plan"]>, columns: number, rows: n
         }
     return { floor, start: border.length ? border : terrain }
 }
-function reachable(d: Draft, g: Graph, plan: NonNullable<Content["plan"]>) {
+function reachable(d: Draft, g: Graph, plan: Layout) {
     const { rooms, openings } = plan,
         open = isOpen(plan.environment)
     if (open && !rooms.length) return true
     const size = d.grid.size,
         { columns, rows } = d.settings
-    const segments = resolveBlockingSegments({ ...g, doors: g.doors.map((o) => ({ ...o, open: true, locked: false })) })
+    const segments = openDoors(g)
     const ground = open ? openGround(plan, columns, rows) : null,
         floor = ground?.floor ?? new Set<number>()
     for (const room of rooms)

@@ -96,13 +96,13 @@ beforeEach(async () => {
                 messages
                     ? { grid: false, walls: [] }
                     : {
-                          rooms: [
-                              { x: 0, y: 0, w: 4, h: 8, name: "Sala A" },
-                              { x: 4, y: 0, w: 4, h: 8, name: "Sala B" },
+                          floors: [
+                              { shape: "rect", x: 0, y: 0, w: 4, h: 8, name: "Sala A", group: "a" },
+                              { shape: "rect", x: 4, y: 0, w: 4, h: 8, name: "Sala B", group: "b" },
                           ],
-                          openings: [
-                              { axis: "y", x: 4, y: 3, width: 2, kind: "door" },
-                              { axis: "x", x: 1, y: 0, width: 2, kind: "entry" },
+                          accesses: [
+                              { kind: "door", x: 4, y: 4, width: 2 },
+                              { kind: "mouth", x: 2, y: 0, width: 2 },
                           ],
                           lights: [],
                       },

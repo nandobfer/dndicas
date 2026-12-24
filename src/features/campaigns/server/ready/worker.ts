@@ -9,7 +9,7 @@ import { readyRuns, type ReadyRunDoc, type ReadyStep } from "../../models/ready"
 import { READY_LIMITS as L, SCRIPT_KEY } from "../../ready/constants"
 import { NO_EDIT } from "../../scene-prep/schema"
 import { command } from "../battlemaps/command"
-import { recover as recoverBattlemaps } from "../battlemaps/jobs"
+import { recover as recoverBattlemaps } from "../battlemaps/recovery"
 import { planOf, prepareCast } from "../cast/commands"
 import { estimateCast } from "../cast/queries"
 import { loadMaster, mayRead, type Master } from "../materials/access"
@@ -299,7 +299,8 @@ async function describe(run: ReadyRunDoc, master: Master, step: ReadyStep, scene
     set(step, "sent", "Gerando a planta do mapa.")
 }
 
-async function battlemap(run: ReadyRunDoc, master: Master, step: ReadyStep, cmd: string, id: string | undefined, revision: number, input: unknown = {}) {
+/** Sem a autorização, o pedido da planta é o mesmo de antes: repeti-lo depois de uma atualização devolve o que ele já fez. */
+async function battlemap(run: ReadyRunDoc, master: Master, step: ReadyStep, cmd: string, id: string | undefined, revision: number, input: unknown = cmd === "plan" && run.repair ? { repair: true } : {}) {
     const [a, campaign] = await Promise.all([actor(master.campaignId, master.userId), CampaignModel.findById(master.campaignId).select("accessVersion").lean()])
     return command(a, { id, cmd, revision, accessVersion: campaign?.accessVersion ?? 0, operation: `ready:${run.operation}:${idOf(step)}:${cmd}`, input })
 }

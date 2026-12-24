@@ -20,7 +20,7 @@
 
 ## Prazos e causas de falha (DND-156)
 
-- `battlemaps/stages.ts` é a única tabela de prazos: 10 minutos para a planta e 3 para arte, detecção e conferência. A execução, a recuperação (prazo da etapa + 1 minuto) e o aviso na tela leem dela. Não escreva outro prazo em rota, job ou componente.
+- `battlemaps/stages.ts` é a única tabela de prazos: 10 minutos para a planta e 3 para arte, detecção e conferência. A execução, a recuperação de trabalhos sem posse (prazo da etapa + 1 minuto) e o aviso na tela leem dela. Não escreva outro prazo em rota, job ou componente.
 - A planta roda dentro de `withLongResponse` ([IA](ai.md)): sem isso o `fetch` do Node desistiria aos 5 minutos. Um intermediário do provedor ainda pode cortar antes; nesse caso o código é `provider`.
 - A planta tem duas vagas próprias na fila (`lanes`, em `server/media/generations.ts`) e não segura as imagens das outras campanhas.
 - `server/battlemaps/failures.ts` define a causa pela **fase** em que a tentativa estava, nunca pelo texto do erro, salvo o limite do provedor (`providerLimited`):
@@ -33,17 +33,17 @@
 | `unreadable` | A resposta não é JSON |
 | `contract` | JSON fora do formato |
 | `invalid` | Geometria reprovada. Só aqui a tela pede para conferir a descrição e as dimensões |
-| `interrupted` | O processo caiu e a recuperação encerrou a etapa |
+| `interrupted` | O processo caiu e a recuperação encerrou a etapa. A mensagem só cita cobrança quando o pedido já tinha saído |
 | `unavailable`, `failed` | Configuração ou falha interna |
 
 - `finish` encerra o trabalho uma única vez e informa se foi ele: uma resposta tardia não muda o rascunho nem gera outro registro.
-- Cada tentativa deixa um registro de log (`module: "campaign-battlemap"`), no sucesso e na falha: trabalho, etapa, fase, código, modelo, `durationMs`, `waitMs` e `timeoutMs`. Sem descrição, prompt, usuário nem mensagem do provedor.
+- Cada tentativa deixa um registro de log, no sucesso e na falha. Ver [Registros](#registros-dnd-158).
 - Nenhuma caixa nativa (`alert`/`confirm`/`prompt`): o catálogo `components/battlemaps/battlemap-confirmations.ts` define título, consequência, ação e variante, e `useBattlemapConfirm` renderiza com `ConfirmDialog` (pending até a mutação responder, erro dentro do diálogo, foco devolvido ao gatilho). Ações de IA avisam da possível cobrança; descartes avisam da perda. A saída com ajustes usa o `PreparationCloseGuard`. `useCampaignBattlemaps.run(cmd, input, { onSuccess, onError })` e `request(setup, options)` (criar + planta).
 
 ## Ambientes (DND-154)
 
 - `battlemaps/environment.ts`: **Exterior**, **Interior**, **Misto** e **Subterrâneo**. O pedido (`settings.environment`) e a planta (`plan.environment`) guardam cada um o seu. Sem valor, vale Interior: rascunhos antigos não foram migrados e seguem as regras de antes.
-- Interior e Subterrâneo usam salas, aberturas e paredes de contorno (`closedAnswer` exige ao menos uma sala e uma abertura). Exterior e Misto (`isOpen`) são terreno contínuo até a borda, que **nunca** vira parede:
+- As listas abaixo descrevem as plantas anteriores à DND-158; as novas estão em [Planta por contornos](#planta-por-contornos-dnd-158). Interior e Subterrâneo usavam salas, aberturas e paredes de contorno. Exterior e Misto (`isOpen`) são terreno contínuo até a borda, que **nunca** vira parede:
   - `paths`: linhas com largura, curvas e diagonais livres;
   - `features`: desenhados e sem bloqueio (objeto, vegetação, água, desnível);
   - `solids`: construção fechada, rochedo ou muro. São os únicos obstáculos que viram parede, porque as paredes da mesa bloqueiam movimento e visão juntos. Um caminho sempre abre passagem por eles;
@@ -52,15 +52,55 @@
 - A referência da arte desenha terreno, caminhos, elementos e sólidos. A grade fica centralizada numa imagem de outra proporção e só essa faixa é recortada (`frame`); em terreno aberto, o pedido informa a faixa e as posições em porcentagem da imagem inteira, a partir do mesmo retângulo desenhado (`drawn`, milésimos de célula) e com as casas decimais que esse passo exige na grade: centros diferentes na referência nunca saem iguais no texto. O reforço de paredes ignora rochedos e não faz nada quando a planta não tem paredes.
 - `POST /:id/describe` ajusta texto, estilo e ambiente de um rascunho, na etapa **Solicitar**, sem recomeçar. Planta, arte, mapa salvo e cena vinculada não mudam. Mudar o texto só avisa (`planned` guarda o pedido que gerou a planta). Mudar o ambiente exige repetir a planta antes de gerar arte (409 `BATTLEMAP_ENVIRONMENT_CHANGED`); um mapa já aprovado continua podendo ser salvo.
 
+## Planta por contornos (DND-158)
+
+As plantas novas têm `version: 2` (`battlemaps/plan-v2.ts`). As antigas não foram migradas: sem `version`, seguem por `compilePlan` e `open-plan.ts` como antes. A v2 grava `rooms` e `openings` vazios para uma versão anterior do app ainda abrir o rascunho.
+
+- **Formas** (`Outline`): retângulo, elipse, polígono e túnel (linha com largura), em células com decimais. `curve` suaviza; `natural` marca rocha em vez de alvenaria. A grade é só escala.
+- `floors`: chão transitável. Pisos do mesmo `group` são um espaço contínuo, sem parede entre eles; grupos diferentes têm parede. Em Subterrâneo e Interior, o que não é piso é rocha ou parede. Em Exterior e Misto, o terreno é aberto e `floors` só existe no Misto, para as construções em que se entra.
+- `solids` (pilar, rocha, muro, construção) bloqueiam. `features`, com runa e abismo, só são desenhados; o elenco não é colocado sobre abismo.
+- `accesses`: boca, passagem, porta, trancada e secreta abrem vão no contorno mais próximo (até 1 célula). Escada, alçapão e chegada (`INNER`) ficam no meio do piso, sem vão. Porta entre ambientes que quase se tocam ganha um piso curto (`sills`), usado na mesa e na arte.
+- `barriers`: `blocks: false` só desenha; `true` vira parede com porta trancada, que o mestre abre, e pode isolar uma área de propósito.
+- `battlemaps/contours.ts` divide as bordas nos cruzamentos, mantém só os trechos entre lados diferentes, simplifica e devolve o mesmo `Graph` da mesa: visão, colisão e editor não mudam. `circulation` percorre o piso a cada 1/4 de célula com um token de 1 célula.
+- `battlemaps/terrain.ts` é o leitor único da planta (v1 e v2) para arte, textos, conferência, prévia e [elenco](campaign-cast-distribution.md). Não leia `rooms`, `solids` ou o retângulo envolvente direto.
+
+### Problemas e correção automática
+
+- `battlemaps/problems.ts`: cada problema é `{ phase, path, reason }`, com códigos fixos e até 5 por tentativa. `path` leva o índice (`accesses[2].kind`). Nunca guarde o valor recebido, chave desconhecida ou texto da resposta. Mensagem e regra saem de tabelas.
+- A leitura só normaliza o inequívoco: chave extra, número em texto, ponto final repetido, lista opcional ausente e sobra de até meia célula fora do mapa. Não inventa piso nem acesso. Uma planta inválida nunca vira mapa vazio.
+- Só `contract` e `invalid` admitem correção (`server/battlemaps/repair.ts`): **uma** chamada a mais, ao mesmo provedor e modelo, no prazo da primeira e só com 1 minuto de sobra. Leva a planta reprovada e os problemas, e o resultado é validado por inteiro. JSON ilegível, prazo, provedor, interrupção e arte nunca repetem sozinhos.
+- O mestre autoriza na confirmação (**Solicitar planta**, **Repetir planta** e **Preparar tudo** no nível Completo), ligada por padrão. `repair` guarda a autorização e `repaired`, o despacho, gravado antes da chamada. O consumo usa `campaign-battlemap-repair`, e a tela mostra "Corrigindo planta".
+
+### Posse e recuperação
+
+- Quem executa grava `instance`, `claim` e `until` (`server/battlemaps/lease.ts`): 30 s, renovados a cada 10 s. Despachar e encerrar exigem a mesma posse, então só um encerra e a resposta tardia é descartada.
+- `server/battlemaps/recovery.ts` roda na subida do servidor, na leitura da tela e na rotina `campaign-battlemaps-recovery` (1 minuto). As duas globais só tocam a própria implantação. Trabalhos anteriores à posse seguem a regra do prazo.
+  - Não despachado: volta à fila, até 3 vezes.
+  - Arte despachada com os dois arquivos já guardados: conclui sem nova chamada.
+  - Despachado sem resultado: `interrupted`, com aviso de possível cobrança. Nunca reenvie.
+- `campaigns.battlemaps.changed` vai só ao canal do mestre e só com o ID da campanha. Assistente, lugares e Preparar tudo releem por ele; a consulta periódica fica de reserva.
+
+### Registros (DND-158)
+
+`server/battlemaps/metrics.ts`, `module: "campaign-battlemap"`, com ambiente e versão do app em todos:
+
+| `operation` | Conteúdo |
+|---|---|
+| `battlemaps/plan`, `image`, `detection`, `review` | Resultado, código, fase, tipo de lugar, tempos, modelo, problemas (`path` e `reason`) e estado da correção |
+| `battlemaps/repair` | O que foi pedido, quantos problemas restaram e a duração |
+| `battlemaps/recovery` | `resumed`, `reconciled` ou `interrupted`, e se o pedido tinha saído |
+
+Sem ID, nome, descrição, pedido, resposta ou mensagem do provedor.
+
 ## Contratos e isolamento
 
-- `src/features/campaigns/battlemaps/`: Zod estrito, ambientes retangulares em células inteiras (corredores podem ser compostos), aberturas orientadas sobre arestas, sugestões de luz. `compilePlan` compartilha vértices e converte com `gridToWorld`. Verifica conectividade interna e acesso ao exterior. `validate` usa os limites T12, rejeita sobreposição/cruzamento sem divisão e verifica circulação de uma célula com todas as portas abertas, incluindo secretas. A imagem final usa até 70 px/célula, 8192 px/lado e 32 MP.
+- `src/features/campaigns/battlemaps/`: Zod estrito. Nas plantas anteriores à DND-158, ambientes retangulares em células inteiras e aberturas orientadas sobre arestas. `compilePlan` compartilha vértices e converte com `gridToWorld`. Verifica conectividade interna e acesso ao exterior. `validate` usa os limites T12, rejeita sobreposição/cruzamento sem divisão e verifica circulação de uma célula com todas as portas abertas, incluindo secretas. A imagem final usa até 70 px/célula, 8192 px/lado e 32 MP.
 - A referência ortográfica omite a grade, fecha visualmente as portas secretas e enquadra a planta nas proporções do modelo. A arte é recortada proporcionalmente. A análise recebe a imagem orientada reduzida a até 2048 px e, em uploads acima de 3072 px, quatro detalhes sobrepostos. O modelo informa segmentos em milésimos de cada eixo do quadro completo e portas em milésimos do segmento. A conversão usa as dimensões orientadas originais. Origem, rotação, escala e margens da grade são preservadas.
 - `compare` avalia posição, extensão, orientação, vãos, incerteza, grade impressa e contraste. Limiares iniciais: 0,25 célula para paredes e 0,1 para portas. A detecção nunca escreve no grafo do mestre. Decisões e exclusões usam a assinatura espacial dos segmentos. As revisões guardam base de cena, resultado, pendências, última aprovação e último salvamento. Alterações posteriores à arte são sinalizadas. Uma edição local fica presa à revisão inicial até ser guardada ou descartada.
 - `server/battlemaps/command.ts` executa cada comando; a rota e o [Preparar tudo](campaign-ready.md) (DND-138) usam o mesmo.
 - `server/battlemaps/route.ts`: `/api/campaigns/[id]/battlemaps/[[...path]]`, `campaigns.play`, identidade própria, membro ativo `owner` e `campaign.ownerId`. A configuração usa `integrations.ai.view/edit`. Leitura de arquivos reautenticada, `private, no-store`, `nosniff`. Não enviar estado para o documento de mesa ou canais de jogadores.
 - A coleção `campaign_battlemap_versions` acumula versões imutáveis, inclusive o rascunho e o recibo de cada operação, com índices únicos de revisão e operação por campanha. Mutação exige `X-Operation`, `X-Access-Version` e `If-Match` (0 na criação). `apply` também confere revisão e stamp da cena. `reconcile` mantém paredes equivalentes e dá IDs independentes às novas. Conflitos impedem a mesclagem. `writePrivateBarrier` registra o histórico `version: -1` e preserva ambiente, interação, peças, desenhos e publicação. A notificação da cena vai apenas ao mestre.
-- `campaign_image_generations` guarda também planta, detecção e conferência. O custo fica registrado no consumo. Origens: `campaign-battlemap-plan`, `campaign-battlemap-image`, `campaign-battlemap-detection`, `campaign-battlemap-review`. A identidade vai por `endUser`; o assunto é campanha/trabalho. O despacho é condicional; após despacho a tentativa fica registrada como consumida (`counts`). A retomada agenda itens na fila e encerra os interrompidos depois do prazo da etapa mais 1 minuto. Para uma nova cobrança, o mestre deve confirmar outra tentativa. Falha de conferência mantém a imagem. A limpeza de candidata descartada exclui uploads e arquivos aceitos ou vinculados à biblioteca.
+- `campaign_image_generations` guarda também planta, detecção e conferência. O custo fica registrado no consumo. Origens: `campaign-battlemap-plan`, `campaign-battlemap-repair`, `campaign-battlemap-image`, `campaign-battlemap-detection`, `campaign-battlemap-review`. A identidade vai por `endUser`; o assunto é campanha/trabalho. O despacho é condicional; após despacho a tentativa fica registrada como consumida (`counts`). A retomada segue [Posse e recuperação](#posse-e-recuperação). Para uma nova cobrança, o mestre deve confirmar outra tentativa. Falha de conferência mantém a imagem. A limpeza de candidata descartada exclui uploads e arquivos aceitos ou vinculados à biblioteca.
 
 - A etapa **Detecção e conferência** também confere a imagem do [lugar de uma cena](campaign-scene-prep.md) (DND-136), com a origem `campaign-scene-prep`. `savedGeometry` segue `origin.kept`: uma versão em que só se cobriu uma área usa a geometria aprovada da versão de origem.
 

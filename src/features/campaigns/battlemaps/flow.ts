@@ -55,6 +55,9 @@ export const RUNNING_LABELS: Record<Stage, string> = {
     review: "Conferindo a arte com IA…",
 }
 
+/** A correção autorizada é parte da planta, com rótulo próprio (DND-158). */
+export const runningLabel = (stage: Stage, repairing?: boolean) => (repairing && stage === "plan" ? "Corrigindo planta…" : RUNNING_LABELS[stage])
+
 /** Motivo seguro e acionável de uma etapa indisponível. */
 export function unavailableMessage(stage: "plan" | "image" | "vision", reason?: UnavailableReason) {
     const name = stage === "plan" ? "Planta por IA" : stage === "image" ? "Geração da arte" : "Conferência por IA"
@@ -127,7 +130,7 @@ export function battlemapFlow(d: Draft, availability: Availability | undefined, 
         if (same && !d.saved && d.lastSaved) destructive.push(action("restore"))
     }
     if (running)
-        notices.push({ id: "running", tone: "info", text: `${RUNNING_LABELS[running]} Pode levar até ${stageMinutes(running)} minutos. Você pode fechar a janela e retomar depois.` })
+        notices.push({ id: "running", tone: "info", text: `${runningLabel(running, d.repairing)} Pode levar até ${stageMinutes(running)} minutos. Você pode fechar a janela e retomar depois.` })
     if (dirty) notices.push({ id: "dirty", tone: "warning", text: "Guarde ou desfaça os ajustes locais para continuar o fluxo." })
     if (d.error && !running) notices.push({ id: "failure", tone: "error", text: d.error, link: d.failure?.code === "unavailable" })
     if (moved && !running)

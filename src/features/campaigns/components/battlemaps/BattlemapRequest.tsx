@@ -125,7 +125,7 @@ export function BattlemapRequest({
                                 disabled={missing || locked || waiting || w.busy || !plan?.available}
                                 onClick={() =>
                                     ask(confirmations.plan(false, false, settings.environment), (o) => {
-                                        const send = () => w.request(settings, { onSuccess: () => o.onSuccess(), onError: o.onError })
+                                        const send = () => w.request(settings, { onSuccess: () => o.onSuccess(), onError: o.onError }, { repair: o.accepted })
                                         // Vindo de uma cena, o texto usado na planta precisa ficar salvo nela.
                                         if (place) void place.flush().then((unsaved) => (unsaved ? o.onError(unsaved) : send()))
                                         else send()

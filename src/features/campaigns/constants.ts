@@ -20,6 +20,8 @@ export const CAMPAIGN_EVENTS = {
     /** Plano dos encontros: posições, reforços e desfecho, só do mestre. */
     encounters: 'campaigns.encounters.changed',
     scenePrep: 'campaigns.scene-prep.changed',
+    /** Rascunhos do Battlemaps e etapas em andamento, só do mestre. */
+    battlemaps: 'campaigns.battlemaps.changed',
     play: 'campaigns.play.changed',
     /** Entregas da sessão, só do mestre. */
     rewards: 'campaigns.rewards.changed',

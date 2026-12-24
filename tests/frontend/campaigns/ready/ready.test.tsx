@@ -88,7 +88,7 @@ describe("conferência da sessão", () => {
         await waitFor(() => expect(dialog.getByRole("button", { name: "Preparar" })).toHaveProperty("disabled", false))
         fireEvent.click(dialog.getByRole("button", { name: "Preparar" }))
         await waitFor(() => expect(screen.queryByTestId("ready-prepare")).toBeNull())
-        expect(posts("start")[0]!.body).toEqual({ level: "full", scenes: null, limitUsd: 1.5 })
+        expect(posts("start")[0]!.body).toEqual({ level: "full", scenes: null, limitUsd: 1.5, repair: true })
         expect(posts("start")[0]!.headers?.["X-Operation"]).toBeTruthy()
     })
     it("com um mapa a procurar e nada a pagar, o Reuso pode começar; sem trabalho nenhum, não", async () => {

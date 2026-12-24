@@ -1,7 +1,6 @@
 import { restsOnWall } from "../../barriers/collision"
-import { isOpen } from "../../battlemaps/environment"
-import { BUILT, occupancy, ROCK } from "../../battlemaps/open-plan"
-import type { Layout } from "../../battlemaps/schema"
+import { isFree, type Plan } from "../../battlemaps/plan-v2"
+import { surfaceOf } from "../../battlemaps/terrain"
 import { apart, clearLine, insideMap, type Piece, type Walls } from "../../encounters/placement"
 import type { Area } from "../../encounters/schema"
 import { gridToWorld, worldToGrid, type Point } from "../../maps/geometry"
@@ -17,7 +16,7 @@ export interface Terrain extends Dimensions {
     /** As mesmas paredes com todas as portas abertas: por onde dá para chegar. */
     passable: Walls
     /** Planta salva do battlemap, na grade em que foi feita. */
-    plan: { layout: Layout; grid: Grid; columns: number; rows: number } | null
+    plan: { layout: Plan; grid: Grid; columns: number; rows: number } | null
     areas: readonly Area[]
 }
 export type Body = Pick<Piece, "position" | "size" | "shape">
@@ -67,9 +66,10 @@ export function surveyTerrain({ grid, width, height, solid, passable, plan, area
     const [right, bottom] = [Math.ceil(Math.max(...corners.map((p) => p.x))), Math.ceil(Math.max(...corners.map((p) => p.y)))]
     if ((right - left) * (bottom - top) > L.cells) return null
 
-    const at = plan && occupancy(plan.layout, plan.columns, plan.rows)
-    const closed = plan && !isOpen(plan.layout.environment)
-    const features = plan?.layout.features ?? []
+    const surface = plan && surfaceOf(plan.layout, plan.columns, plan.rows)
+    const free = !!plan && isFree(plan.layout)
+    /** Pontos em volta do centro, para ver se um token de `size` casas passa da borda do piso. */
+    const around = (center: Point, reach: number) => Array.from({ length: 8 }, (_, i) => ({ x: center.x + reach * Math.cos((i * Math.PI) / 4), y: center.y + reach * Math.sin((i * Math.PI) / 4) }))
     const cells = new Map<string, Cell>()
     const id = (x: number, y: number) => `${x}:${y}`
     const within = (p: Point) => p.x >= 0 && p.y >= 0 && p.x <= width && p.y <= height
@@ -78,20 +78,22 @@ export function surveyTerrain({ grid, width, height, solid, passable, plan, area
             const center = gridToWorld(grid, { x: x + 0.5, y: y + 0.5 })
             if (!within(center)) continue
             const drawn = plan && worldToGrid(plan.grid, center)
-            const ground = at && drawn ? at(Math.floor(drawn.x), Math.floor(drawn.y)) : 0
-            const over = drawn ? features.filter((row) => covers(row, drawn)).map((row) => row.kind) : []
+            const over = surface && drawn ? surface.features(drawn) : []
+            const edge = free && drawn ? around(drawn, 0.4).some((p) => surface!.features(p).includes("chasm")) : false
             const marked = areas.filter((area) => inside(area, center)).map((area) => area.kind)
             cells.set(id(x, y), {
                 x,
                 y,
                 center,
-                floor: ground !== BUILT && ground !== ROCK && (!closed || !at || ground >= 0) && !over.includes("object") && !marked.includes("obstacle"),
+                floor: (!surface || !drawn || surface.stands(drawn)) && !edge && !over.includes("object") && !marked.includes("obstacle"),
                 avoid: over.includes("water") || marked.includes("hazard") || marked.includes("party"),
                 zone: -1,
                 room: -1,
             })
         }
 
+    // Num túnel diagonal, a casa seguinte encosta só pela quina.
+    const steps = [[1, 0], [-1, 0], [0, 1], [0, -1], ...(free ? [[1, 1], [1, -1], [-1, 1], [-1, -1]] : [])] as [number, number][]
     const spreadOver = (walls: Walls, label: "zone" | "room") => {
         const sizes: number[] = []
         for (const start of cells.values()) {
@@ -99,7 +101,7 @@ export function surveyTerrain({ grid, width, height, solid, passable, plan, area
             const mark = sizes.length, queue = [start]
             start[label] = mark
             for (const cell of queue)
-                for (const [dx, dy] of [[1, 0], [-1, 0], [0, 1], [0, -1]] as const) {
+                for (const [dx, dy] of steps) {
                     const next = cells.get(id(cell.x + dx, cell.y + dy))
                     if (!next?.floor || next[label] >= 0 || !clearLine(cell.center, next.center, walls)) continue
                     next[label] = mark
@@ -117,12 +119,7 @@ export function surveyTerrain({ grid, width, height, solid, passable, plan, area
     }
     // Por onde o grupo entra: a área marcada ou as entradas da planta. Sem nenhuma, vale o maior trecho ligado.
     const doors = areas.filter((area) => area.kind === "party").map((area) => ({ x: area.at.x + area.width / 2, y: area.at.y + area.height / 2 }))
-    if (plan && !doors.length)
-        for (const { kind, axis, x, y, width: span } of plan.layout.openings) {
-            if (kind !== "entry") continue
-            // Os dois lados do vão: só um deles é chão.
-            for (const side of [-0.5, 0.5]) doors.push(gridToWorld(plan.grid, axis === "x" ? { x: x + span / 2, y: y + side } : { x: x + side, y: y + span / 2 }))
-        }
+    if (plan && !doors.length) doors.push(...surface!.arrivals.map((p) => gridToWorld(plan.grid, p)))
     const reached = new Set(doors.flatMap((p) => cellAt(p)?.zone ?? []).filter((zone) => zone >= 0))
     if (!reached.size && zones.length) reached.add(zones.indexOf(Math.max(...zones)))
 
@@ -142,7 +139,10 @@ export function surveyTerrain({ grid, width, height, solid, passable, plan, area
         const q = worldToGrid(grid, p)
         return { x: Math.round(q.x - side / 2), y: Math.round(q.y - side / 2) }
     }
+    /** Nos contornos livres a casa inteira pode não ser piso: o token não passa da borda dele. */
+    const grounded = ({ position, size }: Body) => !free || around(worldToGrid(plan.grid, position), size * 0.42).every((p) => surface!.stands(p))
     const clear = (body: Body, others: readonly Body[]) =>
+        grounded(body) &&
         insideMap(piece(body), { grid, width, height }) &&
         !(solid && restsOnWall({ ...(body.shape ?? { rotation: grid.rotation, circle: true, size: { width: body.size, height: body.size } }), position: body.position }, grid.size, solid)) &&
         others.every((other) => apart(piece(other), piece(body), grid))
@@ -193,7 +193,7 @@ export function surveyTerrain({ grid, width, height, solid, passable, plan, area
     }
     let barriers: string[] | undefined
     return {
-        planned: !!at,
+        planned: !!surface,
         barriers: () => (barriers ??= listBarriers()),
         fits,
         nearest,
@@ -207,7 +207,7 @@ export function surveyTerrain({ grid, width, height, solid, passable, plan, area
                 Array.from({ length: right - left }, (_, x) => {
                     const cell = cells.get(id(left + x, top + y))
                     // A casa cortada pela borda não comporta ninguém inteiro.
-                    return !cell ? " " : !cell.floor || !insideMap(piece({ position: cell.center, size: 1 }), { grid, width, height }) ? "#" : cell.avoid ? "~" : "."
+                    return !cell ? " " : !cell.floor || !(free ? clear({ position: cell.center, size: 1 }, []) : insideMap(piece({ position: cell.center, size: 1 }), { grid, width, height })) ? "#" : cell.avoid ? "~" : "."
                 }).join(""),
             ),
         cellOf: (p) => {

@@ -1,0 +1,279 @@
+import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest"
+import { NextRequest } from "next/server"
+import { MongoMemoryReplSet } from "mongodb-memory-server"
+import mongoose from "mongoose"
+import sharp from "sharp"
+import { CampaignModel, MemberModel } from "@/features/campaigns/models"
+import { Versions } from "@/features/campaigns/models/battlemaps"
+import { MapAssets } from "@/features/campaigns/models/maps"
+import { Jobs } from "@/features/campaigns/models/media"
+import { GET } from "@/app/api/campaigns/[id]/battlemaps/[[...path]]/route"
+import { execute } from "@/features/campaigns/server/battlemaps/jobs"
+import { recoverBattlemaps } from "@/features/campaigns/server/battlemaps/recovery"
+import { stageAsset } from "@/features/campaigns/server/map-assets"
+import type { Draft } from "@/features/campaigns/battlemaps/schema"
+
+/** DND-158: uma correção por planta, posse de quem executa e retomada depois de uma queda. */
+const m = vi.hoisted(() => ({
+    generate: vi.fn(),
+    image: vi.fn(),
+    schedule: vi.fn(),
+    publish: vi.fn(),
+    files: new Map<string, Buffer>(),
+    log: { info: vi.fn(), warn: vi.fn(), error: vi.fn(), debug: vi.fn() },
+}))
+vi.mock("@/lib/logger", async (original) => ({ ...(await original<object>()), logger: m.log }))
+vi.mock("@/lib/integrations/deployment", async (original) => ({ ...(await original<object>()), deployment: () => ({ instance: "esta", label: "Teste" }) }))
+vi.mock("@/lib/pusher/channels", async (original) => ({ ...(await original<object>()), publishToChannels: m.publish }))
+vi.mock("@/features/auth/server/actor", () => ({ requirePermissionActor: async () => ({ id: "owner", permissions: ["*"] }) }))
+vi.mock("@/lib/db", () => ({ dbConnect: vi.fn(), recordAudit: vi.fn() }))
+vi.mock("@/features/perfix/server/access", () => ({ resolveAccess: vi.fn(), requirePermissions: vi.fn() }))
+vi.mock("@/lib/storage/s3", () => ({
+    uploadFile: async (key: string, b: Buffer) => m.files.set(key, b),
+    getFileObject: async (key: string) => ({ body: m.files.get(key) }),
+    headFile: async (key: string) => {
+        if (!m.files.has(key)) throw Error("ausente")
+        return {}
+    },
+    deleteFile: vi.fn(),
+}))
+vi.mock("@/features/campaigns/server/table-realtime", () => ({ notifyScenes: vi.fn(), authorizedUsers: async () => ["owner"] }))
+vi.mock("@/features/ai/server/battlemaps", () => ({
+    loadBattlemap: async () => {
+        const model = { enabled: true, provider: "openai", model: "planta", instructions: "" }
+        return { settings: { plan: model, vision: model } }
+    },
+}))
+vi.mock("@/features/ai/server/settings", () => ({
+    availability: async () => ({ available: true }),
+    getImageGeneratorSettings: async () => ({ settings: { provider: "openai", model: "gpt-image-1" }, availability: { available: true } }),
+}))
+vi.mock("@/lib/ai/stream", () => ({ generateAiText: m.generate }))
+vi.mock("@/features/ai/server/image-generator", () => ({
+    generateAndStoreDndImage: async ({ privateGeneration: j, referenceImages: r }: { privateGeneration: { dispatch: () => Promise<void>; save: (image: { buffer: Buffer }) => Promise<string> }; referenceImages: { data: Buffer }[] }) => {
+        await j.dispatch()
+        const key = await j.save({ buffer: r[0]!.data })
+        await m.image()
+        return { key }
+    },
+}))
+vi.mock("@/features/campaigns/server/media/generations", async (original) => ({ ...(await original<object>()), schedule: m.schedule }))
+
+let db: MongoMemoryReplSet, id: string
+const settings = { name: "Santuário", description: "segredo do mestre", style: "", environment: "underground", columns: 15, rows: 15, unit: "m", distance: 1.5 }
+const P = (...points: [number, number][]) => points.map(([x, y]) => ({ x, y }))
+/** O santuário: gruta contínua, runas no chão e uma barreira circular em volta do altar. */
+const sanctuary = {
+    floors: [
+        { shape: "polygon", name: "Gruta", group: "gruta", natural: true, curve: true, points: P([1, 7], [3, 2], [9, 1], [13, 4], [13, 10], [9, 13], [4, 12]) },
+        { shape: "tunnel", name: "Túnel", group: "gruta", natural: true, width: 2, points: P([8, 11], [8, 15]) },
+    ],
+    accesses: [{ kind: "mouth", x: 8, y: 15, width: 2 }],
+    features: [{ shape: "ellipse", name: "Runas", kind: "rune", x: 7, y: 6, rx: 2, ry: 2 }],
+    barriers: [{ shape: "ellipse", name: "Barreira de luz", blocks: false, x: 7, y: 6, rx: 2.5, ry: 2.5 }],
+}
+const broken = { ...sanctuary, accesses: [{ kind: "portal-secreto", x: 8, y: 15, width: 2 }] }
+const replies = (...answers: unknown[]) => {
+    for (const answer of answers)
+        m.generate.mockImplementationOnce(async ({ dispatch }) => {
+            await dispatch()
+            return { text: typeof answer === "string" ? answer : JSON.stringify(answer) }
+        })
+}
+const records = (operation: string) => [m.log.info, m.log.warn].flatMap((log) => log.mock.calls.map(([row]) => row)).filter((row) => row?.operation === `battlemaps/${operation}`)
+
+beforeAll(async () => {
+    db = await MongoMemoryReplSet.create({ replSet: { count: 1 } })
+    await mongoose.connect(db.getUri())
+    await Promise.all([Versions.createIndexes(), Jobs.createIndexes(), MapAssets.createIndexes()])
+}, 180000)
+afterAll(async () => {
+    await mongoose.disconnect()
+    await db?.stop()
+})
+beforeEach(async () => {
+    vi.clearAllMocks()
+    m.generate.mockReset()
+    await Jobs.deleteMany({})
+    id = String((await CampaignModel.create({ name: "Mesa", ownerId: "owner" }))._id)
+    await MemberModel.create({ userId: "owner", campaignId: id, role: "owner", primaryColor: "#abcdef" })
+})
+async function call(path = "", body?: unknown, rev = 0): Promise<Draft> {
+    const res = await GET(
+        new NextRequest("http://localhost/", {
+            method: body === undefined ? "GET" : "POST",
+            headers: { "X-Operation": crypto.randomUUID(), "X-Access-Version": "1", "If-Match": String(rev), "Content-Type": "application/json" },
+            body: body === undefined ? undefined : JSON.stringify(body),
+        }),
+        { params: Promise.resolve({ id, path: path ? path.split("/") : [] }) },
+    )
+    const json = await res.json()
+    expect(res.status, JSON.stringify(json)).toBe(200)
+    return json.data
+}
+const start = () => call("", settings)
+const send = (d: Draft, stage: string, input: object = {}) => call(`${d.id}/${stage}`, input, d.revision)
+const jobOf = async (d: Draft) => Jobs.findById(d.job).orFail()
+async function generate(d: Draft, stage: string, input: object = {}) {
+    const sent = await send(d, stage, input)
+    await execute(await jobOf(sent))
+    return call(d.id)
+}
+/** Como a queda deixa o trabalho: em andamento, com uma posse que ninguém mais renova. */
+const crash = (d: Draft, fields: object = {}) => Jobs.updateOne({ _id: d.job }, { status: "running", claim: "caiu", until: new Date(Date.now() - 1000), startedAt: new Date(Date.now() - 60000), ...fields })
+
+describe("correção automática da planta", () => {
+    it("devolve a planta reprovada ao mesmo modelo com o erro apontado, uma vez, e aproveita a correção", async () => {
+        replies(broken, sanctuary)
+        const d = await generate(await start(), "plan", { repair: true })
+        expect(d.failure).toBeUndefined()
+        expect(d.current.plan).toMatchObject({ version: 2, floors: [{ name: "Gruta" }, { name: "Túnel" }] })
+        expect(d.repairing).toBeUndefined()
+        const [first, second] = m.generate.mock.calls.map(([input]) => input)
+        expect([second.provider, second.model]).toEqual([first.provider, first.model])
+        expect(second.prompt).toContain("accesses[0].kind")
+        expect(second.prompt).toContain("Valores aceitos: mouth, passage")
+        expect([first, second].map((row) => row.consumption.origin)).toEqual(["campaign-battlemap-plan", "campaign-battlemap-repair"])
+        expect(await Jobs.findOne({ battlemap: d.id })).toMatchObject({ status: "done", dispatched: true, repaired: true })
+        expect(records("plan")).toEqual([expect.objectContaining({ result: "done", repair: "done", place: "underground", issues: [{ path: "accesses[0].kind", reason: "choice" }] })])
+        expect(records("repair")).toEqual([expect.objectContaining({ result: "done", problems: 1, left: 0 })])
+    })
+    it("mostra 'Corrigindo planta' durante a segunda chamada", async () => {
+        replies(broken)
+        const sent = Promise.withResolvers<void>(),
+            answer = Promise.withResolvers<void>()
+        m.generate.mockImplementationOnce(async ({ dispatch }) => {
+            await dispatch()
+            sent.resolve()
+            await answer.promise
+            return { text: JSON.stringify(sanctuary) }
+        })
+        const d = await send(await start(), "plan", { repair: true }),
+            run = execute(await jobOf(d))
+        await sent.promise
+        expect(await call(d.id)).toMatchObject({ running: "plan", repairing: true })
+        answer.resolve()
+        await run
+        expect((await call(d.id)).repairing).toBeUndefined()
+    })
+    it.each([
+        ["sem autorização", {}, [broken], 1, "contract", undefined],
+        ["a correção também falha", { repair: true }, [broken, broken], 2, "contract", true],
+        ["JSON ilegível nunca é corrigido", { repair: true }, ['{"floors": ['], 1, "unreadable", undefined],
+    ] as const)("%s: para, diz o que ajustar e guarda a última planta válida", async (_, input, answers, calls, code, repaired) => {
+        replies(sanctuary)
+        const valid = await generate(await start(), "plan")
+        m.generate.mockClear()
+        replies(...answers)
+        const d = await generate(valid, "plan", input)
+        expect(m.generate).toHaveBeenCalledTimes(calls)
+        expect(d.failure).toMatchObject({ stage: "plan", code })
+        expect(d.failure?.repaired).toBe(repaired)
+        if (code === "contract") expect(d.error).toContain("Acesso 1 (tipo): o valor não é um dos aceitos.")
+        expect(d.current).toEqual(valid.current)
+        expect(JSON.stringify([d.error, d.failure, m.log.info.mock.calls, m.log.warn.mock.calls])).not.toContain("portal-secreto")
+    })
+    it("falha do provedor não gera outra chamada", async () => {
+        m.generate.mockRejectedValueOnce(Error("rede"))
+        expect((await generate(await start(), "plan", { repair: true })).failure).toMatchObject({ code: "provider" })
+        expect(m.generate).toHaveBeenCalledOnce()
+    })
+    it("sem um minuto de prazo, a segunda chamada nem sai", async () => {
+        const now = Date.now()
+        vi.useFakeTimers({ toFake: ["Date"], now })
+        try {
+            m.generate.mockImplementationOnce(async ({ dispatch }) => {
+                await dispatch()
+                vi.setSystemTime(now + 9.5 * 60000)
+                return { text: JSON.stringify(broken) }
+            })
+            const d = await generate(await start(), "plan", { repair: true })
+            expect(d.failure).toMatchObject({ code: "contract" })
+            expect(m.generate).toHaveBeenCalledOnce()
+            expect(records("plan")).toEqual([expect.objectContaining({ repair: "skipped" })])
+        } finally {
+            vi.useRealTimers()
+        }
+    })
+})
+
+describe("retomada depois de uma queda", () => {
+    it("o que não saiu volta para a fila até três vezes e depois se encerra", async () => {
+        const d = await send(await start(), "plan")
+        m.schedule.mockClear()
+        await crash(d)
+        await recoverBattlemaps()
+        expect(await jobOf(d)).toMatchObject({ status: "queued", requeues: 1 })
+        expect(m.schedule).toHaveBeenCalledOnce()
+        expect((await call(d.id)).job).toBe(d.job)
+        await crash(d, { requeues: 3 })
+        await recoverBattlemaps()
+        const ended = await call(d.id)
+        expect(ended.job).toBeUndefined()
+        expect(ended.failure).toEqual({ stage: "plan", code: "interrupted" })
+        expect(ended.error).not.toContain("cobrada")
+    })
+    it("o que já saiu se encerra uma vez, com aviso de cobrança, mesmo com três passadas ao mesmo tempo", async () => {
+        const d = await send(await start(), "plan")
+        await crash(d, { dispatched: true })
+        await Promise.all([recoverBattlemaps(), recoverBattlemaps(), call(d.id)])
+        const ended = await call(d.id)
+        expect(ended.failure).toEqual({ stage: "plan", code: "interrupted" })
+        expect(ended.error).toContain("cobrada")
+        expect(ended.revision).toBe(d.revision + 1)
+        expect(records("recovery")).toEqual([expect.objectContaining({ stage: "plan", result: "interrupted", sent: true })])
+        expect(m.generate).not.toHaveBeenCalled()
+    })
+    it("não toca no que está vivo em outro processo nem no que é de outra implantação", async () => {
+        const live = await send(await start(), "plan"),
+            other = await send(await start(), "plan")
+        await crash(live, { until: new Date(Date.now() + 25000), dispatched: true })
+        await crash(other, { instance: "outra", dispatched: true })
+        await recoverBattlemaps()
+        for (const d of [live, other]) expect(await jobOf(d)).toMatchObject({ status: "running", claim: "caiu" })
+    })
+    it("a arte que já estava guardada entra sem outra chamada, e a planta fica", async () => {
+        replies(sanctuary)
+        const planned = await generate(await start(), "plan"),
+            accepted = await call(`${planned.id}/approve`, {}, planned.revision)
+        const d = await send(accepted, "image")
+        // A queda logo depois de guardar o arquivo: a arte existe, e ninguém a ligou ao rascunho.
+        const image = await sharp({ create: { width: d.width, height: d.height, channels: 3, background: "#555" } }).webp().toBuffer()
+        const kept = await stageAsset(new Request("https://local.invalid", { method: "POST", headers: { "Content-Type": "image/webp" }, body: new Uint8Array(image) }), id, "owner", d.job!)
+        await crash(d, { dispatched: true })
+        await recoverBattlemaps()
+        const done = await call(d.id)
+        expect(done.failure).toBeUndefined()
+        expect(done.current.asset).toBe(String(kept._id))
+        expect(done.current.plan).toEqual(planned.current.plan)
+        expect(m.image).not.toHaveBeenCalled()
+        expect(records("recovery")).toEqual([expect.objectContaining({ stage: "image", result: "reconciled" })])
+    })
+    it("quem perdeu a posse não grava o resultado atrasado", async () => {
+        const d = await send(await start(), "plan")
+        m.generate.mockImplementationOnce(async ({ dispatch }) => {
+            await dispatch()
+            await Jobs.updateOne({ _id: d.job }, { claim: "outro", until: new Date(Date.now() + 30000) })
+            return { text: JSON.stringify(sanctuary) }
+        })
+        await execute(await jobOf(d))
+        const after = await call(d.id)
+        expect(after.current.plan).toBeUndefined()
+        expect(after.revision).toBe(d.revision)
+        expect(await jobOf(d)).toMatchObject({ status: "running", claim: "outro" })
+    })
+})
+
+it("avisa só o canal do mestre, só com a campanha, e o registro não leva identificadores nem textos", async () => {
+    replies(sanctuary)
+    const d = await generate(await start(), "plan", { repair: true })
+    expect(m.publish.mock.calls.length).toBeGreaterThan(0)
+    for (const [channels, event, data] of m.publish.mock.calls) {
+        expect(channels).toEqual([expect.stringContaining("owner")])
+        expect(event).toBe("campaigns.battlemaps.changed")
+        expect(data).toEqual({ campaignId: id })
+    }
+    const logged = JSON.stringify(records("plan"))
+    expect(records("plan")[0]).toMatchObject({ environment: "Teste", version: expect.any(String) })
+    for (const secret of [id, d.id, "owner", "segredo", "Santuário", "Gruta"]) expect(logged).not.toContain(secret)
+})

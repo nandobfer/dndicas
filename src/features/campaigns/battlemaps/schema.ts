@@ -3,6 +3,8 @@ import { graph, type Graph, type Segment } from "../barriers/schema"
 import { objectId } from "../scenes/schema"
 import type { Grid, Dimensions } from "../maps/schema"
 import { DEFAULT_ENVIRONMENT, environment } from "./environment"
+import type { Plan } from "./plan-v2"
+import type { Problem } from "./problems"
 
 const label = z.string().trim().min(1).max(120),
     side = z.int().min(2).max(120)
@@ -57,8 +59,6 @@ export const layout = z.strictObject({
     solids: z.array(solid).max(200).optional(),
 })
 export type Layout = z.infer<typeof layout>
-/** Resposta da IA para ambientes fechados: sempre há sala e entrada. */
-export const closedAnswer = layout.pick({ lights: true }).extend({ rooms: layout.shape.rooms.min(1), openings: layout.shape.openings.min(1) })
 const norm = z.number().min(0).max(1000)
 export const analysis = z.strictObject({
     grid: z.boolean(),
@@ -76,7 +76,8 @@ export const analysis = z.strictObject({
 export type Issue = Segment & { message: string; key: string; doors?: [number, number][]; target?: string }
 export const edits = z.strictObject({ graph, lights: z.array(light).max(100), resolved: z.array(z.string().max(200)).max(5000) })
 export type Content = z.infer<typeof edits> & {
-    plan?: Layout
+    /** Por retângulos (`Layout`) nas plantas anteriores ao DND-158; por contornos nas novas. */
+    plan?: Plan
     asset?: string
     stale?: boolean
     /** Existe resultado de análise visual (detecção ou conferência). Não é a aprovação do mestre. */
@@ -89,7 +90,8 @@ export type Content = z.infer<typeof edits> & {
 export type Approval = "manual" | "ai"
 /** `timeout`: o nosso prazo venceu. `provider`: rede, provedor ou o prazo dele. `invalid`: só a geometria reprovada. */
 export type FailureCode = "timeout" | "provider-limit" | "provider" | "unreadable" | "contract" | "invalid" | "unavailable" | "interrupted" | "failed"
-export type Failure = { stage: Stage; code: FailureCode }
+/** `problems`: só em `contract` e `invalid`, o que ajustar na planta. `repaired`: a correção automática também falhou. */
+export type Failure = { stage: Stage; code: FailureCode; problems?: Problem[]; repaired?: boolean }
 export type Draft = Dimensions & {
     id: string
     revision: number
@@ -109,6 +111,8 @@ export type Draft = Dimensions & {
     job?: string
     /** Etapa do trabalho em andamento, para mostrar o que está sendo gerado (DND-115). */
     running?: Stage
+    /** A planta voltou com erro e a correção autorizada está em andamento (DND-158). */
+    repairing?: boolean
     error?: string
     failure?: Failure
     scene?: string

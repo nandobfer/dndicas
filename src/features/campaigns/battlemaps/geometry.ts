@@ -2,8 +2,11 @@ import { gridToWorld, type Point } from "../maps/geometry"
 import type { Grid, Dimensions } from "../maps/schema"
 import { emptyGraph, type Graph, type Segment } from "../barriers/schema"
 import { randomId } from "@/lib/random-id"
+import { contours } from "./contours"
 import { isOpen } from "./environment"
 import { occupancy, OUTSIDE, separates } from "./open-plan"
+import { isFree, type FreePlan, type Plan } from "./plan-v2"
+import { PlanError } from "./problems"
 import type { Layout } from "./schema"
 
 export function frame(columns: number, rows: number, { width, height }: Dimensions) {
@@ -94,7 +97,19 @@ function compileOpen(plan: Layout, grid: Grid, columns: number, rows: number) {
     outline(g, edges, used, grid, columns, rows)
     return g
 }
-export function compilePlan(plan: Layout, grid: Grid, columns: number, rows: number) {
+/** Contornos livres (DND-158): cada trecho vira parede, e cada acesso com folha vira porta inteira no vão. */
+function compileFree(plan: FreePlan, grid: Grid, columns: number, rows: number) {
+    const { walls, problems } = contours(plan, columns, rows)
+    if (problems.length) throw new PlanError(problems)
+    const g = emptyGraph()
+    for (const { a, b, door } of walls) {
+        append(g, { a: gridToWorld(grid, a), b: gridToWorld(grid, b) }, door ? [[0, 1]] : [])
+        if (door) Object.assign(g.doors.at(-1)!, door)
+    }
+    return g
+}
+export function compilePlan(plan: Plan, grid: Grid, columns: number, rows: number) {
+    if (isFree(plan)) return compileFree(plan, grid, columns, rows)
     if (isOpen(plan.environment)) return compileOpen(plan, grid, columns, rows)
     const g = emptyGraph(),
         floor = new Map<number, number>(),

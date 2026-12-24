@@ -1,0 +1,234 @@
+import { describe, expect, it } from "vitest"
+import { initialGrid } from "@/features/campaigns/maps/schema"
+import { compilePlan } from "@/features/campaigns/battlemaps/geometry"
+import { GROUND, regions } from "@/features/campaigns/battlemaps/contours"
+import type { Environment } from "@/features/campaigns/battlemaps/environment"
+import { readPlan } from "@/features/campaigns/battlemaps/plan-v2"
+import { PlanError } from "@/features/campaigns/battlemaps/problems"
+import type { Draft } from "@/features/campaigns/battlemaps/schema"
+import { inspect } from "@/features/campaigns/battlemaps/validation"
+import { wallsOf } from "@/features/campaigns/barriers/geometry"
+import { validateBarrierGraph } from "@/features/campaigns/barriers/graph"
+
+const S = initialGrid.size
+const LISTS = { floors: [], solids: [], features: [], accesses: [], barriers: [], paths: [], lights: [] }
+function build(environment: Environment, answer: object, columns = 20, rows = 20) {
+    const plan = readPlan({ ...LISTS, ...answer }, environment, columns, rows)
+    const graph = compilePlan(plan, initialGrid, columns, rows)
+    const d = {
+        settings: { name: "Mapa", description: "Lugar", style: "", environment, columns, rows, distance: 1.5, unit: "m" },
+        grid: initialGrid, width: columns * S, height: rows * S,
+        current: { graph, plan, checked: false, lights: [], issues: [], rejected: [], resolved: [] },
+    } as unknown as Draft
+    return { plan, graph, problems: inspect(d, d.current)?.problems ?? [], message: inspect(d, d.current)?.message, area: regions(plan, columns, rows), d }
+}
+/** Reprovações, venham da leitura, do compilador ou da circulação. */
+function reject(environment: Environment, answer: object, columns = 20, rows = 20) {
+    try {
+        return build(environment, answer, columns, rows).problems
+    } catch (error) {
+        if (error instanceof PlanError) return error.problems
+        throw error
+    }
+}
+const segments = (graph: ReturnType<typeof compilePlan>) => [...wallsOf(graph).values()].map(({ a, b }) => ({ a: { x: a.x / S, y: a.y / S }, b: { x: b.x / S, y: b.y / S } }))
+/** Alguma parede cruza a linha reta entre dois pontos? */
+const crossed = (graph: ReturnType<typeof compilePlan>, a: [number, number], b: [number, number]) =>
+    segments(graph).some((s) => {
+        const side = (p: { x: number; y: number }, q: { x: number; y: number }, r: { x: number; y: number }) => (q.x - p.x) * (r.y - p.y) - (q.y - p.y) * (r.x - p.x)
+        const [p, q] = [{ x: a[0], y: a[1] }, { x: b[0], y: b[1] }]
+        return side(p, q, s.a) * side(p, q, s.b) < 0 && side(s.a, s.b, p) * side(s.a, s.b, q) < 0
+    })
+const mouth = (x: number, y: number, width = 2) => ({ kind: "mouth", x, y, width })
+const P = (...points: [number, number][]) => points.map(([x, y]) => ({ x, y }))
+
+describe("contornos livres", () => {
+    it("uma gruta é um piso contínuo, sem parede interna, com a boca aberta na borda do mapa", () => {
+        const { graph, problems } = build("underground", {
+            floors: [
+                { shape: "polygon", name: "Gruta", group: "gruta", natural: true, curve: true, points: P([0, 6], [5, 2], [12, 3], [16, 8], [12, 15], [4, 14], [0, 10]) },
+                { shape: "ellipse", name: "Fundo", group: "gruta", natural: true, x: 15, y: 12, rx: 3.5, ry: 3 },
+            ],
+            accesses: [mouth(0, 8)],
+        })
+        expect(problems).toEqual([])
+        expect(graph.doors).toEqual([])
+        expect(validateBarrierGraph(graph)).toBe(true)
+        expect(crossed(graph, [8, 8], [15, 12])).toBe(false)
+        expect(crossed(graph, [-0.5, 8], [3, 8])).toBe(false)
+        expect(crossed(graph, [8, 8], [8, -1])).toBe(true)
+    })
+    it("câmara côncava mantém a reentrância como rocha", () => {
+        const { graph, problems, area } = build("underground", { floors: [{ shape: "polygon", name: "U", natural: true, points: P([2, 2], [16, 2], [16, 14], [11, 14], [11, 7], [7, 7], [7, 14], [2, 14]) }], accesses: [mouth(4, 14)] })
+        expect(problems).toEqual([])
+        expect(area.zone({ x: 9, y: 10 })).toBe(GROUND)
+        expect(crossed(graph, [4, 10], [14, 10])).toBe(true)
+    })
+    it.each([
+        ["sinuoso", P([0, 3], [6, 4], [8, 9], [13, 10], [17, 16]), true],
+        ["diagonal", P([0, 1], [18, 18]), false],
+    ])("túnel %s de pouco mais de uma célula é transitável de ponta a ponta", (_name, points, curve) => {
+        const { graph, problems } = build("underground", { floors: [{ shape: "tunnel", name: "Túnel", natural: true, points, width: 1.6, curve }, { shape: "ellipse", name: "Salão", natural: true, x: 17, y: 17, rx: 2.5, ry: 2.5 }], accesses: [mouth(points[0]!.x, points[0]!.y, 1.4)] })
+        expect(problems).toEqual([])
+        expect(graph.walls.length).toBeGreaterThan(4)
+    })
+    it("bifurcação une os ramos sem parede no encontro", () => {
+        const tunnel = (points: object) => ({ shape: "tunnel", name: "Túnel", group: "t", natural: true, width: 2, points })
+        const { graph, problems } = build("underground", { floors: [tunnel(P([0, 10], [8, 10])), tunnel(P([7, 10], [16, 4])), tunnel(P([7, 10], [16, 16]))], accesses: [mouth(0, 10)] })
+        expect(problems).toEqual([])
+        expect(crossed(graph, [4, 10], [8, 10])).toBe(false)
+        expect(crossed(graph, [8.5, 10.1], [14, 10.1])).toBe(true)
+    })
+    it("pilar e ilha de rocha bloqueiam dentro do piso", () => {
+        const { graph, problems, area } = build("underground", {
+            floors: [{ shape: "rect", name: "Salão", x: 2, y: 2, w: 14, h: 14 }],
+            solids: [{ shape: "ellipse", name: "Pilar", kind: "pillar", x: 6, y: 6, rx: 1, ry: 1 }, { shape: "polygon", name: "Ilha", kind: "rock", points: P([10, 9], [13, 10], [12, 13], [9, 12]) }],
+            accesses: [mouth(8, 16)],
+        })
+        expect(problems).toEqual([])
+        expect(area.walkable(area.zone({ x: 6, y: 6 }))).toBe(false)
+        expect(crossed(graph, [4, 6.1], [6, 6.1])).toBe(true)
+        expect(crossed(graph, [8, 11], [11, 11])).toBe(true)
+    })
+    it("torre circular e salão em L ligados por porta, com chegada por escada", () => {
+        const { graph, problems } = build("indoor", {
+            floors: [{ shape: "polygon", name: "Salão", points: P([1, 1], [11, 1], [11, 6], [6, 6], [6, 14], [1, 14]) }, { shape: "ellipse", name: "Torre", x: 14, y: 3.5, rx: 3, ry: 3 }],
+            accesses: [{ kind: "locked", x: 11, y: 3.5, width: 1 }, { kind: "stairs", x: 3, y: 12 }],
+        })
+        expect(problems).toEqual([])
+        expect(graph.doors).toMatchObject([{ locked: true, secret: false }])
+    })
+    it("cômodos retos vizinhos têm uma parede só entre eles e porta secreta no vão", () => {
+        const { graph, problems } = build("indoor", {
+            floors: [{ shape: "rect", name: "A", x: 1, y: 1, w: 5, h: 5 }, { shape: "rect", name: "B", x: 6, y: 1, w: 5, h: 5 }],
+            accesses: [{ kind: "secret", x: 6, y: 3.5, width: 1 }, { kind: "door", x: 3.5, y: 6, width: 1 }],
+        })
+        expect(problems).toEqual([])
+        expect(graph.doors.map((door) => door.secret).sort()).toEqual([false, true])
+        expect(segments(graph).filter(({ a, b }) => a.x === 6 && b.x === 6)).toHaveLength(3)
+    })
+    it("estrada aberta não ganha parede; ruína e rochedo só o próprio contorno", () => {
+        const open = build("outdoor", { paths: [{ name: "Estrada", width: 3, points: P([0, 10], [20, 12]) }] })
+        expect(open.graph.walls).toEqual([])
+        const { graph, problems } = build("outdoor", { solids: [{ shape: "polygon", name: "Rochedo", kind: "rock", points: P([4, 4], [9, 5], [7, 9]) }, { shape: "tunnel", name: "Muro caído", kind: "wall", width: 0.5, points: P([12, 3], [16, 8]) }] })
+        expect(problems).toEqual([])
+        expect(graph.walls).toHaveLength(7)
+        expect(segments(graph).every(({ a, b }) => [a, b].every(({ x, y }) => x > 0 && y > 0 && x < 20 && y < 20))).toBe(true)
+    })
+    it("misto só abre a construção em que se entra", () => {
+        const { graph, problems } = build("mixed", {
+            floors: [{ shape: "rect", name: "Taverna", x: 4, y: 4, w: 6, h: 5 }],
+            accesses: [{ kind: "door", x: 7, y: 9, width: 1 }],
+            solids: [{ shape: "rect", name: "Casa fechada", kind: "building", x: 13, y: 4, w: 4, h: 4 }],
+        })
+        expect(problems).toEqual([])
+        expect(graph.doors).toHaveLength(1)
+        expect(crossed(graph, [12, 6], [15, 6])).toBe(true)
+        expect(reject("mixed", { floors: [{ shape: "rect", name: "Taverna", x: 4, y: 4, w: 6, h: 5 }] })).toMatchObject([{ path: "floors[0]", reason: "isolated" }])
+    })
+})
+
+describe("santuário 15 × 15", () => {
+    const hall = { shape: "ellipse", name: "Santuário", natural: false, x: 7.5, y: 6, rx: 5.5, ry: 5 }
+    const base = { floors: [hall, { shape: "tunnel", name: "Corredor", group: "c", points: P([7.5, 10.5], [7.5, 15]), width: 2 }], accesses: [mouth(7.5, 15), { kind: "door", x: 7.5, y: 11, width: 1.5 }] }
+    const circle = { shape: "ellipse", name: "Barreira", x: 7.5, y: 6, rx: 2.5, ry: 2.5 }
+    it("runa e barreira só desenhadas não colidem", () => {
+        const plain = build("underground", base, 15, 15)
+        const drawn = build("underground", { ...base, features: [{ ...circle, name: "Runa", kind: "rune" }], barriers: [{ ...circle, blocks: false }] }, 15, 15)
+        expect(plain.problems).toEqual([])
+        expect(drawn.problems).toEqual([])
+        expect(drawn.graph.walls).toHaveLength(plain.graph.walls.length)
+    })
+    it("barreira que bloqueia isola de propósito e o mestre a abre pela porta trancada", () => {
+        const { graph, problems } = build("underground", { ...base, barriers: [{ ...circle, blocks: true }] }, 15, 15)
+        expect(problems).toEqual([])
+        expect(graph.doors.filter((door) => door.locked)).toHaveLength(1)
+        expect(crossed(graph, [7.5, 2], [7.5, 6])).toBe(true)
+    })
+    it("área isolada por engano é recusada, com o caminho", () => {
+        expect(reject("underground", { ...base, floors: [...base.floors, { shape: "rect", name: "Cripta", x: 0.5, y: 11.5, w: 3, h: 3 }] }, 15, 15)).toEqual([{ phase: "geometry", path: "floors[2]", reason: "isolated" }])
+    })
+})
+
+describe("planta reprovada", () => {
+    const room = { shape: "rect", name: "Sala", x: 2, y: 2, w: 8, h: 8 }
+    it.each([
+        ["contorno cruzado", { floors: [{ shape: "polygon", name: "X", points: P([2, 2], [10, 10], [10, 2], [2, 10]) }], accesses: [mouth(2, 6)] }, { path: "floors[0]", reason: "crossing" }],
+        ["grupos sobrepostos", { floors: [room, { ...room, x: 6 }], accesses: [mouth(2, 6)] }, { path: "floors[1]", reason: "overlap" }],
+        ["túnel estreito", { floors: [room, { shape: "tunnel", name: "Fresta", points: P([10, 6], [16, 6]), width: 0.6 }], accesses: [mouth(2, 6)] }, { path: "floors[1].width", reason: "narrow" }],
+        ["acesso solto", { floors: [room], accesses: [mouth(2, 6), { kind: "door", x: 16, y: 16 }] }, { path: "accesses[1]", reason: "access" }],
+        ["sem chegada", { floors: [room] }, { path: "accesses", reason: "arrival" }],
+        ["sem piso", { accesses: [mouth(2, 6)] }, { path: "floors", reason: "empty" }],
+        ["escada na rocha", { floors: [room], accesses: [mouth(2, 6), { kind: "stairs", x: 15, y: 15 }] }, { path: "accesses[1]", reason: "access" }],
+        ["piso fora do mapa", { floors: [{ ...room, w: 30 }], accesses: [mouth(2, 6)] }, { path: "floors[0]", reason: "range" }],
+    ])("%s", (_name, answer, problem) => expect(reject("underground", answer)).toContainEqual({ phase: "geometry", ...problem }))
+    it("um pilar que entope o corredor deixa a passagem estreita", () =>
+        expect(reject("indoor", { floors: [room, { shape: "rect", name: "Corredor", group: "s", x: 10, y: 5, w: 5, h: 2 }, { shape: "rect", name: "Fundo", group: "s", x: 15, y: 3, w: 4, h: 6 }], solids: [{ shape: "ellipse", name: "Pilar", kind: "pillar", x: 12.5, y: 6, rx: 0.6, ry: 0.6 }], accesses: [mouth(2, 6), { kind: "door", x: 10, y: 6 }] })).toContainEqual({ phase: "geometry", path: "floors[2]", reason: "narrow" }))
+    it("recusa contornos com detalhes demais em vez de sobrecarregar a mesa", () => {
+        const solids = Array.from({ length: 80 }, (_, i) => ({ shape: "ellipse", name: "Pilar", kind: "pillar", x: 6 + (i % 10) * 11, y: 6 + Math.floor(i / 10) * 13, rx: 4.5, ry: 5 }))
+        expect(reject("outdoor", { solids }, 120, 120)).toContainEqual({ phase: "geometry", path: "solids", reason: "segments" })
+    })
+})
+describe("formas que se encostam", () => {
+    const hall = { shape: "rect", name: "Salão", group: "a", x: 1, y: 1, w: 7, h: 6 }
+    const tower = { shape: "ellipse", name: "Torre", group: "b", x: 11, y: 4, rx: 3, ry: 3 }
+    it("torre redonda que toca o salão num ponto só ganha porta e passagem entre os dois", () => {
+        const { graph, problems, message } = build("indoor", { floors: [hall, tower], accesses: [{ kind: "door", x: 8, y: 4, width: 1 }, { kind: "stairs", x: 2.5, y: 2 }] })
+        expect(message).toBeUndefined()
+        expect(problems).toEqual([])
+        expect(graph.doors).toHaveLength(1)
+    })
+    it("sem porta, a torre encostada continua separada", () => {
+        const { graph, message } = build("indoor", { floors: [hall, tower], accesses: [{ kind: "stairs", x: 2.5, y: 2 }, { kind: "stairs", x: 11, y: 4 }] })
+        expect(message).toBeUndefined()
+        expect(crossed(graph, [6, 4.1], [11, 4.1])).toBe(true)
+    })
+    it("um túnel que dobra sobre si mesmo não torce as paredes", () => {
+        const { graph, message } = build("underground", { floors: [{ shape: "tunnel", name: "Dobra", natural: true, width: 2.5, curve: true, points: P([3, 3], [12, 8], [4, 10]) }], accesses: [{ kind: "stairs", x: 4, y: 3.5 }] })
+        expect(message).toBeUndefined()
+        expect(crossed(graph, [6, 4.7], [11, 7.4])).toBe(false)
+    })
+    it("uma curva que passa um pouco da borda termina na borda", () => {
+        const { graph, message } = build("indoor", { floors: [{ shape: "tunnel", name: "Corredor", width: 2.5, curve: true, points: P([5.5, 1], [7, 2], [7.5, 5.5]) }], accesses: [{ kind: "stairs", x: 6.5, y: 2 }] }, 15, 15)
+        expect(message).toBeUndefined()
+        expect(segments(graph).every(({ a, b }) => [a, b].every(({ x, y }) => x >= 0 && y >= 0))).toBe(true)
+    })
+    it("a porta cuja folha cortaria uma saliência é recusada, com o acesso", () =>
+        expect(
+            reject("indoor", { floors: [{ shape: "polygon", name: "Sala", curve: true, points: P([6, 2.5], [10.5, 2.5], [8, 5.5], [6, 6.5]) }], solids: [{ shape: "ellipse", name: "Pilar", kind: "pillar", x: 6.5, y: 5.5, rx: 0.5, ry: 0.5 }], accesses: [{ kind: "stairs", x: 7, y: 3.5 }, { kind: "door", x: 5.5, y: 6.5, width: 1 }] }, 15, 15),
+        ).toContainEqual({ phase: "geometry", path: "accesses[1]", reason: "crowded" }))
+    it("combinações sorteadas nunca são reprovadas sem apontar onde", () => {
+        let seed = 7
+        const pick = (a: number, b: number, step = 0.5) => a + Math.round((((seed = (seed * 48271) % 2147483647) / 2147483647) * (b - a)) / step) * step
+        const shape = (i: number, step: number) => {
+            const x = pick(1, 9, step), y = pick(1, 9, step), kind = pick(0, 3, 1), row = { name: `Forma ${i}`, group: `g${pick(0, 1, 1)}` }
+            if (kind === 0) return { ...row, shape: "rect", x, y, w: pick(2, 5, step), h: pick(2, 5, step) }
+            if (kind === 1) return { ...row, shape: "ellipse", x: x + 2.5, y: y + 2.5, rx: pick(1, 3, step), ry: pick(1, 3, step) }
+            if (kind === 2) return { ...row, shape: "tunnel", width: pick(1, 3, step), curve: !!pick(0, 1, 1), points: P([x, y], [x + pick(1, 5, step), y + pick(-1, 4, step)], [x + pick(1, 5, step), y + pick(0, 5, step)]) }
+            return { ...row, shape: "polygon", curve: !!pick(0, 1, 1), points: P([x, y], [x + pick(1, 5, step), y], [x + pick(2, 5, step), y + pick(2, 5, step)], [x, y + pick(2, 5, step)]) }
+        }
+        let built = 0
+        const silent: string[] = []
+        for (let n = 0; n < 400; n++) {
+            const step = n % 3 ? 0.5 : 0.1
+            const answer = { floors: [0, 1, 2, 3].slice(0, pick(1, 4, 1)).map((i) => shape(i, step)), solids: [{ shape: "ellipse", name: "Pilar", kind: "pillar", x: pick(2, 12, step), y: pick(2, 12, step), rx: 0.5, ry: 0.5 }], accesses: [mouth(pick(1, 12, step), pick(1, 12, step), 1)] }
+            try {
+                const { message, problems } = build("indoor", answer, 15, 15)
+                built++
+                if (message && !problems.length) silent.push(JSON.stringify(answer))
+            } catch (error) {
+                expect(error).toBeInstanceOf(PlanError)
+            }
+        }
+        expect(silent).toEqual([])
+        expect(built).toBeGreaterThan(50)
+    })
+})
+it("um mapa 120 × 120 com cavernas ligadas termina com folga", () => {
+    const floors = Array.from({ length: 25 }, (_, i) => ({ shape: "ellipse", name: `Câmara ${i}`, group: "g", natural: true, x: 12 + (i % 5) * 24, y: 12 + Math.floor(i / 5) * 24, rx: 8, ry: 7 }))
+    const links = Array.from({ length: 5 }, (_, i) => ({ shape: "tunnel", name: "Túnel", group: "g", natural: true, width: 3, points: P([0, 12 + i * 24], [108, 12 + i * 24]) }))
+    const down = { shape: "tunnel", name: "Descida", group: "g", natural: true, width: 3, points: P([12, 10], [12, 110]) }
+    const start = performance.now()
+    expect(build("underground", { floors: [...floors, ...links, down], accesses: [mouth(0, 12)] }, 120, 120).problems).toEqual([])
+    expect(performance.now() - start).toBeLessThan(15000)
+})
