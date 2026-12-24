@@ -80,7 +80,7 @@ function queued(before: CastMemberDoc, plan: NonNullable<ReturnType<typeof planO
     if (plan.image) {
         if (doc.image.kind === "none") doc.image.kind = "generate"
         // Pode ter sido cobrada: outra geração só porque o mestre pediu de novo.
-        if (doc.image.failure && ["unknown", "rejected", "limit"].includes(doc.image.failure)) doc.image.attempt++
+        if (doc.image.failure && ["unknown", "provider", "storage", "rejected", "limit"].includes(doc.image.failure)) doc.image.attempt++
         doc.image = { ...doc.image, state: "queued", failure: null }
     }
     const busy = plan.sheets > 0 || plan.rewriting || plan.image

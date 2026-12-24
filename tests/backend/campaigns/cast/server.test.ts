@@ -596,7 +596,7 @@ describe("retrato", () => {
         image.fail = "after"
         await work()
         const failed = of(await load(), "Mira")
-        expect(failed).toMatchObject({ sheet: { state: "ready" }, image: { state: "failed", failure: expect.stringContaining("cobrada") }, sheets: [{ state: "ready" }] })
+        expect(failed).toMatchObject({ sheet: { state: "ready" }, image: { state: "failed", failure: expect.stringContaining("cobrado") }, sheets: [{ state: "ready" }] })
         const before = image.generate.mock.calls.length
         await sweep()
         expect(image.generate).toHaveBeenCalledTimes(before)
@@ -662,6 +662,20 @@ describe("retrato", () => {
         expect(of(await load(), "Mira").sheets[0]!.image).toBeTruthy()
         expect(of(await load(), "Goblin").sheets).toEqual(ready.sheets)
         expect(writer.generate).toHaveBeenCalledTimes(written)
+    })
+    it("diz se quem falhou foi o provedor ou o armazenamento, e o novo pedido é outra geração", async () => {
+        await write("Portão", guide)
+        let mira = of(await withImage(of(await load(), "Mira"), {}), "Mira")
+        for (const [fail, message] of [["after", "O provedor de imagens falhou"], ["storage", "não pôde ser guardado"]] as const) {
+            image.fail = fail
+            mira = of(await run([mira], "generate"), "Mira")
+            expect(mira.image).toMatchObject({ state: "failed", failure: expect.stringContaining(message) })
+            expect(mira.image.failure).toContain("cobrado")
+        }
+        image.fail = null
+        await run([mira], "generate")
+        expect(image.generate).toHaveBeenCalledTimes(3)
+        expect(of(await load(), "Mira").sheets[0]!.image).toBeTruthy()
     })
     it("limite do provedor tem mensagem própria e só repete quando o mestre pede", async () => {
         await write("Portão", guide)

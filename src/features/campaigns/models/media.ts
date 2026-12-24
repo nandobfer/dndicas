@@ -1,4 +1,5 @@
 import { Schema, model, models, type InferSchemaType, type Model } from "mongoose"
+import { IMAGE_CAUSES } from "../media/failures"
 const common = {
     campaignId: { type: String, required: true },
     createdBy: { type: String, required: true },
@@ -55,8 +56,8 @@ const jobs = new Schema(
         responseId: String,
         used: Number,
         dispatched: Boolean,
-        /** O provedor recusou por limite de uso dele (429 ou plano). */
-        limited: Boolean,
+        /** Por que falhou. Permite contar as falhas do provedor por período sem ler mensagem alguma. */
+        cause: { type: String, enum: IMAGE_CAUSES },
     },
     { timestamps: true, collection: "campaign_image_generations" },
 )

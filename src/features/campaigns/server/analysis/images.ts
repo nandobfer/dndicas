@@ -138,7 +138,7 @@ async function progress(analysis: AnalysisDoc, item: ItemDoc, image: ItemImage, 
     }
     if (job.status === "done") return job.assetId ? finish(item, image, String(job._id), job.assetId, job.model ?? undefined) : failed("internal")
     if (job.status !== "failed") return { next: Date.now() + POLL }
-    if (job.limited) return failed("limit")
+    if (job.cause === "limit") return failed("limit")
     if (job.dispatched) return failed("dispatched")
     // `attempts` conta as repetições; a primeira geração não entra na conta.
     if (stage.attempts + 1 >= max) return failed("internal")

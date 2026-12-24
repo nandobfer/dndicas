@@ -1,6 +1,7 @@
 import { vi } from "vitest"
 import type { GenerateDndImageInput } from "@/features/ai/server/image-generator"
 import { AiConsumption } from "@/lib/db/models/AiConsumption"
+import { storage } from "../world/mocks"
 
 const spend = (dedupKey: string, { origin, subject }: { origin: string; subject: string }, costUsd: number | null) =>
     AiConsumption.collection.insertOne({ dedupKey, provider: "openai", origin, subject, model: "modelo", inputTokens: 1, outputTokens: 1, totalTokens: 2, costUsd, createdAt: new Date() } as never)
@@ -23,8 +24,8 @@ export const stream = { generateAiText: writer.generate }
 
 export const image = {
     available: true,
-    /** `before`: cai sem chegar a enviar; `after`: cai depois do envio; `limit`: o provedor recusa por limite. */
-    fail: null as "before" | "after" | "limit" | null,
+    /** `before`: cai sem chegar a enviar; `after`: cai depois do envio; `storage`: a imagem chega e não é guardada; `limit`: o provedor recusa por limite. */
+    fail: null as "before" | "after" | "storage" | "limit" | null,
     png: Buffer.alloc(0),
     generate: vi.fn(async (input: GenerateDndImageInput) => {
         const job = input.privateGeneration!
@@ -32,6 +33,7 @@ export const image = {
         await job.dispatch()
         if (image.fail === "limit") throw Object.assign(new Error("conta-privada"), { status: 429 })
         if (image.fail === "after") throw new Error("rede")
+        if (image.fail === "storage") storage.uploadFile.mockRejectedValueOnce(new Error("rede"))
         await spend(job.dedupKey, { origin: "campaign-image", subject: String(input.consumptionSubject) }, 0.05)
         await job.save({ buffer: image.png, mimeType: "image/png", durationMs: 1, referencesUsed: 0, responseId: "x" })
     }),

@@ -10,6 +10,7 @@ import { ensureCampaignIndexes } from "@/lib/db/migrations/ensure-campaign-index
 import { mediaRoute } from "@/features/campaigns/server/media/route"
 import { GET as characters } from "@/app/api/campaigns/[id]/characters/[[...path]]/route"
 import { removeMember } from "@/features/campaigns/server/members"
+import { DomainError } from "@/lib/api/route"
 import { isPrivateUploadKey } from "@/lib/storage/public-proxy"
 import { presentations } from "@/features/campaigns/server/media/realtime"
 import type { GenerateDndImageInput } from "@/features/ai/server/image-generator"
@@ -310,10 +311,41 @@ it("marca a recusa por limite do provedor sem expor a mensagem", async () => {
         throw Object.assign(Error("conta-privada"), { status: 429 })
     })
     const job = await data(call("generations", "POST", input))
-    await vi.waitFor(async () => expect(await Jobs.findById(job.id)).toMatchObject({ status: "failed", limited: true, counts: true }))
+    await vi.waitFor(async () => expect(await Jobs.findById(job.id)).toMatchObject({ status: "failed", cause: "limit", counts: true }))
     const read = await data(call(`generations/${job.id}`))
-    expect(read).toMatchObject({ status: "failed", limited: true })
+    expect(read).toMatchObject({ status: "failed", cause: "limit" })
     expect(JSON.stringify(read)).not.toContain("conta-privada")
+})
+it("guarda a causa de cada falha e permite contar as do provedor sem ler mensagens", async () => {
+    type Send = NonNullable<GenerateDndImageInput["privateGeneration"]>
+    const image = { buffer: png, mimeType: "image/png", durationMs: 2, referencesUsed: 0 }
+    const { AiProviderError } = await import("@/lib/ai/errors")
+    const cases: [string, boolean, (job: Send) => Promise<unknown>][] = [
+        ["provider", true, async (job) => (await job.dispatch(), Promise.reject(new AiProviderError("HTTP 503 conta-privada")))],
+        ["provider", true, async (job) => (await job.dispatch(), Promise.reject(new TypeError("fetch failed conta-privada")))],
+        ["limit", true, async (job) => (await job.dispatch(), Promise.reject(new AiProviderError("HTTP 429 conta-privada")))],
+        ["config", false, () => Promise.reject(new AiProviderError("chave não configurada conta-privada"))],
+        ["local", false, () => Promise.reject(Error("conta-privada"))],
+        // O armazenamento também pode responder 429: não é limite do provedor de IA.
+        ["local", true, async (job) => (await job.dispatch(), m.upload.mockRejectedValueOnce(Object.assign(Error("conta-privada"), { status: 429 })), job.save(image))],
+        ["local", true, async (job) => (await job.dispatch(), Promise.reject(new DomainError(422, "A imagem gerada excedeu o limite de 5MB.")))],
+    ]
+    for (const [cause, counts, fail] of cases) {
+        m.generate.mockImplementationOnce(({ privateGeneration: job }: GenerateDndImageInput) => fail(job!))
+        const { id: key } = await data(call("generations", "POST", input))
+        await vi.waitFor(async () => expect(await Jobs.findById(key)).toMatchObject({ status: "failed", cause, counts }))
+        const read = await data(call(`generations/${key}`))
+        expect(read).toMatchObject({ cause })
+        expect(JSON.stringify(read)).not.toContain("conta-privada")
+    }
+    m.available = false
+    const queued = await Jobs.create({ campaignId: id, createdBy: "gm", memberId: String((await MemberModel.findOne({ campaignId: id, userId: "gm" }).orFail())._id), operation: "desligado", request: JSON.stringify(input), status: "queued" })
+    await call("generations")
+    await vi.waitFor(async () => expect(await Jobs.findById(queued._id)).toMatchObject({ status: "failed", cause: "config", counts: false }))
+    await Jobs.create({ campaignId: id, createdBy: "gm", memberId: queued.memberId, operation: "caiu", request: JSON.stringify(input), status: "running", dispatched: true, startedAt: new Date(0) })
+    await data(call("generations"))
+    const totals = await Jobs.aggregate([{ $match: { campaignId: id, status: "failed", createdAt: { $gte: new Date(Date.now() - 86400000) } } }, { $group: { _id: "$cause", total: { $sum: 1 } } }])
+    expect(Object.fromEntries(totals.map((row) => [row._id, row.total]))).toEqual({ provider: 2, limit: 1, config: 2, local: 3, interrupted: 1 })
 })
 it("deduplica o mesmo UUID, sem devolver prompt nem chave, e aceita pedidos simultâneos", async () => {
     const operation = crypto.randomUUID(),

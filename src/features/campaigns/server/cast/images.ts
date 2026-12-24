@@ -49,8 +49,8 @@ async function generated(job: CastJob, a: Actor): Promise<string | null> {
     }
     if (row.status === "done" && row.assetId) return row.assetId
     if (row.status === "failed") {
-        if (row.limited) throw new ImageError("limit")
-        if (row.counts) throw new ImageError("unknown")
+        if (row.cause === "limit") throw new ImageError("limit")
+        if (row.counts) throw new ImageError(row.cause === "provider" ? "provider" : row.cause === "local" ? "storage" : "unknown")
         if (doc.attempts + 1 >= ATTEMPTS) throw new ImageError("unavailable")
         await requeueUnsent(a, row.id).catch(() => {
             throw new ImageError("unavailable")

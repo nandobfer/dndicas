@@ -1,5 +1,6 @@
 import type { ClientSession } from "mongoose"
 import { DomainError } from "@/lib/api/route"
+import { AiProviderError } from "@/lib/ai/errors"
 import { logger } from "@/lib/logger"
 import { campaignImageRatios, imageModelSupportsReferences } from "@/lib/ai/providers"
 import { withTimeout } from "@/features/ai/server/image-runtime"
@@ -11,6 +12,7 @@ import { requestImage, requestScene, storedImageRequest, type Availability, type
 import { missing } from "../access"
 import { asset, actor, mutate, denied, conflict, checkGeneratorAccess, type Actor } from "./access"
 import { reference, store } from "./files"
+import type { ImageCause } from "../../media/failures"
 import { notice } from "./realtime"
 const unavailable = () => new DomainError(409, "Gerador indisponível. Envie uma imagem ou escolha na biblioteca.")
 export async function settings() {
@@ -84,7 +86,7 @@ const dto = (j: Row): Job => ({
     counts: j.counts,
     status: j.status,
     assetId: j.assetId ?? undefined,
-    ...(j.limited ? { limited: true } : {}),
+    ...(j.cause ? { cause: j.cause } : {}),
 })
 export const reserve = async (a: Actor, operation: string, data: unknown) => dto(await reserveJob(a, operation, requestImage.parse(data)))
 export const reserveScene = (a: Actor, operation: string, data: SceneRequest) => reserveJob(a, operation, requestScene.parse(data))
@@ -116,7 +118,7 @@ export async function requeueUnsent(a: Actor, id: string) {
     const job = await mutate(a, (session) =>
         Jobs.findOneAndUpdate(
             { _id: id, campaignId: a.campaignId, status: "failed", dispatched: { $ne: true } },
-            { $set: { status: "queued", counts: true }, $unset: { startedAt: 1, completedAt: 1, limited: 1 } },
+            { $set: { status: "queued", counts: true }, $unset: { startedAt: 1, completedAt: 1, cause: 1 } },
             { session, returnDocument: "after" },
         ),
     )
@@ -146,24 +148,37 @@ function drain() {
             })
     }
 }
+/** Onde a geração estava: antes do gerador ou ao guardar, conferindo o gerador, ou à espera do provedor. */
+type Phase = "local" | "config" | "provider"
+function causeOf(error: unknown, phase: Phase): ImageCause {
+    if (phase === "local") return "local"
+    if (providerLimited(error)) return "limit"
+    // Recusa nossa depois da resposta, como a imagem grande demais, não é falha do provedor.
+    if (phase === "provider") return error instanceof DomainError ? "local" : "provider"
+    return error instanceof DomainError || error instanceof AiProviderError ? "config" : "local"
+}
 async function run(j: Row) {
     if (j.battlemap) return (await import("../battlemaps/jobs")).execute(j)
     const id = String(j._id),
         { campaignId, createdBy } = j
     if (!(await Jobs.updateOne({ _id: id, status: "queued" }, { status: "running", startedAt: new Date() })).modifiedCount) return
-    let a: Actor | undefined
+    let a: Actor | undefined,
+        phase: Phase = "local"
     try {
         const user = await actor(campaignId, createdBy, null, true)
         a = user
         if (user.memberId !== j.memberId) throw denied()
         await notice(user, "generation")
-        const input = storedImageRequest.parse(JSON.parse(j.request)),
-            config = await settings()
+        const input = storedImageRequest.parse(JSON.parse(j.request))
+        phase = "config"
+        const config = await settings()
         if (!config.ratios.includes(input.ratio) || (input.references.length && !config.references)) throw unavailable()
+        phase = "local"
         const keys = await resolve(user, input)
         await checkGeneratorAccess(createdBy)
         const referenceImages = await Promise.all(keys.map(reference))
         const { generateAndStoreDndImage } = await import("@/features/ai/server/image-generator")
+        phase = "config"
         await withTimeout(
             (signal) =>
                 generateAndStoreDndImage({
@@ -187,6 +202,7 @@ async function run(j: Row) {
                         model: config.model,
                         dedupKey: `campaign-image:${id}`,
                         dispatch: async () => {
+                            phase = "local"
                             const now = await actor(campaignId, createdBy, null, true)
                             if (now.memberId !== j.memberId || JSON.stringify(keys) !== JSON.stringify(await resolve(now, input)))
                                 throw denied()
@@ -201,8 +217,10 @@ async function run(j: Row) {
                                 ).modifiedCount
                             )
                                 throw conflict()
+                            phase = "provider"
                         },
                         save: async (image) => {
+                            phase = "local"
                             signal.throwIfAborted()
                             if (
                                 !(await Jobs.updateOne({ _id: id, status: "running" }, { status: "saving", responseId: image.responseId }))
@@ -229,10 +247,11 @@ async function run(j: Row) {
             180000,
         )
     } catch (err) {
+        const cause = causeOf(err, phase)
         const job = await Jobs.findById(id)
         if (job && job.status !== "done")
-            await Jobs.updateOne({ _id: id, status: job.status }, { status: "failed", counts: !!job.dispatched, limited: providerLimited(err), completedAt: new Date() })
-        logger.warn({ generationId: id, code: err instanceof DomainError ? err.status : "generation" }, "Falha na geração de campanha")
+            await Jobs.updateOne({ _id: id, status: job.status }, { status: "failed", counts: !!job.dispatched, cause, completedAt: new Date() })
+        logger.warn({ generationId: id, cause, sent: !!job?.dispatched, code: err instanceof DomainError ? err.status : "generation" }, "Falha na geração de campanha")
     } finally {
         if (a) await notice(a, "generation")
     }
@@ -248,6 +267,7 @@ export async function settleStale(filter: { campaignId: string } & Record<string
                 status: saved ? "done" : "failed",
                 counts: !!saved || !!job.dispatched,
                 assetId: saved ? String(saved._id) : undefined,
+                ...(saved ? {} : { cause: "interrupted" }),
                 completedAt: new Date(),
             },
         )

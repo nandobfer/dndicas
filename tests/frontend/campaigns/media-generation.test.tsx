@@ -78,3 +78,22 @@ it("consulta o mesmo ID após falha transitória sem repetir o POST", async () =
     expect(posts).toBe(1)
     expect(reads).toBe(2)
 })
+it.each([
+    ["limit", true, /limite de uso ou plano/],
+    ["provider", true, /provedor de imagens falhou.*cobrada/],
+    ["config", false, /indisponível ou mudou\. Nada foi enviado/],
+    ["local", true, /não pôde ser guardada.*cobrada/],
+    ["interrupted", true, /interrompida depois do envio.*cobrada/],
+    [undefined, true, /^Falhou\./],
+] as const)("mostra a causa da falha: %s", async (cause, counts, message) => {
+    vi.stubGlobal(
+        "fetch",
+        vi.fn(async (url: string) => {
+            if (url.endsWith("/generator")) return ok({ available: true, ratios: ["1:1"] })
+            return ok(url.endsWith("/generations") ? { id: `falha-${cause}` } : { status: "failed", counts, cause })
+        }),
+    )
+    render(<ImageGenerationDialog campaign={campaign} to={{ kind: "token", description: "Corvo" }} refs={[]} change={vi.fn()} done={vi.fn()} />)
+    fireEvent.click(await screen.findByRole("button", { name: /^Gerar/ }))
+    expect(await screen.findByText(message)).toBeTruthy()
+})
