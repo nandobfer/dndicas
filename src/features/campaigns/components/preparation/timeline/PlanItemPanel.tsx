@@ -26,6 +26,7 @@ import { ChapterBrief, OpenScript, SessionPlan } from "../chapters/ChapterBrief"
 import { ChapterBadge } from "../chapters/ChapterRuns"
 import { usePreparationNavigation } from "../preparation-navigation"
 import { EntryField, MilestoneField, RequirementsField } from "./plan-fields"
+import { ItemDivergences } from "./compare/DivergenceList"
 import { useTimeline, useTimelineActions, type TimelineDraft } from "./timeline-context"
 import { NowBadge, PLAN_ICONS, Section, StageBadge } from "./timeline-ui"
 
@@ -140,6 +141,7 @@ export function PlanItemPanel({ node, draft, saving, error, focus, onChange, onS
                                 <TriangleAlert className="mt-px size-3.5 shrink-0" aria-hidden /> {issue.text}
                             </p>
                         ))}
+                        <ItemDivergences id={node.id} />
                         <Field id={id("title")} label="Título">
                             <Input ref={title} id={id("title")} value={value.title} maxLength={PLAN_LIMITS.title} readOnly={!editable} onChange={(event) => onChange({ title: event.target.value })} />
                         </Field>

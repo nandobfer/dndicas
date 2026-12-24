@@ -8,7 +8,8 @@ import type { CampaignLine } from "../../../../plan/line"
 import { PREVIEW_NODES, previewOf, type LineMark, type PreviewOption } from "../../../../plan/line-view"
 import { ChapterBadge } from "../../chapters/ChapterRuns"
 import { useTimeline, useTimelineActions } from "../timeline-context"
-import { NowBadge, PLAN_ICONS, StageBadge } from "../timeline-ui"
+import { ItemStage } from "../compare/CompareMarks"
+import { NowBadge, PLAN_ICONS } from "../timeline-ui"
 
 export interface LinePreviewProps {
     mark: LineMark
@@ -27,7 +28,7 @@ export interface LinePreviewProps {
 
 /** O que há num ponto, sem sair do lugar: os nós de dentro, as rotas que saem dele ou os itens de um grupo. */
 export function LinePreview({ mark, line, style, pinned, ref, onPin, onClose, onHold, onLeave, onZoom, onTrace }: LinePreviewProps) {
-    const { tree, stages, content } = useTimeline()
+    const { tree, content, compare } = useTimeline()
     const { open, menu } = useTimelineActions()
     const { kind, sequence, follows, options } = useMemo(() => previewOf(mark, line, tree), [mark, line, tree])
     const node = tree.byId.get(mark.id)!
@@ -75,12 +76,12 @@ export function LinePreview({ mark, line, style, pinned, ref, onPin, onClose, on
                         <p className="flex flex-wrap items-center gap-1.5 px-1 pt-0.5 text-xs text-white/60">
                             {PLAN_KIND_LABELS[node.kind]}
                             {content.currentNodeId === node.id && <NowBadge />}
-                            <StageBadge stage={stages.get(node.id)!} />
+                            <ItemStage id={node.id} />
                             <ChapterBadge node={node} />
                         </p>
                     )}
                 </div>
-                {!group && menu && (
+                {!group && menu && !compare?.ghosts.has(node.id) && (
                     <Button
                         size="icon"
                         variant="ghost"
@@ -178,7 +179,7 @@ function Sequence({ ids, follows, onOpen }: { ids: readonly string[]; follows: R
 }
 
 function ItemRow({ id, onOpen }: { id: string; onOpen: (id: string) => void }) {
-    const { tree, stages, content } = useTimeline()
+    const { tree, content } = useTimeline()
     const node = tree.byId.get(id)!
     const Icon = PLAN_ICONS[node.kind]
     return (
@@ -186,7 +187,7 @@ function ItemRow({ id, onOpen }: { id: string; onOpen: (id: string) => void }) {
             <Icon className="size-3.5 shrink-0 text-primary" aria-label={PLAN_KIND_LABELS[node.kind]} />
             <span className="min-w-0 flex-1 truncate">{node.title}</span>
             {content.currentNodeId === id && <NowBadge className="text-[10px]" />}
-            <StageBadge stage={stages.get(id)!} className="text-[10px]" />
+            <ItemStage id={id} className="text-[10px]" />
         </button>
     )
 }

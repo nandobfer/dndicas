@@ -15,6 +15,7 @@ import { campaignJournalKey } from "./useCampaignJournal"
 import { campaignPlanKey } from "./useCampaignPlan"
 import { campaignAtlasKey } from "./useCampaignAtlas"
 import { campaignPlaysKey } from "./useCampaignPlay"
+import { campaignDivergencesKey } from "./useCampaignDivergences"
 import { campaignCastKey } from "./useCampaignCast"
 import { campaignEncountersKey } from "./useCampaignEncounters"
 import { preparationOverviewKey } from "./useCampaignWorld"
@@ -136,6 +137,12 @@ export function useCampaignRealtime(userId: string | null | undefined, id?: stri
             void client.invalidateQueries({ queryKey: campaignAtlasKey(userId, campaignId) })
         }
         atlasEvents.forEach((event) => channel.bind(event, atlas))
+        // As divergências são refeitas de tudo o que conta a história e do que ainda vem.
+        const divergenceEvents = [CAMPAIGN_EVENTS.divergences, CAMPAIGN_EVENTS.plan, CAMPAIGN_EVENTS.journal, CAMPAIGN_EVENTS.analysis, CAMPAIGN_EVENTS.play, CAMPAIGN_EVENTS.sessionPrep]
+        const divergences = ({ campaignId }: { campaignId: string }) => {
+            void client.invalidateQueries({ queryKey: campaignDivergencesKey(userId, campaignId) })
+        }
+        divergenceEvents.forEach((event) => channel.bind(event, divergences))
         overviewEvents.forEach((event) => channel.bind(event, overview))
         planEvents.forEach((event) => channel.bind(event, plan))
         events.forEach((event) => channel.bind(event, refresh))
@@ -186,6 +193,7 @@ export function useCampaignRealtime(userId: string | null | undefined, id?: stri
             encounterEvents.forEach((event) => channel.unbind(event, encounters))
             playEvents.forEach((event) => channel.unbind(event, plays))
             atlasEvents.forEach((event) => channel.unbind(event, atlas))
+            divergenceEvents.forEach((event) => channel.unbind(event, divergences))
             overviewEvents.forEach((event) => channel.unbind(event, overview))
             planEvents.forEach((event) => channel.unbind(event, plan))
             events.forEach((event) => channel.unbind(event, refresh))

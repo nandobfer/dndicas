@@ -42,7 +42,7 @@ const T = 1_700_000_000_000
 const DAY = 86_400_000
 const api = caller("divergences", divergencesRoute as unknown as Handler)
 const playApi = caller("plays", playsRoute as unknown as Handler)
-const [ONE, TWO] = ["Noite 1", "Noite 2"].map(P) as [string, string]
+const ONE = P("Noite 1")
 const BRAKKA = "O pacto com Brakka"
 
 beforeEach(async () => {

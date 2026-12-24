@@ -10,6 +10,7 @@ import { connectCommands } from "../../../plan/commands"
 import { dropMark, planDrop, type PlanDrop } from "../../../plan/layout"
 import { describeItem, kindsAt, neighborOf, visibleLines, type PlanDirection } from "../../../plan/view"
 import { CameraControls } from "./CameraControls"
+import { compareText } from "./compare/CompareMarks"
 import { TIMELINE_EDGES } from "./edges"
 import { anchorsOf, HANDLE, LEVEL_SCALE, MapFocusContext, TIMELINE_NODES, type MapFocus } from "./nodes"
 import { useTimeline, useTimelineActions, useTimelineChapters } from "./timeline-context"
@@ -67,6 +68,8 @@ function Canvas({ selected, start, right, className, children }: TimelineCanvasP
     const model = useTimeline()
     const { content, tree, layout, stages, issues } = model
     const { editable, revision, run, open, menu } = useTimelineActions()
+    /** Os improvisos vividos aparecem no mapa, mas não são itens do plano: não contam na ordem nem recebem nada. */
+    const plan = model.compare?.plan ?? content
     const flow = useReactFlow()
     const root = useRef<HTMLDivElement>(null)
     const level = useTimelineLevel()
@@ -112,10 +115,10 @@ function Canvas({ selected, start, right, className, children }: TimelineCanvasP
     const chapters = useTimelineChapters()
     const activate = (id: string) => (chapters?.picking ? chapters.pick(id) : focusItem(id))
 
-    const now = useRef({ content, layout, revision })
+    const now = useRef({ plan, layout, revision })
     useLayoutEffect(() => {
-        now.current = { content, layout, revision }
-    }, [content, layout, revision])
+        now.current = { plan, layout, revision }
+    }, [plan, layout, revision])
     const cancelDrag = useRef<(() => void) | null>(null)
     useEffect(() => () => cancelDrag.current?.(), [])
     const grip = useCallback(
@@ -137,13 +140,13 @@ function Canvas({ selected, start, right, className, children }: TimelineCanvasP
             }
             const move = ({ clientX: x, clientY: y }: globalThis.PointerEvent) => {
                 if (!latest && Math.hypot(x - from.x, y - from.y) < DRAG_THRESHOLD) return
-                latest = { id, x, y, drop: planDrop(now.current.content, now.current.layout, id, flow.screenToFlowPosition({ x, y })) }
+                latest = { id, x, y, drop: planDrop(now.current.plan, now.current.layout, id, flow.screenToFlowPosition({ x, y })) }
                 setDrag(latest)
             }
             const up = () => {
                 stop()
                 const drop = latest?.drop
-                const node = now.current.content.nodes.find((item) => item.id === id)
+                const node = now.current.plan.nodes.find((item) => item.id === id)
                 if (drop && node && (drop.parentId !== node.parentId || drop.index !== node.order)) void run([{ type: "move", id, ...drop }], seen)
             }
             const key = (pressed: globalThis.KeyboardEvent) => {
@@ -159,17 +162,17 @@ function Canvas({ selected, start, right, className, children }: TimelineCanvasP
         },
         [flow, run],
     )
-    const connect = ({ source, target }: Connection) => void run(connectCommands(content, { from: source, to: target }, randomId))
+    const connect = ({ source, target }: Connection) => void run(connectCommands(plan, { from: source, to: target }, randomId))
 
     const dragging = drag?.id ?? null
     const target = drag?.drop?.parentId ?? null
     const focus = useMemo<MapFocus>(() => ({ level, selected, active, dragging, target, grip }), [level, selected, active, dragging, target, grip])
-    const mark = drag?.drop ? dropMark(content, layout, drag.id, drag.drop) : null
+    const mark = drag?.drop ? dropMark(plan, layout, drag.id, drag.drop) : null
 
     const step = (id: string) => {
         setActive(id)
         camera.reveal(id)
-        say(describeItem(tree.byId.get(id)!, tree, stages.get(id)!, { current: content.currentNodeId === id, issues: issues.get(id)?.length }))
+        say(`${describeItem(tree.byId.get(id)!, tree, stages.get(id)!, { current: content.currentNodeId === id, issues: issues.get(id)?.length })}${compareText(model.compare, [id])}`)
     }
     const visible = (id: string | null) => (id && shown.some((node) => node.id === id) ? id : null)
     const cursor = visible(active) ?? visible(selected)

@@ -9,6 +9,8 @@ import { planLayout, type PlanLayout } from "../../../plan/layout"
 import type { PlanChanges } from "../../../plan/schema"
 import { planTree, type PlanTree } from "../../../plan/tree"
 import type { CampaignPlanDto, PlanContent, PlanFactDto, PlanIssue } from "../../../plan/types"
+import type { GhostKind } from "../../../divergence/compare"
+import type { Divergence } from "../../../divergence/types"
 import { filterPlan, looseFacts, planSummaries, stageOf, type PlanFilter, type PlanStage, type PlanSummary } from "../../../plan/view"
 import type { Campaign } from "../../../types"
 
@@ -27,34 +29,57 @@ export interface TimelineModel {
     images: ReadonlyMap<string, CampaignPlanDto["images"][number]>
     issues: ReadonlyMap<string, readonly PlanIssue[]>
     filter: PlanFilter | null
+    /** O que a comparação com a história põe por cima do plano (DND-133); nulo onde não há comparação. */
+    compare: TimelineCompare | null
+}
+
+export interface TimelineCompare {
+    /** As camadas estão sobrepostas. Sem isso, a tela só soma os improvisos vividos ao plano. */
+    on: boolean
+    /** O plano atual, sem o que a comparação somou: é sobre ele que o mapa edita. */
+    plan: PlanContent
+    /** Itens que não são do plano atual: só leitura. */
+    ghosts: ReadonlyMap<string, GhostKind>
+    links: ReadonlyMap<string, "lived" | "original">
+    /** Onde a história voltou ao previsto. */
+    returns: ReadonlySet<string>
+    /** Divergências de cada item e, somadas, as do que há dentro dele. */
+    marks: ReadonlyMap<string, { own: readonly Divergence[]; inside: number }>
+    /** Na reprodução: o que esta sessão viveu e o que ainda não aconteceu. */
+    fresh: ReadonlySet<string>
+    hidden: ReadonlySet<string>
+    /** Ligações já desenhadas: a ramificação se anima uma vez só. */
+    drawn: Set<string>
 }
 
 export type TimelineSource = PlanContent & Pick<CampaignPlanDto, "facts" | "entries" | "scenes" | "images" | "issues">
 
 const byId = <T extends { id: string }>(items: readonly T[]) => new Map(items.map((item) => [item.id, item]))
 
+export function planModel(source: TimelineSource): Omit<TimelineModel, "filter" | "compare"> {
+    const content: PlanContent = { nodes: source.nodes, paths: source.paths, arcs: source.arcs, currentNodeId: source.currentNodeId, story: source.story }
+    const tree = planTree(content)
+    const facts = new Map(source.facts.map((fact) => [fact.entryId, fact]))
+    const issues = new Map<string, PlanIssue[]>()
+    for (const issue of source.issues) issues.set(issue.nodeId, [...(issues.get(issue.nodeId) ?? []), issue])
+    return {
+        content,
+        tree,
+        facts,
+        issues,
+        layout: planLayout(content),
+        summaries: planSummaries(tree),
+        stages: new Map(content.nodes.map((node) => [node.id, stageOf(node, facts)])),
+        loose: looseFacts(content, source.facts),
+        entries: byId(source.entries),
+        scenes: byId(source.scenes),
+        images: byId(source.images),
+    }
+}
+
 export function useTimelineModel(source: TimelineSource, entity: string | null): TimelineModel {
-    const base = useMemo(() => {
-        const content: PlanContent = { nodes: source.nodes, paths: source.paths, arcs: source.arcs, currentNodeId: source.currentNodeId, story: source.story }
-        const tree = planTree(content)
-        const facts = new Map(source.facts.map((fact) => [fact.entryId, fact]))
-        const issues = new Map<string, PlanIssue[]>()
-        for (const issue of source.issues) issues.set(issue.nodeId, [...(issues.get(issue.nodeId) ?? []), issue])
-        return {
-            content,
-            tree,
-            facts,
-            issues,
-            layout: planLayout(content),
-            summaries: planSummaries(tree),
-            stages: new Map(content.nodes.map((node) => [node.id, stageOf(node, facts)])),
-            loose: looseFacts(content, source.facts),
-            entries: byId(source.entries),
-            scenes: byId(source.scenes),
-            images: byId(source.images),
-        }
-    }, [source])
-    return useMemo(() => ({ ...base, filter: entity ? filterPlan(base.content, base.facts, entity) : null }), [base, entity])
+    const base = useMemo(() => planModel(source), [source])
+    return useMemo(() => ({ ...base, compare: null, filter: entity ? filterPlan(base.content, base.facts, entity) : null }), [base, entity])
 }
 
 export type TimelineDialog =

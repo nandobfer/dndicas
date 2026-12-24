@@ -9,12 +9,13 @@ import { planRoutes, type PlanRoute } from "../../../plan/tree"
 import { describeItem } from "../../../plan/view"
 import { PickMark } from "../chapters/ChapterPicking"
 import { ChapterBadge } from "../chapters/ChapterRuns"
+import { CompareMarks, compareText, ItemStage } from "./compare/CompareMarks"
 import { useTimeline, useTimelineActions, useTimelineChapters } from "./timeline-context"
-import { Cast, countsText, IssueMark, NowBadge, PLAN_ICONS, STAGE_BORDERS, StageBadge, useGrow } from "./timeline-ui"
+import { Cast, countsText, IssueMark, NowBadge, PLAN_ICONS, STAGE_BORDERS, useGrow } from "./timeline-ui"
 
 /** O mesmo plano em lista: hierarquia, ações e filtro iguais aos do mapa. */
 export function TimelineList({ selected, className }: { selected: string | null; className?: string }) {
-    const { content, tree, filter } = useTimeline()
+    const { content, tree, filter, compare } = useTimeline()
     const [closed, setClosed] = useState<ReadonlySet<string>>(new Set())
     const root = useRef<HTMLUListElement>(null)
     const routes = useMemo(() => {
@@ -57,7 +58,7 @@ export function TimelineList({ selected, className }: { selected: string | null;
         else return
         event.preventDefault()
     }
-    const visible = (nodes: readonly PlanNode[]) => (filter ? nodes.filter((node) => filter.kept.has(node.id)) : nodes)
+    const visible = (nodes: readonly PlanNode[]) => nodes.filter((node) => (!filter || filter.kept.has(node.id)) && !compare?.hidden.has(node.id))
     const roots = visible(tree.childrenOf(null))
     if (!roots.length) return <EmptyState card size="sm" icon={SearchX} title="Nada no plano com este registro." description="Escolha outro registro ou limpe o filtro." />
     const branch = (nodes: readonly PlanNode[]) =>
@@ -79,7 +80,7 @@ export function TimelineList({ selected, className }: { selected: string | null;
 }
 
 function Row({ node, routes, selected, open, onToggle }: { node: PlanNode; routes?: readonly PlanRoute[]; selected: boolean; /** Nulo quando não há nada dentro. */ open: boolean | null; onToggle: () => void }) {
-    const { tree, stages, summaries, issues, content, filter } = useTimeline()
+    const { tree, stages, summaries, issues, content, filter, compare } = useTimeline()
     const { open: show, menu, unsaved } = useTimelineActions()
     const chapters = useTimelineChapters()
     const picking = chapters?.picking
@@ -89,10 +90,11 @@ function Row({ node, routes, selected, open, onToggle }: { node: PlanNode; route
     const stage = stages.get(node.id)!
     const summary = summaries.get(node.id)!
     const current = content.currentNodeId === node.id
+    const ghost = compare?.ghosts.get(node.id)
     const warnings = issues.get(node.id)?.length ?? 0
     const counts = open === false ? countsText(summary.counts) : ""
     return (
-        <div ref={root} data-kind={node.kind} data-stage={stage} data-grown={grown} className={cn("flex items-start gap-1 rounded-xl border bg-white/[0.03] p-1.5 text-sm", STAGE_BORDERS[stage], picking?.has(node.id) ? "ring-2 ring-primary" : selected && "ring-2 ring-white/80", current && "bg-primary/15", filter && !filter.matches.has(node.id) && "opacity-60")}>
+        <div ref={root} data-kind={node.kind} data-stage={stage} data-grown={grown} data-ghost={ghost} className={cn("flex items-start gap-1 rounded-xl border bg-white/[0.03] p-1.5 text-sm", STAGE_BORDERS[stage], ghost === "original" && "border-dotted border-violet-300/70 bg-transparent", compare?.fresh.has(node.id) && "ring-2 ring-emerald-300/70", picking?.has(node.id) ? "ring-2 ring-primary" : selected && "ring-2 ring-white/80", current && "bg-primary/15", filter && !filter.matches.has(node.id) && "opacity-60")}>
             {open === null ? (
                 <span className="w-8 shrink-0" aria-hidden />
             ) : (
@@ -105,10 +107,10 @@ function Row({ node, routes, selected, open, onToggle }: { node: PlanNode; route
                 data-plan-row={node.id}
                 aria-current={current ? "step" : undefined}
                 aria-pressed={picking ? picking.has(node.id) : selected}
-                aria-label={describeItem(node, tree, stage, { current, issues: warnings })}
+                aria-label={`${describeItem(node, tree, stage, { current, issues: warnings })}${compareText(compare, [node.id], open === false)}`}
                 onClick={() => (picking ? chapters!.pick(node.id) : show(node.id))}
                 onContextMenu={(event) => {
-                    if (!menu) return
+                    if (!menu || ghost) return
                     event.preventDefault()
                     menu(node.id, { x: event.clientX, y: event.clientY })
                 }}
@@ -120,7 +122,8 @@ function Row({ node, routes, selected, open, onToggle }: { node: PlanNode; route
                     <span className={cn("min-w-0 break-words text-white", node.kind === "chapter" && "text-base font-semibold")}>{node.title}</span>
                     <span className="flex flex-wrap items-center gap-1.5 text-xs">
                         {current && <NowBadge />}
-                        <StageBadge stage={stage} />
+                        <ItemStage id={node.id} />
+                        <CompareMarks id={node.id} folded={open === false} badge={false} />
                         <ChapterBadge node={node} />
                         <IssueMark count={warnings} />
                         {unsaved.has(node.id) && <span className="text-amber-200">não salvo</span>}

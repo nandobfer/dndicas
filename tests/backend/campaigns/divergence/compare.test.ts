@@ -1,0 +1,113 @@
+import { describe, expect, it } from "vitest"
+import { anchorOf, chainOf, compareTimelines, countMarks, filterDivergences, improvisedId, linkKey, NO_FILTER, type CompareLayer, type CompareSource } from "@/features/campaigns/divergence/compare"
+import { playbackFrames } from "@/features/campaigns/divergence/playback"
+import type { DivergenceInput } from "@/features/campaigns/divergence/types"
+import { applyPlan } from "@/features/campaigns/plan/commands"
+import { planLayout } from "@/features/campaigns/plan/layout"
+import { campaignLine } from "@/features/campaigns/plan/line"
+import { planTree } from "@/features/campaigns/plan/tree"
+import { add, all, childrenOf, connect, P, plan, remove } from "../plan/build"
+import { change, clue, detect, input, night } from "./build"
+
+const ALL = new Set<CompareLayer>(["original", "lived", "current"])
+const base = plan(add("c1", "chapter"), add("s1", "session", "c1"), add("porto", "scene", "s1"), add("farol", "scene", "s1"), add("s2", "session", "c1"), add("cofre", "milestone", "s2"), add("c2", "chapter"), add("torre", "session", "c2", { status: "prepared", requires: [all("farol")] }))
+const read = (value: DivergenceInput): CompareSource => ({ ...detect(value), pieces: value.pieces.map(({ id, kind, title, nodeId }) => ({ id, kind, title, nodeId })), nights: value.nights.map((row) => ({ ...row })) })
+const fact = (id: string) => improvisedId(id)
+
+describe("As três versões num roteiro só", () => {
+    it("põe o improviso ao lado do caminho previsto, ligado ao que veio antes e a onde a história voltou", () => {
+        const source = read(input(base, [night(base, "n1", "s1", [["happened", "porto"], ["improvised", "fuga"], ["happened", "farol"]])]))
+        const { content, ghosts, links, returns, trail } = compareTimelines(base, base, source, ALL)
+        expect(childrenOf(content, "s1")).toEqual(["porto", "fuga", "farol"])
+        expect(ghosts.get(fact("n1/fuga"))).toBe("improvised")
+        expect(links.get(linkKey(P("porto"), fact("n1/fuga")))).toBe("lived")
+        expect(links.get(linkKey(fact("n1/fuga"), P("farol")))).toBe("lived")
+        expect(planLayout(content).lines.some((line) => line.from === P("porto") && line.to === P("farol"))).toBe(true)
+        expect(returns).toEqual(new Set([P("farol")]))
+        expect(trail.map((row) => row.step.title)).toEqual(["porto", "fuga", "farol"])
+        expect(campaignLine(content).points.has(fact("n1/fuga"))).toBe(true)
+    })
+    it("devolve o que saiu do plano ao lugar onde estava, com o que havia dentro, e nada muda no plano", () => {
+        const before = structuredClone(base)
+        const current = applyPlan(base, [remove("s1")])
+        const { content, ghosts, links } = compareTimelines(current, base, read(input(current, [], { original: base })), ALL)
+        expect(childrenOf(content, "c1")).toEqual(["s1", "s2"])
+        expect(childrenOf(content, "s1")).toEqual(["porto", "farol"])
+        expect(ghosts.get(P("farol"))).toBe("original")
+        expect(links.get(linkKey(P("s1"), P("s2")))).toBe("original")
+        expect(base).toEqual(before)
+        expect(compareTimelines(current, base, read(input(current, [])), new Set(["lived", "current"])).content).toEqual(current)
+    })
+    it("mostra a rota que o plano original tinha e o atual não", () => {
+        const original = plan(...["a", "b", "c"].map((name) => add(name, "chapter")), connect("a", "c", "pelo mar"))
+        const current = applyPlan(original, [{ type: "disconnect", id: P("a>c") }])
+        const { content, links } = compareTimelines(current, original, read(input(current, [], { original })), ALL)
+        expect(links.get(linkKey(P("a"), P("c")))).toBe("original")
+        expect(planLayout(content).lines.map((line) => linkKey(line.from, line.to)).sort()).toEqual(["a>b", "a>c", "b>c"].map((pair) => linkKey(P(pair.split(">")[0]!), P(pair.split(">")[1]!))).sort())
+    })
+    it("sem a camada atual, fica só o vivido, com os lugares onde aconteceu", () => {
+        const source = read(input(base, [night(base, "n1", "s1", [["happened", "porto"], ["improvised", "fuga"]])]))
+        const { content } = compareTimelines(base, base, source, new Set(["lived"]))
+        expect(content.nodes.map((node) => node.title).sort()).toEqual(["c1", "fuga", "porto", "s1"])
+        expect(childrenOf(content, "s1")).toEqual(["porto", "fuga"])
+    })
+    it("um improviso de partida sem sessão entra depois do último item vivido; sem capítulos, fica fora do roteiro", () => {
+        const source = read(input(base, [night(base, "n1", "s1", [["happened", "farol"]]), night(base, "n2", null, [["improvised", "tempestade"]])]))
+        expect(childrenOf(compareTimelines(base, null, source, ALL).content, "s1")).toEqual(["porto", "farol", "tempestade"])
+        const empty = plan()
+        expect(compareTimelines(empty, null, read(input(empty, [night(empty, "n1", null, [["improvised", "prólogo"]])])), ALL).content.nodes).toEqual([])
+    })
+    it("um plano no limite, com muitos improvisos, continua um roteiro válido", () => {
+        const big = plan(add("m", "chapter"), ...Array.from({ length: 20 }, (_, s) => [add(`m${s}`, "session", "m"), ...Array.from({ length: 28 }, (_, i) => add(`m${s}-${i}`, "scene", `m${s}`))]).flat())
+        const nights = Array.from({ length: 20 }, (_, s) => night(big, `noite${s}`, `m${s}`, [["happened", `m${s}-3`], ["improvised", `x${s}`], ["happened", `m${s}-9`]]))
+        const { content, ghosts } = compareTimelines(big, big, read(input(big, nights)), ALL)
+        expect(ghosts.size).toBe(20)
+        expect(planLayout(content).boxes.size).toBe(content.nodes.length)
+        expect(campaignLine(content).points.size).toBeGreaterThan(0)
+    })
+})
+
+describe("Onde a divergência aparece e o que ela alcança", () => {
+    const value = input(base, [night(base, "n1", "s1", [["happened", "porto"], ["skipped", "farol"], ["improvised", "fuga"]], { changes: [change("n1", "brakka", "inimiga", "aliada")] })], { pieces: [clue("mapa", "porto")] })
+    const source = read(value)
+    const comparison = compareTimelines(base, base, source, ALL)
+    const of = (kind: string) => source.divergences.find((row) => row.kind === kind)!
+    it("fica no item, no improviso ou na sessão em que aconteceu", () => {
+        expect(anchorOf(of("omission"), comparison, source)).toBe(P("farol"))
+        expect(anchorOf(of("branch"), comparison, source)).toBe(fact("n1/fuga"))
+        expect(anchorOf(of("world"), comparison, source)).toBe(P("s1"))
+        expect(anchorOf({ ...of("omission"), unitId: P("mapa") }, comparison, source)).toBe(P("porto"))
+    })
+    it("a cadeia vai da causa aos itens afetados", () => {
+        expect(chainOf(of("omission"), comparison, source)).toEqual(new Set([P("farol"), P("torre")]))
+    })
+    it("filtra por tipo, impacto, capítulo e situação, e esconde as descartadas", () => {
+        const kinds = (filter: object, options = {}) => filterDivergences(source, { ...NO_FILTER, ...filter }, comparison, options).map((row) => row.kind)
+        expect(kinds({ kind: "branch" })).toEqual(["branch"])
+        expect(kinds({ impact: "review" })).toContain("omission")
+        expect(kinds({ chapter: P("c2") }).every((kind) => kind === "omission" || kind === "invalidation")).toBe(true)
+        expect(kinds({ state: "skipped" })).toEqual(["omission"])
+        expect(kinds({}, { entity: "brakka" })).toEqual(["world"])
+        const dismissed = { ...source, divergences: source.divergences.map((row) => ({ ...row, verdict: "dismissed" as const })) }
+        expect(filterDivergences(dismissed, NO_FILTER, comparison)).toEqual([])
+        expect(filterDivergences(dismissed, NO_FILTER, comparison, { dismissed: true })).toHaveLength(source.divergences.length)
+    })
+    it("de longe, o capítulo conta as de dentro", () => {
+        const marks = countMarks(new Map([[P("farol"), [of("omission")]], [P("s1"), [of("world")]]]), planTree(comparison.content))
+        expect(marks.get(P("c1"))).toEqual({ own: [], inside: 2 })
+        expect(marks.get(P("s1"))).toEqual({ own: [of("world")], inside: 2 })
+    })
+})
+
+describe("Reprodução", () => {
+    it("conta sessão por sessão: o improviso só aparece quando acontece", () => {
+        const source = read(input(base, [night(base, "n1", "s1", [["happened", "porto"]]), night(base, "vazia", "s1", []), night(base, "n2", "s1", [["improvised", "fuga"], ["happened", "farol"]])]))
+        const comparison = compareTimelines(base, base, source, ALL)
+        const frames = playbackFrames(source.nights, comparison, source.divergences)
+        expect(frames.map((frame) => frame.nightId)).toEqual(["n1", "n2"])
+        expect(frames[0]).toMatchObject({ nowId: P("porto"), hidden: new Set([fact("n2/fuga")]), divergences: [] })
+        expect(frames[1]!.lived).toEqual(new Set([P("porto"), P("farol"), fact("n2/fuga")]))
+        expect(frames[1]).toMatchObject({ nowId: P("farol"), hidden: new Set() })
+        expect(frames[1]!.divergences.map((row) => row.kind)).toContain("branch")
+    })
+})

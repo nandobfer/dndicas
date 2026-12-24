@@ -1,0 +1,297 @@
+/** @vitest-environment happy-dom */
+import { useMemo, useState } from "react"
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
+import { act, cleanup, fireEvent, screen, waitFor, within } from "@testing-library/react"
+import { renderWithQueryClient } from "../../test-utils"
+import { flowState } from "../../../helpers/xyflow"
+import { change, input, night } from "../../../backend/campaigns/divergence/build"
+import { add, all, P, plan, remove } from "../../../backend/campaigns/plan/build"
+import { divergencesDto } from "./divergences"
+import type { DivergencesDto } from "@/features/campaigns/divergence/dto"
+import { improvisedId } from "@/features/campaigns/divergence/compare"
+import { FRAME_MS } from "@/features/campaigns/divergence/playback"
+import type { Campaign } from "@/features/campaigns/types"
+import type { CampaignPlanDto } from "@/features/campaigns/plan/types"
+import { applyPlan } from "@/features/campaigns/plan/commands"
+import { planIssues } from "@/features/campaigns/plan/reachability"
+import { parsePreparation, preparationQuery, type PreparationLocation } from "@/features/campaigns/world/links"
+import { DivergenceSummary } from "@/features/campaigns/components/preparation/timeline/compare/DivergenceSummary"
+import { TimelineView } from "@/features/campaigns/components/preparation/timeline/TimelineView"
+
+const http = vi.hoisted(() => ({ get: vi.fn(), post: vi.fn(), patch: vi.fn(), put: vi.fn(), delete: vi.fn() }))
+vi.mock("sonner", () => ({ toast: { error: vi.fn(), success: vi.fn(), info: vi.fn() } }))
+vi.mock("next/navigation", () => ({ useRouter: () => ({ push: vi.fn(), replace: vi.fn() }), usePathname: () => "/", useSearchParams: () => new URLSearchParams() }))
+vi.mock("@/core/hooks/useAuth", () => ({ useAuth: () => ({ userId: "u-ana", isSignedIn: true, isLoaded: true, can: () => true }) }))
+vi.mock("@/lib/pusher/client", () => ({ isPusherClientAvailable: () => false, acquireChannel: vi.fn(), releaseChannel: vi.fn() }))
+vi.mock("@/lib/api", async (original) => ({ ...(await original<typeof import("@/lib/api")>()), api: http }))
+vi.mock("@xyflow/react", async () => (await import("../../../helpers/xyflow")).xyflowMock())
+
+const ok = <T,>(data: T) => ({ data: { success: true, data } })
+const me = { id: "m1", userId: "u-ana", role: "owner" as const, name: "Ana", primaryColor: "#8b5cf6", avatarUrl: null }
+const campaign = { id: "c1", me, members: [me], name: "Brumas", ownerName: "Ana", system: "dnd", description: "", accessVersion: 1, status: "active", updatedAt: "", coverUrl: null } as Campaign
+
+/** O grupo pula o Farol, improvisa uma Fuga e a Torre, já preparada, dependia do Farol. */
+const original = plan(add("Porto", "chapter"), add("Chegada", "session", "Porto"), add("Cais", "scene", "Chegada"), add("Farol", "scene", "Chegada"), add("Cofre", "session", "Porto"), add("Ruínas", "chapter"), add("Torre", "session", "Ruínas", { status: "prepared", requires: [all("Farol")] }))
+const current = applyPlan(original, [remove("Cofre")])
+const FUGA = improvisedId("n1/Fuga")
+const told = (extra: Parameters<typeof input>[2] = {}) =>
+    input(
+        current,
+        [
+            night(original, "n1", "Chegada", [["happened", "Cais"], ["improvised", "Fuga"], ["skipped", "Farol"]], { title: "Noite de chuva", startedAt: Date.UTC(2026, 11, 5, 12) }),
+            night(original, "n2", null, [["improvised", "Tempestade"]], { title: "Mar aberto", startedAt: Date.UTC(2026, 11, 12, 12), changes: [change("n2", "a".repeat(24), "Inimiga", "Aliada")] }),
+        ],
+        { original, ...extra },
+    )
+
+let server: CampaignPlanDto
+let divergences: DivergencesDto
+let location: PreparationLocation
+beforeEach(() => {
+    vi.clearAllMocks()
+    window.localStorage.clear()
+    flowState.transform = [0, 0, 1]
+    server = { ...current, campaignId: "c1", revision: 4, canEdit: true, originalVersion: 1, facts: [], entries: [], scenes: [], images: [], issues: planIssues(current) }
+    divergences = divergencesDto(told())
+    http.get.mockImplementation(async (url: string) => {
+        if (url === "/campaigns/c1/plan") return ok(server)
+        if (url === "/campaigns/c1/divergences") return ok(divergences)
+        if (url === "/campaigns/c1/chapters") return ok({ campaignId: "c1", canEdit: true, ai: { available: true, reason: null }, pacing: null, recent: null, party: null, runs: [] })
+        if (url.endsWith("/plan/versions/1")) return ok({ version: 1, kind: "original", name: "", createdAt: "2026-12-01T12:00:00Z", counts: {}, ...original, entries: [], facts: [], scenes: [], images: [] })
+        return ok({ items: [], more: false })
+    })
+    http.post.mockImplementation(async () => ok(divergences))
+})
+afterEach(() => {
+    vi.restoreAllMocks()
+    vi.useRealTimers()
+    cleanup()
+})
+
+function Screen({ start, as }: { start: string; as: Campaign }) {
+    const [now, setNow] = useState(() => parsePreparation(new URLSearchParams(start)))
+    const navigation = useMemo(
+        () => ({
+            location: now,
+            go: (next: Partial<PreparationLocation>) =>
+                setNow((before) => {
+                    // Passa pelo endereço, como na página: o que não couber nele se perde.
+                    location = parsePreparation(new URLSearchParams(preparationQuery({ ...before, ...next })))
+                    return location
+                }),
+            windowed: false,
+        }),
+        [now],
+    )
+    return <TimelineView campaign={as} navigation={navigation} active />
+}
+async function open(start = "", as = campaign) {
+    renderWithQueryClient(<Screen start={`area=linha-do-tempo&${start}`} as={as} />)
+    await screen.findByRole("group", { name: "Como ver o plano" })
+}
+const compare = async (start = "") => {
+    await open(`comparar=sim&${start}`)
+    return screen.findByTestId("compare-bar")
+}
+const rows = () => [...document.querySelectorAll<HTMLElement>("[data-plan-row]")]
+const titles = () => rows().map((item) => item.querySelector(".text-white")?.textContent)
+const row = (id: string) => rows().find((item) => item.dataset.planRow === id)!
+const listed = () => [...document.querySelectorAll<HTMLElement>("[data-testid=divergence-list] [data-divergence]")]
+const omission = () => divergences.divergences.find((item) => item.kind === "omission")!
+const openOmission = () => fireEvent.click(listed().find((item) => item.dataset.divergence === omission().key)!)
+const posts = () => http.post.mock.calls.map(([url, body, config]) => ({ url, body, revision: config.headers["If-Match"] }))
+
+describe("História sobre o plano", () => {
+    it("sem comparar, mostra o vivido com os improvisos e o futuro de hoje", async () => {
+        await open()
+        await waitFor(() => expect(titles()).toContain("Fuga"))
+        expect(titles()).not.toContain("Cofre")
+        expect(row(FUGA).getAttribute("aria-label")).toContain("improviso")
+        expect(screen.queryByTestId("compare-bar")).toBeNull()
+        expect(http.get.mock.calls.some(([url]) => url.endsWith("/plan/versions/1"))).toBe(false)
+    })
+
+    it("se a comparação falhar, o plano continua na tela e dá para tentar de novo", async () => {
+        const get = http.get.getMockImplementation()!
+        let down = true
+        http.get.mockImplementation(async (url: string) => {
+            if (down && url.endsWith("/divergences")) throw new Error("fora")
+            return get(url)
+        })
+        await open("comparar=sim")
+        expect(await screen.findByText("Não foi possível comparar a história com o plano.")).toBeTruthy()
+        expect(titles()).toContain("Torre")
+        down = false
+        fireEvent.click(screen.getByRole("button", { name: /Tentar/ }))
+        expect(await screen.findByTestId("compare-bar")).toBeTruthy()
+    })
+
+    it("sobrepõe as três versões e liga cada camada", async () => {
+        await open()
+        fireEvent.click(screen.getByRole("button", { name: "Comparar" }))
+        await screen.findByTestId("compare-bar")
+        await waitFor(() => expect(titles()).toContain("Cofre"))
+        expect(row(P("Cofre")).getAttribute("aria-label")).toContain("só no original")
+        fireEvent.click(screen.getByRole("button", { name: "Original" }))
+        expect(titles()).not.toContain("Cofre")
+        expect(titles()).toContain("Fuga")
+        fireEvent.click(screen.getByRole("button", { name: "Vivido" }))
+        expect(titles()).not.toContain("Fuga")
+        // A última camada ligada não se desliga.
+        fireEvent.click(screen.getByRole("button", { name: "Atual" }))
+        expect(titles()).toContain("Torre")
+        expect(http.post).not.toHaveBeenCalled()
+    })
+
+    it("no mapa, o que não é do plano não tem ações nem se edita", async () => {
+        // De perto, para as cenas estarem à vista.
+        flowState.transform = [0, 0, 1.4]
+        await compare(`visao=mapa&item=${P("Cais")}`)
+        await waitFor(() => expect(document.querySelector(`[data-node-id="${P("Cofre")}"]`)).toBeTruthy())
+        const ghost = [...document.querySelectorAll<HTMLElement>("[data-node-id]")].find((item) => item.dataset.nodeId === FUGA)!
+        expect(ghost.querySelector("[data-ghost=improvised]")).toBeTruthy()
+        expect(ghost.querySelector('[data-testid^="plan-grip"]')).toBeNull()
+        expect(document.querySelector(`[data-node-id="${P("Torre")}"] [data-testid^="plan-grip"]`)).toBeTruthy()
+        fireEvent.click(ghost)
+        const panel = await screen.findByTestId("divergence-panel")
+        expect(within(panel).getByText(/Aconteceu em “Noite de chuva”/)).toBeTruthy()
+        expect(screen.queryByTestId("plan-item-panel")).toBeNull()
+    })
+
+    it("a Linha mostra os improvisos com a mesma marca", async () => {
+        // O happy-dom não mede nada, e a Linha só se desenha com tamanho.
+        vi.spyOn(HTMLElement.prototype, "clientWidth", "get").mockReturnValue(1200)
+        vi.spyOn(HTMLElement.prototype, "clientHeight", "get").mockReturnValue(600)
+        await compare("visao=linha")
+        await waitFor(() => expect(screen.getByTestId("line-tracks").querySelector("[data-stage=lived]")).toBeTruthy())
+        expect(screen.getByTestId("line-tracks").querySelector("[data-stage=original]")).toBeTruthy()
+    })
+})
+
+describe("Painel da divergência", () => {
+    it("conta causa, fonte, efeito e a cadeia até a preparação afetada, e destaca só ela", async () => {
+        await compare()
+        openOmission()
+        const panel = await screen.findByTestId("divergence-panel")
+        expect(location.divergence).toBeTruthy()
+        expect(within(panel).getByText("Omissão")).toBeTruthy()
+        expect(within(panel).getByText(/Pode precisar de revisão/, { selector: "header span" })).toBeTruthy()
+        expect(within(panel).getByRole("link", { name: "Revisão da sessão" }).getAttribute("href")).toContain("analise-n1")
+        expect(within(panel).getByRole("list", { name: "Como chega até aqui" }).textContent).toContain("Farol")
+        expect(titles()).toEqual(expect.arrayContaining(["Farol", "Torre"]))
+        expect(titles()).not.toContain("Cais")
+        fireEvent.click(within(panel).getByRole("checkbox", { name: "Destacar só esta cadeia" }))
+        expect(titles()).toContain("Cais")
+        fireEvent.click(within(panel).getByRole("button", { name: "Torre" }))
+        expect(await screen.findByTestId("plan-item-panel")).toBeTruthy()
+        expect(location).toMatchObject({ item: P("Torre"), divergence: null })
+        expect(within(screen.getByTestId("plan-item-panel")).getByRole("region", { name: "Divergências" }).textContent).toContain("Farol")
+    })
+
+    it("leva da fala ao instante da gravação", async () => {
+        const value = told()
+        value.nights[0]!.outcomes[2]!.source = { ...value.nights[0]!.outcomes[2]!.source, recordingId: "r1", at: 1234 }
+        divergences = divergencesDto(value)
+        await compare()
+        openOmission()
+        expect((await screen.findByRole("link", { name: /Fala às/ })).getAttribute("href")).toMatch(/r1\?at=1234$/)
+    })
+
+    it("descarta e desfaz com a revisão vista", async () => {
+        await compare()
+        openOmission()
+        const { key } = omission()
+        const dismissed = told({ decisions: { matches: [], verdicts: [{ key, verdict: "dismissed", stamp: "antes", revision: 1 }] } })
+        divergences = divergencesDto(dismissed)
+        fireEvent.click(await screen.findByRole("button", { name: "Não é uma divergência" }))
+        expect(await screen.findByText(/O fato mudou desde a sua decisão/)).toBeTruthy()
+        expect(posts()).toEqual([{ url: "/campaigns/c1/divergences/verdicts", body: { key, verdict: "dismissed" }, revision: "0" }])
+        expect(listed().some((item) => item.dataset.divergence === key)).toBe(false)
+        fireEvent.click(screen.getByRole("checkbox", { name: "Mostrar descartadas" }))
+        expect(listed().some((item) => item.dataset.divergence === key)).toBe(true)
+        fireEvent.click(screen.getByRole("button", { name: "Desfazer descarte" }))
+        await waitFor(() => expect(posts().at(-1)).toMatchObject({ body: { key, verdict: null }, revision: "1" }))
+    })
+
+    it("corrige a que item do plano o improviso corresponde", async () => {
+        await compare(`desvio=${encodeURIComponent(FUGA)}`)
+        const panel = await screen.findByTestId("divergence-panel")
+        fireEvent.click(within(panel).getByRole("button", { name: "Escolher o item de Fuga" }))
+        fireEvent.click(await screen.findByRole("option", { name: /Farol/ }))
+        await waitFor(() => expect(posts()).toHaveLength(1))
+        expect(posts()[0]).toMatchObject({ url: "/campaigns/c1/divergences/matches", body: { action: "set", factId: "n1/Fuga", unitId: P("Farol") } })
+    })
+
+    it("o que a IA sugeriu nunca aparece como certo", async () => {
+        divergences = divergencesDto(told({ readings: { matches: [{ factId: "n1/Fuga", unitId: P("Farol"), way: "replaces", confidence: "possible", why: "Os dois tiram o grupo do porto." }], effects: [] } }))
+        await compare(`desvio=${encodeURIComponent(FUGA)}`)
+        const panel = await screen.findByTestId("divergence-panel")
+        expect(within(panel).getByText(/Ocupou o lugar dele: Farol.*\(IA, possível\)/)).toBeTruthy()
+        expect(within(panel).getByText("Os dois tiram o grupo do porto.")).toBeTruthy()
+    })
+})
+
+describe("Filtros, análise e reprodução", () => {
+    it("filtra por tipo e volta a mostrar tudo", async () => {
+        const bar = await compare()
+        const total = listed().length
+        fireEvent.click(within(bar).getByRole("combobox", { name: /Tipo de divergência/ }))
+        fireEvent.click(await screen.findByRole("option", { name: "Omissão" }))
+        await waitFor(() => expect(listed()).toHaveLength(1))
+        fireEvent.click(screen.getByRole("button", { name: "Limpar filtros" }))
+        expect(listed()).toHaveLength(total)
+    })
+
+    it("pede a análise e desliga a automática; arquivada, só lê", async () => {
+        const bar = await compare()
+        fireEvent.click(within(bar).getByRole("button", { name: "Analisar com IA" }))
+        await waitFor(() => expect(posts()).toEqual([{ url: "/campaigns/c1/divergences/analyze", body: null, revision: "3" }]))
+        fireEvent.click(within(bar).getByRole("checkbox", { name: /Analisar sozinha/ }))
+        await waitFor(() => expect(posts().at(-1)).toMatchObject({ url: "/campaigns/c1/divergences/auto", body: { auto: false } }))
+        cleanup()
+        divergences = { ...divergences, canEdit: false }
+        const archived = await (async () => {
+            await open("comparar=sim", { ...campaign, status: "archived" })
+            return screen.findByTestId("compare-bar")
+        })()
+        expect(within(archived).queryByRole("button", { name: /Analisar/ })).toBeNull()
+        openOmission()
+        const panel = await screen.findByTestId("divergence-panel")
+        expect(within(panel).queryByText("Sua decisão")).toBeNull()
+    })
+
+    it("conta a história sessão a sessão só quando o mestre manda", async () => {
+        await compare()
+        await waitFor(() => expect(titles()).toContain("Cofre"))
+        expect(screen.queryByText(/1 de 2/)).toBeNull()
+        vi.useFakeTimers()
+        fireEvent.click(screen.getByRole("button", { name: "Reproduzir a história" }))
+        const group = screen.getByRole("group", { name: "Reprodução" })
+        expect(group.textContent).toContain("1 de 2")
+        expect(group.textContent).toContain("Noite de chuva")
+        expect(titles()).toContain("Fuga")
+        expect(titles()).not.toContain("Tempestade")
+        act(() => void vi.advanceTimersByTime(FRAME_MS))
+        expect(group.textContent).toContain("Mar aberto")
+        expect(titles()).toContain("Tempestade")
+        fireEvent.click(within(group).getByRole("button", { name: "Sessão anterior" }))
+        expect(group.textContent).toContain("1 de 2")
+        act(() => void vi.advanceTimersByTime(FRAME_MS * 3))
+        expect(group.textContent).toContain("1 de 2")
+        fireEvent.click(within(group).getByRole("button", { name: "Encerrar a reprodução" }))
+        expect(titles()).toContain("Tempestade")
+        expect(http.post).not.toHaveBeenCalled()
+    })
+})
+
+describe("Resumo", () => {
+    it("diz quantas mudanças houve e some quando a história segue o plano", async () => {
+        renderWithQueryClient(<DivergenceSummary campaignId="c1">abrir</DivergenceSummary>)
+        expect((await screen.findByTestId("divergence-summary")).textContent).toMatch(/mudanças de rumo · 1 preparação pode precisar de revisão/)
+        cleanup()
+        divergences = divergencesDto(input(current, []))
+        renderWithQueryClient(<DivergenceSummary campaignId="c1">abrir</DivergenceSummary>)
+        await waitFor(() => expect(http.get).toHaveBeenCalledTimes(2))
+        expect(screen.queryByTestId("divergence-summary")).toBeNull()
+    })
+})

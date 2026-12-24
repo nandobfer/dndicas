@@ -1,12 +1,14 @@
 "use client"
 
-import { memo, useMemo } from "react"
+import { memo, useMemo, useRef } from "react"
 import { cn } from "@/lib/utils"
-import type { CampaignLine } from "../../../../plan/line"
+import { linkKey } from "../../../../divergence/compare"
+import type { CampaignLine, LineLink } from "../../../../plan/line"
 import type { LineSizes } from "../../../../plan/line-camera"
 import { LABEL_HEIGHT, linkStages, trackPath, type LineLabel } from "../../../../plan/line-view"
 import { PickMark } from "../../chapters/ChapterPicking"
 import { ChapterBadge } from "../../chapters/ChapterRuns"
+import { useDraw } from "../compare/CompareMarks"
 import { useTimeline, useTimelineActions, useTimelineChapters } from "../timeline-context"
 import { PLAN_ICONS } from "../timeline-ui"
 import { LINE_STROKES } from "./line-strokes"
@@ -19,7 +21,7 @@ export interface LineRange {
 
 /** O traçado inteiro: o zoom muda só a escala dele, nunca o que ele conta. */
 export const LineTracks = memo(function LineTracks({ line, scale, lane, range, emphasis }: { line: CampaignLine; scale: number; lane: number; range: LineRange; /** Ligações da prévia aberta. */ emphasis: ReadonlySet<string> | null }) {
-    const { tree, stages, content, filter } = useTimeline()
+    const { tree, stages, content, filter, compare } = useTimeline()
     const strokes = useMemo(() => linkStages(line, tree, stages, content.currentNodeId), [line, tree, stages, content])
     return (
         <svg aria-hidden data-testid="line-tracks" className="pointer-events-none absolute left-0 top-0 size-px overflow-visible" fill="none" strokeLinecap="round">
@@ -31,20 +33,31 @@ export const LineTracks = memo(function LineTracks({ line, scale, lane, range, e
             {line.links.map((link) => {
                 const [from, to] = [line.points.get(link.from)!, line.points.get(link.to)!]
                 if (Math.max(from.x, to.x) < range.from || Math.min(from.x, to.x) > range.to) return null
-                const stage = strokes.get(link.id)!
+                const key = linkKey(link.source, link.target)
+                const layer = compare?.links.get(key)
+                const own = strokes.get(link.id)!
+                // Na comparação, tudo o que ainda é plano leva o mesmo tracejado: o que muda é a camada.
+                const stage = link.back ? "back" : (layer ?? (compare?.on && own === "suggested" ? "prepared" : own))
+                if (compare?.hidden.has(link.source) || compare?.hidden.has(link.target)) return null
                 const lit = emphasis?.has(link.id) ?? false
                 const kept = !filter || (filter.kept.has(link.from) && filter.kept.has(link.to))
                 const d = trackPath(link, line, scale, lane)
                 return (
                     <g key={link.id} opacity={kept ? 1 : 0.15}>
                         {lit && <path d={d} stroke="hsl(var(--primary))" strokeWidth={9} opacity={0.45} />}
-                        <path d={d} data-link={link.id} data-stage={link.back ? "back" : stage} data-lit={lit || undefined} {...(link.back ? LINE_STROKES.back : LINE_STROKES[stage])} markerEnd={link.back ? "url(#line-back)" : undefined} />
+                        <Track link={link} d={d} stage={stage} lit={lit} draws={layer === "lived" ? key : null} />
                     </g>
                 )
             })}
         </svg>
     )
 })
+
+function Track({ link, d, stage, lit, draws }: { link: LineLink; d: string; stage: keyof typeof LINE_STROKES; lit: boolean; draws: string | null }) {
+    const root = useRef<SVGPathElement>(null)
+    useDraw(root, draws)
+    return <path ref={root} d={d} data-link={link.id} data-stage={stage} data-lit={lit || undefined} {...LINE_STROKES[stage]} markerEnd={link.back ? "url(#line-back)" : undefined} />
+}
 
 /** Mais baixa que isto, a linha não cabe o título: ele volta ao aproximar. */
 const TITLE_ROW = 18

@@ -17,6 +17,9 @@ export interface PreparationLocation {
     item: string | null
     entity: string | null
     view: TimelineViewMode | null
+    /** Original, vivido e atual sobrepostos, e a divergência ou o fato aberto (DND-133). */
+    compare: boolean
+    divergence: string | null
     /** Materiais: o aberto, a versão citada (sem ela, a atual), o lugar (`formatPlace`) e o termo pesquisado. */
     material: string | null
     version: number | null
@@ -50,9 +53,9 @@ export type ChapterTab = (typeof CHAPTER_TABS)[number]
 export const TIMELINE_VIEWS = ["mapa", "linha", "lista"] as const
 export type TimelineViewMode = (typeof TIMELINE_VIEWS)[number]
 
-export const PREPARATION_START: PreparationLocation = { area: PREPARATION_DEFAULT_AREA, kind: null, status: null, audience: null, q: "", record: null, item: null, entity: null, view: null, material: null, version: null, place: null, term: "", section: null, proposal: null, prep: null, tab: null, script: null, cast: false, encounter: null, atlas: null, spot: null, fromProposal: false }
+export const PREPARATION_START: PreparationLocation = { area: PREPARATION_DEFAULT_AREA, kind: null, status: null, audience: null, q: "", record: null, item: null, entity: null, view: null, compare: false, divergence: null, material: null, version: null, place: null, term: "", section: null, proposal: null, prep: null, tab: null, script: null, cast: false, encounter: null, atlas: null, spot: null, fromProposal: false }
 
-/** Lê `?area=&tipo=&situacao=&quem=&busca=&registro=&item=&entidade=&visao=&material=&versao=&local=&termo=&aba=&proposta=&preparo=&roteiro=&elenco=&encontro=&lugar=&ponto=&volta=`; valores desconhecidos são ignorados. */
+/** Lê `?area=&tipo=&situacao=&quem=&busca=&registro=&item=&entidade=&visao=&comparar=&desvio=&material=&versao=&local=&termo=&aba=&proposta=&preparo=&roteiro=&elenco=&encontro=&lugar=&ponto=&volta=`; valores desconhecidos são ignorados. */
 export function parsePreparation(params: URLSearchParams): PreparationLocation {
     const area = params.get("area")
     const kind = params.get("tipo")
@@ -62,6 +65,7 @@ export function parsePreparation(params: URLSearchParams): PreparationLocation {
     const item = params.get("item")
     const entity = params.get("entidade")
     const view = params.get("visao")
+    const divergence = params.get("desvio")
     const known = isWorldKind(kind) ? kind : null
     const material = params.get("material")
     const version = params.get("versao")
@@ -85,6 +89,8 @@ export function parsePreparation(params: URLSearchParams): PreparationLocation {
         item: item && /^[0-9a-f-]{36}$/.test(item) ? item : null,
         entity: entity && /^[a-f0-9]{24}$/.test(entity) ? entity : null,
         view: (TIMELINE_VIEWS as readonly string[]).includes(view ?? "") ? (view as TimelineViewMode) : null,
+        compare: params.get("comparar") === "sim",
+        divergence: divergence && divergence.length <= 400 ? divergence : null,
         material: opened,
         version: opened && /^[1-9]\d{0,4}$/.test(version ?? "") ? Number(version) : null,
         place: opened && place ? formatPlace(place) : null,
@@ -116,6 +122,8 @@ export function preparationQuery(location: PreparationLocation): string {
     if (location.item) params.set("item", location.item)
     if (location.entity) params.set("entidade", location.entity)
     if (location.view) params.set("visao", location.view)
+    if (location.compare) params.set("comparar", "sim")
+    if (location.divergence) params.set("desvio", location.divergence)
     if (location.material) params.set("material", location.material)
     if (location.version) params.set("versao", String(location.version))
     if (location.place) params.set("local", location.place)
