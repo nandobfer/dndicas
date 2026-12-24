@@ -81,8 +81,6 @@ export interface CastImage extends CastWork<ImageFailure> {
     prompt: string
     /** Troca a cada pedido do mestre: a operação paga é uma por tentativa. */
     attempt: number
-    /** Cota esgotada: quando libera. */
-    retryAt: Date | null
 }
 export interface CastToken {
     /** Nulo: o nome da ficha. Os jogadores veem o nome do token. */

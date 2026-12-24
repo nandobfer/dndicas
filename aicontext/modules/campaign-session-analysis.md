@@ -81,10 +81,10 @@ e contexto nunca entram em texto que pode ser publicado. Evidência leva `from` 
 
 ## Ilustrações
 
-- Tipo `scene` na fila de imagens da campanha (`server/media/generations.ts`), só do mestre, com a cota e o consumo dela. A
+- Tipo `scene` na fila de imagens da campanha (`server/media/generations.ts`), só do mestre, com o consumo dela e sem cota interna (DND-156). A
   operação `analysis:<sessão>:<destaque>:<geração>` é fixa: retomar encontra o mesmo job.
-- Falha antes do envio ao provedor repete sozinha; depois do envio, só com clique (pode ter sido cobrada). Sem cota, a
-  imagem aguarda e não segura a revisão.
+- Falha antes do envio ao provedor repete sozinha; depois do envio, só com clique (pode ter sido cobrada). A
+  recusa por limite do provedor tem mensagem própria. Nenhuma falha de imagem segura a revisão.
 - Referências: retratos ativos e imagens de Locais, pelo nome exato; nome repetido fica de fora. O jogador só abre o arquivo
   de um destaque publicado que ele vê.
 

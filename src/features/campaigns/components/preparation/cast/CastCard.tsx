@@ -59,7 +59,6 @@ export function CastCard({ member, editable, busy, picked, onPick, onOpen, onRet
     const ready = member.sheets.filter((sheet) => sheet.state === "ready")
     const total = member.sheets.filter((sheet) => sheet.state !== "gone").length
     const failure = member.sheet.failure ?? member.image.failure
-    const waiting = member.image.retryAt && member.busy
     return (
         <li data-testid="cast-card" className="flex flex-wrap items-start gap-3 rounded-2xl border border-white/10 bg-white/[0.03] p-3 text-sm">
             {editable && <Checkbox className="mt-4" checked={picked} aria-label={`Escolher ${member.name}`} onCheckedChange={onPick} />}
@@ -81,7 +80,6 @@ export function CastCard({ member, editable, busy, picked, onPick, onOpen, onRet
                         {member.warnings.length > 0 && ` · ${plural(member.warnings.length, ["ponto a conferir", "pontos a conferir"])}`}
                     </p>
                 )}
-                {waiting && <p className="text-xs text-amber-200">Limite de imagens atingido. Continua sozinho em {new Date(member.image.retryAt!).toLocaleString("pt-BR", { day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit" })}.</p>}
                 {failure && !member.busy && <p className="text-xs text-red-200">{failure}</p>}
             </div>
             {member.busy && (

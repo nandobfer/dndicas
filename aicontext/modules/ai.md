@@ -1,8 +1,11 @@
 # Módulo: IA — provedores, agentes e memórias
 
-Em **Battlemaps**, configure planta e análise visual separadamente, com instruções e limites em 24 h. A arte usa o Gerador de imagens com referências. [Contrato, origens e autorização](campaign-battlemaps.md).
+Em **Battlemaps**, configure planta e análise visual separadamente, com instruções próprias e sem cota interna. A arte usa o Gerador de imagens com referências. [Contrato, origens e autorização](campaign-battlemaps.md).
 
-Na [biblioteca de campanha](campaign-media.md), `campaignLimit` e `campaignUserLimit` pertencem ao Gerador de imagens. Cada valor ausente equivale a 10 em 24 h. A origem `campaign-image` usa a geração para correlacionar consumo e solicitante, inclusive quando o mestre altera o retrato de outra pessoa.
+Na [biblioteca de campanha](campaign-media.md), as imagens não têm cota interna (DND-156): vale só o limite do provedor. Os antigos `campaignLimit` e `campaignUserLimit`, com qualquer valor, são ignorados na leitura e somem no próximo salvamento. A origem `campaign-image` usa a geração para correlacionar consumo e solicitante, inclusive quando o mestre altera o retrato de outra pessoa.
+
+`src/lib/ai/long-response.ts` (`withLongResponse`) amplia a espera do `fetch` do Node, que corta sozinho uma resposta em silêncio por
+300 s. Vale só para as chamadas feitas dentro dele. Use-o em toda chamada cujo prazo passe de 5 minutos; o prazo total continua no `signal`.
 
 > **DND-79:** provedores (fixos e customizados), chaveiro com rodízio, modelos, favoritos, consumo, custos (PTAX e
 > models.dev) e as telas "Provedores de IA" (`/integracoes/provedores-ia`) e "Agentes" (`/integracoes/ia`) vêm do módulo

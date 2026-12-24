@@ -63,7 +63,7 @@ function memberDto(doc: CastMemberDoc, stock: CastStock, names: ReadonlyMap<stri
         entry: doc.entryId ? (option(doc.entryId)[0] ?? null) : null,
         doubt: doc.doubt && !choice ? { entries: doc.doubt.entries.flatMap(option), creatures: doc.doubt.creatures.flatMap(option) } : null,
         sheet: { choice, guidance: doc.sheet.guidance, state: doc.sheet.state, failure: doc.sheet.failure && SHEET_FAILURES[doc.sheet.failure], rewriting: doc.sheet.task === "rewrite", creature: choice && "id" in choice ? (names.get(choice.id) ?? null) : null },
-        image: { kind: doc.image.kind, chosen: doc.image.chosen, assetId: doc.image.assetId, prompt: doc.image.prompt, state: doc.image.state, failure: doc.image.failure && IMAGE_FAILURES[doc.image.failure], retryAt: doc.image.retryAt ? new Date(doc.image.retryAt).toISOString() : null, url: doc.image.assetId ? withBasePath(`/api/campaigns/${campaignId}/media/${doc.image.assetId}/file`) : null, catalog: catalogPortrait(doc, stock) },
+        image: { kind: doc.image.kind, chosen: doc.image.chosen, assetId: doc.image.assetId, prompt: doc.image.prompt, state: doc.image.state, failure: doc.image.failure && IMAGE_FAILURES[doc.image.failure], url: doc.image.assetId ? withBasePath(`/api/campaigns/${campaignId}/media/${doc.image.assetId}/file`) : null, catalog: catalogPortrait(doc, stock) },
         token: { ...doc.token, size: tokenSide(written ? written.size : doc.written?.size) },
         control: doc.control,
         hp: doc.hp,
@@ -130,6 +130,6 @@ export async function estimateCast(master: Master, sessionId: string, { items, i
         writes,
         usd: prices[0] ?? null,
         images: generates,
-        quota: media?.available ? media.remaining : null,
+        generator: media?.available ?? true,
     }
 }

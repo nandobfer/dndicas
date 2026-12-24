@@ -14,6 +14,7 @@ export const stages: Record<string, string> = {
     done: "Concluída",
     failed: "Falhou. Revise as referências e tente novamente.",
 }
+const LIMITED = "O provedor de imagens recusou por limite de uso ou plano. Tente novamente mais tarde."
 export function ImageGenerationDialog({
     campaign,
     to,
@@ -106,23 +107,19 @@ export function ImageGenerationDialog({
                     Remover referências
                 </Button>
             )}
-            <p>
-                {config.remaining
-                    ? `${config.remaining} disponíveis · cada tentativa usa uma imagem`
-                    : `Cota esgotada${config.next ? " até " + new Date(config.next).toLocaleString("pt-BR") : ""}`}
-            </p>
+            <p>Cada tentativa gera uma imagem e pode ser cobrada pelo provedor.</p>
             {!ratios.includes(ratio) && <p role="alert">O modelo mudou. Selecione uma proporção disponível.</p>}
             {job.error && <Button onClick={() => job.reload()}>Consultar progresso novamente</Button>}
             <Button
                 disabled={
-                    pending || !ratios.includes(ratio) || !description.trim() || !config.remaining || (!!refs.length && !config.references)
+                    pending || !ratios.includes(ratio) || !description.trim() || (!!refs.length && !config.references)
                 }
                 onClick={generate}
             >
                 {id ? "Gerar novamente" : "Gerar imagem"}
             </Button>
             <p role="status">
-                {attempt?.busy ? "Preparando…" : attempt?.error || (job.error ? "Consulte a tentativa em Gerações." : stages[job.data?.status ?? ""])}
+                {attempt?.busy ? "Preparando…" : attempt?.error || (job.error ? "Consulte a tentativa em Gerações." : (job.data?.limited ? LIMITED : stages[job.data?.status ?? ""]))}
             </p>
         </div>
     )

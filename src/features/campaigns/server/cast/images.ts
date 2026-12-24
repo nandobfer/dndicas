@@ -34,37 +34,27 @@ const promptOf = ({ doc }: CastJob) => {
 /** Arquivo pronto da biblioteca, ou nulo enquanto a geração não termina. */
 async function generated(job: CastJob, a: Actor): Promise<string | null> {
     const { doc } = job
-    const { history, quota, requeueUnsent, reserve, settings } = await import("../media/generations")
-    const config = await settings().catch(() => {
+    const { history, requeueUnsent, reserve, settings } = await import("../media/generations")
+    await settings().catch(() => {
         throw new ImageError("unavailable")
     })
-    const waitForQuota = async () => {
-        const { next } = await quota(a, config)
-        // Sem horário previsto, o limite do dia é zero: não há o que esperar.
-        if (!next) throw new ImageError("unavailable")
-        await commit(job, { image: { ...doc.image, state: "queued", retryAt: new Date(next) }, next: next + 1000 })
-        return null
-    }
     let row
     try {
         // Uma operação por tentativa: retomar devolve a mesma geração, sem pagar outra.
         row = await reserve(a, `cast:${doc._id}:${doc.image.attempt}`, { kind: "npcs", description: promptOf(job), references: [], ratio: "1:1" })
         if (row.status === "running" || row.status === "saving") row = (await history(a, row.id)) as typeof row
     } catch (error) {
-        if (error instanceof DomainError && error.status === 429) return waitForQuota()
         if (error instanceof DomainError) throw new ImageError("rejected")
         throw error
     }
     if (row.status === "done" && row.assetId) return row.assetId
     if (row.status === "failed") {
+        if (row.limited) throw new ImageError("limit")
         if (row.counts) throw new ImageError("unknown")
         if (doc.attempts + 1 >= ATTEMPTS) throw new ImageError("unavailable")
-        try {
-            await requeueUnsent(a, row.id)
-        } catch (error) {
-            if (error instanceof DomainError && error.status === 429) return waitForQuota()
+        await requeueUnsent(a, row.id).catch(() => {
             throw new ImageError("unavailable")
-        }
+        })
         await commit(job, { attempts: doc.attempts + 1, next: Date.now() + backoff(doc.attempts + 1) })
         return null
     }
@@ -138,18 +128,18 @@ async function apply(job: CastJob, slot: CastSlot, { copy, assetId }: { copy: (k
     }
 }
 
-/** Devolve `false` quando ainda espera a geração ou a cota. */
+/** Devolve `false` quando ainda espera a geração. */
 export async function runImage(job: CastJob): Promise<boolean> {
     const { doc } = job
     const targets = () => doc.slots.filter((slot) => slot.state === "ready" && slot.pictured?.attempt !== doc.image.attempt)
     try {
         if (doc.image.kind !== "none" && doc.image.kind !== "current" && targets().length) {
-            if (doc.image.state !== "running") await advance(job, { image: { ...doc.image, state: "running", failure: null, retryAt: null } })
+            if (doc.image.state !== "running") await advance(job, { image: { ...doc.image, state: "running", failure: null } })
             const source = await copier(job)
             if (!source) return false
             for (const slot of targets()) await apply(job, slot, source)
         }
-        await commit(job, { image: { ...doc.image, state: "ready", failure: null, retryAt: null } })
+        await commit(job, { image: { ...doc.image, state: "ready", failure: null } })
     } catch (error) {
         if (error instanceof LostLease || job.signal.aborted) throw error
         // Falha passageira (armazenamento, rede) tenta de novo sozinha; nada aqui chega a pagar.
@@ -157,7 +147,7 @@ export async function runImage(job: CastJob): Promise<boolean> {
             await commit(job, { attempts: doc.attempts + 1, next: Date.now() + backoff(doc.attempts + 1) })
             return false
         }
-        await commit(job, { image: { ...doc.image, state: "failed", failure: error instanceof ImageError ? error.code : "unavailable", retryAt: null } })
+        await commit(job, { image: { ...doc.image, state: "failed", failure: error instanceof ImageError ? error.code : "unavailable" } })
     }
     return true
 }

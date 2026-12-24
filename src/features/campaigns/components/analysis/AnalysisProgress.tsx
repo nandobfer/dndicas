@@ -25,7 +25,7 @@ function StageIcon({ stage, active }: { stage: AnalysisStage; active: boolean })
 }
 export const stateText = (stage: AnalysisStage) => {
     if (stage.state === "done") return "Concluída"
-    if (stage.state === "pending") return stage.code === "quota" ? `${analysisFailures.quota}${stage.next ? ` · tenta de novo em ${new Date(stage.next).toLocaleString("pt-BR")}` : ""}` : "Aguardando"
+    if (stage.state === "pending") return "Aguardando"
     const reason = stage.code ? analysisFailures[stage.code] : analysisFailures.internal
     return stage.retrying ? `${reason} · nova tentativa automática` : reason
 }

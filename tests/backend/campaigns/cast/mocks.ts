@@ -23,14 +23,14 @@ export const stream = { generateAiText: writer.generate }
 
 export const image = {
     available: true,
-    limit: 10,
-    /** `before`: cai sem chegar a enviar; `after`: cai depois do envio. */
-    fail: null as "before" | "after" | null,
+    /** `before`: cai sem chegar a enviar; `after`: cai depois do envio; `limit`: o provedor recusa por limite. */
+    fail: null as "before" | "after" | "limit" | null,
     png: Buffer.alloc(0),
     generate: vi.fn(async (input: GenerateDndImageInput) => {
         const job = input.privateGeneration!
         if (image.fail === "before") throw new Error("rede")
         await job.dispatch()
+        if (image.fail === "limit") throw Object.assign(new Error("conta-privada"), { status: 429 })
         if (image.fail === "after") throw new Error("rede")
         await spend(job.dedupKey, { origin: "campaign-image", subject: String(input.consumptionSubject) }, 0.05)
         await job.save({ buffer: image.png, mimeType: "image/png", durationMs: 1, referencesUsed: 0, responseId: "x" })
@@ -40,11 +40,11 @@ export const generator = { generateAndStoreDndImage: image.generate }
 export const settings = {
     loadImageGeneratorSettings: async () => ({ settings: { provider: "openai", model: "imagem", instructions: "", defaultAspectRatio: "1:1" } }),
     availabilityOfImageGenerator: async () => ({ available: image.available }),
-    getImageGeneratorSettings: async () => ({ availability: { available: image.available }, settings: { provider: "openai", model: "imagem", campaignLimit: image.limit } }),
+    getImageGeneratorSettings: async () => ({ availability: { available: image.available }, settings: { provider: "openai", model: "imagem", campaignLimit: 0, campaignUserLimit: 0 } }),
 }
 export const access = { resolveAccess: async (userId: string) => ({ userId, allowed: true }), requirePermissions: vi.fn(), requireAccess: vi.fn() }
 export const resetCast = () => {
     writer.answer = () => ({ sheet: SHEET, origins: [] })
     Object.assign(writer, { usd: 0.02, lost: false })
-    Object.assign(image, { available: true, limit: 10, fail: null })
+    Object.assign(image, { available: true, fail: null })
 }

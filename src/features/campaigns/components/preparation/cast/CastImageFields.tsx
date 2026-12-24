@@ -16,7 +16,7 @@ import type { Campaign } from "../../../types"
 import { Portrait } from "./CastCard"
 import { Choice, Part, type PartProps } from "./cast-ui"
 
-const DETAILS: Partial<Record<ImageKind, string>> = { generate: "Gasta uma geração da cota. Um grupo usa a mesma imagem.", catalog: "A da criatura escolhida", library: "Uma imagem que já está na campanha" }
+const DETAILS: Partial<Record<ImageKind, string>> = { generate: "Pode ser cobrada pelo provedor. Um grupo usa a mesma imagem.", catalog: "A da criatura escolhida", library: "Uma imagem que já está na campanha" }
 
 export function CastImageFields({ campaign, member, editable, busy, save, onPrepare }: PartProps) {
     const id = useId()

@@ -87,7 +87,7 @@ async function stop(job: CastJob, code: SheetFailure) {
             busy: false,
             sheet: pending(sheet.state) ? { ...sheet, state: "failed", failure: code } : sheet,
             // O retrato espera a ficha: sem ela, volta ao que era.
-            image: pending(image.state) ? { ...image, state: "idle", failure: null, retryAt: null } : image,
+            image: pending(image.state) ? { ...image, state: "idle", failure: null } : image,
         },
         { bump: true },
     )

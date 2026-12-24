@@ -56,10 +56,12 @@ export const SHEET_FAILURES: Record<SheetFailure, string> = {
 }
 
 /** `unknown`: o pedido chegou a sair e pode ter sido cobrado; só o mestre pede de novo. */
-export type ImageFailure = "unavailable" | "source" | "rejected" | "unknown"
+export type ImageFailure = "unavailable" | "source" | "rejected" | "limit" | "stopped" | "unknown"
 export const IMAGE_FAILURES: Record<ImageFailure, string> = {
     unavailable: "A geração de imagens não está disponível agora. A ficha continua pronta.",
     source: "A imagem escolhida não existe mais. Escolha outra.",
     rejected: "O provedor recusou o pedido. Mude a descrição ou escolha uma imagem pronta.",
+    limit: "O provedor de imagens recusou o pedido por limite de uso ou plano. A ficha continua pronta. Tente de novo mais tarde ou avise o administrador.",
+    stopped: "Este retrato estava à espera e não foi pedido ao provedor. A ficha continua pronta. Tente de novo quando quiser.",
     unknown: "A geração foi interrompida depois do envio e pode ter sido cobrada. Tente de novo só se quiser gerar outra.",
 }
