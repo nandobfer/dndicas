@@ -1,0 +1,121 @@
+import { createHash } from "node:crypto"
+import { z } from "zod"
+import { recordAudit } from "@/lib/db"
+import { Versions } from "../../models/battlemaps"
+import { MapAssets, MapVersions } from "../../models/maps"
+import type { Draft } from "../../battlemaps/schema"
+import { missing, requireCampaignOwner } from "../access"
+import { discardAsset } from "../map-assets"
+import { conflict, denied, mutate, type Actor } from "../media/access"
+import { notifyScenes } from "../table-realtime"
+import { configuration, recover, reserve } from "./jobs"
+import { applyToScene, approve, create, describe, edit, invalid, refreshSceneBase, save } from "./service"
+
+export interface BattlemapCommand {
+    /** Ausente ao criar. */
+    id?: string
+    cmd: string
+    revision: number
+    accessVersion: number
+    operation: string
+    input: unknown
+}
+/** Uma ação sobre o rascunho. Repetir a mesma operação devolve o que ela já fez, sem pagar outra geração. */
+export async function command(a: Actor, { id, cmd, revision, accessVersion, operation, input }: BattlemapCommand): Promise<Draft> {
+    const { campaignId, userId: owner } = a
+    const scope = { campaignId, owner }
+    const signature = createHash("sha256")
+            .update(JSON.stringify([id, cmd, revision, accessVersion, input]))
+            .digest("hex")
+    const stage = z.enum(["plan", "image", "detect", "review"]).safeParse(cmd).data
+    const config = stage && !(await Versions.exists({ ...scope, operation })) ? await configuration(stage) : null
+    const { data, repeat, cleanup } = await mutate(a, async (session) => {
+        const campaign = await requireCampaignOwner(campaignId, owner, session)
+        if (accessVersion !== campaign.accessVersion) throw denied()
+        const old = await Versions.findOne({ ...scope, operation }).session(session)
+        if (old) {
+            if (old.signature !== signature) throw conflict()
+            return { data: old.data, repeat: true, cleanup: undefined }
+        }
+        const data = id
+            ? (
+                  await Versions.findOne({ ...scope, id })
+                      .sort({ revision: -1 })
+                      .session(session)
+              )?.data
+            : await create(a, input, session)
+        if (!data) throw missing()
+        if (data.job || data.revision !== revision) throw conflict()
+        delete data.error
+        delete data.failure
+        let cleanup: string | undefined
+        if (stage && config) await reserve(a, data, stage, operation, accessVersion, config, session)
+        else
+            switch (cmd) {
+                case "create":
+                    break
+                case "edit":
+                    edit(data, input)
+                    break
+                case "describe":
+                    describe(data, input)
+                    break
+                case "approve":
+                    approve(data)
+                    break
+                case "discard":
+                    if (data.lastSaved && JSON.stringify(data.accepted) === JSON.stringify(data.current)) data.accepted = data.lastSaved
+                    if (!data.accepted) throw invalid()
+                    if (
+                        !data.upload &&
+                        data.current.asset &&
+                        data.accepted.asset !== data.current.asset &&
+                        !(await MapVersions.exists({ campaignId, assetId: data.current.asset }).session(session))
+                    ) {
+                        const abandoned = await MapAssets.updateOne(
+                            { _id: data.current.asset, campaignId, state: "ready" },
+                            { state: "pending" },
+                            { session },
+                        )
+                        if (abandoned.modifiedCount) cleanup = data.current.asset
+                    }
+                    data.current = data.accepted
+                    delete data.saved
+                    if (data.lastSaved && JSON.stringify(data.lastSaved) === JSON.stringify(data.current)) data.saved = data.revision + 1
+                    break
+                case "save":
+                    await save(data, a, operation, session)
+                    break
+                case "refresh-base":
+                    await refreshSceneBase(data, input, session, campaignId)
+                    break
+                case "apply":
+                    await applyToScene(data, input, a, operation, signature, session)
+                    break
+                default:
+                    throw missing()
+            }
+        data.revision++
+        await new Versions({ ...scope, id: data.id, operation, signature, revision: data.revision, data }).save({ session })
+        return { data, repeat: false, cleanup }
+    })
+    if (cleanup) await discardAsset(cleanup)
+    if (data.job) await recover(a, data.job)
+    if (!repeat) {
+        await recordAudit({
+            userId: owner,
+            entidade: "Battlemap",
+            entidadeId: data.id,
+            acao: "ATUALIZAR",
+            depois: {
+                campaignId,
+                operation,
+                action: cmd,
+                revision: data.revision,
+                ...(cmd === "approve" && data.current.approval ? { approval: data.current.approval } : {}),
+            },
+        })
+        if (cmd === "apply") await notifyScenes(campaignId, owner)
+    }
+    return data
+}

@@ -68,6 +68,11 @@ export async function register() {
             .then(({ recoverPlaces }) => recoverPlaces())
             .catch((error: unknown) => logger.error({ reason: (error as Error)?.name }, "[boot] Falha ao retomar a preparação dos lugares"))
 
+        // DND-138: "Preparar tudo para jogar" que o reinício interrompeu.
+        void import("@/features/campaigns/server/ready/recovery")
+            .then(({ recoverReady }) => recoverReady())
+            .catch((error: unknown) => logger.error({ reason: (error as Error)?.name }, "[boot] Falha ao retomar a preparação da sessão para jogar"))
+
         // DND-155: atlas cuja montagem o reinício interrompeu.
         void import("@/features/campaigns/server/atlas/assembly/recovery")
             .then(({ recoverAssemblies }) => recoverAssemblies())
