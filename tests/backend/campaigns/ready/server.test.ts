@@ -37,6 +37,7 @@ import { sweepPlaces } from "@/features/campaigns/server/scene-prep/worker"
 import { sessionPrepRoute } from "@/features/campaigns/server/session-prep/route"
 import { holdPrepWorker } from "@/features/campaigns/server/session-prep/wake"
 import { sweepPreps } from "@/features/campaigns/server/session-prep/worker"
+import { NO_EDIT } from "@/features/campaigns/scene-prep/schema"
 import type { SessionPrepDto } from "@/features/campaigns/session-prep/dto"
 import type { PrepContent } from "@/features/campaigns/session-prep/schema"
 import { emptyBlock } from "@/features/campaigns/session-prep/types"
@@ -289,6 +290,28 @@ describe("o roteiro mudou antes de a conferência ser aberta", () => {
         await link(GATE, null)
         await link(GATE, first)
         expect(item(await load(), "Portão").state).toBe("ready")
+    })
+    it("ligar uma ilustração feita para o texto novo não tira o mapa antigo de Ajustar", async () => {
+        const block = await yard()
+        await link(GATE, await makeScene())
+        await terrain(block, "Corredor estreito")
+        expect(item(await load(), "Portão").state).toBe("adjust")
+
+        const prepared = async () => (await scenePreps().findOne({ _id: GATE }))!
+        const post = async (action: string, data: object) => {
+            await read(places(`${GATE}/${action}`, "POST", data, { rev: (await prepared()).revision }), 202)
+            await turn()
+        }
+        await read(places("start", "POST", { sessionId: ONE, scenes: [GATE], limitUsd: null }), 202)
+        await turn()
+        const picture = await Assets.create({ campaignId: world.id, memberId: "m", createdBy: U.gm, name: "Corredor", mime: "image/png", size: 1, key: "media/corredor", origin: "upload", status: "ready" })
+        await post("choose", { kind: "ambience", source: { source: "media", id: String(picture._id) }, edit: NO_EDIT, name: "Corredor" })
+        await post("review", { exposure: "players", findings: [] })
+        const { sceneId } = ((await CampaignPlans.findOne({ campaignId: world.id }).lean())!.nodes as { id: string; sceneId: string }[]).find((node) => node.id === GATE)!
+        await post("link", { name: "Corredor", replace: false, seen: { sceneId, planRevision: await planRevision() } })
+
+        expect((await prepared()).scene.state).toBe("done")
+        await adjusts()
     })
     it("o mapa desenhado no Battlemaps vale para o texto que a IA leu, mesmo escolhido depois da mudança", async () => {
         const block = await yard()

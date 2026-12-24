@@ -4,6 +4,7 @@ import { DomainError } from "@/lib/api/route"
 import type { SessionPrepDoc } from "../../models/session-prep"
 import type { CampaignPlanDoc } from "../../models/plan"
 import type { PlaceGround } from "../../models/scene-prep"
+import type { MadePlace } from "../scene-prep/ground"
 import { applyEdit, linksPlace, PlanError } from "../../plan/commands"
 import type { PlanCommand } from "../../plan/schema"
 import type { PlanContent } from "../../plan/types"
@@ -146,7 +147,7 @@ async function changed(editing: Editing, block: PrepBlock, command: BlockCommand
 }
 
 /** Grava no plano uma mudança feita na página do roteiro. A linha do tempo mostra o mesmo. */
-async function changePlan({ viewer, session, plan, content }: Editing, revision: number, commands: PlanCommand[], made?: { id: string; ground: PlaceGround | null }) {
+async function changePlan({ viewer, session, plan, content }: Editing, revision: number, commands: PlanCommand[], made?: MadePlace) {
     if (plan.revision !== revision) throw planConflict()
     const after = (() => {
         try {
@@ -192,7 +193,7 @@ export const linkResource = (master: Master, sessionId: string, planRevision: nu
 export async function linkResources(master: Master, sessionId: string, planRevision: number, sceneId: string, changes: { sceneId?: string | null; imageId?: string | null }, ground?: PlaceGround | null) {
     await editScript(master, sessionId, async (editing) => {
         if (!editing.scenes.some((scene) => scene.id === sceneId)) throw wrong("Esta cena não está mais na sessão.")
-        await changePlan(editing, planRevision, [{ type: "update", id: sceneId, changes }], ground === undefined ? undefined : { id: sceneId, ground })
+        await changePlan(editing, planRevision, [{ type: "update", id: sceneId, changes }], ground === undefined ? undefined : { id: sceneId, changes, ground })
     })
     await announce(master, sessionId, "ligar-recurso", { kind: Object.keys(changes).map((key) => (key === "sceneId" ? "scene" : "image")).join("+"), linked: Object.values(changes).some(Boolean) })
     await notifyPlan(master.campaignId, master.userId)

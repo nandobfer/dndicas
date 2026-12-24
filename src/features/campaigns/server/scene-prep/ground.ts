@@ -5,6 +5,7 @@ import { sceneDescriptions } from "../../models/scene-description"
 import { scenePreps, type PlaceGround } from "../../models/scene-prep"
 import { Scenes } from "../../models/scenes"
 import type { PlanContent, PlanNode } from "../../plan/types"
+import { needsImage, needsMap } from "../../scene-prep/constants"
 import type { PlaceSource } from "../../scene-prep/schema"
 import { placeNode } from "./access"
 import { sceneText, stampOf } from "./describe"
@@ -35,20 +36,31 @@ export async function markPlace(campaignId: string, { id, parentId }: Pick<PlanN
     await readyMarks().updateOne({ _id }, { $set: { campaignId, sessionId: parentId!, key, of, stamp, auto: true, updatedAt: Date.now() } }, { upsert: true, session })
 }
 
-/** As cenas que ganharam outro mapa ou, sem mapa, outra imagem nesta mudança do plano. `made`: a que a preparação do lugar acabou de ligar. */
-export async function markLinked(campaignId: string, before: PlanContent, after: PlanContent, session: ClientSession, made?: { id: string; ground: PlaceGround | null }) {
+/** O que a preparação do lugar acabou de ligar, e de que texto saiu. */
+export type MadePlace = { id: string; changes: { sceneId?: string | null; imageId?: string | null }; ground: PlaceGround | null }
+
+/** A marca com que a preparação deste lugar fez o recurso. Se ela já está em outra escolha, a marca que guarda não é a dele. */
+async function groundBefore(campaignId: string, sceneId: string, field: "sceneId" | "imageId", id: string, session: ClientSession): Promise<PlaceGround | null> {
+    const prep = await scenePreps().findOne({ _id: sceneId, campaignId }, { session, projection: { kind: 1, ground: 1, image: 1, scene: 1 } })
+    if (!prep?.kind) return null
+    const own = field === "sceneId" ? needsMap(prep.kind) && prep.scene.state === "done" && prep.scene.sceneId === id : needsImage(prep.kind) && prep.image.state === "done" && prep.image.assetId === id
+    return own ? (prep.ground ?? null) : null
+}
+
+/** O mapa e a imagem que passaram a valer para uma cena nesta mudança do plano. Cada um leva a própria marca: ligar uma imagem não diz nada do mapa. */
+export async function markLinked(campaignId: string, before: PlanContent, after: PlanContent, session: ClientSession, made?: MadePlace) {
     const known = new Map(before.nodes.map((node) => [node.id, node]))
     const sessions = new Set(after.nodes.flatMap((node) => (node.kind === "session" ? [node.id] : [])))
     for (const node of after.nodes) {
-        const old = known.get(node.id)
-        const linked = node.sceneId ? node.sceneId !== old?.sceneId : !!node.imageId && node.imageId !== old?.imageId
-        if (node.kind !== "scene" || !sessions.has(node.parentId ?? "") || !(linked || made?.id === node.id)) continue
-        const prep = made?.id === node.id ? null : await scenePreps().findOne({ _id: node.id, campaignId }, { session, projection: { ground: 1, image: 1, scene: 1 } })
-        // O que a preparação deste lugar já tinha produzido volta com a marca de quando foi preparado.
-        const own = prep && (node.sceneId ? prep.scene.sceneId === node.sceneId : prep.image.assetId === node.imageId) ? prep.ground : null
-        const ground = made?.id === node.id ? made.ground : own
-        const scene = ground || !node.sceneId ? null : await Scenes.findOne({ campaignId, _id: node.sceneId }).select("mapId mapVersionId").session(session).lean()
-        const stamp = async () => chosenGround(campaignId, node.id, scene && { source: "map", id: scene.mapId, versionId: scene.mapVersionId }, session)
-        await markPlace(campaignId, node, (node.sceneId ?? node.imageId)!, ground ?? { stamp: await stamp(), at: 0 }, session)
+        if (node.kind !== "scene" || !sessions.has(node.parentId ?? "")) continue
+        for (const field of ["sceneId", "imageId"] as const) {
+            const id = node[field]
+            const fresh = made?.id === node.id && made.changes[field] === id
+            if (!id || !(fresh || id !== known.get(node.id)?.[field])) continue
+            const ground = fresh ? made.ground : await groundBefore(campaignId, node.id, field, id, session)
+            const scene = ground || field === "imageId" ? null : await Scenes.findOne({ campaignId, _id: id }).select("mapId mapVersionId").session(session).lean()
+            const stamp = async () => chosenGround(campaignId, node.id, scene && { source: "map", id: scene.mapId, versionId: scene.mapVersionId }, session)
+            await markPlace(campaignId, node, id, ground ?? { stamp: await stamp(), at: 0 }, session)
+        }
     }
 }

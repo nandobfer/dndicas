@@ -119,7 +119,7 @@ export async function linkPlace(master: Master, sceneId: string, revision: numbe
     }
     if (changes.sceneId !== (needsMap(doc.kind) ? node.sceneId : undefined) || changes.imageId !== (needsImage(doc.kind) ? node.imageId : undefined)) await linkResources(master, sessionId, planRevision, sceneId, changes, doc.ground ?? null)
     // A mesma cena, com outra imagem: o plano não muda, mas o mapa sim.
-    else await markPlace(campaignId, node, (changes.sceneId ?? node.sceneId ?? changes.imageId)!, doc.ground ?? { stamp: await groundOf(campaignId, sceneId), at: 0 })
+    else for (const id of [changes.sceneId, changes.imageId]) if (id) await markPlace(campaignId, node, id, doc.ground ?? { stamp: await groundOf(campaignId, sceneId), at: 0 })
     await scenePreps().updateOne({ _id: sceneId, campaignId }, { $set: { "scene.state": "done", "scene.turn": turn, ...(changes.sceneId ? { "scene.sceneId": changes.sceneId } : {}), updatedAt: Date.now() }, $unset: { "scene.failure": 1 }, $inc: { revision: 1 } })
     await auditPlace(userId, sceneId, { campaignId, action: "ligar", scene: changes.sceneId ?? null, image: changes.imageId ?? null, replace })
     await notifyPlaces(campaignId, userId)
