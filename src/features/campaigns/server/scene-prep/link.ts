@@ -17,6 +17,7 @@ import { snapshot } from "../maps"
 import { calibrated, runSceneCommand } from "../scenes"
 import { linkResources } from "../session-prep/edit"
 import { placeConflict, placeNode, placeRunning } from "./access"
+import { groundOf, markPlace } from "./ground"
 import { auditPlace, notifyPlaces } from "./realtime"
 
 /**
@@ -116,7 +117,9 @@ export async function linkPlace(master: Master, sceneId: string, revision: numbe
             changes.sceneId = made && alive && made.sceneId !== node.sceneId ? made.sceneId : (await runSceneCommand({ campaignId, actor: userId, action: "create", revision: Number.NaN, expected: null, input: { name, ...target }, operation: operationOf(turn) })).id
         }
     }
-    if (changes.sceneId !== (needsMap(doc.kind) ? node.sceneId : undefined) || changes.imageId !== (needsImage(doc.kind) ? node.imageId : undefined)) await linkResources(master, sessionId, planRevision, sceneId, changes)
+    if (changes.sceneId !== (needsMap(doc.kind) ? node.sceneId : undefined) || changes.imageId !== (needsImage(doc.kind) ? node.imageId : undefined)) await linkResources(master, sessionId, planRevision, sceneId, changes, doc.ground ?? null)
+    // A mesma cena, com outra imagem: o plano não muda, mas o mapa sim.
+    else for (const id of [changes.sceneId, changes.imageId]) if (id) await markPlace(campaignId, node, id, doc.ground ?? { stamp: await groundOf(campaignId, sceneId), at: 0 })
     await scenePreps().updateOne({ _id: sceneId, campaignId }, { $set: { "scene.state": "done", "scene.turn": turn, ...(changes.sceneId ? { "scene.sceneId": changes.sceneId } : {}), updatedAt: Date.now() }, $unset: { "scene.failure": 1 }, $inc: { revision: 1 } })
     await auditPlace(userId, sceneId, { campaignId, action: "ligar", scene: changes.sceneId ?? null, image: changes.imageId ?? null, replace })
     await notifyPlaces(campaignId, userId)

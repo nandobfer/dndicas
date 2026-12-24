@@ -6,6 +6,7 @@ import { effective, type HistoryItem } from "../../history/types"
 import { chapterPreps } from "../../models/chapters"
 import { historyItems } from "../../models/history"
 import { plays, playNotes } from "../../models/plays"
+import { readyRuns } from "../../models/ready"
 import { items as analysisItems } from "../../models/session-analysis"
 import { sessionPreps } from "../../models/session-prep"
 import { applyEdit, EMPTY_PLAN } from "../../plan/commands"
@@ -166,14 +167,16 @@ async function withdrawPlan(viewer: JournalViewer, session: ClientSession, { nod
         const written = new Map((next ? applyEdit(EMPTY_PLAN, nextCommands({ chapters, next }, added)).nodes : []).map((row) => [row.id, row]))
         const own = new Set(added)
         const filter = { campaignId, _id: { $in: added } }
-        const [nights, books, played] = await Promise.all([
+        const [nights, books, played, preparing] = await Promise.all([
             sessionPreps().find(filter, { session, projection: { _id: 1 } }).toArray(),
             chapterPreps().find(filter, { session, projection: { _id: 1 } }).toArray(),
             plays().find({ campaignId, sessionId: { $in: added } }, { session, projection: { sessionId: 1 } }).toArray(),
+            // "Preparar tudo para jogar" grava a rodada antes de o roteiro existir (DND-138).
+            readyRuns().find(filter, { session, projection: { _id: 1 } }).toArray(),
         ])
         // A importação não cria caminhos nem exigências: se algo aponta para o item, foi ligado depois, e removê-lo apagaria a ligação.
         const used = new Set([
-            ...[...nights, ...books].map((row) => row._id),
+            ...[...nights, ...books, ...preparing].map((row) => row._id),
             ...played.map((row) => row.sessionId),
             ...content.paths.flatMap((path) => [path.from, path.to]),
             ...content.nodes.flatMap((row) => [...row.requires.flatMap((group) => group.nodeIds), ...(row.milestone?.choices ?? []).map((choice) => choice.targetId)]),

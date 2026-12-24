@@ -54,7 +54,13 @@ export function keepRows<T extends PrepContent>(before: PrepContent, after: T): 
     }
     if (before.kind === "clue" && after.kind === "clue") return { ...after, ways: keepClauses(before.ways, after.ways) }
     if (before.kind === "encounter" && after.kind === "encounter") return { ...after, participants: named(before.participants, after.participants), checks: keepClauses(before.checks, after.checks) }
-    if (before.kind === "reward" && after.kind === "reward") return { ...after, items: named(before.items, after.items) }
+    if (before.kind === "reward" && after.kind === "reward") {
+        const items = named(before.items, after.items)
+        // A IA não conhece os documentos do diário: a linha mantida continua com o seu. Com homônimos no trecho, não dá para saber qual é.
+        const only = (rows: readonly { name: string }[], name: string) => rows.filter((row) => nameKey(row.name) === nameKey(name)).length === 1
+        const refOfRow = (row: (typeof items)[number]) => (only(before.items, row.name) && only(items, row.name) ? before.items.find((old) => old.id === row.id && old.type === "document")?.ref : null) ?? null
+        return { ...after, items: items.map((row) => (row.type === "document" && !row.ref ? { ...row, ref: refOfRow(row) } : row)) }
+    }
     return after
 }
 

@@ -1,21 +1,18 @@
-import { createHash } from "node:crypto"
 import { z } from "zod"
-import { recordAudit } from "@/lib/db"
 import { withRoute } from "@/lib/api/route"
 import { ok } from "@/lib/api/responses"
 import { requirePermissionActor } from "@/features/auth/server/actor"
 import { can } from "@/features/perfix/catalog"
 import { Versions } from "../../models/battlemaps"
 import { Jobs } from "../../models/media"
-import { MapAssets, MapVersions } from "../../models/maps"
-import { discardAsset } from "../map-assets"
+import { MapAssets } from "../../models/maps"
 import { objectId } from "../../scenes/schema"
-import { actor, conflict, denied, mutate } from "../media/access"
-import { missing, requireCampaignOwner } from "../access"
-import { notifyScenes } from "../table-realtime"
-import { create, describe, edit, approve, save, applyToScene, refreshSceneBase, invalid } from "./service"
+import { actor, denied } from "../media/access"
+import { missing } from "../access"
+import { command } from "./command"
+import { invalid } from "./service"
 import { reference } from "./artwork"
-import { capacity, asset, reserve, configuration, recover } from "./jobs"
+import { capacity, asset, recover } from "./jobs"
 const headers = { "Cache-Control": "private, no-store", "X-Content-Type-Options": "nosniff" }
 const reply = (v: unknown) => ok(v, { headers })
 export const route = withRoute<{ id: string }>(async ({ params, req }) => {
@@ -97,99 +94,6 @@ export const route = withRoute<{ id: string }>(async ({ params, req }) => {
     if (!cmd || path.length > 2 || (id && cmd === "create") || (cmd === "edit" && req.method !== "PATCH")) throw missing()
     if (!operation || !req.headers.has("X-Access-Version") || !req.headers.has("If-Match") || !Number.isSafeInteger(revision))
         throw invalid()
-    const input: unknown = await req.json().catch(() => null),
-        signature = createHash("sha256")
-            .update(JSON.stringify([id, cmd, revision, accessVersion, input]))
-            .digest("hex")
-    const stage = z.enum(["plan", "image", "detect", "review"]).safeParse(cmd).data
-    const config = stage && !(await Versions.exists({ ...scope, operation })) ? await configuration(stage) : null
-    const { data, repeat, cleanup } = await mutate(a, async (session) => {
-        const campaign = await requireCampaignOwner(campaignId, owner, session)
-        if (accessVersion !== campaign.accessVersion) throw denied()
-        const old = await Versions.findOne({ ...scope, operation }).session(session)
-        if (old) {
-            if (old.signature !== signature) throw conflict()
-            return { data: old.data, repeat: true, cleanup: undefined }
-        }
-        const data = id
-            ? (
-                  await Versions.findOne({ ...scope, id })
-                      .sort({ revision: -1 })
-                      .session(session)
-              )?.data
-            : await create(a, input, session)
-        if (!data) throw missing()
-        if (data.job || data.revision !== revision) throw conflict()
-        delete data.error
-        delete data.failure
-        let cleanup: string | undefined
-        if (stage && config) await reserve(a, data, stage, operation, accessVersion, config, session)
-        else
-            switch (cmd) {
-                case "create":
-                    break
-                case "edit":
-                    edit(data, input)
-                    break
-                case "describe":
-                    describe(data, input)
-                    break
-                case "approve":
-                    approve(data)
-                    break
-                case "discard":
-                    if (data.lastSaved && JSON.stringify(data.accepted) === JSON.stringify(data.current)) data.accepted = data.lastSaved
-                    if (!data.accepted) throw invalid()
-                    if (
-                        !data.upload &&
-                        data.current.asset &&
-                        data.accepted.asset !== data.current.asset &&
-                        !(await MapVersions.exists({ campaignId, assetId: data.current.asset }).session(session))
-                    ) {
-                        const abandoned = await MapAssets.updateOne(
-                            { _id: data.current.asset, campaignId, state: "ready" },
-                            { state: "pending" },
-                            { session },
-                        )
-                        if (abandoned.modifiedCount) cleanup = data.current.asset
-                    }
-                    data.current = data.accepted
-                    delete data.saved
-                    if (data.lastSaved && JSON.stringify(data.lastSaved) === JSON.stringify(data.current)) data.saved = data.revision + 1
-                    break
-                case "save":
-                    await save(data, a, operation, session)
-                    break
-                case "refresh-base":
-                    await refreshSceneBase(data, input, session, campaignId)
-                    break
-                case "apply":
-                    await applyToScene(data, input, a, operation, signature, session)
-                    break
-                default:
-                    throw missing()
-            }
-        data.revision++
-        await new Versions({ ...scope, id: data.id, operation, signature, revision: data.revision, data }).save({ session })
-        return { data, repeat: false, cleanup }
-    })
-    if (cleanup) await discardAsset(cleanup)
-    if (data.job) await recover(a, data.job)
-    if (!repeat) {
-        await recordAudit({
-            userId: owner,
-            entidade: "Battlemap",
-            entidadeId: data.id,
-            acao: "ATUALIZAR",
-            depois: {
-                campaignId,
-                operation,
-                action: cmd,
-                revision: data.revision,
-                ...(cmd === "approve" && data.current.approval ? { approval: data.current.approval } : {}),
-            },
-        })
-        if (cmd === "apply") await notifyScenes(campaignId, owner)
-    }
-    return reply(data)
+    const input: unknown = await req.json().catch(() => null)
+    return reply(await command(a, { id, cmd, revision, accessVersion, operation, input }))
 })

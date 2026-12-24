@@ -123,7 +123,7 @@ anotação ou editada não sai.
 
 - Cada item confere, na própria transação, se a revisão e a importação ainda são as que o mestre viu. O que foi aprovado de novo enquanto isso fica.
 - Capítulo ou sessão sugeridos só saem do plano se estão como a aprovação os deixou e nada aponta para eles: caminho, exigência, escolha de marco,
-  preparação, partida ou o "Agora".
+  preparação, rodada de "Preparar tudo para jogar", partida ou o "Agora".
 
 ## Acesso e sigilo
 

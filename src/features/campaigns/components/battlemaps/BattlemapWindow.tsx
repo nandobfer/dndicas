@@ -56,6 +56,8 @@ interface Props {
     sceneId?: string
     /** Nome e descrição que já abrem preenchidos num pedido novo: um lugar do atlas (DND-155). */
     request?: Pick<Setup, "name" | "description">
+    /** Rascunho que já abre: o da conferência da sessão (DND-138). */
+    draft?: string
     /** O mapa foi salvo na biblioteca enquanto a janela estava aberta. */
     onSaved?: (map: { mapId: string; versionId: string; name: string }) => void
     close: () => void
@@ -67,8 +69,8 @@ function SceneBattlemap(props: Props & { sceneId: string }) {
     return <BattlemapWorkspace {...props} place={usePlaceDescription(props.campaign.id, props.sceneId)} />
 }
 
-function BattlemapWorkspace({ campaign, source, request, place, onSaved, close }: Props & { place?: PlaceDescriptionState }) {
-    const w = useCampaignBattlemaps(campaign),
+function BattlemapWorkspace({ campaign, source, request, draft: opened, place, onSaved, close }: Props & { place?: PlaceDescriptionState }) {
+    const w = useCampaignBattlemaps(campaign, opened),
         { ask, dialog } = useBattlemapConfirm(),
         [settings, update] = useState<Setup>({ ...BLANK_SETUP, ...request }),
         // Pedido do rascunho em edição: sobrevive à consulta de outras etapas até ser guardado ou desfeito.

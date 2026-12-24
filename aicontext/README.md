@@ -13,6 +13,8 @@
 - [Elenco da sessão](modules/campaign-cast.md): fichas, retratos e tokens de quem o roteiro cita, grupos com PV próprio, NPCs recorrentes, custo antes e retomada (DND-135).
 - [Preparação do lugar das cenas](modules/campaign-scene-prep.md): origem, recorte, segredos impressos, quem pode ver a imagem, prévia como jogador e vínculo ao roteiro (DND-136).
 - [Encontros prontos para jogar](modules/campaign-encounters.md): dificuldade com a conta à mostra, posições conferidas no mapa, reforços, início sem duplicar nada e desfecho sem luta (DND-137).
+- [Recompensas e documentos](modules/campaign-rewards.md): entrega com posse única refletida na ficha, transferir e desfazer, e documentos revelados por destinatário (DND-138).
+- [Conferência da sessão](modules/campaign-ready.md): o que está pronto, falta ou mudou, e "Preparar tudo para jogar" com custo, teto, retomada e abertura explícita da mesa (DND-138).
 - [Atlas da campanha](modules/campaign-atlas.md): mapas do mundo ao interior de uma construção ligados aos locais do diário, rotas percorridas e planejadas, e o que cada jogador recebe (DND-140).
 - [Montagem do atlas pela IA](modules/campaign-atlas-assembly.md): lugares, hierarquia, mapas dos materiais, pontos e itinerário a partir do que já foi aprovado, sem desfazer o que o mestre decidiu (DND-155).
 - [Escudo do Mestre](modules/campaign-shield.md): janela privada da mesa para conduzir a sessão preparada, partida, marcas, registro rápido, reconexão e vínculo com a gravação (DND-131).

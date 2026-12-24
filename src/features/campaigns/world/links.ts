@@ -37,6 +37,8 @@ export interface PreparationLocation {
     script: string | null
     /** O elenco da mesa está aberto no lugar do roteiro dessa sessão (DND-135). */
     cast: boolean
+    /** A conferência dessa sessão está aberta no lugar do roteiro (DND-138). */
+    ready: boolean
     /** Encontro do roteiro dessa sessão aberto para preparar (DND-137). */
     encounter: string | null
     /** Atlas: o lugar cujo mapa está aberto e o registro com o cartão aberto (DND-140). */
@@ -60,9 +62,9 @@ export type ChapterTab = (typeof CHAPTER_TABS)[number]
 export const TIMELINE_VIEWS = ["mapa", "linha", "lista"] as const
 export type TimelineViewMode = (typeof TIMELINE_VIEWS)[number]
 
-export const PREPARATION_START: PreparationLocation = { area: PREPARATION_DEFAULT_AREA, kind: null, status: null, audience: null, q: "", record: null, item: null, entity: null, view: null, compare: false, divergence: null, material: null, version: null, place: null, term: "", section: null, proposal: null, history: null, prep: null, tab: null, script: null, cast: false, encounter: null, atlas: null, spot: null, fromProposal: false, fromHistory: false }
+export const PREPARATION_START: PreparationLocation = { area: PREPARATION_DEFAULT_AREA, kind: null, status: null, audience: null, q: "", record: null, item: null, entity: null, view: null, compare: false, divergence: null, material: null, version: null, place: null, term: "", section: null, proposal: null, history: null, prep: null, tab: null, script: null, cast: false, ready: false, encounter: null, atlas: null, spot: null, fromProposal: false, fromHistory: false }
 
-/** Lê `?area=&tipo=&situacao=&quem=&busca=&registro=&item=&entidade=&visao=&comparar=&desvio=&material=&versao=&local=&termo=&aba=&proposta=&preparo=&roteiro=&elenco=&encontro=&lugar=&ponto=&volta=`; valores desconhecidos são ignorados. */
+/** Lê `?area=&tipo=&situacao=&quem=&busca=&registro=&item=&entidade=&visao=&comparar=&desvio=&material=&versao=&local=&termo=&aba=&proposta=&preparo=&roteiro=&elenco=&conferencia=&encontro=&lugar=&ponto=&volta=`; valores desconhecidos são ignorados. */
 export function parsePreparation(params: URLSearchParams): PreparationLocation {
     const area = params.get("area")
     const kind = params.get("tipo")
@@ -113,6 +115,7 @@ export function parsePreparation(params: URLSearchParams): PreparationLocation {
         tab: preparing && !past && (CHAPTER_TABS as readonly string[]).includes(section ?? "") ? (section as ChapterTab) : null,
         script: written,
         cast: written !== null && params.get("elenco") === "mesa",
+        ready: written !== null && params.get("conferencia") === "sim",
         encounter: written && encounter && /^[0-9a-f-]{36}$/.test(encounter) ? encounter : null,
         atlas: id("lugar"),
         spot: id("ponto"),
@@ -147,6 +150,7 @@ export function preparationQuery(location: PreparationLocation): string {
     if (location.proposal) params.set("proposta", location.proposal)
     if (location.script) params.set("roteiro", location.script)
     if (location.script && location.cast) params.set("elenco", "mesa")
+    if (location.script && location.ready) params.set("conferencia", "sim")
     if (location.script && location.encounter) params.set("encontro", location.encounter)
     if (location.atlas) params.set("lugar", location.atlas)
     if (location.spot) params.set("ponto", location.spot)

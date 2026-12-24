@@ -29,6 +29,7 @@ const EMPTY_TEXTS: Record<JournalEntryKind, string> = {
     clue: "Nenhuma pista revelada ainda.",
     secret: "Nenhum segredo revelado ainda.",
     encounter: "Nenhum encontro anotado ainda.",
+    document: "Nenhuma carta ou documento recebido ainda.",
 }
 
 export function StatusFilter({ kind, value, onChange }: { kind: JournalEntryKind; value: JournalStatusFilter; onChange: (value: JournalStatusFilter) => void }) {

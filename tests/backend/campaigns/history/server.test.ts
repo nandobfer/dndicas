@@ -10,6 +10,7 @@ import { JournalEntries, JournalNotes, JournalStates } from "@/features/campaign
 import { CampaignPlans, CampaignPlanVersions } from "@/features/campaigns/models/plan"
 import { plays } from "@/features/campaigns/models/plays"
 import { structureStages } from "@/features/campaigns/models/structure"
+import { readyRuns } from "@/features/campaigns/models/ready"
 import { loadDivergenceSource } from "@/features/campaigns/server/divergence/source"
 import { holdDivergenceWorker } from "@/features/campaigns/server/divergence/wake"
 import { recoverHistories } from "@/features/campaigns/server/history/recovery"
@@ -918,5 +919,19 @@ describe("próxima preparação", () => {
         expect(kept.nodes.map((node) => node.id)).toContain(night)
         expect(kept.nodes.find((node) => node.id === PONTE)).toMatchObject(extra)
         expect(kept.paths).toHaveLength(1)
+    })
+
+    it("sessão sugerida que está sendo preparada para jogar fica, mesmo sem roteiro ainda", async () => {
+        const { diary } = await library()
+        await approve([item(await run({ materials: [diary] }), "Ravena, depois da queda")])
+        await read(api("future", "POST", {}, { rev: (await load()).run!.revision }))
+        await work()
+        const { history } = await approve([item(await load(), "Os escombros")])
+        const night = (await CampaignPlans.findOne({ campaignId: world.id }).lean())!.nodes.find((node) => node.kind === "session")!.id
+        await readyRuns().insertOne({ _id: night, campaignId: world.id } as never)
+
+        const { result } = await withdraw({ item: seen(item(history, "Os escombros")) })
+        expect(result.kept.map((row) => row.reason)).toEqual(expect.arrayContaining([expect.stringContaining("“Os escombros” foi mudado ou usado depois")]))
+        expect((await CampaignPlans.findOne({ campaignId: world.id }).lean())!.nodes.map((node) => node.id)).toContain(night)
     })
 })

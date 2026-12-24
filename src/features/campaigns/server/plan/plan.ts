@@ -2,7 +2,7 @@ import type { ClientSession } from "mongoose"
 import { recordAudit } from "@/lib/db"
 import { DomainError } from "@/lib/api/route"
 import { CampaignPlans, type CampaignPlanDoc } from "../../models/plan"
-import { applyEdit, completePlan, EMPTY_PLAN, PlanError } from "../../plan/commands"
+import { applyEdit, completePlan, EMPTY_PLAN, linksPlace, PlanError } from "../../plan/commands"
 import { PLAN_LIMITS } from "../../plan/constants"
 import { planIssues } from "../../plan/reachability"
 import type { PlanCommand } from "../../plan/schema"
@@ -114,6 +114,7 @@ export async function editPlan(campaignId: string, userId: string, revision: num
             else if (commands.some((command) => command.type === "remove") || Date.now() - doc.editedAt.getTime() > PLAN_LIMITS.idleMs) lastVersion = await snapshot(viewer, lastVersion + 1, "auto", before, session)
         }
         await storePlan(viewer, doc, after, { operation, lastVersion, originalVersion, joined: joinsOf(commands) }, session)
+        if (linksPlace(commands)) await (await import("../scene-prep/ground")).markLinked(viewer.campaignId, before, after, session)
         return { viewer, done: true, savedRevision: revision + 1 }
     })
     const { viewer, done, savedRevision } = await saving.catch((error: { code?: number }) => {

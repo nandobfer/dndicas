@@ -2,6 +2,7 @@ import type { ClientSession } from "mongoose"
 import type { WikiRecord } from "../../analysis/matching"
 import { wikiDetailsOf } from "../../analysis/wiki"
 import { nameKey } from "../../journal/aliases"
+import { JOURNAL_MASTER_KINDS } from "../../journal/constants"
 import { JournalEntries, type JournalEntryDoc } from "../../models/journal"
 import { subjectRef } from "../journal/subjects"
 import { isPending } from "../journal/visibility"
@@ -11,9 +12,9 @@ type Entry = NonNullable<WikiRecord["entry"]>
 type Identified<E> = Omit<WikiRecord, "entry"> & { entry: E | null }
 type IdentityDoc = Pick<JournalEntryDoc, "_id" | "kind"> & { draft: Pick<JournalEntryDoc["draft"], "title" | "aliases" | "subject"> }
 
-// O encontro é preparado pelo mestre: a análise não o propõe nem o usa como destino.
+// Encontro e documento são preparados pelo mestre: a análise não os propõe nem os usa como destino.
 const entriesOf = (campaignId: string, fields: Record<string, 1>, session: ClientSession | null) =>
-    JournalEntries.find({ campaignId, deletedAt: null, kind: { $ne: "encounter" } }).select(fields).sort({ updatedAt: -1 }).limit(2000).session(session)
+    JournalEntries.find({ campaignId, deletedAt: null, kind: { $nin: [...JOURNAL_MASTER_KINDS] } }).select(fields).sort({ updatedAt: -1 }).limit(2000).session(session)
 
 /**
  * Registros da campanha com que a análise compara nomes (DND-103): entradas do diário e, sem entrada, personagens e NPCs.

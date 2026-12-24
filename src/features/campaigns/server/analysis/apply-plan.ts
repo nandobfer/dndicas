@@ -2,6 +2,7 @@ import type { ClientSession } from "mongoose"
 import { DomainError } from "@/lib/api/route"
 import { contribute, isIntact, revise, type Addition } from "../../analysis/contribution"
 import { MARK_OF_OUTCOME, type PlanReviewContent } from "../../analysis/plan-review"
+import { isMasterKind } from "../../journal/constants"
 import { CampaignPlans, type CampaignPlanDoc } from "../../models/plan"
 import { plays, type PlayDoc } from "../../models/plays"
 import type { ItemDoc } from "../../models/session-analysis"
@@ -69,7 +70,7 @@ export async function applyPlan(viewer: JournalViewer, session: ClientSession, i
     if (item.applied && !applied) done.push(...(await withdrawEntry(viewer, session, source, item, changed)))
     const known = applied ?? (choice === "new" ? undefined : { entryId: choice })
     const doc = known && /^[a-f0-9]{24}$/.test(known.entryId) ? await liveEntry(viewer.campaignId, known.entryId, session) : null
-    if (choice !== "new" && (!doc || doc.kind === "encounter")) throw refuse("A entrada escolhida não existe mais. Escolha outra.")
+    if (choice !== "new" && (!doc || isMasterKind(doc.kind))) throw refuse("A entrada escolhida não existe mais. Escolha outra.")
     let entryId: string
     if (doc) {
         const fields = fieldsOf(doc)
