@@ -41,7 +41,8 @@ planejado por conta própria.
     Numa sessão, conta também a nota que só disse a data.
   - `machine.sessionNotes`: notas que ligaram um acontecimento a uma **partida que já existia** (pela data, por exemplo), quando nada mais aponta para ela.
     Sem a nota some só essa ligação: a partida e o texto do acontecimento ficam à vista, e ele espera uma nova leitura (`hidden`), a menos que o próprio
-    mestre tenha escolhido a sessão.
+    mestre tenha escolhido a sessão. Vale também para a atualização de um item aprovado: ela só some se o texto novo ou a sessão que valeria depois da
+    escolha do mestre dependem da nota.
   - Se outra fonte ainda conta o item, sai o texto que o mestre escreveu em cima da nota e ficam as outras escolhas dele: sessão, quem participa, item do
     plano, tipo, data e ordem. Da data fica só a parte entendida (`bareWhen`), sem o texto que ele tenha escrito em volta.
 - Fonte que sumiu ou deixou de ser acessível fica de fora e é contada (`missing`); página não lida aparece em `gaps`.
@@ -71,7 +72,8 @@ A citação é conferida no texto da fonte. Uma data só vale se estiver escrita
 | Aprovado | Ganha `update` só se cita outro trecho. A mesma fonte com outras palavras não é novidade |
 | Rejeitado, ponto atual aprovado | Não muda |
 
-O item é o mesmo quando cita os mesmos trechos ou fala do mesmo registro.
+O item é o mesmo quando cita os mesmos trechos ou fala do mesmo registro. Toda mudança que a rodada faz num item avança a revisão dele, inclusive tirar um
+vínculo de quem ela só mantém: uma confirmação aberta antes recebe `REVISION_CONFLICT`.
 
 ## Data incerta (`play/when.ts`)
 

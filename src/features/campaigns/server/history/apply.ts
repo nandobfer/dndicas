@@ -5,6 +5,7 @@ import { nameKey } from "../../journal/aliases"
 import { isOpen, UNCERTAIN_PREFIX } from "../../history/constants"
 import { targetItem } from "../../history/identity"
 import type { HistoryApproveInput } from "../../history/schema"
+import { updateWithout } from "../../history/notes"
 import { effective, type HistoryApplied, type HistoryContent, type HistoryItem } from "../../history/types"
 import { conflictsOf, isBatchable, isUndecided, LOST, lostTo, mustBeUncertain, needsSession, sessionPlaces, withNeeded } from "../../history/view"
 import { JOURNAL_LIMITS, type JournalEntryKind } from "../../journal/constants"
@@ -102,10 +103,12 @@ async function applyOne(viewer: JournalViewer, session: ClientSession, id: strin
     const item = items.find((row) => row.id === id)
     if (!item) throw historyMissing()
     if (seen !== undefined && item.revision !== seen) throw historyConflict()
-    const update = item.status === "approved" ? item.update : null
-    if (!update && !isOpen(item.status)) throw refuse("Este item já foi decidido.")
+    const offered = item.status === "approved" ? item.update : null
+    if (!offered && !isOpen(item.status)) throw refuse("Este item já foi decidido.")
     // Quem deixou de compartilhar uma nota depois da proposta é respeitado também aqui.
-    requireNotes(item, items, await goneNotes(viewer, items, session))
+    const gone = await goneNotes(viewer, items, session)
+    requireNotes(item, items, gone)
+    const update = offered && updateWithout(item, gone)
     if (lostTo(item, items)) throw refuse(LOST, "CONTRADICTION")
     if (update && item.kind === "contradiction") {
         // As fontes mudaram: a pergunta volta para o mestre.

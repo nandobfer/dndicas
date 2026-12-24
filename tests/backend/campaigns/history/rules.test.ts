@@ -292,6 +292,33 @@ describe("contradição e notas", () => {
         expect(linked([fact("E1", { play: "p" }), note], ["E1"], "E2")).toEqual([])
     })
 
+    it("a atualização só é escondida pela nota se o conteúdo ou a sessão que vai valer dependem dela", () => {
+        const update = (over: Partial<HistoryItem["machine"]>) => ({ machine: content({ title: "novo", session: "b", ...over }), sources: [cite("nova")] })
+        const applied = { at: 1, batch: "b", uncertain: false }
+        const gone = new Set(["n"])
+        const seen = (over: Partial<HistoryItem>) => {
+            const told = item("a", { status: "approved", applied, ...over })
+            return [veilNotes(told, [told], gone).update, forgetNotes([told], gone).items[0]!.update]
+        }
+        for (const session of ["a", null]) for (const left of seen({ edit: { session }, update: update({ sessionNotes: ["n"] }) })) expect(left).toMatchObject({ machine: { title: "novo", session: null, sessionNotes: [] } })
+        expect(seen({ edit: { title: "Do mestre" }, update: update({ sessionNotes: ["n"] }) })).toEqual([null, null])
+        expect(seen({ edit: { session: "a" }, update: update({ notes: ["n"] }) })).toEqual([null, null])
+    })
+
+    it("a sessão que já entrou não esconde a atualização por causa da nota que a sugeriu", () => {
+        const told = item("e", { status: "approved", applied: { at: 1, batch: "b", uncertain: false }, machine: content({ title: "e", session: "s", sessionNotes: ["n"] }) })
+        const stored = [item("s", { kind: "session" }), told]
+        const { items } = mergeHistory(stored, [draft("s", { kind: "session" }), draft("e", { sources: [cite("e"), cite("nova")], alerts: ["session"] })], ids())
+        const grown = items.find((row) => row.id === "e")!
+        expect(veilNotes(grown, items, new Set(["n"])).update).toMatchObject({ machine: { session: "s" } })
+    })
+
+    it("tirar um vínculo de quem a rodada só mantém avança a revisão", () => {
+        const kept = item("e", { machine: content({ title: "e", session: "s" }), edit: { title: "Do mestre" }, alerts: ["gone"], revision: 4 })
+        expect(mergeHistory([item("s", { kind: "session" }), kept], [], ids()).items).toMatchObject([{ id: "e", machine: { session: null }, revision: 5 }])
+        expect(mergeHistory([kept, item("s", { kind: "session", status: "later" })], [], ids()).items[0]).toMatchObject({ machine: { session: "s" }, revision: 4 })
+    })
+
     it("sem a nota que o ligou à partida, o acontecimento fica com o que o mestre escreveu e sem sessão", () => {
         const told = item("a", { machine: content({ title: "a", session: "s", sessionNotes: ["n"] }), edit: { text: "Do mestre" } })
         const { items, lost } = forgetNotes([told], new Set(["n"]))

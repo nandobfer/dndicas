@@ -19,8 +19,16 @@ const cites = (part: Part, gone: Notes) => notesOf(part).some((id) => gone.has(i
 export const notesIn = (items: readonly HistoryItem[]) => [...new Set(items.flatMap((item) => [item, ...(item.update ? [item.update] : [])]).flatMap((part) => [...notesOf(part), ...(part.machine.sessionNotes ?? [])]))]
 /** O acontecimento não veio da nota, mas a ligação dele com a partida, sim. */
 const placedBy = ({ machine }: Part, gone: Notes) => machine.session !== null && (machine.sessionNotes ?? []).some((id) => gone.has(id))
-const unplaced = (item: HistoryItem): HistoryItem => ({ ...item, certainty: item.certainty === "confirmed" ? "inferred" : item.certainty, machine: { ...item.machine, session: null, sessionNotes: [], reason: item.machine.reason || "As fontes não dizem em que sessão foi." } })
-const updateGone = ({ update }: HistoryItem, gone: Notes) => update !== null && (cites(update, gone) || placedBy(update, gone))
+const placeless = (machine: HistoryContent): HistoryContent => ({ ...machine, session: null, sessionNotes: [], reason: machine.reason || "As fontes não dizem em que sessão foi." })
+const unplaced = (item: HistoryItem): HistoryItem => ({ ...item, certainty: item.certainty === "confirmed" ? "inferred" : item.certainty, machine: placeless(item.machine) })
+/** A sessão que o mestre escolheu continua valendo na atualização: a ligação sugerida pela nota não chega a ser usada. */
+const updateGone = ({ update, edit }: HistoryItem, gone: Notes) => update !== null && (cites(update, gone) || (placedBy(update, gone) && edit?.session === undefined))
+/** A atualização sem o que só uma nota indisponível dizia: nada, se o conteúdo ou a sessão que valeria dependem dela; sem a sessão sugerida, se o mestre já escolheu outra. */
+export function updateWithout(item: HistoryItem, gone: Notes): HistoryItem["update"] {
+    const { update } = item
+    if (!update || updateGone(item, gone)) return null
+    return placedBy(update, gone) ? { ...update, machine: placeless(update.machine) } : update
+}
 
 const fromNotes = ({ notes, sources }: HistorySide, gone: Notes) => (notes ?? []).some((id) => gone.has(id)) || sources.some((source) => isGone(source, gone))
 /** O item não cita a nota, mas o texto dele termina com a versão que veio dela. */
@@ -36,7 +44,7 @@ export const lostNote = (item: HistoryItem, items: readonly HistoryItem[], gone:
 export function veilNotes(item: HistoryItem, items: readonly HistoryItem[], gone: Notes): HistoryItem {
     if (!gone.size) return item
     const keep = (sources: readonly HistorySource[]) => sources.filter((source) => !isGone(source, gone))
-    const next: HistoryItem = { ...item, sources: keep(item.sources), ...(updateGone(item, gone) ? { update: null } : {}), alerts: lostNote(item, items, gone) && !item.applied ? [...item.alerts, "hidden"] : item.alerts }
+    const next: HistoryItem = { ...item, sources: keep(item.sources), update: updateWithout(item, gone), alerts: lostNote(item, items, gone) && !item.applied ? [...item.alerts, "hidden"] : item.alerts }
     if (item.applied) return next
     if (!cites(item, gone)) {
         const placed = placedBy(item, gone) ? unplaced(next) : next
@@ -64,11 +72,14 @@ export function forgetNotes(items: readonly HistoryItem[], gone: Notes): { items
     return {
         lost,
         items: items.map((item): HistoryItem => {
-            const now = updateGone(item, gone) ? { ...item, update: null, revision: item.revision + 1 } : item
+            const update = updateWithout(item, gone)
+            const now = update === item.update ? item : { ...item, update, revision: item.revision + 1 }
             if (item.applied || item.status === "rejected") return now
             if (!cites(item, gone)) {
                 const placed = placedBy(item, gone) ? unplaced(now) : now
-                return borrows(item, items, gone) ? withoutVersion(placed) : placed
+                const next = borrows(item, items, gone) ? withoutVersion(placed) : placed
+                // Quem confirmar pelo que via antes precisa receber o conflito, mesmo que a rodada não mexa em mais nada do item.
+                return next === now ? now : { ...next, revision: item.revision + 1 }
             }
             lost.add(item.id)
             return { ...now, edit: decisionsOf(item.edit), ...(item.kind === "contradiction" ? { status: "pending" as const, choice: null, update: null } : {}) }

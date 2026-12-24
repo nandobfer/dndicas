@@ -116,7 +116,9 @@ export function mergeHistory(stored: readonly HistoryItem[], drafts: readonly Hi
             const { session, involved } = item.machine
             const pointed = targetItem(item.target)
             const clean = { ...item.machine, session: session && alive(session) ? session : null, involved: involved.filter(alive) }
-            return { ...item, ...cleanEdit(item, alive), machine: session === clean.session && involved.length === clean.involved.length ? item.machine : clean, ...(pointed && !alive(pointed) ? { target: null, chosen: false } : {}) }
+            const change: Partial<HistoryItem> = { ...cleanEdit(item, alive), ...(session === clean.session && involved.length === clean.involved.length ? {} : { machine: clean }), ...(pointed && !alive(pointed) ? { target: null, chosen: false } : {}) }
+            // Mudou o que a aprovação gravaria: a revisão que o mestre viu não vale mais.
+            return Object.keys(change).length ? { ...item, ...change, revision: item.revision + 1 } : item
         }),
     }
 }

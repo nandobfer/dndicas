@@ -89,6 +89,22 @@ const approve = async (items: readonly HistoryItemDto[] | null, over: Record<str
 }
 const withdraw = (body: unknown, status = 200) => read(api("withdraw", "POST", body), status) as Promise<{ result: HistoryWithdrawDto; history: HistoryDto }>
 const addNote = (over: Record<string, unknown> = {}) => JournalNotes.create({ campaignId: world.id, memberId: world.a, userId: U.A, title: "Anotação da Ana", body: RECAP, entryId: null, sharedWithMaster: true, search: "", revision: 1, operation: randomUUID(), ...over })
+/** Uma nota que só diz o dia da queda da ponte. */
+const dateFromNote = () => {
+    const [facts, outline] = [ai.answers.read!, ai.answers.outline!]
+    ai.answers.read = (prompt) => (prompt.includes("Foi em 20/04/2024") ? { facts: [{ kind: "state", name: "", text: "O dia da queda.", quote: "frase que não está na nota", when: "20/04/2024", passage: "S1" }] } : facts(prompt))
+    ai.answers.outline = (prompt) => {
+        const answer = outline(prompt) as { sessions: { title: string; date: string | null }[] }
+        const day = /(E\d+)[^\n]*O dia da queda/.exec(prompt)?.[1]
+        if (day) answer.sessions.find((row) => row.title === "A queda da ponte")!.date = day
+        return answer
+    }
+}
+const addPlay = async (title: string, startedAt: number) => {
+    const id = randomUUID()
+    await plays().insertOne({ _id: id, campaignId: world.id, sessionId: null, origin: "manual", title, chapter: "", status: "closed", versions: [], current: null, scenes: {}, clues: {}, recordings: [], operations: [], revision: 1, startedAt, endedAt: startedAt + 3 * 3600_000, createdBy: U.gm } as never)
+    return id
+}
 /** As decisões que o cenário pede: a contradição e quem é "O Duque". */
 const decide = async () => {
     let dto = await load()
@@ -224,16 +240,8 @@ describe("acesso", () => {
     })
 
     it("a partida reconhecida só pela data da nota fica, mas o acontecimento não entra ligado a ela", async () => {
-        const [facts, outline] = [ai.answers.read!, ai.answers.outline!]
-        ai.answers.read = (prompt) => (prompt.includes("Foi em 20/04/2024") ? { facts: [{ kind: "state", name: "", text: "O dia da queda.", quote: "frase que não está na nota", when: "20/04/2024", passage: "S1" }] } : facts(prompt))
-        ai.answers.outline = (prompt) => {
-            const answer = outline(prompt) as { sessions: { title: string; date: string | null }[] }
-            const day = /(E\d+)[^\n]*O dia da queda/.exec(prompt)?.[1]
-            if (day) answer.sessions.find((row) => row.title === "A queda da ponte")!.date = day
-            return answer
-        }
-        const played = randomUUID()
-        await plays().insertOne({ _id: played, campaignId: world.id, sessionId: null, origin: "manual", title: "Noite na ponte", chapter: "", status: "closed", versions: [], current: null, scenes: {}, clues: {}, recordings: [], operations: [], revision: 1, startedAt: Date.UTC(2024, 3, 20, 23), endedAt: Date.UTC(2024, 3, 21, 2), createdBy: U.gm } as never)
+        dateFromNote()
+        const played = await addPlay("Noite na ponte", Date.UTC(2024, 3, 20, 23))
         const { diary } = await library()
         const note = await addNote({ body: "Foi em 20/04/2024." })
         const before = await run({ materials: [diary], notes: [String(note._id)] })
@@ -257,6 +265,63 @@ describe("acesso", () => {
         const told = item(again, "A ponte cai")
         expect(told).toMatchObject({ id: bridge.id, alerts: [] })
         expect(effective(told).session).not.toBe(night.id)
+    })
+
+    it("atualização com texto de outra fonte entra na sessão que o mestre escolheu, mesmo sem a nota que sugeria outra", async () => {
+        const mine = await addPlay("Noite do mestre", Date.UTC(2024, 4, 5, 23))
+        const other = await addPlay("Noite da nota", Date.UTC(2024, 3, 20, 23))
+        const { diary, recap } = await library()
+        let dto = await run({ materials: [diary] })
+        const bridge = item(dto, "A ponte cai")
+        const [chosen, suggested] = [item(dto, "Noite do mestre").id, item(dto, "Noite da nota").id]
+        dto = await command({ type: "edit", item: seen(bridge), changes: { session: chosen } })
+        expect((await approve([item(dto, "A ponte cai")])).result.applied).toEqual([bridge.id])
+
+        dateFromNote()
+        const [outline, events] = [ai.answers.outline!, ai.answers.events!]
+        ai.answers.outline = (prompt) => ({ ...(outline(prompt) as object), contradictions: [] })
+        ai.answers.events = (prompt) => {
+            const rows = (events(prompt) as { events: { title: string; text: string; facts: string[] }[] }).events
+            const [told, more] = ["A ponte cai", "O Duque sobrevive"].map((title) => rows.find((row) => row.title === title)!)
+            told!.facts.push(...more!.facts)
+            told!.text = "A ponte caiu com o Duque em cima."
+            return { events: rows.filter((row) => row !== more) }
+        }
+        const note = await addNote({ body: "Foi em 20/04/2024." })
+        dto = await run({ materials: [diary, recap], notes: [String(note._id)] })
+        expect(item(dto, "A ponte cai").update).toMatchObject({ machine: { text: "A ponte caiu com o Duque em cima.", session: suggested } })
+        await JournalNotes.updateOne({ _id: note._id }, { $set: { sharedWithMaster: false } })
+
+        dto = await load()
+        expect(item(dto, "A ponte cai").update).toMatchObject({ machine: { text: "A ponte caiu com o Duque em cima.", session: null } })
+        expect((await approve([item(dto, "A ponte cai")])).result).toMatchObject({ applied: [bridge.id], left: [] })
+        const saved = await entry("A ponte cai")
+        expect(saved.draft.body).toContain("com o Duque em cima")
+        expect(saved.draft.sources).toMatchObject([{ kind: "play", playId: mine }])
+        expect(JSON.stringify(saved)).not.toContain(other)
+        expect(await historyItems().findOne({ _id: bridge.id })).toMatchObject({ edit: { session: chosen }, machine: { session: null }, update: null })
+    })
+
+    it("confirmação aberta antes de a rodada tirar a partida do acontecimento recebe conflito", async () => {
+        dateFromNote()
+        await addPlay("Noite na ponte", Date.UTC(2024, 3, 20, 23))
+        const { diary } = await library()
+        const note = await addNote({ body: "Foi em 20/04/2024." })
+        const sources = { materials: [diary], notes: [String(note._id)] }
+        let dto = await run(sources)
+        const bridge = item(dto, "A ponte cai")
+        await command({ type: "edit", item: seen(bridge), changes: { title: "A queda" } })
+        const events = ai.answers.events!
+        ai.answers.events = (prompt) => ({ events: (events(prompt) as { events: { title: string }[] }).events.filter((row) => row.title !== "A ponte cai") })
+        await structureStages().deleteMany({})
+        const open = await run(sources)
+        expect(item(open, "A queda")).toMatchObject({ id: bridge.id, alerts: ["gone"], machine: { session: item(open, "Noite na ponte").id } })
+
+        await JournalNotes.updateOne({ _id: note._id }, { $set: { sharedWithMaster: false } })
+        dto = await run(sources)
+        expect(item(dto, "A queda")).toMatchObject({ id: bridge.id, alerts: ["gone"], machine: { session: null } })
+        expect((await approve([item(open, "A queda")], {}, {}, open)).result).toMatchObject({ applied: [], left: [{ id: bridge.id, code: "REVISION_CONFLICT" }] })
+        expect(await entries()).toHaveLength(0)
     })
 
     it("a data que o mestre corrigiu fica, sem o trecho da nota que ele colou junto", async () => {
