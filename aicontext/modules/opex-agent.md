@@ -62,7 +62,7 @@ revalidado no banco (`loadActor`). Cada ferramenta declara `minRole` (ou herda d
 - Anexo guarda a campanha aberta ao anexar; se o servidor não consegue conferi-la, a reserva é recusada (`OPEX_FILE_CAMPAIGN_DENIED`). Em outra, ele não é listado, lido nem enviado (`OPEX_FILE_OTHER_CAMPAIGN`). Anexo antigo segue a
   origem da mensagem dele; sem origem conhecida, só passa numa conversa que nunca esteve em campanha.
 - Pedido de `requestOpexCompose` e texto devolvido por um envio recusado levam a campanha de origem. O campo guarda um texto por campanha
-  (`compose.ts`): com outra aberta, o texto espera e o campo segue livre, com um aviso. "Tentar de novo" também só aparece na campanha da pergunta.
+  e um para fora delas (`compose.ts`), inclusive o digitado: em outro lugar, o texto espera e o campo segue livre, com um aviso. "Tentar de novo" também só aparece na campanha da pergunta.
 - A auditoria da confirmação de uma ação de campanha não leva o resumo, que poderia trazer títulos privados.
 
 ## Ferramentas (`server/tools/*`)

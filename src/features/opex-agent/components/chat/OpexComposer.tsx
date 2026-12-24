@@ -3,7 +3,7 @@
 import { forwardRef, useEffect, useImperativeHandle, useLayoutEffect, useRef, useState, type ClipboardEvent, type KeyboardEvent } from "react"
 import { AnimatePresence, motion } from "framer-motion"
 import { ArrowUp, Loader2, Paperclip, Square } from "lucide-react"
-import { draftIn, draftWaitsElsewhere, editDraft, EMPTY_OPEX_DRAFT, restoreDraft, type OpexDraftText, type OpexTextOrigin } from "../../compose"
+import { draftIn, draftWaitsElsewhere, editDraft, restoreDraft, type OpexDraftText, type OpexTextOrigin } from "../../compose"
 import type { OpexFocusItem } from "../../focus"
 import type { OpexUploadItem } from "../../hooks/useOpexUploads"
 import { OpexAttachmentChips } from "./OpexAttachmentChips"
@@ -17,7 +17,7 @@ import { OPEX_MESSAGE_MAX } from "../../constants"
 
 export interface OpexComposerHandle {
     focus: () => void
-    /** Devolve um texto ao campo sem apagar o que a pessoa já tinha escrito. Com origem, ele espera e só sai com aquela campanha aberta. */
+    /** Devolve um texto ao campo sem apagar o que a pessoa já tinha escrito. Ele espera e só sai na campanha de origem (ou fora de campanha, sem origem). */
     restore: (text: string, origin: OpexTextOrigin | null) => void
     getDraft: () => OpexDraftText
 }
@@ -48,7 +48,7 @@ const MAX_HEIGHT = 180
 /** Campo do chat: Enter envia, Shift+Enter quebra linha; cresce até ~7 linhas. */
 export const OpexComposer = forwardRef<OpexComposerHandle, OpexComposerProps>(function OpexComposer({ onSend, attachments, onStop, running, sending, stopping, disabledReason, initialDraft }, ref) {
     const { campaignId } = useOpexScope()
-    const [draft, setDraft] = useState<OpexDraftText>(initialDraft ?? EMPTY_OPEX_DRAFT)
+    const [draft, setDraft] = useState<OpexDraftText>(initialDraft ?? {})
     const { text, focus } = draftIn(draft, campaignId)
     const draftRef = useRef(draft)
     useEffect(() => {
@@ -62,10 +62,10 @@ export const OpexComposer = forwardRef<OpexComposerHandle, OpexComposerProps>(fu
         ref,
         () => ({
             focus: () => textareaRef.current?.focus(),
-            restore: (value, origin) => setDraft((now) => restoreDraft(now, campaignId, value, origin)),
+            restore: (value, origin) => setDraft((now) => restoreDraft(now, value, origin)),
             getDraft: () => draftRef.current,
         }),
-        [campaignId],
+        [],
     )
 
     useEffect(() => {
@@ -112,7 +112,7 @@ export const OpexComposer = forwardRef<OpexComposerHandle, OpexComposerProps>(fu
             <OpexFocusChips />
             {draftWaitsElsewhere(draft, campaignId) && (
                 <p role="status" className="mb-2 rounded-lg border border-warning/40 bg-warning/10 px-2.5 py-1.5 text-xs text-warning">
-                    Há um texto esperando em outra campanha. Volte a ela para enviar ou apagar.
+                    {campaignId ? "Há um texto esperando fora desta campanha." : "Há um texto esperando em uma campanha."} Volte para onde o escreveu para enviar ou apagar.
                 </p>
             )}
             <OpexAttachmentChips items={attachments.items} onRetry={attachments.onRetry} onRemove={attachments.onRemove} />

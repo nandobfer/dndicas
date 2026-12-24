@@ -101,7 +101,7 @@ describe("pedido vindo da tela numa conversa aberta", () => {
             m.loading = false
             m.campaignId = elsewhere
             rerender(<OpexChat sessionId="s1" request={request} />)
-            expect(await screen.findByText(/texto esperando em outra campanha/)).toBeTruthy()
+            expect(await screen.findByText(/texto esperando/)).toBeTruthy()
             expect(field().value).toBe("")
             fireEvent.keyDown(field(), { key: "Enter" })
             expect(m.http.post).not.toHaveBeenCalled()
@@ -145,7 +145,7 @@ describe("pedido vindo da tela numa conversa aberta", () => {
         m.campaignId = OTHER
         rerender(<OpexChat sessionId="s1" request={second} />)
         await waitFor(() => expect(field().value).toBe(second.text))
-        expect(screen.getByText(/texto esperando em outra campanha/)).toBeTruthy()
+        expect(screen.getByText(/texto esperando/)).toBeTruthy()
 
         m.live = null
         rerender(<OpexChat sessionId="s1" request={null} />)
@@ -165,6 +165,53 @@ describe("pedido vindo da tela numa conversa aberta", () => {
         expect(ids(m.http.post.mock.calls[1]![1].focus)).toEqual([{ kind: "scene", id: scene.id }])
     })
 
+    it.each([["envia", () => fireEvent.keyDown(field(), { key: "Enter" })], ["apaga", () => type("")]])("o que foi digitado em outra campanha não reaparece quando a pessoa %s o pedido desta", async (_how, clear) => {
+        m.live = { id: "a", parts: [], status: "running" }
+        const { rerender } = renderWithQueryClient(<OpexChat sessionId="s1" request={request} />)
+        await waitFor(() => expect(field().value).toBe(request.text))
+        const goTo = (campaignId: string | null) => {
+            m.campaignId = campaignId
+            rerender(<OpexChat sessionId="s1" request={null} />)
+        }
+        goTo(OTHER)
+        type("O barão é o vampiro.")
+        goTo(null)
+        expect(field().value).toBe("")
+        type("Como funciona descanso?")
+
+        m.live = null
+        goTo(C)
+        expect(field().value).toBe(request.text)
+        clear()
+        await waitFor(() => expect(field().value).toBe(""))
+        expect(screen.getByText(/texto esperando fora desta campanha/)).toBeTruthy()
+
+        goTo(OTHER)
+        expect(field().value).toBe("O barão é o vampiro.")
+        goTo(null)
+        expect(field().value).toBe("Como funciona descanso?")
+        for (const [, body] of m.http.post.mock.calls) expect(body).toMatchObject({ text: request.text, campaignId: C })
+    })
+
+    it("recusado depois de a pessoa mudar de lugar, o texto volta para onde foi escrito", async () => {
+        let fail: (error: Error) => void = () => undefined
+        m.http.post.mockImplementation(() => new Promise((_, reject) => (fail = reject)))
+        m.campaignId = null
+        const { rerender } = renderWithQueryClient(<OpexChat sessionId="s1" />)
+        await screen.findByRole("textbox")
+        type("Como funciona descanso?")
+        fireEvent.keyDown(field(), { key: "Enter" })
+        await waitFor(() => expect(m.http.post).toHaveBeenCalled())
+        m.campaignId = C
+        rerender(<OpexChat sessionId="s1" />)
+        await act(async () => fail(new Error("sem rede")))
+        expect(await screen.findByText(/texto esperando fora desta campanha/)).toBeTruthy()
+        expect(field().value).toBe("")
+        m.campaignId = null
+        rerender(<OpexChat sessionId="s1" />)
+        expect(field().value).toBe("Como funciona descanso?")
+    })
+
     it("a origem do texto vai junto quando a conversa nova vira uma aba", async () => {
         const created = vi.fn()
         m.http.post.mockRejectedValueOnce(new Error("sem rede"))
@@ -176,7 +223,7 @@ describe("pedido vindo da tela numa conversa aberta", () => {
         view.unmount()
         m.campaignId = OTHER
         renderWithQueryClient(<OpexChat sessionId="s1" initialDraft={draft} />)
-        expect(await screen.findByText(/texto esperando em outra campanha/)).toBeTruthy()
+        expect(await screen.findByText(/texto esperando/)).toBeTruthy()
         expect(field().value).toBe("")
     })
 

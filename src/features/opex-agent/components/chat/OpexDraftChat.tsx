@@ -30,7 +30,7 @@ export function OpexDraftChat({ onCreated, request, onRequestTaken }: { onCreate
     /** O que está no campo, se houver algo. */
     const written = () => {
         const draft = composerRef.current?.getDraft()
-        return draft && (draft.free || Object.keys(draft.bound).length) ? draft : undefined
+        return draft && Object.values(draft).some((entry) => entry.text) ? draft : undefined
     }
     const start = (text: string, focus: readonly OpexFocusItem[] = []) =>
         create.mutate(

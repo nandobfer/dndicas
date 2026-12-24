@@ -28,7 +28,7 @@ já tinha um NPC chamado Bram Coruja.
 - Incorporar duas vezes ao mesmo tempo, falha no meio da gravação, homônimos em empate e roteiro com outra mudança pendente.
 - Correções da revisão: pedido, anexo e título de A com B aberta; diário alterado entre a confirmação e o clique; texto que se perderia só no
   mundo; edição salva com o chat fechado; título antigo sem origem; anexo com o acesso perdido; dois pedidos esperando em
-  campanhas diferentes. Foram feitas depois da conferência no navegador e **não foram repetidas nele**.
+  campanhas diferentes; texto digitado em uma campanha com outra aberta. Foram feitas depois da conferência no navegador e **não foram repetidas nele**.
 - Dificuldade calculada: no laboratório os personagens não tinham ficha, e o cartão disse que não dava para calcular.
 
 ## Não conferido
