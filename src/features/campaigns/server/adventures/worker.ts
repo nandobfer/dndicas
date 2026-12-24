@@ -122,7 +122,9 @@ async function clean(copy: CopyDoc) {
                         if (batch.length >= L.batch) await flush()
                     }
                     await flush()
-                    await dropReading(targetId, versions)
+                    await dropReading(targetId, versions, async (session) => {
+                        if (!(await copies().updateOne(mine, { $set: { until: Date.now() + L.leaseMs } }, { session })).matchedCount) throw new LostLease()
+                    })
                     if (request.target.kind !== "existing") {
                         await CampaignPlans.deleteOne({ campaignId: targetId })
                         await copyOrigins().deleteMany({ campaignId: targetId, copyId })

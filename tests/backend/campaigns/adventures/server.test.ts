@@ -23,7 +23,11 @@ import { archiveCampaign } from "@/features/campaigns/server/campaigns"
 import { recoverCopies } from "@/features/campaigns/server/adventures/recovery"
 import { holdCopyWorker } from "@/features/campaigns/server/adventures/wake"
 import { sweepCopies } from "@/features/campaigns/server/adventures/worker"
+import { filesStage, heavyStage } from "@/features/campaigns/server/adventures/files"
+import { finishStage } from "@/features/campaigns/server/adventures/finish"
+import { readStage } from "@/features/campaigns/server/adventures/prepare"
 import { getCampaignDetail, listMyCampaigns } from "@/features/campaigns/server/dto"
+import { LostLease } from "@/features/campaigns/server/structure/job"
 import { sceneTokens } from "@/features/campaigns/server/token-scenes"
 import { add, all, any, P, plan } from "../plan/build"
 import { addEntry, op, read, setupWorld, world } from "../world/fixture"
@@ -548,6 +552,72 @@ describe("interrupção e retomada", () => {
             expect(await versions().countDocuments({ campaignId: world.other })).toBe(0)
             expect((await parts().find({ campaignId: world.other }).toArray()).map((row) => row.version)).toEqual(["de outro material"])
             expect(await marks().countDocuments({ campaignId: world.other })).toBe(0)
+        })
+    })
+
+    describe("quem perdeu a posse volta entre apagar as páginas e as marcas, depois de outro concluir", () => {
+        /** Suspende a primeira exclusão de marcas. O servidor desfaz sozinho a transação que ficou parada. */
+        const suspend = () => {
+            const rows = mongoose.connection.collection("campaign_material_marks")
+            const real = rows.deleteMany.bind(rows)
+            let wake = () => {}
+            const gate = new Promise<void>((done) => (wake = done))
+            const stopped = new Promise<void>((reached) => {
+                vi.spyOn(rows, "deleteMany").mockImplementationOnce(async (filter, options) => {
+                    if (options?.session) await mongoose.connection.db!.admin().command({ killSessions: [options.session.id] })
+                    reached()
+                    await gate
+                    return real(filter, options)
+                })
+            })
+            return { stopped, wake: () => wake() }
+        }
+        const book = () => ask(request(into(world.other), { selection: only({ materials: [s.material] }) }))
+        const take = async (id: string, claim: string) => (await copies().findOneAndUpdate({ _id: id }, { $set: { claim, until: Date.now() + 60_000 } }, { returnDocument: "after" }))!
+        const whole = async () => {
+            for (const rows of [parts(), marks()]) {
+                const there = await rows.countDocuments({ campaignId: world.other })
+                expect(there).toBeGreaterThan(0)
+                expect(there).toBe(await rows.countDocuments({ campaignId: world.id }))
+            }
+            expect(await versions().countDocuments({ campaignId: world.other })).toBe(1)
+        }
+
+        it("ao separar de novo", async () => {
+            const { id } = await book()
+            CRASHES.finish(id)
+            await settle()
+            await copies().updateOne({ _id: id }, { $set: { stage: "read" } })
+            const { stopped, wake } = suspend()
+            const late = expect(readStage({ copy: await take(id, "antiga"), signal: new AbortController().signal })).rejects.toBeInstanceOf(LostLease)
+            await stopped
+            await copies().updateOne({ _id: id }, { $set: { until: 0 } })
+            await settle()
+            expect(await status(id)).toMatchObject({ state: "ready" })
+            await whole()
+            wake()
+            await late
+            await whole()
+        })
+
+        it("ao limpar uma cópia que falhou e que o mestre retomou", async () => {
+            const { id } = await book()
+            CRASHES.finish(id)
+            await settle()
+            await copies().updateOne({ _id: id }, { $set: { state: "failed", failure: "changed", dirty: true, until: 0 } })
+            const { stopped, wake } = suspend()
+            const late = settle()
+            await stopped
+            await copies().updateOne({ _id: id }, { $set: { until: 0 } })
+            await read(api(`copies/${id}/retry`, "POST"))
+            const copy = await take(id, "nova")
+            const job = { copy, signal: new AbortController().signal }
+            for (const stage of [readStage, filesStage, heavyStage, finishStage]) await stage(job)
+            expect(await status(id)).toMatchObject({ state: "ready" })
+            await whole()
+            wake()
+            await late
+            await whole()
         })
     })
 

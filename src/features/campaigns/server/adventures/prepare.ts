@@ -107,7 +107,7 @@ async function savePieces(job: CopyJob, { docs, files }: Assembled) {
     await dropFiles(before.filter((row) => !wanted.has(row.to)).map((row) => row.to))
     alive(job)
     const read = await copyPieces().find({ copyId, type: "doc", collection: "campaign_material_versions" }, { projection: { type: 1, "doc._id": 1 } }).toArray()
-    await dropReading(job.copy.targetId, read.flatMap((row) => (row.type === "doc" ? [String(row.doc._id)] : [])))
+    await dropReading(job.copy.targetId, read.flatMap((row) => (row.type === "doc" ? [String(row.doc._id)] : [])), (session) => commit(job, {}, session))
     alive(job)
     await copyPieces().deleteMany({ copyId })
     const pieces: CopyPieceDoc[] = [

@@ -88,6 +88,7 @@ a primeira cena. Se falta uma troca no histórico, o token fica de fora com avis
    tudo entra numa transação, que confere de novo dono, situação, espaço e plano. Se o destino mudou, a cópia volta a separar.
    Também volta se foi separada por uma versão anterior do servidor, sem `plan.impossible`; os arquivos que já chegaram são aproveitados.
    Separar de novo apaga do destino as páginas e as marcas da separação anterior; as dos materiais que continuam são gravadas outra vez.
+   Cada versão sai numa transação que também grava a posse (`dropReading`): quem a perdeu não apaga o que a retomada gravou com os mesmos ids.
 
 - Dono da origem **e** do destino, conferido ao abrir, em cada etapa e na conclusão.
 - `X-Operation` é única por pessoa: repetir o pedido devolve a mesma cópia.

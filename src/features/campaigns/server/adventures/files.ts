@@ -1,4 +1,4 @@
-import type { mongo } from "mongoose"
+import mongoose, { type ClientSession, type mongo } from "mongoose"
 import { logger } from "@/lib/logger"
 import { copyFile, deleteFile } from "@/lib/storage/s3"
 import { COPY_LIMITS as L } from "../../adventures/constants"
@@ -81,12 +81,17 @@ export async function heavyStage(job: CopyJob) {
     await commit(job, { stage: "finish" })
 }
 
-/** Apaga do destino as páginas e as marcas destas versões, que são ids da própria cópia. */
-export async function dropReading(campaignId: string, versionIds: readonly string[]) {
-    if (!versionIds.length) return
-    const theirs = { campaignId, version: { $in: [...versionIds] } }
-    await parts().deleteMany(theirs)
-    await marks().deleteMany(theirs)
+/**
+ * Apaga do destino as páginas e as marcas destas versões, que são ids da própria cópia. `hold` grava a posse na mesma transação e recusa quem já a
+ * perdeu: a retomada usa os mesmos ids, e quem voltasse atrasado apagaria o que ela gravou.
+ */
+export async function dropReading(campaignId: string, versionIds: readonly string[], hold: (session: ClientSession) => Promise<void>) {
+    for (const version of versionIds)
+        await mongoose.connection.transaction(async (session) => {
+            await hold(session)
+            await parts().deleteMany({ campaignId, version }, { session })
+            await marks().deleteMany({ campaignId, version }, { session })
+        })
 }
 
 type Rows = PartDoc | MarkDoc
