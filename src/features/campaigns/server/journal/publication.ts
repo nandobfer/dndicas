@@ -14,7 +14,7 @@ import { requireSharedImages } from "../exposure"
 import { approvedDraft, sharedInCopy } from "./approval"
 import { maskLabels, publicAttachments, publicText, sealedOf, secretNames } from "./blocks"
 import { bodyIndex, targetSecrets } from "./dto"
-import { withoutJournalLinks } from "./markdown"
+import { plainJournalText, withoutJournalLinks } from "./markdown"
 import { notifyJournal, type JournalAudience } from "./realtime"
 import { subjectKey } from "./subjects"
 import { publicOf } from "./visibility"
@@ -84,7 +84,9 @@ async function publicContent(campaignId: string, draft: JournalEntryContent, ses
     const plain = (text: string) => withoutJournalLinks(publicText(text, secrets))
     const visible = publicText(draft.body, secrets)
     const details = sharedDetails(draft.details)
-    const body = maskLabels(visible, await targetSecrets(campaignId, visible, session))
+    const open = draft.relations.flatMap((relation) => (relation.hidden ? [] : [{ ...relation, label: hide(relation.label ?? ""), context: publicText(relation.context ?? "", secrets) }]))
+    const theirs = await targetSecrets(campaignId, [visible, ...open.flatMap(({ label, context }) => [label, context])], session)
+    const body = maskLabels(visible, theirs)
     const base = {
         title: draft.title,
         body,
@@ -92,7 +94,8 @@ async function publicContent(campaignId: string, draft: JournalEntryContent, ses
         tags: draft.tags.filter((tag) => hide(tag) === tag),
         aliases,
         details: details && mapDetailTexts(details, plain),
-        relations: draft.relations.flatMap((relation) => (relation.hidden ? [] : [relationOf({ ...relation, label: hide(relation.label ?? ""), context: plain(relation.context ?? "") })])),
+        // O contexto guarda os links, como o corpo: a leitura confere de novo os apelidos de quem ele cita e só então os retira.
+        relations: open.map((relation) => relationOf({ ...relation, label: plainJournalText(maskLabels(relation.label, theirs)), context: maskLabels(relation.context, theirs) })),
     }
     return {
         ...draft,

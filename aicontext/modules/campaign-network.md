@@ -35,7 +35,12 @@ Não há coleção da rede. O nó **é** a entrada do diário, e a ligação **�
 - Do jogador só entra a `publication` das entradas que ele vê, e a ligação só existe quando ele vê as **duas** pontas.
 - Vizinhos, caminhos, filtros e contagens são calculados no navegador, sobre o que ele recebeu. Nunca mande contagem ou caminho calculado no servidor:
   diria que há algo escondido.
-- `publicContent` tira os vínculos `hidden` da cópia dos jogadores e limpa o contexto. Ocultar um vínculo já publicado fecha as épocas da entrada.
+- `publicContent` tira os vínculos `hidden` da cópia dos jogadores e limpa descrição e contexto: apelidos secretos da entrada **e** de quem eles citam.
+  O contexto publicado guarda os links, como o corpo; `view.ts` confere de novo os apelidos de hoje e só então os retira. Não o entregue direto.
+- Ocultar um vínculo já publicado fecha as épocas da entrada.
+- Numa sessão passada, o jogador só recebe os vínculos da entrada cuja época ele pode ver, a mesma regra do "Na sessão de…" do diário. "Ocultar
+  épocas anteriores" vale também aqui.
+- Na prévia, o retrato leva `?as=<membro>`: sem isso, a rota entregaria a imagem atual da ficha, que é do mestre.
 - Sessão que o leitor não conhece vira "data não informada".
 - Vínculo novo segue os dois registros: quem vê os dois, vê o vínculo. O formulário diz quem são antes de salvar. Em entrada pendente, só o vínculo
   alterado é publicado.
@@ -56,12 +61,15 @@ Um campo novo entra em `view.ts` para o mestre e, só se for do jogador, na list
 Escrita só do dono, em campanha ativa, com `If-Match` da entrada de origem, pelo serviço do diário (versão, cópia, épocas, auditoria e `journal.changed`).
 A leitura usa `campaigns.play`: não há chave própria no [Perfix](perfix.md).
 
-Na visão de uma sessão, a situação de cada um vem da última época até ela; sem época, não aparece. Vínculo sem início registrado aparece sempre, com aviso.
+Na visão de uma sessão, a situação de cada um vem da última época até ela; sem época, não aparece. O vínculo também: natureza, descrição, contexto e
+marcas são os da época; início, fim e "Só mestre" são os de hoje, porque é na relação atual que ficam as mudanças registradas à mão. O que não está na
+época vale pelas datas dele, e o excluído some também do passado. Vínculo sem início registrado aparece, com aviso.
 
 ## Análise de sessão
 
 A etapa `wiki` da [análise](campaign-session-analysis.md) propõe `type` junto da relação. Natureza desconhecida é descartada, e o mestre corrige na revisão. Aprovar grava `since` com a sessão. Uma natureza
-nova soma um vínculo ao par; desfazer tira só o que entrou e o mestre não completou. O fim de um vínculo nunca é proposto.
+nova soma um vínculo ao par. A contribuição guarda como cada vínculo entrou (`ties`): desfazer tira só o que continua igual, e corrigir não traz de volta o
+que o mestre mudou. O fim de um vínculo nunca é proposto.
 
 ## Tela (`components/network/`)
 

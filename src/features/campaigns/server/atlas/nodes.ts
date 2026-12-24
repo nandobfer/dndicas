@@ -1,4 +1,3 @@
-import { randomUUID } from "node:crypto"
 import type { ClientSession } from "mongoose"
 import { DomainError } from "@/lib/api/route"
 import { ATLAS_COLORS, ATLAS_LIMITS as L } from "../../atlas/constants"
@@ -6,7 +5,7 @@ import { scalePoints } from "../../atlas/geometry"
 import type { PlaceChanges, PlaceInput, PlaceLoss, PlacePerson, PlaceSceneInput } from "../../atlas/schema"
 import { makesCycle } from "../../atlas/tree"
 import { JOURNAL_LIMITS } from "../../journal/constants"
-import { relationKey, type JournalRelation } from "../../journal/relations"
+import { placeRole, placeRoleId, relationKey, type JournalRelation } from "../../journal/relations"
 import { journalEntryInputSchema } from "../../journal/schema"
 import { Atlases, AtlasJourneys, AtlasMarks, AtlasNodes, type AtlasNodeDoc } from "../../models/atlas"
 import { JournalEntries, type JournalEntryDoc } from "../../models/journal"
@@ -255,12 +254,14 @@ export async function linkPerson(master: Master, entryId: string, { entryId: per
         const doc = await JournalEntries.findOne({ campaignId, _id: entryId, deletedAt: null }).session(session).lean<JournalEntryDoc>()
         if (!doc) throw badReference("O registro deste lugar não está mais no diário.")
         if (!(await JournalEntries.exists({ campaignId, _id: person, deletedAt: null, kind: { $in: ["npc", "character"] } }).session(session))) throw badReference("Escolha um NPC ou personagem do diário.")
-        // Pode haver mais de uma relação com a mesma pessoa: o papel fica na primeira que ainda vale.
-        const role = doc.draft.relations.find((relation) => relation.entryId === person && !relation.until)
-        const taken = doc.draft.relations.some((relation) => relationKey(relation) === person)
+        // Os outros vínculos com a mesma pessoa, como uma dívida, não são o papel dela aqui.
+        const role = placeRole(doc.draft.relations, person)
+        const taken = new Set(doc.draft.relations.map(relationKey))
+        let id = placeRoleId(person)
+        for (let i = 2; taken.has(id); i++) id = `${placeRoleId(person)}-${i}`
         const next = <T extends { relations: JournalRelation[] }>(input: T): T => ({
             ...input,
-            relations: role ? input.relations.map((relation) => (relationKey(relation) === relationKey(role) ? { ...relation, label } : relation)) : [...input.relations, { entryId: person, label, ...(taken ? { id: randomUUID() } : {}) }],
+            relations: role ? input.relations.map((relation) => (relationKey(relation) === relationKey(role) ? { ...relation, label } : relation)) : [...input.relations, { entryId: person, label, id }],
         })
         const input = next(inputOf(doc))
         if (role && (role.label ?? "") === label) return { viewer, change: null }

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest"
-import { contribute, withdraw, type Addition, type EntryFields } from "@/features/campaigns/analysis/contribution"
+import { type Addition, contribute, type EntryFields, joinContributions, revise, withdraw } from "@/features/campaigns/analysis/contribution"
 import { parseWiki } from "@/features/campaigns/analysis/schema"
 import { EMPTY_ADDITION } from "@/features/campaigns/server/analysis/entry-fields"
 import { buildGraph, evolutionOf, FIRST_BATCH, hiddenAround, linkAudience, mostLinked, NEXT_BATCH, pairKey, pathPairs, shortestPath, shownNodes, type NetworkFilters } from "@/features/campaigns/network/graph"
@@ -124,5 +124,25 @@ describe("natureza vinda da análise de sessão", () => {
         // O que o mestre completou depois não sai com o desfazer.
         const kept = { ...next, relations: next.relations.map((row) => (row.type === "debt" ? { ...row, context: "Cem peças." } : row)) }
         expect(withdraw(kept, contribution).relations).toHaveLength(2)
+    })
+
+    it("desfazer e corrigir conservam o vínculo que o mestre mudou", () => {
+        const [old, rivalry] = [entry([]), { entryId: id(2), label: "persegue", type: "rivalry" as const, since: { kind: "play" as const, playId: "p1", at: null, lineId: null } }]
+        const { entry: next, contribution } = contribute(old, add([rivalry]))
+        expect(withdraw(next, contribution).relations).toEqual([])
+        for (const change of [{ type: "debt" as const }, { type: undefined }, { label: "caça" }, { since: { kind: "play" as const, playId: "p2", at: null, lineId: null } }]) {
+            const edited = { ...next, relations: [{ ...next.relations[0]!, ...change }] }
+            expect(withdraw(edited, contribution).relations).toEqual(edited.relations)
+            // Corrigir a proposta não traz de volta, ao lado, o que ele mudou; e um novo desfazer continua sem tocar nele.
+            const fixed = revise(edited, contribution, add([rivalry]))
+            expect(fixed.entry.relations).toEqual(edited.relations)
+            expect(withdraw(fixed.entry, fixed.contribution).relations).toEqual(edited.relations)
+        }
+        // Aprovação antiga, que só guardava a identidade: qualquer campo novo é do mestre.
+        const legacy = { ...contribution, relations: [id(2)], ties: undefined }
+        expect(withdraw(entry([{ entryId: id(2), label: "persegue" }]), legacy).relations).toEqual([])
+        expect(withdraw(entry([{ entryId: id(2), label: "persegue", type: "debt" }]), legacy).relations).toHaveLength(1)
+        const joined = joinContributions(contribution, contribute(old, add([{ entryId: id(3), label: "" }])).contribution)
+        expect(joined.ties).toHaveLength(2)
     })
 })

@@ -1,13 +1,14 @@
 import { DomainError } from "@/lib/api/route"
-import { nameKey } from "../../journal/aliases"
+import { hideAliases, nameKey } from "../../journal/aliases"
 import type { JournalDetails } from "../../journal/details"
-import { relationKey, relationOf } from "../../journal/relations"
+import { relationKey, relationOf, type JournalRelation } from "../../journal/relations"
 import { JournalEntries, type JournalEntryDoc } from "../../models/journal"
 import { JournalMoments, type JournalMomentDoc } from "../../models/journal-moments"
 import { NETWORK_DETAILS, type NetworkDto, type NetworkLinkDto, type NetworkNodeDto } from "../../network/types"
 import { atOnce } from "../atlas/view"
-import { mentionDtos, momentsFor } from "../journal/dto"
-import { contentOf, journalVisibilityFilter, type JournalViewer } from "../journal/visibility"
+import { aliasSecrets, linkTargets, mentionDtos, momentsFor, rewriteLinks } from "../journal/dto"
+import { plainJournalText } from "../journal/markdown"
+import { contentOf, journalVisibilityFilter, kindOf, type JournalViewer } from "../journal/visibility"
 import { loadNights, momentDto, type NetworkNight } from "./sessions"
 
 /**
@@ -17,13 +18,19 @@ import { loadNights, momentDto, type NetworkNight } from "./sessions"
 const FIELDS = ["title", "status", "subject", "aliases", "relations", "details.holder", "details.location"] as const
 type Row = Pick<JournalEntryDoc, "_id" | "kind" | "draft" | "publication" | "visibility" | "revision">
 type Past = Pick<JournalMomentDoc, "entryId" | "now" | "publication">
+interface History {
+    /** A última época que o leitor pode ver, por entrada. */
+    moments: Map<string, Past>
+    /** Entradas cujo passado ele não pode ver. */
+    sealed: ReadonlySet<string>
+}
 
 const unknownSession = () => new DomainError(404, "Esta sessão não está disponível.", "SESSION_NOT_FOUND")
 
-export async function readNetwork(viewer: JournalViewer, at: string | null = null, { readOnly = false } = {}): Promise<NetworkDto> {
+export async function readNetwork(viewer: JournalViewer, at: string | null = null, { as = null }: { /** O participante do "Ver como jogador". */ as?: string | null } = {}): Promise<NetworkDto> {
     const { campaignId, owner } = viewer
     const root = owner ? "draft" : "publication"
-    const { rows, nights, night, past } = await atOnce(async (session) => {
+    const { rows, nights, night, past, ties, secrets } = await atOnce(async (session) => {
         const rows = await JournalEntries.find(journalVisibilityFilter(viewer))
             .select({ kind: 1, visibility: 1, ...(owner ? { revision: 1 } : { "publication.kind": 1 }), ...Object.fromEntries(FIELDS.map((field) => [`${root}.${field}`, 1])) })
             .sort({ _id: 1 })
@@ -32,35 +39,42 @@ export async function readNetwork(viewer: JournalViewer, at: string | null = nul
         const nights = await loadNights(viewer, session)
         const night = at ? nights.byId(at) : null
         if (at && !night) throw unknownSession()
-        return { rows, nights, night, past: night ? await lastMoments(viewer, night, session) : null }
+        const past = night ? await historyOf(viewer, night, session) : null
+        const ties = new Map(rows.map((row) => [String(row._id), relationsAt(String(row._id), contentOf(row, viewer)?.relations ?? [], past)]))
+        // O apelido pode ter virado secreto depois da publicação: o que vai para o jogador é conferido em toda leitura.
+        const secrets = owner ? null : await aliasSecrets(campaignId, [...(past?.moments.keys() ?? []), ...[...ties.values()].flat().flatMap((relation) => linkTargets(relation.context ?? "").entries)], session)
+        return { rows, nights, night, past, ties, secrets }
     })
     const mentions = await mentionDtos(viewer, rows)
     const twins = owner ? twinsOf(rows) : null
-    const visible = new Set(rows.map((row) => String(row._id)))
+    const visible = new Map(rows.map((row) => [String(row._id), { kind: kindOf(row, viewer), title: contentOf(row, viewer)?.title ?? "" }]))
+    /** Os textos do vínculo como o jogador os lê: os links já não levam a lugar nenhum. */
+    const hide = (from: string, text: string) => hideAliases(text, secrets?.get(from) ?? [])
+    const contextOf = (from: string, text: string) => (secrets ? hide(from, plainJournalText(rewriteLinks(text, { entries: visible, notes: new Set() }, secrets))) : text)
+
+    /** Estado de uma entrada na sessão pedida: a época dela, se o leitor pode ver uma. */
+    const stateThen = (id: string) => (owner ? past?.moments.get(id)?.now.draft : past?.moments.get(id)?.publication)
     const nodes = rows.map((row, i): NetworkNodeDto => {
         const { id, kind, title, status, portraitUrl } = mentions[i]!
-        const then = past?.get(id)
         return {
             id,
             kind,
             title,
             aliases: (contentOf(row, viewer)?.aliases ?? []).flatMap((alias) => (alias.secret ? [] : [alias.name])),
             // Numa sessão passada, sem época não se sabe: melhor nada que a situação de hoje.
-            status: past ? ((owner ? then?.now.draft.status : then?.publication?.status) ?? null) : status,
-            portraitUrl,
+            status: past ? (stateThen(id)?.status ?? null) : status,
+            // A imagem é pedida com a sessão do mestre: a prévia diz de quem é a cópia.
+            portraitUrl: portraitUrl && as ? `${portraitUrl}?as=${encodeURIComponent(as)}` : portraitUrl,
             ...(twins ? { master: { revision: row.revision, visibility: { mode: row.visibility.mode, memberIds: [...row.visibility.memberIds] }, twins: twins.get(id) ?? [] } } : {}),
         }
     })
     const links = rows.flatMap((row): NetworkLinkDto[] => {
         const from = String(row._id)
-        const content = contentOf(row, viewer)
-        const then = past?.get(from)
-        const details = past ? (owner ? then?.now.draft.details : then?.publication?.details) : content?.details
-        return [...(content?.relations ?? []).flatMap((relation) => relationLink(from, relation)), ...detailLinks(from, details)].filter((link) => link.to !== from && visible.has(link.to))
+        const details = past ? stateThen(from)?.details : contentOf(row, viewer)?.details
+        return [...ties.get(from)!.flatMap((relation) => relationLink(from, relation)), ...detailLinks(from, details)].filter((link) => link.to !== from && visible.has(link.to))
     })
 
-    function relationLink(from: string, stored: Parameters<typeof relationOf>[0]): NetworkLinkDto[] {
-        const relation = relationOf(stored)
+    function relationLink(from: string, relation: JournalRelation): NetworkLinkDto[] {
         if (relation.hidden && !owner) return []
         const [since, until] = [nights.of(relation.since), nights.of(relation.until)]
         let ended = Boolean(relation.until)
@@ -80,8 +94,8 @@ export async function readNetwork(viewer: JournalViewer, at: string | null = nul
                 type: relation.type ?? null,
                 detail: null,
                 mutual: Boolean(relation.mutual),
-                label: relation.label,
-                context: relation.context ?? "",
+                label: hide(from, relation.label),
+                context: contextOf(from, relation.context ?? ""),
                 doubtful: Boolean(relation.doubtful),
                 ended,
                 since: momentDto(campaignId, nights, relation.since),
@@ -92,7 +106,7 @@ export async function readNetwork(viewer: JournalViewer, at: string | null = nul
     }
 
     return {
-        canEdit: owner && viewer.status === "active" && !at && !readOnly,
+        canEdit: owner && viewer.status === "active" && !at && !as,
         at: night?.dto.id ?? null,
         nodes,
         links,
@@ -107,15 +121,38 @@ const detailLinks = (from: string, details: Pick<JournalDetails, "holder" | "loc
         return to ? [{ id: `${from}:detail-${detail}`, key: `detail-${detail}`, from, to, type: null, detail, mutual: false, label: "", context: "", doubtful: false, ended: false, since: null, until: null }] : []
     })
 
-/** A última época de cada entrada até a sessão. */
-async function lastMoments(viewer: JournalViewer, night: NetworkNight, session: Parameters<typeof loadNights>[1] & object): Promise<Map<string, Past>> {
+/**
+ * As relações como estavam. O que cada uma dizia vem da época; quando começou, terminou ou saiu, da relação de hoje: é nela que ficam as
+ * mudanças feitas à mão. A que não está na época vale pelas datas dela.
+ */
+function relationsAt(id: string, stored: readonly JournalRelation[], past: History | null): JournalRelation[] {
+    const today = stored.map(relationOf)
+    if (!past) return today
+    if (past.sealed.has(id)) return []
+    const moment = past.moments.get(id)
+    const then = new Map((moment?.now?.draft.relations ?? moment?.publication?.relations ?? []).map((relation) => [relationKey(relation), relation]))
+    return today.map((relation) => {
+        const old = then.get(relationKey(relation))
+        return old?.entryId === relation.entryId ? relationOf({ ...old, since: relation.since, until: relation.until, hidden: relation.hidden }) : relation
+    })
+}
+
+/** As épocas até a sessão. Para o jogador, a mesma regra do "Na sessão de…" do diário: sem uma que ele possa ver, a entrada não conta o passado. */
+async function historyOf(viewer: JournalViewer, night: NetworkNight, session: Parameters<typeof loadNights>[1] & object): Promise<History> {
     const root = viewer.owner ? "now.draft" : "publication"
     const rows = await JournalMoments.find({ ...momentsFor(viewer), startedAt: { $lte: night.startedAt } })
-        .select({ entryId: 1, [`${root}.status`]: 1, [`${root}.details.holder`]: 1, [`${root}.details.location`]: 1 })
+        .select({ entryId: 1, [`${root}.status`]: 1, [`${root}.relations`]: 1, [`${root}.details.holder`]: 1, [`${root}.details.location`]: 1 })
         .sort({ startedAt: 1, _id: 1 })
         .session(session)
         .lean<Past[]>()
-    return new Map(rows.map((row) => [row.entryId, row]))
+    const moments = new Map(rows.map((row) => [row.entryId, row]))
+    if (viewer.owner) return { moments, sealed: new Set() }
+    const all = await JournalMoments.find({ campaignId: viewer.campaignId }).select({ entryId: 1, startedAt: 1 }).sort({ startedAt: 1, _id: 1 }).session(session).lean<(Pick<JournalMomentDoc, "entryId" | "startedAt"> & { _id: unknown })[]>()
+    const open = new Set((await JournalMoments.distinct("_id", momentsFor(viewer)).session(session)).map(String))
+    // A época que vale na sessão ou, antes de todas, a primeira: ocultá-las esconde também o que veio antes delas.
+    const nearest = new Map<string, string>()
+    for (const row of all) if (row.startedAt <= night.startedAt || !nearest.has(row.entryId)) nearest.set(row.entryId, String(row._id))
+    return { moments, sealed: new Set([...nearest].flatMap(([id, moment]) => (moments.has(id) || open.has(moment) ? [] : [id]))) }
 }
 
 /** Entradas do mesmo tipo com um nome em comum. */

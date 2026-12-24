@@ -12,6 +12,7 @@ import { GlassSelector } from "@/components/ui/glass-selector"
 import { Checkbox } from "@/core/ui/checkbox"
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/core/ui/select"
 import { apiErrorMessage } from "@/lib/api"
+import { randomId } from "@/lib/random-id"
 import { JOURNAL_ENTRY_KIND_LABELS, JOURNAL_ENTRY_KINDS, JOURNAL_LIMITS, JOURNAL_STATUS_LABELS, JOURNAL_VISIBILITY_LABELS, JOURNAL_VISIBILITY_MODES, catalogKindOf, isStoryFact, statusesOf, type JournalEntryKind, type JournalEntryStatus, type JournalVisibilityMode } from "../../journal/constants"
 import { HIDDEN_ALIAS, type JournalAlias } from "../../journal/aliases"
 import { detailsOf, emptyDetails, type JournalDetails } from "../../journal/details"
@@ -179,7 +180,7 @@ function EditorForm({ campaignId, draft, start, played, members, onClose, onSave
     const relate = useCallback(
         (entry: JournalMentionDto, label = "") => {
             learn(entry)
-            setForm((current) => (entry.id === self || current.relations.some((relation) => relation.entryId === entry.id) || current.relations.length >= JOURNAL_LIMITS.relations ? current : { ...current, relations: [...current.relations, { entryId: entry.id, label }] }))
+            setForm((current) => (entry.id === self || current.relations.some((relation) => relation.entryId === entry.id) || current.relations.length >= JOURNAL_LIMITS.relations ? current : { ...current, relations: [...current.relations, { entryId: entry.id, label, id: randomId() }] }))
         },
         [learn, self],
     )

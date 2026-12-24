@@ -2,6 +2,7 @@ import { withBasePath } from "@/lib/base-path"
 import { ATLAS_LIMITS } from "../../atlas/constants"
 import type { AtlasCardDto, AtlasSceneDto } from "../../atlas/types"
 import type { JournalEntryKind } from "../../journal/constants"
+import { placeRole } from "../../journal/relations"
 import type { JournalMentionDto } from "../../journal/types"
 import { AtlasNodes } from "../../models/atlas"
 import { assemblies } from "../../models/atlas-assembly"
@@ -72,6 +73,7 @@ export async function readCard(viewer: JournalViewer, entryId: string): Promise<
     // A relação encerrada não diz mais quem está no lugar.
     const ties = (row: JournalEntryDoc) => (contentOf(row, viewer)?.relations ?? []).filter((relation) => !relation.until)
     const own = new Map(ties(doc).toReversed().map((relation) => [relation.entryId, relation.label]))
+    for (const person of own.keys()) own.set(person, placeRole(ties(doc), person)?.label || own.get(person)!)
     const [preview, people, quests, events, atlas] = await Promise.all([
         entryPreview(viewer, entryId),
         citing(viewer, entryId, PEOPLE, { $or: [{ [`${root}.details.location`]: entryId }, { [`${root}.relations`]: { $elemMatch: { entryId, until: null } } }, { _id: { $in: [...own.keys()] } }] }),

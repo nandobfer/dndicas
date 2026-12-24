@@ -56,7 +56,12 @@ export interface VisibleRefs {
 
 /** Apelidos secretos das entradas citadas num texto, por entrada (só para retirá-los do que o jogador recebe). */
 export async function targetSecrets(campaignId: string, text: string | string[], session: ClientSession | null = null): Promise<Map<string, string[]>> {
-    const ids = [...new Set([text].flat().flatMap((body) => linkTargets(body).entries))]
+    return aliasSecrets(campaignId, [text].flat().flatMap((body) => linkTargets(body).entries), session)
+}
+
+/** Apelidos secretos de hoje das entradas pedidas; as que não têm nenhum ficam de fora. */
+export async function aliasSecrets(campaignId: string, entryIds: string[], session: ClientSession | null = null): Promise<Map<string, string[]>> {
+    const ids = [...new Set(entryIds)]
     if (!ids.length) return new Map()
     const rows = await JournalEntries.find({ campaignId, _id: { $in: ids }, "draft.aliases.secret": true }).select({ "draft.aliases": 1 }).session(session).lean()
     return new Map(rows.map((row) => [String(row._id), (row.draft.aliases ?? []).flatMap((alias) => (alias.secret ? [alias.name] : []))]))

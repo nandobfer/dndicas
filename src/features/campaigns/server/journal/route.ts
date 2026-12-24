@@ -7,6 +7,7 @@ import { CAMPAIGNS_PLAY_PERMISSION } from "../../constants"
 import { JOURNAL_ENTRY_KINDS, JOURNAL_BEING_STATUSES, JOURNAL_LIMITS, JOURNAL_QUEST_STATUSES } from "../../journal/constants"
 import { journalBlockSchema, journalEntryInputSchema, journalHappenedSchema, journalNoteInputSchema, journalQuerySchema, journalStateInputSchema } from "../../journal/schema"
 import { missing } from "../access"
+import { viewAs } from "../atlas/view"
 import { changeBlock } from "./blocks"
 import { createEntry, deleteEntry, getEntry, getEntryDraft, listEntries, listVersions, restoreVersion, setHappened, updateEntry } from "./entries"
 import { attachmentFile, portraitFile, subjects } from "./files"
@@ -110,7 +111,11 @@ export const journalRoute = withRoute<{ id: string }>(async ({ req, params }) =>
             if (third === "versions" && !fourth && method === "GET") return reply(await listVersions(viewer, second))
             if (third === "versions" && fourth && fifth === "restore" && method === "POST") return reply(await restoreVersion(campaignId, account.id, second, z.coerce.number().int().positive().parse(fourth), revision()))
             if (third === "attachments" && fourth && !fifth && method === "GET") return await attachmentFile(viewer, second, fourth, query.get("thumbnail") === "1", recheck)
-            if (third === "portrait" && !fourth && method === "GET") return await portraitFile(viewer, second, recheck)
+            // `?as=<membro>`: o retrato que essa pessoa recebe, para o "Ver como jogador" do dono.
+            if (third === "portrait" && !fourth && method === "GET") {
+                const as = query.get("as")
+                return await portraitFile(await viewAs(viewer, as), second, async () => viewAs(await recheck(), as))
+            }
         }
         throw missing()
     } catch (error) {

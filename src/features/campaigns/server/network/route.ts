@@ -34,7 +34,7 @@ export const networkRoute = withRoute<{ id: string }>(async ({ req, params }) =>
             if (section) throw missing()
             const as = query.get("as")
             const at = query.get("at")
-            return reply(await readNetwork(await viewAs(await loadViewer(params.id, account.id), as), at, { readOnly: !!as }))
+            return reply(await readNetwork(await viewAs(await loadViewer(params.id, account.id), as), at, { as }))
         }
         const master = await loadMaster(params.id, account.id)
         if (section !== "links" || path.length > 4 || (action && action !== "change")) throw missing()

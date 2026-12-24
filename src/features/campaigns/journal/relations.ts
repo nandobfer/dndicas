@@ -65,6 +65,17 @@ export const sameRelation = (a: JournalRelation, b: JournalRelation) => JSON.str
 /** Uma de cada identidade; a última vale, no lugar da primeira. */
 export const uniqueRelations = (relations: readonly JournalRelation[]) => [...new Map(relations.map((relation) => [relationKey(relation), relationOf(relation)])).values()]
 
+/** Só destino e descrição, como eram todas antes da DND-139. */
+export const isPlainRelation = (relation: JournalRelation) => Object.keys(relationOf(relation)).length === 2
+
+/** O papel de alguém num lugar do atlas tem identidade própria: não se confunde com os outros vínculos do par. */
+export const placeRoleId = (person: string) => `papel-${person}`
+/** O papel que vale hoje. O gravado antes de ele ter identidade é a relação só com descrição. */
+export function placeRole(relations: readonly JournalRelation[], person: string): JournalRelation | undefined {
+    const active = relations.filter((relation) => relation.entryId === person && !relation.until)
+    return active.find((relation) => relation.id?.startsWith(placeRoleId(person))) ?? active.find(isPlainRelation)
+}
+
 /** Já existe uma relação que conta o mesmo: a encerrada não impede uma nova, e a sem natureza cobre qualquer uma. */
 export const coversRelation = (known: JournalRelation, added: JournalRelation) => (!!added.id && known.id === added.id) || (known.entryId === added.entryId && !known.until && (!known.type || !added.type || known.type === added.type))
 

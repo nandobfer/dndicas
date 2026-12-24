@@ -3,6 +3,7 @@ import remarkParse from "remark-parse"
 import { unified } from "unified"
 import { JOURNAL_BLOCK_KINDS, textOf } from "../../journal/blocks"
 import { parseMentionHref } from "@/features/opex-agent/mentions"
+import { HIDDEN_ALIAS } from "../../journal/aliases"
 import { parseJournalLink } from "../../journal/links"
 
 /**
@@ -171,3 +172,6 @@ export const withoutJournalLinks = (text: string) =>
         .replace(/!\[([^\]]*)\]\(#diario-imagem:[^)]*\)/gi, "$1")
         .replace(/#diario(?:-nota|-imagem)?:[a-z0-9:]*/gi, "")
         .replace(BLOCK_MARKER, "")
+
+/** O mesmo, para um campo que não é Markdown na tela: o `[oculto]` no lugar de um rótulo vai sem as barras de escape. */
+export const plainJournalText = (text: string) => withoutJournalLinks(text).replaceAll(escapeLabel(HIDDEN_ALIAS), HIDDEN_ALIAS)

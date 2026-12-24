@@ -2,7 +2,7 @@ import { mergeAliases, nameKey, type JournalAlias } from "../journal/aliases"
 import { parseMarkdown } from "../journal/blocks"
 import { JOURNAL_LIMITS as L, type JournalEntryKind, type JournalEntryStatus } from "../journal/constants"
 import { detailsOf, emptyDetails, type JournalDetails } from "../journal/details"
-import { coversRelation, relationKey, relationOf, type JournalRelation } from "../journal/relations"
+import { coversRelation, isPlainRelation, relationKey, relationOf, sameRelation, type JournalRelation } from "../journal/relations"
 import { capSources, sourceKey } from "../journal/sources"
 import type { JournalSource } from "../models/journal"
 import { appendText, mergeSteps, type WikiDetails } from "./wiki"
@@ -59,6 +59,8 @@ export interface Contribution {
     aliases: string[]
     /** Pela identidade da relação; nas de antes da DND-139, o destino. */
     relations: string[]
+    /** As mesmas relações como entraram. Ausente nas contribuições de antes da DND-139. */
+    ties?: JournalRelation[]
     attachments: string[]
     sources: string[]
     timeline?: { order: number; label: string }
@@ -175,8 +177,13 @@ function newRelations(known: JournalRelation[], added: JournalRelation[]): Journ
     }
     return all.slice(known.length)
 }
-/** O mestre completou ou encerrou esta relação depois da aprovação: ela já não é só da proposta. */
-const enriched = ({ until, context, doubtful, hidden, mutual }: JournalRelation) => Boolean(until || context || doubtful || hidden || mutual)
+/** O mestre mudou, completou ou encerrou esta relação depois da aprovação: ela já não é a da proposta. */
+function retouched(relation: JournalRelation, { ties }: Contribution): boolean {
+    const tie = ties?.find((row) => relationKey(row) === relationKey(relation))
+    // Sem o registro de como entrou, só tinha destino e descrição.
+    if (!tie) return !isPlainRelation(relation)
+    return !sameRelation({ ...tie, label: tie.label.trim() }, { ...relation, label: relation.label.trim() })
+}
 
 export function contribute(entry: EntryFields, add: Addition, locked: ReadonlySet<SingleField> = new Set()): { entry: EntryFields; contribution: Contribution } {
     const next = { ...entry }
@@ -202,6 +209,7 @@ export function contribute(entry: EntryFields, add: Addition, locked: ReadonlySe
     const relations = newRelations(entry.relations, add.relations)
     next.relations = [...entry.relations, ...relations]
     made.relations = relations.map(relationKey)
+    if (relations.length) made.ties = relations
     next.attachments = [...new Set([...entry.attachments, ...add.attachments])].slice(0, L.attachments)
     made.attachments = next.attachments.filter((id) => !entry.attachments.includes(id))
     const cited = new Set(entry.sources.map(sourceKey))
@@ -234,7 +242,8 @@ export function contribute(entry: EntryFields, add: Addition, locked: ReadonlySe
 /** Junta o que foi completado depois da aprovação. */
 export function joinContributions(first: Contribution, added: Contribution): Contribution {
     const all = (field: "aliases" | "relations" | "attachments" | "sources") => [...new Set([...first[field], ...added[field]])]
-    return { ...added, ...first, holder: first.holder ?? added.holder, location: first.location ?? added.location, aliases: all("aliases"), relations: all("relations"), attachments: all("attachments"), sources: all("sources") }
+    const ties = [...(first.ties ?? []), ...(added.ties ?? [])]
+    return { ...added, ...first, holder: first.holder ?? added.holder, location: first.location ?? added.location, aliases: all("aliases"), relations: all("relations"), ...(ties.length ? { ties } : {}), attachments: all("attachments"), sources: all("sources") }
 }
 
 /** O trecho continua na entrada como a aprovação o deixou, e não há dúvida de qual é. */
@@ -265,7 +274,7 @@ export function withdraw(entry: EntryFields, made: Contribution): EntryFields {
         body: cut(entry.body, made),
         status: back(entry.status, made.status),
         aliases: entry.aliases.filter((alias) => !names.has(nameKey(alias.name))),
-        relations: entry.relations.filter((relation) => !made.relations.includes(relationKey(relation)) || enriched(relation)),
+        relations: entry.relations.filter((relation) => !made.relations.includes(relationKey(relation)) || retouched(relation, made)),
         attachments: entry.attachments.filter((id) => !made.attachments.includes(id)),
         sources: entry.sources.filter((source) => !made.sources.includes(sourceKey(source))),
         timeline: made.timeline && entry.timeline && made.timeline.order === entry.timeline.order && made.timeline.label === entry.timeline.label ? null : entry.timeline,
@@ -275,8 +284,11 @@ export function withdraw(entry: EntryFields, made: Contribution): EntryFields {
 }
 
 /** Troca uma contribuição pela corrigida, com o texto no mesmo lugar: o que foi escrito em volta dele fica, mesmo que ele tenha substituído o corpo. */
-export function revise(entry: EntryFields, made: Contribution, add: Addition, locked: ReadonlySet<SingleField> = new Set()): { entry: EntryFields; contribution: Contribution } {
+export function revise(entry: EntryFields, made: Contribution, proposed: Addition, locked: ReadonlySet<SingleField> = new Set()): { entry: EntryFields; contribution: Contribution } {
     const bare = withdraw(entry, made)
+    // O vínculo que o mestre mudou fica como está: a correção não acrescenta outra vez o que ele era.
+    const kept = bare.relations.flatMap((row) => (made.relations.includes(relationKey(row)) ? [made.ties?.find((tie) => relationKey(tie) === relationKey(row)) ?? { entryId: row.entryId, label: "" }] : []))
+    const add = kept.length ? { ...proposed, relations: proposed.relations.filter((row) => !kept.some((tie) => coversRelation(tie, row))) } : proposed
     // Um valor que já não é o da proposta foi mudado depois: a correção não passa por cima dele.
     const moved = SINGLE_FIELDS.filter((field) => made[field] && (field === "status" ? entry.status : entry.details?.[field]) !== made[field]!.after)
     const held = new Set([...locked, ...moved])

@@ -4,10 +4,11 @@ import { CampaignModel } from "@/features/campaigns/models"
 import { JournalEntries, JournalVersions, type JournalEntryDoc } from "@/features/campaigns/models/journal"
 import { JournalMoments } from "@/features/campaigns/models/journal-moments"
 import { plays } from "@/features/campaigns/models/plays"
+import { Npcs } from "@/features/campaigns/models/preparation"
 import { sessions } from "@/features/campaigns/models/recordings"
 import { inputOf } from "@/features/campaigns/server/structure/sheets"
-import { addEntry, editEntry, journal, party, read, setupWorld, world } from "../world/fixture"
-import { audit, publish, U } from "../world/mocks"
+import { addEntry, addNpc, editEntry, journal, party, read, setupWorld, world } from "../world/fixture"
+import { audit, publish, storage, U } from "../world/mocks"
 import { addLink, addNight, between, buildIntrigue, graph, master, network, patchLink, revisionOf } from "./fixture"
 
 vi.mock("@/lib/db", async () => (await import("../world/mocks")).db)
@@ -135,6 +136,42 @@ describe("privacidade", () => {
         await addLink(strahd, cult, { label: "Vasili serve", context: "Vasili fundou o culto." })
         expect(JSON.stringify(await graph(U.A))).not.toContain("Vasili")
         expect((await graph()).links[0]).toMatchObject({ context: "Vasili fundou o culto." })
+    })
+
+    it("não entrega o apelido secreto de quem o contexto cita, nem o que virou secreto depois", async () => {
+        const { strahd, cult } = await buildIntrigue()
+        const baron = await addEntry({ title: "Barão", body: "", aliases: [{ name: "Corvo", secret: true }], visibility: party })
+        const hidden = await addEntry({ title: "Baronesa", body: "", aliases: [{ name: "Viúva", secret: true }], visibility: master })
+        const menu = `[Corvo](#diario:npc:${baron.id})`
+        await addLink(cult, strahd, { label: menu, context: `Obedece a ${menu}, a [Viúva](#diario:npc:${hidden.id}) e a [Lobo](#diario:npc:${baron.id}).` })
+        expect((await graph(U.A)).links[0]).toMatchObject({ label: "[oculto]", context: "Obedece a Barão, a [oculto] e a Lobo." })
+        // A cópia gravada já sai limpa: não depende da leitura.
+        expect(JSON.stringify((await doc(cult)).publication!.relations)).not.toMatch(/Corvo|Viúva/)
+        await editEntry(baron.id, 1, { title: "Barão", body: "", aliases: [{ name: "Corvo", secret: true }, { name: "Lobo", secret: true }], visibility: party })
+        const raw = JSON.stringify(await graph(U.A))
+        expect((await graph(U.A)).links[0]).toMatchObject({ context: "Obedece a Barão, a [oculto] e a Barão." })
+        for (const secret of ["Corvo", "Lobo", "Viúva", hidden.id, "#diario"]) expect(raw).not.toContain(secret)
+        expect(JSON.stringify(await read(journal(`entries/${cult}`, "GET", undefined, { as: U.A })))).not.toContain("Corvo")
+    })
+
+    it("a prévia de jogador pede o retrato que ele recebe", async () => {
+        const npc = await addNpc("Strahd")
+        await Npcs.updateOne({ _id: npc.id }, { $set: { portraitKey: "retrato-antigo" } })
+        const { id } = await addEntry({ title: "Strahd", body: "", visibility: party, subject: { kind: "npc", id: npc.id } })
+        const copy = (await doc(id)).publication!.subject!.portraitKey!
+        await Npcs.updateOne({ _id: npc.id }, { $set: { portraitKey: "retrato-novo" } })
+        const portrait = async (as: string, query = "") => {
+            storage.getFileObject.mockClear()
+            const { status } = await journal(`entries/${id}/portrait${query}`, "GET", undefined, { as })
+            return [status, (storage.getFileObject.mock.calls as unknown[][])[0]?.[0]]
+        }
+        const url = (dto: { nodes: { id: string; portraitUrl: string | null }[] }) => dto.nodes.find((node) => node.id === id)!.portraitUrl!
+        expect(url(await graph(U.gm, `as=${world.a}`))).toBe(`${url(await graph(U.A))}?as=${world.a}`)
+        expect(await portrait(U.gm)).toEqual([200, "retrato-novo"])
+        expect(await portrait(U.gm, `?as=${world.a}`)).toEqual([200, copy])
+        expect(await portrait(U.A)).toEqual([200, copy])
+        expect(await portrait(U.A, `?as=${world.b}`)).toEqual([403, undefined])
+        expect(await portrait(U.gm, `?as=${"f".repeat(24)}`)).toEqual([404, undefined])
     })
 })
 
