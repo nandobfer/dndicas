@@ -10,6 +10,7 @@
 - [Preparação de capítulos](modules/campaign-chapters.md): um capítulo aprofundado por vez ou em lote, revisão, sessões, impactos e aplicação só no próprio capítulo (DND-129).
 - [Preparação de sessões](modules/campaign-sessions.md): roteiro de cada sessão com começo, cenas e fim, preparo em lote, edição e reordenação, trechos refeitos ou travados, recursos da mesa e versões (DND-130).
 - [Elenco da sessão](modules/campaign-cast.md): fichas, retratos e tokens de quem o roteiro cita, grupos com PV próprio, NPCs recorrentes, custo antes e retomada (DND-135).
+- [Elenco nas cenas](modules/campaign-cast-distribution.md): cada participante no rascunho da cena certa, sem IA ou com posicionamento por IA autorizado, sem desfazer o que o mestre ajustou (DND-157).
 - [Preparação do lugar das cenas](modules/campaign-scene-prep.md): origem, recorte, segredos impressos, quem pode ver a imagem, prévia como jogador e vínculo ao roteiro (DND-136).
 - [Encontros prontos para jogar](modules/campaign-encounters.md): dificuldade com a conta à mostra, posições conferidas no mapa, reforços, início sem duplicar nada e desfecho sem luta (DND-137).
 - [Atlas da campanha](modules/campaign-atlas.md): mapas do mundo ao interior de uma construção ligados aos locais do diário, rotas percorridas e planejadas, e o que cada jogador recebe (DND-140).

@@ -124,6 +124,8 @@ levam ação, contagens e códigos, nunca nomes nem textos do material.
 - `PlaceWindow` tem cinco etapas: Origem, Imagem, Jogadores, Mapa e Conferir. Grade, paredes, portas e luz continuam nos editores de sempre.
 - O visor de materiais tem **Recortar**, e o menu de um mapa tem **Corrigir imagem**, que pode levar a correção às cenas privadas que a usam.
 
+Ligar ou trocar o mapa de uma cena do roteiro pede a [distribuição do elenco](campaign-cast-distribution.md) (DND-157), só no rascunho.
+
 ## Testes
 
 `tests/backend/campaigns/scene-prep/` e `tests/frontend/campaigns/scene-prep/`. IA, storage e Pusher são simulados. Conferência no navegador em
