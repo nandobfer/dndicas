@@ -76,11 +76,11 @@ export async function loadSource(campaignId: string, id: string, session?: Clien
 }
 
 /** Quando foi cada análise e o que o grupo pode ouvir dela, para as listas. As que perderam a gravação e a partida ficam de fora. */
-export async function sourceHeads(campaignId: string, ids: string[]): Promise<Map<string, { startedAt: number; /** Data incerta de uma sessão reconstruída sem gravação. */ when?: PlayWhen; /** Da partida: vem do plano e é só do mestre. */ title: string; played: boolean; shared: Set<string> }>> {
+export async function sourceHeads(campaignId: string, ids: string[], session?: ClientSession): Promise<Map<string, { startedAt: number; /** Data incerta de uma sessão reconstruída sem gravação. */ when?: PlayWhen; /** Da partida: vem do plano e é só do mestre. */ title: string; played: boolean; shared: Set<string> }>> {
     if (!ids.length) return new Map()
-    const linked = await plays().find({ campaignId, $or: [{ analysisId: { $in: ids } }, { analysisId: { $exists: false }, $or: [{ _id: { $in: ids } }, { recordings: { $in: ids } }] }] }).sort({ startedAt: 1 }).toArray()
+    const linked = await plays().find({ campaignId, $or: [{ analysisId: { $in: ids } }, { analysisId: { $exists: false }, $or: [{ _id: { $in: ids } }, { recordings: { $in: ids } }] }] }, { session }).sort({ startedAt: 1 }).toArray()
     const recorded = await sessions()
-        .find({ ...scopeOf(campaignId), open: false, _id: { $in: [...new Set([...ids, ...linked.flatMap((play) => play.recordings)])] } })
+        .find({ ...scopeOf(campaignId), open: false, _id: { $in: [...new Set([...ids, ...linked.flatMap((play) => play.recordings)])] } }, { session })
         .project<Pick<Recording, "_id" | "startedAt" | "visibility">>({ startedAt: 1, visibility: 1 })
         .toArray()
     const byId = new Map(recorded.map((r) => [r._id, r]))

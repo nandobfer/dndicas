@@ -92,6 +92,7 @@ simulação de usuário recebe 404 e campanha arquivada é só consulta. `campai
   (`structure/proposal-fields.tsx`).
 - Depois de aplicar, o capítulo cresce na linha do tempo e abre no painel (`ChapterBrief`), onde se lê, edita e organiza as sessões. O texto
   espera o Salvar do painel; unir, dividir e mover valem na hora.
+- Se a história mudar depois, as partes do capítulo recebem propostas nos [ajustes](campaign-reconcile.md) (DND-134).
 
 ## Testes
 

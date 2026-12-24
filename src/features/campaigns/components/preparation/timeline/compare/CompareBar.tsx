@@ -1,6 +1,6 @@
 "use client"
 
-import { FilterX, Loader2, Pause, Play, RotateCcw, SkipBack, SkipForward, Sparkles, Square } from "lucide-react"
+import { FilterX, GitPullRequestArrow, Loader2, Pause, Play, RotateCcw, SkipBack, SkipForward, Sparkles, Square } from "lucide-react"
 import { Button } from "@/components/ui/opex/button"
 import { Skeleton } from "@/core/ui/skeleton"
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/core/ui/select"
@@ -31,7 +31,7 @@ export function LayerStroke({ layer }: { layer: CompareLayer }) {
 }
 
 /** Camadas, filtros, análise e reprodução da comparação (DND-133). */
-export function CompareBar({ editable }: { editable: boolean }) {
+export function CompareBar({ editable, onAdjust }: { editable: boolean; onAdjust: () => void }) {
     const view = useComparison()
     if (!view) return null
     return (
@@ -41,6 +41,11 @@ export function CompareBar({ editable }: { editable: boolean }) {
                 <p role="status" className="ml-auto text-xs text-white/70">
                     {summaryText(view.data.summary)}
                 </p>
+                {view.data.canEdit && (
+                    <Button size="sm" variant={view.data.summary.review > 0 ? "default" : "outline"} onClick={onAdjust}>
+                        <GitPullRequestArrow aria-hidden /> Ajustar a preparação
+                    </Button>
+                )}
             </div>
             {!view.hasOriginal && <p className="text-xs text-white/60">Esta campanha ainda não tem um plano original. Defina um em Versões para comparar com o começo.</p>}
             {view.originalFailed && (

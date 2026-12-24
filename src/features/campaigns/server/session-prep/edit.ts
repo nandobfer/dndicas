@@ -43,20 +43,23 @@ export interface Editing {
     prep: SessionPrepDoc
     scenes: Awaited<ReturnType<typeof readScript>>["scenes"]
     blocks: PrepBlock[]
+    /** Cópia guardada antes desta edição, se houve uma. */
+    version: number | null
 }
-/** Abre o roteiro numa transação do mestre. `keep`: guarda uma cópia antes, mesmo que ele tenha acabado de editar. */
+/** O roteiro de uma sessão dentro de uma transação do mestre já aberta. `keep`: guarda uma cópia antes, mesmo que ele tenha acabado de editar. */
+export async function openScript(viewer: JournalViewer, session: ClientSession, sessionId: string, { keep = false, kind = "auto" }: { keep?: boolean; kind?: "auto" | "reconcile" } = {}): Promise<Editing> {
+    const plan = await planDocOf(viewer.campaignId, session)
+    const content = contentOf(plan)
+    const node = requireSession(content, sessionId)
+    const lived = await livedEntries(viewer.campaignId, content, session)
+    if (hasHappened(node, lived)) throw livedSession()
+    const prep = await ensurePrep(viewer.campaignId, viewer.ownerId, sessionId, session)
+    const script = await readScript(viewer.campaignId, sessionId, content, session)
+    const version = await beforeEdit(prep, script, session, keep, kind)
+    return { viewer, session, plan: plan!, content, lived, prep, ...script, version }
+}
 export async function editScript<T>(master: Master, sessionId: string, fn: (editing: Editing) => Promise<T>, keep = false): Promise<T> {
-    const editing = ownerTransaction(master.campaignId, master.userId, async (viewer, session) => {
-        const plan = await planDocOf(viewer.campaignId, session)
-        const content = contentOf(plan)
-        const node = requireSession(content, sessionId)
-        const lived = await livedEntries(viewer.campaignId, content, session)
-        if (hasHappened(node, lived)) throw livedSession()
-        const prep = await ensurePrep(viewer.campaignId, viewer.ownerId, sessionId, session)
-        const script = await readScript(viewer.campaignId, sessionId, content, session)
-        await beforeEdit(prep, script, session, keep)
-        return fn({ viewer, session, plan: plan!, content, lived, prep, ...script })
-    })
+    const editing = ownerTransaction(master.campaignId, master.userId, async (viewer, session) => fn(await openScript(viewer, session, sessionId, { keep })))
     return editing.catch((error: { code?: number }) => {
         throw error.code === 11000 ? prepConflict() : error
     })
@@ -124,6 +127,12 @@ export async function commandBlock(master: Master, sessionId: string, blockId: s
     if (command.type !== "lock") await requestDistribution(master.campaignId, master.userId, sessionId)
 }
 
+/** Um trecho com outro conteúdo, conferido como em qualquer edição do mestre. */
+export async function rewritten(editing: Editing, block: PrepBlock, content: PrepContent): Promise<PrepBlock> {
+    await checkContent(editing, content, block.content)
+    return { ...block, content, alerts: alertsOf(content), edited: true }
+}
+
 async function changed(editing: Editing, block: PrepBlock, command: BlockCommand): Promise<PrepBlock[]> {
     const { blocks } = editing
     const swap = (next: PrepBlock) => blocks.map((row) => (row === block ? next : row))
@@ -131,8 +140,7 @@ async function changed(editing: Editing, block: PrepBlock, command: BlockCommand
         case "edit":
             if (command.content.kind !== block.content.kind) throw wrong("O tipo de um trecho não muda. Crie outro.")
             if (sameContent(command.content, block.content)) return [...blocks]
-            await checkContent(editing, command.content, block.content)
-            return swap({ ...block, content: command.content, alerts: alertsOf(command.content), edited: true })
+            return swap(await rewritten(editing, block, command.content))
         case "lock":
             return swap({ ...block, locked: command.locked })
         case "move":

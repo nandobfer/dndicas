@@ -146,7 +146,7 @@ export function ProposalCompare({ fields, before, after, labels }: { fields: rea
     return <CompareFields rows={fields.map((field) => ({ label: STRUCTURE_FIELD_LABELS[field], sides: [valueOf(field, before, itemLink), valueOf(field, after, itemLink)] }))} labels={labels} />
 }
 
-export function CompareFields({ rows, labels }: { rows: readonly { label: string; sides: readonly [ReactNode, ReactNode] }[]; labels: readonly [string, string] }) {
+export function CompareFields({ rows, labels }: { rows: readonly { label: string; sides: readonly ReactNode[] }[]; labels: readonly string[] }) {
     return (
         <div className="space-y-4">
             {rows.map(({ label, sides }) => (
@@ -154,7 +154,7 @@ export function CompareFields({ rows, labels }: { rows: readonly { label: string
                     <h5 className="text-xs font-semibold text-white/80">{label}</h5>
                     <div className="grid grid-cols-[repeat(auto-fit,minmax(min(100%,15rem),1fr))] gap-2">
                         {sides.map((value, side) => (
-                            <div key={side} className={cn("min-w-0 space-y-1 rounded-lg border p-2 text-sm", side ? "border-primary/40 bg-primary/5" : "border-white/10 bg-white/[0.02]")}>
+                            <div key={side} className={cn("min-w-0 space-y-1 rounded-lg border p-2 text-sm", side === 1 ? "border-primary/40 bg-primary/5" : "border-white/10 bg-white/[0.02]")}>
                                 <p className="text-[11px] font-medium text-white/50">{labels[side]}</p>
                                 {value || <p className="text-xs text-white/50">Vazio</p>}
                             </div>

@@ -6,6 +6,7 @@ import type { DivergenceRunDto, DivergencesDto, SpentDto } from "../../divergenc
 import type { DivergenceResult } from "../../divergence/types"
 import { divergenceRuns } from "../../models/divergences"
 import type { Master } from "../materials/access"
+import { withHandled } from "../reconcile/source"
 import { costSum, paidRows, type PaidRow } from "../structure/costs"
 import { paidStage } from "./job"
 import { factsHash, loadDivergenceSource, planHash, type DivergenceSource } from "./source"
@@ -47,7 +48,7 @@ export const toResult = (source: DivergenceSource): DivergenceResult => detectDi
 
 export async function readDivergences(master: Master): Promise<DivergencesDto> {
     const source = await loadDivergenceSource(master.campaignId)
-    const result = toResult(source)
+    const result = await withHandled(source, toResult(source))
     return {
         ...result,
         campaignId: master.campaignId,

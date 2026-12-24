@@ -21,6 +21,8 @@ export interface PreparationLocation {
     /** Original, vivido e atual sobrepostos, e a divergência ou o fato aberto (DND-133). */
     compare: boolean
     divergence: string | null
+    /** Ajustes da preparação abertos sobre a linha do tempo (DND-134): "sim" ou o item a que ir. */
+    adjust: string | null
     /** Materiais: o aberto, a versão citada (sem ela, a atual), o lugar (`formatPlace`) e o termo pesquisado. */
     material: string | null
     version: number | null
@@ -69,9 +71,9 @@ export type ChapterTab = (typeof CHAPTER_TABS)[number]
 export const TIMELINE_VIEWS = ["mapa", "linha", "lista"] as const
 export type TimelineViewMode = (typeof TIMELINE_VIEWS)[number]
 
-export const PREPARATION_START: PreparationLocation = { area: PREPARATION_DEFAULT_AREA, kind: null, status: null, audience: null, q: "", record: null, item: null, entity: null, view: null, compare: false, divergence: null, material: null, version: null, place: null, term: "", section: null, proposal: null, history: null, prep: null, tab: null, script: null, cast: false, castScenes: false, ready: false, encounter: null, atlas: null, spot: null, network: NETWORK_START, fromNetwork: false, fromProposal: false, fromHistory: false }
+export const PREPARATION_START: PreparationLocation = { area: PREPARATION_DEFAULT_AREA, kind: null, status: null, audience: null, q: "", record: null, item: null, entity: null, view: null, compare: false, divergence: null, adjust: null, material: null, version: null, place: null, term: "", section: null, proposal: null, history: null, prep: null, tab: null, script: null, cast: false, castScenes: false, ready: false, encounter: null, atlas: null, spot: null, network: NETWORK_START, fromNetwork: false, fromProposal: false, fromHistory: false }
 
-/** Lê `?area=&tipo=&situacao=&quem=&busca=&registro=&item=&entidade=&visao=&comparar=&desvio=&material=&versao=&local=&termo=&aba=&proposta=&preparo=&roteiro=&elenco=&conferencia=&encontro=&lugar=&ponto=&volta=` e a posição da rede (`parseNetwork`); valores desconhecidos são ignorados. */
+/** Lê `?area=&tipo=&situacao=&quem=&busca=&registro=&item=&entidade=&visao=&comparar=&desvio=&ajustes=&material=&versao=&local=&termo=&aba=&proposta=&preparo=&roteiro=&elenco=&conferencia=&encontro=&lugar=&ponto=&volta=` e a posição da rede (`parseNetwork`); valores desconhecidos são ignorados. */
 export function parsePreparation(params: URLSearchParams): PreparationLocation {
     const area = params.get("area")
     const kind = params.get("tipo")
@@ -82,6 +84,7 @@ export function parsePreparation(params: URLSearchParams): PreparationLocation {
     const entity = params.get("entidade")
     const view = params.get("visao")
     const divergence = params.get("desvio")
+    const adjust = params.get("ajustes")
     const known = isWorldKind(kind) ? kind : null
     const material = params.get("material")
     const version = params.get("versao")
@@ -109,6 +112,7 @@ export function parsePreparation(params: URLSearchParams): PreparationLocation {
         view: (TIMELINE_VIEWS as readonly string[]).includes(view ?? "") ? (view as TimelineViewMode) : null,
         compare: params.get("comparar") === "sim",
         divergence: divergence && divergence.length <= 400 ? divergence : null,
+        adjust: adjust && /^(?:sim|[0-9a-f-]{36})$/.test(adjust) ? adjust : null,
         material: opened,
         version: opened && /^[1-9]\d{0,4}$/.test(version ?? "") ? Number(version) : null,
         place: opened && place ? formatPlace(place) : null,
@@ -148,6 +152,7 @@ export function preparationQuery(location: PreparationLocation): string {
     if (location.view) params.set("visao", location.view)
     if (location.compare) params.set("comparar", "sim")
     if (location.divergence) params.set("desvio", location.divergence)
+    if (location.adjust) params.set("ajustes", location.adjust)
     if (location.material) params.set("material", location.material)
     if (location.version) params.set("versao", String(location.version))
     if (location.place) params.set("local", location.place)

@@ -33,6 +33,8 @@ import { CompareBar, CompareSkeleton } from "./compare/CompareBar"
 import { DivergenceList } from "./compare/DivergenceList"
 import { DivergencePanel, GhostPanel } from "./compare/DivergencePanel"
 import { ComparisonProvider, useTimelineComparison } from "./compare/useTimelineComparison"
+import type { AdjustDraft } from "./reconcile/reconcile-context"
+import { ReconcileReview } from "./reconcile/ReconcileReview"
 import { LooseFacts } from "./LooseFacts"
 import { ConnectDialog, FactDialog, MoveDialog, RemoveDialog, SplitChapterDialog } from "./PlanDialogs"
 import { PlanItemMenu, type MenuState } from "./PlanItemMenu"
@@ -241,6 +243,17 @@ function Timeline({ campaign, navigation, data, plan, active }: { campaign: Camp
             }),
         [setParts],
     )
+    const [adjusts, setAdjusts] = useState<ReadonlyMap<string, AdjustDraft>>(new Map())
+    const setAdjust = useCallback(
+        (id: string, next: AdjustDraft | null) =>
+            setAdjusts((before) => {
+                const map = new Map(before)
+                if (next) map.set(id, next)
+                else map.delete(id)
+                return map
+            }),
+        [setAdjusts],
+    )
     const [picking, setPicking] = useState<ReadonlySet<string> | null>(null)
     const [setup, setSetup] = useState<{ ids: readonly string[]; before?: ChapterDto["config"] } | null>(null)
     const [growth, setGrowth] = useState<TimelineChapters["growth"]>(null)
@@ -262,6 +275,12 @@ function Timeline({ campaign, navigation, data, plan, active }: { campaign: Camp
     const leaveReview = (item: string) => {
         setFocus({ id: item, on: "heading" })
         go({ prep: null, tab: null, proposal: null, item, divergence: null })
+    }
+    const adjusting = viewing === null && !review ? location.adjust : null
+    const leaveAdjusts = (changed: readonly string[]) => {
+        go({ adjust: null })
+        const ids = [...new Set(changed)].filter((id) => plain.tree.byId.has(id))
+        if (ids.length) setGrowth({ chapterId: "", order: new Map(ids.map((id, i) => [id, i])), pulse: true })
     }
     const startPicking = () => {
         open(null)
@@ -291,7 +310,7 @@ function Timeline({ campaign, navigation, data, plan, active }: { campaign: Camp
         }
     }, [viewing, list, editable, openReview, picking, plain.tree, plain.facts, growth, setSetup, setPicking])
 
-    const [leaving, setLeaving] = useUnsavedGuard(drafts.size > 0 || parts.size > 0)
+    const [leaving, setLeaving] = useUnsavedGuard(drafts.size > 0 || parts.size > 0 || adjusts.size > 0)
 
     const panelClass = mode !== "lista" && wide ? "absolute inset-y-2 right-2 z-20 w-96 shadow-2xl" : wide ? "sticky top-[calc(var(--site-header-bottom,0px)_+_0.5rem)] max-h-[80dvh]" : ""
     const aside = comparing?.opened ? <DivergencePanel key={comparing.opened.key} view={comparing} onClose={close} className={panelClass} /> : comparing?.ghost ? <GhostPanel key={comparing.ghost} view={comparing} id={comparing.ghost} onClose={close} className={panelClass} /> : null
@@ -347,6 +366,18 @@ function Timeline({ campaign, navigation, data, plan, active }: { campaign: Camp
                                 />
                             ) : review && !preparing.isError ? (
                                 <TimelineSkeleton />
+                            ) : adjusting ? (
+                                <ReconcileReview
+                                    campaign={campaign}
+                                    item={adjusting === "sim" ? null : adjusting}
+                                    drafts={adjusts}
+                                    setDraft={setAdjust}
+                                    onLeave={leaveAdjusts}
+                                    onVersion={(number) => {
+                                        go({ adjust: null })
+                                        setViewing(number)
+                                    }}
+                                />
                             ) : (
                                 <div ref={root} className="space-y-3">
                                     {location.fromNetwork && (
@@ -403,7 +434,7 @@ function Timeline({ campaign, navigation, data, plan, active }: { campaign: Camp
                                             {list && viewing === null && <ChapterRuns available={list.ai.available} editable={editable && list.canEdit} actions={chapterActions} onReview={openReview} />}
                                             {comparison.on &&
                                                 (comparing ? (
-                                                    <CompareBar editable={canEdit} />
+                                                    <CompareBar editable={canEdit} onAdjust={() => go({ adjust: "sim" })} />
                                                 ) : comparison.query.isError ? (
                                                     <ErrorState card size="sm" title="Não foi possível comparar a história com o plano." description={apiErrorMessage(comparison.query.error, "Verifique a conexão e tente de novo.")} onRetry={() => void comparison.query.refetch()} isRetrying={comparison.query.isFetching} />
                                                 ) : (
@@ -518,12 +549,13 @@ function Timeline({ campaign, navigation, data, plan, active }: { campaign: Camp
                             open={leaving !== null}
                             onOpenChange={(next) => !next && setLeaving(null)}
                             title="Descartar alterações não salvas?"
-                            description="Há textos da linha do tempo ou da preparação de um capítulo que ainda não foram salvos. Se fechar agora, eles serão perdidos."
+                            description="Há textos da linha do tempo, da preparação de um capítulo ou dos ajustes que ainda não foram salvos. Se fechar agora, eles serão perdidos."
                             confirmLabel="Descartar e fechar"
                             variant="destructive"
                             onConfirm={() => {
                                 setDrafts(new Map())
                                 setParts(new Map())
+                                setAdjusts(new Map())
                                 setLeaving(null)
                                 leaving?.()
                             }}

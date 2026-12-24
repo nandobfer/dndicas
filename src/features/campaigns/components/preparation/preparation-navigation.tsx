@@ -18,9 +18,12 @@ const Context = createContext<PreparationNavigation | null>(null)
 export const PreparationNavigationProvider = Context.Provider
 export const usePreparationNavigation = () => useContext(Context)
 
+/** Ir a um item ou à comparação fecha os ajustes, que ocupam o lugar da linha do tempo (DND-134). */
+export const movePreparation = (before: PreparationLocation, change: Partial<PreparationLocation>): PreparationLocation => ({ ...before, ...(change.item || change.divergence || change.compare ? { adjust: null } : {}), ...change })
+
 /**
  * O estado é local e a URL o acompanha (a History API do navegador, que o Next integra): a tela responde na hora e a busca
- * não disputa com uma navegação pendente. Trocar de área, de registro, de item do plano ou da proposta, de lugar num material de mapa no atlas ou de lugar na rede cria um passo no histórico; filtros, não.
+ * não disputa com uma navegação pendente. Trocar de área, de registro, de item do plano ou da proposta, dos ajustes, de lugar num material de mapa no atlas ou de lugar na rede cria um passo no histórico; filtros, não.
  */
 export function useUrlPreparationNavigation(): PreparationNavigation {
     const params = useSearchParams()
@@ -38,11 +41,11 @@ export function useUrlPreparationNavigation(): PreparationNavigation {
     const go = useCallback(
         (change: Partial<PreparationLocation>, { replace = false }: { replace?: boolean } = {}) => {
             const before = current.current
-            const next = { ...before, ...change }
+            const next = movePreparation(before, change)
             const query = preparationQuery(next)
             if (query === preparationQuery(before)) return
             const url = `${window.location.pathname}${query ? `?${query}` : ""}`
-            const step = (["area", "record", "item", "material", "version", "place", "proposal", "prep", "script", "cast", "castScenes", "ready", "encounter", "atlas"] as const).some((field) => next[field] !== before[field]) || isNetworkStep(before.network, next.network)
+            const step = (["area", "record", "item", "material", "version", "place", "proposal", "prep", "adjust", "script", "cast", "castScenes", "ready", "encounter", "atlas"] as const).some((field) => next[field] !== before[field]) || isNetworkStep(before.network, next.network)
             if (step && !replace) window.history.pushState(null, "", url)
             else window.history.replaceState(null, "", url)
             show(next)
@@ -73,6 +76,6 @@ export function useSessionPreparationNavigation(userId: string, campaignId: stri
             /* Sem armazenamento, a janela só não lembra a posição. */
         }
     }, [key, location])
-    const go = useCallback((change: Partial<PreparationLocation>) => setLocation((before) => ({ ...before, ...change })), [])
+    const go = useCallback((change: Partial<PreparationLocation>) => setLocation((before) => movePreparation(before, change)), [])
     return useMemo(() => ({ location, go, windowed: true }), [location, go])
 }

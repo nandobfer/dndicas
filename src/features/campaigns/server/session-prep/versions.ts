@@ -53,19 +53,20 @@ export async function snapshotPrep(campaignId: string, sessionId: string, kind: 
     if (!prep) throw sessionMissing()
     const version = prep.lastVersion
     await sessionVersions().insertOne({ _id: randomUUID(), campaignId, sessionId, version, kind, name, scenes: scenes.map(({ id, title, summary, involved, sceneId, imageId }) => ({ id, title, summary, involved, sceneId, imageId })), blocks: [...blocks], createdAt: Date.now() }, { session })
-    if (kind !== "manual" && kind !== "play") {
-        // A versão usada numa partida é o que o mestre leu naquela noite: nunca sai sozinha.
-        const old = await sessionVersions().find({ campaignId, sessionId, kind: { $nin: ["manual", "play"] } }, { session, projection: { _id: 1 } }).sort({ version: -1 }).skip(L.autoVersions).toArray()
+    if (kind === "auto" || kind === "restore") {
+        // A versão usada numa partida é o que o mestre leu naquela noite, e a de antes dos ajustes (DND-134) é a volta deles: nunca saem sozinhas.
+        const old = await sessionVersions().find({ campaignId, sessionId, kind: { $in: ["auto", "restore"] } }, { session, projection: { _id: 1 } }).sort({ version: -1 }).skip(L.autoVersions).toArray()
         if (old.length) await sessionVersions().deleteMany({ _id: { $in: old.map((row) => row._id) } }, { session })
     }
     return version
 }
 
 /** Antes de o mestre mudar algo: guarda o que a IA entregou e, depois de um tempo parado, o que ele tinha deixado. */
-export async function beforeEdit(prep: SessionPrepDoc, script: Script, session: ClientSession, force = false) {
+export async function beforeEdit(prep: SessionPrepDoc, script: Script, session: ClientSession, force = false, kind: "auto" | "reconcile" = "auto"): Promise<number | null> {
     const first = !prep.editedAt || (prep.finishedAt ?? 0) > prep.editedAt
-    if (force || first || Date.now() - prep.editedAt! > L.idleMs) await snapshotPrep(prep.campaignId, prep._id, "auto", script, session)
+    const version = force || first || Date.now() - prep.editedAt! > L.idleMs ? await snapshotPrep(prep.campaignId, prep._id, kind, script, session) : null
     await sessionPreps().updateOne({ _id: prep._id, campaignId: prep.campaignId }, { $set: { editedAt: Date.now() } }, { session })
+    return version
 }
 
 export async function readScript(campaignId: string, sessionId: string, content: PlanContent, session?: ClientSession) {
