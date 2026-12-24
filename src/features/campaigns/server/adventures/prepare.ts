@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto"
 import type { mongo } from "mongoose"
 import { COPY_LIMITS as L } from "../../adventures/constants"
-import { chooseItems } from "../../adventures/selection"
+import { chooseItems, type CopyChoice } from "../../adventures/selection"
 import type { CopyRequest } from "../../adventures/schema"
 import { ATLAS_LIMITS } from "../../atlas/constants"
 import { MATERIAL_LIMITS } from "../../materials/constants"
@@ -19,13 +19,15 @@ import { buildGraph, type Graph } from "./graph"
 import { alive, commit, CopyError, type CopyJob } from "./job"
 import { readSource, type Source } from "./read"
 import { createRemap } from "./remap"
-import { EMPTY_TARGET, findReused, identities, readTarget, reuseCast, reusedItems, type ReusedItem } from "./reuse"
+import { EMPTY_TARGET, findReused, identities, readTarget, reuseCast, reusedItems, type Reused, type ReusedItem } from "./reuse"
 
 /** Primeira etapa (DND-146): lê a origem, limpa, troca os ids e separa tudo o que vai entrar. Nada aparece no destino. */
 
 export interface Prepared {
     assembled: Assembled
     used: ReusedItem[]
+    choice: CopyChoice
+    reused: Reused
 }
 type Plan = Pick<CopyDoc, "_id" | "sourceId" | "targetId" | "request">
 
@@ -46,7 +48,7 @@ export async function prepareCopy(copy: Plan, source: Source, graph: Graph): Pro
     const target = existing ? await readTarget(source, targetId, reused) : EMPTY_TARGET
     const remap = createRemap({ copyId: copy._id, sourceId: source.campaignId, targetId, own: source.own, reused })
     const level = request.target.kind === "campaign" ? (request.target.party?.level ?? null) : null
-    return { assembled: assemble({ source, graph, choice, remap, reused, identities: known, level, target, instance: instance(), now: Date.now() }), used }
+    return { assembled: assemble({ source, graph, choice, remap, reused, identities: known, level, target, instance: instance(), now: Date.now() }), used, choice, reused }
 }
 
 export type LimitIssue = "space" | "limit"

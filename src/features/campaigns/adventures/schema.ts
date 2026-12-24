@@ -25,6 +25,7 @@ export const copySelectionSchema = z.strictObject({
     /** Escolhidos pelo conjunto que o mestre decidiu deixar de fora: as citações viram texto. */
     without: z.array(z.string().max(40)).max(L.picks).default([]),
 })
+export const hasPicks = ({ all, nodes, entries, scenes, maps, materials }: z.infer<typeof copySelectionSchema>) => all || [nodes, entries, scenes, maps, materials].some((rows) => rows.length > 0)
 export type CopySelection = z.infer<typeof copySelectionSchema>
 
 export const copyTargetSchema = z.discriminatedUnion("kind", [
@@ -37,7 +38,7 @@ export type CopyTarget = z.infer<typeof copyTargetSchema>
 export const copyRequestSchema = z.strictObject({
     sourceId: objectId,
     version: z.enum(COPY_VERSIONS),
-    selection: copySelectionSchema,
+    selection: copySelectionSchema.refine(hasPicks, "Escolha o que levar."),
     target: copyTargetSchema,
     /** Entradas em que o mestre preferiu o texto de agora, e não o de antes do jogo. */
     current: ids,

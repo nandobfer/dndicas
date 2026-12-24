@@ -172,6 +172,8 @@ export const CAMPAIGN_RECONCILE_JOB_ID = "campaign-reconcile-recovery"
 export const CAMPAIGN_ATLAS_JOB_ID = "campaign-atlas-recovery"
 /** Reconstrução do histórico (DND-145): retoma as leituras que pararam no meio. */
 export const CAMPAIGN_HISTORY_JOB_ID = "campaign-history-recovery"
+/** Biblioteca de aventuras (DND-146): retoma as cópias de preparação que pararam no meio e apaga o que sobrou das que não concluíram. */
+export const CAMPAIGN_COPIES_JOB_ID = "campaign-copies-recovery"
 /** Reconciliação das memórias das campanhas Maddox com o Engramind (DND-21). */
 export const ENGRAMIND_CAMPAIGN_SYNC_JOB_ID = "engramind-campaign-memories-sync"
 
@@ -287,6 +289,13 @@ export const DEFAULT_CRON_JOBS: CronJobConfig[] = [
     {
         id: CAMPAIGN_READY_JOB_ID,
         label: "Retomar a preparação das sessões para jogar",
+        kind: "internal",
+        schedule: { type: "interval", minutes: 1 },
+        enabled: true,
+    },
+    {
+        id: CAMPAIGN_COPIES_JOB_ID,
+        label: "Retomar as cópias de preparação da biblioteca de aventuras",
         kind: "internal",
         schedule: { type: "interval", minutes: 1 },
         enabled: true,

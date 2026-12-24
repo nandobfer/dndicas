@@ -45,6 +45,10 @@ export const COPY_LIMITS = {
     /** Itens escolhidos um a um; acima disso, o mestre leva o capítulo inteiro. */
     picks: 1000,
     party: 12,
+    /** Cópias da mesma pessoa andando ao mesmo tempo. */
+    running: 3,
+    /** Encontros por página em "Ajustar para este grupo". */
+    encounters: 10,
     /** Documentos que entram numa campanha existente, todos na mesma transação. */
     existingDocs: 4000,
     /** Documentos por gravação. */

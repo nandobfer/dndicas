@@ -98,6 +98,11 @@ export async function register() {
             .then(({ recoverReconcile }) => recoverReconcile())
             .catch((error: unknown) => logger.error({ reason: (error as Error)?.name }, "[boot] Falha ao retomar os ajustes da preparação"))
 
+        // DND-146: cópias de preparação que o reinício interrompeu.
+        void import("@/features/campaigns/server/adventures/recovery")
+            .then(({ recoverCopies }) => recoverCopies())
+            .catch((error: unknown) => logger.error({ reason: (error as Error)?.name }, "[boot] Falha ao retomar as cópias de preparação"))
+
         // DND-155: atlas cuja montagem o reinício interrompeu.
         void import("@/features/campaigns/server/atlas/assembly/recovery")
             .then(({ recoverAssemblies }) => recoverAssemblies())

@@ -99,6 +99,9 @@ async function clean(copy: CopyDoc) {
             async (signal) => {
                 let pending = 0
                 if (copy.state !== "ready") {
+                    // Uma parada no meio da limpeza não pode deixar a cópia retomar com arquivos que já não existem.
+                    await copyPieces().updateMany({ copyId, type: "file" }, { $set: { done: false } as object })
+                    if (copy.state === "failed" && !(await copies().updateOne(mine, { $set: { stage: "read" } })).matchedCount) throw new LostLease()
                     const files = (await copyPieces().find({ copyId, type: "file" }).toArray()).flatMap((row) => (row.type === "file" ? [row.to] : []))
                     pending = await dropFiles(files)
                     const versions: string[] = []
@@ -128,8 +131,7 @@ async function clean(copy: CopyDoc) {
                 const attempts = copy.attempts + 1
                 if (pending && attempts < L.attempts * 2) return void (await copies().updateOne(mine, { $set: { attempts, next: Date.now() + backoff(attempts) } }))
                 await copyPieces().deleteMany({ copyId })
-                // Uma nova tentativa recomeça da leitura: não sobrou nada das outras etapas.
-                await copies().updateOne(mine, { $set: { dirty: false, ...(copy.state === "failed" ? { stage: "read" as const } : {}) }, $unset: { plan: 1, joined: 1, reused: 1, cover: 1 } })
+                await copies().updateOne(mine, { $set: { dirty: false }, $unset: { plan: 1, joined: 1, reused: 1, cover: 1 } })
             },
         )
     } catch (error) {
