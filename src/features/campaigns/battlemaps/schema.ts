@@ -87,7 +87,8 @@ export type Content = z.infer<typeof edits> & {
     rejected: string[]
 }
 export type Approval = "manual" | "ai"
-export type FailureCode = "provider-limit" | "unavailable" | "invalid" | "failed"
+/** `timeout`: o nosso prazo venceu. `provider`: rede, provedor ou o prazo dele. `invalid`: só a geometria reprovada. */
+export type FailureCode = "timeout" | "provider-limit" | "provider" | "unreadable" | "contract" | "invalid" | "unavailable" | "interrupted" | "failed"
 export type Failure = { stage: Stage; code: FailureCode }
 export type Draft = Dimensions & {
     id: string

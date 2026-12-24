@@ -42,5 +42,5 @@ export type Material = {
     exposure?: Exposure
     createdAt: string
 }
-export type Job = { id: string; status: string; assetId?: string; counts: boolean; createdAt: string }
-export type Availability = { available: boolean; references: boolean; ratios: ImageRequest["ratio"][]; remaining: number; next?: number; /** Só para o mestre. */ model?: string }
+export type Job = { id: string; status: string; assetId?: string; counts: boolean; /** O provedor recusou por limite de uso. */ limited?: boolean; createdAt: string }
+export type Availability = { available: boolean; references: boolean; ratios: ImageRequest["ratio"][]; /** Só para o mestre. */ model?: string }

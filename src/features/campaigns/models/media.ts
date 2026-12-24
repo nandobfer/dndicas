@@ -55,6 +55,8 @@ const jobs = new Schema(
         responseId: String,
         used: Number,
         dispatched: Boolean,
+        /** O provedor recusou por limite de uso dele (429 ou plano). */
+        limited: Boolean,
     },
     { timestamps: true, collection: "campaign_image_generations" },
 )

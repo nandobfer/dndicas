@@ -6,6 +6,7 @@ import { withTimeout } from "@/features/ai/server/image-runtime"
 import { noLettering } from "@/features/ai/image-prompts"
 import { Jobs, Assets } from "../../models/media"
 import { Characters, Npcs } from "../../models/preparation"
+import { providerLimited } from "../../battlemaps/provider-limit"
 import { requestImage, requestScene, storedImageRequest, type Availability, type ImageRequest, type Job, type SceneRequest } from "../../media/schema"
 import { missing } from "../access"
 import { asset, actor, mutate, denied, conflict, checkGeneratorAccess, type Actor } from "./access"
@@ -21,38 +22,14 @@ export async function settings() {
         model: s.model,
         ratios: campaignImageRatios(s.provider, s.model),
         references: imageModelSupportsReferences(s.provider, s.model),
-        campaign: s.campaignLimit ?? 10,
-        user: s.campaignUserLimit ?? 10,
     }
-}
-const day = 86400000
-// Cota da mídia da campanha. Battlemaps não entram nela nem são bloqueados por ela (DND-115).
-export async function quota(a: Actor, limits: { campaign: number; user: number }, session: ClientSession | null = null) {
-    const all = await Jobs.find({
-        campaignId: a.campaignId,
-        battlemap: { $exists: false },
-        analysis: { $ne: true },
-        counts: true,
-        createdAt: { $gt: new Date(Date.now() - day) },
-    })
-        .select("createdBy createdAt")
-        .sort({ createdAt: 1 })
-        .session(session)
-        .lean()
-    const mine = all.filter((j) => j.createdBy === a.userId)
-    const remaining = Math.max(0, Math.min(limits.campaign - all.length, limits.user - mine.length))
-    const next = Math.max(
-        all[all.length - limits.campaign]?.createdAt.getTime() || 0,
-        mine[mine.length - limits.user]?.createdAt.getTime() || 0,
-    )
-    return { remaining, next: next && limits.campaign && limits.user ? next + day : undefined }
 }
 export async function availability(a: Actor): Promise<Availability> {
     try {
         const s = await settings()
-        return { available: true, ratios: s.ratios, references: s.references, ...(await quota(a, s)), ...(a.owner ? { model: s.model } : {}) }
+        return { available: true, ratios: s.ratios, references: s.references, ...(a.owner ? { model: s.model } : {}) }
     } catch {
-        return { available: false, ratios: [], references: false, remaining: 0 }
+        return { available: false, ratios: [], references: false }
     }
 }
 async function material(a: Actor, id: string, s: ClientSession | null) {
@@ -107,6 +84,7 @@ const dto = (j: Row): Job => ({
     counts: j.counts,
     status: j.status,
     assetId: j.assetId ?? undefined,
+    ...(j.limited ? { limited: true } : {}),
 })
 export const reserve = async (a: Actor, operation: string, data: unknown) => dto(await reserveJob(a, operation, requestImage.parse(data)))
 export const reserveScene = (a: Actor, operation: string, data: SceneRequest) => reserveJob(a, operation, requestScene.parse(data))
@@ -125,7 +103,6 @@ async function reserveJob(a: Actor, operation: string, input: ImageRequest | Sce
                 if (input.references.length && !config.references)
                     throw new DomainError(409, "O modelo mudou. Remova as referências e confirme novamente.")
                 await resolve(a, input, session)
-                if (!(await quota(a, config, session)).remaining) throw new DomainError(429, "Cota esgotada. Aguarde a próxima liberação.")
                 return new Jobs({ ...filter, request, memberId: a.memberId, status: "queued" }).save({ session })
             })
         })())
@@ -135,33 +112,36 @@ async function reserveJob(a: Actor, operation: string, input: ImageRequest | Sce
 }
 /** Devolve à fila um job que falhou antes de chegar ao provedor. Depois do envio, nunca: pode ter sido cobrado. */
 export async function requeueUnsent(a: Actor, id: string) {
-    const config = await settings()
-    const job = await mutate(a, async (session) => {
-        if (!(await quota(a, config, session)).remaining) throw new DomainError(429, "Cota esgotada. Aguarde a próxima liberação.")
-        return Jobs.findOneAndUpdate(
+    await settings()
+    const job = await mutate(a, (session) =>
+        Jobs.findOneAndUpdate(
             { _id: id, campaignId: a.campaignId, status: "failed", dispatched: { $ne: true } },
-            { $set: { status: "queued", counts: true }, $unset: { startedAt: 1, completedAt: 1 } },
+            { $set: { status: "queued", counts: true }, $unset: { startedAt: 1, completedAt: 1, limited: 1 } },
             { session, returnDocument: "after" },
-        )
-    })
+        ),
+    )
     if (job) schedule(job)
 }
 const waiting = new Map<string, Row>()
-let running = 0
+/** A planta pode levar 10 minutos: com vagas próprias, ela não segura as imagens das outras campanhas (DND-156). */
+const lanes = { plan: 0, image: 0 }
+const LANE = 2
+const laneOf = (j: Row): keyof typeof lanes => (j.battlemap && j.request === "plan" ? "plan" : "image")
 export function schedule(j: Row) {
     if (j.status !== "queued") return
     waiting.set(String(j._id), j)
     drain()
 }
 function drain() {
-    while (running < 2 && waiting.size) {
-        const job = waiting.values().next().value!
-        waiting.delete(String(job._id))
-        running++
+    for (const [id, job] of waiting) {
+        const lane = laneOf(job)
+        if (lanes[lane] >= LANE) continue
+        waiting.delete(id)
+        lanes[lane]++
         void run(job)
             .catch(() => logger.warn("Falha ao processar geração da campanha"))
             .finally(() => {
-                running--
+                lanes[lane]--
                 drain()
             })
     }
@@ -251,7 +231,7 @@ async function run(j: Row) {
     } catch (err) {
         const job = await Jobs.findById(id)
         if (job && job.status !== "done")
-            await Jobs.updateOne({ _id: id, status: job.status }, { status: "failed", counts: !!job.dispatched, completedAt: new Date() })
+            await Jobs.updateOne({ _id: id, status: job.status }, { status: "failed", counts: !!job.dispatched, limited: providerLimited(err), completedAt: new Date() })
         logger.warn({ generationId: id, code: err instanceof DomainError ? err.status : "generation" }, "Falha na geração de campanha")
     } finally {
         if (a) await notice(a, "generation")
