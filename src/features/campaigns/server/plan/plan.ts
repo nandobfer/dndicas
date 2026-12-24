@@ -8,6 +8,7 @@ import { planIssues } from "../../plan/reachability"
 import type { PlanCommand } from "../../plan/schema"
 import type { CampaignPlanDto, PlanContent, PlanEditDto, StoredPlanContent } from "../../plan/types"
 import { joinsAfter, joinsOf, type Joins } from "../../session-prep/arrange"
+import { requestDistribution } from "../cast/distribution/request"
 import { ownerTransaction } from "../journal/entries"
 import type { JournalViewer } from "../journal/visibility"
 import { followSessions } from "../session-prep/follow"
@@ -97,6 +98,8 @@ export async function planEdited(viewer: Pick<JournalViewer, "campaignId" | "use
     for (const { type } of commands) actions[type] = (actions[type] ?? 0) + 1
     await recordAudit({ userId: viewer.userId, entidade: "PlanoCampanha", entidadeId: viewer.campaignId, acao: "ATUALIZAR", depois: { action: "editar", actions, revision } })
     await notifyPlan(viewer.campaignId, viewer.ownerId)
+    // Só o que muda quem está em que cena: escrever um título ou um resumo não redistribui o elenco.
+    if (commands.some((command) => ["add", "move", "remove"].includes(command.type) || (command.type === "update" && command.changes.sceneId !== undefined))) await requestDistribution(viewer.campaignId, viewer.ownerId)
 }
 
 export async function editPlan(campaignId: string, userId: string, revision: number, operation: string, commands: PlanCommand[]): Promise<PlanEditDto> {

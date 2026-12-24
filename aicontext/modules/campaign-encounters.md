@@ -9,6 +9,7 @@ conferidas no mapa, reforços e condução. Tudo é privado do mestre até ele i
 | --- | --- |
 | Objetivo, terreno, testes, estratégia, fuga, rendição | bloco do [roteiro](campaign-sessions.md), sem cópia |
 | Fichas, quantidades, lado e "oculto" padrão | [elenco da sessão](campaign-cast.md) |
+| Token no rascunho da cena antes do início | [elenco nas cenas](campaign-cast-distribution.md), que segue as posições e as regras daqui |
 | Posições, reforços, áreas, quem fica fora, dificuldade desejada, desfecho | `campaign_encounters` (`models/encounters.ts`) |
 | PV e condições | a ficha, como sempre. O plano nunca os grava |
 
@@ -104,6 +105,7 @@ Iniciar e chamar reforço são **uma transação só** (`start.ts`):
   fica aqui, com a mesma confirmação do Escudo (`StartEncounter`).
 - `components/shield/EncounterActions.tsx`: dentro da cena, no [Escudo](campaign-shield.md). **Iniciar encontro** abre a confirmação com
   quem entra e, ao concluir, a janela de Combate. O gatilho e a rodada do reforço são lembretes: ele acende, mas só o mestre chama.
+- O mapa é o `components/preparation/PlacementStage.tsx`, dividido com o [elenco nas cenas](campaign-cast-distribution.md).
 - **Encerrar encontro** vale para derrota, rendição, retirada, acordo ou encontro evitado, mesmo sem luta.
 
 ## Limites atuais

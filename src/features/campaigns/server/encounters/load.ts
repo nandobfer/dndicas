@@ -107,7 +107,7 @@ export interface SceneState extends Dimensions {
     wallStamp: string
     rows: Row[]
 }
-const mapKeyOf = (sceneId: string, mapVersionId: string, { size, x, y, rotation }: Grid) => [sceneId, mapVersionId, size, x, y, rotation].join(":")
+export const mapKeyOf = (sceneId: string, mapVersionId: string, { size, x, y, rotation }: Grid) => [sceneId, mapVersionId, size, x, y, rotation].join(":")
 
 /** A cena e o mapa em que o encontro aconteceria. Nulo: um dos dois não existe mais, e não dá para iniciar nela. */
 async function sceneMap(campaignId: string, sceneId: string, floors: readonly Floor[], session: Session) {

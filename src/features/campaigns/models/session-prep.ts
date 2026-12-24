@@ -73,6 +73,8 @@ export type SessionPrepDoc = {
     /** Última mudança do mestre e a última versão guardada, para a cópia depois de um tempo parado. */
     editedAt?: number
     savedAt?: number
+    /** Só para disputar com quem muda um trecho (`holdDestinations`): ninguém o lê. */
+    heldAt?: number
     lastVersion: number
 }
 

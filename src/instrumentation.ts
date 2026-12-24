@@ -68,6 +68,12 @@ export async function register() {
         void import("@/features/campaigns/server/cast/recovery")
             .then(({ recoverCast }) => recoverCast())
             .catch((error: unknown) => logger.error({ reason: (error as Error)?.name }, "[boot] Falha ao retomar o preparo do elenco"))
+
+        // DND-157: distribuições do elenco nas cenas que o reinício interrompeu.
+        void import("@/features/campaigns/server/cast/distribution/recovery")
+            .then(({ recoverDistributions }) => recoverDistributions())
+            .catch((error: unknown) => logger.error({ reason: (error as Error)?.name }, "[boot] Falha ao retomar a distribuição do elenco"))
+
         // DND-136: lugares das cenas cuja preparação o reinício interrompeu.
         void import("@/features/campaigns/server/scene-prep/recovery")
             .then(({ recoverPlaces }) => recoverPlaces())

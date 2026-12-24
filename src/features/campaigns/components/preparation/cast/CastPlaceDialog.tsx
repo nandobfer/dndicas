@@ -28,7 +28,7 @@ export function CastPlaceDialog({ scenes, members: listed, actions, onClose }: {
             <GlassModalContent size="md" data-testid="cast-place">
                 <GlassModalHeader>
                     <GlassModalTitle>Levar à cena</GlassModalTitle>
-                    <GlassModalDescription>Os tokens entram juntos no centro do mapa, no rascunho da cena. Os jogadores só veem depois que você publicar.</GlassModalDescription>
+                    <GlassModalDescription>Os tokens entram juntos no centro do mapa, no rascunho da cena. Os jogadores só veem depois que você publicar. Para pôr cada um na sua cena, use a aba Nas cenas.</GlassModalDescription>
                 </GlassModalHeader>
                 <div className="mt-4 space-y-3 text-sm text-white/80">
                     {scenes.length ? (

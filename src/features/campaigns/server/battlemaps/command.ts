@@ -5,6 +5,7 @@ import { Versions } from "../../models/battlemaps"
 import { MapAssets, MapVersions } from "../../models/maps"
 import type { Draft } from "../../battlemaps/schema"
 import { missing, requireCampaignOwner } from "../access"
+import { requestDistribution } from "../cast/distribution/request"
 import { discardAsset } from "../map-assets"
 import { conflict, denied, mutate, type Actor } from "../media/access"
 import { notifyScenes } from "../table-realtime"
@@ -116,6 +117,7 @@ export async function command(a: Actor, { id, cmd, revision, accessVersion, oper
             },
         })
         if (cmd === "apply") await notifyScenes(campaignId, owner)
+        if (cmd === "apply") await requestDistribution(campaignId, owner)
     }
     return data
 }

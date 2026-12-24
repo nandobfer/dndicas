@@ -7,6 +7,7 @@ import { planTree } from "../../plan/tree"
 import type { PlanContent, PlanNode } from "../../plan/types"
 import { PREP_LIMITS as L, type PrepVersionKind } from "../../session-prep/constants"
 import type { PrepBlock } from "../../session-prep/types"
+import { requestDistribution } from "../cast/distribution/request"
 import { ownerTransaction } from "../journal/entries"
 import type { Master } from "../materials/access"
 import { instance } from "../materials/uploads"
@@ -178,6 +179,7 @@ export async function restorePrepVersion(master: Master, sessionId: string, vers
     await auditPrep(master.userId, sessionId, { action: "restaurar", version, scope: blockId ? "trecho" : "sessao" })
     if (!blockId) await notifyPlan(viewer.campaignId, viewer.ownerId)
     await notifyPreps(viewer.campaignId, viewer.ownerId)
+    await requestDistribution(viewer.campaignId, viewer.ownerId, sessionId)
 }
 
 export async function existingEntries(campaignId: string, ids: readonly string[], session?: ClientSession): Promise<Set<string>> {

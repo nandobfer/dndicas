@@ -8,7 +8,7 @@ import { castStatus } from "@/features/campaigns/cast/view"
 import { CastPage } from "@/features/campaigns/components/preparation/cast/CastPage"
 import type { PreparationNavigation } from "@/features/campaigns/components/preparation/preparation-navigation"
 import type { Campaign } from "@/features/campaigns/types"
-import { parsePreparation, preparationQuery } from "@/features/campaigns/world/links"
+import { parsePreparation, PREPARATION_START, preparationQuery } from "@/features/campaigns/world/links"
 
 const http = vi.hoisted(() => ({ get: vi.fn(), post: vi.fn(), patch: vi.fn(), put: vi.fn(), delete: vi.fn() }))
 vi.mock("sonner", () => ({ toast: { error: vi.fn(), success: vi.fn(), info: vi.fn() } }))
@@ -56,7 +56,7 @@ let dto: CastDto
 let estimate: CastEstimateDto
 let rejects: Error[]
 const go = vi.fn()
-const navigation = { go } as unknown as PreparationNavigation
+const navigation = { go, location: PREPARATION_START } as unknown as PreparationNavigation
 const sent = (end: string) => http.post.mock.calls.filter(([url]) => url === `${path}/${end}`).map(([, body, config]) => ({ body, seen: (config as { headers?: Record<string, string> } | undefined)?.headers?.["If-Match"] }))
 const show = async () => {
     renderWithQueryClient(<CastPage campaign={campaign} navigation={navigation} sessionId="s1" title="Descida" />)
@@ -82,7 +82,7 @@ beforeEach(() => {
         players: [{ id: "m2", name: "Bruno" }],
         sources: {} as CastDto["sources"],
     }
-    http.get.mockImplementation(async () => ok(dto))
+    http.get.mockImplementation(async (url: string) => (url.endsWith("/distribution") ? Promise.reject(refused(502, "Indisponível.", "X")) : ok(dto)))
     http.post.mockImplementation(async (url: string) => {
         if (url.endsWith("/estimate")) return ok(estimate)
         if (rejects.length) throw rejects.shift()!

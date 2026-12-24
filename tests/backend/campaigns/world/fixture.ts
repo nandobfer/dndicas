@@ -5,6 +5,7 @@ import { NextRequest } from "next/server"
 import { afterAll, beforeAll, beforeEach, expect, vi } from "vitest"
 import { CampaignModel, MemberModel } from "@/features/campaigns/models"
 import { holdAssemblyWorker } from "@/features/campaigns/server/atlas/assembly/wake"
+import { holdDistributionWorker } from "@/features/campaigns/server/cast/distribution/wake"
 import { journalRoute } from "@/features/campaigns/server/journal/route"
 import { worldRoute } from "@/features/campaigns/server/world/route"
 import type { WorldRecordDto } from "@/features/campaigns/world/types"
@@ -32,6 +33,8 @@ export function setupWorld() {
         vi.clearAllMocks()
         // Toda aprovação pede a montagem do atlas (DND-155): só roda quando o teste manda.
         holdAssemblyWorker(true)
+        // O mesmo vale para a distribuição do elenco (DND-157).
+        holdDistributionWorker(true)
         Object.assign(state, { user: U.gm, realUserId: undefined, permissions: ["campaigns.play"] })
         world.id = String((await CampaignModel.create({ name: "Ravenloft", ownerId: U.gm }))._id)
         world.other = String((await CampaignModel.create({ name: "Outra", ownerId: U.gm }))._id)

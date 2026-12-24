@@ -7,7 +7,8 @@ São duas perguntas separadas, cada uma com o seu selo na tela: **de onde vem a 
 **quem é** (só neste encontro, grupo ou recorrente).
 
 **Nada aparece aos jogadores sozinho.** As fichas nascem em NPCs da campanha, visíveis só para o mestre, e os tokens entram no rascunho da
-cena. Posicionar o encontro e balancear o combate são etapas seguintes.
+cena. Quem vai para que cena, sozinho ou com IA, está em [elenco nas cenas](campaign-cast-distribution.md) (DND-157). Balancear o combate é do
+[encontro](campaign-encounters.md).
 
 ## Dados
 
@@ -64,7 +65,7 @@ cena. Posicionar o encontro e balancear o combate são etapas seguintes.
   - Não há cota interna (DND-156). A falha diz a causa: limite de uso do provedor, falha dele, imagem acima de 5 MB ou que não pôde ser guardada. As quatro só repetem com o clique do mestre. O retrato que o mestre trocou ou tirou fica como ele
     deixou.
   - A imagem do catálogo só é sugerida ou aceita quando a criatura tem retrato. Sem ele, o participante entra em "Gerar as que faltam".
-- `placeCast` leva os tokens agrupados ao centro do mapa, num passo de desfazer só. Quem já está na cena é pulado. O pedido leva a
+- `placeCast` ("Levar à cena") leva os tokens agrupados ao centro do mapa de uma cena escolhida, num passo de desfazer só. Quem já está na cena é pulado. O pedido leva a
   revisão de cada um: se o elenco mudou ou alguém saiu do roteiro depois que o diálogo abriu, responde 409 sem criar token, e o mestre confirma de novo.
 - A linha que passa a ser de outra pessoa perde os ajustes feitos para a anterior (imagem, token, controle e orientação). Se a troca
   acontece entre a confirmação e o preparo, ele responde 409: ficha nova, sobretudo pela IA, só com o plano que o mestre viu.
@@ -88,6 +89,7 @@ ou `review`. `If-Match` leva a revisão do participante; `prepare` leva a de cad
 
 ## Tela (`components/preparation/cast/`)
 
+- Duas abas: **Participantes** (esta página) e **[Nas cenas](campaign-cast-distribution.md)** (`elenco=cenas`).
 - Endereço: `area=sessoes&roteiro=<id>&elenco=mesa`. Entrada em "Recursos da mesa", no roteiro.
 - Grupos: precisa de escolha, falta preparar, com falha, prontos e fora do roteiro. "Preparar" e "Levar à cena" valem para os escolhidos ou,
   sem escolha, para todos os que podem.

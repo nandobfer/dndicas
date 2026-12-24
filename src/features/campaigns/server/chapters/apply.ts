@@ -30,6 +30,7 @@ import { blankSheet, linked, longText, plain, sheetInput, textOf, type Resolve }
 import { chapterConflict, chapterMissing, chapterRunning } from "./access"
 import { storeParts, type StoredPart } from "./parts"
 import { requestAssembly } from "../atlas/assembly/request"
+import { requestDistribution } from "../cast/distribution/request"
 import { auditChapter, notifyChapters } from "./realtime"
 import { planDocOf } from "./round"
 import { chapterState, type ChapterState } from "./state"
@@ -259,4 +260,5 @@ export async function applyChapter(campaignId: string, userId: string, chapterId
     await notifyPlan(viewer.campaignId, viewer.ownerId)
     await notifyChapters(viewer.campaignId, viewer.ownerId)
     await requestAssembly(viewer.campaignId, viewer.ownerId, "chapter")
+    await requestDistribution(viewer.campaignId, viewer.ownerId)
 }

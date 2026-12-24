@@ -1,7 +1,7 @@
 "use client"
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react"
-import { ArrowLeft, MapPin, SlidersHorizontal, Sparkles, Users } from "lucide-react"
+import { ArrowLeft, MapPin, MapPinned, SlidersHorizontal, Sparkles, Users } from "lucide-react"
 import { EmptyState } from "@/components/ui/empty-state"
 import { ErrorState } from "@/components/ui/error-state"
 import { Button } from "@/components/ui/opex/button"
@@ -15,6 +15,7 @@ import { formatPlace } from "../../../materials/references"
 import type { SourceRef } from "../../../structure/types"
 import type { Campaign } from "../../../types"
 import { plural } from "../materials/materials-ui"
+import { WindowTabs } from "../../window/WindowTabs"
 import { PreparationToolbar } from "../PreparationToolbar"
 import type { PreparationNavigation } from "../preparation-navigation"
 import { ProposalTextProvider, type ProposalTextScope } from "../structure/structure-context"
@@ -24,6 +25,7 @@ import { CastDetail } from "./CastDetail"
 import { CastPlaceDialog } from "./CastPlaceDialog"
 import { CastPrepareDialog } from "./CastPrepareDialog"
 import { CastSkeleton } from "./CastSkeleton"
+import { DistributionView } from "./distribution/DistributionView"
 
 const GROUPS: readonly { title: string; hint?: string; has: readonly CastStatus[] }[] = [
     { title: "Precisa de escolha", hint: "Há mais de uma pessoa ou criatura possível. Ficam fora do lote até você escolher.", has: ["choice"] },
@@ -49,7 +51,7 @@ export function CastPage({ campaign, navigation, sessionId, title }: PageProps) 
     const gone = query.isError && lostAccess(query.error)
     return (
         <section aria-label="Elenco da mesa" data-testid="cast-page" className="space-y-4">
-            <Button ref={back} size="sm" variant="ghost" onClick={() => navigation.go({ cast: false })}>
+            <Button ref={back} size="sm" variant="ghost" onClick={() => navigation.go({ cast: false, castScenes: false })}>
                 <ArrowLeft aria-hidden /> Voltar ao roteiro
             </Button>
             {title && <p className="text-xs text-white/60">{title}</p>}
@@ -60,7 +62,15 @@ export function CastPage({ campaign, navigation, sessionId, title }: PageProps) 
                             Não foi possível atualizar. O que está na tela pode ser antigo.
                         </p>
                     )}
-                    <Cast campaign={campaign} navigation={navigation} dto={query.data} refreshing={query.isFetching} />
+                    <WindowTabs<"participantes" | "cenas">
+                        label="Partes do elenco"
+                        active={navigation.location.castScenes ? "cenas" : "participantes"}
+                        onSelect={(tab) => navigation.go({ castScenes: tab === "cenas" })}
+                        tabs={[
+                            { id: "participantes", label: "Participantes", Icon: Users, content: <Cast campaign={campaign} navigation={navigation} dto={query.data} refreshing={query.isFetching} /> },
+                            { id: "cenas", label: "Nas cenas", Icon: MapPinned, content: <DistributionView campaign={campaign} navigation={navigation} sessionId={sessionId} /> },
+                        ]}
+                    />
                 </>
             ) : gone ? (
                 <EmptyState card size="sm" title="Sessão não encontrada" description="Ela pode ter saído do plano ou sido unida a outra." />
