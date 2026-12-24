@@ -33,7 +33,9 @@ export async function retention() {
 export async function execute(id: string, user: string, action: Action, input: z.infer<typeof command>, rid?: string) {
     const privacy = action === "delete" || (action === "visibility" && input.visibility === "owner"),
         guard = privacy ? requireReadingOwner : requireCampaignOwner
-    const campaignId = String((await guard(id, user))._id),
+    const campaign = await guard(id, user)
+    if (action === "start") requirePlayable(campaign)
+    const campaignId = String(campaign._id),
         instance = deployment("livekit").instance,
         scope = { instance, campaignId }
     const key = instance + ":" + campaignId + ":" + input.operation
@@ -41,7 +43,6 @@ export async function execute(id: string, user: string, action: Action, input: z
     async function save(storage = "") {
         return mongoose.connection.transaction(async (session) => {
             const c = await guard(campaignId, user, session)
-            if (action === "start") requirePlayable(c)
             const previous = await events().findOne({ _id: key }, { session })
             if (previous) {
                 if (previous.kind !== action || previous.actor !== user || (rid && previous.session !== rid)) throw conflict()

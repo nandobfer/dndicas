@@ -1,4 +1,4 @@
-import { countNodeLeaves, isCheckLeaf, leafKeys, type CheckBranch, type CheckNode } from "@/lib/check-tree"
+import { countNodeLeaves, isCheckLeaf, type CheckBranch, type CheckNode } from "@/lib/check-tree"
 import { ENTRY_GROUP_LABELS, itemKindLabel } from "./labels"
 import type { CopySelection } from "./schema"
 import type { PickableType } from "./selection"
@@ -60,10 +60,6 @@ export function selectionOf(tree: readonly CheckBranch[], items: readonly CopyIt
     }
     tree.forEach(walk)
     return selection
-}
-export const allLeaves = (tree: readonly CheckBranch[], items: readonly CopyItemDto[]) => {
-    const born = new Set(items.filter((item) => item.born).map((item) => item.id))
-    return new Set(tree.flatMap(leafKeys).filter((id) => !born.has(id)))
 }
 
 /** Acrescenta itens recomendados à escolha feita. */
