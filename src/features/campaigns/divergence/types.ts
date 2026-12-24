@@ -216,4 +216,6 @@ export interface DivergenceResult {
     steps: LivedStep[]
     matches: FactMatch[]
     states: Record<string, UnitState>
+    /** Em que noite cada item vivido aconteceu; `null`, sem uma sessão que o conte. */
+    livedIn: Record<string, string | null>
 }

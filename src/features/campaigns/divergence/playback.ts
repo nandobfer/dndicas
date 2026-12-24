@@ -1,6 +1,6 @@
 import { planTree } from "../plan/tree"
 import type { Comparison } from "./compare"
-import type { NightDto } from "./dto"
+import type { DivergencesDto } from "./dto"
 import type { Divergence } from "./types"
 
 /** A história contada de novo, sessão por sessão (DND-133). Nunca começa sozinha. Módulo puro. */
@@ -23,7 +23,7 @@ export interface PlaybackFrame {
 /** Quanto cada sessão fica na tela. */
 export const FRAME_MS = 2600
 
-export function playbackFrames(nights: readonly NightDto[], { content, trail, livedOnly }: Pick<Comparison, "content" | "trail" | "livedOnly">, divergences: readonly Divergence[]): PlaybackFrame[] {
+export function playbackFrames({ nights, livedIn }: Pick<DivergencesDto, "nights" | "livedIn">, { content, trail, livedOnly }: Pick<Comparison, "content" | "trail" | "livedOnly">, divergences: readonly Divergence[]): PlaybackFrame[] {
     const lived = new Set(trail.filter((row) => !row.step.nightId).map((row) => row.nodeId))
     const known = new Set(divergences.filter((row) => !row.nightId).map((row) => row.key))
     const tree = planTree(content)
@@ -31,9 +31,13 @@ export function playbackFrames(nights: readonly NightDto[], { content, trail, li
     const reached = (ids: Iterable<string>) => new Set([...ids].flatMap((id) => [id, ...tree.ancestorsOf(id).map((node) => node.id)]))
     const later = [...reached(trail.map((row) => row.nodeId))].filter((id) => livedOnly.has(id))
     let nowId = [...lived].at(-1) ?? null
+    // Uma sessão contada pelas cenas dela não é um passo do caminho, mas também foi vivida.
+    const add = (nightId: string | null) => Object.entries(livedIn).forEach(([id, own]) => own === nightId && tree.byId.has(id) && lived.add(id))
+    add(null)
     return nights.flatMap((night) => {
         const own = trail.filter((row) => row.step.nightId === night.id).map((row) => row.nodeId)
         const told = divergences.filter((row) => row.nightId === night.id)
+        add(night.id)
         if (!own.length && !told.length) return []
         for (const id of own) lived.add(id)
         for (const row of told) known.add(row.key)

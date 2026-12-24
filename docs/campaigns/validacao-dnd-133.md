@@ -26,6 +26,8 @@ que depende da emboscada. Defina o plano original.
 | Reescrever um item que a IA apontou, ou o resumo do capítulo dele | O apontamento dela some até "Analisar de novo" |
 | Conferir "Consumo da análise" | Valor e chamadas de cada etapa |
 | Reproduzir, pausar, avançar e voltar | Uma sessão por vez, só depois do clique |
+| Pausar na primeira sessão e abrir um item vivido só na segunda | O painel diz que ainda não aconteceu; ao avançar, passa a dizer que aconteceu |
+| Corrigir um fato para um item ligado a outra entrada, ainda não acontecida | Selo e "Na história" dizem que o item aconteceu; a entrada ligada aparece à parte |
 | Movimento reduzido no sistema | Nada se move; a informação é a mesma |
 | Celular (390 px) | Lista por padrão, sem rolagem lateral, filtros e painel utilizáveis |
 | Entrar como jogador | Nenhum sinal da comparação |

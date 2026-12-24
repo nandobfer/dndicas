@@ -89,7 +89,7 @@ export function useTimelineComparison({ campaignId, plan, plain, navigation, act
 
     const about = plain.filter?.matches ?? null
     const all = useMemo(() => (on && data && comparison ? filterDivergences(data, filter, comparison, { dismissed, entity: location.entity, about }) : NO_ROWS), [on, data, comparison, filter, dismissed, location.entity, about])
-    const frames = useMemo(() => (on && data && comparison ? playbackFrames(data.nights, comparison, all) : []), [on, data, comparison, all])
+    const frames = useMemo(() => (on && data && comparison ? playbackFrames(data, comparison, all) : []), [on, data, comparison, all])
     const at = index === null || !frames.length ? null : Math.min(index, frames.length - 1)
     const frame = at === null ? null : frames[at]!
     const list = frame ? frame.divergences : all

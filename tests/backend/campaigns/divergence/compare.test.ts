@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest"
 import { anchorOf, chainOf, compareTimelines, countMarks, filterDivergences, improvisedId, linkKey, NO_FILTER, originalCopyId, type CompareLayer, type CompareSource } from "@/features/campaigns/divergence/compare"
 import { playbackFrames } from "@/features/campaigns/divergence/playback"
-import type { DivergenceInput } from "@/features/campaigns/divergence/types"
+import type { DivergenceInput, DivergenceResult } from "@/features/campaigns/divergence/types"
 import { applyPlan } from "@/features/campaigns/plan/commands"
 import { planLayout } from "@/features/campaigns/plan/layout"
 import { campaignLine } from "@/features/campaigns/plan/line"
@@ -11,7 +11,7 @@ import { change, clue, detect, input, night } from "./build"
 
 const ALL = new Set<CompareLayer>(["original", "lived", "current"])
 const base = plan(add("c1", "chapter"), add("s1", "session", "c1"), add("porto", "scene", "s1"), add("farol", "scene", "s1"), add("s2", "session", "c1"), add("cofre", "milestone", "s2"), add("c2", "chapter"), add("torre", "session", "c2", { status: "prepared", requires: [all("farol")] }))
-const read = (value: DivergenceInput): CompareSource => ({ ...detect(value), pieces: value.pieces.map(({ id, kind, title, nodeId }) => ({ id, kind, title, nodeId })), nights: value.nights.map((row) => ({ ...row })) })
+const read = (value: DivergenceInput): CompareSource & Pick<DivergenceResult, "livedIn"> => ({ ...detect(value), pieces: value.pieces.map(({ id, kind, title, nodeId }) => ({ id, kind, title, nodeId })), nights: value.nights.map((row) => ({ ...row })) })
 const fact = (id: string) => improvisedId(id)
 
 describe("As três versões num roteiro só", () => {
@@ -92,7 +92,7 @@ describe("As três versões num roteiro só", () => {
             expect(comparison.lived.has(P("ponte"))).toBe(true)
             expect(comparison.links.get(linkKey(P("ponte"), P("farol")))).toBe("lived")
             expect(comparison.trail.map((row) => row.step.title)).toEqual(["porto", "ponte", "farol"])
-            expect(playbackFrames(source.nights, comparison, source.divergences)[0]!.lived.has(P("ponte"))).toBe(true)
+            expect(playbackFrames(source, comparison, source.divergences)[0]!.lived.has(P("ponte"))).toBe(true)
         })
         it("volta com a sessão e o capítulo que também saíram", () => {
             const emptied = applyPlan(base, [remove("c1"), remove("c2")])
@@ -173,7 +173,7 @@ describe("Reprodução", () => {
     it("conta sessão por sessão: o improviso só aparece quando acontece", () => {
         const source = read(input(base, [night(base, "n1", "s1", [["happened", "porto"]]), night(base, "vazia", "s1", []), night(base, "n2", "s1", [["improvised", "fuga"], ["happened", "farol"]])]))
         const comparison = compareTimelines(base, base, source, ALL)
-        const frames = playbackFrames(source.nights, comparison, source.divergences)
+        const frames = playbackFrames(source, comparison, source.divergences)
         expect(frames.map((frame) => frame.nightId)).toEqual(["n1", "n2"])
         expect(frames[0]).toMatchObject({ nowId: P("porto"), hidden: new Set([fact("n2/fuga")]), divergences: [] })
         expect(frames[1]!.lived).toEqual(new Set([P("porto"), P("farol"), fact("n2/fuga")]))
@@ -183,7 +183,7 @@ describe("Reprodução", () => {
     describe("a cena criada depois do original, vivida e tirada do plano", () => {
         const grown = applyPlan(base, [add("c3", "chapter"), add("s3", "session", "c3"), add("ponte", "scene", "s3")])
         const source = read(input(base, [night(base, "n1", "s1", [["happened", "porto"]]), night(grown, "n2", "s3", [["happened", "ponte"]])], { original: base }))
-        const frames = (layers: CompareLayer[], from = source, now = base) => playbackFrames(from.nights, compareTimelines(now, base, from, new Set(layers)), from.divergences)
+        const frames = (layers: CompareLayer[], from = source, now = base) => playbackFrames(from, compareTimelines(now, base, from, new Set(layers)), from.divergences)
         it("só entra na sessão em que aconteceu, com a sessão e o capítulo dela", () => {
             const [first, second] = frames(["original", "lived", "current"])
             expect(first!.hidden).toEqual(new Set(["ponte", "s3", "c3"].map(P)))
@@ -198,6 +198,32 @@ describe("Reprodução", () => {
         })
         it("só com o vivido, cada item entra quando acontece", () => {
             expect(frames(["lived"]).map((frame) => [...frame.hidden].sort())).toEqual([["ponte", "s3", "c3"].map(P).sort(), []])
+        })
+    })
+    it("a sessão contada pelas cenas dela também entra na noite em que foi vivida", () => {
+        const source = read(input(base, [night(base, "n1", "s1", [["happened", "porto"]]), night(base, "n2", "s2", [["happened", "s2"], ["happened", "cofre"]])]))
+        const comparison = compareTimelines(base, base, source, ALL)
+        const frames = playbackFrames(source, comparison, source.divergences)
+        expect(frames.map((frame) => frame.lived.has(P("s2")))).toEqual([false, true])
+        expect(frames[1]!.lived).toEqual(comparison.lived)
+        expect(frames.map((frame) => frame.nowId)).toEqual([P("porto"), P("cofre")])
+    })
+    describe("a cena que só a primeira versão da noite tinha", () => {
+        const first = applyPlan(base, [add("c3", "chapter"), add("s3", "session", "c3"), add("ponte", "scene", "s3")])
+        const chose = { verdicts: [], matches: [{ factId: "n1/travessia", unitId: P("ponte"), way: "is" as const, cleared: false, stamp: "1", revision: 1 }] }
+        const told = (at: number | null) => {
+            const row = night(base, "n1", "s1", [["happened", "porto"], ["improvised", "travessia"]], { earlier: [{ until: 5, plan: first, approximate: false }] })
+            row.outcomes[1]!.source = { ...row.outcomes[1]!.source, at }
+            return read(input(base, [row], { decisions: chose }))
+        }
+        it.each([["sem horário", null], ["depois da troca de versão", 9], ["antes dela", 1]])("volta com a sessão e o capítulo dessa versão: fato %s", (_, at) => {
+            const source = told(at)
+            expect(source.steps.find((step) => step.unitId === P("ponte"))!.gone.map((row) => row.title)).toEqual(["ponte", "s3", "c3"])
+            const { content, ghosts } = compareTimelines(base, base, source, ALL)
+            expect(childrenOf(content, "s3")).toEqual(["ponte"])
+            expect(childrenOf(content, "c3")).toEqual(["s3"])
+            expect(childrenOf(content, "s1")).toEqual(["porto", "farol"])
+            expect(["ponte", "s3", "c3"].map((name) => ghosts.get(P(name)))).toEqual(["removed", "removed", "removed"])
         })
     })
     it("uma pista vivida que saiu do roteiro conta na cena onde estava, mesmo que a cena também saia", () => {

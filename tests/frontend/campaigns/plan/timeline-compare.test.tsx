@@ -199,6 +199,73 @@ describe("História sobre o plano", () => {
         expect((within(screen.getByTestId("plan-item-panel")).getByLabelText("Título") as HTMLInputElement).readOnly).toBe(false)
     })
 
+    it("a correção não é negada quando o destino está ligado a outra entrada do diário", async () => {
+        const [pier, light] = ["e", "f"].map((letter) => letter.repeat(24)) as [string, string]
+        const nodes = current.nodes.map((item) => (item.id === P("Cais") ? { ...item, entryId: pier } : item.id === P("Farol") ? { ...item, entryId: light } : item))
+        const entry = (entryId: string, title: string) => ({ entryId, kind: "event", title, excerpt: "", label: "", refs: [], masterOnly: false }) as unknown as CampaignPlanDto["facts"][number]
+        const base = { ...current, nodes }
+        const told = night(base, "n1", "Chegada", [["happened", "Cais"]])
+        told.outcomes[0]!.source = { ...told.outcomes[0]!.source, entryId: pier }
+        const show = async (happened: string[], facts: CampaignPlanDto["facts"]) => {
+            server = { ...server, nodes, facts }
+            divergences = divergencesDto(input(base, [told], { lived: new Set(happened), decisions: { verdicts: [], matches: [{ factId: "n1/Cais", unitId: P("Farol"), way: "is", cleared: false, stamp: "1", revision: 1 }] } }))
+            await open(`item=${P("Farol")}`)
+            const panel = await screen.findByTestId("plan-item-panel")
+            await waitFor(() => expect(panel.querySelector("header")!.textContent).toContain(PLAN_STAGE_LABELS.lived))
+            return within(screen.getByTestId("plan-item-fact"))
+        }
+        // A outra entrada ainda não aconteceu: o painel fala dela sem negar o item.
+        const pending = await show([pier], [entry(pier, "Cais")])
+        expect(pending.getByText(/Já aconteceu, segundo a revisão da sessão ou a sua correção/)).toBeTruthy()
+        expect(pending.getByText(/A entrada ligada a ele no diário é outra/)).toBeTruthy()
+        expect(pending.queryByText(/ainda não conta/)).toBeNull()
+        expect(pending.getByRole("button", { name: "Marcar a entrada como acontecida" })).toBeTruthy()
+        cleanup()
+        // Se ela também aconteceu, as duas coisas aparecem.
+        const both = await show([pier, light], [entry(pier, "Cais"), entry(light, "O farol se acende")])
+        expect(both.getByText(/Já aconteceu, segundo a revisão da sessão ou a sua correção/)).toBeTruthy()
+        expect(both.getByText("O farol se acende")).toBeTruthy()
+    })
+
+    it("na reprodução, o painel só conta o que a história já alcançou", async () => {
+        const entryId = "e".repeat(24)
+        const nodes = original.nodes.map((item) => (item.id === P("Farol") ? { ...item, entryId } : item))
+        const base = { ...original, nodes, currentNodeId: P("Farol") }
+        server = { ...server, ...base, issues: [], facts: [{ entryId, kind: "event", title: "O farol se acende", excerpt: "", label: "", refs: [], masterOnly: false }] as unknown as CampaignPlanDto["facts"] }
+        // A sessão "Cofre" foi confirmada junto com a cena: quem conta a noite é a cena.
+        divergences = divergencesDto(input(base, [night(base, "n1", "Chegada", [["happened", "Cais"]]), night(base, "n2", "Cofre", [["happened", "Cofre"], ["happened", "Farol"]])], { lived: new Set([entryId]) }))
+        await compare()
+        const read = async (name: string) => {
+            fireEvent.click(row(P(name)))
+            await waitFor(() => expect(within(screen.getByTestId("plan-item-panel")).getByRole("heading", { level: 3 }).textContent).toBe(name))
+            const panel = screen.getByTestId("plan-item-panel")
+            return { badge: panel.querySelector("header")!.textContent!, later: !!within(panel).queryByText(/Nesta altura da reprodução, ainda não aconteceu/), told: !!within(panel).queryByText(/Já aconteceu, segundo|O farol se acende/) }
+        }
+        const before = async (name: string) => {
+            const { badge, ...rest } = await read(name)
+            expect(badge).not.toContain(PLAN_STAGE_LABELS.lived)
+            expect(badge).not.toContain("Agora")
+            expect(rest).toEqual({ later: true, told: false })
+        }
+        const after = async (name: string) => {
+            const { badge, ...rest } = await read(name)
+            expect(badge).toContain(PLAN_STAGE_LABELS.lived)
+            expect(rest).toEqual({ later: false, told: true })
+        }
+        await waitFor(() => expect(row(P("Cofre"))).toBeTruthy())
+        for (const name of ["Farol", "Cofre"]) await after(name)
+        fireEvent.click(screen.getByRole("button", { name: "Reproduzir a história" }))
+        fireEvent.click(screen.getByRole("button", { name: "Pausar" }))
+        for (const name of ["Farol", "Cofre"]) await before(name)
+        await after("Cais")
+        fireEvent.click(screen.getByRole("button", { name: "Próxima sessão" }))
+        for (const name of ["Farol", "Cofre"]) await after(name)
+        fireEvent.click(screen.getByRole("button", { name: "Sessão anterior" }))
+        await before("Farol")
+        fireEvent.click(screen.getByRole("button", { name: "Encerrar a reprodução" }))
+        await after("Farol")
+    })
+
     it("só com o original, o painel de um item que continua no plano mostra como ele era", async () => {
         const base = applyPlan(original, [update("Torre", { summary: "Uma torre de vigia." })])
         const get = http.get.getMockImplementation()!

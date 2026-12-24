@@ -72,6 +72,11 @@ describe("o que saiu do plano depois da sessão", () => {
     it("um destino que a noite nunca teve não vale: fica o que a revisão disse", () => {
         expect(kinds(input(base, [told], { decisions: chose("inexistente") }), "branch")).toEqual(["branch negociação"])
     })
+    it("a cena pulada com a sessão dela não se repete, mesmo que só a primeira versão da noite as tivesse", () => {
+        const first = applyPlan(base, [add("c3", "chapter"), add("extra", "session", "c3"), add("beco", "scene", "extra")])
+        const skipped = night(first, "n1", "s1", [["skipped", "extra"], ["skipped", "beco"]], { plan: base, earlier: [{ until: 5, plan: first, approximate: false }] })
+        expect(kinds(input(base, [skipped]), "omission")).toEqual(["omission extra"])
+    })
     it("o que foi pulado ou adiado naquela noite também não some", () => {
         const now = input(applyPlan(base, [remove("altar"), remove("porta")]), [told])
         expect(kinds(now).filter((row) => !row.startsWith("branch"))).toEqual(["omission altar", "postponement porta"])

@@ -29,7 +29,8 @@ export interface Story {
     outcomes: ReadonlyMap<string, { night: Night; outcome: NightOutcome }>
     /** O plano que valia quando o fato aconteceu: é por ele que se diz o que estava previsto. Sem cópia dele, o de hoje. */
     graphAt: (night: Night | null, fact: NightOutcome | null) => PlanGraph
-    /** O item como está hoje ou, se já saiu do plano, como estava no que se usou naquela noite. */
+    /** O plano em que se lê um item: o de hoje ou, se ele já saiu dali, a versão daquela noite que o tinha. Os lugares onde ele estava são os dela. */
+    graphOf: (id: string, night: Night, fact: NightOutcome | null) => PlanGraph | undefined
     unitOf: (id: string, night: Night, fact: NightOutcome | null) => Unit | undefined
 }
 
@@ -69,8 +70,9 @@ export function readStory(input: DivergenceInput): Story {
         const plan = night && planAt(night, fact?.source.at ?? null).plan
         return plan ? read(plan) : graph
     }
-    const unitOf = (id: string, night: Night, fact: NightOutcome | null) =>
-        units.get(id) ?? graphAt(night, fact).units.get(id) ?? [night, ...night.earlier].flatMap(({ plan }) => (plan ? (read(plan).units.get(id) ?? []) : []))[0]
+    const graphOf = (id: string, night: Night, fact: NightOutcome | null) =>
+        units.has(id) ? graph : [graphAt(night, fact), ...[night, ...night.earlier].flatMap(({ plan }) => (plan ? [read(plan)] : []))].find((then) => then.units.has(id))
+    const unitOf = (id: string, night: Night, fact: NightOutcome | null) => graphOf(id, night, fact)?.units.get(id)
     const matches = matchesOf(input, graph, unitOf)
     const matchOf = new Map(matches.map((match) => [match.factId, match]))
 
@@ -115,11 +117,11 @@ export function readStory(input: DivergenceInput): Story {
         return !unit || gone(unitId) || lineageOf(tree, unit.nodeId).some((node) => gone(node.id))
     }
 
-    return { input, graph, matches, matchOf, lived, likely, pending, states, isPast, outcomes, graphAt, unitOf, steps: stepsOf(input, graph, matches, lived, graphAt) }
+    return { input, graph, matches, matchOf, lived, likely, pending, states, isPast, outcomes, graphAt, graphOf, unitOf, steps: stepsOf(input, graph, matches, lived, graphOf) }
 }
 
 /** O caminho vivido, com os improvisos. Uma sessão ou capítulo só aparece quando nada dentro dele conta o que houve. */
-function stepsOf({ nights }: DivergenceInput, { tree, units }: PlanGraph, matches: readonly FactMatch[], lived: ReadonlyMap<string, LivedUnit>, graphAt: Story["graphAt"]): LivedStep[] {
+function stepsOf({ nights }: DivergenceInput, { tree, units }: PlanGraph, matches: readonly FactMatch[], lived: ReadonlyMap<string, LivedUnit>, graphOf: Story["graphOf"]): LivedStep[] {
     const told = new Set(matches.flatMap((match) => (match.unitId ? [match.unitId] : [])))
     const holders = new Set([...told, ...lived.keys()].flatMap((id) => (units.has(id) ? lineageOf(tree, units.get(id)!.nodeId).flatMap((node) => (node.id === id ? [] : [node.id])) : [])))
     const place = (id: string | null, kind: string | null) => id !== null && ["session", "chapter"].includes(kind ?? "") && holders.has(id)
@@ -130,10 +132,9 @@ function stepsOf({ nights }: DivergenceInput, { tree, units }: PlanGraph, matche
     const goneOf = (night: Night, row: NightOutcome, unitId: string | null): LivedStep["gone"] => {
         const id = unitId ?? night.sessionId
         if (!id || units.has(id)) return []
-        const then = graphAt(night, row)
+        const then = graphOf(id, night, row)
         // Um trecho aparece no item onde estava escrito.
-        const line = lineageOf(then.tree, then.units.get(id)?.nodeId ?? id)
-        if (line.length) return line.map(({ id, kind, title }) => ({ id, kind, title }))
+        if (then) return lineageOf(then.tree, then.units.get(id)!.nodeId).map(({ id, kind, title }) => ({ id, kind, title }))
         return unitId ? [{ id, kind: row.kind ?? "scene", title: row.title }] : []
     }
     return [

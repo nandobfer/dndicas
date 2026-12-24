@@ -23,7 +23,7 @@ que ainda precisa de revisão. Só o mestre vê. **Nada aqui muda o plano, o di�
 
 **Dois planos, duas perguntas.** O que cada fato foi (antecipação, substituição, convergência) se decide pelo plano que valia naquele instante
 (`graphAt`, em `story.ts`). O que ele ainda alcança se calcula sobre o plano de hoje. Um item vivido pode não existir mais no plano atual: nunca
-assuma que `graph.units` o tem; use `unitOf`, que cai na versão daquela noite. Uma correspondência do mestre com um item que saiu do plano continua
+assuma que `graph.units` o tem; use `unitOf`, que cai na versão daquela noite. Para a hierarquia, use `graphOf`: item e lugares saem sempre da mesma versão. Uma correspondência do mestre com um item que saiu do plano continua
 valendo, só sem impacto nas preparações. `former` traz as situações e os trechos que já saíram.
 
 ## Tipos
@@ -91,6 +91,7 @@ arquivada só consulta e não chama a IA. `campaigns.divergences.changed` vai s�
   filtros, a lista e a reprodução.
 - Cada camada tem o próprio traço, além da cor (`LINE_STROKES`). O caminho novo se desenha uma vez. Com movimento reduzido, já aparece inteiro.
 - A reprodução nunca começa sozinha. O que só o Vivido trouxe (`livedOnly`), com os lugares onde estava, fica escondido até a sessão em que aconteceu.
+  O selo, o "Agora" e a seção "Na história" do painel seguem o quadro (`frame.lived`), que usa `livedIn` para incluir o que não é passo do caminho.
 - URL: `comparar=sim` e `desvio=<divergência ou improviso>`.
 - `DivergenceSummary` mostra o resumo na visão geral e no fim da revisão da sessão.
 

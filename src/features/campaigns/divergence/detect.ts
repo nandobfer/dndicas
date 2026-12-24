@@ -197,20 +197,18 @@ function lost({ graph, isPast }: Story, start: string, closed: Closed, instead: 
 
 /** Adiados e pulados que o mestre confirmou. O que está dentro de outro na mesma situação não se repete. */
 function leftBehind(story: Story, taken: ReadonlySet<string>): Draft[] {
-    const { graph, graphAt, unitOf, pending } = story
+    const { graph, graphOf, pending } = story
     return [...pending].flatMap(([id, { night, outcome }]): Draft[] => {
-        const unit = unitOf(id, night, outcome)
-        const here = graph.units.has(id)
-        const { tree } = here ? graph : graphAt(night, outcome)
-        if (!unit || taken.has(id) || tree.ancestorsOf(id).some((node) => pending.get(node.id)?.outcome.outcome === outcome.outcome || taken.has(node.id))) return []
+        const then = graphOf(id, night, outcome)
+        if (!then || taken.has(id) || then.tree.ancestorsOf(id).some((node) => pending.get(node.id)?.outcome.outcome === outcome.outcome || taken.has(node.id))) return []
         const postponed = outcome.outcome === "postponed"
         return [
             {
                 kind: postponed ? "postponement" : "omission",
                 of: id,
-                title: unit.title,
+                title: then.units.get(id)!.title,
                 cause: `O mestre confirmou que ficou ${postponed ? "para depois" : "de fora"} em ${quote(night.title)}.`,
-                effect: !here ? "Depois disso, saiu do plano." : postponed ? "Continua valendo, mas o que contava com ele precisa esperar." : "Não aconteceu, e o que contava com ele perdeu esse apoio.",
+                effect: then !== graph ? "Depois disso, saiu do plano." : postponed ? "Continua valendo, mas o que contava com ele precisa esperar." : "Não aconteceu, e o que contava com ele perdeu esse apoio.",
                 night,
                 unitId: id,
                 facts: factOf(outcome),
@@ -417,5 +415,5 @@ export function detectDivergences(input: DivergenceInput): DivergenceResult {
     const told = new Set(rules.flatMap((draft) => (draft.facts ?? []).map((fact) => fact.id)))
     const night = new Map(input.nights.map((row, i) => [row.id, i]))
     const divergences = [...rules, ...echoes(story, told)].map((draft) => build(story, draft)).sort((a, b) => (night.get(b.nightId ?? "") ?? -1) - (night.get(a.nightId ?? "") ?? -1))
-    return { divergences: applyVerdicts(divergences, input.decisions.verdicts), steps: story.steps, matches: story.matches, states: story.states }
+    return { divergences: applyVerdicts(divergences, input.decisions.verdicts), steps: story.steps, matches: story.matches, states: story.states, livedIn: Object.fromEntries([...story.lived].map(([id, { night }]) => [id, night?.id ?? null])) }
 }
