@@ -49,10 +49,16 @@ const NO_VERB = "(?:[a-z]*mente|ainda|agora|hoje|sempre|ontem|noite|tarde|madrug
 const VERB = `(?!zz|${NO_VERB}|${MOVES}\\b)(?:[a-z]{2,}(?:[aei]|ou|eu|iu)|ve|le|ri|faz|traz|diz|tem|quer|poe|mantem|contem|conduz|produz|seduz|desfaz|fez|trouxe|pos|viu|deu)(?:-(?:se|lhes?|l?[oa]s?|n[oa]s?))?\\b`
 /** O que o mesmo sujeito ainda faz depois de um "e" ou de uma vírgula: "bate na porta", "chama Tobias", mas não "padre Tobias recebe". */
 const ALSO = `${MANNER}(?:${VERB}(?!\\s+${NAME}\\s+(?!(?:e|ou|mas|em|a|ao|aos|com|para|por|ate|de|d[ao]|n[ao]s?|pel[ao]s?|sobre|sob|quando|sem|entre)\\b)[a-z])|(?!${MOVES})(?!(?:cheg|entr|surg|aparec|vi)[aei]?ndo)[a-z]{2,}ndo\\b(?!\\s+${NAME}\\s+[a-z])|${MOVES}(?:-se)?(?=\\s*,|\\s+(?:n[ao]s?|em|ao|aos|de|d[ao]|com|para|por|pel[ao]|entre|sobre|sob|diante|perto|junto|e|quando|a\\s+(?:zz|quem|cada|tod|el[ea]|noite|meia|[a-z]+r\\b))(?![a-z]*zz)))`
-/** O que se guarda ou se leva. Um objeto não fala nem muda o sujeito: "protege o relicário e a espada antiga e revela". */
-const OBJECT = "(?:espada|adaga|faca|punhal|machado|martelo|arco|flecha|lanca|escudo|elmo|armadura|coroa|diadema|cetro|cajado|varinha|relicario|reliquia|calice|taca|cofre|bau|caixa|altar|estatua|trono|cristal|gema|pedra|orbe|esfera|artefato|tesouro|ouro|prata|emblema|enigma|brasao|retrato|quadro|espelho|manto|capa|tunica|pocao|frasco|vaso|urna|sacola|bolsa|moeda|runa|lampiao|lanterna)s?"
+/** O que se guarda ou se leva. Só citado, não muda o sujeito: "protege o relicário e a espada antiga e revela". */
+const OBJECT = "(?:espada|adaga|faca|punhal|machado|martelo|arco|flecha|lanca|escudo|elmo|armadura|coroa|diadema|cetro|cajado|varinha|relicario|reliquia|calice|taca|cofre|bau|caixa|altar|estatua|trono|cristal|gema|pedra|orbe|esfera|artefato|tesouro|ouro|prata|emblema|enigma|brasao|retrato|quadro|espelho|manto|capa|tunica|pocao|frasco|vaso|urna|sacola|bolsa|moeda|runa|harpa|lampiao|lanterna)s?"
+/** Descrevem, embora terminem como verbo: "verde", "brilhante", "celta" (vale para "o" e "a"). */
+const TRAIT = "(?:(?!(?:(?:con|pres|res)?sente|desmente|garante)\\b)[a-z]*(?:nte|stre|ense|ebre)|verde|grande|enorme|forte|leve|triste|alegre|nobre|pobre|doce|breve|livre|suave|rude|firme|celta|persa)\\b"
+/** No feminino: "antiga", "sagrada", "mágica". "Desperta", "reza" e o que mais não estiver aqui é lido como ação. */
+const TRAIT_A = "(?:(?!(?:nada|cheira|enfada|valida|liquida|(?:ex|re|a|su|du|com|im|multi)plica|publica|brada|agrada|desagrada|degrada|convida|cuida|descuida|duvida|lapida|apelida|elucida|posa|desposa|fabrica|critica|pratica|mastica|comunica|abdica|indica|dedica|reivindica)\\b)[a-z]+(?:ada|ida|osa|[cdglnrst]ica|lfica|tana|iana|eira)|antiga|velha|nova|bela|linda|rara|santa|sacra|negra|branca|preta|vermelha|amarela|roxa|escura|clara|pura|obscura|morta|torta|longa|larga|fina|grossa|pequena|secreta|oculta|maldita|bendita|perfeita|eterna|externa|interna|sinistra|estranha|falsa|cheia|nua|crua|fria|sombria|vazia|macia|unica|ultima|demoniaca|profana|humana|cigana|intacta|incompleta|imensa|densa|robusta|exotica)\\b"
+/** O que acompanha o objeto na lista: "antiga", "de prata", "de madeira escura". Uma ação dele ("a estátua desperta") não entra. */
+const LOOKS = `(?:${TRAIT}|${TRAIT_A}|(?!${VERB}|${MOVES}\\b|[a-z]+[ae]m\\b)[a-z]+)`
 /** "para Ana e Tobias e conta": uma palavra só, sem verbo próprio. */
-const ITEM = `(?:[ao]s?\\s+|uma?\\s+)?(?:[a-z]+(?=\\s+(?:e|ou|mas)\\s)|(?:${OBJECT}|${THING})(?:\\s+(?:de\\s+)?[a-z]+)?(?=\\s+(?:e|ou|mas)\\s|\\s*,))`
+const ITEM = `(?:[ao]s?\\s+|uma?\\s+)?(?:[a-z]+(?=\\s+(?:e|ou|mas)\\s)|(?:${OBJECT}|${THING})(?:\\s+de\\s+[a-z]+)?(?:\\s+${LOOKS})?(?=\\s+(?:e|ou|mas)\\s|\\s*,))`
 /** Um comentário entre vírgulas: ", preso na torre,". */
 const ASIDE = "(?:[a-z]+[ai]d[oa]|pres[oa]|palid[oa]|n[ao]s?|em|ao|a noite|de|com|entre|sob|sobre|diante|perto|junto)\\b(?:\\s+[a-z]+){0,3}\\s*,"
 /**
@@ -141,19 +147,23 @@ const OTHER = new RegExp(`(?<!\\b(?:(?:em|n[ao]s?|pel[ao]s?|${PLACE}(?:\\s+d[aeo
 const SCENERY = "grupo|chao|vento|ar|frio|calor|silencio|tempo|ceu|sol|lua|sino|teto|fogo|noite|dia|manha|nevoa|neblina|chuva|tempestade|luz|sombra|porta|janela|parede|vela|tocha|lareira|agua|terra|sala|casa|temperatura|escuridao"
 /** Uma palavra do sujeito, e não a que liga outra coisa a ele: "a espada na pedra", "o anel que brilha". */
 const WORD = "(?!(?:que|quem|onde|como|e|ou|mas|com|sem|em|n[ao]s?|[ao]s?|aos?|d[aeo]s?|pel[ao]s?|para|por|sobre|sob|entre|contra)\\b)[a-z]+"
-const SUBJECT = `(?!(?:${SCENERY}|${PLACE}|${OBJECT}|${THING})\\b)${WORD}(?:\\s+${WORD})?`
-/** Terminam em "e" como um verbo, mas descrevem: "o livro verde". */
-const TRAIT = "(?:[a-z]*(?:nte|stre|ense|ebre)|verde|grande|enorme|forte|leve|triste|alegre|nobre|pobre|doce|breve|livre|suave|rude|firme)\\b"
-/** Só pode ser ação: pela forma, pelo lugar que ocupa ou por ter um objeto depois. "Antiga", em "a espada antiga", não é. */
-const ACTION = `${MANNER}(?:${MOVES}\\b|(?:receb|atend|acolh|encontr|serv|trabalh|procur|observ|conhec|sab|chor|convers|fal)(?:e|a|ia|eu|ou|ava)\\b|(?=[a-z]+(?:e|ou|eu|iu)\\b)(?!${TRAIT})${VERB}|${VERB}(?=\\s+(?:os?|as|uma?|seus?|suas?|voces?|tudo|a\\s+(?!zz))\\b))`
+/** Antes do nome: "a bela tapeçaria", "o antigo estandarte". */
+const BEFORE = "(?:(?:bel|velh|antig|nov|lind|rar|fals|misterios|precios|sagrad|maldit|unic|ultim|primeir)[oa]|grande|enorme)"
+const NOUN = `(?!(?:${SCENERY}|${PLACE}|${OBJECT}|${THING})\\b)${WORD}`
+const SUBJECT = `(?:${BEFORE}\\s+${NOUN}|(?!${BEFORE}\\s)${NOUN})(?:\\s+${WORD})?`
+/** Só pode ser ação: não descreve o que veio antes, ou tem um objeto depois ("guarda a chave"). */
+const ACTION = `${MANNER}(?:${MOVES}\\b|(?!${TRAIT}|${TRAIT_A}|(?:${OBJECT}|mapas?)\\b)${VERB}|${VERB}(?=\\s+(?:os?|as|uma?|seus?|suas?|voces?|tudo|a\\s+(?!zz))\\b))`
+/** Um objeto só concorre se age: "a estátua desperta", mas não "o relicário está no altar". */
+const AWAKE = `${OBJECT}(?:\\s+de\\s+[a-z]+)?(?:\\s+${LOOKS})?\\s+(?!${MANNER}(?:est|fic)[a-z]+\\b)${ACTION}`
+const DOES = `(?:${SUBJECT}(?:\\s+d[aeo]s?\\s+${WORD}(?:\\s+${WORD})?)?\\s+${ACTION}|${AWAKE})`
 const CLAUSE = "(?:\\b(?:e|mas|ou|onde|enquanto|porque)|,)\\s+"
 /**
  * Outra oração com sujeito próprio, mesmo sem nome conhecido: "mas o forasteiro recebe o grupo". Só concorre com o "ele" ou "ela" do mesmo gênero, e depois
  * de "o poeta" uma palavra em "a" já é ação, porque não concordaria com ele.
  */
 const OTHERS = {
-    he: new RegExp(`${CLAUSE}${MANNER}(?:o|um|seu|este|esse|aquele|outro)\\s+${SUBJECT}(?:(?:\\s+d[aeo]s?\\s+${WORD})?\\s+${ACTION}|\\s+${MANNER}(?!${TRAIT}|(?:${OBJECT}|mapas?)\\b)${VERB})`),
-    she: new RegExp(`${CLAUSE}${MANNER}(?:a|uma|sua|esta|essa|aquela|outra)\\s+${SUBJECT}(?:\\s+d[aeo]s?\\s+${WORD})?\\s+${ACTION}`),
+    he: new RegExp(`${CLAUSE}${MANNER}(?:o|um|seu|este|esse|aquele|outro)\\s+(?:${DOES}|${SUBJECT}\\s+${MANNER}(?!${TRAIT}|(?:${OBJECT}|mapas?)\\b)${VERB})`),
+    she: new RegExp(`${CLAUSE}${MANNER}(?:a|uma|sua|esta|essa|aquela|outra)\\s+${DOES}`),
 }
 /** "Tobias viu o fantasma de @": o nome que abre a frase não chega marcado. */
 const FIRST = new RegExp(`^(?!(?:se|caso|como|[aeo]|os|as|um|n[ao]s?|em|d[aeo]s?|pel[ao]s?|aos?|com|sem|sob|depois|entao|assim)\\b|${NO_VERB})([a-z]+)\\s+${MANNER}${VERB}`)

@@ -34,7 +34,8 @@ do diário, das entregas, do tempo ou do atlas é corrigido no editor de cada um
   sequência de ações ("assombra a torre, bate na porta e revela") continua sendo dele, e um nome próprio, um artigo ou "chega Tobias" troca o sujeito. As
   ações são reconhecidas pela terminação (`VERB`, com as exceções em `NO_VERB`). "Ele conta" ou "é ele quem revela" na frase seguinte só vale se a anterior não
   cita outra pessoa a quem "ele" possa se referir (`rival`): o gênero vem do artigo ("o druida"), nunca da última letra, e sem artigo a pessoa conta.
-  Coisa citada junto não é outra pessoa ("protege o relicário e a espada antiga", `OBJECT`), e a palavra depois dela só vira ação se não puder descrevê-la (`ACTION`). Se outra frase diz que a
+  Coisa citada junto não é outra pessoa ("protege o relicário e a espada antiga", `OBJECT`), e a palavra seguinte só a descreve se for
+  reconhecida como adjetivo (`TRAIT`, `TRAIT_A`): em "a estátua desperta" ou "a acólita reza", ela é ação e o sujeito mudou. Se outra frase diz que a
   própria pessoa conta, a forma fica fechada. Na dúvida também: o mestre ignora com o motivo, ou a IA lê o trecho. Explicar uma forma não conserta outra.
 - A viagem é medida entre cenas que podem acontecer no mesmo caminho (`areExclusive`), a partir da última em comum.
 - `byHand`: os Ajustes não têm como resolver (falta uma forma de descobrir, uma exigência do plano, um caminho para a missão). A tela abre o lugar da correção
