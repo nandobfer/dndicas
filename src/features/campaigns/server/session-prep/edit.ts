@@ -94,15 +94,18 @@ function checkPlace({ content, lived, scenes, blocks }: Editing, kind: PrepConte
     if (kind === "pace" && there.some((block) => block.content.kind === "pace")) throw wrong("Esta cena já tem duração e ritmo.")
 }
 
+/** Um trecho novo no lugar pedido, conferido como em qualquer edição do mestre. Quem chama grava. Repetido, nada muda. */
+export async function placedBlock(editing: Editing, sessionId: string, input: BlockAddInput): Promise<PrepBlock[]> {
+    const { blocks } = editing
+    checkPlace(editing, input.content.kind, input.sceneId, input.id)
+    await checkContent(editing, input.content, null)
+    if (blocks.some((block) => block.id === input.id)) return blocks
+    const block: PrepBlock = { id: input.id, sessionId, sceneId: input.sceneId, order: 0, content: input.content, trace: [], alerts: alertsOf(input.content), edited: true, locked: false, removed: false, suggestion: null, revision: 1 }
+    return placeBlock(blocks, block, input.sceneId, input.index)
+}
+
 export async function addBlock(master: Master, sessionId: string, input: BlockAddInput) {
-    await editScript(master, sessionId, async (editing) => {
-        const { viewer, session, blocks } = editing
-        checkPlace(editing, input.content.kind, input.sceneId, input.id)
-        await checkContent(editing, input.content, null)
-        if (blocks.some((block) => block.id === input.id)) return
-        const block: PrepBlock = { id: input.id, sessionId, sceneId: input.sceneId, order: 0, content: input.content, trace: [], alerts: alertsOf(input.content), edited: true, locked: false, removed: false, suggestion: null, revision: 1 }
-        await storePrepBlocks(viewer.campaignId, blocks, placeBlock(blocks, block, input.sceneId, input.index), session)
-    })
+    await editScript(master, sessionId, async (editing) => storePrepBlocks(editing.viewer.campaignId, editing.blocks, await placedBlock(editing, sessionId, input), editing.session))
     await announce(master, sessionId, "adicionar-trecho", { kind: input.content.kind })
     await requestDistribution(master.campaignId, master.userId, sessionId)
 }
@@ -174,6 +177,13 @@ async function changePlan({ viewer, session, plan, content }: Editing, revision:
     if (linksPlace(commands)) await (await import("../scene-prep/ground")).markLinked(viewer.campaignId, content, after, session, made)
 }
 
+/** Uma cena nova na sessão, dentro da transação de quem chama. */
+export async function addSceneIn(editing: Editing, sessionId: string, planRevision: number, { id, title, index }: { id: string; title: string; index: number | null }) {
+    const { content, scenes } = editing
+    if (scenes.length >= L.scenes * 2) throw new DomainError(400, `Uma sessão aceita até ${L.scenes * 2} cenas.`, "PREP_LIMIT")
+    await changePlan(editing, planRevision, [{ type: "add", id, kind: "scene", parentId: sessionId, index: sceneIndex(content, sessionId, id, index), changes: { title } }])
+}
+
 export async function commandScene(master: Master, sessionId: string, planRevision: number, command: SceneCommand) {
     await editScript(
         master,
@@ -181,10 +191,7 @@ export async function commandScene(master: Master, sessionId: string, planRevisi
         async (editing) => {
             const { content, lived, scenes } = editing
             const { id } = command
-            if (command.type === "add") {
-                if (scenes.length >= L.scenes * 2) throw new DomainError(400, `Uma sessão aceita até ${L.scenes * 2} cenas.`, "PREP_LIMIT")
-                return changePlan(editing, planRevision, [{ type: "add", id, kind: "scene", parentId: sessionId, index: sceneIndex(content, sessionId, id, command.index), changes: { title: command.title } }])
-            }
+            if (command.type === "add") return addSceneIn(editing, sessionId, planRevision, command)
             if (!scenes.some((scene) => scene.id === id)) throw wrong("Esta cena não está mais na sessão.")
             if (isPlayed(content, id, lived)) throw playedScene()
             if (command.type === "edit") return changePlan(editing, planRevision, [{ type: "update", id, changes: { title: command.title, summary: command.summary } }])

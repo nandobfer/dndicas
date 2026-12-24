@@ -11,10 +11,11 @@ import { CampaignModel } from "../models"
 import { visible } from "../tokens/permissions"
 import { characterAccess } from "./characters"
 import { npcAccess } from "./npcs"
-import { missing, requireCampaignMember, requireActiveCampaign } from "./access"
+import { missing, requireCampaignMember } from "./access"
 import { floorAt, floorsOf, requireFloor, sequenceOf } from "./floors/access"
 
 import type { RoomScene } from "./realtime/vision-scene"
+import { requirePlayable } from "./adventures/playable"
 export async function roster(campaignId: string, sceneId: string, session: ClientSession, scene?: RoomScene) {
     const tokens =
         scene?.tokens ??
@@ -135,7 +136,7 @@ export async function snapshot(id: string, userId: string, sceneId?: string) {
     await requireCampaignMember(id, userId)
     return mongoose.connection.transaction(async (session) => {
         const { campaign, member } = await requireCampaignMember(id, userId, session)
-        requireActiveCampaign(campaign.status)
+        requirePlayable(campaign)
         const { sceneId: scene } = await requireFloor(campaign, member, sceneId, session)
         return project(
             await roster(String(campaign._id), scene, session),
@@ -154,7 +155,7 @@ export async function roomProjection(
 ) {
     return mongoose.connection.transaction(async (session) => {
         const { campaign } = await requireCampaignMember(scope.id, userId, session)
-        requireActiveCampaign(campaign.status)
+        requirePlayable(campaign)
         if (campaign.accessVersion !== scope.accessVersion || campaign.table?.version !== scope.version || !floorAt(campaign, scope.sceneId))
             throw missing()
         const current = scene?.sequence === sequenceOf(campaign, scope.sceneId) ? scene : undefined

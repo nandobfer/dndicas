@@ -1,7 +1,7 @@
 import type { Control } from "../components/maps/MapViewport"
 import type { View } from "../tokens/schema"
 import type { Graph } from "../barriers/schema"
-import { resolveBlockingSegments } from "../barriers/geometry"
+import { resolveSightSegments } from "../barriers/geometry"
 import { spatialIndex } from "../barriers/collision"
 import { cssColor, masterFloor, masterTile } from "./master-light"
 import { touches, type LightSource, type Rect } from "./light-channels"
@@ -23,7 +23,7 @@ function masterLight(control: Control, graph: Graph, grid: Grid, width: number, 
         floor = masterFloor(ambient),
         neutral = floor.every((channel) => channel === 1),
         shadow = cssColor(floor)
-    const tree = spatialIndex(resolveBlockingSegments(graph)),
+    const tree = spatialIndex(resolveSightSegments(graph)),
         unit = grid.size / grid.distance
     const sources = new Map<string, { key: string; light?: LightSource }>()
     let lights = new Map<string, LightSource>()

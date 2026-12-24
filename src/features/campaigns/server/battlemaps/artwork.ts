@@ -1,11 +1,14 @@
 import sharp from "sharp"
-import { resolveBlockingSegments, at, span, wallsOf } from "../../barriers/geometry"
+import { resolveSightSegments, at, span, wallsOf } from "../../barriers/geometry"
 import type { Segment } from "../../barriers/schema"
-import type { Draft, Feature } from "../../battlemaps/schema"
+import type { Draft } from "../../battlemaps/schema"
+import { isFree, type FreePlan, type Outline } from "../../battlemaps/plan-v2"
+import { regions } from "../../battlemaps/contours"
+import { barrierLines, gapsOf, masonryOf, pathRings, ringsOf, type FeatureKind } from "../../battlemaps/terrain"
 import { isOpen } from "../../battlemaps/environment"
 import { BUILT, occupancy, ROCK } from "../../battlemaps/open-plan"
 import { frame } from "../../battlemaps/geometry"
-import { gridToWorld } from "../../maps/geometry"
+import { gridToWorld, worldToGrid } from "../../maps/geometry"
 import { gptImageSizes, type CampaignRatio } from "@/lib/ai/providers"
 
 export function dimensions(ratio: CampaignRatio) {
@@ -21,14 +24,16 @@ export function bestRatio(d: Draft, ratios: CampaignRatio[]) {
     }
     return [...ratios].sort((a, b) => score(a) - score(b))[0]
 }
-const FEATURES: Record<Feature["kind"], string> = { object: "#8a5a2b", vegetation: "#3f6b35", water: "#4f86a8", slope: "#a39a62" }
+const FEATURES: Record<FeatureKind, string> = { object: "#8a5a2b", vegetation: "#3f6b35", water: "#4f86a8", slope: "#a39a62", chasm: "#0d0c0e", rune: "#8f7bd1" }
+const SOLIDS: Record<FreePlan["solids"][number]["kind"], string> = { rock: "#77736c", building: "#6b4a3a", pillar: "#5d574f", wall: "#4a443d" }
 /** A referência é desenhada em milésimos de célula. O pedido da arte parte dos mesmos números. */
 export const DRAWN_STEP = 0.001
 export const drawn = (n: number) => +n.toFixed(3)
 /** Terreno até a borda, caminhos, elementos e sólidos: a planta aberta não tem fundo escuro fora das salas. */
 function terrain(d: Draft) {
-    const plan = d.current.plan!,
-        { columns, rows } = d.settings,
+    const plan = d.current.plan!
+    if (isFree(plan)) return ""
+    const { columns, rows } = d.settings,
         cell = occupancy(plan, columns, rows),
         f = drawn
     const blocks: string[] = []
@@ -43,10 +48,41 @@ function terrain(d: Draft) {
         ...blocks,
     ].join("")
 }
+/** As formas reais da planta por contornos, na ordem em que a mesa as lê: um caminho abre passagem e a rocha come o piso. */
+function shapes(plan: FreePlan, columns: number, rows: number) {
+    const line = (points: { x: number; y: number }[]) => points.map((p, i) => `${i ? "L" : "M"}${drawn(p.x)} ${drawn(p.y)}`).join("")
+    const fill = (rings: ReturnType<typeof ringsOf>, color: string) => `<path d="${rings.map((ring) => line(ring) + "Z").join("")}" fill="${color}"/>`
+    const list = (rows: Outline[], color: string) => rows.map((row) => fill(ringsOf(row), color)).join("")
+    const { sills } = regions(plan, columns, rows)
+    const building = plan.solids.filter((row) => row.kind === "building"),
+        blocks = plan.solids.filter((row) => row.kind !== "building")
+    const over = [
+        // Um caminho por cima do abismo é ponte.
+        ...plan.features.filter((row) => row.kind === "chasm").map((row) => fill(ringsOf(row), FEATURES.chasm)),
+        ...plan.paths.map((row) => fill(pathRings(row), "#c39a5f")),
+        ...plan.features.filter((row) => row.kind !== "chasm").map((row) => (row.kind === "rune" ? `<path d="${ringsOf(row).map((ring) => line(ring) + "Z").join("")}" fill="none" stroke="${FEATURES.rune}" stroke-width="0.12"/>` : fill(ringsOf(row), FEATURES[row.kind]))),
+        ...plan.accesses.filter((row) => row.kind === "stairs" || row.kind === "hatch").map((row) => `<rect x="${drawn(row.x - 0.5)}" y="${drawn(row.y - 0.5)}" width="1" height="1" fill="#8d8371"/><path d="M${drawn(row.x - 0.5)} ${drawn(row.y)}h1M${drawn(row.x - 0.5)} ${drawn(row.y - 0.25)}h1M${drawn(row.x - 0.5)} ${drawn(row.y + 0.25)}h1" stroke="#4a443d" stroke-width="0.06"/>`),
+    ].join("")
+    // Em lugar fechado, nada aparece sobre a rocha maciça.
+    const clip = isOpen(plan.environment) ? "" : ` clip-path="url(#piso)"`
+    return (
+        (clip ? `<clipPath id="piso"><path d="${[...plan.floors.flatMap(ringsOf), ...sills].map((ring) => line(ring) + "Z").join("")}"/></clipPath>` : "") +
+        list(building, SOLIDS.building) +
+        list(plan.floors, "#c4bba6") +
+        sills.map((ring) => fill([ring], "#c4bba6")).join("") +
+        blocks.map((row) => fill(ringsOf(row), SOLIDS[row.kind])).join("") +
+        `<g${clip}>${over}</g>` +
+        plan.barriers.map((row) => `<path d="${barrierLines(row).map(({ a, b }) => line([a, b])).join("")}" stroke="#7fd0e8" stroke-width="0.14" stroke-linecap="round" fill="none"/>`).join("")
+    )
+}
 /** Rochedo não é alvenaria: a parede dele existe na mesa, mas não é desenhada como estrutura. */
 function masonry(d: Draft) {
-    const { plan } = d.current,
-        cell = plan && isOpen(plan.environment) ? occupancy(plan, d.settings.columns, d.settings.rows) : null
+    const { plan } = d.current
+    if (isFree(plan)) {
+        const drawnAsWall = masonryOf(plan, d.settings.columns, d.settings.rows)
+        return ({ a, b }: Segment) => drawnAsWall({ a: worldToGrid(d.grid, a), b: worldToGrid(d.grid, b) })
+    }
+    const cell = plan && isOpen(plan.environment) ? occupancy(plan, d.settings.columns, d.settings.rows) : null
     return ({ a, b }: Segment) => {
         const size = Math.hypot(b.x - a.x, b.y - a.y)
         if (!cell || !size) return true
@@ -59,10 +95,10 @@ export async function reference(d: Draft, ratio?: CampaignRatio) {
         { width, height } = ratio ? dimensions(ratio) : d,
         box = frame(columns, rows, { width, height })
     const g = d.current.graph,
-        segments = resolveBlockingSegments({ ...g, doors: g.doors.map((o) => ({ ...o, open: !o.secret, locked: false })) }).filter(masonry(d)),
+        segments = resolveSightSegments({ ...g, doors: g.doors.map((o) => ({ ...o, open: !o.secret, locked: false })) }).filter(masonry(d)),
         open = isOpen(d.current.plan?.environment)
     const floors =
-        (open ? terrain(d) : "") +
+        (isFree(d.current.plan) ? shapes(d.current.plan, columns, rows) : open ? terrain(d) : "") +
         (d.current.plan?.rooms.map((r) => `<rect x="${r.x}" y="${r.y}" width="${r.w}" height="${r.h}" fill="#c4bba6"/>`).join("") ?? "")
     const lines = segments
         .map(({ a, b }) => `M${a.x / d.grid.size} ${a.y / d.grid.size}L${b.x / d.grid.size} ${b.y / d.grid.size}`)
@@ -88,9 +124,12 @@ function structure(d: Draft) {
         lines = wallsOf(g),
         size = d.grid.size
     const path = (segments: Segment[]) => segments.map(({ a, b }) => `M${a.x} ${a.y}L${b.x} ${b.y}`).join(" ")
-    const walls = path(resolveBlockingSegments({ ...g, doors: g.doors.map((o) => ({ ...o, locked: false, open: !o.secret })) }).filter(masonry(d)))
-    const doors = path(g.doors.filter((o) => !o.secret).map((o) => span(lines.get(o.wall)!, o)))
-    const gaps = path(
+    const walls = path(resolveSightSegments({ ...g, doors: g.doors.map((o) => ({ ...o, locked: false, open: !o.secret })) }).filter(masonry(d)))
+    const { plan } = d.current,
+        solid = masonry(d)
+    const doors = path(g.doors.filter((o) => !o.secret).map((o) => span(lines.get(o.wall)!, o)).filter((s) => !isFree(plan) || solid(s)))
+    const free = isFree(plan) ? gapsOf(plan, d.settings.columns, d.settings.rows).map(({ a, b }) => ({ a: gridToWorld(d.grid, a), b: gridToWorld(d.grid, b) })).filter(solid) : []
+    const gaps = path(free) + path(
         (d.current.plan?.openings ?? [])
             .filter((o) => ["entry", "passage"].includes(o.kind))
             .map((o) => ({

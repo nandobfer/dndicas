@@ -9,14 +9,16 @@ import { Textarea } from "@/components/ui/opex/textarea"
 import { useSaveCampaign } from "../hooks/useCampaigns"
 import { campaignSchema } from "../schemas"
 import type { Campaign } from "../types"
+import { NewCampaignStart } from "./adventures/NewCampaignStart"
 
-export function CampaignDialog({ campaign, close, saved }: { campaign?: Campaign; close: () => void; saved: (id: string) => void }) {
+export function CampaignDialog({ campaign, close, saved, copy }: { campaign?: Campaign; close: () => void; saved: (id: string) => void; copy?: () => void }) {
     const [name, setName] = useState(campaign?.name ?? ""),
         [description, setDescription] = useState(campaign?.description ?? "")
     const [file, setFile] = useState<File | null>(),
         [preview, setPreview] = useState(campaign?.coverUrl)
     const [nameError, setNameError] = useState<string>(),
         [fileError, setFileError] = useState<string>()
+    const adventure = campaign?.kind === "adventure"
     const save = useSaveCampaign(campaign?.id)
     useEffect(() => {
         if (file === undefined) return
@@ -37,10 +39,10 @@ export function CampaignDialog({ campaign, close, saved }: { campaign?: Campaign
             title={
                 <>
                     <Swords className="size-5 text-primary" />
-                    {campaign ? "Editar campanha" : "Nova campanha"}
+                    {campaign ? (adventure ? "Editar aventura" : "Editar campanha") : "Nova campanha"}
                 </>
             }
-            description={campaign ? "Atualize a apresentação da campanha." : "Você será o mestre. Convide os jogadores no lobby."}
+            description={campaign ? `Atualize a apresentação da ${adventure ? "aventura" : "campanha"}.` : "Você será o mestre. Convide os jogadores no lobby."}
             onSubmit={(event) => {
                 event.preventDefault()
                 if (save.isPending || fileError) return
@@ -52,6 +54,7 @@ export function CampaignDialog({ campaign, close, saved }: { campaign?: Campaign
                 save.mutate({ input: parsed.data, file }, { onSuccess: saved })
             }}
         >
+            {copy && <NewCampaignStart value="blank" onChange={(value) => value === "copy" && copy()} />}
             <CampaignNameField
                 id="campaign-name"
                 required

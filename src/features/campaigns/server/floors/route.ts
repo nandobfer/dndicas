@@ -8,11 +8,12 @@ import { transitionInput, type FloorState, type TransitionView } from "../../flo
 import { MemberModel } from "../../models"
 import { FloorSeats, Transitions, type TransitionRow } from "../../models/floors"
 import { objectId } from "../../scenes/schema"
-import { missing, requireActiveCampaign, requireCampaignMember } from "../access"
+import { missing, requireCampaignMember } from "../access"
 import { privateHeaders } from "../table"
 import { moved, multi, seating, type Floor } from "./access"
 import { announceChoice, notifyFloors } from "./realtime"
 import { transition } from "./transitions"
+import { requirePlayable } from "../adventures/playable"
 
 /** Trocas recentes oferecidas em "Trazer de volta". */
 const RECENT = 10
@@ -31,7 +32,7 @@ const infoOf = (f: Floor) => ({ id: f.sceneId, name: f.label ?? f.name ?? "", el
 
 async function state(id: string, actor: string): Promise<FloorState | null> {
     const { campaign, member } = await requireCampaignMember(id, actor)
-    requireActiveCampaign(campaign.status)
+    requirePlayable(campaign)
     if (!multi(campaign)) return null
     const seat = (await seating(campaign, member))!,
         campaignId = String(campaign._id),
@@ -66,7 +67,7 @@ export const floorRoute = withRoute<{ id: string }>(async ({ req, params }) => {
         if (!input) throw new DomainError(400, "Escolha um andar.")
         const { campaignId, ownerId, memberId } = await mongoose.connection.transaction(async (session) => {
             const { campaign, member } = await requireCampaignMember(params.id, actor, session)
-            requireActiveCampaign(campaign.status)
+            requirePlayable(campaign)
             if (!multi(campaign)) throw missing()
             if (!(await seating(campaign, member, session))!.options.some((f) => f.sceneId === input.sceneId)) throw moved()
             const campaignId = String(campaign._id),

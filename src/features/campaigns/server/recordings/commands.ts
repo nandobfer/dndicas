@@ -15,6 +15,7 @@ import { wake } from "./recovery"
 import { interrupt } from "./reconciliation"
 import { linkToOpenPlay } from "../plays/recordings"
 import { notifyPlay } from "../plays/realtime"
+import { requirePlayable } from "../adventures/playable"
 export const base = z.strictObject({
     operation: z.uuid(),
     revision: z.int().nonnegative(),
@@ -32,7 +33,9 @@ export async function retention() {
 export async function execute(id: string, user: string, action: Action, input: z.infer<typeof command>, rid?: string) {
     const privacy = action === "delete" || (action === "visibility" && input.visibility === "owner"),
         guard = privacy ? requireReadingOwner : requireCampaignOwner
-    const campaignId = String((await guard(id, user))._id),
+    const campaign = await guard(id, user)
+    if (action === "start") requirePlayable(campaign)
+    const campaignId = String(campaign._id),
         instance = deployment("livekit").instance,
         scope = { instance, campaignId }
     const key = instance + ":" + campaignId + ":" + input.operation

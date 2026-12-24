@@ -6,31 +6,34 @@ import { MapAssets } from "../../models/maps"
 import { Versions } from "../../models/battlemaps"
 import {
     analysis,
-    closedAnswer,
     type Availability,
     type Draft,
     type Content,
-    type FailureCode,
     type Stage,
     type StageAvailability,
 } from "../../battlemaps/schema"
-import { isOpen, sameEnvironment } from "../../battlemaps/environment"
+import { DEFAULT_ENVIRONMENT, sameEnvironment } from "../../battlemaps/environment"
 import { compilePlan } from "../../battlemaps/geometry"
 import { withLongResponse } from "@/lib/ai/long-response"
-import { readOpenPlan } from "../../battlemaps/open-plan"
-import { validate } from "../../battlemaps/validation"
+import { isFree, readPlan } from "../../battlemaps/plan-v2"
+import { PlanError } from "../../battlemaps/problems"
+import { inspect, validate } from "../../battlemaps/validation"
 import { compare } from "../../battlemaps/alignment"
 import { gridToWorld } from "../../maps/geometry"
 import { actor, checkGeneratorAccess, denied, type Actor } from "../media/access"
-import { settings, schedule } from "../media/generations"
+import { settings } from "../media/generations"
 import { requireCampaignOwner, missing } from "../access"
 import { stageAsset, readAsset, discardAsset } from "../map-assets"
 import { bestRatio, inspectImage, normalize, reference } from "./artwork"
-import { failureOf, interruption, logConclusion, type Attempt } from "./failures"
+import { failureOf, type Attempt, type Failed } from "./failures"
+import { here, hold, LEASE } from "./lease"
+import { measureRepair, measureStage, originOf, REPAIR_ORIGIN, subjectOf } from "./metrics"
 import { imagePrompt, planInstructions, planPrompt } from "./prompts"
-import { isAbandoned, RECOVERY_MARGIN, STAGE_TIMEOUT } from "../../battlemaps/stages"
+import { notifyBattlemaps } from "./realtime"
+import { amend, repairPrompt } from "./repair"
+import { RECOVERY_MARGIN, STAGE_TIMEOUT } from "../../battlemaps/stages"
 
-type Row = InstanceType<typeof Jobs>
+export type Row = InstanceType<typeof Jobs>
 const unavailable = (stage: Stage) =>
     new DomainError(
         409,
@@ -84,8 +87,10 @@ export async function reserve(
     accessVersion: number,
     config: Awaited<ReturnType<typeof configuration>>,
     session: ClientSession,
+    repair = false,
 ) {
-    const c = d.current
+    const c = d.current,
+        instance = here()
     if (
         stage === "plan" ? d.upload : stage === "image" ? d.upload || !c.plan || JSON.stringify(c) !== JSON.stringify(d.accepted) : !c.asset
     )
@@ -104,6 +109,9 @@ export async function reserve(
         provider: config.provider,
         model: config.model,
         status: "queued",
+        // Vazia: implantação sem identidade. Ausente: reserva da versão anterior a este campo.
+        instance: instance ?? "",
+        ...(stage === "plan" && repair ? { repair } : {}),
     }).save({ session })
     d.job = String(job._id)
     d.running = stage
@@ -132,25 +140,52 @@ function untilAborted<T>(signal: AbortSignal, work: Promise<T>): Promise<T> {
         work.then(resolve, reject).finally(() => signal.removeEventListener("abort", stop))
     })
 }
-async function produce(j: Row, d: Draft, signal: AbortSignal, attempt: Attempt) {
+/** A arte nova entra como candidata: o que foi conferido ou aprovado valia para a anterior. */
+export function withArt(c: Content, asset: string): Content {
+    const next: Content = { ...c, asset, checked: false, stale: false, issues: [], resolved: [], rejected: [] }
+    delete next.approval
+    return next
+}
+/** Da resposta à planta conferida por inteiro. `read`: a forma já lida, para apontar os erros nela. */
+function planOf(json: unknown, d: Draft, attempt: Attempt, read: (plan: unknown) => void): Content {
+    const { columns, rows, environment = DEFAULT_ENVIRONMENT } = d.settings
+    attempt.phase = "contract"
+    const plan = readPlan(json, environment, columns, rows)
+    read(plan)
+    attempt.phase = "geometry"
+    const next: Content = {
+        plan,
+        graph: compilePlan(plan, d.grid, columns, rows),
+        lights: plan.lights.map((l) => ({ ...l, ...gridToWorld(d.grid, l) })),
+        checked: false,
+        issues: [],
+        resolved: [],
+        rejected: [],
+    }
+    const found = inspect(d, next)
+    if (found) throw new PlanError(found.problems.length ? found.problems : [{ phase: "geometry", path: "", reason: "touching" }])
+    return next
+}
+async function produce(j: Row, d: Draft, signal: AbortSignal, attempt: Attempt, startedAt: number) {
     const stage = j.request as Stage,
         config = await configuration(stage),
         id = String(j._id),
-        subject = `${j.campaignId}/${id}`,
-        origin = `campaign-battlemap-${stage === "detect" ? "detection" : stage}`
+        subject = subjectOf(j),
+        origin = originOf(stage)
     if (config.provider !== j.provider || config.model !== j.model) throw unavailable(stage)
     let sentAt = Date.now()
-    const dispatch = async () => {
+    /** Cada chamada tem a própria trava, gravada antes do envio e só por quem ainda tem a posse. */
+    const send = async (once: object, mark: object) => {
         // Recusa nossa antes do envio não é falha do provedor.
         attempt.phase = "prepare"
         await authorize(j)
         signal.throwIfAborted()
-        if (!(await Jobs.updateOne({ _id: id, status: "running", dispatched: { $ne: true } }, { dispatched: true })).modifiedCount)
-            throw denied()
+        if (!(await Jobs.updateOne({ _id: id, status: "running", claim: j.claim, ...once }, mark)).modifiedCount) throw denied()
         attempt.sent = true
         attempt.phase = "provider"
         sentAt = Date.now()
     }
+    const dispatch = () => send({ dispatched: { $ne: true } }, { dispatched: true })
     const answered = (phase: Attempt["phase"]) => {
         attempt.waitMs = Date.now() - sentAt
         attempt.phase = phase
@@ -192,19 +227,18 @@ async function produce(j: Row, d: Draft, signal: AbortSignal, attempt: Attempt) 
                 },
             },
         })
-        const next: Content = { ...c, asset: result.key, checked: false, stale: false, issues: [], resolved: [], rejected: [] }
-        delete next.approval
-        return next
+        return withArt(c, result.key)
     }
     const image =
         stage === "plan" ? null : await inspectImage(Buffer.from(await new Response(await asset(j.campaignId, c.asset!)).arrayBuffer()), d)
     const prompt = image
-        ? 'Analise a imagem independentemente. JSON {"grid":boolean,"walls":[{"a":[x,y],"b":[x,y],"uncertain":boolean,"doors":[[inicio,fim]]}]}. Coordenadas em milésimos de cada eixo de 0 a 1000 a partir do canto superior esquerdo. Portas em milésimos ao longo da parede orientada a→b. Inclua o vão no segmento. Ignore decoração e linhas de grade. grid indica grade impressa.'
+        ? 'Analise a imagem independentemente. JSON {"grid":boolean,"walls":[{"a":[x,y],"b":[x,y],"uncertain":boolean,"doors":[[inicio,fim]]}]}. Coordenadas em milésimos de cada eixo de 0 a 1000 a partir do canto superior esquerdo. Portas em milésimos ao longo da parede orientada a→b. Inclua o vão no segmento. Ignore decoração e linhas de grade. grid indica grade impressa.' +
+          (isFree(c.plan) ? " Acompanhe contornos curvos ou irregulares com segmentos curtos em sequência." : "")
         : planPrompt(d)
     const { generateAiText } = await import("@/lib/ai/stream"),
         { aiEndUserOf } = await import("@/lib/ai/end-user")
     const { instructions } = config.text
-    const ask = () => generateAiText({
+    const ask = (prompt: string, origin: string, dispatch: () => Promise<void>) => generateAiText({
         ...config.text,
         provider: config.provider,
         model: config.model,
@@ -232,13 +266,17 @@ async function produce(j: Row, d: Draft, signal: AbortSignal, attempt: Attempt) 
               }
             : {}),
     })
-    attempt.phase = "provider"
-    // O `fetch` do Node desistiria aos 300 s de silêncio, antes do prazo da planta.
-    const { text } = await untilAborted(signal, stage === "plan" ? withLongResponse(STAGE_TIMEOUT.plan + RECOVERY_MARGIN, ask) : ask())
-    answered("json")
-    const json: unknown = JSON.parse(text.trim().replace(/^```(?:json)?\s*|```$/gi, ""))
-    attempt.phase = "contract"
+    const answer = async (prompt: string, origin: string, dispatch: () => Promise<void>): Promise<unknown> => {
+        attempt.phase = "provider"
+        const call = () => ask(prompt, origin, dispatch)
+        // O `fetch` do Node desistiria aos 300 s de silêncio, antes do prazo da planta.
+        const { text } = await untilAborted(signal, stage === "plan" ? withLongResponse(STAGE_TIMEOUT.plan + RECOVERY_MARGIN, call) : call())
+        answered("json")
+        return JSON.parse(text.trim().replace(/^```(?:json)?\s*|```$/gi, ""))
+    }
+    const json = await answer(prompt, origin, dispatch)
     if (image) {
+        attempt.phase = "contract"
         const walls = analysis.parse(json)
         if (walls.walls.reduce((sum, w) => sum + w.doors.length, 0) > 500) throw Error("Excesso de portas")
         attempt.phase = "save"
@@ -246,31 +284,57 @@ async function produce(j: Row, d: Draft, signal: AbortSignal, attempt: Attempt) 
         delete next.approval
         return next
     }
-    const { columns, rows, environment } = d.settings
-    const plan =
-            environment && isOpen(environment)
-                ? readOpenPlan(json, environment, columns, rows)
-                : { ...closedAnswer.parse(json), ...(environment ? { environment } : {}) }
-    attempt.phase = "geometry"
-    const graph = compilePlan(plan, d.grid, columns, rows)
-    return {
-        plan,
-        graph,
-        lights: plan.lights.map((l) => ({ ...l, ...gridToWorld(d.grid, l) })),
-        checked: false,
-        issues: [],
-        resolved: [],
-        rejected: [],
+    let candidate = json
+    try {
+        return planOf(json, d, attempt, (plan) => (candidate = plan))
+    } catch (error) {
+        if (!(error instanceof PlanError)) throw error
+        const { problems } = error
+        attempt.issues = problems
+        const again = j.repair ? repairPrompt(d, candidate, problems, startedAt) : null
+        attempt.repair = !j.repair ? "declined" : again ? "failed" : "skipped"
+        if (!again) throw error
+        const since = Date.now(),
+            waited = attempt.waitMs
+        try {
+            const corrected = await answer(again, REPAIR_ORIGIN, async () => {
+                await send({ dispatched: true, repair: true, repaired: { $ne: true } }, { repaired: true })
+                // Só o rótulo da tela: a mesma revisão, para não disputar com uma ação do mestre.
+                await Versions.updateOne({ campaignId: j.campaignId, id: j.battlemap!, revision: d.revision, "data.job": id }, { $set: { "data.repairing": true } })
+                await notifyBattlemaps(j.campaignId, j.createdBy)
+                sentAt = Date.now()
+            })
+            const fixed = await amend(candidate, corrected, problems, (plan) => planOf(plan, d, attempt, () => {}))
+            attempt.repair = "done"
+            measureRepair(j, since, d.settings.environment, problems, "done")
+            return fixed
+        } catch (failed) {
+            measureRepair(j, since, d.settings.environment, problems, "failed", failed instanceof PlanError ? failed.problems : undefined)
+            throw failed
+        } finally {
+            attempt.waitMs = waited
+        }
     }
 }
-/** Encerra o trabalho uma única vez. `false`: outro caminho já o encerrou, e este resultado é descartado. */
-async function finish(j: Row, result?: Content, reason?: string, code: FailureCode = "failed"): Promise<boolean> {
-    return mongoose.connection.transaction(async (session) => {
-        const job = await Jobs.findOne({ _id: j._id, status: "running" }).session(session)
+/**
+ * Encerra o trabalho uma única vez, e só por quem tem a posse que `j` traz. `false`: outro caminho já o encerrou ou o assumiu, e este
+ * resultado é descartado.
+ */
+export async function finish(j: Row, outcome: { result: Content } | Failed): Promise<boolean> {
+    const result = "result" in outcome ? outcome.result : undefined
+    const settled = await mongoose.connection.transaction(async (session) => {
+        const job = await Jobs.findOne({ _id: j._id, status: "running", claim: j.claim ?? { $exists: false } }).session(session)
         if (!job) return false
         const { campaignId, createdBy: owner, battlemap: id } = job
-        const prior = await Versions.findOne({ campaignId, owner, id }).sort({ revision: -1 }).session(session)
-        if (!prior || prior.data.job !== String(job._id)) throw missing()
+        job.counts = !!job.dispatched
+        job.completedAt = new Date()
+        const prior = await Versions.findOne({ campaignId, owner, id: id! }).sort({ revision: -1 }).session(session)
+        if (!prior || prior.data.job !== String(job._id)) {
+            // O rascunho não espera mais por este trabalho.
+            job.status = "failed"
+            await job.save({ session })
+            return false
+        }
         const d = prior.data
         if (result) {
             await authorize(job, session)
@@ -286,18 +350,23 @@ async function finish(j: Row, result?: Content, reason?: string, code: FailureCo
         }
         delete d.job
         delete d.running
-        d.error = reason
-        if (result) delete d.failure
-        else d.failure = { stage: job.request as Stage, code }
+        delete d.repairing
+        delete d.verifying
+        if ("result" in outcome) {
+            delete d.error
+            delete d.failure
+        } else {
+            const { reason, ...failure } = outcome
+            d.error = reason
+            d.failure = { stage: job.request as Stage, ...failure }
+        }
         d.revision++
         job.status = result ? "done" : "failed"
-        job.counts = !!job.dispatched
-        job.completedAt = new Date()
         await job.save({ session })
         await new Versions({
             campaignId,
             owner,
-            id,
+            id: id!,
             data: d,
             revision: d.revision,
             operation: randomUUID(),
@@ -305,49 +374,43 @@ async function finish(j: Row, result?: Content, reason?: string, code: FailureCo
         }).save({ session })
         return true
     })
+    if (settled) await notifyBattlemaps(j.campaignId, j.createdBy)
+    return settled
 }
 export async function execute(j: Row) {
     const stage = j.request as Stage,
         startedAt = Date.now(),
+        claim = randomUUID(),
+        instance = here(),
         attempt: Attempt = { phase: "prepare", sent: false }
-    if (!(await Jobs.updateOne({ _id: j._id, status: "queued" }, { status: "running", startedAt: new Date(startedAt) })).modifiedCount) return
-    let result: Content | undefined, draft: Draft | undefined, signal: AbortSignal | undefined, problem: string | undefined
+    const taken = { status: "running", startedAt: new Date(startedAt), claim, until: new Date(startedAt + LEASE), ...(instance ? { instance } : {}) }
+    if (!(await Jobs.updateOne({ _id: j._id, status: "queued" }, taken)).modifiedCount) return
+    j.claim = claim
+    const lease = hold(String(j._id), claim)
+    let result: Content | undefined, draft: Draft | undefined, clock: AbortSignal | undefined, problem: string | undefined
     try {
         await authorize(j)
-        const prior = await Versions.findOne({ campaignId: j.campaignId, id: j.battlemap, owner: j.createdBy }).sort({ revision: -1 })
+        const prior = await Versions.findOne({ campaignId: j.campaignId, id: j.battlemap!, owner: j.createdBy }).sort({ revision: -1 })
         if (!prior || prior.data.job !== String(j._id)) throw missing()
         draft = prior.data
-        signal = AbortSignal.timeout(STAGE_TIMEOUT[stage])
-        result = await produce(j, prior.data, signal, attempt)
+        clock = AbortSignal.timeout(STAGE_TIMEOUT[stage])
+        const signal = AbortSignal.any([clock, lease.signal])
+        result = await produce(j, prior.data, signal, attempt, startedAt)
         signal.throwIfAborted()
         attempt.phase = "geometry"
         problem = validate(prior.data, result)
         if (problem) throw Error()
         attempt.phase = "save"
         // Daqui em diante há resultado: vencer o prazo durante a gravação não o descarta.
-        signal = undefined
-        if (await finish(j, result)) logConclusion(j, stage, startedAt, attempt)
+        clock = undefined
+        if (await finish(j, { result })) await measureStage(j, stage, startedAt, attempt, draft.settings.environment)
+        // Outra passada assumiu: a arte que sobrou sai, a não ser que ela já a tenha aproveitado.
+        else if (stage === "image" && result.asset) await discardAsset(result.asset)
     } catch (e) {
         if (stage === "image" && result?.asset) await discardAsset(result.asset)
-        const { code, reason } = failureOf(stage, attempt, e, { draft, expired: !!signal?.aborted, problem })
-        if (await finish(j, undefined, reason, code)) logConclusion(j, stage, startedAt, attempt, code)
-    }
-}
-export async function recover(a: Actor, id?: string) {
-    const rows = await Jobs.find({
-        campaignId: a.campaignId,
-        createdBy: a.userId,
-        memberId: a.memberId,
-        battlemap: { $exists: true },
-        ...(id ? { _id: id } : {}),
-        status: { $in: ["queued", "running"] },
-    }).limit(50)
-    for (const row of rows) {
-        const stage = row.request as Stage
-        if (row.status === "queued") schedule(row)
-        else if (row.startedAt && isAbandoned(stage, row.startedAt)) {
-            const sent = !!row.dispatched
-            if (await finish(row, undefined, interruption(sent), "interrupted")) logConclusion(row, stage, row.startedAt.getTime(), { phase: sent ? "provider" : "prepare", sent }, "interrupted")
-        }
+        const failed = failureOf(stage, attempt, e, { draft, expired: !!clock?.aborted, problem })
+        if (await finish(j, failed)) await measureStage(j, stage, startedAt, attempt, draft?.settings.environment, failed.code)
+    } finally {
+        lease.release()
     }
 }

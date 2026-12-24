@@ -4,12 +4,14 @@ import { dbConnect } from "@/lib/db"
 import { DomainError } from "@/lib/api/route"
 import { CAMPAIGN_COLORS } from "../constants"
 import { CampaignModel, MemberModel } from "../models"
-import { requireCampaignOwner, requireActiveCampaign } from "./access"
+import { requireCampaignOwner } from "./access"
 import { userLabels } from "./dto"
 import { changed } from "./realtime"
+import { requirePlayable } from "./adventures/playable"
 
 export async function inviteLink(id: string, userId: string) {
     const campaign = await requireCampaignOwner(id, userId)
+    requirePlayable(campaign)
     const current = await CampaignModel.findOne({ _id: campaign._id, status: "active" }).select("+invite.token").lean()
     return { token: current?.invite?.token ?? null }
 }
@@ -19,6 +21,7 @@ export async function rotateInvite(id: string, userId: string) {
     const token = randomBytes(32).toString("base64url")
     await mongoose.connection.transaction(async (session) => {
         const campaign = await requireCampaignOwner(id, userId, session)
+        requirePlayable(campaign)
         campaign.set("invite", { token, rotatedAt: new Date() })
         await campaign.save({ session })
     })
@@ -31,7 +34,7 @@ async function requireValidInvite(token: string, userId: string, session: Client
     if (!/^[\w-]{43}$/.test(token)) throw invalid()
     const campaign = await CampaignModel.findOne({ "invite.token": token }).session(session)
     if (!campaign) throw invalid()
-    requireActiveCampaign(campaign.status)
+    requirePlayable(campaign)
     const member = await MemberModel.findOne({ campaignId: campaign._id, userId }).session(session)
     if (member?.status === "removed")
         throw new DomainError(403, "Você foi removido desta campanha e não pode voltar por convite.", "MEMBER_REMOVED")

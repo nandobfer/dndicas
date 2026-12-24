@@ -1,6 +1,6 @@
 "use client"
 
-import { useRef } from "react"
+import { useEffect, useRef } from "react"
 import Link from "next/link"
 import { AnimatePresence, motion } from "framer-motion"
 import { Settings2, WifiOff } from "lucide-react"
@@ -9,6 +9,8 @@ import { Skeleton } from "@/components/ui/opex/skeleton"
 import { ErrorState } from "@/components/feedback/ErrorState"
 import { ReplyTargetProvider } from "@/components/agent-reply/ReplyTargetProvider"
 import { apiErrorMessage } from "@/lib/api"
+import type { OpexComposeRequest, OpexDraftText } from "../../compose"
+import type { OpexFocusItem } from "../../focus"
 import { useOpexView } from "../../hooks/useOpexSettings"
 import { useOpexScope, OPEX_SETTINGS_PAGE_HREF } from "../OpexScopeProvider"
 import { useDecideOpexAction, useInterruptOpex, useOpexSession, useSendOpexMessage } from "../../hooks/useOpexSessions"
@@ -41,7 +43,8 @@ export function OpexUnavailable({ reason }: { reason: string }) {
 }
 
 /** Sessão aberta: mensagens gravadas + resposta ao vivo + campo de mensagem. */
-export function OpexChat({ sessionId, initialText }: { sessionId: string; initialText?: string }) {
+export function OpexChat({ sessionId, initialDraft, request, onRequestTaken }: { sessionId: string; initialDraft?: OpexDraftText; request?: OpexComposeRequest | null; onRequestTaken?: () => void }) {
+    const { campaignId } = useOpexScope()
     const view = useOpexView()
     const query = useOpexSession(sessionId)
     const stream = useOpexStream(sessionId)
@@ -55,6 +58,18 @@ export function OpexChat({ sessionId, initialText }: { sessionId: string; initia
     const availability = view.data?.availability
     const disabledReason = availability && !availability.available ? (availability.reason ?? "O Agente Opex não está disponível") : null
     const running = stream.live !== null || (stream.status ?? query.data?.session.status) === "running" || send.isPending
+
+    const loaded = Boolean(query.data && view.data)
+    const taken = useRef<OpexComposeRequest | null>(null)
+    useEffect(() => {
+        if (!request || !loaded || taken.current === request) return
+        taken.current = request
+        onRequestTaken?.()
+        // Com uma resposta em andamento, o pedido espera no campo: enviar agora seria recusado. Também espera se a pessoa já trocou de campanha.
+        const restore = () => composerRef.current?.restore(request.text, request)
+        if (disabledReason || running || request.campaignId !== campaignId) restore()
+        else send.mutate({ text: request.text, focus: request.focus }, { onError: restore })
+    })
 
     if (query.isLoading) {
         return (
@@ -70,9 +85,12 @@ export function OpexChat({ sessionId, initialText }: { sessionId: string; initia
     }
 
     const items = buildChatItems(query.data.messages, stream.live, stream.settled)
-    const onSend = (text: string) => {
+    const onSend = (text: string, focus: readonly OpexFocusItem[] = []) => {
         const ready = uploads.ready
-        send.mutate({ text, files: ready.map((item) => item.uploaded!) }, { onSuccess: () => uploads.clearSent(ready.map((item) => item.localId)) })
+        send.mutate(
+            { text, files: ready.map((item) => item.uploaded!), focus },
+            { onSuccess: () => uploads.clearSent(ready.map((item) => item.localId)), onError: () => composerRef.current?.restore(text, campaignId ? { campaignId, focus } : null) },
+        )
     }
     const attachments: OpexComposerAttachments = {
         items: uploads.items,
@@ -94,10 +112,11 @@ export function OpexChat({ sessionId, initialText }: { sessionId: string; initia
             </AnimatePresence>
             {disabledReason && <OpexUnavailable reason={disabledReason} />}
             {items.length === 0 ? (
-                <OpexEmptyChat onPick={onSend} disabled={Boolean(disabledReason) || running} />
+                <OpexEmptyChat onPick={(text) => onSend(text)} disabled={Boolean(disabledReason) || running} />
             ) : (
                 <OpexMessageList
                     items={items}
+                    campaignId={campaignId}
                     busy={running}
                     deciding={decide.isPending}
                     onDecide={(actionId, decision) => decide.mutate({ actionId, decision })}
@@ -113,7 +132,7 @@ export function OpexChat({ sessionId, initialText }: { sessionId: string; initia
                 sending={send.isPending}
                 stopping={interrupt.isPending}
                 disabledReason={disabledReason}
-                initialText={initialText}
+                initialDraft={initialDraft}
             />
         </OpexDropZone>
         </ReplyTargetProvider>

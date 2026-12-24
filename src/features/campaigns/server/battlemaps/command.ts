@@ -9,7 +9,9 @@ import { requestDistribution } from "../cast/distribution/request"
 import { discardAsset } from "../map-assets"
 import { conflict, denied, mutate, type Actor } from "../media/access"
 import { notifyScenes } from "../table-realtime"
-import { configuration, recover, reserve } from "./jobs"
+import { configuration, reserve } from "./jobs"
+import { notifyBattlemaps } from "./realtime"
+import { recover } from "./recovery"
 import { applyToScene, approve, create, describe, edit, invalid, refreshSceneBase, save } from "./service"
 
 export interface BattlemapCommand {
@@ -21,6 +23,8 @@ export interface BattlemapCommand {
     operation: string
     input: unknown
 }
+/** Planta: o mestre autorizou uma chamada a mais se ela vier com erro. Sem o campo, não há autorização. */
+const repair = z.object({ repair: z.boolean().optional() })
 /** Uma ação sobre o rascunho. Repetir a mesma operação devolve o que ela já fez, sem pagar outra geração. */
 export async function command(a: Actor, { id, cmd, revision, accessVersion, operation, input }: BattlemapCommand): Promise<Draft> {
     const { campaignId, userId: owner } = a
@@ -50,7 +54,7 @@ export async function command(a: Actor, { id, cmd, revision, accessVersion, oper
         delete data.error
         delete data.failure
         let cleanup: string | undefined
-        if (stage && config) await reserve(a, data, stage, operation, accessVersion, config, session)
+        if (stage && config) await reserve(a, data, stage, operation, accessVersion, config, session, repair.safeParse(input).data?.repair)
         else
             switch (cmd) {
                 case "create":
@@ -103,6 +107,7 @@ export async function command(a: Actor, { id, cmd, revision, accessVersion, oper
     if (cleanup) await discardAsset(cleanup)
     if (data.job) await recover(a, data.job)
     if (!repeat) {
+        await notifyBattlemaps(campaignId, owner)
         await recordAudit({
             userId: owner,
             entidade: "Battlemap",

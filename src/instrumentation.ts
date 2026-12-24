@@ -83,6 +83,11 @@ export async function register() {
             .then(({ recoverPlaces }) => recoverPlaces())
             .catch((error: unknown) => logger.error({ reason: (error as Error)?.name }, "[boot] Falha ao retomar a preparação dos lugares"))
 
+        // DND-158: plantas, artes e conferências do Battlemaps que o reinício interrompeu.
+        void import("@/features/campaigns/server/battlemaps/recovery")
+            .then(({ recoverBattlemaps }) => recoverBattlemaps())
+            .catch((error: unknown) => logger.error({ reason: (error as Error)?.name }, "[boot] Falha ao retomar os battlemaps interrompidos"))
+
         // DND-138: "Preparar tudo para jogar" que o reinício interrompeu.
         void import("@/features/campaigns/server/ready/recovery")
             .then(({ recoverReady }) => recoverReady())
@@ -102,6 +107,11 @@ export async function register() {
         void import("@/features/campaigns/server/reconcile/recovery")
             .then(({ recoverReconcile }) => recoverReconcile())
             .catch((error: unknown) => logger.error({ reason: (error as Error)?.name }, "[boot] Falha ao retomar os ajustes da preparação"))
+
+        // DND-146: cópias de preparação que o reinício interrompeu.
+        void import("@/features/campaigns/server/adventures/recovery")
+            .then(({ recoverCopies }) => recoverCopies())
+            .catch((error: unknown) => logger.error({ reason: (error as Error)?.name }, "[boot] Falha ao retomar as cópias de preparação"))
 
         // DND-155: atlas cuja montagem o reinício interrompeu.
         void import("@/features/campaigns/server/atlas/assembly/recovery")

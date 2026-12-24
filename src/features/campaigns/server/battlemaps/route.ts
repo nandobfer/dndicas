@@ -12,7 +12,8 @@ import { missing } from "../access"
 import { command } from "./command"
 import { invalid } from "./service"
 import { reference } from "./artwork"
-import { capacity, asset, recover } from "./jobs"
+import { capacity, asset } from "./jobs"
+import { recover } from "./recovery"
 const headers = { "Cache-Control": "private, no-store", "X-Content-Type-Options": "nosniff" }
 const reply = (v: unknown) => ok(v, { headers })
 export const route = withRoute<{ id: string }>(async ({ params, req }) => {
@@ -60,16 +61,19 @@ export const route = withRoute<{ id: string }>(async ({ params, req }) => {
             if (!j) throw missing()
             return reply(j)
         }
-        const entry = await Versions.findOne({
-            ...scope,
-            id,
-            ...(action === "versions" ? { revision: z.coerce.number().int().parse(key) } : {}),
-        }).sort({ revision: -1 })
+        const find = () =>
+            Versions.findOne({
+                ...scope,
+                id,
+                ...(action === "versions" ? { revision: z.coerce.number().int().parse(key) } : {}),
+            }).sort({ revision: -1 })
+        const entry = await find()
         if (!entry) throw missing()
         const d = entry.data
         if (!action) {
-            if (d.job) await recover(a, d.job)
-            return reply(d)
+            if (!d.job) return reply(d)
+            await recover(a, d.job)
+            return reply((await find())?.data ?? d)
         }
         if (action !== "versions" || path.length !== 4) throw missing()
         const content = file === "accepted" ? d.accepted : d.current

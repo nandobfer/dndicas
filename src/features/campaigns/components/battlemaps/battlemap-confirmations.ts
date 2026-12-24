@@ -10,7 +10,11 @@ export type Confirmation = {
     confirmLabel: string
     variant?: "default" | "destructive"
     items?: string[]
+    /** Autorização a mais, ligada por padrão: sem ela, a ação segue do mesmo jeito. */
+    option?: string
 }
+/** Autoriza a única chamada extra da planta (DND-158). */
+export const REPAIR_OPTION = "Corrigir automaticamente se a planta vier com erro (até 1 chamada extra, que pode ser cobrada)"
 
 const CHARGE = "A chamada pode gerar cobrança no provedor de IA."
 const drawn = (environment?: Environment) =>
@@ -45,6 +49,7 @@ export const confirmations = {
         title: repeat ? "Gerar outra planta?" : "Solicitar a planta?",
         description: `A IA desenha ${drawn(environment)} a partir da descrição. ${CHARGE}${repeat ? " A planta atual será substituída pela nova candidata." : ""}${art ? " A arte atual deixa a candidata e será preciso gerar outra; a versão aprovada continua válida até você aprovar a nova." : ""}`,
         confirmLabel: repeat ? "Gerar outra planta" : "Solicitar planta",
+        option: REPAIR_OPTION,
     }),
     image: (repeat = false): Confirmation => ({
         title: repeat ? "Gerar outra arte?" : "Gerar a arte?",

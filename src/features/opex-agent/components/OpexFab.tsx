@@ -13,6 +13,7 @@ import { useOpexJobNotifications } from "../hooks/useOpexJobs"
 import { useOpexScope } from "./OpexScopeProvider"
 import { OpexUploadsProvider } from "../hooks/useOpexUploads"
 import { onOpenCampaignJournal } from "@/features/campaigns/journal/open-journal"
+import { onOpexCompose, type OpexComposeRequest } from "../compose"
 import { onOpenOpexSession } from "../open-session"
 import { OpexPanel } from "./OpexPanel"
 
@@ -58,6 +59,7 @@ function OpexFabContent() {
     const [open, setOpen] = useState(false)
     const [maximized, setMaximized] = useState(false)
     const [focusSessionId, setFocusSessionId] = useState<string | null>(null)
+    const [request, setRequest] = useState<OpexComposeRequest | null>(null)
     const reduceMotion = useReducedMotion() ?? false
     const viewport = useViewport()
     const mobile = viewport.width < MOBILE_MAX
@@ -70,6 +72,14 @@ function OpexFabContent() {
         if (!enabled) return
         return onOpenOpexSession((sessionId) => {
             setFocusSessionId(sessionId)
+            setOpen(true)
+        })
+    }, [enabled])
+
+    useEffect(() => {
+        if (!enabled) return
+        return onOpexCompose((next) => {
+            setRequest(next)
             setOpen(true)
         })
     }, [enabled])
@@ -132,7 +142,7 @@ function OpexFabContent() {
                                         <VisuallyHidden>
                                             <DialogPrimitive.Title>{LABEL}</DialogPrimitive.Title>
                                         </VisuallyHidden>
-                                        <OpexPanel maximized onClose={() => setOpen(false)} focusSessionId={focusSessionId} onFocused={() => setFocusSessionId(null)} />
+                                        <OpexPanel maximized onClose={() => setOpen(false)} focusSessionId={focusSessionId} onFocused={() => setFocusSessionId(null)} request={request} onRequestTaken={() => setRequest(null)} />
                                     </motion.div>
                                 </DialogPrimitive.Content>
                             </DialogPrimitive.Portal>
@@ -169,6 +179,8 @@ function OpexFabContent() {
                                         onClose={() => setOpen(false)}
                                         focusSessionId={focusSessionId}
                                         onFocused={() => setFocusSessionId(null)}
+                                        request={request}
+                                        onRequestTaken={() => setRequest(null)}
                                     />
                                 </motion.div>
                             </PopoverPrimitive.Content>

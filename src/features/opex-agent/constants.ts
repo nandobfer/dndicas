@@ -47,6 +47,7 @@ export const OPEX_TOOL_GROUPS = [
     "routines",
     "ai-settings",
     "campaign-journal",
+    "campaign-prep",
 ] as const
 export type OpexToolGroup = (typeof OPEX_TOOL_GROUPS)[number]
 
@@ -63,6 +64,7 @@ export const OPEX_TOOL_GROUP_LABELS: Record<OpexToolGroup, { label: string; desc
     routines: { label: "Rotinas", description: "Crons do agendador interno (só administradores)" },
     "ai-settings": { label: "Agentes de IA", description: "Configuração dos agentes de IA do DnDicas (Gerador de imagens, Entender com IA, Importador 5etools) (só administradores)" },
     "campaign-journal": { label: "Diário da campanha", description: "Consultar o diário, o estado atual, as análises de sessões publicadas e as transcrições de uma campanha (só com a pessoa no lobby, na mesa ou no diário da campanha, e com o que ela pode ver)" },
+    "campaign-prep": { label: "Improviso da campanha", description: "Preparar, durante a partida, NPCs, lojas, estoques, rumores, perseguições, encontros e ajustes de cena como rascunhos privados do mestre, e incorporá-los à campanha com confirmação (só o mestre, com a campanha aberta)" },
 }
 
 /** Papel mínimo de cada grupo (o servidor também confere por ferramenta). Sem papel: vale para visitantes. */
@@ -76,6 +78,7 @@ export const OPEX_GROUP_MIN_ROLE: Partial<Record<OpexToolGroup, "user" | "admin"
     routines: "admin",
     "ai-settings": "admin",
     "campaign-journal": "user",
+    "campaign-prep": "user",
 }
 
 /** Eventos no canal do dono da sessão (`private-opex-{u|a}-{id}`). Payload: `{ id }` (sessão). */

@@ -18,5 +18,5 @@ const shape = {
 }
 export const readyEstimateSchema = z.strictObject(shape)
 export type ReadyScope = z.infer<typeof readyEstimateSchema>
-export const readyStartSchema = z.strictObject({ ...shape, /** Nulo: sem teto. */ limitUsd: z.number().min(0).max(L.maxUsd, `O teto vai até US$ ${L.maxUsd}.`).nullable() })
+export const readyStartSchema = z.strictObject({ ...shape, /** Nulo: sem teto. */ limitUsd: z.number().min(0).max(L.maxUsd, `O teto vai até US$ ${L.maxUsd}.`).nullable(), /** Até uma chamada extra por planta que vier com erro. */ repair: z.boolean().optional() })
 export type ReadyStartInput = z.infer<typeof readyStartSchema>

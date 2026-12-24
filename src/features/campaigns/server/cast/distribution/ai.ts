@@ -1,6 +1,7 @@
 import type { ClientSession } from "mongoose"
 import type { CampaignStructurerSettings } from "@/features/ai/campaign-structurer"
 import { logger } from "@/lib/logger"
+import { marksOf } from "../../../battlemaps/terrain"
 import { gridToWorld, type Point } from "../../../maps/geometry"
 import { isAnalysing, type AnalysisFailure } from "../../../cast/distribution/constants"
 import { isCurrent } from "../../../cast/distribution/reconcile"
@@ -25,6 +26,8 @@ import { placementInstructions, placementPrompt, type PersonRow } from "./prompt
  */
 export const PLACEMENT_ORIGIN = "campaign-cast-placement"
 const STAGE = "placement"
+const FEATURES: Record<string, string> = { object: "Objeto", water: "Água", chasm: "Abismo" }
+const ARRIVALS = ["entry", "mouth", "stairs", "hatch", "arrival"]
 /** Casas do desenho. Acima disso o mapa não cabe num pedido. */
 const DRAWING = 12_000
 export const modelOf = ({ structurer }: CampaignStructurerSettings) => (structurer.provider && structurer.model ? `${structurer.provider}/${structurer.model}` : null)
@@ -74,9 +77,14 @@ export async function placementOf(state: Distribution, board: SceneBoard, own: s
     const area = ({ x, y, w, h }: { x: number; y: number; w: number; h: number }) => `${cell(gridToWorld(plan!.grid, { x: x + 0.5, y: y + 0.5 }))} até ${cell(gridToWorld(plan!.grid, { x: x + w - 0.5, y: y + h - 0.5 }))}`
     const marked = state.encounters.filter((row) => row.sceneId === scene.sceneId && row.mapKey === scene.mapKey).flatMap((row) => row.areas)
     const landmarks = [
-        ...(plan?.layout.rooms ?? []).map((room) => `Sala "${room.name}": ${area(room)}`),
-        ...(plan?.layout.features ?? []).map((row) => `${row.kind === "object" ? "Objeto" : row.kind === "water" ? "Água" : "Elemento"} "${row.name}": ${area(row)}`),
-        ...(plan?.layout.openings ?? []).map((row) => `${row.kind === "entry" ? "Entrada" : "Passagem"}: ${cell(gridToWorld(plan!.grid, row.axis === "x" ? { x: row.x + row.width / 2, y: row.y } : { x: row.x, y: row.y + row.width / 2 }))}`),
+        ...(plan ? marksOf(plan.layout) : []).flatMap((mark) => {
+            const place = mark.box ? area(mark.box) : `perto de ${cell(gridToWorld(plan!.grid, mark.at))}`
+            if (mark.kind === "room") return `Sala "${mark.name}": ${place}`
+            if (mark.kind === "feature") return `${FEATURES[mark.detail!] ?? "Elemento"} "${mark.name}": ${place}`
+            if (mark.kind === "barrier") return `Barreira "${mark.name}": ${place}`
+            if (mark.kind === "access") return `${ARRIVALS.includes(mark.detail!) ? "Entrada" : "Passagem"}: ${cell(gridToWorld(plan!.grid, mark.at))}`
+            return []
+        }),
         ...marked.map((row) => `Área marcada "${row.name || row.kind}" (${row.kind}): ${cell(row.at)} até ${cell({ x: row.at.x + row.width, y: row.at.y + row.height })}`),
     ]
     const barriers = [...survey.barriers(), ...ground.doors.map(({ at, state: door }) => `Porta ${door}: ${cell(at)}`)]

@@ -23,6 +23,8 @@ export type OpexUploadStatus = "uploading" | "confirming" | "done" | "error"
 export interface OpexUploadItem {
     localId: string
     sessionId: string
+    /** Campanha aberta ao anexar: o arquivo só vai em mensagem dela. */
+    campaignId: string | null
     file: File
     name: string
     size: number
@@ -67,7 +69,7 @@ interface UploadsContextValue {
 const UploadsContext = createContext<UploadsContextValue | null>(null)
 
 export function OpexUploadsProvider({ children }: { children: ReactNode }) {
-    const { http, apiBase } = useOpexScope()
+    const { http, apiBase, campaignId } = useOpexScope()
     const [items, setItems] = useState<OpexUploadItem[]>([])
     const controllers = useRef(new Map<string, AbortController>())
     const itemsRef = useRef(items)
@@ -91,7 +93,7 @@ export function OpexUploadsProvider({ children }: { children: ReactNode }) {
             try {
                 if (!item.putDone) {
                     const reservation = unwrapApi(
-                        (await http.post<ApiResponse<OpexFileReservationDto>>(`${apiBase}/sessions/${item.sessionId}/files`, { name: item.name, size: item.size, mediaType: item.mediaType }, { signal: controller.signal })).data,
+                        (await http.post<ApiResponse<OpexFileReservationDto>>(`${apiBase}/sessions/${item.sessionId}/files`, { name: item.name, size: item.size, mediaType: item.mediaType, campaignId: item.campaignId }, { signal: controller.signal })).data,
                     )
                     reservationId = reservation.id
                     patch(localId, { reservationId })
@@ -137,6 +139,7 @@ export function OpexUploadsProvider({ children }: { children: ReactNode }) {
                 return {
                     localId: randomId(),
                     sessionId,
+                    campaignId,
                     file,
                     name,
                     size: file.size,
@@ -156,7 +159,7 @@ export function OpexUploadsProvider({ children }: { children: ReactNode }) {
             setItems(itemsRef.current)
             for (const item of created) void upload(item.localId)
         },
-        [upload],
+        [upload, campaignId],
     )
 
     const retry = useCallback((localId: string) => void upload(localId), [upload])

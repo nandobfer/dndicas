@@ -7,7 +7,7 @@ import { ok } from "@/lib/api/responses"
 import { Combats, CombatOps } from "../models/combats"
 import { request, type Fight } from "../combat/schema"
 import { step } from "../combat/rules"
-import { requireActiveCampaign, requireCampaignMember, missing } from "./access"
+import { requireCampaignMember, missing } from "./access"
 import { requireFloor, sequenceOf, wantedScene } from "./floors/access"
 import { conflict, forbidden, notifySheet } from "./preparation"
 import { roster, snapshot } from "./combat-dto"
@@ -15,6 +15,7 @@ import { updateState } from "./combat-state"
 import { recordFight } from "./combat-facts"
 import { privateHeaders } from "./table"
 import { z } from "zod"
+import { requirePlayable } from "./adventures/playable"
 
 export async function saveFight(campaignId: string, fight: Fight, updatedBy: string, session: ClientSession) {
     await Combats.updateOne({ campaignId }, { $set: { fight, updatedBy } }, { upsert: true, session })
@@ -32,7 +33,7 @@ export async function commitCombat(
         { cmd, operation } = msg
     const saved = await mongoose.connection.transaction(async (session) => {
         const { campaign, member } = await requireCampaignMember(scope.id, actor.id, session)
-        requireActiveCampaign(campaign.status)
+        requirePlayable(campaign)
         if (campaign.accessVersion !== scope.accessVersion || campaign.table?.version !== scope.version) throw conflict()
         await requireFloor(campaign, member, scope.sceneId, session)
         const campaignId = String(campaign._id),
@@ -90,7 +91,7 @@ export async function commitCombat(
 export const combatRoute = withRoute<{ id: string; operationId?: string }>(async ({ params, req }) => {
     const actor = await requirePermissionActor("campaigns.play")
     const { member, campaign } = await requireCampaignMember(params.id, actor.id)
-    requireActiveCampaign(campaign.status)
+    requirePlayable(campaign)
     if (params.operationId && !z.uuid().safeParse(params.operationId).success) throw missing()
     const { sceneId } = await requireFloor(campaign, member, wantedScene(req))
     const row = params.operationId

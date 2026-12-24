@@ -65,6 +65,7 @@ contagem, nome ou qualquer sinal do que está oculto; o botão e as áreas só e
 origem agrupadas), `GET matches?name=` e `POST links` (`X-Operation`). Respostas `private, no-store`.
 
 - `overview`: "Próxima sessão" vem do [plano](campaign-timeline.md); cada bloco falha sozinho e aparece em `failed`; os demais continuam na tela.
+- "Reaproveitar a preparação" guarda, traz e ajusta para o grupo: ver [biblioteca de aventuras](campaign-adventures.md) (DND-146).
 - Próxima ação (`world/next-action.ts`, módulo puro): vale a primeira regra que se aplica, nesta ordem: convidar, revisar a
   última partida (com ou sem gravação, enquanto houver item pendente ou aprovado para os jogadores e nada publicado; DND-132), atualizar a situação ou salvar as entradas pendentes, criar cena, criar registro, entrar na mesa.
 

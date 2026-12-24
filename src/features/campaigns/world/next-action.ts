@@ -12,6 +12,8 @@ export type NextAction = keyof typeof NEXT_ACTIONS
 
 export interface NextActionInput {
     archived: boolean
+    /** Aventura (DND-146): sem jogadores nem partidas, só a preparação conta. */
+    adventure?: boolean
     players: number
     /** A análise da última sessão está pronta e nunca foi publicada. */
     review: boolean
@@ -26,6 +28,7 @@ export interface NextActionInput {
 
 export function nextAction(input: NextActionInput): NextAction | null {
     if (input.archived) return null
+    if (input.adventure) return !input.scenes ? "scene" : !input.records ? "record" : null
     if (!input.players) return "invite"
     if (input.review) return "review"
     if (input.lastSessionAt !== null && (input.stateAt ?? 0) < input.lastSessionAt) return "state"

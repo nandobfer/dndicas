@@ -40,6 +40,7 @@ preparação entra ali, sem copiar o estado dele para outro lugar.
 - Níveis: **Narrativo** (roteiro, fichas e registros, sem imagem), **Reuso** (mais os mapas e imagens que já existem) e **Completo** (mais a
   geração do que faltar).
 - **Para onde há decisão humana** (`waiting`): a planta de cada mapa espera a aprovação antes da arte, e a arte espera a conferência.
+- No nível Completo, `repair` autoriza até uma [correção automática](campaign-battlemaps.md#problemas-e-correção-automática) por planta.
 - O que está pronto, em revisão ou aprovado nunca é pedido de novo (`wanted`).
 - Rascunhos de mapa de rodadas anteriores ficam em `drafts`, por cena, separados dos passos: continuam conhecidos, mas **só andam** quando a
   rodada nova inclui a cena e é Completa. Ligar à cena um mapa já salvo não gera nada e vale também no Reuso.

@@ -5,7 +5,7 @@ import { useLayoutEffect } from "react"
 import { useRoom } from "../../table/realtime/session"
 import { mountVision } from "../../vision/renderer"
 import { presets } from "../../vision/presets"
-import { decodeWalls } from "../../vision/scene"
+import { decodeWalls, solidWalls } from "../../vision/scene"
 import { spatialIndex } from "../../barriers/collision"
 import { VisionTools } from "../vision/VisionTools"
 import { FogTools } from "../vision/FogTools"
@@ -60,10 +60,13 @@ import { PassageBar } from "../floors/PassageBar"
 import { drawAreas, useShownAreas } from "../../encounters/areas"
 import { drawPassage } from "../../floors/view"
 import type { CampaignFloors } from "../../hooks/useCampaignFloors"
+import { useProvideOpexFocus } from "@/features/opex-agent/hooks/useOpexFocus"
 function clearPlacement(ref: RefObject<Point | undefined>) {
     ref.current = undefined
 }
 const position = { x: 42, y: WINDOW_OPEN_TOP }
+/** Numa seleção grande, só os primeiros vão com a mensagem ao Agente Opex. */
+const FOCUSED_TOKENS = 6
 export function TokenWorkspace(props: Omit<Parameters<typeof Session>[0], "camera">) {
     const camera = useRef<Camera | null>(null)
     const session = (
@@ -180,6 +183,7 @@ function Session({
     const preparation = usePendingPreparation(campaign, map.id, owner && !draft && editingWalls)
     // A autoria das ações segue o token selecionado; cada pedido congela o valor do seu início.
     useActingToken(room, tools.selection, tools.mode)
+    useProvideOpexFocus(draft ? null : campaign.id, selected.slice(0, FOCUSED_TOKENS).map((token) => ({ kind: "token", id: token.id, label: token.name || "Token" })))
     const sessionPaused = paused || !visible || !!watch,
         drawings = useCampaignDrawings(campaign, map.id, publication ?? 0, draft, sessionPaused, (id) => {
             tools.setMode("select")
@@ -374,7 +378,8 @@ function Session({
         return true
     }
     const segments = data?.vision?.walls,
-        walls = useMemo(() => (owner || !segments ? undefined : spatialIndex(decodeWalls(segments))), [owner, segments])
+        voids = data?.vision?.voids,
+        walls = useMemo(() => (owner || !segments ? undefined : spatialIndex(decodeWalls(solidWalls({ walls: segments, voids })))), [owner, segments, voids])
     const vision = useRef<ReturnType<typeof mountVision> | null>(null)
     const positions = useTokenInteraction(
         control,

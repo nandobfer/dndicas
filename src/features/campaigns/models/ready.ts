@@ -44,6 +44,8 @@ export interface ReadyRunDoc {
     scenes: string[] | null
     only: string[] | null
     limitUsd: number | null
+    /** Cada planta pode ganhar uma correção automática (DND-158). */
+    repair?: boolean
     state: RunState
     /** O roteiro já existe e os passos seguintes já foram listados. */
     expanded: boolean

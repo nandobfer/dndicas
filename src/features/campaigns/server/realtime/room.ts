@@ -11,7 +11,7 @@ import { commitTable } from "../table-commands"
 import { controller } from "@/features/hocuspocus/server/controller"
 import { resolveAccess, requirePermissions } from "@/features/perfix/server/access"
 import { currentSessionVersion } from "@/features/auth/auth-options"
-import { requireActiveCampaign, requireCampaignMember, missing } from "../access"
+import { requireCampaignMember, missing } from "../access"
 import { requireFloor, sequenceOf } from "../floors/access"
 import { departures, shareTable, tableListeners, type TableNotice } from "../floors/hub"
 import { tokenService } from "../tokens"
@@ -41,6 +41,7 @@ import { roomProjection } from "../combat-dto"
 import { commitCombat } from "../combat"
 import type { RoomScene } from "./vision-scene"
 import type { SoundEvent, SoundView } from "../../sound/schema"
+import { requirePlayable } from "../adventures/playable"
 
 type Identity = { id: string; realUserId: string; viewAs: string; expires: number; sessionVersion: unknown }
 type Scope = { id: string; sceneId: string; version: number; accessVersion: number }
@@ -96,7 +97,7 @@ async function check(s: Scope, a: Identity) {
     const access = await resolveAccess(a.realUserId, a.viewAs)
     requirePermissions(access, "campaigns.play")
     const { campaign, member } = await requireCampaignMember(s.id, a.id)
-    requireActiveCampaign(campaign.status)
+    requirePlayable(campaign)
     if (
         access.userId !== a.id ||
         campaign.table?.version !== s.version ||
@@ -705,7 +706,7 @@ async function open(s: Scope, first: Identity, remove: () => void) {
         if (board.vision?.ambient && (board.vision.ambient.manualFog || board.vision.ambient.persistent))
             board.vision = { ...board.vision, fogRevision: board.sequence }
         if (board.vision && p.perspective && drawingSequence === undefined)
-            Object.assign(board.vision, { scene: p.perspective.scene(sourceKey), walls: p.perspective.walls() })
+            Object.assign(board.vision, { scene: p.perspective.scene(sourceKey), walls: p.perspective.walls(), voids: p.perspective.voids() })
         const sameScope = previous && previous.vision?.as === board.vision?.as && oldView?.scopeKey === p.perspective?.scopeKey
         const { revision: sequence } = await verify(p)
         if (

@@ -26,6 +26,8 @@ const NEAR_BOTTOM_PX = 80
 
 interface OpexMessageListProps {
     items: ChatItem[]
+    /** Campanha aberta na tela: uma pergunta feita em outra não é reenviada daqui. */
+    campaignId: string | null
     onDecide: (actionId: string, decision: "confirm" | "cancel") => void
     deciding: boolean
     onRetry: (text: string) => void
@@ -33,7 +35,7 @@ interface OpexMessageListProps {
 }
 
 /** Conversa com rolagem que acompanha o fim enquanto o usuário não sobe; botão "Ir para o fim". */
-export function OpexMessageList({ items, onDecide, deciding, onRetry, busy }: OpexMessageListProps) {
+export function OpexMessageList({ items, campaignId, onDecide, deciding, onRetry, busy }: OpexMessageListProps) {
     const scrollRef = useRef<HTMLDivElement>(null)
     const stickRef = useRef(true)
     const [showJump, setShowJump] = useState(false)
@@ -65,7 +67,10 @@ export function OpexMessageList({ items, onDecide, deciding, onRetry, busy }: Op
     const retryText = (index: number): string | null => {
         for (let cursor = index - 1; cursor >= 0; cursor--) {
             const item = items[cursor]!
-            if (item.kind === "message" && item.message.role === "user") return item.message.kind === "message" ? item.message.text : null
+            if (item.kind !== "message" || item.message.role !== "user") continue
+            const answer = items[index]!
+            const origin = item.message.campaignId ?? (answer.kind === "message" ? answer.message.campaignId : null)
+            return item.message.kind === "message" && (!origin || origin === campaignId) ? item.message.text : null
         }
         return null
     }

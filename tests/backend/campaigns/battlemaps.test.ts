@@ -113,8 +113,8 @@ beforeEach(async () => {
                 messages
                     ? { grid: false, walls: [] }
                     : {
-                          rooms: [{ x: 0, y: 0, w: 8, h: 8, name: "Salão" }],
-                          openings: [{ axis: "x", x: 3, y: 0, width: 2, kind: "entry" }],
+                          floors: [{ shape: "rect", x: 0, y: 0, w: 8, h: 8, name: "Salão" }],
+                          accesses: [{ kind: "mouth", x: 4, y: 0, width: 2 }],
                           lights: [],
                       },
             ),
@@ -205,8 +205,8 @@ it("nega resultado tardio após revogação do mestre", async () => {
         await MemberModel.deleteMany({ campaignId: id })
         return {
             text: JSON.stringify({
-                rooms: [{ x: 0, y: 0, w: 8, h: 8, name: "Privada" }],
-                openings: [{ axis: "x", x: 3, y: 0, width: 2, kind: "entry" }],
+                floors: [{ shape: "rect", x: 0, y: 0, w: 8, h: 8, name: "Privada" }],
+                accesses: [{ kind: "mouth", x: 4, y: 0, width: 2 }],
                 lights: [],
             }),
         }
@@ -250,7 +250,7 @@ it.each(["plan", "image"])(
         if (stage === "plan")
             m.generate.mockImplementationOnce(async ({ dispatch }) => {
                 await dispatch()
-                return { text: JSON.stringify({ ...saved.current.plan, openings: [] }) }
+                return { text: JSON.stringify({ ...saved.current.plan, accesses: [] }) }
             })
         else m.image.mockRejectedValueOnce(Error("falha privada"))
         expect((await generate(saved, stage)).error).toBeTruthy()
@@ -288,7 +288,7 @@ it("atualiza a base após renomear e rejeita outra edição concorrente até nov
     await update(renewed, "apply", fresh)
     expect((await Barriers.findOne(scope).orFail()).draft?.walls).toHaveLength(graph.walls.length)
 })
-const plaza = { paths: [{ name: "Rua", width: 2, points: [{ x: 0, y: 4 }, { x: 8, y: 4 }] }], features: [{ name: "Quadro de avisos", kind: "object", x: 2, y: 1, w: 1, h: 1 }], solids: [], lights: [] }
+const plaza = { paths: [{ name: "Rua", width: 2, points: [{ x: 0, y: 4 }, { x: 8, y: 4 }] }], features: [{ name: "Quadro de avisos", kind: "object", shape: "rect", x: 2, y: 1, w: 1, h: 1 }], solids: [], lights: [] }
 it("DND-154: a praça em exterior vai da planta à cena sem nenhuma parede, e o nome do mapa não chega à IA", async () => {
     m.generate.mockImplementationOnce(async ({ dispatch }) => {
         await dispatch()
@@ -315,7 +315,8 @@ it("DND-154: um objeto de erro da IA vira falha, e não um terreno vazio para ap
     answer({ error: "não consegui montar a planta" })
     const failed = await generate(await data(call("", { ...settings, environment: "outdoor" })), "plan")
     expect(failed.current.plan).toBeUndefined()
-    expect(failed.failure).toEqual({ stage: "plan", code: "contract" })
+    expect(failed.failure).toMatchObject({ stage: "plan", code: "contract" })
+    expect(failed.failure?.problems?.map((row) => `${row.path} ${row.reason}`).sort()).toEqual(["features missing", "paths missing", "solids missing"])
     expect(failed.error).toContain("não seguiu o formato da planta")
     answer({ paths: [], features: [], solids: [] })
     const open = await generate(failed, "plan")
@@ -553,7 +554,7 @@ it("informa disponibilidade por etapa sem saldo e se a pessoa pode configurar", 
 })
 
 // DND-156: prazo por etapa, causa da falha e um registro por tentativa.
-const plan = { rooms: [{ x: 0, y: 0, w: 8, h: 8, name: "Salão" }], openings: [{ axis: "x", x: 3, y: 0, width: 2, kind: "entry" }], lights: [] }
+const plan = { floors: [{ shape: "rect", x: 0, y: 0, w: 8, h: 8, name: "Salão", group: "salão" }], accesses: [{ kind: "mouth", x: 4, y: 0, width: 2 }], lights: [] }
 const conclusions = () => [m.log.info, m.log.warn].flatMap((log) => log.mock.calls.map(([data]) => data)).filter((data) => data?.module === "campaign-battlemap")
 const replies = (text: string) =>
     m.generate.mockImplementationOnce(async ({ dispatch }) => {
@@ -596,7 +597,7 @@ it("a planta exterior que responde aos 5 minutos chega à revisão, e reabrir ao
         return {
             text: JSON.stringify({
                 paths: [{ name: "Estrada", width: 2, points: [{ x: 0, y: 4 }, { x: 8, y: 4 }] }],
-                features: [{ name: "Quadro de avisos", kind: "object", x: 3, y: 1, w: 1, h: 1 }],
+                features: [{ name: "Quadro de avisos", kind: "object", shape: "rect", x: 3, y: 1, w: 1, h: 1 }],
                 solids: [],
             }),
         }
@@ -620,7 +621,7 @@ it("a planta exterior que responde aos 5 minutos chega à revisão, e reabrir ao
         expect(ready.failure).toBeUndefined()
         expect(m.generate).toHaveBeenCalledOnce()
         expect(await Jobs.countDocuments({ campaignId: id })).toBe(1)
-        expect(conclusions()).toEqual([expect.objectContaining({ job, stage: "plan", result: "done", sent: true, timeoutMs: 600000, provider: "openai", model: "vision", durationMs: 300000, waitMs: 300000 })])
+        expect(conclusions()).toEqual([expect.objectContaining({ operation: "battlemaps/plan", place: "outdoor", stage: "plan", result: "done", sent: true, timeoutMs: 600000, provider: "openai", model: "vision", durationMs: 300000, waitMs: 300000 })])
     } finally {
         clock.stop()
     }
@@ -666,18 +667,18 @@ it.each([
     const restored = await data(call(d.id))
     expect(restored.failure).toEqual({ stage, code: "interrupted" })
     expect(restored.error).not.toContain("cobrada")
-    expect(conclusions().filter((row) => row.code)).toEqual([expect.objectContaining({ job, stage, code: "interrupted", sent: false })])
+    expect(conclusions().filter((row) => row.operation === "battlemaps/recovery")).toEqual([expect.objectContaining({ stage, result: "interrupted", sent: false })])
 })
 it.each([
     ["JSON ilegível", () => replies('{"rooms": ['), "unreadable", "incompleta ou ilegível"],
     ["fora do formato", () => replies('{"erro":"não sei"}'), "contract", "não seguiu o formato da planta"],
-    ["salas sobrepostas", () => replies(JSON.stringify({ ...plan, rooms: [plan.rooms[0], { ...plan.rooms[0], name: "Outra" }] })), "invalid", "Confira conexões, dimensões e entradas"],
+    ["salas sobrepostas", () => replies(JSON.stringify({ ...plan, floors: [plan.floors[0], { ...plan.floors[0], name: "Outra", group: "outra" }] })), "invalid", "ocupa o mesmo espaço que outro ambiente"],
     ["rede", () => m.generate.mockRejectedValueOnce(Error("chave-secreta")), "provider", "falhou ou interrompeu"],
     ["prazo do provedor", () => m.generate.mockRejectedValueOnce(new DOMException("chave-secreta", "TimeoutError")), "provider", "falhou ou interrompeu"],
 ] as const)("diz a causa da falha da planta: %s", async (_, fail, code, message) => {
     fail()
     const d = await generate(await start(), "plan")
-    expect(d.failure).toEqual({ stage: "plan", code })
+    expect(d.failure).toMatchObject({ stage: "plan", code })
     expect(d.error).toContain(message)
     expect(d.error).not.toContain("10 minutos")
     if (code !== "invalid") expect(d.error).not.toMatch(/Confira/)
@@ -722,7 +723,7 @@ it.each([
     m.generate.mockImplementationOnce(async ({ dispatch, prompt, instructions }) => {
         await dispatch()
         expect(prompt + instructions).toMatch(/16/)
-        return { text: JSON.stringify({ ...plan, rooms: [{ x: 0, y: 0, w: columns, h: rows, name: "Escada" }] }) }
+        return { text: JSON.stringify({ ...plan, floors: [{ shape: "rect", x: 0, y: 0, w: columns, h: rows, name: "Escada" }] }) }
     })
     const d = await generate(await data(call("", { ...settings, columns, rows })), "plan")
     expect(d.failure).toBeUndefined()
@@ -1021,6 +1022,37 @@ it("porta já editada na cena conserva o estado e um vão sobreposto diferente �
     const r = await prep(sceneId, 1, { action: "battlemap", stamp: "editada" })
     expect(r.status).toBe(409)
     expect((await Barriers.findOne(scope).orFail()).draft).toBeUndefined()
+})
+it.each([
+    ["parede comum no lugar da beirada do abismo", false],
+    ["beirada no lugar da parede", true],
+])("%s: o botão aparece, e trazer as paredes do battlemap é conflito mesmo com outra parede nova", async (_name, edge) => {
+    const d = await correctedMap(),
+        latest = await Versions.findOne({ campaignId: id, id: d.id }).sort({ revision: -1 }).orFail(),
+        saved = structuredClone(d.current.graph),
+        live = structuredClone(saved)
+    const wall = saved.walls.findIndex((w) => !saved.doors.some((o) => o.wall === w.id))
+    ;(edge ? live : saved).walls[wall]!.void = true
+    await Versions.updateOne({ _id: latest._id }, { $set: { "data.lastSaved.graph": saved } })
+    const scene = await Scenes.create({ campaignId: id, mapId: d.mapId, mapVersionId: d.versionId, grid: d.grid, name: "Abismo", revision: 1 })
+    const sceneId = String(scene._id),
+        scope = { campaignId: id, sceneId }
+    await Barriers.create({ ...scope, stamp: "abismo", live })
+    const available = async () => (await (await prep(sceneId, 1)).json()).data.battlemap
+    expect(await available()).toBe(true)
+    // Com uma parede a menos na cena, a importação teria o que acrescentar.
+    const other = live.walls.findIndex((w, i) => i !== wall && !live.doors.some((o) => o.wall === w.id))
+    await Barriers.updateOne(scope, { $set: { live: { ...live, walls: live.walls.filter((_, i) => i !== other) } } })
+    const refused = await prep(sceneId, 1, { action: "battlemap", stamp: "abismo" })
+    expect(refused.status).toBe(409)
+    expect(await refused.text()).toContain("conflitos")
+    expect((await Barriers.findOne(scope).orFail()).draft).toBeUndefined()
+    // Iguais dos dois lados, só entra a parede que faltava.
+    await Barriers.updateOne(scope, { $set: { live: { ...saved, walls: saved.walls.filter((_, i) => i !== other) } } })
+    expect((await prep(sceneId, 1, { action: "battlemap", stamp: "abismo" })).status).toBe(200)
+    const { draft } = await Barriers.findOne(scope).orFail()
+    expect(draft!.walls).toHaveLength(saved.walls.length)
+    expect(draft!.walls.filter((w) => w.void)).toHaveLength(edge ? 0 : 1)
 })
 it("o resumo do descarte informa mapa restaurado, perdas, histórico e o que continua publicado", async () => {
     const d = await correctedMap()

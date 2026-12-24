@@ -232,7 +232,7 @@ describe("solicitar", () => {
         expect(within(dialog()).getByText(/cobrança/)).toBeTruthy()
         confirmIn("Solicitar planta")
         // Sem mexer no seletor, a criação avulsa continua sendo de interior.
-        expect(m.request).toHaveBeenCalledWith({ ...settings, environment: "indoor" }, expect.objectContaining({ onError: expect.any(Function) }))
+        expect(m.request).toHaveBeenCalledWith({ ...settings, environment: "indoor" }, expect.objectContaining({ onError: expect.any(Function) }), { repair: true })
         expect(m.run).not.toHaveBeenCalled()
     })
     it("escolhe o ambiente na criação avulsa, e a confirmação diz o que será desenhado", () => {
@@ -242,8 +242,9 @@ describe("solicitar", () => {
         fireEvent.click(screen.getByRole("radio", { name: "Exterior" }))
         click("Solicitar planta")
         expect(within(dialog()).getByText(/sem salas nem portas/)).toBeTruthy()
+        fireEvent.click(within(dialog()).getByRole("checkbox", { name: /Corrigir automaticamente.*até 1 chamada extra/ }))
         confirmIn("Solicitar planta")
-        expect(m.request).toHaveBeenCalledWith(expect.objectContaining({ environment: "outdoor", description: "Praça com um poço" }), expect.anything())
+        expect(m.request).toHaveBeenCalledWith(expect.objectContaining({ environment: "outdoor", description: "Praça com um poço" }), expect.anything(), { repair: false })
     })
     it("separa novo mapa da retomada e mostra skeleton da lista", () => {
         m.loading.list = true

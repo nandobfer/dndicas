@@ -20,7 +20,11 @@ export const CAMPAIGN_EVENTS = {
     /** Plano dos encontros: posições, reforços e desfecho, só do mestre. */
     encounters: 'campaigns.encounters.changed',
     scenePrep: 'campaigns.scene-prep.changed',
+    /** Rascunhos do Battlemaps e etapas em andamento, só do mestre. */
+    battlemaps: 'campaigns.battlemaps.changed',
     play: 'campaigns.play.changed',
+    /** Rascunhos improvisados durante a partida: só do mestre. */
+    improvisations: 'campaigns.improvisations.changed',
     /** Entregas da sessão, só do mestre. */
     rewards: 'campaigns.rewards.changed',
     /** "Você recebeu algo novo na ficha": só para quem recebeu, sem dizer o quê. */
@@ -34,6 +38,8 @@ export const CAMPAIGN_EVENTS = {
     arcs: 'campaigns.arcs.changed',
     /** Ajustes da preparação futura: só do mestre. */
     reconcile: 'campaigns.reconcile.changed',
+    /** Andamento de uma cópia de preparação: só de quem a pediu. */
+    copies: 'campaigns.copies.changed',
     tools:'campaigns.tools.changed',
     tokens: 'campaigns.tokens.changed',
     preview: 'campaigns.tokens.preview',

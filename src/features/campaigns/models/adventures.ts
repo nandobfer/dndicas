@@ -1,0 +1,104 @@
+import mongoose from "mongoose"
+import type { CopyFailure, CopyStage, CopyState } from "../adventures/constants"
+import type { CopiedCollection } from "../adventures/registry"
+import type { PlanContent, PlanNode } from "../plan/types"
+import type { CastMemberDoc } from "./cast"
+import type { CopyRequest } from "../adventures/schema"
+
+/**
+ * Cópia de preparação entre campanhas (DND-146). A própria cópia é o item da fila: enquanto não conclui, tudo o que ela separou fica em
+ * `campaign_copy_docs`, e nada aparece no destino.
+ */
+export type CopyDoc = {
+    _id: string
+    instance: string
+    ownerId: string
+    /** `X-Operation` do pedido: repetir devolve a mesma cópia. */
+    operation: string
+    sourceId: string
+    targetId: string
+    request: CopyRequest
+    state: CopyState
+    stage: CopyStage
+    failure?: CopyFailure
+    /** O que completa a mensagem da falha, com nomes de itens do plano: só para o mestre, nunca em log ou auditoria. */
+    detail?: string
+    progress: { done: number; total: number }
+    /** Só contagens: nenhum nome da origem fica aqui. */
+    counts: Record<string, number>
+    bytes: number
+    /** O que já estava no destino quando a origem foi separada: se mudar até a conclusão, a cópia separa de novo. */
+    reused?: { collection: CopiedCollection; id: string }[]
+    /** Quem do elenco do destino passa a aparecer também nos trechos trazidos. */
+    joined?: { memberId: string; places: CastMemberDoc["places"] }[]
+    /** Plano que entra no destino, já com os ids dele. `impossible`: do que entra ou é completado, o que já nunca acontecia no plano inteiro da origem; uma cópia separada antes de ele existir não o tem. */
+    plan?: { content: PlanContent; pacing: unknown; houseRules: string; origins: PlanOrigin[]; fills: PlanFill[]; impossible?: string[] }
+    /** Capa da campanha nova. */
+    cover?: { key: string; url: string } | null
+    /** Sobe quando a cópia manda apagar arquivos: o que for copiado depois ganha outra chave, e uma exclusão atrasada não o alcança. */
+    fileRound?: number
+    /** Tokens que ficaram de fora porque a posição de antes do jogo se perdeu. */
+    lost?: number
+    /** Terminou, e ainda há o que apagar: o que ela separou e, se não concluiu, o que já tinha gravado. */
+    dirty?: boolean
+    revision: number
+    attempts: number
+    next: number
+    claim?: string
+    until?: number
+    createdAt: number
+    updatedAt: number
+    finishedAt?: number
+}
+
+/** `requires`: os pré-requisitos, com os ids do destino, que um item parcial trouxe. Os outros ainda faltam, e não foi o mestre quem os tirou. */
+export type PlanOrigin = { itemId: string; identity: string; partial?: true; requires?: string[] }
+/** Item do plano que só tinha vindo como lugar de outro e agora recebe o que falta. `whole`: a origem o tem por inteiro. */
+export type PlanFill = { node: PlanNode; whole: boolean }
+
+/** Documento já limpo e com os ids do destino, à espera da conclusão, ou arquivo a copiar. */
+export type CopyPieceDoc = {
+    /** `<cópia>:<coleção ou "file">:<id no destino>`. */
+    _id: string
+    copyId: string
+    order: number
+} & (
+    /** `from`: o id na origem. `identity`: o do item na primeira campanha em que existiu. */
+    | { type: "doc"; collection: CopiedCollection; doc: Record<string, unknown>; from: string; identity: string | null }
+    | { type: "file"; from: string; to: string; done: boolean; /** Entregue à limpeza: esta chave não volta a ser usada. */ dropped?: true }
+)
+
+/** De onde veio cada item da campanha. Atravessa a aventura: trazer outro capítulo depois reaproveita quem já veio. */
+export type CopyOriginDoc = {
+    /** `<campanha>:<id de origem>`. */
+    _id: string
+    campaignId: string
+    /** Id do item na primeira campanha em que ele existiu. */
+    origin: string
+    /** Id do item nesta campanha. */
+    itemId: string
+    collection: string
+    copyId: string
+    /** Item do plano que veio só para dar lugar a outro, sem o que está escrito nele: uma cópia dele inteiro ainda o completa. */
+    partial?: true
+    /** De quais itens ele já chegou dependendo, enquanto é parcial. */
+    requires?: string[]
+}
+
+const collection = <T extends { _id: string }>(name: string) => mongoose.connection.collection<T>(name)
+export const copies = () => collection<CopyDoc>("campaign_copies"),
+    copyPieces = () => collection<CopyPieceDoc>("campaign_copy_docs"),
+    copyOrigins = () => collection<CopyOriginDoc>("campaign_copy_origins")
+
+export async function adventureIndexes() {
+    await Promise.all([
+        copies().createIndex({ ownerId: 1, operation: 1 }, { unique: true }),
+        copies().createIndex({ instance: 1, state: 1, next: 1 }),
+        copies().createIndex({ ownerId: 1, updatedAt: -1 }),
+        copies().createIndex({ targetId: 1, state: 1 }),
+        copies().createIndex({ sourceId: 1, state: 1 }),
+        copyPieces().createIndex({ copyId: 1, type: 1, order: 1 }),
+        copyOrigins().createIndex({ campaignId: 1, origin: 1 }, { unique: true }),
+        copyOrigins().createIndex({ campaignId: 1, itemId: 1 }),
+    ])
+}

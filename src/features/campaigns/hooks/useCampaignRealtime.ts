@@ -22,6 +22,8 @@ import { campaignCastKey } from "./useCampaignCast"
 import { campaignEncountersKey } from "./useCampaignEncounters"
 import { campaignReadyKey } from "./useCampaignReady"
 import { campaignRewardsKey } from "./useCampaignRewards"
+import { campaignCopiesKey } from "./useAdventures"
+import { campaignImprovisationsKey } from "./useImprovisations"
 import { preparationOverviewKey } from "./useCampaignWorld"
 
 export function useCampaignRealtime(userId: string | null | undefined, id?: string) {
@@ -150,6 +152,13 @@ export function useCampaignRealtime(userId: string | null | undefined, id?: stri
         // O lugar de uma cena depende do mapa, da imagem e da cena da mesa que ele produziu.
         const placeEvents = [CAMPAIGN_EVENTS.scenePrep, CAMPAIGN_EVENTS.plan, CAMPAIGN_EVENTS.scenes, CAMPAIGN_EVENTS.maps, CAMPAIGN_EVENTS.media, CAMPAIGN_EVENTS.materials]
         placeEvents.forEach((event) => channel.bind(event, places))
+        // Os rascunhos do Battlemaps mudam em segundo plano, e o lugar e a conferência mostram a etapa deles.
+        const battlemaps = (event: { campaignId: string }) => {
+            invalidate("battlemaps")(event)
+            places(event)
+            ready(event)
+        }
+        channel.bind(CAMPAIGN_EVENTS.battlemaps, battlemaps)
         // O escudo lê a partida, avisa quando o roteiro muda e confere o que a mesa tem para cada cena.
         const playEvents = [CAMPAIGN_EVENTS.play, ...sessionEvents, CAMPAIGN_EVENTS.journal, CAMPAIGN_EVENTS.recording, CAMPAIGN_EVENTS.recordingHistory]
         const plays = ({ campaignId }: { campaignId: string }) => {
@@ -189,11 +198,19 @@ export function useCampaignRealtime(userId: string | null | undefined, id?: stri
             void client.invalidateQueries({ queryKey: campaignReadyKey(userId, campaignId) })
         }
         readyEvents.forEach((event) => channel.bind(event, ready))
+        const copies = () => void client.invalidateQueries({ queryKey: campaignCopiesKey(userId) })
+        channel.bind(CAMPAIGN_EVENTS.copies, copies)
         const rewardEvents = [CAMPAIGN_EVENTS.rewards, CAMPAIGN_EVENTS.sessionPrep, CAMPAIGN_EVENTS.plan, CAMPAIGN_EVENTS.play, CAMPAIGN_EVENTS.characters]
         const rewards = ({ campaignId }: { campaignId: string }) => {
             void client.invalidateQueries({ queryKey: campaignRewardsKey(userId, campaignId) })
         }
         rewardEvents.forEach((event) => channel.bind(event, rewards))
+        // O cartão de um improviso mostra a cena, os registros e as criaturas que ele cita.
+        const improvisationEvents = [CAMPAIGN_EVENTS.improvisations, CAMPAIGN_EVENTS.sessionPrep, CAMPAIGN_EVENTS.plan, CAMPAIGN_EVENTS.journal]
+        const improvisations = ({ campaignId }: { campaignId: string }) => {
+            void client.invalidateQueries({ queryKey: campaignImprovisationsKey(userId, campaignId) })
+        }
+        improvisationEvents.forEach((event) => channel.bind(event, improvisations))
         const received = () => {
             toast.info("Você recebeu algo novo na ficha.")
         }
@@ -257,7 +274,10 @@ export function useCampaignRealtime(userId: string | null | undefined, id?: stri
             reconcileEvents.forEach((event) => channel.unbind(event, reconcile))
             readyEvents.forEach((event) => channel.unbind(event, ready))
             rewardEvents.forEach((event) => channel.unbind(event, rewards))
+            improvisationEvents.forEach((event) => channel.unbind(event, improvisations))
             channel.unbind(CAMPAIGN_EVENTS.received, received)
+            channel.unbind(CAMPAIGN_EVENTS.battlemaps, battlemaps)
+            channel.unbind(CAMPAIGN_EVENTS.copies, copies)
             overviewEvents.forEach((event) => channel.unbind(event, overview))
             planEvents.forEach((event) => channel.unbind(event, plan))
             events.forEach((event) => channel.unbind(event, refresh))

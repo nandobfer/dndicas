@@ -21,7 +21,7 @@ import { shape, type Drawing } from "../drawings/schema"
 import { canEdit } from "../drawings/permissions"
 import { add, type Point } from "../maps/geometry"
 import { visible } from "../tokens/permissions"
-import { missing, requireActiveCampaign, requireCampaignMember } from "./access"
+import { missing, requireCampaignMember } from "./access"
 import { markSeen } from "./encounters/seen"
 import { invalid, forbidden } from "./preparation"
 import { advance, requireFloor, sequenceOf } from "./floors/access"
@@ -38,6 +38,7 @@ import { visibilityMeter } from "./token-metrics"
 import { invalidatePreviews, notifyTokens } from "./token-realtime"
 import { notify } from "./tool-realtime"
 import { roomScene, type RoomScene } from "./realtime/vision-scene"
+import { requirePlayable } from "./adventures/playable"
 
 export const commands = withRoute<{ id: string }>(async ({ params, req }) => {
     const actor = await requirePermissionActor("campaigns.play")
@@ -64,7 +65,7 @@ export async function commitTable(
         .transaction(
             async (session) => {
                 const { campaign, member } = await requireCampaignMember(campaignId, actor, session)
-                requireActiveCampaign(campaign.status)
+                requirePlayable(campaign)
                 const version = campaign.table?.version
                 if (!version) throw missing()
                 if (
