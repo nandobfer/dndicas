@@ -14,6 +14,7 @@ import type { Affected, Divergence, FactMatch, FactSource } from "../../../../di
 import { useEntryMoments } from "../../../../hooks/useCampaignJournal"
 import { useCampaignJournalEntry } from "../../../../hooks/useJournalMentions"
 import { PLAN_KIND_LABELS } from "../../../../plan/constants"
+import { playDate, type PlayWhen } from "../../../../play/when"
 import { campaignRoutes } from "../../../../routes"
 import { EntryDetails } from "../../../journal/EntryDetails"
 import { JournalBody } from "../../../journal/JournalBody"
@@ -29,6 +30,7 @@ import type { ComparisonView } from "./useTimelineComparison"
 const PIECE_LABELS = { situation: "Situação", clue: "Pista", encounter: "Encontro" } as const
 const kindLabel = (kind: Affected["kind"]) => (kind in PIECE_LABELS ? PIECE_LABELS[kind as keyof typeof PIECE_LABELS] : PLAN_KIND_LABELS[kind as keyof typeof PLAN_KIND_LABELS])
 const day = (at: number) => new Date(at).toLocaleDateString("pt-BR")
+const nightDate = ({ startedAt, when }: { startedAt: number; when?: PlayWhen }) => playDate(startedAt, when, day)
 const moment = (at: number) => new Date(at).toLocaleTimeString("pt-BR")
 const BY: Record<Divergence["by"], string> = { rule: "Encontrada pelas regras, a partir da sua revisão.", ai: "Sugerida pela IA: confira antes de contar com ela.", master: "Segue a correção que você fez." }
 
@@ -107,7 +109,7 @@ export function DivergencePanel({ view, onClose, className }: { view: Comparison
             <CheckboxField checked={view.chained} onChange={view.setChained} className="text-xs">
                 Destacar só esta cadeia
             </CheckboxField>
-            {row.entryId && night?.analysisId && <ThenAndNow entryId={row.entryId} session={night.analysisId} startedAt={night.startedAt} />}
+            {row.entryId && night?.analysisId && <ThenAndNow entryId={row.entryId} session={night.analysisId} date={nightDate(night)} />}
             <Section title="Certeza">
                 <p className="text-xs text-white/70">
                     {CONFIDENCE_LABELS[row.confidence]}. {BY[row.by]}
@@ -145,7 +147,7 @@ export function GhostPanel({ view, id, onClose, className }: { view: ComparisonV
     const match = view.data.matches.find((row) => row.factId === step?.factId)
     const now = copiedFrom(id) && tree.byId.get(copiedFrom(id)!)
     const place = now && (now.parentId ? tree.byId.get(now.parentId)?.title : null)
-    const when = night ? ` em “${night.title}”, ${day(night.startedAt)},` : ""
+    const when = night ? ` em “${night.title}”, ${nightDate(night)},` : ""
     const text = {
         improvised: `Aconteceu${when} e não estava no plano.`,
         removed: step ? `Aconteceu${when} e já não está no plano atual.` : "Aqui a história aconteceu, mas este lugar já não está no plano atual.",
@@ -343,12 +345,12 @@ function Verdicts({ row, view: { data, actions } }: { row: Divergence; view: Com
 }
 
 /** A mesma entrada do diário ao fim da sessão e agora. Só é lida quando o mestre pede. */
-function ThenAndNow({ entryId, session, startedAt }: { entryId: string; session: string; startedAt: number }) {
+function ThenAndNow({ entryId, session, date }: { entryId: string; session: string; date: string }) {
     const [asked, ask] = useState(false)
     return (
         <Section title="Na época × Hoje">
             {asked ? (
-                <Epochs entryId={entryId} session={session} startedAt={startedAt} />
+                <Epochs entryId={entryId} session={session} date={date} />
             ) : (
                 <Button size="sm" variant="outline" onClick={() => ask(true)}>
                     Comparar a ficha
@@ -358,7 +360,7 @@ function ThenAndNow({ entryId, session, startedAt }: { entryId: string; session:
     )
 }
 
-function Epochs({ entryId, session, startedAt }: { entryId: string; session: string; startedAt: number }) {
+function Epochs({ entryId, session, date }: { entryId: string; session: string; date: string }) {
     const { campaign } = useTimelineActions()
     const [when, setWhen] = useState<"then" | "now">("then")
     const now = useCampaignJournalEntry(campaign.id, entryId)
@@ -383,7 +385,7 @@ function Epochs({ entryId, session, startedAt }: { entryId: string; session: str
                 size="xs"
                 aria-label="Momento da ficha"
                 options={[
-                    { value: "then", label: `Na época (${day(startedAt)})` },
+                    { value: "then", label: `Na época (${date})` },
                     { value: "now", label: "Hoje" },
                 ]}
                 value={when}

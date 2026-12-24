@@ -15,7 +15,7 @@ export function divergencesDto(value: DivergenceInput, run: Partial<DivergencesD
         canEdit: true,
         planRevision: 4,
         originalVersion: 1,
-        nights: value.nights.map(({ id, analysisId, sessionId, title, startedAt, finished, open, approximate }) => ({ id, analysisId, sessionId, title, startedAt, finished, open, approximate })),
+        nights: value.nights.map(({ id, analysisId, sessionId, title, startedAt, when, finished, open, approximate }) => ({ id, analysisId, sessionId, title, startedAt, when, finished, open, approximate })),
         pieces: value.pieces.map(({ id, kind, title, nodeId }) => ({ id, kind, title, nodeId })),
         summary: summaryOf(result.divergences),
         run: { state: "ready", revision: 3, auto: true, failure: null, progress: null, finishedAt: null, pending: false, planChanged: false, available: true, cost: NOTHING_SPENT, round: NOTHING_SPENT, ...run },

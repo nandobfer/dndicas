@@ -13,6 +13,7 @@ import { pieceOf, situationsOf } from "../../divergence/pieces"
 import type { DivergenceInput, FactSource, Night, NightChange, NightOutcome, PlanBase, PlanPiece } from "../../divergence/types"
 import { effective } from "../../history/types"
 import type { PlanContent } from "../../plan/types"
+import { playOf } from "../../play/when"
 import { recordingOf, sourceHeads } from "../analysis/source"
 import { planReviewOf } from "../analysis/apply-plan"
 import { sha256 } from "../materials/job"
@@ -214,18 +215,23 @@ export async function loadDivergenceSource(campaignId: string): Promise<Divergen
         })
 
     const nights = [
-        ...list.map((play): Night => ({
-            id: play._id,
-            analysisId: play.analysisId ?? reviewedOf.get(play._id)?.[0]?.session ?? null,
-            sessionId: play.sessionId,
-            title: play.title || `Sessão de ${dayOf(play.startedAt)}`,
-            startedAt: play.startedAt,
-            finished: play.closing?.finished === true,
-            open: play.status === "open",
-            ...plans.of(play._id),
-            outcomes: [...(reviewedOf.get(play._id) ?? []).filter((item) => item.group === "plan").map((item) => outcomeOf(item, play._id)), ...(imported.get(play._id) ?? []), ...foundClues(play, pieceById)],
-            changes: told(play._id, play._id),
-        })),
+        ...list.map((play): Night => {
+            // Com gravação, a hora é a dela.
+            const when = play.recordings.length ? undefined : play.when
+            return {
+                id: play._id,
+                analysisId: play.analysisId ?? reviewedOf.get(play._id)?.[0]?.session ?? null,
+                sessionId: play.sessionId,
+                title: play.title || playOf("Sessão", play.startedAt, when, dayOf),
+                startedAt: play.startedAt,
+                ...(when ? { when } : {}),
+                finished: play.closing?.finished === true,
+                open: play.status === "open",
+                ...plans.of(play._id),
+                outcomes: [...(reviewedOf.get(play._id) ?? []).filter((item) => item.group === "plan").map((item) => outcomeOf(item, play._id)), ...(imported.get(play._id) ?? []), ...foundClues(play, pieceById)],
+                changes: told(play._id, play._id),
+            }
+        }),
         // Gravação revisada sem partida: não fala do roteiro, mas muda o mundo.
         ...loose.flatMap((id): Night[] => {
             const head = heads.get(id)

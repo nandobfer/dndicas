@@ -15,6 +15,8 @@ que ainda precisa de revisão. Só o mestre vê. **Nada aqui muda o plano, o di�
 
 - Resultados do roteiro que o mestre **aprovou** na [revisão](campaign-session-analysis.md). Proposta pendente não conta. Se a entrada do diário que
   conta o fato foi excluída ou deixou de estar marcada como acontecida, o fato também não conta.
+- Acontecimentos aprovados no [histórico](campaign-history.md) (DND-145), pela partida de cada um. O não confirmado não conta, nem o que a revisão daquela
+  sessão já conta. A noite reconstruída leva `when`: mostre a data dela com `playDate`.
 - Pistas entregues no [Escudo](campaign-shield.md), depois que a partida é encerrada.
 - [Épocas do diário](campaign-journal.md#na-época--hoje-dnd-132): situação, local, posse, vínculo e relações no começo e no fim de cada sessão.
 - A versão do plano que cada partida usou: `versions[].plan`, guardada por `keepPlayed` com o motivo `play` ("Usado em jogo") e nunca apagada. Partida

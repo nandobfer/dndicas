@@ -10,6 +10,7 @@ import { JournalEntries, JournalNotes, JournalStates } from "@/features/campaign
 import { CampaignPlans, CampaignPlanVersions } from "@/features/campaigns/models/plan"
 import { plays } from "@/features/campaigns/models/plays"
 import { structureStages } from "@/features/campaigns/models/structure"
+import { loadDivergenceSource } from "@/features/campaigns/server/divergence/source"
 import { holdDivergenceWorker } from "@/features/campaigns/server/divergence/wake"
 import { recoverHistories } from "@/features/campaigns/server/history/recovery"
 import { historyRoute } from "@/features/campaigns/server/history/route"
@@ -248,6 +249,22 @@ describe("aprovação", () => {
         const { history } = await approve([item(dto, "O dragão")], { uncertain: true })
         expect(item(history, "O dragão").applied).toMatchObject({ uncertain: true })
         expect(await entry("O dragão")).toMatchObject({ happened: false, draft: { body: "Não confirmado: Um dragão queimou a cidade." } })
+    })
+
+    it("o que foi aprovado conta na comparação com o plano, sem prometer um dia; o não confirmado, não", async () => {
+        const { diary, recap } = await library()
+        await run({ materials: [diary, recap] })
+        const decided = await decide()
+        await approve([item(decided, "O dragão")], { uncertain: true })
+        await approve(null)
+        const { nights } = await loadDivergenceSource(world.id)
+        expect(nights.map(({ title, when }) => [title, when?.precision])).toEqual([["Chegada a Ravena", "day"], ["A queda da ponte", "unknown"], ["O amuleto", "approximate"]])
+        const told = nights.flatMap((night) => night.outcomes.map((fact) => fact.title))
+        expect(told).toContain("A ponte cai")
+        expect(told).not.toContain("O dragão")
+
+        await JournalEntries.updateOne({ _id: (await entry("A ponte cai"))._id }, { $set: { happened: false } })
+        expect((await loadDivergenceSource(world.id)).nights.flatMap((night) => night.outcomes.map((fact) => fact.title))).not.toContain("A ponte cai")
     })
 
     it("a mesma operação repetida não grava de novo", async () => {

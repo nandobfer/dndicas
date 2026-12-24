@@ -1,6 +1,7 @@
 import type { PlanOutcome } from "../analysis/plan-review"
 import type { PlanKind } from "../plan/constants"
 import type { PlanContent } from "../plan/types"
+import type { PlayWhen } from "../play/when"
 import type { Confidence, DivergenceKind, Impact, MatchWay, Relevance, UnitState, Verdict } from "./constants"
 
 /** Contratos da comparação entre plano e história (DND-133). Módulo puro. */
@@ -69,6 +70,8 @@ export interface Night {
     sessionId: string | null
     title: string
     startedAt: number
+    /** Sessão reconstruída (DND-145): a data só dá a ordem. Mostre com `playDate`. */
+    when?: PlayWhen
     /** O mestre disse que a sessão planejada terminou. */
     finished: boolean
     open: boolean

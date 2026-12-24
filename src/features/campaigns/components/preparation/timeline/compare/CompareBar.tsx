@@ -9,6 +9,7 @@ import { COMPARE_LAYER_HINTS, COMPARE_LAYER_LABELS, COMPARE_LAYERS, isFiltering,
 import { DIVERGENCE_FAILURES, DIVERGENCE_KINDS, DIVERGENCE_LABELS, DIVERGENCE_STAGE_LABELS, DIVERGENCE_STAGE_NAMES, DIVERGENCE_STAGES, IMPACT_LABELS, IMPACTS, RELEVANCE_LABELS, RELEVANCES, UNIT_STATE_LABELS, UNIT_STATES } from "../../../../divergence/constants"
 import { summaryText } from "../../../../divergence/decisions"
 import type { DivergenceRunDto, SpentDto } from "../../../../divergence/dto"
+import { playDate } from "../../../../play/when"
 import { CheckboxField } from "../../../CheckboxField"
 import { costText, plural } from "../../materials/materials-ui"
 import { LINE_STROKES } from "../line/line-strokes"
@@ -173,7 +174,7 @@ function PlaybackControls({ view: { playback } }: { view: ComparisonView }) {
                 <span className="tabular-nums text-white/50">
                     {index + 1} de {frames.length}
                 </span>{" "}
-                · {frame.title}, {day(frame.startedAt)}
+                · {frame.title}, {playDate(frame.startedAt, frame.when, day)}
             </p>
         </div>
     )
