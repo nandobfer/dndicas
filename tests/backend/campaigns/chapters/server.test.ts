@@ -4,6 +4,7 @@ import { defaults } from "@/features/ai/campaign-structurer"
 import { moveCommands } from "@/features/campaigns/chapters/sessions"
 import type { ChapterDto, ChapterEstimateDto, ChaptersDto } from "@/features/campaigns/chapters/dto"
 import { CampaignModel } from "@/features/campaigns/models"
+import { assemblies } from "@/features/campaigns/models/atlas-assembly"
 import { chapterParts, chapterPreps } from "@/features/campaigns/models/chapters"
 import { JournalEntries, JournalStates } from "@/features/campaigns/models/journal"
 import { materials } from "@/features/campaigns/models/materials"
@@ -258,6 +259,7 @@ describe("aplicar", () => {
         const before = await content()
         const dto = await run()
         const after = await apply()
+        expect(await assemblies().findOne({ _id: world.id })).toMatchObject({ state: "running", trigger: "chapter" })
         const clue = item(dto, "Carta queimada")
         const entries = await JournalEntries.find({ campaignId: world.id, _id: { $ne: mira.id } }).lean()
         expect(entries.map((entry) => entry.kind).sort()).toEqual(["clue", "encounter", "quest"])

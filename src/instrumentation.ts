@@ -67,5 +67,10 @@ export async function register() {
         void import("@/features/campaigns/server/scene-prep/recovery")
             .then(({ recoverPlaces }) => recoverPlaces())
             .catch((error: unknown) => logger.error({ reason: (error as Error)?.name }, "[boot] Falha ao retomar a preparação dos lugares"))
+
+        // DND-155: atlas cuja montagem o reinício interrompeu.
+        void import("@/features/campaigns/server/atlas/assembly/recovery")
+            .then(({ recoverAssemblies }) => recoverAssemblies())
+            .catch((error: unknown) => logger.error({ reason: (error as Error)?.name }, "[boot] Falha ao retomar a montagem do atlas"))
     }
 }

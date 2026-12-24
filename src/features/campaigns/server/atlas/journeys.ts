@@ -10,6 +10,9 @@ import { plays, type PlayDoc } from "../../models/plays"
 import { sessionVersions } from "../../models/session-prep"
 import type { JournalViewer } from "../journal/visibility"
 import type { Master } from "../materials/access"
+import { assemblies } from "../../models/atlas-assembly"
+import { loadPlan } from "./assembly/context"
+import { plannedStops } from "./assembly/itinerary"
 import { auditAtlas } from "./realtime"
 import { atlasConflict, atlasTransaction, badReference, checkVisibility, limited, requireEntries, requireInside, requireNode, same, type Announced, type Written } from "./store"
 
@@ -59,8 +62,12 @@ export async function updateJourney(master: Master, id: string, revision: number
         if (journey.revision !== revision) throw atlasConflict()
         const stops = changes.stops ?? journey.stops
         const traces = await check(campaignId, stops, changes.traces ?? journey.traces, journey, session)
+        // Uma parada do roteiro que o mestre tirou não volta como sugestão.
+        const kept = new Set(stops.map((stop) => stop.source.key))
+        const dropped = journey.stops.flatMap(({ source }) => (source.kind === "plan" && !kept.has(source.key) ? [source.key] : []))
+        const dismissed = [...new Set([...(changes.dismissed ?? journey.dismissed), ...dropped])].slice(-L.dismissed)
         const visibility = changes.visibility ? await checkVisibility(campaignId, changes.visibility, session) : journey.visibility
-        await AtlasJourneys.updateOne({ _id: id }, { $set: { ...changes, stops, traces, visibility, updatedBy: userId, lastOperation: operation }, $inc: { revision: 1 } }, { session })
+        await AtlasJourneys.updateOne({ _id: id }, { $set: { ...changes, stops, traces, dismissed, visibility, updatedBy: userId, lastOperation: operation }, $inc: { revision: 1 } }, { session })
         return { viewer, id, revision: revision + 1, changed: true }
     })
     return finish(viewer, result, "ATUALIZAR", "mudar-rota", { fields: Object.keys(changes) })
@@ -89,6 +96,7 @@ export async function suggestStops(campaignId: string, journeyId: string | null)
     const journey = journeyId ? await AtlasJourneys.findOne({ campaignId, _id: journeyId }).lean<AtlasJourneyDoc>() : null
     if (journeyId && !journey) throw missingJourney()
     const known = new Set([...(journey?.dismissed ?? []), ...(journey?.stops ?? []).flatMap((stop) => stop.source.key || [])])
+    if (journey?.kind === "planned") return plannedSuggestions(campaignId, journey, known)
     const [sessions, happened] = await Promise.all([
         plays().find({ campaignId }).sort({ startedAt: 1 }).toArray(),
         JournalEntries.find({ campaignId, deletedAt: null, happened: true, kind: { $in: ["chapter", "event"] } }).select({ "draft.title": 1, "draft.refs": 1, "draft.timeline": 1, createdAt: 1 }).lean<Row[]>(),
@@ -122,4 +130,20 @@ export async function suggestStops(campaignId: string, journeyId: string | null)
         .filter(({ key, entryId }) => titles.has(entryId) && !known.has(key) && !keys.has(key) && keys.add(key))
         .slice(0, L.suggestions)
         .map(({ at: _, ...item }) => ({ ...item, title: titles.get(item.entryId)! }))
+}
+
+/** Num itinerário que o mestre já mudou, as paradas novas do roteiro só são sugeridas (DND-155). */
+async function plannedSuggestions(campaignId: string, journey: AtlasJourneyDoc, known: ReadonlySet<string>): Promise<AtlasSuggestionDto[]> {
+    const [plan, rows, assembly] = await Promise.all([
+        loadPlan(campaignId),
+        JournalEntries.find({ campaignId, deletedAt: null, kind: "location" }).select({ "draft.title": 1 }).lean<Row[]>(),
+        assemblies().findOne({ _id: campaignId }, { projection: { scenes: 1 } }),
+    ])
+    const titles = new Map(rows.map((row) => [String(row._id), row.draft.title]))
+    const stopped = new Set(journey.stops.map((stop) => stop.entryId))
+    const sceneAt = new Map((assembly?.scenes ?? []).flatMap((scene) => (scene.entryId ? [[scene.id, scene.entryId] as const] : [])))
+    return plannedStops(plan, (id) => titles.has(id), sceneAt)
+        .filter(({ key, entryId }) => !known.has(key) && !stopped.has(entryId))
+        .slice(0, L.suggestions)
+        .map(({ key, entryId, reason }) => ({ key, source: "plan", entryId, title: titles.get(entryId)!, reason, when: "" }))
 }

@@ -6,13 +6,15 @@ import { Button } from "@/components/ui/opex/button"
 import { Input } from "@/components/ui/opex/input"
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/core/ui/select"
 import { CampaignFormDialog } from "@/features/campaign-shared/components/CampaignFormDialog"
-import type { AtlasPlaceDto, AtlasSceneDto } from "../../atlas/types"
+import type { AtlasCardDto, AtlasPlaceDto, AtlasSceneDto } from "../../atlas/types"
 import type { AtlasActions } from "../../hooks/useCampaignAtlas"
 import { useCampaignScenes } from "../../hooks/useCampaignScenes"
 import type { MapItem } from "../../maps/schema"
 import type { Campaign } from "../../types"
 import { SceneEditorHost } from "../preparation/scene-prep/place-editors"
 import { MapChoice } from "./MapChoice"
+
+type AtlasPlannedScene = NonNullable<AtlasCardDto["master"]>["planned"][number]
 
 function NewSceneDialog({ campaign, place, actions, onClose, onCreated }: { campaign: Campaign; place: AtlasPlaceDto; actions: AtlasActions; onClose: () => void; onCreated: (sceneId: string) => void }) {
     const [name, setName] = useState(place.title)
@@ -51,7 +53,7 @@ function NewSceneDialog({ campaign, place, actions, onClose, onCreated }: { camp
 }
 
 /** Mapas jogáveis do lugar. Abrir para preparar nunca publica: publicar continua no caminho de sempre. */
-export function PlaceScenes({ campaign, place, scenes, actions, onMaps }: { campaign: Campaign; place: AtlasPlaceDto; scenes: readonly AtlasSceneDto[]; actions: AtlasActions; onMaps: () => void }) {
+export function PlaceScenes({ campaign, place, scenes, planned, actions, onMaps }: { campaign: Campaign; place: AtlasPlaceDto; scenes: readonly AtlasSceneDto[]; /** Do roteiro, ainda sem cena na mesa. */ planned: AtlasPlannedScene[]; actions: AtlasActions; onMaps: () => void }) {
     const { list } = useCampaignScenes(campaign, false)
     const [open, setOpen] = useState<string | null>(null)
     const [creating, create] = useState(false)
@@ -69,7 +71,7 @@ export function PlaceScenes({ campaign, place, scenes, actions, onMaps }: { camp
                             <img src={scene.thumbnailUrl} alt="" loading="lazy" className="h-10 w-14 shrink-0 rounded-md bg-black/40 object-cover" />
                             <span className="min-w-0 flex-1">
                                 <span className="block truncate text-sm text-white">{scene.name}</span>
-                                {scene.from === "plan" && <span className="block text-[11px] text-white/60">Do roteiro</span>}
+                                {scene.from === "plan" && <span className="block text-[11px] text-white/60">Do roteiro{scene.guess && " · sugestão da IA"}</span>}
                             </span>
                             <Button size="sm" variant="outline" aria-label={`Preparar ${scene.name}`} onClick={() => setOpen(scene.id)}>
                                 <Clapperboard aria-hidden /> Preparar
@@ -84,6 +86,19 @@ export function PlaceScenes({ campaign, place, scenes, actions, onMaps }: { camp
                 </ul>
             ) : (
                 <p className="text-xs text-white/60">Nenhuma cena ligada a este lugar.</p>
+            )}
+            {planned.length > 0 && (
+                <div className="space-y-1">
+                    <p className="text-xs text-white/60">No roteiro, ainda sem cena na mesa:</p>
+                    <ul className="space-y-0.5 text-sm text-white/80">
+                        {planned.map((scene) => (
+                            <li key={scene.id} className="break-words">
+                                {scene.title}
+                                {scene.guess && <span className="text-xs text-white/50"> · sugestão da IA</span>}
+                            </li>
+                        ))}
+                    </ul>
+                </div>
             )}
             <div className="flex flex-wrap gap-2">
                 {others.length > 0 && (

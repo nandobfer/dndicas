@@ -4,6 +4,7 @@ import type { MarkChanges, MarkInput } from "../../atlas/schema"
 import { AtlasMarks, type AtlasMarkDoc } from "../../models/atlas"
 import type { JournalViewer } from "../journal/visibility"
 import type { Master } from "../materials/access"
+import { byAi, markedByMaster, unmarkedByMaster } from "./assembly/decisions"
 import { auditAtlas } from "./realtime"
 import { atlasConflict, atlasTransaction, checkVisibility, limited, requireEntries, requireInside, requireNode, same, type Announced, type Written } from "./store"
 
@@ -31,6 +32,7 @@ export async function createMark(master: Master, nodeId: string, operation: stri
         const visibility = await checkVisibility(campaignId, input.visibility, session)
         // Com uma entrada, o nome é sempre o dela.
         const [mark] = await AtlasMarks.create([{ ...input, label: input.entryId ? "" : input.label, visibility, campaignId, nodeId, createdBy: userId, updatedBy: userId, operation }], { session })
+        if (input.shape === "point" && input.entryId) await markedByMaster(campaignId, input.entryId, nodeId, false, session)
         return { viewer, id: String(mark!._id), revision: 1, changed: true }
     })
     return finish(viewer, result, "CRIAR", "marcar", nodeId)
@@ -53,6 +55,10 @@ export async function updateMark(master: Master, id: string, revision: number, o
         if ((mark.shape === "point" || mark.shape === "label") && !next.entryId && !next.label) throw new DomainError(400, "Dê um nome ou escolha um registro.")
         const visibility = changes.visibility ? await checkVisibility(campaignId, changes.visibility, session) : mark.visibility
         const { entryId, points, color } = next
+        if (mark.shape === "point" && (changes.points || entryId !== mark.entryId)) {
+            if (mark.entryId && mark.entryId !== entryId) await unmarkedByMaster(campaignId, mark.entryId, mark.nodeId, byAi(mark), session)
+            if (entryId) await markedByMaster(campaignId, entryId, mark.nodeId, byAi(mark), session)
+        }
         await AtlasMarks.updateOne({ _id: id }, { $set: { entryId, points, color, visibility, label: entryId ? "" : next.label, updatedBy: userId, lastOperation: operation }, $inc: { revision: 1 } }, { session })
         return { viewer, nodeId: mark.nodeId, id, revision: revision + 1, changed: true }
     })
@@ -65,6 +71,7 @@ export async function removeMark(master: Master, id: string, revision: number) {
         if (!mark) return { viewer, nodeId: "", id, revision, changed: false }
         if (mark.revision !== revision) throw atlasConflict()
         await AtlasMarks.deleteOne({ _id: id }, { session })
+        if (mark.shape === "point" && mark.entryId) await unmarkedByMaster(viewer.campaignId, mark.entryId, mark.nodeId, byAi(mark), session)
         return { viewer, nodeId: mark.nodeId, id, revision, changed: true }
     })
     return finish(viewer, result, "EXCLUIR", "apagar-marca", nodeId)

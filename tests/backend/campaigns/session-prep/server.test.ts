@@ -2,6 +2,7 @@ import { randomUUID } from "node:crypto"
 import { beforeEach, describe, expect, it, vi } from "vitest"
 import AuditLog from "@/core/database/audit-log"
 import { CampaignModel } from "@/features/campaigns/models"
+import { assemblies } from "@/features/campaigns/models/atlas-assembly"
 import { JournalEntries } from "@/features/campaigns/models/journal"
 import { CampaignPlans, CampaignPlanVersions, type CampaignPlanDoc } from "@/features/campaigns/models/plan"
 import { Characters } from "@/features/campaigns/models/preparation"
@@ -138,6 +139,8 @@ describe("da sessão ao roteiro", () => {
         expect(calls()).toEqual(["outline", "scene", "scene", "scene", "frame"])
         expect(ai.generate.mock.calls[0]![0]).toMatchObject({ endUser: U.gm, consumption: { origin: "campaign-sessions", subject: world.id } })
         expect(dto.run).toMatchObject({ state: "ready", failure: null, manual: false })
+        // Sem etapa de aprovação: o roteiro pronto já pede a montagem do atlas (DND-155).
+        expect(await assemblies().findOne({ _id: world.id })).toMatchObject({ state: "running", trigger: "session" })
         expect(dto.scenes.map((scene) => scene.title)).toEqual(["Noite 1: chegada", "Noite 1: encontro", "Noite 1: desvio"])
         const tree = planTree(await content())
         expect(tree.childrenOf(ONE).map((node) => [node.kind, node.status])).toEqual([["scene", "prepared"], ["scene", "prepared"], ["scene", "prepared"]])

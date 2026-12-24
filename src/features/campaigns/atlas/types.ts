@@ -1,6 +1,7 @@
 import type { JournalEntryKind, JournalVisibilityMode } from "../journal/constants"
 import type { JournalMentionDto, JournalPreviewDto } from "../journal/types"
 import type { Exposure } from "../scene-prep/constants"
+import type { AssemblyStage } from "./assembly-schema"
 import type { AtlasLevel, JourneyKind, MarkShape } from "./constants"
 import type { AtlasPoint, JourneyStop, JourneyTrace } from "./schema"
 
@@ -93,6 +94,8 @@ export interface AtlasSceneDto {
     thumbnailUrl: string
     /** `atlas`: ligada pelo mestre ao lugar. `plan`: uma cena do roteiro que envolve o lugar. */
     from: "atlas" | "plan"
+    /** Só a montagem da IA diz que a cena do roteiro se passa aqui. */
+    guess?: boolean
 }
 
 export interface AtlasCardDto extends JournalPreviewDto {
@@ -103,6 +106,10 @@ export interface AtlasCardDto extends JournalPreviewDto {
     events: JournalMentionDto[]
     master?: {
         scenes: AtlasSceneDto[]
+        /** Cenas do roteiro que se passam aqui e ainda não têm uma cena na mesa. `guess`: quem diz é a montagem da IA. */
+        planned: { id: string; title: string; guess: boolean }[]
+        /** O texto do registro, sem marcação, para pedir um mapa novo. */
+        brief: string
         /** O mapa que a entrada do diário já cita, quando o lugar ainda não tem imagem. */
         suggestedMap: { id: string; versionId: string; name: string } | null
     }
@@ -110,7 +117,7 @@ export interface AtlasCardDto extends JournalPreviewDto {
 
 export interface AtlasSuggestionDto {
     key: string
-    source: "entry" | "play"
+    source: "entry" | "play" | "plan"
     entryId: string
     title: string
     /** De onde veio: o título do acontecimento ou da cena jogada. */
@@ -122,4 +129,40 @@ export interface AtlasSuggestionDto {
 export interface AtlasSavedDto {
     id: string
     revision: number
+}
+
+/** Montagem do atlas pela IA (DND-155), só do mestre. */
+export type AssemblyReviewDto = { /** Identifica a dúvida nas decisões do mestre. */ id: string; title: string } & (
+    | { kind: "parent"; entryId: string; reason: "ambiguous" | "uncertain" | "cycle" | "unplaced" | "manual" | "released"; options: { entryId: string; title: string }[] }
+    | { kind: "hidden"; entryId: string } | { kind: "new"; entryId: string }
+    | { kind: "point"; entryId: string; /** O mapa em que o ponto falta. */ placeId: string; placeTitle: string; /** O que está escrito no mapa. */ read: string; point: AtlasPoint | null }
+    | { kind: "map"; source: { materialId: string; version: number; page: number }; options: { entryId: string; title: string }[]; /** Nome que o mapa parece ter, fora do diário. */ name: string; failure: string | null; /** Ler de novo pode ser cobrado outra vez. */ charged: boolean }
+)
+
+export interface AssemblyDto {
+    canEdit: boolean
+    /** `null`: nunca foi montado. */
+    state: "running" | "ready" | "failed" | "canceled" | null
+    revision: number
+    progress: { stage: AssemblyStage; done: number; total: number }
+    failure: string | null
+    ai: { text: boolean; vision: boolean }
+    /** O que ficou de fora: lugares além do limite do atlas, mapas ainda não lidos e textos novos fora do custo confirmado. */
+    left: { places: number; maps: number; texts: number }
+    review: AssemblyReviewDto[]
+    cost: { usd: number | null; calls: number }
+    finishedAt: string | null
+}
+
+export interface AssemblyEstimateDto {
+    places: number
+    scenes: number
+    /** Páginas com mapa que ainda não foram ligadas a um lugar. */
+    pages: number
+    /** Quantos mapas esta montagem lê, no máximo. */
+    maps: number
+    calls: number
+    usd: number | null
+    /** Identifica este trabalho: volta no pedido, e o custo confirmado é o deste. */
+    reference: string
 }

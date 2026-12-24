@@ -4,6 +4,7 @@ import { defaults } from "@/features/ai/campaign-structurer"
 import { loadCampaignStructurer } from "@/features/ai/server/campaign-structurer"
 import { logger } from "@/lib/logger"
 import { sessionPreps, type SessionPrepDoc } from "../../models/session-prep"
+import { requestAssembly } from "../atlas/assembly/request"
 import { instance } from "../materials/uploads"
 import { notifyPlan } from "../plan/realtime"
 import { backoff, failureOf, free, LEASE, leased, LostLease } from "../structure/job"
@@ -95,6 +96,7 @@ async function run(job: PrepJob) {
     if (wanted) return saveRewrite(job, await rewrite(job, wanted))
     await saveRound(job, await prepare(job))
     await notifyPlan(campaignId, ownerId)
+    await requestAssembly(campaignId, ownerId, "session")
 }
 
 /** Repetir só ajuda quando o motivo é passageiro; o que já foi respondido continua guardado. */
