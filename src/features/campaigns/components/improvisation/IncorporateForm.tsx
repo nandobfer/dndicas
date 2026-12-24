@@ -1,6 +1,6 @@
 "use client"
 
-import { useState } from "react"
+import { useState, type ReactNode } from "react"
 import { Check, Loader2 } from "lucide-react"
 import { toast } from "sonner"
 import { ErrorState } from "@/components/ui/error-state"
@@ -38,6 +38,15 @@ export function IncorporateForm({ dto, onClose }: { dto: ImprovisationDto; onClo
         </div>
     )
 }
+
+const Labelled = ({ label, children }: { label: string; children: ReactNode }) => (
+    <div className="space-y-1">
+        <span className="text-xs text-white/60" aria-hidden>
+            {label}
+        </span>
+        {children}
+    </div>
+)
 
 function Choices({ dto, preview, onClose }: { dto: ImprovisationDto; preview: ImprovisationPreviewDto; onClose: () => void }) {
     const { records, blocks, difficulty } = dto.content
@@ -77,32 +86,36 @@ function Choices({ dto, preview, onClose }: { dto: ImprovisationDto; preview: Im
                         <span className="text-xs font-semibold text-white/80">Onde entra</span>
                         <OptionTabs aria-label="Onde entra" className="flex-wrap" size="sm" value={place.type} options={types} onChange={(type) => setPlace({ ...place, type })} />
                         {place.type !== "world" && (preview.sessions.length > 1 || !session) && (
-                            <Select value={place.sessionId ?? ""} onValueChange={(sessionId) => setPlace({ ...place, sessionId, sceneId: null })}>
-                                <SelectTrigger aria-label="Sessão">
-                                    <SelectValue placeholder="Escolha a sessão" />
-                                </SelectTrigger>
-                                <SelectContent>
-                                    {preview.sessions.map((row) => (
-                                        <SelectItem key={row.id} value={row.id}>
-                                            {row.title}
-                                        </SelectItem>
-                                    ))}
-                                </SelectContent>
-                            </Select>
+                            <Labelled label="Sessão">
+                                <Select value={place.sessionId ?? ""} onValueChange={(sessionId) => setPlace({ ...place, sessionId, sceneId: null })}>
+                                    <SelectTrigger aria-label="Sessão">
+                                        <SelectValue placeholder="Escolha a sessão" />
+                                    </SelectTrigger>
+                                    <SelectContent>
+                                        {preview.sessions.map((row) => (
+                                            <SelectItem key={row.id} value={row.id}>
+                                                {row.title}
+                                            </SelectItem>
+                                        ))}
+                                    </SelectContent>
+                                </Select>
+                            </Labelled>
                         )}
                         {place.type === "scene" && session && (
-                            <Select value={place.sceneId ?? ""} onValueChange={(sceneId) => setPlace({ ...place, sceneId })}>
-                                <SelectTrigger aria-label="Cena">
-                                    <SelectValue placeholder="Escolha a cena" />
-                                </SelectTrigger>
-                                <SelectContent>
-                                    {session.scenes.map((row) => (
-                                        <SelectItem key={row.id} value={row.id}>
-                                            {row.title}
-                                        </SelectItem>
-                                    ))}
-                                </SelectContent>
-                            </Select>
+                            <Labelled label="Cena">
+                                <Select value={place.sceneId ?? ""} onValueChange={(sceneId) => setPlace({ ...place, sceneId })}>
+                                    <SelectTrigger aria-label="Cena">
+                                        <SelectValue placeholder="Escolha a cena" />
+                                    </SelectTrigger>
+                                    <SelectContent>
+                                        {session.scenes.map((row) => (
+                                            <SelectItem key={row.id} value={row.id}>
+                                                {row.title}
+                                            </SelectItem>
+                                        ))}
+                                    </SelectContent>
+                                </Select>
+                            </Labelled>
                         )}
                         {place.type === "new-scene" && (
                             <Field id={`improvisation-scene-${dto.id}`} label="Nome da cena">

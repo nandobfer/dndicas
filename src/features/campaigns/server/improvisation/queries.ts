@@ -3,7 +3,7 @@ import { getMonsterXp } from "@/features/monsters/utils/monster-calculations"
 import { nameScore } from "../../analysis/matching"
 import { partyBudget, rate } from "../../encounters/difficulty"
 import { IMPROVISATION_LIMITS as L } from "../../improvisation/constants"
-import { citedEntries, shownIn } from "../../improvisation/rules"
+import { citedEntries, movedEntries, shownIn, withEntries } from "../../improvisation/rules"
 import type { ImprovisationPlace, ImprovisedRecord } from "../../improvisation/schema"
 import type { EncounterEstimate, ImprovisationDto, ImprovisationMatch, ImprovisationPreviewDto, ImprovisationsDto } from "../../improvisation/types"
 import { MemberModel } from "../../models"
@@ -79,8 +79,10 @@ function placeDto(content: PlanContent, lived: LivedEntries, place: Improvisatio
     return { sessionId: session.id, sceneId: scene?.id ?? null, sessionTitle: session.title, sceneTitle: scene?.title ?? null, open: !hasHappened(session, lived) && !!scene && !isPlayed(content, scene.id, lived) }
 }
 
-export async function improvisationDtos(master: Master, docs: readonly ImprovisationDoc[]): Promise<ImprovisationDto[]> {
-    if (!docs.length) return []
+export async function improvisationDtos(master: Master, rows: readonly ImprovisationDoc[]): Promise<ImprovisationDto[]> {
+    if (!rows.length) return []
+    // Depois de incorporado, o cartão aponta para a entrada em que cada registro ficou, não para a que deixou de nascer.
+    const docs = rows.map((doc) => (doc.result ? { ...doc, content: withEntries(doc.content, movedEntries(doc.result.entries)) } : doc))
     const { campaignId } = master
     const content = contentOf(await planDocOf(campaignId))
     const shown = docs.map((doc) => ({ ...shownIn(doc.content), entries: [...citedEntries(doc.content), ...(doc.result?.entries.map((row) => row.entryId) ?? [])] }))

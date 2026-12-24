@@ -124,7 +124,7 @@ function Estimate({ estimate }: { estimate: EncounterEstimate }) {
             {!rating && (
                 <p className="flex items-start gap-1 text-amber-100">
                     <AlertTriangle className="mt-0.5 size-3 shrink-0" aria-hidden />
-                    <span className="min-w-0 break-words">{unknown.length ? `Sem criatura do catálogo: ${unknown.join(", ")}.` : "Falta o nível de alguém do grupo."}</span>
+                    <span className="min-w-0 break-words">{unknown.length ? `Sem criatura do catálogo: ${unknown.join(", ")}.` : heroes ? "Falta o nível de alguém do grupo." : "A campanha ainda não tem personagens para comparar."}</span>
                 </p>
             )}
         </div>

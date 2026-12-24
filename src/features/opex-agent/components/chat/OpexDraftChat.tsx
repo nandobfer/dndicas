@@ -24,13 +24,15 @@ export function OpexDraftChat({ onCreated, request, onRequestTaken }: { onCreate
     const disabledReason = availability && !availability.available ? (availability.reason ?? "O Agente Opex não está disponível") : null
     const limits = view.data?.files ?? DEFAULT_OPEX_AGENT_SETTINGS.files
 
+    /** Devolve ao campo sem apagar o que a pessoa já tinha escrito. */
+    const restore = (text: string) => composerRef.current?.setText([composerRef.current.getText().trim(), text].filter(Boolean).join("\n\n"))
     const start = (text: string, focus?: OpexComposeRequest["focus"]) =>
         create.mutate(
             { text, focus },
             {
-                onSuccess: ({ session }) => onCreated(session.id),
-                // O que a pessoa escreveu ou pediu volta ao campo para ela tentar de novo.
-                onError: () => composerRef.current?.getText() || composerRef.current?.setText(text),
+                // Num pedido vindo de outra parte da tela, o que estava no campo segue para a conversa nova.
+                onSuccess: ({ session }) => onCreated(session.id, composerRef.current?.getText() || undefined),
+                onError: () => restore(text),
             },
         )
     const taken = useRef<OpexComposeRequest | null>(null)
@@ -38,7 +40,7 @@ export function OpexDraftChat({ onCreated, request, onRequestTaken }: { onCreate
         if (!request || !view.data || taken.current === request) return
         taken.current = request
         onRequestTaken?.()
-        if (disabledReason || create.isPending) composerRef.current?.setText(request.text)
+        if (disabledReason || create.isPending) restore(request.text)
         else start(request.text, request.focus)
     })
     const attach = (files: File[]) => {

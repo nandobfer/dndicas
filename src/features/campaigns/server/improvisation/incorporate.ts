@@ -2,7 +2,7 @@ import { randomUUID } from "node:crypto"
 import type { ClientSession } from "mongoose"
 import { DomainError } from "@/lib/api/route"
 import { PLAY_LIMITS } from "../../play/constants"
-import { creationOrder, inScene, isCited, noteFor, recordBody, withEntries } from "../../improvisation/rules"
+import { creationOrder, inScene, isCited, movedEntries, noteFor, recordBody, withEntries } from "../../improvisation/rules"
 import { incorporateSchema, type ImprovisationContent, type ImprovisationDestination, type IncorporateInput } from "../../improvisation/schema"
 import type { ImprovisationResult } from "../../improvisation/types"
 import { JOURNAL_LIMITS } from "../../journal/constants"
@@ -76,7 +76,7 @@ async function placeRecords(viewer: JournalViewer, session: ClientSession, doc: 
 
 /** Os trechos no lugar escolhido. Adaptar um trecho só o troca na cena em que ele está; em outra, vira um trecho novo. */
 async function placeBlocks(editing: Editing, content: ImprovisationContent, entries: Entries, { sessionId, sceneId, home }: { sessionId: string; sceneId: string; home: boolean }) {
-    const swap = new Map(entries.flatMap((row) => (row.entryId === row.recordId ? [] : [[row.recordId, row.entryId] as const])))
+    const swap = movedEntries(entries)
     const scenes = new Set(editing.scenes.map((scene) => scene.id))
     const ready = (value: PrepContent): PrepContent => {
         const next = withEntries(value, swap)

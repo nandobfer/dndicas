@@ -1,6 +1,6 @@
 "use client"
 
-import { useId, useState } from "react"
+import { useEffect, useId, useRef, useState } from "react"
 import { Send, Sparkles } from "lucide-react"
 import { toast } from "sonner"
 import { Button } from "@/components/ui/opex/button"
@@ -17,6 +17,11 @@ export function ImproviseMenu({ focus, encounter }: { focus: readonly OpexFocusI
     const [open, setOpen] = useState(false)
     const [kind, setKind] = useState<ImprovisationKind>("npc")
     const [guidance, setGuidance] = useState("")
+    const panel = useRef<HTMLFormElement>(null)
+    // O Escudo é uma janela baixa: sem isto, o botão de pedir abre fora da vista.
+    useEffect(() => {
+        if (open) panel.current?.scrollIntoView({ block: "nearest" })
+    }, [open])
     const kinds = IMPROVISATION_KINDS.filter((value) => encounter || value !== "difficulty")
     const send = () => {
         const text = [IMPROVISATION_REQUESTS[kind], guidance.trim()].filter(Boolean).join("\n\n")
@@ -31,9 +36,10 @@ export function ImproviseMenu({ focus, encounter }: { focus: readonly OpexFocusI
             </Button>
             {open && (
                 <form
+                    ref={panel}
                     id={`${id}-panel`}
                     aria-label="Improvisar nesta cena"
-                    className="space-y-3 rounded-xl border border-white/10 bg-white/5 p-3"
+                    className="scroll-mb-24 space-y-3 rounded-xl border border-white/10 bg-white/5 p-3"
                     onSubmit={(event) => {
                         event.preventDefault()
                         send()

@@ -30,8 +30,9 @@ export function noteFor(record: ImprovisedRecord, entryId: string, created: bool
 }
 
 /** O trecho com as referências nas entradas escolhidas. Os ids são únicos: trocá-los no conteúdo inteiro alcança também os links do texto. */
-export const withEntries = (content: PrepContent, swap: ReadonlyMap<string, string>): PrepContent =>
-    swap.size ? (JSON.parse([...swap].reduce((text, [from, to]) => text.replaceAll(from, to), JSON.stringify(content))) as PrepContent) : content
+export const withEntries = <T extends object>(content: T, swap: ReadonlyMap<string, string>): T => (swap.size ? (JSON.parse([...swap].reduce((text, [from, to]) => text.replaceAll(from, to), JSON.stringify(content))) as T) : content)
+/** Registros que ficaram numa entrada que já existia. */
+export const movedEntries = (entries: readonly { recordId: string; entryId: string }[]): ReadonlyMap<string, string> => new Map(entries.flatMap((row) => (row.entryId === row.recordId ? [] : [[row.recordId, row.entryId] as const])))
 /** O registro é citado por algum trecho do improviso. */
 export const isCited = (recordId: string, { blocks }: Pick<ImprovisationContent, "blocks">) => blocks.some((block) => refsOf(block.content).some((ref) => ref.type === "entry" && ref.id === recordId))
 

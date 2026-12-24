@@ -89,6 +89,7 @@ simulação de usuário recebe 404 e campanha arquivada é só consulta. `campai
 - A janela divide a tela com a Preparação e o som (`table/window-layer.ts`) e não é `dialog`, para "segure M para falar" continuar valendo.
 - **Abrir combate** restaura a janela de Combate e a traz à frente, mesmo que ela já esteja aberta ou minimizada.
 - **Iniciar encontro**, reforços, revelar e encerrar ficam na cena de cada trecho de encontro: ver [encontros](campaign-encounters.md) (DND-137). Com partida aberta, vale a versão do roteiro que ela usa.
+- **Improvisar**, na cena, pede ao Agente Opex o que não estava preparado; os rascunhos ficam em **Improvisos**, na mesma cena. Ver [improviso](campaign-improvisation.md) (DND-144).
 - **Abrir no Escudo** aparece no roteiro só dentro da mesa (`play/open-shield.ts`).
 
 ## Testes

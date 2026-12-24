@@ -45,6 +45,17 @@ revalidado no banco (`loadActor`). Cada ferramenta declara `minRole` (ou herda d
   mensagem. `withCampaignContext` confere permissão e vínculo no servidor e põe `campaign` no escopo **daquele turno**; sem
   acesso, a conversa segue comum. As conversas são as mesmas dentro e fora da campanha. Ver
   [Diário da campanha](./campaign-journal.md#consulta-pelo-agente-opex).
+- Foco da tela (DND-144): a mensagem leva também o que está aberto ou selecionado (`focus.ts`), só com tipo e id, e o servidor confere cada um.
+  `compose.ts` deixa outra parte da tela abrir o chat já com um pedido. Ver [improviso](./campaign-improvisation.md#foco-da-tela).
+
+### Isolamento entre campanhas (DND-144)
+
+- Cada mensagem e cada ação pendente guarda a campanha em que nasceu. Com outra campanha aberta, ou fora de qualquer uma, essas mensagens e o
+  resumo da conversa vão ao modelo como um aviso neutro (`omitOtherCampaigns` em `history.ts`). **Na tela a conversa continua inteira.**
+- Uma ação de campanha só é confirmada com a mesma campanha aberta: em outra tela responde 409 e continua pendente. Cancelar funciona em
+  qualquer lugar.
+- `decideAction` refaz o escopo antes de executar: identidade real, permissões, vínculo e propriedade. Mudou, a ação é recusada.
+- A auditoria da confirmação de uma ação de campanha não leva o resumo, que poderia trazer títulos privados.
 
 ## Ferramentas (`server/tools/*`)
 
@@ -61,6 +72,7 @@ revalidado no banco (`loadActor`). Cada ferramenta declara `minRole` (ou herda d
 | Integrações e rotinas | `list/get/update/test_integration`, `list_routines`, `run_routine` (segredos nunca são lidos) |
 | Agentes de IA | `get/update_ai_feature_settings` (Gerador de imagens, Entender com IA, Importador 5etools) |
 | Diário da campanha | `search_campaign_journal`, `get_campaign_journal_entry`, `list_campaign_journal`, `get_campaign_state`, `search_campaign_transcripts` — só com uma campanha aberta na tela e `campaigns.journal.agent` |
+| Improviso da campanha | `get_campaign_play_context`, `get_campaign_script_scene`, `assess_campaign_encounter`, `prepare_campaign_improvisation`, `update_campaign_improvisation`, `incorporate_campaign_improvisation` (sempre confirmada, não dá para desligar) — sob demanda e só para o **mestre** da campanha aberta. Ver [improviso](./campaign-improvisation.md) |
 
 ### Ferramentas sob demanda
 

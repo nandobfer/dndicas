@@ -164,6 +164,10 @@ describe("incorporar", () => {
         expect(((await read(api(`${draft._id}/preview`))) as ImprovisationPreviewDto).matches.find((row) => row.recordId === owner.id)).toMatchObject({ suggested: known.id })
         const done = await incorporate(draft._id)
         expect(done.result!.entries).toContainEqual({ recordId: owner.id, entryId: known.id, created: false })
+        // O cartão também passa a apontar para a entrada que já existia, sem mostrar uma referência removida.
+        expect(done.content.blocks.find((row) => row.content.kind === "npc")!.content).toMatchObject({ ref: { type: "entry", id: known.id } })
+        expect(done.entries.map((row) => row.id)).toContain(known.id)
+        expect(JSON.stringify(done.content)).not.toContain(owner.id)
         expect((await entry(known.id))!.draft.body).toBe("O velho Bram.")
         const npc = await sessionBlocks().findOne({ sceneId: HERE.sceneId, "content.kind": "npc" })
         expect(npc!.content).toMatchObject({ ref: { type: "entry", id: known.id } })
