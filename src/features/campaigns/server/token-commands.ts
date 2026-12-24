@@ -6,6 +6,7 @@ import { normalizeFraming, resolveTokenOrder, snapTokenPosition, translateTokenG
 import { add } from "../maps/geometry"
 import { clusterPositions } from "../tokens/arrange"
 import { GROUP_LIMIT, canGroup, followers, joined, leaders, membersOf, withoutGroup } from "../tokens/groups"
+import { exclusion } from "../tokens/visibility"
 import { DomainError } from "@/lib/api/route"
 import { conflict } from "./token-scenes"
 import { forbidden, invalid } from "./preparation"
@@ -95,6 +96,15 @@ export function executeCommand(
                     throw invalid()
                 return next
             })
+        case "visibility": {
+            const eligible = (item: Token) => !exclusion(item, access(item).missing)
+            if (cmd.scope === "group") {
+                // A revisão dos outros membros não muda quando alguém entra, sai ou troca de camada: confira o conjunto.
+                const members = membersOf(all, t).filter(eligible)
+                if (members.length !== selected.length || !members.every((item) => selected.includes(item))) throw conflict()
+            } else if (!selected.every(eligible)) throw invalid()
+            return selected.filter((item) => item.hidden !== cmd.hidden).map((item) => update(item, { hidden: cmd.hidden }))
+        }
         case "group": {
             const members = joined(all, selected)
             if (!canGroup(selected)) throw invalid()

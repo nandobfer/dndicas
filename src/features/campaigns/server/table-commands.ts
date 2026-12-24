@@ -34,6 +34,7 @@ import { executeCommand, authorizeChanges } from "./token-commands"
 import { drawingChanges } from "./drawing-commands"
 import { resolveActing } from "./acting"
 import { tokenAccess } from "./token-access"
+import { visibilityMeter } from "./token-metrics"
 import { invalidatePreviews, notifyTokens } from "./token-realtime"
 import { notify } from "./tool-realtime"
 import { roomScene, type RoomScene } from "./realtime/vision-scene"
@@ -58,7 +59,8 @@ export async function commitTable(
     const campaignId = String((await requireCampaignMember(id, actor)).campaign._id)
     const { kind, cmd } = input
     const accessVersion = headers.get("X-Access-Version")
-    const result = await mongoose.connection
+    const measure = visibilityMeter(kind === "tokens" ? cmd : undefined)
+    const attempt = mongoose.connection
         .transaction(
             async (session) => {
                 const { campaign, member } = await requireCampaignMember(campaignId, actor, session)
@@ -430,6 +432,7 @@ export async function commitTable(
             if (e instanceof z.ZodError) throw invalid()
             throw e
         })
+    const result = await measure(attempt, (r) => r.repeat)
     if (result.repeat)
         return ok(
             { operation, revision: result.revision, created: result.created, synced: true, repeated: true },
