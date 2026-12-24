@@ -53,7 +53,10 @@ dos [capítulos](campaign-chapters.md) (DND-129).
   repete o pedido, e sem isso devolveria o mesmo texto. Continuar depois de uma falha é a mesma rodada: não paga de novo.
 - Lote de até 10 sessões. Cada uma espera as do lote que vêm antes, e parte do que saiu delas; se uma falha ou é parada, a seguinte anda e
   avisa (`alone`). Se o lote pula sessões, o roteiro da última preparada entra à parte do da vizinha no plano.
-  Encerramentos e ganchos têm lugar garantido no resumo do roteiro anterior; se não couber tudo, falta detalhe de cena.
+- **Nada é cortado por tamanho**: valem as [regras comuns](campaign-structure.md#tamanho-dos-pedidos-dnd-161) e o congelamento dos
+  [capítulos](campaign-chapters.md). Cada cena recebe inteiros os fatos que citou e, do resto, o resumo. O roteiro das cenas vai todo a quem escreve o começo e o
+  fim. O que só o mestre sabe é resumido em pedido à parte, e a recapitulação continua sem recebê-lo.
+- O bloco com mais do que aceita continua em outro, em vez de perder o excedente.
 - Preparar de novo parte dos trechos de fonte da última vez, inclusive nenhum. Só "Usar o que a sessão cita" volta aos citados.
   O trecho guarda a **versão** do material: a mais nova só entra se o mestre pedir, trecho a trecho: dois trechos
   do mesmo livro podem ler versões diferentes. Se a versão saiu da campanha (`lost`), ele escolhe de novo antes.
@@ -112,5 +115,5 @@ que gravam várias sessões e o plano juntos. A versão `reconcile` guarda o rot
 
 ## Testes
 
-`tests/backend/campaigns/session-prep/` (regras e servidor, com a IA simulada em `mocks.ts`) e `tests/frontend/campaigns/sessions/`.
+`tests/backend/campaigns/session-prep/` (regras, servidor e o trecho grande em `all-facts.test.ts`, com a IA simulada em `mocks.ts`) e `tests/frontend/campaigns/sessions/`.
 Conferência no navegador em `docs/campaigns/validacao-dnd-130.md`.

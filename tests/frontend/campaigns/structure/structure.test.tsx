@@ -374,6 +374,20 @@ describe("cobertura das fontes", () => {
         await waitFor(() => expect(sent("commands")[0]!.body).toEqual({ type: "identity", id: "d1", same: true }))
     })
 
+    it("proposta antiga que cortou informações orienta a atualizar; a nova não tem aviso", async () => {
+        server = { ...server, run: run({ trimmed: 621 }) }
+        const { unmount } = show("area=estruturar&aba=decisoes")
+        const left = within(await screen.findByRole("region", { name: "O que ficou de fora" }))
+        expect(left.getByText(/621 informações dos materiais não couberam/)).toBeTruthy()
+        click(left, "Atualizar a proposta")
+        expect(await screen.findByTestId("structure-setup")).toBeTruthy()
+        unmount()
+        server = { ...server, run: run() }
+        show("area=estruturar&aba=decisoes")
+        await review()
+        expect(screen.queryByText(/não couberam/)).toBeNull()
+    })
+
     it("elenco grande aparece aos poucos, e a busca acha quem ainda não apareceu", async () => {
         const crowd = Array.from({ length: 130 }, (_, i) => item(E(100 + i), "npc", `Pessoa ${String(i).padStart(3, "0")}`, { order: i }))
         server = { ...server, items: crowd }

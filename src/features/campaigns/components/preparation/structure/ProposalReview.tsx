@@ -309,6 +309,14 @@ export function DecisionsTab({ onUpdate }: { onUpdate: () => void }) {
                         ))}
                         {run.trimmed > 0 && <li>{plural(run.trimmed, ["informação dos materiais não coube", "informações dos materiais não couberam"])} na proposta.</li>}
                     </ul>
+                    {run.trimmed > 0 && editable && (
+                        <div className="flex flex-wrap items-center gap-3 pt-1">
+                            <span className="min-w-0 flex-1 basis-56">Esta proposta é de antes de a IA conseguir usar tudo. Atualize para incluir o que faltou: o que já foi lido é aproveitado.</span>
+                            <Button size="sm" variant="outline" disabled={running} onClick={onUpdate}>
+                                Atualizar a proposta
+                            </Button>
+                        </div>
+                    )}
                 </section>
             )}
         </div>

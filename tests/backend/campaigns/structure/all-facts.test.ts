@@ -147,6 +147,28 @@ describe("um livro que não cabe num pedido", () => {
         expect(dto.run).toMatchObject({ state: "ready", missing: [] })
         expect(calls()).not.toContain("survey")
     })
+
+    it("pedido que estoura o tempo duas vezes também é dividido", async () => {
+        const book = await addMaterial(world.id, "Livro", bigBook(1, 400))
+        ai.settings = { ...ai.settings, timeoutSeconds: 1 }
+        const answer = ai.generate.getMockImplementation()!
+        const slow = (prompt: string) => factLines(prompt).length > 130
+        ai.generate.mockImplementation(async (call) => {
+            const { signal, prompt } = call as typeof call & { signal: AbortSignal }
+            if (promptsOf("survey").includes(prompt) && slow(prompt)) await new Promise((_, reject) => signal.addEventListener("abort", () => reject(new Error("tempo"))))
+            return answer(call)
+        })
+        try {
+            await run({ materials: [book] })
+            for (let i = 0; i < 3 && (await load()).run!.state === "running"; i++) await work()
+            expect((await load()).run).toMatchObject({ state: "ready", missing: [] })
+            const big = promptsOf("survey").filter(slow)
+            for (const prompt of new Set(big)) expect(big.filter((one) => one === prompt)).toHaveLength(2)
+            expect(unseen(["survey"], 400)).toEqual([])
+        } finally {
+            ai.generate.mockImplementation(answer)
+        }
+    })
 })
 
 describe("leituras", () => {
