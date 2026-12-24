@@ -1,4 +1,4 @@
-import mongoose, { type ClientSession, type Model, type UpdateQuery } from "mongoose"
+import mongoose, { type ClientSession } from "mongoose"
 import type { BattlemapSettings } from "@/features/ai/battlemaps"
 import { loadBattlemap } from "@/features/ai/server/battlemaps"
 import { availability } from "@/features/ai/server/settings"
@@ -21,6 +21,7 @@ import { BLANK_SIZE, DESCRIPTION_FAILURES, orientationOf, plainText, readSuggest
 import type { PrepContent } from "../../session-prep/schema"
 import { loadRecords } from "../analysis/records"
 import { cut, fitRows, rows } from "../chapters/context"
+import { hold } from "../hold"
 import { withoutJournalLinks } from "../journal/markdown"
 import { mayRead, type Master } from "../materials/access"
 import { sha256 } from "../materials/job"
@@ -51,12 +52,16 @@ export interface DescriptionInput {
     scene: string
     context: string
 }
-async function sceneText(campaignId: string, { node, sessionId }: PlaceNode): Promise<string> {
-    const blocks = (await loadPrepBlocks(campaignId, sessionId, [node.id])).filter((block) => block.sceneId === node.id && !block.removed)
-    const details = blocks.flatMap(({ content }) => (line(placeText(content)) ? [`- ${line(placeText(content))}`] : []))
+/** De onde sai o mapa de uma cena. A conferência da sessão (DND-138) usa a mesma fonte para saber se o lugar mudou. */
+export function placeSource(node: Pick<PlaceNode["node"], "title" | "summary">, contents: readonly PrepContent[]): string {
+    const details = contents.flatMap((content) => (line(placeText(content)) ? [`- ${line(placeText(content))}`] : []))
     return rows([`Título: ${line(node.title)}`, node.summary && `Resumo: ${line(node.summary)}`, details.length > 0 && `Detalhes:\n${fitRows(details, SIZE.details)}`])
 }
-const stampOf = (scene: string) => sha256(scene)
+export async function sceneText(campaignId: string, { node, sessionId }: PlaceNode, session?: ClientSession): Promise<string> {
+    const blocks = await loadPrepBlocks(campaignId, sessionId, [node.id], session)
+    return placeSource(node, blocks.flatMap((block) => (block.sceneId === node.id && !block.removed ? [block.content] : [])))
+}
+export const stampOf = (scene: string) => sha256(scene)
 
 /** A cena é a fonte do lugar; o resto só ajuda a entendê-la. */
 export async function descriptionInput(campaignId: string, place: PlaceNode): Promise<DescriptionInput> {
@@ -299,13 +304,6 @@ async function ask(doc: SceneDescriptionDoc, settings: BattlemapSettings["plan"]
     return suggestion
 }
 
-/** Segura o documento até o fim da transação: quem o mudar ao mesmo tempo colide, e um dos dois é refeito. Ele sai como entrou. */
-async function hold<T>(model: Model<T>, filter: Record<string, unknown>, session: ClientSession): Promise<boolean> {
-    const options = { session, strict: false, timestamps: false } as const
-    const held = await model.updateOne(filter, { $set: { hold: true } } as UpdateQuery<T>, options)
-    if (held.matchedCount) await model.updateOne(filter, { $unset: { hold: 1 } } as UpdateQuery<T>, options)
-    return held.matchedCount > 0
-}
 /**
  * A campanha ou a cena pode ter mudado enquanto a IA respondia, e em modo de consulta nada é preenchido. Arquivar escreve na
  * campanha; a cena é jogada pelo roteiro ou pela entrada ligada a ela. Com os três seguros, nenhuma dessas mudanças cabe entre

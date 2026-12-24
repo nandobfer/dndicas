@@ -92,7 +92,7 @@ export function ScriptSide() {
             )}
             {missing.length > 0 && (
                 <Part title="Ainda sem ficha">
-                    <p className="text-xs text-white/60">Só estão no roteiro. A ficha é criada no diário como “Só mestre”, e quem já existe é ligado em vez de repetido.</p>
+                    <p className="text-xs text-white/60">Só estão no roteiro. A ficha é criada no diário como “Só mestre”, e quem já existe é ligado em vez de repetido. Cada documento ganha a sua.</p>
                     <ul className="space-y-1.5">
                         {missing.map((row) => (
                             <li key={`${row.blockId}:${row.rowId}`} className="flex items-center gap-2">

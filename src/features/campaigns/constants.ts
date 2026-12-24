@@ -20,6 +20,12 @@ export const CAMPAIGN_EVENTS = {
     encounters: 'campaigns.encounters.changed',
     scenePrep: 'campaigns.scene-prep.changed',
     play: 'campaigns.play.changed',
+    /** Entregas da sessão, só do mestre. */
+    rewards: 'campaigns.rewards.changed',
+    /** "Você recebeu algo novo na ficha": só para quem recebeu, sem dizer o quê. */
+    received: 'campaigns.rewards.received',
+    /** Conferência da sessão e "Preparar tudo", só do mestre. */
+    ready: 'campaigns.ready.changed',
     atlas: 'campaigns.atlas.changed',
     /** Divergências entre o plano e a história: só do mestre. */
     divergences: 'campaigns.divergences.changed',

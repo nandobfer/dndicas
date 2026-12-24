@@ -1,6 +1,6 @@
 /** Diário das campanhas com mestre humano (DND-102): tipos de entrada, situações, abas e limites. */
 
-export const JOURNAL_ENTRY_KINDS = ["chapter", "event", "character", "npc", "location", "faction", "quest", "item", "relation", "reference", "clue", "secret", "encounter"] as const
+export const JOURNAL_ENTRY_KINDS = ["chapter", "event", "character", "npc", "location", "faction", "quest", "item", "relation", "reference", "clue", "secret", "encounter", "document"] as const
 export type JournalEntryKind = (typeof JOURNAL_ENTRY_KINDS)[number]
 
 export const JOURNAL_ENTRY_KIND_LABELS: Record<JournalEntryKind, string> = {
@@ -17,10 +17,15 @@ export const JOURNAL_ENTRY_KIND_LABELS: Record<JournalEntryKind, string> = {
     clue: "Pista",
     secret: "Segredo",
     encounter: "Encontro",
+    document: "Documento",
 }
 
-/** Tipos que a análise das sessões propõe: o encontro é preparado pelo mestre, nunca pela IA. */
-export const JOURNAL_PROPOSAL_KINDS = JOURNAL_ENTRY_KINDS.filter((kind): kind is Exclude<JournalEntryKind, "encounter"> => kind !== "encounter")
+/** O que só o mestre prepara: a análise das sessões não propõe nem usa como destino. */
+export const JOURNAL_MASTER_KINDS = ["encounter", "document"] as const satisfies readonly JournalEntryKind[]
+export type JournalMasterKind = (typeof JOURNAL_MASTER_KINDS)[number]
+export const isMasterKind = (kind: JournalEntryKind): kind is JournalMasterKind => (JOURNAL_MASTER_KINDS as readonly string[]).includes(kind)
+/** Tipos que a análise das sessões propõe. */
+export const JOURNAL_PROPOSAL_KINDS = JOURNAL_ENTRY_KINDS.filter((kind): kind is Exclude<JournalEntryKind, JournalMasterKind> => !isMasterKind(kind))
 
 /** Situação: missões e personagens/NPCs; os demais tipos não usam. */
 export const JOURNAL_QUEST_STATUSES = ["active", "done", "failed", "abandoned"] as const
@@ -82,10 +87,11 @@ export const JOURNAL_KIND_TAB: Record<JournalEntryKind, CampaignJournalTab> = {
     clue: "anotacoes",
     secret: "anotacoes",
     encounter: "anotacoes",
+    document: "anotacoes",
 }
 
-/** Tipos listados na aba Anotações (acontecimentos, relações, referências, pistas, segredos e encontros). */
-export const JOURNAL_NOTE_KINDS = ["event", "relation", "reference", "clue", "secret", "encounter"] as const satisfies readonly JournalEntryKind[]
+/** Tipos listados na aba Anotações (acontecimentos, relações, referências, pistas, segredos, encontros e documentos). */
+export const JOURNAL_NOTE_KINDS = ["event", "relation", "reference", "clue", "secret", "encounter", "document"] as const satisfies readonly JournalEntryKind[]
 export type JournalNoteKind = (typeof JOURNAL_NOTE_KINDS)[number]
 
 export const JOURNAL_LIMITS = {

@@ -30,6 +30,8 @@ import { newShape } from "@/features/campaigns/drawings/geometry"
 import { initialOptions } from "@/features/campaigns/tools/measurements"
 import { admit } from "@/features/campaigns/server/realtime/room"
 import {presentations} from '@/features/campaigns/server/media/realtime'
+const read=vi.hoisted(()=>vi.fn(async(_filter:Record<string,unknown>)=>true))
+vi.mock('@/features/campaigns/models/journal',async(original)=>({...(await original<object>()),JournalEntries:{exists:read}}))
 vi.mock('@/features/campaigns/models/media',()=>({Shares:{exists:async({recipients}:{recipients:string})=>recipients==='p'}}))
 import { projectScene } from "@/features/campaigns/server/vision-projection"
 import { daylight } from "@/features/campaigns/vision/schema"
@@ -248,6 +250,18 @@ it('apresenta na conexão autorizada sem incluir material no documento ou avisar
  for(const present of presentations)present(scope.id,event)
  await vi.waitFor(()=>expect(send).toHaveBeenCalledWith('2',event));expect(send.mock.calls.filter(([,data])=>data.type==='media-present')).toEqual([['2',event]])
  expect(encodeStateAsUpdate(doc)).toEqual(before)
+})
+it('o documento abre só na tela de quem foi escolhido e ainda pode lê-lo',async()=>{
+ await joined();await admit(scope,actor('novo'),3,true);receive({id:'3',type:'join',payload:''});await vi.waitFor(()=>expect(send).toHaveBeenCalledWith('3',expect.objectContaining({type:'roster'})))
+ const opened=()=>send.mock.calls.filter(([,data])=>data.type==='document-present').map(([id])=>id)
+ const event={type:'document-present' as const,presentationId:crypto.randomUUID(),entryId:'e'.repeat(24)}
+ for(const present of presentations)present(scope.id,event,['p'])
+ await vi.waitFor(()=>expect(opened()).toEqual(['2']))
+ expect(read.mock.calls).toHaveLength(1);expect(read.mock.calls[0]![0]).toMatchObject({campaignId:scope.id,_id:event.entryId})
+ read.mockResolvedValue(false)
+ for(const present of presentations)present(scope.id,event)
+ // O mestre nunca é consultado: os dois jogadores são, e nenhum recebe.
+ await vi.waitFor(()=>expect(read).toHaveBeenCalledTimes(3));expect(opened()).toEqual(['2'])
 })
 const sounds = (peer: string) => send.mock.calls.filter(([id, m]) => id === peer && String(m.type).startsWith("sound-")).map(([, m]) => m)
 it("som: entrada tardia recebe só o estado, por papel, e o Yjs não muda", async () => {

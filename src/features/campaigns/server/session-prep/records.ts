@@ -33,7 +33,12 @@ const encounterDetails = (content: Extract<PrepContent, { kind: "encounter" }>) 
 function wantedIn({ content }: PrepBlock, rowId: string | null): Wanted {
     if (rowId) {
         const row = content.kind === "encounter" ? content.participants.find((other) => other.id === rowId) : content.kind === "reward" ? content.items.find((other) => other.id === rowId) : undefined
-        if (!row) throw blockMissing()
+        if (!row || ("type" in row && row.type === "narrative")) throw blockMissing()
+        if (content.kind === "reward" && "type" in row && row.type === "document") {
+            // O texto do trecho é do documento só quando ele está sozinho ali.
+            const alone = content.items.filter((other) => other.type === "document").length === 1
+            return { kind: "document", name: row.name, ref: row.ref, fill: alone ? { body: content.text } : {} }
+        }
         return { kind: content.kind === "encounter" ? "npc" : "item", name: row.name, ref: row.ref, fill: {} }
     }
     if (content.kind !== "npc" && content.kind !== "clue" && content.kind !== "encounter") throw blockMissing()
@@ -53,7 +58,10 @@ function linkedTo(content: PrepContent, kind: JournalEntryKind, entryId: string,
     const entry: PrepRef = { type: "entry", id: entryId }
     if (content.kind === kind && "ref" in content && same({ name: content.title, ref: content.ref })) return { ...content, ref: entry }
     if (kind === "npc" && content.kind === "encounter" && content.participants.some(same)) return { ...content, participants: content.participants.map((row) => (same(row) ? { ...row, ref: entry } : row)) }
-    if (kind === "item" && content.kind === "reward" && content.items.some(same)) return { ...content, items: content.items.map((row) => (same(row) ? { ...row, ref: entry } : row)) }
+    if ((kind === "item" || kind === "document") && content.kind === "reward") {
+        const fits = (row: (typeof content.items)[number]) => row.type !== "narrative" && (row.type === "document") === (kind === "document") && same(row)
+        if (content.items.some(fits)) return { ...content, items: content.items.map((row) => (fits(row) ? { ...row, ref: entry } : row)) }
+    }
     return content
 }
 
@@ -67,7 +75,9 @@ export async function createRecords(master: Master, sessionId: string, { items }
             const wanted = wantedIn(block, rowId)
             // Outra linha igual, criada um passo antes ou em outra janela.
             if (wanted.ref?.type === "entry" && (await existingEntries(viewer.campaignId, [wanted.ref.id], session)).size) continue
-            const records = await loadRecords(viewer.campaignId, null, session)
+            // Duas cartas podem ter o mesmo nome e leitores diferentes: cada linha tem o seu documento, e só a escolha do mestre aproveita outro.
+            const own = wanted.kind === "document"
+            const records = own ? [] : await loadRecords(viewer.campaignId, null, session)
             const people = wanted.kind === "npc"
             const known = records.filter((record) => record.kind === wanted.kind || (people && record.kind === "character"))
             const { target } = resolveTarget({ name: wanted.name, aliases: [], claimed: null }, known.map((record) => ({ id: record.id, names: record.names })))
@@ -79,9 +89,9 @@ export async function createRecords(master: Master, sessionId: string, { items }
                 entryId = (await createEntryIn(viewer, session, `session-prep:${randomUUID()}`, input)).id
                 created.push(entryId)
             }
-            // A mesma pessoa, criatura ou coisa em todo o roteiro.
-            const same = (other: Mention) => sameName(other, wanted) && (other.ref?.id ?? null) === (wanted.ref?.id ?? null)
-            next = next.map((row) => ({ ...row, content: linkedTo(row.content, wanted.kind, entryId, same) }))
+            // Fora os documentos, a mesma pessoa, criatura ou coisa em todo o roteiro.
+            const same = (other: Mention) => own ? other.id === rowId : sameName(other, wanted) && (other.ref?.id ?? null) === (wanted.ref?.id ?? null)
+            next = next.map((row) => (own && row.id !== blockId ? row : { ...row, content: linkedTo(row.content, wanted.kind, entryId, same) }))
         }
         await storePrepBlocks(viewer.campaignId, blocks, next, session)
         return { viewer, created }

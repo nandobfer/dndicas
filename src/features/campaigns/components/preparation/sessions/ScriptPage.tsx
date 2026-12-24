@@ -1,7 +1,7 @@
 "use client"
 
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react"
-import { ArrowLeft, History, MapPinned, PanelRight, Plus, RefreshCw, Route, Shield, Sparkles, Users } from "lucide-react"
+import { ArrowLeft, ClipboardCheck, History, MapPinned, PanelRight, Plus, RefreshCw, Route, Shield, Sparkles, Users } from "lucide-react"
 import { EmptyState } from "@/components/ui/empty-state"
 import { ErrorState } from "@/components/ui/error-state"
 import { GlassModal, GlassModalContent, GlassModalHeader, GlassModalTitle } from "@/components/ui/glass-modal"
@@ -68,7 +68,7 @@ export function ScriptPage(props: ScriptPageProps) {
     const gone = query.isError && lostAccess(query.error)
     return (
         <section aria-label="Roteiro da sessão" data-testid="script-page" className="space-y-4">
-            <Button ref={back} size="sm" variant="ghost" onClick={() => navigation.go({ script: null, cast: false, encounter: null })}>
+            <Button ref={back} size="sm" variant="ghost" onClick={() => navigation.go({ script: null, cast: false, ready: false, encounter: null })}>
                 <ArrowLeft aria-hidden /> Todas as sessões
             </Button>
             {query.data && !gone ? (
@@ -199,6 +199,9 @@ function Script({ campaign, navigation, list, actions, drafts, setDraft, onSaved
                         }
                         actions={
                             <>
+                                <Button size="sm" variant="outline" onClick={() => go({ ready: true })}>
+                                    <ClipboardCheck aria-hidden /> Conferência
+                                </Button>
                                 <Button size="sm" variant="outline" onClick={() => go({ cast: true })}>
                                     <Users aria-hidden /> Elenco da mesa
                                 </Button>

@@ -44,14 +44,14 @@ export async function linkRecord({ campaignId, userId }: Author, entryId: string
     await claimSubject({ campaignId }, subject, entryId, session)
     // Ligar "O Encapuzado" à ficha do Duque levaria o nome e o retrato dele aos jogadores: espera o mestre salvar a entrada.
     const name = await sheetName(campaignId, subject, session)
-    return rewrite(doc, { ...doc.draft, subject }, { userId, hold: doc.draft.title !== titleOf(name ?? "") }, session)
+    return rewriteEntry(doc, { ...doc.draft, subject }, { userId, hold: doc.draft.title !== titleOf(name ?? "") }, session)
 }
 
 /**
  * Grava uma mudança que veio da ficha e refaz a cópia dos jogadores. `hold`, uma pendência anterior ou uma recusa da limpeza deixam
  * a cópia como está: os jogadores leem o texto anterior até o mestre salvar.
  */
-async function rewrite(doc: JournalEntryDoc, draft: JournalEntryContent, { userId, hold = false }: { userId: string; hold?: boolean }, session: ClientSession): Promise<EntryChange> {
+export async function rewriteEntry(doc: JournalEntryDoc, draft: JournalEntryContent, { userId, hold = false }: { userId: string; hold?: boolean }, session: ClientSession): Promise<EntryChange> {
     const held: PublicCopy = { publication: doc.publication, dirty: true, audience: { kind: "owner" }, dropped: null }
     const copy =
         publicOf(doc) && (hold || isPending(doc))
@@ -86,7 +86,7 @@ export async function followSheet({ campaignId, userId, owner }: Author & { owne
         // Só o retrato mudou: a entrada que ninguém mais lê não tem o que atualizar.
         if (from === to && !publicOf(doc)) continue
         const draft = { ...doc.draft, title: to }
-        changes.push(await rewrite(doc, { ...draft, search: searchText(draft) }, { userId, hold: !owner }, session))
+        changes.push(await rewriteEntry(doc, { ...draft, search: searchText(draft) }, { userId, hold: !owner }, session))
     }
     return changes
 }

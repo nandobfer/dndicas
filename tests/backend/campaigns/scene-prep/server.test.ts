@@ -10,6 +10,7 @@ import { Maps, MapAssets, MapVersions } from "@/features/campaigns/models/maps"
 import { materials, parts, versions, type MaterialDoc, type PartDoc, type VersionDoc } from "@/features/campaigns/models/materials"
 import { Assets } from "@/features/campaigns/models/media"
 import { CampaignPlans, type CampaignPlanDoc } from "@/features/campaigns/models/plan"
+import { readyMarks } from "@/features/campaigns/models/ready"
 import { placeAnswers, scenePreps } from "@/features/campaigns/models/scene-prep"
 import { Scenes } from "@/features/campaigns/models/scenes"
 import { sessionBlocks, sessionPreps, sessionVersions } from "@/features/campaigns/models/session-prep"
@@ -19,6 +20,8 @@ import { publicationStamp } from "@/features/campaigns/scenes/publish"
 import { cleanFiles } from "@/features/campaigns/server/media/files"
 import { mediaRoute } from "@/features/campaigns/server/media/route"
 import { instance } from "@/features/campaigns/server/materials/uploads"
+import { editPlan } from "@/features/campaigns/server/plan/plan"
+import { groundOf } from "@/features/campaigns/server/scene-prep/ground"
 import { recoverPlaces } from "@/features/campaigns/server/scene-prep/recovery"
 import { scenePrepRoute } from "@/features/campaigns/server/scene-prep/route"
 import { holdPlaceWorker } from "@/features/campaigns/server/scene-prep/wake"
@@ -902,6 +905,56 @@ describe("vínculo", () => {
         expect(row.linked).toMatchObject({ name: "Cripta", mapVersionId: source.versionId, live: false })
         expect(row.imageId).toBe(row.run!.image.asset!.id)
         expect((await CampaignModel.findById(world.id).lean())!.table?.activeScene ?? null).toBeNull()
+    })
+    it("a conferência compara com o texto de quando o mapa foi escolhido, e não de quando foi ligado", async () => {
+        const mark = async () => (await readyMarks().find({ key: `place:${CRYPT}` }).toArray()).map(({ stamp, of }) => ({ stamp, of }))
+        const rewrite = (summary: string) => CampaignPlans.updateOne({ campaignId: world.id, "nodes.id": CRYPT }, { $set: { "nodes.$.summary": summary } })
+        await readyMarks().deleteMany({})
+        await ready()
+        const chosen = await groundOf(world.id, CRYPT)
+        await rewrite("Um corredor estreito.")
+        await review()
+        await post("link", { name: "Cripta" })
+        const { sceneId } = await place()
+        expect(await mark()).toEqual([{ stamp: chosen, of: sceneId }])
+        const later = await groundOf(world.id, CRYPT)
+        expect(later).not.toBe(chosen)
+
+        // Outro mapa na mesma cena, escolhido já com o texto novo.
+        await choose("map", await addMap("Corredor"))
+        await review()
+        await post("link", { name: "Corredor", replace: true })
+        expect(await mark()).toContainEqual({ stamp: later, of: (await place()).sceneId })
+    })
+    it("ligar só a ilustração não toca na marca do mapa, nem ao religar a mesma cena depois", async () => {
+        const marks = async () => Object.fromEntries((await readyMarks().find({ key: `place:${CRYPT}` }).toArray()).map(({ stamp, of }) => [of, stamp]))
+        const relink = async (id: string) => {
+            for (const sceneId of [null, id]) await editPlan(world.id, U.gm, (await load()).planRevision, op(), [{ type: "update", id: CRYPT, changes: { sceneId } }])
+        }
+        await readyMarks().deleteMany({})
+        await ready()
+        await review()
+        await post("link", { name: "Cripta" })
+        const old = await groundOf(world.id, CRYPT)
+        const sceneId = (await place()).sceneId!
+        await CampaignPlans.updateOne({ campaignId: world.id, "nodes.id": CRYPT }, { $set: { "nodes.$.summary": "Um corredor estreito." } })
+        const now = await groundOf(world.id, CRYPT)
+        expect(now).not.toBe(old)
+
+        await choose("ambience", await addImage("Corredor"))
+        await review()
+        await post("link", { name: "Corredor" })
+        const { imageId } = await place()
+        expect(await marks()).toEqual({ [sceneId]: old, [imageId!]: now })
+        // Religar a mesma ilustração não muda o plano.
+        await post("link", { name: "Corredor" })
+        expect(await marks()).toEqual({ [sceneId]: old, [imageId!]: now })
+        await relink(sceneId)
+        expect((await marks())[sceneId]).toBe(old)
+        // Outro mapa escolhido e ainda não ligado: a cena de antes continua sendo do texto de antes.
+        await choose("map", await addMap("Outro"))
+        await relink(sceneId)
+        expect((await marks())[sceneId]).toBe(old)
     })
     it("ligar duas vezes não cria duas cenas", async () => {
         await ready()
