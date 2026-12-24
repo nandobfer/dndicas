@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest"
+import { agendaOf, monthOf } from "@/features/campaigns/arcs/agenda"
 import { CALENDAR_PRESETS, certainDate, dateText, durationText, hoursOf, isDate, momentOf, stepPeriod, storyDate, type StoryCalendar } from "@/features/campaigns/arcs/calendar"
 import { clockState } from "@/features/campaigns/arcs/clocks"
 import { conflictOf, propose } from "@/features/campaigns/arcs/propose"
@@ -213,5 +214,20 @@ describe("fatos e leituras", () => {
         expect(held(72, 20)).toEqual([])
         expect(held(null, 20)).toHaveLength(1)
         expect(propose({ ...base, plays: [] })).toEqual([])
+    })
+})
+
+describe("agenda do mês", () => {
+    const calendar = start(preset("simples"), {})
+    const told = (from: number, to: number) => ({ spans: [{ id: "s", kind: "travel" as const, title: "Viagem", hours: to - from, certainty: "exact" as const, note: "", playId: null, playedAt: null, entryId: null, routeId: null, order: 1, revision: 1, updatedAt: 0, from, to }], dates: [], clocks: [], plays: [] })
+    const daysWith = (from: number, to: number) => monthOf(calendar, { year: 1, period: 0 }, agendaOf(told(from, to)), to).days.filter((day) => day.items.length).map((day) => day.day)
+
+    it("um trecho ocupa os dias que tocou, sem entrar no dia em que acabou à meia-noite", () => {
+        expect(daysWith(0, 2 * DAY)).toEqual([1, 2])
+        expect(daysWith(20, 28)).toEqual([1, 2])
+    })
+    it("um período sem duração não é desenhado, e o mês começa no dia da semana certo", () => {
+        expect(agendaOf({ ...told(0, 0), spans: [{ ...told(0, 0).spans[0]!, hours: null }] })).toEqual([])
+        expect(monthOf(calendar, { year: 1, period: 1 }, [], 0).lead).toBe(2)
     })
 })

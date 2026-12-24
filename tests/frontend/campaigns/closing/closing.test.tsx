@@ -68,6 +68,25 @@ describe("fontes da sessão", () => {
         expect(http.request).toHaveBeenCalledWith(expect.objectContaining({ url: "/campaigns/c1/plays/p1/closing", data: { summary: "O altar ruiu.", notes: ["n1"], without: ["f1"], shared: [], finished: false }, headers: expect.objectContaining({ "If-Match": "3" }) }))
     })
 
+    it("o tempo da história só vai quando muda, e vazio o apaga", async () => {
+        dto = base({ elapsed: 48 })
+        open()
+        const time = await screen.findByLabelText<HTMLInputElement>("Quanto tempo passou na história?")
+        expect(time.value).toBe("2")
+        fireEvent.change(time, { target: { value: "" } })
+        fireEvent.click(screen.getByRole("button", { name: "Salvar fontes" }))
+        await screen.findByRole("link", { name: /Revisar a sessão/ })
+        expect(http.request.mock.calls[0]![0].data.elapsed).toBeNull()
+    })
+    it("mudar só o resumo não toca no tempo", async () => {
+        dto = base({ elapsed: 48 })
+        open()
+        await write("O altar ruiu.")
+        fireEvent.click(screen.getByRole("button", { name: "Salvar fontes" }))
+        await screen.findByRole("link", { name: /Revisar a sessão/ })
+        expect(http.request.mock.calls[0]![0].data.elapsed).toBeUndefined()
+    })
+
     it("falha mantém o texto, e a nova tentativa usa a mesma operação", async () => {
         const close = open()
         await write("O altar ruiu.")

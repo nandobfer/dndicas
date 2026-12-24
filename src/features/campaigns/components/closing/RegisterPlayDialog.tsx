@@ -54,7 +54,7 @@ export function RegisterPlayDialog({ campaignId, from, onClose }: { campaignId: 
     const send = () => {
         if (problem || !period) return
         actions.mutate(
-            { type: "register", input: { sessionId: planned ? form.session : null, title: form.title.trim(), startedAt: period.startedAt, endedAt: period.endedAt, recordings: form.recordings, summary: form.summary.trim(), finished: planned ? form.finished : null, elapsed: form.elapsed } },
+            { type: "register", input: { sessionId: planned ? form.session : null, title: form.title.trim(), startedAt: period.startedAt, endedAt: period.endedAt, recordings: form.recordings, summary: form.summary.trim(), finished: planned ? form.finished : null, elapsed: form.elapsed ?? undefined } },
             { onSuccess: (dto) => setDone(dto as ClosingDto) },
         )
     }
