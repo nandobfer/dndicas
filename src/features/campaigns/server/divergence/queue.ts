@@ -59,7 +59,7 @@ export async function setAuto(master: Master, revision: number, auto: boolean) {
  * Os fatos confirmados mudaram: espera eles pararem de mudar e lê uma vez só. Uma leitura em andamento recomeça, e o que ela já pagou é
  * aproveitado. Nunca impede a revisão que a chamou: se falhar aqui, a tela mostra que há fatos sem leitura.
  */
-export async function factsChanged(campaignId: string, ownerId: string) {
+export async function divergenceFactsChanged(campaignId: string, ownerId: string) {
     try {
         await ensureRun(campaignId, ownerId)
         const next = Date.now() + L.quietMs
@@ -74,7 +74,7 @@ export async function factsChanged(campaignId: string, ownerId: string) {
 }
 
 /** O mestre excluiu uma entrada do diário ou mudou se ela já aconteceu: só interessa se uma revisão, ou o histórico importado (DND-145), a usa para contar um fato. */
-export async function entryFactChanged(campaignId: string, ownerId: string, entryId: string) {
+export async function divergenceEntryChanged(campaignId: string, ownerId: string, entryId: string) {
     const used = await Promise.all([items().findOne({ campaignId, "applied.entryId": entryId }, { projection: { _id: 1 } }), historyItems().findOne({ campaignId, kind: "event", "applied.entry.id": entryId }, { projection: { _id: 1 } })]).catch(() => [])
-    if (used.some(Boolean)) await factsChanged(campaignId, ownerId)
+    if (used.some(Boolean)) await divergenceFactsChanged(campaignId, ownerId)
 }

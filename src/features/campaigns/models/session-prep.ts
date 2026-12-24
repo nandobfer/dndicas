@@ -15,7 +15,7 @@ import type { ChapterContext, ChapterScope } from "./chapters"
 export type PrepConfig = PlanPacing & { freedom: StructureFreedom; scopes: ChapterScope[]; guidance: string; manual?: boolean }
 
 /** O que a campanha era quando a rodada começou. A retomada repete os mesmos pedidos, e o que já foi pago é reaproveitado. */
-export type PrepContext = Pick<ChapterContext, "now" | "draft" | "story" | "party" | "records" | "sources"> & {
+export type PrepContext = Pick<ChapterContext, "now" | "draft" | "story" | "arcs" | "party" | "records" | "sources"> & {
     session: { title: string; summary: string; chapter: string; chapterSummary: string; levels: string }
     /** Situações, descobertas e marcos que esta sessão prevê, com código próprio. */
     covers: { id: string; label: string; title: string; text: string }[]

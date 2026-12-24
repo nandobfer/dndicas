@@ -20,6 +20,8 @@ const base = (over: Partial<ClosingDto> = {}): ClosingDto => ({
     canEdit: true,
     play: { id: "p1", sessionId: "s1", title: "Descida", chapter: "A cripta", status: "closed", startedAt: at, endedAt: at + 1000 },
     closing: { summary: "", notes: [], without: [], shared: [], finished: null, updatedAt: 0, revision: 3 },
+    elapsed: null,
+    elapsedVersion: null,
     notes: [
         { id: "f1", kind: "fact", text: "O altar quebrou.", at },
         { id: "n1", kind: "note", text: "O duque mente.", at },
@@ -65,6 +67,53 @@ describe("fontes da sessão", () => {
         const link = await screen.findByRole("link", { name: /Revisar a sessão/ })
         expect(link.getAttribute("href")).toBe("/campanhas/c1/sessoes/p1/analise")
         expect(http.request).toHaveBeenCalledWith(expect.objectContaining({ url: "/campaigns/c1/plays/p1/closing", data: { summary: "O altar ruiu.", notes: ["n1"], without: ["f1"], shared: [], finished: false }, headers: expect.objectContaining({ "If-Match": "3" }) }))
+    })
+
+    it("o tempo da história só vai quando muda, e vazio o apaga", async () => {
+        dto = base({ elapsed: 48, elapsedVersion: "t1:6" })
+        open()
+        const time = await screen.findByLabelText<HTMLInputElement>("Quanto tempo passou na história?")
+        expect(time.value).toBe("2")
+        fireEvent.change(time, { target: { value: "" } })
+        fireEvent.click(screen.getByRole("button", { name: "Salvar fontes" }))
+        await screen.findByRole("link", { name: /Revisar a sessão/ })
+        expect(http.request.mock.calls[0]![0].data).toMatchObject({ elapsed: null, elapsedVersion: "t1:6" })
+    })
+    it("o tempo corrigido no calendário não é sobrescrito: o mestre decide qual vale", async () => {
+        dto = base({ elapsed: 96, elapsedVersion: "t1:1" })
+        open()
+        const time = await screen.findByLabelText<HTMLInputElement>("Quanto tempo passou na história?")
+        fireEvent.change(time, { target: { value: "2" } })
+        // Outra janela excluiu o trecho e registrou outro; a revisão do encerramento continua a mesma.
+        dto = { ...dto, elapsed: 72, elapsedVersion: "t2:1" }
+        http.request.mockRejectedValueOnce(failure("Mudou."))
+        fireEvent.click(screen.getByRole("button", { name: "Salvar fontes" }))
+        fireEvent.click(await screen.findByRole("button", { name: "Manter o meu" }))
+        fireEvent.click(screen.getByRole("button", { name: "Salvar fontes" }))
+        await waitFor(() => expect(http.request).toHaveBeenCalledTimes(2))
+        expect(http.request.mock.calls.map(([request]) => [request.data.elapsed, request.data.elapsedVersion, request.headers["If-Match"]])).toEqual([[48, "t1:1", "3"], [48, "t2:1", "3"]])
+    })
+    it("mudar só o resumo não toca no tempo", async () => {
+        dto = base({ elapsed: 48, elapsedVersion: "t1:6" })
+        open()
+        await write("O altar ruiu.")
+        fireEvent.click(screen.getByRole("button", { name: "Salvar fontes" }))
+        await screen.findByRole("link", { name: /Revisar a sessão/ })
+        expect(http.request.mock.calls[0]![0].data.elapsed).toBeUndefined()
+    })
+
+    it("manter o meu resumo não desfaz o tempo corrigido no calendário", async () => {
+        dto = base({ elapsed: 96, elapsedVersion: "t1:1" })
+        open()
+        await write("O meu.")
+        dto = { ...dto, closing: { ...dto.closing, summary: "O da outra.", revision: 4 }, elapsed: 72, elapsedVersion: "t1:2" }
+        http.request.mockRejectedValueOnce(failure("Mudou."))
+        fireEvent.click(screen.getByRole("button", { name: "Salvar fontes" }))
+        fireEvent.click(await screen.findByRole("button", { name: "Manter o meu" }))
+        expect(screen.getByLabelText<HTMLInputElement>("Quanto tempo passou na história?").value).toBe("3")
+        fireEvent.click(screen.getByRole("button", { name: "Salvar fontes" }))
+        await waitFor(() => expect(http.request).toHaveBeenCalledTimes(2))
+        expect(http.request.mock.calls[1]![0].data.elapsed).toBeUndefined()
     })
 
     it("falha mantém o texto, e a nova tentativa usa a mesma operação", async () => {

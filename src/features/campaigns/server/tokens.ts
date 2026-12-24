@@ -33,6 +33,7 @@ import { tokenAccess } from "./token-access"
 import { authorizeChanges, executeCommand } from "./token-commands"
 import { prepared, conflict } from "./token-scenes"
 import { history, reverse } from "./token-history"
+import { visibilityMeter } from "./token-metrics"
 import { invalidatePreviews, notifyTokens, pendingPreview, preview, reserveDrag, startDrag } from "./token-realtime"
 import { notifyScenes } from "./table-realtime"
 
@@ -300,10 +301,12 @@ export async function tokenService(
         }
     }
     const execute = () => mongoose.connection.transaction(run, { readConcern: { level: "snapshot" } })
-    const result = await execute().catch((e) => {
+    const measure = visibilityMeter(cmd)
+    const attempt = execute().catch((e) => {
         if (e instanceof z.ZodError) throw invalid()
         throw e
     })
+    const result = await measure(attempt, (r) => r.type === "repeat")
     if (result.type === "read") return ok(result.board, { headers: privateHeaders })
     if (result.type === "image") {
         const file = await getFileObject(result.key)

@@ -66,6 +66,15 @@ export const COPY_RULES = {
     campaign_sound_tracks: "copy",
     campaign_sound_states: "reset",
 
+    // Arcos, tempo e relógios (DND-141): a intenção de cada arco vai no plano. Calendário, datas e relógios começam do zero no destino.
+    campaign_calendars: "reset",
+    campaign_story_dates: "reset",
+    campaign_clocks: "reset",
+    campaign_time_spans: "never",
+    campaign_story_moves: "never",
+    campaign_arc_runs: "never",
+    campaign_arc_readings: "never",
+
     // Andamento da IA na preparação: o resultado já está no plano, no Diário e no roteiro
     campaign_structures: "reset",
     campaign_structure_stages: "reset",

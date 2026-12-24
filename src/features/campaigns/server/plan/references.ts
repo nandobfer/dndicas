@@ -6,7 +6,7 @@ import { Assets } from "../../models/media"
 import { Scenes } from "../../models/scenes"
 import type { CampaignPlanDto, PlanContent, PlanFactDto } from "../../plan/types"
 import { storyTexts } from "../../plan/story"
-import { entriesOf } from "../../plan/view"
+import { arcEntries, entriesOf } from "../../plan/view"
 import { mentionDtos } from "../journal/dto"
 import { journalLinkTargets } from "../journal/markdown"
 import type { JournalViewer } from "../journal/visibility"
@@ -15,8 +15,9 @@ import type { JournalViewer } from "../journal/visibility"
 
 const invalid = (message: string) => new DomainError(400, message, "INVALID_REFERENCE")
 const cited = (content: Pick<PlanContent, "story">) => storyTexts(content.story).flatMap((text) => journalLinkTargets(text).flatMap((target) => ("entryId" in target ? [target.entryId] : [])))
-const idsOf = (content: Pick<PlanContent, "nodes" | "story">) => ({
-    entries: new Set([...content.nodes.flatMap(entriesOf), ...cited(content)]),
+type Citing = Pick<PlanContent, "nodes" | "story"> & Partial<Pick<PlanContent, "arcs">>
+const idsOf = (content: Citing) => ({
+    entries: new Set([...content.nodes.flatMap(entriesOf), ...(content.arcs ?? []).flatMap(arcEntries), ...cited(content)]),
     lived: new Set(content.nodes.flatMap((node) => node.entryId ?? [])),
     scenes: new Set(content.nodes.flatMap((node) => node.sceneId ?? [])),
     images: new Set(content.nodes.flatMap((node) => node.imageId ?? [])),
@@ -45,7 +46,7 @@ export async function aliveResources(campaignId: string, { scenes, images }: Rec
     return new Set([...tables, ...pictures].map((row) => String(row._id)))
 }
 
-export async function readReferences(viewer: JournalViewer, content: Pick<PlanContent, "nodes" | "story">, facts: readonly PlanFactDto[] = []): Promise<Pick<CampaignPlanDto, "entries" | "scenes" | "images">> {
+export async function readReferences(viewer: JournalViewer, content: Citing, facts: readonly PlanFactDto[] = []): Promise<Pick<CampaignPlanDto, "entries" | "scenes" | "images">> {
     const { campaignId } = viewer
     const ids = idsOf(content)
     const entries = [...new Set([...ids.entries, ...facts.flatMap((fact) => fact.refs)])].filter((id) => /^[a-f0-9]{24}$/.test(id))

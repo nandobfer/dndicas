@@ -93,6 +93,11 @@ export async function register() {
             .then(({ recoverDivergences }) => recoverDivergences())
             .catch((error: unknown) => logger.error({ reason: (error as Error)?.name }, "[boot] Falha ao retomar a análise de divergências"))
 
+        // DND-141: leituras do tempo e dos relógios que o reinício interrompeu.
+        void import("@/features/campaigns/server/arcs/recovery")
+            .then(({ recoverArcs }) => recoverArcs())
+            .catch((error: unknown) => logger.error({ reason: (error as Error)?.name }, "[boot] Falha ao retomar a leitura do tempo e dos relógios"))
+
         // DND-134: rodadas de ajustes da preparação que o reinício interrompeu.
         void import("@/features/campaigns/server/reconcile/recovery")
             .then(({ recoverReconcile }) => recoverReconcile())

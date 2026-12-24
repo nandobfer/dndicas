@@ -93,6 +93,21 @@ it("depois de 15 s oculta no aparelho de toque, renova o acesso com uma única c
     expect(net.post).toHaveBeenCalledTimes(2)
     stop()
 })
+it("a ressincronização para de enviar na hora e refaz a admissão uma vez, sem valer depois de sair da mesa", async () => {
+    const { room, stop } = await connected()
+    room.resync()
+    expect(room.ready).toBe(false)
+    expect(room.resumed).toBe(room.presentation)
+    await vi.waitFor(() => expect(net.sockets).toHaveLength(2))
+    await vi.advanceTimersByTimeAsync(20000)
+    expect(net.sockets).toHaveLength(2)
+    expect(net.sockets[0].destroy).toHaveBeenCalledOnce()
+    expect(room.ready).toBe(true)
+    stop()
+    room.resync()
+    await vi.advanceTimersByTimeAsync(20000)
+    expect(net.sockets).toHaveLength(2)
+})
 it.each([true, false])("volta curta sem resposta da sala refaz a admissão uma vez (toque: %s)", async (coarse) => {
     const { room, stop } = await connected(coarse)
     net.answer = false

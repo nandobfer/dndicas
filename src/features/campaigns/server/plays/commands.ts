@@ -10,9 +10,11 @@ import type { ClosingInput } from "../../play/closing-schema"
 import { NOTE_KIND_LABELS, PLAY_LIMITS as L } from "../../play/constants"
 import { applyPlay, emptyPlay, isFresh, sameScript } from "../../play/rules"
 import type { PlayCommand } from "../../play/types"
+import { closePlayTime } from "../arcs/calendar"
+import { notifyArcs } from "../arcs/realtime"
 import { queuePlayAnalysis } from "../analysis/worker"
 import { planDocOf } from "../chapters/round"
-import { factsChanged } from "../divergence/queue"
+import { factsChanged } from "../facts-changed"
 import { ownerTransaction } from "../journal/entries"
 import { noteVisibilityFilter, type JournalViewer } from "../journal/visibility"
 import type { Master } from "../materials/access"
@@ -101,10 +103,14 @@ export async function startPlay(master: Master, sessionId: string, operation: st
 }
 
 /** Encerra e deixa a partida pendente para a análise, que espera as transcrições. `closing`: o que o mestre preencheu ao encerrar. */
-export const endPlay = (master: Master, id: string, operation: string, closing?: ClosingInput) =>
-    change(master, id, operation, { action: "encerrar" }, async (play, viewer, session) =>
-        play.status === "closed" ? false : { status: "closed", endedAt: Date.now(), analyze: randomUUID(), ...(closing ? { closing: await closingOf(viewer, play, closing, session) } : {}) },
-    )
+export async function endPlay(master: Master, id: string, operation: string, closing?: ClosingInput) {
+    await change(master, id, operation, { action: "encerrar" }, async (play, viewer, session) => {
+        if (play.status === "closed") return false
+        if (closing?.elapsed !== undefined) await closePlayTime(viewer.campaignId, id, operation, closing.elapsed, closing.elapsedVersion ?? null, session)
+        return { status: "closed", endedAt: Date.now(), analyze: randomUUID(), ...(closing ? { closing: await closingOf(viewer, play, closing, session) } : {}) }
+    })
+    if (closing?.elapsed !== undefined) await notifyArcs(master.campaignId, master.userId)
+}
 
 /** O que pode ser escolhido é conferido de novo ao gravar; o que deixou de existir sai da lista, sem impedir o resto. */
 export async function closingOf(viewer: JournalViewer, { _id: playId, closing = emptyClosing() }: Pick<PlayDoc, "_id" | "closing">, input: ClosingInput, session: ClientSession): Promise<PlayClosing> {

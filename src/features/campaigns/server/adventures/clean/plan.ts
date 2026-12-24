@@ -1,4 +1,4 @@
-import type { PlanBlock, PlanClause, PlanMilestone } from "../../../plan/schema"
+import type { PlanArc, PlanBlock, PlanClause, PlanMilestone } from "../../../plan/schema"
 import type { PlanContent, PlanNode } from "../../../plan/types"
 import { kept, keptIn, type CleanContext } from "./common"
 import { cleanTexts } from "./text"
@@ -15,6 +15,14 @@ function brief(blocks: readonly PlanBlock[], ctx: CleanContext): PlanBlock[] {
     const own = new Set(blocks.map((block) => block.id))
     return blocks.map((block) => ({ ...block, entryId: kept(block.entryId, ctx), ways: block.ways.map((way) => ({ ...way, entryId: kept(way.entryId, ctx) })), requires: block.requires.filter((id) => own.has(id)) }))
 }
+
+/** Dono e envolvidos só quando vão junto; o marco guarda o item do plano, mas não a entrada em que o primeiro grupo o alcançou. */
+const arc = (value: PlanArc, ctx: CleanContext): PlanArc => ({
+    ...value,
+    ...(value.ownerEntryId ? { ownerEntryId: kept(value.ownerEntryId, ctx) } : {}),
+    ...(value.involved ? { involved: keptIn(value.involved, ctx) } : {}),
+    ...(value.steps ? { steps: value.steps.map((step) => ({ ...step, nodeId: kept(step.nodeId, ctx), entryId: null })) } : {}),
+})
 
 /**
  * `shells`: capítulos e sessões que só vão para que um item escolhido dentro deles tenha onde ficar. Levam o nome e o resumo, sem o que foi
@@ -52,7 +60,7 @@ export function cleanPlan(content: PlanContent, ctx: CleanContext, shells: Reado
         {
             nodes,
             paths: content.paths.filter((path) => ctx.has(path.from) && ctx.has(path.to)),
-            arcs: content.arcs.filter((arc) => used.has(arc.id) || going.length === content.nodes.length),
+            arcs: content.arcs.filter((row) => used.has(row.id) || going.length === content.nodes.length).map((row) => arc(row, ctx)),
             currentNodeId: null,
             story: content.story,
         },

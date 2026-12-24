@@ -1,6 +1,6 @@
 import { APP_VERSION } from "@/lib/config/version"
-import { deployment } from "@/lib/integrations/deployment"
 import { logger } from "@/lib/logger"
+import { environmentLabel } from "@/lib/observability/environment"
 import type { AnalysisFailure } from "../../../cast/distribution/constants"
 import type { Outcome } from "../../../cast/distribution/types"
 import { distributions, type AnalysisResult } from "../../../models/cast-distribution"
@@ -14,20 +14,13 @@ interface Lot {
     scenes: number
     changes: number
 }
-const environment = () => {
-    try {
-        return deployment("livekit").label
-    } catch {
-        return "Desconhecido"
-    }
-}
 const PENDING = new Set(["review", "waiting-sheet", "waiting-map"])
 
 /** Uma falha ao medir nunca muda o resultado de quem mede. */
 async function emit(operation: "elenco/distribuir" | "elenco/posicionar", message: string, fields: () => object | null | Promise<object | null>) {
     try {
         const row = await fields()
-        if (row) logger.info({ module: "campaign-distribution", operation, environment: environment(), version: APP_VERSION, ...row }, message)
+        if (row) logger.info({ module: "campaign-distribution", operation, environment: environmentLabel(), version: APP_VERSION, ...row }, message)
     } catch {
         // Sem registro deste lote.
     }

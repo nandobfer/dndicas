@@ -3,7 +3,7 @@
 Central do mestre nas campanhas com mestre humano: visão geral, mundo da campanha e as áreas de Personagens, NPCs, Mapas,
 Cenas e Biblioteca num lugar só, com a [linha do tempo](campaign-timeline.md) do plano (DND-126), os
 [materiais](campaign-materials.md) do mestre (DND-127) e a [estruturação](campaign-structure.md) da campanha a partir deles (DND-128). A
-[preparação de capítulos](campaign-chapters.md) (DND-129) fica dentro da linha do tempo, e o [roteiro das sessões](campaign-sessions.md) (DND-130) tem área própria, assim como o [atlas](campaign-atlas.md) (DND-140), que a IA [monta](campaign-atlas-assembly.md) a cada aprovação (DND-155), e a [rede de relacionamentos](campaign-network.md) (DND-139). A campanha que já estava em andamento começa pelo [histórico](campaign-history.md) (DND-145). Uma área só entra em `PREPARATION_AREAS` quando funcionar.
+[preparação de capítulos](campaign-chapters.md) (DND-129) fica dentro da linha do tempo, e o [roteiro das sessões](campaign-sessions.md) (DND-130) tem área própria, assim como o [atlas](campaign-atlas.md) (DND-140), que a IA [monta](campaign-atlas-assembly.md) a cada aprovação (DND-155), a [rede de relacionamentos](campaign-network.md) (DND-139) e [Arcos e tempo](campaign-arcs.md) (DND-141). A campanha que já estava em andamento começa pelo [histórico](campaign-history.md) (DND-145). Uma área só entra em `PREPARATION_AREAS` quando funcionar.
 
 ## Uma identidade, três camadas
 

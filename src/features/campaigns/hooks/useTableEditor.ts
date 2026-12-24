@@ -7,12 +7,13 @@ import { add, type Point } from "../maps/geometry"
 import { translateShape } from "../drawings/geometry"
 import { shapes, type Drawing } from "../drawings/schema"
 import { canEdit } from "../drawings/permissions"
-import { layers, references, type View, type Command } from "../tokens/schema"
-import { GROUP_LIMIT, canGroup, followers, joined, membersOf } from "../tokens/groups"
-import { titles } from "../components/tokens/TokenLayers"
+import { references, type View, type Command } from "../tokens/schema"
+import { followers } from "../tokens/groups"
+import { visibilityLabel } from "../tokens/visibility"
 import { useCombatMenu } from "../components/combat/CombatProvider"
 import { candidates, drawingRef, matches, tokenRef } from "../table/editor/selection"
 import { commands, shortcut, type Action } from "../table/editor/commands"
+import { tokenMenu, tokenMenuTitle } from "../table/editor/token-menu"
 import { groupCenter } from "../table/editor/geometry"
 import { copySelection } from "../table/editor/clipboard"
 import type { Ref, Group } from "../table/editor/schema"
@@ -34,11 +35,17 @@ export function useTableEditor(
     drawings: ReturnType<typeof useCampaignDrawings>,
     busy: boolean,
     actions: {
+        /** Preparação privada: só tokens, gravados no rascunho. Sem combate, portas, apontar nem área de transferência. */
+        draft?: boolean
+        /** A janela está minimizada ou escondida: o menu não fica solto na tela. */
+        concealed?: boolean
         stamp?: string
         undo?: () => void
         redo?: () => void
         library: () => void
         inspect: () => void
+        /** Troca de alvo: com alterações não aplicadas em Propriedades, só segue depois de confirmar o descarte. */
+        leave: (run: () => void) => void
         text: (d: Drawing) => void
         token: (cmd: Command) => void
         ping: (p: Point) => void
@@ -54,7 +61,9 @@ export function useTableEditor(
         }
     },
 ) {
-    const [menu, setMenu] = useState<{ point: Point; at: Point; hits: Ref[]; door?: string }>(),
+    // `turn` muda a cada reabertura: o menu do novo alvo começa do topo, com os submenus fechados.
+    const [menu, setMenu] = useState<{ point: Point; at: Point; hits: Ref[]; door?: string; turn?: number }>(),
+        [affected, highlight] = useState<string[]>(),
         [confirm, ask] = useState<Group>(),
         [preview, show] = useState<Drawing[]>([])
     const [held, hold] = useState<Group>()
@@ -74,7 +83,16 @@ export function useTableEditor(
         show([])
         hold(undefined)
         cursor.current = placeAt.current = undefined
-    }, [c.id, c.me.id, c.accessVersion, version, select])
+        // Na preparação a versão muda a cada gravação, e a seleção continua a mesma.
+    }, [c.id, c.me.id, c.accessVersion, actions.draft ? 0 : version, select]) // eslint-disable-line react-hooks/exhaustive-deps
+    const { concealed } = actions,
+        opened = !!menu
+    useEffect(() => {
+        if (concealed) setMenu(undefined)
+    }, [concealed])
+    useEffect(() => {
+        if (!opened) highlight(undefined)
+    }, [opened])
     const tokens = items.filter((t) => selection.some((r) => r.type === "token" && r.id === t.id)),
         ds = drawings.items.filter((d) => selection.some((r) => r.type === "drawing" && r.id === d.id))
     const refs = [...tokens.map(tokenRef), ...ds.map(drawingRef)]
@@ -138,12 +156,13 @@ export function useTableEditor(
         })
     /** Tokens saem na hora, num só comando que o desfazer recupera. Desenhos na seleção ainda pedem confirmação. */
     function remove() {
+        if (actions.draft) return actions.token({ action: "delete", targets: references(tokens) })
         const cmd: Group = { action: "delete", targets: refs }
         if (ds.length) ask(cmd)
         else if (!blocked) mutation.mutate(cmd)
     }
     const common = commands(
-        editable ? () => copy(() => copySelection(refs, groupCenter(tokens, ds, grid), grid.size)) : undefined,
+        editable && !actions.draft ? () => copy(() => copySelection(refs, groupCenter(tokens, ds, grid), grid.size)) : undefined,
         paste && control
             ? () => {
                   const b = control.element().getBoundingClientRect()
@@ -151,11 +170,23 @@ export function useTableEditor(
                   mutation.mutate(paste(menu?.at ?? control.toWorldClient(client.x, client.y)))
               }
             : undefined,
-        editable ? () => mutation.mutate({ action: "duplicate", targets: refs }) : undefined,
+        editable
+            ? () =>
+                  actions.draft
+                      ? actions.token({ action: "duplicate", targets: references(tokens) })
+                      : mutation.mutate({ action: "duplicate", targets: refs })
+            : undefined,
         editable ? remove : undefined,
         actions.undo,
         actions.redo,
     )
+    /** Troca o alvo sem fechar: o menu recomeça do topo para a nova seleção. */
+    function reopen(next: Ref[]) {
+        select(next)
+        highlight(undefined)
+        // O menu desta renderização: a confirmação do descarte pode já ter fechado o atual.
+        setMenu(menu && { ...menu, turn: (menu.turn ?? 0) + 1 })
+    }
     const options: Action[] = []
     const combatMenu = useCombatMenu()
     const doorOptions = menu?.door ? actions.doors?.options(menu.door) : undefined,
@@ -165,97 +196,82 @@ export function useTableEditor(
     }, [doorGone])
     if (menu?.door) options.push(...(doorOptions ?? []))
     else if (menu) {
-        const { at, hits } = menu,
+        const { at } = menu,
             t = tokens[0],
-            d = ds[0]
-        if (hits.length > 1)
-            options.push({
-                label: "Selecionar sob o ponteiro",
-                children: hits.map((r) => {
-                    const item = drawings.items.find((x) => x.id === r.id)
-                    const label =
-                        r.type === "token"
-                            ? `Token · ${items.find((x) => x.id === r.id)?.name}`
-                            : item
-                              ? `${shapes[item.shape.kind]} ${item.shape.text.slice(0, 24)} · ${item.authorName ?? c.members.find((m) => m.id === item.author)?.name ?? "Participante"}`
-                              : "Desenho"
-                    return { label, run: () => select([r]) }
-                }),
-            })
-        if (!hits.length) {
-            options.push({ label: "Apontar aqui", key: "P", run: () => actions.ping(at) })
-            for (const mode of ["measure", "draw"] as const)
-                options.push({
-                    label: mode === "draw" ? "Desenhar a partir daqui" : "Medir a partir daqui",
-                    key: mode === "draw" ? "D" : "R",
-                    run: () => {
-                        tools.seed.current = at
-                        tools.setMode(mode)
-                    },
-                })
-            if (owner)
-                options.push(
-                    {
-                        label: "Adicionar token",
+            d = ds[0],
+            // Quem saiu da cena com o menu aberto sai também da lista.
+            hits = menu.hits.filter((r) => (r.type === "token" ? items : drawings.items).some((x) => x.id === r.id))
+        const under: Action | undefined =
+            hits.length > 1
+                ? {
+                      label: "Selecionar sob o ponteiro",
+                      children: hits.map((r) => {
+                          const item = drawings.items.find((x) => x.id === r.id),
+                              token = items.find((x) => x.id === r.id)
+                          const label =
+                              r.type === "token"
+                                  ? `Token · ${token?.name}`
+                                  : item
+                                    ? `${shapes[item.shape.kind]} ${item.shape.text.slice(0, 24)} · ${item.authorName ?? c.members.find((m) => m.id === item.author)?.name ?? "Participante"}`
+                                    : "Desenho"
+                          return {
+                              label,
+                              hint: owner && r.type === "token" && token ? visibilityLabel(token) : undefined,
+                              affects: r.type === "token" ? [r.id] : undefined,
+                              keep: true,
+                              run: () => reopen([r]),
+                          }
+                      }),
+                  }
+                : undefined
+        if (!menu.hits.length) {
+            if (!actions.draft) {
+                options.push({ label: "Apontar aqui", key: "P", run: () => actions.ping(at) })
+                for (const mode of ["measure", "draw"] as const)
+                    options.push({
+                        label: mode === "draw" ? "Desenhar a partir daqui" : "Medir a partir daqui",
+                        key: mode === "draw" ? "D" : "R",
                         run: () => {
-                            placeAt.current = at
-                            actions.library()
+                            tools.seed.current = at
+                            tools.setMode(mode)
                         },
+                    })
+            }
+            if (owner)
+                options.push({
+                    label: "Adicionar token",
+                    run: () => {
+                        placeAt.current = at
+                        actions.library()
                     },
-                    { label: "Chamar atenção", key: "C", run: () => actions.focus(at) },
-                )
-        } else if (refs.length === 1 && t) {
-            if (!t.missing) options.push(...combatMenu(t.id))
-            if (owner) options.push({ label: "Propriedades", run: actions.inspect })
-            if (t.canFrame) options.push({ label: "Enquadrar", run: actions.inspect })
-            if (owner) {
-                const targets = references([t]),
-                    patch = (patch: Extract<Command, { action: "edit" }>["patch"]) => actions.token({ action: "edit", targets, patch })
-                options.push({
-                    label: "Ordenar",
-                    children: (["front", "up", "down", "back"] as const).map((direction, i) => ({
-                        label: ["Para a frente", "Avançar", "Recuar", "Para trás"][i],
-                        run: () => actions.token({ action: "order", target: targets[0], direction }),
-                    })),
                 })
-                if (t.kind !== "pseudo")
-                    options.push(
-                        {
-                            label: "Alterar camada",
-                            children: layers.map((layer) => ({ label: titles[layer], run: () => patch({ layer }) })),
-                        },
-                        { label: t.hidden ? "Mostrar" : "Ocultar", run: () => patch({ hidden: !t.hidden }) },
-                    )
-                options.push({ label: t.locked ? "Desbloquear" : "Bloquear", run: () => patch({ locked: !t.locked }) })
+            if (owner && !actions.draft) options.push({ label: "Chamar atenção", key: "C", run: () => actions.focus(at) })
+        } else if (t) {
+            options.push(
+                ...tokenMenu({
+                    items,
+                    tokens,
+                    drawings: ds.length,
+                    owner,
+                    under,
+                    sheet: refs.length === 1 && !t.missing && !actions.draft ? combatMenu(t.id) : [],
+                    floors: actions.floors,
+                    send: actions.token,
+                    inspect: actions.inspect,
+                    select: (list) => reopen(list.map(tokenRef)),
+                    transfer: actions.transfer,
+                }),
+            )
+        } else {
+            if (under) options.push(under)
+            if (refs.length === 1 && d) {
+                options.push({
+                    label: editable ? (d.shape.options ? "Editar medição e estilo" : "Editar estilo") : "Ver desenho",
+                    key: "E",
+                    run: () => tools.setMode("edit"),
+                })
+                if (editable && d.shape.text) options.push({ label: "Editar texto", run: () => actions.text(d) })
             }
-        } else if (refs.length === 1 && d) {
-            options.push({
-                label: editable ? (d.shape.options ? "Editar medição e estilo" : "Editar estilo") : "Ver desenho",
-                key: "E",
-                run: () => tools.setMode("edit"),
-            })
-            if (editable && d.shape.text) options.push({ label: "Editar texto", run: () => actions.text(d) })
-        }
-        if (owner && hits.length && t) {
-            const targets = references(tokens)
-            if (canGroup(tokens)) {
-                const reason = ds.length
-                    ? "Tire os desenhos da seleção para agrupar."
-                    : joined(items, tokens).length > GROUP_LIMIT
-                      ? `Um grupo pode ter até ${GROUP_LIMIT} tokens.`
-                      : undefined
-                options.push({
-                    label: "Agrupar",
-                    ...(reason ? { reason } : { run: () => actions.token({ action: "group", targets }) }),
-                })
-            }
-            if (tokens.some((x) => membersOf(items, x).length))
-                options.push({ label: "Desagrupar", run: () => actions.token({ action: "ungroup", targets }) })
-            if (actions.floors?.length && !ds.length)
-                options.push({
-                    label: "Levar para o andar",
-                    children: actions.floors.map((f) => ({ label: f.name, run: () => actions.transfer?.(targets, f.id) })),
-                })
         }
         if (refs.length && !editable) options.push({ label: "Sem permissão para editar a seleção" })
     }
@@ -293,17 +309,30 @@ export function useTableEditor(
         if (door) setMenu({ at, hits: [], door: door.id, point })
         else {
             const hits = candidates(items, drawings.items, grid, at, zoom, touch ? TOUCH_REACH : undefined)
-            if (!hits.some((hit) => refs.some((r) => matches(r, hit)))) select(hits.slice(0, 1))
-            setMenu({ at, hits, point })
+            const show = () => setMenu({ at, hits, point })
+            if (hits.some((hit) => refs.some((r) => matches(r, hit)))) show()
+            else
+                actions.leave(() => {
+                    select(hits.slice(0, 1))
+                    show()
+                })
         }
         return true
     }
-    /** Botão Ações: o mesmo menu para a seleção atual ou, sem ela, para o centro do mapa visível. */
-    function openActions(point: Point) {
-        if (!control || blocked) return
-        const b = control.element().getBoundingClientRect()
+    /** Botão Ações e tecla de menu: o mesmo menu para a seleção atual ou, sem ela, para o centro do mapa visível. */
+    function openActions(point?: Point) {
+        if (!control || blocked) return false
+        const b = control.element().getBoundingClientRect(),
+            middle = { x: b.left + b.width / 2, y: b.top + b.height / 2 }
+        let anchor = point ?? middle
+        if (!point && refs.length) {
+            const p = control.toScreen(groupCenter(tokens, ds, grid))
+            // Seleção fora da tela: o menu abre na borda mais próxima do mapa.
+            anchor = { x: b.left + Math.min(Math.max(p.x, 0), b.width), y: b.top + Math.min(Math.max(p.y, 0), b.height) }
+        }
         control.cancel()
-        setMenu({ at: control.toWorldClient(b.left + b.width / 2, b.top + b.height / 2), hits: refs.slice(0, 1), point })
+        setMenu({ at: control.toWorldClient(middle.x, middle.y), hits: refs.slice(0, 1), point: anchor })
+        return true
     }
     return {
         editor,
@@ -311,6 +340,11 @@ export function useTableEditor(
         openMenu,
         openActions,
         menu,
+        /** Estado da seleção no topo do menu. Só o mestre recebe. */
+        title: owner && menu?.hits.length ? tokenMenuTitle(tokens, ds.length) : undefined,
+        /** Tokens da ação em foco no menu. */
+        affected: menu ? affected : undefined,
+        highlight,
         options,
         common,
         close: () => setMenu(undefined),

@@ -12,6 +12,9 @@ sincronização; cada lado segue sozinho.
   partida, combate, encontro, entrega, dados, chamada, gravação, personagem de jogador e reconstrução do histórico.
   **Entrada de jogo nova chama `requirePlayable`, não `requireActiveCampaign`,** e entra em `playable.test.ts`.
 
+**Arcos e tempo (DND-141).** A intenção do arco vai com o plano: dono e envolvidos só quando vão junto, e o marco perde a entrada em que foi
+alcançado. Calendário, datas, relógios, tempo passado e decisões não são copiados.
+
 ## Coleção nova nas campanhas
 
 `adventures/registry.ts` diz o que a cópia faz com cada coleção `campaign_*`: `copy` (vai, limpa), `reset` (começa do zero) ou `never` (é do

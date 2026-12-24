@@ -107,6 +107,23 @@ export function drawGroupMember(ctx: CanvasRenderingContext2D, t: View, f: Frame
     ctx.strokeRect(min.x - gap, min.y - gap, max.x - min.x + 2 * gap, max.y - min.y + 2 * gap)
     ctx.restore()
 }
+/** Tokens que a ação em foco no menu vai mudar: contorno cheio com borda escura, legível sobre qualquer mapa. */
+export function drawAffected(ctx: CanvasRenderingContext2D, t: View, f: Frame) {
+    const { min, max } = tokenBounds(t, f.grid.size),
+        u = 1 / f.camera.zoom,
+        gap = 6 * u
+    ctx.save()
+    ctx.setLineDash([])
+    for (const [color, width] of [
+        ["#0f172a", 6],
+        ["#fbbf24", 3],
+    ] as const) {
+        ctx.strokeStyle = color
+        ctx.lineWidth = width * u
+        ctx.strokeRect(min.x - gap, min.y - gap, max.x - min.x + 2 * gap, max.y - min.y + 2 * gap)
+    }
+    ctx.restore()
+}
 /** Valor do gesto das alças junto do cursor, no estilo do rótulo dos cursores. */
 export function drawGestureHint(ctx: CanvasRenderingContext2D, hint: { point: { x: number; y: number }; text: string }, f: Frame) {
     ctx.save()
