@@ -2,6 +2,7 @@ import type { ClientSession } from "mongoose"
 import { DomainError } from "@/lib/api/route"
 import { loadCampaignStructurer, structurerAvailability } from "@/features/ai/server/campaign-structurer"
 import { RECONCILE_LIMITS as L } from "../../reconcile/constants"
+import { inScope } from "../../reconcile/scope"
 import type { anotherSchema } from "../../reconcile/schema"
 import { reconcileRuns, type ReconcileRunDoc } from "../../models/reconcile"
 import { ownerTransaction } from "../journal/entries"
@@ -24,10 +25,11 @@ const fresh = (campaignId: string, ownerId: string, now: number): ReconcileRunDo
 /** Falta uma proposta: não há nenhuma, ou o texto ou o que aconteceu mudou desde a que há. O que o mestre reescreveu não é trocado. */
 export const lacks = (view: View) => !view.target.hold && view.pending.length > 0 && (!view.item || (!view.item.edit && view.item.input !== inputOf(view)))
 
+const within = (scope: ReadonlySet<string>, { target }: Pick<View, "target">) => inScope(scope, { placeId: target.placeId, sceneId: target.scene?.id ?? null })
 /** O que a rodada lê, na ordem do plano. O que passar do limite fica para a próxima. */
 export function wanted(views: ReadonlyMap<string, View>, places: readonly string[]): { now: View[]; left: number } {
     const chosen = new Set(places)
-    const rows = [...views.values()].filter((view) => chosen.has(view.target.placeId) && lacks(view))
+    const rows = [...views.values()].filter((view) => within(chosen, view) && lacks(view))
     return { now: rows.slice(0, L.items), left: Math.max(0, rows.length - L.items) }
 }
 
@@ -53,7 +55,7 @@ async function start(master: Master, revision: number, operation: string, reques
 export async function propose(master: Master, revision: number, operation: string, places: string[]) {
     const { views } = await loadReconcileSource(master.campaignId)
     if (!wanted(views, places).now.length) {
-        if ([...views.values()].some((view) => places.includes(view.target.placeId) && !view.target.hold && view.pending.length)) return
+        if ([...views.values()].some((view) => within(new Set(places), view) && !view.target.hold && view.pending.length)) return
         throw new DomainError(400, "Não há nada para ajustar neste escopo.", "NOTHING_TO_DO")
     }
     if (!(await start(master, revision, operation, { places, target: null }))) return

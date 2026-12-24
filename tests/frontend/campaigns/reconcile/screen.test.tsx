@@ -30,9 +30,9 @@ const campaign = { id: "c1", me, members: [me], name: "Brumas", ownerName: "Ana"
 const content = plan(add("Porto", "chapter"), add("Emboscada", "session", "Porto", { status: "prepared" }), add("Beco", "scene", "Emboscada", { status: "prepared" }), add("Ruínas", "chapter", null, { status: "prepared" }), add("Torre", "session", "Ruínas"))
 
 const stamp = (n: number) => String(n).padStart(16, "0")
-const proposal = (extra: Partial<ReconcileItemDto> = {}): ReconcileItemDto => ({ state: "open", action: "adapt", base: { title: "Beco", summary: "Vela ataca." }, fields: { summary: "Vela guia o grupo." }, edited: false, reason: "Vela mudou de lado.", evidence: ["m1"], clashes: [], outdated: false, turn: 0, effects: [], ...extra })
+const proposal = (extra: Partial<ReconcileItemDto> = {}): ReconcileItemDto => ({ state: "open", action: "adapt", base: { title: "Beco", summary: "Vela ataca." }, fields: { summary: "Vela guia o grupo." }, edited: false, reason: "Vela mudou de lado.", evidence: ["m1"], clashes: [], outdated: false, reopened: false, turn: 0, effects: [], ...extra })
 const target = (id: string, placeId: string, extra: Partial<ReconcileTargetDto> = {}): ReconcileTargetDto => ({
-    id: P(id), stamp: stamp(1), kind: "node", label: "Cena", title: id, nodeId: P(id), placeId: P(placeId), scene: null, hold: null, mine: false,
+    id: P(id), stamp: stamp(1), kind: "node", label: "Cena", title: id, nodeId: P(id), placeId: P(placeId), scene: null, sceneId: null, hold: null, mine: false,
     causes: [{ key: "k1", mark: "m1", how: "Vela era a inimiga daqui." }], links: [], resources: ["map"], labels: { title: "Título", summary: "Resumo" }, now: { title: id, summary: "Vela ataca." }, item: proposal(), ...extra,
 })
 const application = (extra: Partial<ReconcileApplicationDto> = {}): ReconcileApplicationDto => ({
@@ -116,6 +116,49 @@ describe("Ajustes da preparação", () => {
         await waitFor(() => expect(document.activeElement).toBe(within(card("Ruínas")).getByRole("heading", { name: "Ruínas" })))
     })
 
+    it("vindo de uma cena, o escopo é só ela: a outra cena da sessão fica fora do pedido, das propostas e do lote", async () => {
+        const inside = (id: string, scene: string, extra: Partial<ReconcileTargetDto> = {}) => target(id, "Emboscada", { scene, sceneId: P(scene), item: null, ...extra })
+        dto = base({ targets: [inside("Beco", "Beco"), inside("Lobos", "Beco", { kind: "script", nodeId: P("Beco") }), inside("Cais", "Cais"), target("Ruínas", "Ruínas")] })
+        await open(P("Beco"))
+        const shown = () => cards().map((row) => within(row).getByRole("heading", { level: 5 }).textContent)
+        expect(shown()).toEqual(["Beco", "Lobos"])
+        expect(screen.getByText(/fora deste escopo: Emboscada \(1\), Ruínas \(1\)/)).toBeTruthy()
+        press("Propor ajustes com IA")
+        await waitFor(() => expect(posts()[0]).toMatchObject({ path: "propose", body: { places: [P("Beco")] } }))
+        const scenes = () => screen.getByRole("group", { name: "Cenas de Emboscada" })
+        press(/^Cais/, scenes())
+        expect(shown()).toEqual(["Beco", "Lobos", "Cais"])
+        press(/^Beco/, scenes())
+        await waitFor(() => expect(shown()).toEqual(["Cais"]))
+        press(/^Emboscada/, screen.getByRole("group", { name: "O que revisar" }))
+        expect(shown()).toEqual(["Beco", "Lobos", "Cais"])
+        expect(within(scenes()).getAllByRole("button").map((row) => row.getAttribute("aria-pressed"))).toEqual(["false", "false"])
+    })
+
+    it("o que foi aceito fora do escopo não entra na aplicação", async () => {
+        const yes = proposal({ state: "accepted" })
+        dto = base({ scope: [P("Emboscada"), P("Ruínas")], targets: [target("Beco", "Emboscada", { item: yes }), target("Ruínas", "Ruínas", { item: yes })] })
+        await open()
+        expect(screen.getByRole("button", { name: "Aplicar (2)" })).toBeTruthy()
+        press(/^Ruínas/, screen.getByRole("group", { name: "O que revisar" }))
+        press("Aplicar (1)")
+        const dialog = await screen.findByRole("alertdialog")
+        expect(within(dialog).getByRole("list").textContent).toBe("Emboscada: Beco")
+        press("Aplicar", dialog)
+        await waitFor(() => expect(posts()[0]).toMatchObject({ path: "apply", body: { items: [seen("Beco")] } }))
+        expect(posts()[0]!.body.items).toHaveLength(1)
+    })
+
+    it("quando o que sai junto muda depois do aceite, pede para conferir e aceitar de novo", async () => {
+        dto = base({ targets: [target("Beco", "Emboscada", { item: proposal({ action: "archive", fields: {}, reopened: true, effects: ["Do roteiro, sai junto: “Bilhete”."] }) })] })
+        await open()
+        expect(card("Beco").textContent).toContain("O que sai junto mudou depois de você aceitar.")
+        expect(card("Beco").textContent).toContain("“Bilhete”")
+        expect((screen.getByRole("button", { name: "Aplicar" }) as HTMLButtonElement).disabled).toBe(true)
+        press("Aceitar", card("Beco"))
+        await waitFor(() => expect(posts()[0]).toMatchObject({ path: "decide", body: { action: "accept", items: [seen("Beco")] } }))
+    })
+
     it("aceitar envia o item como foi visto; aplicar confirma o total e grava só os aceitos", async () => {
         await open()
         dto = base({ targets: [target("Beco", "Emboscada", { stamp: stamp(2), item: proposal({ state: "accepted" }) }), target("Ruínas", "Ruínas")] })
@@ -160,13 +203,15 @@ describe("Ajustes da preparação", () => {
         await open()
         press("Editar", card("Beco"))
         fireEvent.change(screen.getByRole("textbox", { name: "Resumo" }), { target: { value: "Meu texto." } })
-        dto = base({ targets: [target("Beco", "Emboscada", { stamp: stamp(3), now: { title: "Beco", summary: "Outra aba." } })] })
+        dto = base({ targets: [target("Beco", "Emboscada", { stamp: stamp(3), now: { title: "Beco das Facas", summary: "Outra aba." } })] })
         http.post.mockRejectedValueOnce(refused("REVISION_CONFLICT", "Isto mudou em outra janela."))
         press("Aceitar com o meu texto")
         await screen.findByText("Outra aba.")
         expect((screen.getByRole("textbox", { name: "Resumo" }) as HTMLTextAreaElement).value).toBe("Meu texto.")
         press("Aceitar com o meu texto")
         expect((await screen.findByRole("alert")).textContent).toContain("mudou enquanto você escrevia")
+        // O nome trocado na outra aba já aparece, e não é desfeito ao salvar.
+        expect((screen.getByRole("textbox", { name: "Título" }) as HTMLInputElement).value).toBe("Beco das Facas")
         expect(posts()).toHaveLength(1)
         press("Aceitar com o meu texto")
         await waitFor(() => expect(posts()[1]!.body).toEqual({ action: "accept", items: [{ id: P("Beco"), stamp: stamp(3) }], fields: { summary: "Meu texto." } }))

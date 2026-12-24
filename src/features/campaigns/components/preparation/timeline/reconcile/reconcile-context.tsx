@@ -8,6 +8,7 @@ import type { CauseInfo } from "../../../../reconcile/types"
 
 /** O texto que o mestre está escrevendo para um item. Fica fora do cartão: trocar de escopo ou perder um conflito não o apaga. */
 export interface AdjustDraft {
+    /** Só o que ele quer mudar. O resto acompanha o item, mesmo que mude em outra janela. */
     fields: Fields
     /** O item como estava quando ele começou. */
     base: Fields

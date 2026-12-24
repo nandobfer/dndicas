@@ -90,10 +90,10 @@ export async function reuse(master: Master, operation: string, { source, session
                 },
                 { session },
             )
-            return { viewer, written, kind: from.kind }
+            await auditReconcile(userId, campaignId, { action: "reaproveitar", kind: from.kind }, session)
+            return { viewer, written }
         }),
     )
     if (!done) return
-    await auditReconcile(userId, campaignId, { action: "reaproveitar", kind: done.kind })
     await wrote(done.viewer, done.written)
 }

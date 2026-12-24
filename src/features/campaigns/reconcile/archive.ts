@@ -1,38 +1,43 @@
 import type { PlanCommand, PlanPath, PlanRequirement } from "../plan/schema"
 import { planTree } from "../plan/tree"
 import type { PlanContent, PlanNode } from "../plan/types"
+import type { PrepBlock } from "../session-prep/types"
 
 /** Arquivar uma cena (DND-134): ela sai do plano com o que apontava para ela, e pode voltar ao mesmo lugar. Módulo puro. */
 
 export interface CutLinks {
     paths: PlanPath[]
-    /** `left`: a dependência como ficou sem a cena. */
+    /** `left`: a dependência como ficou depois da aplicação inteira, que pode ter arquivado mais de uma cena. */
     requires: { nodeId: string; groups: PlanRequirement[]; left: PlanRequirement[] }[]
     choices: { nodeId: string; choiceId: string; targetId: string }[]
 }
+const without = (groups: readonly PlanRequirement[], keep: (id: string) => boolean): PlanRequirement[] => groups.map((group) => ({ ...group, nodeIds: group.nodeIds.filter(keep) })).filter((group) => group.nodeIds.length)
 const same = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b)
 
-export function cutLinks(content: Pick<PlanContent, "nodes" | "paths">, ids: ReadonlySet<string>): CutLinks {
+/** `gone`: tudo o que sai na mesma aplicação, quando é mais do que `ids`. */
+export function cutLinks(content: Pick<PlanContent, "nodes" | "paths">, ids: ReadonlySet<string>, gone: ReadonlySet<string> = ids): CutLinks {
     const rest = content.nodes.filter((node) => !ids.has(node.id))
     return {
         paths: content.paths.filter((path) => ids.has(path.from) || ids.has(path.to)),
         requires: rest.flatMap((node) => {
-            const left = node.requires.map((group) => ({ ...group, nodeIds: group.nodeIds.filter((id) => !ids.has(id)) })).filter((group) => group.nodeIds.length)
-            return same(left, node.requires) ? [] : [{ nodeId: node.id, groups: node.requires, left }]
+            if (!node.requires.some((group) => group.nodeIds.some((id) => ids.has(id)))) return []
+            return [{ nodeId: node.id, groups: node.requires, left: without(node.requires, (id) => !gone.has(id)) }]
         }),
         choices: rest.flatMap((node) => (node.milestone?.choices ?? []).flatMap((choice) => (choice.targetId && ids.has(choice.targetId) ? [{ nodeId: node.id, choiceId: choice.id, targetId: choice.targetId }] : []))),
     }
 }
 
 /** O que mais muda ao arquivar, para o mestre ler antes de aceitar. */
-export function archiveEffects(content: Pick<PlanContent, "nodes" | "paths">, id: string): string[] {
+export function archiveEffects(content: Pick<PlanContent, "nodes" | "paths">, id: string, blocks: readonly Pick<PrepBlock, "sceneId" | "removed" | "content">[] = []): string[] {
     const tree = planTree(content)
     const ids = new Set(tree.subtreeOf(id).map((node) => node.id))
     const { paths, requires, choices } = cutLinks(content, ids)
     const name = (nodeId: string) => `“${tree.byId.get(nodeId)?.title ?? "item"}”`
     const inside = ids.size - 1
+    const written = blocks.filter((block) => block.sceneId === id && !block.removed).map((block) => `“${block.content.title || "sem nome"}”`)
     return [
         ...(inside ? [`${inside === 1 ? "Um item dentro dela sai" : `${inside} itens dentro dela saem`} junto.`] : []),
+        ...(written.length ? [`Do roteiro, ${written.length === 1 ? "sai" : "saem"} junto: ${written.join(", ")}.`] : []),
         ...requires.map((row) => `${name(row.nodeId)} deixa de depender desta cena.`),
         ...paths.map((path) => `O caminho de ${name(path.from)} para ${name(path.to)} sai do plano.`),
         ...choices.map((row) => `Uma escolha de ${name(row.nodeId)} fica sem destino.`),
@@ -58,12 +63,30 @@ const milestoneOf = (node: PlanNode, alive: Alive, target: (id: string) => strin
     return node.milestone && { conditions: node.milestone.conditions.map(clause), consequences: node.milestone.consequences.map(clause), choices: node.milestone.choices.map((row) => ({ ...clause(row), targetId: row.targetId && target(row.targetId) })) }
 }
 
-/** Devolve a cena ao plano, com o que apontava para ela e ainda não foi mudado. O que o mestre ligou de outro jeito depois fica como está. */
-export function restoreCommands(content: PlanContent, nodes: readonly PlanNode[], links: CutLinks, alive: Alive): PlanCommand[] {
+/** As ligações cortadas por uma aplicação inteira: cada cena guarda as suas, e a mesma pode aparecer em duas. */
+export function joinLinks(list: readonly CutLinks[]): CutLinks {
+    const first = <T>(rows: readonly T[], key: (row: T) => string): T[] => [...new Map(rows.map((row) => [key(row), row])).values()]
+    return { paths: first(list.flatMap((row) => row.paths), (row) => row.id), requires: first(list.flatMap((row) => row.requires), (row) => row.nodeId), choices: first(list.flatMap((row) => row.choices), (row) => row.choiceId) }
+}
+
+/** Dependências cortadas que o mestre mudou depois: voltar a elas é escolha dele. `ids`: o que existe no plano quando as cenas voltarem. */
+export function changedRequires({ nodes }: Pick<PlanContent, "nodes">, { requires }: Pick<CutLinks, "requires">, ids: ReadonlySet<string>): { node: PlanNode; before: PlanRequirement[]; after: PlanRequirement[] }[] {
+    return requires.flatMap(({ nodeId, groups, left }) => {
+        const node = nodes.find((row) => row.id === nodeId)
+        const before = without(groups, (id) => ids.has(id))
+        return node && !same(node.requires, left) && !same(node.requires, before) ? [{ node, before, after: left }] : []
+    })
+}
+
+/**
+ * Devolve as cenas de uma aplicação ao plano, todas de uma vez, com o que apontava para elas e ainda não foi mudado. O que o mestre ligou de
+ * outro jeito depois fica como está, a não ser em `overwrite`, onde ele escolheu a dependência de antes.
+ */
+export function restoreCommands(content: PlanContent, nodes: readonly PlanNode[], links: CutLinks, alive: Alive, overwrite: ReadonlySet<string> = new Set()): PlanCommand[] {
     const ids = new Set([...content.nodes, ...nodes].map((node) => node.id))
     const byId = new Map(content.nodes.map((node) => [node.id, node]))
     const exists = (id: string) => (ids.has(id) ? id : null)
-    const groups = (list: readonly PlanRequirement[]) => list.map((group) => ({ ...group, nodeIds: group.nodeIds.filter((id) => ids.has(id)) })).filter((group) => group.nodeIds.length)
+    const groups = (list: readonly PlanRequirement[]) => without(list, (id) => ids.has(id))
     return [
         ...nodes.map((node): PlanCommand => ({ type: "add", id: node.id, kind: node.kind, parentId: node.parentId, index: node.order, changes: carried(node, content, alive) })),
         ...nodes.flatMap((node): PlanCommand[] => {
@@ -73,7 +96,7 @@ export function restoreCommands(content: PlanContent, nodes: readonly PlanNode[]
         }),
         ...links.requires.flatMap((row): PlanCommand[] => {
             const node = byId.get(row.nodeId)
-            return node && same(node.requires, row.left) ? [{ type: "update", id: node.id, changes: { requires: groups(row.groups) } }] : []
+            return node && (same(node.requires, row.left) || overwrite.has(row.nodeId)) ? [{ type: "update", id: node.id, changes: { requires: groups(row.groups) } }] : []
         }),
         ...[...new Set(links.choices.map((row) => row.nodeId))].flatMap((nodeId): PlanCommand[] => {
             const node = byId.get(nodeId)

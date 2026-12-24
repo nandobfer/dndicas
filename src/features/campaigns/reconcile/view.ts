@@ -3,6 +3,7 @@ import { PREP_LIMITS } from "../session-prep/constants"
 import { RECONCILE_LIMITS, type TargetKind } from "./constants"
 import type { ReconcileApplicationDto, ReconcileDto, ReconcileTargetDto, ResourceKind } from "./dto"
 import { relatedTo } from "./related"
+import { inScope } from "./scope"
 
 /** Regras da tela de ajustes (DND-134). Módulo puro. */
 
@@ -39,14 +40,30 @@ export interface PlaceGroup {
 }
 /** Os itens do escopo por sessão ou capítulo, na ordem do plano, e quantos ficaram de fora dele. */
 export function groupsOf({ places, targets }: Pick<ReconcileDto, "places" | "targets">, scope: ReadonlySet<string>): { groups: PlaceGroup[]; outside: { id: string; title: string; count: number }[] } {
-    const byPlace = Map.groupBy(targets, (row) => row.placeId)
+    const inside = Map.groupBy(targets.filter((row) => inScope(scope, row)), (row) => row.placeId)
+    const left = Map.groupBy(targets.filter((row) => !row.hold && !inScope(scope, row)), (row) => row.placeId)
     return {
-        groups: places.flatMap((place) => (scope.has(place.id) && byPlace.has(place.id) ? [{ place, rows: byPlace.get(place.id)! }] : [])),
-        outside: places.flatMap((place) => {
-            const count = (byPlace.get(place.id) ?? []).filter((row) => !row.hold).length
-            return !scope.has(place.id) && count ? [{ id: place.id, title: place.title, count }] : []
-        }),
+        groups: places.flatMap((place) => (inside.has(place.id) ? [{ place, rows: inside.get(place.id)! }] : [])),
+        outside: places.flatMap((place) => (left.has(place.id) ? [{ id: place.id, title: place.title, count: left.get(place.id)!.length }] : [])),
     }
+}
+
+/** Cenas de um lugar com algo a revisar: cada uma também pode ser o escopo. */
+export function scenesOf(targets: readonly ReconcileTargetDto[], placeId: string): { id: string; title: string; count: number }[] {
+    const rows = Map.groupBy(targets.filter((row) => row.placeId === placeId && row.sceneId && !row.hold), (row) => row.sceneId!)
+    return [...rows].map(([id, own]) => ({ id, title: own[0]!.scene ?? "", count: own.length }))
+}
+/** O lugar inteiro já inclui as cenas dele. */
+export function withPlaces(scope: ReadonlySet<string>, targets: readonly ReconcileTargetDto[], ids: readonly string[]): Set<string> {
+    const covered = new Set(targets.flatMap((row) => (row.sceneId && ids.includes(row.placeId) ? [row.sceneId] : [])))
+    return new Set([...[...scope].filter((id) => !covered.has(id)), ...ids])
+}
+/** Escolher uma cena deixa de fora o resto do lugar dela. */
+export function toggleScene(scope: ReadonlySet<string>, placeId: string, sceneId: string): Set<string> {
+    const next = new Set(scope)
+    if (next.delete(sceneId)) return next
+    next.delete(placeId)
+    return next.add(sceneId)
 }
 
 /** O que continua pendente e tem ligação com a última aplicação que vale. */

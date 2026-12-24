@@ -1,9 +1,9 @@
 import type { ClientSession } from "mongoose"
 import { DomainError } from "@/lib/api/route"
 import { reconcileApplications, reconcileGuards, reconcileItems, reconcileShelf, type ReconcileApplicationDoc, type ReconcileChange, type ReconcileShelfDoc } from "../../models/reconcile"
-import type { PlanCommand } from "../../plan/schema"
+import type { PlanCommand, PlanRequirement } from "../../plan/schema"
 import { hasHappened } from "../../plan/view"
-import { restoreCommands } from "../../reconcile/archive"
+import { changedRequires, joinLinks, restoreCommands, type CutLinks } from "../../reconcile/archive"
 import { HOLD_LABELS } from "../../reconcile/constants"
 import type { ReconcileApplicationDto, UndoRowDto } from "../../reconcile/dto"
 import { fieldLabels, readFields, rollback, sameFields, usable, writeBrief, writeNode, writeScript, type Fields } from "../../reconcile/patch"
@@ -28,6 +28,10 @@ interface Step {
     stuck: string | null
 }
 const GONE = "Não está mais na preparação"
+/** Escolha de voltar uma dependência que o mestre mudou depois de arquivar. */
+const REQUIRES = "requires:"
+/** O que as cenas que voltam tinham de ligação, na aplicação inteira. */
+const cutBy = (steps: readonly Pick<Step, "change" | "stuck">[], shelf: ReadonlyMap<string, ReconcileShelfDoc>): CutLinks => joinLinks(steps.flatMap(({ change, stuck }) => (change.type === "archived" && !stuck ? (shelf.get(change.targetId)?.links ?? []) : [])))
 
 /** O que foi criado, para saber se alguém mexeu depois. */
 export function addedStamp({ content, blocks }: Pick<Board, "content" | "blocks">, id: string): string | null {
@@ -93,7 +97,15 @@ export function undoPlan(doc: Pick<ReconcileApplicationDoc, "_id" | "changes">, 
     const first = doc.changes.map((change) => stepOf(change, loaded, shelf))
     // Mudado e arquivado na mesma aplicação: o texto volta junto com a cena, que já traz o de antes.
     const coming = new Set(first.flatMap(({ change, stuck }) => (change.type === "archived" && !stuck ? (shelf.get(change.targetId)?.nodes ?? []).map((node) => node.id) : [])))
+    const links = cutBy(first, shelf)
+    const names = new Map([...loaded.board.content.nodes, ...[...shelf.values()].flatMap((row) => row.nodes)].map((node) => [node.id, node.title]))
+    const said = (groups: readonly PlanRequirement[]) => groups.map((group) => `${group.mode === "any" ? "Qualquer um de" : "Todos de"}: ${group.nodeIds.map((id) => names.get(id) ?? "item removido").join(", ")}`).join(". ") || "Nenhuma"
+    const back = new Set([...loaded.board.content.nodes.map((node) => node.id), ...coming])
+    // A dependência pode ser de duas cenas que voltam: ela aparece uma vez, na primeira.
+    const holder = first.find(({ change, stuck }) => change.type === "archived" && !stuck && coming.has(change.targetId))
+    const relinked = changedRequires(loaded.board.content, links, back).map(({ node, before, after }): UndoRowDto => ({ id: `${REQUIRES}${node.id}`, title: node.title, label: "Dependências", before: said(before), after: said(after), now: said(node.requires) }))
     const steps = first.map((step) => {
+        if (step === holder) return { ...step, edited: relinked }
         const id = step.change.targetId
         const block = loaded.board.blocks.find((row) => row.id === id)
         return step.stuck && step.change.type !== "archived" && (coming.has(id) || coming.has(block?.sceneId ?? "")) ? { ...step, stuck: null } : step
@@ -134,17 +146,17 @@ export async function undoApplication(master: Master, id: string, operation: str
         if (current !== stamp) throw reconcileConflict()
         const left = new Set<string>(steps.flatMap(({ change, stuck, edited }) => (stuck ? [change.targetId] : edited.flatMap((row) => (chosen.has(row.id) ? [] : [row.id])))))
         const written = await revert(new Writer(viewer, session, operation, "auto"), loaded, steps, shelf, chosen)
-        const back = steps.flatMap(({ change, stuck, edited, back }) => (stuck || (change.type !== "settled" && !Object.keys(back).length && edited.length > 0 && !edited.some((row) => chosen.has(row.id))) ? [] : [change.targetId]))
+        const back = steps.flatMap(({ change, stuck, edited, back }) => (stuck || (change.type !== "settled" && change.type !== "archived" && !Object.keys(back).length && edited.length > 0 && !edited.some((row) => chosen.has(row.id))) ? [] : [change.targetId]))
         const ids = back.map((targetId) => rowId(campaignId, targetId))
         const at = Date.now()
         // O que voltou pede revisão de novo; o que ficou continua resolvido.
         await reconcileGuards().updateMany({ _id: { $in: ids } }, { $pull: { settled: { application: id } }, $inc: { revision: 1 }, $set: { updatedAt: at } }, { session })
         await reconcileItems().updateMany({ _id: { $in: ids }, application: id, state: "applied" }, { $set: { state: "open", updatedAt: at }, $unset: { application: 1 }, $inc: { revision: 1 } }, { session })
         await reconcileApplications().updateOne({ _id: id }, { $set: { undone: { at, operation, left: [...left] } } }, { session })
-        return { viewer, written, left: left.size }
+        await auditReconcile(userId, campaignId, { action: "desfazer", ficaram: left.size }, session)
+        return { viewer, written }
     })
     if (!done) return
-    await auditReconcile(userId, campaignId, { action: "desfazer", ficaram: done.left })
     await wrote(done.viewer, done.written)
 }
 
@@ -206,16 +218,19 @@ async function revert(writer: Writer, { board }: Loaded, steps: readonly Step[],
     }
     commands.unshift(...[...updates].map(([id, changes]): PlanCommand => ({ type: "update", id, changes })))
 
-    let current = content
-    for (const { change } of archived) {
-        const saved = shelf.get(change.targetId)!
-        const nodes = saved.nodes.map((node) => {
+    // Todas juntas: uma cena arquivada pode depender de outra, e um item, de duas delas. Na ordem do plano, cada uma volta ao seu lugar.
+    const returning = archived.map(({ change }) => shelf.get(change.targetId)!).sort((a, b) => a.nodes[0]!.order - b.nodes[0]!.order)
+    if (returning.length) {
+        const nodes = returning.flatMap((saved) => saved.nodes).map((node) => {
             const text = texts.get(node.id)
             const fields = text && usable({ kind: "node", node }, text.before)
             return fields ? { ...node, ...writeNode(node, fields)! } : node
         })
-        const back = restoreCommands({ ...current, nodes: current.nodes.map((node) => (updates.has(node.id) ? ({ ...node, ...updates.get(node.id) } as typeof node) : node)) }, nodes, saved.links, await aliveFor(campaignId, nodes, session))
-        commands.push(...back)
+        const now = { ...content, nodes: content.nodes.map((node) => (updates.has(node.id) ? ({ ...node, ...updates.get(node.id) } as typeof node) : node)) }
+        const overwrite = new Set([...chosen].flatMap((id) => (id.startsWith(REQUIRES) ? [id.slice(REQUIRES.length)] : [])))
+        commands.push(...restoreCommands(now, nodes, cutBy(archived, shelf), await aliveFor(campaignId, nodes, session), overwrite))
+    }
+    for (const saved of returning) {
         // Os trechos continuaram no banco, ligados à cena: aqui só voltam os que faltarem e o texto que a aplicação tinha mudado.
         const sessionId = sessionOf(saved.nodes[0]!.parentId)
         if (sessionId) {
@@ -231,7 +246,6 @@ async function revert(writer: Writer, { board }: Loaded, steps: readonly Step[],
                 }),
             ]
         }
-        current = { ...current, nodes: [...current.nodes, ...nodes] }
         await reconcileShelf().deleteOne({ _id: saved._id, campaignId }, { session })
     }
     return writer.save(commands)

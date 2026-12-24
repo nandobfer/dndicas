@@ -24,7 +24,7 @@ export type ReconcileRunDoc = {
     /** Cada início abre uma geração: o resultado de uma anterior nunca é gravado. */
     generation: number
     round: number
-    /** `target`: outra alternativa para um item só. */
+    /** `places`: sessões, capítulos ou cenas. `target`: outra alternativa para um item só. */
     request: { places: string[]; target: { id: string; guidance: string } | null }
     /** Itens do escopo que ficaram para a próxima rodada. */
     left: number
@@ -61,6 +61,8 @@ export type ReconcileItemDoc = {
     /** Propostas anteriores deste item, para a próxima ser outra. */
     earlier: Fields[]
     state: ItemState
+    /** Arquivamento aceito: resumo do que sairia junto quando o mestre aceitou. */
+    takes?: string
     application?: string
     revision: number
     operation?: string

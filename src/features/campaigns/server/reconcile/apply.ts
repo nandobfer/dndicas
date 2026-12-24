@@ -8,11 +8,11 @@ import { ownerTransaction } from "../journal/entries"
 import type { Master } from "../materials/access"
 import { rewritten } from "../session-prep/edit"
 import type { z } from "zod"
-import { loadBoard, nextOf, rowId, viewsOf, type View } from "./board"
+import { nextOf, rowId, type View } from "./board"
 import { reconcileConflict } from "./queue"
 import { auditReconcile } from "./realtime"
 import { settle } from "./review"
-import { loadReconcileSource } from "./source"
+import { holdFacts, loadReconcileSource } from "./source"
 import { isDone, once, shelve, Writer, wrote } from "./write"
 
 /**
@@ -33,15 +33,16 @@ function ready(view: View | undefined, stamp: string) {
 
 export async function applyItems(master: Master, operation: string, { items }: z.output<typeof applySchema>) {
     const { campaignId, userId } = master
-    const { affects } = await loadReconcileSource(campaignId)
     const done = await once(
         campaignId,
         operation,
         ownerTransaction(campaignId, userId, async (viewer, session) => {
             if (await isDone(campaignId, operation, session)) return null
-            const loaded = await loadBoard(campaignId, session)
-            const views = viewsOf(loaded, affects)
-            const rows = items.map(({ id, stamp }) => ready(views.get(id), stamp))
+            // O que aconteceu e a preparação, na mesma revisão: uma proposta sobre um fato já corrigido não entra.
+            const loaded = await loadReconcileSource(campaignId, session)
+            const rows = items.map(({ id, stamp }) => ready(loaded.views.get(id), stamp))
+            const marks = new Set(rows.flatMap(({ view }) => view.pending.map((cause) => cause.mark)))
+            await holdFacts(campaignId, [...marks].flatMap((mark) => loaded.affects.info.get(mark)!.sources), session)
             const writer = new Writer(viewer, session, operation, "reconcile")
             const { content } = loaded.board
             const changes: ReconcileChange[] = []
@@ -88,7 +89,7 @@ export async function applyItems(master: Master, operation: string, { items }: z
                 const inSession = content.nodes.find((node) => node.id === sessionId)?.kind === "session"
                 // Guardada já com o que esta mesma aplicação mudou nela.
                 const blocks = inSession ? (await writer.script(sessionId!)).blocks : []
-                await shelve(viewer, { ...content, nodes: content.nodes.map((node) => (updates.has(node.id) ? ({ ...node, ...updates.get(node.id) } as typeof node) : node)) }, blocks, id, operation, session)
+                await shelve(viewer, { ...content, nodes: content.nodes.map((node) => (updates.has(node.id) ? ({ ...node, ...updates.get(node.id) } as typeof node) : node)) }, blocks, id, operation, session, archived)
             }
             const written = await writer.save([...[...updates].map(([id, changes]): PlanCommand => ({ type: "update", id, changes })), ...archived.map((id): PlanCommand => ({ type: "remove", id }))])
             const at = Date.now()
@@ -98,11 +99,11 @@ export async function applyItems(master: Master, operation: string, { items }: z
                 { _id: operation, campaignId, kind: "apply", changes, planVersion: written.planVersion, sessionVersions: written.sessions.flatMap(({ sessionId, version }) => (version === null ? [] : [{ sessionId, version }])), at, by: userId, undone: null },
                 { session },
             )
-            return { viewer, written, changes }
+            const count = (type: ReconcileChange["type"]) => changes.filter((row) => row.type === type).length
+            await auditReconcile(userId, campaignId, { action: "aplicar", adaptados: count("text"), arquivados: count("archived") + count("removed"), mantidos: count("settled") }, session)
+            return { viewer, written }
         }),
     )
     if (!done) return
-    const count = (type: ReconcileChange["type"]) => done.changes.filter((row) => row.type === type).length
-    await auditReconcile(userId, campaignId, { action: "aplicar", adaptados: count("text"), arquivados: count("archived") + count("removed"), mantidos: count("settled") })
     await wrote(done.viewer, done.written)
 }

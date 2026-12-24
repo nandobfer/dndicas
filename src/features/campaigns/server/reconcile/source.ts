@@ -1,6 +1,11 @@
+import type { ClientSession } from "mongoose"
 import { detectDivergences } from "../../divergence/detect"
-import type { DivergenceResult } from "../../divergence/types"
+import type { DivergenceResult, FactSource } from "../../divergence/types"
+import { JournalEntries } from "../../models/journal"
+import { JournalMoments } from "../../models/journal-moments"
+import { plays } from "../../models/plays"
 import { reconcileGuards } from "../../models/reconcile"
+import { items } from "../../models/session-analysis"
 import { affectsOf, preparedSessions, reach } from "../../reconcile/scope"
 import type { Affects } from "../../reconcile/types"
 import { loadDivergenceSource, type DivergenceSource } from "../divergence/source"
@@ -14,12 +19,31 @@ export interface ReconcileSource extends Loaded {
     sessions: Set<string>
     views: Map<string, View>
 }
-export async function loadReconcileSource(campaignId: string): Promise<ReconcileSource> {
-    const [source, loaded] = await Promise.all([loadDivergenceSource(campaignId), loadBoard(campaignId)])
+/** Com `session`, os fatos e a preparação são da mesma revisão. */
+export async function loadReconcileSource(campaignId: string, session?: ClientSession): Promise<ReconcileSource> {
+    const [source, loaded] = session ? [await loadDivergenceSource(campaignId, session), await loadBoard(campaignId, session)] : await Promise.all([loadDivergenceSource(campaignId), loadBoard(campaignId)])
     const result = detectDivergences(source)
     const sessions = preparedSessions(loaded.board)
     const affects = affectsOf(source, result.divergences, loaded.targets, sessions)
     return { ...loaded, source, result, affects, sessions, views: viewsOf(loaded, affects) }
+}
+
+/**
+ * Segura os fatos que justificam uma aplicação até ela terminar. A transação lê uma foto do banco: sem isto, uma correção gravada depois da
+ * foto passaria despercebida. Marcar e desmarcar deixa o documento idêntico, mas conta como escrita: a correção espera, ou a aplicação
+ * recomeça e lê o fato novo.
+ */
+export async function holdFacts(campaignId: string, sources: readonly FactSource[], session: ClientSession) {
+    const ids = (key: "playId" | "itemId" | "entryId") => [...new Set(sources.flatMap((row) => row[key] ?? []))]
+    const [played, reviewed, entries] = [ids("playId"), ids("itemId"), ids("entryId")]
+    const loose = { session, timestamps: false, strict: false } as const
+    for (const change of [{ $set: { holding: 1 } }, { $unset: { holding: 1 } }] as const) {
+        if (played.length) await plays().updateMany({ campaignId, _id: { $in: played } }, change as object, { session })
+        if (reviewed.length) await items().updateMany({ campaignId, _id: { $in: reviewed } }, change as object, { session })
+        if (!entries.length) continue
+        await JournalEntries.updateMany({ campaignId, _id: { $in: entries } }, change, loose)
+        await JournalMoments.updateMany({ campaignId, entryId: { $in: entries } }, change, loose)
+    }
 }
 
 /**

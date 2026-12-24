@@ -1,3 +1,5 @@
+import type { ClientSession } from "mongoose"
+import AuditLog from "@/core/database/audit-log"
 import { recordAudit } from "@/lib/db"
 import { logger } from "@/lib/logger"
 import { campaignsUserChannel } from "@/lib/pusher/channel-names"
@@ -16,8 +18,12 @@ export async function notifyReconcile(campaignId: string, ownerId: string, count
     }
 }
 
-/** Só ação, códigos e contagens: nenhum texto do plano, da proposta ou da orientação. */
-export async function auditReconcile(userId: string, campaignId: string, depois: Record<string, unknown>) {
+/** Só ação, códigos e contagens: nenhum texto do plano, da proposta ou da orientação. Com `session`, o evento existe se, e somente se, a mudança valeu. */
+export async function auditReconcile(userId: string, campaignId: string, depois: Record<string, unknown>, session?: ClientSession) {
+    if (session) {
+        await AuditLog.create([{ action: "ATUALIZAR", collectionName: "AjustesPreparacao", documentId: campaignId, userId, details: { depois } }], { session })
+        return
+    }
     try {
         await recordAudit({ userId, entidade: "AjustesPreparacao", entidadeId: campaignId, acao: "ATUALIZAR", depois })
     } catch {

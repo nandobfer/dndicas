@@ -1,4 +1,5 @@
 import { randomUUID } from "node:crypto"
+import mongoose from "mongoose"
 import { beforeEach, describe, expect, it, vi } from "vitest"
 import AuditLog from "@/core/database/audit-log"
 import type { DivergencesDto } from "@/features/campaigns/divergence/dto"
@@ -243,6 +244,9 @@ describe("acesso e pedidos", () => {
         expect(events.length).toBeGreaterThan(0)
         for (const [channels, , payload] of events) expect([channels, payload]).toEqual([[expect.stringContaining(U.gm)], { campaignId: world.id }])
         expect(JSON.stringify(audit.mock.calls.filter(([row]) => row.entidade === "AjustesPreparacao"))).not.toMatch(/Brakka|ponte/)
+        const saved = await AuditLog.find({ collectionName: "AjustesPreparacao" }).lean()
+        expect(saved).toMatchObject([{ documentId: world.id, userId: U.gm, details: { depois: { action: "aplicar", adaptados: 1 } } }])
+        expect(JSON.stringify(saved)).not.toMatch(/Brakka|ponte/)
         expect(ai.generate.mock.calls[0]![0]).toMatchObject({ consumption: { origin: "campaign-reconcile" }, endUser: U.gm })
     })
 
@@ -281,6 +285,39 @@ describe("o que a IA devolve", () => {
         expect(prompts().at(-1)).toMatch(/Sem pedágio/)
         expect(prompts().at(-1)).toContain("Brakka, o guia, fecha a ponte.")
         expect(target(await load(), "Ponte").item).toMatchObject({ state: "open", turn: 2, fields: { summary: "Brakka abre a ponte." } })
+    })
+
+    it("uma cena é um escopo: só o que está nela é lido", async () => {
+        await play()
+        await propose([P("Mercado")])
+        await sweep()
+        expect(asked()).toEqual(["Cerveja", "Mercado"])
+        const dto = await load()
+        expect(target(dto, "Mercado")).toMatchObject({ sceneId: P("Mercado"), item: expect.any(Object) })
+        expect(target(dto, "Cerveja")).toMatchObject({ sceneId: P("Mercado"), item: expect.any(Object) })
+        for (const title of ["Ponte", "Emboscada"]) expect(target(dto, title)).toMatchObject({ sceneId: P("Ponte"), item: null })
+    })
+
+    it("interrompida logo depois de guardar a alternativa, a rodada já terminou: nada é pedido nem pago de novo", async () => {
+        await play()
+        await propose([TWO])
+        await sweep()
+        const dto = await load()
+        const paid = prompts().length
+        ai.answer = (item) => ({ ...turnToGuide(item), fields: [{ field: "2", text: "Brakka abre a ponte." }] })
+        ai.before = () => {
+            ai.before = null
+            // O primeiro aviso depois da resposta sai logo após a gravação: é aí que o processo cai.
+            publish.mockImplementationOnce(async () => void (await reconcileRuns().updateMany({ state: "running" }, { $set: { claim: "morto", until: Date.now() - 1, next: 0 } })))
+        }
+        await post("another", { item: seen(target(dto, "Ponte")), guidance: "" }, 202, { rev: dto.run.revision })
+        await sweep()
+        await recoverReconcile()
+        await sweep()
+        expect(prompts()).toHaveLength(paid + 1)
+        const after = await load()
+        expect(after.run).toMatchObject({ state: "ready" })
+        expect(target(after, "Ponte").item).toMatchObject({ turn: 2, fields: { summary: "Brakka abre a ponte." } })
     })
 
     it("uma falha no meio não perde o que já veio, e o reinício retoma de onde parou", async () => {
@@ -386,6 +423,52 @@ describe("decisões", () => {
         expect(await CampaignPlanVersions.countDocuments({ kind: "reconcile" })).toBe(1)
     })
 
+    const correct = () => JournalMoments.collection.updateOne({}, { $set: { "now.draft.status": "missing" } })
+    it("um fato corrigido no diário entre abrir e aplicar derruba a proposta", async () => {
+        await decide("accept", ["Ponte"])
+        const before = await everything()
+        const items = [seen(target(await load(), "Ponte"))]
+        const run = mongoose.connection.transaction.bind(mongoose.connection)
+        const start = vi.spyOn(mongoose.connection, "transaction").mockImplementationOnce(async (...args) => {
+            await correct()
+            return run(...args)
+        })
+        expect((await post("apply", { items }, 409)).code).toBe("REVISION_CONFLICT")
+        start.mockRestore()
+        expect(await everything()).toEqual(before)
+    })
+
+    it("e também se a correção entrar com a aplicação já em andamento", async () => {
+        await decide("accept", ["Ponte"])
+        const before = await everything()
+        const items = [seen(target(await load(), "Ponte"))]
+        const update = JournalEntries.updateMany.bind(JournalEntries)
+        // A aplicação já leu o fato antigo quando a correção é gravada.
+        const hold = vi.spyOn(JournalEntries, "updateMany").mockImplementationOnce(((...args: Parameters<typeof update>) => correct().then(() => update(...args))) as never)
+        expect((await post("apply", { items }, 409)).code).toBe("REVISION_CONFLICT")
+        expect(hold).toHaveBeenCalled()
+        hold.mockRestore()
+        expect(await everything()).toEqual(before)
+        expect(await reconcileApplications().countDocuments({})).toBe(0)
+    })
+
+    it("sem auditoria, nada é aplicado; repetir a mesma operação aplica e audita uma vez", async () => {
+        await decide("accept", ["Ponte"])
+        const before = await everything()
+        const body = { items: [seen(target(await load(), "Ponte"))] }
+        const operation = op()
+        const create = vi.spyOn(AuditLog, "create").mockRejectedValueOnce(new Error("sem banco"))
+        await post("apply", body, 502, { operation })
+        create.mockRestore()
+        expect(await everything()).toEqual(before)
+        expect(await reconcileApplications().countDocuments({})).toBe(0)
+        const twice = await Promise.all([0, 1].map(() => api("apply", "POST", body, { operation })))
+        expect(twice.map((response) => response.status)).toEqual([200, 200])
+        expect(await AuditLog.countDocuments({ collectionName: "AjustesPreparacao" })).toBe(1)
+        await undo()
+        expect((await AuditLog.find({ collectionName: "AjustesPreparacao" }).sort({ _id: 1 }).lean()).map((row) => (row.details as { depois: { action: string } }).depois.action)).toEqual(["aplicar", "desfazer"])
+    })
+
     it("aplicar uma parte deixa o resto pendente, ligado pelo mesmo acontecimento", async () => {
         await decide("accept", ["Ponte"])
         const dto = await apply(["Ponte"])
@@ -443,6 +526,63 @@ describe("arquivar e reaproveitar", () => {
         expect(await everything()).toEqual(before)
         expect(await reconcileShelf().countDocuments({})).toBe(0)
         expect(await encounters().findOne({ _id: P("Emboscada") })).toMatchObject({ units: [{ key: "u" }] })
+    })
+
+    it("um trecho ou um caminho incluído em outra janela não sai sem o mestre conferir", async () => {
+        await decide("accept", ["Ponte"])
+        const refused = async (change: () => Promise<unknown>) => {
+            const items = [seen(target(await load(), "Ponte"))]
+            await change()
+            expect((await post("apply", { items }, 409)).code).toBe("REVISION_CONFLICT")
+            const dto = await load()
+            expect(target(dto, "Ponte").item).toMatchObject({ state: "open", reopened: true })
+            expect((await apply(["Ponte"], 409)).code).toBe("ITEM_CHANGED")
+            expect(nodeIn(await everything(), "Ponte")).toBeTruthy()
+            return target(dto, "Ponte").item!.effects.join()
+        }
+        expect(await refused(() => sessionBlocks().insertOne(script("Bilhete", "Ponte", { kind: "development", text: "Escrito agora." } as never, { order: 2, edited: true })))).toContain("“Bilhete”")
+        await decide("accept", ["Ponte"])
+        expect(target(await load(), "Ponte").item).toMatchObject({ state: "accepted", reopened: false })
+        const path = connect("Mercado", "Ponte")
+        expect(await refused(() => CampaignPlans.updateOne({ campaignId: world.id }, { $push: { paths: (path as Extract<typeof path, { type: "connect" }>).path }, $inc: { revision: 1 } }))).toContain("O caminho de “Mercado” para “Ponte”")
+        await decide("accept", ["Ponte"])
+        await apply(["Ponte"])
+        expect((await reconcileShelf().findOne({}))!.blocks.map((row) => row.content.title)).toContain("Bilhete")
+    })
+
+    it("duas cenas da mesma dependência voltam com ela; mudada depois, a escolha é do mestre", async () => {
+        const requires = (groups: unknown[]) => CampaignPlans.updateOne({ campaignId: world.id }, { $set: { "nodes.$[node].requires": groups }, $inc: { revision: 1 } }, { arrayFilters: [{ "node.id": P("A guerra") }] })
+        const needs = async () => (nodeIn(await everything(), "A guerra") as unknown as { requires: unknown[] }).requires
+        await requires([all("Ponte", "Mercado")])
+        ai.answer = (item) => ({ item: item.item, action: item.canArchive && item.kind !== "Encontro" && ["Ponte", "Mercado"].includes(item.fields[0]!.text) ? "archive" : "keep", why: "Sem função.", causes: item.causes.map((row) => row.code) })
+        await reconcileItems().deleteMany({})
+        await structureStages().deleteMany({})
+        await propose([TWO])
+        await sweep()
+        const before = await everything()
+        const archive = async () => {
+            for (const title of ["Ponte", "Mercado"]) await decide("accept", [title])
+            await apply(["Ponte", "Mercado"])
+            expect(await needs()).toEqual([])
+        }
+        await archive()
+        expect((await load()).applications[0]!.undo).toMatchObject({ back: 2, edited: [], stuck: [] })
+        await undo()
+        expect(await everything()).toEqual(before)
+
+        await archive()
+        await requires([all("Noite 1")])
+        const id = `requires:${P("A guerra")}`
+        expect((await load()).applications[0]!.undo).toMatchObject({ back: 2, edited: [{ id, title: "A guerra", label: "Dependências", before: "Todos de: Ponte, Mercado", after: "Nenhuma", now: "Todos de: Noite 1" }] })
+        const left = await undo()
+        expect(left.applications[0]!.undone).toMatchObject({ left: 1 })
+        expect(await needs()).toEqual([all("Noite 1")])
+
+        await requires([all("Ponte", "Mercado")])
+        await archive()
+        await requires([all("Noite 1")])
+        await undo([id])
+        expect(await everything()).toEqual(before)
     })
 
     it("mudar um trecho e arquivar a cena dele de uma vez também volta por inteiro", async () => {

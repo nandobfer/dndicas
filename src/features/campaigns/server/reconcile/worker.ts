@@ -65,11 +65,14 @@ async function work(doc: ReconcileRunDoc) {
     await notifyReconcile(doc._id, doc.ownerId)
 }
 
+const finished = (left: number) => ({ state: "ready" as const, left, attempts: 0, finishedAt: Date.now() })
+
 /** Guarda as propostas de um pedido. Se o mestre decidiu algo sobre um item enquanto a IA respondia, vale o que ele fez. */
 async function save(job: ReconcileJob, rows: readonly Proposal[], progress: ReconcileRunDoc["progress"], another: boolean) {
     const campaignId = job.doc._id
     await mongoose.connection.transaction(async (session) => {
-        await commit(job, { progress }, { session })
+        // Uma alternativa é um pedido só: ela e o fim da rodada entram juntos, ou a retomada pediria, e pagaria, mais uma.
+        await commit(job, another ? { progress, ...finished(0) } : { progress }, { session, bump: another })
         for (const { view, action, fields, reason, evidence } of rows) {
             const { target, now, pending } = view
             const before = (await reconcileItems().findOne({ _id: rowId(campaignId, target.id) }, { session })) ?? undefined
@@ -98,7 +101,7 @@ async function run(job: ReconcileJob) {
         const rows = await proposeFor(job, state, placeId, views, target ? { guidance: target.guidance } : undefined)
         await save(job, rows, { done: ++done, total: asks.length }, Boolean(target))
     })
-    await commit(job, { state: "ready", left, attempts: 0, finishedAt: Date.now() }, { bump: true })
+    if (!target || !asks.length) await commit(job, finished(left), { bump: true })
 }
 
 /** Repetir só ajuda quando o motivo é passageiro; o que já foi respondido continua guardado. */

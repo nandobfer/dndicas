@@ -15,7 +15,7 @@ import { useReconcileActions, useReconciliation, type ReconcileActions } from ".
 import { RECONCILE_FAILURES } from "../../../../reconcile/constants"
 import type { ReconcileApplicationDto, ReconcileDto, ReconcileTargetDto } from "../../../../reconcile/dto"
 import { relatedTo } from "../../../../reconcile/related"
-import { accepted, BATCH, batchable, cardState, groupsOf, leftBehind, waitsProposal } from "../../../../reconcile/view"
+import { accepted, BATCH, batchable, cardState, groupsOf, leftBehind, scenesOf, toggleScene, waitsProposal, withPlaces } from "../../../../reconcile/view"
 import type { Campaign } from "../../../../types"
 import { CheckboxField } from "../../../CheckboxField"
 import { ReviewSkeleton } from "../../chapters/ChapterReview"
@@ -79,17 +79,21 @@ function Review({ campaign, item, drafts, setDraft, onVersion, dto, actions, ref
     const aim = useMemo(() => (item ? (targets.get(item) ?? dto.targets.find((row) => row.nodeId === item)) : undefined), [item, targets, dto.targets])
     const [picked, setPicked] = useState<ReadonlySet<string> | null>(null)
     const scope = useMemo(() => {
-        const known = new Set(dto.places.map((place) => place.id))
-        const wanted = picked ?? new Set([...dto.scope, ...(aim ? [aim.placeId] : item && known.has(item) ? [item] : [])])
+        const scenes = new Set([...dto.places.flatMap((place) => place.scenes.map((scene) => scene.id)), ...dto.targets.flatMap((row) => row.sceneId ?? [])])
+        const known = new Set([...dto.places.map((place) => place.id), ...scenes])
+        // Vindo de uma cena, o escopo é só ela.
+        const scene = aim ? aim.sceneId : item && scenes.has(item) ? item : null
+        const wanted = picked ?? new Set(scene ? [scene] : [...dto.scope, ...(aim ? [aim.placeId] : item && known.has(item) ? [item] : [])])
         return new Set([...wanted].filter((id) => known.has(id)))
-    }, [picked, dto.places, dto.scope, aim, item])
+    }, [picked, dto.places, dto.targets, dto.scope, aim, item])
     const [chosen, setChosen] = useState<ReadonlySet<string>>(new Set())
     const [applying, setApplying] = useState(false)
     const running = dto.run.state === "running"
     const editable = dto.canEdit && campaign.status === "active"
     const { groups, outside } = groupsOf(dto, scope)
     const visible = groups.flatMap((group) => group.rows)
-    const ready = accepted(dto.targets)
+    // Fora do escopo nada muda: o que foi aceito lá espera.
+    const ready = accepted(visible)
     const behind = leftBehind(dto)
     const missing = visible.filter(waitsProposal).length
     const selected = visible.filter((row) => chosen.has(row.id) && !row.hold)
@@ -265,7 +269,12 @@ function RunStatus({ missing }: { missing: number }) {
 function Scope({ scope, outside, onChange }: { scope: ReadonlySet<string>; outside: ReturnType<typeof groupsOf>["outside"]; onChange: (scope: ReadonlySet<string>) => void }) {
     const { dto } = useReconcile()
     const places = dto.places.filter((place) => place.pending > 0 || scope.has(place.id))
-    const add = (ids: readonly string[]) => onChange(new Set([...scope, ...ids]))
+    const add = (ids: readonly string[]) => onChange(withPlaces(scope, dto.targets, ids))
+    const scenes = places.flatMap((place) => {
+        const rows = scenesOf(dto.targets, place.id)
+        const own = rows.some((row) => scope.has(row.id))
+        return own || (scope.has(place.id) && rows.length > 1) ? [{ place, rows }] : []
+    })
     if (!places.length && !dto.context.length) return null
     return (
         <section aria-label="Escopo" className="space-y-3 rounded-2xl border border-white/10 bg-white/[0.03] p-3">
@@ -279,8 +288,9 @@ function Scope({ scope, outside, onChange }: { scope: ReadonlySet<string>; outsi
                                 type="button"
                                 aria-pressed={on}
                                 onClick={() => {
+                                    if (!on) return add([place.id])
                                     const next = new Set(scope)
-                                    if (!next.delete(place.id)) next.add(place.id)
+                                    next.delete(place.id)
                                     onChange(next)
                                 }}
                                 className={cn("flex min-h-9 max-w-full items-center gap-2 rounded-full border px-3 text-left text-xs font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary", on ? "border-primary/60 bg-primary/15 text-white" : "border-white/10 text-white/60 hover:text-white")}
@@ -294,6 +304,28 @@ function Scope({ scope, outside, onChange }: { scope: ReadonlySet<string>; outsi
                     })}
                 </div>
             )}
+            {scenes.map(({ place, rows }) => (
+                <div key={place.id} role="group" aria-label={`Cenas de ${place.title}`} className="flex flex-wrap items-center gap-1.5 text-xs text-white/60">
+                    <span className="min-w-0 break-words">Só uma cena de {place.title}:</span>
+                    {rows.map((scene) => {
+                        const on = scope.has(scene.id)
+                        return (
+                            <button
+                                key={scene.id}
+                                type="button"
+                                aria-pressed={on}
+                                onClick={() => onChange(toggleScene(scope, place.id, scene.id))}
+                                className={cn("flex min-h-9 max-w-full items-center gap-2 rounded-full border px-3 text-left font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary", on ? "border-primary/60 bg-primary/15 text-white" : "border-white/10 hover:text-white")}
+                            >
+                                <span className="min-w-0 truncate">{scene.title || "Sem nome"}</span>
+                                <span className="tabular-nums" aria-label={plural(scene.count, ["item a revisar", "itens a revisar"])}>
+                                    {scene.count}
+                                </span>
+                            </button>
+                        )
+                    })}
+                </div>
+            ))}
             {outside.length > 0 && (
                 <p role="status" className="flex flex-wrap items-center gap-2 text-xs text-amber-100">
                     <span className="min-w-0 break-words">A história também alcança, fora deste escopo: {outside.map((row) => `${row.title} (${row.count})`).join(", ")}. Nada muda lá.</span>

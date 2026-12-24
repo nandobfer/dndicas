@@ -89,7 +89,7 @@ const encounterPlans = async (campaignId: string, blocks: readonly PrepBlock[], 
     return rows.map(({ _id, target, terrain, initiative, sceneId, mapKey, units, party, areas, waves }) => ({ blockId: _id, target, terrain, initiative, sceneId, mapKey, units, party, areas, waves }))
 }
 /** Guarda inteiro o que sai da preparação: a cena com o que está nela, ou um encontro. */
-export async function shelve(viewer: JournalViewer, content: PlanContent, blocks: readonly PrepBlock[], id: string, application: string, session: ClientSession) {
+export async function shelve(viewer: JournalViewer, content: PlanContent, blocks: readonly PrepBlock[], id: string, application: string, session: ClientSession, /** As cenas que saem nesta aplicação. */ leaving: readonly string[] = [id]) {
     const tree = planTree(content)
     const node = tree.byId.get(id)
     const nodes = node ? tree.subtreeOf(id) : []
@@ -100,7 +100,7 @@ export async function shelve(viewer: JournalViewer, content: PlanContent, blocks
         { _id: id },
         {
             campaignId, application, kind: node ? "scene" : "encounter", title: node?.title ?? kept[0]!.content.title, place: at?.title ?? "", nodes: [...nodes], blocks: [...kept],
-            encounters: await encounterPlans(campaignId, kept, session), links: cutLinks(content, new Set(nodes.map((row) => row.id))), at: Date.now(),
+            encounters: await encounterPlans(campaignId, kept, session), links: cutLinks(content, new Set(nodes.map((row) => row.id)), new Set(leaving.flatMap((other) => tree.subtreeOf(other).map((row) => row.id)))), at: Date.now(),
         },
         { upsert: true, session },
     )

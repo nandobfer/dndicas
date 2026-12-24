@@ -30,8 +30,8 @@ function itemDto(view: View, state: ReconcileSource): ReconcileItemDto | null {
     const { item } = view
     if (!item) return null
     return {
-        state: item.state, action: item.action, base: item.base, fields: nextOf(item), edited: Boolean(item.edit), reason: item.reason, evidence: item.evidence, clashes: view.clashes, outdated: view.outdated, turn: item.earlier.length + 1,
-        effects: item.action === "archive" && view.target.kind === "node" ? archiveEffects(state.board.content, view.target.id) : [],
+        state: item.state, action: item.action, base: item.base, fields: nextOf(item), edited: Boolean(item.edit), reason: item.reason, evidence: item.evidence, clashes: view.clashes, outdated: view.outdated, reopened: view.reopened, turn: item.earlier.length + 1,
+        effects: item.action === "archive" && view.target.kind === "node" ? archiveEffects(state.board.content, view.target.id, state.board.blocks) : [],
     }
 }
 
@@ -40,7 +40,7 @@ function targetDto(view: View, state: ReconcileSource, links: ReadonlyMap<string
     const { subject, scene } = target
     const own = state.board.blocks.filter((block) => !block.removed && (block.id === target.id || (target.kind === "node" && scene?.id === target.id && block.sceneId === target.id)))
     return {
-        id: target.id, stamp: view.stamp, kind: target.kind, label: subjectLabel(subject), title: target.title, nodeId: target.nodeId, placeId: target.placeId, scene: scene?.title ?? null, hold: target.hold, mine: isMine(view, state.targets),
+        id: target.id, stamp: view.stamp, kind: target.kind, label: subjectLabel(subject), title: target.title, nodeId: target.nodeId, placeId: target.placeId, scene: scene?.title ?? null, sceneId: scene?.id ?? null, hold: target.hold, mine: isMine(view, state.targets),
         causes: view.pending, links: [...(links.get(target.id) ?? [])], resources: resourcesOf(scene, own), labels: fieldLabels(subject), now: view.now, item: itemDto(view, state),
     }
 }

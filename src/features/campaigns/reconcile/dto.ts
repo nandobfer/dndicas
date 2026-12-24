@@ -21,6 +21,8 @@ export interface ReconcileItemDto {
     clashes: string[]
     /** O que aconteceu mudou desde a proposta: ela precisa ser refeita. */
     outdated: boolean
+    /** Aceito, mas o que sairia junto mudou depois: precisa ser conferido de novo. */
+    reopened: boolean
     turn: number
     /** Consequências de arquivar. */
     effects: string[]
@@ -35,6 +37,8 @@ export interface ReconcileTargetDto {
     placeId: string
     /** Cena onde está, para ler no contexto. */
     scene: string | null
+    /** A cena também é um escopo. */
+    sceneId: string | null
     hold: Hold | null
     mine: boolean
     causes: Cause[]

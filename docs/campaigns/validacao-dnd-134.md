@@ -15,6 +15,8 @@ Roteiro para conferir no navegador. **Ainda não executado**: até aqui a entreg
 |---|---|
 | Linha do tempo → Comparar → Ajustar a preparação | Sessão 2 e capítulo dela no escopo; aviso do capítulo 2 fora dele; sessão 3 e capítulo 3 sem proposta |
 | Incluir o capítulo 2 e propor com IA | Cada item com antes, proposta, motivo, evidência e recursos; o travado só com aviso; custo visível |
+| Abrir os ajustes a partir de uma cena | Só ela e os trechos dela; as outras cenas da sessão aparecem como fora do escopo |
+| Aceitar um item, tirar o lugar dele do escopo e aplicar | O item de fora não entra |
 | Aceitar em lote | O texto escrito por você fica fora |
 | Editar uma proposta, pedir outra, proteger um item | Cada decisão aparece no cartão sem mudar a preparação |
 | Mudar o mesmo trecho em outra aba e voltar | Antes, proposta e agora lado a lado |
@@ -22,5 +24,7 @@ Roteiro para conferir no navegador. **Ainda não executado**: até aqui a entreg
 | Abrir a sessão 2, a 3 e o capítulo 3 | Mapa, elenco e trecho travado iguais; sessão 3 e capítulo 3 intactos |
 | Editar um trecho aplicado e desfazer | O editado só volta se marcado; o resto volta ao original |
 | Arquivar uma cena e abrir Guardados | A cena está lá e pode ir para uma sessão preparada |
+| Aceitar um arquivamento e incluir um trecho na cena em outra aba | O cartão pede para conferir e aceitar de novo |
+| Arquivar duas cenas de que um item depende e desfazer | As cenas e a dependência voltam |
 | Publicar uma cena na mesa e recarregar | "Está na mesa agora", sem ações |
 | Celular (360 px), teclado e movimento reduzido | Sem rolagem lateral; foco visível; sem animação |

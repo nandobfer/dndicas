@@ -40,7 +40,7 @@ function accepted(view: View, input: Extract<DecideInput, { action: "accept" }>,
     if (view.outdated) throw new DomainError(409, `O que aconteceu mudou desde a proposta de ${named}. Peça uma nova.`, "ITEM_CHANGED")
     if (view.clashes.length) throw new DomainError(409, `${named} mudou depois da proposta. Escolha o texto que fica.`, "ITEM_CHANGED")
     if (input.items.length > 1 && item.action !== "keep" && isMine(view, targets)) throw wrong(`${named} foi escrito por você: aceite a mudança dele em separado.`)
-    return { state: "accepted" }
+    return { state: "accepted", ...(view.takes ? { takes: view.takes } : {}) }
 }
 
 export async function decide(master: Master, operation: string, input: DecideInput) {

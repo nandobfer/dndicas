@@ -7,6 +7,7 @@ import type { CampaignPlanDoc } from "../../models/plan"
 import { plays } from "../../models/plays"
 import { reconcileGuards, reconcileItems, type ReconcileGuardDoc, type ReconcileItemDoc } from "../../models/reconcile"
 import { sessionBlocks, sessionPreps } from "../../models/session-prep"
+import { cutLinks } from "../../reconcile/archive"
 import { clashes, readFields, type Fields } from "../../reconcile/patch"
 import { targetsOf } from "../../reconcile/scope"
 import type { Affects, Board, Cause, Table, Target } from "../../reconcile/types"
@@ -15,6 +16,7 @@ import { floorsOf } from "../floors/access"
 import { sha256 } from "../materials/job"
 import { livedEntries } from "../plan/facts"
 import { contentOf } from "../plan/plan"
+import { planTree } from "../../plan/tree"
 
 /** A preparação e a mesa como estão agora (DND-134). A mesma leitura serve à tela e, dentro da transação, a quem grava. */
 
@@ -98,6 +100,10 @@ export interface View {
     /** O que aconteceu mudou desde a proposta. */
     outdated: boolean
     clashes: string[]
+    /** Ao arquivar, o que sai junto e as ligações cortadas, resumidos. */
+    takes: string | null
+    /** O que sai junto mudou depois de o mestre aceitar: a proposta volta a pedir conferência. */
+    reopened: boolean
     /** Tudo o que o mestre viu dele: decidir sobre outra coisa é recusado. */
     stamp: string
 }
@@ -108,14 +114,26 @@ export const isMine = ({ target, item }: Pick<View, "target" | "item">, targets:
 const marksIn = (causes: readonly Cause[]) => causes.map((row) => row.mark).sort()
 export const inputOf = ({ pending, now }: Pick<View, "pending" | "now">) => digest(marksIn(pending), now)
 
-export function viewOf(target: Target, causes: readonly Cause[], { guards, items }: Pick<Loaded, "guards" | "items">): View {
+/** O que arquivar este item leva: a cena com os itens e os trechos dela e o que apontava para ela, ou o trecho inteiro. */
+export function takesOf({ content, blocks }: Pick<Board, "content" | "blocks">, { id, kind }: Pick<Target, "id" | "kind">): string {
+    const carried = (keep: (block: Board["blocks"][number]) => boolean) => blocks.filter(keep).map(({ id, content, order, removed, locked }) => [id, content, order, removed, locked])
+    if (kind !== "node") return digest(carried((block) => block.id === id))
+    const nodes = planTree(content).subtreeOf(id)
+    // A posição no plano muda quando outra cena sai; o que é levado continua o mesmo.
+    return digest(nodes.map(({ order: _order, ...node }) => node), carried((block) => block.sceneId === id), cutLinks(content, new Set(nodes.map((node) => node.id))))
+}
+
+export function viewOf(target: Target, causes: readonly Cause[], { board, guards, items }: Pick<Loaded, "board" | "guards" | "items">): View {
     const guard = guards.get(target.id)
     const settled = new Map((guard?.settled ?? []).map((row) => [row.mark, row.by]))
     const pending = causes.filter((row) => !settled.has(row.mark))
     const now = readFields(target.subject)
     const saved = items.get(target.id)
     // O que já foi aplicado é história: uma causa nova pede uma proposta nova.
-    const item = saved?.state === "applied" ? undefined : saved
+    const live = saved?.state === "applied" ? undefined : saved
+    const takes = live?.action === "archive" ? takesOf(board, target) : null
+    const reopened = live?.state === "accepted" && takes !== null && live.takes !== takes
+    const item = live && reopened ? { ...live, state: "open" as const } : live
     return {
         target,
         now,
@@ -125,7 +143,9 @@ export function viewOf(target: Target, causes: readonly Cause[], { guards, items
         item,
         outdated: Boolean(item) && digest(marksIn(pending)) !== digest([...item!.marks].sort()),
         clashes: item ? clashes(item.base, now, nextOf(item)) : [],
-        stamp: digest(marksIn(pending), now, saved?.revision ?? 0, guard?.revision ?? 0),
+        takes,
+        reopened,
+        stamp: digest(marksIn(pending), now, saved?.revision ?? 0, guard?.revision ?? 0, takes),
     }
 }
-export const viewsOf = (loaded: Pick<Loaded, "targets" | "guards" | "items">, { causes }: Pick<Affects, "causes">): Map<string, View> => new Map([...loaded.targets.values()].map((target) => [target.id, viewOf(target, causes.get(target.id) ?? [], loaded)]))
+export const viewsOf = (loaded: Pick<Loaded, "board" | "targets" | "guards" | "items">, { causes }: Pick<Affects, "causes">): Map<string, View> => new Map([...loaded.targets.values()].map((target) => [target.id, viewOf(target, causes.get(target.id) ?? [], loaded)]))

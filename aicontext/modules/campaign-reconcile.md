@@ -20,7 +20,8 @@ Um item só recebe proposta se está preparado, não foi jogado e é alcançado 
 | Escrito ou editado pelo mestre (`mine`) | Recebe proposta, mas fica fora do aceite em lote |
 | Afetado, mas fora do escopo escolhido | Aviso com atalho para ampliar |
 
-O escopo inicial é a próxima sessão preparada e o capítulo dela.
+O escopo é feito de sessões, capítulos ou cenas (`inScope`). O inicial é a próxima sessão preparada e o capítulo dela; vindo de uma cena, só a cena.
+Pedido à IA, lista, lote e aplicação valem só para o escopo: o que foi aceito fora dele espera.
 
 ## Itens e decisões
 
@@ -32,16 +33,23 @@ O escopo inicial é a próxima sessão preparada e o capítulo dela.
   aplicação grava. Rejeitar deixa o item pendente; manter o original encerra a pendência para aquela causa.
 - Todo item vai com um `stamp` do que o mestre viu. Se algo mudou, o servidor recusa. Se o texto mudou depois da proposta, `clashes` faz a tela mostrar
   antes, proposta e agora, e o mestre escolhe.
+- O rascunho do mestre guarda só os campos que ele mudou. Os outros acompanham o item, mesmo mudados em outra janela.
+- Aceitar um arquivamento guarda o resumo do que sai junto (`takesOf`: itens, trechos e ligações cortadas). Se isso mudar, o aceite deixa de valer
+  (`reopened`) e o mestre confere de novo.
 
 ## Aplicar, desfazer e reaproveitar (`server/reconcile/`)
 
 - `apply.ts`: uma transação para o plano e para os roteiros de todas as sessões. Confere tudo de novo e grava tudo ou nada.
+  Os fatos são lidos na mesma transação que a preparação, e `holdFacts` marca os documentos deles: uma correção no diário ao mesmo tempo faz a
+  aplicação recomeçar com o fato novo.
+- A auditoria de aplicar, desfazer e reaproveitar é gravada na mesma transação: sem ela, nada muda.
 - `write.ts`: `Writer` guarda uma cópia do plano e de cada roteiro antes de gravar, com o tipo `reconcile`, que a limpeza das versões automáticas não
   apaga. Qualquer gravação nova de ajustes passa por ele. Avisos e redistribuição do elenco só depois do commit (`wrote`).
 - `undo.ts`: volta **campo a campo**. O que ainda está como a aplicação deixou volta sozinho; o que foi editado depois só volta se o mestre marcar; o que já
   foi jogado fica. Restaurar a versão inteira apagaria edições posteriores, por isso não é usada aqui.
 - Arquivar tira a cena do plano e guarda tudo em `campaign_reconcile_shelf`: nós, trechos, plano do encontro e as ligações cortadas
-  (`reconcile/archive.ts`). A cena da mesa, o mapa e as imagens não são apagados.
+  (`reconcile/archive.ts`). As dependências cortadas são registradas como ficaram depois da aplicação **inteira**, e as cenas dela voltam juntas. Uma
+  dependência que o mestre mudou depois aparece no desfazer como escolha. A cena da mesa, o mapa e as imagens não são apagados.
 - `reuse.ts`: copia uma cena ou um encontro guardado ou não jogado para uma **sessão já preparada**, com ids novos e os mesmos recursos. Resultado e estado de combate não vão.
 - `X-Operation` é o id da aplicação. Repetir, ou pedir duas vezes ao mesmo tempo, não grava de novo.
 
@@ -49,6 +57,7 @@ O escopo inicial é a próxima sessão preparada e o capítulo dela.
 
 - Só roda quando o mestre pede. Agente **Estruturador de campanhas**, origem de consumo `campaign-reconcile`, com um pedido por sessão ou capítulo.
 - Responde por códigos curtos. Item, campo ou citação fora do que foi enviado é descartado. Pedido idêntico já respondido não é pago de novo.
+  Uma alternativa ("Pedir outra") e o fim da rodada são gravados juntos: a retomada não pede outra.
 - Os itens protegidos vão no pedido como fixos: a IA adapta o resto em volta deles.
 - Fila, posse e falha ficam em `campaign_reconcile_runs`. `recoverReconcile` retoma na subida do servidor, na leitura da tela (a cada 15 s, no máximo) e
   na rotina `campaign-reconcile-recovery`.

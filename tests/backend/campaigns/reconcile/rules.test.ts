@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest"
 import { detectDivergences } from "@/features/campaigns/divergence/detect"
 import type { PlanChanges, PlanCommand } from "@/features/campaigns/plan/schema"
 import type { PlanContent } from "@/features/campaigns/plan/types"
-import { archiveEffects, copyCommands, cutLinks, restoreCommands } from "@/features/campaigns/reconcile/archive"
+import { archiveEffects, changedRequires, copyCommands, cutLinks, joinLinks, restoreCommands } from "@/features/campaigns/reconcile/archive"
 import { hideLinks, showLinks } from "@/features/campaigns/reconcile/links"
 import { clashes, readFields, rollback, usable, writeNode } from "@/features/campaigns/reconcile/patch"
 import { relatedTo } from "@/features/campaigns/reconcile/related"
@@ -138,6 +138,22 @@ describe("arquivar e reaproveitar uma cena", () => {
         expect(archiveEffects(content, P("vila"))).toEqual(["“depois” deixa de depender desta cena.", "O caminho de “vila” para “paz” sai do plano.", "Uma escolha de “marco” fica sem destino."])
         const byId = (value: PlanContent) => ({ ...value, nodes: [...value.nodes].sort((a, b) => a.id.localeCompare(b.id)) })
         expect(byId(applyPlan(without, restoreCommands(without, [node(content, "vila")], links, alive)))).toEqual(byId(content))
+    })
+
+    it("duas cenas da mesma dependência, arquivadas juntas, devolvem a dependência inteira", () => {
+        const gone = new Set([P("vila"), P("paz")])
+        const without = applyPlan(content, [{ type: "remove", id: P("vila") }, { type: "remove", id: P("paz") }])
+        const links = joinLinks([...gone].map((id) => cutLinks(content, new Set([id]), gone)))
+        const saved = [node(content, "vila"), node(content, "paz")]
+        const back = applyPlan(without, restoreCommands(without, saved, links, alive))
+        for (const title of ["vila", "paz", "depois", "marco"]) expect(node(back, title)).toEqual(node(content, title))
+        expect(back.paths).toEqual(content.paths)
+        const all_ = new Set(back.nodes.map((row) => row.id))
+        expect(changedRequires(without, links, all_)).toEqual([])
+        const edited = applyPlan(without, [{ type: "update", id: P("depois"), changes: { requires: [all("luta")] } }])
+        expect(changedRequires(edited, links, all_)).toMatchObject([{ node: { title: "depois" }, before: [all("vila", "paz")], after: [] }])
+        expect(node(applyPlan(edited, restoreCommands(edited, saved, links, alive)), "depois").requires).toEqual([all("luta")])
+        expect(node(applyPlan(edited, restoreCommands(edited, saved, links, alive, new Set([P("depois")]))), "depois").requires).toEqual([all("vila", "paz")])
     })
 
     it("o que o mestre ligou de outro jeito depois fica como está", () => {

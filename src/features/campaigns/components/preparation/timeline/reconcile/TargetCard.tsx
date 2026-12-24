@@ -52,7 +52,7 @@ export function TargetCard({ row, selected, onSelect, focus }: { row: ReconcileT
     const draft = editable ? drafts.get(row.id) : undefined
     const seen = { id: row.id, stamp: row.stamp }
     const decide = (action: "accept" | "reject" | "reopen" | "keep" | "protect" | "unprotect") => void actions.run({ path: "decide", body: { action, items: [seen] } })
-    const edit = () => setDraft(row.id, { base: row.now, fields: { ...row.now, ...item?.fields } })
+    const edit = () => setDraft(row.id, { base: row.now, fields: { ...item?.fields } })
     const why = row.causes.flatMap((cause) => ({ ...cause, info: causes.get(cause.mark), cited: Boolean(item?.evidence.includes(cause.mark)) }))
     const linked = row.links.flatMap((other) => targets.get(other)?.title || [])
     const proposed = item && !["missing", "none", "keep"].includes(state)
@@ -111,6 +111,11 @@ export function TargetCard({ row, selected, onSelect, focus }: { row: ReconcileT
             {state === "conflict" && (
                 <p role="status" className={notice}>
                     <TriangleAlert className="mt-px size-3.5 shrink-0" aria-hidden /> O texto mudou depois desta proposta. Escolha qual fica.
+                </p>
+            )}
+            {item?.reopened && (
+                <p role="status" className={notice}>
+                    <TriangleAlert className="mt-px size-3.5 shrink-0" aria-hidden /> O que sai junto mudou depois de você aceitar. Confira o que acontece e aceite de novo.
                 </p>
             )}
             {item?.reason && (
@@ -177,10 +182,11 @@ function Editor({ row }: { row: ReconcileTargetDto }) {
     const [error, setError] = useState<string | null>(null)
     const id = useId()
     const draft = drafts.get(row.id)!
+    const shown = (key: string) => draft.fields[key] ?? row.now[key] ?? ""
     const save = async () => {
         // A primeira vez só avisa; salvar de novo é escolha dele, já com o texto de agora à vista.
         if (!sameFields(draft.base, row.now)) {
-            setDraft(row.id, { ...draft, base: row.now })
+            setDraft(row.id, { base: row.now, fields: changed(draft.base, draft.fields) })
             return setError(CHANGED)
         }
         const fields = changed(row.now, draft.fields)
@@ -201,10 +207,10 @@ function Editor({ row }: { row: ReconcileTargetDto }) {
                     return isShort(key) ? (
                         <div key={key} className="space-y-1.5">
                             <Label htmlFor={`${id}-${key}`}>{label}</Label>
-                            <Input id={`${id}-${key}`} value={draft.fields[key] ?? ""} maxLength={max} onChange={(event) => put(key, event.target.value)} />
+                            <Input id={`${id}-${key}`} value={shown(key)} maxLength={max} onChange={(event) => put(key, event.target.value)} />
                         </div>
                     ) : (
-                        <JournalMarkdownEditor key={key} campaignId={dto.campaignId} id={`${id}-${key}`} label={label} value={draft.fields[key] ?? ""} maxLength={max} mentions={dto.cited.entries} images={dto.cited.images} catalogImages={dto.cited.catalogImages} compact identify={false} onChange={(value) => put(key, value)} />
+                        <JournalMarkdownEditor key={key} campaignId={dto.campaignId} id={`${id}-${key}`} label={label} value={shown(key)} maxLength={max} mentions={dto.cited.entries} images={dto.cited.images} catalogImages={dto.cited.catalogImages} compact identify={false} onChange={(value) => put(key, value)} />
                     )
                 })}
                 {!sameFields(draft.base, row.now) && <FieldsDiff keys={Object.keys(changed(draft.base, row.now))} labels={row.labels} sides={[draft.base, row.now]} names={["Quando você começou", "Agora"]} />}

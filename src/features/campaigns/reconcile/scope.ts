@@ -16,6 +16,9 @@ const sessionOf = (tree: PlanTree, node: PlanNode) => (node.kind === "session" ?
 const chapterOf = (tree: PlanTree, node: PlanNode) => (node.kind === "chapter" ? node : tree.ancestorsOf(node.id).find((row) => row.kind === "chapter"))
 const sceneOf = (tree: PlanTree, node: PlanNode) => (node.kind === "scene" ? node : tree.ancestorsOf(node.id).find((row) => row.kind === "scene"))
 
+/** O escopo é feito de sessões, capítulos e cenas: um item entra pelo lugar ou pela cena em que está. */
+export const inScope = (scope: ReadonlySet<string>, { placeId, sceneId }: { placeId: string; sceneId: string | null }) => scope.has(placeId) || (sceneId !== null && scope.has(sceneId))
+
 /** Sessões com algo pronto: marcadas como preparadas ou com roteiro escrito, nelas ou nas cenas delas. */
 export function preparedSessions({ content, blocks }: Pick<Board, "content" | "blocks">): Set<string> {
     const tree = planTree(content)
