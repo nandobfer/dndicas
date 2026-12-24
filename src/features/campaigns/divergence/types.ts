@@ -121,6 +121,8 @@ export interface DivergenceInput {
     current: PlanContent
     original: PlanBase | null
     pieces: PlanPiece[]
+    /** Trechos que já não estão no plano: só para ler o que as versões usadas em jogo tinham. */
+    former: PlanPiece[]
     /** Entradas marcadas como acontecidas. */
     lived: ReadonlySet<string>
     nights: Night[]

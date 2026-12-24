@@ -23,7 +23,8 @@ que ainda precisa de revisão. Só o mestre vê. **Nada aqui muda o plano, o di�
 
 **Dois planos, duas perguntas.** O que cada fato foi (antecipação, substituição, convergência) se decide pelo plano que valia naquele instante
 (`graphAt`, em `story.ts`). O que ele ainda alcança se calcula sobre o plano de hoje. Um item vivido pode não existir mais no plano atual: nunca
-assuma que `graph.units` o tem.
+assuma que `graph.units` o tem; use `unitOf`, que cai na versão daquela noite. Uma correspondência do mestre com um item que saiu do plano continua
+valendo, só sem impacto nas preparações. `former` traz as situações e os trechos que já saíram.
 
 ## Tipos
 
@@ -50,7 +51,7 @@ assuma que `graph.units` o tem.
 | Coleção | O que guarda |
 |---|---|
 | `campaign_divergence_runs` | Um por campanha: fila, posse, geração, falha e se a IA lê sozinha |
-| `campaign_divergence_readings` | O que a IA leu, com o `stamp` do fato e o `target` do item. Fato mudado ou item reescrito derruba a leitura |
+| `campaign_divergence_readings` | O que a IA leu, com o `stamp` do fato e o `target` do item (`targetStamp`): título, texto, nome dos lugares e, nos efeitos, título e resumo do capítulo. Se algo disso muda, a leitura cai. O que entrar no pedido precisa entrar ali |
 | `campaign_divergence_decisions` | O que o mestre decidiu, por fato ou por divergência |
 
 A `key` de uma divergência é estável (tipo e do que ela fala): é por ela que a decisão sobrevive ao recálculo. Se o fato mudar depois, a decisão
@@ -83,11 +84,13 @@ arquivada só consulta e não chama a IA. `campaigns.divergences.changed` vai s�
   - `original`: como o plano original era. Item com o mesmo nome, lugar e ordem é um só; o renomeado ou movido ganha uma cópia (`originalCopyId`).
 - Sem a camada Atual, a base é o próprio plano original salvo, e a tela não edita. Rótulo de rota que mudou só aparece assim: com as duas camadas
   ligadas, a rota comum mostra o rótulo atual.
-- A situação de cada item segue a correção do mestre com ou sem "Comparar".
+- A situação de cada item segue a correção do mestre com ou sem "Comparar", no desenho e no painel. O painel lê o que está na tela: sem a camada
+  Atual, o item como era no original, só para leitura.
+- Plano atual vazio não esconde a história: se há o que mostrar, as visões continuam, com um aviso para criar um capítulo.
 - Sem comparar, a tela mostra o passado vivido, com os improvisos, e o futuro de hoje. "Comparar" liga as camadas Original, Vivido e Atual, os
   filtros, a lista e a reprodução.
 - Cada camada tem o próprio traço, além da cor (`LINE_STROKES`). O caminho novo se desenha uma vez. Com movimento reduzido, já aparece inteiro.
-- A reprodução nunca começa sozinha.
+- A reprodução nunca começa sozinha. O que só o Vivido trouxe (`livedOnly`), com os lugares onde estava, fica escondido até a sessão em que aconteceu.
 - URL: `comparar=sim` e `desvio=<divergência ou improviso>`.
 - `DivergenceSummary` mostra o resumo na visão geral e no fim da revisão da sessão.
 

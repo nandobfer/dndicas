@@ -180,4 +180,32 @@ describe("Reprodução", () => {
         expect(frames[1]).toMatchObject({ nowId: P("farol"), hidden: new Set() })
         expect(frames[1]!.divergences.map((row) => row.kind)).toContain("branch")
     })
+    describe("a cena criada depois do original, vivida e tirada do plano", () => {
+        const grown = applyPlan(base, [add("c3", "chapter"), add("s3", "session", "c3"), add("ponte", "scene", "s3")])
+        const source = read(input(base, [night(base, "n1", "s1", [["happened", "porto"]]), night(grown, "n2", "s3", [["happened", "ponte"]])], { original: base }))
+        const frames = (layers: CompareLayer[], from = source, now = base) => playbackFrames(from.nights, compareTimelines(now, base, from, new Set(layers)), from.divergences)
+        it("só entra na sessão em que aconteceu, com a sessão e o capítulo dela", () => {
+            const [first, second] = frames(["original", "lived", "current"])
+            expect(first!.hidden).toEqual(new Set(["ponte", "s3", "c3"].map(P)))
+            expect(second!.hidden).toEqual(new Set())
+            expect(second!.fresh).toEqual(new Set([P("ponte")]))
+        })
+        it("o que o original também tem fica à vista desde o começo, a menos que ele esteja desligado", () => {
+            const now = applyPlan(base, [remove("farol")])
+            const later = read(input(now, [night(base, "n1", "s1", [["happened", "porto"]]), night(base, "n2", "s1", [["happened", "farol"]])], { original: base }))
+            expect(frames(["original", "lived", "current"], later, now)[0]!.hidden).toEqual(new Set())
+            expect(frames(["lived", "current"], later, now).map((frame) => [...frame.hidden])).toEqual([[P("farol")], []])
+        })
+        it("só com o vivido, cada item entra quando acontece", () => {
+            expect(frames(["lived"]).map((frame) => [...frame.hidden].sort())).toEqual([["ponte", "s3", "c3"].map(P).sort(), []])
+        })
+    })
+    it("uma pista vivida que saiu do roteiro conta na cena onde estava, mesmo que a cena também saia", () => {
+        const told = { ...input(base, [{ ...night(base, "n1", "s1", [["improvised", "acharam o mapa"]]) }]), former: [clue("mapa", "porto")], decisions: { verdicts: [], matches: [{ factId: "n1/acharam o mapa", unitId: P("mapa"), way: "is" as const, cleared: false, stamp: "1", revision: 1 }] } }
+        expect(compareTimelines(base, base, read(told), ALL).trail.map((row) => row.nodeId)).toEqual([P("porto")])
+        const current = applyPlan(base, [remove("porto")])
+        const { trail, content } = compareTimelines(current, null, read({ ...told, current }), ALL)
+        expect(trail.map((row) => row.nodeId)).toEqual([P("porto")])
+        expect(childrenOf(content, "s1")).toContain("porto")
+    })
 })

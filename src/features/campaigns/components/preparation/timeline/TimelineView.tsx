@@ -101,7 +101,9 @@ function Timeline({ campaign, navigation, data, plan, active }: { campaign: Camp
     const [width, ref] = useWidth()
     const wide = width >= WIDE
     const mode = location.view ?? (wide ? "mapa" : "lista")
-    const node = location.item && !location.divergence ? plain.tree.byId.get(location.item) : undefined
+    /** O que o painel lê: o plano que se edita, na situação que a comparação calculou, ou a versão que está na tela, só para ler. */
+    const shown = useMemo(() => (comparison.readOnly ? model : model.stages === plain.stages ? plain : { ...plain, stages: model.stages }), [comparison.readOnly, model, plain])
+    const node = location.item && !location.divergence ? shown.tree.byId.get(location.item) : undefined
     const { selected } = comparison
 
     const key = focusKey(campaign.me.userId, campaign.id)
@@ -178,7 +180,7 @@ function Timeline({ campaign, navigation, data, plan, active }: { campaign: Camp
         }
     }, [campaign, editable, data, run, open, go, unsaved, setMenu, ask])
 
-    const draft = node && viewing === null ? drafts.get(node.id) : undefined
+    const draft = node && viewing === null && !comparison.readOnly ? drafts.get(node.id) : undefined
     const setDraft = (id: string, next: TimelineDraft | null) =>
         setDrafts((before) => {
             const map = new Map(before)
@@ -294,7 +296,7 @@ function Timeline({ campaign, navigation, data, plan, active }: { campaign: Camp
     const panelClass = mode !== "lista" && wide ? "absolute inset-y-2 right-2 z-20 w-96 shadow-2xl" : wide ? "sticky top-[calc(var(--site-header-bottom,0px)_+_0.5rem)] max-h-[80dvh]" : ""
     const aside = comparing?.opened ? <DivergencePanel key={comparing.opened.key} view={comparing} onClose={close} className={panelClass} /> : comparing?.ghost ? <GhostPanel key={comparing.ghost} view={comparing} id={comparing.ghost} onClose={close} className={panelClass} /> : null
     const panel = aside ?? (node && (
-        <TimelineModelProvider value={plain}>
+        <TimelineModelProvider value={shown}>
             <PlanItemPanel
                 key={`${node.id}:${viewing}`}
                 node={node}
@@ -315,7 +317,9 @@ function Timeline({ campaign, navigation, data, plan, active }: { campaign: Camp
     ))
 
     const target = dialog && "id" in dialog ? data.nodes.find((item) => item.id === dialog.id) : undefined
-    const empty = !plain.content.nodes.length
+    /** O plano pode estar vazio e a história, não: o que decide é o que há para mostrar. */
+    const empty = !model.content.nodes.length
+    const comparable = viewing === null && (!empty || comparison.on || data.originalVersion !== null || Boolean(comparing?.data.steps.length))
     const surface = cn("h-[min(72dvh,760px)] min-h-96", !wide && panel && "h-[42dvh] min-h-72")
     return (
         <TimelineModelProvider value={model}>
@@ -345,7 +349,7 @@ function Timeline({ campaign, navigation, data, plan, active }: { campaign: Camp
                                 <TimelineSkeleton />
                             ) : (
                                 <div ref={root} className="space-y-3">
-                                    <TimelineToolbar mode={mode} entity={location.entity} saving={saving} refreshing={query.isFetching && !saving} comparing={comparison.on} onCompare={viewing === null && !empty ? comparison.toggle : null} onMode={(view) => go({ view })} onEntity={(entity) => go({ entity })} onPick={startPicking} />
+                                    <TimelineToolbar mode={mode} entity={location.entity} saving={saving} refreshing={query.isFetching && !saving} comparing={comparison.on} onCompare={comparable ? comparison.toggle : null} onMode={(view) => go({ view })} onEntity={(entity) => go({ entity })} onPick={startPicking} />
                                     <PickBar onCancel={() => setPicking(null)} />
                                     {query.isError && (
                                         <div role="alert" className="flex flex-wrap items-center gap-3 rounded-xl border border-amber-400/25 bg-amber-500/10 px-3 py-2 text-sm text-amber-100">
@@ -402,6 +406,21 @@ function Timeline({ campaign, navigation, data, plan, active }: { campaign: Camp
                                                 ))}
                                             <StoryPanel />
                                             <LooseFacts />
+                                            {!empty && !plain.content.nodes.length && (
+                                                <div role="status" className="flex flex-wrap items-center gap-2 rounded-xl border border-white/10 bg-white/[0.03] px-3 py-2 text-sm text-white/70">
+                                                    <span className="mr-auto">O plano atual está vazio. O que aparece aqui já foi vivido ou estava no plano original.</span>
+                                                    {editable && (
+                                                        <>
+                                                            <Button size="sm" variant="ghost" onClick={() => go({ area: "estruturar" })}>
+                                                                Estruturar com IA
+                                                            </Button>
+                                                            <Button size="sm" variant="outline" onClick={() => actions.add("chapter", null)}>
+                                                                Criar capítulo
+                                                            </Button>
+                                                        </>
+                                                    )}
+                                                </div>
+                                            )}
                                             <PreparationState
                                                 status={empty ? "empty" : "ready"}
                                                 loading={null}
@@ -462,7 +481,7 @@ function Timeline({ campaign, navigation, data, plan, active }: { campaign: Camp
                                 }}
                             />
                         )}
-                        <TimelineModelProvider value={plain}>
+                        <TimelineModelProvider value={shown}>
                             {menu && <PlanItemMenu key={`${menu.id}:${menu.x}:${menu.y}`} state={menu} onClose={() => setMenu(null)} />}
                             {editable && target && dialog?.type === "move" && <MoveDialog node={target} onClose={() => ask(null)} />}
                             {editable && target && dialog?.type === "connect" && <ConnectDialog node={target} onClose={() => ask(null)} />}

@@ -3,6 +3,7 @@ import { summaryOf, summaryText } from "@/features/campaigns/divergence/decision
 import { situationsOf } from "@/features/campaigns/divergence/pieces"
 import type { PlanRequirement } from "@/features/campaigns/plan/schema"
 import type { MatchReading, Night } from "@/features/campaigns/divergence/types"
+import { applyPlan } from "@/features/campaigns/plan/commands"
 import { add, all, any, connect, P, plan, remove } from "../plan/build"
 import { change, clue, detect, input, kinds, night, one, touched } from "./build"
 
@@ -46,6 +47,35 @@ describe("antecipação", () => {
         expect(found.uncertainties[0]).toContain("Confira")
         // A IA não marca nada como vivido.
         expect(detect(value).states[P("selo")]).toBe("ahead")
+    })
+})
+
+describe("o que saiu do plano depois da sessão", () => {
+    const told = night(base, "n1", "s1", [["improvised", "negociação"], ["skipped", "altar"], ["postponed", "porta"]])
+    const chose = (unit: string) => ({ verdicts: [], matches: [{ factId: "n1/negociação", unitId: P(unit), way: "replaces" as const, cleared: false, stamp: "1", revision: 1 }] })
+    it("a substituição confirmada continua sendo do item que a noite tinha, sem alcançar o que já não depende dele", () => {
+        const before = input(base, [told], { decisions: chose("espiao") })
+        expect(kinds(before, "substitution")).toEqual(["substitution espiao"])
+        expect(touched(before, "substitution")).not.toEqual([])
+        const after = { ...before, current: applyPlan(base, [remove("espiao")]) }
+        expect(one(after, "substitution")).toMatchObject({ key: one(before, "substitution").key, title: "espiao", by: "master", confidence: "sure", impact: "none", affected: [] })
+        expect(kinds(after, "branch")).toEqual([])
+        expect(detect(after).matches[0]).toMatchObject({ unitId: P("espiao"), by: "master" })
+    })
+    it("vale também para uma pista ou um encontro que o roteiro tinha, e para o que a noite só teve antes de trocar de versão", () => {
+        const cut = { ...input(base, [told], { decisions: chose("selo") }), former: [clue("selo", "espiao")] }
+        expect(kinds(cut, "substitution")).toEqual(["substitution selo"])
+        const now = applyPlan(base, [remove("espiao")])
+        const swapped = { ...told, plan: now, earlier: [{ until: 5, plan: base, approximate: false }] }
+        expect(kinds(input(now, [swapped], { decisions: chose("espiao") }), "substitution")).toEqual(["substitution espiao"])
+    })
+    it("um destino que a noite nunca teve não vale: fica o que a revisão disse", () => {
+        expect(kinds(input(base, [told], { decisions: chose("inexistente") }), "branch")).toEqual(["branch negociação"])
+    })
+    it("o que foi pulado ou adiado naquela noite também não some", () => {
+        const now = input(applyPlan(base, [remove("altar"), remove("porta")]), [told])
+        expect(kinds(now).filter((row) => !row.startsWith("branch"))).toEqual(["omission altar", "postponement porta"])
+        expect(one(now, "omission")).toMatchObject({ effect: "Depois disso, saiu do plano.", impact: "none" })
     })
 })
 

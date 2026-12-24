@@ -71,7 +71,7 @@ export async function readMatches(job: DivergenceJob, source: DivergenceSource):
         const unit = units.find(item)
         if (!fact || !unit || seen.has(fact.id)) return []
         seen.add(fact.id)
-        return [{ factId: fact.id, stamp: fact.stamp, target: targetStamp(unit), unitId: unit.id, way, confidence, why }]
+        return [{ factId: fact.id, stamp: fact.stamp, target: targetStamp(story.graph, unit, "match"), unitId: unit.id, way, confidence, why }]
     })
 }
 
@@ -94,7 +94,7 @@ export async function readEffects(job: DivergenceJob, source: DivergenceSource):
         return effects.flatMap(({ fact: code, item, contradicts, confidence, why }) => {
             const fact = facts.find(code)
             const unit = own.find(item)
-            return fact && unit ? [{ factId: fact.id, stamp: fact.stamp, target: targetStamp(unit), unitId: unit.id, contradicts, confidence, why }] : []
+            return fact && unit ? [{ factId: fact.id, stamp: fact.stamp, target: targetStamp(graph, unit, "effect"), unitId: unit.id, contradicts, confidence, why }] : []
         })
     })
     return [...new Map(found.flat().map((row) => [`${row.factId}:${row.unitId}`, row])).values()]

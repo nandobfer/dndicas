@@ -279,6 +279,28 @@ describe("leitura da IA", () => {
         expect(row(await load(), "invalidation")).toBeTruthy()
     })
 
+    it("o que a IA leu em volta do item também conta: o resumo do capítulo, nos efeitos, e o nome dos lugares", async () => {
+        await told(await play(), "improvised", BRAKKA)
+        linkBrakka()
+        await analyze()
+        await sweep()
+        const edit = async (title: string, changes: Record<string, string>) => {
+            await CampaignPlans.updateOne({ campaignId: world.id }, { $set: Object.fromEntries(Object.entries(changes).map(([key, value]) => [`nodes.$[node].${key}`, value])) }, { arrayFilters: [{ "node.id": P(title) }] })
+            return load()
+        }
+        expect(row(await load(), "invalidation")).toBeTruthy()
+        const guided = await edit("A guerra", { summary: "Outro inimigo comanda o encontro, e Brakka ajuda o grupo." })
+        expect(row(guided, "invalidation")).toBeUndefined()
+        expect(guided.run.planChanged).toBe(true)
+        // A ligação não recebeu o resumo de nenhum capítulo, só o nome dos lugares.
+        expect(row(await edit("A cripta", { summary: "Tudo mudou aqui." }), "substitution")).toBeTruthy()
+        expect(row(await edit("A cripta", { title: "A cripta vazia" }), "substitution")).toBeUndefined()
+        await analyze()
+        await sweep()
+        expect(row(await load(), "invalidation")).toBeTruthy()
+        expect(row(await load(), "substitution")).toBeTruthy()
+    })
+
     it("mostra o que cada etapa consumiu, nesta análise e na campanha toda", async () => {
         await told(await play(), "improvised", BRAKKA)
         await analyze()
@@ -393,6 +415,24 @@ describe("decisões do mestre", () => {
         // Desfeita, volta a valer o que a revisão diz.
         await post("matches", { action: "clear", factId }, 1)
         expect((await load()).matches.find((match) => match.factId === factId)!.by).not.toBe("master")
+    })
+
+    it("a substituição confirmada continua mesmo que o item ou a situação saia do plano", async () => {
+        const situation = randomUUID()
+        await CampaignPlans.updateOne({ campaignId: world.id }, { $set: { "nodes.$[node].brief": [{ id: situation, section: "situation", title: "O cerco", text: "Brakka cerca a cripta.", entryId: null, ways: [], requires: [] }] } }, { arrayFilters: [{ "node.id": P("A cripta") }] })
+        const factId = `item:${await told(await play(), "improvised", BRAKKA)}`
+        const title = async (unitId: string, revision: number) => {
+            await post("matches", { action: "set", factId, unitId, way: "replaces" }, revision)
+            return row(await load(), "substitution")?.title
+        }
+        expect(await title(situation, 0)).toBe("O cerco")
+        await CampaignPlans.updateOne({ campaignId: world.id }, { $set: { "nodes.$[].brief": [] } })
+        expect(row(await load(), "substitution")).toMatchObject({ title: "O cerco", by: "master", affected: [] })
+        expect(await title(P("Emboscada de Brakka"), 1)).toBe("Emboscada de Brakka")
+        await CampaignPlans.updateOne({ campaignId: world.id }, { $pull: { nodes: { id: P("Emboscada de Brakka") } }, $set: { paths: [] } } as never)
+        const dto = await load()
+        expect(row(dto, "substitution")).toMatchObject({ title: "Emboscada de Brakka", by: "master" })
+        expect(row(dto, "branch")).toBeUndefined()
     })
 
     it("descartar tira da conta, desfazer devolve, e a revisão vista precisa ser a de agora", async () => {

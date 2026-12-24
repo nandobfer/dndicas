@@ -7,6 +7,7 @@ import { CampaignPlans, CampaignPlanVersions, type CampaignPlanDoc, type Campaig
 import { plays, type PlayDoc } from "../../models/plays"
 import { items, type ItemDoc } from "../../models/session-analysis"
 import { sessionBlocks } from "../../models/session-prep"
+import { holderOf, planGraph, type PlanGraph, type Unit } from "../../divergence/graph"
 import { pieceOf, situationsOf } from "../../divergence/pieces"
 import type { DivergenceInput, FactSource, Night, NightChange, NightOutcome, PlanBase, PlanPiece } from "../../divergence/types"
 import type { PlanContent } from "../../plan/types"
@@ -21,8 +22,11 @@ import { contentOf } from "../plan/plan"
  * Só lê: nada do plano, do diário ou das partidas é gravado a partir daqui.
  */
 const stampOf = (...parts: unknown[]) => sha256(JSON.stringify(parts)).slice(0, 16)
-/** O que de um item do plano a IA lê. Reescrito, o que ela disse dele não vale mais; mudar de lugar ou de ordem não o reescreve. */
-export const targetStamp = ({ title, text }: { title: string; text: string }) => stampOf(title, text)
+/** O que a IA leu para falar de um item: ele, o nome dos lugares onde está e, nos efeitos, o capítulo. Se algo disso muda, o que ela disse não vale mais. */
+export function targetStamp({ tree }: PlanGraph, { nodeId, title, text }: Unit, kind: DivergenceReadingDoc["kind"]) {
+    const chapter = kind === "effect" ? holderOf(tree, nodeId, "chapter") : undefined
+    return stampOf(title, text, tree.ancestorsOf(nodeId).map((node) => node.title), chapter ? [chapter.title, chapter.summary] : null)
+}
 const NO_SOURCE: FactSource = { playId: null, analysisId: null, itemId: null, entryId: null, recordingId: null, at: null, lineId: null }
 
 type Reviewed = Pick<ItemDoc, "_id" | "session" | "group" | "order" | "machine" | "edit" | "evidence" | "applied" | "linked">
@@ -47,7 +51,8 @@ const foundClues = ({ _id, status, clues }: PlayDoc, pieces: ReadonlyMap<string,
           })
 
 type Copy = Pick<CampaignPlanVersionDoc, "version" | "content" | "createdAt">
-const WITHOUT_TEXT = { "content.nodes.brief": 0, "content.story": 0 }
+const WITHOUT_TEXT = { "content.nodes.brief.text": 0, "content.nodes.brief.ways": 0, "content.story": 0 }
+const completed = ({ content }: Copy) => contentOf({ ...content, nodes: content.nodes.map((node) => ({ ...node, brief: (node.brief ?? []).map((block) => ({ ...block, text: "", ways: [] })) })) })
 
 /** As versões que valeram durante o jogo. Trocar a sessão do plano depois de encerrar guarda outra, que não é a daquela noite. */
 const usedDuring = ({ versions, endedAt }: PlayDoc) => versions.filter((row, i) => i === 0 || endedAt === null || row.at < endedAt)
@@ -72,10 +77,12 @@ async function usedPlans(campaignId: string, list: readonly PlayDoc[], original:
     )
     const versions = [...new Set([...[...choice.values()].flatMap((used) => used.flatMap((row) => row.version ?? [])), ...(original === null ? [] : [original])])]
     const rows = versions.length ? await CampaignPlanVersions.find({ campaignId, version: { $in: versions } }).select(WITHOUT_TEXT).lean<Copy[]>() : []
-    const contents = new Map<number, PlanBase>(rows.map((row) => [row.version, contentOf(row.content)]))
+    const contents = new Map<number, PlanBase>(rows.map((row) => [row.version, completed(row)]))
     const read = (version: number | null) => (version === null ? null : (contents.get(version) ?? null))
     return {
         original: read(original),
+        /** As situações que elas tinham. O texto não vem: serve só para dizer de que se fala. */
+        situations: [...contents.values()].flatMap(situationsOf),
         of: (id: string): Pick<Night, "plan" | "approximate" | "earlier"> => {
             const used = choice.get(id)!.map((row) => ({ at: row.at, plan: read(row.version), approximate: row.approximate }))
             const { plan, approximate } = used.at(-1)!
@@ -134,9 +141,11 @@ export interface DivergenceSource extends DivergenceInput {
     outdated: number
 }
 
-export async function loadPieces(campaignId: string, content: PlanContent): Promise<PlanPiece[]> {
-    const blocks = await sessionBlocks().find({ campaignId, removed: false, sessionId: { $ne: null }, "content.kind": { $in: ["clue", "encounter"] } }).sort({ sessionId: 1, order: 1 }).toArray()
-    return [...situationsOf(content), ...blocks.flatMap((block) => pieceOf({ id: block._id, sceneId: block.sceneId, sessionId: block.sessionId!, content: block.content }) ?? [])]
+/** Os trechos do plano e os do roteiro que o mestre já tirou. */
+async function loadPieces(campaignId: string, content: PlanContent): Promise<{ pieces: PlanPiece[]; removed: PlanPiece[] }> {
+    const blocks = await sessionBlocks().find({ campaignId, sessionId: { $ne: null }, "content.kind": { $in: ["clue", "encounter"] } }).sort({ sessionId: 1, order: 1 }).toArray()
+    const written = (removed: boolean) => blocks.flatMap((block) => (block.removed === removed ? (pieceOf({ id: block._id, sceneId: block.sceneId, sessionId: block.sessionId!, content: block.content }) ?? []) : []))
+    return { pieces: [...situationsOf(content), ...written(false)], removed: written(true) }
 }
 
 export async function loadDivergenceSource(campaignId: string): Promise<DivergenceSource> {
@@ -152,7 +161,7 @@ export async function loadDivergenceSource(campaignId: string): Promise<Divergen
     const analyses = new Map(list.flatMap((play) => (play.analysisId ? [play.analysisId] : [play._id, ...play.recordings]).map((id) => [id, play] as const)))
     const loose = [...new Set(moments.flatMap((row) => (analyses.has(row.session) ? [] : [row.session])))]
     const ids = [...new Set(moments.flatMap((row) => [row.entryId, ...detailed(row.now), ...(row.before ? detailed(row.before) : [])]))]
-    const [pieces, lived, plans, approved, entries, heads] = await Promise.all([
+    const [{ pieces, removed }, lived, plans, approved, entries, heads] = await Promise.all([
         loadPieces(campaignId, current),
         livedEntries(campaignId, current),
         usedPlans(campaignId, list, doc?.originalVersion ?? null),
@@ -165,7 +174,9 @@ export async function loadDivergenceSource(campaignId: string): Promise<Divergen
     ])
     const reviewed = await stillHappened(campaignId, approved)
     const names = new Map(entries.map((row) => [String(row._id), row.draft.title]))
-    const pieceById = new Map(pieces.map((piece) => [piece.id, piece]))
+    const former = [...plans.situations, ...removed]
+    // Uma pista entregue continua entregue, mesmo que depois saia do roteiro.
+    const pieceById = new Map([...former, ...pieces].map((piece) => [piece.id, piece]))
     const reviewedOf = Map.groupBy(reviewed, (item) => analyses.get(item.session)?._id ?? item.session)
     const momentsOf = Map.groupBy(moments, (row) => analyses.get(row.session)?._id ?? row.session)
     const told = (id: string, playId: string | null) =>
@@ -196,14 +207,18 @@ export async function loadDivergenceSource(campaignId: string): Promise<Divergen
     ].sort((a, b) => a.startedAt - b.startedAt)
 
     const stamps = new Map(nights.flatMap((night) => [...night.outcomes, ...night.changes].map((fact) => [fact.id, fact.stamp] as const)))
-    const targets = new Map([...current.nodes.map((node) => [node.id, targetStamp({ title: node.title, text: node.summary })] as const), ...pieces.map((piece) => [piece.id, targetStamp(piece)] as const)])
-    const valid = readings.filter((row) => stamps.get(row.factId) === row.stamp && row.unitId !== null && targets.get(row.unitId) === row.target)
+    const graph = planGraph(current, pieces)
+    const valid = readings.filter((row) => {
+        const unit = graph.units.get(row.unitId ?? "")
+        return stamps.get(row.factId) === row.stamp && unit && targetStamp(graph, unit, row.kind) === row.target
+    })
     return {
         campaignId,
         plan: { revision: doc?.revision ?? 0, originalVersion: doc?.originalVersion ?? null },
         current,
         original: plans.original,
         pieces,
+        former,
         lived,
         nights,
         readings: {

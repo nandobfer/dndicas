@@ -42,6 +42,8 @@ export interface Comparison {
     links: ReadonlyMap<string, "lived" | "original">
     /** Onde a história voltou ao que estava previsto, depois de um desvio. */
     returns: ReadonlySet<string>
+    /** Estão no roteiro só porque a história passou por ali: nenhuma outra camada ligada os tem. */
+    livedOnly: ReadonlySet<string>
     /** Passos vividos, com o item em que cada um aparece. */
     trail: readonly { step: LivedStep; nodeId: string }[]
 }
@@ -174,7 +176,7 @@ function tellStory(draft: Draft, current: PlanContent, source: CompareSource, no
         return true
     }
     for (const step of source.steps) {
-        const home = step.unitId && nodeOf(step.unitId)
+        const home = step.unitId && (step.gone[0]?.id ?? nodeOf(step.unitId))
         if (home) {
             const known = draft.byId.has(home)
             if (!known && (!insert || !rebuild(plan.byId.has(home) ? [plan.byId.get(home)!, ...plan.ancestorsOf(home)] : step.gone, step))) continue
@@ -231,6 +233,7 @@ export function compareTimelines(current: PlanContent, original: Base | null, so
         const now = new Set(current.nodes.map((node) => node.id))
         for (const { id } of past.nodes) if (!now.has(id)) ghosts.set(id, "original")
     }
+    const planned = new Set(draft.byId.keys())
     const { trail, forward } = tellStory(draft, current, source, nodeOf, ghosts, layers.has("lived"))
 
     const merged: PlanContent = { ...base, nodes: draft.byId.size > base.nodes.length ? draft.nodes() : base.nodes }
@@ -257,7 +260,9 @@ export function compareTimelines(current: PlanContent, original: Base | null, so
 
     const lived = new Set([...trail.map((row) => row.nodeId), ...Object.entries(source.states).flatMap(([id, state]) => (state === "lived" ? [id] : []))])
     const returns = new Set(source.divergences.flatMap((row) => (row.kind === "branch" && row.otherId ? [nodeOf(row.otherId)] : [])))
-    return { content: past || layers.has("current") ? merged : onlyLived(merged, ghosts, lived), ghosts, lived, links, returns, trail }
+    const alone = !past && !layers.has("current")
+    const content = alone ? onlyLived(merged, ghosts, lived) : merged
+    return { content, ghosts, lived, links, returns, trail, livedOnly: new Set(content.nodes.flatMap(({ id }) => (alone || !planned.has(id) ? [id] : []))) }
 }
 
 /** O plano como foi salvo no original, com o que só o atual sabe dizer. */

@@ -7,6 +7,7 @@ import { FRAME_MS, playbackFrames, type PlaybackFrame } from "../../../../diverg
 import type { Divergence } from "../../../../divergence/types"
 import { useCampaignDivergences, useDivergenceActions, type DivergenceActions } from "../../../../hooks/useCampaignDivergences"
 import { useCampaignPlanVersion } from "../../../../hooks/useCampaignPlan"
+import { planIssues } from "../../../../plan/reachability"
 import type { CampaignPlanDto } from "../../../../plan/types"
 import { filterPlan, type PlanFilter, type PlanStage } from "../../../../plan/view"
 import type { PreparationNavigation } from "../../preparation-navigation"
@@ -82,8 +83,8 @@ export function useTimelineComparison({ campaignId, plan, plain, navigation, act
     const comparison = useMemo(() => data && compareTimelines(contentOf(plan), original, data, layers), [data, plan, original, layers])
     const merged = useMemo(
         // Sem nada a somar, a tela usa o próprio plano.
-        () => (comparison && (on || comparison.ghosts.size) ? planModel({ ...plan, ...comparison.content, entries: [...(original?.entries ?? []), ...plan.entries], scenes: [...(original?.scenes ?? []), ...plan.scenes], images: [...(original?.images ?? []), ...plan.images] }) : null),
-        [comparison, on, original, plan],
+        () => (comparison && (on || comparison.ghosts.size) ? planModel({ ...plan, ...comparison.content, issues: original && layers.has("original") && !layers.has("current") ? planIssues(original) : plan.issues, entries: [...(original?.entries ?? []), ...plan.entries], scenes: [...(original?.scenes ?? []), ...plan.scenes], images: [...(original?.images ?? []), ...plan.images] }) : null),
+        [comparison, on, original, plan, layers],
     )
 
     const about = plain.filter?.matches ?? null

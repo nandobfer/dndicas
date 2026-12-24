@@ -22,6 +22,7 @@ export const input = (current: PlanContent, nights: Night[], extra: Partial<Dive
     current,
     original: current,
     pieces: [],
+    former: [],
     lived: new Set(),
     nights,
     readings: { matches: [], effects: [] },

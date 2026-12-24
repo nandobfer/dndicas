@@ -118,13 +118,13 @@ type Closed = Map<string, LivedUnit>
 
 /** O improviso ou a outra alternativa que ficou no lugar do item. */
 function substitutions(story: Story): { drafts: Draft[]; taken: Set<string>; closed: Closed } {
-    const { graph, graphAt, matches, outcomes, lived, states } = story
+    const { graph, graphAt, unitOf, matches, outcomes, lived, states } = story
     const drafts: Draft[] = []
     const taken = new Set<string>()
     for (const match of matches) {
-        const unit = match.way === "replaces" && match.unitId ? graph.units.get(match.unitId) : undefined
-        if (!unit || lived.has(unit.id)) continue
         const { night, outcome } = outcomes.get(match.factId)!
+        const unit = match.way === "replaces" && match.unitId ? unitOf(match.unitId, night, outcome) : undefined
+        if (!unit || lived.has(unit.id)) continue
         if (match.confidence === "sure") taken.add(unit.id)
         drafts.push({
             kind: "substitution",
@@ -197,10 +197,12 @@ function lost({ graph, isPast }: Story, start: string, closed: Closed, instead: 
 
 /** Adiados e pulados que o mestre confirmou. O que está dentro de outro na mesma situação não se repete. */
 function leftBehind(story: Story, taken: ReadonlySet<string>): Draft[] {
-    const { graph, pending } = story
+    const { graph, graphAt, unitOf, pending } = story
     return [...pending].flatMap(([id, { night, outcome }]): Draft[] => {
-        const unit = graph.units.get(id)
-        if (!unit || taken.has(id) || graph.tree.ancestorsOf(id).some((node) => pending.get(node.id)?.outcome.outcome === outcome.outcome || taken.has(node.id))) return []
+        const unit = unitOf(id, night, outcome)
+        const here = graph.units.has(id)
+        const { tree } = here ? graph : graphAt(night, outcome)
+        if (!unit || taken.has(id) || tree.ancestorsOf(id).some((node) => pending.get(node.id)?.outcome.outcome === outcome.outcome || taken.has(node.id))) return []
         const postponed = outcome.outcome === "postponed"
         return [
             {
@@ -208,7 +210,7 @@ function leftBehind(story: Story, taken: ReadonlySet<string>): Draft[] {
                 of: id,
                 title: unit.title,
                 cause: `O mestre confirmou que ficou ${postponed ? "para depois" : "de fora"} em ${quote(night.title)}.`,
-                effect: postponed ? "Continua valendo, mas o que contava com ele precisa esperar." : "Não aconteceu, e o que contava com ele perdeu esse apoio.",
+                effect: !here ? "Depois disso, saiu do plano." : postponed ? "Continua valendo, mas o que contava com ele precisa esperar." : "Não aconteceu, e o que contava com ele perdeu esse apoio.",
                 night,
                 unitId: id,
                 facts: factOf(outcome),

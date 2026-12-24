@@ -27,6 +27,7 @@ import { ChapterBadge } from "../chapters/ChapterRuns"
 import { usePreparationNavigation } from "../preparation-navigation"
 import { EntryField, MilestoneField, RequirementsField } from "./plan-fields"
 import { ItemDivergences } from "./compare/DivergenceList"
+import { useComparison } from "./compare/useTimelineComparison"
 import { useTimeline, useTimelineActions, type TimelineDraft } from "./timeline-context"
 import { NowBadge, PLAN_ICONS, Section, StageBadge } from "./timeline-ui"
 
@@ -236,6 +237,9 @@ function Lived({ node, fact }: { node: PlanNode; fact: PlanFactDto | undefined }
     const { loose } = useTimeline()
     const { campaign, editable, run } = useTimelineActions()
     const mark = useMarkHappened(campaign.id)
+    const view = useComparison()
+    // A revisão e a correção do mestre podem dizer outra coisa do que a ligação com o diário, que só ele muda.
+    const told = view?.comparison.lived.has(node.id) ?? false
     if (node.entryId)
         return (
             <div className="space-y-1 rounded-lg border border-emerald-300/30 bg-emerald-500/10 p-2" data-testid="plan-item-fact">
@@ -246,6 +250,7 @@ function Lived({ node, fact }: { node: PlanNode; fact: PlanFactDto | undefined }
                         </CampaignJournalTargetLink>
                         {fact.label && <p className="text-xs text-white/60">{fact.label}</p>}
                         {fact.excerpt && <p className="line-clamp-4 text-xs text-white/70">{fact.excerpt}</p>}
+                        {view?.data.states[node.id] && !told && <p className="text-xs text-amber-200">Você corrigiu na comparação: este acontecimento foi outro item. A ligação com o diário continua aqui.</p>}
                     </>
                 ) : (
                     <>
@@ -264,33 +269,37 @@ function Lived({ node, fact }: { node: PlanNode; fact: PlanFactDto | undefined }
                 )}
             </div>
         )
-    if (!editable) return <p className="text-xs text-white/50">Ainda não aconteceu.</p>
-    if (!loose.length) return <p className="text-xs text-white/50">Quando o capítulo ou acontecimento estiver no diário como “Já aconteceu na história”, ligue-o aqui.</p>
+    const happened = told && <p className="text-xs text-white/70">Já aconteceu, segundo a revisão da sessão ou a sua correção.</p>
+    if (!editable) return happened || <p className="text-xs text-white/50">Ainda não aconteceu.</p>
+    if (!loose.length) return happened || <p className="text-xs text-white/50">Quando o capítulo ou acontecimento estiver no diário como “Já aconteceu na história”, ligue-o aqui.</p>
     return (
-        <SearchPicker
-            modal
-            items={loose}
-            getKey={(item) => item.entryId}
-            searchKeys={FACT_KEYS}
-            selectedKey={null}
-            onPick={(item) => void run([{ type: "update", id: node.id, changes: { entryId: item.entryId } }])}
-            searchLabel="Buscar no que já aconteceu"
-            listLabel="O que já aconteceu"
-            emptyText="Nada marcado como acontecido fora do plano"
-            emptySearchText="Nada encontrado"
-            contentClassName="z-[10001] w-[max(var(--radix-popover-trigger-width),16rem)] max-w-[calc(100vw-1rem)]"
-            renderItem={(item) => (
-                <span className="min-w-0">
-                    <span className="block break-words">{item.title}</span>
-                    {item.label && <span className="block text-xs text-white/50">{item.label}</span>}
-                </span>
-            )}
-            trigger={
-                <Button type="button" size="sm" variant="outline">
-                    <CircleCheck aria-hidden /> Aconteceu…
-                </Button>
-            }
-        />
+        <div className="space-y-2">
+            {happened}
+            <SearchPicker
+                modal
+                items={loose}
+                getKey={(item) => item.entryId}
+                searchKeys={FACT_KEYS}
+                selectedKey={null}
+                onPick={(item) => void run([{ type: "update", id: node.id, changes: { entryId: item.entryId } }])}
+                searchLabel="Buscar no que já aconteceu"
+                listLabel="O que já aconteceu"
+                emptyText="Nada marcado como acontecido fora do plano"
+                emptySearchText="Nada encontrado"
+                contentClassName="z-[10001] w-[max(var(--radix-popover-trigger-width),16rem)] max-w-[calc(100vw-1rem)]"
+                renderItem={(item) => (
+                    <span className="min-w-0">
+                        <span className="block break-words">{item.title}</span>
+                        {item.label && <span className="block text-xs text-white/50">{item.label}</span>}
+                    </span>
+                )}
+                trigger={
+                    <Button type="button" size="sm" variant="outline">
+                        <CircleCheck aria-hidden /> Aconteceu…
+                    </Button>
+                }
+            />
+        </div>
     )
 }
 

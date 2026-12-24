@@ -14,6 +14,7 @@ import type { Campaign } from "@/features/campaigns/types"
 import type { CampaignPlanDto } from "@/features/campaigns/plan/types"
 import { applyPlan } from "@/features/campaigns/plan/commands"
 import { planIssues } from "@/features/campaigns/plan/reachability"
+import { PLAN_STAGE_LABELS } from "@/features/campaigns/plan/view"
 import { parsePreparation, preparationQuery, type PreparationLocation } from "@/features/campaigns/world/links"
 import { DivergenceSummary } from "@/features/campaigns/components/preparation/timeline/compare/DivergenceSummary"
 import { TimelineView } from "@/features/campaigns/components/preparation/timeline/TimelineView"
@@ -168,9 +169,9 @@ describe("História sobre o plano", () => {
         const nodes = current.nodes.map((item) => (item.id === P("Cais") ? { ...item, entryId } : item))
         server = { ...server, nodes, facts: [{ entryId, title: "Cais", session: null, happenedAt: null }] as unknown as CampaignPlanDto["facts"] }
         const base = { ...current, nodes }
-        const row = night(base, "n1", "Chegada", [["happened", "Cais"]])
-        row.outcomes[0]!.source = { ...row.outcomes[0]!.source, entryId }
-        const fixed = input(base, [row], { lived: new Set([entryId]), decisions: { verdicts: [], matches: [{ factId: "n1/Cais", unitId: P("Farol"), way: "is", cleared: false, stamp: "1", revision: 1 }] } })
+        const told = night(base, "n1", "Chegada", [["happened", "Cais"]])
+        told.outcomes[0]!.source = { ...told.outcomes[0]!.source, entryId }
+        const fixed = input(base, [told], { lived: new Set([entryId]), decisions: { verdicts: [], matches: [{ factId: "n1/Cais", unitId: P("Farol"), way: "is", cleared: false, stamp: "1", revision: 1 }] } })
         divergences = divergencesDto(fixed)
         const stage = (name: string) => document.querySelector<HTMLElement>(`[data-stage]:has([data-plan-row="${P(name)}"])`)?.dataset.stage
         await open()
@@ -180,6 +181,77 @@ describe("História sobre o plano", () => {
         await screen.findByTestId("compare-bar")
         expect(stage("Farol")).toBe("lived")
         expect(stage("Cais")).not.toBe("lived")
+        // Os painéis dizem o mesmo que o mapa, com e sem comparar, e continuam editando o plano salvo.
+        const badge = async (name: string) => {
+            fireEvent.click(row(P(name)))
+            await waitFor(() => expect(within(screen.getByTestId("plan-item-panel")).getByRole("heading", { level: 3 }).textContent).toBe(name))
+            return screen.getByTestId("plan-item-panel")
+        }
+        for (const comparing of [true, false]) {
+            if (!comparing) fireEvent.click(screen.getByRole("button", { name: "Comparar" }))
+            const farol = await badge("Farol")
+            expect(farol.querySelector("header")!.textContent).toContain(PLAN_STAGE_LABELS.lived)
+            expect(within(farol).getByText(/Já aconteceu, segundo a revisão da sessão ou a sua correção/)).toBeTruthy()
+            const cais = await badge("Cais")
+            expect(cais.querySelector("header")!.textContent).not.toContain(PLAN_STAGE_LABELS.lived)
+            expect(within(cais).getByText(/este acontecimento foi outro item/)).toBeTruthy()
+        }
+        expect((within(screen.getByTestId("plan-item-panel")).getByLabelText("Título") as HTMLInputElement).readOnly).toBe(false)
+    })
+
+    it("só com o original, o painel de um item que continua no plano mostra como ele era", async () => {
+        const base = applyPlan(original, [update("Torre", { summary: "Uma torre de vigia." })])
+        const get = http.get.getMockImplementation()!
+        http.get.mockImplementation(async (url: string) => (url.endsWith("/plan/versions/1") ? ok({ version: 1, kind: "original", name: "", createdAt: "2026-12-01T12:00:00Z", counts: {}, ...base, entries: [], facts: [], scenes: [], images: [] }) : get(url)))
+        server = { ...server, nodes: applyPlan(current, [update("Torre", { title: "Torre em ruínas", summary: "Só restam pedras." })]).nodes }
+        await compare(`item=${P("Torre")}`)
+        const field = (label: string) => within(screen.getByTestId("plan-item-panel")).getByLabelText(label) as HTMLInputElement
+        await screen.findByTestId("plan-item-panel")
+        // O texto por salvar é do plano atual: não aparece sobre o original, e volta com ele.
+        fireEvent.change(field("Resumo"), { target: { value: "Rascunho." } })
+        await waitFor(() => expect(row(P("Cofre"))).toBeTruthy())
+        fireEvent.click(screen.getByRole("button", { name: "Vivido" }))
+        fireEvent.click(screen.getByRole("button", { name: "Atual" }))
+        fireEvent.click(row(P("Torre")))
+        await waitFor(() => expect(field("Título").value).toBe("Torre"))
+        expect(field("Resumo").value).toBe("Uma torre de vigia.")
+        expect(field("Título").readOnly).toBe(true)
+        expect(within(screen.getByTestId("plan-item-panel")).queryByRole("button", { name: "Salvar" })).toBeNull()
+        fireEvent.click(screen.getByRole("button", { name: "Atual" }))
+        await waitFor(() => expect(field("Título").value).toBe("Torre em ruínas"))
+        expect(field("Resumo").value).toBe("Rascunho.")
+    })
+
+    it("com o plano atual esvaziado, a história continua à vista, com Comparar e a reprodução", async () => {
+        const nothing = plan()
+        server = { ...server, ...nothing, issues: [] }
+        const grown = applyPlan(original, [add("Ponte", "scene", "Chegada")])
+        divergences = divergencesDto(input(nothing, [night(grown, "n1", "Chegada", [["happened", "Cais"]], { title: "Noite de chuva" }), night(grown, "n2", "Chegada", [["happened", "Ponte"]], { title: "A ponte" })], { original }))
+        for (const mode of ["lista", "mapa", "linha"]) {
+            await open(`visao=${mode}`)
+            await waitFor(() => expect(screen.queryByText("A história ainda não tem um plano.")).toBeNull())
+            expect(screen.getByText(/O plano atual está vazio/)).toBeTruthy()
+            expect(screen.getByRole("button", { name: "Criar capítulo" })).toBeTruthy()
+            if (mode === "lista") expect(titles()).toEqual(expect.arrayContaining(["Porto", "Chegada", "Cais", "Ponte"]))
+            if (mode === "mapa") expect(document.querySelector(`[data-node-id="${P("Porto")}"]`)).toBeTruthy()
+            cleanup()
+        }
+        await open("visao=lista")
+        fireEvent.click(await screen.findByRole("button", { name: "Comparar" }))
+        await screen.findByTestId("compare-bar")
+        await waitFor(() => expect(titles()).toContain("Torre"))
+        fireEvent.click(screen.getByRole("button", { name: "Reproduzir a história" }))
+        expect(titles()).not.toContain("Ponte")
+        fireEvent.click(within(screen.getByRole("group", { name: "Reprodução" })).getByRole("button", { name: "Próxima sessão" }))
+        expect(titles()).toContain("Ponte")
+    })
+
+    it("sem plano, sem original e sem história, continua o convite para começar", async () => {
+        server = { ...server, ...plan(), originalVersion: null, issues: [] }
+        divergences = { ...divergencesDto(input(plan(), [])), originalVersion: null }
+        await open()
+        expect(await screen.findByText("A história ainda não tem um plano.")).toBeTruthy()
+        expect(screen.queryByRole("button", { name: "Comparar" })).toBeNull()
     })
 
     it("no mapa, o que não é do plano não tem ações nem se edita", async () => {
