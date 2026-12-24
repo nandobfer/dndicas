@@ -74,6 +74,8 @@ export function grantOf(row: Pick<JournalKnowledgeDoc, "grants">, viewer: Pick<R
 export interface KnowledgeMoment {
     session: string
     startedAt: number
+    /** Só estas entradas; sem ela, todas as pedidas. */
+    only?: ReadonlySet<string>
 }
 /** Hoje (`undefined`) ou uma sessão: até ali vale o que foi descoberto nela ou antes. Sem sessão registrada, a hora em que o mestre contou. */
 type Moment = KnowledgeMoment | undefined
@@ -114,6 +116,7 @@ export async function projectKnowledge(viewer: JournalViewer, found: JournalKnow
     // O recorte vem antes de resolver nomes e textos: cada momento só conhece as identidades que já tinham sido reveladas.
     const picked = moments.flatMap((moment, at) =>
         today.flatMap(({ row, grant, name }) => {
+            if (moment?.only && !moment.only.has(row.entryId)) return []
             const from = grant ? since(grant) : new Date(row.createdAt).getTime()
             return !moment || (grant && sessions?.of(grant.session)?.id === moment.session) || from <= moment.startedAt ? [{ row, grant, name, at, from }] : []
         }),
@@ -241,6 +244,10 @@ async function masterDtos(viewer: JournalViewer, rows: JournalKnowledgeDoc[], vi
         userLabels(rows.flatMap((row) => row.history.map((item) => item.by))),
     ])
     const badges = new Map((await mentionDtos(viewer, refs.docs)).map((mention): [string, JournalMentionDto] => [mention.id, mention]))
+    const record = ({ how, session: id, by, at }: Omit<KnowledgeGrant, "to" | "also">) => {
+        const session = sessions.of(id)
+        return { how, by: [...by], at: new Date(at).toISOString(), session: session ? sessionDto(viewer, session) : null }
+    }
     return rows.map((row, index) => ({
         id: String(row._id),
         entryId: row.entryId,
@@ -255,10 +262,7 @@ async function masterDtos(viewer: JournalViewer, rows: JournalKnowledgeDoc[], vi
         believer: badges.get(row.believerId ?? "") ?? null,
         truth: row.truth,
         npcs: row.npcs.flatMap(({ entryId, stance, note }) => (badges.has(entryId) ? [{ entry: badges.get(entryId)!, stance, note }] : [])),
-        grants: row.grants.map(({ to, how, session: id, by, at }) => {
-            const session = sessions.of(id)
-            return { to, how, by: [...by], at: new Date(at).toISOString(), session: session ? sessionDto(viewer, session) : null }
-        }),
+        grants: row.grants.map(({ to, also, ...grant }) => ({ to, ...record(grant), ...(also?.length ? { also: also.map(record) } : {}) })),
         waiting: waitingFor(row.grants, visibility),
         history: [...row.history].reverse().map(({ at, by, action, text, added, removed }) => ({ at: new Date(at).toISOString(), by: authors.get(by)?.name ?? "Mestre", action, ...(typeof text === "string" ? { text } : {}), added: [...added], removed: [...removed] })),
         revision: row.revision,

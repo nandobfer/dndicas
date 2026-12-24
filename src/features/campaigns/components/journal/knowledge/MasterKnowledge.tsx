@@ -91,6 +91,7 @@ function Item({ campaignId, item, members, readers, onEdit }: { campaignId: stri
     const [history, setHistory] = useState(false)
     const [asking, ask] = useState<"revoke" | "remove" | null>(null)
     const name = (to: string) => recipientName(to, members)
+    const told = ({ how, session, by }: Pick<MasterKnowledgeDto["grants"][number], "how" | "session" | "by">) => [how, session && sessionDay(session), by.length ? `por ${by.map(name).join(", ")}` : null].filter(Boolean).map((part) => ` · ${part}`)
     return (
         <li className="space-y-2 rounded-lg border border-white/10 p-3" data-testid={`master-knowledge-${item.id}`}>
             <div className="flex flex-wrap items-center gap-1.5">
@@ -111,8 +112,13 @@ function Item({ campaignId, item, members, readers, onEdit }: { campaignId: stri
                     {item.grants.map((grant) => (
                         <li key={grant.to} className="break-words">
                             <span className="font-semibold text-white">{name(grant.to)}</span>
-                            {[grant.how, grant.session && sessionDay(grant.session), grant.by.length ? `por ${grant.by.map(name).join(", ")}` : null].filter(Boolean).map((part) => ` · ${part}`)}
+                            {told(grant)}
                             {item.waiting.includes(grant.to) && <span className="text-amber-200"> · Ainda não vê esta entrada</span>}
+                            {grant.also?.map((other, index) => (
+                                <p key={index} className="text-white/60">
+                                    Também registrada{told(other)}
+                                </p>
+                            ))}
                         </li>
                     ))}
                 </ul>

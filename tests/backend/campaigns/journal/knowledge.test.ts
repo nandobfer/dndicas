@@ -220,19 +220,56 @@ describe("quem recebe", () => {
     it("ao tirar uma pessoa do grupo, quem tinha também uma entrega própria mantém a que já lia", async () => {
         const [second, fifth] = [await play(2), await play(5)]
         const entry = await addEntry({ title: "Ponte", visibility: party })
-        const group = (session: string) => grant("party", { session, how: "O grupo ouviu" })
-        const own = (session: string) => grant(world.b, { session, how: "Bruno viu" })
-        for (const [grants, how, day] of [[[group(second), own(fifth)], "O grupo ouviu", 2], [[group(fifth), own(second)], "Bruno viu", 2]] as const) {
+        const group = (session: string) => grant("party", { session, how: "O grupo ouviu", by: [world.a] })
+        const own = (session: string) => grant(world.b, { session, how: "Bruno viu", by: [world.b] })
+        for (const [grants, how, other] of [[[group(second), own(fifth)], "O grupo ouviu", own(fifth)], [[group(fifth), own(second)], "Bruno viu", group(fifth)]] as const) {
             const { items } = await tell(entry.id, fact("Vai cair.", [...grants]))
             const id = items.at(-1)!.id
             const mine = async () => (await known(entry.id, U.B)).find((item) => item.id === id)!.discovery
             const before = await mine()
-            expect(before).toMatchObject({ how, session: { startedAt: T + day * DAY } })
+            expect(before).toMatchObject({ how, session: { startedAt: T + 2 * DAY } })
             await revoke(entry.id, id, 1, [world.a])
             expect(await mine()).toMatchObject({ how: before.how, session: before.session, at: before.at })
             expect((await JournalKnowledge.findById(id).lean())!.grants.map(({ to }) => to)).toEqual([world.b])
             expect((await known(entry.id)).some((item) => item.id === id)).toBe(false)
+
+            // O mestre não perde a outra descoberta, nem ao corrigir o texto; Bruno não fica sabendo dela.
+            const row = async () => (await get<EntryKnowledgeDto>(base(entry.id), U.gm)).items.find((item) => item.id === id)!
+            const kept = [{ to: world.b, how, session: { id: second }, also: [{ how: other.how, by: other.by, session: { id: other.session, startedAt: T + 5 * DAY } }] }]
+            expect((await row()).grants).toMatchObject(kept)
+            await correct(entry.id, id, 2, fact("Já caiu.", [{ to: world.b, how, session: second, by: (await row()).grants[0]!.by }]))
+            expect((await row()).grants).toMatchObject(kept)
+            expect(JSON.stringify(await get(`entries/${entry.id}`, U.B))).not.toMatch(new RegExp(`${other.how}|${fifth}|"also"`))
+
+            // De volta ao grupo e retirada outra vez: o registro continua um só de cada.
+            await correct(entry.id, id, 3, fact("Já caiu.", [group(second), { to: world.b, how, session: second, by: (await row()).grants[0]!.by }]))
+            await revoke(entry.id, id, 4, [world.a])
+            expect((await row()).grants).toMatchObject([{ to: world.b, session: { id: second } }])
+            const all = (await row()).grants.flatMap((item) => [item, ...(item.also ?? [])]).map((item) => `${item.how}/${item.session!.id}`)
+            expect(all).toContain(`${other.how}/${other.session}`)
+            expect(new Set(all).size).toBe(all.length)
+            await erase(entry.id, id, 5)
         }
+    })
+
+    it("sem sessão, a data separa as duas descobertas", async () => {
+        const entry = await addEntry({ title: "Ponte", visibility: party })
+        const { items } = await tell(entry.id, fact("Vai cair.", [grant("party"), grant(world.b)]))
+        const [first, later] = [new Date(T), new Date(T + DAY)]
+        await JournalKnowledge.updateOne({ _id: items[0]!.id }, { $set: { "grants.0.at": first, "grants.1.at": later } })
+        await revoke(entry.id, items[0]!.id, 1, [world.a])
+        expect((await JournalKnowledge.findById(items[0]!.id).lean())!.grants).toMatchObject([{ to: world.b, at: first, also: [{ at: later }] }])
+    })
+
+    it("quem sai também some de quem descobriu nos registros guardados", async () => {
+        const [second, fifth] = [await play(2), await play(5)]
+        const entry = await addEntry({ title: "Ponte", visibility: party })
+        const { items } = await tell(entry.id, fact("Vai cair.", [grant("party", { session: second }), grant(world.b, { session: fifth, by: [world.a, world.b] })]))
+        await tell(entry.id, fact("Sem outro registro.", [grant(world.b, { by: [world.a] })]))
+        await revoke(entry.id, items[0]!.id, 1, [world.a])
+        await removeMember(world.id, U.A)
+        const rows = await JournalKnowledge.find({ campaignId: world.id }).sort({ createdAt: 1 }).lean()
+        expect(rows.map((row) => row.grants)).toMatchObject([[{ to: world.b, also: [{ session: fifth, by: [world.b] }] }], [{ to: world.b, by: [] }]])
     })
 
     it("o mestre recebe quem vê a entrada, para saber quem de fato perde algo", async () => {
@@ -318,6 +355,16 @@ describe("na época, os nomes", () => {
     })
 })
 
+/** A linha do tempo de Ana, com uma mudança do mestre entre a primeira leitura das descobertas e a releitura. */
+async function between(change: () => PromiseLike<unknown>) {
+    const find = JournalKnowledge.find.bind(JournalKnowledge)
+    const late = (filter: object) => ({ select: (fields: object) => ({ sort: (order: Record<string, 1>) => ({ lean: async () => (await change(), find(filter).select(fields as never).sort(order).lean()) }) }) })
+    const spy = vi.spyOn(JournalKnowledge, "find").mockImplementationOnce(find as never).mockImplementationOnce(late as never)
+    const page = await get<ChronologyDto>("chronology")
+    spy.mockRestore()
+    return page
+}
+
 describe("linha do tempo", () => {
     it("a descoberta ligada ao que ainda não aconteceu não entrega o título nem abre a sessão", async () => {
         const session = await play(3)
@@ -339,24 +386,32 @@ describe("linha do tempo", () => {
         await tell(npc.id, fact("Trai também o duque.", [grant(world.a)]))
         expect((await get<ChronologyDto>("chronology")).sessions).toHaveLength(2)
 
-        const find = JournalKnowledge.find.bind(JournalKnowledge)
-        const late = (filter: object) => ({
-            select: (fields: object) => ({
-                sort: (order: Record<string, 1>) => ({
-                    lean: async () => {
-                        await JournalKnowledge.updateMany({ campaignId: world.id, text: /^Trai/ }, { $set: { grants: [] } })
-                        return find(filter).select(fields as never).sort(order).lean()
-                    },
-                }),
-            }),
-        })
-        const spy = vi.spyOn(JournalKnowledge, "find").mockImplementationOnce(find as never).mockImplementationOnce(late as never)
-        const page = await get<ChronologyDto>("chronology")
-        spy.mockRestore()
+        const page = await between(() => JournalKnowledge.updateMany({ campaignId: world.id, text: /^Trai/ }, { $set: { grants: [] } }))
         expect(page.sessions.map((row) => [row.session.startedAt, row.discoveries.map(({ knowledge }) => knowledge.text)])).toEqual([[T + 3 * DAY, ["É canhota."]]])
         // O acontecimento continua, sem dizer em que sessão foi.
         expect(page.others).toMatchObject({ events: [{ title: "O baile" }], discoveries: [] })
         expect(JSON.stringify(page)).not.toMatch(new RegExp(`Trai|${second}`))
+    })
+
+    it.each([
+        ["retirada", []],
+        ["corrigida para outra sessão", null],
+    ] as const)("a descoberta %s fora da página não deixa a sessão dela, o cursor nem o lugar do acontecimento", async (_name, grants) => {
+        const old = await play(1)
+        const recent: string[] = []
+        for (let day = 2; day <= 9; day++) recent.push(await play(day))
+        const npc = await addEntry({ title: "Mirella", visibility: party })
+        await addEntry({ kind: "event", title: "O baile", happened: true, visibility: party, sources: [source(old)] })
+        for (const session of recent) await tell(npc.id, fact("Mente.", [grant(world.a, { session })]))
+        await tell(npc.id, fact("Trai o grupo.", [grant(world.a, { session: old })]))
+        const before = await get<ChronologyDto>("chronology")
+        expect([before.sessions.length, before.next, before.others]).toEqual([8, "8", null])
+
+        const page = await between(() => JournalKnowledge.updateOne({ campaignId: world.id, text: /^Trai/ }, { $set: grants ? { grants: [] } : { "grants.0.session": recent[7] } }))
+        expect([page.sessions.length, page.next]).toEqual([8, null])
+        expect(page.others!.events.map((item) => item.title)).toEqual(["O baile"])
+        expect(page.sessions[0]!.discoveries).toHaveLength(grants ? 1 : 2)
+        expect(JSON.stringify(page)).not.toContain(old)
     })
 
     it("traz o que aconteceu por sessão, sem futuro, número, contagem ou lacuna do que está oculto", async () => {

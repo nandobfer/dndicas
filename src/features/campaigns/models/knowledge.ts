@@ -9,6 +9,8 @@ export interface KnowledgeGrant {
     session: string | null
     by: string[]
     at: Date
+    /** Só do mestre: outras descobertas desta pessoa, registradas à parte. Ela lê a principal. */
+    also?: Omit<KnowledgeGrant, "to" | "also">[]
 }
 export interface KnowledgeHistory {
     at: Date
@@ -62,7 +64,7 @@ const knowledge = new Schema<JournalKnowledgeDoc>(
         believerId: { type: String, default: null },
         truth: { type: String, required: true },
         npcs: { type: [{ _id: false, entryId: String, stance: String, note: String }], default: [] },
-        grants: { type: [{ _id: false, to: String, how: String, session: String, by: [String], at: Date }], default: [] },
+        grants: { type: [{ _id: false, to: String, how: String, session: String, by: [String], at: Date, also: { type: [{ _id: false, how: String, session: String, by: [String], at: Date }], default: undefined } }], default: [] },
         history: { type: [{ _id: false, at: Date, by: String, action: String, text: String, added: [String], removed: [String], operation: String }], default: [] },
         search: { type: String, default: "" },
         revision: { type: Number, default: 1 },

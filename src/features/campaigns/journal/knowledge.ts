@@ -129,6 +129,8 @@ export interface JournalKnowledgeDto {
 export interface KnowledgeGrantDto extends Omit<KnowledgeGrantInput, "session"> {
     session: KnowledgeSessionDto | null
     at: string
+    /** Outras descobertas desta pessoa; ela lê a principal. */
+    also?: Omit<KnowledgeGrantDto, "to" | "also">[]
 }
 export interface KnowledgeHistoryDto {
     at: string

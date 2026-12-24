@@ -26,11 +26,15 @@ interface Item {
     entryId: string
     session: CampaignSession | null
 }
+interface Told {
+    entryId: string
+    knowledge: ChronologyDiscoveryDto["knowledge"]
+}
 interface Group {
     session: CampaignSession | null
     events: Item[]
     entities: Item[]
-    discoveries: { entryId: string; knowledge: ChronologyDiscoveryDto["knowledge"] }[]
+    discoveries: Told[]
     published: PublishedSession | undefined
 }
 
@@ -63,7 +67,7 @@ export async function chronology(viewer: JournalViewer, cursor: string | null = 
     const rows = entries.filter((row) => owner || row.happened || !storyOf(row))
     const alive = new Set(rows.map((row) => String(row._id)))
     const recap = new Map(published.flatMap((session) => (sessions.of(session.recordingId) ? [[sessions.of(session.recordingId)!.id, session] as const] : [])))
-    let told = [...knowledge].flatMap(([entryId, list]) => list.flatMap(({ dto }) => (!alive.has(entryId) || (dto.master && !dto.master.to.length) ? [] : [{ entryId, knowledge: dto }])))
+    let told: Told[] = [...knowledge].flatMap(([entryId, list]) => list.flatMap(({ dto }) => (!alive.has(entryId) || (dto.master && !dto.master.to.length) ? [] : [{ entryId, knowledge: dto }])))
     const visited = new Map<string, Set<CampaignSession>>()
     for (const { entryId, session } of epochs) {
         const at = alive.has(entryId) ? sessions.of(session) : undefined
@@ -105,11 +109,13 @@ export async function chronology(viewer: JournalViewer, cursor: string | null = 
         return { dated, page, loose, shown: [...page, ...(loose ? [loose] : [])] }
     }
     let line = arrange()
-    // O que foi retirado entre as duas leituras sai, com a sessão que só aparecia por causa dele: monta-se de novo sem ele.
+    // A releitura vale para todas as descobertas, também fora da página: são elas que abrem sessões e contam na paginação. Se alguma saiu ou
+    // mudou de sessão, monta-se de novo.
     while (!owner) {
-        const lost = await asDiscovered(viewer, line.shown)
-        if (!lost.size) break
-        told = told.filter((item) => !lost.has(item.knowledge.id))
+        const left = await reread(viewer, told, line.shown)
+        const same = left.length === told.length && left.every(({ knowledge }, index) => knowledge.discovery.session?.id === told[index]!.knowledge.discovery.session?.id)
+        told = left
+        if (same) break
         line = arrange()
     }
     const { dated, page, loose, shown } = line
@@ -134,22 +140,21 @@ export async function chronology(viewer: JournalViewer, cursor: string | null = 
 export const summaryItem = (session: PublishedSession) => session.items.find((item) => item.group === "recap" && item.section === "summary")
 
 /**
- * Cada descoberta como era na sessão dela: um nome revelado depois não aparece no texto daquele dia. Devolve as que o leitor já não recebe:
- * a releitura é a que vale.
+ * Lê de novo as descobertas e devolve as que o leitor ainda recebe. As da página ficam como eram na sessão delas: um nome revelado depois não
+ * aparece no texto daquele dia.
  */
-async function asDiscovered(viewer: JournalViewer, groups: Group[]): Promise<Set<string>> {
-    const told = groups.filter(({ discoveries }) => discoveries.length)
-    const lost = new Set<string>()
-    const ids = [...new Set(told.flatMap(({ discoveries }) => discoveries.map(({ entryId }) => entryId)))]
-    const then = await knowledgeAt(viewer, told.map(({ session }) => (session ? { session: session.id, startedAt: session.startedAt } : undefined)), ids)
-    told.forEach((group, index) => {
-        group.discoveries = group.discoveries.flatMap(({ entryId, knowledge: { id } }) => {
-            const found = then[index]!.get(entryId)?.find(({ dto }) => dto.id === id)
-            if (!found) lost.add(id)
+async function reread(viewer: JournalViewer, told: Told[], shown: Group[]): Promise<Told[]> {
+    if (!told.length) return told
+    const groups = shown.filter(({ discoveries }) => discoveries.length)
+    const moments = groups.map(({ session, discoveries }) => session && { session: session.id, startedAt: session.startedAt, only: new Set(discoveries.map(({ entryId }) => entryId)) })
+    const [now, ...then] = await knowledgeAt(viewer, [undefined, ...moments.map((moment) => moment ?? undefined)], [...new Set(told.map(({ entryId }) => entryId))])
+    const from = (known: typeof now, list: Told[]) =>
+        list.flatMap(({ entryId, knowledge: { id } }) => {
+            const found = known!.get(entryId)?.find(({ dto }) => dto.id === id)
             return found ? [{ entryId, knowledge: found.dto }] : []
         })
-    })
-    return lost
+    groups.forEach((group, index) => (group.discoveries = from(then[index], group.discoveries)))
+    return from(now, told)
 }
 
 /** Os itens da página, cada um como estava na sessão dele quando há uma época que o leitor pode ver. */

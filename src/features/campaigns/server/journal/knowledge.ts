@@ -61,7 +61,7 @@ async function fieldsFrom(viewer: JournalViewer, entry: Pick<JournalEntryDoc, "_
         const old = before?.grants.find(({ to }) => to === grant.to)
         const id = sessions?.of(grant.session)?.id ?? null
         if (grant.session && !id && old?.session !== grant.session) throw invalid("A sessão escolhida não existe mais.")
-        return { to: grant.to, how: grant.how, session: id ?? grant.session, by: [...new Set(grant.by)], at: old ? new Date(old.at) : at }
+        return { to: grant.to, how: grant.how, session: id ?? grant.session, by: [...new Set(grant.by)], at: old ? new Date(old.at) : at, ...(old?.also?.length ? { also: old.also } : {}) }
     })
     const base = { kind: input.kind, text: input.text, identity: alias ? { alias } : other ? { entryId: other, name } : null, shown: input.shown, believerId: input.believerId, truth: input.truth, npcs: input.npcs }
     return { ...base, grants, search: searchOf(base) }
@@ -199,14 +199,24 @@ export const updateKnowledge = (campaignId: string, userId: string, target: Targ
         return { set: fields, history: historyOf(viewer, "edit", target.operation, doc, fields), corrected, released, action: "edit", acao: "ATUALIZAR" }
     })
 
-/** Retira de alguns ou de todos. O registro continua, só para o mestre. Do grupo todo, tirar uma pessoa deixa os outros jogadores de hoje, cada um com a entrega que já lia. */
+/** A entrega que a pessoa lia (`read`), com as outras descobertas dela guardadas para o mestre. */
+function keepBoth(grants: KnowledgeGrant[], read: KnowledgeGrant, to: string): KnowledgeGrant {
+    const record = ({ how, session, by, at }: Omit<KnowledgeGrant, "to">) => ({ how, session, by, at })
+    // Sem sessão, só a data diz quando foi.
+    const key = ({ how, session, by, at }: Omit<KnowledgeGrant, "to">) => JSON.stringify([how, session ?? at, [...by].sort()])
+    const kept = new Map(grants.flatMap((grant) => [grant, ...(grant.also ?? [])]).map((grant) => [key(grant), record(grant)]))
+    kept.delete(key(read))
+    return { ...record(read), to, ...(kept.size ? { also: [...kept.values()] } : {}) }
+}
+
+/** Retira de alguns ou de todos. O registro continua, só para o mestre. Do grupo todo, tirar uma pessoa deixa os outros jogadores de hoje, cada um com a entrega que já lia e o registro da outra. */
 export const revokeKnowledge = (campaignId: string, userId: string, target: Target, from: "all" | string[]) =>
     change(campaignId, userId, target, async (viewer, doc, _entry, session) => {
         let left = from === "all" ? [] : doc.grants.filter(({ to }) => !from.includes(to))
         if (from !== "all" && left.some(({ to }) => to === PARTY)) {
             const players = (await MemberModel.find({ campaignId: viewer.campaignId, status: "joined", role: "player" }).select({ _id: 1 }).session(session).lean()).map((row) => String(row._id))
             const since = sinceIn(await campaignSessions(viewer.campaignId, session))
-            left = players.filter((id) => !from.includes(id)).map((to) => ({ ...grantOf(doc, { memberId: to, owner: false }, since)!, to }))
+            left = players.filter((id) => !from.includes(id)).map((to) => keepBoth(doc.grants.filter((grant) => grant.to === PARTY || grant.to === to), grantOf(doc, { memberId: to, owner: false }, since)!, to))
         }
         if (same(recipients(left), recipients(doc.grants))) return null
         return { set: { grants: left }, history: historyOf(viewer, "revoke", target.operation, doc, { text: doc.text, grants: left }), action: "revoke", acao: "ATUALIZAR" }
@@ -241,4 +251,5 @@ export async function forgetMember(campaignId: string, memberId: string, by: str
     const history: KnowledgeHistory = { at: new Date(), by, action: "leave", added: [], removed: [memberId] }
     await JournalKnowledge.updateMany({ campaignId, "grants.to": memberId }, { $pull: { grants: { to: memberId } }, $inc: { revision: 1 }, $push: { history: { $each: [history], $slice: -KNOWLEDGE_LIMITS.history } } }, { session })
     await JournalKnowledge.updateMany({ campaignId, "grants.by": memberId }, { $pull: { "grants.$[].by": memberId } }, { session })
+    await JournalKnowledge.updateMany({ campaignId, "grants.also.by": memberId }, { $pull: { "grants.$[grant].also.$[].by": memberId } }, { session, arrayFilters: [{ "grant.also": { $exists: true } }] })
 }

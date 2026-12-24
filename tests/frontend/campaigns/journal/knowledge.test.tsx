@@ -98,6 +98,14 @@ describe("mestre", () => {
         expect(within(row).getByText("Passou a saber: Ana")).toBeTruthy()
     })
 
+    it("a outra descoberta de quem recebeu aparece ao mestre", async () => {
+        const [grant] = item().grants
+        knowledge = { ...knowledge, items: [item({ grants: [{ ...grant!, also: [{ how: "Viu a carta queimar", by: [ANA], session: null, at: grant!.at }] }] })] }
+        const card = await section()
+        const list = within(await within(card).findByTestId("master-knowledge-k1")).getByRole("list", { name: "Quem recebeu" })
+        await waitFor(() => expect(list.textContent).toBe("Ana · Leu a cartaTambém registrada · Viu a carta queimar · por Ana"))
+    })
+
     it("revelar pede destinatário, avisa quem não vê a entrada e só a libera junto quando o mestre liga", async () => {
         http.post.mockResolvedValue(ok(knowledge))
         const card = await section()
