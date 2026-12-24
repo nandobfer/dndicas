@@ -29,6 +29,7 @@ import { Doc, applyUpdate, encodeStateAsUpdate } from "yjs"
 import { newShape } from "@/features/campaigns/drawings/geometry"
 import { initialOptions } from "@/features/campaigns/tools/measurements"
 import { admit } from "@/features/campaigns/server/realtime/room"
+import { shareTable } from "@/features/campaigns/server/floors/hub"
 import {presentations} from '@/features/campaigns/server/media/realtime'
 const read=vi.hoisted(()=>vi.fn(async(_filter:Record<string,unknown>)=>true))
 vi.mock('@/features/campaigns/models/journal',async(original)=>({...(await original<object>()),JournalEntries:{exists:read}}))
@@ -975,7 +976,7 @@ async function corridorGesture() {
     let now = Date.now(),
         sequence = 0
     const clock = vi.spyOn(Date, "now").mockImplementation(() => now)
-    const step = async (path: number[], from?: number, wait = 50) => {
+    const step = async (path: number[], from?: number, wait = 50, seen = "opaque") => {
         now += wait
         const seq = ++sequence
         const x = path.at(-1) ?? 0
@@ -987,7 +988,7 @@ async function corridorGesture() {
             value: {
                 action: "move",
                 free: true,
-                stamp: "opaque",
+                stamp: seen,
                 targets: [{ id: "a".repeat(24), revision: 1 }],
                 path: path.map((x) => ({ x, y: 0 })),
                 position: { x: x + 1, y: 2 },
@@ -1083,6 +1084,41 @@ it.each([true, false])("uma mudança nas paredes durante o arraste confere o cam
     await vi.waitFor(() => expect(send).toHaveBeenCalledWith("2", expect.objectContaining({ type: "obstructed", session, sequence: 2 })))
     await new Promise((r) => setTimeout(r, 150))
     expect(JSON.stringify(send.mock.calls.filter(([id]) => id === "2"))).not.toContain(foe)
+})
+it("a cena editada por fora da sala chega aos participantes sem derrubar a conexão nem o arraste em andamento (DND-159)", async () => {
+    const { step, clock } = await corridorGesture()
+    try {
+        expect(await step([10, 20])).toMatchObject({ type: "allowed", count: 2 })
+        // O editor do mestre em Cenas abriu a passagem: só a sala desta cena relê.
+        const open = { ...geometry!, walls: [], doors: [] }
+        geometry = open
+        stamp = "editada"
+        vi.mocked(readBarrierGeometry).mockImplementation(async () => ({ graph: open, stamp, segments: resolveBlockingSegments(open) }))
+        send.mockClear()
+        shareTable({ campaignId: "table", kind: "scene", sceneId: "outra" })
+        shareTable({ campaignId: "outra", kind: "scene", sceneId: "scene" })
+        await pause()
+        expect(send).not.toHaveBeenCalled()
+        shareTable({ campaignId: "table", kind: "scene", sceneId: "scene" })
+        await vi.waitFor(() => {
+            for (const peer of ["1", "2"]) expect(JSON.stringify(send.mock.calls.filter(([id]) => id === peer))).toContain("editada")
+        })
+        expect(JSON.stringify(send.mock.calls)).not.toContain('"ended":["')
+        // Com paredes novas, a sala confere o caminho desde o início. O mesmo gesto segue e já atravessa onde havia parede.
+        expect(await step([10, 20, 40, 80], 0, 100, "editada")).toMatchObject({ type: "allowed", count: 4, delta: { x: 80, y: 0 } })
+        expect(revoke).not.toHaveBeenCalled()
+        expect(doc.isDestroyed).toBe(false)
+    } finally {
+        clock.mockRestore()
+    }
+})
+it("se a sala não consegue reler a cena editada, ela fecha para todos reconectarem (DND-159)", async () => {
+    geometry = corridor(false, true)
+    vi.mocked(readBarrierGeometry).mockResolvedValue({ graph: geometry, stamp: "opaque", segments: resolveBlockingSegments(geometry) })
+    await joined()
+    vi.mocked(readBarrierGeometry).mockRejectedValueOnce(new Error("banco fora do ar"))
+    shareTable({ campaignId: "table", kind: "scene", sceneId: "scene" })
+    await vi.waitFor(() => expect(doc.isDestroyed).toBe(true))
 })
 /** Com o quadro novo já lido, deixa sem resposta a conferência de acesso de uma pessoa: a entrega a ela fica parada. */
 function holdAccess(member: string) {

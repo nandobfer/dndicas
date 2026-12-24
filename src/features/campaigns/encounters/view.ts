@@ -68,7 +68,7 @@ export const suggestionText = ({ kind, names }: Suggestion) => `${kind === "out"
 /** O que falta para poder iniciar; nulo: já dá. */
 export function startBlocker({ scene, units, waves }: Pick<EncounterDto, "scene" | "units" | "waves">): string | null {
     if (!scene) return "Escolha a cena na preparação do encontro."
-    if (!scene.live) return "Publique a cena do encontro na mesa para iniciar."
+    if (!scene.live) return "Ative a cena do encontro para iniciar."
     return entered(units, waves).some((unit) => unit.npcId) ? null : "Prepare as fichas das criaturas no Elenco."
 }
 

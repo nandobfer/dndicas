@@ -98,7 +98,7 @@ exports.run = async ({ pages: [master, player], route, base, out, command, map, 
     await step("Salvar mapa")
     await step("Aplicar à cena", null)
     await step("Aplicar como preparação privada", "Aplicar à cena")
-    await master.getByText(/Preparação vinculada/).waitFor()
+    await master.getByText(/Vinculado à revisão/).waitFor()
     await master
         .locator('canvas[aria-label="Mapa"][aria-busy="false"]')
         .last()
@@ -199,7 +199,7 @@ exports.run = async ({ pages: [master, player], route, base, out, command, map, 
     await step("Aplicar à cena", null)
     await click("Entrada")
     await step("Aplicar como preparação privada", "Aplicar à cena")
-    await master.getByText(/Preparação vinculada à revisão 3/).waitFor()
+    await master.getByText(/Vinculado à revisão 3/).waitFor()
     const applied = await read(`/scenes/${scene}/barriers`)
     assert.equal(applied.graph.walls.length, 2)
     assert.ok(applied.graph.walls.some((o) => o.id === manual.walls[0].id))

@@ -85,3 +85,17 @@ Limites da medição:
 - Não há coletor de métricas de negócio. A consulta é pelos logs do container.
 - `APP_VERSION` não sobe a cada deploy, então `version` nem sempre separa duas publicações.
 - Mudanças de visibilidade feitas em **Propriedades** não entram na contagem.
+
+## Ativação e edição da cena da mesa (DND-159)
+
+Mesmo formato e mesmos limites da seção acima, com `module: "campaign-scenes"`:
+
+- `cenas/ativar`: cada tentativa de ativar, por Cenas ou pelo Escudo.
+- `cenas/atualizar-ativa`: preparação que muda a cena em jogo (mapa, nome, paredes, luz, elenco e diferenças aplicadas). Mover token e abrir
+  porta não contam.
+
+Lacunas:
+
+- `scene_publish`, no Prometheus, conta só a rota de Cenas. A ativação pelo Escudo aparece no log e em `cena_publicada`, no Umami.
+- Desistir no diálogo do mapa "Só mestre" não é contado.
+- Não há painel nem alerta novo.

@@ -180,7 +180,7 @@ it("a confirma\u00e7\u00e3o de descarte mostra mapa restaurado, perdas, hist\u00
     expect(text).toContain("O mapa da cena volta de Caverna \u00b7 v2 para Pra\u00e7a \u00b7 v1, com a grade anterior.")
     expect(text).toContain("3 paredes e 1 porta")
     expect(text).toContain("hist\u00f3rico privado de desfazer/refazer (4 entradas)")
-    expect(text).toContain("Continua publicado: 2 paredes e 0 portas.")
+    expect(text).toContain("Continua na mesa: 2 paredes e 0 portas.")
     expect(text).toContain("Luz ambiente volta de escurid\u00e3o para luz plena.")
     expect(text).toContain("Jogadores abrem e fecham portas volta de sim para n\u00e3o.")
     cleanup()
