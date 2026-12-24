@@ -62,9 +62,14 @@ export function toolPermittedFor(tool: Pick<OpexTool, "name" | "group" | "minRol
     return true
 }
 
-/** O diário da campanha (DND-102) só entra com a pessoa numa campanha dela; as demais ferramentas independem da tela. */
+/** Ferramentas que só existem com uma campanha aberta: o diário (DND-102) e o improviso do mestre (DND-144). */
+export const toolNeedsCampaign = (tool: Pick<OpexTool, "group">): boolean => tool.group === "campaign-journal" || tool.group === "campaign-prep"
+
+/** O diário entra com a pessoa numa campanha dela; o improviso, só para quem a criou. As demais ferramentas independem da tela. */
 export function toolInScope(tool: Pick<OpexTool, "name" | "group">, scope: OpexServerScope): boolean {
-    return tool.group !== "campaign-journal" || (scope.kind === "user" && Boolean(scope.campaign))
+    if (!toolNeedsCampaign(tool)) return true
+    const campaign = scope.kind === "user" ? scope.campaign : undefined
+    return Boolean(campaign) && (tool.group !== "campaign-prep" || campaign!.owner)
 }
 
 /** Metadados exibidos na configuração (sem a entrada nem a execução). */
@@ -78,6 +83,7 @@ export function opexToolMetas(): OpexToolMetaDto[] {
             description: tool.description,
             risk: tool.risk,
             ...(tool.confirmByDefault ? { confirmByDefault: true } : {}),
+            ...(tool.alwaysConfirm ? { alwaysConfirm: true } : {}),
             alwaysOn: isAlwaysOnGroup(tool.group),
             ...(minRole ? { minRole } : {}),
         }
@@ -90,11 +96,11 @@ export function opexToolMetas(): OpexToolMetaDto[] {
  */
 export function enabledOpexTools(disabledTools: readonly string[], role: OpexRole, scope?: OpexServerScope): OpexTool[] {
     const disabled = new Set(disabledTools)
-    return OPEX_TOOLS.filter((tool) => (isAlwaysOnGroup(tool.group) || !disabled.has(tool.name)) && (scope ? toolPermittedFor(tool, scope) : toolAllowedFor(tool, role) && tool.group !== "campaign-journal"))
+    return OPEX_TOOLS.filter((tool) => (isAlwaysOnGroup(tool.group) || !disabled.has(tool.name)) && (scope ? toolPermittedFor(tool, scope) : toolAllowedFor(tool, role) && !toolNeedsCampaign(tool)))
 }
 
 /** Pede Confirmar/Cancelar? Ajuste da ferramenta; sem ajuste, as destrutivas e as `confirmByDefault`. */
 export function needsConfirmation(tool: OpexTool, overrides: Readonly<Record<string, boolean>> = {}): boolean {
-    // Consulta ao diário nunca espera confirmação: o resultado voltaria fora do turno, sem as fontes que o protegem.
-    return tool.group !== "campaign-journal" && toolConfirms(tool, overrides)
+    // Consulta à campanha nunca espera confirmação: o resultado voltaria fora do turno, sem as fontes que o protegem.
+    return !(toolNeedsCampaign(tool) && tool.risk === "read") && toolConfirms(tool, overrides)
 }

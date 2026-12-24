@@ -12,6 +12,37 @@ export interface StoredTurnMessages {
     modelMessages: unknown[]
 }
 
+/** Aviso no lugar do que foi dito com outra campanha aberta (DND-144). */
+export const OTHER_CAMPAIGN_TEXT = "(Mensagem de uma campanha que não é a desta tela: conteúdo indisponível aqui. Para retomar o assunto, a pessoa precisa abrir essa campanha.)"
+
+interface CampaignOrigin {
+    campaignId?: string | null
+    journalRefs?: { campaigns?: string[] } | null
+}
+
+/** A mensagem nasceu de uma campanha que não é a aberta agora? */
+export function fromOtherCampaign(origin: CampaignOrigin, campaignId: string | null): boolean {
+    return [origin.campaignId, ...(origin.journalRefs?.campaigns ?? [])].some((id) => Boolean(id) && id !== campaignId)
+}
+
+/** O mesmo para o título automático e o resumo da sessão. */
+export function summaryFromOtherCampaign(session: { summaryCampaigns?: string[]; journalRefs?: { campaigns?: string[] } | null }, campaignId: string | null): boolean {
+    return [...(session.summaryCampaigns ?? []), ...(session.journalRefs?.campaigns ?? [])].some((id) => id !== campaignId)
+}
+
+/**
+ * Isola as campanhas no que vai ao modelo (DND-144): mensagem de outra campanha vira um aviso neutro, sem texto, arquivos,
+ * resultados de ferramenta nem fontes a herdar. Na tela a conversa continua inteira. Perguntas antigas não guardavam a
+ * campanha: valem pela resposta que receberam.
+ */
+export function omitOtherCampaigns<M extends CampaignOrigin & { role: "user" | "assistant"; modelMessages: string }>(stored: readonly M[], campaignId: string | null): M[] {
+    return stored.map((item, index) => {
+        const next = stored[index + 1]
+        const foreign = fromOtherCampaign(item, campaignId) || (item.role === "user" && item.campaignId === undefined && next?.role === "assistant" && fromOtherCampaign(next, campaignId))
+        return foreign ? { ...item, modelMessages: JSON.stringify([{ role: item.role, content: OTHER_CAMPAIGN_TEXT }]), journalRefs: null } : item
+    })
+}
+
 export interface SelectedHistory {
     messages: unknown[]
     /** Mensagens antigas que ficaram de fora (o resumo da sessão entra no lugar delas). */

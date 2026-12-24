@@ -167,6 +167,8 @@ export const updateOpexSessionSchema = z
 
 export const decideOpexActionSchema = z.object({
     decision: z.enum(["confirm", "cancel"]),
+    /** Campanha aberta na tela: a ação de campanha só confirma dentro da dela. */
+    campaignId: campaignContext,
 })
 
 /**

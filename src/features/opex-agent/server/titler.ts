@@ -1,6 +1,7 @@
 import { streamAi } from "@/lib/ai/stream"
 import { loggerFor } from "@/lib/logger"
 import { OPEX_DEFAULT_TITLE, OPEX_SUMMARY_MAX, OPEX_TITLE_CONSUMPTION_ORIGIN, OPEX_TITLE_MAX } from "../constants"
+import { summaryFromOtherCampaign } from "../history"
 import { parseTitleOutput, fallbackTitle } from "../title"
 import type { OpexAgentSettings } from "../schemas"
 import { OpexSession, type IOpexJournalRefs, type IOpexSession } from "@/lib/db/models/Opex"
@@ -12,6 +13,8 @@ export interface TitleTurn {
     userText: string
     assistantText: string
     tools: string[]
+    /** Campanha do turno (DND-144); `null` = fora de campanha. */
+    campaignId?: string | null
     /** Diário da campanha (DND-102): fontes de que o turno depende; gravadas com o título e o resumo gerados dele. */
     journalRefs?: IOpexJournalRefs
 }
@@ -40,6 +43,9 @@ function buildPrompt(current: { title: string; summary: string; titleSource: str
 export async function refreshSessionTitle(sessionId: string, settings: OpexAgentSettings, turn: TitleTurn, endUser: string | null): Promise<void> {
     const session = await OpexSession.findById(sessionId).lean()
     if (!session) return
+    // Título e resumo formados em outra campanha não entram no prompt (DND-144): os novos partem deste turno.
+    const campaignId = turn.campaignId ?? null
+    const foreign = summaryFromOtherCampaign(session, campaignId)
     const model = settings.title.provider && settings.title.model ? settings.title : settings.main
     let text = ""
     let error: string | null = null
@@ -49,7 +55,7 @@ export async function refreshSessionTitle(sessionId: string, settings: OpexAgent
             model: model.model,
             variant: model.variant,
             instructions: settings.titleInstructions,
-            prompt: buildPrompt(session, turn),
+            prompt: buildPrompt(foreign ? { title: OPEX_DEFAULT_TITLE, summary: "", titleSource: "auto" } : session, turn),
             consumption: { origin: OPEX_TITLE_CONSUMPTION_ORIGIN, subject: sessionId },
             endUser,
         })) {
@@ -67,7 +73,9 @@ export async function refreshSessionTitle(sessionId: string, settings: OpexAgent
     }
     const $set: Partial<IOpexSession> = { summary: parsed.summary.slice(0, OPEX_SUMMARY_MAX) }
     if (session.titleSource !== "manual") $set.title = parsed.title.slice(0, OPEX_TITLE_MAX)
-    if (turn.journalRefs) {
+    $set.summaryCampaigns = campaignId ? [campaignId] : []
+    if (foreign) $set.journalRefs = turn.journalRefs ?? null
+    else if (turn.journalRefs) {
         // O título e o resumo atuais entram no prompt: as fontes deles seguem valendo.
         const merge = (key: keyof IOpexJournalRefs) => [...new Set([...(session.journalRefs?.[key] ?? []), ...(turn.journalRefs![key] ?? [])])]
         $set.journalRefs = { campaigns: merge("campaigns"), entries: merge("entries"), notes: merge("notes"), recordings: merge("recordings"), analyses: merge("analyses"), blocks: merge("blocks"), knowledge: merge("knowledge"), moments: merge("moments") }

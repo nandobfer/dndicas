@@ -166,7 +166,7 @@ export function useInterruptOpex(sessionId: string) {
 /** Confirma ou cancela a ação pendente (o card muda na hora; volta se falhar). */
 export function useDecideOpexAction(sessionId: string) {
     const queryClient = useQueryClient()
-    const { http, apiBase, queryPrefix } = useOpexScope()
+    const { http, apiBase, queryPrefix, campaignId } = useOpexScope()
     const key = opexSessionKey(queryPrefix, sessionId)
     const setStatus = (actionId: string, status: OpexConfirmationDto["status"]) =>
         queryClient.setQueryData<OpexSessionDetailDto>(key, (current) =>
@@ -182,7 +182,7 @@ export function useDecideOpexAction(sessionId: string) {
         )
     return useMutation({
         mutationFn: async ({ actionId, decision }: { actionId: string; decision: "confirm" | "cancel" }) =>
-            unwrapApi((await http.post<ApiResponse<OpexConfirmationDto>>(`${apiBase}/actions/${actionId}`, { decision })).data),
+            unwrapApi((await http.post<ApiResponse<OpexConfirmationDto>>(`${apiBase}/actions/${actionId}`, { decision, campaignId })).data),
         onMutate: ({ actionId, decision }) => {
             setStatus(actionId, decision === "confirm" ? "confirmed" : "cancelled")
             return { actionId }

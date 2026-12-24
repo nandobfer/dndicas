@@ -1,7 +1,7 @@
 import { Types } from "mongoose"
 import { DomainError } from "@/lib/api/route"
 import { fallbackAttachmentName, formatAttachmentSize, isInlineAttachmentMime, safeAttachmentName } from "@/lib/attachments"
-import { OpexFile, type IOpexFile, type IOpexFileRef } from "@/lib/db/models/Opex"
+import { OpexFile, OpexMessage, type IOpexFile, type IOpexFileRef } from "@/lib/db/models/Opex"
 import { loggerFor } from "@/lib/logger"
 import { copyFile, deleteFile, getFileObject, getUploadUrl, headFile, storageErrorInfo } from "@/lib/storage/s3"
 import { OPEX_FILE_PENDING_TTL_MS, OPEX_FILE_TEXT_INLINE_MAX, OPEX_FILE_UPLOAD_URL_TTL_SECONDS, type OpexProviderId } from "../constants"
@@ -264,17 +264,24 @@ export async function resolveFileMarkers(messages: readonly unknown[], provider:
 
 // ── Ferramentas ────────────────────────────────────────────────────────────
 
+/** Mensagens enviadas em outra campanha: os arquivos delas ficam fora do alcance do modelo, como o texto (DND-144). */
+async function messagesOfOtherCampaigns(sessionId: string, campaignId: string | null): Promise<Set<string>> {
+    const rows = await OpexMessage.find({ sessionId: new Types.ObjectId(sessionId), campaignId: { $nin: [null, campaignId] } }).select({ _id: 1 }).lean()
+    return new Set(rows.map((row) => String(row._id)))
+}
+
 /** Arquivo confirmado da sessão (metadados), para as ferramentas. */
-export async function loadSessionFile(sessionId: string, fileId: string): Promise<OpexFileDoc> {
+export async function loadSessionFile(sessionId: string, fileId: string, campaignId: string | null): Promise<OpexFileDoc> {
     assertFileId(fileId)
     const doc = await OpexFile.findOne({ _id: fileId, sessionId: new Types.ObjectId(sessionId), ready: true }).lean<OpexFileDoc>()
-    if (!doc) throw new DomainError(404, `Arquivo ${fileId} não encontrado nesta sessão`, "OPEX_FILE_NOT_FOUND")
+    if (!doc || (await messagesOfOtherCampaigns(sessionId, campaignId)).has(String(doc.messageId))) throw new DomainError(404, `Arquivo ${fileId} não encontrado nesta sessão`, "OPEX_FILE_NOT_FOUND")
     return doc
 }
 
-export async function listSessionFiles(sessionId: string): Promise<(OpexFileDto & { messageId: string | null; pending: boolean; createdAt: string })[]> {
+export async function listSessionFiles(sessionId: string, campaignId: string | null): Promise<(OpexFileDto & { messageId: string | null; pending: boolean; createdAt: string })[]> {
     const docs = await OpexFile.find({ sessionId: new Types.ObjectId(sessionId), ready: true }).sort({ createdAt: 1 }).lean<OpexFileDoc[]>()
-    return docs.map((doc) => ({ ...toFileDto(refOf(doc)), messageId: doc.messageId?.toString() ?? null, pending: doc.pending, createdAt: new Date(doc.createdAt).toISOString() }))
+    const foreign = await messagesOfOtherCampaigns(sessionId, campaignId)
+    return docs.filter((doc) => !foreign.has(String(doc.messageId))).map((doc) => ({ ...toFileDto(refOf(doc)), messageId: doc.messageId?.toString() ?? null, pending: doc.pending, createdAt: new Date(doc.createdAt).toISOString() }))
 }
 
 
