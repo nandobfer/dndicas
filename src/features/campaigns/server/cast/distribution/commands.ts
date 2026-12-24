@@ -1,4 +1,5 @@
 import type { ClientSession } from "mongoose"
+import type { CampaignStructurerSettings } from "@/features/ai/campaign-structurer"
 import { loadCampaignStructurer, structurerAvailability } from "@/features/ai/server/campaign-structurer"
 import { DomainError } from "@/lib/api/route"
 import { ANALYSIS_FAILURES, isAnalysing, REASONS } from "../../../cast/distribution/constants"
@@ -13,7 +14,7 @@ import type { Master } from "../../materials/access"
 import { instance } from "../../materials/uploads"
 import { auditCast, notifyCast } from "../realtime"
 import { syncCast } from "../sync"
-import { modelOf } from "./ai"
+import { modelOf, PlacementError, placementOf } from "./ai"
 import { announceScene, distributeScene, newTokenId, saveRecords, sceneGone, writeTokens } from "./apply"
 import { loadBoard, loadDistribution, planScene, recordOf, type SceneBoard, type TableScene } from "./load"
 import { queueAnalyses } from "./queue"
@@ -62,6 +63,20 @@ export async function editOccurrence(master: Master, sessionId: string, edit: Oc
         const row = state?.occurrences.find((item) => item.key === key)
         if (!state || !row) throw missing()
         const record = recordOf(state, key)
+        if (edit.type === "left") {
+            const old = record.left.find((item) => item.sceneId === edit.sceneId), board = old && (await loadBoard(state, edit.sceneId, session))
+            if (!old || !board) throw missing()
+            const token = board.tokens.find((item) => item.id === old.tokenId)
+            const drop = !edit.keep && !!token?.value
+            if (drop) {
+                requireOpen(board.scene)
+                if (token.live) throw refuse("Este token já foi publicado. Mude-o pela mesa.", "TOKEN_LIVE")
+                if (token.conflict) throw refuse(REASONS.conflict, "TOKEN_CONFLICT")
+                await writeTokens(master, board, [{ id: token.id, before: token.value, after: null }], session)
+            }
+            await saveRecords(state, [{ ...record, left: record.left.filter((item) => item !== old) }], session)
+            return drop ? edit.sceneId : null
+        }
         const choice = edit.type === "in" || edit.type === "out" || edit.type === "auto"
         const board = row.sceneId ? await loadBoard(state, row.sceneId, session) : null
         if (!board) {
@@ -72,14 +87,16 @@ export async function editOccurrence(master: Master, sessionId: string, edit: Oc
         }
         requireOpen(board.scene)
         const options = { direct: true, only: key, newId: newTokenId }
-        const current = planScene(state, board, options).outcomes.find((item) => item.key === key)
+        const { outcomes } = planScene(state, board, options)
+        const current = outcomes.find((item) => item.key === key)
         const token = board.tokens.find((item) => item.id === current?.tokenId)
         if (token?.live) throw refuse("Este token já foi publicado. Mude-o pela mesa.", "TOKEN_LIVE")
         if (token?.conflict) throw refuse(REASONS.conflict, "TOKEN_CONFLICT")
         if (choice) {
             state.records.set(key, { ...record, decision: edit.type === "auto" ? null : edit.type })
-            // Pôr de volta, tirar ou voltar ao automático vale até para o token que ele tinha ajustado.
-            const plan = planScene(state, board, { ...options, renew: edit.type === "in" && token?.value ? undefined : new Set([key]) })
+            // Tirar ou voltar ao automático vale até para o token que ele tinha ajustado; o que outra cena do roteiro usa fica como está.
+            const inUse = token?.value ? edit.type === "in" : board.tokens.some((item) => item.value && outcomes.some((row) => row.tokenId === item.id))
+            const plan = planScene(state, board, { ...options, renew: inUse ? undefined : new Set([key]) })
             await writeTokens(master, board, plan.changes, session)
             const records = new Map([[key, state.records.get(key)!], ...plan.records.map((item) => [item.key, item] as const)])
             await saveRecords(state, [...records.values()], session)
@@ -98,26 +115,34 @@ export async function editOccurrence(master: Master, sessionId: string, edit: Oc
 }
 
 /** Modelo que o mestre viu na tela: se quem administra o trocou, ele confere a estimativa de novo. */
-async function requireModel(model: string) {
+async function requireModel(model: string): Promise<CampaignStructurerSettings> {
     const { settings } = await loadCampaignStructurer()
     if (!(await structurerAvailability(settings)).available) throw new DomainError(503, ANALYSIS_FAILURES.unavailable, "AI_UNAVAILABLE")
     if (modelOf(settings) !== model) throw refuse("O modelo de IA mudou. Confira a estimativa e confirme de novo.", "MODEL_CHANGED")
+    return settings
 }
 
-export async function analyse(master: Master, sessionId: string, sceneIds: readonly string[], model: string) {
+export async function analyse(master: Master, sessionId: string, scenes: readonly { id: string; quote: string }[], model: string) {
     const { campaignId, userId } = master
-    await requireModel(model)
+    const { structurer } = await requireModel(model)
     await ownerTransaction(campaignId, userId, async (_viewer, session) => {
         const state = await loadDistribution(campaignId, sessionId, session)
-        for (const id of sceneIds) {
+        for (const { id, quote } of scenes) {
             const scene = state?.scenes.get(id)
             if (!scene) throw sceneGone()
             requireOpen(scene)
+            // O custo confirmado é o deste pedido. O worker confere de novo antes de enviar.
+            const board = (await loadBoard(state!, id, session))!
+            const placement = await placementOf(state!, board, structurer.instructions, session).catch((error: unknown) => {
+                if (error instanceof PlacementError) return null
+                throw error
+            })
+            if (placement?.quote !== quote) throw refuse(ANALYSIS_FAILURES.estimate, "ESTIMATE_CHANGED")
         }
     })
     // Primeiro o pedido, que cria o documento; a fila da IA o mantém aberto até responder.
     await askDistribution(campaignId, userId, sessionId)
-    const queued = await queueAnalyses(sessionId, sceneIds, model)
+    const queued = await queueAnalyses(sessionId, scenes.map(({ id, quote }) => ({ sceneId: id, quote })), model)
     if (queued) wakeDistributions()
     await announce(master, sessionId, "posicionar-com-ia", { scenes: queued })
 }

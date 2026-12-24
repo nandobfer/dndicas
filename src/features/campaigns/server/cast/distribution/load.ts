@@ -15,6 +15,7 @@ import { plays } from "../../../models/plays"
 import { Npcs } from "../../../models/preparation"
 import { scenePreps } from "../../../models/scene-prep"
 import { Scenes } from "../../../models/scenes"
+import { sessionBlocks } from "../../../models/session-prep"
 import { Tokens, type Row } from "../../../models/tokens"
 import type { PlanContent, PlanNode } from "../../../plan/types"
 import type { Grid } from "../../../maps/schema"
@@ -25,6 +26,7 @@ import { floorsOf } from "../../floors/access"
 import { contentOf } from "../../plan/plan"
 import { livedEntries } from "../../plan/facts"
 import { isPlayed } from "../../session-prep/access"
+import { sha256 } from "../../materials/job"
 import { scenesOf } from "../../session-prep/blocks"
 import { prepared } from "../../token-scenes"
 import { currentCast } from "../sync"
@@ -72,10 +74,9 @@ export async function loadDistribution(campaignId: string, sessionId: string, se
     const kinds = new Map((await scenePreps().find({ campaignId, _id: { $in: places.map((node) => node.id) } }, { session, projection: { kind: 1 } }).toArray()).map((row) => [row._id, row.kind]))
     const script = places.map((node): ScriptScene => ({ id: node.id, sceneId: node.sceneId, kind: kinds.get(node.id) ?? null }))
     const docs = await occurrenceDocs().find({ campaignId, sessionId }, { session }).toArray()
-    const records = new Map(docs.map(({ _id, decision, proposal, placed }) => [_id, { key: _id, decision, proposal, placed }]))
 
     // As cenas de antes também contam: quem saiu delas sai do mapa.
-    const ids = [...new Set([...script.flatMap((row) => row.sceneId ?? []), ...fights.flatMap((row) => row.sceneId ?? []), ...docs.flatMap((row) => row.placed.map((item) => item.sceneId))])]
+    const ids = [...new Set([...script.flatMap((row) => row.sceneId ?? []), ...fights.flatMap((row) => row.sceneId ?? []), ...docs.flatMap((row) => [...row.placed, ...(row.left ?? [])].map((item) => item.sceneId))])]
     const rows = await Scenes.find({ campaignId, _id: { $in: ids } }).session(session).lean()
     const versions = await MapVersions.find({ campaignId, _id: { $in: rows.map((row) => row.mapVersionId) } }).select("assetId").session(session).lean()
     const assets = await loadAssets(campaignId, versions, session)
@@ -94,6 +95,8 @@ export async function loadDistribution(campaignId: string, sessionId: string, se
             return [[id, { sceneId: id, name: row.name, revision: row.revision, mapId: row.mapId, versionId: row.mapVersionId, mapKey: mapKeyOf(id, row.mapVersionId, row.grid), grid: row.grid, live, blocked, ...asset } satisfies TableScene] as const]
         }),
     )
+    // Cena excluída: o token foi junto, e não há o que resolver nela.
+    const records = new Map(docs.map(({ _id, decision, proposal, placed, left = [] }) => [_id, { key: _id, decision, proposal, placed, left: left.filter((row) => scenes.has(row.sceneId)) }]))
 
     const npcIds = members.flatMap((doc) => doc.slots.flatMap((slot) => slot.npcId ?? []))
     const sheets = new Map(
@@ -106,11 +109,35 @@ export async function loadDistribution(campaignId: string, sessionId: string, se
     return { campaignId, sessionId, ownerId: campaign.ownerId, content, members, places, encounters: fights, scenes, occurrences, records }
 }
 
+const SKIP = new Set(["kind", "ref", "id", "sceneId", "source", "type"])
+/** Os textos de um trecho, sem ids nem endereços. */
+function textsOf(value: unknown): string[] {
+    if (typeof value === "string") return value.trim() ? [value.replace(/\[([^\]]*)\]\([^)]*\)/g, "$1").trim()] : []
+    if (Array.isArray(value)) return value.flatMap(textsOf)
+    return value && typeof value === "object" ? Object.entries(value).flatMap(([key, item]) => (SKIP.has(key) ? [] : textsOf(item))) : []
+}
+export interface ScenePlace {
+    id: string
+    title: string
+    summary: string
+    script: string[]
+}
+/** O que o roteiro diz das cenas que usam este mapa. */
+async function loadScript({ campaignId, places, occurrences }: Distribution, sceneId: string, session: ClientSession): Promise<ScenePlace[]> {
+    const used = new Set(occurrences.flatMap((row) => (row.sceneId === sceneId && row.placeId ? [row.placeId] : [])))
+    const nodes = places.filter((node) => used.has(node.id))
+    const blocks = nodes.length ? await sessionBlocks().find({ campaignId, sceneId: { $in: nodes.map((node) => node.id) }, removed: { $ne: true } }, { session }).sort({ order: 1, _id: 1 }).toArray() : []
+    return nodes.map(({ id, title, summary }) => ({ id, title, summary: textsOf(summary).join(" "), script: blocks.filter((row) => row.sceneId === id).map((row) => textsOf(row.content).join(" — ")) }))
+}
+
 export interface SceneBoard {
     scene: TableScene
     rows: Row[]
     tokens: SceneToken[]
     ground: Ground
+    script: ScenePlace[]
+    /** Impressão do roteiro, do mapa e das paredes: uma proposta da IA só vale enquanto ela for a mesma. */
+    basis: string
 }
 export async function loadBoard(state: Distribution, sceneId: string, session: ClientSession): Promise<SceneBoard | null> {
     const scene = state.scenes.get(sceneId)
@@ -122,7 +149,9 @@ export async function loadBoard(state: Distribution, sceneId: string, session: C
         return { id: row.id, live: !!row.live, value, conflict, sheet: row.live?.kind === "npc" ? row.live.npcId : null }
     })
     const areas = state.encounters.filter((row) => row.sceneId === sceneId && row.mapKey === scene.mapKey).flatMap((row) => row.areas)
-    return { scene, rows, tokens, ground: await loadGround(campaignId, ownerId, scene, areas, session) }
+    const ground = await loadGround(campaignId, ownerId, scene, areas, session)
+    const script = await loadScript(state, sceneId, session)
+    return { scene, rows, tokens, ground, script, basis: sha256(JSON.stringify([scene.mapKey, ground.key, script])) }
 }
 
 export const sideIn = (grid: Pick<Grid, "rotation">) => (token: Token) => {
@@ -137,7 +166,7 @@ export interface PlanOptions {
     only?: string
     newId: () => string
 }
-export function planScene(state: Distribution, { scene, tokens, ground }: SceneBoard, { direct = false, renew, only, newId }: PlanOptions): ScenePlan {
+export function planScene(state: Distribution, { scene, tokens, ground, basis }: SceneBoard, { direct = false, renew, only, newId }: PlanOptions): ScenePlan {
     const group = only === undefined ? state.occurrences : (shareTokens(state.occurrences).find((rows) => rows.some((row) => row.key === only)) ?? [])
     const keys = new Set(group.map((row) => row.key))
     return arrangeScene({
@@ -146,6 +175,7 @@ export function planScene(state: Distribution, { scene, tokens, ground }: SceneB
         tokens,
         occurrences: group,
         records: only === undefined ? state.records : new Map([...state.records].filter(([key]) => keys.has(key))),
+        basis,
         blocked: direct && scene.blocked === "open" ? null : scene.blocked,
         renew,
         newId,

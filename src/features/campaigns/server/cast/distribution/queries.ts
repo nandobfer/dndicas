@@ -4,7 +4,7 @@ import { withBasePath } from "@/lib/base-path"
 import { dbConnect } from "@/lib/db"
 import { ANALYSIS_FAILURES } from "../../../cast/distribution/constants"
 import type { AnalysisDto, DistributionDto, DistributionSceneDto, OccurrenceDto, PlacementEstimateDto } from "../../../cast/distribution/dto"
-import { outcomesWithoutScene } from "../../../cast/distribution/reconcile"
+import { isCurrent, outcomesWithoutScene } from "../../../cast/distribution/reconcile"
 import type { Outcome } from "../../../cast/distribution/types"
 import { distributions, type DistributionAnalysis } from "../../../models/cast-distribution"
 import { Npcs } from "../../../models/preparation"
@@ -42,26 +42,34 @@ export async function readDistribution(master: Master, sessionId: string): Promi
         // O consumo é informação à parte: sem ele, a tela abre do mesmo jeito.
         paidRows(PLACEMENT_ORIGIN, campaignId).catch(() => []),
     ])
-    const analysisDto = (row: DistributionAnalysis, key: string | undefined): AnalysisDto => {
+    const analysisDto = (row: DistributionAnalysis, placement: Placement | null): AnalysisDto => {
+        const stale = row.state === "done" && !!row.key && row.key !== placement?.key
         const spent = paid.filter(({ _id }) => _id.owner === sessionId && _id.round === String(row.round) && _id.stage === row.sceneId)
         return {
             state: row.state,
             failure: row.failure && ANALYSIS_FAILURES[row.failure],
-            stale: row.state === "done" && !!row.key && row.key !== key,
+            stale,
             reused: row.reused,
+            missing: row.state === "done" && !stale && placement?.partial ? placement.people.size : 0,
             usd: spent.length && spent.every((item) => !item.unknown) ? spent.reduce((sum, item) => sum + item.usd, 0) : null,
         }
     }
-    const { state, scenes, outcomes, tokens } = await reading(async (session) => {
+    const { state, scenes, outcomes, tokens, bases, stayed } = await reading(async (session) => {
         const state = await loadDistribution(campaignId, sessionId, session)
         if (!state) throw missing()
         const used = new Set(state.occurrences.flatMap((row) => row.sceneId ?? []))
         const outcomes = new Map<string, Outcome>(outcomesWithoutScene(state.occurrences, state.records).map((row) => [row.key, row]))
+        // O mapa anterior continua à mão enquanto houver nele um token que o mestre ajustou.
+        const behind = new Set(state.occurrences.flatMap((row) => recordOf(state, row.key).left.map((item) => item.sceneId)))
+        const bases = new Map<string, string>()
+        const stayed = new Map<string, boolean>()
         const scenes: DistributionSceneDto[] = []
         const tokens = new Map<string, OccurrenceDto["token"]>()
         for (const [id, scene] of state.scenes) {
-            if (!used.has(id)) continue
+            if (!used.has(id) && !behind.has(id)) continue
             const board = (await loadBoard(state, id, session))!
+            bases.set(id, board.basis)
+            for (const token of board.tokens) if (token.value) stayed.set(`${id}:${token.id}`, token.live)
             const side = sideIn(scene.grid)
             const shown = new Set<string>()
             for (const row of planScene(state, board, { newId: newTokenId }).outcomes) {
@@ -73,7 +81,9 @@ export async function readDistribution(master: Master, sessionId: string): Promi
                 tokens.set(row.key, { id: token.id, position: token.value.position, side: side(token.value), hidden: token.value.hidden, live: token.live })
             }
             const placement = await placementIn(state, board, settings.structurer.instructions, session)
-            const analysis = doc?.analyses.find((row) => row.sceneId === id)
+            const last = doc?.analyses.find((row) => row.sceneId === id)
+            const analysis = last ? analysisDto(last, placement) : null
+            if (analysis?.missing) for (const row of [...placement!.people.values()].flat()) outcomes.get(row.key)?.notes.push("unread")
             scenes.push({
                 id,
                 name: scene.name,
@@ -86,10 +96,10 @@ export async function readDistribution(master: Master, sessionId: string): Promi
                 planned: !!board.ground.survey?.planned,
                 others: board.tokens.flatMap(({ id: token, value }) => (value && !shown.has(token) && value.kind !== "pseudo" ? [{ id: token, name: value.name, position: value.position, side: side(value) }] : [])),
                 eligible: placement?.people.size ?? 0,
-                analysis: analysis ? analysisDto(analysis, placement?.key) : null,
+                analysis,
             })
         }
-        return { state, scenes, outcomes, tokens }
+        return { state, scenes, outcomes, tokens, bases, stayed }
     })
     const images = new Map(
         (await Npcs.find({ campaignId, _id: { $in: state.occurrences.flatMap((row) => row.npcId ?? []) } }).select({ "statBlock.image": 1 }).lean()).map((row) => [String(row._id), (row.statBlock as { image?: string } | undefined)?.image || null]),
@@ -104,7 +114,11 @@ export async function readDistribution(master: Master, sessionId: string): Promi
         places: state.places.map(({ id, title, sceneId }) => ({ id, title, sceneId })),
         scenes,
         occurrences: state.occurrences.map((row): OccurrenceDto => {
-            const { decision, proposal } = recordOf(state, row.key)
+            const { decision, proposal, left: behind } = recordOf(state, row.key)
+            const left = behind.flatMap(({ sceneId, tokenId }) => {
+                const live = stayed.get(`${sceneId}:${tokenId}`)
+                return live === undefined ? [] : [{ sceneId, live }]
+            })
             const outcome = outcomes.get(row.key)
             return {
                 key: row.key,
@@ -116,11 +130,12 @@ export async function readDistribution(master: Master, sessionId: string): Promi
                 sceneId: row.sceneId,
                 situation: outcome?.situation ?? "review",
                 reason: outcome?.reason ?? null,
-                notes: outcome?.notes ?? [],
+                notes: (outcome?.notes ?? []).filter((note) => note !== "left" || left.length),
                 decision,
                 encounter: !!row.encounterId,
                 pinned: !!row.mark,
-                proposal: proposal && proposal.sceneId === row.sceneId ? { presence: proposal.presence, reason: proposal.reason, sure: proposal.sure } : null,
+                left,
+                proposal: proposal && row.sceneId && isCurrent(proposal, row.sceneId, bases.get(row.sceneId) ?? "") ? { presence: proposal.presence, reason: proposal.reason, sure: proposal.sure } : null,
                 token: tokens.get(row.key) ?? null,
             }
         }),
@@ -144,6 +159,6 @@ export async function estimateScenes(master: Master, sessionId: string, sceneIds
         }
         return out
     })
-    const scenes = await Promise.all(found.map(async ({ sceneId, name, placement }) => ({ sceneId, name, people: placement.people.size, ...(await estimatePlacement(campaignId, settings, placement)) })))
+    const scenes = await Promise.all(found.map(async ({ sceneId, name, placement }) => ({ sceneId, name, people: placement.people.size, quote: placement.quote, ...(await estimatePlacement(campaignId, settings, placement)) })))
     return { model: modelOf(settings), scenes, usd: scenes.some((row) => row.usd === null) ? null : scenes.reduce((sum, row) => sum + row.usd!, 0) }
 }

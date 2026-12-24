@@ -46,7 +46,7 @@ const path = "/campaigns/c1/cast/s1"
 
 const scene = (over: Partial<DistributionSceneDto> = {}): DistributionSceneDto => ({ id: "ponte", name: "Ponte", image: "/mapa", width: 1000, height: 1000, grid: { enabled: true, snap: true, x: 0, y: 0, size: 100, rotation: 0, color: "#fff", opacity: 0.5 } as never, live: true, blocked: null, planned: true, others: [], eligible: 2, analysis: null, ...over })
 const token = (id: string, over = {}) => ({ id, position: { x: 250, y: 250 }, side: 1, hidden: true, live: false, ...over })
-const row = (name: string, over: Partial<OccurrenceDto> = {}): OccurrenceDto => ({ key: `${name}:1:a`, castId: name, name, npcId: name, image: null, placeId: "a", sceneId: "ponte", situation: "placed", reason: null, notes: [], decision: null, encounter: false, pinned: false, proposal: null, token: token(`t-${name}`), ...over })
+const row = (name: string, over: Partial<OccurrenceDto> = {}): OccurrenceDto => ({ key: `${name}:1:a`, castId: name, name, npcId: name, image: null, placeId: "a", sceneId: "ponte", situation: "placed", reason: null, notes: [], decision: null, encounter: false, pinned: false, proposal: null, left: [], token: token(`t-${name}`), ...over })
 const waiting = () => row("Vela", { placeId: "b", sceneId: null, situation: "waiting-map", reason: "map", token: null })
 
 let dto: DistributionDto
@@ -67,7 +67,7 @@ beforeEach(() => {
     vi.clearAllMocks()
     map.tool = undefined
     rejects = {}
-    estimate = { model: "openai/m", scenes: [{ sceneId: "ponte", name: "Ponte", people: 2, reused: false, usd: 0.03 }], usd: 0.03 }
+    estimate = { model: "openai/m", scenes: [{ sceneId: "ponte", name: "Ponte", people: 2, quote: "q1", reused: false, usd: 0.03 }], usd: 0.03 }
     dto = {
         campaignId: "c1", sessionId: "s1", canEdit: true, busy: false, failed: false,
         ai: { available: true, reason: null, model: "openai/m", wanted: false },
@@ -150,6 +150,37 @@ describe("elenco nas cenas", () => {
         fireEvent.click(await screen.findByRole("button", { name: "Mover Mira para a direita" }))
         await waitFor(() => expect(sent("edit")).toEqual([{ type: "move", key: "Mira:1:a", position: { x: 350, y: 250 } }]))
     })
+    it("escolhe e move só com o teclado, desde o mapa fechado", async () => {
+        await show()
+        fireEvent.click(screen.getByRole("button", { name: "Fechar mapa" }))
+        expect(screen.queryByTestId("mapa")).toBeNull()
+        // O do encontro não muda por aqui, e não oferece.
+        expect(line("Goblin").queryByRole("button", { name: /Mover no mapa/ })).toBeNull()
+        // Botão nativo e focável: Enter e Espaço acionam o clique.
+        const press = () => {
+            const button = document.activeElement as HTMLButtonElement
+            expect([button.tagName, button.disabled, button.tabIndex]).toEqual(["BUTTON", false, 0])
+            fireEvent.click(button)
+        }
+        line("Mira").getByRole("button", { name: "Mover no mapa: Mira" }).focus()
+        press()
+        expect(await screen.findByTestId("mapa")).toBeTruthy()
+        expect(line("Mira").getByRole("button", { name: "Mover no mapa: Mira" }).getAttribute("aria-pressed")).toBe("true")
+        await waitFor(() => expect(document.activeElement?.getAttribute("aria-label")).toBe("Mover Mira para a esquerda"))
+        press()
+        await waitFor(() => expect(sent("edit")).toEqual([{ type: "move", key: "Mira:1:a", position: { x: 150, y: 250 } }]))
+    })
+    it("mostra o token que ficou no mapa anterior, abre os dois mapas e deixa resolver", async () => {
+        dto.scenes.push(scene({ id: "antiga", name: "Ponte velha", eligible: 0 }))
+        dto.occurrences[0] = row("Mira", { notes: ["left"], left: [{ sceneId: "antiga", live: false }] })
+        await show()
+        expect(line("Mira").getByText("Ficou também em “Ponte velha”.")).toBeTruthy()
+        expect(screen.getByRole("region", { name: "Mapa de Ponte" })).toBeTruthy()
+        fireEvent.click(screen.getByRole("button", { name: "Abrir mapa anterior: Ponte velha" }))
+        expect(screen.getByRole("region", { name: "Mapa de Ponte velha" })).toBeTruthy()
+        fireEvent.click(line("Mira").getByRole("button", { name: "Tirar de Ponte velha: Mira" }))
+        await waitFor(() => expect(sent("edit")).toEqual([{ type: "left", key: "Mira:1:a", sceneId: "antiga", keep: false }]))
+    })
     it("em partida ou só de consulta, não oferece mudança", async () => {
         dto.scenes = [scene({ blocked: "playing" })]
         await show()
@@ -175,7 +206,7 @@ describe("posicionar com IA", () => {
         expect(await dialog.findByText(/1 análise nova\. Custo estimado: US\$\s0,03/)).toBeTruthy()
         expect(sent("analyse")).toHaveLength(0)
         fireEvent.click(dialog.getByRole("button", { name: "Posicionar" }))
-        await waitFor(() => expect(sent("analyse")).toEqual([{ scenes: ["ponte"], model: "openai/m" }]))
+        await waitFor(() => expect(sent("analyse")).toEqual([{ scenes: [{ id: "ponte", quote: "q1" }], model: "openai/m" }]))
         await waitFor(() => expect(screen.queryByTestId("cast-placement")).toBeNull())
     })
     it("sem preço conhecido, diz isso; sem cena escolhida ou sem estimativa, não deixa enviar", async () => {
@@ -189,19 +220,40 @@ describe("posicionar com IA", () => {
         expect((dialog.getByRole("button", { name: "Posicionar" }) as HTMLButtonElement).disabled).toBe(true)
     })
     it("mostra o andamento e deixa parar", async () => {
-        dto = { ...dto, busy: true, scenes: [scene({ analysis: { state: "sent", failure: null, stale: false, reused: false, usd: null } })] }
+        dto = { ...dto, busy: true, scenes: [scene({ analysis: { state: "sent", failure: null, stale: false, reused: false, missing: 0, usd: null } })] }
         await show()
         expect(screen.getByText("A IA está analisando esta cena…")).toBeTruthy()
         fireEvent.click(screen.getByRole("button", { name: "Parar" }))
         await waitFor(() => expect(sent("stop")).toHaveLength(1))
     })
     it("com falha ou resultado vencido, oferece calcular de novo sem repetir sozinha", async () => {
-        dto.scenes = [scene({ analysis: { state: "failed", failure: "A análise parou depois do envio. Ela pode ter sido cobrada.", stale: false, reused: false, usd: null } })]
+        dto.scenes = [scene({ analysis: { state: "failed", failure: "A análise parou depois do envio. Ela pode ter sido cobrada.", stale: false, reused: false, missing: 0, usd: null } })]
         await show()
         expect(screen.getByText(/Ela pode ter sido cobrada/)).toBeTruthy()
         fireEvent.click(screen.getByRole("button", { name: "Calcular de novo…" }))
         expect(await screen.findByTestId("cast-placement")).toBeTruthy()
         expect(sent("analyse")).toHaveLength(0)
+    })
+    it("se a cena mudou depois da estimativa, mantém a janela e refaz a conta", async () => {
+        rejects = { "/analyse": refused(409, "A cena mudou depois da estimativa.", "ESTIMATE_CHANGED") }
+        await show()
+        fireEvent.click(screen.getByRole("button", { name: "Posicionar com IA…" }))
+        const dialog = within(await screen.findByTestId("cast-placement"))
+        await dialog.findByText(/Custo estimado: US\$\s0,03/)
+        estimate = { ...estimate, scenes: [{ ...estimate.scenes[0]!, quote: "q2", usd: 0.07 }], usd: 0.07 }
+        fireEvent.click(dialog.getByRole("button", { name: "Posicionar" }))
+        expect(await dialog.findByText(/Custo estimado: US\$\s0,07/)).toBeTruthy()
+        rejects = {}
+        fireEvent.click(dialog.getByRole("button", { name: "Posicionar" }))
+        await waitFor(() => expect(sent("analyse").at(-1)).toEqual({ scenes: [{ id: "ponte", quote: "q2" }], model: "openai/m" }))
+    })
+    it("com resposta parcial, diz quem faltou e oferece completar", async () => {
+        dto.scenes = [scene({ eligible: 1, analysis: { state: "done", failure: null, stale: false, reused: false, missing: 1, usd: 0.02 } })]
+        dto.occurrences[0] = row("Mira", { notes: ["unread"] })
+        await show()
+        expect(screen.getByText(/A IA deixou 1 participante sem resposta/)).toBeTruthy()
+        expect(line("Mira").getByText(/não deu uma resposta que servisse/)).toBeTruthy()
+        expect(screen.getByRole("button", { name: "Calcular de novo…" })).toBeTruthy()
     })
     it("sem certeza, o mestre decide", async () => {
         dto.occurrences[0] = row("Mira", { situation: "review", reason: "unsure", proposal: { presence: "away", reason: "Ele mora atrás da porta.", sure: false } })

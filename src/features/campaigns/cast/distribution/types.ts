@@ -39,8 +39,10 @@ export interface Placed {
     proposal: string | null
 }
 export interface Proposal {
-    /** Muda a cada análise. */
+    /** O pedido que a gerou: outro pedido, outra resposta; a mesma resposta reaproveitada mantém o id. */
     id: string
+    /** Roteiro, mapa e paredes que a IA leu. Diferentes dos de agora, ela não decide mais nada. */
+    basis: string
     /** Cena da mesa analisada: em outra, não vale. */
     sceneId: string
     presence: Presence
@@ -56,8 +58,10 @@ export interface OccurrenceRecord {
     decision: "in" | "out" | null
     proposal: Proposal | null
     placed: Placed[]
+    /** Tokens que o mestre ajustou e ficaram num mapa anterior, até ele decidir. */
+    left: Placed[]
 }
-export const emptyRecord = (key: string): OccurrenceRecord => ({ key, decision: null, proposal: null, placed: [] })
+export const emptyRecord = (key: string): OccurrenceRecord => ({ key, decision: null, proposal: null, placed: [], left: [] })
 
 export interface Outcome {
     key: string

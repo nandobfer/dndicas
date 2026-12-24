@@ -5,22 +5,15 @@ import type { AnalysisFailure } from "../../../cast/distribution/constants"
 import type { Outcome } from "../../../cast/distribution/types"
 import type { DistributionDoc } from "../../../models/cast-distribution"
 import { paidRows } from "../../structure/costs"
-import { PLACEMENT_ORIGIN } from "./ai"
+import { PLACEMENT_ORIGIN, type AnalysisResult } from "./ai"
 
 /** Um registro por lote (DND-157): só contagens, tempo e custo. Ids, nomes, textos, mapas, posições e pedidos à IA nunca entram. */
 
-export interface Tally {
+interface Lot {
     ms: number
     scenes: number
-    changes?: number
-    outcomes?: Outcome[]
-    people?: number
-    failure?: AnalysisFailure | null
-    reused?: boolean
-    round?: number
-    sceneId?: string
+    changes: number
 }
-
 const environment = () => {
     try {
         return deployment("livekit").label
@@ -30,25 +23,40 @@ const environment = () => {
 }
 const PENDING = new Set(["review", "waiting-sheet", "waiting-map"])
 
-/** Custo registrado desta análise. Nulo: não há registro ou preço, e isso nunca vira zero. */
-async function spent({ campaignId, _id }: Pick<DistributionDoc, "campaignId" | "_id">, { round, sceneId }: Tally) {
-    const rows = (await paidRows(PLACEMENT_ORIGIN, campaignId).catch(() => [])).filter((row) => row._id.owner === _id && row._id.round === String(round) && row._id.stage === sceneId)
-    return rows.length && rows.every((row) => !row.unknown) ? rows.reduce((sum, row) => sum + row.usd, 0) : null
+/** Uma falha ao medir nunca muda o resultado de quem mede. */
+async function emit(operation: "elenco/distribuir" | "elenco/posicionar", message: string, fields: () => object | Promise<object>) {
+    try {
+        logger.info({ module: "campaign-distribution", operation, environment: environment(), version: APP_VERSION, ...(await fields()) }, message)
+    } catch {
+        // Sem registro deste lote.
+    }
 }
+const total = (pending: Record<string, number>) => Object.values(pending).reduce((sum, count) => sum + count, 0)
 
-export async function measure(operation: "elenco/distribuir" | "elenco/posicionar", doc: Pick<DistributionDoc, "campaignId" | "_id">, tally: Tally) {
-    const { ms, scenes, changes = 0, outcomes, people, failure, reused } = tally
-    const base = { module: "campaign-distribution", operation, environment: environment(), version: APP_VERSION, ms, scenes, changes }
-    if (outcomes) {
+export const measureDistribution = ({ outcomes, ...lot }: Lot & { outcomes: readonly Outcome[] }) =>
+    emit("elenco/distribuir", "Elenco distribuído nas cenas.", () => {
         const pending: Record<string, number> = {}
         for (const { situation, reason } of outcomes) if (PENDING.has(situation)) pending[reason ?? situation] = (pending[reason ?? situation] ?? 0) + 1
-        const waiting = Object.values(pending).reduce((sum, count) => sum + count, 0)
-        const adjusted = outcomes.filter((row) => row.notes.includes("adjusted") || row.reason === "removed").length
-        logger.info({ ...base, eligible: outcomes.length, resolved: outcomes.length - waiting, pending, adjusted }, "Elenco distribuído nas cenas.")
-        return
-    }
-    const usd = reused ? 0 : await spent(doc, tally)
-    // Recusada antes do envio não tem custo a descobrir.
-    const free = failure === "unavailable" || failure === "access" || failure === "size"
-    logger.info({ ...base, eligible: people ?? 0, failure: failure ?? null, reused: !!reused, usd: free ? 0 : usd, unknownCost: !free && usd === null ? 1 : 0 }, "Elenco posicionado com IA.")
-}
+        return { ...lot, eligible: outcomes.length, resolved: outcomes.length - total(pending), pending, adjusted: outcomes.filter((row) => row.notes.includes("adjusted") || row.reason === "removed").length }
+    })
+
+/** Paradas antes do envio: não há custo a descobrir. */
+const FREE = new Set<AnalysisFailure | null>(["unavailable", "access", "size", "estimate"])
+/** Todas as cenas analisadas na mesma passada, num registro só. Custo sem registro ou sem preço conta em `unknownCost` e nunca vira zero. */
+export const measurePlacement = ({ campaignId, _id }: Pick<DistributionDoc, "campaignId" | "_id">, ms: number, results: readonly AnalysisResult[]) =>
+    emit("elenco/posicionar", "Elenco posicionado com IA.", async () => {
+        const paid = (await paidRows(PLACEMENT_ORIGIN, campaignId).catch(() => [])).filter((row) => row._id.owner === _id)
+        const pending: Record<string, number> = {}, failures: Record<string, number> = {}
+        let usd = 0, unknownCost = 0
+        for (const { sceneId, round, failure, reused, people, missing } of results) {
+            const waiting = failure ? people : missing
+            if (failure) failures[failure] = (failures[failure] ?? 0) + 1
+            if (waiting) pending[failure ?? "unread"] = (pending[failure ?? "unread"] ?? 0) + waiting
+            if (reused || !people || FREE.has(failure)) continue
+            const rows = paid.filter((row) => row._id.round === String(round) && row._id.stage === sceneId)
+            if (!rows.length || rows.some((row) => row.unknown)) unknownCost++
+            usd += rows.reduce((sum, row) => sum + row.usd, 0)
+        }
+        const eligible = results.reduce((sum, row) => sum + row.people, 0)
+        return { ms, scenes: results.length, changes: results.reduce((sum, row) => sum + row.changes, 0), eligible, resolved: eligible - total(pending), pending, failures, reused: results.filter((row) => row.reused).length, usd, unknownCost }
+    })

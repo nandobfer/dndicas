@@ -11,19 +11,23 @@ mestre, e as reservas do [encontro](campaign-encounters.md) (emboscada, reforço
 | Onde | O que é |
 |---|---|
 | `campaign_distributions` | Um por sessão: pedido (`asked`/`done`), posse na fila, análises por cena, autorização dada no preparo (`auto`) e a última escolha (`wantsAi`) |
-| `campaign_cast_occurrences` | Uma por ocorrência já decidida: escolha do mestre, proposta da IA e o retrato do último token que gravamos |
+| `campaign_cast_occurrences` | Uma por ocorrência já decidida: escolha do mestre, proposta da IA, o retrato do último token que gravamos e os tokens que ficaram num mapa anterior (`left`) |
 
 - Uma **ocorrência** é participante + vaga + cena do roteiro. Quem entra, onde e o que falta é **calculado na leitura**, nunca gravado.
 - O **retrato** protege o trabalho do mestre: token igual a ele pode mudar de lugar sozinho; diferente, o mestre ajustou e ninguém mais
   mexe; ausente, o mestre tirou (ou desfez) e ele só volta com um pedido novo de **Incluir** ou **Voltar ao automático**.
 
+- Na troca de mapa, o token que o mestre ajustou ou publicou fica no mapa antigo e em `left`. O aviso, com acesso aos dois mapas, continua até o mestre
+  escolher **Tirar de lá** ou **Manter nos dois** (ou tirar o token por conta própria).
+
 ## Regras puras (`cast/distribution/`)
 
 - `resolve.ts`: de `places` do elenco para a cena ligada no plano, sempre por id. Se o encontro já tem cena escolhida, vale a dele. Duas
-  cenas do roteiro no mesmo mapa dão um token só por ficha (`shareTokens`). NPC com trecho próprio e também no encontro é uma ocorrência, com as
+  cenas do roteiro no mesmo mapa dão um token só por ficha (`shareTokens`), mas cada linha diz a sua própria situação: tirar de uma não tira da outra. NPC com trecho próprio e também no encontro é uma ocorrência, com as
   regras do encontro.
 - `spots.ts`: em que casa alguém cabe. Usa paredes, planta salva do battlemap e áreas marcadas no encontro; não adivinha o que a imagem mostra. Portas
   contam como passagem, mas ninguém fica sobre o vão. Sem planta, a tela avisa. Sem casa livre, a ocorrência fica para revisar.
+  A forma inteira do token precisa caber na imagem (`insideMap`, a mesma regra do encontro).
 - `reconcile.ts`: junta ocorrências, retratos e tokens da cena e devolve só as mudanças. Ordem: posição marcada no encontro, proposta da
   IA, casa livre mais próxima do ponto de referência. Rodar de novo sem novidade não muda nada.
 - `view.ts`: grupos, contagens, avisos e o que cada linha oferece. O servidor confere tudo outra vez.
@@ -46,19 +50,27 @@ mestre, e as reservas do [encontro](campaign-encounters.md) (emboscada, reforço
   curtos no lugar de ids.
 - A resposta é uma **proposta**: código desconhecido é descartado, casa ruim vai para a livre mais próxima na mesma sala (até 2 casas) e as regras do
   encontro prevalecem. Sem certeza, vira revisão e não muda nada.
+- Cada proposta guarda a impressão do roteiro, do mapa e das paredes e portas que a IA leu (`basis`, em `load.ts`). Se um deles muda, ela **não decide mais
+  nada** (`isCurrent`) e vale a distribuição sem IA; as escolhas do mestre ficam. Só entra na impressão o que muda a análise: nunca a revisão da cena, que sobe
+  a cada token gravado.
+- O desenho só mostra o piso: as paredes entre casas livres e o estado das portas vão em `<paredes>`.
+- O `id` da proposta é a impressão do pedido (`quote`): outro pedido move os tokens intactos; a resposta reaproveitada não muda nada.
+- A estimativa devolve o `quote` de cada cena e `analyse` o recebe de volta. Se o pedido mudou, responde 409 `ESTIMATE_CHANGED`; se mudou já na fila, o worker para
+  antes de enviar. A autorização do preparo não tem `quote`.
+- Resposta parcial vale para quem veio. Quem faltou aparece na tela, e calcular de novo pede só estes. A que não serve para ninguém não fica guardada como paga.
 - A mesma entrada reaproveita a resposta paga. Uma falha **não repete sozinha**: depois do envio, pode ter sido cobrada, e só o mestre pede de novo.
 - Se a cena mudou durante a análise, o resultado é recusado. Se o modelo mudou depois da estimativa, responde 409.
 - A autorização do preparo vale **uma análise por cena** da sessão, quando a cena tiver mapa e todas as fichas.
 
 ### Registro de cada lote (`metrics.ts`)
 
-Um `logger.info` com `operation` `elenco/distribuir` ou `elenco/posicionar`: elegíveis, resolvidos, pendentes por motivo, ajustes manuais, tempo, falha,
+Um `logger.info` por passada da fila, com todas as cenas dela somadas e quem ainda não tem mapa, com `operation` `elenco/distribuir` ou `elenco/posicionar`: elegíveis, resolvidos, pendentes por motivo, ajustes manuais, tempo, falha,
 reuso, custo e pedidos sem custo conhecido, ambiente e versão. **Nunca** leva ids, nomes, textos, mapas, posições ou pedidos à IA.
 Limite: não há coletor de métricas de negócio; a leitura é pelos logs, e `version` só separa publicações se `APP_VERSION` subir.
 
 ## API (`/api/campaigns/[id]/cast/:sessao/distribution`)
 
-`GET` lê. `POST run` (sessão ou uma cena), `edit` (`move`, `hide`, `in`, `out`, `auto`), `estimate`, `analyse`, `auto` e `stop`.
+`GET` lê. `POST run` (sessão ou uma cena), `edit` (`move`, `hide`, `in`, `out`, `auto`, `left`), `estimate`, `analyse`, `auto` e `stop`.
 
 ## Acesso e sigilo
 
@@ -69,6 +81,7 @@ Limite: não há coletor de métricas de negócio; a leitura é pelos logs, e `v
 
 - Endereço: `area=sessoes&roteiro=<id>&elenco=cenas`.
 - O mapa é o `components/preparation/PlacementStage.tsx`, o mesmo do encontro. Mudança nele vale para as duas telas.
+- **Mover**, na lista, escolhe o token e leva o foco aos botões de direção: dá para posicionar só com o teclado.
 - A janela **Preparar** do elenco tem "Posicionar com IA nas cenas": desmarcada na primeira vez, depois lembra a última escolha da campanha.
 
 ## Testes

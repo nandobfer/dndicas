@@ -49,10 +49,11 @@ export type Reason = keyof typeof REASONS
 export const NOTES = {
     script: "Presença pelo roteiro: entrou oculto até você conferir.",
     reserved: "Também está no encontro: só aparece para os jogadores quando ele começar.",
-    left: "O token que você ajustou continua no mapa anterior.",
+    left: "O token que você ajustou ou publicou continua no mapa anterior.",
     moved: "Ele não cabe onde a IA indicou: ficou na casa livre mais próxima.",
     adjusted: "Você ajustou este token: ele não muda sozinho.",
-    tight: "A posição marcada no encontro está sobre uma parede, um obstáculo ou outro token.",
+    tight: "A posição marcada no encontro está fora do mapa ou sobre uma parede, um obstáculo ou outro token.",
+    unread: "A IA não deu uma resposta que servisse para ele: vale a distribuição sem IA. Calcule de novo para completar.",
 } as const
 export type Note = keyof typeof NOTES
 
@@ -66,6 +67,7 @@ export const ANALYSIS_FAILURES = {
     provider: "O provedor de IA não respondeu. A análise pode ter sido cobrada.",
     invalid: "A resposta da IA não pôde ser usada. A distribuição sem IA continua valendo.",
     changed: "A cena mudou durante a análise, e o resultado não foi usado. Calcule de novo.",
+    estimate: "A cena mudou depois da estimativa. Nada foi cobrado: confira o custo e confirme de novo.",
     unavailable: "O agente “Estruturador de campanhas” não está disponível.",
     access: "Você não tem mais acesso a esta campanha.",
     size: "O mapa é grande demais para a IA analisar.",

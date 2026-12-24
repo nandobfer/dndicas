@@ -3,13 +3,12 @@ import type { CampaignStructurerSettings } from "@/features/ai/campaign-structur
 import { logger } from "@/lib/logger"
 import { gridToWorld, type Point } from "../../../maps/geometry"
 import { isAnalysing, type AnalysisFailure } from "../../../cast/distribution/constants"
+import { isCurrent } from "../../../cast/distribution/reconcile"
 import { shareTokens } from "../../../cast/distribution/resolve"
 import { placementOutput, type PlacementOutput } from "../../../cast/distribution/schema"
 import type { Occurrence, OccurrenceRecord, Proposal } from "../../../cast/distribution/types"
 import { distributions, type DistributionAnalysis, type DistributionDoc } from "../../../models/cast-distribution"
-import { sessionBlocks } from "../../../models/session-prep"
 import { structureStages } from "../../../models/structure"
-import type { PrepContent } from "../../../session-prep/schema"
 import type { StructureFailure } from "../../../structure/constants"
 import { ownerTransaction } from "../../journal/entries"
 import { sha256 } from "../../materials/job"
@@ -32,42 +31,42 @@ export const modelOf = ({ structurer }: CampaignStructurerSettings) => (structur
 
 /** Parada que só existe aqui: nenhuma delas se resolve repetindo o pedido. */
 export class PlacementError extends Error {
-    constructor(readonly code: Extract<AnalysisFailure, "size" | "changed">) {
+    constructor(readonly code: Extract<AnalysisFailure, "size" | "changed" | "estimate">) {
         super(code)
     }
 }
 
-const SKIP = new Set(["kind", "ref", "id", "sceneId", "source", "type"])
-/** Os textos de um trecho, sem ids nem endereços. */
-function textsOf(value: unknown): string[] {
-    if (typeof value === "string") return value.trim() ? [value.replace(/\[([^\]]*)\]\([^)]*\)/g, "$1").trim()] : []
-    if (Array.isArray(value)) return value.flatMap(textsOf)
-    return value && typeof value === "object" ? Object.entries(value).flatMap(([key, item]) => (SKIP.has(key) ? [] : textsOf(item))) : []
-}
-const scriptText = (content: PrepContent) => textsOf(content).join(" — ")
-
 export interface Placement {
     request: StageRequest
-    /** Impressão do pedido: outra, a cena mudou. */
+    /** Impressão da cena inteira: outra, ela mudou depois da análise. */
     key: string
-    /** Código de cada token e as ocorrências que ele atende. */
+    /** Impressão deste pedido, com as instruções do agente: é o que a estimativa mostrou e o que se paga. */
+    quote: string
+    /** Roteiro, mapa e paredes em que as propostas valem. */
+    basis: string
+    /** Código de cada token pedido e as ocorrências que ele atende. */
     people: Map<string, Occurrence[]>
+    /** Os outros já têm resposta para esta cena: só estes faltam. */
+    partial: boolean
+    /** O que a resposta diz de cada ocorrência, já como proposta. */
+    read: (output: PlacementOutput) => Map<string, Proposal>
 }
 /** Nulo: ninguém para posicionar. `expected`: conta também quem ainda vai ganhar ficha, só para estimar. */
 export async function placementOf(state: Distribution, board: SceneBoard, own: string, session: ClientSession, expected = false): Promise<Placement | null> {
-    const { scene, tokens, ground } = board, { survey, plan } = ground
+    const { scene, tokens, ground, basis } = board, { survey, plan } = ground
     if (scene.blocked === "playing" || scene.blocked === "played" || !survey) return null
     const now = new Map(planScene(state, board, { direct: true, newId: newTokenId }).outcomes.map((row) => [row.key, row]))
-    const groups = shareTokens(state.occurrences).filter(
-        (group) => group[0]!.sceneId === scene.sceneId && group.some(({ key }) => ["placed", "review", ...(expected ? ["waiting-sheet"] : [])].includes(now.get(key)!.situation) || ["cited", "away"].includes(now.get(key)!.reason ?? "")) && !group.some(({ key }) => now.get(key)!.reason === "conflict"),
-    )
+    const groups = shareTokens(state.occurrences).filter((group) => {
+        if (group[0]!.sceneId !== scene.sceneId) return false
+        const rows = group.map(({ key }) => now.get(key)!)
+        // O token que o mestre ajustou ou publicou não se pede.
+        if (rows.some(({ situation, reason }) => situation === "present" || reason === "conflict")) return false
+        return rows.some(({ situation, reason }) => ["placed", "review", ...(expected ? ["waiting-sheet"] : [])].includes(situation) || reason === "cited" || reason === "away")
+    })
     if (!groups.length) return null
     const rows = survey.drawing()
     if (rows.length * (rows[0]?.length ?? 0) > DRAWING) throw new PlacementError("size")
 
-    const used = new Set(groups.flatMap((group) => group.map((row) => row.placeId)))
-    const places = state.places.filter((node) => used.has(node.id))
-    const blocks = await sessionBlocks().find({ campaignId: state.campaignId, sceneId: { $in: places.map((node) => node.id) }, removed: { $ne: true } }, { session }).sort({ order: 1, _id: 1 }).toArray()
     const cell = (p: Point) => {
         const { column, row } = survey.cellOf(p)
         return `coluna ${column}, linha ${row}`
@@ -80,56 +79,78 @@ export async function placementOf(state: Distribution, board: SceneBoard, own: s
         ...(plan?.layout.openings ?? []).map((row) => `${row.kind === "entry" ? "Entrada" : "Passagem"}: ${cell(gridToWorld(plan!.grid, row.axis === "x" ? { x: row.x + row.width / 2, y: row.y } : { x: row.x, y: row.y + row.width / 2 }))}`),
         ...marked.map((row) => `Área marcada "${row.name || row.kind}" (${row.kind}): ${cell(row.at)} até ${cell({ x: row.at.x + row.width, y: row.at.y + row.height })}`),
     ]
-    // O que nós mesmos pusemos não é ponto fixo: repetir a análise sem outra mudança reaproveita a resposta.
-    const ours = new Set(groups.flatMap((group) => group.flatMap(({ key }) => now.get(key)!.tokenId ?? [])))
-    const fixed = tokens.flatMap(({ id, value }) => (value && !ours.has(id) && value.kind !== "pseudo" ? [`"${value.name}": ${cell(value.position)}, ocupa ${Math.ceil(sideIn(scene.grid)(value))}`] : [])).sort()
-    const people = new Map<string, Occurrence[]>()
-    const list = groups.map((group, i): PersonRow => {
-        const code = `P${i + 1}`, lead = group[0]!
-        people.set(code, group)
-        return {
-            code,
-            name: lead.name,
-            side: lead.side,
-            places: places.flatMap((node, n) => (group.some((row) => row.placeId === node.id) ? [n + 1] : [])),
-            rules: [lead.encounterId && "participa do encontro", lead.waveId && "chega depois, como reforço", lead.mark && `posição marcada pelo mestre: ${cell(lead.mark.position)}`, lead.encounterId && lead.hidden && "começa escondido", recordOf(state, lead.key).decision === "in" && "o mestre confirmou que ele está na cena"].filter((row): row is string => !!row),
-        }
-    })
+    const barriers = [...survey.barriers(), ...ground.doors.map(({ at, state: door }) => `Porta ${door}: ${cell(at)}`)]
     const { grid } = scene
-    const prompt = placementPrompt({
-        places: places.map((node) => ({ title: node.title, summary: textsOf(node.summary).join(" "), script: blocks.filter((row) => row.sceneId === node.id).map((row) => scriptText(row.content)) })),
-        map: `${rows[0]?.length ?? 0} colunas por ${rows.length} linhas; cada casa vale ${grid.distance} ${grid.unit}. "." livre, "~" evitar, "#" parede ou obstáculo.${survey.planned ? "" : " Sem planta: as paredes e os objetos da imagem podem não estar no desenho."}`,
-        rows,
-        landmarks,
-        fixed,
-        people: list,
-    })
-    const request = { instructions: placementInstructions(own), prompt }
-    // O id do mapa também conta: outra imagem com o mesmo desenho pede outra análise.
-    return { request, key: sha256(scene.mapKey, "\0", prompt), people }
+    const ask = (asked: typeof groups) => {
+        const used = new Set(asked.flatMap((group) => group.map((row) => row.placeId)))
+        const places = board.script.filter((place) => used.has(place.id))
+        // O que nós mesmos pusemos não é ponto fixo: repetir a análise sem outra mudança reaproveita a resposta.
+        const ours = new Set(asked.flatMap((group) => group.flatMap(({ key }) => now.get(key)!.tokenId ?? [])))
+        const fixed = tokens.flatMap(({ id, value }) => (value && !ours.has(id) && value.kind !== "pseudo" ? [`"${value.name}": ${cell(value.position)}, ocupa ${Math.ceil(sideIn(grid)(value))}`] : [])).sort()
+        const people = asked.map((group, i): PersonRow => {
+            const lead = group[0]!
+            return {
+                code: `P${i + 1}`,
+                name: lead.name,
+                side: lead.side,
+                places: places.flatMap((place, n) => (group.some((row) => row.placeId === place.id) ? [n + 1] : [])),
+                rules: [lead.encounterId && "participa do encontro", lead.waveId && "chega depois, como reforço", lead.mark && `posição marcada pelo mestre: ${cell(lead.mark.position)}`, lead.encounterId && lead.hidden && "começa escondido", recordOf(state, lead.key).decision === "in" && "o mestre confirmou que ele está na cena"].filter((row): row is string => !!row),
+            }
+        })
+        return placementPrompt({
+            places,
+            map: `${rows[0]?.length ?? 0} colunas por ${rows.length} linhas; cada casa vale ${grid.distance} ${grid.unit}. "." livre, "~" evitar, "#" parede ou obstáculo.${survey.planned ? "" : " Sem planta: as paredes e os objetos da imagem podem não estar no desenho."}`,
+            rows,
+            barriers,
+            landmarks,
+            fixed,
+            people,
+        })
+    }
+    const answered = (row: Occurrence) => {
+        const { proposal } = recordOf(state, row.key)
+        return !!proposal && isCurrent(proposal, scene.sceneId, basis)
+    }
+    // Quem já tem resposta para esta mesma cena não é pedido de novo, a não ser que o mestre repita a análise inteira.
+    const missing = groups.filter((group) => !group.every(answered))
+    const partial = missing.length > 0 && missing.length < groups.length
+    const asked = partial ? missing : groups
+    const whole = ask(groups)
+    const request = { instructions: placementInstructions(own), prompt: partial ? ask(asked) : whole }
+    const quote = sha256(basis, "\0", request.instructions, "\0", request.prompt)
+    const people = new Map(asked.map((group, i) => [`P${i + 1}`, group]))
+    const read = (output: PlacementOutput) => {
+        const out = new Map<string, Proposal>()
+        for (const { code, presence, cell: at, hidden, reason, sure } of output.people) {
+            const group = people.get(code), lead = group?.[0]
+            // Código desconhecido ou repetido não conta.
+            if (!group || !lead || out.has(lead.key)) continue
+            const stays = presence === "here" || presence === "later"
+            const position = stays && at ? survey.pointAt(at[0], at[1]) : null
+            // Está na cena, mas sem dizer onde: só serve se o encontro já marcou o lugar.
+            if (stays && !position && !lead.mark && !lead.entry) continue
+            for (const row of group) out.set(row.key, { id: quote, basis, sceneId: scene.sceneId, presence, position, hidden, reason, sure })
+        }
+        return out
+    }
+    return { request, key: sha256(basis, "\0", whole), quote, basis, people, partial, read }
 }
 
+/** Uma resposta que não serve para ninguém não vale como paga: repetir precisa poder perguntar de novo. */
+const answerOf = ({ read }: Placement) => placementOutput.refine((output) => read(output).size > 0)
+/** A impressão do mapa entra na etapa: o mesmo texto com outra parede é outro pedido. */
+const stageOf = ({ basis }: Placement) => `${STAGE}:${basis}`
 /** Resposta deste pedido que já foi paga. */
-const paidFor = async (campaignId: string, request: StageRequest) => {
-    const row = await structureStages().findOne({ _id: stageId(campaignId, STAGE, request) }, { projection: { output: 1 } })
-    return !!row && placementOutput.safeParse(row.output).success
+const paidFor = async (campaignId: string, placement: Placement) => {
+    const row = await structureStages().findOne({ _id: stageId(campaignId, stageOf(placement), placement.request) }, { projection: { output: 1 } })
+    return !!row && answerOf(placement).safeParse(row.output).success
 }
 const PERSON = 110
-export async function estimatePlacement(campaignId: string, settings: CampaignStructurerSettings, { request, people }: Placement) {
-    if (await paidFor(campaignId, request)) return { reused: true, usd: 0 }
+export async function estimatePlacement(campaignId: string, settings: CampaignStructurerSettings, placement: Placement) {
+    const { request, people } = placement
+    if (await paidFor(campaignId, placement)) return { reused: true, usd: 0 }
     const [usd = null] = await priceOf(settings, [[{ input: Math.ceil((request.instructions.length + request.prompt.length) / CHARS_PER_TOKEN), output: 60 + people.size * PERSON }]])
     return { reused: false, usd }
-}
-
-/** O que a IA disse, já como proposta. Código desconhecido ou repetido não conta. */
-export function proposalsFrom({ people }: PlacementOutput, { people: known, key }: Placement, sceneId: string, { ground }: Pick<SceneBoard, "ground">): Map<string, Proposal> {
-    const out = new Map<string, Proposal>()
-    for (const { code, presence, cell, hidden, reason, sure } of people)
-        for (const { key: occurrence } of known.get(code) ?? []) {
-            if (out.has(occurrence)) continue
-            out.set(occurrence, { id: key, sceneId, presence, position: cell && (presence === "here" || presence === "later") ? (ground.survey?.pointAt(cell[0], cell[1]) ?? null) : null, hidden, reason, sure })
-        }
-    return out
 }
 
 export interface AnalysisJob {
@@ -148,16 +169,21 @@ const FAILURES: Partial<Record<StructureFailure, AnalysisFailure>> = { timeout: 
 const analysisFailure = (error: unknown): AnalysisFailure => (error instanceof PlacementError ? error.code : ((error instanceof StageError && FAILURES[error.code]) || "internal"))
 
 export interface AnalysisResult {
+    sceneId: string
+    round: number
     failure: AnalysisFailure | null
     reused: boolean
     people: number
+    /** Quantos ficaram sem resposta que servisse. */
+    missing: number
     changes: number
 }
 /** Uma análise nunca se repete sozinha: qualquer falha depois do envio pode ter sido cobrada, e só o mestre decide pagar de novo. */
 export async function analyseScene(job: AnalysisJob, analysis: DistributionAnalysis): Promise<AnalysisResult> {
-    const { doc, settings } = job, { sceneId } = analysis, { campaignId, ownerId: userId } = doc
+    const { doc, settings } = job, { sceneId, round } = analysis, { campaignId, ownerId: userId } = doc
     const own = settings.structurer.instructions
-    let sent = false
+    let sent = false, people = 0
+    const result = (row: Partial<AnalysisResult>): AnalysisResult => ({ sceneId, round, failure: null, reused: false, people, missing: 0, changes: 0, ...row })
     const read = (session: ClientSession) =>
         loadDistribution(campaignId, doc._id, session).then(async (state) => {
             const board = state && (await loadBoard(state, sceneId, session))
@@ -169,14 +195,18 @@ export async function analyseScene(job: AnalysisJob, analysis: DistributionAnaly
         const before = await ownerTransaction(campaignId, userId, (_viewer, session) => read(session))
         if (!before) {
             await markAnalysis(job, sceneId, { state: "done", failure: null, key: null, reused: false })
-            return { failure: null, reused: false, people: 0, changes: 0 }
+            return result({})
         }
         const { placement } = before
+        people = placement.people.size
+        const changed = !!analysis.quote && analysis.quote !== placement.quote
         // O servidor caiu depois de enviar: sem resposta guardada, ela pode ter sido cobrada.
-        if (analysis.state === "sent" && !(await paidFor(campaignId, placement.request))) {
+        if (analysis.state === "sent" && (changed || !(await paidFor(campaignId, placement)))) {
             await markAnalysis(job, sceneId, { state: "failed", failure: "interrupted" })
-            return { failure: "interrupted", reused: false, people: placement.people.size, changes: 0 }
+            return result({ failure: "interrupted" })
         }
+        // O mestre confirmou o custo de outro pedido: este só sai com nova confirmação.
+        if (changed) throw new PlacementError("estimate")
         const output = await payStage(
             {
                 campaignId,
@@ -184,41 +214,41 @@ export async function analyseScene(job: AnalysisJob, analysis: DistributionAnaly
                 settings,
                 signal: job.signal,
                 origin: PLACEMENT_ORIGIN,
-                keyOf: (_stage, hash) => `place:${doc._id}:${analysis.round}:${sceneId}:${hash}:${job.claim}`,
-                owns: async () => !!(await distributions().findOne({ ...mine(job), analyses: { $elemMatch: { sceneId, round: analysis.round } } }, { projection: { _id: 1 } })),
+                keyOf: (_stage, hash) => `place:${doc._id}:${round}:${sceneId}:${hash}:${job.claim}`,
+                owns: async () => !!(await distributions().findOne({ ...mine(job), analyses: { $elemMatch: { sceneId, round } } }, { projection: { _id: 1 } })),
                 sending: async () => {
                     await markAnalysis(job, sceneId, { state: "sent" })
                     sent = true
                 },
                 settled: async () => undefined,
             },
-            STAGE,
-            placementOutput,
+            stageOf(placement),
+            answerOf(placement),
             placement.request,
         )
-        const changes = await ownerTransaction(campaignId, userId, async (_viewer, session) => {
+        const { changes, missing } = await ownerTransaction(campaignId, userId, async (_viewer, session) => {
             // O mestre pode ter parado enquanto a IA respondia: a resposta fica guardada, mas não mexe na cena.
-            if (!(await distributions().findOne({ ...mine(job), analyses: { $elemMatch: { sceneId, round: analysis.round } } }, { session, projection: { _id: 1 } }))) throw new LostLease()
+            if (!(await distributions().findOne({ ...mine(job), analyses: { $elemMatch: { sceneId, round } } }, { session, projection: { _id: 1 } }))) throw new LostLease()
             const now = await read(session)
-            if (now?.placement.key !== placement.key) throw new PlacementError("changed")
+            if (now?.placement.quote !== placement.quote) throw new PlacementError("changed")
             const { state, board } = now
-            const records: OccurrenceRecord[] = [...proposalsFrom(output, now.placement, sceneId, board)].map(([key, proposal]) => ({ ...recordOf(state, key), proposal }))
+            const records: OccurrenceRecord[] = [...now.placement.read(output)].map(([key, proposal]) => ({ ...recordOf(state, key), proposal }))
             for (const record of records) state.records.set(record.key, record)
             const plan = planScene(state, board, { direct: true, newId: newTokenId })
             await writeTokens({ campaignId, userId }, board, plan.changes, session)
             const last = new Map([...records, ...plan.records].map((record) => [record.key, record]))
             await saveRecords(state, [...last.values()], session)
-            return plan.changes.length
+            return { changes: plan.changes.length, missing: [...now.placement.people.values()].filter((group) => !records.some((record) => record.key === group[0]!.key)).length }
         })
         if (changes) await announceScene({ campaignId, userId }, sceneId, "posicionar-com-ia", { tokens: changes })
         await markAnalysis(job, sceneId, { state: "done", failure: null, key: placement.key, reused: !sent })
-        return { failure: null, reused: !sent, people: placement.people.size, changes }
+        return result({ reused: !sent, missing, changes })
     } catch (error) {
         if (error instanceof LostLease || job.signal.aborted) throw error
         const failure = analysisFailure(error)
         logger.warn({ module: "campaign-distribution", campaignId, code: failure, ...(failure === "internal" ? { reason: (error as Error)?.name } : {}) }, "Posicionamento com IA falhou.")
         await markAnalysis(job, sceneId, { state: "failed", failure })
-        return { failure, reused: false, people: 0, changes: 0 }
+        return result({ failure })
     }
 }
 export const pendingAnalysis = (doc: Pick<DistributionDoc, "analyses">) => doc.analyses.find((row) => isAnalysing(row.state))

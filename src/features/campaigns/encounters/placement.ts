@@ -56,6 +56,11 @@ function corners(piece: Piece, grid: Grid) {
         return { x: piece.position.x + offset.x, y: piece.position.y + offset.y }
     })
 }
+/** Inteiro dentro da imagem, com a forma que ele tem. */
+export const insideMap = (piece: Piece, { grid, width, height }: Dimensions & { grid: Grid }) => {
+    const slack = EDGE * grid.size
+    return corners(piece, grid).every((p) => p.x >= -slack && p.y >= -slack && p.x <= width + slack && p.y <= height + slack)
+}
 const cross = (o: Point, a: Point, b: Point) => (a.x - o.x) * (b.y - o.y) - (a.y - o.y) * (b.x - o.x)
 const crosses = (a: Point, b: Point, wall: Segment) => {
     const d1 = cross(a, b, wall.a), d2 = cross(a, b, wall.b), d3 = cross(wall.a, wall.b, a), d4 = cross(wall.a, wall.b, b)
@@ -83,7 +88,7 @@ export function checkPlacement({ pieces, areas, map, walls }: { pieces: readonly
     const eyes = heroes.length ? heroes : areas.filter((area) => area.kind === "party").map(centerOf)
     pieces.forEach((piece, i) => {
         const add = (kind: IssueKind, other?: string) => issues.push({ kind, key: piece.key, name: piece.name, ...(other ? { other } : {}) })
-        if (corners(piece, grid).some((p) => p.x < -EDGE * grid.size || p.y < -EDGE * grid.size || p.x > map.width + EDGE * grid.size || p.y > map.height + EDGE * grid.size)) add("outside")
+        if (!insideMap(piece, map)) add("outside")
         // A parede é conferida com a forma do próprio token, como no movimento, e não com a área que ele ocupa na grade.
         if (walls && restsOnWall({ ...(piece.shape ?? { rotation: grid.rotation, circle: true, size: measures(piece) }), position: piece.position }, grid.size, walls)) add("wall")
         // Uma vez por par, no segundo da lista.

@@ -11,6 +11,8 @@ export interface DistributionAnalysis {
     round: number
     /** Modelo que o mestre viu ao autorizar, como `provedor/modelo`. */
     model: string
+    /** Pedido que a estimativa mostrou ao mestre; nulo, a autorização dada no preparo, que vale para o que estiver pronto. */
+    quote: string | null
     /** Impressão do que foi analisado; diferente dela, a cena mudou depois. */
     key: string | null
     /** Aproveitou uma resposta já paga. */

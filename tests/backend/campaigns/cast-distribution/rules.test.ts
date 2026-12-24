@@ -6,7 +6,7 @@ import { arrangeScene, imprintOf, type SceneInput, type SceneToken } from "@/fea
 import { resolveOccurrences, type CastRow, type EncounterRow, type Script } from "@/features/campaigns/cast/distribution/resolve"
 import { surveyTerrain, type Terrain } from "@/features/campaigns/cast/distribution/spots"
 import type { Occurrence, OccurrenceRecord, Proposal } from "@/features/campaigns/cast/distribution/types"
-import { apart } from "@/features/campaigns/encounters/placement"
+import { apart, insideMap } from "@/features/campaigns/encounters/placement"
 import { emptyUnit } from "@/features/campaigns/encounters/lineup"
 import { initialGrid } from "@/features/campaigns/maps/schema"
 import { newToken, type Token } from "@/features/campaigns/tokens/schema"
@@ -124,13 +124,31 @@ describe("onde cada um cabe", () => {
         // Longe de qualquer sala, não há correção.
         expect(s.nearest(cell(9, 9), 1, [], true)).toBeNull()
     })
+    it("não deixa ninguém passar da borda, nem na casa parcial nem na grade girada", () => {
+        const half = survey({ width: 10.6 * G })
+        expect(half.fits({ position: cell(10, 5), size: 1 }, [])).toBe(false)
+        expect(half.nearest(cell(10, 5), 1, [])).toEqual(cell(9, 5))
+        expect(half.nearest(cell(10, 5), 1, [], true)).toEqual(cell(9, 5))
+        expect(half.drawing()[5]).toBe("..........#")
+        const grid = { ...initialGrid, rotation: 30 }, map = { width: 10 * G, height: 10 * G, grid }
+        const turned = survey(map)
+        const piece = (position: { x: number; y: number }, size: number) => ({ key: "", name: "", hero: false, hidden: false, lit: false, position, size })
+        for (const size of [1, 2])
+            for (const corner of [{ x: 0, y: 0 }, { x: 10 * G, y: 0 }, { x: 0, y: 10 * G }, { x: 10 * G, y: 10 * G }]) expect(insideMap(piece(turned.nearest(corner, size, [])!, size), map)).toBe(true)
+    })
+    it("descreve as paredes entre casas livres, que o desenho não mostra", () => {
+        const s = survey({ passable: spatialIndex([wall(5, 2, 5, 5)]) })
+        expect(s.barriers()).toEqual(["Parede entre as colunas 5 e 6, linhas 3 a 5"])
+        expect(survey().barriers()).toEqual([])
+        expect(s.drawing()).toEqual(survey().drawing())
+    })
     it("recusa a grade pequena demais para conferir", () => {
         expect(surveyTerrain(terrain({ grid: { ...initialGrid, size: 1 }, width: 1000, height: 1000 }))).toBeNull()
     })
 })
 
 const occurrence = (n: number, over: Partial<Occurrence> = {}): Occurrence => ({ key: `m${n}:1:ato`, castId: `m${n}`, slot: 1, name: `NPC ${n}`, npcId: NPC(n), side: 1, hidden: true, placeId: "ato", sceneId: SCENE, encounterId: null, waveId: null, mark: null, entry: null, speaks: true, held: null, ...over })
-const proposal = (over: Partial<Proposal> = {}): Proposal => ({ id: randomUUID(), sceneId: SCENE, presence: "here", position: cell(1, 1), hidden: false, reason: "", sure: true, ...over })
+const proposal = (over: Partial<Proposal> = {}): Proposal => ({ id: randomUUID(), basis: "roteiro", sceneId: SCENE, presence: "here", position: cell(1, 1), hidden: false, reason: "", sure: true, ...over })
 /** Uma cena que guarda o resultado de cada rodada, como o banco. */
 function stage(over: Partial<SceneInput> = {}) {
     const tokens = new Map<string, SceneToken>()
@@ -140,9 +158,9 @@ function stage(over: Partial<SceneInput> = {}) {
         records,
         values: () => [...tokens.values()].flatMap(({ value }) => value ?? []),
         edit: (id: string, patch: Partial<Token>) => tokens.set(id, { ...tokens.get(id)!, value: { ...tokens.get(id)!.value!, ...patch } as Token }),
-        set: (key: string, patch: Partial<OccurrenceRecord>) => records.set(key, { ...(records.get(key) ?? { key, decision: null, proposal: null, placed: [] }), ...patch }),
+        set: (key: string, patch: Partial<OccurrenceRecord>) => records.set(key, { ...(records.get(key) ?? { key, decision: null, proposal: null, placed: [], left: [] }), ...patch }),
         run(occurrences: Occurrence[], more: Partial<SceneInput> = {}) {
-            const plan = arrangeScene({ sceneId: SCENE, survey: survey(), tokens: [...tokens.values()], occurrences, records, blocked: null, newId: randomUUID, sideOf: (token) => token.size.width, ...over, ...more })
+            const plan = arrangeScene({ sceneId: SCENE, survey: survey(), tokens: [...tokens.values()], occurrences, records, basis: "roteiro", blocked: null, newId: randomUUID, sideOf: (token) => token.size.width, ...over, ...more })
             for (const { id, after } of plan.changes) tokens.set(id, { id, live: false, value: after, conflict: false })
             for (const row of plan.records) records.set(row.key, row)
             return plan
@@ -205,7 +223,9 @@ describe("o rascunho segue o roteiro sem desfazer o mestre", () => {
         s.run(rows)
         expect(s.values()).toHaveLength(1)
         s.set(rows[0]!.key, { decision: "out" })
-        s.run(rows)
+        const [{ id }] = s.values() as [Token]
+        // Cada linha diz a sua situação: a primeira saiu, e o token fica pela outra.
+        expect(s.run(rows).outcomes).toMatchObject([{ key: rows[0]!.key, situation: "out", reason: "master", tokenId: null }, { key: rows[1]!.key, situation: "placed", tokenId: id }])
         expect(s.values()).toHaveLength(1)
         s.set(rows[1]!.key, { decision: "out" })
         s.run(rows)
@@ -220,6 +240,15 @@ describe("o rascunho segue o roteiro sem desfazer o mestre", () => {
         expect(changes.map((row) => row.after)).toEqual([null])
         expect(records.every((row) => !row.placed.length)).toBe(true)
         expect(s.values()).toHaveLength(1)
+        // O ajustado segue lembrado até o mestre resolver, e some da lista quando ele o tira.
+        const moved = rows.map((row) => ({ ...row, sceneId: OTHER }))
+        const left = () => s.records.get(rows[1]!.key)!.left
+        expect(left()).toMatchObject([{ sceneId: SCENE, tokenId: s.values()[0]!.id }])
+        expect(s.run(moved).records).toEqual([])
+        expect(s.run(moved, { sceneId: OTHER, tokens: [] }).outcomes).toMatchObject([{ notes: ["script"] }, { notes: ["script", "left"] }])
+        s.tokens.clear()
+        s.run(moved)
+        expect(left()).toEqual([])
     })
     it("quem o mestre tirou do mapa antigo continua fora no novo", () => {
         const s = stage()
@@ -283,6 +312,19 @@ describe("a proposta da IA", () => {
         s.set(cited.key, { decision: "in", proposal: proposal({ presence: "cited", position: null }) })
         s.run([foe, cited])
         expect(s.values()).toHaveLength(2)
+    })
+    it("a feita com outro roteiro, mapa ou parede não decide mais nada, e a escolha do mestre continua", () => {
+        const s = stage()
+        const rows = [occurrence(1), occurrence(2), occurrence(3)]
+        s.run(rows)
+        s.set(rows[0]!.key, { proposal: proposal({ presence: "cited", position: null }) })
+        s.set(rows[1]!.key, { proposal: proposal({ position: cell(7, 7) }) })
+        s.set(rows[2]!.key, { decision: "out" })
+        expect(s.run(rows).outcomes.map((row) => row.situation)).toEqual(["out", "placed", "out"])
+        const { outcomes } = s.run(rows, { basis: "outro" })
+        expect(outcomes).toMatchObject([{ situation: "placed", notes: ["script"] }, { situation: "placed", notes: ["script"] }, { situation: "out", reason: "master" }])
+        expect(s.values().every((token) => token.hidden)).toBe(true)
+        expect(s.run(rows, { basis: "outro" }).changes).toEqual([])
     })
     it("a de outro mapa não vale", () => {
         const s = stage()

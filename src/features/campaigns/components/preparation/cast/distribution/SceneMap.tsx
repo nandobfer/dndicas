@@ -1,6 +1,6 @@
 "use client"
 
-import { useMemo, useState } from "react"
+import { useEffect, useMemo, useRef } from "react"
 import { ArrowDown, ArrowLeft, ArrowRight, ArrowUp } from "lucide-react"
 import { Button } from "@/components/ui/opex/button"
 import type { DistributionSceneDto, OccurrenceDto } from "../../../../cast/distribution/dto"
@@ -17,8 +17,11 @@ const MOVES = [
 ] as const
 
 /** O rascunho da cena. Monte com `key` da cena e da imagem. */
-export function SceneMap({ scene, rows, editable, actions }: { scene: DistributionSceneDto; rows: readonly OccurrenceDto[]; editable: boolean; actions: DistributionActions }) {
-    const [picked, pick] = useState<string | null>(null)
+export function SceneMap({ scene, rows, editable, actions, picked, onPick, reach = 0 }: { scene: DistributionSceneDto; rows: readonly OccurrenceDto[]; editable: boolean; actions: DistributionActions; picked: string | null; onPick: (id: string | null) => void; /** Sobe a cada escolha feita pela lista: o foco vai para os botões de mover. */ reach?: number }) {
+    const moves = useRef<HTMLDivElement>(null)
+    useEffect(() => {
+        if (reach) moves.current?.querySelector("button")?.focus()
+    }, [reach])
     const markers = useMemo(() => {
         const ground = scene.others.map(({ id, name, position, side }): StageMarker => ({ key: id, name, position, size: side, color: COLORS.other, hidden: false, ground: true }))
         // Duas cenas do roteiro no mesmo mapa apontam para o mesmo token.
@@ -30,13 +33,13 @@ export function SceneMap({ scene, rows, editable, actions }: { scene: Distributi
         if (row && position) await actions.edit({ type: "move", key: row.key, position })
     }
     return (
-        <PlacementStage label={`Mapa de ${scene.name}`} scene={scene} markers={markers} editable={editable} picked={picked} onPick={pick} onPlace={async (items) => { for (const { key, position } of items) await move(key, position) }}>
+        <PlacementStage label={`Mapa de ${scene.name}`} scene={scene} markers={markers} editable={editable} picked={picked} onPick={onPick} onPlace={async (items) => { for (const { key, position } of items) await move(key, position) }}>
             {({ rows: now, nudge }) => {
                 const chosen = now.find((row) => row.key === picked)
                 return (
                     <>
                         {chosen && (
-                            <div className="flex flex-wrap items-center gap-1 text-sm">
+                            <div ref={moves} className="flex flex-wrap items-center gap-1 text-sm">
                                 <span className="mr-auto">Escolhido: {chosen.name}.{chosen.fixed ? " Não muda por aqui." : editable && " Arraste ou use as setas para mover; com Shift, fora da grade."}</span>
                                 {editable && !chosen.fixed && MOVES.map(({ label, Icon, step }) => (
                                     <Button key={label} size="icon" variant="ghost" aria-label={`Mover ${chosen.name} ${label}`} onClick={() => nudge(chosen.key, step)}>

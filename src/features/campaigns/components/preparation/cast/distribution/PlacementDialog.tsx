@@ -26,7 +26,7 @@ export function PlacementDialog({ campaignId, sessionId, scenes, initial, action
             return next
         })
     const send = async () => {
-        if (data?.model && (await actions.analyse(chosen.map((row) => row.sceneId), data.model))) onClose()
+        if (data?.model && (await actions.analyse(chosen.map((row) => ({ id: row.sceneId, quote: row.quote })), data.model))) onClose()
     }
     return (
         <GlassModal open onOpenChange={(open) => !open && !actions.busy && onClose()}>

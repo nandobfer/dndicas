@@ -1,14 +1,14 @@
 "use client"
 
 import type { LucideIcon } from "lucide-react"
-import { Check, Eye, EyeOff, RotateCcw, UserMinus, UserPlus } from "lucide-react"
+import { Check, Eye, EyeOff, Move, RotateCcw, Trash2, UserMinus, UserPlus } from "lucide-react"
 import { Button } from "@/components/ui/opex/button"
 import { RarityChip } from "@/features/campaign-shared/components/visuals"
 import { rarityColors } from "@/lib/config/colors"
 import { NOTES, PRESENCE_LABELS, REASONS, SITUATION_LABELS, type Situation } from "../../../../cast/distribution/constants"
 import type { DistributionSceneDto, OccurrenceDto } from "../../../../cast/distribution/dto"
 import type { OccurrenceEdit } from "../../../../cast/distribution/schema"
-import { rowActions, type RowAction } from "../../../../cast/distribution/view"
+import { canMove, rowActions, type RowAction } from "../../../../cast/distribution/view"
 import type { DistributionActions } from "../../../../hooks/useCastDistribution"
 import { Portrait } from "../CastCard"
 
@@ -38,9 +38,14 @@ interface Props {
     editable: boolean
     disabled: boolean
     actions: DistributionActions
+    /** Nome de cada mapa em que ficou um token dele. */
+    maps: ReadonlyMap<string, string>
+    /** Está escolhido no mapa aberto. */
+    picked: boolean
+    onPick: (tokenId: string) => void
 }
 
-export function OccurrenceRow({ row, scene, place, editable, disabled, actions }: Props) {
+export function OccurrenceRow({ row, scene, place, editable, disabled, actions, maps, picked, onPick }: Props) {
     const { proposal, token } = row
     return (
         <li data-testid="occurrence" className="flex flex-wrap items-start gap-3 rounded-xl border border-white/10 p-2.5 text-sm">
@@ -58,6 +63,21 @@ export function OccurrenceRow({ row, scene, place, editable, disabled, actions }
                         {NOTES[note]}
                     </p>
                 ))}
+                {row.left.map(({ sceneId, live }) => (
+                    <div key={sceneId} className="flex flex-wrap items-center gap-1 rounded-lg border border-amber-400/25 bg-amber-500/10 p-1.5 text-xs text-amber-100">
+                        <span className="mr-auto">Ficou também em “{maps.get(sceneId)}”.</span>
+                        {editable && !live && (
+                            <Button size="sm" variant="ghost" className="px-2" disabled={disabled} aria-label={`Tirar de ${maps.get(sceneId)}: ${row.name}`} onClick={() => void actions.edit({ type: "left", key: row.key, sceneId, keep: false })}>
+                                <Trash2 aria-hidden /> Tirar de lá
+                            </Button>
+                        )}
+                        {editable && (
+                            <Button size="sm" variant="ghost" className="px-2" disabled={disabled} aria-label={`Manter em ${maps.get(sceneId)}: ${row.name}`} onClick={() => void actions.edit({ type: "left", key: row.key, sceneId, keep: true })}>
+                                <Check aria-hidden /> Manter nos dois
+                            </Button>
+                        )}
+                    </div>
+                ))}
                 {proposal && (
                     <p className="break-words text-xs text-white/60">
                         IA: {PRESENCE_LABELS[proposal.presence]}
@@ -67,6 +87,11 @@ export function OccurrenceRow({ row, scene, place, editable, disabled, actions }
             </div>
             {editable && (
                 <div className="flex flex-wrap gap-1">
+                    {token && scene && canMove(row, scene) && (
+                        <Button size="sm" variant="ghost" className="px-2" aria-pressed={picked} aria-label={`Mover no mapa: ${row.name}`} onClick={() => onPick(token.id)}>
+                            <Move aria-hidden /> Mover
+                        </Button>
+                    )}
                     {rowActions(row, scene).map((action) => {
                         const { label, Icon } = action === "in" && row.reason === "unsure" ? { label: "Manter em cena", Icon: Check } : ACTIONS[action]
                         return (

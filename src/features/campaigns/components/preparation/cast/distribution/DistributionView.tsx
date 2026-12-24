@@ -46,7 +46,7 @@ function Distribution({ campaign, navigation, dto, refreshing }: { campaign: Cam
     /** Cenas que a janela da IA já traz marcadas; nulo, fechada. */
     const [asking, ask] = useState<readonly string[] | null>(null)
     // Um mapa por vez: cada um é uma superfície de desenho inteira.
-    const openMap = picked === undefined ? (scenes[0]?.id ?? null) : picked
+    const openMap = picked === undefined ? (groups.find((group) => group.scene)?.id ?? null) : picked
     const analysing = scenes.some((scene) => isAnalysing(scene.analysis?.state))
     const candidates = scenes.filter(canAnalyse)
     const { go } = navigation
@@ -103,8 +103,9 @@ function Distribution({ campaign, navigation, dto, refreshing }: { campaign: Cam
                         running={dto.busy}
                         ai={ai.available}
                         actions={actions}
-                        mapOpen={group.scene !== null && group.id === openMap}
-                        onMap={(open) => setMap(open ? group.id : null)}
+                        openMap={openMap}
+                        onMap={setMap}
+                        behind={scenes.filter((scene) => group.rows.some((row) => row.left.some((item) => item.sceneId === scene.id)))}
                         onAnalyse={() => ask([group.id])}
                         onLink={() => go({ cast: false, castScenes: false })}
                     />

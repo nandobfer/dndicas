@@ -4,16 +4,17 @@ import { defaults, type CampaignStructurerSettings } from "@/features/ai/campaig
 import { loadCampaignStructurer } from "@/features/ai/server/campaign-structurer"
 import { logger } from "@/lib/logger"
 import { isAnalysing } from "../../../cast/distribution/constants"
+import { outcomesWithoutScene } from "../../../cast/distribution/reconcile"
 import { distributions, type DistributionDoc } from "../../../models/cast-distribution"
 import { ownerTransaction } from "../../journal/entries"
 import { instance } from "../../materials/uploads"
 import { backoff, free, LEASE, leased, LostLease } from "../../structure/job"
 import { notifyCast } from "../realtime"
 import { syncCast } from "../sync"
-import { analyseScene, pendingAnalysis, placementOf, type AnalysisJob } from "./ai"
+import { analyseScene, pendingAnalysis, placementOf, type AnalysisJob, type AnalysisResult } from "./ai"
 import { distributeScene } from "./apply"
 import { loadBoard, loadDistribution, planScene, type Distribution } from "./load"
-import { measure, type Tally } from "./metrics"
+import { measureDistribution, measurePlacement } from "./metrics"
 import { queueAnalyses } from "./queue"
 import { wakeDistributions } from "./wake"
 
@@ -77,13 +78,17 @@ async function run(job: AnalysisJob) {
         const doc = await current(job)
         await distribute(job)
         if (doc.auto) await authorise(job, doc.auto)
-        for (;;) {
-            const analysis = pendingAnalysis(await current(job))
-            if (!analysis) break
-            const start = Date.now()
-            const result = await analyseScene(job, analysis)
-            await notifyCast(doc.campaignId, doc.ownerId)
-            await measure("elenco/posicionar", doc, { ms: Date.now() - start, scenes: 1, ...result, round: analysis.round, sceneId: analysis.sceneId })
+        const start = Date.now(), results: AnalysisResult[] = []
+        try {
+            for (;;) {
+                const analysis = pendingAnalysis(await current(job))
+                if (!analysis) break
+                results.push(await analyseScene(job, analysis))
+                await notifyCast(doc.campaignId, doc.ownerId)
+            }
+        } finally {
+            // Interrompido no meio, o que já foi analisado também conta.
+            if (results.length) await measurePlacement(doc, Date.now() - start, results)
         }
         // Algo mudou durante a passada: `asked` ou uma análise nova pedem outra volta.
         const saved = await distributions().updateOne(
@@ -104,17 +109,19 @@ async function distribute({ doc, signal }: AnalysisJob) {
     await syncCast({ campaignId, userId, status: "active" }, doc._id)
     const state = await read()
     if (!state) return
-    const tally: Tally = { ms: 0, scenes: 0, changes: 0, outcomes: [] }
+    // Quem ainda não tem mapa também conta: é o que falta para a sessão ficar pronta.
+    const outcomes = outcomesWithoutScene(state.occurrences, state.records)
+    let scenes = 0, changes = 0
     for (const [sceneId, scene] of state.scenes) {
         if (signal.aborted) throw new LostLease()
         if (scene.blocked) continue
         const result = await distributeScene({ campaignId, userId }, doc._id, sceneId)
         if (!result) continue
-        tally.scenes++
-        tally.changes! += result.plan.changes.length
-        tally.outcomes!.push(...result.plan.outcomes)
+        scenes++
+        changes += result.plan.changes.length
+        outcomes.push(...result.plan.outcomes)
     }
-    await measure("elenco/distribuir", doc, { ...tally, ms: Date.now() - start })
+    await measureDistribution({ ms: Date.now() - start, scenes, changes, outcomes })
 }
 
 /** A autorização dada no preparo vale uma análise por cena, só quando ela já tem mapa e todas as fichas. */
@@ -126,7 +133,7 @@ async function authorise(job: AnalysisJob, auto: NonNullable<DistributionDoc["au
         for (const [sceneId, scene] of state?.scenes ?? []) if (!scene.blocked && !auto.done.includes(sceneId) && (await isReady(state!, sceneId, job.settings, session))) out.push(sceneId)
         return out
     })
-    if (ready.length) await queueAnalyses(_id, ready, auto.model, true)
+    if (ready.length) await queueAnalyses(_id, ready.map((sceneId) => ({ sceneId, quote: null })), auto.model, true)
 }
 async function isReady(state: Distribution, sceneId: string, settings: CampaignStructurerSettings, session: mongoose.ClientSession) {
     const board = await loadBoard(state, sceneId, session)

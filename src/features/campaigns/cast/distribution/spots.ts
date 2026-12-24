@@ -2,7 +2,7 @@ import { restsOnWall } from "../../barriers/collision"
 import { isOpen } from "../../battlemaps/environment"
 import { BUILT, occupancy, ROCK } from "../../battlemaps/open-plan"
 import type { Layout } from "../../battlemaps/schema"
-import { apart, clearLine, type Piece, type Walls } from "../../encounters/placement"
+import { apart, clearLine, insideMap, type Piece, type Walls } from "../../encounters/placement"
 import type { Area } from "../../encounters/schema"
 import { gridToWorld, worldToGrid, type Point } from "../../maps/geometry"
 import type { Dimensions, Grid } from "../../maps/schema"
@@ -42,12 +42,14 @@ export interface Survey {
      * Casa livre mais próxima. Com `near`, só na mesma sala e a até `L.nudge` casas; sem ele, só onde a entrada alcança e fora do que é
      * melhor evitar.
      */
-    nearest: (at: Point, size: number, others: readonly Body[], near?: boolean) => Point | null
+    nearest: (at: Point, size: number, others: readonly Body[], near?: boolean, shape?: Body["shape"]) => Point | null
     middle: Point
     /** Distância entre dois pontos, em casas. */
     gap: (a: Point, b: Point) => number
     /** O mapa em texto, uma letra por casa: `#` não dá para ficar, `~` é melhor evitar, `.` livre e um espaço fora da imagem. */
     drawing: () => string[]
+    /** Paredes entre duas casas livres, que o desenho não mostra. As portas ficam de fora. */
+    barriers: () => string[]
     /** Coluna e linha do desenho, a partir de 1. */
     cellOf: (p: Point) => { column: number; row: number }
     /** Centro da casa do desenho; nulo, fora da imagem. */
@@ -141,13 +143,14 @@ export function surveyTerrain({ grid, width, height, solid, passable, plan, area
         return { x: Math.round(q.x - side / 2), y: Math.round(q.y - side / 2) }
     }
     const clear = (body: Body, others: readonly Body[]) =>
+        insideMap(piece(body), { grid, width, height }) &&
         !(solid && restsOnWall({ ...(body.shape ?? { rotation: grid.rotation, circle: true, size: { width: body.size, height: body.size } }), position: body.position }, grid.size, solid)) &&
         others.every((other) => apart(piece(other), piece(body), grid))
     const fits = (body: Body, others: readonly Body[]) => {
         const side = sideOf(body.size)
         return !!block(cornerOf(body.position, side), side) && clear(body, others)
     }
-    const nearest: Survey["nearest"] = (p, size, others, near = false) => {
+    const nearest: Survey["nearest"] = (p, size, others, near = false, shape) => {
         const side = sideOf(size), from = worldToGrid(grid, p), home = near ? cellAt(p)?.room : undefined
         const options: { corner: Point; far: number }[] = []
         for (const { x, y, floor } of cells.values()) {
@@ -163,12 +166,35 @@ export function surveyTerrain({ grid, width, height, solid, passable, plan, area
             // Um pedido sobre a parede não tem sala: vale a mais próxima.
             if (near ? home !== undefined && home >= 0 && under[0]!.room !== home : under.some((cell) => cell.avoid || !reached.has(cell.zone))) continue
             const position = gridToWorld(grid, { x: corner.x + side / 2, y: corner.y + side / 2 })
-            if (clear({ position, size }, others)) return position
+            if (clear({ position, size, shape }, others)) return position
         }
         return null
     }
+    /** Trechos seguidos da mesma parede viram uma linha só. */
+    const listBarriers = () => {
+        const walls: string[] = []
+        const scan = (lines: number, steps: number, pair: (line: number, step: number) => [Cell | undefined, Cell | undefined], text: (line: number, from: number, to: number) => string) => {
+            for (let line = 0; line < lines; line++) {
+                let from = -1
+                for (let step = 0; step <= steps; step++) {
+                    const [a, b] = step < steps ? pair(line, step) : []
+                    const shut = !!a?.floor && !!b?.floor && !clearLine(a.center, b.center, passable)
+                    if (shut && from < 0) from = step
+                    if (shut || from < 0) continue
+                    walls.push(text(line + 1, from + 1, step))
+                    from = -1
+                }
+            }
+        }
+        const span = (one: string, many: string, from: number, to: number) => (from === to ? `${one} ${from}` : `${many} ${from} a ${to}`)
+        scan(right - left - 1, bottom - top, (x, y) => [cells.get(id(left + x, top + y)), cells.get(id(left + x + 1, top + y))], (x, from, to) => `Parede entre as colunas ${x} e ${x + 1}, ${span("linha", "linhas", from, to)}`)
+        scan(bottom - top - 1, right - left, (y, x) => [cells.get(id(left + x, top + y)), cells.get(id(left + x, top + y + 1))], (y, from, to) => `Parede entre as linhas ${y} e ${y + 1}, ${span("coluna", "colunas", from, to)}`)
+        return walls
+    }
+    let barriers: string[] | undefined
     return {
         planned: !!at,
+        barriers: () => (barriers ??= listBarriers()),
         fits,
         nearest,
         middle: { x: width / 2, y: height / 2 },
@@ -180,7 +206,8 @@ export function surveyTerrain({ grid, width, height, solid, passable, plan, area
             Array.from({ length: bottom - top }, (_, y) =>
                 Array.from({ length: right - left }, (_, x) => {
                     const cell = cells.get(id(left + x, top + y))
-                    return !cell ? " " : !cell.floor ? "#" : cell.avoid ? "~" : "."
+                    // A casa cortada pela borda não comporta ninguém inteiro.
+                    return !cell ? " " : !cell.floor || !insideMap(piece({ position: cell.center, size: 1 }), { grid, width, height }) ? "#" : cell.avoid ? "~" : "."
                 }).join(""),
             ),
         cellOf: (p) => {

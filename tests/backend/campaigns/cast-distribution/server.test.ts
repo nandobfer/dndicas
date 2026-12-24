@@ -74,6 +74,8 @@ const write = async (place: string, content: PrepContent) => {
     return id
 }
 const person = (name: string) => ({ ...emptyBlock("npc", name), attitude: "Desconfiada.", play: "Fala baixo.", knows: "A porta pede sangue.", hides: "Ela abriu a cripta.", objective: "Levar o grupo à cripta." }) as PrepContent
+/** O trecho de Mira muda no roteiro, sem mexer na cena ligada. */
+const rewrite = async (play: string) => expect((await sessionBlocks().updateOne({ "content.title": "Mira" }, { $set: { "content.play": play } })).modifiedCount).toBe(1)
 const fight = (count = 3) => ({ ...emptyBlock("encounter", "Emboscada"), type: "combat", participants: [{ id: randomUUID(), name: "Goblin", ref: null, count, role: "Cercam o grupo." }] }) as PrepContent
 async function prepareCast() {
     const { members } = (await read(cast(ONE))) as CastDto
@@ -132,6 +134,14 @@ const placing = (byName: Record<string, Answer>) => {
             : { sheet: SHEET, origins: [] }
 }
 const placements = () => writer.generate.mock.calls.filter(([call]) => call.prompt.includes("<participantes>"))
+
+const quoted = async (ids: string[]) => ((await send("estimate", { scenes: ids })) as unknown as PlacementEstimateDto).scenes.map((row) => ({ id: row.sceneId, quote: row.quote }))
+/** Confirma a estimativa, como a janela faz. */
+const ask = async (ids: string[]) => send("analyse", { scenes: await quoted(ids), model: MODEL })
+const analyse = async () => {
+    await ask([sceneId])
+    await sweep()
+}
 
 let sceneId = ""
 beforeEach(async () => {
@@ -261,6 +271,20 @@ describe("sem IA", () => {
         expect(await names(next)).toEqual(["Mira", "Tobias"])
         const dto = await load()
         expect(new Set(dto.occurrences.map((row) => row.sceneId))).toEqual(new Set([next]))
+        // O ajustado aparece como conflito, com os dois mapas à mão, e continua depois de outra distribuição.
+        expect(of(dto, "Tobias")).toMatchObject({ situation: "placed", left: [{ sceneId, live: false }], notes: expect.arrayContaining(["left"]) })
+        expect(of(dto, "Mira").left).toEqual([])
+        expect(dto.scenes.map((row) => row.id).sort()).toEqual([sceneId, next].sort())
+        await send("run", { sceneId: null })
+        await sweep()
+        const again = of(await load(), "Tobias")
+        expect(again.left).toEqual([{ sceneId, live: false }])
+        // O mestre resolve: tira a cópia do mapa antigo, e só ela.
+        const solved = await send("edit", { type: "left", key: again.key, sceneId, keep: false })
+        expect(of(solved, "Tobias")).toMatchObject({ left: [], notes: ["script"], token: { live: false } })
+        expect(await names(sceneId)).toEqual([])
+        expect(await names(next)).toEqual(["Mira", "Tobias"])
+        await send("edit", { type: "left", key: again.key, sceneId, keep: true }, 404)
     })
 
     it("fora de parede, e o mesmo mapa em duas cenas do roteiro ganha um token por ficha", async () => {
@@ -276,6 +300,13 @@ describe("sem IA", () => {
         const placed = await tokens(sceneId)
         expect(placed).toHaveLength(1)
         expect(Math.abs(placed[0]!.position.x - x)).toBeGreaterThanOrEqual(initialGrid.size / 2)
+        // Tirar de uma cena do roteiro muda só a linha dela; voltar a incluir não solta o ajuste do token que a outra usa.
+        const [first, second] = (await load()).occurrences
+        await send("edit", { type: "move", key: second!.key, position: cell(3, 3) })
+        const out = await send("edit", { type: "out", key: first!.key })
+        expect(out.occurrences).toMatchObject([{ situation: "out", reason: "master", decision: "out", token: null }, { situation: "present", token: { id: placed[0]!.id, position: cell(3, 3) } }])
+        const back = await send("edit", { type: "in", key: first!.key })
+        expect(back.occurrences.map((row) => row.token?.position)).toEqual([cell(3, 3), cell(3, 3)])
     })
 
     it("respeita o encontro: excluído fica fora, reforço espera oculto e a posição marcada vale", async () => {
@@ -356,11 +387,6 @@ describe("com IA", () => {
         await prepareCast()
         await sweep()
     }
-    const analyse = async (status = 200) => {
-        const dto = await send("analyse", { scenes: [sceneId], model: MODEL }, status)
-        if (status === 200) await sweep()
-        return dto
-    }
 
     it("posiciona quem está, tira quem é só citado e mostra a estimativa antes", async () => {
         await ready()
@@ -391,6 +417,144 @@ describe("com IA", () => {
         await analyse()
         expect(placements()).toHaveLength(1)
         expect((await load()).scenes[0]!.analysis).toMatchObject({ state: "done", reused: true })
+    })
+
+    it("o roteiro novo invalida a proposta: quem era só citado volta oculto, e o que o mestre decidiu fica", async () => {
+        await ready()
+        placing({ Mira: { presence: "cited" }, Tobias: { presence: "here", cell: [5, 4] }, Strahd: { presence: "here", cell: [7, 4] } })
+        await analyse()
+        await send("edit", { type: "out", key: of(await load(), "Strahd").key })
+        expect(of(await load(), "Mira")).toMatchObject({ situation: "out", reason: "cited" })
+        await rewrite("Está na praça, à vista de todos.")
+        await send("run", { sceneId: null })
+        await sweep()
+        const dto = await load()
+        expect(of(dto, "Mira")).toMatchObject({ situation: "placed", proposal: null, notes: ["script"], token: { hidden: true } })
+        expect(of(dto, "Tobias")).toMatchObject({ situation: "placed", proposal: null, token: { hidden: true } })
+        expect(of(dto, "Strahd")).toMatchObject({ situation: "out", reason: "master" })
+        expect(dto.scenes[0]!.analysis).toMatchObject({ state: "done", stale: true })
+        expect(placements()).toHaveLength(1)
+    })
+
+    it("outra versão do mapa na mesma cena também invalida a proposta", async () => {
+        await ready()
+        placing({ Mira: { presence: "cited" }, Tobias: { presence: "cited" }, Strahd: { presence: "cited" } })
+        await analyse()
+        expect(await names(sceneId)).toEqual([])
+        await Scenes.updateOne({ _id: sceneId }, { $set: await makeMap("Versão 2") })
+        await send("run", { sceneId: null })
+        await sweep()
+        expect(await names(sceneId)).toEqual(["Mira", "Strahd", "Tobias"])
+    })
+
+    it("uma segunda análise move os intactos para as casas novas e não toca no ajustado", async () => {
+        await ready()
+        placing({ Mira: { presence: "here", cell: [3, 4] }, Tobias: { presence: "here", cell: [5, 4] }, Strahd: { presence: "here", cell: [7, 4] } })
+        await analyse()
+        await send("edit", { type: "move", key: of(await load(), "Strahd").key, position: cell(15, 15) })
+        await rewrite("A entrada agora é pelo sul.")
+        placing({ Mira: { presence: "here", cell: [3, 14] }, Tobias: { presence: "here", cell: [5, 14] }, Strahd: { presence: "here", cell: [7, 14] } })
+        await analyse()
+        const dto = await load()
+        expect([of(dto, "Mira").token!.position, of(dto, "Tobias").token!.position, of(dto, "Strahd").token!.position]).toEqual([cell(2, 13), cell(4, 13), cell(15, 15)])
+        expect(placements()).toHaveLength(2)
+    })
+
+    it("o custo confirmado vale só para o que foi estimado", async () => {
+        await ready()
+        placing({ Mira: { presence: "here", cell: [3, 4] }, Tobias: { presence: "here", cell: [5, 4] }, Strahd: { presence: "here", cell: [7, 4] } })
+        await analyse()
+        const free = await quoted([sceneId])
+        // Mudou antes de confirmar: recusa na hora.
+        await rewrite("Outra aba mudou o texto.")
+        expect(await send("analyse", { scenes: free, model: MODEL }, 409)).toMatchObject({ code: "ESTIMATE_CHANGED" })
+        // Mudou depois de confirmar e antes do envio: o worker para sem gastar.
+        await ask([sceneId])
+        await rewrite("Mudou de novo.")
+        await sweep()
+        expect((await load()).scenes[0]!.analysis).toMatchObject({ state: "failed", failure: expect.stringContaining("Nada foi cobrado") })
+        expect(placements()).toHaveLength(1)
+        await analyse()
+        expect(placements()).toHaveLength(2)
+    })
+
+    it("uma porta que muda durante a resposta recusa o resultado, e outra parede não reaproveita a resposta paga", async () => {
+        const [a, b, wall, door] = [randomUUID(), randomUUID(), randomUUID(), randomUUID()], x = 10 * initialGrid.size
+        const graph = (open: boolean) => ({ ...emptyGraph(), enabled: true, vertices: [{ id: a, revision: 1, x, y: 0 }, { id: b, revision: 1, x, y: 20 * initialGrid.size }], walls: [{ id: wall, revision: 1, a, b }], doors: [{ id: door, wall, start: 0.45, end: 0.55, open, locked: false, secret: false, revision: 1 }] })
+        await Barriers.create({ campaignId: world.id, sceneId, stamp: "1", live: graph(true) } as never)
+        await ready()
+        const before = JSON.stringify(await tokens(sceneId))
+        placing({ Mira: { presence: "here", cell: [3, 4] }, Tobias: { presence: "here", cell: [5, 4] }, Strahd: { presence: "here", cell: [7, 4] } })
+        const answer = writer.answer
+        writer.generate.mockImplementationOnce(async (request) => {
+            await request.dispatch?.()
+            await Barriers.updateOne({ sceneId }, { $set: { live: graph(false) } })
+            return { text: JSON.stringify(answer(request.prompt)) }
+        })
+        await analyse()
+        expect((await load()).scenes[0]!.analysis).toMatchObject({ state: "failed", failure: expect.stringContaining("mudou durante a análise") })
+        expect(JSON.stringify(await tokens(sceneId))).toBe(before)
+        expect(placements()[0]![0].prompt).toContain("Porta aberta: coluna 11, linha 11")
+        expect(placements()[0]![0].prompt).toContain("Parede entre as colunas 10 e 11")
+        expect(await send("estimate", { scenes: [sceneId] })).toMatchObject({ scenes: [{ reused: false }] })
+        await analyse()
+        expect(placements()).toHaveLength(2)
+        expect(placements()[1]![0].prompt).toContain("Porta fechada")
+    })
+
+    it("a resposta parcial vale para quem veio, e a nova tentativa pede só quem faltou", async () => {
+        await ready()
+        placing({ Mira: { presence: "here", cell: [3, 4] } })
+        await analyse()
+        const partial = await load()
+        expect(partial.scenes[0]).toMatchObject({ eligible: 2, analysis: { state: "done", stale: false, missing: 2 } })
+        expect([of(partial, "Mira").notes, of(partial, "Tobias").notes]).toEqual([[], ["script", "unread"]])
+        expect(await send("estimate", { scenes: [sceneId] })).toMatchObject({ scenes: [{ people: 2, reused: false }] })
+        // Está na cena, mas sem dizer onde: ainda falta.
+        placing({ Tobias: { presence: "here", cell: [5, 4] }, Strahd: { presence: "here", cell: [900, 900] } })
+        await analyse()
+        expect(placements()[1]![0].prompt).not.toMatch(/^P\d+ \| Mira/m)
+        expect((await load()).scenes[0]!.analysis).toMatchObject({ missing: 1 })
+        // Uma resposta que não serve para ninguém não fica guardada como paga.
+        placing({ Mira: { presence: "cited" } })
+        writer.answer = () => ({ people: [{ code: "P9", presence: "cited", sure: true }] })
+        await analyse()
+        expect((await load()).scenes[0]!.analysis!.state).toBe("failed")
+        placing({ Strahd: { presence: "cited" } })
+        await analyse()
+        const dto = await load()
+        expect(dto.scenes[0]!.analysis).toMatchObject({ state: "done", stale: false, missing: 0 })
+        expect([of(dto, "Mira").token!.position, of(dto, "Tobias").token!.position, of(dto, "Strahd").reason]).toEqual([cell(2, 3), cell(4, 3), "cited"])
+        expect(placements()).toHaveLength(4)
+    })
+
+    it("um registro por lote, com quem falta e sem afetar o resultado quando a coleta falha", async () => {
+        const info = vi.spyOn(logger, "info")
+        const lots = (operation: string) => info.mock.calls.map(([row]) => row as Record<string, unknown>).filter((row) => row.operation === operation)
+        await ready()
+        await write("Fosso", person("Ireena"))
+        await prepareCast()
+        info.mockClear()
+        await sweep()
+        expect(lots("elenco/distribuir")).toEqual([expect.objectContaining({ eligible: 4, resolved: 3, pending: { map: 1 } })])
+        const second = await makeScene("Fosso")
+        await linkScene("Fosso", second)
+        await sweep()
+        info.mockClear()
+        placing({ Mira: { presence: "here", cell: [3, 4] }, Ireena: { presence: "here", cell: [3, 4] } })
+        await ask([sceneId, second])
+        await sweep()
+        expect(lots("elenco/posicionar")).toEqual([expect.objectContaining({ scenes: 2, eligible: 4, resolved: 2, pending: { unread: 2 }, failures: {}, reused: 0, usd: 0.04, unknownCost: 0 })])
+        placing({ Tobias: { presence: "here", cell: [5, 4] }, Strahd: { presence: "here", cell: [7, 4] } })
+        await ask([sceneId])
+        info.mockImplementation(() => {
+            throw new Error("coletor fora do ar")
+        })
+        await sweep()
+        info.mockRestore()
+        const dto = await load()
+        expect(dto).toMatchObject({ busy: false, failed: false })
+        expect(of(dto, "Tobias").token!.position).toEqual(cell(4, 3))
     })
 
     it("falha ou resposta inútil mantém a distribuição sem IA e não paga de novo sozinha", async () => {
@@ -430,7 +594,7 @@ describe("com IA", () => {
     it("o servidor que caiu depois do envio não paga de novo, e o que ficou na fila é retomado", async () => {
         await ready()
         placing({ Mira: { presence: "here", cell: [3, 4] } })
-        await send("analyse", { scenes: [sceneId], model: MODEL })
+        await ask([sceneId])
         await distributions().updateOne({ _id: ONE }, { $set: { next: 0, claim: "antigo", until: 1, "analyses.0.state": "sent" } })
         expect(await recoverDistributions()).toBe(1)
         await vi.waitFor(async () => expect((await distributions().findOne({ _id: ONE }))!.busy).toBe(false))
@@ -440,8 +604,8 @@ describe("com IA", () => {
 
     it("parar antes do envio não gasta nada; outro modelo pede nova conferência", async () => {
         await ready()
-        await send("analyse", { scenes: [sceneId], model: "openai/outro" }, 409)
-        await send("analyse", { scenes: [sceneId], model: MODEL })
+        await send("analyse", { scenes: await quoted([sceneId]), model: "openai/outro" }, 409)
+        await ask([sceneId])
         const stopped = await send("stop")
         expect(stopped).toMatchObject({ busy: false, scenes: [{ analysis: { state: "failed", failure: expect.stringContaining("Nada foi cobrado") } }] })
         await sweep()
@@ -487,7 +651,7 @@ describe("com IA", () => {
         for (const [channels, , body] of publish.mock.calls as unknown as [unknown, string, unknown][]) if (JSON.stringify(body ?? "").includes("distribution")) expect(JSON.stringify(channels)).not.toMatch(new RegExp(`${U.A}|${U.B}`))
         const rows = info.mock.calls.map(([row]) => row as Record<string, unknown>).filter((row) => row.module === "campaign-distribution")
         expect(rows.find((row) => row.operation === "elenco/distribuir")).toMatchObject({ eligible: 3, resolved: 3, pending: {}, adjusted: 0, version: expect.any(String), environment: expect.any(String), ms: expect.any(Number) })
-        expect(rows.find((row) => row.operation === "elenco/posicionar")).toMatchObject({ eligible: 3, failure: null, reused: false, usd: 0.02, unknownCost: 0 })
+        expect(rows.find((row) => row.operation === "elenco/posicionar")).toMatchObject({ scenes: 1, eligible: 3, resolved: 1, pending: { unread: 2 }, failures: {}, reused: 0, usd: 0.02, unknownCost: 0 })
         const text = JSON.stringify(rows)
         expect(text).not.toMatch(/SEGREDO|Mira|Portão/)
         for (const id of [world.id, sceneId, ONE, U.gm]) expect(text).not.toContain(id)
@@ -501,8 +665,7 @@ it("os códigos trocados não chegam a quem não existe", async () => {
     await prepareCast()
     await sweep()
     writer.answer = () => ({ people: [{ code: "P99", presence: "cited", sure: true }, null, { code: "P1", presence: "here", cell: [900, 900], hidden: false, reason: "", sure: true }] })
-    await send("analyse", { scenes: [sceneId], model: MODEL })
-    await sweep()
+    await analyse()
     const mira: OccurrenceDto = of(await load(), "Mira")
     expect(mira).toMatchObject({ situation: "placed", token: { live: false } })
 })

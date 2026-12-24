@@ -67,7 +67,8 @@ export function useDistributionActions(campaignId: string, sessionId: string) {
         /** Nulo: a sessão inteira, em segundo plano. */
         distribute: (sceneId: string | null) => send("run", { sceneId }),
         edit: (edit: OccurrenceEdit) => send("edit", edit),
-        analyse: (scenes: readonly string[], model: string) => send("analyse", { scenes, model }),
+        /** `quote`: o pedido que a estimativa mostrou. Se a cena mudou desde então, o servidor recusa e a estimativa é refeita. */
+        analyse: (scenes: readonly { id: string; quote: string }[], model: string) => send("analyse", { scenes, model }),
         /** Autoriza, ou não, uma análise por cena quando o elenco ficar pronto. */
         authorise: (model: string | null) => send("auto", { model }),
         stop: () => send("stop"),

@@ -23,6 +23,8 @@ export interface OccurrenceDto {
     /** A posição foi marcada no encontro e só muda por lá. */
     pinned: boolean
     proposal: { presence: Presence; reason: string; sure: boolean } | null
+    /** Tokens dele que ficaram num mapa anterior, porque você os ajustou ou publicou. */
+    left: { sceneId: string; live: boolean }[]
     token: { id: string; position: Point; side: number; hidden: boolean; live: boolean } | null
 }
 export interface AnalysisDto {
@@ -31,6 +33,8 @@ export interface AnalysisDto {
     /** A cena mudou depois da análise. */
     stale: boolean
     reused: boolean
+    /** Quantos a IA deixou sem resposta: calcular de novo pede só estes. */
+    missing: number
     /** Custo registrado; nulo, sem registro ou sem preço conhecido. */
     usd: number | null
 }
@@ -66,7 +70,7 @@ export interface DistributionDto {
 }
 export interface PlacementEstimateDto {
     model: string | null
-    scenes: { sceneId: string; name: string; people: number; /** A resposta já foi paga. */ reused: boolean; usd: number | null }[]
+    scenes: { sceneId: string; name: string; people: number; /** Impressão do pedido estimado: volta ao confirmar. */ quote: string; /** A resposta já foi paga. */ reused: boolean; usd: number | null }[]
     /** Nulo: algum pedido não tem preço conhecido. */
     usd: number | null
 }

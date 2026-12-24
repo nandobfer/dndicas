@@ -5,6 +5,7 @@ import type { Graph } from "../../../barriers/schema"
 import type { Content, Draft } from "../../../battlemaps/schema"
 import { surveyTerrain, type Survey, type Terrain } from "../../../cast/distribution/spots"
 import type { Area } from "../../../encounters/schema"
+import type { Point } from "../../../maps/geometry"
 import type { Dimensions, Grid } from "../../../maps/schema"
 import { Versions } from "../../../models/battlemaps"
 import { MapAssets } from "../../../models/maps"
@@ -42,6 +43,20 @@ export interface SceneMap extends Dimensions {
 export interface Ground {
     survey: Survey | null
     plan: Terrain["plan"]
+    /** Impressão de tudo o que decide onde dá para ficar: medidas, grade, paredes, portas, planta e áreas. */
+    key: string
+    /** O meio de cada porta e o estado dela. */
+    doors: { at: Point; state: string }[]
+}
+/** Sem as revisões: publicar a cena não muda parede nenhuma. */
+const shapeOf = ({ enabled, vertices, walls, doors }: Graph) => [enabled, vertices.map(({ id, x, y }) => [id, x, y]), walls.map(({ id, a, b }) => [id, a, b]), doors.map(({ id, wall, start, end, open, locked, secret }) => [id, wall, start, end, open, locked, secret])]
+function doorsOf({ enabled, vertices, walls, doors }: Graph): Ground["doors"] {
+    if (!enabled) return []
+    const points = new Map(vertices.map((row) => [row.id, row]))
+    return doors.flatMap((door) => {
+        const wall = walls.find((row) => row.id === door.wall), a = points.get(wall?.a ?? ""), b = points.get(wall?.b ?? ""), t = (door.start + door.end) / 2
+        return a && b ? [{ at: { x: a.x + (b.x - a.x) * t, y: a.y + (b.y - a.y) * t }, state: [door.open ? "aberta" : door.locked ? "trancada" : "fechada", door.secret && "secreta"].filter(Boolean).join(", ") }] : []
+    })
 }
 /** Conferir as casas de um mapa custa caro, e a tela pede isso a cada aviso: vale enquanto mapa, paredes, planta e áreas forem os mesmos. */
 const surveys = new Map<string, Survey | null>()
@@ -54,12 +69,14 @@ function surveyed(key: string, terrain: () => Terrain) {
     return survey
 }
 
-export async function loadGround(campaignId: string, owner: string, { sceneId, versionId, asset, ...map }: SceneMap, areas: readonly Area[], session: ClientSession): Promise<Ground> {
+export async function loadGround(campaignId: string, owner: string, { sceneId, versionId, asset, width, height, grid }: SceneMap, areas: readonly Area[], session: ClientSession): Promise<Ground> {
     const barriers = await loadBarriers({ campaignId, sceneId }, session)
     const graph = barriers.draft ?? barriers.live
     const plan = await savedPlan(campaignId, owner, versionId, asset, session)
-    const key = sha256(JSON.stringify([map, graph.vertices, graph.walls, graph.doors, plan, areas]))
-    return { plan, survey: surveyed(key, () => ({ ...map, solid: index(graph, false), passable: index(graph, true), plan, areas })) }
+    // Só o que muda as casas: a revisão da cena sobe a cada token gravado.
+    const map = { width, height, grid }
+    const key = sha256(JSON.stringify([map, shapeOf(graph), plan, areas]))
+    return { plan, key, doors: doorsOf(graph), survey: surveyed(key, () => ({ ...map, solid: index(graph, false), passable: index(graph, true), plan, areas })) }
 }
 
 /** Medidas e arte das versões de mapa pedidas. */
