@@ -27,8 +27,6 @@ export const imageGeneratorSettingsSchema = z
         model: z.string().trim().max(200).nullable(),
         instructions: instructionsField,
         defaultAspectRatio: z.enum(IMAGE_ASPECT_RATIOS),
-        campaignLimit: z.number().int().min(0).max(10000).optional(),
-        campaignUserLimit: z.number().int().min(0).max(10000).optional(),
     })
     .superRefine((value, ctx) => {
         if (!value.enabled) return
@@ -44,8 +42,6 @@ export const DEFAULT_IMAGE_GENERATOR_SETTINGS: ImageGeneratorSettings = {
     model: null,
     instructions: DEFAULT_IMAGE_GENERATOR_INSTRUCTIONS,
     defaultAspectRatio: "1:1",
-    campaignLimit: 10,
-    campaignUserLimit: 10,
 }
 
 // ── Entender com IA ──────────────────────────────────────────────────────────

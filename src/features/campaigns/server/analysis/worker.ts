@@ -140,7 +140,7 @@ export async function sweepAnalyses(options: { schedule?: boolean } = {}) {
         .toArray()
     if (!rows.length) return
     if (options.schedule !== false) {
-        // Troca a espera mais longa de uma imagem aguardando cota.
+        // Troca a espera mais longa de uma imagem.
         clearTimeout(timer)
         timer = undefined
         wakeAnalyses(2000)

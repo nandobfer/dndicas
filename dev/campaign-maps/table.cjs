@@ -245,7 +245,7 @@ if (touch?.media) {
 if (media) {
     global.labSharp = sharp
     lab.exports += `;export {mediaRoute} from '@/features/campaigns/server/media/route';export {GET as detail} from '@/app/api/campaigns/[id]/route'`
-    lab.fixtures['@/features/ai/server/settings'] = `export const getImageGeneratorSettings=async()=>({availability:{available:true},settings:{provider:'openai',model:'gpt-image-1',campaignLimit:3}})`
+    lab.fixtures['@/features/ai/server/settings'] = `export const getImageGeneratorSettings=async()=>({availability:{available:true},settings:{provider:'openai',model:'gpt-image-1'}})`
     global.labDispatches = []
     lab.fixtures['@/features/ai/server/image-generator'] = `export async function generateAndStoreDndImage({privateGeneration:job,referenceImages}){
         if(referenceImages.length !== 1) throw Error('Esperada uma referência')

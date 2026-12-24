@@ -28,7 +28,9 @@ const m = vi.hoisted(() => ({
     permissions: ["*"],
     files: new Map<string, Buffer>(),
     publish: vi.fn(),
+    log: { info: vi.fn(), warn: vi.fn(), error: vi.fn(), debug: vi.fn() },
 }))
+vi.mock("@/lib/logger", async (original) => ({ ...(await original<object>()), logger: m.log }))
 vi.mock("@/features/auth/server/actor", () => ({ requirePermissionActor: async () => ({ id: m.actor, permissions: m.permissions }) }))
 vi.mock("@/lib/db", () => ({ dbConnect: vi.fn(), recordAudit: m.audit }))
 vi.mock("@/features/perfix/server/access", () => ({ resolveAccess: vi.fn(), requirePermissions: vi.fn() }))
@@ -54,12 +56,14 @@ vi.mock("@/features/ai/server/image-generator", () => ({
     generateAndStoreDndImage: async ({
         privateGeneration: j,
         referenceImages: r,
+        preferredAspectRatio: ratio,
     }: {
         privateGeneration: { dispatch: () => Promise<void>; save: (image: { buffer: Buffer }) => Promise<string> }
         referenceImages: { data: Buffer }[]
+        preferredAspectRatio: string
     }) => {
         await j.dispatch()
-        await m.image()
+        await m.image(ratio)
         return { key: await j.save({ buffer: r[0].data }) }
     },
 }))
@@ -164,7 +168,7 @@ it("aceita mais etapas que o antigo limite de 20 com a configuração legada zer
     expect(d.error).toBeFalsy()
     expect(await Jobs.countDocuments({ campaignId: id, battlemap: d.id, status: "done" })).toBe(22)
 })
-it.each([true, false])("controla a cota após falha com despacho=%s", async (sent) => {
+it.each([true, false])("marca se o pedido saiu na falha com despacho=%s", async (sent) => {
     m.generate.mockImplementationOnce(async ({ dispatch }) => {
         if (sent) await dispatch()
         throw Error("credencial-interna")
@@ -186,7 +190,7 @@ it("isola jogador e vínculo revogado inclusive para arquivos", async () => {
 it("recupera trabalho interrompido sem despachar de novo", async () => {
     const d = await start(),
         working = await data(call(d.id + "/plan", {}, d.revision))
-    await Jobs.updateOne({ _id: working.job }, { status: "running", dispatched: true, startedAt: new Date(Date.now() - 300000) })
+    await Jobs.updateOne({ _id: working.job }, { status: "running", dispatched: true, startedAt: new Date(Date.now() - 661000) })
     await call(d.id)
     const restored = await data(call(d.id))
     expect(restored.job).toBeUndefined()
@@ -311,7 +315,8 @@ it("DND-154: um objeto de erro da IA vira falha, e não um terreno vazio para ap
     answer({ error: "não consegui montar a planta" })
     const failed = await generate(await data(call("", { ...settings, environment: "outdoor" })), "plan")
     expect(failed.current.plan).toBeUndefined()
-    expect(failed.error).toContain("planta válida para o terreno")
+    expect(failed.failure).toEqual({ stage: "plan", code: "contract" })
+    expect(failed.error).toContain("não seguiu o formato da planta")
     answer({ paths: [], features: [], solids: [] })
     const open = await generate(failed, "plan")
     expect(open.error).toBeFalsy()
@@ -518,7 +523,7 @@ it("falha da conferência preserva a arte e a aprovação manual continua possí
         throw Error("chave-secreta")
     })
     const failed = await generate(d, "review")
-    expect(failed.failure).toEqual({ stage: "review", code: "failed" })
+    expect(failed.failure).toEqual({ stage: "review", code: "provider" })
     expect(failed.current.asset).toBe(d.current.asset)
     expect(JSON.stringify(failed)).not.toContain("chave-secreta")
     expect((await update(failed, "approve")).current.approval).toBe("manual")
@@ -546,14 +551,187 @@ it("informa disponibilidade por etapa sem saldo e se a pessoa pode configurar", 
     expect(a.configurable).toBe(false)
     expect(JSON.stringify(a)).not.toMatch(/remaining|next/)
 })
-it("imagens de battlemap não consomem nem são bloqueadas pela cota de mídia", async () => {
-    const { quota } = await import("@/features/campaigns/server/media/generations")
-    const who = { campaignId: id, userId: "owner", memberId: "", owner: true } as Parameters<typeof quota>[0]
-    await artReady()
-    expect(await Jobs.countDocuments({ campaignId: id, request: "image", counts: true })).toBe(1)
-    expect((await quota(who, { campaign: 1, user: 1 })).remaining).toBe(1)
-    await Jobs.collection.insertOne({ campaignId: id, createdBy: "owner", counts: true, status: "done", createdAt: new Date() })
-    expect((await quota(who, { campaign: 1, user: 1 })).remaining).toBe(0)
+
+// DND-156: prazo por etapa, causa da falha e um registro por tentativa.
+const plan = { rooms: [{ x: 0, y: 0, w: 8, h: 8, name: "Salão" }], openings: [{ axis: "x", x: 3, y: 0, width: 2, kind: "entry" }], lights: [] }
+const conclusions = () => [m.log.info, m.log.warn].flatMap((log) => log.mock.calls.map(([data]) => data)).filter((data) => data?.module === "campaign-battlemap")
+const replies = (text: string) =>
+    m.generate.mockImplementationOnce(async ({ dispatch }) => {
+        await dispatch()
+        return { text }
+    })
+/** Relógio do prazo nas mãos do teste. */
+function deadline() {
+    const clock = new AbortController()
+    const timeout = vi.spyOn(AbortSignal, "timeout").mockReturnValue(clock.signal)
+    return { timeout, expire: () => clock.abort(new DOMException("prazo", "TimeoutError")) }
+}
+/** `Date` e os prazos do servidor nas mãos do teste: avançar vence de verdade os que couberem no intervalo. */
+function clockwork() {
+    vi.useFakeTimers({ toFake: ["Date"] })
+    const timers: { at: number; clock: AbortController }[] = []
+    const timeout = vi.spyOn(AbortSignal, "timeout").mockImplementation((ms) => {
+        const clock = new AbortController()
+        timers.push({ at: Date.now() + ms, clock })
+        return clock.signal
+    })
+    return {
+        advance(minutes: number) {
+            vi.setSystemTime(Date.now() + minutes * 60000)
+            for (const { at, clock } of timers) if (at <= Date.now()) clock.abort(new DOMException("prazo", "TimeoutError"))
+        },
+        stop() {
+            timeout.mockRestore()
+            vi.useRealTimers()
+        },
+    }
+}
+it("a planta exterior que responde aos 5 minutos chega à revisão, e reabrir aos 4 não a interrompe nem envia outra", async () => {
+    const answer = Promise.withResolvers<void>(),
+        sent = Promise.withResolvers<AbortSignal>()
+    m.generate.mockImplementationOnce(async ({ dispatch, signal }) => {
+        await dispatch()
+        sent.resolve(signal)
+        await answer.promise
+        return {
+            text: JSON.stringify({
+                paths: [{ name: "Estrada", width: 2, points: [{ x: 0, y: 4 }, { x: 8, y: 4 }] }],
+                features: [{ name: "Quadro de avisos", kind: "object", x: 3, y: 1, w: 1, h: 1 }],
+                solids: [],
+            }),
+        }
+    })
+    const d = await data(call("", { ...settings, description: "Praça com quadro de avisos", environment: "outdoor" }))
+    const clock = clockwork()
+    try {
+        const { job } = await data(call(d.id + "/plan", {}, d.revision)),
+            run = execute(await Jobs.findById(job).orFail())
+        const signal = await sent.promise
+        clock.advance(4)
+        await call(d.id)
+        expect(await data(call(d.id))).toMatchObject({ job, running: "plan" })
+        expect(signal.aborted).toBe(false)
+        clock.advance(1)
+        answer.resolve()
+        await run
+        const ready = await data(call(d.id))
+        expect(ready.current.plan).toMatchObject({ environment: "outdoor", rooms: [], features: [{ name: "Quadro de avisos" }] })
+        expect(ready.job).toBeUndefined()
+        expect(ready.failure).toBeUndefined()
+        expect(m.generate).toHaveBeenCalledOnce()
+        expect(await Jobs.countDocuments({ campaignId: id })).toBe(1)
+        expect(conclusions()).toEqual([expect.objectContaining({ job, stage: "plan", result: "done", sent: true, timeoutMs: 600000, provider: "openai", model: "vision", durationMs: 300000, waitMs: 300000 })])
+    } finally {
+        clock.stop()
+    }
+})
+it("aos 10 minutos encerra uma vez, sem culpar a descrição, e a resposta tardia não muda nada", async () => {
+    const { timeout, expire } = deadline(),
+        late = Promise.withResolvers<{ text: string }>()
+    m.generate.mockImplementationOnce(async ({ dispatch }) => {
+        await dispatch()
+        expire()
+        // O provedor ignora o cancelamento.
+        return late.promise
+    })
+    const d = await generate(await start(), "plan")
+    expect(timeout).toHaveBeenCalledWith(600000)
+    timeout.mockRestore()
+    expect(d.failure).toEqual({ stage: "plan", code: "timeout" })
+    expect(d.error).toContain("ultrapassou 10 minutos")
+    expect(d.error).toContain("cobrada")
+    expect(d.error).not.toMatch(/descrição|terreno/)
+    expect(d.settings).toMatchObject(settings)
+    late.resolve({ text: JSON.stringify(plan) })
+    await new Promise((r) => setTimeout(r))
+    expect(await data(call(d.id))).toEqual(d)
+    expect(conclusions()).toEqual([expect.objectContaining({ result: "failed", code: "timeout", phase: "provider", timeoutMs: 600000 })])
+    expect(m.generate).toHaveBeenCalledOnce()
+    expect((await generate(d, "plan")).failure).toBeUndefined()
+})
+it.each([
+    ["plan", 659, 661],
+    ["image", 239, 241],
+] as const)("recupera %s abandonada só depois do prazo dela mais a folga", async (stage, alive, dead) => {
+    let d = await start()
+    if (stage === "image") d = await update(await generate(d, "plan"), "approve")
+    m.log.warn.mockClear()
+    const { job } = await data(call(d.id + "/" + stage, {}, d.revision))
+    const since = (seconds: number) => Jobs.updateOne({ _id: job }, { status: "running", startedAt: new Date(Date.now() - seconds * 1000) })
+    await since(alive)
+    await call(d.id)
+    expect((await data(call(d.id))).job).toBe(job)
+    await since(dead)
+    await call(d.id)
+    const restored = await data(call(d.id))
+    expect(restored.failure).toEqual({ stage, code: "interrupted" })
+    expect(restored.error).not.toContain("cobrada")
+    expect(conclusions().filter((row) => row.code)).toEqual([expect.objectContaining({ job, stage, code: "interrupted", sent: false })])
+})
+it.each([
+    ["JSON ilegível", () => replies('{"rooms": ['), "unreadable", "incompleta ou ilegível"],
+    ["fora do formato", () => replies('{"erro":"não sei"}'), "contract", "não seguiu o formato da planta"],
+    ["salas sobrepostas", () => replies(JSON.stringify({ ...plan, rooms: [plan.rooms[0], { ...plan.rooms[0], name: "Outra" }] })), "invalid", "Confira conexões, dimensões e entradas"],
+    ["rede", () => m.generate.mockRejectedValueOnce(Error("chave-secreta")), "provider", "falhou ou interrompeu"],
+    ["prazo do provedor", () => m.generate.mockRejectedValueOnce(new DOMException("chave-secreta", "TimeoutError")), "provider", "falhou ou interrompeu"],
+] as const)("diz a causa da falha da planta: %s", async (_, fail, code, message) => {
+    fail()
+    const d = await generate(await start(), "plan")
+    expect(d.failure).toEqual({ stage: "plan", code })
+    expect(d.error).toContain(message)
+    expect(d.error).not.toContain("10 minutos")
+    if (code !== "invalid") expect(d.error).not.toMatch(/Confira/)
+    // Reabrir mostra a mesma causa.
+    expect(await data(call(d.id))).toMatchObject({ error: d.error, failure: d.failure })
+    expect(conclusions()).toEqual([expect.objectContaining({ result: "failed", code })])
+    expect(JSON.stringify([d, conclusions()])).not.toMatch(/chave-secreta/)
+    expect(JSON.stringify(conclusions())).not.toMatch(/segredo privado|owner/)
+    expect(await Jobs.countDocuments({ campaignId: id })).toBe(1)
+})
+it("falha do registro de diagnóstico não atrapalha a geração", async () => {
+    m.log.info.mockImplementation(() => {
+        throw Error("log fora do ar")
+    })
+    const d = await generate(await start(), "plan")
+    m.log.info.mockReset()
+    expect(d.current.plan).toBeTruthy()
+    expect(d.failure).toBeUndefined()
+})
+it("duas plantas demoradas não seguram a arte de outro rascunho", async () => {
+    const { schedule } = await vi.importActual<typeof import("@/features/campaigns/server/media/generations")>("@/features/campaigns/server/media/generations")
+    const art = await update(await generate(await start(), "plan"), "approve")
+    const free = Promise.withResolvers<void>()
+    m.generate.mockImplementation(async ({ dispatch }) => {
+        await dispatch()
+        await free.promise
+        return { text: JSON.stringify(plan) }
+    })
+    const queue = async (d: Draft, stage: string) => schedule(await Jobs.findById((await data(call(`${d.id}/${stage}`, {}, d.revision))).job).orFail())
+    for (let n = 0; n < 3; n++) await queue(await start(), "plan")
+    await queue(art, "image")
+    await vi.waitFor(async () => expect((await Versions.findOne({ id: art.id }).sort({ revision: -1 }).orFail()).data.current.asset).toBeTruthy())
+    // Duas correm e a terceira espera a vez.
+    expect(await Jobs.countDocuments({ campaignId: id, request: "plan", status: "running" })).toBe(2)
+    free.resolve()
+    await vi.waitFor(async () => expect(await Jobs.countDocuments({ campaignId: id, status: "done", request: "plan" })).toBe(4))
+})
+it.each([
+    ["vertical", 8, 16, "2:3"],
+    ["horizontal", 16, 8, "3:2"],
+] as const)("a escala e a orientação confirmadas seguem para a planta e a arte: %s", async (_, columns, rows, ratio) => {
+    m.generate.mockImplementationOnce(async ({ dispatch, prompt, instructions }) => {
+        await dispatch()
+        expect(prompt + instructions).toMatch(/16/)
+        return { text: JSON.stringify({ ...plan, rooms: [{ x: 0, y: 0, w: columns, h: rows, name: "Escada" }] }) }
+    })
+    const d = await generate(await data(call("", { ...settings, columns, rows })), "plan")
+    expect(d.failure).toBeUndefined()
+    expect(d.settings).toMatchObject({ columns, rows })
+    expect(d.height > d.width).toBe(rows > columns)
+    const drawn = await generate(await update(d, "approve"), "image")
+    // A proporção pedida ao modelo, entre as que ele oferece; o arquivo final volta às dimensões do mapa.
+    expect(m.image).toHaveBeenCalledExactlyOnceWith(ratio)
+    expect(await MapAssets.findById(drawn.current.asset)).toMatchObject({ width: d.width, height: d.height })
 })
 
 // DND-117: a geometria aprovada acompanha a versão do mapa escolhida pela biblioteca de cenas.

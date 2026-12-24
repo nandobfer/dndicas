@@ -138,7 +138,7 @@ Arquivos:
 - **[campaigns.md](./modules/campaigns.md)**: campanhas com mestre humano, lobby, participantes, cores, convites e presença versionada (`/campanhas`).
 - **[campaign-media.md](./modules/campaign-media.md)**: biblioteca privada, retratos, geração, cotas, concessões e apresentações dirigidas.
 - **[campaign-maps.md](./modules/campaign-maps.md)**: biblioteca privada, versões, mapas em vídeo, Canvas 2D e calibração da grade.
-- **[campaign-battlemaps.md](./modules/campaign-battlemaps.md)**: planta, arte, detecção, revisão, cotas e aplicação à preparação privada.
+- **[campaign-battlemaps.md](./modules/campaign-battlemaps.md)**: planta, arte, detecção, revisão, prazos, causas de falha e aplicação à preparação privada.
 - **[campaign-table.md](./modules/campaign-table.md)**: cenas privadas, publicação, mesa, presença e extensões do Canvas.
 - **[campaign-tokens.md](./modules/campaign-tokens.md)**: tokens, camadas, permissões de movimento, gestos, arquivos e histórico da mesa.
 - **[maddox-terminal.md](./modules/maddox-terminal.md)**: jogar uma campanha Maddox singleplayer pelo terminal (MCP `dndicas-campanhas`, a IA do harness como mestre)

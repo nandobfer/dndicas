@@ -44,9 +44,8 @@ export async function commandImage(id: string, user: string, rid: string, input:
         if (item.revision !== input.revision) throw analysisConflict()
         const stage = await stages().findOne({ session: rid, key: imageKey(item._id) }, { session })
         const generation = (item.image?.generation ?? 0) + 1
-        const next = nextImage(input, item.image, generation, stage?.code === "dispatched")
-        // Aguardando cota ainda não há pedido feito: o mestre pode trocar a descrição. Com um pedido em curso, não.
-        if (input.kind !== "library" && stage?.state === "pending" && stage.code !== "quota") throw new DomainError(409, "Aguarde a imagem em andamento.")
+        const next = nextImage(input, item.image, generation, stage?.code === "dispatched" || stage?.code === "limit")
+        if (input.kind !== "library" && stage?.state === "pending") throw new DomainError(409, "Aguarde a imagem em andamento.")
         if (input.kind === "retry" && stage?.state !== "failed") throw new DomainError(409, "Não há ilustração com falha para tentar de novo.")
         if (item.status === "rejected") throw new DomainError(409, "Reabra o destaque antes de ilustrar.")
         const revision = item.revision + 1

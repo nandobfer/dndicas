@@ -24,7 +24,6 @@ import { notifyAnalysis } from "./realtime"
  */
 const POLL = 3000
 const LEASE = 60000
-const HOUR = 3600000
 const REFERENCE_BYTES = 5242880
 const IMAGE_MIMES = ["image/png", "image/webp", "image/jpeg"]
 
@@ -117,7 +116,7 @@ async function step(stage: StageDoc, max: number) {
     try {
         change = await progress(analysis, item, item.image, stage, max)
     } catch (error) {
-        change = await failure(analysis, error, stage, max)
+        change = failure(error, stage, max)
     }
     const { code, ...rest } = change
     const saved = await stages().updateOne(
@@ -139,6 +138,7 @@ async function progress(analysis: AnalysisDoc, item: ItemDoc, image: ItemImage, 
     }
     if (job.status === "done") return job.assetId ? finish(item, image, String(job._id), job.assetId, job.model ?? undefined) : failed("internal")
     if (job.status !== "failed") return { next: Date.now() + POLL }
+    if (job.cause === "limit") return failed("limit")
     if (job.dispatched) return failed("dispatched")
     // `attempts` conta as repetições; a primeira geração não entra na conta.
     if (stage.attempts + 1 >= max) return failed("internal")
@@ -172,14 +172,9 @@ async function finish(item: ItemDoc, image: ItemImage, job: string, assetId: str
     }
 }
 
-async function failure(analysis: AnalysisDoc, error: unknown, stage: StageDoc, max: number): Promise<Change> {
+function failure(error: unknown, stage: StageDoc, max: number): Change {
     const status = error instanceof DomainError ? error.status : 0
     logger.warn({ session: stage.session, stage: stage.key, status }, "Ilustração da análise pendente.")
-    if (status === 429) {
-        const a = await actor(analysis.campaignId, analysis.createdBy).catch(() => null)
-        const next = a ? (await availability(a)).next : undefined
-        return { code: "quota", next: Math.max(next ?? 0, Date.now() + (next ? 1000 : HOUR)) }
-    }
     if ([400, 403, 404].includes(status)) return failed("reference")
     if (status === 409) return failed("unavailable")
     if (stage.attempts + 1 >= max) return failed("internal")

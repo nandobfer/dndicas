@@ -33,7 +33,7 @@ const fetcher = vi.fn(),
 beforeEach(() => {
     vi.stubGlobal("fetch", fetcher)
     fetcher.mockImplementation(async (url: string) => {
-        if (url.endsWith("/generator")) return reply({ available: true, remaining: 2, references: true })
+        if (url.endsWith("/generator")) return reply({ available: true, references: true })
         if (url.endsWith("/file/file")) return new Response("Carta secreta")
         if (url.endsWith("/shares/share")) return reply({ ...item, ...presentation, mime: "text/plain" })
         if (url.endsWith("/generations")) return reply({ id: "job" })
@@ -178,7 +178,7 @@ it("retoma o mesmo trabalho ao ocultar e reabrir após falha na consulta", async
     let reads = 0
     let finished = false
     fetcher.mockImplementation(async (url: string) => {
-        if (url.endsWith("/generator")) return reply({ available: true, remaining: 2, references: true })
+        if (url.endsWith("/generator")) return reply({ available: true, references: true })
         if (url.endsWith("/generations")) return reply({ id: "aceita" })
         if (url.endsWith("/generations/aceita")) {
             if (++reads === 1) throw Error("offline")
@@ -208,7 +208,7 @@ it.each(["consulta falhou", "POST em andamento"])("retoma pelo seletor de retrat
     let reads = 0
     let finished = false
     fetcher.mockImplementation(async (url: string) => {
-        if (url.endsWith("/generator")) return reply({ available: true, remaining: 2, references: true })
+        if (url.endsWith("/generator")) return reply({ available: true, references: true })
         if (url.endsWith("/generations")) return post.promise
         if (url.endsWith("/generations/retrato")) {
             if (++reads === 1 && scenario === "consulta falhou") throw Error("offline")

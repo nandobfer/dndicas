@@ -61,7 +61,7 @@ cena. Posicionar o encontro e balancear o combate são etapas seguintes.
   - O que falhou antes do envio ao provedor repete sozinho. Depois do envio, só com o clique do mestre, porque pode ter sido cobrado.
   - Se os jogadores leem o registro, o retrato novo o deixa **pendente** ([diário](campaign-journal.md)): eles só o veem quando o mestre
     salvar a entrada, porque ninguém conferiu a imagem. Ligar a ficha segue a regra comum do vínculo.
-  - Com a cota esgotada, o retrato espera e a tela diz quando continua. O retrato que o mestre trocou ou tirou fica como ele
+  - Não há cota interna (DND-156). A falha diz a causa: limite de uso do provedor, falha dele, imagem acima de 5 MB ou que não pôde ser guardada. As quatro só repetem com o clique do mestre. O retrato que o mestre trocou ou tirou fica como ele
     deixou.
   - A imagem do catálogo só é sugerida ou aceita quando a criatura tem retrato. Sem ele, o participante entra em "Gerar as que faltam".
 - `placeCast` leva os tokens agrupados ao centro do mapa, num passo de desfazer só. Quem já está na cena é pulado. O pedido leva a

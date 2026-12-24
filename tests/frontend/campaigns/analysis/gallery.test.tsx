@@ -42,7 +42,7 @@ beforeEach(() => {
             { id: "character:1", name: "Garrick", kind: "character" },
             { id: "npc:2", name: "Duque Varn", kind: "npc" },
         ],
-        generator: { available: true, references: true, ratios: ["1:1", "16:9"], remaining: 4 },
+        generator: { available: true, references: true, ratios: ["1:1", "16:9"] },
     }
 })
 
@@ -59,10 +59,10 @@ describe("galeria do mestre", () => {
     })
 
     it("modelo sem referências nem a proporção anterior manda só o que ele aceita", () => {
-        state.options.generator = { available: true, references: false, ratios: ["1:1"], remaining: 0 }
+        state.options.generator = { available: true, references: false, ratios: ["1:1"] }
         show([item({ scene: { description: "Cena", references: ["character:1"], ratio: "16:9" } })])
         fireEvent.click(screen.getByRole("button", { name: "Gerar imagem" }))
-        expect(screen.getByText(/Cota esgotada/)).toBeTruthy()
+        expect(document.body.textContent).not.toMatch(/[Cc]ota/)
         fireEvent.click(screen.getByRole("button", { name: "Gerar ilustração" }))
         expect(state.send.mock.calls[0]![1]).toEqual({ kind: "generate", description: "Cena", references: [], ratio: "1:1" })
     })
@@ -78,13 +78,13 @@ describe("galeria do mestre", () => {
         expect(state.send).toHaveBeenLastCalledWith(expect.anything(), { kind: "library", assetId: "y" }, expect.any(Function))
     })
 
-    it("em andamento, não deixa pedir outra; aguardando cota, deixa", () => {
+    it("em andamento, não deixa pedir outra; recusada pelo limite do provedor, deixa", () => {
         const { unmount } = show([item()], {})
         expect(screen.getByRole("status").textContent).toBe("Gerando ilustração…")
         expect(screen.getByRole("button", { name: "Gerar imagem" })).toHaveProperty("disabled", true)
         unmount()
-        show([item()], { code: "quota", next: 1000 })
-        expect(screen.getByRole("status").textContent).toContain("Aguardando cota de imagens")
+        show([item()], { state: "failed", code: "limit" })
+        expect(screen.getByRole("status").textContent).toContain("limite de uso ou plano")
         expect(screen.getByRole("button", { name: "Gerar imagem" })).toHaveProperty("disabled", false)
     })
 })
