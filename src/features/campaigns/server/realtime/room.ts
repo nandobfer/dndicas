@@ -224,14 +224,18 @@ async function open(s: Scope, first: Identity, remove: () => void) {
             .then(() => (notice.kind === "roll" ? announce("", notice.saved) : informCheck(notice.change, "")))
             .catch((err: unknown) => log.warn({ err }, "campaign.floors.relay-failed"))
     }
-    const present: Parameters<typeof presentations.add>[0]=(campaignId,message)=>{
+    const present: Parameters<typeof presentations.add>[0]=(campaignId,message,members)=>{
       if(closed||campaignId!==s.id)return
       chain=chain.then(async()=>{
         const {Shares}=await import('../../models/media')
+        const {JournalEntries}=await import('../../models/journal')
+        const {journalVisibilityFilter}=await import('../journal/visibility')
         for(const [id,q] of peers){
-          if(!valid(q)||q.as||q.owner||q.actor.realUserId!==q.actor.id)continue
+          if(!valid(q)||q.as||q.owner||q.actor.realUserId!==q.actor.id||(members&&!members.includes(q.member)))continue
           try{await verify(q)
-          const allowed=await Shares.exists({_id:message.shareId,campaignId,revision:message.revision,presentationId:message.presentationId,revokedAt:null,recipients:q.member})
+          const allowed=message.type==='document-present'
+            ?await JournalEntries.exists({...journalVisibilityFilter({campaignId,memberId:q.member,owner:false}),_id:message.entryId})
+            :await Shares.exists({_id:message.shareId,campaignId,revision:message.revision,presentationId:message.presentationId,revokedAt:null,recipients:q.member})
           if(allowed&&!closed&&peers.get(id)===q&&valid(q)&&!q.as)link.send(id,message)
           }catch{continue}
         }

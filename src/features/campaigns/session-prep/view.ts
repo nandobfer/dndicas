@@ -70,7 +70,7 @@ export interface MissingRecord {
     blockId: string
     rowId: string | null
     name: string
-    kind: "npc" | "clue" | "encounter" | "item"
+    kind: "npc" | "clue" | "encounter" | "item" | "document"
 }
 /** Quem ou o que o roteiro cita e ainda não tem ficha. Criatura do catálogo não precisa de uma; o mesmo nome conta uma vez. */
 export function missingRecords(blocks: readonly PrepBlockDto[], known: Known): MissingRecord[] {
@@ -83,7 +83,7 @@ export function missingRecords(blocks: readonly PrepBlockDto[], known: Known): M
     for (const { id: blockId, content } of blocks) {
         if (content.kind === "npc" || content.kind === "clue" || content.kind === "encounter") put({ blockId, rowId: null, name: content.title, kind: content.kind }, content.ref)
         if (content.kind === "encounter") for (const row of content.participants) put({ blockId, rowId: row.id, name: row.name, kind: "npc" }, row.ref)
-        if (content.kind === "reward") for (const row of content.items) put({ blockId, rowId: row.id, name: row.name, kind: "item" }, row.ref)
+        if (content.kind === "reward") for (const row of content.items) if (row.type !== "narrative") put({ blockId, rowId: row.id, name: row.name, kind: row.type === "document" ? "document" : "item" }, row.ref)
     }
     return [...out.values()]
 }

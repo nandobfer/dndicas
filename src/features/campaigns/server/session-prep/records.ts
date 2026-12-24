@@ -1,4 +1,5 @@
 import { randomUUID } from "node:crypto"
+import type { ClientSession } from "mongoose"
 import { resolveTarget } from "../../analysis/matching"
 import { nameKey } from "../../journal/aliases"
 import { catalogKindOf, JOURNAL_LIMITS as J, type JournalEntryKind } from "../../journal/constants"
@@ -6,6 +7,7 @@ import { emptyDetails } from "../../journal/details"
 import { journalEntryInputSchema, type JournalEntryInput } from "../../journal/schema"
 import type { PrepContent, PrepRef, RecordsInput } from "../../session-prep/schema"
 import { fieldsOf, fieldValue, type PrepBlock } from "../../session-prep/types"
+import { JournalEntries } from "../../models/journal"
 import { recordOf, loadRecords } from "../analysis/records"
 import { createEntryIn, entryCreated } from "../journal/entries"
 import type { Master } from "../materials/access"
@@ -33,7 +35,12 @@ const encounterDetails = (content: Extract<PrepContent, { kind: "encounter" }>) 
 function wantedIn({ content }: PrepBlock, rowId: string | null): Wanted {
     if (rowId) {
         const row = content.kind === "encounter" ? content.participants.find((other) => other.id === rowId) : content.kind === "reward" ? content.items.find((other) => other.id === rowId) : undefined
-        if (!row) throw blockMissing()
+        if (!row || ("type" in row && row.type === "narrative")) throw blockMissing()
+        if (content.kind === "reward" && "type" in row && row.type === "document") {
+            // O texto do trecho é do documento só quando ele está sozinho ali.
+            const alone = content.items.filter((other) => other.type === "document").length === 1
+            return { kind: "document", name: row.name, ref: row.ref, fill: alone ? { body: content.text } : {} }
+        }
         return { kind: content.kind === "encounter" ? "npc" : "item", name: row.name, ref: row.ref, fill: {} }
     }
     if (content.kind !== "npc" && content.kind !== "clue" && content.kind !== "encounter") throw blockMissing()
@@ -53,8 +60,18 @@ function linkedTo(content: PrepContent, kind: JournalEntryKind, entryId: string,
     const entry: PrepRef = { type: "entry", id: entryId }
     if (content.kind === kind && "ref" in content && same({ name: content.title, ref: content.ref })) return { ...content, ref: entry }
     if (kind === "npc" && content.kind === "encounter" && content.participants.some(same)) return { ...content, participants: content.participants.map((row) => (same(row) ? { ...row, ref: entry } : row)) }
-    if (kind === "item" && content.kind === "reward" && content.items.some(same)) return { ...content, items: content.items.map((row) => (same(row) ? { ...row, ref: entry } : row)) }
+    if ((kind === "item" || kind === "document") && content.kind === "reward") {
+        const fits = (row: (typeof content.items)[number]) => row.type !== "narrative" && (row.type === "document") === (kind === "document") && same(row)
+        if (content.items.some(fits)) return { ...content, items: content.items.map((row) => (fits(row) ? { ...row, ref: entry } : row)) }
+    }
     return content
+}
+
+/** Documento fica fora da análise: a conferência de nome repetido é aqui. Dois com o mesmo nome não dizem de qual se trata. */
+async function documentNamed(campaignId: string, name: string, session: ClientSession): Promise<string | undefined> {
+    const rows = await JournalEntries.find({ campaignId, kind: "document", deletedAt: null }).select({ "draft.title": 1 }).session(session).lean<{ _id: unknown; draft: { title: string } }[]>()
+    const same = rows.filter((row) => nameKey(row.draft.title) === nameKey(name))
+    return same.length === 1 ? String(same[0]!._id) : undefined
 }
 
 export async function createRecords(master: Master, sessionId: string, { items }: RecordsInput) {
@@ -72,7 +89,7 @@ export async function createRecords(master: Master, sessionId: string, { items }
             const known = records.filter((record) => record.kind === wanted.kind || (people && record.kind === "character"))
             const { target } = resolveTarget({ name: wanted.name, aliases: [], claimed: null }, known.map((record) => ({ id: record.id, names: record.names })))
             const record = target && target !== "new" ? recordOf(records, target) : undefined
-            let entryId = record?.entry?.id
+            let entryId = record?.entry?.id ?? (wanted.kind === "document" ? await documentNamed(viewer.campaignId, wanted.name, session) : undefined)
             if (!entryId) {
                 const catalog = wanted.ref?.type === "catalog" && catalogKindOf(wanted.kind) === wanted.ref.kind ? { kind: wanted.ref.kind, id: wanted.ref.id } : null
                 const input = journalEntryInputSchema.parse({ kind: record?.kind ?? wanted.kind, title: wanted.name.slice(0, J.title), subject: record?.subject ?? null, catalog, ...wanted.fill })

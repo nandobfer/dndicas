@@ -1,4 +1,4 @@
-import { BookMarked, BookOpen, Gem, KeyRound, MapPin, ScrollText, Search, Shield, Swords, UserRound, Users, type LucideIcon } from "lucide-react"
+import { BookMarked, BookOpen, Gem, KeyRound, MapPin, Scroll, ScrollText, Search, Shield, Swords, UserRound, Users, type LucideIcon } from "lucide-react"
 import { JOURNAL_STATUS_LABELS, type JournalEntryKind } from "./constants"
 import { entryLink } from "./links"
 import type { JournalMentionDto } from "./types"
@@ -18,6 +18,7 @@ export const KIND_ICONS: Record<JournalEntryKind, LucideIcon> = {
     clue: Search,
     secret: KeyRound,
     encounter: Swords,
+    document: Scroll,
 }
 
 export const KIND_TONES: Record<JournalEntryKind, string> = {
@@ -34,6 +35,7 @@ export const KIND_TONES: Record<JournalEntryKind, string> = {
     clue: "bg-cyan-500/10 text-cyan-300 border-cyan-400/25",
     secret: "bg-fuchsia-500/10 text-fuchsia-300 border-fuchsia-400/25",
     encounter: "bg-rose-500/10 text-rose-300 border-rose-400/25",
+    document: "bg-yellow-500/10 text-yellow-200 border-yellow-400/25",
 }
 
 /** Entrada morta, falha ou abandonada: o badge fica apagado, sem riscar o nome. */

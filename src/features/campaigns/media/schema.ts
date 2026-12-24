@@ -25,6 +25,8 @@ export const grant = z.strictObject({ title, recipients: z.union([z.literal("all
 export type Selection = z.infer<typeof selection>
 export type ImageRequest = z.infer<typeof requestImage>
 export type Presentation = { type: "media-present"; shareId: string; presentationId: string; revision: number }
+/** Um documento do diário aberto na tela de quem pode lê-lo (DND-138). */
+export type DocumentPresentation = { type: "document-present"; entryId: string; presentationId: string }
 export type Material = {
     id: string
     name: string

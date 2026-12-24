@@ -22,7 +22,7 @@ const ok = <T,>(data: T) => ({ data: { success: true, data } })
 const conflict = () => Object.assign(new Error("conflito"), { response: { status: 409, data: { success: false, error: "Esta entrada mudou." } } })
 const ID = (n: number) => n.toString(16).padStart(24, "0")
 
-const counts = { chapter: 1, character: 0, npc: 1, location: 0, faction: 0, quest: 0, item: 0, event: 0, relation: 0, reference: 0, clue: 0, secret: 0, encounter: 0, notes: 0, images: 0 }
+const counts = { chapter: 1, character: 0, npc: 1, location: 0, faction: 0, quest: 0, item: 0, event: 0, relation: 0, reference: 0, clue: 0, secret: 0, encounter: 0, document: 0, notes: 0, images: 0 }
 const state = { scene: "A ponte em chamas.", location: "Ponte", situation: "", pendingDecision: "", mentions: [], publishedAt: "2026-12-01T10:00:00.000Z" }
 
 function summaryOf(over: Partial<JournalSummaryDto> = {}): JournalSummaryDto {

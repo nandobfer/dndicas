@@ -116,7 +116,7 @@ const listTool = defineTool({
     name: "list_campaign_journal",
     label: "Listar o diário",
     description: "Seções do diário desta campanha com as contagens e, se pedir um tipo, as entradas mais recentes dele (título e `link`).",
-    input: z.strictObject({ tipo: z.enum(JOURNAL_ENTRY_KINDS).optional().describe("chapter, event, character, npc, location, faction, quest, item, relation, reference, clue (pista), secret (segredo) ou encounter (encontro)") }),
+    input: z.strictObject({ tipo: z.enum(JOURNAL_ENTRY_KINDS).optional().describe("chapter, event, character, npc, location, faction, quest, item, relation, reference, clue (pista), secret (segredo), encounter (encontro) ou document (documento)") }),
     async execute(input, context) {
         const viewer = await viewerOf(context)
         // As contagens saem dos próprios ids registrados: perder qualquer entrada ou nota contada invalida a resposta.
