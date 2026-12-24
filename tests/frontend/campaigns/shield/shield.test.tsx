@@ -23,7 +23,7 @@ import { DiceContext, type TableDice } from "@/features/campaigns/hooks/useCampa
 import { campaignPlaysKey } from "@/features/campaigns/hooks/useCampaignPlay"
 
 const http = vi.hoisted(() => ({ get: vi.fn(), request: vi.fn(), post: vi.fn(), patch: vi.fn(), put: vi.fn(), delete: vi.fn() }))
-const table = vi.hoisted(() => ({ save: vi.fn(), library: undefined as Library | undefined, paused: false, toast: { error: vi.fn(), success: vi.fn(), info: vi.fn() } }))
+const table = vi.hoisted(() => ({ save: vi.fn(), library: undefined as Library | undefined, paused: false, toast: { error: vi.fn(), success: vi.fn(), info: vi.fn(), dismiss: vi.fn() } }))
 vi.mock("sonner", () => ({ toast: table.toast }))
 vi.mock("next/navigation", () => ({ useRouter: () => ({ push: vi.fn(), replace: vi.fn() }), usePathname: () => "/", useSearchParams: () => new URLSearchParams() }))
 vi.mock("@/core/hooks/useAuth", () => ({ useAuth: () => ({ userId: "u-ana", isSignedIn: true, isLoaded: true, can: () => true }) }))
@@ -506,6 +506,56 @@ describe("na mesa", () => {
         expect(await within(portao).findByText("Os jogadores estão vendo “Portão da cripta”.")).toBeTruthy()
         expect(posts(current)).toHaveLength(1)
         expect(http.request).not.toHaveBeenCalled()
+    })
+
+    it("voltar à lista não solta a condução enquanto o pedido está a caminho ou sem desfecho", async () => {
+        let fall = () => {}
+        http.post.mockImplementationOnce(() => new Promise((_, reject) => (fall = () => reject(offline())))).mockRejectedValueOnce(offline())
+        await openShield()
+        const portao = await openScene("Portão")
+        fireEvent.click(press(portao))
+        fireEvent.click(within(portao).getByRole("button", { name: "Todas as cenas" }))
+        // Ainda a caminho: uma cena sem mapa também espera.
+        const altar = await openScene("Altar")
+        expect(within(altar).getByText("Outro mapa está indo para a mesa. Espere terminar.")).toBeTruthy()
+        expect(press(altar).disabled).toBe(true)
+        fall()
+        await refusal(altar, /ainda não dá para saber se “Portão da cripta” foi para a mesa/)
+        expect(press(altar).disabled).toBe(true)
+        fireEvent.click(press(altar))
+        expect(within(altar).queryByRole("button", { name: "Conduzir sem trocar o mapa" })).toBeNull()
+        // Nem a própria cena, reaberta, esquece.
+        fireEvent.click(within(altar).getByRole("button", { name: "Todas as cenas" }))
+        const again = await openScene("Portão")
+        expect(press(again).disabled).toBe(true)
+        expect(http.request).not.toHaveBeenCalled()
+        // O pedido não valeu, e o servidor o cancelou: agora o mestre pode seguir.
+        fireEvent.click(within(again).getByRole("button", { name: "Todas as cenas" }))
+        const back = await openScene("Altar")
+        fireEvent.click(within(back).getByRole("button", { name: "Conferir a mesa" }))
+        await waitFor(() => expect(press(back).disabled).toBe(false))
+        expect(table.toast.error).toHaveBeenLastCalledWith(expect.stringContaining("nada mudou"))
+        expect(new Set([...posts(current), ...posts(settle)].map(([, , { headers }]) => headers["X-Operation"])).size).toBe(1)
+        fireEvent.click(press(back))
+        expect(await within(back).findByText("Em jogo")).toBeTruthy()
+        expect(posts(current)).toHaveLength(1)
+    })
+
+    it("uma condução recusada antes também espera o desfecho para ser reaplicada", async () => {
+        http.request.mockRejectedValueOnce(failure(409, "Isto mudou em outra janela.", "REVISION_CONFLICT"))
+        await openShield()
+        fireEvent.click(press(await openScene("Altar")))
+        const again = () => screen.queryByRole("button", { name: "Aplicar mesmo assim" })
+        await waitFor(() => expect(again()).toBeTruthy())
+        fireEvent.click(screen.getByRole("button", { name: "Todas as cenas" }))
+        const portao = await openScene("Portão")
+        http.post.mockRejectedValueOnce(offline()).mockRejectedValueOnce(offline())
+        fireEvent.click(press(portao))
+        await within(portao).findByRole("button", { name: "Conferir a mesa" })
+        expect(again()).toBeNull()
+        fireEvent.click(within(portao).getByRole("button", { name: "Conferir a mesa" }))
+        await waitFor(() => expect(again()).toBeTruthy())
+        expect(http.request).toHaveBeenCalledOnce()
     })
 
     it("com a janela fechada, o aviso ainda confere o pedido sem desfecho", async () => {

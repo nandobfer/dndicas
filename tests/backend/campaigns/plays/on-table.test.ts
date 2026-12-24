@@ -142,6 +142,30 @@ it("não ativa outro mapa quando o vínculo ou a cena mudaram depois que a tela 
     expect(await activeScene()).toBe(praca.id)
 })
 
+it("relê o vínculo se outra janela o trocar com a ativação já em andamento", async () => {
+    await onTable("Torre")
+    const before = await shown("Mercado")
+    const findOne = SceneOperations.findOne.bind(SceneOperations) as (filter: object) => { session: (session: unknown) => Promise<unknown> }
+    // A transação já leu a campanha, então a foto dela é de antes da troca, que confirma primeiro.
+    const spy = vi.spyOn(SceneOperations, "findOne").mockImplementationOnce(((filter: object) => ({
+        session: async (session: unknown) => {
+            await CampaignPlans.updateOne({ campaignId: world.id, "nodes.id": P("Mercado") }, { $set: { "nodes.$.sceneId": segredo.id }, $inc: { revision: 1 } })
+            return findOne(filter).session(session)
+        },
+    })) as never)
+    try {
+        expect((await onTable("Mercado", before, { status: 409 })).code).toBe("SCENE_LINK_CHANGED")
+        expect(spy.mock.calls.length).toBeGreaterThan(1)
+    } finally {
+        spy.mockRestore()
+    }
+    expect([(await load()).state.current.sceneId, await activeScene(), await version()]).toEqual([P("Torre"), escada.id, 1])
+    // A disputa não conta como edição do plano: quem o tem aberto continua podendo salvar.
+    const { revision } = (await CampaignPlans.findOne({ campaignId: world.id }).lean())!
+    await onTable("Torre")
+    expect((await CampaignPlans.findOne({ campaignId: world.id }).lean())!.revision).toBe(revision)
+})
+
 it("só o mestre ativa, com a partida e a campanha abertas", async () => {
     for (const as of [U.A, U.B]) expect((await api(`${play}/current`, "POST", { sceneId: P("Mercado"), sceneRevision: null, activate: await shown("Mercado") }, { rev: 0, as })).status).toBeGreaterThanOrEqual(403)
     await read(api(`${play}/end`, "POST", {}))

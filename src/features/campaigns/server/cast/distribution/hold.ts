@@ -3,7 +3,7 @@ import { CampaignPlans } from "../../../models/plan"
 import { sessionPreps } from "../../../models/session-prep"
 
 /**
- * Transações que mudam ou conferem em que mapa cada ficha é usada (DND-157) escrevem no plano da campanha: de duas ao mesmo tempo, uma recomeça e
+ * Transações que mudam ou conferem em que mapa cada ficha é usada (DND-157), ou que mapa está ligado a uma cena (DND-159), escrevem no plano da campanha: de duas ao mesmo tempo, uma recomeça e
  * relê o que a outra gravou. A edição do encontro precisa chamar isto porque o plano dele só nasce na primeira mudança, e o que não existe não disputa.
  */
 export const holdPlan = (campaignId: string, session: ClientSession) => CampaignPlans.updateOne({ campaignId }, { $set: { updatedAt: new Date() } }, { session, timestamps: false })

@@ -9,6 +9,7 @@ import { Skeleton } from "@/core/ui/skeleton"
 import { apiErrorMessage } from "@/lib/api"
 import { randomId } from "@/lib/random-id"
 import { useCampaignJournalSummary } from "../../hooks/useCampaignJournal"
+import { useActivationHeld } from "../../hooks/useActivateScene"
 import { usePlay, usePlayActions, usePlays, usePlayScript, type PlayQueueControl } from "../../hooks/useCampaignPlay"
 import type { SetShield, ShieldState } from "../../hooks/useShieldState"
 import type { PlayDto, PlayScriptDto } from "../../play/dto"
@@ -100,6 +101,7 @@ function ShieldBody({ campaign, paused, view, set, queue, openScript, openScenes
     const running = canEdit && dto?.play.status === "open"
     const shield: Shield = { campaign, script, play: dto, state, running, writable: canEdit && dto !== null, paused, unsent: own.pending.length > 0, view, set, send, openScript, openScenes }
 
+    const held = useActivationHeld(campaign)
     const refused = own.refused.map((item: Refused) => {
         const { command } = item
         // O registro que a edição mudava não existe mais: o texto volta como um novo.
@@ -109,7 +111,7 @@ function ShieldBody({ campaign, paused, view, set, queue, openScript, openScenes
             queue.discard(item.operation)
             if (next) send(next)
         }
-        return { operation: item.operation, text: commandText(command, script), reason: item.reason, again: next && (running || (shield.writable && "id" in next)) ? again : null, discard: () => queue.discard(item.operation) }
+        return { operation: item.operation, text: commandText(command, script), reason: item.reason, again: next && !(held && next.type === "current") && (running || (shield.writable && "id" in next)) ? again : null, discard: () => queue.discard(item.operation) }
     })
     const start = async () => {
         if (script.session.id === null) return

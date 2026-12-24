@@ -1,7 +1,7 @@
 "use client"
 
-import { useEffect, useRef, useState } from "react"
-import { useQueryClient } from "@tanstack/react-query"
+import { useEffect, useRef, useState, useSyncExternalStore } from "react"
+import { useQueryClient, type QueryClient } from "@tanstack/react-query"
 import { isAxiosError } from "axios"
 import { toast } from "sonner"
 import { api, apiErrorCode, apiErrorMessage, unwrapApi } from "@/lib/api"
@@ -31,6 +31,54 @@ export interface ActivationFailure {
     /** A resposta se perdeu e o desfecho ainda não é conhecido: nada mais vai para a mesa antes de `check`. */
     unknown?: boolean
 }
+/** O que foi mandado e ainda não tem desfecho conhecido. */
+interface Sent {
+    target: ActivationTarget
+    name: string
+    operation: string
+    wasActive: boolean
+}
+interface Pending {
+    /** Um pedido, ou a pergunta sobre ele, a caminho. */
+    sending?: ActivationTarget
+    /** O pedido que ficou sem resposta. */
+    lost?: Sent
+}
+const IDLE: Pending = {}
+/**
+ * O pedido pendente é da campanha, e não da tela que o mandou: voltar à lista do Escudo ou abrir Cenas cria outro gancho, que precisa
+ * continuar esperando por ele. Fica junto do cliente de consultas, como o resto do que a campanha sabe da mesa.
+ */
+class PendingActivation {
+    now = IDLE
+    private readonly listeners = new Set<() => void>()
+    readonly read = () => this.now
+    readonly subscribe = (listener: () => void) => {
+        this.listeners.add(listener)
+        return () => void this.listeners.delete(listener)
+    }
+    set(change: Pending) {
+        this.now = { ...this.now, ...change }
+        for (const listener of this.listeners) listener()
+    }
+}
+const pendings = new WeakMap<QueryClient, Map<string, PendingActivation>>()
+function pendingOf(client: QueryClient, key: string) {
+    const all = pendings.get(client) ?? new Map<string, PendingActivation>()
+    pendings.set(client, all)
+    const pending = all.get(key) ?? new PendingActivation()
+    all.set(key, pending)
+    return pending
+}
+function usePendingActivation({ id, me }: Campaign) {
+    const pending = pendingOf(useQueryClient(), `${me.userId}:${id}`)
+    return { pending, ...useSyncExternalStore(pending.subscribe, pending.read, () => IDLE) }
+}
+/** Uma ativação a caminho ou sem desfecho ainda pode trocar o mapa: pôr outra cena em jogo espera por ela. */
+export function useActivationHeld(campaign: Campaign) {
+    const { sending, lost } = usePendingActivation(campaign)
+    return !!sending || !!lost
+}
 interface Question {
     target: ActivationTarget
     name: string
@@ -45,24 +93,27 @@ const unanswered = (error: unknown) => {
     return status === 0 || status === 408 || status >= 500
 }
 
+const lostText = (name: string) => `A conexão caiu, e ainda não dá para saber se “${name}” foi para a mesa. Confira antes de continuar.`
+
 /**
  * Ativar uma cena num passo, em Cenas e no Escudo (DND-159). Só pergunta quando um mapa “Só mestre” iria para a mesa. O pedido vale na hora
  * ou não vale: nunca entra na fila que é reenviada depois. Fechar a janela não o cancela; o resultado chega por aviso. Sem resposta, o servidor
  * diz o desfecho pelo identificador do pedido, e só então a tela fala em erro ou deixa tentar de novo.
+ * `shows`: a tela mostra a recusa deste pedido? Se não, ela sai por aviso.
  */
 export function useActivateScene(
     campaign: Campaign,
-    { list, places, onDone }: { list: Pick<ReturnType<typeof useCampaignScenes>["list"], "data" | "refetch">; places: Pick<ReturnType<typeof useCampaignPlaces>, "items" | "refetch">; onDone?: () => void },
+    { list, places, onDone, shows = () => true }: { list: Pick<ReturnType<typeof useCampaignScenes>["list"], "data" | "refetch">; places: Pick<ReturnType<typeof useCampaignPlaces>, "items" | "refetch">; onDone?: () => void; shows?: (target: ActivationTarget) => boolean },
 ) {
     const client = useQueryClient()
-    const [sending, setSending] = useState<ActivationTarget>()
     const [question, ask] = useState<Question>()
     const [failure, fail] = useState<ActivationFailure>()
-    /** Um toque duplo chega antes de a tela redesenhar. */
-    const busy = useRef(false)
-    /** O pedido que ficou sem resposta. */
-    const lost = useRef<{ target: ActivationTarget; name: string; operation: string; done: () => void }>(undefined)
     const alive = useRef(true)
+    // O Escudo passa de uma cena a outra sem remontar: vale a que está na tela quando a resposta chega.
+    const showing = useRef(shows)
+    useEffect(() => {
+        showing.current = shows
+    })
     useEffect(() => {
         alive.current = true
         return () => void (alive.current = false)
@@ -70,6 +121,9 @@ export function useActivateScene(
 
     const { userId } = campaign.me
     const key = ["campaigns", userId, campaign.id]
+    // Lido direto, e não pela última tela desenhada: um toque duplo chega antes de ela redesenhar.
+    const { pending, sending, lost } = usePendingActivation(campaign)
+    const waiting = () => !!pending.now.sending || !!pending.now.lost
 
     function going(target: ActivationTarget, library: Library, rows: readonly Place[]) {
         const scene = library.items.find((item) => item.id === target.sceneId)
@@ -77,37 +131,46 @@ export function useActivateScene(
         const place = rows.find((row) => row.floors.some((floor) => floor.sceneId === scene.id))
         return { scene, ...publicationOf(scene, place, library) }
     }
-    function refused(target: ActivationTarget, message: string, { code, unknown }: Pick<ActivationFailure, "code" | "unknown"> = {}) {
-        if (alive.current) fail({ target, message, code, unknown })
-        // Com a janela fechada, só o aviso ainda pode conferir o pedido.
-        else if (unknown) toast.error(message, { duration: Infinity, action: { label: "Conferir a mesa", onClick: check } })
+    function refused(target: ActivationTarget, message: string, code?: string) {
+        if (alive.current && showing.current(target)) fail({ target, message, code })
         else toast.error(message)
     }
+    function landed({ name, wasActive }: Sent) {
+        ask(undefined)
+        fail(undefined)
+        if (!wasActive) trackCampaignAction("cena_publicada")
+        toast.success(`“${name}” está na mesa.`)
+        if (alive.current) onDone?.()
+    }
     /** O desfecho do pedido sem resposta. Se ele não valeu, o servidor o cancela: chegar depois já não troca a mesa. */
-    async function resolve() {
-        const { target, name, operation, done } = lost.current!
+    async function resolve(sent: Sent) {
+        const { target, name, operation } = sent
         const applied = await api.post<ApiResponse<{ applied: boolean }>>(`/campaigns/${campaign.id}/scenes/settle`, undefined, { headers: { "X-Operation": operation } }).then(
             ({ data }) => unwrapApi(data).applied,
             () => null,
         )
-        if (applied === null) return refused(target, `A conexão caiu, e ainda não dá para saber se “${name}” foi para a mesa. Confira antes de continuar.`, { unknown: true })
-        lost.current = undefined
-        if (applied) done()
-        else refused(target, "A mesa não respondeu, e nada mudou. Tente de novo.")
+        if (applied === null) {
+            // Com a tela fechada, só o aviso ainda pode conferir o pedido.
+            if (!alive.current) toast.error(lostText(name), { id: operation, duration: Infinity, action: { label: "Conferir a mesa", onClick: check } })
+            return
+        }
+        pending.set({ lost: undefined })
+        toast.dismiss(operation)
+        if (applied) landed(sent)
+        else refused(target, `A mesa não respondeu: “${name}” não foi para lá, e nada mudou. Tente de novo.`)
     }
     /** Pergunta de novo pelo pedido que ficou sem resposta. */
     function check() {
-        if (lost.current && !busy.current) void run(lost.current.target, resolve)
+        const { sending, lost } = pending.now
+        if (lost && !sending) void run(lost.target, () => resolve(lost))
     }
     /** Um pedido por vez. Dê no que der, a tela relê o estado oficial. */
     async function run(target: ActivationTarget, work: () => Promise<unknown>) {
-        busy.current = true
-        setSending(target)
+        pending.set({ sending: target })
         try {
             await work()
         } finally {
-            busy.current = false
-            if (alive.current) setSending(undefined)
+            pending.set({ sending: undefined })
             for (const part of ["scenes", "table", ...(target.play ? ["plays"] : [])]) void client.invalidateQueries({ queryKey: [...key, part] })
             void client.invalidateQueries({ queryKey: preparationOverviewKey(userId, campaign.id) })
         }
@@ -131,27 +194,19 @@ export function useActivateScene(
     function send(target: ActivationTarget, seen?: { publication: string }) {
         const library = list.data
         const now = library && going(target, library, places.items)
-        if (!library || !now || busy.current || lost.current) return
+        if (!library || !now || waiting()) return
         fail(undefined)
         const { name, revision } = now.scene
-        const operation = randomId()
-        const wasActive = library.active?.id === target.sceneId
-        const done = () => {
-            ask(undefined)
-            fail(undefined)
-            if (!wasActive) trackCampaignAction("cena_publicada")
-            toast.success(`“${name}” está na mesa.`)
-            if (alive.current) onDone?.()
-        }
+        const sent: Sent = { target, name, operation: randomId(), wasActive: library.active?.id === target.sceneId }
         void run(target, async () => {
             try {
-                await request(target, library, revision, operation, seen)
-                done()
+                await request(target, library, revision, sent.operation, seen)
+                landed(sent)
             } catch (error) {
                 if (unanswered(error)) {
                     ask(undefined)
-                    lost.current = { target, name, operation, done }
-                    return resolve()
+                    pending.set({ lost: sent })
+                    return resolve(sent)
                 }
                 const code = apiErrorCode(error) ?? undefined,
                     message = apiErrorMessage(error, "Não foi possível ativar a cena. Confira a mesa e tente de novo.")
@@ -162,17 +217,19 @@ export function useActivateScene(
                     if (next && next.secret.length && alive.current) return ask({ target, name: next.scene.name, secret: next.secret, publication: next.stamp, error: seen && message })
                 }
                 ask(undefined)
-                refused(target, message, { code })
+                refused(target, message, code)
             }
         })
     }
+    /** Um pedido sem desfecho vem antes de qualquer recusa. */
+    const unsettled: ActivationFailure | undefined = lost && { target: lost.target, message: lostText(lost.name), unknown: true }
     return {
         sending,
         question,
-        failure,
+        failure: unsettled ?? failure,
         activate(target: ActivationTarget) {
             const now = list.data && going(target, list.data, places.items)
-            if (!now || busy.current || lost.current) return
+            if (!now || waiting()) return
             fail(undefined)
             if (now.secret.length) ask({ target, name: now.scene.name, secret: now.secret, publication: now.stamp })
             else send(target)

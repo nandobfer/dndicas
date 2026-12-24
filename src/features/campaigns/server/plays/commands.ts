@@ -30,6 +30,7 @@ import { requirePlayable } from "../adventures/playable"
 import { Scenes } from "../../models/scenes"
 import { objectId } from "../../scenes/schema"
 import { activationMeter } from "../attempt-meter"
+import { holdPlan } from "../cast/distribution/hold"
 import { runSceneCommand } from "../scenes"
 
 /**
@@ -222,7 +223,8 @@ async function activateLinked(master: Master, id: string, operation: string, com
         measured: true,
         within: async (_, session) => {
             const viewer = await loadViewer(campaignId, master.userId, session)
-            // O vínculo pode ter mudado entre a leitura e a transação.
+            // O vínculo pode ter mudado entre a leitura e a transação, ou enquanto ela corre: a escrita no plano faz uma das duas recomeçar.
+            await holdPlan(campaignId, session)
             if ((await linkedScene(await loadPlay(campaignId, id, session), command.sceneId!, session)) !== scene.id) throw linkChanged()
             done = await changeIn(viewer, id, operation, editOf(id, command), session)
         },

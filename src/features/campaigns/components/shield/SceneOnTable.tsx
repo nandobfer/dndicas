@@ -4,7 +4,7 @@ import { useRef } from "react"
 import { Loader2, MonitorUp } from "lucide-react"
 import { Button } from "@/components/ui/opex/button"
 import { cn } from "@/lib/utils"
-import { useActivateScene } from "../../hooks/useActivateScene"
+import { useActivateScene, useActivationHeld, type ActivationTarget } from "../../hooks/useActivateScene"
 import { useCampaignPlaces } from "../../hooks/useCampaignPlaces"
 import { useCampaignScenes } from "../../hooks/useCampaignScenes"
 import type { PlayScriptDto } from "../../play/dto"
@@ -37,9 +37,11 @@ export function useSceneOnTable(scene: ScriptScene) {
     const { list, locked } = useCampaignScenes(campaign, paused, { active: linked })
     const places = useCampaignPlaces(campaign, linked)
     const status = useRef<HTMLParagraphElement>(null)
+    const isMine = (target: ActivationTarget) => (target.play ? target.play.command.sceneId === scene.id : target.sceneId === scene.sceneId)
     const activation = useActivateScene(campaign, {
         list,
         places,
+        shows: isMine,
         onDone: () => {
             const at = document.activeElement
             // Quem já foi escrever uma anotação não perde o foco.
@@ -50,26 +52,28 @@ export function useSceneOnTable(scene: ScriptScene) {
     const command = goTo(state, scene.id)
     const { failure } = activation
     const unknown = !!failure?.unknown
+    const held = useActivationHeld(campaign)
     return {
         scene,
         situation,
         activation,
         status,
         playing: state.current.sceneId === scene.id,
-        sending: !!activation.sending,
+        sending: !!activation.sending && isMine(activation.sending),
+        held,
         /** O pedido de agora parte do que está salvo: espera o que ainda está sendo enviado. */
-        blocked: locked || !places.ready || !!activation.sending || unsent || unknown,
+        blocked: locked || !places.ready || unsent || held,
         /** Um pedido sem desfecho conhecido, desta cena ou de outra: antes de qualquer nova ação, o mestre confere. */
         unknown,
-        failure: failure && (unknown || (failure.target.play ? failure.target.play.command.sceneId === scene.id : failure.target.sceneId === scene.sceneId)) ? failure : undefined,
+        failure: failure && (unknown || isMine(failure.target)) ? failure : undefined,
         start: () => {
-            if (unknown) return
+            if (held) return
             if (situation.at === "none") send(command)
             else if (situation.at === "ready" && running && play) activation.activate({ sceneId: situation.scene.id, play: { id: play.play.id, command } })
         },
         show: () => scene.sceneId && activation.activate({ sceneId: scene.sceneId }),
         conduct: () => {
-            if (unknown) return
+            if (held) return
             activation.dismiss()
             send(command)
         },
@@ -77,7 +81,8 @@ export function useSceneOnTable(scene: ScriptScene) {
 }
 export type SceneOnTableState = ReturnType<typeof useSceneOnTable>
 
-function textOf({ situation, activation }: SceneOnTableState): string {
+function textOf({ situation, activation, sending }: SceneOnTableState): string {
+    if (activation.sending && !sending) return "Outro mapa está indo para a mesa. Espere terminar."
     switch (situation.at) {
         case "none":
             return "Esta cena não tem mapa ligado. A mesa continua como está."
@@ -91,7 +96,7 @@ function textOf({ situation, activation }: SceneOnTableState): string {
             return `O mapa desta cena ainda não pode ir para a mesa. ${situation.reason}`
     }
     const { scene, library } = situation
-    if (activation.sending) return `Levando “${scene.name}” para a mesa…`
+    if (sending) return `Levando “${scene.name}” para a mesa…`
     if (scene.state === "active") return `Os jogadores estão vendo “${shownAs(scene).name}”.`
     if (scene.state === "floor") return `“${shownAs(scene).name}” está na mesa${scene.floor ? `, no andar ${scene.floor}` : ""}.`
     return library.active ? `A mesa mostra “${library.active.name}”.` : "A mesa está sem mapa."
@@ -100,7 +105,7 @@ function textOf({ situation, activation }: SceneOnTableState): string {
 /** O que os jogadores veem agora em relação a esta cena, e o que fazer quando não é o mapa dela. */
 export function SceneOnTable({ table }: { table: SceneOnTableState }) {
     const { running, paused, script, openScript, openScenes } = useShield()
-    const { situation, activation, playing, sending, blocked, failure, unknown, status } = table
+    const { situation, activation, playing, sending, held, blocked, failure, unknown, status } = table
     const shown = situation.at === "ready" && isOnTable(situation.scene)
     const warning = ["lost", "blocked", "unavailable"].includes(situation.at) || (situation.at === "ready" && playing && !shown)
     const relink = failure?.code === "SCENE_LINK_LOST" || failure?.code === "SCENE_UNLINKED"
@@ -133,7 +138,7 @@ export function SceneOnTable({ table }: { table: SceneOnTableState }) {
                     <p className="break-words">{failure.message}</p>
                     <div className="flex flex-wrap gap-1.5">
                         {unknown && (
-                            <Button size="sm" variant="outline" disabled={sending || paused} onClick={activation.check}>
+                            <Button size="sm" variant="outline" disabled={!!activation.sending || paused} onClick={activation.check}>
                                 Conferir a mesa
                             </Button>
                         )}
@@ -142,7 +147,7 @@ export function SceneOnTable({ table }: { table: SceneOnTableState }) {
                                 Tentar de novo
                             </Button>
                         )}
-                        {failure.target.play && running && !playing && !unknown && (
+                        {failure.target.play && running && !playing && !held && (
                             <Button size="sm" variant="ghost" onClick={table.conduct}>
                                 Conduzir sem trocar o mapa
                             </Button>
@@ -164,13 +169,13 @@ export function SceneOnTable({ table }: { table: SceneOnTableState }) {
 /** Pôr em jogo ou retomar. Um toque troca partida e mapa; sem mapa pronto, conduz só a partida, e o botão diz isso. */
 export function PlayScene({ table, label }: { table: SceneOnTableState; label: string }) {
     const { paused } = useShield()
-    const { situation, sending, blocked, failure, unknown } = table
+    const { situation, sending, held, blocked, failure } = table
     const main = situation.at === "none" || situation.at === "checking" || situation.at === "ready"
-    const alone = !unknown && (!main || (situation.at === "ready" && paused && !failure))
+    const alone = !held && (!main || (situation.at === "ready" && paused && !failure))
     return (
         <>
             {main && (
-                <Button size="sm" disabled={unknown || situation.at === "checking" || (situation.at === "ready" && blocked)} aria-busy={sending} onClick={table.start}>
+                <Button size="sm" disabled={held || situation.at === "checking" || (situation.at === "ready" && blocked)} aria-busy={sending} onClick={table.start}>
                     {sending ? <Loader2 className="animate-spin motion-reduce:animate-none" aria-hidden /> : <MonitorUp aria-hidden />} {label}
                 </Button>
             )}

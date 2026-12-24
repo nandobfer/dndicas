@@ -38,13 +38,16 @@ só prepara. "Publicar" continua valendo para o diário.
 é cancelado na mesma escrita, e o pedido que chegar depois é recusado. Tentar de novo usa um identificador novo. **Comparar a cena atual da mesa
 não serve**: o pedido pode terminar logo depois da leitura.
 
-Sem conseguir perguntar, a tela diz que não sabe, oferece **Conferir a mesa** e não deixa ativar nem conduzir até ter o desfecho.
+Sem conseguir perguntar, a tela diz que não sabe, oferece **Conferir a mesa** e não deixa ativar nem conduzir até ter o desfecho. O pedido
+pendente, a caminho ou sem desfecho, é da campanha na aba, e não da tela que o mandou (`useActivationHeld`): voltar à lista do Escudo, abrir
+outra cena ou abrir Cenas não o esquece. Recarregar a página esquece.
 
 ### Pelo Escudo
 
 `POST plays/:id/current` aceita `activate: { scene: { id, revision }, tableVersion, tableSelection, confirmed?, publication? }`. `playOnTable` roda a partida dentro da transação da
 mesa (`within`): mudam as duas ou nenhuma. `scene` é a cena da mesa que a tela mostrava, conferida com o
-vínculo de agora, antes e dentro da transação.
+vínculo de agora, antes e dentro da transação. Dentro, ela escreve no plano (`holdPlan`) antes de reler: sem disputar essa escrita, a releitura
+veria a foto do início da transação, e uma troca de vínculo confirmada no meio passaria despercebida.
 
 - Códigos: `SCENE_UNLINKED` (sem mapa ligado), `SCENE_LINK_LOST` (o mapa foi excluído), `SCENE_LINK_CHANGED` (o
   vínculo passou a ser outro) e `SCENE_CONFLICT` (a cena ou a mesa mudou).
