@@ -27,6 +27,7 @@ const scene: OpexFocusItem = { kind: "scene", id: "00000000-0000-4000-8000-00000
 const open: OpexFocusItem = { kind: "session", id: "00000000-0000-4000-8000-000000000002", label: "Chegada" }
 const OTHER = "00000000000000000000000b"
 const request: OpexComposeRequest = { text: "Improvise um rumor.", campaignId: C, focus: [scene] }
+const stored = { kind: "message", job: null, files: [], parts: [], error: null, usage: null, durationMs: null, model: null, campaignId: C, createdAt: "2026-01-01T00:00:00.000Z" }
 const ok = (data: unknown) => ({ data: { success: true, data } })
 const field = () => screen.getByRole("textbox") as HTMLTextAreaElement
 const type = (value: string) => fireEvent.change(field(), { target: { value } })
@@ -43,7 +44,10 @@ beforeEach(() => {
     m.live = null
     m.loading = false
     m.http.get.mockReset().mockResolvedValue(ok({ session, messages: [] }))
-    m.http.post.mockReset().mockResolvedValue(ok({ session, message: null }))
+    let sent = 0
+    m.http.post.mockReset().mockImplementation(async (path: string, body: { text: string; campaignId: string | null }) =>
+        ok(path.endsWith("/messages") ? { ...stored, id: `m${++sent}`, role: "user", text: body.text, status: "complete", campaignId: body.campaignId } : { session, message: null }),
+    )
 })
 
 describe("pedido vindo da tela numa conversa nova", () => {
@@ -97,13 +101,14 @@ describe("pedido vindo da tela numa conversa aberta", () => {
             m.loading = false
             m.campaignId = elsewhere
             rerender(<OpexChat sessionId="s1" request={request} />)
-            await waitFor(() => expect(field().value).toBe(request.text))
-            expect(screen.getByText(/Este texto é de outra campanha/)).toBeTruthy()
+            expect(await screen.findByText(/texto esperando em outra campanha/)).toBeTruthy()
+            expect(field().value).toBe("")
             fireEvent.keyDown(field(), { key: "Enter" })
             expect(m.http.post).not.toHaveBeenCalled()
         }
         m.campaignId = C
         rerender(<OpexChat sessionId="s1" request={request} />)
+        expect(field().value).toBe(request.text)
         fireEvent.click(screen.getByRole("button", { name: "Enviar mensagem" }))
         await waitFor(() => expect(m.http.post).toHaveBeenCalledTimes(1))
         const body = m.http.post.mock.calls[0]![1]
@@ -111,7 +116,7 @@ describe("pedido vindo da tela numa conversa aberta", () => {
         expect(ids(body.focus)).toEqual([{ kind: "scene", id: scene.id }])
     })
 
-    it("envio recusado e troca de campanha: o texto volta ao campo, mas só sai na campanha dele", async () => {
+    it("envio recusado e troca de campanha: o texto espera na campanha dele, e o campo segue livre na outra", async () => {
         m.http.post.mockRejectedValueOnce(new Error("ocupado"))
         const { rerender } = renderWithQueryClient(<OpexChat sessionId="s1" request={request} />)
         await waitFor(() => expect(field().value).toBe(request.text))
@@ -119,12 +124,45 @@ describe("pedido vindo da tela numa conversa aberta", () => {
         rerender(<OpexChat sessionId="s1" request={request} />)
         fireEvent.keyDown(field(), { key: "Enter" })
         expect(m.http.post).toHaveBeenCalledTimes(1)
-        // Apagar o texto solta o campo.
-        type("")
         type("Olá")
         fireEvent.keyDown(field(), { key: "Enter" })
         await waitFor(() => expect(m.http.post).toHaveBeenCalledTimes(2))
         expect(m.http.post.mock.calls[1]![1]).toMatchObject({ text: "Olá", campaignId: OTHER, focus: [] })
+        m.campaignId = C
+        rerender(<OpexChat sessionId="s1" request={request} />)
+        expect(field().value).toBe(request.text)
+        // Apagar o texto solta o campo.
+        type("")
+        expect(screen.queryByText(/texto esperando/)).toBeNull()
+    })
+
+    it("dois pedidos feitos em campanhas diferentes durante uma resposta esperam separados, e cada um sai na sua", async () => {
+        const store: OpexFocusItem = { kind: "scene", id: "00000000-0000-4000-8000-000000000003", label: "Mercado" }
+        const second: OpexComposeRequest = { text: "Improvise uma loja.", campaignId: OTHER, focus: [store] }
+        m.live = { id: "a", parts: [], status: "running" }
+        const { rerender } = renderWithQueryClient(<OpexChat sessionId="s1" request={request} />)
+        await waitFor(() => expect(field().value).toBe(request.text))
+        m.campaignId = OTHER
+        rerender(<OpexChat sessionId="s1" request={second} />)
+        await waitFor(() => expect(field().value).toBe(second.text))
+        expect(screen.getByText(/texto esperando em outra campanha/)).toBeTruthy()
+
+        m.live = null
+        rerender(<OpexChat sessionId="s1" request={null} />)
+        fireEvent.click(await screen.findByRole("button", { name: "Enviar mensagem" }))
+        await waitFor(() => expect(m.http.post).toHaveBeenCalledTimes(1))
+        expect(m.http.post.mock.calls[0]![1]).toMatchObject({ text: second.text, campaignId: OTHER })
+        expect(ids(m.http.post.mock.calls[0]![1].focus)).toEqual([{ kind: "scene", id: store.id }])
+        await waitFor(() => expect(field().value).toBe(""))
+
+        m.campaignId = C
+        rerender(<OpexChat sessionId="s1" request={null} />)
+        expect(field().value).toBe(request.text)
+        await waitFor(() => expect((screen.getByRole("button", { name: "Enviar mensagem" }) as HTMLButtonElement).disabled).toBe(false))
+        fireEvent.click(screen.getByRole("button", { name: "Enviar mensagem" }))
+        await waitFor(() => expect(m.http.post).toHaveBeenCalledTimes(2))
+        expect(m.http.post.mock.calls[1]![1]).toMatchObject({ text: request.text, campaignId: C })
+        expect(ids(m.http.post.mock.calls[1]![1].focus)).toEqual([{ kind: "scene", id: scene.id }])
     })
 
     it("a origem do texto vai junto quando a conversa nova vira uma aba", async () => {
@@ -138,13 +176,12 @@ describe("pedido vindo da tela numa conversa aberta", () => {
         view.unmount()
         m.campaignId = OTHER
         renderWithQueryClient(<OpexChat sessionId="s1" initialDraft={draft} />)
-        expect(await screen.findByText(/Este texto é de outra campanha/)).toBeTruthy()
-        expect(field().value).toBe(request.text)
+        expect(await screen.findByText(/texto esperando em outra campanha/)).toBeTruthy()
+        expect(field().value).toBe("")
     })
 
     it("“Tentar de novo” não reenvia em outra campanha a pergunta feita nesta", async () => {
-        const base = { kind: "message", job: null, files: [], parts: [], error: null, usage: null, durationMs: null, model: null, campaignId: C, createdAt: "2026-01-01T00:00:00.000Z" }
-        const messages = [{ ...base, id: "q", role: "user", text: "Quem é a bruxa?", status: "complete" }, { ...base, id: "a", role: "assistant", text: "", status: "error", error: "caiu" }]
+        const messages = [{ ...stored, id: "q", role: "user", text: "Quem é a bruxa?", status: "complete" }, { ...stored, id: "a", role: "assistant", text: "", status: "error", error: "caiu" }]
         m.http.get.mockResolvedValue(ok({ session, messages }))
         const { rerender } = renderWithQueryClient(<OpexChat sessionId="s1" />)
         expect(await screen.findByRole("button", { name: /Tentar/ })).toBeTruthy()

@@ -242,7 +242,7 @@ interface TurnArgs {
     focus: OpexFocusInput
 }
 
-async function loadHistory(sessionId: string, session: Pick<IOpexSession, "summary" | "summaryCampaigns" | "journalRefs">, provider: OpexProviderId, scope: OpexServerScope, journalRefs: OpexJournalRefs, focus: OpexFocusInput): Promise<ModelMessage[]> {
+async function loadHistory(sessionId: string, session: Pick<IOpexSession, "summary" | "summaryCampaigns" | "journalRefs" | "anonymousId">, provider: OpexProviderId, scope: OpexServerScope, journalRefs: OpexJournalRefs, focus: OpexFocusInput): Promise<ModelMessage[]> {
     const campaignId = campaignOf(scope)?.id ?? null
     const rows = await OpexMessage.find({ sessionId: new Types.ObjectId(sessionId) }).sort({ seq: 1 }).select({ role: 1, modelMessages: 1, journalRefs: 1, campaignId: 1 }).lean<Pick<IOpexMessage, "role" | "modelMessages" | "journalRefs" | "campaignId">[]>()
     // Campanhas não se misturam no que o modelo recebe (DND-144): o que nasceu em outra vira só um aviso.

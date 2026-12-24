@@ -43,3 +43,41 @@ describe("título de reserva entre campanhas", () => {
         expect(prompt()).toContain("Strahd é o pai de Ireena")
     })
 })
+
+describe("título e resumo sem origem registrada (gravados antes de a sessão guardar as campanhas)", () => {
+    const old = { title: "Strahd é o pai de Ireena", summary: "Ireena se esconde na cripta." }
+    it.each([["numa campanha", B], ["fora de campanha", null]])("%s, não vão ao modelo; refeitos, voltam a valer", async (_where, campaignId) => {
+        Object.assign(m.session, old)
+        answer({ type: "error", message: "fora do ar" })
+        await turn("Como funciona descanso?", campaignId)
+        expect(prompt()).not.toMatch(/Strahd|Ireena|cripta/)
+        // A geração falhou: a origem continua desconhecida.
+        answer({ type: "delta", text: JSON.stringify({ title: "Descanso", summary: "Dúvida de regra." }) })
+        await turn("E o longo?", campaignId)
+        expect(prompt()).not.toMatch(/Strahd|Ireena|cripta/)
+        answer({ type: "delta", text: "" })
+        await turn("E depois?", campaignId)
+        expect(prompt()).toContain("Título atual: Descanso")
+    })
+    it("fontes conhecidas de uma campanha não provam que o título veio só dela", async () => {
+        Object.assign(m.session, old, { journalRefs: { campaigns: [B] } })
+        answer({ type: "delta", text: "" })
+        await turn("Quem mora aqui?", B)
+        expect(prompt()).not.toMatch(/Strahd|Ireena|cripta/)
+    })
+    it("na conversa de visitante, que nunca esteve em campanha, continuam valendo", async () => {
+        Object.assign(m.session, { title: "Magias de fogo", anonymousId: "v" })
+        answer({ type: "delta", text: "" })
+        await turn("E de gelo?", null)
+        expect(prompt()).toContain("Magias de fogo")
+    })
+    it("o título escrito pela pessoa numa campanha não vai ao modelo em outra nem muda", async () => {
+        Object.assign(m.session, { title: "Strahd é o pai de Ireena", titleSource: "manual", summaryCampaigns: [A] })
+        for (const text of ["Como funciona descanso?", "E o longo?"]) {
+            answer({ type: "delta", text: JSON.stringify({ title: "Descanso", summary: "Regra." }) })
+            await turn(text, B)
+            expect(prompt()).not.toMatch(/Strahd|Ireena/)
+        }
+        expect(m.session).toMatchObject({ title: "Strahd é o pai de Ireena", summary: "Regra." })
+    })
+})

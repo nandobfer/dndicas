@@ -25,8 +25,12 @@ export function fromOtherCampaign(origin: CampaignOrigin, campaignId: string | n
     return [origin.campaignId, ...(origin.journalRefs?.campaigns ?? [])].some((id) => Boolean(id) && id !== campaignId)
 }
 
-/** O mesmo para o título automático e o resumo da sessão. */
-export function summaryFromOtherCampaign(session: { summaryCampaigns?: string[]; journalRefs?: { campaigns?: string[] } | null }, campaignId: string | null): boolean {
+/**
+ * O mesmo para o título automático e o resumo da sessão. Os gravados antes de `summaryCampaigns` não dizem de onde saíram, e as
+ * mensagens antigas também não: contam como de outra campanha até serem refeitos. Visitante nunca esteve numa campanha.
+ */
+export function summaryFromOtherCampaign(session: { summaryCampaigns?: string[]; journalRefs?: { campaigns?: string[] } | null; anonymousId?: string | null }, campaignId: string | null): boolean {
+    if (!session.summaryCampaigns && !session.anonymousId) return true
     return [...(session.summaryCampaigns ?? []), ...(session.journalRefs?.campaigns ?? [])].some((id) => id !== campaignId)
 }
 

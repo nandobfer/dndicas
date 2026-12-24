@@ -55,6 +55,17 @@ describe("anexos do chat entre campanhas", () => {
         expect(await claimOpexFiles(session, new Types.ObjectId(), [here, free], limits, world.id)).toHaveLength(2)
     })
 
+    it("sem poder conferir a campanha informada, a reserva é recusada em vez de virar anexo de fora dela", async () => {
+        const reserve = (who: OpexServerScope, campaignId: string | null) => reserveOpexFile(session, { name: "mapa.txt", size: 3, mediaType: "text/plain", campaignId }, limits, who)
+        // A permissão caiu com a tela da campanha ainda aberta.
+        const revoked: OpexServerScope = { kind: "user", actor: { id: U.gm, name: "gm", role: "user", permissions: ["campaigns.play"] } }
+        await expect(reserve(revoked, world.id)).rejects.toMatchObject({ status: 403, code: "OPEX_FILE_CAMPAIGN_DENIED" })
+        await expect(reserve(scope, String(new Types.ObjectId()))).rejects.toMatchObject({ status: 403, code: "OPEX_FILE_CAMPAIGN_DENIED" })
+        expect(await OpexFile.countDocuments({})).toBe(0)
+        await reserve(revoked, null)
+        expect(await OpexFile.countDocuments({ campaignId: null })).toBe(1)
+    })
+
     it("anexo antigo segue a origem da pergunta, inferida pela resposta", async () => {
         const file = await legacyFile(await message("user"))
         await message("assistant", { campaignId: world.id })

@@ -85,12 +85,16 @@ function tooLarge(size: number, limits: OpexFilesSettings): DomainError {
 export async function reserveOpexFile(sessionId: string, input: ReserveOpexFileInput, limits: OpexFilesSettings, scope: OpexServerScope): Promise<OpexFileReservationDto> {
     await loadSession(sessionId, scope)
     if (input.size > opexMaxBytes(limits.maxSizeMb)) throw tooLarge(input.size, limits)
+    // Sem poder conferir a campanha informada, o arquivo não é guardado como se fosse de fora dela: valeria em qualquer outra.
+    const campaignId = campaignIdOf(await withCampaignContext(scope, input.campaignId))
+    if (input.campaignId && !campaignId) {
+        throw new DomainError(403, "Não foi possível confirmar seu acesso ao diário desta campanha. Recarregue a página e anexe o arquivo de novo.", "OPEX_FILE_CAMPAIGN_DENIED")
+    }
     const mediaType = normalizeOpexMediaType(input.mediaType)
     const name = safeAttachmentName(input.name.trim() || fallbackAttachmentName(mediaType))
     const _id = new Types.ObjectId()
     const id = _id.toString()
     const uploadKey = `opex/tmp/${id}/${name}`
-    const campaignId = campaignIdOf(await withCampaignContext(scope, input.campaignId))
     await OpexFile.create({ _id, sessionId: new Types.ObjectId(sessionId), messageId: null, campaignId, pending: true, ready: false, name, mediaType, size: input.size, key: `opex/${sessionId}/${id}/${name}`, uploadKey })
     const url = await getUploadUrl(uploadKey, mediaType, OPEX_FILE_UPLOAD_URL_TTL_SECONDS, "browser")
     return { id, method: "PUT", url, headers: { "Content-Type": mediaType }, expiresIn: OPEX_FILE_UPLOAD_URL_TTL_SECONDS }

@@ -20,10 +20,11 @@ export interface TitleTurn {
 }
 
 function buildPrompt(current: { title: string; summary: string; titleSource: string }, turn: TitleTurn): string {
+    // O título manual não muda nem tem origem conhecida: o texto dele não vai ao modelo (DND-144).
+    const title = current.titleSource === "manual" ? "(definido pelo usuário; não será alterado)" : current.title === OPEX_DEFAULT_TITLE ? "(nenhum)" : current.title
     return [
-        `Título atual: ${current.title === OPEX_DEFAULT_TITLE ? "(nenhum)" : current.title}`,
+        `Título atual: ${title}`,
         `Resumo atual: ${current.summary || "(nenhum)"}`,
-        current.titleSource === "manual" ? "O usuário definiu o título manualmente: repita o título atual sem mudar." : "",
         "",
         "Último turno:",
         `Usuário: ${turn.userText.slice(0, 4000)}`,
@@ -43,7 +44,7 @@ function buildPrompt(current: { title: string; summary: string; titleSource: str
 export async function refreshSessionTitle(sessionId: string, settings: OpexAgentSettings, turn: TitleTurn, endUser: string | null): Promise<void> {
     const session = await OpexSession.findById(sessionId).lean()
     if (!session) return
-    // Título e resumo formados em outra campanha não entram no prompt (DND-144): os novos partem deste turno.
+    // Título e resumo formados em outra campanha (ou sem origem conhecida) não entram no prompt (DND-144): os novos partem deste turno.
     const campaignId = turn.campaignId ?? null
     const foreign = summaryFromOtherCampaign(session, campaignId)
     const model = settings.title.provider && settings.title.model ? settings.title : settings.main
