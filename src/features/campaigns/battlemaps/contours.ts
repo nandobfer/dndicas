@@ -134,7 +134,7 @@ export function regions(plan: FreePlan, columns: number, rows: number) {
     const hit = (list: Area[], p: Point) => list.some((area) => covers(area, p))
     // A porta entre dois ambientes que quase se encostam leva um piso curto junto, atrás dos declarados.
     const declared = floors.length,
-        sills = open ? [] : plan.accesses.flatMap((access) => sill(access, floors))
+        sills = open ? [] : plan.accesses.flatMap((access) => sill(access, floors, columns, rows))
     floors.push(...sills)
     /** Pilar e rocha tiram piso; uma construção fechada não apaga o ambiente em que se entra. Um caminho sempre abre passagem. */
     const zone = (p: Point) => {
@@ -149,7 +149,8 @@ export function regions(plan: FreePlan, columns: number, rows: number) {
         walkable: (value: number) => value >= 0 || (open && value === GROUND),
         /** Primeiro piso declarado que cobre o ponto, ou −1. */
         floorAt: (p: Point) => floors.find((row) => covers(row.area, p))?.index ?? -1,
-        chasm: (p: Point) => hit(chasms, p),
+        /** Vazio onde não se anda. Um caminho por cima é ponte. */
+        chasm: (p: Point) => hit(chasms, p) && !hit(paths, p),
         rings: [...floors.map((row) => row.area), ...solids.map((row) => row.area), ...(solids.length ? paths : [])].flatMap((area) => area.rings),
         floors: floors.slice(0, declared),
         sills: sills.flatMap((row) => row.area.rings),
@@ -157,10 +158,40 @@ export function regions(plan: FreePlan, columns: number, rows: number) {
     }
 }
 type Floor = { area: Area; group: number; index: number }
+/** Distância máxima entre um acesso e o contorno em que ele se abre. */
+const REACH = 1
 /** Fresta máxima, de cada lado do acesso, entre dois ambientes que a porta liga. */
 const GAP = 0.5
-function sill({ kind, x, y, width }: Access, floors: Floor[]): Floor[] {
-    if (kind === "mouth" || INNER.includes(kind)) return []
+function sill(access: Access, floors: Floor[], columns: number, rows: number): Floor[] {
+    if (INNER.includes(access.kind)) return []
+    const joined = access.kind === "mouth" ? [] : between(access, floors)
+    return joined.length ? joined : threshold(access, floors, columns, rows)
+}
+/** Uma saída que para rente à borda do mapa, por uma curva ou um túnel enviesado, chega até ela em toda a largura do vão. */
+function threshold({ x, y, width }: Access, floors: Floor[], columns: number, rows: number): Floor[] {
+    const half = Math.max(1, width) / 2
+    const [side] = [
+        { distance: x, size: rows, along: y, at: (t: number, d: number) => ({ x: d, y: t }) },
+        { distance: columns - x, size: rows, along: y, at: (t: number, d: number) => ({ x: columns - d, y: t }) },
+        { distance: y, size: columns, along: x, at: (t: number, d: number) => ({ x: t, y: d }) },
+        { distance: rows - y, size: columns, along: x, at: (t: number, d: number) => ({ x: t, y: rows - d }) },
+    ].sort((a, b) => a.distance - b.distance)
+    if (!side || side.distance > REACH || side.size < 2 * half) return []
+    const middle = Math.min(side.size - half, Math.max(half, side.along))
+    for (const floor of floors) {
+        const reach = [0, -1, -0.5, 0.5, 1].map((t) => {
+            for (let d = 0.01; d <= REACH + 0.01; d += 0.02) if (covers(floor.area, side.at(middle + t * half * 0.98, d))) return d
+            return Infinity
+        })
+        if (reach[0] === Infinity) continue
+        const depth = Math.max(...reach.filter(Number.isFinite))
+        if (depth < 0.05 && !reach.includes(Infinity)) return []
+        const [from, to, end] = [middle - half, middle + half, depth + 0.05]
+        return [{ ...floor, area: areaOf([[side.at(from, 0), side.at(to, 0), side.at(to, end), side.at(from, end)]]) }]
+    }
+    return []
+}
+function between({ kind, x, y, width }: Access, floors: Floor[]): Floor[] {
     const near = floors
         .flatMap((floor) => {
             let best = { distance: Infinity, point: { x, y }, along: { x: 1, y: 0 } }
@@ -274,7 +305,6 @@ function arrange(area: Regions, lines: (Segment & { barrier?: number })[], colum
         }
     }
     const edges = new Map<string, Edge>()
-    const outside = (value: number) => (value === EDGE && !area.open ? GROUND : value)
     for (const row of rows_) {
         const v = diff(row.b, row.a),
             order = [...new Set(row.cuts)].sort((i, j) => (points[i]!.x - points[j]!.x) * v.x + (points[i]!.y - points[j]!.y) * v.y)
@@ -290,9 +320,9 @@ function arrange(area: Regions, lines: (Segment & { barrier?: number })[], colum
                 n = { x: (-(s.b.y - s.a.y) / size) * SIDE, y: ((s.b.x - s.a.x) / size) * SIDE }
             // O que passa da borda do mapa não existe na mesa; a própria borda fecha o contorno.
             if (mid.x < -1e-9 || mid.y < -1e-9 || mid.x > columns + 1e-9 || mid.y > rows + 1e-9) continue
-            const sides = [area.zone({ x: mid.x + n.x, y: mid.y + n.y }), area.zone({ x: mid.x - n.x, y: mid.y - n.y })].map(outside).sort((p, q) => p - q) as [number, number]
+            const sides = [area.zone({ x: mid.x + n.x, y: mid.y + n.y }), area.zone({ x: mid.x - n.x, y: mid.y - n.y })].sort((p, q) => p - q) as [number, number]
             const [low, high] = sides
-            if (low !== high && area.walkable(high) && low !== EDGE) edges.set(key, { a, b, sides })
+            if (low !== high && area.walkable(high) && (low !== EDGE || !area.open)) edges.set(key, { a, b, sides })
             else if (row.barrier !== undefined && area.walkable(low) && area.walkable(high)) edges.set(key, { a, b, sides, barrier: row.barrier })
         }
     }
@@ -422,7 +452,6 @@ function unroll({ points, closed }: Chain, near: Point[]) {
     return [...points.slice(start), ...points.slice(0, start), points[start]!]
 }
 
-const REACH = 1
 export type Contours = { walls: Wall[]; portals: Portal[]; problems: Problem[]; area: Regions }
 /** Paredes, portas e vãos de uma planta por contornos. Com `problems`, o resultado não serve para uso. */
 export function contours(plan: FreePlan, columns: number, rows: number): Contours {
@@ -472,25 +501,24 @@ export function contours(plan: FreePlan, columns: number, rows: number): Contour
             return
         }
         const inner = access.kind !== "mouth"
-        let best: { row: Chain; score: number } | undefined
+        let best: { row: Chain; score: number } | undefined,
+            rock = Infinity
         for (const row of chains) {
             if (row.barrier !== undefined || row.sides.includes(BLOCK)) continue
             const { distance } = measure(row.closed ? [...row.points, row.points[0]!] : row.points).nearest(access),
                 score = distance + (area.walkable(row.sides[0]) === inner || area.open ? 0 : 0.25)
-            if (distance <= REACH && (!best || score < best.score)) best = { row, score }
+            if (distance > REACH) continue
+            // Em lugar fechado, do outro lado há outro piso ou a borda do mapa. Na rocha, o vão levaria para dentro da parede.
+            if (row.sides[0] === GROUND && !area.open) rock = Math.min(rock, distance)
+            else if (!best || score < best.score) best = { row, score }
         }
-        if (best) cuts.set(best.row, [...(cuts.get(best.row) ?? []), { access: i, point: access }])
+        if (rock + 0.5 < (best?.score ?? Infinity)) flag(`accesses[${i}]`, "outside")
+        else if (best) cuts.set(best.row, [...(cuts.get(best.row) ?? []), { access: i, point: access }])
         // Uma passagem no meio de um piso contínuo já é livre.
         else if (access.kind !== "passage" || !area.walkable(area.zone(access))) flag(`accesses[${i}]`, "access")
     })
     const walls: Wall[] = [],
         portals: Portal[] = []
-    const gates = new Set(
-        plan.barriers.flatMap((_, i) => {
-            const own = chains.filter((row) => row.barrier === i).sort((a, b) => size(b) - size(a))
-            return own.slice(0, 1)
-        }),
-    )
     for (const row of chains) {
         const asked = cuts.get(row) ?? [],
             line = measure(unroll(row, asked.map(({ point }) => point))),
@@ -501,18 +529,13 @@ export function contours(plan: FreePlan, columns: number, rows: number): Contour
             if (cut) open.push({ ...cut, access, door: kind === "mouth" || kind === "passage" ? undefined : { locked: kind === "locked", secret: kind === "secret" } })
             else flag(`accesses[${access}]`, "crowded")
         }
-        // O mestre abre a barreira na mesa pela porta trancada; uma pequena demais para isso é só um obstáculo.
-        if (gates.has(row)) {
-            const cut = opening(line, line.total / 2, 2, [])
-            if (cut) open.push({ ...cut, door: { locked: true, secret: false } })
-        }
         let from = 0
         for (const cut of [...open.sort((a, b) => a.from - b.from), { from: line.total, to: line.total } as Cut]) {
             if (cut.from - from > 1e-3) walls.push(...steps(line.part(from, cut.from)).map((s) => ({ ...s, barrier: row.barrier })))
             from = cut.to
             const s = { a: line.point(cut.from), b: line.point(cut.to) }
-            if (cut.access !== undefined) portals.push({ ...s, access: cut.access, outer: !area.open && !area.walkable(row.sides[0]) })
-            if (cut.door) walls.push({ ...s, door: cut.door, barrier: row.barrier })
+            if (cut.access !== undefined) portals.push({ ...s, access: cut.access, outer: row.sides[0] === EDGE })
+            if (cut.door) walls.push({ ...s, door: cut.door })
         }
     }
     // A folha reta de uma porta não corta uma saliência do contorno nem passa por cima do ponto em que outra parede encosta.
@@ -542,7 +565,6 @@ function tangled(chains: Chain[]) {
         return false
     })
 }
-const size = ({ points }: Chain) => points.reduce((sum, p, i) => sum + (i ? length(diff(p, points[i - 1]!)) : 0), 0)
 const steps = (points: Point[]) => points.slice(1).flatMap((b, i) => (length(diff(b, points[i]!)) > 1e-3 ? [{ a: points[i]!, b }] : []))
 /** Lugar andável no ponto, ou encostado nele. */
 function settled(area: Regions, { x, y }: Point) {
@@ -566,102 +588,117 @@ function overlapping({ floors }: Regions) {
 
 const STEP = 0.25,
     HALF = 0.48
+/** Uma barreira que a planta declara fechada pode isolar de propósito; qualquer outra parede, não. */
+export type Blocking = Segment & { barrier?: boolean }
 /**
  * Por onde um token de uma célula anda, em pontos a cada quarto de célula: o centro da célula não serve num túnel diagonal ou
- * curvo. Portas contam como abertas; quem chama já as tirou de `blocking`.
+ * curvo. Portas contam como abertas; quem chama já as tirou de `blocking`. Um abismo não é piso.
  */
-export function circulation(plan: FreePlan, area: Regions, blocking: Segment[], portals: Portal[], columns: number, rows: number): Problem[] {
+export function circulation(plan: FreePlan, area: Regions, blocking: Blocking[], portals: Portal[], columns: number, rows: number): Problem[] {
     const problems: Problem[] = []
     const flag = (path: string, reason: Problem["reason"]) => problems.push({ phase: "geometry", path, reason })
     const wide = columns / STEP,
-        tall = rows / STEP,
-        near: Segment[][] = Array.from({ length: columns * rows }, () => [])
-    for (const s of blocking)
-        for (let y = Math.max(0, Math.floor(Math.min(s.a.y, s.b.y) - 1)); y <= Math.min(rows - 1, Math.floor(Math.max(s.a.y, s.b.y) + 1)); y++)
-            for (let x = Math.max(0, Math.floor(Math.min(s.a.x, s.b.x) - 1)); x <= Math.min(columns - 1, Math.floor(Math.max(s.a.x, s.b.x) + 1)); x++)
-                if (projectPointToSegment({ x: x + 0.5, y: y + 0.5 }, s).distance < 1.6) near[y * columns + x]!.push(s)
-    const beside = (p: Point) => near[Math.min(rows - 1, Math.max(0, Math.floor(p.y))) * columns + Math.min(columns - 1, Math.max(0, Math.floor(p.x)))]!
-    const closest = (p: Point) => {
-        let best: { distance: number; point: Point } | undefined
-        for (const s of beside(p)) {
-            const q = projectPointToSegment(p, s)
-            if (!best || q.distance < best.distance) best = q
-        }
-        return best
-    }
-    /** 2: cabe um token, com o centro ajustado até um quarto de célula; 1: só um vão estreito; 0: nada. */
-    const state = new Uint8Array(wide * tall),
-        zones = new Int16Array(wide * tall)
+        tall = rows / STEP
     const spot = (k: number) => ({ x: ((k % wide) + 0.5) * STEP, y: (Math.floor(k / wide) + 0.5) * STEP })
-    for (let k = 0; k < state.length; k++) {
-        const start = spot(k)
-        zones[k] = area.zone(start)
-        if (!area.walkable(zones[k]!)) continue
-        let p = start,
-            q = closest(p)
-        const first = q?.distance ?? Infinity
-        for (let pass = 0; pass < 3 && q && q.distance < HALF && q.distance > 1e-6; pass++) {
-            const push = Math.min(0.12, 0.5 - q.distance) / q.distance
-            p = { x: p.x + (p.x - q.point.x) * push, y: p.y + (p.y - q.point.y) * push }
-            q = closest(p)
-        }
-        state[k] = (q?.distance ?? Infinity) >= HALF && length(diff(p, start)) <= 0.26 ? 2 : first >= STEP / 2 ? 1 : 0
-    }
-    const flood = (level: number, seeds: number[]) => {
-        const seen = new Uint8Array(state.length),
-            queue = seeds.filter((k) => state[k]! >= level)
-        for (const k of queue) seen[k] = 1
-        for (const k of queue) {
-            const x = k % wide,
-                y = Math.floor(k / wide),
-                here = spot(k),
-                walls = beside(here)
-            for (let j = Math.max(0, y - 1); j <= Math.min(tall - 1, y + 1); j++)
-                for (let i = Math.max(0, x - 1); i <= Math.min(wide - 1, x + 1); i++) {
-                    const next = j * wide + i
-                    if (seen[next] || state[next]! < level || walls.some((s) => blocked(s, { a: here, b: spot(next) }))) continue
-                    seen[next] = 1
-                    queue.push(next)
-                }
-        }
-        return seen
-    }
-    /** Pontos livres mais perto de uma chegada, sem atravessar parede. */
-    const around = (p: Point, radius: number, level: number) => {
-        const found: number[] = []
-        for (let y = Math.max(0, Math.floor((p.y - radius) / STEP)); y <= Math.min(tall - 1, Math.floor((p.y + radius) / STEP)); y++)
-            for (let x = Math.max(0, Math.floor((p.x - radius) / STEP)); x <= Math.min(wide - 1, Math.floor((p.x + radius) / STEP)); x++) {
-                const k = y * wide + x
-                if (state[k]! >= level && !blocking.some((s) => blocked(s, { a: p, b: spot(k) }))) found.push(k)
-            }
-        return found
-    }
+    const zones = Int16Array.from({ length: wide * tall }, (_, k) => area.zone(spot(k))),
+        plain = blocking.filter((s) => !s.barrier)
     const arrivals = plan.accesses.flatMap((access, i) => {
         if (INNER.includes(access.kind)) return [{ i, point: access as Point, radius: 1.25 }]
         const portal = portals.find((row) => row.access === i)
         return portal?.outer ? [{ i, point: at(portal, 0.5), radius: 1 + length(diff(portal.b, portal.a)) / 2 }] : []
     })
     if (!area.open && !arrivals.length) return [{ phase: "geometry", path: "accesses", reason: "arrival" }]
-    const seeds = (level: number) => {
-        const found = arrivals.flatMap(({ point, radius }) => around(point, radius, level))
-        if (!area.open) return found
-        const ground = [...zones.keys()].filter((k) => zones[k] === GROUND && state[k]! >= level),
-            border = ground.filter((k) => Math.min(k % wide, wide - 1 - (k % wide), Math.floor(k / wide), tall - 1 - Math.floor(k / wide)) < 3)
-        return [...found, ...(border.length ? border : ground)]
+    const chasms = plan.features.some((row) => row.kind === "chasm")
+
+    /** O alcance a partir das chegadas com estas paredes. */
+    const explore = (walls: Segment[]) => {
+        const near: Segment[][] = Array.from({ length: columns * rows }, () => [])
+        for (const s of walls)
+            for (let y = Math.max(0, Math.floor(Math.min(s.a.y, s.b.y) - 1)); y <= Math.min(rows - 1, Math.floor(Math.max(s.a.y, s.b.y) + 1)); y++)
+                for (let x = Math.max(0, Math.floor(Math.min(s.a.x, s.b.x) - 1)); x <= Math.min(columns - 1, Math.floor(Math.max(s.a.x, s.b.x) + 1)); x++)
+                    if (projectPointToSegment({ x: x + 0.5, y: y + 0.5 }, s).distance < 1.6) near[y * columns + x]!.push(s)
+        const beside = (p: Point) => near[Math.min(rows - 1, Math.max(0, Math.floor(p.y))) * columns + Math.min(columns - 1, Math.max(0, Math.floor(p.x)))]!
+        const closest = (p: Point) => {
+            let best: { distance: number; point: Point } | undefined
+            for (const s of beside(p)) {
+                const q = projectPointToSegment(p, s)
+                if (!best || q.distance < best.distance) best = q
+            }
+            return best
+        }
+        /** 2: cabe um token, com o centro ajustado até um quarto de célula; 1: só um vão estreito; 0: nada. */
+        const state = new Uint8Array(wide * tall)
+        for (let k = 0; k < state.length; k++) {
+            const start = spot(k)
+            if (!area.walkable(zones[k]!) || (chasms && area.chasm(start))) continue
+            let p = start,
+                q = closest(p)
+            const first = q?.distance ?? Infinity
+            for (let pass = 0; pass < 3 && q && q.distance < HALF && q.distance > 1e-6; pass++) {
+                const push = Math.min(0.12, 0.5 - q.distance) / q.distance
+                p = { x: p.x + (p.x - q.point.x) * push, y: p.y + (p.y - q.point.y) * push }
+                q = closest(p)
+            }
+            const fits = (q?.distance ?? Infinity) >= HALF && length(diff(p, start)) <= 0.26 && !(chasms && brink(p))
+            state[k] = fits ? 2 : first >= STEP / 2 ? 1 : 0
+        }
+        const flood = (level: number, seeds: number[]) => {
+            const seen = new Uint8Array(state.length),
+                queue = seeds.filter((k) => state[k]! >= level)
+            for (const k of queue) seen[k] = 1
+            for (const k of queue) {
+                const x = k % wide,
+                    y = Math.floor(k / wide),
+                    here = spot(k),
+                    close = beside(here)
+                for (let j = Math.max(0, y - 1); j <= Math.min(tall - 1, y + 1); j++)
+                    for (let i = Math.max(0, x - 1); i <= Math.min(wide - 1, x + 1); i++) {
+                        const next = j * wide + i
+                        if (seen[next] || state[next]! < level || close.some((s) => blocked(s, { a: here, b: spot(next) }))) continue
+                        seen[next] = 1
+                        queue.push(next)
+                    }
+            }
+            return seen
+        }
+        /** Pontos livres mais perto de uma chegada, sem atravessar parede. */
+        const around = (p: Point, radius: number, level: number) => {
+            const found: number[] = []
+            for (let y = Math.max(0, Math.floor((p.y - radius) / STEP)); y <= Math.min(tall - 1, Math.floor((p.y + radius) / STEP)); y++)
+                for (let x = Math.max(0, Math.floor((p.x - radius) / STEP)); x <= Math.min(wide - 1, Math.floor((p.x + radius) / STEP)); x++) {
+                    const k = y * wide + x
+                    if (state[k]! >= level && !walls.some((s) => blocked(s, { a: p, b: spot(k) }))) found.push(k)
+                }
+            return found
+        }
+        const seeds = (level: number) => {
+            const found = arrivals.flatMap(({ point, radius }) => around(point, radius, level))
+            if (!area.open) return found
+            const ground = [...zones.keys()].filter((k) => zones[k] === GROUND && state[k]! >= level),
+                border = ground.filter((k) => Math.min(k % wide, wide - 1 - (k % wide), Math.floor(k / wide), tall - 1 - Math.floor(k / wide)) < 3)
+            return [...found, ...(border.length ? border : ground)]
+        }
+        return { state, flood, around, reached: flood(2, seeds(2)), loose: flood(1, seeds(1)) }
     }
+    /** O token encostaria no vazio. */
+    const brink = (p: Point) => Array.from({ length: 8 }, (_, i) => (i * Math.PI) / 4).some((turn) => area.chasm({ x: p.x + 0.35 * Math.cos(turn), y: p.y + 0.35 * Math.sin(turn) }))
+
+    const { state, flood, around, reached, loose } = explore(blocking),
+        // Sem as barreiras: o que só elas separam foi isolado de propósito.
+        beyond = plain.length < blocking.length ? explore(plain) : null
     for (const { i, point, radius } of arrivals) if (!around(point, radius, 2).length) flag(`accesses[${i}]`, "narrow")
-    const reached = flood(2, seeds(2)),
-        loose = flood(1, seeds(1))
+    /** Uma fresta por onde só um token não passa é erro, também ao lado de uma barreira. */
+    const sealed = (k: number) => !!beyond?.reached[k] && !loose[k]
     const floors = plan.floors.map(() => ({ free: 0, reached: 0, loose: 0 })),
         lost = new Set<number>()
     for (let k = 0; k < state.length; k++) {
         if (zones[k]! < 0) continue
         const row = floors[area.floorAt(spot(k))]
         if (!row) continue
-        if (loose[k]) row.loose++
+        if (loose[k] || beyond?.loose[k]) row.loose++
         if (state[k] !== 2) continue
         row.free++
-        if (reached[k]) row.reached++
+        if (reached[k] || sealed(k)) row.reached++
         else lost.add(k)
     }
     floors.forEach((row, i) => {
@@ -676,7 +713,7 @@ export function circulation(plan: FreePlan, area: Regions, blocking: Segment[], 
                 part = flood(2, [first]),
                 before = lost.size
             for (const k of lost) if (part[k]) lost.delete(k)
-            if ((before - lost.size) * STEP * STEP >= 4) flag(`floors[${area.floorAt(spot(first))}]`, part.some((v, k) => v && loose[k]) ? "narrow" : "isolated")
+            if ((before - lost.size) * STEP * STEP >= 4) flag(`floors[${area.floorAt(spot(first))}]`, part.some((v, k) => v && (loose[k] || beyond?.loose[k])) ? "narrow" : "isolated")
         }
     // Uma correção não pode fechar um acesso declarado, mesmo havendo outro.
     for (const portal of portals) {
@@ -685,7 +722,7 @@ export function circulation(plan: FreePlan, area: Regions, blocking: Segment[], 
             n = { x: (-v.y / size) * 0.5, y: (v.x / size) * 0.5 }
         const free = [0.5, 0.35, 0.65, 0.2, 0.8].some((t) => {
             const p = at(portal, t)
-            return !blocking.some((s) => crosses(s, { a: { x: p.x + n.x, y: p.y + n.y }, b: { x: p.x - n.x, y: p.y - n.y } }))
+            return !plain.some((s) => crosses(s, { a: { x: p.x + n.x, y: p.y + n.y }, b: { x: p.x - n.x, y: p.y - n.y } }))
         })
         if (!free) flag(`accesses[${portal.access}]`, "narrow")
     }

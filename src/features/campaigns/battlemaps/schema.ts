@@ -113,6 +113,8 @@ export type Draft = Dimensions & {
     running?: Stage
     /** A planta voltou com erro e a correção autorizada está em andamento (DND-158). */
     repairing?: boolean
+    /** O processo caiu com a arte talvez guardada, e o armazenamento ainda não respondeu (DND-158). */
+    verifying?: boolean
     error?: string
     failure?: Failure
     scene?: string

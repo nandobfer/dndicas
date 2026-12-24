@@ -7,8 +7,7 @@ import { fadeUp, tabSwap } from "@/components/motion/presets"
 import type { Campaign } from "../../types"
 import { DEFAULT_ENVIRONMENT } from "../../battlemaps/environment"
 import { BLANK_SETUP, type Brief, type Draft, type Setup } from "../../battlemaps/schema"
-import { battlemapFlow, runningLabel, STEP_LABELS, type Action, type StepId } from "../../battlemaps/flow"
-import { stageMinutes } from "../../battlemaps/stages"
+import { battlemapFlow, runningHint, runningLabel, STEP_LABELS, type Action, type StepId } from "../../battlemaps/flow"
 import { useCampaignBattlemaps } from "../../hooks/useCampaignBattlemaps"
 import { usePlaceDescription, type PlaceDescriptionState } from "../../hooks/usePlaceDescription"
 import { PreparationCloseGuard, PreparationWindow } from "../table/PreparationWindow"
@@ -193,8 +192,8 @@ function BattlemapWorkspace({ campaign, source, request, draft: opened, place, o
                                         <section role="status" className="flex items-center gap-3 rounded-xl border border-primary/40 bg-primary/10 p-4">
                                             <Loader2 className="h-5 w-5 shrink-0 animate-spin text-primary" aria-hidden />
                                             <div>
-                                                <p className="font-medium">{runningLabel(flow.running, d.repairing)}</p>
-                                                <p className="text-xs text-muted-foreground">Pode levar até {stageMinutes(flow.running)} minutos. Você pode fechar a janela e retomar depois; o rascunho fica preservado.</p>
+                                                <p className="font-medium">{runningLabel(flow.running, d)}</p>
+                                                <p className="text-xs text-muted-foreground">{runningHint(flow.running, d)} O rascunho fica preservado.</p>
                                             </div>
                                         </section>
                                     )}

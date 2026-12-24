@@ -76,7 +76,7 @@ export function surfaceOf(plan: Plan, columns: number, rows: number): Surface {
         const outside = portals.filter((row) => row.outer && plan.accesses[row.access]!.kind !== "secret")
         return {
             stands: (p) => area.walkable(area.zone(p)) && !area.chasm(p),
-            features: (p) => features.filter((row) => row.rings.some((ring) => inRing(ring, p))).map((row) => row.kind),
+            features: (p) => features.filter((row) => (row.kind === "chasm" ? area.chasm(p) : row.rings.some((ring) => inRing(ring, p)))).map((row) => row.kind),
             // Em terreno aberto se chega por qualquer lado; ali só um ponto de chegada declarado importa.
             arrivals: [
                 ...plan.accesses.filter((row) => (area.open ? row.kind === "arrival" : INNER.includes(row.kind))).flatMap(({ x, y }) => [[0, 0], [0.6, 0], [-0.6, 0], [0, 0.6], [0, -0.6]].map(([i, j]) => ({ x: x + i!, y: y + j! }))),

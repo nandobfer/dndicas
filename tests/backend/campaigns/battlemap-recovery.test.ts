@@ -7,6 +7,9 @@ import { CampaignModel, MemberModel } from "@/features/campaigns/models"
 import { Versions } from "@/features/campaigns/models/battlemaps"
 import { MapAssets } from "@/features/campaigns/models/maps"
 import { Jobs } from "@/features/campaigns/models/media"
+import { AiConsumption } from "@/lib/db/models/AiConsumption"
+import { PlanError } from "@/features/campaigns/battlemaps/problems"
+import { amend } from "@/features/campaigns/server/battlemaps/repair"
 import { GET } from "@/app/api/campaigns/[id]/battlemaps/[[...path]]/route"
 import { execute } from "@/features/campaigns/server/battlemaps/jobs"
 import { recoverBattlemaps } from "@/features/campaigns/server/battlemaps/recovery"
@@ -20,19 +23,23 @@ const m = vi.hoisted(() => ({
     schedule: vi.fn(),
     publish: vi.fn(),
     files: new Map<string, Buffer>(),
+    storage: { down: false },
+    production: false,
     log: { info: vi.fn(), warn: vi.fn(), error: vi.fn(), debug: vi.fn() },
 }))
 vi.mock("@/lib/logger", async (original) => ({ ...(await original<object>()), logger: m.log }))
-vi.mock("@/lib/integrations/deployment", async (original) => ({ ...(await original<object>()), deployment: () => ({ instance: "esta", label: "Teste" }) }))
+vi.mock("@/lib/integrations/deployment", async (original) => ({ ...(await original<object>()), deployment: () => ({ instance: "esta", label: "Teste" }), isProductionDeployment: () => m.production }))
 vi.mock("@/lib/pusher/channels", async (original) => ({ ...(await original<object>()), publishToChannels: m.publish }))
 vi.mock("@/features/auth/server/actor", () => ({ requirePermissionActor: async () => ({ id: "owner", permissions: ["*"] }) }))
 vi.mock("@/lib/db", () => ({ dbConnect: vi.fn(), recordAudit: vi.fn() }))
 vi.mock("@/features/perfix/server/access", () => ({ resolveAccess: vi.fn(), requirePermissions: vi.fn() }))
-vi.mock("@/lib/storage/s3", () => ({
+vi.mock("@/lib/storage/s3", async (original) => ({
+    storageErrorInfo: (await original<typeof import("@/lib/storage/s3")>()).storageErrorInfo,
     uploadFile: async (key: string, b: Buffer) => m.files.set(key, b),
     getFileObject: async (key: string) => ({ body: m.files.get(key) }),
     headFile: async (key: string) => {
-        if (!m.files.has(key)) throw Error("ausente")
+        if (m.storage.down) throw Object.assign(Error("fora do ar"), { name: "TimeoutError" })
+        if (!m.files.has(key)) throw Object.assign(Error("ausente"), { name: "NotFound" })
         return {}
     },
     deleteFile: vi.fn(),
@@ -94,6 +101,7 @@ afterAll(async () => {
 beforeEach(async () => {
     vi.clearAllMocks()
     m.generate.mockReset()
+    m.storage.down = m.production = false
     await Jobs.deleteMany({})
     id = String((await CampaignModel.create({ name: "Mesa", ownerId: "owner" }))._id)
     await MemberModel.create({ userId: "owner", campaignId: id, role: "owner", primaryColor: "#abcdef" })
@@ -197,6 +205,52 @@ describe("correção automática da planta", () => {
     })
 })
 
+describe("a correção não troca o que estava certo", () => {
+    it("fica só com o elemento apontado, mesmo que a resposta mexa em outros", async () => {
+        const [cave, tunnel] = sanctuary.floors
+        replies(broken, { ...sanctuary, floors: [{ ...cave, name: "Gruta", points: P([2, 7], [4, 3], [9, 2], [12, 4], [12, 10], [9, 13], [4, 12]) }, tunnel], features: [], barriers: [{ ...sanctuary.barriers[0], blocks: true }] })
+        const d = await generate(await start(), "plan", { repair: true })
+        expect(d.failure).toBeUndefined()
+        expect(d.current.plan).toMatchObject({ floors: sanctuary.floors.map(({ points }) => ({ points })), accesses: [{ kind: "mouth" }], features: [{ name: "Runas" }], barriers: [{ blocks: false }] })
+    })
+    const candidate = { floors: [{ name: "Longe", shape: "rect", x: 1, y: 1, w: 3, h: 3 }, { name: "Perto", shape: "rect", x: 20, y: 20, w: 3, h: 3 }], accesses: [{ kind: "door", x: 21, y: 20 }] },
+        problems = [{ phase: "geometry", path: "accesses[0]", reason: "access" }] as const
+    type Rooms = typeof candidate
+    it("recusa a correção que só vale por mexer longe do erro", async () => {
+        const answer = { ...candidate, floors: [{ ...candidate.floors[0]!, w: 9 }, candidate.floors[1]!] }
+        const check = (plan: unknown) => {
+            if ((plan as Rooms).floors[0]!.w !== 9) throw new PlanError([...problems])
+            return plan
+        }
+        await expect(amend(candidate, answer, problems, check)).rejects.toMatchObject({ problems: [{ reason: "changed" }] })
+    })
+    it("libera o vizinho quando só com ele o erro se resolve", async () => {
+        const answer = { ...candidate, floors: [{ ...candidate.floors[0]!, w: 9 }, { ...candidate.floors[1]!, w: 5 }] }
+        const check = (plan: unknown) => {
+            if ((plan as Rooms).floors[1]!.w !== 5) throw new PlanError([...problems])
+            return plan as Rooms
+        }
+        expect((await amend(candidate, answer, problems, check)).floors.map((row) => row.w)).toEqual([3, 5])
+    })
+})
+it("o registro da planta soma o consumo das duas chamadas e nunca trata custo desconhecido como zero", async () => {
+    const spend = async (fields: object) => {
+        for (const [i, answer] of [broken, sanctuary].entries())
+            m.generate.mockImplementationOnce(async ({ dispatch, consumption }) => {
+                await dispatch()
+                await AiConsumption.collection.insertOne({ dedupKey: crypto.randomUUID(), ...consumption, inputTokens: 100, outputTokens: 40, ...(i ? fields : { costUsd: 0.01 }) })
+                return { text: JSON.stringify(answer) }
+            })
+        await generate(await start(), "plan", { repair: true })
+    }
+    await spend({ costUsd: 0.02 })
+    await spend({ costUsd: null })
+    const [known, unknown] = records("plan")
+    expect(known).toMatchObject({ result: "done", calls: 2, inputTokens: 200, outputTokens: 80 })
+    expect(known.costUsd).toBeCloseTo(0.03)
+    expect(unknown).toMatchObject({ calls: 2, inputTokens: 200, costUsd: null })
+})
+
 describe("retomada depois de uma queda", () => {
     it("o que não saiu volta para a fila até três vezes e depois se encerra", async () => {
         const d = await send(await start(), "plan")
@@ -232,15 +286,19 @@ describe("retomada depois de uma queda", () => {
         await recoverBattlemaps()
         for (const d of [live, other]) expect(await jobOf(d)).toMatchObject({ status: "running", claim: "caiu" })
     })
-    it("a arte que já estava guardada entra sem outra chamada, e a planta fica", async () => {
+    /** A queda logo depois de guardar o arquivo: a arte existe, e ninguém a ligou ao rascunho. */
+    async function lostArt() {
         replies(sanctuary)
         const planned = await generate(await start(), "plan"),
             accepted = await call(`${planned.id}/approve`, {}, planned.revision)
         const d = await send(accepted, "image")
-        // A queda logo depois de guardar o arquivo: a arte existe, e ninguém a ligou ao rascunho.
         const image = await sharp({ create: { width: d.width, height: d.height, channels: 3, background: "#555" } }).webp().toBuffer()
         const kept = await stageAsset(new Request("https://local.invalid", { method: "POST", headers: { "Content-Type": "image/webp" }, body: new Uint8Array(image) }), id, "owner", d.job!)
         await crash(d, { dispatched: true })
+        return { d, planned, kept }
+    }
+    it("a arte que já estava guardada entra sem outra chamada, e a planta fica", async () => {
+        const { d, planned, kept } = await lostArt()
         await recoverBattlemaps()
         const done = await call(d.id)
         expect(done.failure).toBeUndefined()
@@ -248,6 +306,57 @@ describe("retomada depois de uma queda", () => {
         expect(done.current.plan).toEqual(planned.current.plan)
         expect(m.image).not.toHaveBeenCalled()
         expect(records("recovery")).toEqual([expect.objectContaining({ stage: "image", result: "reconciled" })])
+    })
+    it("com o armazenamento fora do ar, a arte guardada espera e entra quando ele volta", async () => {
+        const { d, kept } = await lostArt()
+        m.storage.down = true
+        await recoverBattlemaps()
+        const waiting = await call(d.id)
+        expect(waiting).toMatchObject({ running: "image", verifying: true, job: d.job })
+        expect(waiting.failure).toBeUndefined()
+        expect(records("recovery")).toEqual([])
+        m.storage.down = false
+        await Jobs.updateOne({ _id: d.job }, { until: new Date(Date.now() - 1000) })
+        await recoverBattlemaps()
+        const done = await call(d.id)
+        expect(done.current.asset).toBe(String(kept._id))
+        expect([done.failure, done.verifying, done.job]).toEqual([undefined, undefined, undefined])
+        expect(m.image).not.toHaveBeenCalled()
+    })
+    it("depois de 30 minutos sem resposta do armazenamento, encerra dizendo o motivo", async () => {
+        const { d } = await lostArt()
+        m.storage.down = true
+        await crash(d, { dispatched: true, verifying: new Date(Date.now() - 31 * 60000) })
+        await recoverBattlemaps()
+        const ended = await call(d.id)
+        expect(ended.failure).toEqual({ stage: "image", code: "interrupted" })
+        expect(ended.error).toContain("armazenamento não respondeu")
+        expect(ended.error).toContain("cobrada")
+    })
+    it("a arte comprovadamente ausente se encerra na primeira passada", async () => {
+        const { d } = await lostArt()
+        m.files.clear()
+        await recoverBattlemaps()
+        expect((await call(d.id)).failure).toEqual({ stage: "image", code: "interrupted" })
+    })
+    it("a reserva na fila da versão anterior é retomada pela produção, sem abrir a tela, e nunca por uma prévia", async () => {
+        const d = await send(await start(), "plan")
+        await Jobs.collection.updateOne({ _id: new mongoose.Types.ObjectId(d.job) }, { $unset: { instance: 1 } })
+        m.schedule.mockClear()
+        await recoverBattlemaps()
+        expect(m.schedule).not.toHaveBeenCalled()
+        m.production = true
+        await recoverBattlemaps()
+        expect(m.schedule).toHaveBeenCalledOnce()
+        expect(await jobOf(d)).toMatchObject({ status: "queued", instance: "esta" })
+    })
+    it("a demora da recuperação conta da queda, e não do começo da etapa", async () => {
+        const d = await send(await start(), "plan")
+        await crash(d, { dispatched: true, startedAt: new Date(Date.now() - 8 * 60000), until: new Date(Date.now() - 20000) })
+        await recoverBattlemaps()
+        const [{ durationMs }] = records("recovery")
+        expect(durationMs).toBeGreaterThanOrEqual(20000)
+        expect(durationMs).toBeLessThan(60000)
     })
     it("quem perdeu a posse não grava o resultado atrasado", async () => {
         const d = await send(await start(), "plan")

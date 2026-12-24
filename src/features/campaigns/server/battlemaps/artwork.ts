@@ -57,8 +57,10 @@ function shapes(plan: FreePlan, columns: number, rows: number) {
     const building = plan.solids.filter((row) => row.kind === "building"),
         blocks = plan.solids.filter((row) => row.kind !== "building")
     const over = [
+        // Um caminho por cima do abismo é ponte.
+        ...plan.features.filter((row) => row.kind === "chasm").map((row) => fill(ringsOf(row), FEATURES.chasm)),
         ...plan.paths.map((row) => fill(pathRings(row), "#c39a5f")),
-        ...plan.features.map((row) => (row.kind === "rune" ? `<path d="${ringsOf(row).map((ring) => line(ring) + "Z").join("")}" fill="none" stroke="${FEATURES.rune}" stroke-width="0.12"/>` : fill(ringsOf(row), FEATURES[row.kind]))),
+        ...plan.features.filter((row) => row.kind !== "chasm").map((row) => (row.kind === "rune" ? `<path d="${ringsOf(row).map((ring) => line(ring) + "Z").join("")}" fill="none" stroke="${FEATURES.rune}" stroke-width="0.12"/>` : fill(ringsOf(row), FEATURES[row.kind]))),
         ...plan.accesses.filter((row) => row.kind === "stairs" || row.kind === "hatch").map((row) => `<rect x="${drawn(row.x - 0.5)}" y="${drawn(row.y - 0.5)}" width="1" height="1" fill="#8d8371"/><path d="M${drawn(row.x - 0.5)} ${drawn(row.y)}h1M${drawn(row.x - 0.5)} ${drawn(row.y - 0.25)}h1M${drawn(row.x - 0.5)} ${drawn(row.y + 0.25)}h1" stroke="#4a443d" stroke-width="0.06"/>`),
     ].join("")
     // Em lugar fechado, nada aparece sobre a rocha maciça.

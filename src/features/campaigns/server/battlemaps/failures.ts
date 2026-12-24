@@ -50,4 +50,5 @@ export function failureOf(stage: Stage, { phase, sent, repair }: Attempt, error:
     }
     return { ...(problems ? { problems } : {}), ...(repair === "failed" ? { repaired: true } : {}), code, reason: reasons[code as keyof typeof reasons]() + (sent && code !== "provider-limit" ? " A chamada pode ter sido cobrada." : "") }
 }
-export const interruption = (sent: boolean) => `A etapa foi interrompida antes de terminar. ${KEPT} ${sent ? "A chamada pode ter sido cobrada: revise antes de repetir." : "Você pode tentar novamente."}`
+/** `unverified`: havia arte a conferir, e o armazenamento não respondeu até o prazo. */
+export const interruption = (sent: boolean, unverified = false) => `A etapa foi interrompida antes de terminar.${unverified ? " O armazenamento não respondeu a tempo de conferir se a arte ficou pronta." : ""} ${KEPT} ${sent ? "A chamada pode ter sido cobrada: revise antes de repetir." : "Você pode tentar novamente."}`

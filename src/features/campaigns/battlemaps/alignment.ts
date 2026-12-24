@@ -2,6 +2,8 @@ import { append } from "./geometry"
 import { removeElement } from "../barriers/graph"
 import { at, length, diff, projectPointToSegment, span, wallsOf } from "../barriers/geometry"
 import type { Segment } from "../barriers/schema"
+import { gridToWorld } from "../maps/geometry"
+import { contours } from "./contours"
 import { isOpen } from "./environment"
 import { isFree } from "./plan-v2"
 import type { Content, Draft, Issue, analysis } from "./schema"
@@ -37,14 +39,46 @@ function compareContour(d: Draft, detected: z.infer<typeof analysis>, contrast: 
     if (detected.grid) push({ a: point([0, 0]), b: point([1000, 1000]), key: "grid", message: "Possível grade impressa. Confira a escala." })
 
     const walls = [...lines.values()],
-        doors = g.doors.map((o) => ({ ...o, ...span(lines.get(o.wall)!, o) }))
+        gaps: (Segment & { door: boolean; found: Segment[] })[] = g.doors.filter((o) => !o.secret).map((o) => ({ ...span(lines.get(o.wall)!, o), door: true, found: [] })),
+        doors = g.doors.map((o) => span(lines.get(o.wall)!, o))
+    // Bocas e passagens não têm porta no grafo: valem os vãos da planta que o mestre não fechou depois.
+    if (isFree(d.current.plan))
+        for (const { a, b, access } of contours(d.current.plan, d.settings.columns, d.settings.rows).portals) {
+            const s = { a: gridToWorld(d.grid, a), b: gridToWorld(d.grid, b) }
+            if (["mouth", "passage"].includes(d.current.plan.accesses[access]!.kind) && away(at(s, 0.5), walls) >= 0.4) gaps.push({ ...s, door: false, found: [] })
+        }
+    /** Parede que a arte mostra fechada: cada trecho visto, sem os vãos dele. */
+    const closed: Segment[] = []
     for (const s of seen) {
         const vents = s.doors.map(([a, b]): [number, number] => [a / 1000, b / 1000]).sort((a, b) => a[0] - b[0])
         if (vents.some(([a, b], i) => a >= b || (i > 0 && a < vents[i - 1][1]))) throw Error("Vãos inválidos")
         const segment = { a: s.a, b: s.b },
             key = fingerprint(segment)
+        for (const [i, [a, b]] of vents.entries()) {
+            const vent = { a: at(segment, a), b: at(segment, b) },
+                near = gaps.map((gap) => ({ gap, far: projectPointToSegment(at(vent, 0.5), gap).distance / size })).sort((p, q) => p.far - q.far)[0]
+            closed.push({ a: at(segment, i ? vents[i - 1]![1] : 0), b: vent.a })
+            if (near && near.far <= 1) near.gap.found.push(vent)
+        }
+        closed.push({ a: at(segment, vents.at(-1)?.[1] ?? 0), b: segment.b })
         if (mean(segment, walls) > 1) push({ ...segment, key, doors: vents, message: `Possível parede nova · ${vents.length} porta(s)` })
-        else if (vents.some(([a, b]) => { const p = at(segment, (a + b) / 2); return away(p, walls) < 0.5 && away(p, doors) > 1 })) push({ ...segment, key, message: "Confira posição e largura dos vãos" })
+        else if (vents.some(([a, b]) => { const p = at(segment, (a + b) / 2); return away(p, walls) < 0.5 && away(p, [...doors, ...gaps]) > 1 })) push({ ...segment, key, message: "Confira posição e largura dos vãos" })
+    }
+    // O sentido inverso: cada vão esperado precisa aparecer na arte, no lugar e com a largura dele.
+    for (const { a, b, door, found } of gaps) {
+        const s = { a, b },
+            v = diff(b, a),
+            wide = length(v)
+        if (!found.length) {
+            // Sem parede nenhuma por perto, quem avisa é o contorno. Uma boca só some se a arte fechou o vão.
+            const shut = [0.25, 0.5, 0.75].every((t) => away(at(s, t), closed) < 0.5)
+            if (shut || (door && away(at(s, 0.5), seen) <= 1)) push({ ...s, key: `gap:${fingerprint(s)}`, message: door ? "Porta da planta sem vão na arte. Confira a imagem" : "Passagem da planta fechada na arte. Confira a imagem" })
+            continue
+        }
+        // Numa curva, o mesmo vão pode vir partido em dois trechos.
+        const ends = found.flatMap((vent) => [vent.a, vent.b]).map((p) => ((p.x - a.x) * v.x + (p.y - a.y) * v.y) / wide),
+            [from, to] = [Math.min(...ends), Math.max(...ends)]
+        if (Math.max(Math.abs(from), Math.abs(to - wide), Math.abs(to - from - wide)) > 0.4 * size) push({ ...s, key: `gap:${fingerprint(s)}`, message: "Confira posição e largura dos vãos" })
     }
     // Uma porta secreta não aparece na arte de propósito.
     const hidden = new Set(g.doors.filter((o) => o.secret).map((o) => o.wall))

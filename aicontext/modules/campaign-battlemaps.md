@@ -58,25 +58,29 @@ As plantas novas têm `version: 2` (`battlemaps/plan-v2.ts`). As antigas não fo
 
 - **Formas** (`Outline`): retângulo, elipse, polígono e túnel (linha com largura), em células com decimais. `curve` suaviza; `natural` marca rocha em vez de alvenaria. A grade é só escala.
 - `floors`: chão transitável. Pisos do mesmo `group` são um espaço contínuo, sem parede entre eles; grupos diferentes têm parede. Em Subterrâneo e Interior, o que não é piso é rocha ou parede. Em Exterior e Misto, o terreno é aberto e `floors` só existe no Misto, para as construções em que se entra.
-- `solids` (pilar, rocha, muro, construção) bloqueiam. `features`, com runa e abismo, só são desenhados; o elenco não é colocado sobre abismo.
-- `accesses`: boca, passagem, porta, trancada e secreta abrem vão no contorno mais próximo (até 1 célula). Escada, alçapão e chegada (`INNER`) ficam no meio do piso, sem vão. Porta entre ambientes que quase se tocam ganha um piso curto (`sills`), usado na mesa e na arte.
-- `barriers`: `blocks: false` só desenha; `true` vira parede com porta trancada, que o mestre abre, e pode isolar uma área de propósito.
+- `solids` (pilar, rocha, muro, construção) bloqueiam. `features`, com runa e abismo, só são desenhados.
+- **Abismo** (`chasm`): não é piso na circulação nem no elenco, então separa os dois lados; um `path` por cima é ponte. A mesa **não** barra tokens sobre ele: a parede dela bloqueia passagem e visão juntas, e um vazio não tapa a visão. A janela avisa o mestre antes de aplicar.
+- `accesses`: boca, passagem, porta, trancada e secreta abrem vão no contorno mais próximo (até 1 célula). Escada, alçapão e chegada (`INNER`) ficam no meio do piso, sem vão. Em lugar fechado, o vão precisa ter outro piso ou a borda do mapa do outro lado: virado para a rocha, é recusado (`outside`). Um piso curto (`sills`), usado na mesa e na arte, liga ambientes que quase se tocam e leva até a borda a saída que para rente a ela.
+- `barriers`: `blocks: false` só desenha; `true` vira parede contínua, sem porta, e só ela pode isolar uma área de propósito. Uma porta na barreira só existe se o mestre a criar no editor de paredes.
 - `battlemaps/contours.ts` divide as bordas nos cruzamentos, mantém só os trechos entre lados diferentes, simplifica e devolve o mesmo `Graph` da mesa: visão, colisão e editor não mudam. `circulation` percorre o piso a cada 1/4 de célula com um token de 1 célula.
 - `battlemaps/terrain.ts` é o leitor único da planta (v1 e v2) para arte, textos, conferência, prévia e [elenco](campaign-cast-distribution.md). Não leia `rooms`, `solids` ou o retângulo envolvente direto.
+- A conferência da arte (`compareContour`, em `battlemaps/alignment.ts`) vale nos dois sentidos: aponta o vão que a arte tem a mais e o vão da planta que sumiu, mudou de lugar ou de largura (0,4 célula). Porta secreta nunca é denunciada.
 
 ### Problemas e correção automática
 
 - `battlemaps/problems.ts`: cada problema é `{ phase, path, reason }`, com códigos fixos e até 5 por tentativa. `path` leva o índice (`accesses[2].kind`). Nunca guarde o valor recebido, chave desconhecida ou texto da resposta. Mensagem e regra saem de tabelas.
 - A leitura só normaliza o inequívoco: chave extra, número em texto, ponto final repetido, lista opcional ausente e sobra de até meia célula fora do mapa. Não inventa piso nem acesso. Uma planta inválida nunca vira mapa vazio.
-- Só `contract` e `invalid` admitem correção (`server/battlemaps/repair.ts`): **uma** chamada a mais, ao mesmo provedor e modelo, no prazo da primeira e só com 1 minuto de sobra. Leva a planta reprovada e os problemas, e o resultado é validado por inteiro. JSON ilegível, prazo, provedor, interrupção e arte nunca repetem sozinhos.
+- Só `contract` e `invalid` admitem correção (`server/battlemaps/repair.ts`): **uma** chamada a mais, ao mesmo provedor e modelo, no prazo da primeira e só com 1 minuto de sobra. Leva a planta reprovada e os problemas. JSON ilegível, prazo, provedor, interrupção e arte nunca repetem sozinhos.
+- `amend` não confia na resposta inteira: aplica só os elementos apontados sobre a planta reprovada. Se não bastar, aceita acréscimos e, por último, vizinhos a até 1 célula. Cada tentativa é validada por inteiro. Uma correção que só passa mexendo no que estava certo é recusada (`changed`).
 - O mestre autoriza na confirmação (**Solicitar planta**, **Repetir planta** e **Preparar tudo** no nível Completo), ligada por padrão. `repair` guarda a autorização e `repaired`, o despacho, gravado antes da chamada. O consumo usa `campaign-battlemap-repair`, e a tela mostra "Corrigindo planta".
 
 ### Posse e recuperação
 
 - Quem executa grava `instance`, `claim` e `until` (`server/battlemaps/lease.ts`): 30 s, renovados a cada 10 s. Despachar e encerrar exigem a mesma posse, então só um encerra e a resposta tardia é descartada.
-- `server/battlemaps/recovery.ts` roda na subida do servidor, na leitura da tela e na rotina `campaign-battlemaps-recovery` (1 minuto). As duas globais só tocam a própria implantação. Trabalhos anteriores à posse seguem a regra do prazo.
+- `server/battlemaps/recovery.ts` roda na subida do servidor, na leitura da tela e na rotina `campaign-battlemaps-recovery` (1 minuto). As duas globais só tocam a própria implantação. Trabalhos anteriores à posse seguem a regra do prazo; as reservas na fila sem `instance` são assumidas só pela produção.
   - Não despachado: volta à fila, até 3 vezes.
   - Arte despachada com os dois arquivos já guardados: conclui sem nova chamada.
+  - Arte guardada e armazenamento sem resposta: não se sabe. A etapa segue como "Conferindo a arte guardada" (`verifying`) e só a conferência do arquivo se repete, por até 30 minutos. Só a ausência confirmada (`not_found`) encerra na hora.
   - Despachado sem resultado: `interrupted`, com aviso de possível cobrança. Nunca reenvie.
 - `campaigns.battlemaps.changed` vai só ao canal do mestre e só com o ID da campanha. Assistente, lugares e Preparar tudo releem por ele; a consulta periódica fica de reserva.
 
@@ -86,11 +90,25 @@ As plantas novas têm `version: 2` (`battlemaps/plan-v2.ts`). As antigas não fo
 
 | `operation` | Conteúdo |
 |---|---|
-| `battlemaps/plan`, `image`, `detection`, `review` | Resultado, código, fase, tipo de lugar, tempos, modelo, problemas (`path` e `reason`) e estado da correção |
+| `battlemaps/plan`, `image`, `detection`, `review` | Resultado, código, fase, tipo de lugar, tempos, modelo, consumo, problemas (`path` e `reason`) e estado da correção |
 | `battlemaps/repair` | O que foi pedido, quantos problemas restaram e a duração |
-| `battlemaps/recovery` | `resumed`, `reconciled` ou `interrupted`, e se o pedido tinha saído |
+| `battlemaps/recovery` | `resumed`, `reconciled` ou `interrupted`, se o pedido tinha saído, consumo e a demora desde a queda, não desde o começo da etapa |
 
-Sem ID, nome, descrição, pedido, resposta ou mensagem do provedor.
+- Consumo: `calls`, `inputTokens`, `outputTokens` e `costUsd`, somados de `AiConsumption` pela origem e pelo assunto do trabalho, com a correção. Se uma chamada não informou o valor, a soma é nula, nunca zero.
+- Custo por planta válida: soma de `costUsd` de **todas** as tentativas `battlemaps/plan`, mais as `battlemaps/recovery` com `stage: "plan"` (a queda não deixa registro em `plan`), dividida pelas `battlemaps/plan` com `result: "done"`. Não some `battlemaps/repair`, que já está incluída, e conte à parte os valores nulos.
+- Sem ID, nome, descrição, pedido, resposta ou mensagem do provedor.
+
+**Comparação de sete dias.** É leitura da produção: só com autorização do dono, e sem copiar outras linhas do log. Agrupa por ambiente, versão, operação, etapa, resultado e código:
+
+```bash
+docker logs --since 168h dndicas 2>&1 | grep -F '"module":"campaign-battlemap"' | jq -s 'group_by([.environment, .version, .operation, .stage, .result, .code])
+  | map({environment: .[0].environment, version: .[0].version, operation: .[0].operation, stage: .[0].stage, result: .[0].result, code: .[0].code,
+         total: length, custo: (map(.costUsd // 0) | add), semCusto: (map(select(.sent and .costUsd == null)) | length), duracaoMediaMs: (map(.durationMs) | add / length)})'
+```
+
+- Retenção: os registros vivem só no log do container (`json-file`, sem rotação nem coletor). **Recriar o container num deploy apaga o histórico**: extraia o resumo antes de publicar, ou a janela começa no último deploy. O Prometheus não recebe estes registros.
+- O consumo por chamada fica no banco (`AiConsumption`, sem expiração) e sobrevive ao deploy, mas não diz se a planta valeu.
+- Lacunas: um processo morto não registra a etapa em curso, só a recuperação; uma chamada interrompida pode ter sido cobrada sem deixar consumo; assinaturas podem não informar custo; e registros anteriores a esta entrega não têm consumo.
 
 ## Contratos e isolamento
 

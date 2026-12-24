@@ -27,10 +27,10 @@ import { stageAsset, readAsset, discardAsset } from "../map-assets"
 import { bestRatio, inspectImage, normalize, reference } from "./artwork"
 import { failureOf, type Attempt, type Failed } from "./failures"
 import { here, hold, LEASE } from "./lease"
-import { measureRepair, measureStage } from "./metrics"
+import { measureRepair, measureStage, originOf, REPAIR_ORIGIN, subjectOf } from "./metrics"
 import { imagePrompt, planInstructions, planPrompt } from "./prompts"
 import { notifyBattlemaps } from "./realtime"
-import { REPAIR_ORIGIN, repairPrompt } from "./repair"
+import { amend, repairPrompt } from "./repair"
 import { RECOVERY_MARGIN, STAGE_TIMEOUT } from "../../battlemaps/stages"
 
 export type Row = InstanceType<typeof Jobs>
@@ -109,7 +109,8 @@ export async function reserve(
         provider: config.provider,
         model: config.model,
         status: "queued",
-        ...(instance ? { instance } : {}),
+        // Vazia: implantação sem identidade. Ausente: reserva da versão anterior a este campo.
+        instance: instance ?? "",
         ...(stage === "plan" && repair ? { repair } : {}),
     }).save({ session })
     d.job = String(job._id)
@@ -169,8 +170,8 @@ async function produce(j: Row, d: Draft, signal: AbortSignal, attempt: Attempt, 
     const stage = j.request as Stage,
         config = await configuration(stage),
         id = String(j._id),
-        subject = `${j.campaignId}/${id}`,
-        origin = `campaign-battlemap-${stage === "detect" ? "detection" : stage}`
+        subject = subjectOf(j),
+        origin = originOf(stage)
     if (config.provider !== j.provider || config.model !== j.model) throw unavailable(stage)
     let sentAt = Date.now()
     /** Cada chamada tem a própria trava, gravada antes do envio e só por quem ainda tem a posse. */
@@ -296,18 +297,14 @@ async function produce(j: Row, d: Draft, signal: AbortSignal, attempt: Attempt, 
         const since = Date.now(),
             waited = attempt.waitMs
         try {
-            const fixed = planOf(
-                await answer(again, REPAIR_ORIGIN, async () => {
-                    await send({ dispatched: true, repair: true, repaired: { $ne: true } }, { repaired: true })
-                    // Só o rótulo da tela: a mesma revisão, para não disputar com uma ação do mestre.
-                    await Versions.updateOne({ campaignId: j.campaignId, id: j.battlemap!, revision: d.revision, "data.job": id }, { $set: { "data.repairing": true } })
-                    await notifyBattlemaps(j.campaignId, j.createdBy)
-                    sentAt = Date.now()
-                }),
-                d,
-                attempt,
-                () => {},
-            )
+            const corrected = await answer(again, REPAIR_ORIGIN, async () => {
+                await send({ dispatched: true, repair: true, repaired: { $ne: true } }, { repaired: true })
+                // Só o rótulo da tela: a mesma revisão, para não disputar com uma ação do mestre.
+                await Versions.updateOne({ campaignId: j.campaignId, id: j.battlemap!, revision: d.revision, "data.job": id }, { $set: { "data.repairing": true } })
+                await notifyBattlemaps(j.campaignId, j.createdBy)
+                sentAt = Date.now()
+            })
+            const fixed = await amend(candidate, corrected, problems, (plan) => planOf(plan, d, attempt, () => {}))
             attempt.repair = "done"
             measureRepair(j, since, d.settings.environment, problems, "done")
             return fixed
@@ -354,6 +351,7 @@ export async function finish(j: Row, outcome: { result: Content } | Failed): Pro
         delete d.job
         delete d.running
         delete d.repairing
+        delete d.verifying
         if ("result" in outcome) {
             delete d.error
             delete d.failure
@@ -405,13 +403,13 @@ export async function execute(j: Row) {
         attempt.phase = "save"
         // Daqui em diante há resultado: vencer o prazo durante a gravação não o descarta.
         clock = undefined
-        if (await finish(j, { result })) measureStage(j, stage, startedAt, attempt, draft.settings.environment)
+        if (await finish(j, { result })) await measureStage(j, stage, startedAt, attempt, draft.settings.environment)
         // Outra passada assumiu: a arte que sobrou sai, a não ser que ela já a tenha aproveitado.
         else if (stage === "image" && result.asset) await discardAsset(result.asset)
     } catch (e) {
         if (stage === "image" && result?.asset) await discardAsset(result.asset)
         const failed = failureOf(stage, attempt, e, { draft, expired: !!clock?.aborted, problem })
-        if (await finish(j, failed)) measureStage(j, stage, startedAt, attempt, draft?.settings.environment, failed.code)
+        if (await finish(j, failed)) await measureStage(j, stage, startedAt, attempt, draft?.settings.environment, failed.code)
     } finally {
         lease.release()
     }

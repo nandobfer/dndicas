@@ -26,8 +26,8 @@ async function documentStates(campaignId: string, prep: SessionPrepDto): Promise
 }
 
 export function draftState(draft: Draft): DraftState {
-    const { id, current, accepted, job, error, running, repairing } = draft
-    if (job) return { id, phase: "working", note: running === "image" ? "Gerando a arte do mapa." : repairing ? "Corrigindo a planta do mapa." : "Gerando a planta do mapa." }
+    const { id, current, accepted, job, error, running, repairing, verifying } = draft
+    if (job) return { id, phase: "working", note: verifying ? "Conferindo a arte guardada do mapa." : running === "image" ? "Gerando a arte do mapa." : repairing ? "Corrigindo a planta do mapa." : "Gerando a planta do mapa." }
     if (draft.saved && draft.mapId && draft.versionId) return { id, phase: "saved", note: "" }
     if (error) return { id, phase: "failed", note: error }
     if (current.asset) return { id, phase: "art", note: "" }

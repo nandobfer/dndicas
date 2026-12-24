@@ -6,6 +6,7 @@ import type { Environment } from "@/features/campaigns/battlemaps/environment"
 import { readPlan } from "@/features/campaigns/battlemaps/plan-v2"
 import { PlanError } from "@/features/campaigns/battlemaps/problems"
 import type { Draft } from "@/features/campaigns/battlemaps/schema"
+import { compare } from "@/features/campaigns/battlemaps/alignment"
 import { inspect } from "@/features/campaigns/battlemaps/validation"
 import { wallsOf } from "@/features/campaigns/barriers/geometry"
 import { validateBarrierGraph } from "@/features/campaigns/barriers/graph"
@@ -59,7 +60,7 @@ describe("contornos livres", () => {
         expect(crossed(graph, [8, 8], [8, -1])).toBe(true)
     })
     it("câmara côncava mantém a reentrância como rocha", () => {
-        const { graph, problems, area } = build("underground", { floors: [{ shape: "polygon", name: "U", natural: true, points: P([2, 2], [16, 2], [16, 14], [11, 14], [11, 7], [7, 7], [7, 14], [2, 14]) }], accesses: [mouth(4, 14)] })
+        const { graph, problems, area } = build("underground", { floors: [{ shape: "polygon", name: "U", natural: true, points: P([2, 2], [16, 2], [16, 14], [11, 14], [11, 7], [7, 7], [7, 20], [2, 20]) }], accesses: [mouth(4.5, 20)] })
         expect(problems).toEqual([])
         expect(area.zone({ x: 9, y: 10 })).toBe(GROUND)
         expect(crossed(graph, [4, 10], [14, 10])).toBe(true)
@@ -81,9 +82,9 @@ describe("contornos livres", () => {
     })
     it("pilar e ilha de rocha bloqueiam dentro do piso", () => {
         const { graph, problems, area } = build("underground", {
-            floors: [{ shape: "rect", name: "Salão", x: 2, y: 2, w: 14, h: 14 }],
+            floors: [{ shape: "rect", name: "Salão", x: 2, y: 2, w: 14, h: 18 }],
             solids: [{ shape: "ellipse", name: "Pilar", kind: "pillar", x: 6, y: 6, rx: 1, ry: 1 }, { shape: "polygon", name: "Ilha", kind: "rock", points: P([10, 9], [13, 10], [12, 13], [9, 12]) }],
-            accesses: [mouth(8, 16)],
+            accesses: [mouth(8, 20)],
         })
         expect(problems).toEqual([])
         expect(area.walkable(area.zone({ x: 6, y: 6 }))).toBe(false)
@@ -100,8 +101,8 @@ describe("contornos livres", () => {
     })
     it("cômodos retos vizinhos têm uma parede só entre eles e porta secreta no vão", () => {
         const { graph, problems } = build("indoor", {
-            floors: [{ shape: "rect", name: "A", x: 1, y: 1, w: 5, h: 5 }, { shape: "rect", name: "B", x: 6, y: 1, w: 5, h: 5 }],
-            accesses: [{ kind: "secret", x: 6, y: 3.5, width: 1 }, { kind: "door", x: 3.5, y: 6, width: 1 }],
+            floors: [{ shape: "rect", name: "A", x: 1, y: 0, w: 5, h: 5 }, { shape: "rect", name: "B", x: 6, y: 0, w: 5, h: 5 }],
+            accesses: [{ kind: "secret", x: 6, y: 2.5, width: 1 }, { kind: "door", x: 3.5, y: 0, width: 1 }],
         })
         expect(problems).toEqual([])
         expect(graph.doors.map((door) => door.secret).sort()).toEqual([false, true])
@@ -139,12 +140,19 @@ describe("santuário 15 × 15", () => {
         expect(drawn.problems).toEqual([])
         expect(drawn.graph.walls).toHaveLength(plain.graph.walls.length)
     })
-    it("barreira que bloqueia isola de propósito e o mestre a abre pela porta trancada", () => {
+    it("barreira que bloqueia fecha o círculo inteiro, sem inventar porta, e isola de propósito", () => {
         const { graph, problems } = build("underground", { ...base, barriers: [{ ...circle, blocks: true }] }, 15, 15)
         expect(problems).toEqual([])
-        expect(graph.doors.filter((door) => door.locked)).toHaveLength(1)
-        expect(crossed(graph, [7.5, 2], [7.5, 6])).toBe(true)
+        // Só a porta declarada em `accesses`.
+        expect(graph.doors).toHaveLength(1)
+        expect(graph.doors[0]).toMatchObject({ locked: false })
+        for (let turn = 0; turn < 24; turn++) {
+            const [x, y] = [Math.cos((turn * Math.PI) / 12 + 0.01), Math.sin((turn * Math.PI) / 12 + 0.01)]
+            expect(crossed(graph, [7.5, 6], [7.5 + 3.2 * x, 6 + 3.2 * y])).toBe(true)
+        }
     })
+    it("a barreira não desculpa uma área que outra parede isola", () =>
+        expect(reject("underground", { ...base, floors: [...base.floors, { shape: "rect", name: "Cripta", x: 0.5, y: 11.5, w: 3, h: 3 }], barriers: [{ ...circle, blocks: true }] }, 15, 15)).toEqual([{ phase: "geometry", path: "floors[2]", reason: "isolated" }]))
     it("área isolada por engano é recusada, com o caminho", () => {
         expect(reject("underground", { ...base, floors: [...base.floors, { shape: "rect", name: "Cripta", x: 0.5, y: 11.5, w: 3, h: 3 }] }, 15, 15)).toEqual([{ phase: "geometry", path: "floors[2]", reason: "isolated" }])
     })
@@ -163,10 +171,51 @@ describe("planta reprovada", () => {
         ["piso fora do mapa", { floors: [{ ...room, w: 30 }], accesses: [mouth(2, 6)] }, { path: "floors[0]", reason: "range" }],
     ])("%s", (_name, answer, problem) => expect(reject("underground", answer)).toContainEqual({ phase: "geometry", ...problem }))
     it("um pilar que entope o corredor deixa a passagem estreita", () =>
-        expect(reject("indoor", { floors: [room, { shape: "rect", name: "Corredor", group: "s", x: 10, y: 5, w: 5, h: 2 }, { shape: "rect", name: "Fundo", group: "s", x: 15, y: 3, w: 4, h: 6 }], solids: [{ shape: "ellipse", name: "Pilar", kind: "pillar", x: 12.5, y: 6, rx: 0.6, ry: 0.6 }], accesses: [mouth(2, 6), { kind: "door", x: 10, y: 6 }] })).toContainEqual({ phase: "geometry", path: "floors[2]", reason: "narrow" }))
+        expect(reject("indoor", { floors: [room, { shape: "rect", name: "Corredor", group: "s", x: 10, y: 5, w: 5, h: 2 }, { shape: "rect", name: "Fundo", group: "s", x: 15, y: 3, w: 4, h: 6 }], solids: [{ shape: "ellipse", name: "Pilar", kind: "pillar", x: 12.5, y: 6, rx: 0.6, ry: 0.6 }], accesses: [{ kind: "stairs", x: 4, y: 6 }, { kind: "door", x: 10, y: 6 }] })).toContainEqual({ phase: "geometry", path: "floors[2]", reason: "narrow" }))
     it("recusa contornos com detalhes demais em vez de sobrecarregar a mesa", () => {
         const solids = Array.from({ length: 80 }, (_, i) => ({ shape: "ellipse", name: "Pilar", kind: "pillar", x: 6 + (i % 10) * 11, y: 6 + Math.floor(i / 10) * 13, rx: 4.5, ry: 5 }))
         expect(reject("outdoor", { solids }, 120, 120)).toContainEqual({ phase: "geometry", path: "solids", reason: "segments" })
+    })
+})
+describe("saída de um lugar fechado", () => {
+    const cove = { shape: "polygon", name: "U", group: "U", natural: true, points: P([2, 2], [16, 2], [16, 14], [11, 14], [11, 7], [7, 7], [7, 14], [2, 14]) }
+    it.each(["mouth", "door", "locked", "secret", "passage"])("%s no meio do mapa, virada para a rocha, é recusada", (kind) =>
+        expect(reject("underground", { floors: [cove], accesses: [{ kind: "stairs", x: 4, y: 4 }, { kind, x: 4, y: 14, width: 2 }] })).toContainEqual({ phase: "geometry", path: "accesses[1]", reason: "outside" }))
+    it("a rocha ao lado da boca não a derruba, e um túnel que para rente à borda chega até ela", () => {
+        const { graph, problems } = build("underground", { floors: [cove, { shape: "tunnel", name: "Saída", group: "U", natural: true, width: 2, points: P([4, 12], [6, 19.7]) }], accesses: [mouth(6, 20)] })
+        expect(problems).toEqual([])
+        expect(crossed(graph, [6, 19], [6, 20.5])).toBe(false)
+    })
+})
+describe("abismo", () => {
+    const hall = { shape: "rect", name: "Salão", x: 1, y: 1, w: 18, h: 8 },
+        chasm = { shape: "rect", name: "Fenda", kind: "chasm", x: 9, y: 0, w: 3, h: 10 },
+        stairs = { kind: "stairs", x: 3, y: 5 }
+    it("separa os dois lados, porque não se anda por ele", () => expect(reject("underground", { floors: [hall], features: [chasm], accesses: [stairs] })).toEqual([{ phase: "geometry", path: "floors[0]", reason: "isolated" }]))
+    it("uma ponte ou uma chegada em cada lado resolvem", () => {
+        expect(build("underground", { floors: [hall], features: [chasm], accesses: [stairs], paths: [{ name: "Ponte", width: 2, points: P([7, 5], [14, 5]) }] }).problems).toEqual([])
+        expect(build("underground", { floors: [hall], features: [chasm], accesses: [stairs, { kind: "stairs", x: 16, y: 5 }] }).problems).toEqual([])
+    })
+})
+describe("conferência da arte por contornos", () => {
+    const { d, graph } = build("indoor", {
+        floors: [{ shape: "rect", name: "A", x: 1, y: 0, w: 6, h: 6 }, { shape: "ellipse", name: "Torre", x: 10, y: 3, rx: 3, ry: 3 }],
+        accesses: [mouth(3, 0), { kind: "door", x: 7, y: 3, width: 1.5 }],
+    })
+    type Seen = { a: [number, number]; b: [number, number]; uncertain: boolean; doors: [number, number][] }
+    const point = ({ x, y }: { x: number; y: number }): [number, number] => [(x / d.width) * 1000, (y / d.height) * 1000]
+    /** A arte como a planta a descreve, com as portas que `doors` devolver. */
+    const art = (doors: (from: number, to: number) => [number, number][] = (from, to) => [[from, to]]): Seen[] =>
+        [...wallsOf(graph)].map(([id, { a, b }]) => ({ a: point(a), b: point(b), uncertain: false, doors: graph.doors.filter((door) => door.wall === id).flatMap((door) => doors(door.start * 1000, door.end * 1000)) }))
+    const messages = (walls: Seen[]) => compare(d, { grid: false, walls }, () => true).map((issue) => issue.message)
+    it("a arte fiel não gera pendência", () => expect(messages(art())).toEqual([]))
+    it("aponta a porta que sumiu", () => expect(messages(art(() => []))).toEqual(["Porta da planta sem vão na arte. Confira a imagem"]))
+    it("aponta a porta que mudou de largura", () => expect(messages(art((from, to) => [[from, from + (to - from) / 3]]))).toEqual(["Confira posição e largura dos vãos"]))
+    it("aponta a boca que a arte fechou", () => expect(messages([...art(), { a: point({ x: 2 * S, y: 0 }), b: point({ x: 4 * S, y: 0 }), uncertain: false, doors: [] }])).toEqual(["Passagem da planta fechada na arte. Confira a imagem"]))
+    it("não denuncia uma porta secreta", () => {
+        const secret = structuredClone(d)
+        secret.current.graph.doors[0]!.secret = true
+        expect(compare(secret, { grid: false, walls: art(() => []) }, () => true)).toEqual([])
     })
 })
 describe("formas que se encostam", () => {
@@ -195,7 +244,7 @@ describe("formas que se encostam", () => {
     })
     it("a porta cuja folha cortaria uma saliência é recusada, com o acesso", () =>
         expect(
-            reject("indoor", { floors: [{ shape: "polygon", name: "Sala", curve: true, points: P([6, 2.5], [10.5, 2.5], [8, 5.5], [6, 6.5]) }], solids: [{ shape: "ellipse", name: "Pilar", kind: "pillar", x: 6.5, y: 5.5, rx: 0.5, ry: 0.5 }], accesses: [{ kind: "stairs", x: 7, y: 3.5 }, { kind: "door", x: 5.5, y: 6.5, width: 1 }] }, 15, 15),
+            reject("mixed", { floors: [{ shape: "polygon", name: "Sala", curve: true, points: P([6, 2.5], [10.5, 2.5], [8, 5.5], [6, 6.5]) }], solids: [{ shape: "ellipse", name: "Pilar", kind: "pillar", x: 6.5, y: 5.5, rx: 0.5, ry: 0.5 }], accesses: [{ kind: "stairs", x: 7, y: 3.5 }, { kind: "door", x: 5.5, y: 6.5, width: 1 }] }, 15, 15),
         ).toContainEqual({ phase: "geometry", path: "accesses[1]", reason: "crowded" }))
     it("combinações sorteadas nunca são reprovadas sem apontar onde", () => {
         let seed = 7
@@ -210,10 +259,11 @@ describe("formas que se encostam", () => {
         let built = 0
         const silent: string[] = []
         for (let n = 0; n < 400; n++) {
-            const step = n % 3 ? 0.5 : 0.1
-            const answer = { floors: [0, 1, 2, 3].slice(0, pick(1, 4, 1)).map((i) => shape(i, step)), solids: [{ shape: "ellipse", name: "Pilar", kind: "pillar", x: pick(2, 12, step), y: pick(2, 12, step), rx: 0.5, ry: 0.5 }], accesses: [mouth(pick(1, 12, step), pick(1, 12, step), 1)] }
+            const step = n % 3 ? 0.5 : 0.1,
+                open = n % 2 > 0
+            const answer = { floors: [0, 1, 2, 3].slice(0, pick(1, 4, 1)).map((i) => shape(i, step)), solids: [{ shape: "ellipse", name: "Pilar", kind: "pillar", x: pick(2, 12, step), y: pick(2, 12, step), rx: 0.5, ry: 0.5 }], accesses: [{ kind: open ? "door" : "stairs", x: pick(1, 12, step), y: pick(1, 12, step), width: 1 }] }
             try {
-                const { message, problems } = build("indoor", answer, 15, 15)
+                const { message, problems } = build(open ? "mixed" : "indoor", answer, 15, 15)
                 built++
                 if (message && !problems.length) silent.push(JSON.stringify(answer))
             } catch (error) {

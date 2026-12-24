@@ -1,6 +1,6 @@
 import { graph, type Graph, type Segment } from "../barriers/schema"
 import { validateBarrierGraph } from "../barriers/graph"
-import { diff, projectPointToSegment, span, wallsOf, length, resolveBlockingSegments } from "../barriers/geometry"
+import { at, diff, projectPointToSegment, span, wallsOf, length, resolveBlockingSegments } from "../barriers/geometry"
 import { sweepToken, spatialIndex } from "../barriers/collision"
 import { gridToWorld, worldToGrid, type Point } from "../maps/geometry"
 import { circulation, contours } from "./contours"
@@ -58,8 +58,17 @@ const openDoors = (g: Graph) => resolveBlockingSegments({ ...g, doors: g.doors.m
 /** Circulação da planta por contornos sobre as paredes atuais, que o mestre pode ter ajustado. */
 function walk(d: Draft, g: Graph, plan: FreePlan) {
     const { columns, rows } = d.settings,
-        { area, portals } = contours(plan, columns, rows)
-    return circulation(plan, area, openDoors(g).map(({ a, b }) => ({ a: worldToGrid(d.grid, a), b: worldToGrid(d.grid, b) })), portals, columns, rows)
+        { area, portals, walls } = contours(plan, columns, rows),
+        fence = walls.filter((s) => s.barrier !== undefined),
+        rest = walls.filter((s) => s.barrier === undefined)
+    /** O mestre pode ter movido ou dividido a barreira: vale a parede mais perto do traço dela que de qualquer outra. */
+    const far = (s: Segment, list: Segment[]) => [0.1, 0.5, 0.9].reduce((sum, t) => sum + Math.min(...list.map((row) => projectPointToSegment(at(s, t), row).distance)), 0) / 3
+    const blocking = openDoors(g).map(({ a, b }) => {
+        const s = { a: worldToGrid(d.grid, a), b: worldToGrid(d.grid, b) }
+        const own = fence.length ? far(s, fence) : Infinity
+        return { ...s, barrier: own <= 0.5 && own < far(s, rest) }
+    })
+    return circulation(plan, area, blocking, portals, columns, rows)
 }
 function structure(d: Draft, c: Content) {
     const g = c.graph,
