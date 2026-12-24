@@ -1,6 +1,7 @@
 import mongoose, { type ClientSession, type Document } from "mongoose"
 import { idsOf } from "../../adventures/refs"
 import type { CopiedCollection } from "../../adventures/registry"
+import { MemberModel } from "../../models"
 import type { AtlasMarkDoc, AtlasNodeDoc } from "../../models/atlas"
 import type { BarrierRow } from "../../models/barriers"
 import type { CastMemberDoc } from "../../models/cast"
@@ -16,6 +17,8 @@ import type { SceneDescriptionDoc } from "../../models/scene-description"
 import type { ScenePrepDoc } from "../../models/scene-prep"
 import type { SessionBlockDoc, SessionPrepDoc, SessionVersionDoc } from "../../models/session-prep"
 import type { Change, Operation, Row } from "../../models/tokens"
+import { missing } from "../access"
+import { houseRulesOf } from "../plan/house-rules"
 import type { BattlemapRow, LiveTokens, MapAssetRow, MapRow, MapVersionRow, SceneRow, TokenAssetRow } from "./clean/board"
 import type { NpcRow } from "./clean/cast"
 import type { HolderBefore } from "./clean/journal"
@@ -89,6 +92,10 @@ const LIGHT = [
 export type PlayFact = Pick<PlayDoc, "_id" | "sessionId" | "startedAt" | "versions">
 export interface Source {
     campaignId: string
+    ownerId: string
+    /** O mestre como participante da origem: o dono das imagens. */
+    masterId: string
+    houseRules: string
     plan: CampaignPlanDoc | null
     original: CampaignPlanVersionDoc | null
     rows: Rows
@@ -125,6 +132,12 @@ export async function readSource(campaignId: string): Promise<Source> {
     return source!
 }
 
+/** O mestre como participante da origem. */
+export async function readSourceMaster(campaignId: string): Promise<string | null> {
+    const row = await MemberModel.findOne({ campaignId, role: "owner" }).select({ _id: 1 }).lean()
+    return row ? hexOf(row._id) : null
+}
+
 async function readAll(campaignId: string, session: ClientSession): Promise<Source> {
     const all = <T>(name: string, filter: object = {}, projection?: object) => collection(name).find({ campaignId, ...filter }, { session, projection }).toArray() as unknown as Promise<T[]>
     const rows: Record<string, unknown[]> = {}
@@ -142,14 +155,21 @@ async function readAll(campaignId: string, session: ClientSession): Promise<Sour
 
     const own = new Set<string>()
     for (const name of LIGHT) for (const row of read[name]) for (const id of idsOf(row._id)) own.add(id)
+    for (const map of read.campaign_battlemap_versions) for (const id of idsOf(map.id)) own.add(id)
     for (const token of read.campaign_scene_tokens) for (const id of idsOf(token.id)) own.add(id)
     for (const id of idsOf([plan?.nodes, original?.content.nodes].map((nodes) => nodes?.map((node) => node.id)))) own.add(id)
     for (const name of LIVED) for (const row of await all<{ _id: unknown }>(name, {}, { _id: 1 })) for (const id of idsOf(row._id)) own.add(id)
-    for (const row of await mongoose.connection.collection("campaign_members").find({ campaignId: new mongoose.Types.ObjectId(campaignId) }, { session, projection: { _id: 1 } }).toArray()) own.add(hexOf(row._id))
+    const members = await MemberModel.find({ campaignId }).select({ role: 1, userId: 1 }).session(session).lean()
+    for (const member of members) own.add(hexOf(member._id))
+    const master = members.find((member) => member.role === "owner")
+    if (!master) throw missing()
     const characters = new Set((await all<{ _id: unknown }>("campaign_characters", {}, { _id: 1 })).map((row) => hexOf(row._id)))
 
     return {
         campaignId,
+        ownerId: master.userId,
+        masterId: hexOf(master._id),
+        houseRules: await houseRulesOf(campaignId, session),
         plan,
         original,
         rows: read,

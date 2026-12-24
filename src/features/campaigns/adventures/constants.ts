@@ -27,7 +27,7 @@ export const COPY_STAGE_LABELS: Record<CopyStage, string> = {
 
 /** Motivos fixos de falha: a mensagem do armazenamento ou do banco nunca aparece. */
 export const COPY_FAILURES = {
-    access: "A cópia parou porque uma das campanhas foi arquivada ou o acesso mudou.",
+    access: "A cópia parou porque a campanha de destino foi arquivada ou o acesso a uma delas mudou.",
     storage: "O armazenamento não respondeu. Tente de novo: os arquivos já copiados são aproveitados.",
     missing: "Um arquivo da origem não existe mais. Confira os mapas e as imagens dela e tente de novo.",
     space: "Não há espaço suficiente na campanha de destino. Deixe materiais de fora ou libere espaço.",

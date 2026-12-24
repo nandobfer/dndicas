@@ -6,6 +6,8 @@ import type { Model } from "mongoose"
  */
 export interface CleanContext {
     ownerId: string
+    /** O mestre como participante da origem, que a troca de ids leva ao do destino. */
+    masterId: string
     /** Servidor que cuida das filas do destino. */
     instance: string
     now: number

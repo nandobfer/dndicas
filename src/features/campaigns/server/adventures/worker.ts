@@ -1,0 +1,140 @@
+import { randomUUID } from "node:crypto"
+import mongoose from "mongoose"
+import { logger } from "@/lib/logger"
+import { COPY_LIMITS as L, FINAL_COPY_FAILURES } from "../../adventures/constants"
+import { copies, copyOrigins, copyPieces, type CopyDoc } from "../../models/adventures"
+import { CampaignPlans } from "../../models/plan"
+import { marks, parts } from "../../models/materials"
+import { instance } from "../materials/uploads"
+import { changed } from "../realtime"
+import { backoff, free, leased, LostLease } from "../structure/job"
+import { mayCopy } from "./access"
+import { dropFiles, filesStage, heavyStage } from "./files"
+import { finishStage } from "./finish"
+import { commit, CopyError, owned, type CopyJob } from "./job"
+import { auditCopy, notifyCopy } from "./notify"
+import { readStage } from "./prepare"
+import { wakeCopies } from "./wake"
+
+/** Fila das cópias de preparação (DND-146). Cada etapa é gravada ao terminar: uma parada no meio continua dela, e não do começo. */
+const REST = 60_000
+/** Quanto uma cópia que falhou guarda do que já fez, à espera de "Tentar de novo". */
+const KEEP = 24 * 3600_000
+const STAGES = { read: readStage, files: filesStage, heavy: heavyStage, finish: finishStage }
+let busy = false
+
+const due = (now: number) => ({ instance: instance(), $and: [{ $or: [{ state: "running" as const }, { dirty: true }] }, free(now)] })
+
+export async function sweepCopies(options: { schedule?: boolean } = {}) {
+    if (busy || mongoose.connection.readyState !== 1) return
+    busy = true
+    try {
+        for (let copy = await claim(); copy; copy = await claim()) await (copy.state === "running" ? work(copy) : clean(copy))
+    } catch (error) {
+        logger.warn({ module: "campaign-copies", reason: (error as Error)?.name }, "Cópia de preparação pendente.")
+    } finally {
+        busy = false
+    }
+    if (options.schedule === false) return
+    const next = await copies().findOne({ instance: instance(), $or: [{ state: "running" }, { dirty: true }] }, { sort: { next: 1 }, projection: { next: 1, until: 1 } })
+    if (next) wakeCopies(Math.min(REST, Math.max(1000, Math.max(next.next, next.until ?? 0) - Date.now())))
+}
+function claim() {
+    const now = Date.now()
+    return copies().findOneAndUpdate(due(now), { $set: { claim: randomUUID(), until: now + L.leaseMs } }, { sort: { next: 1 }, returnDocument: "after" })
+}
+const release = (copy: CopyDoc) => copies().updateOne({ _id: copy._id, claim: copy.claim! }, { $unset: { claim: 1, until: 1 } }).catch(() => undefined)
+
+async function work(copy: CopyDoc) {
+    await leased(
+        () => copies().updateOne(owned(copy), { $set: { until: Date.now() + L.leaseMs } }),
+        async (signal) => {
+            const job: CopyJob = { copy, signal }
+            try {
+                while (copy.state === "running") {
+                    if (!(await mayCopy(copy))) throw new CopyError("access")
+                    await STAGES[copy.stage](job)
+                    if (copy.state === "running") await notifyCopy(copy._id, copy.ownerId, true)
+                }
+            } catch (error) {
+                if (!(error instanceof LostLease) && !signal.aborted) await failed(job, error).catch(() => undefined)
+            }
+        },
+    )
+    await release(copy)
+    if (copy.state === "ready") await announce(copy)
+    await notifyCopy(copy._id, copy.ownerId)
+}
+
+async function failed(job: CopyJob, error: unknown) {
+    const { copy } = job
+    const code = error instanceof CopyError ? error.code : "internal"
+    const attempts = copy.attempts + 1
+    logger.warn({ module: "campaign-copies", copyId: copy._id, stage: copy.stage, attempts, code, reason: (error as Error)?.name }, "Uma etapa da cópia de preparação falhou.")
+    const final = FINAL_COPY_FAILURES.includes(code)
+    if (!final && code !== "changed" && attempts < L.attempts) return commit(job, { attempts, next: Date.now() + backoff(attempts) })
+    await commit(job, { state: "failed", failure: code, attempts, dirty: true, next: Date.now() + (final ? 0 : KEEP) })
+    await auditCopy(copy.ownerId, copy._id, "ATUALIZAR", { state: "failed", stage: copy.stage, code })
+}
+
+async function announce(copy: CopyDoc) {
+    const { target, version } = copy.request
+    await auditCopy(copy.ownerId, copy._id, "ATUALIZAR", { state: "ready", sourceId: copy.sourceId, targetId: copy.targetId, target: target.kind, version, counts: copy.counts, bytes: copy.bytes })
+    await changed(copy.targetId, copy.ownerId, target.kind === "existing" ? "ATUALIZAR" : "CRIAR", { copyId: copy._id }).catch(() => undefined)
+    if (target.kind === "existing") {
+        const { notifyPlan } = await import("../plan/realtime")
+        const { notifyJournal } = await import("../journal/realtime")
+        const { notifyMaterials } = await import("../materials/realtime")
+        await Promise.all([notifyPlan(copy.targetId, copy.ownerId), notifyJournal(copy.targetId, copy.ownerId, { kind: "owner" }), notifyMaterials(copy.targetId, copy.ownerId)])
+    }
+}
+
+/** Apaga o que a cópia separou e, se ela não concluiu, tudo o que já tinha gravado no destino. Só mexe no que é desta cópia. */
+async function clean(copy: CopyDoc) {
+    const { _id: copyId, targetId, request } = copy
+    const mine = { _id: copyId, claim: copy.claim! }
+    try {
+        await leased(
+            () => copies().updateOne(mine, { $set: { until: Date.now() + L.leaseMs } }),
+            async (signal) => {
+                let pending = 0
+                if (copy.state !== "ready") {
+                    const files = (await copyPieces().find({ copyId, type: "file" }).toArray()).flatMap((row) => (row.type === "file" ? [row.to] : []))
+                    pending = await dropFiles(files)
+                    const versions: string[] = []
+                    let batch: { collection: string; id: unknown }[] = []
+                    const flush = async () => {
+                        for (const name of new Set(batch.map((row) => row.collection))) await mongoose.connection.collection(name).deleteMany({ campaignId: targetId, _id: { $in: batch.filter((row) => row.collection === name).map((row) => row.id as never) } })
+                        batch = []
+                    }
+                    for await (const piece of copyPieces().find({ copyId, type: "doc" }, { projection: { type: 1, collection: 1, "doc._id": 1 } })) {
+                        if (signal.aborted) throw new LostLease()
+                        if (piece.type !== "doc") continue
+                        if (piece.collection === "campaign_material_versions") versions.push(String(piece.doc._id))
+                        // Numa campanha que já existia, os documentos só entram na transação que conclui: não há o que tirar.
+                        if (request.target.kind !== "existing") batch.push({ collection: piece.collection, id: piece.doc._id })
+                        if (batch.length >= L.batch) await flush()
+                    }
+                    await flush()
+                    await parts().deleteMany({ campaignId: targetId, version: { $in: versions } })
+                    await marks().deleteMany({ campaignId: targetId, version: { $in: versions } })
+                    if (request.target.kind !== "existing") {
+                        await CampaignPlans.deleteOne({ campaignId: targetId })
+                        await copyOrigins().deleteMany({ campaignId: targetId, copyId })
+                    }
+                }
+                if (signal.aborted) return
+                // O armazenamento falhou em apagar algo: a lista fica para a próxima passada.
+                const attempts = copy.attempts + 1
+                if (pending && attempts < L.attempts * 2) return void (await copies().updateOne(mine, { $set: { attempts, next: Date.now() + backoff(attempts) } }))
+                await copyPieces().deleteMany({ copyId })
+                // Uma nova tentativa recomeça da leitura: não sobrou nada das outras etapas.
+                await copies().updateOne(mine, { $set: { dirty: false, ...(copy.state === "failed" ? { stage: "read" as const } : {}) }, $unset: { plan: 1, joined: 1, reused: 1, cover: 1 } })
+            },
+        )
+    } catch (error) {
+        logger.warn({ module: "campaign-copies", copyId, reason: (error as Error)?.name }, "Limpeza de uma cópia de preparação pendente.")
+        await copies().updateOne(mine, { $set: { next: Date.now() + REST } }).catch(() => undefined)
+    }
+    await release(copy)
+}

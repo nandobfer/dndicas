@@ -1,5 +1,8 @@
 import mongoose from "mongoose"
 import type { CopyFailure, CopyStage, CopyState } from "../adventures/constants"
+import type { CopiedCollection } from "../adventures/registry"
+import type { PlanContent } from "../plan/types"
+import type { CastMemberDoc } from "./cast"
 import type { CopyRequest } from "../adventures/schema"
 
 /**
@@ -22,6 +25,18 @@ export type CopyDoc = {
     /** Só contagens: nenhum nome da origem fica aqui. */
     counts: Record<string, number>
     bytes: number
+    /** O que já estava no destino quando a origem foi separada: se mudar até a conclusão, a cópia separa de novo. */
+    reused?: { collection: CopiedCollection; id: string }[]
+    /** Quem do elenco do destino passa a aparecer também nos trechos trazidos. */
+    joined?: { memberId: string; places: CastMemberDoc["places"] }[]
+    /** Plano que entra no destino, já com os ids dele. */
+    plan?: { content: PlanContent; pacing: unknown; houseRules: string; origins: { itemId: string; identity: string }[] }
+    /** Capa da campanha nova. */
+    cover?: { key: string; url: string } | null
+    /** Tokens que ficaram de fora porque a posição de antes do jogo se perdeu. */
+    lost?: number
+    /** Terminou, e ainda há o que apagar: o que ela separou e, se não concluiu, o que já tinha gravado. */
+    dirty?: boolean
     revision: number
     attempts: number
     next: number
@@ -39,7 +54,8 @@ export type CopyPieceDoc = {
     copyId: string
     order: number
 } & (
-    | { type: "doc"; collection: string; doc: Record<string, unknown> }
+    /** `from`: o id na origem. `identity`: o do item na primeira campanha em que existiu. */
+    | { type: "doc"; collection: CopiedCollection; doc: Record<string, unknown>; from: string; identity: string | null }
     | { type: "file"; from: string; to: string; done: boolean }
 )
 

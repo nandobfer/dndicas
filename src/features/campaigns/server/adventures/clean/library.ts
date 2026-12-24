@@ -44,7 +44,7 @@ export type MediaRow = DocOf<typeof Assets> & { _id: unknown }
 /** A imagem passa a ser do mestre no destino, sem o pedido que a gerou nem a página de onde foi recortada. */
 export function cleanMedia(doc: MediaRow, ctx: CleanContext): MediaRow | null {
     if (doc.status !== "ready") return null
-    return { ...without(doc, "generationId", "derived"), createdBy: ctx.ownerId, revision: 1 }
+    return { ...without(doc, "generationId", "derived"), createdBy: ctx.ownerId, memberId: ctx.masterId, revision: 1 }
 }
 
 export type TrackRow = DocOf<typeof SoundTracks> & { _id: unknown }

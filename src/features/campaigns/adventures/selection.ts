@@ -21,6 +21,8 @@ export interface CopyItem {
     parentId?: string | null
     /** Nasceu de uma partida: só vai se o mestre pedir. */
     born?: boolean
+    /** Não vai sozinho, nem ao levar tudo: só quando algo o usa. */
+    aside?: boolean
 }
 export interface CopyChoice {
     going: ReadonlySet<string>
@@ -58,7 +60,7 @@ export function chooseItems(items: ReadonlyMap<string, CopyItem>, selection: Cop
     }
     if (selection.all)
         for (const item of items.values()) {
-            if (item.born) continue
+            if (item.born || item.aside) continue
             if (!isPlan(item)) take(item.id)
             else if (!item.parentId) takeTree(item.id)
         }
