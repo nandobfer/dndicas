@@ -8,8 +8,8 @@ import { useTimeline, type TimelineCompare } from "../timeline-context"
 import { StageBadge } from "../timeline-ui"
 
 /** O que a comparação com a história (DND-133) escreve em cima de cada item, igual no Mapa, na Linha e na Lista. */
-export const GHOST_LABELS: Record<GhostKind, string> = { improvised: "Improviso", original: "Só no original" }
-const GHOST_STYLES: Record<GhostKind, string> = { improvised: "border-solid border-emerald-300/70 bg-emerald-500/20 text-emerald-100", original: "border-dotted border-violet-300/80 text-violet-200" }
+export const GHOST_LABELS: Record<GhostKind, string> = { improvised: "Improviso", removed: "Saiu do plano", original: "Só no original" }
+const GHOST_STYLES: Record<GhostKind, string> = { improvised: "border-solid border-emerald-300/70 bg-emerald-500/20 text-emerald-100", removed: "border-dashed border-emerald-300/70 text-emerald-100", original: "border-dotted border-violet-300/80 text-violet-200" }
 const RETURNED = "Voltou ao previsto"
 const countText = (count: number) => `${count} ${count === 1 ? "divergência" : "divergências"}`
 

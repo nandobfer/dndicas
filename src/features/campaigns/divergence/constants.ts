@@ -60,6 +60,8 @@ export const DIVERGENCE_STAGES = ["match", "effects"] as const
 export type DivergenceStage = (typeof DIVERGENCE_STAGES)[number]
 export const DIVERGENCE_STAGE_LABELS: Record<DivergenceStage, string> = { match: "Ligando os improvisos ao plano", effects: "Procurando efeitos nos próximos capítulos" }
 
+export const DIVERGENCE_STAGE_NAMES: Record<DivergenceStage, string> = { match: "Ligações com o plano", effects: "Efeitos por capítulo" }
+
 /** `waiting`: os fatos acabaram de mudar, e a leitura espera eles pararem. */
 export const DIVERGENCE_RUN_STATES = ["idle", "waiting", "running", "ready", "failed"] as const
 export type DivergenceRunState = (typeof DIVERGENCE_RUN_STATES)[number]

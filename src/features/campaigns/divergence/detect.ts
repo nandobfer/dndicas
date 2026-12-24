@@ -1,18 +1,20 @@
-import { planTree, type PlanTree } from "../plan/tree"
+import type { PlanTree } from "../plan/tree"
 import type { Confidence, DivergenceKind } from "./constants"
 import { applyVerdicts } from "./decisions"
-import { holderOf, isBroken, lineageOf, type Unit } from "./graph"
+import { holderOf, isBroken, lineageOf, reachableFrom, type PlanGraph, type Unit } from "./graph"
 import { affectedBy, impactOf, relevanceOf, startsFrom, startsFromEntry, startsFromReadings, type Start } from "./impact"
-import { readStory, type LivedUnit, type Story } from "./story"
+import { planAt, readStory, type LivedUnit, type Story } from "./story"
 import type { Divergence, DivergenceInput, DivergenceResult, FactSource, Night, NightOutcome } from "./types"
 
 /**
  * As nove divergências (DND-133), calculadas a cada leitura a partir do que o mestre confirmou: se um fato muda, elas mudam junto.
+ * O que cada fato foi se decide pelo plano que valia quando ele aconteceu; o que ele ainda alcança, pelo plano de hoje.
  * O plano nunca é tocado, e a falta de registro nunca vira omissão. Módulo puro.
  */
 
 const quote = (title: string) => `“${title}”`
 const APPROXIMATE = "Não há cópia do plano usado naquela noite: a comparação usa a versão mais próxima."
+const UNTIMED = "O roteiro mudou durante a sessão, e este fato não tem horário: a comparação usa a versão do fim dela."
 
 interface Draft {
     kind: DivergenceKind
@@ -35,6 +37,7 @@ interface Draft {
 
 function build(story: Story, draft: Draft): Divergence {
     const { night, facts = [] } = draft
+    const historical = night && !["world", "relation"].includes(draft.kind)
     const effects = story.input.readings.effects.filter((row) => !row.contradicts && facts.some((fact) => fact.id === row.factId))
     const affected = affectedBy(story, [...(draft.starts ?? []), ...startsFromReadings(story, effects, draft.title)])
     return {
@@ -51,7 +54,7 @@ function build(story: Story, draft: Draft): Divergence {
         sources: facts.map((fact) => fact.source),
         confidence: draft.confidence ?? "sure",
         by: draft.by ?? "rule",
-        uncertainties: [...(draft.uncertainties ?? []), ...(night?.approximate && !["world", "relation"].includes(draft.kind) ? [APPROXIMATE] : [])],
+        uncertainties: [...(draft.uncertainties ?? []), ...(historical && planAt(night, facts[0]?.source.at ?? null).approximate ? [APPROXIMATE] : []), ...(historical && night.earlier.length && facts.some((fact) => fact.source.at === null) ? [UNTIMED] : [])],
         relevance: relevanceOf(story, draft.about ?? [draft.unitId ?? null], affected),
         impact: impactOf(affected),
         affected,
@@ -66,11 +69,9 @@ const byOf = ({ by }: Pick<LivedUnit, "by">): Divergence["by"] => (by === "revie
 const asked = (confidence: Confidence, title: string) => (confidence === "sure" ? [] : [`A IA ligou este fato a ${quote(title)}. Confira se foi mesmo isso.`])
 const factOf = (outcome: NightOutcome | null) => (outcome ? [{ id: outcome.id, stamp: outcome.stamp, source: outcome.source }] : [])
 
-/** Onde o item estava no plano daquela noite, se era depois do que se jogou. */
-function laterPlace(unit: Unit, night: Night, usedTree: PlanTree | null, current: PlanTree) {
-    if (!night.sessionId) return null
-    const tree = usedTree?.byId.has(unit.nodeId) && usedTree.byId.has(night.sessionId) ? usedTree : current
-    if (!tree.byId.has(unit.nodeId) || !tree.byId.has(night.sessionId)) return null
+/** Onde o item estava no plano que valia, se era depois do que se jogou. O que ainda não estava nele não foi antecipado. */
+function laterPlace(unit: Unit, night: Night, tree: PlanTree) {
+    if (!night.sessionId || !tree.byId.has(unit.nodeId) || !tree.byId.has(night.sessionId)) return null
     const at = tree.positionOf(night.sessionId)
     if (unit.kind === "situation") {
         const sessions = tree.sequence.filter((node) => node.session?.covers.some((cover) => cover.id === unit.id))
@@ -83,16 +84,16 @@ function laterPlace(unit: Unit, night: Night, usedTree: PlanTree | null, current
 }
 
 function anticipations(story: Story): Draft[] {
-    const trees = new Map(story.input.nights.map((night) => [night.id, night.plan && planTree(night.plan)]))
     const rows = [...story.lived, ...[...story.likely].filter(([id]) => !story.lived.has(id))]
     const early = rows.flatMap(([unitId, lived]) => {
-        const unit = story.graph.units.get(unitId)
-        const place = unit && lived.night && laterPlace(unit, lived.night, trees.get(lived.night.id) ?? null, story.graph.tree)
-        return unit && place ? [{ unit, lived, place, night: lived.night! }] : []
+        const { units, tree } = story.graphAt(lived.night, lived.outcome)
+        const unit = story.graph.units.get(unitId) ?? units.get(unitId)
+        const place = unit && lived.night && laterPlace(unit, lived.night, tree)
+        return unit && place ? [{ unit, lived, place, tree, night: lived.night! }] : []
     })
     const ids = new Set(early.map((row) => row.unit.id))
     return early
-        .filter(({ unit }) => !lineageOf(story.graph.tree, unit.nodeId).some((node) => node.id !== unit.id && ids.has(node.id)))
+        .filter(({ unit, tree }) => !lineageOf(tree, unit.nodeId).some((node) => node.id !== unit.id && ids.has(node.id)))
         .map(({ unit, lived, place, night }) => ({
             kind: "anticipation" as const,
             of: unit.id,
@@ -117,7 +118,7 @@ type Closed = Map<string, LivedUnit>
 
 /** O improviso ou a outra alternativa que ficou no lugar do item. */
 function substitutions(story: Story): { drafts: Draft[]; taken: Set<string>; closed: Closed } {
-    const { graph, matches, outcomes, lived, states } = story
+    const { graph, graphAt, matches, outcomes, lived, states } = story
     const drafts: Draft[] = []
     const taken = new Set<string>()
     for (const match of matches) {
@@ -141,40 +142,40 @@ function substitutions(story: Story): { drafts: Draft[]; taken: Set<string>; clo
         })
     }
 
-    // Uma escolha feita fecha as outras saídas, menos as que ainda são alcançadas pela que se viveu.
-    const reached = new Set<string>()
-    for (const { targets } of graph.forks) {
-        for (const id of targets) if (lived.has(id)) reach(id)
-    }
-    function reach(start: string) {
-        const queue = [start]
-        for (const id of queue) for (const other of graph.next.get(id) ?? []) if (!reached.has(other)) queue.push((reached.add(other), other))
+    // Uma escolha feita fecha as outras saídas que o plano tinha então, menos as que ainda são alcançadas pela que se viveu.
+    const reached = new Map<PlanGraph, Set<string>>()
+    const reachedIn = (plan: PlanGraph) => {
+        if (!reached.has(plan)) reached.set(plan, new Set(plan.forks.flatMap(({ targets }) => targets.filter((id) => lived.has(id)).flatMap((id) => [...reachableFrom(id, plan.next)]))))
+        return reached.get(plan)!
     }
     const closed: Closed = new Map()
-    for (const { from, targets } of graph.forks) {
-        const chosen = targets.find((id) => lived.has(id))
-        if (!chosen) continue
-        for (const id of targets) {
-            if (id === chosen || lived.has(id) || reached.has(id) || taken.has(id) || states[id] === "postponed") continue
-            const unit = graph.units.get(id)!
-            const instead = lived.get(chosen)!
-            const { night, outcome, confidence } = instead
-            const inside = lost(story, id, closed, instead)
-            taken.add(id)
-            drafts.push({
-                kind: "substitution",
-                of: `${id}:${chosen}`,
-                title: unit.title,
-                cause: `Em ${quote(graph.units.get(from)!.title)}, a história seguiu por ${quote(graph.units.get(chosen)!.title)}.`,
-                effect: "Este caminho ficou para trás, com o que só se alcança por ele.",
-                night,
-                unitId: id,
-                otherId: chosen,
-                facts: factOf(outcome),
-                confidence,
-                by: byOf(instead),
-                starts: [...startsFrom(story, id, { self: true }), ...inside.filter((other) => other !== id).map((other): Start => ({ unitId: other, chain: [{ unitId: id, title: unit.title, how: "" }, { unitId: other, title: graph.units.get(other)!.title, how: "só se alcança por" }], follow: true }))],
-            })
+    for (const [chosen, instead] of lived) {
+        const { night, outcome, confidence } = instead
+        const then = graphAt(night, outcome)
+        for (const { from, targets } of then.forks) {
+            if (!targets.includes(chosen)) continue
+            for (const id of targets) {
+                if (lived.has(id) || reachedIn(then).has(id) || taken.has(id) || states[id] === "postponed") continue
+                const { title } = graph.units.get(id) ?? then.units.get(id)!
+                // O caminho só continua fechado se o plano de hoje ainda o tem como a outra saída.
+                const open = !graph.forks.some((fork) => fork.targets.includes(id) && fork.targets.includes(chosen)) || reachedIn(graph).has(id)
+                const inside = open ? [] : lost(story, id, closed, instead)
+                taken.add(id)
+                drafts.push({
+                    kind: "substitution",
+                    of: `${id}:${chosen}`,
+                    title,
+                    cause: `Em ${quote(then.units.get(from)!.title)}, a história seguiu por ${quote(then.units.get(chosen)!.title)}.`,
+                    effect: open ? "Este caminho ficou para trás naquela sessão. No plano de hoje, ele já não depende dessa escolha." : "Este caminho ficou para trás, com o que só se alcança por ele.",
+                    night,
+                    unitId: id,
+                    otherId: chosen,
+                    facts: factOf(outcome),
+                    confidence,
+                    by: byOf(instead),
+                    starts: open ? [] : [...startsFrom(story, id, { self: true }), ...inside.filter((other) => other !== id).map((other): Start => ({ unitId: other, chain: [{ unitId: id, title, how: "" }, { unitId: other, title: graph.units.get(other)!.title, how: "só se alcança por" }], follow: true }))],
+                })
+            }
         }
     }
     return { drafts, taken, closed }
@@ -281,9 +282,34 @@ function factIn({ input: { nights } }: Story, id: string) {
     return null
 }
 
+/** Se o item já tinha acontecido quando se chegou ao fato, na mesma ordem do caminho vivido. Se só um dos dois tem horário, não há como saber: vale que sim. */
+function knownBefore({ input: { nights }, lived, matches, outcomes }: Story) {
+    const order = new Map(nights.flatMap((night, at) => night.outcomes.map((outcome, i) => [outcome.id, { at, i }] as const)))
+    const facts = Map.groupBy(matches.filter((match) => match.unitId && match.way === "is" && match.confidence === "sure"), (match) => match.unitId!)
+    return (id: string, reached: NightOutcome): boolean => {
+        const own = lived.get(id)
+        if (!own) return false
+        const told = [...(own.outcome ? [own.outcome] : []), ...(facts.get(id) ?? []).map((match) => outcomes.get(match.factId)!.outcome)]
+        const mark = order.get(reached.id)!
+        return (
+            !told.length ||
+            told.some((fact) => {
+                const place = order.get(fact.id)!
+                if (place.at !== mark.at) return place.at < mark.at
+                // Uma sessão ou um capítulo está em curso desde o começo dela.
+                if (fact.kind === "session" || fact.kind === "chapter") return true
+                const [mine, its] = [fact.source.at, reached.source.at]
+                return mine !== null && its !== null ? mine <= its : (mine === null) !== (its === null) || place.i <= mark.i
+            })
+        )
+    }
+}
+
 /** Trechos vividos que o plano não previa e, depois deles, a volta a um marco previsto. */
 function detours(story: Story): Draft[] {
-    const { steps, graph, matchOf, outcomes, input, lived } = story
+    const { steps, graph, graphAt, matchOf, outcomes, input } = story
+    const known = knownBefore(story)
+    const unregistered = new Set(input.nights.flatMap((night) => night.outcomes.flatMap((row) => (row.outcome === "unknown" && row.nodeId ? [row.nodeId] : []))))
     const nights = new Map(input.nights.map((night) => [night.id, night]))
     const drafts: Draft[] = []
     let run: typeof steps = []
@@ -292,17 +318,17 @@ function detours(story: Story): Draft[] {
     let off = false
     const flush = (index: number) => {
         const night = run[0] && nights.get(run[0].nightId!)
-        const back = steps.slice(index).find((step) => !step.improvised)?.unitId
+        const back = steps.slice(index).find((step) => !step.improvised)
         if (night)
             drafts.push({
                 kind: "branch",
                 of: run[0]!.factId!,
                 title: run[0]!.title,
                 cause: run.length > 1 ? `${run.length} acontecimentos de ${quote(night.title)} não estavam no plano.` : `Aconteceu em ${quote(night.title)} e não estava no plano.`,
-                effect: back ? `Depois disso, a história voltou a ${quote(graph.units.get(back)!.title)}.` : "Daqui a história segue por um caminho que o plano ainda não conhece.",
+                effect: back ? `Depois disso, a história voltou a ${quote(graph.units.get(back.unitId!)?.title ?? back.title)}.` : "Daqui a história segue por um caminho que o plano ainda não conhece.",
                 night,
                 unitId: last,
-                otherId: back ?? null,
+                otherId: back?.unitId ?? null,
                 facts: run.flatMap((step) => factOf(outcomes.get(step.factId!)!.outcome)),
                 about: [],
             })
@@ -320,21 +346,26 @@ function detours(story: Story): Draft[] {
         }
         flush(index)
         last = step.unitId
-        const unit = graph.units.get(step.unitId ?? "")
-        if (unit?.kind !== "milestone") continue
-        const around = unit.node!.requires.flatMap((group) => (group.nodeIds.some((id) => lived.has(id)) && (group.mode === "any" || group.nodeIds.every((id) => lived.has(id))) ? [] : group.nodeIds.filter((id) => graph.units.has(id) && !lived.has(id))))
         const night = step.nightId ? nights.get(step.nightId) : undefined
+        const fact = outcomes.get(step.factId ?? "")?.outcome ?? null
+        const then = graphAt(night ?? null, fact)
+        const unit = then.units.get(step.unitId ?? "")
+        if (unit?.kind !== "milestone") continue
+        const around = fact ? unit.node!.requires.flatMap(({ mode, nodeIds }) => {
+            const missing = nodeIds.filter((id) => then.units.has(id) && !known(id, fact))
+            return mode === "any" && nodeIds.some((id) => known(id, fact)) ? [] : missing
+        }) : []
         if (night && (off || around.length))
             drafts.push({
                 kind: "convergence",
                 of: unit.id,
-                title: unit.title,
-                cause: around.length ? `Foi alcançado sem ${around.map((id) => quote(graph.units.get(id)!.title)).join(", ")}.` : `Foi alcançado em ${quote(night.title)} por um caminho que o plano não previa.`,
+                title: graph.units.get(unit.id)?.title ?? unit.title,
+                cause: around.length ? `Foi alcançado sem ${around.map((id) => quote(then.units.get(id)!.title)).join(", ")}.` : `Foi alcançado em ${quote(night.title)} por um caminho que o plano não previa.`,
                 effect: "O marco previsto aconteceu: o que depende dele continua valendo.",
                 night,
                 unitId: unit.id,
-                facts: factOf(outcomes.get(step.factId ?? "")?.outcome ?? null),
-                uncertainties: around.filter((id) => story.states[id] === "unknown").map((id) => `${quote(graph.units.get(id)!.title)} está sem registro: pode ter acontecido sem a revisão notar.`),
+                facts: factOf(fact),
+                uncertainties: around.filter((id) => story.states[id] === "unknown" || (unregistered.has(id) && !story.lived.has(id))).map((id) => `${quote(then.units.get(id)!.title)} está sem registro: pode ter acontecido sem a revisão notar.`),
             })
         off = false
     }

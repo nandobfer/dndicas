@@ -186,6 +186,17 @@ describe("regras na leitura", () => {
         expect(found.cause).toMatch(/Situação, de .+ para .+/)
     })
 
+    it("trocar a sessão do plano depois de encerrar não troca o plano daquela noite", async () => {
+        const id = await play()
+        await told(id, "happened", "Rendição")
+        // Depois do jogo, a cena vai para a sessão que já passou, e a partida é ligada a outra sessão e de volta.
+        await CampaignPlans.updateOne({ campaignId: world.id }, { $set: { "nodes.$[node].parentId": ONE }, $inc: { revision: 1 } }, { arrayFilters: [{ "node.id": P("Rendição") }] })
+        for (const sessionId of [P("Noite 2"), ONE]) await read(playApi(`${id}/plan`, "POST", { sessionId }))
+        expect((await plays().findOne({ _id: id }))!.versions).toHaveLength(3)
+        expect((await load()).nights[0]).toMatchObject({ approximate: false })
+        expect(row(await load(), "anticipation")).toMatchObject({ title: "Rendição" })
+    })
+
     it("a partida compara com o plano que usou, e não com o de agora", async () => {
         const id = await play()
         await told(id, "happened", "Rendição")
@@ -245,6 +256,41 @@ describe("leitura da IA", () => {
         expect(dto.run.pending).toBe(true)
         await items().updateOne({ _id: item }, { $set: { status: "rejected" } })
         expect((await load()).divergences).toEqual([])
+    })
+
+    it("reescrever o item do plano tira a leitura que falava dele, até a IA ler de novo", async () => {
+        await told(await play(), "improvised", BRAKKA)
+        linkBrakka()
+        await analyze()
+        await sweep()
+        const rewrite = async (title: string, summary: string) => {
+            await CampaignPlans.updateOne({ campaignId: world.id }, { $set: { "nodes.$[node].summary": summary } }, { arrayFilters: [{ "node.id": P(title) }] })
+            return load()
+        }
+        const dto = await rewrite("Rendição", "Agora Brakka ajuda o grupo.")
+        expect(row(dto, "invalidation")).toBeUndefined()
+        // A que fala de outro item continua valendo.
+        expect(row(dto, "substitution")).toBeTruthy()
+        expect(dto.run.planChanged).toBe(true)
+        expect(row(await rewrite("Emboscada de Brakka", "Brakka só observa."), "substitution")).toBeUndefined()
+        await analyze()
+        await sweep()
+        expect((await load()).run).toMatchObject({ state: "ready", planChanged: false })
+        expect(row(await load(), "invalidation")).toBeTruthy()
+    })
+
+    it("mostra o que cada etapa consumiu, nesta análise e na campanha toda", async () => {
+        await told(await play(), "improvised", BRAKKA)
+        await analyze()
+        const { round } = (await divergenceRuns().findOne({ _id: world.id }))!
+        const paid = (at: number, stage: string, n: number, usd: number | null) => ({ origin: "campaign-divergences", subject: world.id, dedupKey: `divergences:${world.id}:${at}:divergence-${stage}:${n}:x`, provider: "openai", model: "m", ...(usd === null ? {} : { costUsd: usd }), createdAt: new Date() })
+        await AiConsumption.collection.insertMany([paid(round, "match", 1, 0.25), paid(round, "effects", 2, 0.5), paid(round, "effects", 3, 0.5), paid(round - 1, "match", 4, null)] as never)
+        const { run } = await load()
+        expect(run.round).toEqual({ usd: 1.25, calls: 3, stages: { match: { usd: 0.25, calls: 1 }, effects: { usd: 1, calls: 2 } } })
+        // Uma chamada sem preço deixa a soma sem valor, nunca menor do que foi.
+        expect(run.cost).toMatchObject({ usd: null, calls: 4, stages: { match: { usd: null, calls: 2 }, effects: { usd: 1, calls: 2 } } })
+        await sweep()
+        expect(ai.generate.mock.calls.map(([call]) => call.consumptionKey.split(":").slice(0, 4))).toEqual([["divergences", world.id, String(round), "divergence-match"], ["divergences", world.id, String(round), "divergence-effects"], ["divergences", world.id, String(round), "divergence-effects"]].slice(0, calls().length))
     })
 
     it("uma etapa que falha deixa a outra valendo, e tentar de novo não paga a primeira outra vez", async () => {

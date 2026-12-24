@@ -8,7 +8,7 @@ import { plays, type PlayDoc } from "../../models/plays"
 import { items, type ItemDoc } from "../../models/session-analysis"
 import { sessionBlocks } from "../../models/session-prep"
 import { pieceOf, situationsOf } from "../../divergence/pieces"
-import type { DivergenceInput, FactSource, Night, NightChange, NightOutcome, PlanPiece } from "../../divergence/types"
+import type { DivergenceInput, FactSource, Night, NightChange, NightOutcome, PlanBase, PlanPiece } from "../../divergence/types"
 import type { PlanContent } from "../../plan/types"
 import { recordingOf, sourceHeads } from "../analysis/source"
 import { planReviewOf } from "../analysis/apply-plan"
@@ -21,12 +21,16 @@ import { contentOf } from "../plan/plan"
  * Só lê: nada do plano, do diário ou das partidas é gravado a partir daqui.
  */
 const stampOf = (...parts: unknown[]) => sha256(JSON.stringify(parts)).slice(0, 16)
+/** O que de um item do plano a IA lê. Reescrito, o que ela disse dele não vale mais; mudar de lugar ou de ordem não o reescreve. */
+export const targetStamp = ({ title, text }: { title: string; text: string }) => stampOf(title, text)
 const NO_SOURCE: FactSource = { playId: null, analysisId: null, itemId: null, entryId: null, recordingId: null, at: null, lineId: null }
 
 type Reviewed = Pick<ItemDoc, "_id" | "session" | "group" | "order" | "machine" | "edit" | "evidence" | "applied" | "linked">
 function sourceOf(item: Reviewed, playId: string | null): FactSource {
     const evidence = item.evidence.find((row) => recordingOf(item.session, row)) ?? item.evidence[0]
-    return { playId, analysisId: item.session, itemId: item._id, entryId: item.applied?.entryId ?? null, recordingId: evidence ? recordingOf(item.session, evidence) : null, at: evidence?.at ?? null, lineId: evidence?.lineId ?? null }
+    // O resumo e a anotação compartilhada levam a hora do fim da sessão: não dizem quando aquilo aconteceu.
+    const timed = evidence && evidence.from !== "summary" && evidence.from !== "shared"
+    return { playId, analysisId: item.session, itemId: item._id, entryId: item.applied?.entryId ?? null, recordingId: evidence ? recordingOf(item.session, evidence) : null, at: timed ? evidence.at : null, lineId: evidence?.lineId ?? null }
 }
 function outcomeOf(item: Reviewed, playId: string): NightOutcome {
     const { nodeId, kind, title, text, outcome } = planReviewOf(item)
@@ -42,30 +46,42 @@ const foundClues = ({ _id, status, clues }: PlayDoc, pieces: ReadonlyMap<string,
               return found && piece ? [{ id: `clue:${_id}:${id}`, nodeId: id, kind: null, title: piece.title, text: "", outcome: "happened", source: { ...NO_SOURCE, playId: _id, at }, stamp: "found" }] : []
           })
 
-type PlanBase = Pick<PlanContent, "nodes" | "paths">
 type Copy = Pick<CampaignPlanVersionDoc, "version" | "content" | "createdAt">
 const WITHOUT_TEXT = { "content.nodes.brief": 0, "content.story": 0 }
+
+/** As versões que valeram durante o jogo. Trocar a sessão do plano depois de encerrar guarda outra, que não é a daquela noite. */
+const usedDuring = ({ versions, endedAt }: PlayDoc) => versions.filter((row, i) => i === 0 || endedAt === null || row.at < endedAt)
 
 /** As cópias do plano que as partidas usaram e, nas que não guardaram nenhuma, a que mais se aproxima. */
 async function usedPlans(campaignId: string, list: readonly PlayDoc[], original: number | null) {
     const heads = await CampaignPlanVersions.find({ campaignId }).select({ version: 1, createdAt: 1 }).sort({ version: 1 }).lean<Pick<Copy, "version" | "createdAt">[]>()
     const known = new Set(heads.map((row) => row.version))
+    const near = (at: number) => heads.filter((row) => row.createdAt.getTime() <= at).at(-1)?.version
     const choice = new Map(
         list.map((play) => {
-            const used = play.versions.at(-1)?.plan
             // Registrada depois de jogada: a cópia é do dia do registro, não da noite.
-            const later = play.origin === "manual"
-            if (used === null && !later) return [play._id, { version: null, approximate: false }]
-            if (used && !later && known.has(used)) return [play._id, { version: used, approximate: false }]
-            const near = heads.filter((row) => row.createdAt.getTime() <= play.startedAt).at(-1)?.version ?? original ?? used ?? null
-            return [play._id, { version: near, approximate: true }]
+            if (play.origin === "manual") return [play._id, [{ at: play.startedAt, version: near(play.startedAt) ?? original ?? play.versions[0]?.plan ?? null, approximate: true }]]
+            return [
+                play._id,
+                usedDuring(play).map(({ at, plan }) => {
+                    if (plan === null || (plan && known.has(plan))) return { at, version: plan, approximate: false }
+                    return { at, version: near(at) ?? original ?? null, approximate: true }
+                }),
+            ]
         }),
     )
-    const versions = [...new Set([...[...choice.values()].flatMap((row) => row.version ?? []), ...(original === null ? [] : [original])])]
+    const versions = [...new Set([...[...choice.values()].flatMap((used) => used.flatMap((row) => row.version ?? [])), ...(original === null ? [] : [original])])]
     const rows = versions.length ? await CampaignPlanVersions.find({ campaignId, version: { $in: versions } }).select(WITHOUT_TEXT).lean<Copy[]>() : []
     const contents = new Map<number, PlanBase>(rows.map((row) => [row.version, contentOf(row.content)]))
     const read = (version: number | null) => (version === null ? null : (contents.get(version) ?? null))
-    return { original: read(original), of: (id: string) => ({ plan: read(choice.get(id)!.version), approximate: choice.get(id)!.approximate }) }
+    return {
+        original: read(original),
+        of: (id: string): Pick<Night, "plan" | "approximate" | "earlier"> => {
+            const used = choice.get(id)!.map((row) => ({ at: row.at, plan: read(row.version), approximate: row.approximate }))
+            const { plan, approximate } = used.at(-1)!
+            return { plan, approximate, earlier: used.slice(0, -1).map((row, i) => ({ until: used[i + 1]!.at, plan: row.plan, approximate: row.approximate })) }
+        },
+    }
 }
 
 const LAYER = (root: "now" | "before") => ({ [`${root}.kind`]: 1, [`${root}.draft.status`]: 1, [`${root}.draft.relations`]: 1, [`${root}.draft.details`]: 1 })
@@ -114,7 +130,7 @@ const dayOf = (at: number) => new Intl.DateTimeFormat("pt-BR", { timeZone: "Amer
 export interface DivergenceSource extends DivergenceInput {
     campaignId: string
     plan: { revision: number; originalVersion: number | null }
-    /** Leituras da IA que perderam a base: o fato mudou ou deixou de valer. */
+    /** Leituras da IA que perderam a base: o fato ou o item do plano mudou ou deixou de existir. */
     outdated: number
 }
 
@@ -175,12 +191,13 @@ export async function loadDivergenceSource(campaignId: string): Promise<Divergen
         ...loose.flatMap((id): Night[] => {
             const head = heads.get(id)
             const changes = head ? told(id, null) : []
-            return head && changes.length ? [{ id, analysisId: id, sessionId: null, title: `Sessão de ${dayOf(head.startedAt)}`, startedAt: head.startedAt, finished: false, open: false, plan: null, approximate: false, outcomes: [], changes }] : []
+            return head && changes.length ? [{ id, analysisId: id, sessionId: null, title: `Sessão de ${dayOf(head.startedAt)}`, startedAt: head.startedAt, finished: false, open: false, plan: null, earlier: [], approximate: false, outcomes: [], changes }] : []
         }),
     ].sort((a, b) => a.startedAt - b.startedAt)
 
     const stamps = new Map(nights.flatMap((night) => [...night.outcomes, ...night.changes].map((fact) => [fact.id, fact.stamp] as const)))
-    const valid = readings.filter((row) => stamps.get(row.factId) === row.stamp)
+    const targets = new Map([...current.nodes.map((node) => [node.id, targetStamp({ title: node.title, text: node.summary })] as const), ...pieces.map((piece) => [piece.id, targetStamp(piece)] as const)])
+    const valid = readings.filter((row) => stamps.get(row.factId) === row.stamp && row.unitId !== null && targets.get(row.unitId) === row.target)
     return {
         campaignId,
         plan: { revision: doc?.revision ?? 0, originalVersion: doc?.originalVersion ?? null },

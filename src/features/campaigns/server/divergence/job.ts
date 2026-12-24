@@ -28,6 +28,9 @@ export async function progress(job: DivergenceJob, stage: DivergenceStage, done:
     await notifyDivergences(job.doc._id, job.doc.ownerId)
 }
 
+/** O nome de cada etapa no registro de respostas e de consumo, comum a todos os trabalhos do agente. */
+export const paidStage = <S extends DivergenceStage>(stage: S) => `divergence-${stage}` as const
+
 /** Paga cada pedido uma vez: os mesmos fatos diante do mesmo capítulo já têm resposta. */
 export const asks =
     (job: DivergenceJob): RunStage<DivergenceStage> =>
@@ -44,7 +47,7 @@ export const asks =
                 settled: () => commit(job, { attempts: 0 }),
             },
             // A resposta é guardada junto com as de outras etapas do mesmo agente.
-            `divergence-${stage}` as DivergenceStage,
+            paidStage(stage) as DivergenceStage,
             schema,
             request,
         )

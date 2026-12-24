@@ -8,7 +8,7 @@ import { OptionTabs } from "@/components/ui/opex/option-tabs"
 import { SearchPicker } from "@/components/ui/opex/search-picker"
 import { Skeleton } from "@/core/ui/skeleton"
 import { cn } from "@/lib/utils"
-import { improvisedId } from "../../../../divergence/compare"
+import { copiedFrom, improvisedId } from "../../../../divergence/compare"
 import { CONFIDENCE_LABELS, IMPACT_LABELS, MATCH_WAY_LABELS, MATCH_WAYS, UNIT_STATE_LABELS, type MatchWay } from "../../../../divergence/constants"
 import type { Affected, Divergence, FactMatch, FactSource } from "../../../../divergence/types"
 import { useEntryMoments } from "../../../../hooks/useCampaignJournal"
@@ -142,11 +142,19 @@ export function GhostPanel({ view, id, onClose, className }: { view: ComparisonV
     if (!node || !kind) return null
     const step = view.comparison.trail.find((row) => row.nodeId === id)?.step
     const night = view.data.nights.find((row) => row.id === step?.nightId)
-    const match = view.data.matches.find((row) => improvisedId(row.factId) === id)
+    const match = view.data.matches.find((row) => row.factId === step?.factId)
+    const now = copiedFrom(id) && tree.byId.get(copiedFrom(id)!)
+    const place = now && (now.parentId ? tree.byId.get(now.parentId)?.title : null)
+    const when = night ? ` em “${night.title}”, ${day(night.startedAt)},` : ""
+    const text = {
+        improvised: `Aconteceu${when} e não estava no plano.`,
+        removed: step ? `Aconteceu${when} e já não está no plano atual.` : "Aqui a história aconteceu, mas este lugar já não está no plano atual.",
+        original: now ? `Era assim no plano original. Hoje é “${now.title}”${place ? `, em “${place}”` : ""}.` : "Estava no plano original e já não está no plano atual.",
+    }[kind]
     const about = view.data.divergences.filter((row) => row.unitId === id || row.factIds.some((fact) => improvisedId(fact) === id))
     return (
         <Frame title={node.title} trail={<span className="text-xs"><GhostBadge kind={kind} /></span>} onClose={onClose} className={className}>
-            <p className="text-white/80">{kind === "improvised" ? `Aconteceu${night ? ` em “${night.title}”, ${day(night.startedAt)},` : ""} e não estava no plano.` : "Estava no plano original e já não está no plano atual."}</p>
+            <p className="text-white/80">{text}</p>
             {node.summary && <p className="whitespace-pre-line break-words text-white/70">{node.summary}</p>}
             {match && (
                 <Section title="A que item do plano corresponde" hint="Corrigir aqui não marca nada como acontecido no diário.">
@@ -249,7 +257,7 @@ function MatchEditor({ match, view }: { match: FactMatch; view: ComparisonView }
         <li className="space-y-1.5 rounded-lg border border-white/10 bg-black/20 p-2">
             <p className="break-words font-medium">{match.title}</p>
             <p className="text-xs text-white/60">
-                {chosen ? `${MATCH_WAY_LABELS[match.way]}: ${chosen.title}` : "Nenhum item do plano"}
+                {chosen ? `${MATCH_WAY_LABELS[match.way]}: ${chosen.title}` : match.unitId ? "O item já não está no plano atual" : "Nenhum item do plano"}
                 {match.by === "ai" && ` (IA, ${CONFIDENCE_LABELS[match.confidence].toLowerCase()})`}
                 {match.by === "master" && " (corrigido por você)"}
             </p>
@@ -265,7 +273,7 @@ function MatchEditor({ match, view }: { match: FactMatch; view: ComparisonView }
                         disabled={actions.pending}
                         onChange={(next) => {
                             setWay(next)
-                            if (match.unitId) set(match.unitId, next)
+                            if (chosen) set(chosen.id, next)
                         }}
                     />
                     <div className="flex flex-wrap gap-1">

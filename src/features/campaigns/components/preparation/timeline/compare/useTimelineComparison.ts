@@ -103,14 +103,18 @@ export function useTimelineComparison({ campaignId, plan, plain, navigation, act
     const ghost = !opened && location.divergence && comparison?.ghosts.has(location.divergence) ? location.divergence : null
 
     const model = useMemo((): TimelineModel => {
-        if (!data || !comparison || !merged) return plain
+        if (!data || !comparison) return plain
+        const base = merged ?? plain
         const { ghosts, links, returns } = comparison
-        const { tree, facts } = merged
+        const { tree, facts } = base
         const lived = frame?.lived ?? comparison.lived
         const stageIn = (id: string, stage: PlanStage): PlanStage => {
-            if (lived.has(id) && (on || ghosts.has(id))) return "lived"
-            return frame ? (tree.byId.get(id)?.status ?? stage) : stage
+            if (lived.has(id)) return "lived"
+            // O diário marca o item que a revisão ligou; se o mestre corrigiu a correspondência, vale a correção.
+            return frame || (stage === "lived" && data.states[id]) ? (tree.byId.get(id)?.status ?? stage) : stage
         }
+        const stages = new Map([...base.stages].map(([id, stage]) => [id, stageIn(id, stage)]))
+        if (!merged) return [...stages].every(([id, stage]) => plain.stages.get(id) === stage) ? plain : { ...plain, stages }
         const content = frame ? { ...merged.content, currentNodeId: frame.nowId && tree.byId.has(frame.nowId) ? frame.nowId : null } : merged.content
 
         const chains = (rows: readonly Divergence[]) => rows.flatMap((row) => [...chainOf(row, comparison, data)])
@@ -123,7 +127,7 @@ export function useTimelineComparison({ campaignId, plan, plain, navigation, act
         return {
             ...merged,
             content,
-            stages: new Map([...merged.stages].map(([id, stage]) => [id, stageIn(id, stage)])),
+            stages,
             filter: shown,
             compare: { on, plan: plain.content, ghosts, links, returns: on ? returns : NOTHING, marks: countMarks(placed, tree), fresh: frame?.fresh ?? NOTHING, hidden: frame?.hidden ?? NOTHING, drawn },
         }
@@ -172,6 +176,8 @@ export function useTimelineComparison({ campaignId, plan, plain, navigation, act
     return {
         query,
         on,
+        /** Sem a camada atual, o que está na tela não é o plano que se edita. */
+        readOnly: on && !!comparison && !picked.has("current"),
         model,
         view,
         /** O que a tela destaca: o item aberto ou o lugar da divergência. */

@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest"
 import { summaryOf, summaryText } from "@/features/campaigns/divergence/decisions"
 import { situationsOf } from "@/features/campaigns/divergence/pieces"
 import type { PlanRequirement } from "@/features/campaigns/plan/schema"
-import type { MatchReading } from "@/features/campaigns/divergence/types"
+import type { MatchReading, Night } from "@/features/campaigns/divergence/types"
 import { add, all, any, connect, P, plan, remove } from "../plan/build"
 import { change, clue, detect, input, kinds, night, one, touched } from "./build"
 
@@ -155,12 +155,56 @@ describe("ramificação e convergência", () => {
     })
 })
 
+/** O mesmo fato, com o horário em que aconteceu. */
+const timed = (row: Night, times: Record<string, number>): Night => ({ ...row, outcomes: row.outcomes.map((fact) => ({ ...fact, source: { ...fact.source, at: times[fact.title] ?? null } })) })
+
+describe("o plano que valia quando aconteceu", () => {
+    const nodes = [add("cap", "chapter"), add("s1", "session", "cap"), add("mapa", "scene", "s1"), add("trilha", "scene", "s1"), add("templo", "milestone", "s1")] as const
+    const free = plan(...nodes)
+    const strict = { ...free, nodes: free.nodes.map((row) => (row.id === P("templo") ? { ...row, requires: [all("trilha")] } : row)) }
+
+    it("a cena em que a história voltou ao plano pode sair dele depois", () => {
+        const played = night(free, "n1", "s1", [["happened", "mapa"], ["improvised", "gruta"], ["happened", "trilha"]])
+        const branch = one(input({ ...free, nodes: free.nodes.filter((row) => row.id !== P("trilha")) }, [played]), "branch")
+        expect(branch).toMatchObject({ otherId: P("trilha"), effect: "Depois disso, a história voltou a “trilha”." })
+    })
+    it("uma exigência posta depois não vira convergência na sessão que já passou", () => {
+        const played = night(free, "n1", "s1", [["happened", "mapa"], ["happened", "templo"]])
+        expect(kinds(input(strict, [played]))).toEqual([])
+        expect(kinds(input(free, [{ ...played, plan: strict }]))).toEqual(["convergence templo"])
+    })
+    it("trocar de roteiro durante a sessão separa o que aconteceu antes e depois", () => {
+        const at = (time: number) => input(strict, [timed({ ...night(strict, "n1", "s1", [["happened", "templo"]]), earlier: [{ until: 100, plan: free, approximate: false }] }, { templo: time })])
+        expect(kinds(at(50))).toEqual([])
+        expect(kinds(at(150))).toEqual(["convergence templo"])
+        const untimed = input(strict, [{ ...night(strict, "n1", "s1", [["happened", "templo"]]), earlier: [{ until: 100, plan: free, approximate: false }] }])
+        expect(one(untimed, "convergence").uncertainties).toContain("O roteiro mudou durante a sessão, e este fato não tem horário: a comparação usa a versão do fim dela.")
+    })
+    it("a escolha é a que o plano oferecia então, e só fecha o que o de hoje ainda põe em jogo", () => {
+        const roads = plan(add("cap", "chapter"), add("escolha", "milestone", "cap"), add("norte", "session", "cap", done), add("sul", "session", "cap", done), connect("escolha", "norte", "Norte"), connect("escolha", "sul", "Sul"))
+        const before = { ...roads, paths: [] }
+        const played = [["happened", "sul"]] as [["happened", string]]
+        expect(kinds(input(roads, [night(before, "n1", "sul", played)]))).toEqual([])
+        expect(one(input(roads, [night(roads, "n1", "sul", played)]), "substitution").impact).toBe("review")
+        expect(one(input(before, [night(roads, "n1", "sul", played)]), "substitution")).toMatchObject({ title: "norte", impact: "none" })
+    })
+    it("o que o marco exigia e só aconteceu depois não apaga a convergência", () => {
+        const first = night(strict, "n1", "s1", [["happened", "templo"]])
+        expect(kinds(input(strict, [first, night(strict, "n2", "s1", [["happened", "trilha"]])]))).toEqual(["convergence templo"])
+        const same = night(strict, "n1", "s1", [["happened", "templo"], ["happened", "trilha"]])
+        expect(kinds(input(strict, [timed(same, { templo: 10, trilha: 20 })]))).toEqual(["convergence templo"])
+        expect(kinds(input(strict, [timed(same, { templo: 20, trilha: 10 })]))).toEqual([])
+        expect(kinds(input(strict, [timed(same, { templo: 20 })]))).toEqual([])
+    })
+})
+
 describe("mudança do mundo e de relação", () => {
     const cites = plan(add("cap", "chapter"), add("s1", "session", "cap"), add("s2", "session", "cap"), add("emboscada", "scene", "s2", { ...done, involved: [NPC] }), add("s3", "session", "cap", { requires: [all("emboscada")] }))
-    it("chega a quem cita a ficha, por um único salto", () => {
+    it("chega a quem cita a ficha e, sem a IA, a quem depende expressamente dele", () => {
         const value = input(cites, [night(cites, "n1", "s1", [], { changes: [change("n1", NPC, "Inimiga", "Aliada")] })])
         expect(kinds(value)).toEqual(["world Brakka"])
-        expect(touched(value, "world")).toEqual(["emboscada:review"])
+        expect(touched(value, "world")).toEqual(["emboscada:review", "s3:context:indireto"])
+        expect(one(value, "world").affected[1]!.chain.map((step) => `${step.how} ${step.title}`.trim())).toEqual(["Brakka", "cita emboscada", "depende de s3"])
     })
     it("a relação é um tipo à parte, e a mudança que mudou de novo não pesa mais", () => {
         const value = input(cites, [night(cites, "n1", "s1", [], { changes: [change("n1", NPC, "Inimiga", "Aliada", { kind: "relation" })] }), night(cites, "n2", "s1", [], { changes: [change("n2", NPC, "Aliada", "Morta", { kind: "relation" })] })])

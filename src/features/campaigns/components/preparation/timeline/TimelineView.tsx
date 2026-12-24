@@ -95,7 +95,8 @@ function Timeline({ campaign, navigation, data, plan, active }: { campaign: Camp
     const plain = useTimelineModel(source, location.entity)
     const comparison = useTimelineComparison({ campaignId: campaign.id, plan: data, plain, navigation, active: active && viewing === null })
     const { model, view: comparing } = comparison
-    const editable = data.canEdit && campaign.status === "active" && viewing === null
+    const canEdit = data.canEdit && campaign.status === "active" && viewing === null
+    const editable = canEdit && !comparison.readOnly
 
     const [width, ref] = useWidth()
     const wide = width >= WIDE
@@ -393,7 +394,7 @@ function Timeline({ campaign, navigation, data, plan, active }: { campaign: Camp
                                             {list && viewing === null && <ChapterRuns available={list.ai.available} editable={editable && list.canEdit} actions={chapterActions} onReview={openReview} />}
                                             {comparison.on &&
                                                 (comparing ? (
-                                                    <CompareBar editable={editable} />
+                                                    <CompareBar editable={canEdit} />
                                                 ) : comparison.query.isError ? (
                                                     <ErrorState card size="sm" title="Não foi possível comparar a história com o plano." description={apiErrorMessage(comparison.query.error, "Verifique a conexão e tente de novo.")} onRetry={() => void comparison.query.refetch()} isRetrying={comparison.query.isFetching} />
                                                 ) : (

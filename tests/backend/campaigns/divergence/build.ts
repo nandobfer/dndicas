@@ -14,7 +14,7 @@ export function night(content: PlanContent, id: string, session: string | null, 
         const planned = outcome === "improvised" ? undefined : node(content, what)
         return { id: `${id}/${what}`, nodeId: planned?.id ?? null, kind: planned?.kind ?? null, title: what, text: "", outcome, source: source(id, what), stamp: "1" }
     })
-    return { id, analysisId: `analise-${id}`, sessionId: session && P(session), title: id, startedAt: 0, finished: false, open: false, plan: content, approximate: false, outcomes, changes: [], ...extra }
+    return { id, analysisId: `analise-${id}`, sessionId: session && P(session), title: id, startedAt: 0, finished: false, open: false, plan: content, earlier: [], approximate: false, outcomes, changes: [], ...extra }
 }
 export const change = (playId: string, entryId: string, before: string, after: string, extra: Partial<NightChange> = {}): NightChange => ({ id: `${entryId}:status:${playId}`, slot: `${entryId}:status`, kind: "world", entryId, entry: "Brakka", label: "Situação", before, after, source: { ...source(playId, entryId), entryId }, stamp: "1", ...extra })
 

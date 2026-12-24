@@ -8,11 +8,11 @@ import { withoutJournalLinks } from "../journal/markdown"
 import { lanes } from "../structure/reading"
 import { asks, progress, type DivergenceJob } from "./job"
 import { effectInstructions, effectPrompt, matchInstructions, matchPrompt, type FactLine, type UnitLine } from "./prompts"
-import type { DivergenceSource } from "./source"
+import { targetStamp, type DivergenceSource } from "./source"
 
 /** Etapas da análise (DND-133): ligar improvisos ao plano e ler efeitos por capítulo. Nada é gravado aqui. */
 type Fact = { id: string; stamp: string; night: string; title: string; text: string }
-export type Read<T> = T & { stamp: string }
+export type Read<T> = T & { stamp: string; target: string }
 
 const PIECES = { situation: "situação", clue: "pista", encounter: "encontro" } as const
 const cut = (text: string, max: number) => (text.length > max ? `${text.slice(0, max - 1)}…` : text)
@@ -71,7 +71,7 @@ export async function readMatches(job: DivergenceJob, source: DivergenceSource):
         const unit = units.find(item)
         if (!fact || !unit || seen.has(fact.id)) return []
         seen.add(fact.id)
-        return [{ factId: fact.id, stamp: fact.stamp, unitId: unit.id, way, confidence, why }]
+        return [{ factId: fact.id, stamp: fact.stamp, target: targetStamp(unit), unitId: unit.id, way, confidence, why }]
     })
 }
 
@@ -94,7 +94,7 @@ export async function readEffects(job: DivergenceJob, source: DivergenceSource):
         return effects.flatMap(({ fact: code, item, contradicts, confidence, why }) => {
             const fact = facts.find(code)
             const unit = own.find(item)
-            return fact && unit ? [{ factId: fact.id, stamp: fact.stamp, unitId: unit.id, contradicts, confidence, why }] : []
+            return fact && unit ? [{ factId: fact.id, stamp: fact.stamp, target: targetStamp(unit), unitId: unit.id, contradicts, confidence, why }] : []
         })
     })
     return [...new Map(found.flat().map((row) => [`${row.factId}:${row.unitId}`, row])).values()]

@@ -35,8 +35,8 @@ export type DivergenceRunDoc = {
     finishedAt?: number
 }
 
-/** `stamp`: o fato como a IA o leu. Se ele mudou, a leitura não vale mais. */
-type Read = { _id: string; campaignId: string; generation: number; stamp: string; createdAt: number }
+/** `stamp` e `target`: o fato e o item do plano como a IA os leu. Se um deles mudou, a leitura não vale mais. */
+type Read = { _id: string; campaignId: string; generation: number; stamp: string; target: string; createdAt: number }
 export type DivergenceReadingDoc = Read & (({ kind: "match" } & MatchReading) | ({ kind: "effect" } & EffectReading))
 
 type Decided = {

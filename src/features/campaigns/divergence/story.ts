@@ -1,6 +1,6 @@
 import type { Confidence, UnitState } from "./constants"
 import { lineageOf, planGraph, type PlanGraph } from "./graph"
-import type { DivergenceInput, FactMatch, LivedStep, Night, NightOutcome } from "./types"
+import type { DivergenceInput, FactMatch, LivedStep, Night, NightOutcome, PlanBase } from "./types"
 
 /** A história vivida posta sobre o plano (DND-133): que fato foi que item, em que noite e em que situação cada um ficou. Módulo puro. */
 
@@ -27,7 +27,12 @@ export interface Story {
     isPast: (unitId: string) => boolean
     steps: LivedStep[]
     outcomes: ReadonlyMap<string, { night: Night; outcome: NightOutcome }>
+    /** O plano que valia quando o fato aconteceu: é por ele que se diz o que estava previsto. Sem cópia dele, o de hoje. */
+    graphAt: (night: Night | null, fact: NightOutcome | null) => PlanGraph
 }
+
+/** A versão do plano em vigor no instante do fato; sem instante, a do fim da sessão. */
+export const planAt = (night: Night, at: number | null) => (at === null ? undefined : night.earlier.find((row) => at < row.until)) ?? night
 
 const isFact = ({ outcome }: NightOutcome) => outcome === "happened" || outcome === "improvised"
 
@@ -97,18 +102,34 @@ export function readStory(input: DivergenceInput): Story {
         return !unit || gone(unitId) || lineageOf(tree, unit.nodeId).some((node) => gone(node.id))
     }
 
-    return { input, graph, matches, matchOf, lived, likely, pending, states, isPast, outcomes, steps: stepsOf(input, graph, matches, lived) }
+    const past = new Map<PlanBase, PlanGraph>()
+    const graphAt = (night: Night | null, fact: NightOutcome | null) => {
+        const plan = night && planAt(night, fact?.source.at ?? null).plan
+        if (!plan) return graph
+        if (!past.has(plan)) past.set(plan, planGraph(plan))
+        return past.get(plan)!
+    }
+
+    return { input, graph, matches, matchOf, lived, likely, pending, states, isPast, outcomes, graphAt, steps: stepsOf(input, graph, matches, lived, graphAt) }
 }
 
 /** O caminho vivido, com os improvisos. Uma sessão ou capítulo só aparece quando nada dentro dele conta o que houve. */
-function stepsOf({ nights }: DivergenceInput, { tree, units }: PlanGraph, matches: readonly FactMatch[], lived: ReadonlyMap<string, LivedUnit>): LivedStep[] {
+function stepsOf({ nights }: DivergenceInput, { tree, units }: PlanGraph, matches: readonly FactMatch[], lived: ReadonlyMap<string, LivedUnit>, graphAt: Story["graphAt"]): LivedStep[] {
     const told = new Set(matches.flatMap((match) => (match.unitId ? [match.unitId] : [])))
     const holders = new Set([...told, ...lived.keys()].flatMap((id) => (units.has(id) ? lineageOf(tree, units.get(id)!.nodeId).flatMap((node) => (node.id === id ? [] : [node.id])) : [])))
     const place = (id: string | null, kind: string | null) => id !== null && ["session", "chapter"].includes(kind ?? "") && holders.has(id)
     const loose = tree.sequence.flatMap((node): LivedStep[] =>
-        lived.has(node.id) && !lived.get(node.id)!.night && !holders.has(node.id) ? [{ id: `unit:${node.id}`, nightId: null, unitId: node.id, title: node.title, factId: null, sessionId: null, improvised: false }] : [],
+        lived.has(node.id) && !lived.get(node.id)!.night && !holders.has(node.id) ? [{ id: `unit:${node.id}`, nightId: null, unitId: node.id, title: node.title, factId: null, sessionId: null, improvised: false, gone: [] }] : [],
     )
     const byFact = new Map(matches.map((match) => [match.factId, match]))
+    const goneOf = (night: Night, row: NightOutcome, unitId: string | null): LivedStep["gone"] => {
+        const id = unitId ?? night.sessionId
+        if (!id || units.has(id)) return []
+        const then = graphAt(night, row).tree
+        const node = then.byId.get(id)
+        if (node) return [node, ...then.ancestorsOf(id)].map(({ id, kind, title }) => ({ id, kind, title }))
+        return unitId ? [{ id, kind: row.kind ?? "scene", title: row.title }] : []
+    }
     return [
         ...loose,
         ...nights.flatMap((night) => {
@@ -121,7 +142,7 @@ function stepsOf({ nights }: DivergenceInput, { tree, units }: PlanGraph, matche
                 .map(({ row }): LivedStep => {
                     const match = byFact.get(row.id)!
                     const unitId = match.confidence === "sure" && match.way === "is" ? match.unitId : null
-                    return { id: row.id, nightId: night.id, unitId, title: row.title, factId: row.id, sessionId: night.sessionId, improvised: unitId === null }
+                    return { id: row.id, nightId: night.id, unitId, title: row.title, factId: row.id, sessionId: night.sessionId, improvised: unitId === null, gone: goneOf(night, row, unitId) }
                 })
         }),
     ]

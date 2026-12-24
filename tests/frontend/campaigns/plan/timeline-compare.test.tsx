@@ -5,10 +5,10 @@ import { act, cleanup, fireEvent, screen, waitFor, within } from "@testing-libra
 import { renderWithQueryClient } from "../../test-utils"
 import { flowState } from "../../../helpers/xyflow"
 import { change, input, night } from "../../../backend/campaigns/divergence/build"
-import { add, all, P, plan, remove } from "../../../backend/campaigns/plan/build"
+import { add, all, P, plan, remove, update } from "../../../backend/campaigns/plan/build"
 import { divergencesDto } from "./divergences"
 import type { DivergencesDto } from "@/features/campaigns/divergence/dto"
-import { improvisedId } from "@/features/campaigns/divergence/compare"
+import { improvisedId, originalCopyId } from "@/features/campaigns/divergence/compare"
 import { FRAME_MS } from "@/features/campaigns/divergence/playback"
 import type { Campaign } from "@/features/campaigns/types"
 import type { CampaignPlanDto } from "@/features/campaigns/plan/types"
@@ -143,6 +143,45 @@ describe("História sobre o plano", () => {
         expect(http.post).not.toHaveBeenCalled()
     })
 
+    it("só com o original, mostra os nomes de antes e não deixa editar", async () => {
+        const renamed = applyPlan(current, [update("Torre", { title: "Torre em ruínas" })])
+        server = { ...server, nodes: renamed.nodes }
+        flowState.transform = [0, 0, 1.4]
+        await compare("visao=mapa")
+        const grip = () => document.querySelector(`[data-node-id="${P("Torre")}"] [data-testid^="plan-grip"]`)
+        const card = () => document.querySelector(`[data-node-id="${P("Torre")}"]`)!.textContent
+        await waitFor(() => expect(document.querySelector(`[data-node-id="${originalCopyId(P("Torre"))}"]`)).toBeTruthy())
+        expect(card()).toContain("Torre em ruínas")
+        expect(grip()).toBeTruthy()
+        fireEvent.click(document.querySelector(`[data-node-id="${originalCopyId(P("Torre"))}"]`)!)
+        expect(within(await screen.findByTestId("divergence-panel")).getByText("Era assim no plano original. Hoje é “Torre em ruínas”, em “Ruínas”.")).toBeTruthy()
+        fireEvent.click(screen.getByRole("button", { name: "Vivido" }))
+        fireEvent.click(screen.getByRole("button", { name: "Atual" }))
+        expect(card()).not.toContain("em ruínas")
+        expect(grip()).toBeNull()
+        expect(screen.getByText("Ligue a camada Atual para editar o plano.")).toBeTruthy()
+    })
+
+    it("a correção da correspondência vale também sem comparar", async () => {
+        // O diário ligou o fato ao Cais; o mestre disse que foi o Farol.
+        const entryId = "e".repeat(24)
+        const nodes = current.nodes.map((item) => (item.id === P("Cais") ? { ...item, entryId } : item))
+        server = { ...server, nodes, facts: [{ entryId, title: "Cais", session: null, happenedAt: null }] as unknown as CampaignPlanDto["facts"] }
+        const base = { ...current, nodes }
+        const row = night(base, "n1", "Chegada", [["happened", "Cais"]])
+        row.outcomes[0]!.source = { ...row.outcomes[0]!.source, entryId }
+        const fixed = input(base, [row], { lived: new Set([entryId]), decisions: { verdicts: [], matches: [{ factId: "n1/Cais", unitId: P("Farol"), way: "is", cleared: false, stamp: "1", revision: 1 }] } })
+        divergences = divergencesDto(fixed)
+        const stage = (name: string) => document.querySelector<HTMLElement>(`[data-stage]:has([data-plan-row="${P(name)}"])`)?.dataset.stage
+        await open()
+        await waitFor(() => expect(stage("Farol")).toBe("lived"))
+        expect(stage("Cais")).not.toBe("lived")
+        fireEvent.click(screen.getByRole("button", { name: "Comparar" }))
+        await screen.findByTestId("compare-bar")
+        expect(stage("Farol")).toBe("lived")
+        expect(stage("Cais")).not.toBe("lived")
+    })
+
     it("no mapa, o que não é do plano não tem ações nem se edita", async () => {
         // De perto, para as cenas estarem à vista.
         flowState.transform = [0, 0, 1.4]
@@ -258,6 +297,19 @@ describe("Filtros, análise e reprodução", () => {
         openOmission()
         const panel = await screen.findByTestId("divergence-panel")
         expect(within(panel).queryByText("Sua decisão")).toBeNull()
+    })
+
+    it("mostra quanto cada etapa consumiu, e nada enquanto não houve consumo", async () => {
+        await compare()
+        expect(screen.queryByRole("group", { name: "Consumo da análise" })).toBeNull()
+        cleanup()
+        const match = { usd: 0.25, calls: 1 }
+        const effects = { usd: 0.5, calls: 3 }
+        divergences = divergencesDto(told(), { round: { ...match, stages: { match } }, cost: { usd: 0.75, calls: 4, stages: { match, effects } } })
+        await compare()
+        const spent = screen.getByRole("group", { name: "Consumo da análise" }).textContent
+        expect(spent).toMatch(/Nesta análise:.*1 chamada\)/)
+        expect(spent).toMatch(/Na campanha toda:.*1 chamada · .*3 chamadas\)/)
     })
 
     it("conta a história sessão a sessão só quando o mestre manda", async () => {

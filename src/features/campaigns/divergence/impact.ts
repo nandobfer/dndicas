@@ -9,7 +9,7 @@ export interface Start {
     unitId: string
     chain: ChainStep[]
     why?: { text: string; confidence: Confidence }
-    /** `false`: para aqui. É o caso de quem só cita uma entidade que mudou. */
+    /** `false`: para aqui, sem seguir para quem depende dele. */
     follow: boolean
 }
 
@@ -30,9 +30,9 @@ export function startsFrom(story: Story, unitId: string, { next = false, self = 
     return [...usersOf(story, unitId).map((user) => step(user.unitId, user.how)), ...after]
 }
 
-/** Quem cita a entidade que mudou, por um único salto. */
+/** Quem cita a entidade que mudou, por um único salto, e quem depende expressamente dele. */
 export const startsFromEntry = ({ graph }: Story, entryId: string, title: string): Start[] =>
-    (graph.citing.get(entryId) ?? []).map((id) => ({ unitId: id, chain: [{ unitId: null, title, how: "" }, { unitId: id, title: graph.units.get(id)!.title, how: "cita" }], follow: false }))
+    (graph.citing.get(entryId) ?? []).map((id) => ({ unitId: id, chain: [{ unitId: null, title, how: "" }, { unitId: id, title: graph.units.get(id)!.title, how: "cita" }], follow: true }))
 
 export const startsFromReadings = ({ graph }: Story, readings: readonly EffectReading[], title: string): Start[] =>
     readings.flatMap((reading) => {

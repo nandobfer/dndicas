@@ -6,9 +6,11 @@ import { Skeleton } from "@/core/ui/skeleton"
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/core/ui/select"
 import { cn } from "@/lib/utils"
 import { COMPARE_LAYER_HINTS, COMPARE_LAYER_LABELS, COMPARE_LAYERS, isFiltering, NO_FILTER, type CompareLayer, type DivergenceFilter } from "../../../../divergence/compare"
-import { DIVERGENCE_FAILURES, DIVERGENCE_KINDS, DIVERGENCE_LABELS, DIVERGENCE_STAGE_LABELS, IMPACT_LABELS, IMPACTS, RELEVANCE_LABELS, RELEVANCES, UNIT_STATE_LABELS, UNIT_STATES } from "../../../../divergence/constants"
+import { DIVERGENCE_FAILURES, DIVERGENCE_KINDS, DIVERGENCE_LABELS, DIVERGENCE_STAGE_LABELS, DIVERGENCE_STAGE_NAMES, DIVERGENCE_STAGES, IMPACT_LABELS, IMPACTS, RELEVANCE_LABELS, RELEVANCES, UNIT_STATE_LABELS, UNIT_STATES } from "../../../../divergence/constants"
 import { summaryText } from "../../../../divergence/decisions"
+import type { DivergenceRunDto, SpentDto } from "../../../../divergence/dto"
 import { CheckboxField } from "../../../CheckboxField"
+import { costText, plural } from "../../materials/materials-ui"
 import { LINE_STROKES } from "../line/line-strokes"
 import { useComparison, type ComparisonView } from "./useTimelineComparison"
 import { useTimeline } from "../timeline-context"
@@ -48,6 +50,7 @@ export function CompareBar({ editable }: { editable: boolean }) {
                     </Button>
                 </p>
             )}
+            {editable && !view.layers.has("current") && <p className="text-xs text-white/60">Ligue a camada Atual para editar o plano.</p>}
             <Filters view={view} />
             <PlaybackControls view={view} />
             <RunStatus view={view} editable={editable} />
@@ -176,6 +179,23 @@ function PlaybackControls({ view: { playback } }: { view: ComparisonView }) {
     )
 }
 
+const stagesText = ({ stages }: SpentDto) =>
+    DIVERGENCE_STAGES.flatMap((stage) => {
+        const spent = stages[stage]
+        return spent ? [`${DIVERGENCE_STAGE_NAMES[stage]}: ${costText(spent.usd)} em ${plural(spent.calls, ["chamada", "chamadas"])}`] : []
+    }).join(" · ")
+
+/** Quanto cada etapa consumiu, na análise atual e na campanha toda. */
+function Spent({ run: { cost, round } }: { run: DivergenceRunDto }) {
+    if (!cost.calls) return null
+    return (
+        <div role="group" aria-label="Consumo da análise" className="w-full space-y-0.5 text-white/50">
+            {round.calls > 0 && <p>Nesta análise: {costText(round.usd)} ({stagesText(round)})</p>}
+            {cost.calls > round.calls && <p>Na campanha toda: {costText(cost.usd)} ({stagesText(cost)})</p>}
+        </div>
+    )
+}
+
 /** Em que pé está a leitura da IA. As regras não dependem dela. */
 function RunStatus({ view, editable }: { view: ComparisonView; editable: boolean }) {
     const { data, actions } = view
@@ -217,6 +237,7 @@ function RunStatus({ view, editable }: { view: ComparisonView; editable: boolean
                     )}
                 </>
             )}
+            <Spent run={run} />
         </div>
     )
 }

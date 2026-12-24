@@ -19,6 +19,10 @@ que depende da emboscada. Defina o plano original.
 | Descartar e desfazer | Sai da conta e volta |
 | Desmarcar "Já aconteceu" na entrada do "Portão", no diário | A cena deixa de contar como vivida |
 | "Comparar" no Mapa, na Linha e na Lista | As três camadas aparecem com traços diferentes, e cada uma pode ser desligada |
+| Renomear uma sessão e trocar a ordem de duas; ligar só "Original" | Nomes e ordem de antes, sem edição. Com "Atual" ligada, aparecem as duas formas |
+| Remover do plano uma cena já vivida | Continua na história, como "Saiu do plano", inclusive na reprodução |
+| Reescrever um item que a IA apontou | O apontamento dela some até "Analisar de novo" |
+| Conferir "Consumo da análise" | Valor e chamadas de cada etapa |
 | Reproduzir, pausar, avançar e voltar | Uma sessão por vez, só depois do clique |
 | Movimento reduzido no sistema | Nada se move; a informação é a mesma |
 | Celular (390 px) | Lista por padrão, sem rolagem lateral, filtros e painel utilizáveis |

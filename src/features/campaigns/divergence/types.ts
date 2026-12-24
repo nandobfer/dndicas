@@ -61,6 +61,7 @@ export interface NightChange {
     source: FactSource
     stamp: string
 }
+export type PlanBase = Pick<PlanContent, "nodes" | "paths">
 /** Uma sessão jogada, na ordem em que aconteceu. */
 export interface Night {
     id: string
@@ -71,8 +72,10 @@ export interface Night {
     /** O mestre disse que a sessão planejada terminou. */
     finished: boolean
     open: boolean
-    /** O plano que a partida usou. */
-    plan: Pick<PlanContent, "nodes" | "paths"> | null
+    /** O plano que a partida usava ao terminar. */
+    plan: PlanBase | null
+    /** Os que ela usou antes de trocar de roteiro durante o jogo, em ordem, e até quando cada um valeu. */
+    earlier: { until: number; plan: PlanBase | null; approximate: boolean }[]
     /** Não há cópia do plano daquela noite: vale a aproximação mais próxima. */
     approximate: boolean
     outcomes: NightOutcome[]
@@ -116,7 +119,7 @@ export interface VerdictDecision {
 
 export interface DivergenceInput {
     current: PlanContent
-    original: Pick<PlanContent, "nodes" | "paths"> | null
+    original: PlanBase | null
     pieces: PlanPiece[]
     /** Entradas marcadas como acontecidas. */
     lived: ReadonlySet<string>
@@ -188,6 +191,8 @@ export interface LivedStep {
     sessionId: string | null
     /** Não estava no plano usado. */
     improvised: boolean
+    /** Onde o passo ficava no plano daquela noite, do item à raiz, quando o plano de hoje já não tem esse lugar. */
+    gone: { id: string; kind: PlanKind; title: string }[]
 }
 /** Um fato e o item do plano a que ele corresponde, para o mestre corrigir. */
 export interface FactMatch {

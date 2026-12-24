@@ -56,9 +56,14 @@ export function TimelineLegend({ line = false }: { line?: boolean }) {
                     <GhostBadge kind="improvised" /> aconteceu sem estar no plano
                 </li>
             )}
+            {ghosts.has("removed") && (
+                <li className="flex items-center gap-1.5">
+                    <GhostBadge kind="removed" /> era previsto, aconteceu e já não está no plano
+                </li>
+            )}
             {ghosts.has("original") && (
                 <li className="flex items-center gap-1.5">
-                    <GhostBadge kind="original" /> saiu do plano
+                    <GhostBadge kind="original" /> como estava no plano original
                 </li>
             )}
             {compare?.on && compare.returns.size > 0 && (

@@ -1,12 +1,12 @@
 import { describe, expect, it } from "vitest"
-import { anchorOf, chainOf, compareTimelines, countMarks, filterDivergences, improvisedId, linkKey, NO_FILTER, type CompareLayer, type CompareSource } from "@/features/campaigns/divergence/compare"
+import { anchorOf, chainOf, compareTimelines, countMarks, filterDivergences, improvisedId, linkKey, NO_FILTER, originalCopyId, type CompareLayer, type CompareSource } from "@/features/campaigns/divergence/compare"
 import { playbackFrames } from "@/features/campaigns/divergence/playback"
 import type { DivergenceInput } from "@/features/campaigns/divergence/types"
 import { applyPlan } from "@/features/campaigns/plan/commands"
 import { planLayout } from "@/features/campaigns/plan/layout"
 import { campaignLine } from "@/features/campaigns/plan/line"
 import { planTree } from "@/features/campaigns/plan/tree"
-import { add, all, childrenOf, connect, P, plan, remove } from "../plan/build"
+import { add, all, childrenOf, connect, move, P, plan, remove, update } from "../plan/build"
 import { change, clue, detect, input, night } from "./build"
 
 const ALL = new Set<CompareLayer>(["original", "lived", "current"])
@@ -44,6 +44,76 @@ describe("As três versões num roteiro só", () => {
         const { content, links } = compareTimelines(current, original, read(input(current, [], { original })), ALL)
         expect(links.get(linkKey(P("a"), P("c")))).toBe("original")
         expect(planLayout(content).lines.map((line) => linkKey(line.from, line.to)).sort()).toEqual(["a>b", "a>c", "b>c"].map((pair) => linkKey(P(pair.split(">")[0]!), P(pair.split(">")[1]!))).sort())
+    })
+    describe("quando o plano mudou de ordem e de nome", () => {
+        const before = plan(add("cap", "chapter"), add("A", "session", "cap"), add("B", "session", "cap"), add("cena", "scene", "A"))
+        const now = applyPlan(before, [move("B", "cap", 0), update("A", { title: "A nova" })])
+        const source = read(input(now, [], { original: before }))
+        it("só com a camada original, a ordem, os nomes e a hierarquia são os do original", () => {
+            const { content, ghosts } = compareTimelines(now, before, source, new Set(["original"]))
+            expect(content.nodes).toEqual(before.nodes)
+            expect(content.paths).toEqual(before.paths)
+            expect(ghosts.size).toBe(0)
+        })
+        it("com as duas, o que mudou aparece como era e como é; o que não mudou é um item só", () => {
+            const { content, ghosts, links } = compareTimelines(now, before, source, ALL)
+            expect(childrenOf(content, "cap").sort()).toEqual(["A", "A nova", "B"].sort())
+            expect(content.nodes.find((node) => node.id === P("A"))!.title).toBe("A nova")
+            expect(ghosts).toEqual(new Map([[originalCopyId(P("A")), "original"]]))
+            expect(childrenOf(content, "A")).toEqual(["cena"])
+            expect(links.get(linkKey(originalCopyId(P("A")), P("B")))).toBe("original")
+            expect(planLayout(content).boxes.size).toBe(content.nodes.length)
+            expect(campaignLine(content).points.has(originalCopyId(P("A")))).toBe(true)
+        })
+        it("o item que foi para outro capítulo continua mostrando onde ficava", () => {
+            const moved = applyPlan(before, [{ type: "add", id: P("outro"), kind: "chapter", parentId: null, index: null, changes: { title: "outro" } }, move("B", "outro")])
+            const { content } = compareTimelines(moved, before, read(input(moved, [], { original: before })), ALL)
+            expect(childrenOf(content, "cap")).toEqual(["A", "B"])
+            expect(childrenOf(content, "outro")).toEqual(["B"])
+        })
+        it("mostra a ordem que valia antes de um item entrar no meio", () => {
+            const grown = applyPlan(before, [add("meio", "session", "cap", {}, 1)])
+            const { content, ghosts, links } = compareTimelines(grown, before, read(input(grown, [], { original: before })), ALL)
+            expect(ghosts.size).toBe(0)
+            expect(links).toEqual(new Map([[linkKey(P("A"), P("B")), "original"]]))
+            expect(planLayout(content).lines.map((line) => linkKey(line.from, line.to)).sort()).toEqual([linkKey(P("A"), P("meio")), linkKey(P("meio"), P("B")), linkKey(P("A"), P("B"))].sort())
+        })
+    })
+    describe("o que aconteceu e depois saiu do plano", () => {
+        const LIVED = new Set<CompareLayer>(["lived", "current"])
+        // A ponte entrou depois do plano original, foi vivida e saiu do roteiro.
+        const used = applyPlan(base, [add("ponte", "scene", "s1", {}, 1)])
+        const nights = [night(used, "n1", "s1", [["happened", "porto"], ["happened", "ponte"], ["happened", "farol"]])]
+        it("continua no lugar onde foi, só para leitura", () => {
+            const source = read(input(base, nights, { original: base }))
+            const comparison = compareTimelines(base, base, source, LIVED)
+            expect(childrenOf(comparison.content, "s1")).toEqual(["porto", "ponte", "farol"])
+            expect(comparison.ghosts).toEqual(new Map([[P("ponte"), "removed"]]))
+            expect(comparison.lived.has(P("ponte"))).toBe(true)
+            expect(comparison.links.get(linkKey(P("ponte"), P("farol")))).toBe("lived")
+            expect(comparison.trail.map((row) => row.step.title)).toEqual(["porto", "ponte", "farol"])
+            expect(playbackFrames(source.nights, comparison, source.divergences)[0]!.lived.has(P("ponte"))).toBe(true)
+        })
+        it("volta com a sessão e o capítulo que também saíram", () => {
+            const emptied = applyPlan(base, [remove("c1"), remove("c2")])
+            const source = read(input(emptied, [night(used, "n1", "s1", [["happened", "ponte"], ["improvised", "fuga"]])]))
+            const { content } = compareTimelines(emptied, null, source, LIVED)
+            expect(childrenOf(content, null)).toEqual(["c1"])
+            expect(childrenOf(content, "c1")).toEqual(["s1"])
+            expect(childrenOf(content, "s1")).toEqual(["ponte", "fuga"])
+        })
+        it("com o original ligado, quem estava nele aparece uma vez só", () => {
+            const current = applyPlan(base, [remove("farol")])
+            const { content, ghosts } = compareTimelines(current, base, read(input(current, [night(base, "n1", "s1", [["happened", "farol"]])], { original: base })), ALL)
+            expect(childrenOf(content, "s1")).toEqual(["porto", "farol"])
+            expect(ghosts).toEqual(new Map([[P("farol"), "removed"]]))
+        })
+        it("entra no plano original quando só ele e o vivido estão ligados", () => {
+            const source = read(input(used, nights, { original: base }))
+            const { content, ghosts } = compareTimelines(used, base, source, new Set(["original", "lived"]))
+            expect(childrenOf(content, "s1")).toEqual(["porto", "ponte", "farol"])
+            expect(ghosts.size).toBe(0)
+        })
     })
     it("sem a camada atual, fica só o vivido, com os lugares onde aconteceu", () => {
         const source = read(input(base, [night(base, "n1", "s1", [["happened", "porto"], ["improvised", "fuga"]])]))
