@@ -17,10 +17,12 @@ import { loadNights, momentDto, type NetworkNight } from "./sessions"
  */
 const FIELDS = ["title", "status", "subject", "aliases", "relations", "details.holder", "details.location"] as const
 type Row = Pick<JournalEntryDoc, "_id" | "kind" | "draft" | "publication" | "visibility" | "revision">
-type Past = Pick<JournalMomentDoc, "entryId" | "now" | "publication">
+type Past = Pick<JournalMomentDoc, "entryId" | "session" | "now" | "publication">
 interface History {
-    /** A última época que o leitor pode ver, por entrada. */
+    /** Por entrada, a época da própria sessão ou a última antes dela, entre as que o leitor pode ver. */
     moments: Map<string, Past>
+    /** Entradas cuja época é a da própria sessão. */
+    own: ReadonlySet<string>
     /** Entradas cujo passado ele não pode ver. */
     sealed: ReadonlySet<string>
 }
@@ -76,15 +78,19 @@ export async function readNetwork(viewer: JournalViewer, at: string | null = nul
 
     function relationLink(from: string, relation: JournalRelation): NetworkLinkDto[] {
         if (relation.hidden && !owner) return []
+        const key = relationKey(relation)
         const [since, until] = [nights.of(relation.since), nights.of(relation.until)]
         let ended = Boolean(relation.until)
         if (night) {
-            if (since && since.startedAt > night.startedAt) return []
-            if (until && until.startedAt <= night.startedAt) return []
+            // Duas sessões no mesmo horário: a data não diz qual veio antes, mas a época desta diz o que já valia nela.
+            const own = past?.own.has(from) ? (stateThen(from)?.relations ?? []) : null
+            const then = own?.find((row) => relationKey(row) === key)
+            const tied = (other: NetworkNight) => other !== night && other.startedAt === night.startedAt
+            if (since && (since.startedAt > night.startedAt || (tied(since) && own && !then))) return []
+            if (until && until.startedAt <= night.startedAt && !(tied(until) && then && !then.until)) return []
             // Terminou depois: naquela sessão ainda valia. Sem data conhecida, continua marcada como encerrada.
             if (until) ended = false
         }
-        const key = relationKey(relation)
         return [
             {
                 id: `${from}:${key}`,
@@ -137,22 +143,27 @@ function relationsAt(id: string, stored: readonly JournalRelation[], past: Histo
     })
 }
 
-/** As épocas até a sessão. Para o jogador, a mesma regra do "Na sessão de…" do diário: sem uma que ele possa ver, a entrada não conta o passado. */
+/** As épocas da sessão ou, sem uma, as últimas antes dela. Para o jogador, a mesma regra do "Na sessão de…" do diário: sem uma que ele possa ver, a entrada não conta o passado. */
 async function historyOf(viewer: JournalViewer, night: NetworkNight, session: Parameters<typeof loadNights>[1] & object): Promise<History> {
     const root = viewer.owner ? "now.draft" : "publication"
-    const rows = await JournalMoments.find({ ...momentsFor(viewer), startedAt: { $lte: night.startedAt } })
-        .select({ entryId: 1, [`${root}.status`]: 1, [`${root}.relations`]: 1, [`${root}.details.holder`]: 1, [`${root}.details.location`]: 1 })
+    const mine = [...night.analyses]
+    const rows = await JournalMoments.find({ $and: [momentsFor(viewer), { $or: [{ session: { $in: mine } }, { startedAt: { $lte: night.startedAt } }] }] })
+        .select({ entryId: 1, session: 1, [`${root}.status`]: 1, [`${root}.relations`]: 1, [`${root}.details.holder`]: 1, [`${root}.details.location`]: 1 })
         .sort({ startedAt: 1, _id: 1 })
         .session(session)
         .lean<Past[]>()
-    const moments = new Map(rows.map((row) => [row.entryId, row]))
-    if (viewer.owner) return { moments, sealed: new Set() }
-    const all = await JournalMoments.find({ campaignId: viewer.campaignId }).select({ entryId: 1, startedAt: 1 }).sort({ startedAt: 1, _id: 1 }).session(session).lean<(Pick<JournalMomentDoc, "entryId" | "startedAt"> & { _id: unknown })[]>()
+    // A última de cada entrada vence, e a da própria sessão vence todas: outra pode ter começado no mesmo instante.
+    const ofNight = rows.filter((row) => night.analyses.has(row.session))
+    const moments = new Map([...rows, ...ofNight].map((row) => [row.entryId, row]))
+    const own = new Set(ofNight.map((row) => row.entryId))
+    if (viewer.owner) return { moments, own, sealed: new Set() }
+    const all = await JournalMoments.find({ campaignId: viewer.campaignId }).select({ entryId: 1, session: 1, startedAt: 1 }).sort({ startedAt: 1, _id: 1 }).session(session).lean<(Pick<JournalMomentDoc, "entryId" | "session" | "startedAt"> & { _id: unknown })[]>()
     const open = new Set((await JournalMoments.distinct("_id", momentsFor(viewer)).session(session)).map(String))
     // A época que vale na sessão ou, antes de todas, a primeira: ocultá-las esconde também o que veio antes delas.
     const nearest = new Map<string, string>()
     for (const row of all) if (row.startedAt <= night.startedAt || !nearest.has(row.entryId)) nearest.set(row.entryId, String(row._id))
-    return { moments, sealed: new Set([...nearest].flatMap(([id, moment]) => (moments.has(id) || open.has(moment) ? [] : [id]))) }
+    for (const row of all) if (night.analyses.has(row.session)) nearest.set(row.entryId, String(row._id))
+    return { moments, own, sealed: new Set([...nearest].flatMap(([id, moment]) => (moments.has(id) || open.has(moment) ? [] : [id]))) }
 }
 
 /** Entradas do mesmo tipo com um nome em comum. */

@@ -36,6 +36,7 @@ Não há coleção da rede. O nó **é** a entrada do diário, e a ligação **�
 - Vizinhos, caminhos, filtros e contagens são calculados no navegador, sobre o que ele recebeu. Nunca mande contagem ou caminho calculado no servidor:
   diria que há algo escondido.
 - `publicContent` tira os vínculos `hidden` da cópia dos jogadores e limpa descrição e contexto: apelidos secretos da entrada **e** de quem eles citam.
+  Vale também para o texto alternativo de uma imagem com destino do diário, que vira link (`rewriteJournalLinks`).
   O contexto publicado guarda os links, como o corpo; `view.ts` confere de novo os apelidos de hoje e só então os retira. Não o entregue direto.
 - Ocultar um vínculo já publicado fecha as épocas da entrada.
 - Numa sessão passada, o jogador só recebe os vínculos da entrada cuja época ele pode ver, a mesma regra do "Na sessão de…" do diário. "Ocultar
@@ -61,7 +62,8 @@ Um campo novo entra em `view.ts` para o mestre e, só se for do jogador, na list
 Escrita só do dono, em campanha ativa, com `If-Match` da entrada de origem, pelo serviço do diário (versão, cópia, épocas, auditoria e `journal.changed`).
 A leitura usa `campaigns.play`: não há chave própria no [Perfix](perfix.md).
 
-Na visão de uma sessão, a situação de cada um vem da última época até ela; sem época, não aparece. O vínculo também: natureza, descrição, contexto e
+Na visão de uma sessão, a situação de cada um vem da época dela (`NetworkNight.analyses`: a época guarda o id da análise) ou, sem uma, da última
+anterior; sem época, não aparece. Duas sessões podem ter o mesmo horário: nunca escolha só pela data. O vínculo também: natureza, descrição, contexto e
 marcas são os da época; início, fim e "Só mestre" são os de hoje, porque é na relação atual que ficam as mudanças registradas à mão. O que não está na
 época vale pelas datas dele, e o excluído some também do passado. Vínculo sem início registrado aparece, com aviso.
 

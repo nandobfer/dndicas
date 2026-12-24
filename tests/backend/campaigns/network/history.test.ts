@@ -3,6 +3,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest"
 import type { NextRequest } from "next/server"
 import { JournalEntries, type JournalEntryDoc } from "@/features/campaigns/models/journal"
 import { JournalMoments } from "@/features/campaigns/models/journal-moments"
+import { plays } from "@/features/campaigns/models/plays"
 import { sessions } from "@/features/campaigns/models/recordings"
 import type { ClosingDto } from "@/features/campaigns/play/dto"
 import { readAnalysis } from "@/features/campaigns/server/analysis/queries"
@@ -83,6 +84,42 @@ describe("a rede numa sessão passada", () => {
         expect(await natures(`at=${play}`)).toEqual([["rivalry", false]])
         expect(await natures(`at=${later.playId}`)).toEqual([["alliance", false]])
         expect(await natures("")).toEqual([["rivalry", true], ["alliance", false]])
+    })
+
+    it("distingue duas sessões que começaram no mesmo instante", async () => {
+        const { duke, mirella, play, link } = await approved()
+        const [plain, heardToo] = [await addNight(1, { shared: false }), await addNight(1, { shared: true })]
+        const first = (await JournalMoments.findOne({ entryId: mirella }).select({ _id: 0 }).lean())!
+        const relation = first.now.draft.relations[0]!
+        const say = (label: string, type: "alliance" | "debt") => [{ ...relation, label, type }]
+        // A época guarda o id da análise: o da partida, o que ela fixou ou o de uma gravação.
+        const add = (session: string, relations: ReturnType<typeof say>) => JournalMoments.create({ ...first, session, now: { ...first.now, draft: { ...first.now.draft, relations } }, publication: { ...first.publication!, relations } })
+        await add(plain.playId, say("protege", "alliance"))
+        await add(heardToo.playId, say("vigia", "alliance"))
+        await add(heardToo.recordingId!, say("deve ouro a", "debt"))
+        const labels = async (at: string, as = U.gm) => between(await graph(as, `at=${at}`), mirella, duke).map(({ label }) => label)
+        expect([await labels(play), await labels(plain.playId), await labels(heardToo.playId)]).toEqual([["persegue"], ["protege"], ["deve ouro a"]])
+        expect(await labels(heardToo.recordingId!, U.A)).toEqual(["deve ouro a"])
+        await plays().updateOne({ _id: plain.playId }, { $set: { analysisId: heardToo.recordingId! } })
+        // A análise fixada numa partida é só dela, mesmo que a gravação esteja em outra.
+        expect([await labels(plain.playId), await labels(heardToo.playId)]).toEqual([["deve ouro a"], ["vigia"]])
+
+        // A mudança registrada na outra sessão do mesmo horário não vale nesta.
+        const other = await addNight(1, { shared: true })
+        await read(network(`links/${link.replace(":", "/")}/change`, "POST", { id: randomUUID(), session: other.playId, type: "alliance", label: "perdoou" }, { rev: await revisionOf(mirella) }), 201)
+        expect([await labels(play), await labels(other.playId)]).toEqual([["persegue"], ["perdoou"]])
+    })
+
+    it("sem época própria, ou com ela fechada, vale a anterior que o jogador pode ver", async () => {
+        const { duke, mirella } = await approved()
+        const night = await addNight(1, { shared: true })
+        const first = (await JournalMoments.findOne({ entryId: mirella }).select({ _id: 0 }).lean())!
+        const links = async () => between(await graph(U.A, `at=${night.recordingId}`), mirella, duke)
+        expect(await links()).toHaveLength(1)
+        await JournalMoments.create({ ...first, session: night.playId, closed: true })
+        expect(await links()).toHaveLength(1)
+        await JournalMoments.updateMany({ entryId: mirella }, { $set: { closed: true } })
+        expect(await links()).toEqual([])
     })
 
     it("ocultar as épocas no diário esconde dos jogadores os vínculos do passado", async () => {

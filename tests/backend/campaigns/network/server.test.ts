@@ -154,6 +154,26 @@ describe("privacidade", () => {
         expect(JSON.stringify(await read(journal(`entries/${cult}`, "GET", undefined, { as: U.A })))).not.toContain("Corvo")
     })
 
+    it.each([
+        ["imagem", (id: string) => `![Corvo](#diario:npc:${id})`],
+        ["imagem por referência", (id: string) => `![Corvo][r]\n\n[r]: #diario:npc:${id}`],
+        ["imagem que embute um link", (id: string) => `![[Corvo](#diario:npc:${id})](#diario:npc:${"a".repeat(24)})`],
+        ["imagem externa que embute um link", (id: string) => `![[Corvo](#diario:npc:${id})](https://exemplo.com/a.png)`],
+    ])("nem pelo texto alternativo de uma %s", async (_form, write) => {
+        const { strahd, cult } = await buildIntrigue()
+        const baron = await addEntry({ title: "Barão", body: "", visibility: party })
+        const aliases = [{ name: "Corvo", secret: true }]
+        await addLink(cult, strahd, { context: `Obedece a ${write(baron.id)}` })
+        // Virou secreto depois de publicado: a leitura ainda sabe de quem é o nome.
+        await editEntry(baron.id, 1, { title: "Barão", body: "", aliases, visibility: party })
+        const [link] = (await graph(U.A)).links
+        expect(link!.context.trim()).toBe("Obedece a Barão")
+        // Publicado já sendo secreto: a cópia gravada sai limpa.
+        await patchLink(link!.id, { context: `Hoje obedece a ${write(baron.id)}` })
+        expect(JSON.stringify((await doc(cult)).publication!.relations)).not.toContain("Corvo")
+        expect((await graph(U.A)).links[0]!.context.trim()).toBe("Hoje obedece a Barão")
+    })
+
     it("a prévia de jogador pede o retrato que ele recebe", async () => {
         const npc = await addNpc("Strahd")
         await Npcs.updateOne({ _id: npc.id }, { $set: { portraitKey: "retrato-antigo" } })

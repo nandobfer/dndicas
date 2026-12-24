@@ -56,6 +56,16 @@ describe("links internos no Markdown (mesma gramática da tela)", () => {
         expect(rewriteJournalLinks(`[covil][c]\n\n[c]: ${target}`, () => target).trim()).toBe(`[covil](${target})`)
     })
 
+    it("imagem com destino do diário vira link, passa pela conferência do nome e não liga o que já estava oculto", () => {
+        expect(rewriteJournalLinks(`Vi ![Corvo](${target} "Corvo").`, () => target)).toBe(`Vi [Corvo](${target}).`)
+        expect(rewriteJournalLinks(`Vi ![Corvo](${target}).`, () => null)).toBe("Vi Corvo.")
+        expect(rewriteJournalLinks(`Vi ![](${target}).`, () => target)).toBe("Vi .")
+        expect(rewriteJournalLinks(`Vi ![Corvo](${target}).`, (_target, label) => (label === "Corvo" ? { label: "Barão", href: target } : target))).toBe(`Vi [Barão](${target}).`)
+        // `[oculto]` é apelido secreto de quem escreve: o título do alvo no lugar dele diria quem é.
+        expect(rewriteJournalLinks(`Vi ![[oculto]](${target}).`, () => ({ label: "Barão", href: target }))).toBe("Vi \\[oculto\\].")
+        expect(rewriteJournalLinks("![Mapa](https://exemplo.com/#a)", () => null)).toBe("![Mapa](https://exemplo.com/#a)")
+    })
+
     it("links externos e o restante do texto ficam como estão", () => {
         const text = "# Título\n\n- [site](https://exemplo.com \"Site\") e [ref][r]\n\n[r]: https://exemplo.com\n"
         expect(rewriteJournalLinks(text, () => null)).toBe(text)
