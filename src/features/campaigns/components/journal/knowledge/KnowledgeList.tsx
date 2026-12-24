@@ -8,7 +8,7 @@ import { playDate } from "../../../play/when"
 import { JournalMentionBadge } from "../entity/JournalMentionBadge"
 import { JournalBody } from "../JournalBody"
 
-const exact = (at: number) => new Date(at).toLocaleDateString("pt-BR")
+export const exact = (at: number | string) => new Date(at).toLocaleDateString("pt-BR")
 export const sessionDay = ({ startedAt, when }: KnowledgeSessionDto) => playDate(startedAt, when, exact)
 
 /** Como e quando se soube. */

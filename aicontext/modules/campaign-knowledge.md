@@ -53,7 +53,7 @@ título.
 - Retirar não apaga o que a pessoa já leu: só impede de ler de novo.
 - Do que é do grupo todo dá para retirar uma pessoa só: a entrega do grupo vira uma para cada um dos demais. Quem tinha também uma entrega
   própria fica com a que já lia (a mais antiga das duas, `grantOf`); a outra continua no registro do mestre (`grants[].also`),
-  sem chegar ao jogador. A tela mostra quantos perdem e quantos mantêm, contando só quem lê hoje: com
+  sem chegar ao jogador. Sem sessão, "Quem recebeu" mostra a data do registro. A tela mostra quantos perdem e quantos mantêm, contando só quem lê hoje: com
   acesso à campanha e à entrada (`readers`). Dos outros também dá para retirar.
 - Uma identidade que aponta para outra entrada guarda o **nome que o mestre confirmou** (`identity.name`). Renomear aquela entrada não muda o que foi
   revelado, nem na busca: a tela do mestre avisa do nome novo e só "Revelar o nome novo" troca. Um nome que ele não viu responde 400.

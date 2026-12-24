@@ -18,7 +18,7 @@ import { WindowSkeleton } from "../../window"
 import { JournalMentionBadge } from "../entity/JournalMentionBadge"
 import { JournalBody } from "../JournalBody"
 import { KnowledgeDialog } from "./KnowledgeDialog"
-import { sessionDay } from "./KnowledgeList"
+import { exact, sessionDay } from "./KnowledgeList"
 
 const TRUTH_COLORS: Record<KnowledgeTruth, string> = { true: rarityColors.uncommon, false: rarityColors.artifact, unknown: rarityColors.common }
 
@@ -91,7 +91,7 @@ function Item({ campaignId, item, members, readers, onEdit }: { campaignId: stri
     const [history, setHistory] = useState(false)
     const [asking, ask] = useState<"revoke" | "remove" | null>(null)
     const name = (to: string) => recipientName(to, members)
-    const told = ({ how, session, by }: Pick<MasterKnowledgeDto["grants"][number], "how" | "session" | "by">) => [how, session && sessionDay(session), by.length ? `por ${by.map(name).join(", ")}` : null].filter(Boolean).map((part) => ` · ${part}`)
+    const told = ({ how, session, by, at }: Omit<MasterKnowledgeDto["grants"][number], "to" | "also">) => [how, session ? sessionDay(session) : `Registrada em ${exact(at)}`, by.length ? `por ${by.map(name).join(", ")}` : null].filter(Boolean).map((part) => ` · ${part}`)
     return (
         <li className="space-y-2 rounded-lg border border-white/10 p-3" data-testid={`master-knowledge-${item.id}`}>
             <div className="flex flex-wrap items-center gap-1.5">

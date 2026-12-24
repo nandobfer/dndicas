@@ -98,12 +98,12 @@ describe("mestre", () => {
         expect(within(row).getByText("Passou a saber: Ana")).toBeTruthy()
     })
 
-    it("a outra descoberta de quem recebeu aparece ao mestre", async () => {
+    it("a outra descoberta de quem recebeu aparece ao mestre, cada uma com a data de registro quando não há sessão", async () => {
         const [grant] = item().grants
-        knowledge = { ...knowledge, items: [item({ grants: [{ ...grant!, also: [{ how: "Viu a carta queimar", by: [ANA], session: null, at: grant!.at }] }] })] }
+        knowledge = { ...knowledge, items: [item({ grants: [{ ...grant!, also: [{ how: "Viu a carta queimar", by: [ANA], session: null, at: "2026-12-04T15:00:00.000Z" }, { how: "Ouviu no baile", by: [], session: { id: "s2", startedAt: Date.parse("2026-12-03T15:00:00Z") }, at: "2026-12-05T15:00:00.000Z" }] }] })] }
         const card = await section()
         const list = within(await within(card).findByTestId("master-knowledge-k1")).getByRole("list", { name: "Quem recebeu" })
-        await waitFor(() => expect(list.textContent).toBe("Ana · Leu a cartaTambém registrada · Viu a carta queimar · por Ana"))
+        await waitFor(() => expect(list.textContent).toBe("Ana · Leu a carta · Registrada em 02/12/2026Também registrada · Viu a carta queimar · Registrada em 04/12/2026 · por AnaTambém registrada · Ouviu no baile · 03/12/2026"))
     })
 
     it("revelar pede destinatário, avisa quem não vê a entrada e só a libera junto quando o mestre liga", async () => {
