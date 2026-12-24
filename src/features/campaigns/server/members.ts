@@ -76,6 +76,8 @@ export async function removeMember(requestId: string, userId: string, memberId?:
         )
         const { JournalMoments } = await import("../models/journal-moments")
         await JournalMoments.updateMany({ campaignId: id, $or: [{ readers: String(target._id) }, { "before.readers": String(target._id) }] }, { $pull: { readers: String(target._id), "before.readers": String(target._id) } }, { session })
+        // O que ele sabia (DND-142) também não volta com um novo convite.
+        await (await import("./journal/knowledge")).forgetMember(id, String(target._id), userId, session)
         // Análises de sessão (DND-103): o mesmo vale para os itens em revisão e para as versões publicadas.
         const { items, versions } = await import("../models/session-analysis")
         const gone = String(target._id)

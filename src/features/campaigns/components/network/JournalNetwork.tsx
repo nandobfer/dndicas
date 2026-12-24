@@ -1,6 +1,7 @@
 "use client"
 
 import { useMemo } from "react"
+import { useViewAs } from "../../hooks/useViewAs"
 import type { JournalMemberOption } from "../../journal/types"
 import { useEntityDetails } from "../journal/entity/entity-context"
 import { useCampaignJournalNavigation } from "../journal/journal-navigation"
@@ -12,7 +13,9 @@ export function JournalNetwork({ campaignId, members }: { campaignId: string; me
     const navigation = useCampaignJournalNavigation()
     const details = useEntityDetails()
     const windowed = navigation?.local ?? true
-    const surface = useMemo<NetworkSurface>(() => ({ campaignId, place: "diario", windowed, members, openEntry: details?.openEntry, editEntry: details?.edit ?? undefined }), [campaignId, windowed, members, details])
+    const as = useViewAs()
+    // As janelas do diário mostram o que o mestre vê.
+    const surface = useMemo<NetworkSurface>(() => ({ campaignId, place: "diario", windowed, members, ...(as ? {} : { openEntry: details?.openEntry, editEntry: details?.edit ?? undefined }) }), [campaignId, windowed, members, as, details])
     if (!navigation) return null
-    return <NetworkView surface={surface} spot={navigation.network} go={navigation.goNetwork} />
+    return <NetworkView surface={surface} as={as} spot={navigation.network} go={navigation.goNetwork} />
 }

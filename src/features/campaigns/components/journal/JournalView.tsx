@@ -2,12 +2,16 @@
 
 import { lazy, Suspense, useState } from "react"
 import { CalendarClock, Image as ImageIcon, MapPinned, NotebookPen, BookOpen, ScrollText, Waypoints } from "lucide-react"
+import { ErrorState } from "@/components/feedback/ErrorState"
 import { GlassSelector } from "@/components/ui/glass-selector"
+import { Skeleton } from "@/components/ui/opex/skeleton"
 import type { IntegrationTabDef } from "@/features/integrations/components/tabs/IntegrationTabs"
 import { JournalLayout } from "@/features/campaign-shared/journal/JournalLayout"
 import { announceJournalHash } from "@/features/campaign-shared/journal/use-journal-hash-target"
 import { JOURNAL_ENTRY_KIND_LABELS, JOURNAL_NOTE_KINDS, type CampaignJournalTab, type JournalEntryKind, type JournalEntryStatus } from "../../journal/constants"
 import type { JournalSummaryDto } from "../../journal/types"
+import { useCampaignJournalSummary } from "../../hooks/useCampaignJournal"
+import { ViewAsContext } from "../../hooks/useViewAs"
 import { AtlasSkeleton } from "../atlas/AtlasSkeleton"
 import { NetworkSkeleton } from "../network/NetworkSkeleton"
 import { useCampaignJournalNavigation } from "./journal-navigation"
@@ -18,7 +22,9 @@ import { JournalNotes } from "./JournalNotes"
 import { JournalSearch } from "./JournalSearch"
 import { JournalSessions } from "./JournalSessions"
 import { JournalStateAside } from "./JournalStateAside"
-import { JournalGallery, JournalTimeline } from "./JournalTimeline"
+import { JournalGallery } from "./JournalGallery"
+import { JournalChronology } from "./timeline/JournalChronology"
+import { ViewAsNotice, ViewAsSelect } from "./ViewAsBar"
 
 const JournalAtlas = lazy(() => import("../atlas/JournalAtlas").then((module) => ({ default: module.JournalAtlas })))
 
@@ -40,6 +46,38 @@ const KIND_TABS: Partial<Record<CampaignJournalTab, JournalEntryKind>> = {
  * lobby e da mesa. Aba, filtros e âncora vêm da navegação do provedor (URL na página, estado local na janela).
  */
 export function JournalView({ summary, color, start }: { summary: JournalSummaryDto; color: string; start?: JournalEntryEditorStart | null }) {
+    const [as, setAs] = useState<string | null>(null)
+    const members = ((summary.canEdit && summary.members) || []).filter((member) => !member.blocked)
+    // Quem saiu da campanha ou perdeu o acesso enquanto era visto devolve o mestre à própria leitura.
+    const viewed = members.find((member) => member.memberId === as)
+    if (!members.length) return <JournalContent summary={summary} color={color} start={start} />
+    return (
+        <div className="space-y-4">
+            <div className="flex justify-end">
+                <ViewAsSelect members={members} value={viewed?.memberId ?? null} onChange={setAs} />
+            </div>
+            {viewed ? (
+                <ViewAsContext.Provider key={viewed.memberId} value={viewed.memberId}>
+                    <ViewAsNotice name={viewed.name} notes />
+                    <ViewedJournal campaignId={summary.campaignId} color={color} />
+                </ViewAsContext.Provider>
+            ) : (
+                <JournalContent summary={summary} color={color} start={start} />
+            )}
+        </div>
+    )
+}
+
+/** O diário como o servidor o entrega à pessoa escolhida. */
+function ViewedJournal({ campaignId, color }: { campaignId: string; color: string }) {
+    const summary = useCampaignJournalSummary(campaignId)
+    // O erro vem antes: quem perdeu o acesso não continua sendo visto pelo que estava guardado.
+    if (summary.isError) return <ErrorState title="Não foi possível carregar o diário desta pessoa" onRetry={() => void summary.refetch()} />
+    if (summary.data) return <JournalContent summary={summary.data} color={color} />
+    return <Skeleton className="h-96 w-full rounded-xl" aria-label="Carregando o diário desta pessoa" />
+}
+
+function JournalContent({ summary, color, start }: { summary: JournalSummaryDto; color: string; start?: JournalEntryEditorStart | null }) {
     const navigation = useCampaignJournalNavigation()
     if (!navigation) throw new Error("JournalView precisa de um CampaignJournalNavigationProvider")
     const { tab, noteKind, status } = navigation
@@ -109,7 +147,7 @@ export function JournalView({ summary, color, start }: { summary: JournalSummary
                         </Suspense>
                     )}
                     {tab === "sessoes" && <JournalSessions campaignId={campaignId} editable={summary.status === "active"} />}
-                    {tab === "cronologia" && <JournalTimeline campaignId={campaignId} color={color} />}
+                    {tab === "cronologia" && <JournalChronology campaignId={campaignId} color={color} />}
                     {tab === "galeria" && <JournalGallery campaignId={campaignId} color={color} />}
                     {tab === "notas" && <JournalNotes campaignId={campaignId} color={color} owner={summary.canEdit} />}
                 </JournalLayout>

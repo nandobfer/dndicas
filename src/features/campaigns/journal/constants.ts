@@ -29,6 +29,8 @@ export const JOURNAL_PROPOSAL_KINDS = JOURNAL_ENTRY_KINDS.filter((kind): kind is
 
 /** Situação: missões e personagens/NPCs; os demais tipos não usam. */
 export const JOURNAL_QUEST_STATUSES = ["active", "done", "failed", "abandoned"] as const
+/** Quem pode saber ou acreditar em algo na história. */
+export const JOURNAL_BEING_KINDS = ["npc", "character"] as const satisfies readonly JournalEntryKind[]
 export const JOURNAL_BEING_STATUSES = ["alive", "dead", "missing", "unknown"] as const
 export type JournalQuestStatus = (typeof JOURNAL_QUEST_STATUSES)[number]
 export type JournalBeingStatus = (typeof JOURNAL_BEING_STATUSES)[number]

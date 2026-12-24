@@ -1,6 +1,6 @@
 "use client"
 
-import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from "@tanstack/react-query"
+import { useInfiniteQuery, useMutation, useQuery, useQueryClient, type QueryFilters } from "@tanstack/react-query"
 import { toast } from "sonner"
 import { useAuth } from "@/core/hooks/useAuth"
 import { useDebounce } from "@/core/hooks/useDebounce"
@@ -9,7 +9,8 @@ import type { ApiResponse } from "@/lib/types/api"
 import { JOURNAL_LIMITS, type JournalEntryKind, type JournalEntryStatus } from "../journal/constants"
 import type { JournalEntryInput, JournalNoteInput, JournalStateInput } from "../journal/schema"
 import type { Summary as RecordingSummary } from "../recordings/types"
-import type { JournalEntryDraftDto, JournalEntryDto, JournalEntryPage, JournalGalleryItem, JournalMomentsDto, JournalNoteDto, JournalSearchDto, JournalStateDto, JournalSubjectOption, JournalSummaryDto, JournalTimelineItem, JournalVersionDto } from "../journal/types"
+import type { JournalEntryDraftDto, JournalEntryDto, JournalEntryPage, JournalGalleryItem, JournalMomentsDto, JournalNoteDto, JournalSearchDto, JournalStateDto, JournalSubjectOption, JournalSummaryDto, JournalVersionDto, ChronologyDto } from "../journal/types"
+import { useViewAs, viewAsKey, viewAsParams } from "./useViewAs"
 
 /**
  * Diário das campanhas com mestre humano (DND-102). As chaves ficam sob `["campaigns", userId, campaignId, "journal"]`:
@@ -17,73 +18,89 @@ import type { JournalEntryDraftDto, JournalEntryDto, JournalEntryPage, JournalGa
  */
 export const campaignJournalKey = (userId: string | null | undefined, campaignId: string) => ["campaigns", userId, campaignId, "journal"] as const
 
+/** A linha do tempo de todas as visões guardadas (a própria e as de "Ver como jogador"). */
+export const campaignChronologyFilter = (userId: string | null | undefined, campaignId: string): QueryFilters => ({ queryKey: campaignJournalKey(userId, campaignId), predicate: ({ queryKey }) => queryKey.at(-1) === "chronology" })
+
 const path = (campaignId: string) => `/campaigns/${campaignId}/journal`
 
 export const CAMPAIGN_JOURNAL_SEARCH_DEBOUNCE_MS = 300
 
 function useKey(campaignId: string) {
     const { userId } = useAuth()
-    return campaignJournalKey(userId, campaignId)
+    return [...campaignJournalKey(userId, campaignId), ...viewAsKey(useViewAs())]
+}
+
+/** Onde guardar e como pedir uma leitura do diário: a própria ou a de quem o mestre está vendo. */
+function useSource(campaignId: string) {
+    const as = useViewAs()
+    const read = async <T>(url: string, signal?: AbortSignal, params: Record<string, string> = {}) => unwrapApi((await api.get<ApiResponse<T>>(`${path(campaignId)}${url}`, { signal, params: { ...params, ...viewAsParams(as) } })).data)
+    return { key: useKey(campaignId), read, as }
 }
 
 export function useCampaignJournalSummary(campaignId: string, enabled = true) {
-    const key = useKey(campaignId)
+    const { key, read } = useSource(campaignId)
     return useQuery({
         queryKey: [...key, "summary"],
-        queryFn: async ({ signal }) => unwrapApi((await api.get<ApiResponse<JournalSummaryDto>>(`${path(campaignId)}/summary`, { signal })).data),
+        queryFn: ({ signal }) => read<JournalSummaryDto>("/summary", signal),
         retry: false,
         enabled,
     })
 }
 
 export function useCampaignJournalEntries(campaignId: string, kinds: readonly JournalEntryKind[], status: JournalEntryStatus | null = null, enabled = true) {
-    const key = useKey(campaignId)
+    const { key, read } = useSource(campaignId)
     return useInfiniteQuery({
         queryKey: [...key, "entries", kinds.join(","), status],
         initialPageParam: null as string | null,
-        queryFn: async ({ pageParam, signal }) =>
-            unwrapApi((await api.get<ApiResponse<JournalEntryPage>>(`${path(campaignId)}/entries`, { signal, params: { kind: kinds.join(","), ...(status ? { status } : {}), ...(pageParam ? { cursor: pageParam } : {}) } })).data),
+        queryFn: ({ pageParam, signal }) =>
+            read<JournalEntryPage>("/entries", signal, { kind: kinds.join(","), ...(status ? { status } : {}), ...(pageParam ? { cursor: pageParam } : {}) }),
         getNextPageParam: (last) => last.next,
         enabled,
     })
 }
 
-export function useCampaignJournalTimeline(campaignId: string, enabled = true) {
-    const key = useKey(campaignId)
-    return useQuery({ queryKey: [...key, "timeline"], queryFn: async ({ signal }) => unwrapApi((await api.get<ApiResponse<JournalTimelineItem[]>>(`${path(campaignId)}/timeline`, { signal })).data), enabled })
+/** Linha do tempo (DND-142): sessões da mais recente para a mais antiga. */
+export function useCampaignChronology(campaignId: string) {
+    const { key, read } = useSource(campaignId)
+    return useInfiniteQuery({
+        queryKey: [...key, "chronology"],
+        initialPageParam: null as string | null,
+        queryFn: ({ pageParam, signal }) => read<ChronologyDto>("/chronology", signal, pageParam ? { cursor: pageParam } : {}),
+        getNextPageParam: (last) => last.next,
+    })
 }
 
 export function useCampaignJournalGallery(campaignId: string, enabled = true) {
-    const key = useKey(campaignId)
-    return useQuery({ queryKey: [...key, "gallery"], queryFn: async ({ signal }) => unwrapApi((await api.get<ApiResponse<JournalGalleryItem[]>>(`${path(campaignId)}/gallery`, { signal })).data), enabled })
+    const { key, read } = useSource(campaignId)
+    return useQuery({ queryKey: [...key, "gallery"], queryFn: ({ signal }) => read<JournalGalleryItem[]>("/gallery", signal), enabled })
 }
 
 export function useCampaignJournalNotes(campaignId: string, enabled = true) {
-    const key = useKey(campaignId)
+    const { key, read } = useSource(campaignId)
     return useInfiniteQuery({
         queryKey: [...key, "notes"],
         initialPageParam: null as string | null,
-        queryFn: async ({ pageParam, signal }) => unwrapApi((await api.get<ApiResponse<{ items: JournalNoteDto[]; next: string | null }>>(`${path(campaignId)}/notes`, { signal, params: pageParam ? { cursor: pageParam } : {} })).data),
+        queryFn: ({ pageParam, signal }) => read<{ items: JournalNoteDto[]; next: string | null }>("/notes", signal, pageParam ? { cursor: pageParam } : {}),
         getNextPageParam: (last) => last.next,
         enabled,
     })
 }
 
 export function useCampaignJournalVersions(campaignId: string, entryId: string | null) {
-    const key = useKey(campaignId)
+    const { key, read } = useSource(campaignId)
     return useQuery({
         queryKey: [...key, "versions", entryId],
-        queryFn: async ({ signal }) => unwrapApi((await api.get<ApiResponse<JournalVersionDto[]>>(`${path(campaignId)}/entries/${entryId}/versions`, { signal })).data),
+        queryFn: ({ signal }) => read<JournalVersionDto[]>(`/entries/${entryId}/versions`, signal),
         enabled: Boolean(entryId),
     })
 }
 
 /** Como a entrada estava ao fim de cada sessão revisada, só com o que o leitor pode ver. */
 export function useEntryMoments(campaignId: string, entryId: string | null) {
-    const key = useKey(campaignId)
+    const { key, read } = useSource(campaignId)
     return useQuery({
         queryKey: [...key, "moments", entryId],
-        queryFn: async ({ signal }) => unwrapApi((await api.get<ApiResponse<JournalMomentsDto>>(`${path(campaignId)}/entries/${entryId}/moments`, { signal })).data),
+        queryFn: ({ signal }) => read<JournalMomentsDto>(`/entries/${entryId}/moments`, signal),
         enabled: Boolean(entryId),
         retry: false,
     })
@@ -102,10 +119,10 @@ export function useHideMoments(campaignId: string) {
 }
 
 export function useCampaignJournalDraft(campaignId: string, entryId: string | null) {
-    const key = useKey(campaignId)
+    const { key, read } = useSource(campaignId)
     return useQuery({
         queryKey: [...key, "draft", entryId],
-        queryFn: async ({ signal }) => unwrapApi((await api.get<ApiResponse<JournalEntryDraftDto>>(`${path(campaignId)}/entries/${entryId}/draft`, { signal })).data),
+        queryFn: ({ signal }) => read<JournalEntryDraftDto>(`/entries/${entryId}/draft`, signal),
         enabled: Boolean(entryId),
         gcTime: 0,
         retry: false,
@@ -113,8 +130,8 @@ export function useCampaignJournalDraft(campaignId: string, entryId: string | nu
 }
 
 export function useCampaignJournalSubjects(campaignId: string, enabled: boolean) {
-    const key = useKey(campaignId)
-    return useQuery({ queryKey: [...key, "subjects"], queryFn: async ({ signal }) => unwrapApi((await api.get<ApiResponse<JournalSubjectOption[]>>(`${path(campaignId)}/subjects`, { signal })).data), enabled })
+    const { key, read } = useSource(campaignId)
+    return useQuery({ queryKey: [...key, "subjects"], queryFn: ({ signal }) => read<JournalSubjectOption[]>("/subjects", signal), enabled })
 }
 
 /** Sessões gravadas que o mestre pode citar como fonte (a mesma lista de "Sessões gravadas"). */
@@ -132,12 +149,12 @@ export function useCampaignJournalRecordings(campaignId: string, enabled: boolea
 
 /** Busca com espera: só consulta com o termo mínimo (o servidor recusa o resto com 400). */
 export function useCampaignJournalSearch(campaignId: string, term: string) {
-    const key = useKey(campaignId)
+    const { key, read } = useSource(campaignId)
     const query = useDebounce(term.trim(), CAMPAIGN_JOURNAL_SEARCH_DEBOUNCE_MS)
     const ready = query.length >= JOURNAL_LIMITS.queryMin
     const search = useQuery({
         queryKey: [...key, "search", query],
-        queryFn: async ({ signal }) => unwrapApi((await api.get<ApiResponse<JournalSearchDto>>(`${path(campaignId)}/search`, { signal, params: { q: query } })).data),
+        queryFn: ({ signal }) => read<JournalSearchDto>("/search", signal, { q: query }),
         enabled: ready,
         retry: false,
         staleTime: 15_000,
@@ -159,7 +176,7 @@ export const toastJournalConflict = (error: unknown) => {
 }
 
 /** Versão atual de uma entrada, para confirmar de novo depois de um conflito. */
-export const loadJournalEntry = async (campaignId: string, entryId: string) => unwrapApi((await api.get<ApiResponse<JournalEntryDto>>(`${path(campaignId)}/entries/${entryId}`)).data)
+export const loadJournalEntry = async (campaignId: string, entryId: string, as: string | null = null) => unwrapApi((await api.get<ApiResponse<JournalEntryDto>>(`${path(campaignId)}/entries/${entryId}`, ...(as ? [{ params: { as } }] : []))).data)
 
 /** Escritas do diário. Cada uma manda `X-Operation` (criação) ou `If-Match` (revisão); o servidor confere tudo de novo. */
 export function useCampaignJournalActions(campaignId: string) {

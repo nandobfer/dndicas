@@ -15,6 +15,8 @@ export const COPY_RULES = {
     campaign_journal_state: "reset",
     campaign_journal_notes: "never",
     campaign_journal_moments: "never",
+    // Quem descobriu o quê, e o que cada NPC sabe do grupo (DND-142)
+    campaign_journal_knowledge: "never",
 
     // Roteiro, encontros e elenco
     campaign_session_preps: "copy",

@@ -1,5 +1,6 @@
 import { logger } from "@/lib/logger"
 import { getIntegrationConfig } from "./config"
+import { isProductionDeployment } from "./deployment"
 
 export interface AnalyticsScriptConfig {
     scriptUrl: string
@@ -11,6 +12,7 @@ export interface AnalyticsScriptConfig {
  * Nunca lança: sem banco, vale o padrão do catálogo. SOMENTE servidor.
  */
 export async function getAnalyticsConfig(): Promise<AnalyticsScriptConfig | null> {
+    if (!isProductionDeployment()) return null
     try {
         const config = await getIntegrationConfig("analytics_umami")
         if (!config.active || !config.scriptUrl?.trim() || !config.websiteId?.trim()) return null

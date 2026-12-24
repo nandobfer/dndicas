@@ -112,7 +112,7 @@ const collection = (name: string) => mongoose.connection.collection<Document & {
 const hexOf = (id: unknown) => String(id).toLowerCase()
 
 /** De quem são os ids que não podem aparecer no destino, além dos que estão nos próprios documentos copiados. */
-const LIVED = ["campaign_characters", "campaign_plays", "campaign_recording_sessions", "campaign_journal_notes", "campaign_journal_moments", "campaign_rewards", "campaign_atlas_journeys"]
+const LIVED = ["campaign_characters", "campaign_plays", "campaign_recording_sessions", "campaign_journal_notes", "campaign_journal_moments", "campaign_journal_knowledge", "campaign_rewards", "campaign_atlas_journeys"]
 
 export async function readSource(campaignId: string): Promise<Source> {
     let source: Source | undefined
@@ -157,7 +157,7 @@ async function readAll(campaignId: string, session: ClientSession): Promise<Sour
         plays,
         lived: plays.length > 0 || characters.size > 0,
         characters,
-        entryVersions: plays.length || read.campaign_journal_entries.length ? groupBy(await all<JournalVersionDoc>("campaign_journal_entry_versions"), (row) => row.entryId) : new Map(),
+        entryVersions: groupBy(await all<JournalVersionDoc>("campaign_journal_entry_versions"), (row) => row.entryId),
         scripts: await readScripts(campaignId, plays, session),
         holders: holdersOf(await all<Pick<RewardDoc, "lines">>("campaign_rewards", {}, { lines: 1 })),
         ...(await readTable(all)),

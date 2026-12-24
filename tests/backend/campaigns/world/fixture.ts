@@ -12,6 +12,7 @@ import type { WorldRecordDto } from "@/features/campaigns/world/types"
 import { ensureCampaignIndexes } from "@/lib/db/migrations/ensure-campaign-indexes"
 import { GET as npcRoute } from "@/app/api/campaigns/[id]/npcs/[[...path]]/route"
 import { GET as characterRoute } from "@/app/api/campaigns/[id]/characters/[[...path]]/route"
+import { seedPlayers } from "../accounts"
 import { state, U } from "./mocks"
 
 /** Campanha com mestre e dois jogadores, chamada pelas rotas reais. */
@@ -36,6 +37,7 @@ export function setupWorld() {
         // O mesmo vale para a distribuição do elenco (DND-157).
         holdDistributionWorker(true)
         Object.assign(state, { user: U.gm, realUserId: undefined, permissions: ["campaigns.play"] })
+        await seedPlayers([U.gm, U.A, U.B])
         world.id = String((await CampaignModel.create({ name: "Ravenloft", ownerId: U.gm }))._id)
         world.other = String((await CampaignModel.create({ name: "Outra", ownerId: U.gm }))._id)
         const members = await MemberModel.create([U.gm, U.A, U.B].map((userId) => ({ userId, campaignId: world.id, role: userId === U.gm ? ("owner" as const) : ("player" as const), primaryColor: "#eeeeee" })))

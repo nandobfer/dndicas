@@ -1,6 +1,7 @@
 # Documentação de Contexto para IA
 
 - [Diário da campanha](modules/campaign-journal.md): diário vivo e wiki do mestre, visibilidade por grupo, destinatários ou só mestre, notas pessoais e consulta pelo Agente Opex (DND-102).
+- [Conhecimento por jogador](modules/campaign-knowledge.md): o que cada pessoa sabe, rumores e crenças, verdade só do mestre, revogação, linha do tempo por sessão e "Ver como jogador" (DND-142).
 
 - [Preparação da campanha](modules/campaign-preparation.md): central do mestre com visão geral e mundo da campanha, vínculo entre registro, ficha e catálogo, e sigilo da preparação (DND-124).
 - [Materiais da campanha](modules/campaign-materials.md): biblioteca privada do mestre, leitura de livros, áudios e links, pesquisa com a fonte, versões e conflitos (DND-127).

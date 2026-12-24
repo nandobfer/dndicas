@@ -11,6 +11,9 @@ import { CAMPAIGN_EVENTS } from "@/features/campaigns/constants"
 import { initialChannels } from "@/features/campaigns/sound/playback"
 import { EventEmitter } from "node:events"
 import { TooltipProvider } from "@/core/ui/tooltip"
+import { trackCampaignAction } from "@/lib/observability/umami"
+
+vi.mock("@/lib/observability/umami", () => ({ trackCampaignAction: vi.fn() }))
 
 const api = vi.hoisted(() => ({ get: vi.fn(), post: vi.fn(), delete: vi.fn(), patch: vi.fn() }))
 const router = vi.hoisted(() => ({ push: vi.fn(), replace: vi.fn() }))
@@ -158,6 +161,7 @@ it("cria no estado vazio e segue diretamente ao lobby", async () => {
     fireEvent.click(dialog.getByRole("button", { name: "Criar campanha" }))
     await waitFor(() => expect(router.push).toHaveBeenCalledWith("/campanhas/c1"))
     expect(api.post).toHaveBeenCalledWith("/campaigns", { name: "Ilha", description: "" })
+    expect(trackCampaignAction).toHaveBeenCalledExactlyOnceWith("campanha_criada")
 })
 it("mostra erro e não tenta recuperar dados pelo Maddox", async () => {
     api.get.mockRejectedValue(new Error("offline"))
@@ -218,6 +222,8 @@ it.each([false, true])("convite humano com participação prévia %s", async (al
     await waitFor(() => expect(router.push).toHaveBeenCalledWith("/campanhas/c1"))
     expect(api.get.mock.calls[0][0]).toBe("/campaigns/invites/abc")
     expect(api.post).toHaveBeenCalledTimes(alreadyMember ? 0 : 1)
+    if (alreadyMember) expect(trackCampaignAction).not.toHaveBeenCalled()
+    else expect(trackCampaignAction).toHaveBeenCalledExactlyOnceWith("convite_aceito")
 })
 it("deduplica presença, recupera estado, troca canal e sai ao perder acesso", async () => {
     available = true

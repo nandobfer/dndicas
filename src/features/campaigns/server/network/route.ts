@@ -8,7 +8,7 @@ import { relationIdSchema } from "../../journal/schema"
 import { linkChangesSchema, linkInputSchema, linkTurnSchema } from "../../network/schema"
 import { objectId } from "../../scenes/schema"
 import { missing } from "../access"
-import { viewAs } from "../atlas/view"
+import { requireOwnView, viewAs } from "../journal/view-as"
 import { loadViewer } from "../journal/visibility"
 import { loadMaster } from "../materials/access"
 import { readNetwork } from "./view"
@@ -30,9 +30,10 @@ export const networkRoute = withRoute<{ id: string }>(async ({ req, params }) =>
     if (account.realUserId && account.realUserId !== account.id) throw missing()
     const query = req.nextUrl.searchParams
     try {
+        const as = query.get("as")
+        requireOwnView(method, as)
         if (method === "GET") {
             if (section) throw missing()
-            const as = query.get("as")
             const at = query.get("at")
             return reply(await readNetwork(await viewAs(await loadViewer(params.id, account.id), as), at, { as }))
         }

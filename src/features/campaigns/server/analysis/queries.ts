@@ -9,6 +9,7 @@ import { JournalStates, type JournalStateDoc } from "../../models/journal"
 import { analyses, items, stages, versions, type AnalysisVersionDoc } from "../../models/session-analysis"
 import { missing, requireCampaignMember, requireReadingOwner } from "../access"
 import { withoutJournalLinks } from "../journal/markdown"
+import { viewAs } from "../journal/view-as"
 import { contentOf, masterEvidence, masterItem, publicEvidence } from "./dto"
 import { loadExcerpts } from "./excerpts"
 import { laterThan } from "./later"
@@ -46,9 +47,10 @@ export function publishedItems(viewer: Viewer, version: AnalysisVersionDoc, shar
         }))
 }
 
-async function viewerOf(id: string, user: string): Promise<Viewer> {
+/** `as`: o mestre lê como aquele jogador. */
+async function viewerOf(id: string, user: string, as: string | null = null): Promise<Viewer> {
     const { campaign, member } = await requireCampaignMember(id, user)
-    return { campaignId: String(campaign._id), memberId: String(member._id), owner: campaign.ownerId === user && member.role === "owner" }
+    return viewAs({ campaignId: String(campaign._id), memberId: String(member._id), owner: campaign.ownerId === user && member.role === "owner" }, as)
 }
 
 /** A data incerta só vale sem gravação, que diz a hora certa. */
@@ -169,8 +171,8 @@ export async function publishedSessions(viewer: Viewer, ids?: string[]): Promise
 
 const HOOKS = ["hook", "mystery", "quest"] as const
 /** Aba Sessões do diário: sessões publicadas, feitos por jogador e o que ficou em aberto. */
-export async function readSessions(id: string, user: string): Promise<SessionsOverview> {
-    const viewer = await viewerOf(id, user)
+export async function readSessions(id: string, user: string, as: string | null = null): Promise<SessionsOverview> {
+    const viewer = await viewerOf(id, user, as)
     const list = await publishedSessions(viewer)
     const feats = new Map<string, SessionsOverview["feats"][number]>()
     for (const { recordingId, items } of list)

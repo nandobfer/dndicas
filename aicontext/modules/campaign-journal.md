@@ -51,6 +51,7 @@ Alterar essas peças exige rodar os testes do Diário Maddox (`tests/frontend/ma
   (`JOURNAL_LIMITS.versions`; as mais antigas saem). Restaurar também guarda o texto de agora. `correction` só existe nas de antes da DND-153.
 - `campaign_journal_state`: situação atual da campanha (cena, local, situação, decisão pendente), rascunho + publicado para o grupo.
 - `campaign_journal_notes`: notas pessoais (`memberId`, `entryId?`, `sharedWithMaster`).
+- `campaign_journal_knowledge`: o que cada pessoa sabe sobre uma entrada. Ver [conhecimento por jogador](campaign-knowledge.md) (DND-142).
 
 ## Salvar já vale (DND-153)
 
@@ -116,6 +117,8 @@ os trechos (busca, cronologia, notas e ferramentas) e o
 leitor. Sair ou ser removido da campanha faz `$pull` do `memberId` em `visibility.memberIds` na mesma transação
 (voltar por convite não devolve as concessões).
 
+`?as=<vínculo>` nas leituras é o "Ver como" do mestre: a mesma leitura, com o jogador no lugar dele ([conhecimento por jogador](campaign-knowledge.md)).
+
 ## Texto, blocos e menções (DND-125)
 
 O corpo continua uma string Markdown. `journal/blocks.ts` é a gramática (módulo puro, a mesma na tela, no editor e no servidor):
@@ -159,8 +162,9 @@ autor não vê.
 ## API (`/api/campaigns/[id]/journal/[[...path]]` → `server/journal/route.ts`)
 
 `summary`, `entries` (GET com `kind`, `status`, `cursor`; POST com `X-Operation`), `entries/:id` (GET, PATCH, DELETE),
-`entries/:id/{draft,happened,versions,versions/:v/restore,attachments/:assetId,portrait,preview,blocks}`, `mentions?q=&kind=`, `timeline`, `gallery`,
+`entries/:id/{draft,happened,versions,versions/:v/restore,attachments/:assetId,portrait,preview,blocks}`, `mentions?q=&kind=`, `chronology?cursor=`, `gallery`,
 `subjects`, `entries/:id/moments` (GET), `entries/:id/moments/hide` (POST, só o mestre), `search?q=` (2–80 caracteres), `state` (GET, PUT), `state/publish`, `notes`, `notes/:id`.
+`entries/:id/knowledge` (GET, POST), `…/knowledge/preview`, `…/knowledge/:id` (PATCH, DELETE) e `…/knowledge/:id/revoke` são só do mestre (DND-142).
 `entries/:id/{reveal,withdraw,present}` são dos documentos da sessão ([recompensas e documentos](campaign-rewards.md), DND-138).
 Escritas usam `If-Match` (revisão; 409 em conflito), transação e auditoria `EntradaDiarioCampanha`/`NotaDiarioCampanha`
 sem título nem corpo. Arquivos: `private, no-store`, revalidação depois de abrir o objeto (acesso revogado = 404 e o
@@ -168,14 +172,16 @@ corpo é descartado).
 
 Tempo real: `campaigns.journal.changed` com só `{campaignId}`, nos canais `private-campaigns-u-{userId}` dos afetados
 (só o que é do mestre → só ele; o que os jogadores leem ou quem vê → destinatários atuais e os que perderam acesso; nota → autor, e o mestre
-se compartilhada). `useCampaignRealtime` invalida `["campaigns", userId, campaignId, "journal"]`.
+se compartilhada). `useCampaignRealtime` invalida `["campaigns", userId, campaignId, "journal"]`. Quem perdeu acesso recebe também
+`revoked`: Diário, análises e Atlas são descartados antes de reler, para o texto antigo não ficar na tela se a releitura falhar. Quem ganhou uma
+informação recebe `news`, que só mostra "Há algo novo no seu diário.". Nenhum dos dois diz qual entrada mudou.
 
 ## UI (`components/journal/`)
 
 - Página `/campanhas/[id]/diario` (`JournalPage.tsx`, URL compartilhável) e janela de vidro (`JournalWindow.tsx`) no lobby
   (`CampaignPage`) e no cabeçalho da mesa (`CampaignTable`). A janela navega em estado local e volta à aba padrão ao fechar.
 - Abas (`CAMPAIGN_JOURNAL_TABS`, primeira = padrão; `parseJournalTab` cai no padrão para valor desconhecido): Capítulos,
-  Cronologia, Galeria, Personagens, NPCs, Locais, Facções, Missões, Itens, [Atlas](campaign-atlas.md), [Rede](campaign-network.md), Anotações (evento/relação/referência/pista/segredo), Minhas
+  Cronologia ([sessão por sessão](campaign-knowledge.md)), Galeria, Personagens, NPCs, Locais, Facções, Missões, Itens, [Atlas](campaign-atlas.md), [Rede](campaign-network.md), Anotações (evento/relação/referência/pista/segredo), Minhas
   notas (Notas para o mestre), Sessões (análises publicadas, feitos e ganchos, DND-103). Situação atual e missões ativas no painel lateral.
 - Mestre: `JournalEntryEditor` (`GlassModal`, `GlassSelector` de visibilidade, `Checkbox` por jogador, relações, anexos,
   fontes, cronologia), 409 mantém o texto e oferece "Usar a versão atual como base", descarte pede confirmação. "Salvar" vale na hora e a
@@ -211,12 +217,14 @@ se compartilhada). `useCampaignRealtime` invalida `["campaigns", userId, campaig
 - A migração `opex-journal-refs-campaigns` preenche `journalRefs.campaigns` nas conversas da antiga aba "Consultar", que
   passam a aparecer na lista do Agente Opex.
 - Ferramentas `read` (`server/journal/agent-tools.ts`): `search_campaign_journal`, `get_campaign_journal_entry`,
-  `list_campaign_journal`, `get_campaign_state`, `search_campaign_transcripts`, `list_campaign_sessions` e
+  `list_campaign_journal`, `get_campaign_timeline`, `get_campaign_state`, `search_campaign_transcripts`, `list_campaign_sessions` e
   `get_campaign_session_analysis` (só o publicado, ver [Análise das sessões](campaign-session-analysis.md)). O `campaignId` vem sempre do escopo, nunca do
   modelo. O mestre também lê o que é só dele (`soMestre`, `mestre.quemVe`) e sabe quando os jogadores leem outro texto.
 - `journalRefs.blocks` (`<entrada>/<bloco>/<hash do conteúdo>`) guarda os blocos revelados que o jogador recebeu: ocultar de novo, ou
   salvar outro texto no mesmo bloco, redige as respostas que os leram e interrompe o turno em andamento, mesmo com a entrada
   visível. O hash (`revealedBlocks`) inclui as definições e notas de rodapé que o bloco cita e sai do mesmo documento da resposta.
+- `journalRefs.knowledge` (`<informação>/<hash do que a pessoa recebeu>`) faz o mesmo pelo que o jogador sabe: retirar ou corrigir redige as respostas
+  que usaram a informação. O mestre guarda só o id.
 - Toda ferramenta registra em `context.journalRefs` tudo de que o resultado depende, não só os itens listados: destinos dos
   links do corpo, o item que sustenta `haMais` e cada entrada ou nota contada (`visibleSources`). Ferramenta nova segue a
   mesma regra. Consequência: restringir ou excluir uma entrada contada redige as respostas que usaram a contagem.

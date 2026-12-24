@@ -5,6 +5,7 @@ import { isAxiosError } from "axios"
 import { toast } from "sonner"
 import { useAuth } from "@/core/hooks/useAuth"
 import { api, unwrapApi, apiErrorMessage } from "@/lib/api"
+import { trackCampaignAction } from "@/lib/observability/umami"
 import type { ApiResponse } from "@/lib/types/api"
 import type { Campaign, InvitePreview } from "../types"
 import type { CampaignInput } from "../schemas"
@@ -61,6 +62,7 @@ export function useSaveCampaign(id?: string) {
             return saved.id
         },
         onSuccess: () => {
+            if (!id) trackCampaignAction("campanha_criada")
             void client.invalidateQueries({ queryKey: ["campaigns"] })
         },
         onError,
@@ -115,6 +117,7 @@ export function useCampaignInvite(token: string) {
     const join = useMutation({
         mutationFn: async () => unwrapApi((await api.post<ApiResponse<{ campaignId: string }>>(path)).data),
         onSuccess: () => {
+            trackCampaignAction("convite_aceito")
             void client.invalidateQueries({ queryKey: ["campaigns"] })
         },
         onError: (err) => {
