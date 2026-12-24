@@ -49,11 +49,11 @@ ${JSON_ONLY} Formato:
 - level: ${LEVELS} ou null.
 - sure: true só se o título, a descrição ou o texto da página deixarem claro.`,
     )
-export const mapsPrompt = (book: readonly { code: string; title: string; pages: string }[], pages: readonly (MapPage & { code: string })[]) =>
-    join(
-        fenced("lista", book.map((row) => [row.code, line(row.title), row.pages].filter(Boolean).join(" | ")).join("\n")),
-        fenced("paginas", pages.map((row) => [`[${row.code}] ${line(row.title)}, ${line(row.label)}`, row.headings.length && `Títulos: ${row.headings.slice(0, 6).map(line).join("; ")}`, `Imagem: ${line(row.description)}`, row.text && `Texto: ${row.text}`].filter(Boolean).join("\n")).join("\n\n")),
-    )
+/** O que vai de cada pedido de mapas: a lista de lugares, com as páginas de onde saíram, e o texto de cada página. A confirmação do mestre vale para estes textos. */
+export const mapsList = (book: readonly { code: string; title: string; place: PlaceText }[]) =>
+    book.map(({ code, title, place: { pages } }) => [code, line(title), pages.length && `páginas ${[...new Set(pages.map((ref) => ref.page))].slice(0, 6).join(", ")}`].filter(Boolean).join(" | ")).join("\n")
+export const mapsPage = (row: MapPage) => [`${line(row.title)}, ${line(row.label)}`, row.headings.length && `Títulos: ${row.headings.slice(0, 6).map(line).join("; ")}`, `Imagem: ${line(row.description)}`, row.text && `Texto: ${row.text}`].filter(Boolean).join("\n")
+export const mapsPrompt = (list: string, pages: readonly { code: string; content: string }[]) => join(fenced("lista", list), fenced("paginas", pages.map((row) => `[${row.code}] ${row.content}`).join("\n\n")))
 
 export const READING_PROMPT = `Esta é uma página de um material de RPG com um mapa. Ache a área do mapa e os nomes e números escritos nele.
 Responda só JSON: {"map":[x0,y0,x1,y1]|null,"labels":[{"text":"","area":[x0,y0,x1,y1]|null,"point":[x,y]|null,"sure":true}]}.

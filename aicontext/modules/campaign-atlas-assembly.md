@@ -11,7 +11,8 @@ Uma montagem por campanha. Aprovar a estruturação (`approveItems`), aplicar um
 **depois do commit**: um erro ali só vai ao log e nunca impede nem desfaz a aprovação. Um pedido durante a montagem marca `again`, e ela confere de novo no fim.
 Campanhas já estruturadas usam o botão "Montar atlas com IA", que mostra a estimativa antes. O pedido leva a
 `reference` dela: se o que iria para a IA mudou (textos, cenas, páginas, modelo ou instruções), nada começa (`ESTIMATE_CHANGED`) e a tela mostra o custo de agora.
-A montagem leva a lista do que foi confirmado (`approved`), conferida **antes de cada chamada**: o que for editado ou criado entre a confirmação e a leitura não é pago. Fica em
+A montagem leva a lista do que foi confirmado (`approved`), conferida **antes de cada chamada**: o que for editado ou criado entre a confirmação e a leitura não é pago. A chave sai do
+conteúdo que vai no pedido (nas páginas de mapa, o título do material, os textos da página e as páginas de origem dos lugares), a mesma da `reference`. O que mudou fica em
 `left.texts` ou `left.maps`, e a tela oferece "Continuar", com outra estimativa. Decidir de que lugar é um mapa autoriza só a leitura dele. A montagem pedida por uma
 aprovação não tem lista: lê tudo o que é novo, e uma aprovação durante a do mestre libera a dela.
 

@@ -8,7 +8,7 @@ import { JournalEntries } from "@/features/campaigns/models/journal"
 import { Maps, MapAssets } from "@/features/campaigns/models/maps"
 import { materials, parts, versions, type MaterialDoc, type PartDoc, type VersionDoc } from "@/features/campaigns/models/materials"
 import { CampaignPlans } from "@/features/campaigns/models/plan"
-import { structures, structureStages, type StructureDoc } from "@/features/campaigns/models/structure"
+import { structureItems, structures, structureStages, type StructureDoc } from "@/features/campaigns/models/structure"
 import { Scenes } from "@/features/campaigns/models/scenes"
 import { requestAssembly } from "@/features/campaigns/server/atlas/assembly/request"
 import { recoverAssemblies } from "@/features/campaigns/server/atlas/assembly/recovery"
@@ -84,7 +84,7 @@ beforeEach(async () => {
             scenes: items("cenas").map(({ code, title }) => ({ code, place: codes.get(known.scenes[title]?.[0] ?? "") ?? null, quote: known.scenes[title]?.[1] ?? "" })),
         }) }
     }) as never)
-    await Promise.all([assemblies().deleteMany({}), placements().deleteMany({}), atlasPages().deleteMany({}), structureStages().deleteMany({}), structures().deleteMany({}), materials().deleteMany({}), versions().deleteMany({}), parts().deleteMany({}), CampaignPlans.deleteMany({}), Atlases.deleteMany({}), AtlasNodes.deleteMany({}), AtlasMarks.deleteMany({}), AtlasJourneys.deleteMany({}), Maps.deleteMany({}), MapAssets.deleteMany({})])
+    await Promise.all([assemblies().deleteMany({}), placements().deleteMany({}), atlasPages().deleteMany({}), structureStages().deleteMany({}), structureItems().deleteMany({}), structures().deleteMany({}), materials().deleteMany({}), versions().deleteMany({}), parts().deleteMany({}), CampaignPlans.deleteMany({}), Atlases.deleteMany({}), AtlasNodes.deleteMany({}), AtlasMarks.deleteMany({}), AtlasJourneys.deleteMany({}), Maps.deleteMany({}), MapAssets.deleteMany({})])
 })
 
 const status = () => read(atlas("assembly")) as Promise<AssemblyDto>
@@ -478,6 +478,54 @@ describe("privacidade", () => {
         ai.settings.structurer.model = model
         expect(sent).toBe(paid)
         expect((await status()).left.texts).toBeGreaterThan(0)
+    })
+
+    it.each<[string, (book: string, place: string) => Promise<unknown>]>([
+        ["o título do material", (book) => materials().updateOne({ _id: book }, { $set: { title: "Livro renomeado" } })],
+        ["o texto da página", () => parts().updateMany({}, { $set: { text: "Um texto lido de novo." } })],
+        ["a descrição da imagem", () => parts().updateMany({}, { $set: { "visual.description": "Outra planta" } })],
+        ["a página de origem de um lugar", (book, place) => structureItems().insertOne({ _id: randomUUID(), campaignId: world.id, kind: "location", applied: { entryId: place }, machine: { segments: [{ sources: [{ materialId: book, version: 1, part: 1 }] }] } } as never)],
+    ])("mudar %s depois da confirmação segura a classificação dos mapas", async (_, change) => {
+        const entries = await buildCoast()
+        await assemble()
+        const book = await addBook("Planta A", "Planta B")
+        const { reference } = await estimate()
+        await begin()
+        const paid = sent
+        await change(book, entries.Phandalin.id)
+        await work()
+        expect(sent).toBe(paid)
+        expect(calls("maps")).toEqual([])
+        expect(await status()).toMatchObject({ state: "ready", left: { texts: 2 } })
+        // A estimativa que ele viu não serve mais, e a de agora libera o envio.
+        const refused = await read(atlas("assembly", "POST", { estimate: reference }, { rev: (await status()).revision }), 409)
+        expect(refused).toMatchObject({ code: "ESTIMATE_CHANGED" })
+        expect(await assemble()).toMatchObject({ state: "ready", left: { texts: 0 } })
+        expect(sent).toBe(paid + 1)
+    })
+
+    it("renomear o material não libera sozinho um envio que ficou sem resposta", async () => {
+        await buildCoast()
+        await assemble()
+        const book = await addBook("Planta A")
+        await begin()
+        const answer = ai.generate.getMockImplementation()!
+        ai.generate.mockImplementation((async (call: Call) => {
+            await call.dispatch()
+            sent++
+            throw new Error("queda")
+        }) as never)
+        await work()
+        expect((await status()).state).toBe("failed")
+        ai.generate.mockImplementation(answer)
+        const paid = sent
+        await materials().updateOne({ _id: book }, { $set: { title: "Livro renomeado" } })
+        await requestAssembly(world.id, U.gm, "chapter")
+        await work()
+        expect(sent).toBe(paid)
+        expect((await status()).state).toBe("failed")
+        expect(await assemble()).toMatchObject({ state: "ready", left: { texts: 0 } })
+        expect(sent).toBe(paid + 1)
     })
 
     it("uma aprovação durante a montagem confirmada libera o que ela trouxe", async () => {

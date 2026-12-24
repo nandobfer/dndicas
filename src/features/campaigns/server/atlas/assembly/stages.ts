@@ -7,7 +7,7 @@ import { sha256 } from "../../materials/job"
 import { CHARS_PER_TOKEN } from "../../structure/costs"
 import { ask, guarded, mayPay, progress, settle, type AssemblyJob } from "./job"
 import { loadMapPages, loadPlaces, loadPlan, placelessScenes, type PlaceText } from "./context"
-import { mapsInstructions, mapsPrompt, placesInstructions, placesPrompt } from "./prompts"
+import { mapsInstructions, mapsList, mapsPage, mapsPrompt, placesInstructions, placesPrompt } from "./prompts"
 
 /** Os pedidos de texto da montagem (DND-155). Só vai para a IA o que é novo ou mudou desde a última leitura. */
 
@@ -16,8 +16,8 @@ const chunk = <T>(list: readonly T[], size: number) => Array.from({ length: Math
 
 const digestOf = (places: readonly PlaceText[]) => sha256(JSON.stringify(places.map(({ id, names }) => [id, names])))
 
-/** Um item lido por este agente, com esta lista de lugares, como o mestre o confirmou. */
-export const textKey = ({ structurer: { instructions, provider, model } }: CampaignStructurerSettings, book: string, item: string) => sha256("text", "\0", JSON.stringify([instructions, provider, model, book, item]))
+/** Um item lido por este agente, com esta lista de lugares e este conteúdo (`digest`), como o mestre o confirmou. */
+export const textKey = ({ structurer: { instructions, provider, model } }: CampaignStructurerSettings, book: string, { item, digest }: { item: string; digest: string }) => sha256("text", "\0", JSON.stringify([instructions, provider, model, book, item, digest]))
 const placeItem = ({ id, digest }: { id: string; digest: string }) => `place:${id}:${digest}`
 const sceneItem = ({ id, digest }: { id: string; digest: string }) => `scene:${id}:${digest}`
 
@@ -47,18 +47,24 @@ export async function pendingReading(campaignId: string, scenes: readonly { id: 
         const row = sorted.get(id)
         return !row || (row.state === "doubt" && !row.entryId && !row.confirmed && row.book !== book)
     }
-    // O código é o da posição entre todas as páginas: na retomada, o pedido que já foi pago continua igual.
+    const list = mapsList(bookOf(places))
+    // O código é o da posição entre todas as páginas: na retomada, o pedido que já foi pago continua igual. O envio é marcado pela página (`item`), e a confirmação vale para o que ela leva (`digest`).
     const pages = places.length
-        ? (await loadMapPages(campaignId)).map((page, i) => ({ ...page, code: `P${i + 1}`, item: `page:${pageId(campaignId, page)}` })).filter((page) => open(pageId(campaignId, page)))
+        ? (await loadMapPages(campaignId))
+              .map((page, i) => {
+                  const content = mapsPage(page)
+                  return { ...page, code: `P${i + 1}`, content, item: `page:${pageId(campaignId, page)}`, digest: sha256(list, "\0", content) }
+              })
+              .filter((page) => open(pageId(campaignId, page)))
         : []
     const back = await awaited(campaignId, rows)
     /** Mapas que ainda não têm leitura: só eles custam uma chamada de imagem. */
     const unread = [...pages.map((page) => pageId(campaignId, page)), ...back.map((row) => row._id)].filter((id) => !sorted.get(id)?.reading)
-    return { book, back: back.map((row) => row._id), unread, known: new Set(sorted.keys()), places, fresh: places.filter((place) => known.get(place.id) !== place.digest).map((place) => ({ ...place, item: placeItem(place) })), scenes: places.length ? loose.filter((scene) => seen.get(scene.id) !== scene.digest).map((scene) => ({ ...scene, item: sceneItem(scene) })) : [], loose, pages }
+    return { book, list, back: back.map((row) => row._id), unread, known: new Set(sorted.keys()), places, fresh: places.filter((place) => known.get(place.id) !== place.digest).map((place) => ({ ...place, item: placeItem(place) })), scenes: places.length ? loose.filter((scene) => seen.get(scene.id) !== scene.digest).map((scene) => ({ ...scene, item: sceneItem(scene) })) : [], loose, pages }
 }
 
 /** Tamanho previsto dos pedidos de texto, com as mesmas instruções e textos que iriam para a IA. */
-export function textRequests(own: string, { places, fresh, scenes, pages }: Awaited<ReturnType<typeof pendingReading>>) {
+export function textRequests(own: string, { places, list, fresh, scenes, pages }: Awaited<ReturnType<typeof pendingReading>>) {
     const book = bookOf(places)
     const size = (...texts: string[]) => Math.ceil(texts.join("").length / CHARS_PER_TOKEN)
     const batches = chunk(fresh, L.places)
@@ -69,14 +75,14 @@ export function textRequests(own: string, { places, fresh, scenes, pages }: Awai
             const group = (groups[i] ?? []).map((scene) => ({ ...scene, code: "C00" }))
             return { input: size(placesInstructions(own), placesPrompt(book, batch, group)), output: batch.length * 180 + group.length * 40 }
         }),
-        ...chunk(pages, L.pages).map((batch) => ({ input: size(mapsInstructions(own), mapsPrompt(book.map((row) => ({ ...row, pages: "" })), batch.map((page) => ({ ...page, code: "P00" })))), output: batch.length * 50 })),
+        ...chunk(pages, L.pages).map((batch) => ({ input: size(mapsInstructions(own), mapsPrompt(list, batch)), output: batch.length * 50 })),
     ]
 }
 
 /** O que está pendente e autorizado. O resto (editado ou criado depois da confirmação) não é enviado: a tela pede outra. */
 async function payable(job: AssemblyJob) {
     const pending = await pendingReading(job.doc._id, job.doc.scenes)
-    const may = ({ item }: { item: string }) => mayPay(job, textKey(job.settings, pending.book, item))
+    const may = (row: { item: string; digest: string }) => mayPay(job, textKey(job.settings, pending.book, row))
     const [fresh, scenes, pages] = [pending.fresh.filter(may), pending.scenes.filter(may), pending.pages.filter(may)]
     job.doc.left = { ...job.doc.left, texts: pending.fresh.length + pending.scenes.length + pending.pages.length - fresh.length - scenes.length - pages.length }
     return { ...pending, fresh, scenes, pages }
@@ -139,19 +145,18 @@ export async function readPlaces(job: AssemblyJob) {
 /** De que lugar é cada mapa dos materiais. Um lugar fica com a primeira página dele; as outras esperam o mestre. */
 export async function sortPages(job: AssemblyJob) {
     const { _id: campaignId } = job.doc
-    const { places, pages, back, book: digest, known, unread } = await payable(job)
+    const { places, list, pages, back, book: digest, known, unread } = await payable(job)
     const read = (id: string) => known.has(id) && !unread.includes(id)
     if (back.length)
         await guarded(job, (session) => atlasPages().bulkWrite(back.map((_id) => ({ updateOne: { filter: { _id, state: "doubt" }, update: { $set: { state: read(_id) ? ("read" as const) : ("queued" as const), attempts: 0, updatedAt: Date.now() } } } })), { session }))
     if (!pages.length) return
-    const book = bookOf(places).map((row) => ({ ...row, pages: row.place.pages.length ? `páginas ${[...new Set(row.place.pages.map((ref) => ref.page))].slice(0, 6).join(", ")}` : "" }))
-    const codes = new Map(book.map((row) => [row.code, row.id]))
+    const codes = new Map(bookOf(places).map((row) => [row.code, row.id]))
     const taken = new Set((await atlasPages().find({ campaignId, entryId: { $ne: null }, state: { $nin: ["none", "dismissed"] } }, { projection: { entryId: 1 } }).toArray()).map((row) => row.entryId))
     const batches = chunk(pages, L.pages)
     for (const [i, batch] of batches.entries()) {
         await progress(job, "maps", i, batches.length)
         const items = batch.map((page) => page.item)
-        const answer = await ask(job, "maps", pagesAnswerSchema, { instructions: mapsInstructions(job.settings.structurer.instructions), prompt: mapsPrompt(book, batch) }, items)
+        const answer = await ask(job, "maps", pagesAnswerSchema, { instructions: mapsInstructions(job.settings.structurer.instructions), prompt: mapsPrompt(list, batch) }, items)
         const found = new Map(answer.pages.map((row) => [row.code, row]))
         const docs = batch.map((page): AtlasPageDoc => {
             const row = found.get(page.code)

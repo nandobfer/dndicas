@@ -85,11 +85,10 @@ async function workOf(campaignId: string) {
     const pending = await pendingReading(campaignId, doc?.scenes ?? [])
     const queued = (await atlasPages().find({ campaignId, state: "queued" }, { projection: { _id: 1 } }).sort({ _id: 1 }).toArray()).map((row) => row._id)
     const maps = inspector.available ? Math.min(L.maps, queued.length + pending.unread.length) : 0
-    const { instructions, provider, model } = settings.structurer
-    const requests = textRequests(instructions, pending)
-    const digests = (rows: readonly { id: string; digest: string }[]) => rows.map(({ id, digest }) => [id, digest])
-    const reference = sha256(JSON.stringify([instructions, provider, model, pending.book, digests(pending.fresh), digests(pending.scenes), pending.pages.map((page) => [page.materialId, page.version, page.page]), maps && [inspector.settings.provider, inspector.settings.model, queued, pending.unread]]))
-    const texts = [...pending.fresh, ...pending.scenes, ...pending.pages].map((row) => textKey(settings, pending.book, row.item))
+    const requests = textRequests(settings.structurer.instructions, pending)
+    // A estimativa e a autorização de cada envio saem das mesmas chaves.
+    const texts = [...pending.fresh, ...pending.scenes, ...pending.pages].map((row) => textKey(settings, pending.book, row))
+    const reference = sha256(JSON.stringify([texts, maps && [inspector.settings.provider, inspector.settings.model, queued, pending.unread]]))
     const approved = [...texts, ...(maps ? [...queued, ...pending.unread].map((id) => mapKey(inspector.settings, id)) : [])]
     return { settings, inspector, pending, requests, maps, approved, reference, pages: pending.pages.length + pending.back.length + queued.length, calls: requests.length + maps }
 }
