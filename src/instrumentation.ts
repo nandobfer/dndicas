@@ -83,6 +83,11 @@ export async function register() {
             .then(({ recoverPlaces }) => recoverPlaces())
             .catch((error: unknown) => logger.error({ reason: (error as Error)?.name }, "[boot] Falha ao retomar a preparação dos lugares"))
 
+        // DND-158: plantas, artes e conferências do Battlemaps que o reinício interrompeu.
+        void import("@/features/campaigns/server/battlemaps/recovery")
+            .then(({ recoverBattlemaps }) => recoverBattlemaps())
+            .catch((error: unknown) => logger.error({ reason: (error as Error)?.name }, "[boot] Falha ao retomar os battlemaps interrompidos"))
+
         // DND-138: "Preparar tudo para jogar" que o reinício interrompeu.
         void import("@/features/campaigns/server/ready/recovery")
             .then(({ recoverReady }) => recoverReady())

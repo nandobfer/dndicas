@@ -33,7 +33,8 @@ mestre, e as reservas do [encontro](campaign-encounters.md) (emboscada, reforço
 - `resolve.ts`: de `places` do elenco para a cena ligada no plano, sempre por id. Se o encontro já tem cena escolhida, vale a dele. Duas
   cenas do roteiro no mesmo mapa dão um token só por ficha (`shareTokens`), mas cada linha diz a sua própria situação: tirar de uma não tira da outra. NPC com trecho próprio e também no encontro é uma ocorrência, com as
   regras do encontro.
-- `spots.ts`: em que casa alguém cabe. Usa paredes, planta salva do battlemap e áreas marcadas no encontro; não adivinha o que a imagem mostra. Portas
+- `spots.ts`: em que casa alguém cabe. Usa paredes, planta salva do battlemap e áreas marcadas no encontro; não adivinha o que a imagem mostra. Numa
+  [planta por contornos](campaign-battlemaps.md#planta-por-contornos-dnd-158), o centro precisa estar no piso, e o token não toca parede nem abismo. Portas
   contam como passagem, mas ninguém fica sobre o vão. Sem planta, a tela avisa. Sem casa livre, a ocorrência fica para revisar.
   A forma inteira do token precisa caber na imagem (`insideMap`, a mesma regra do encontro).
 - `reconcile.ts`: junta ocorrências, retratos e tokens da cena e devolve só as mudanças. Ordem: posição marcada no encontro, proposta da

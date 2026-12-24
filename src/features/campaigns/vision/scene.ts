@@ -33,6 +33,8 @@ type Emitter = { id: string; groupId?: string; position: Point; rotation: number
 
 export const encodeWalls = (segments: Segment[]) => segments.map(({ a, b }): Wall => [a.x, a.y, b.x, b.y])
 export const decodeWalls = (walls: Wall[]) => walls.map(([ax, ay, bx, by]): Segment => ({ a: { x: ax, y: ay }, b: { x: bx, y: by } }))
+/** Tudo o que impede a passagem do jogador. */
+export const solidWalls = ({ walls = [], voids = [] }: Pick<Vision, "walls" | "voids">) => (voids.length ? [...walls, ...voids] : walls)
 /** Informa se a linha reta entre dois pontos encosta em alguma parede. */
 export function wallTest(walls: Wall[]) {
     const tree = spatialIndex(decodeWalls(walls))
@@ -82,13 +84,13 @@ export function sceneView(
     return { ambient: { level, color, intensity }, sources }
 }
 
-type Parts = Pick<Vision, "scene" | "walls">
+type Parts = Pick<Vision, "scene" | "walls" | "voids">
 /** Só os campos que mudaram desde o último envio. */
 export function sceneDelta(before: Parts | undefined, next: Parts): Parts {
     const changed = (key: keyof Parts) => !before?.[key] || JSON.stringify(before[key]) !== JSON.stringify(next[key])
-    return { scene: changed("scene") ? next.scene : undefined, walls: changed("walls") ? next.walls : undefined }
+    return { scene: changed("scene") ? next.scene : undefined, walls: changed("walls") ? next.walls : undefined, voids: changed("voids") ? next.voids : undefined }
 }
 /** Campo ausente no lote é campo sem mudança: conserva o objeto anterior. */
 export function mergeScene(before: Parts | undefined, next: Parts | undefined): Parts {
-    return { scene: next?.scene ?? before?.scene, walls: next?.walls ?? before?.walls }
+    return { scene: next?.scene ?? before?.scene, walls: next?.walls ?? before?.walls, voids: next?.voids ?? before?.voids }
 }

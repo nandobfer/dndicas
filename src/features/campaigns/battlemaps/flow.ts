@@ -1,4 +1,5 @@
 import { DEFAULT_ENVIRONMENT, ENVIRONMENT_LABELS, sameEnvironment } from "./environment"
+import { isFree } from "./plan-v2"
 import { stageMinutes } from "./stages"
 import { analyzed, approvalOf, isApproved, type Approval, type Availability, type Draft, type Stage, type UnavailableReason } from "./schema"
 
@@ -54,6 +55,14 @@ export const RUNNING_LABELS: Record<Stage, string> = {
     detect: "Detectando paredes e portas…",
     review: "Conferindo a arte com IA…",
 }
+
+type Turn = Pick<Draft, "repairing" | "verifying">
+/** A correção autorizada é parte da planta, com rótulo próprio (DND-158). */
+export const runningLabel = (stage: Stage, { repairing, verifying }: Turn = {}) => (verifying ? "Conferindo a arte guardada…" : repairing && stage === "plan" ? "Corrigindo planta…" : RUNNING_LABELS[stage])
+export const runningHint = (stage: Stage, { verifying }: Turn = {}) =>
+    verifying
+        ? "O armazenamento não respondeu depois de uma interrupção. Só a conferência do arquivo se repete, por até 30 minutos, sem gerar outra arte."
+        : `Pode levar até ${stageMinutes(stage)} minutos. Você pode fechar a janela e retomar depois.`
 
 /** Motivo seguro e acionável de uma etapa indisponível. */
 export function unavailableMessage(stage: "plan" | "image" | "vision", reason?: UnavailableReason) {
@@ -127,7 +136,7 @@ export function battlemapFlow(d: Draft, availability: Availability | undefined, 
         if (same && !d.saved && d.lastSaved) destructive.push(action("restore"))
     }
     if (running)
-        notices.push({ id: "running", tone: "info", text: `${RUNNING_LABELS[running]} Pode levar até ${stageMinutes(running)} minutos. Você pode fechar a janela e retomar depois.` })
+        notices.push({ id: "running", tone: "info", text: `${runningLabel(running, d)} ${runningHint(running, d)}` })
     if (dirty) notices.push({ id: "dirty", tone: "warning", text: "Guarde ou desfaça os ajustes locais para continuar o fluxo." })
     if (d.error && !running) notices.push({ id: "failure", tone: "error", text: d.error, link: d.failure?.code === "unavailable" })
     if (moved && !running)
@@ -138,6 +147,12 @@ export function battlemapFlow(d: Draft, availability: Availability | undefined, 
         })
     else if (reworded && !running) notices.push({ id: "reworded", tone: "warning", text: "O pedido mudou depois desta planta. Repita a planta para usá-lo ou siga com a atual." })
     if (c.stale) notices.push({ id: "stale", tone: "warning", text: "A arte é anterior aos ajustes. Confira a sobreposição antes de aprovar." })
+    if (isFree(c.plan)) {
+        if (c.graph.walls.some((w) => w.void))
+            notices.push({ id: "chasm", tone: "info", text: "Esta planta tem abismo: as peças dos jogadores param na beirada (linha tracejada), mas se vê o outro lado. Para mudar isso, use Editar paredes antes de aplicar." })
+        if (c.plan.barriers.some((row) => row.blocks))
+            notices.push({ id: "barrier", tone: "info", text: "Esta planta tem barreira fechada, sem porta: ela bloqueia passagem e visão. Para mudar isso, use Editar paredes antes de aplicar." })
+    }
     if (pending) notices.push({ id: "pending", tone: "warning", text: `${pending} pendência(s) da análise aguardando decisão no painel.` })
 
     return {

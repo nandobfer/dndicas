@@ -1,11 +1,14 @@
 import { graph, type Graph, type Segment } from "../barriers/schema"
 import { validateBarrierGraph } from "../barriers/graph"
-import { diff, projectPointToSegment, span, wallsOf, length, resolveBlockingSegments } from "../barriers/geometry"
+import { at, diff, projectPointToSegment, span, wallsOf, length, resolveBlockingSegments } from "../barriers/geometry"
 import { sweepToken, spatialIndex } from "../barriers/collision"
-import { gridToWorld, type Point } from "../maps/geometry"
+import { gridToWorld, worldToGrid, type Point } from "../maps/geometry"
+import { circulation, contours } from "./contours"
 import { isOpen } from "./environment"
 import { occupancy, TERRAIN } from "./open-plan"
-import type { Draft, Content } from "./schema"
+import { isFree, type FreePlan } from "./plan-v2"
+import { describeProblem, limited, type Problem } from "./problems"
+import type { Draft, Content, Layout } from "./schema"
 
 const cross = ({ a, b }: Segment, p: Point) => {
     const u = diff(b, a),
@@ -32,7 +35,56 @@ export function intersects(s: Segment, t: Segment) {
         interior(s.b, t)
     )
 }
-export function validate(d: Draft, c: Content) {
+/** Motivo de a geometria não valer, já em linguagem de tela. */
+export const validate = (d: Draft, c: Content) => inspect(d, c)?.message
+/** Com `problems` nas plantas por contornos, para a correção apontar o campo. */
+export function inspect(d: Draft, c: Content): { message: string; problems: Problem[] } | undefined {
+    const message = structure(d, c)
+    if (message) return { message, problems: [] }
+    if (!c.plan) return
+    if (isFree(c.plan)) {
+        const tight = narrowAccesses(d, c.graph, c.plan),
+            problems = tight.length ? tight : walk(d, c.graph, c.plan)
+        return problems.length ? { message: limited(problems).map(describeProblem).join(" "), problems: limited(problems) } : undefined
+    }
+    if (narrowDoors(c.graph, d.grid.size).length || !reachable(d, c.graph, c.plan))
+        return {
+            message: isOpen(c.plan.environment)
+                ? "Há construções ou portas sem passagem livre de uma célula a partir do terreno."
+                : "Há ambientes sem passagem livre de uma célula até a entrada.",
+            problems: [],
+        }
+}
+/** Portas estreitas demais, cada uma pelo acesso que a abriu: sem o índice, a correção teria de liberar todos os acessos. */
+function narrowAccesses(d: Draft, g: Graph, plan: FreePlan): Problem[] {
+    const doors = narrowDoors(g, d.grid.size)
+    if (!doors.length) return []
+    const lines = wallsOf(g),
+        { portals } = contours(plan, d.settings.columns, d.settings.rows)
+    return doors.map((door) => {
+        const middle = worldToGrid(d.grid, at(span(lines.get(door.wall)!, door), 0.5)),
+            near = portals.map((row) => ({ access: row.access, far: projectPointToSegment(middle, row).distance })).sort((a, b) => a.far - b.far)[0]
+        // Uma porta que o mestre desenhou não vem de nenhum acesso.
+        return { phase: "geometry", path: near && near.far <= 1 ? `accesses[${near.access}]` : "accesses", reason: "narrow" }
+    })
+}
+const openDoors = (g: Graph) => resolveBlockingSegments({ ...g, doors: g.doors.map((o) => ({ ...o, open: true, locked: false })) })
+/** Circulação da planta por contornos sobre as paredes atuais, que o mestre pode ter ajustado. */
+function walk(d: Draft, g: Graph, plan: FreePlan) {
+    const { columns, rows } = d.settings,
+        { area, portals, walls } = contours(plan, columns, rows),
+        fence = walls.filter((s) => s.barrier !== undefined),
+        rest = walls.filter((s) => s.barrier === undefined)
+    /** O mestre pode ter movido ou dividido a barreira: vale a parede mais perto do traço dela que de qualquer outra. */
+    const far = (s: Segment, list: Segment[]) => [0.1, 0.5, 0.9].reduce((sum, t) => sum + Math.min(...list.map((row) => projectPointToSegment(at(s, t), row).distance)), 0) / 3
+    const blocking = openDoors(g).map(({ a, b }) => {
+        const s = { a: worldToGrid(d.grid, a), b: worldToGrid(d.grid, b) }
+        const own = fence.length ? far(s, fence) : Infinity
+        return { ...s, barrier: own <= 0.5 && own < far(s, rest) }
+    })
+    return circulation(plan, area, blocking, portals, columns, rows)
+}
+function structure(d: Draft, c: Content) {
     const g = c.graph,
         inside = (p: Point) => p.x >= 0 && p.y >= 0 && p.x <= d.width && p.y <= d.height
     if (
@@ -46,13 +98,9 @@ export function validate(d: Draft, c: Content) {
     const lines = [...wallsOf(g).values()]
     for (let i = 0; i < lines.length; i++)
         for (let j = 0; j < i; j++) if (intersects(lines[i], lines[j])) return "Divida as paredes nos cruzamentos e remova sobreposições."
-    if (c.plan && (narrowDoors(g, d.grid.size).length || !reachable(d, g, c.plan)))
-        return isOpen(c.plan.environment)
-            ? "Há construções ou portas sem passagem livre de uma célula a partir do terreno."
-            : "Há ambientes sem passagem livre de uma célula até a entrada."
 }
 /** Terreno por onde o grupo chega: a borda do mapa ou, se ela estiver toda ocupada, qualquer trecho aberto. */
-function openGround(plan: NonNullable<Content["plan"]>, columns: number, rows: number) {
+function openGround(plan: Layout, columns: number, rows: number) {
     const cell = occupancy(plan, columns, rows),
         floor = new Set<number>(),
         terrain: number[] = [],
@@ -68,13 +116,13 @@ function openGround(plan: NonNullable<Content["plan"]>, columns: number, rows: n
         }
     return { floor, start: border.length ? border : terrain }
 }
-function reachable(d: Draft, g: Graph, plan: NonNullable<Content["plan"]>) {
+function reachable(d: Draft, g: Graph, plan: Layout) {
     const { rooms, openings } = plan,
         open = isOpen(plan.environment)
     if (open && !rooms.length) return true
     const size = d.grid.size,
         { columns, rows } = d.settings
-    const segments = resolveBlockingSegments({ ...g, doors: g.doors.map((o) => ({ ...o, open: true, locked: false })) })
+    const segments = openDoors(g)
     const ground = open ? openGround(plan, columns, rows) : null,
         floor = ground?.floor ?? new Set<number>()
     for (const room of rooms)

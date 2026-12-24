@@ -56,6 +56,16 @@ const jobs = new Schema(
         responseId: String,
         used: Number,
         dispatched: Boolean,
+        /** Etapas do Battlemaps (DND-158): implantação, posse de quem executa e quantas vezes voltou à fila. */
+        instance: String,
+        claim: String,
+        until: Date,
+        requeues: Number,
+        /** Quando a posse se perdeu, enquanto o armazenamento não confirma se a arte ficou guardada. */
+        verifying: Date,
+        /** O mestre autorizou uma correção automática da planta, e ela já foi enviada. */
+        repair: Boolean,
+        repaired: Boolean,
         /** Por que falhou. Permite contar as falhas do provedor por período sem ler mensagem alguma. */
         cause: { type: String, enum: IMAGE_CAUSES },
     },
@@ -64,6 +74,8 @@ const jobs = new Schema(
 jobs.index({ campaignId: 1, createdBy: 1, operation: 1 }, { unique: true })
 jobs.index({ campaignId: 1, counts: 1, createdAt: -1 })
 jobs.index({ responseId: 1 }, { sparse: true })
+/** A rotina de 1 minuto procura as etapas do Battlemaps em andamento em todas as campanhas. */
+jobs.index({ status: 1, instance: 1 }, { partialFilterExpression: { battlemap: { $exists: true } } })
 export const Assets = (models.CampaignMedia as Model<InferSchemaType<typeof assets>>) || model("CampaignMedia", assets)
 export const Shares = (models.CampaignShare as Model<InferSchemaType<typeof shares>>) || model("CampaignShare", shares)
 export const Jobs = (models.CampaignGeneration as Model<InferSchemaType<typeof jobs>>) || model("CampaignGeneration", jobs)

@@ -152,6 +152,13 @@ export function useCampaignRealtime(userId: string | null | undefined, id?: stri
         // O lugar de uma cena depende do mapa, da imagem e da cena da mesa que ele produziu.
         const placeEvents = [CAMPAIGN_EVENTS.scenePrep, CAMPAIGN_EVENTS.plan, CAMPAIGN_EVENTS.scenes, CAMPAIGN_EVENTS.maps, CAMPAIGN_EVENTS.media, CAMPAIGN_EVENTS.materials]
         placeEvents.forEach((event) => channel.bind(event, places))
+        // Os rascunhos do Battlemaps mudam em segundo plano, e o lugar e a conferência mostram a etapa deles.
+        const battlemaps = (event: { campaignId: string }) => {
+            invalidate("battlemaps")(event)
+            places(event)
+            ready(event)
+        }
+        channel.bind(CAMPAIGN_EVENTS.battlemaps, battlemaps)
         // O escudo lê a partida, avisa quando o roteiro muda e confere o que a mesa tem para cada cena.
         const playEvents = [CAMPAIGN_EVENTS.play, ...sessionEvents, CAMPAIGN_EVENTS.journal, CAMPAIGN_EVENTS.recording, CAMPAIGN_EVENTS.recordingHistory]
         const plays = ({ campaignId }: { campaignId: string }) => {
@@ -269,6 +276,7 @@ export function useCampaignRealtime(userId: string | null | undefined, id?: stri
             rewardEvents.forEach((event) => channel.unbind(event, rewards))
             improvisationEvents.forEach((event) => channel.unbind(event, improvisations))
             channel.unbind(CAMPAIGN_EVENTS.received, received)
+            channel.unbind(CAMPAIGN_EVENTS.battlemaps, battlemaps)
             channel.unbind(CAMPAIGN_EVENTS.copies, copies)
             overviewEvents.forEach((event) => channel.unbind(event, overview))
             planEvents.forEach((event) => channel.unbind(event, plan))

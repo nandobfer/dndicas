@@ -7,8 +7,7 @@ import { fadeUp, tabSwap } from "@/components/motion/presets"
 import type { Campaign } from "../../types"
 import { DEFAULT_ENVIRONMENT } from "../../battlemaps/environment"
 import { BLANK_SETUP, type Brief, type Draft, type Setup } from "../../battlemaps/schema"
-import { battlemapFlow, RUNNING_LABELS, STEP_LABELS, type Action, type StepId } from "../../battlemaps/flow"
-import { stageMinutes } from "../../battlemaps/stages"
+import { battlemapFlow, runningHint, runningLabel, STEP_LABELS, type Action, type StepId } from "../../battlemaps/flow"
 import { useCampaignBattlemaps } from "../../hooks/useCampaignBattlemaps"
 import { usePlaceDescription, type PlaceDescriptionState } from "../../hooks/usePlaceDescription"
 import { PreparationCloseGuard, PreparationWindow } from "../table/PreparationWindow"
@@ -118,7 +117,7 @@ function BattlemapWorkspace({ campaign, source, request, draft: opened, place, o
         if (!d || !c) return
         const run = (cmd: string) => (o: Parameters<Parameters<Ask>[1]>[0]) => w.run(cmd, undefined, o)
         if (a.id === "resume") setView(undefined)
-        else if (a.id === "plan") ask(confirmations.plan(!!c.plan, !!c.asset, d.settings.environment), run("plan"))
+        else if (a.id === "plan") ask(confirmations.plan(!!c.plan, !!c.asset, d.settings.environment), (o) => w.run("plan", { repair: o.accepted }, o))
         else if (a.id === "image") ask(confirmations.image(!!c.asset), run("image"))
         else if (a.id === "detect") ask(confirmations.detect(), run("detect"))
         else if (a.id === "review") ask(confirmations.review(), run("review"))
@@ -193,8 +192,8 @@ function BattlemapWorkspace({ campaign, source, request, draft: opened, place, o
                                         <section role="status" className="flex items-center gap-3 rounded-xl border border-primary/40 bg-primary/10 p-4">
                                             <Loader2 className="h-5 w-5 shrink-0 animate-spin text-primary" aria-hidden />
                                             <div>
-                                                <p className="font-medium">{RUNNING_LABELS[flow.running]}</p>
-                                                <p className="text-xs text-muted-foreground">Pode levar até {stageMinutes(flow.running)} minutos. Você pode fechar a janela e retomar depois; o rascunho fica preservado.</p>
+                                                <p className="font-medium">{runningLabel(flow.running, d)}</p>
+                                                <p className="text-xs text-muted-foreground">{runningHint(flow.running, d)} O rascunho fica preservado.</p>
                                             </div>
                                         </section>
                                     )}

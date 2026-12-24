@@ -30,7 +30,7 @@ export async function checkItem(master: Master, sessionId: string, { key, stamp 
 }
 
 /** Começa uma rodada. Repetir a mesma operação não começa outra. */
-export async function startReady(master: Master, sessionId: string, operation: string, { level, scenes, only, limitUsd }: ReadyStartInput) {
+export async function startReady(master: Master, sessionId: string, operation: string, { level, scenes, only, limitUsd, repair }: ReadyStartInput) {
     const { campaignId, userId } = master
     const state = await loadReady(master, sessionId)
     if (state.run?.operation === operation) return
@@ -44,7 +44,7 @@ export async function startReady(master: Master, sessionId: string, operation: s
     const drafts = Object.fromEntries([...draftsOf(state.run)].filter(([sceneId]) => state.sources.drafts.has(sceneId)))
     const now = Date.now()
     const run: ReadyRunDoc = {
-        _id: sessionId, campaignId, ownerId: userId, instance: instance(), operation, level, scenes, only: only ?? null, limitUsd, state: "running",
+        _id: sessionId, campaignId, ownerId: userId, instance: instance(), operation, level, scenes, only: only ?? null, limitUsd, ...(level === "full" && repair ? { repair } : {}), state: "running",
         expanded: !found.script, steps: found.script ? steps : [...steps, ...found.waiting], drafts, attempts: 0, next: now, startedAt: now, updatedAt: now,
     }
     const saving = state.run ? readyRuns().replaceOne({ _id: sessionId, operation: state.run.operation, state: { $ne: "running" } }, run).then((saved) => saved.matchedCount > 0) : readyRuns().insertOne(run).then(() => true)

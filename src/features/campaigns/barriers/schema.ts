@@ -7,7 +7,8 @@ import type { Point } from "../maps/geometry"
 const id = z.uuid(),
     revision = z.int().nonnegative()
 const vertex = point.extend({ id, revision })
-const wall = z.strictObject({ id, a: id, b: id, revision })
+/** `void`: beirada de um vazio. Impede a passagem, mas não tapa a visão nem a luz. */
+const wall = z.strictObject({ id, a: id, b: id, revision, void: z.literal(true).optional() })
 const door = z.strictObject({
     id,
     wall: id,

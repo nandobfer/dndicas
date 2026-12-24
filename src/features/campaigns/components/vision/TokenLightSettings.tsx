@@ -2,7 +2,7 @@ import { useId, useLayoutEffect } from "react"
 import { Eye, Lightbulb } from "lucide-react"
 import type { Control } from "../maps/MapViewport"
 import type { Graph } from "../../barriers/schema"
-import { resolveBlockingSegments } from "../../barriers/geometry"
+import { resolveSightSegments } from "../../barriers/geometry"
 import { spatialIndex } from "../../barriers/collision"
 import { field } from "../../vision/geometry"
 export type PreviewOptions = { control: Control | null; graph?: Graph; scale: number }
@@ -30,7 +30,7 @@ export function useLightOutline(item: View, rotation: number, l: Light | undefin
     const { control, graph, scale } = preview ?? {}
     useLayoutEffect(() => {
         if (!control || !graph || !scale) return
-        const tree = spatialIndex(resolveBlockingSegments(graph))
+        const tree = spatialIndex(resolveSightSegments(graph))
         const outlines: { path: Path2D; color: string }[] = []
         function outline(radius: number, beam: Light | Sight, color: string) {
             if (!radius || !beam.enabled) return

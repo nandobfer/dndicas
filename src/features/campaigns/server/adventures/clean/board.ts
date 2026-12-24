@@ -51,7 +51,7 @@ export function cleanBattlemap(doc: BattlemapRow, ctx: CleanContext): BattlemapR
     const current = goes(data.current) ?? lastSaved
     if (!current || (data.versionId && !ctx.has(data.versionId))) return null
     const accepted = goes(data.accepted)
-    const rest = without(data, "job", "running", "error", "failure", "scene", "stamp", "sceneRevision", "original", "accepted", "lastSaved")
+    const rest = without(data, "job", "running", "repairing", "verifying", "error", "failure", "scene", "stamp", "sceneRevision", "original", "accepted", "lastSaved")
     return {
         ...doc,
         owner: ctx.ownerId,

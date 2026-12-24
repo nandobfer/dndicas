@@ -114,12 +114,12 @@ export function useCampaignBattlemaps(c: Campaign, start?: string) {
         pendingCmd: action.isPending ? action.variables?.cmd : undefined,
         run: (cmd: string, input?: unknown, o?: RunOptions) => call({ cmd, input, draft: cmd === "create" ? undefined : draft.data }, o),
         /** Cria o rascunho e já solicita a planta (uma ação só). Se a planta falhar, o rascunho criado fica aberto. */
-        request: (setup: unknown, o?: RunOptions) => {
+        request: (setup: unknown, o?: RunOptions, input?: unknown) => {
             const key = JSON.stringify(setup)
             const plan = (created: Draft) => {
                 requested.current = { setup: key, draft: created }
                 call(
-                    { cmd: "plan", draft: created },
+                    { cmd: "plan", draft: created, input },
                     {
                         onSuccess: (d) => {
                             requested.current = undefined

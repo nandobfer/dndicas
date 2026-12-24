@@ -43,6 +43,16 @@ describe("ação principal por estado", () => {
         expect(f.status).toBe("processing")
         expect(f.notices.map((n) => n.text).join()).toContain("Gerando a arte")
     })
+    it("a arte guardada em conferência tem rótulo próprio e não promete o prazo da etapa", () => {
+        const text = battlemapFlow(draft(content({ plan }), { accepted: content({ plan }), job: "j", running: "image", verifying: true }), on, false).notices.map((n) => n.text).join()
+        expect(text).toContain("Conferindo a arte guardada")
+        expect(text).toContain("sem gerar outra arte")
+    })
+    it("avisa como a mesa aplica o abismo e a barreira fechada", () => {
+        const free = { version: 2, environment: "underground", floors: [], solids: [], accesses: [], paths: [], lights: [], rooms: [], openings: [], features: [{ kind: "chasm" }], barriers: [{ blocks: true }] } as unknown as Content["plan"]
+        const graph = { walls: [{ id: "w", a: "a", b: "b", revision: 0, void: true }], doors: [], vertices: [] } as unknown as Content["graph"]
+        expect(battlemapFlow(draft(content({ plan: free, graph })), on, false).notices.map((n) => n.id)).toEqual(expect.arrayContaining(["chasm", "barrier"]))
+    })
     it("pendências da análise bloqueiam a aprovação com motivo", () => {
         const f = battlemapFlow(draft(content({ plan, asset: "art", checked: true, issues: [issue] }), { accepted: content({ plan }) }), on, false)
         expect(f.primary).toMatchObject({ id: "approve", disabled: expect.stringContaining("pendência") })

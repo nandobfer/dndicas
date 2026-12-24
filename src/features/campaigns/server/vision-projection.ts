@@ -7,7 +7,7 @@ import { eligible, lightField, observerField, perceive, perception } from "../vi
 import { spatialIndex } from "../barriers/collision"
 import { tokenAccess } from "./token-access"
 import { readBarrierGeometry, type Scope } from "./barrier-scenes"
-import { projectPointToSegment, resolveBlockingSegments, span, wallsOf } from "../barriers/geometry"
+import { projectPointToSegment, resolveSightSegments, resolveVoidSegments, span, wallsOf } from "../barriers/geometry"
 import type { Graph, Segment } from "../barriers/schema"
 import type { Portal } from "../barriers/schema"
 import { shapeWorldPoints, shapeBounds } from "../drawings/geometry"
@@ -37,7 +37,7 @@ export function knownDoor(view: Perspective, d: Portal) {
 }
 export function projectScene(list: Token[], access: Awaited<ReturnType<typeof tokenAccess>>, graph: Graph, grid: Grid) {
     const ambient = graph.ambient ?? daylight,
-        segments = resolveBlockingSegments(graph)
+        segments = resolveSightSegments(graph)
     const sources = list.map((t) => {
         const link = access(t)
         return { ...t, public: link.public, responsible: link.responsible, missing: link.missing }
@@ -52,7 +52,7 @@ export function projectScene(list: Token[], access: Awaited<ReturnType<typeof to
         if (!value) cache.set(source, (value = build()))
         return value
     }
-    let encoded: ReturnType<typeof encodeWalls> | undefined
+    let encoded: ReturnType<typeof encodeWalls> | undefined, edges: ReturnType<typeof encodeWalls> | undefined
     // Compare a parede inteira e cada vão separadamente: uma porta distante pode
     // dividir um segmento longo que passa junto do observador.
     const walls = wallsOf(graph)
@@ -168,6 +168,8 @@ export function projectScene(list: Token[], access: Awaited<ReturnType<typeof to
             /** Luzes e observadores para o navegador do destinatário. `keyOf` troca o id por um código opaco. */
             scene: (keyOf: (id: string) => string) => sceneView(sources, ambient, v.ids, (id) => observes(byId.get(id)!), keyOf),
             walls: () => (encoded ??= encodeWalls(segments)),
+            /** Beiradas de vazio: o navegador do jogador para o token nelas, sem escurecer o outro lado. */
+            voids: () => (edges ??= encodeWalls(resolveVoidSegments(graph))),
             scopeKey,
             grid,
             ambient,

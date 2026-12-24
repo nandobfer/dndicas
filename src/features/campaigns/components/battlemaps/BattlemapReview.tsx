@@ -1,3 +1,4 @@
+import { marksOf } from "../../battlemaps/terrain"
 import { useCallback, useEffect, useState, useLayoutEffect, useRef } from "react"
 import { Skeleton } from "@/components/ui/opex/skeleton"
 import { Checkbox } from "@/core/ui/checkbox"
@@ -76,14 +77,7 @@ export function BattlemapReview({
         items = c.issues.filter((i) => !c.resolved.includes(i.key)),
         selected = items[issue % items.length]
     // Salas, caminhos, obstáculos e elementos da planta, para localizar no mapa.
-    const middle = (r: { name: string; x: number; y: number; w: number; h: number }) => ({ name: r.name, at: { x: r.x + r.w / 2, y: r.y + r.h / 2 } })
-    const spots = c.plan
-        ? [
-              ...c.plan.rooms.map(middle),
-              ...(c.plan.paths ?? []).map((r) => ({ name: r.name, at: r.points[Math.floor(r.points.length / 2)] })),
-              ...[...(c.plan.solids ?? []), ...(c.plan.features ?? [])].map(middle),
-          ]
-        : []
+    const spots = c.plan ? marksOf(c.plan).filter((mark) => mark.kind !== "access" || (mark.name && mark.detail !== "secret")) : []
     const preview = test ? { ...g, doors: g.doors.map((o) => (open.includes(o.id) ? { ...o, locked: false, open: !o.open } : o)) } : g
     const image = withBasePath(
         `/api/campaigns/${campaignId}/battlemaps/${d.id}/versions/${accepted ? acceptedRevision : imageRevision}/${accepted ? "accepted" : (reference && !d.upload) || !c.asset ? "reference" : "image"}`,

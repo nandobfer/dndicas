@@ -11,6 +11,7 @@ import { useReadyEstimate, type ReadyActions } from "../../../hooks/useCampaignR
 import { READY_LEVEL_HINTS, READY_LEVEL_LABELS, READY_LEVELS, READY_LIMITS, type ReadyLevel } from "../../../ready/constants"
 import type { ReadyDto, ReadyEstimateDto, ReadyItemDto } from "../../../ready/dto"
 import type { ReadyScope } from "../../../ready/schema"
+import { REPAIR_OPTION } from "../../battlemaps/battlemap-confirmations"
 import { SwitchRow } from "../../window"
 import { costText } from "../materials/materials-ui"
 
@@ -53,6 +54,7 @@ export function PrepareAllDialog({ dto, item, actions, onClose }: { dto: ReadyDt
     const [part, setPart] = useState<"all" | "some">("all")
     const [scenes, setScenes] = useState<string[]>([])
     const [limited, limit] = useState(false)
+    const [repair, authorize] = useState(true)
     const [typed, setTyped] = useState("5")
     const limitUsd = limited ? parseLimit(typed) : null
     const missing = part === "some" && !scenes.length
@@ -61,7 +63,7 @@ export function PrepareAllDialog({ dto, item, actions, onClose }: { dto: ReadyDt
     const { data } = estimate
     const nothing = data?.pending === 0
     const start = async () => {
-        if (await actions.start({ ...scope, limitUsd })) onClose()
+        if (await actions.start({ ...scope, limitUsd, ...(level === "full" ? { repair } : {}) })) onClose()
     }
     return (
         <GlassModal open onOpenChange={(value) => !value && !actions.busy && onClose()}>
@@ -102,6 +104,14 @@ export function PrepareAllDialog({ dto, item, actions, onClose }: { dto: ReadyDt
                             "Não foi possível estimar o custo agora."
                         )}
                     </div>
+                    {level === "full" && (!item || item.kind === "place") && (
+                        <div className="flex min-h-8 items-start gap-2 pointer-coarse:min-h-11">
+                            <Checkbox id={`${id}-repair`} className="mt-0.5" checked={repair} onCheckedChange={(on) => authorize(!!on)} />
+                            <label htmlFor={`${id}-repair`} className="cursor-pointer">
+                                {REPAIR_OPTION}
+                            </label>
+                        </div>
+                    )}
                     <SwitchRow label="Limitar o gasto" hint="Ao chegar no teto, nada novo começa. O que já começou termina e pode passar um pouco dele." value={limited} set={limit} />
                     {limited && (
                         <div className="space-y-1">

@@ -3,7 +3,7 @@ import sharp from "sharp"
 import { initialGrid } from "@/features/campaigns/maps/schema"
 import type { Environment } from "@/features/campaigns/battlemaps/environment"
 import { append, compilePlan, frame } from "@/features/campaigns/battlemaps/geometry"
-import { closedAnswer, setup, type Draft } from "@/features/campaigns/battlemaps/schema"
+import { layout, setup, type Draft } from "@/features/campaigns/battlemaps/schema"
 import { readOpenPlan } from "@/features/campaigns/battlemaps/open-plan"
 import { validate } from "@/features/campaigns/battlemaps/validation"
 import { compare } from "@/features/campaigns/battlemaps/alignment"
@@ -16,7 +16,7 @@ import { resolveBlockingSegments } from "@/features/campaigns/barriers/geometry"
 const S = 70
 const lists = { paths: [], features: [], solids: [], rooms: [], openings: [] }
 function draft(environment: Environment, columns: number, rows: number, answer: object, text = { name: "Mapa", description: "Um lugar" }): Draft {
-    const plan = environment === "outdoor" || environment === "mixed" ? readOpenPlan({ ...lists, ...answer }, environment, columns, rows) : { ...closedAnswer.parse(answer), environment }
+    const plan = environment === "outdoor" || environment === "mixed" ? readOpenPlan({ ...lists, ...answer }, environment, columns, rows) : { ...layout.parse(answer), environment }
     return {
         id: "d",
         revision: 1,
@@ -212,10 +212,9 @@ it("porão continua com salas, paredes e portas editáveis", () => {
     const d = draft("underground", 12, 6, answer)
     expect(validate(d, d.current)).toBeUndefined()
     const shape = (g: Draft["current"]["graph"]) => [g.walls.length, g.doors.length, g.vertices.map(({ x, y }) => [x, y])]
-    expect(shape(d.current.graph)).toEqual(shape(compilePlan(closedAnswer.parse(answer), initialGrid, 12, 6)))
+    expect(shape(d.current.graph)).toEqual(shape(compilePlan(layout.parse(answer), initialGrid, 12, 6)))
     append(d.current.graph, { a: { x: 2 * S, y: 3 * S }, b: { x: 4 * S, y: 3 * S } })
     expect(validate(d, d.current)).toBeUndefined()
-    expect(() => closedAnswer.parse({ rooms: [], openings: [], lights: [] })).toThrow()
 })
 
 describe("pedidos à IA", () => {
@@ -240,12 +239,18 @@ describe("pedidos à IA", () => {
         expect(prompt).toContain("não desenhe salas, interiores, porões")
         expect(prompt).toContain("quadro de avisos (50% da largura, 35.059% da altura)")
     })
-    it("interior e subterrâneo continuam pedindo salas conectadas", () => {
+    it("subterrâneo aceita piso contínuo e formas naturais, e interior continua com salas retas por padrão", () => {
         const d = draft("outdoor", 14, 10, square)
         d.settings.environment = "underground"
-        expect(planPrompt(d)).toContain("Todos os ambientes devem conectar a uma entrada")
+        expect(planPrompt(d)).toContain("piso contínuo no mesmo group, sem paredes internas nem portas inventadas")
+        expect(planPrompt(d)).toContain("Todo piso se liga a pelo menos um acesso")
         delete d.settings.environment
         expect(planPrompt(d)).toContain("Interior")
+        expect(planPrompt(d)).toContain("Salas retas são o normal")
+        for (const environment of ["indoor", "underground", "mixed", "outdoor"] as const) {
+            d.settings.environment = environment
+            expect(planPrompt(d)).not.toMatch(/células inteiras|"rooms"|"openings"/)
+        }
     })
 })
 

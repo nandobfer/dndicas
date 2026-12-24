@@ -24,10 +24,14 @@ export function drawBarriers(
     ctx.shadowBlur = 3
     let doors = view.doors
     if (g) {
-        const walls = wallsOf(g)
+        const walls = wallsOf(g),
+            voids = new Set(g.walls.filter((w) => w.void).map((w) => w.id))
         for (const [id, s] of walls) {
             line(s, "#0f172a", 7)
-            line(s, id === selected ? "#fbbf24" : "#67e8f9", 3)
+            // A beirada de um vazio só impede a passagem.
+            if (voids.has(id)) ctx.setLineDash([8 / zoom, 6 / zoom])
+            line(s, id === selected ? "#fbbf24" : voids.has(id) ? "#fb923c" : "#67e8f9", 3)
+            ctx.setLineDash([])
         }
         for (const v of g.vertices) {
             ctx.beginPath()

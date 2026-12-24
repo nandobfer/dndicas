@@ -95,7 +95,7 @@ describe("descrição vinda da cena", () => {
         fireEvent.click(screen.getByRole("radio", { name: "Misto" }))
         click("Solicitar planta")
         confirm("Solicitar planta")
-        await waitFor(() => expect(m.request).toHaveBeenCalledWith(expect.objectContaining({ description: "Estrada com cercas.", environment: "mixed" }), expect.anything()))
+        await waitFor(() => expect(m.request).toHaveBeenCalledWith(expect.objectContaining({ description: "Estrada com cercas.", environment: "mixed" }), expect.anything(), { repair: true }))
         // Salvo antes de a planta ser pedida.
         expect(server.dto.request).toMatchObject({ description: "Estrada com cercas.", environment: "mixed" })
         click("Fechar janela")
