@@ -28,6 +28,8 @@ import { History } from './recordings/History'
 import { CampaignJournalButton } from "./journal/JournalWindow"
 import { CampaignBadges } from "./CampaignCard"
 import { ParticipantColorPicker } from "./ParticipantColorPicker"
+import { CopiesPanel } from "./adventures/CopyProgress"
+import { CopyWizard } from "./adventures/CopyWizard"
 import { CampaignPreparation } from "./preparation/CampaignPreparation"
 import { PreparationSkeleton } from "./preparation/PreparationSkeletons"
 
@@ -46,6 +48,7 @@ function InvitePanel({ id }: { id: string }) {
 }
 const confirmations = {
     archive: ["Arquivar campanha", "A campanha ficará disponível para consulta e não aceitará novos participantes."],
+    archiveAdventure: ["Arquivar aventura", "Ela ficará disponível para consulta e ainda poderá ser usada em outras campanhas. As que já nasceram dela não mudam."],
     leave: ["Sair da campanha", "Você perderá o acesso à campanha e precisará de um convite válido para retornar."],
     remove: ["Remover jogador", "O jogador perderá o acesso e não poderá retornar por convite."],
 }
@@ -62,6 +65,7 @@ function CampaignContent({ id, table }: { id: string; table: boolean }) {
         action = useCampaignAction(id)
     const campaign = query.data,
         online = useCampaignPresence(query.isError ? undefined : campaign, table && campaign?.status === "active")
+    const [creating, setCreating] = useState(false)
     const [editing, setEditing] = useState(false),
         [confirm, setConfirm] = useState<Exclude<Action, { kind: "color" }>>()
     const back = (
@@ -111,8 +115,10 @@ function CampaignContent({ id, table }: { id: string; table: boolean }) {
             </>
         )
     const active = campaign.status === "active",
-        owner = campaign.me.role === "owner"
-    if (active && table)
+        owner = campaign.me.role === "owner",
+        adventure = campaign.kind === "adventure"
+    const question = confirm && confirmations[confirm.kind === "archive" && adventure ? "archiveAdventure" : confirm.kind]
+    if (active && table && !adventure)
         return (
             <Suspense fallback={<Skeleton className="h-72" />}>
                 <Table key={`${id}:${campaign.me.id}`} campaign={campaign} presence={online} paused={query.isError} />
@@ -126,7 +132,13 @@ function CampaignContent({ id, table }: { id: string; table: boolean }) {
                 badges={<CampaignBadges campaign={campaign} />}
                 actions={
                     <>
-                        {active && (
+                        {adventure && owner && (
+                            <Button onClick={() => setCreating(true)}>
+                                <Swords />
+                                Criar campanha
+                            </Button>
+                        )}
+                        {active && !adventure && (
                             <Button asChild>
                                 <Link href={campaignRoutes.table(id)}>
                                     <Swords />
@@ -151,7 +163,7 @@ function CampaignContent({ id, table }: { id: string; table: boolean }) {
                                 </Button>
                                 <Button variant="outline" onClick={() => setConfirm({ kind: "archive" })}>
                                     <Archive />
-                                    Arquivar campanha
+                                    {adventure ? "Arquivar aventura" : "Arquivar campanha"}
                                 </Button>
                             </>
                         )}
@@ -170,7 +182,26 @@ function CampaignContent({ id, table }: { id: string; table: boolean }) {
                     <img className="max-h-60 w-full rounded-lg object-cover" src={campaign.coverUrl} alt={`Capa de ${campaign.name}`} />
                 )}
             </CampaignHeader>
-            <CampaignParticipants
+            {adventure && (
+                <section aria-label="Sobre a aventura" className="space-y-2 rounded-2xl border border-white/10 bg-black/20 p-5 text-sm text-white/80">
+                    <p>Uma aventura guarda só a preparação. Para jogar, crie uma campanha com ela: cada grupo segue separado dos outros.</p>
+                    {campaign.adventure?.created.length ? (
+                        <p>
+                            Campanhas criadas:{" "}
+                            {campaign.adventure.created.map((row, i) => (
+                                <span key={row.id}>
+                                    {i > 0 && ", "}
+                                    <Link href={campaignRoutes.detail(row.id)} className="text-white underline-offset-2 hover:underline">
+                                        {row.name}
+                                    </Link>
+                                </span>
+                            ))}
+                        </p>
+                    ) : null}
+                </section>
+            )}
+            {adventure && <CopiesPanel campaignId={id} />}
+            {!adventure && <CampaignParticipants
                 count={campaign.members.length}
                 description={active ? "Mestre e jogadores desta campanha." : "Campanha arquivada. Disponível apenas para consulta."}
                 aside={
@@ -210,23 +241,24 @@ function CampaignContent({ id, table }: { id: string; table: boolean }) {
                         )}
                     </CampaignParticipantRow>
                 ))}
-            </CampaignParticipants>
-            {active ? <CampaignCall /> : <History campaign={campaign} />}
+            </CampaignParticipants>}
+            {adventure ? null : active ? <CampaignCall /> : <History campaign={campaign} />}
             {query.isError && <p role="alert">Não foi possível atualizar a campanha. Salvamento pausado até a reconexão.</p>}
-            <CampaignPreparation key={`${id}:${campaign.me.id}:${campaign.status}`} campaign={campaign} paused={query.isError} presence={online}/>
+            {!adventure && <CampaignPreparation key={`${id}:${campaign.me.id}:${campaign.status}`} campaign={campaign} paused={query.isError} presence={online}/>}
+            {creating && <CopyWizard kind="campaign" source={{ id, name: campaign.name }} close={() => setCreating(false)} />}
             {editing && active && owner && (
                 <CampaignDialog campaign={campaign} close={() => setEditing(false)} saved={() => setEditing(false)} />
             )}
-            {confirm && (
+            {confirm && question && (
                 <ConfirmDialog
                     open
                     onOpenChange={(open) => {
                         if (!open) setConfirm(undefined)
                     }}
-                    title={confirmations[confirm.kind][0] + "?"}
-                    description={confirmations[confirm.kind][1]}
+                    title={question[0] + "?"}
+                    description={question[1]}
                     items={confirm.kind === "remove" ? campaign.members.filter((m) => m.id === confirm.memberId).map((m) => m.name) : undefined}
-                    confirmLabel={confirmations[confirm.kind][0]}
+                    confirmLabel={question[0]}
                     variant="destructive"
                     pending={action.isPending}
                     onConfirm={() =>

@@ -6,7 +6,7 @@ import { authorizedUsers } from "../table-realtime"
 import { CampaignModel } from "../../models"
 
 /** O mestre da campanha: vínculo ativo e propriedade. O `*` do Perfix não dá acesso aos materiais. */
-export type Master = Pick<JournalViewer, "campaignId" | "userId" | "status">
+export type Master = Pick<JournalViewer, "campaignId" | "userId" | "status" | "kind">
 
 export async function loadMaster(campaignId: string, userId: string): Promise<Master> {
     const viewer = await loadViewer(campaignId, userId)

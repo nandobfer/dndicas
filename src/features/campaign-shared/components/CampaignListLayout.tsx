@@ -15,6 +15,7 @@ export function CampaignListLayout<T extends { id: string }>({
     renderCard,
     filters,
     archived,
+    empty,
     children,
 }: {
     title: string
@@ -24,6 +25,8 @@ export function CampaignListLayout<T extends { id: string }>({
     renderCard: (item: T, index: number) => ReactNode
     filters?: ReactNode
     archived?: boolean
+    /** No lugar do aviso padrão de lista vazia. */
+    empty?: ReactNode
     children: ReactNode
 }) {
     return (
@@ -51,7 +54,9 @@ export function CampaignListLayout<T extends { id: string }>({
             ) : campaigns.isError ? (
                 <ErrorState title="Não foi possível carregar suas campanhas" onRetry={() => void campaigns.refetch()} />
             ) : (campaigns.data ?? []).length === 0 ? (
-                archived ? (
+                empty ? (
+                    empty
+                ) : archived ? (
                     <EmptyState icon={Swords} title="Nenhuma campanha arquivada" description="As campanhas arquivadas ficarão disponíveis para consulta aqui." />
                 ) : (
                     <EmptyState

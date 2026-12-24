@@ -17,6 +17,8 @@ import { KIND_ICONS } from "../../journal/JournalEntryList"
 import { JournalMasterProvider } from "../../journal/JournalMasterProvider"
 import { JournalStateAside, JournalStateEditor } from "../../journal/JournalStateAside"
 import { CampaignJournalTargetLink } from "../../journal/journal-navigation"
+import { CopiesPanel } from "../../adventures/CopyProgress"
+import { ReuseBlock } from "../../adventures/ReuseBlock"
 import { RegisterPlayButton } from "../../closing/RegisterPlayButton"
 import { PreparationState } from "../PreparationState"
 import type { PreparationNavigation } from "../preparation-navigation"
@@ -30,6 +32,7 @@ export function PreparationOverview({ campaign, navigation, active }: { campaign
     const overview = usePreparationOverview(campaign.id, active)
     const summary = useCampaignJournalSummary(campaign.id)
     const data = overview.isError && lostAccess(overview.error) ? undefined : overview.data
+    const adventure = campaign.kind === "adventure"
     const retry = () => void Promise.all([overview.refetch(), summary.refetch()])
     return (
         <div className="pt-4">
@@ -49,6 +52,7 @@ export function PreparationOverview({ campaign, navigation, active }: { campaign
                                 </Button>
                             </div>
                         )}
+                        <CopiesPanel campaignId={campaign.id} />
                         <NextStep campaign={campaign} data={data} navigation={navigation} />
                         <DivergenceSummary campaignId={campaign.id} enabled={active}>
                             <Button size="sm" variant="outline" onClick={() => navigation.go({ area: "linha-do-tempo", compare: true, divergence: null, item: null })}>
@@ -57,12 +61,13 @@ export function PreparationOverview({ campaign, navigation, active }: { campaign
                         </DivergenceSummary>
                         <div className="grid items-start gap-4 lg:grid-cols-2">
                             <div className="min-w-0 space-y-4">
-                                {summary.data && (
+                                {!adventure && summary.data && (
                                     <JournalMasterProvider summary={summary.data} preparing>
                                         <JournalStateAside summary={summary.data} color={summary.data.color} preparing />
                                     </JournalMasterProvider>
                                 )}
-                                <Stopped campaignId={campaign.id} data={data} navigation={navigation} />
+                                {!adventure && <Stopped campaignId={campaign.id} data={data} navigation={navigation} />}
+                                <ReuseBlock campaign={campaign} navigation={navigation} />
                             </div>
                             <div className="min-w-0 space-y-4">
                                 <NextSession data={data} navigation={navigation} />
@@ -94,7 +99,7 @@ function NextStep({ campaign, data, navigation }: { campaign: Campaign; data: Pr
     if (data.status === "archived")
         return (
             <p className="rounded-2xl border border-white/10 bg-white/[0.03] p-4 text-sm text-white/70" role="status">
-                Campanha arquivada: a preparação está disponível só para consulta.
+                {campaign.kind === "adventure" ? "Aventura" : "Campanha"} arquivada: a preparação está disponível só para consulta.
             </p>
         )
     if (!data.next) return null

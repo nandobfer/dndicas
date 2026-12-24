@@ -6,7 +6,8 @@ import { logger } from "@/lib/logger"
 import { CAMPAIGNS_PLAY_PERMISSION } from "../../constants"
 import { historyApproveSchema, historyCommandSchema, historyStartSchema, historyWithdrawSchema } from "../../history/schema"
 import { missing } from "../access"
-import { loadMaster, requireWritable } from "../materials/access"
+import { requirePlayable } from "../adventures/playable"
+import { loadMaster } from "../materials/access"
 import { approveItems } from "./apply"
 import { cancelHistory, commandHistory, retryHistory, startFuture, startHistory } from "./commands"
 import { estimateHistory, readChoices, readHistory } from "./queries"
@@ -37,7 +38,8 @@ export const historyRoute = withRoute<{ id: string }>(async ({ req, params }) =>
             await import("./recovery").then(({ resumeHistory }) => resumeHistory(master.campaignId))
             return reply(await readHistory(master))
         }
-        requireWritable(master)
+        // Reconstruir o que o grupo viveu é de uma campanha: uma aventura não tem partidas.
+        requirePlayable(master)
         if (req.method !== "POST") throw missing()
         switch (section) {
             case "estimate":
