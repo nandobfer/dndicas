@@ -2,7 +2,7 @@ import { foldAccents } from "@/features/campaign-shared/journal/search"
 import { mentionsOf } from "../journal/aliases"
 import { journalRefs } from "../reconcile/links"
 import { namesOf, plainText } from "./text"
-import { TRAIT, TRAIT_A } from "./traits"
+import { EITHER_ACTS, TRAIT, TRAIT_A } from "./traits"
 import type { Entry } from "./types"
 
 /**
@@ -55,8 +55,13 @@ const OBJECT = "(?:espada|adaga|faca|punhal|machado|martelo|arco|flecha|lanca|es
 const LOOKS = `(?:${TRAIT}|${TRAIT_A}|(?!zz|${VERB}|${MOVES}\\b|[a-z]+[ae]m\\b)[a-z]+)`
 /** Antes do nome: "a bela tapeçaria", "o antigo estandarte". */
 const BEFORE = "(?:(?:bel|velh|antig|nov|lind|rar|fals|misterios|precios|sagrad|maldit|unic|ultim|primeir)[oa]|grande|enorme)"
-/** O objeto citado numa lista, com o que o descreve. Sai uma vez só, em `signed`: dentro de cada padrão, os adjetivos o deixariam lento de montar. */
-const DESCRIBED = new RegExp(`\\b(?:${BEFORE}\\s+)?(${OBJECT}|${THING})(?:\\s+(?:${TRAIT}|${TRAIT_A}))?(\\s+d[aeo]s?\\s+[a-z]+)?(?:(?:\\s+muito)?\\s+${LOOKS})?(?=\\s+(?:e|ou|mas)\\s|\\s*,)`, "g")
+/** "o espelho limpa": depois de um "o", a palavra em "a" não concorda com ele, e é ação. */
+const HIS = `(?<!\\b(?:o|ao|um|d?[oe]ste|d?esse|d?aquele|do|no|pelo|seu|outro)\\s+(?:${BEFORE}\\s+)?[a-z]+\\s+)`
+/**
+ * O objeto citado numa lista, com o que o descreve. A ação dele fica: "a estátua limpa cinzas", "o espelho limpa". Sai uma vez só, em `signed`: dentro de
+ * cada padrão, os adjetivos o deixariam lento de montar.
+ */
+const DESCRIBED = new RegExp(`\\b(?:${BEFORE}\\s+)?(${OBJECT}|${THING})(?:\\s+(?!${EITHER_ACTS})(?:${TRAIT}|${HIS}${TRAIT_A}))?(\\s+d[aeo]s?\\s+(?!repente\\b)[a-z]+)?(?:(?:\\s+muito)?\\s+(?:${HIS}|(?!${TRAIT_A}))${LOOKS})?(?=\\s+(?:e|ou|mas)\\s|\\s*,)`, "g")
 /** "para Ana e Tobias e conta": uma palavra só, sem verbo próprio. */
 const ITEM = `(?:[ao]s?\\s+|uma?\\s+)?(?:[a-z]+(?=\\s+(?:e|ou|mas)\\s)|(?:${OBJECT}|${THING})(?:\\s+d[aeo]s?\\s+[a-z]+)?(?:\\s+zz[a-z]+)?(?=\\s+(?:e|ou|mas)\\s|\\s*,))`
 const signed = (row: string) =>
@@ -155,9 +160,9 @@ const WORD = "(?!(?:que|quem|onde|como|e|ou|mas|com|sem|em|n[ao]s?|[ao]s?|aos?|d
 const NOUN = `(?!(?:${SCENERY}|${PLACE}|${OBJECT}|${THING})\\b)${WORD}`
 const SUBJECT = `(?:${BEFORE}\\s+${NOUN}|(?!${BEFORE}\\s)${NOUN})(?:\\s+${WORD})?`
 /** Só pode ser ação: não descreve o que veio antes, ou tem um objeto depois ("guarda a chave"). */
-const ACTION = `${MANNER}(?:${MOVES}\\b|(?!${TRAIT}|${TRAIT_A}|(?:${OBJECT}|mapas?)\\b)${VERB}|${VERB}(?=\\s+(?:os?|as|uma?|seus?|suas?|voces?|tudo|a\\s+(?!zz))\\b))`
+const ACTION = `${MANNER}(?:${MOVES}\\b|${EITHER_ACTS}|(?!${TRAIT}|${TRAIT_A}|(?:${OBJECT}|mapas?)\\b)${VERB}|${VERB}(?=\\s+(?:os?|as|uma?|seus?|suas?|voces?|tudo|a\\s+(?!zz))\\b))`
 /** Um objeto só concorre se age: "a estátua desperta", mas não "o relicário está no altar". */
-const AWAKE = `${OBJECT}(?:\\s+de\\s+[a-z]+)?(?:\\s+${LOOKS})?\\s+(?!${MANNER}(?:est|fic)[a-z]+\\b)${ACTION}`
+const AWAKE = `${OBJECT}(?:\\s+de\\s+[a-z]+)?(?:\\s+${LOOKS})?\\s+(?!${MANNER}(?:est(?:a|ao|[aei]v[a-z]+)|fic[a-z]+)\\b)${ACTION}`
 const DOES = `(?:${SUBJECT}(?:\\s+d[aeo]s?\\s+${WORD}(?:\\s+${WORD})?)?\\s+${ACTION}|${AWAKE})`
 const CLAUSE = "(?:\\b(?:e|mas|ou|onde|enquanto|porque)|,)\\s+"
 /**

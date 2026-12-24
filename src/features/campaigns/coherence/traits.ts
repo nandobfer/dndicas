@@ -38,3 +38,21 @@ const WORDS = [
     .replaceAll(" ", "|")
 
 export const TRAIT_A = `(?:${FAMILIES}|${WORDS})\\b`
+
+/** Tanto descrevem como agem: "a estátua limpa" e "a estátua limpa cinzas". */
+const EITHER =
+    "(?:re|des)?ativa|efetiva|objetiva|limpa|seca|suja|solta|gasta|completa|oculta|fixa|curva|recurva|baixa|larga|dura|dispersa|contraria|interna|externa|integra|estranha|cega|" +
+    "intima|profana|violenta|estreita|inteira|perpetua|assassina|prospera|media|atenta|manca|inquieta|exausta|turva|enferma|deserta|domestica|diagnostica|especifica|" +
+    "autentica|pacifica|intoxica|secreta|serena|convulsa|tensa|devota|indigna|sabia|previa|regia|amarga|legitima|dosa|enfileira|empoeira|beira|fecunda|marina|tremula|desnuda|frauda|criva"
+
+/** Não descrevem, mesmo com a terminação de um adjetivo: em "a estátua solta poeira", a segunda palavra é o que ela solta. */
+const NOUNS =
+    "[a-z]+mente|cinza|poeira|madeira|fogueira|bandeira|barreira|caveira|raposa|mariposa|esposa|rosa|corrente|serpente|semente|gente|torrente|enchente|barbante|" +
+    "espada|escada|estrada|entrada|granada|almofada|camada|rajada|risada|gargalhada|fachada|emboscada|cilada|pancada|geada|lufada|baforada|trovoada|enxurrada|revoada|morada|jornada|balada|" +
+    "comida|bebida|ferida|saida|partida|corrida|medida|vida"
+
+/** A mesma palavra seguida do que sofre a ação: "limpa cinzas", "ativa muitas runas". Outro adjetivo ("limpa antiga") ou uma ligação ("limpa de Tobias"), não. */
+export const EITHER_ACTS =
+    `(?:${EITHER})\\b(?=\\s+(?:de (?:repente|novo|vez|manha|noite|dia|tarde|madrugada)\\b|` +
+    `(?!(?:e|ou|mas|que|com|sem|em|n[ao]s?|d[aeo]s?|pel[ao]s?|aos?|para|por|sobre|sob|entre|contra|como|quando|enquanto|onde)\\b)` +
+    `(?!(?:muito\\s+)?(?!(?:${NOUNS})\\b)(?:${TRAIT}|(?:[a-z]+(?:[ai]da|osa|esca)|${WORDS})\\b))[a-z]))`
