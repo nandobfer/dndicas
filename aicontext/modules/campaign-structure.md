@@ -90,7 +90,8 @@ os [capítulos](campaign-chapters.md) e as [sessões](campaign-sessions.md). O [
   origem, e o servidor confere se todos voltaram. O que faltar é pedido de novo e, se persistir, segue inteiro. `complete` continua a lista que veio
   no máximo do pedido, contando também os itens repetidos da resposta. `divide` refaz em metades o que não coube na ida ou na volta. `inSlices` faz isso
   com uma resposta de várias listas: primeiro por campos, num campo só por fatos e, com um fato só, por partes da lista (`Portion`): poucos
-  itens por pedido e, se nem um item couber, um item em pedaços, juntados pelo servidor. Só acaba quando um pedido não traz nada novo.
+  itens por pedido e, se nem um item couber, um item em pedaços, juntados pelo servidor. Um texto que veio em pedaços junta todos, cada um com
+  a origem dele. Só acaba quando um pedido não traz nada novo; não há teto de pedidos enquanto houver novidade.
 - Continuação só descarta o que é igual em nome **e em fatos** (`sameMember`). Homônimo com outros fatos vai para a união.
 - Resposta cortada pelo provedor (`finishReason: "length"`) nunca é aproveitada. Ela, ou o segundo tempo esgotado no mesmo pedido, marca o pedido
   como recusado em `campaign_structure_stages`: a retomada vai direto às metades.

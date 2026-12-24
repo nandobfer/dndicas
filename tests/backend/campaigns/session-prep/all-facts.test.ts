@@ -212,9 +212,9 @@ describe("resposta cortada", () => {
     })
 
     /** A lista de encontros não cabe nem sozinha: responde o que o pedido permite, a partir do que ele diz que já veio. */
-    const small = (fits: (max: { items: number; rows: number | null }) => boolean) => {
+    const small = (fits: (max: { items: number; rows: number | null }) => boolean, names = ["Emboscada", "Duelo"], people = 5) => {
         const base = story.scene!
-        const all = ["Emboscada", "Duelo"].map((name) => ({ is: null, name, type: "combat", objective: part(`${name} na cripta.`, [], true), participants: Array.from({ length: 5 }, (_, i) => ({ who: `${name} guarda ${i}`, count: 1, role: "Vigia" })), checks: Array.from({ length: 5 }, (_, i) => part(`${name} teste ${i}.`, [], true)) }))
+        const all = names.map((name) => ({ is: null, name, type: "combat", objective: part(`${name} na cripta.`, [], true), participants: Array.from({ length: people }, (_, i) => ({ who: `${name} guarda ${i}`, count: 1, role: "Vigia" })), checks: Array.from({ length: 5 }, (_, i) => part(`${name} teste ${i}.`, [], true)) }))
         const sizeIn = (prompt: string) => {
             const rows = /no máximo (\d+) entradas? em cada lista/.exec(prompt)?.[1]
             const items = /Traga no máximo (\d+) ite/.exec(prompt)?.[1]
@@ -275,6 +275,105 @@ describe("resposta cortada", () => {
         const all = ai.generate.mock.calls.map(([call]) => call.instructions + call.prompt)
         // Só o pedido que falhou se repete.
         expect(all.length - new Set(all).size).toBe(1)
+    })
+
+    it("uma lista que rende algo novo a cada pedido vai até o fim, por mais pedidos que leve, também depois de uma falha", async () => {
+        await seed()
+        const people = 75
+        small(({ rows }) => rows === 1, ["Emboscada"], people)
+        let pieces = 0
+        ai.before = (stage) => {
+            if (stage === "scene" && promptsOf("scene").at(-1)?.includes("<incompleto>") && ++pieces === 70) throw new Error("fora do ar")
+        }
+        const dto = await run(null)
+        expect(pieces).toBeGreaterThan(70)
+        expect(dto.run?.state).toBe("ready")
+        for (const scene of dto.scenes) {
+            const rows = dto.blocks.flatMap((row) => (row.sceneId === scene.id && row.content.kind === "encounter" ? row.content.participants : []))
+            expect(rows.map((row) => row.name)).toEqual(Array.from({ length: people }, (_, i) => `Emboscada guarda ${i}`))
+        }
+    })
+
+    /** Cenas que citam tudo o que chegou, sem pista na lista: quem escreve a pista é a cena. */
+    const cited = (prompt: string) => ({ clues: [], scenes: (story.outline!(prompt, "") as { scenes: object[] }).scenes.map((scene) => ({ ...scene, summary: [part("Tudo.", codesIn(prompt))] })) })
+    /** Uma pista por sessão, na chegada, escrita por `clue` quando o pedido é só das pistas; os outros campos cabem um a um. */
+    const onlyClues = (clue: (prompt: string) => object[], cut: (prompt: string) => boolean) => {
+        const base = story.scene!
+        ai.answers = {
+            ...ai.answers,
+            outline: cited,
+            scene: (prompt) => {
+                const answer = { ...(base(prompt, "") as object), clues: block(prompt, "cena_pedida").includes("chegada") ? clue(prompt) : [] }
+                return only(prompt).length ? Object.fromEntries(Object.entries(answer).filter(([key]) => only(prompt).includes(key))) : answer
+            },
+        }
+        ai.finish = (stage, prompt) => (stage === "scene" && (only(prompt).length !== 1 || (only(prompt)[0] === "clues" && cut(prompt))) ? "length" : undefined)
+    }
+    const SEAL = { is: null, name: "O selo partido", important: false, truth: null as object | null, reveals: null, ways: [] as object[] }
+    const book = async (quotes: string[]) => {
+        ai.answers.read = () => ({ facts: quotes.map((quote) => ({ kind: "event", name: "", text: `${quote}.`, passage: "S1", quote })) })
+        return addMaterial(world.id, "Livro", quotes.map((quote) => `${quote}.`).join(" "))
+    }
+    /** Os fatos do livro que chegaram neste pedido; os outros são do plano. */
+    const fromBook = (prompt: string, quotes: string[]) => factLines(prompt).filter((row) => quotes.some((quote) => row.text.includes(quote)))
+    const seals = (dto: SessionPrepDto) => dto.blocks.flatMap((row) => (row.content.kind === "clue" ? [{ ...row, content: row.content }] : []))
+
+    it("a verdade de uma pista escrita em pedaços fica inteira, com a origem de cada um, e o que passa do bloco continua no seguinte", async () => {
+        await seed()
+        const quote = "O duque rompeu o selo"
+        const material = await book([quote])
+        const parts = Array.from({ length: 8 }, (_, i) => `Parte ${i} da verdade: ${"o selo guardava o que dormia ali. ".repeat(7)}`.trim())
+        // Os pedaços pares vêm do livro; os ímpares a IA completou.
+        const pieceOf = (i: number, code: string) => part(parts[i]!, i % 2 ? [] : [code], i % 2 === 1)
+        onlyClues((prompt) => {
+            const open = block(prompt, "incompleto") ?? ""
+            const [fact] = fromBook(prompt, [quote])
+            if (!fact || (!open && block(prompt, "ja_escritos")?.includes("clues: O selo partido"))) return []
+            const next = parts.findIndex((_, i) => !open.includes(`Parte ${i} `))
+            return next < 0 ? [] : [{ ...SEAL, truth: pieceOf(next, fact.code), ways: next ? [] : [{ ...part("Ler a inscrição.", [], true), via: null }] }]
+        }, (prompt) => !/no máximo 1 entrada em cada lista/.test(prompt))
+        const dto = await run(material)
+        expect(dto.run?.state).toBe("ready")
+        const rows = seals(dto)
+        expect(rows.map((row) => row.content.title)).toEqual(["O selo partido", "O selo partido (continuação)"])
+        expect(rows.map((row) => row.content.truth).join("\n\n")).toBe(parts.join("\n\n"))
+        for (const row of rows) {
+            expect(row.content.truth.length).toBeLessThanOrEqual(1500)
+            expect(row.trace.filter((one) => one.field === "truth").map((one) => one.text).join("\n\n")).toBe(row.content.truth)
+        }
+        const origins = rows.flatMap((row) => row.trace.filter((one) => one.field === "truth"))
+        expect(origins.map((one) => [one.origin, one.sources.map((ref) => ref.quote)])).toEqual(parts.map((_, i) => (i % 2 ? ["ai", []] : ["material", [quote]])))
+        expect(rows.flatMap((row) => row.content.ways)).toHaveLength(1)
+        // Preparar de novo reconhece a continuação.
+        expect(seals(await run(material))).toHaveLength(2)
+    })
+
+    it("cada metade dos fatos conta uma parte da mesma pista: as duas ficam, com as duas origens", async () => {
+        await seed()
+        const quotes = ["O duque rompeu o selo", "O selo prendia um dragão"]
+        const material = await book(quotes)
+        onlyClues((prompt) => fromBook(prompt, quotes).map((row) => ({ ...SEAL, truth: part(row.text, [row.code]), ways: [{ ...part("Ler a inscrição.", [], true), via: null }] })), (prompt) => factLines(prompt).length > 1)
+        const [clue, ...others] = seals(await run(material))
+        expect(others).toEqual([])
+        expect(clue!.content.truth).toBe(quotes.map((quote) => `${quote}.`).join("\n\n"))
+        expect(clue!.trace.filter((row) => row.field === "truth").map((row) => row.sources.map((ref) => ref.quote))).toEqual(quotes.map((quote) => [quote]))
+    })
+
+    it("outra cena que reconta a pista só acrescenta o que vem de outra origem", async () => {
+        await seed()
+        const quotes = ["O duque rompeu o selo", "O selo prendia um dragão"]
+        const material = await book(quotes)
+        const base = story.scene!
+        const told = (prompt: string) => {
+            const codes = quotes.map((quote) => factLines(prompt).find((row) => row.text.includes(quote))!.code)
+            const scene = block(prompt, "cena_pedida")
+            if (scene.includes("chegada")) return part("Foi o duque.", [codes[0]!])
+            return scene.includes("encontro") ? part("O duque é o culpado.", [codes[0]!]) : part("Havia um dragão preso.", [codes[1]!])
+        }
+        ai.answers = { ...ai.answers, outline: cited, scene: (prompt) => ({ ...(base(prompt, "") as object), clues: [{ ...SEAL, truth: told(prompt), ways: [{ ...part("Ler a inscrição.", [], true), via: null }] }] }) }
+        const [clue, ...others] = seals(await run(material))
+        expect(others).toEqual([])
+        expect(clue!.content.truth).toBe("Foi o duque.\n\nHavia um dragão preso.")
     })
 })
 

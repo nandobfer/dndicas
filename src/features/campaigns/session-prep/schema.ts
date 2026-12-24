@@ -150,13 +150,14 @@ export const sceneOutlineMoreOutput = z.object({
             covers: every(z.string()),
         }),
     ),
-    clues: every(z.object({ code: same, title: name(), truth: segment, important: z.boolean().nullish().transform(Boolean), scenes: every(z.string()) })),
+    clues: every(z.object({ code: same, title: name(), truth: segment.transform((value) => [value]), important: z.boolean().nullish().transform(Boolean), scenes: every(z.string()) })),
 })
 export const sceneOutlineOutput = sceneOutlineMoreOutput.refine((value) => value.scenes.length > 0)
 export type SceneOutline = z.infer<typeof sceneOutlineOutput>["scenes"][number]
 export type ClueOutline = z.infer<typeof sceneOutlineOutput>["clues"][number]
 
-const one = segment.nullish().transform((value) => value ?? null)
+/** A IA escreve um trecho; vira lista porque um texto que veio em pedaços junta todos, cada um com a origem dele. */
+const one = segment.nullish().transform((value) => (value ? [value] : []))
 const npcShape = { is: same, name: name(), objective: one, knows: one, hides: one, attitude: one, play: one }
 const wayRow = segment.extend({ via: same })
 const clueShape = { is: same, name: name(), important: z.boolean().nullish().transform(Boolean), truth: one, reveals: one, ways: every(wayRow) }

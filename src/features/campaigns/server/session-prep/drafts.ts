@@ -6,9 +6,11 @@ import type { PrepContext } from "../../models/session-prep"
 import { PREP_LIMITS as L, type PrepAlert } from "../../session-prep/constants"
 import type { AiClue, AiEncounter, AiNpc, AiReward, PrepContent, PrepContentOf, PrepRef } from "../../session-prep/schema"
 import { emptyBlock, sameRef, type BlockDraft, type PrepTrace } from "../../session-prep/types"
+import { sourceKey, uniqueSources } from "../../structure/provenance"
 import { plainRefs, type RefBook, type RefKind } from "../../structure/refs"
 import { hasCoins } from "../../rewards/rules"
 import type { AiSegment } from "../../structure/schema"
+import type { Segment } from "../../structure/types"
 import { continued, textPages } from "../chapters/stages"
 import { loadRecords } from "../analysis/records"
 import { catalogByName } from "../journal/catalog"
@@ -75,6 +77,17 @@ export function identify(raw: string, book: RefBook, { records, catalog }: Names
     return { title, ref: null, alerts: definitions.length || options.length ? ["ambiguous"] : [] }
 }
 
+const RANK = ["ai", "master", "material"]
+/** O mesmo texto apoiado em origens diferentes aparece uma vez, com todas elas. */
+function gathered<T extends Segment>(rows: readonly T[]): T[] {
+    const out = new Map<string, T>()
+    for (const row of rows) {
+        const old = out.get(row.text)
+        out.set(row.text, old ? { ...old, origin: RANK.indexOf(row.origin) > RANK.indexOf(old.origin) ? row.origin : old.origin, sources: uniqueSources([...old.sources, ...row.sources]) } : row)
+    }
+    return [...out.values()]
+}
+
 type Pages = ReturnType<typeof textPages>
 const chunks = <T,>(rows: readonly T[], max: number) => partition(rows, () => 0, 1, max)
 const LISTS = { checks: L.checks, participants: L.participants, items: L.items }
@@ -102,7 +115,7 @@ export function blockWriter(reading: Reading, book: RefBook) {
     const alerts = new Set<PrepAlert>()
     const over = new Map<string, Pages>()
     const texts = (field: string, rows: readonly AiSegment[], max: number) => {
-        const [first = [], ...rest] = textPages(write.segments(rows), max)
+        const [first = [], ...rest] = textPages(gathered(write.segments(rows)), max)
         if (rest.length) over.set(field, rest)
         trace.push(...first.map((segment) => ({ ...segment, field })))
         return first.map((segment) => segment.text).join("\n\n")
@@ -121,7 +134,9 @@ export function blockWriter(reading: Reading, book: RefBook) {
                 }),
             ),
         text: (rows: readonly AiSegment[]) => texts("text", rows, L.text),
-        field: (key: string, row: AiSegment | null) => (row ? texts(key, [row], L.field) : ""),
+        field: (key: string, rows: readonly AiSegment[]) => texts(key, rows, L.field),
+        /** O campo inteiro, para quem ainda vai juntar outros textos a ele antes de dividir. */
+        whole: (key: string, rows: readonly AiSegment[]) => texts(key, rows, Infinity),
         found: (found: Found) => {
             for (const alert of found.alerts) alerts.add(alert)
             return found
@@ -155,10 +170,11 @@ export function npcDraft({ reading, book, names, sceneId }: Place, row: AiNpc): 
     const { field } = out
     return out.done({ kind: "npc", title, ref, objective: field("objective", row.objective), knows: field("knows", row.knows), hides: field("hides", row.hides), attitude: field("attitude", row.attitude), play: field("play", row.play) }, sceneId, ownBlock(book, row.is))
 }
+/** Os textos vêm inteiros: a pista ainda pode ganhar os de outra resposta, e `splitClue` divide no fim. */
 export function clueDraft({ reading, book, names, sceneId }: Place, row: AiClue): BlockDraft[] {
     const out = blockWriter(reading, book)
     const { title, ref } = out.found(identify(row.name, book, names, ["clue", "secret"], null))
-    return out.done({ kind: "clue", title, ref, important: row.important, truth: out.field("truth", row.truth), reveals: out.field("reveals", row.reveals), ways: row.ways.flatMap((way) => wayOf(out, book, way, sceneId)) }, sceneId, ownBlock(book, row.is))
+    return out.done({ kind: "clue", title, ref, important: row.important, truth: out.whole("truth", row.truth), reveals: out.whole("reveals", row.reveals), ways: row.ways.flatMap((way) => wayOf(out, book, way, sceneId)) }, sceneId, ownBlock(book, row.is))
 }
 export function encounterDraft({ reading, book, names, sceneId }: Place, row: AiEncounter): BlockDraft[] {
     const out = blockWriter(reading, book)
@@ -204,6 +220,19 @@ export function rewardDraft({ reading, book, names, sceneId }: Place, row: AiRew
 /** Os nomes que o catálogo de regras pode conhecer. */
 export const namesIn = (rows: { npcs?: readonly AiNpc[]; encounters?: readonly AiEncounter[]; rewards?: readonly AiReward[] }) => [...(rows.npcs ?? []).map((row) => row.name), ...(rows.encounters ?? []).flatMap((row) => row.participants.map((person) => person.who)), ...(rows.rewards ?? []).flatMap((row) => row.items.map((item) => item.who))]
 
+const CLUE_TEXTS = ["truth", "reveals"] as const
+const textOf = (rows: readonly PrepTrace[]) => rows.map((row) => row.text).join("\n\n")
+/**
+ * Os trechos de um campo da pista, com o que a outra versão acrescenta. Na mesma cena, uma continua a outra e tudo entra. Cada cena reconta
+ * a pista com as palavras dela: de outra cena, só entra o que vem de uma origem que ainda não estava ali.
+ */
+function clueText(first: BlockDraft, draft: BlockDraft, field: string): PrepTrace[] {
+    const [own, others] = [first, draft].map((row) => row.trace.filter((segment) => segment.field === field)) as [PrepTrace[], PrepTrace[]]
+    const known = new Set(own.flatMap((row) => row.sources.map(sourceKey)))
+    const fresh = (row: PrepTrace) => (row.sources.length ? row.sources.some((ref) => !known.has(sourceKey(ref))) : row.origin !== "ai" && !own.some((old) => old.text.includes(row.text)))
+    const next = (row: PrepTrace) => fresh(row) || (first.sceneId === draft.sceneId && !own.some((old) => old.text.includes(row.text)))
+    return gathered(own.length ? [...own, ...others.filter(next)] : others)
+}
 /** A mesma pista em duas cenas é uma só, com um caminho em cada. */
 export function joinClues(drafts: readonly BlockDraft[]): BlockDraft[] {
     const out: BlockDraft[] = []
@@ -216,24 +245,29 @@ export function joinClues(drafts: readonly BlockDraft[]): BlockDraft[] {
             continue
         }
         const ways = [...first.content.ways, ...content.ways.filter((way) => !(first.content as PrepContentOf<"clue">).ways.some((other) => nameKey(other.text) === nameKey(way.text)))]
+        const [truth, reveals] = CLUE_TEXTS.map((field) => clueText(first, draft, field)) as [PrepTrace[], PrepTrace[]]
         out[at] = {
             ...first,
             is: first.is ?? draft.is,
-            content: { ...first.content, ref: first.content.ref ?? content.ref, important: first.content.important || content.important, truth: first.content.truth || content.truth, reveals: first.content.reveals || content.reveals, ways },
-            trace: [...first.trace, ...draft.trace.filter((row) => row.field === "ways" || !first.trace.some((other) => other.field === row.field))],
+            content: { ...first.content, ref: first.content.ref ?? content.ref, important: first.content.important || content.important, truth: textOf(truth), reveals: textOf(reveals), ways },
+            trace: [...truth, ...reveals, ...[...first.trace, ...draft.trace].filter((row) => row.field === "ways")],
             alerts: [...new Set([...first.alerts, ...draft.alerts])],
         }
     }
     return out
 }
 
-/** Uma pista com mais caminhos do que um bloco aceita continua em outro. */
-export function splitWays(draft: BlockDraft): BlockDraft[] {
+/** Uma pista com mais texto ou mais caminhos do que um bloco aceita continua em outro. */
+export function splitClue(draft: BlockDraft): BlockDraft[] {
     const { content } = draft
     if (content.kind !== "clue") return [draft]
-    const [first = [], ...rest] = chunks(content.ways, L.ways)
-    return [
-        { ...draft, content: { ...content, ways: first } },
-        ...rest.map((ways, i): BlockDraft => ({ is: null, sceneId: draft.sceneId, content: { ...emptyBlock("clue", continued(content.title, L.title, i + 1)), ways }, trace: draft.trace.filter((row) => row.field === "ways" && ways.some((way) => way.text === row.text)), alerts: [] })),
-    ]
+    const ways = chunks(content.ways, L.ways)
+    const texts = CLUE_TEXTS.map((field) => textPages(draft.trace.filter((row) => row.field === field), L.field).map((rows) => rows.map((row) => ({ ...row, field }))))
+    const caught = draft.trace.filter((row) => row.field === "ways")
+    return Array.from({ length: Math.max(1, ways.length, ...texts.map((pages) => pages.length)) }, (_, i): BlockDraft => {
+        const [truth, reveals] = texts.map((pages) => pages[i] ?? []) as [PrepTrace[], PrepTrace[]]
+        const page = { truth: textOf(truth), reveals: textOf(reveals), ways: ways[i] ?? [] }
+        if (!i) return { ...draft, content: { ...content, ...page }, trace: [...truth, ...reveals, ...caught] }
+        return { is: null, sceneId: draft.sceneId, content: { ...emptyBlock("clue", continued(content.title, L.title, i)), ...page }, trace: [...truth, ...reveals, ...caught.filter((row) => page.ways.some((way) => way.text === row.text))], alerts: [] }
+    })
 }

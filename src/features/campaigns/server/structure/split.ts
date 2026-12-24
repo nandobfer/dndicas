@@ -1,6 +1,6 @@
 import { nameKey } from "../../journal/aliases"
 import type { Budget } from "./capacity"
-import { StageError, TooLong } from "./job"
+import { StageError } from "./job"
 import type { FactRow, Portion } from "./prompts"
 
 /** Dividir, condensar e continuar pedidos (DND-161): o que não cabe num pedido vai em outros, e nenhum fato sai sem deixar o código. */
@@ -87,6 +87,12 @@ function briefOf(value: unknown): string {
 }
 const same = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b)
 const isEmpty = (value: unknown): boolean => value === null || value === undefined || value === "" || (typeof value === "object" && (Array.isArray(value) ? !value.length : !isText(value) && Object.values(value).every((one) => !one)))
+/** O texto já está noutro, com as mesmas origens. Com outra origem, ele conta: é de onde mais aquilo saiu. */
+const echoes = (old: unknown, row: unknown) => {
+    if (!isText(old) || !isText(row) || !old.text.includes(row.text)) return false
+    const [had, has] = [old, row].map((one) => (one as Row).cites as string[] | undefined)
+    return same({ ...old, text: "", cites: [] }, { ...row, text: "", cites: [] }) && (has ?? []).every((code) => had?.includes(code))
+}
 /** Junta ao item o pedaço que veio depois. Nulo: é outro item, ou o pedaço contradiz o que já veio. */
 function joined(item: Row, piece: Row): Row | null {
     if (!briefOf(item) || nameKey(briefOf(item)) !== nameKey(briefOf(piece)) || item.kind !== piece.kind || (item.is && piece.is && item.is !== piece.is)) return null
@@ -95,15 +101,15 @@ function joined(item: Row, piece: Row): Row | null {
         const old = item[key]
         if (isEmpty(value) || same(old, value)) continue
         if (isEmpty(old)) out[key] = value
-        else if (Array.isArray(old) && Array.isArray(value)) out[key] = [...old, ...value.filter((row) => !old.some((one) => same(one, row)))]
-        else if (isText(old) && isText(value) && old.text.includes(value.text)) continue
-        // Dois textos no mesmo campo podem ter origens diferentes: o segundo fica num item próprio.
+        else if (Array.isArray(old) && Array.isArray(value)) out[key] = [...old, ...value.filter((row) => !old.some((one) => same(one, row) || echoes(one, row)))]
         else if (typeof value === "object" || key === "text") return null
     }
     return out
 }
 const adds = (row: Row, earlier: readonly Row[]) => !earlier.some((item) => same(joined(item, row), item) || same(item, row))
-const writtenOf = (item: Row) => [briefOf(item), ...Object.entries(item).flatMap(([key, value]) => (typeof value !== "object" || isEmpty(value) ? [] : [`${key}: ${Array.isArray(value) ? value.map(briefOf).join("; ") : "já escrito"}`]))].join("\n")
+/** Um texto pode continuar no pedido seguinte: vai também onde ele parou. */
+const partOf = (value: unknown) => (isText(value) ? (value.text.length > BRIEF * 2 ? `${value.text.slice(0, BRIEF)} […] ${value.text.slice(-BRIEF)}` : value.text) : briefOf(value))
+const writtenOf = (item: Row) => [briefOf(item), ...Object.entries(item).flatMap(([key, value]) => (typeof value !== "object" || isEmpty(value) ? [] : [`${key}: ${Array.isArray(value) ? value.map(partOf).join("; ") : "já escrito"}`]))].join("\n")
 
 const PORTIONS: readonly Omit<Portion, "open">[] = [
     { items: 6, piece: null },
@@ -112,14 +118,15 @@ const PORTIONS: readonly Omit<Portion, "open">[] = [
     { items: 1, piece: { rows: 4, chars: 600 } },
     { items: 1, piece: { rows: 1, chars: 300 } },
 ]
-/** Uma lista que não acaba depois de tantos pedidos para a rodada com o motivo, em vez de seguir sem o resto. */
-const PORTION_TURNS = 60
-/** Uma lista que não cabe nem sozinha, com um fato só: vem aos poucos, cada vez menos por pedido, até acabar. `out` já tem o que veio antes. */
+/**
+ * Uma lista que não cabe nem sozinha, com um fato só: vem aos poucos, cada vez menos por pedido, até acabar. `out` já tem o que veio antes.
+ * Não há teto de pedidos: cada um diminui o tamanho, traz algo novo ou encerra o item, e o segundo seguido sem novidade encerra a lista.
+ */
 async function inPortions(ask: (portion: Portion, divisible: boolean) => Promise<Row[]>, out: Row[], wrote: (row: Row) => void): Promise<void> {
     let level = 0
     /** O item que ainda pode ter mais; sempre o último de `out`. */
     let open: Row | null = null
-    for (let turn = 0; turn < PORTION_TURNS; turn++) {
+    for (;;) {
         const size = PORTIONS[level]!
         const smaller = level < PORTIONS.length - 1
         let rows: Row[]
@@ -149,7 +156,6 @@ async function inPortions(ask: (portion: Portion, divisible: boolean) => Promise
         // Este item acabou; ainda pode haver outros.
         open = null
     }
-    throw new TooLong()
 }
 /**
  * Uma resposta de várias listas. Se ela não couber, cada pedido traz parte dos campos; num campo só, parte dos fatos; e, com um fato só,

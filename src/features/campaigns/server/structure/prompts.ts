@@ -94,7 +94,7 @@ export const portioned = (portion?: Portion | null) =>
         portion.piece
             ? `Traga um item só e, dele, no máximo ${portion.piece.rows} ${portion.piece.rows === 1 ? "entrada" : "entradas"} em cada lista e textos de até ${portion.piece.chars} caracteres, sem deixar texto pela metade. Os próximos pedidos trazem o resto.`
             : `Traga no máximo ${portion.items} ${portion.items === 1 ? "item" : "itens"}. Os próximos pedidos trazem os outros.`,
-        portion.open && "O item de <incompleto> ainda pode ter mais, mesmo estando em <ja_escritos>: repita o nome dele, traga só o que falta e deixe vazio o que já veio. Se ele não tiver mais nada, passe ao próximo item.",
+        portion.open && "O item de <incompleto> ainda pode ter mais, mesmo estando em <ja_escritos>: repita o nome dele, traga só o que falta e deixe vazio o que já está completo. Um texto que não acabou continua no mesmo campo, de onde parou. Se ele não tiver mais nada, passe ao próximo item.",
         "Se não faltar nada, responda com a lista vazia.",
     )
 

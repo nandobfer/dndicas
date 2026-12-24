@@ -59,6 +59,8 @@ dos [capítulos](campaign-chapters.md) (DND-129).
 - O bloco com mais do que aceita continua em outro, em vez de perder o excedente. Ao refazer um trecho também: o resto entra logo depois dele ou, se o texto
   é do mestre, espera na sugestão (`more`) e entra quando ele a usa.
 - Se a resposta da lista de cenas, de uma cena ou do fechamento não couber, ela é pedida em partes (`inSlices`).
+- Pista escrita em mais de uma resposta (`joinClues`): na mesma cena, os textos se somam; de outra cena, só entra o trecho com origem que ainda não estava
+  na pista, porque cada cena a reconta com outras palavras. `splitClue` divide no fim o que passa do bloco, com a origem de cada trecho.
 - Preparar de novo parte dos trechos de fonte da última vez, inclusive nenhum. Só "Usar o que a sessão cita" volta aos citados.
   O trecho guarda a **versão** do material: a mais nova só entra se o mestre pedir, trecho a trecho: dois trechos
   do mesmo livro podem ler versões diferentes. Se a versão saiu da campanha (`lost`), ele escolhe de novo antes.

@@ -25,7 +25,7 @@ import { complete, divide, inSlices, partition } from "../structure/split"
 import { behind, condenser, gather, lanes, listFor, listRoom, mentionedIn, overview, plain, shorten, writer, writeStage, type Fact, type Reading } from "../structure/reading"
 import { loadPrepBlocks } from "./blocks"
 import { blockLine } from "./context"
-import { aloudBook, blockWriter, clueDraft, codeIn, encounterDraft, joinClues, loadNames, namesIn, npcDraft, rewardDraft, splitWays, wayOf, type Names, type Place } from "./drafts"
+import { aloudBook, blockWriter, clueDraft, codeIn, encounterDraft, joinClues, loadNames, namesIn, npcDraft, rewardDraft, splitClue, wayOf, type Names, type Place } from "./drafts"
 import { asks, progress, type PrepJob } from "./job"
 import type { z } from "zod"
 import { clueWaysInstructions, clueWaysPrompt, frameInstructions, framePrompt, outlineInstructions, outlinePrompt, recapInstructions, recapPrompt, rewriteInstructions, rewritePrompt, sceneInstructions, scenePrompt, type RewriteShape } from "./prompts"
@@ -205,7 +205,7 @@ async function routeClues(job: PrepJob, desk: Desk, scenes: readonly SceneSetup[
         }
     }
     for (const draft of drafts) if (alone(draft)) draft.alerts = [...draft.alerts, "single"]
-    return drafts.flatMap(splitWays)
+    return drafts.flatMap(splitClue)
 }
 
 /* ------------------------------------------------------------------ começo e fim */
@@ -326,7 +326,7 @@ export async function prepare(job: PrepJob): Promise<Generated> {
         const target = book.get(codeIn(name))
         return (target?.kind === "scene" ? target.id : byTitle.get(nameKey(plainRefs(name, book)))) ?? []
     })
-    const truthOf = (clue: ClueOutline) => plain(reading, book, [clue.truth])
+    const truthOf = (clue: ClueOutline) => plain(reading, book, clue.truth)
     const titleOf = (clue: ClueOutline) => plainRefs(clue.title, book).slice(0, L.title)
     const cluesIn = (sceneId: string) => told.clues.filter((clue) => scenesFor(clue).includes(sceneId)).map((clue) => `- ${titleOf(clue)}${clue.important ? " (importante)" : ""}: ${truthOf(clue)}`).join("\n")
 
@@ -340,16 +340,18 @@ export async function prepare(job: PrepJob): Promise<Generated> {
         return answer
     })
     const names = await loadNames(job.doc.campaignId, context, reading, answers.flatMap(({ output }) => namesIn(output)))
-    const found = joinClues(answers.flatMap((answer) => sceneDrafts(reading, names, answer)))
+    const found = joinClues(answers.flatMap((answer) => joinClues(sceneDrafts(reading, names, answer))))
     const important = new Set(told.clues.filter((clue) => clue.important).map((clue) => nameKey(titleOf(clue))))
     for (const draft of found) if (draft.content.kind === "clue" && important.has(nameKey(draft.content.title))) draft.content.important = true
     // Uma pista importante que nenhuma cena escreveu não some: fica com a verdade e sem caminho.
+    const lost: BlockDraft[] = []
     for (const clue of told.clues) {
         const sceneId = scenesFor(clue)[0] ?? setups[0]?.id
         if (!clue.important || !sceneId || found.some((draft) => draft.content.kind === "clue" && nameKey(draft.content.title) === nameKey(titleOf(clue)))) continue
-        const drafts = clueDraft({ reading, book, names, sceneId }, { is: null, name: clue.code ?? clue.title, important: true, truth: clue.truth, reveals: null, ways: [] })
-        found.push(...written(drafts))
+        const drafts = clueDraft({ reading, book, names, sceneId }, { is: null, name: clue.code ?? clue.title, important: true, truth: clue.truth, reveals: [], ways: [] })
+        lost.push(...written(drafts))
     }
+    found.push(...joinClues(lost))
     const drafts = [...(await routeClues(job, desk, setups, outline, found)), ...more]
 
     /* começo e fim */
