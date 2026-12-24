@@ -24,9 +24,32 @@ O mestre escolhe um personagem ou uma instância de NPC na biblioteca e clica na
 
 O diário e o mundo também colocam tokens (DND-125): "Colocar na mesa" no menu de uma menção com ficha vinculada, ou arrastar a menção até o mapa. Todo pedido de fora da mesa passa por `requestPlaceToken` (`tokens/place-token.ts`), que devolve `false` quando não há cena pronta. As janelas de consulta saem da frente ao posicionar, e durante o arraste ficam transparentes ao ponteiro (`data-token-drag`).
 
-Selecione com clique, Ctrl/Cmd + clique ou retângulo. Use o botão direito para editar (o token não mostra botão flutuante de **Propriedades** ou **Enquadrar** desde a DND-114; as duas opções ficam no menu de contexto), **Camadas** para alcançar itens sobrepostos e as alças para redimensionar e girar. Desbloqueie antes de mover. Esc cancela, Delete exclui na hora (desde a DND-121, na mesa e na preparação), Ctrl/Cmd + D duplica, Ctrl/Cmd + Z desfaz e Ctrl/Cmd + Shift + Z refaz. O foco deve estar no mapa. A roda altera o zoom; o botão central ou Espaço + arrasto move a câmera.
+Selecione com clique, Ctrl/Cmd + clique ou retângulo. Use o botão direito para editar (o token não mostra botão flutuante de **Propriedades** ou **Enquadrar** desde a DND-114; as duas opções ficam no [menu de contexto](#menu-de-contexto-e-visibilidade-dnd-160)), **Camadas** para alcançar itens sobrepostos e as alças para redimensionar e girar. Desbloqueie antes de mover. Esc cancela, Delete exclui na hora (desde a DND-121, na mesa e na preparação), Ctrl/Cmd + D duplica, Ctrl/Cmd + Z desfaz e Ctrl/Cmd + Shift + Z refaz. O foco deve estar no mapa. A roda altera o zoom; o botão central ou Espaço + arrasto move a câmera.
 
 No toque, arrastar só move o token já selecionado. Tokens pequenos têm área mínima de 44 px na tela para o dedo, e segurar abre o menu. Veja [toque](campaign-tools.md#toque-dnd-106).
+
+### Menu de contexto e visibilidade (DND-160)
+
+O botão direito, o toque longo, **Ações** e a tecla de menu (ou Shift+F10) abrem o mesmo menu na mesa e na preparação. A ordem é: estado da seleção, visibilidade, alvo, edição, ficha e **Combate ▸**, área de transferência e, separado no fim, **Excluir**.
+
+- **Regras num só lugar:** `tokens/visibility.ts` diz quem pode ser mostrado ou ocultado (`exclusion`), para o menu e para o servidor. Ficam de fora pseudo-tokens (inclui luz invisível), camada Mestre e tokens sem vínculo. `table/editor/token-menu.ts` monta as ações sem React; o componente só desenha.
+- **Comando `visibility`:** `{ scope, hidden, targets, group? }`, só do mestre. `single` leva um token. `selection` leva só os enviados e nunca se expande para o grupo. `group` leva em `targets` exatamente os membros elegíveis e, em `group: { from, members }`, o token que abriu o menu (com revisão) e a composição inteira, com os que ficam de fora. A revisão do token não muda quando outro membro entra, sai, é excluído ou deixa a camada Mestre, então o servidor confere os três e responde 409. Qualquer divergência cancela tudo, e um pedido que não muda nada é recusado.
+- **Recusa:** a projeção local é desfeita e o quadro é relido por HTTP, porque a consulta fica desligada com a sala conectada. A mesa só libera nova ação depois da releitura, e a seleção continua. Se a leitura falha ou expira, `room.resync()` refaz a admissão na sala, que entrega um quadro completo antes de liberar a mesa; só nessa recuperação a troca de `presentation` mantém a seleção (`resumed`), inclusive quando uma tentativa de admissão falha e outra é feita. Em "Ver como", ou a caminho dele, nada é relido: o cache é do jogador, e o quadro do mestre cobriria a prévia.
+- **Propriedades com alterações não aplicadas:** abrir ou cancelar o menu sobre a mesma seleção não fecha o painel. Ação que grava ou troca de alvo pede confirmação do descarte (`leave` em `TokenWorkspace`, `guarded` em `table/editor/commands.ts`). Marque com `safe` a ação que não grava tokens nem troca a seleção.
+- **Posição:** a âncora do menu é portada para o `body`. Dentro da janela da preparação, o `transform` dela deslocaria o `position: fixed`.
+- **Histórico:** uma entrada por ação, só com quem mudou. Desfazer devolve cada token ao próprio estado.
+- **O `edit` continua valendo** para **Propriedades** e para abas antigas.
+- **Estados mistos:** o menu mostra os dois destinos com o total de elegíveis. Nunca inverta um a um. Bloqueio e espelhamento seguem a mesma regra.
+- **Camada Mestre:** **Tirar da camada Mestre ▸** é uma ação separada, e cada destino avisa quantos tokens ficarão visíveis. Um token nessa camada pode ter `hidden: false`, e a troca o revela na hora.
+- **Mostrar não é dar acesso:** névoa, visão, controle e ficha seguem as próprias regras.
+- **Destaque:** a ação em foco no menu contorna no mapa só os tokens que ela muda (`Action.affects`, `drawAffected`).
+- **Jogador:** não recebe o estado nem ações de visibilidade.
+- **Preparação:** o menu grava só no rascunho e não oferece combate, portas, apontar nem copiar e colar. A seleção continua depois de cada gravação. Minimizar a janela fecha o menu.
+- **Ação nova no menu:** `keep` mantém o menu aberto, `hint` explica, `reason` diz por que está desabilitada e `danger` leva para o fim.
+- **Limite:** 100 tokens por comando. Acima disso a ação fica desabilitada com o motivo.
+- **Medição:** `server/token-metrics.ts` registra cada tentativa. Veja [produção](deployment.md#uso-de-mostrar-e-ocultar-tokens-dnd-160).
+
+[Roteiro de validação](../../docs/campaigns/validacao-dnd-160.md).
 
 ### Janela de propriedades (DND-121)
 

@@ -3,7 +3,7 @@ import { toast } from "sonner"
 import type { Control } from "../components/maps/MapViewport"
 import { tokenTool, type Actions } from "../tokens/interaction"
 import { imagePool } from "../tokens/animation"
-import { drawGestureHint, drawGroupMember, drawSelection, drawToken, inView } from "../tokens/renderer"
+import { drawAffected, drawGestureHint, drawGroupMember, drawSelection, drawToken, inView } from "../tokens/renderer"
 import { drawnTokens } from "../tokens/reconciliation"
 import type { View } from "../tokens/schema"
 import { membersOf } from "../tokens/groups"
@@ -67,14 +67,17 @@ export function useTokenInteraction(control: Control | null, actions: Actions, f
             }),
         )
         const selection = control.register("selection", (ctx, f) => {
-            const { selected, owner, editor } = latest.current.actions
+            const { selected, affected, owner, editor } = latest.current.actions
             ctx.save()
             ctx.globalAlpha = 0.7
             ctx.setLineDash([5 / f.camera.zoom, 4 / f.camera.zoom])
             for (const t of state.destination) drawSelection(ctx, t, f, false)
             ctx.restore()
             const drawn = shown()
-            if (owner)
+            // Com uma ação do menu em foco, o contorno mostra só quem ela muda, no lugar do grupo inteiro.
+            if (affected) {
+                for (const t of drawn) if (affected.includes(t.id)) drawAffected(ctx, t, f)
+            } else if (owner)
                 for (const t of new Set(drawn.filter((t) => selected.some((s) => s.id === t.id)).flatMap((t) => membersOf(drawn, t))))
                     drawGroupMember(ctx, t, f)
             for (const t of drawn)

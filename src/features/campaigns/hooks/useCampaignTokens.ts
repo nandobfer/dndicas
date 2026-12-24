@@ -1,5 +1,6 @@
 import { useCallback, useMemo, useReducer } from "react"
-import { useRoom } from "../table/realtime/session"
+import { isAxiosError } from "axios"
+import { UnconfirmedOperation, useRoom } from "../table/realtime/session"
 import { PendingMoves } from "../table/realtime/pending"
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query"
 import { toast } from "sonner"
@@ -40,6 +41,13 @@ function confirmedBoard(room: TableSession, cmd: { targets: { id: string }[] }, 
         check()
     })
 }
+/** O mapa volta ao quadro oficial e a seleção fica: a mensagem diz o que conferir antes de repetir. */
+function visibilityError(e: unknown) {
+    if (e instanceof UnconfirmedOperation) return "Sem confirmação da mesa. Confira quem está visível antes de tentar de novo."
+    if (isAxiosError(e) && e.response?.status !== 409) return apiErrorMessage(e, "Não foi possível mudar a visibilidade. Tente de novo.")
+    // A sala recusa sem dizer o motivo.
+    return "Nada foi alterado: os tokens ou o grupo podem ter mudado. Confira o estado atual e tente de novo."
+}
 export function useCampaignTokens(
     c: Campaign,
     sceneId: string,
@@ -77,10 +85,12 @@ export function useCampaignTokens(
                 : null,
         [room, refresh],
     )
+    const read = async (signal: AbortSignal) =>
+        unwrapApi((await api.get<ApiResponse<Board>>(url, { signal, headers: draft ? undefined : { "X-Scene": sceneId } })).data)
     const query = useQuery({
         queryKey: key,
         enabled: !room?.ready,
-        queryFn: async ({ signal }) => unwrapApi((await api.get<ApiResponse<Board>>(url, { signal, headers: draft ? undefined : { "X-Scene": sceneId } })).data),
+        queryFn: ({ signal }) => read(signal),
         gcTime: 0,
         refetchInterval: room?.ready ? false : 15000,
         refetchOnReconnect: "always",
@@ -98,7 +108,13 @@ export function useCampaignTokens(
         retry: false,
         mutationFn: async (cmd: Command) => {
             if (room && !draft) {
+                const before = room.client.getQueryData<Board>(room.key)
                 const result = await room.command("tokens", cmd, randomId())
+                if (cmd.action === "visibility") {
+                    // Segura a projeção local até o quadro oficial chegar; só quem muda de estado recebe revisão nova.
+                    const targets = cmd.targets.filter((ref) => before?.items.some((t) => t.id === ref.id && t.hidden !== cmd.hidden))
+                    await confirmedBoard(room, { targets }, result.revision).catch(refresh)
+                }
                 if (!result.synced) toast.warning("Salvo. A sincronização da mesa pode demorar.")
                 return
             }
@@ -116,12 +132,27 @@ export function useCampaignTokens(
             if (result.sceneRevision) saved?.(version, result.sceneRevision)
             if (!result.synced) toast.warning("Salvo. A sincronização da mesa pode demorar.")
         },
-        onError: (e) => {
+        onError: (e, cmd) => {
             if (e instanceof MoveBlocked || isMoveBlockedResponse(e)) return
+            if (cmd.action === "visibility") {
+                toast.error(visibilityError(e))
+                return
+            }
             toast.error(apiErrorMessage(e, "Não foi possível aplicar a alteração. Confira a mesa."))
         },
-        onSettled: async (_, error) => {
+        onSettled: async (_, error, cmd) => {
             if (room?.ready && !draft && !error) return
+            // Com a sala conectada a consulta fica desligada, e invalidar não busca nada: a recusa relê o quadro aqui.
+            // Em "Ver como", ou a caminho dele, o cache é do jogador; na volta a sala manda ao mestre um quadro completo.
+            if (room?.ready && !room.observing && !room.switching && cmd.action === "visibility") {
+                const { presentation } = room,
+                    current = () => room.ready && room.presentation === presentation
+                await read(AbortSignal.timeout(9000)).then(
+                    (fresh) => current() && client.setQueryData<Board>(key, fresh),
+                    // Sem a leitura, o quadro pode ser o mesmo que a sala recusou: só libera depois de uma nova admissão.
+                    () => current() && room.resync(),
+                )
+            }
             if (!draft) await client.invalidateQueries({ queryKey: ["campaigns", user, id, "drawings", "table"] })
             await client.invalidateQueries({ queryKey: key })
             if (draft) await client.invalidateQueries({ queryKey: ["campaigns", user, id, "scenes"] })

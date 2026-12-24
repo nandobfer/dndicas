@@ -68,10 +68,12 @@ export type Board = {
     conflicts: string[]
 }
 const ref = z.strictObject({ id: objectId, revision: z.int().positive() })
+/** Alvos aceitos num só comando. */
+export const TARGET_LIMIT = 100
 const targets = z
     .array(ref)
     .min(1)
-    .max(100)
+    .max(TARGET_LIMIT)
     .refine((a) => new Set(a.map((t) => t.id)).size === a.length)
 export const trajectory = { stamp: z.string().max(50).optional(), path: z.array(point).max(900).optional() }
 export const move = z.strictObject({ action: z.literal("move"), targets, position: point, free: z.boolean(), ...trajectory })
@@ -88,6 +90,19 @@ export type Transform = z.infer<typeof transform>
 const edit = z
     .strictObject({ action: z.literal("edit"), targets, patch: props.extend({ position: point }).partial() })
     .refine((c) => !c.patch.position || c.targets.length === 1)
+/**
+ * `selection` nunca expande grupos. `group` leva só os membros elegíveis em `targets` e, em `group`, o token que abriu
+ * o menu e a composição inteira, com os que ficam de fora: excluir um deles não muda a revisão dos outros.
+ */
+const visibility = z
+    .strictObject({
+        action: z.literal("visibility"),
+        scope: z.enum(["single", "selection", "group"]),
+        hidden: z.boolean(),
+        targets,
+        group: z.strictObject({ from: ref, members: z.array(objectId).min(2).max(TARGET_LIMIT) }).optional(),
+    })
+    .refine((c) => (c.scope !== "single" || c.targets.length === 1) && (c.scope === "group") === !!c.group)
 export const command = z.discriminatedUnion("action", [
     move,
     z.strictObject({ action: z.literal("create"), origin, position: point, free: z.boolean() }),
@@ -98,6 +113,7 @@ export const command = z.discriminatedUnion("action", [
         items: z.array(z.strictObject({ npcId: objectId, name, side: z.number().min(0.1).max(100), hidden: z.boolean() })).min(1).max(100),
     }),
     edit,
+    visibility,
     z.strictObject({ action: z.literal("replaceImage"), target: ref, assetId: objectId, framing: framing.optional() }),
     z.strictObject({ action: z.literal("frame"), target: ref, framing }),
     z.strictObject({ action: z.enum(["delete", "duplicate", "discard", "group", "ungroup"]), targets }),

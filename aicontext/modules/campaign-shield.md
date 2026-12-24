@@ -22,6 +22,7 @@ fatos e abre cenas, combate e imagens. Nada dela chega aos jogadores.
 
 - **Encerrar** abre as fontes da revisão: resumo nas palavras do mestre, fatos do Escudo (entram todos, menos os desmarcados), anotações e
   notas do diário (só as escolhidas, uma a uma) e se a sessão planejada terminou. Nada é obrigatório, e dá para completar depois.
+- **Quanto tempo passou na história?** alimenta o [calendário](campaign-arcs.md) (DND-141). Fica fora das fontes da análise e não a desatualiza.
 - **Registrar sessão** (Diário › Sessões) cria a partida já encerrada, para a sessão jogada sem Escudo ou sem gravação: `origin: "manual"` e
   `sessionId: null` quando não estava no plano. Quem lê `sessionId` precisa tratar o nulo.
 - `closing` tem revisão própria. Mudar o que a análise lê marca a análise como desatualizada; mudar só a sessão do plano ou se

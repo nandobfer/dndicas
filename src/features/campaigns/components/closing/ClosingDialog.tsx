@@ -104,30 +104,35 @@ export function ClosingDialog({ campaignId, playId, newTab, ending = false, onCl
     )
 }
 
-const inputOf = ({ summary, notes, without, shared, finished }: ClosingDto["closing"]): ClosingInput => ({ summary, notes, without, shared, finished })
+const inputOf = ({ summary, notes, without, shared, finished }: ClosingDto["closing"], elapsed: number | null): ClosingInput => ({ summary, notes, without, shared, finished, elapsed })
+const baseOf = ({ closing, elapsed, elapsedVersion }: ClosingDto) => ({ ...closing, elapsed, elapsedVersion })
 const NO_PLAN = "none"
 
 const same = (a: ClosingInput, b: ClosingInput) => JSON.stringify(a) === JSON.stringify(b)
 
 function ClosingForm({ campaignId, dto, newTab, ending, onGuard, onClose }: { campaignId: string; dto: ClosingDto; newTab?: boolean; ending: boolean; /** O que a janela precisa saber antes de fechar. */ onGuard: (guard: { dirty: boolean; busy: boolean }) => void; onClose: () => void }) {
     const actions = useClosingActions(campaignId)
-    const [base, setBase] = useState(dto.closing)
-    const [value, setValue] = useState(() => inputOf(dto.closing))
+    const [base, setBase] = useState(() => baseOf(dto))
+    const [value, setValue] = useState(() => inputOf(dto.closing, dto.elapsed))
     const [saved, setSaved] = useState(false)
     const { id } = dto.play
     const busy = actions.isPending
-    const dirty = !saved && !same(value, inputOf(base))
+    const dirty = !saved && !same(value, inputOf(base, base.elapsed))
     useEffect(() => onGuard({ dirty, busy }), [onGuard, dirty, busy])
     const live = dto.recordings.some((recording) => !recording.endedAt)
     const disabled = busy || !dto.canEdit
     // Outra janela salvou antes: o texto daqui continua, e o mestre decide qual vale. Se for igual, não há o que decidir.
-    const synced = same(value, inputOf(dto.closing))
-    const behind = !saved && !busy && !synced && dto.closing.revision !== base.revision
+    const synced = same(value, inputOf(dto.closing, dto.elapsed))
+    // Um tempo que o mestre não tocou aqui segue o que o calendário disser, e não há o que decidir.
+    const timed = value.elapsed !== base.elapsed
+    const behind = !saved && !busy && !synced && (dto.closing.revision !== base.revision || (timed && dto.elapsedVersion !== base.elapsedVersion))
 
     const submit = () => {
         const onSuccess = () => setSaved(true)
-        if (ending && dto.play.status === "open") actions.mutate({ type: "end", id, input: value }, { onSuccess })
-        else actions.mutate({ type: "save", id, input: value, revision: synced ? dto.closing.revision : base.revision }, { onSuccess })
+        // O tempo também se corrige em Arcos e tempo: só vai quando mudou aqui.
+        const input: ClosingInput = timed ? { ...value, elapsedVersion: base.elapsedVersion } : { ...value, elapsed: undefined }
+        if (ending && dto.play.status === "open") actions.mutate({ type: "end", id, input }, { onSuccess })
+        else actions.mutate({ type: "save", id, input, revision: synced ? dto.closing.revision : base.revision }, { onSuccess })
     }
     if (saved) return <ReviewStep campaignId={campaignId} dto={dto} newTab={newTab} onClose={onClose} />
     return (
@@ -137,17 +142,24 @@ function ClosingForm({ campaignId, dto, newTab, ending, onGuard, onClose }: { ca
             <ClosingSources dto={dto} value={value} disabled={disabled} onChange={setValue} />
             {behind ? (
                 <FormError>
-                    <p>As fontes mudaram em outra janela. O que você escreveu continua aqui.</p>
+                    <p>As fontes ou o tempo da história mudaram em outra janela. O que você escreveu continua aqui.</p>
                     <div className="flex flex-wrap gap-2">
-                        <Button size="sm" variant="outline" onClick={() => setBase(dto.closing)}>
+                        <Button
+                            size="sm"
+                            variant="outline"
+                            onClick={() => {
+                                setBase(baseOf(dto))
+                                if (!timed) setValue({ ...value, elapsed: dto.elapsed })
+                            }}
+                        >
                             Manter o meu
                         </Button>
                         <Button
                             size="sm"
                             variant="ghost"
                             onClick={() => {
-                                setBase(dto.closing)
-                                setValue(inputOf(dto.closing))
+                                setBase(baseOf(dto))
+                                setValue(inputOf(dto.closing, dto.elapsed))
                             }}
                         >
                             Usar o da outra janela

@@ -11,6 +11,7 @@ const TRUTH = `Quanto vale cada bloco:
 - <rascunho_do_mestre> são anotações dele sobre o agora, ainda não publicadas: leve em conta, mas não trate como acontecido.
 - <do_mestre> é o que o mestre escreveu ou travou neste capítulo: mantenha e construa em volta.
 - <historia>, <capitulos_anteriores> e <capitulos_seguintes> são planos, que os jogadores ainda podem mudar.
+- <arcos_e_tempo> traz a data da história e o que NPCs, facções e tramas pretendem longe do grupo. É intenção secreta do mestre, não fato: use para dar pressa e coerência, sem afirmar que já aconteceu, sem mover relógios e sem entregar aos jogadores.
 Trabalhe só no capítulo pedido. Não escreva nada para os outros capítulos.`
 const TABLE = "Os jogadores decidem: descreva o que está acontecendo, quem quer o quê e o que muda, nunca o que os personagens deles farão, sentirão ou dirão. Não escreva cenas, falas prontas nem estatísticas de jogo."
 const intro = (own: string, freedom: StructureFreedom) => join(base(own, freedom), TRUTH, TABLE)
@@ -24,6 +25,7 @@ export const chapterBlocks = (context: ChapterContext) =>
         fenced("rascunho_do_mestre", context.draft),
         fenced("do_mestre", context.master),
         fenced("historia", context.story),
+        fenced("arcos_e_tempo", context.arcs ?? ""),
         fenced("capitulos_anteriores", context.before),
         fenced("capitulos_seguintes", context.after),
         fenced("grupo", context.party),

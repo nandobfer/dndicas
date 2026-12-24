@@ -1,7 +1,7 @@
 "use client"
 
 import { useState } from "react"
-import { Plus, Trash2 } from "lucide-react"
+import { ArrowUpRight, Plus, Trash2 } from "lucide-react"
 import { Button } from "@/components/ui/opex/button"
 import { ConfirmDialog } from "@/components/ui/opex/confirm-dialog"
 import { Input } from "@/components/ui/opex/input"
@@ -72,7 +72,7 @@ export function ArcsDialog({ onClose }: { onClose: () => void }) {
 }
 
 function ArcRow({ arc, count, onRemove }: { arc: PlanArc; count: number; onRemove: () => void }) {
-    const { run } = useTimelineActions()
+    const { run, openArc } = useTimelineActions()
     const [title, setTitle] = useState(arc.title)
     const save = () => {
         const name = title.trim()
@@ -95,6 +95,11 @@ function ArcRow({ arc, count, onRemove }: { arc: PlanArc; count: number; onRemov
             <span className="shrink-0 text-xs tabular-nums text-white/50">
                 {count} {count === 1 ? "item" : "itens"}
             </span>
+            {openArc && (
+                <Button type="button" size="icon" variant="ghost" aria-label={`Abrir o arco ${arc.title}`} onClick={() => openArc(arc.id)}>
+                    <ArrowUpRight aria-hidden />
+                </Button>
+            )}
             <Button type="button" size="icon" variant="ghost" aria-label={`Excluir o arco ${arc.title}`} onClick={onRemove}>
                 <Trash2 aria-hidden />
             </Button>

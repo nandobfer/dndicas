@@ -3,7 +3,7 @@ import { useState, type ReactNode } from "react"
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query"
 import { fireEvent, render, screen } from "@testing-library/react"
 import { expect, it, vi } from "vitest"
-import { CombatProvider } from "@/features/campaigns/components/combat/CombatProvider"
+import { CombatProvider, useCombatMenu } from "@/features/campaigns/components/combat/CombatProvider"
 import { DiceContext, type TableDice } from "@/features/campaigns/hooks/useCampaignDice"
 import { useCampaignCombat } from "@/features/campaigns/hooks/useCampaignCombat"
 import type { Snapshot } from "@/features/campaigns/combat/schema"
@@ -56,6 +56,39 @@ function startBatch() {
         },
     }
 }
+
+it.each([
+    { role: "owner", edit: true, initiative: undefined, items: ["Ajustar PV", "Condições e concentração", "Adicionar ao combate"] },
+    { role: "owner", edit: true, initiative: 12, items: ["Ajustar PV", "Condições e concentração", "Remover do combate"] },
+    { role: "player", edit: true, initiative: 12, items: ["Ajustar PV", "Condições e concentração"] },
+    { role: "player", edit: false, initiative: 12, items: undefined },
+])("no menu do token deixa a ficha no primeiro nível e o resto em Combate ($role, edita: $edit, iniciativa: $initiative)", ({ role, edit, initiative, items }) => {
+    const actor = { id: "g", key: "g", name: "Goblin", kind: "npc", revision: 1, initiative, active: false, public: true, edit, conditions: [], focus: false, tokens: ["t"] }
+    const snapshot = { encounter: "e", status: "preparing", round: 0, revision: 1, sequence: 1, actors: [actor] } as unknown as Snapshot
+    const send = vi.fn()
+    vi.mocked(useCampaignCombat).mockReturnValue({ snapshot, suspended: false, busy: false, send })
+    let menu: ReturnType<typeof useCombatMenu> = () => []
+    function Probe() {
+        menu = useCombatMenu()
+        return null
+    }
+    render(
+        <QueryClientProvider client={new QueryClient()}>
+            <CombatProvider campaign={{ me: { role }, members: [] } as unknown as Campaign}>
+                <Probe />
+            </CombatProvider>
+        </QueryClientProvider>,
+    )
+    const [sheet, combat, ...rest] = menu("t")
+    expect(sheet.label).toBe("Abrir NPC")
+    expect(combat?.label).toBe(items && "Combate")
+    expect(combat?.children?.map((a) => a.label)).toEqual(items)
+    expect(rest).toEqual([])
+    expect(menu("outro")).toEqual([])
+    if (role !== "owner") return
+    combat.children!.at(-1)!.run!()
+    expect(send).toHaveBeenCalledExactlyOnceWith({ action: initiative === undefined ? "add" : "remove", key: "g" })
+})
 
 it("atualiza a rodada junto ao ícone do combate", () => {
     const { view, update } = startBatch()

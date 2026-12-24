@@ -10,7 +10,7 @@ DND-110: na sala publicada, `useToolRealtime` usa mensagens dirigidas e `useCamp
 
 O controlador envia a geometria final validada antes da fila de gravações. A confirmação Yjs e a revisão exibida (inclusive por HTTP) acionam a conciliação em `TableSession` em qualquer ordem. A seleção usa `hitMeasurement` com a mesma grade, pontos transformados e `evaluateMeasurement` do Canvas. Nas medidas fixadas, `stroke` está em unidades do mundo e `opacity` modula o traço, os rótulos e o preenchimento.
 
-`TokenWorkspace` conserva a câmera e reinicia a sessão por versão da publicação. A preparação privada usa apenas a barra de tokens. `useTableToolCanvas` registra a interação depois dos tokens com `addTool`; `toolScope` encaminha movimento, fim e cancelamento ao responsável pela captura. A camada `tools` desenha vetores antes dos gestos e `selection` destaca a seleção. Preserve a sobreposição `dice` livre de eventos.
+`TokenWorkspace` conserva a câmera e reinicia a sessão por versão da publicação. A preparação privada usa a barra de tokens e, em telas de toque, a faixa com **Múltipla** e **Ações**. `useTableToolCanvas` registra a interação depois dos tokens com `addTool`; `toolScope` encaminha movimento, fim e cancelamento ao responsável pela captura. A camada `tools` desenha vetores antes dos gestos e `selection` destaca a seleção. Preserve a sobreposição `dice` livre de eventos.
 
 Com o mapa em foco: V seleciona tokens e desenhos, H move a câmera, P aponta (clique breve para ping), R mede, D desenha, T insere texto, N cria anotação, E inspeciona desenhos. C é exclusivo do mestre. Espaço ou botão central movem o mapa. Shift suspende o encaixe. Esc interrompe o gesto e depois volta à seleção. Delete exclui tokens na hora e pede confirmação quando há desenho na seleção. Para trajetória e polígono, F fixa o ponto atual e Backspace remove o último vértice durante o arraste. Veja o [editor da mesa](campaign-table-editor.md).
 
@@ -30,7 +30,7 @@ Mouse e caneta seguem o caminho direto. As regras abaixo valem só para `pointer
 | Arrastar item já selecionado | Move |
 | Arrastar o vazio ou item não selecionado | Move a câmera |
 | Dois dedos | Move e amplia o mapa em qualquer ferramenta, sem acioná-la |
-| Segurar 500 ms em Selecionar ou Mover câmera | Menu de contexto; **Ações** na faixa de modo abre o mesmo menu |
+| Segurar 500 ms em Selecionar ou Mover câmera | [Menu de contexto](campaign-tokens.md#menu-de-contexto-e-visibilidade-dnd-160); **Ações** na faixa de modo abre o mesmo menu. Vale também na preparação (DND-160) |
 | Apontar | Tocar dá ping; segurar e arrastar aponta ao vivo |
 | Medir e desenhar | Arrastar. Trajetória, polígono e parede vão ponto a ponto até **Concluir** |
 

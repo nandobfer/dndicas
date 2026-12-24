@@ -17,7 +17,7 @@ import type { JournalEntryInput } from "../../journal/schema"
 import type { JournalEntryDraftDto, JournalEntryPage, JournalVersionDto } from "../../journal/types"
 import { missing, requireActiveCampaign } from "../access"
 import { cleanup } from "../covers"
-import { entryFactChanged } from "../divergence/queue"
+import { entryFactChanged } from "../facts-changed"
 import { catalogNames } from "./catalog"
 import { bodyIndex, entryDraftDto, entryDtos } from "./dto"
 import { normalizeBody } from "./mentions"
@@ -199,7 +199,10 @@ export async function entryCreated(viewer: JournalViewer, entryId: string) {
 
 export async function createEntry(campaignId: string, userId: string, operation: string, input: JournalEntryInput) {
     const result = await ownerTransaction(campaignId, userId, async (viewer, session) => ({ viewer, ...(await createEntryIn(viewer, session, operation, input)) }))
-    if (result.created) await entryCreated(result.viewer, result.id)
+    if (result.created) {
+        await entryCreated(result.viewer, result.id)
+        if (input.happened) await entryFactChanged(campaignId, result.viewer.ownerId, result.id)
+    }
     return withRemoved(await entryResult(campaignId, userId, result.id), result.removed)
 }
 

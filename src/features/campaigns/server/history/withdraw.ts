@@ -17,7 +17,7 @@ import { deleteEntryIn, entryDeleted, ownerTransaction } from "../journal/entrie
 import { setStateDraft, stateDrafted } from "../journal/state"
 import type { JournalViewer } from "../journal/visibility"
 import type { Master } from "../materials/access"
-import { factsChanged } from "../divergence/queue"
+import { factsChanged } from "../facts-changed"
 import { livedEntries } from "../plan/facts"
 import { contentOf } from "../plan/plan"
 import { notifyPlay } from "../plays/realtime"
