@@ -9,7 +9,7 @@ import type { Entry } from "./types"
  * precisa dizer que é por ele que a informação chega. Na dúvida a resposta é não: a IA pode ler o trecho, e o mestre, ignorar. Módulo puro.
  */
 
-/** Nos padrões, `@` é a pessoa. O texto chega sem acentos, em minúsculas e sem aspas. */
+/** Nos padrões, `@` é a pessoa. O texto chega sem acentos, em minúsculas e sem aspas, com "é" escrito `eh` para não virar o "e" que liga frases. */
 const STOP = "(?!(?:que|quem|onde|d[aeo]s?|e|com|contra|por|entre|para|sem|sobre)\\b)"
 const ONE = `(?:${STOP}[a-z]+\\s+)?`
 const GHOST = "fantasmas?|espectros?|espiritos?|aparicao|aparicoes|almas?"
@@ -27,32 +27,55 @@ const SPEAKER = new RegExp(`\\b(?:${GHOST})(?:${OF}|\\s+@)`, "g")
 const KEEPER = new RegExp(`\\b(?:${BODY}|${VISION})${OF}`, "g")
 const signed = (row: string) => row.replace(SPEAKER, "#").replace(KEEPER, "%")
 
-const INFO = "pistas?|segredos?|verdade|respostas?|informac(?:ao|oes)|nomes?|lugar|local|caminho|paradeiro|historia|tudo"
+const INFO = "pistas?|segredos?|verdade|respostas?|informac(?:ao|oes)|nomes?|lugar|local|localizacao|caminho|paradeiro|esconderijo|passagem|entrada|senha|codigo|planos?|identidade|historias?|tudo"
 const THING = `${INFO}|cartas?|diarios?|bilhetes?|anotac(?:ao|oes)|mapas?|papel|papeis|documentos?|marcas?|simbolos?|selos?|inscric(?:ao|oes)|gravuras?|gravac(?:ao|oes)|epitafio|tatuage(?:m|ns)|chaves?|ane(?:l|is)|livros?|pergaminhos?|mensage(?:m|ns)|provas?|listas?|frases?|feridas?|ferimentos?|amuletos?|medalh(?:ao|oes)|colar|joias?|cadernos?`
 const TOLD = "cont|revel|fal|explic|mostr|sussurr|murmur|entreg|indic|apont|confess|narr|relat|inform|ensin|confirm|avis|denunci|compartilh|delat|convers|gui"
 /** O que o meio faz para a informação chegar, no singular: "contam os aldeões" não é ele. */
-const TELL = `(?:(?:${TOLD})(?:a|ara|ou)|diz|dira|disse|responde(?:ra|u)?|descreve(?:ra|u)?|transmit(?:e|ira|iu)|conduz(?:ira|iu)?|leva(?:ra)? (?:o grupo|os personagens|os aventureiros)|da(?:ra)? (?:[ao]s? |uma? )?(?:${INFO}))\\b`
+const TELL = `(?:(?:${TOLD})(?:a|ara|ou)|diz|dira|disse|responde(?:ra|u)?|descreve(?:ra|u)?|transmit(?:e|ira|iu)|conduz(?:ira|iu)?|leva(?:ra)? (?:o grupo|os personagens|os aventureiros)|da(?:ra)? (?:[ao]s? |uma? )?(?:${INFO}))\\b(?!\\s+(?:(?:uma?|[ao]s?)\\s+)?(?:piada|anedota|mentira|bobage)[a-z]*)`
 const TELLING = `(?:(?:${TOLD})ar|dizer|responder|descrever|transmitir|conduzir|dar (?:[ao]s? |uma? )?(?:${INFO}))\\b`
 const MANNER = "(?:(?:so|apenas|ainda|entao|tambem|sempre|finalmente|enfim|logo|depois|lhes?|nos|se|[a-z]+mente)\\s+)*"
 const ASKED = "(?:consultad|interrogad|questionad|ouvid|invocad|convencid)[oa]\\b"
 const TELLS = `${MANNER}(?:${TELL}|(?:pode|podera|vai|deve|consegue|aceita|concorda em|tenta|quer|volta a|passa a|comeca a)\\s+(?:lhes? |nos )?${TELLING}|(?:pode|podera|precisa) ser ${ASKED})`
-/** Uma vírgula também pode trazer quem disse a frase: ", diz o guarda". */
-const QUOTED = `(?!${MANNER}[a-z]+ [ao] (?!(?:${INFO})\\b)[a-z]+\\s*[.!?…]*$)`
-/** O sujeito segue o mesmo até o verbo: "aparece na torre e conta", mas não "assombra a torre e o guarda conta". */
-const SAME = "(?:(?!\\benquanto\\b|\\be\\s+(?:[ao]s?|uma?)\\s)[^.;@#%])*?"
-const THEN = `${SAME}(?:\\b(?:e|ou|mas)\\s+${TELLS}|,\\s*(?:e |mas )?${QUOTED}${TELLS}|\\b(?:para|a|ate)\\s+(?:lhes? |nos )?${TELLING})`
-/** Colado a quem fala: "@ conta", "@ na torre conta", "@ que assombra a torre conta". */
-const NEXT = `(?:\\s+(?:n[ao]s?|em)\\s+(?:[a-z]+\\s+){1,2}?|\\s+que\\s[^,.;@#%]*?\\b|,?\\s+que\\s+|\\s+)${TELLS}`
+/** Uma vírgula também pode trazer quem disse a frase: ", diz o guarda", ", conta Tobias". */
+const QUOTED = `(?!${MANNER}[a-z]+ (?:[ao]s? )?(?!(?:${INFO}|onde|quem|que|como|isso|mais)\\b)[a-z]+(?:\\s+(?:n[ao]s?|em|d[aeo]s?)\\s[^,.;]*)?\\s*(?:[,.!?…]|$))`
+const PARTY = "(?:o grupo|os personagens|os aventureiros|os jogadores|alguem)"
+/** O que o mesmo sujeito ainda faz depois de um "e" ou de uma vírgula. "Surge Tobias" muda de sujeito; "surge na torre", não. */
+const ALSO = `${MANNER}(?:(?:assombra|ronda|atravessa|habita|chama|pede|implora|exige|oferece|abre|segue|persegue|protege|vigia|observa|olha|procura|reconhece|toca|acena|chora|lamenta|geme|grita|sorri|canta)\\b|(?:aparece|surge|volta|retorna|fica|esta|vaga|vagueia|flutua|paira|espera|aguarda|chega|vem|vive|some|desaparece|desperta|acorda|aproxima|manifesta|materializa)(?:-se)?(?=\\s*,|\\s+(?:n[ao]s?|em|a|ao|aos|de|d[ao]|com|para|por|pel[ao]|entre|sobre|sob|diante|perto|junto|e|quando)\\b))`
+/** "para Ana e Tobias e conta": uma palavra só, sem verbo próprio. */
+const ITEM = "(?:[ao]s?\\s+|uma?\\s+)?[a-z]+(?=\\s+(?:e|ou|mas)\\s)"
+/** Um comentário entre vírgulas: ", preso na torre,". */
+const ASIDE = "(?:[a-z]+[ai]d[oa]|pres[oa]|palid[oa]|n[ao]s?|em|ao|a noite|de|com|entre|sob|sobre|diante|perto|junto)\\b(?:\\s+[a-z]+){0,3}\\s*,"
+/**
+ * O sujeito segue o mesmo até o verbo. Depois de um "e", de uma vírgula ou de "onde", outro pode entrar em cena ("e Tobias recebe o grupo e conta"):
+ * só passa o que se reconhece como continuação.
+ */
+const TURN = `,(?!\\s*(?:(?:e|ou|mas)\\s|${ALSO}|${ITEM}|${ASIDE}))|\\b(?:e|ou|mas)\\s+(?!${ALSO}|${ITEM})|\\b(?:quando|se|sempre que|assim que|ate que)\\s+(?!${PARTY})|(?<!\\b(?:sempre|assim|ate)\\s)\\bque\\b|\\b(?:quem|onde|enquanto|porque|pois|como(?!\\s+(?:sempre|(?:uma? )?(?:${GHOST}|${VISION}|${UNDEAD}))\\b)|segundo|conforme|cuj[oa]s?)\\b|\\s-\\s`
+const SAME = `(?:(?!${TURN})[^.;:()–—@#%])*?`
+const THEN = `${SAME}(?:\\b(?:e|ou|mas)\\s*(?:,\\s*(?:quando|se|assim que)\\s+${PARTY}\\s[^,.;]*,)?\\s*${TELLS}|,\\s*(?:e |mas )?${QUOTED}${TELLS}|\\b(?:para|ate)\\s+(?:lhes? |nos )?${TELLING})`
+/** Colado a quem fala: "@ conta", "@ na torre conta", "@ que assombra a torre conta", "@ é quem conta". */
+const NEXT = `(?:\\s+(?:n[ao]s?|em)\\s+(?:[a-z]+\\s+){1,2}?|\\s+que\\s+(?:${ALSO}|${PARTY}\\s+[a-z]+)${SAME}\\s|,?\\s+que\\s+|(?:\\s+n[ao]s?\\s+[a-z]+)?\\s+(?:eh|foi|sera)\\s+(?:mesmo\\s+)?quem\\s+|\\s+)${TELLS}`
+/** Quem fala não é ele em "o guarda que viu o fantasma de @ conta" nem em "o filho do fantasma de @ conta". */
+const OWN = "(?<!\\bquem?\\s+(?!n[ao]s?\\s|em\\s)(?:[a-z]+\\s+)+(?:[ao]s?|uma?)\\s+)(?<!(?<!\\bvoz\\s)\\b(?:d[aeo]s?|pel[ao]s?|(?:com|sobre|contra)(?:\\s+[ao]s?)?)\\s+)"
 /** Abre a frase, ou a parte dela depois da vírgula: em "Tobias viu o fantasma de @ e conta", quem conta é Tobias. */
 const START = "(?:^|,\\s*)(?:(?:mas|quando|se|a noite|de noite|[a-z]+ noite|n[ao] [a-z]+)\\s+)?(?:(?:aparece|surge)\\s+)?(?:[ao]s? |uma? )?"
-const says = (who: string) => `${who}${NEXT}|${START}${who}${THEN}`
+/** "É o fantasma de @ quem revela" e "quem revela é o fantasma de @". */
+const IS = "\\b(?:eh|sao|foi|foram|sera|serao)\\s+(?:(?:so|apenas|mesmo|justamente)\\s+)?(?:[ao]s? |uma? )?(?:propri[oa]s? )?"
+/** Entre "quem" e o verbo cabe um comentário: "quem, à noite, revela". */
+const WHO = `quem?\\s*(?:,\\s*${ASIDE})?\\s*(?:${TELLS}|(?:${TOLD})am\\b)`
+const cleft = (who: string) => `${IS}${who}(?:,[^,.;@#%]*,|\\s+n[ao]s?\\s+[a-z]+)?\\s*${WHO}|\\bquem\\s+${TELLS}${SAME}\\s*${IS}${who}`
+const says = (who: string) => `${OWN}${who}${NEXT}|${START}${who}${THEN}|${cleft(who)}`
 
 const ASK = "\\b(?:consult|pergunt|interrog|question|convers|fal|convenc|invoc|conjur|indag)[a-z]*\\s+(?:com\\s+|a\\s+)?(?:(?:[ao]s?|ao|uma?)\\s+)?#"
 const HEAR = "\\b(?:ouv|escut)[a-z]*\\s+(?:(?:[ao]s?|uma?)\\s+)?#(?!\\s+(?:a )?(?:gem|grit|chor|lament|assombr|uiv))"
-const BY = `\\b(?:(?:revelad|contad|mostrad|entregue|dit|narrad|descrit|indicad)[oa]?s?\\s+pel[ao]s?|(?:descobr|aprend|consegu|obt)[^.;@#%]*?\\bcom\\s+(?:[ao]s?|uma?))\\s+#`
+const LEARN = "(?:descobr|aprend|consegu|obt|sab|soub)[a-z]*"
+const BY = `\\b(?:(?:revelad|contad|mostrad|entregue|dit|narrad|descrit|indicad)[oa]?s?\\s+pel[ao]s?|${LEARN}${SAME}\\s(?:com\\s+(?:[ao]s?|uma?)|(?<!(?:[ai]d|mort|pres)[oa]s?\\s)pel[ao]s?|por meio d[ao]|atraves d[ao]))\\s+#|\\b(?:eh|foi|sera)\\s+(?:com [ao]|pel[ao]|por meio d[ao]|atraves d[ao])\\s+#\\s+que\\s+${PARTY}\\s+${LEARN}`
 const AT = "\\b(?:n[ao]s?|em|junto [ao]o?|junto d[ao]|sobre [ao]|sob [ao]|com [ao]|dentro d[ao]|ao lado d[ao]|perto d[ao])\\s+%"
 const SEARCH = "\\b(?:examin|revist|investig|vasculh|autops|analis|exum|inspecion)[a-z]*\\s+(?:d?[ao]s?\\s+)?%"
-const HOLDS = "(?:guarda|esconde|contem|carrega|segura|tem|traz|leva|exibe)"
+const HOLDS = "(?<!\\b(?:[ao]s?|uma?)\\s)(?:guarda|esconde|contem|carrega|segura|tem|traz|leva|exibe)"
+/** Outra pessoa conta ali: "o guarda conta o segredo no túmulo de @". */
+const SPEECH = "\\b(?:(?:cont|revel|fal|explic|sussurr|murmur|entreg|confess|narr|relat|inform|confirm)(?:a|ara|am|ou)|diz|disse|dira)\\b"
+/** Entre a carta e o corpo, sem ninguém contar nem outra oração começar. */
+const NEAR = `(?:(?!${SPEECH}|\\b(?:e|ou|mas)\\s+(?!(?:[ao]s? |uma? )?(?:${THING})\\b)|\\b(?:enquanto|onde|quando|porque|pois)\\b)[^.;:@#%])*?`
 const DEAD = [
     says("#"),
     ASK,
@@ -61,9 +84,9 @@ const DEAD = [
     says("%"),
     // Memórias e restos mortais: só no plural e colado, para não confundir com "contam os aldeões".
     `%\\s+${MANNER}(?:${TOLD})am\\b`,
-    `\\b(?:${THING})\\b[^.;@#%]*?${AT}`,
-    `${AT}[^.;@#%]*?\\b(?:${THING})\\b`,
-    `%[^.;,@#%]*?\\b${HOLDS}\\b[^.;@#%]*?\\b(?:${THING})\\b`,
+    `(?<!${SPEECH}[^.;,@#%]*)\\b(?:${THING})\\b(?:\\s+${TELL})?${NEAR}${AT}`,
+    `${AT}${NEAR}\\b(?:${THING})\\b`,
+    `%${SAME}(?:,\\s*)?\\b${HOLDS}\\b${NEAR}\\b(?:${THING})\\b`,
     SEARCH,
     // Ela mesma pode voltar a falar.
     `\\b(?:ressuscit|reviv|invoc|conjur)[a-z]*\\s+(?:[ao] )?@`,
@@ -84,7 +107,7 @@ const MISSING = [
     `\\b(?:resgat|libert|salv)[a-z]*\\s+(?:[ao] )?${ONE}@`,
     `\\b(?:depois de|apos|ao|se o grupo|quando o grupo)\\s+(?:encontr|ach|localiz)[a-z]*\\s+(?:[ao] )?${ONE}@`,
     `\\b(?:paradeiro|cativeiro|cela|esconderijo|resgate)${OF}`,
-    `@${gap("com", "sobre", "onde", "d[aeo]s?")}(?:,\\s*|\\b(?:e|esta|como|ser|for|foi|sendo|mantid[oa]|continua|segue|depois de|apos|quando|uma vez)\\s+)(?:uma? )?(?:prisioneir[oa]|refem|cativ[oa]|${FOUND})\\b`,
+    `@${gap("com", "sobre", "onde", "d[aeo]s?")}(?:,\\s*|\\b(?:e|eh|esta|como|ser|for|foi|sendo|mantid[oa]|continua|segue|depois de|apos|quando|uma vez)\\s+)(?:uma? )?(?:prisioneir[oa]|refem|cativ[oa]|${FOUND})\\b`,
     `@${gap("com", "sobre", "onde", "d[aeo]s?")}\\b(?:no|em) (?:seu )?(?:cativeiro|esconderijo)\\b`,
     `\\b(?:depois de|apos|quando|uma vez|se)\\s+(?:ser |for )?${FOUND},?\\s+(?:[ao] )?${ONE}@`,
 ]
@@ -93,9 +116,9 @@ const REACH = { dead: any(DEAD), missing: any(MISSING) }
 const AGAIN = any(RETURNED)
 const SPEAKS = any([says("@")])
 /** "Ele conta…", na frase seguinte. */
-const GOES_ON = new RegExp(`^(?:mas |porem )?(?:el[ea]|[ao] (?:${GHOST}|${BODY}|${VISION}))(?:${NEXT}|${THEN})`)
+const GOES_ON = new RegExp(`^(?:mas |porem )?(?:el[ea]|[ao] (?:${GHOST}|${BODY}|${VISION}))(?:${NEXT}|${THEN})|^(?:mas |porem )?(?:eh|foi|sera) el[ea] ${WHO}`)
 /** "O fantasma de @… Ela conta": quem conta é a pessoa, e não o fantasma. */
-const SHE = /^(?:mas |porem )?ela\b/
+const SHE = /^(?:mas |porem )?(?:(?:eh|foi|sera) )?ela\b/
 const FEMININE = /\b(?:aparic|almas?\b|tumba|sepultura|lembranc|memoria|visao|visoes)/
 /** Depois de chamar o fantasma, é ele quem fala, mesmo que o texto diga só o nome. */
 const ASKING = any([ASK, HEAR])
@@ -104,7 +127,9 @@ const SHOWN = /[#%]/
 
 /** "se o grupo não a atacar" é uma condição, e não uma negativa. */
 const CONDITION = /(?<![-\w])(?:se|caso|enquanto)\s+(?:(?:os?|as?|alguem|el[ea]s?|voces?)\s[^,.;]*?\b)?nao\b[^,.;]*/g
-const DENIED = new RegExp(`\\b(?:nao|nunca|jamais|ninguem|nada|nem|nenhum[a-z]*|impossivel|impede[a-z]*|recusa[a-z]*|calad[oa]|silencio|(?:fica|e|esta) mud[oa]|sem (?:[ao] )?(?:${GHOST}|${VISION}|${BODY}))\\b`)
+/** "É o fantasma, e não o guarda, quem conta": a negativa é sobre o outro. */
+const CONTRAST = /,\s*(?:e\s+)?nao\b[^,.;]*,(?=\s*quem?\b)/g
+const DENIED = new RegExp(`\\b(?:nao|nunca|jamais|ninguem|nada|nem|nenhum[a-z]*|impossivel|impede[a-z]*|recusa[a-z]*|calad[oa]|silencio|(?:fica|eh|esta) mud[oa]|sem (?:[ao] )?(?:${GHOST}|${VISION}|${BODY}))\\b`)
 /** A frase seguinte ainda fala do mesmo meio. */
 const STILL = new RegExp(`^(?:mas |porem |so que )?(?:el[ea]|[ao] (?:${GHOST}|${VISION}|${BODY}))\\b`)
 /** Quem precisa estar lá em pessoa não conta por outro meio. */
@@ -127,21 +152,25 @@ function marked(sentence: string, entry: Pick<Entry, "id" | "title" | "aliases">
             }
             return out + text.slice(from)
         }, own)
-    return foldAccents(named.normalize("NFC")).replace(/["“”'*_]/g, "").replace(/\s+/g, " ").replace(CONDITION, "").replace(/,\s*que\b[^,.;]*,/g, "").trim()
+    return foldAccents(named.normalize("NFC").replace(/(?<!\p{L})é(?!\p{L})/giu, "eh")).replace(/["“”'*_]/g, "").replace(/\s+/g, " ").replace(CONDITION, "").replace(/,\s*que\b[^,.;]*,/g, "").replace(CONTRAST, "").trim()
 }
+
+/** Acima disto, procurar na frase ficaria lento: se cita a pessoa, fica na dúvida; se não, é ignorada. */
+const LONGEST = 600
 
 /** A frase que diz como chegar a quem morreu ou sumiu. Nulo: a forma ainda depende de ele estar lá. */
 export function reachIn(text: string, entry: Pick<Entry, "id" | "title" | "aliases" | "status">): string | null {
     const dead = entry.status === "dead"
     const sentences = text.split(/(?<=[.!?…])\s+|\n+/).filter(Boolean)
     const read = sentences.map((sentence) => marked(sentence, entry))
-    if (read.some((row) => ALIVE.test(row))) return null
+    const long = (row: string) => row.length > LONGEST
+    if (read.some((row) => (long(row) && row.includes("@")) || ALIVE.test(row))) return null
     const denied = (i: number) => DENIED.test(read[i]!) || (STILL.test(read[i + 1] ?? "") && DENIED.test(read[i + 1]!))
     if (!dead) {
-        const at = read.findIndex((row, i) => REACH.missing.test(row) && !denied(i))
+        const at = read.findIndex((row, i) => !long(row) && REACH.missing.test(row) && !denied(i))
         return at < 0 ? null : plainText(sentences[at]!)
     }
-    const signs = read.map(signed)
+    const signs = read.map((row) => (long(row) ? "" : signed(row)))
     const back = signs.map((row) => AGAIN.test(row))
     const goes = (i: number) => GOES_ON.test(signs[i + 1] ?? "") && (back[i] || !SHE.test(signs[i + 1]!) || FEMININE.test(read[i]!))
     const at = signs.findIndex((row, i) => !denied(i) && (REACH.dead.test(row) || (back[i] && SPEAKS.test(row)) || ((back[i] || SHOWN.test(row)) && goes(i))))

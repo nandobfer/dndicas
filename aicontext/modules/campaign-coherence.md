@@ -28,8 +28,10 @@ do diário, das entregas, do tempo ou do atlas é corrigido no editor de cada um
 - O Atlas não tem escala. Viagem sem duração registrada em Arcos e tempo é `missing`, e nunca uma estimativa pelo mapa.
 - `root` é a causa: `groupFindings` junta os pontos que ela provoca. Um NPC morto em cinco cenas é um grupo, e não cinco problemas soltos.
 - Uma forma de descobrir cuja fonte morreu ou sumiu ainda vale se o texto **dela** já conta com isso (`reachIn`, em `reach.ts`) ou se a IA leu nela um trecho
-  que explica (`justifies`). O texto precisa dizer que é pelo meio da **própria** fonte que a informação chega ("o fantasma de Mira conta", "no corpo de Mira
-  há uma carta"). Não bastam: o fantasma de outro, o dela só ambientando a cena, uma negativa ("não revela nada") ou falar da morte dela. Se outra frase diz que a
+  que explica (`justifies`). O texto precisa dizer que é pelo meio da **própria** fonte que a informação chega ("o fantasma de Mira conta", "é o fantasma de Mira
+  quem revela", "no corpo de Mira há uma carta"). Não bastam: o fantasma de outro, o dela só ambientando a cena, uma negativa ("não revela nada") ou falar da
+  morte dela. Quando entra outro sujeito ("assombra a torre e Tobias recebe o grupo e conta"), o que vem depois não é do fantasma: só continua dele o que
+  `reach.ts` reconhece como continuação (`ALSO`, `ITEM`, `ASIDE`), e verbo novo entra ali. Se outra frase diz que a
   própria pessoa conta, a forma fica fechada. Na dúvida também: o mestre ignora com o motivo, ou a IA lê o trecho. Explicar uma forma não conserta outra.
 - A viagem é medida entre cenas que podem acontecer no mesmo caminho (`areExclusive`), a partir da última em comum.
 - `byHand`: os Ajustes não têm como resolver (falta uma forma de descobrir, uma exigência do plano, um caminho para a missão). A tela abre o lugar da correção
