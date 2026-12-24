@@ -3,6 +3,7 @@ import { entryLink } from "../journal/links"
 import { fitsPlace, PREP_LIMITS } from "../session-prep/constants"
 import type { PrepContent } from "../session-prep/schema"
 import { refsOf } from "../session-prep/types"
+import type { ImprovisationKind } from "./constants"
 import type { ImprovisationContent, ImprovisationEdit, ImprovisedRecord, StockRow } from "./schema"
 
 /** Contas dos improvisos (DND-144). Módulo puro: a tela e o servidor fazem a mesma leitura. */
@@ -71,4 +72,33 @@ export function edited(content: ImprovisationContent, input: ImprovisationEdit):
     const gone = new Set(content.records.filter((row) => !records.has(row.id)).map((row) => row.id))
     const next = { ...content, title: input.title, records: kept.map((row) => ({ ...row, ...records.get(row.id)!, relations: row.relations.filter((relation) => !gone.has(relation.entryId)) })) }
     return { ...next, blocks: content.blocks.flatMap((row) => (blocks.has(row.id) ? [{ ...row, content: blocks.get(row.id)!.content }] : [])) }
+}
+
+/** O que falta para o improviso ser o que o mestre pediu; nulo, está completo. */
+export function improvisationGap(kind: ImprovisationKind, { records, blocks, difficulty }: ImprovisationContent): string | null {
+    const record = (value: ImprovisedRecord["kind"]) => records.some((row) => row.kind === value)
+    const block = (value: PrepContent["kind"]) => blocks.some((row) => row.content.kind === value)
+    switch (kind) {
+        case "npc":
+            return record("npc") ? null : "Falta o NPC em `registros` (tipo npc)."
+        case "place":
+            return record("location") ? null : "Falta o estabelecimento em `registros` (tipo location)."
+        case "merchant":
+            if (!record("npc")) return "Falta o comerciante em `registros` (tipo npc)."
+            return records.some((row) => row.kind === "location" && row.stock.length > 0) ? null : "Falta a loja em `registros` (tipo location) com o `estoque`."
+        case "rumor":
+            return record("clue") ? null : "Falta o rumor em `registros` (tipo clue)."
+        case "chase":
+            return blocks.some(({ content }) => content.kind === "encounter" && content.checks.length > 0 && content.escape) ? null : "A perseguição vai em `encontros`, com `testes` e `fuga`."
+        case "encounter":
+            return block("encounter") ? null : "Falta o encontro em `encontros`."
+        case "scene":
+            return blocks.length ? null : "Falta o que muda na cena: use `substitui` num trecho dela ou escreva um novo."
+        case "difficulty":
+            return difficulty ? null : "Falta `dificuldade`, com o bloco do encontro e o alvo."
+        case "clue":
+            return blocks.some(({ content }) => content.kind === "clue" && content.ways.length > 0) ? null : "Falta a pista em `pistas`, com os `caminhos` para descobri-la."
+        case "consequences":
+            return blocks.length || records.length ? null : "Falta a consequência em `textos` (hook ou notes) ou em `registros`."
+    }
 }

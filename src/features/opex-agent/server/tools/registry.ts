@@ -12,6 +12,7 @@ import { integrationTools } from "./integrations"
 import { jobTools } from "./jobs"
 import { memoryTools } from "./memories"
 import { aiSettingsTools } from "./misc"
+import { campaignPrepTools } from "@/features/campaigns/server/improvisation/agent-tools"
 import { campaignJournalTools } from "@/features/campaigns/server/journal/agent-tools"
 
 /** Todas as ferramentas do Agente Opex (nomes únicos; o modelo as vê pelo nome). */
@@ -27,6 +28,7 @@ export const OPEX_TOOLS: readonly OpexTool[] = [
     ...integrationTools,
     ...aiSettingsTools,
     ...campaignJournalTools,
+    ...campaignPrepTools,
 ] as readonly OpexTool[]
 
 export function findOpexTool(name: string): OpexTool | undefined {

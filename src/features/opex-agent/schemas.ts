@@ -20,6 +20,7 @@ import {
 import { aiTextProviderIdWith } from "@nandobfer/integracoes/modules/integrations/ia/ai/schemas"
 import { getAiProvider } from "@/lib/ai/providers"
 import { DEFAULT_OPEX_TOOL_LOADING, OPEX_TOOL_LOADING_MODES } from "./dynamic-tools"
+import { opexFocusSchema } from "./focus"
 
 /**
  * Provedor do Agente Opex e do "Entender com IA" (DND-81): qualquer provedor de texto do registro (fixos e customizados),
@@ -149,6 +150,8 @@ export const sendOpexMessageSchema = z
         text: messageText.default(""),
         fileIds: z.array(objectId).max(OPEX_FILES_PER_MESSAGE_MAX, `Até ${OPEX_FILES_PER_MESSAGE_MAX} arquivos`).default([]),
         campaignId: campaignContext,
+        /** O que está aberto ou selecionado na tela da campanha (DND-144). */
+        focus: opexFocusSchema.default([]),
     })
     .refine((value) => value.text.length > 0 || value.fileIds.length > 0, { message: "Escreva uma mensagem ou anexe um arquivo", path: ["text"] })
 export type SendOpexMessageInput = z.infer<typeof sendOpexMessageSchema>

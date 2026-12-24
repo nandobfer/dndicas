@@ -9,6 +9,7 @@ import { loggerFor } from "@/lib/logger"
 import { OPEX_ANONYMOUS_CONSUMPTION_ORIGIN, OPEX_CONSUMPTION_ORIGIN, type OpexProviderId } from "../constants"
 import { appDocsInstructions } from "../app-docs"
 import { omitOtherCampaigns, redactToolCalls, selectHistory, stripPastReasoning, summaryFromOtherCampaign, withTurnContext } from "../history"
+import type { OpexFocusInput } from "../focus"
 import { closeRunningTools, partsText } from "../live-message"
 import type { OpexAgentSettings } from "../schemas"
 import type { OpexTool, OpexToolContext } from "./tools/define"
@@ -149,13 +150,13 @@ async function startTurn(sessionId: string, followUp: OpexFollowUp, actorId: str
     })
     await publishSessionUpdated(sessionId)
     const userText = files.length ? `${text}${text ? "\n" : ""}(arquivos: ${files.map((file) => file.name).join(", ")})` : text
-    void executeTurn({ sessionId, assistantId, seq: claimed.nextSeq + 1, controller, settings, actorId, scope, userText, jobId: followUp.job?.id ?? null, journalRefs })
+    void executeTurn({ sessionId, assistantId, seq: claimed.nextSeq + 1, controller, settings, actorId, scope, userText, jobId: followUp.job?.id ?? null, journalRefs, focus: followUp.focus ?? [] })
     return toMessageDto(userDoc.toObject() as IOpexMessage & { _id: Types.ObjectId })
 }
 
-export async function sendMessage(sessionId: string, input: { text: string; fileIds?: string[]; campaignId?: string | null }, actorId: string, scope: OpexServerScope, request: { ip?: string | null } = {}): Promise<OpexMessageDto> {
+export async function sendMessage(sessionId: string, input: { text: string; fileIds?: string[]; campaignId?: string | null; focus?: OpexFocusInput }, actorId: string, scope: OpexServerScope, request: { ip?: string | null } = {}): Promise<OpexMessageDto> {
     await opexDb()
-    return startTurn(sessionId, { kind: "message", text: input.text, fileIds: input.fileIds ?? [] }, actorId, await withCampaignContext(scope, input.campaignId), request)
+    return startTurn(sessionId, { kind: "message", text: input.text, fileIds: input.fileIds ?? [], focus: input.focus ?? [] }, actorId, await withCampaignContext(scope, input.campaignId), request)
 }
 
 /** Mensagem do sistema (decisão de confirmação): roda já ou depois do turno atual. */
@@ -237,9 +238,11 @@ interface TurnArgs {
     jobId: string | null
     /** Diário da campanha (DND-102): fontes de que a resposta depende (ferramentas do turno + histórico e resumo enviados). */
     journalRefs: OpexJournalRefs
+    /** O que estava aberto na tela da campanha. */
+    focus: OpexFocusInput
 }
 
-async function loadHistory(sessionId: string, session: Pick<IOpexSession, "summary" | "summaryCampaigns" | "journalRefs">, provider: OpexProviderId, scope: OpexServerScope, journalRefs: OpexJournalRefs): Promise<ModelMessage[]> {
+async function loadHistory(sessionId: string, session: Pick<IOpexSession, "summary" | "summaryCampaigns" | "journalRefs">, provider: OpexProviderId, scope: OpexServerScope, journalRefs: OpexJournalRefs, focus: OpexFocusInput): Promise<ModelMessage[]> {
     const campaignId = campaignOf(scope)?.id ?? null
     const rows = await OpexMessage.find({ sessionId: new Types.ObjectId(sessionId) }).sort({ seq: 1 }).select({ role: 1, modelMessages: 1, journalRefs: 1, campaignId: 1 }).lean<Pick<IOpexMessage, "role" | "modelMessages" | "journalRefs" | "campaignId">[]>()
     // Campanhas não se misturam no que o modelo recebe (DND-144): o que nasceu em outra vira só um aviso.
@@ -256,7 +259,9 @@ async function loadHistory(sessionId: string, session: Pick<IOpexSession, "summa
     // Os arquivos entram só nos turnos que couberam no orçamento, no formato que o provedor atual lê.
     const messages = await resolveFileMarkers(stripPastReasoning(selectHistory(turns, foreignSummary ? "" : session.summary).messages), provider)
     // A data e a hora do turno vão só no envio, ao fim da mensagem do usuário, para o prompt de sistema não mudar.
-    return withTurnContext(messages, turnContext()) as ModelMessage[]
+    // O foco da tela (DND-144) vai junto: vale só para este turno.
+    const note = campaignId && focus.length ? await (await import("@/features/campaigns/server/improvisation/focus")).focusNote(scope, focus, journalRefs) : null
+    return withTurnContext(messages, [turnContext(), note].filter(Boolean).join(" ")) as ModelMessage[]
 }
 
 function parseModelMessages(json: string): unknown[] {
@@ -289,7 +294,7 @@ async function executeTurn(args: TurnArgs): Promise<void> {
     try {
         const session = await loadSession(sessionId, scope)
         const campaign = campaignOf(scope)
-        const history = await loadHistory(sessionId, session, main.provider!, scope, args.journalRefs)
+        const history = await loadHistory(sessionId, session, main.provider!, scope, args.journalRefs, args.focus)
         const { tools, overrides } = toolsForTurn(scope, settings)
         // O escopo é mutável: a revalidação antes de cada ferramenta troca o usuário pelo atual (papel
         // pode ter mudado no meio do turno). As ferramentas leem sempre `context.scope`.
@@ -320,6 +325,10 @@ async function executeTurn(args: TurnArgs): Promise<void> {
             const [{ campaignJournalInstructions }, { CampaignModel }] = await Promise.all([import("@/features/campaigns/server/journal/agent-tools"), import("@/features/campaigns/models")])
             const row = await CampaignModel.findById(campaign.id).select({ name: 1 }).lean()
             campaignInstructions = campaignJournalInstructions(row?.name ?? "Campanha", campaign.owner)
+            if (tools.some((tool) => tool.group === "campaign-prep")) {
+                const { campaignPrepInstructions } = await import("@/features/campaigns/server/improvisation/agent-tools")
+                campaignInstructions += `\n\n${campaignPrepInstructions()}`
+            }
         }
         prepared = await prepareModel({
             provider: main.provider!,
