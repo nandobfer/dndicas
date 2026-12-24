@@ -111,6 +111,19 @@ describe("Ajustes da preparação", () => {
         expect(cards()).toHaveLength(2)
     })
 
+    it("um pedido do mestre mostra o que ele pediu, de onde veio e se o motivo mudou, sem passar por acontecimento", async () => {
+        const request = (from: "check" | "simulation", aged: boolean) => ({ key: "k1", mark: "m1", title: "Ajuste que você pediu", cause: "", effect: "", facts: [], sources: [], request: { id: "r1", from, text: "Dê outra fonte para esta pista.", aged } })
+        dto = base({ causes: [request("simulation", true)], targets: [target("Beco", "Emboscada", { causes: [{ key: "k1", mark: "m1", how: "" }] })] })
+        await open()
+        const beco = card("Beco")
+        for (const text of ["Dê outra fonte para esta pista.", /A hipótese não aconteceu/, /O que justificava este pedido mudou depois/]) expect(within(beco).getByText(text)).toBeTruthy()
+        cleanup()
+        dto = base({ causes: [request("check", false)] })
+        await open()
+        expect(within(card("Beco")).getByText("Você pediu na verificação de coerência.")).toBeTruthy()
+        expect(within(card("Beco")).queryByText(/mudou depois/)).toBeNull()
+    })
+
     it("vindo de um item, abre o lugar dele e leva o foco até lá", async () => {
         await open(P("Ruínas"))
         await waitFor(() => expect(document.activeElement).toBe(within(card("Ruínas")).getByRole("heading", { name: "Ruínas" })))
@@ -177,7 +190,7 @@ describe("Ajustes da preparação", () => {
         dto = base({ targets: [target("Ruínas", "Ruínas")], applications: [application()] })
         press("Aplicar", dialog)
         await waitFor(() => expect(posts()[1]).toMatchObject({ path: "apply", body: { items: [{ id: P("Beco"), stamp: stamp(2) }] } }))
-        expect((await screen.findByRole("region", { name: "Pendências relacionadas" })).textContent).toContain("Ruínas vem do mesmo acontecimento")
+        expect((await screen.findByRole("region", { name: "Pendências relacionadas" })).textContent).toContain("Ruínas tem o mesmo motivo de revisão")
         press("Linha do tempo")
         await waitFor(() => expect(location.adjust).toBeNull())
         await screen.findByRole("group", { name: "Como ver o plano" })

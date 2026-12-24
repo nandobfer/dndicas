@@ -91,6 +91,13 @@ export function TargetCard({ row, selected, onSelect, focus }: { row: ReconcileT
                         <li key={key} className={cn("space-y-1 border-l-2 pl-3", cited ? "border-primary/70" : "border-white/15")}>
                             <p className="break-words font-medium">{info?.title ?? "Algo mudou na história"}</p>
                             {how && <p className="break-words text-xs text-white/70">{how}</p>}
+                            {info?.request && (
+                                <>
+                                    <p className="whitespace-pre-line break-words text-white/80">{info.request.text}</p>
+                                    <p className="text-xs text-white/60">{info.request.from === "check" ? "Você pediu na verificação de coerência." : "Você pediu a partir de uma simulação. A hipótese não aconteceu e não faz parte do pedido."}</p>
+                                    {info.request.aged && <p className="text-xs text-amber-100">O que justificava este pedido mudou depois. Confira se ele ainda faz sentido.</p>}
+                                </>
+                            )}
                             {info?.facts.map((fact) => (
                                 <p key={`${fact.night}:${fact.title}`} className="break-words text-xs text-white/60">
                                     {fact.night}: {fact.title}
@@ -105,7 +112,7 @@ export function TargetCard({ row, selected, onSelect, focus }: { row: ReconcileT
             {row.hold && <p className={notice}>{row.hold === "protected" ? "Nenhuma proposta é feita para este item. A IA adapta o resto em volta dele, sem contar que o grupo chegue até aqui." : row.hold === "locked" ? "Este trecho continua como está. Para receber uma proposta, destrave-o na preparação." : "O que já está em jogo não muda por aqui."}</p>}
             {state === "outdated" && (
                 <p role="status" className={notice}>
-                    <TriangleAlert className="mt-px size-3.5 shrink-0" aria-hidden /> O que aconteceu mudou depois desta proposta. Peça outra, ou edite o texto você mesmo.
+                    <TriangleAlert className="mt-px size-3.5 shrink-0" aria-hidden /> O motivo da revisão mudou depois desta proposta. Peça outra, ou edite o texto você mesmo.
                 </p>
             )}
             {state === "conflict" && (

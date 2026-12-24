@@ -20,7 +20,7 @@ export function cardState({ hold, item }: Pick<ReconcileTargetDto, "hold" | "ite
 export const CARD_STATE_LABELS: Record<CardState, string> = {
     held: "Não muda agora",
     missing: "Ainda sem proposta",
-    outdated: "A história mudou desde a proposta",
+    outdated: "O motivo mudou desde a proposta",
     conflict: "Mudou depois da proposta",
     accepted: "Aceito, falta aplicar",
     rejected: "Proposta rejeitada",
