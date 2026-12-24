@@ -49,7 +49,16 @@ function visibilityActions({ items, tokens, drawings, send }: TokenMenu): Action
         icon: hidden ? EyeOff : Eye,
         hint,
         affects: list.map((item) => item.id),
-        ...limited(list, () => send({ action: "visibility", scope, hidden, targets: references(list) })),
+        ...limited(list, () =>
+            send({
+                action: "visibility",
+                scope,
+                hidden,
+                targets: references(list),
+                // Quem abriu o menu e o grupo inteiro, com os que ficam de fora: o servidor confere os dois.
+                ...(scope === "group" ? { group: { from: references([t])[0], members: members.map((item) => item.id) } } : {}),
+            }),
+        ),
     })
     /** Mostrar e Ocultar de um conjunto; o comando que não mudaria nada não aparece. */
     const both = (list: View[], scope: Scope, name: string, note?: string) => {
@@ -102,8 +111,8 @@ function editActions(menu: TokenMenu): Action[] {
         physical = tokens.filter((item) => item.kind !== "pseudo"),
         hint = drawings ? "Só os tokens" : undefined
     const patch = (list: View[], change: Patch) => limited(list, () => send({ action: "edit", targets: references(list), patch: change }))
-    const actions: Action[] = [{ label: single ? "Propriedades" : "Propriedades da seleção", hint, ...limited(tokens, inspect) }]
-    if (single && t.canFrame) actions.push({ label: "Enquadrar", run: inspect })
+    const actions: Action[] = [{ label: single ? "Propriedades" : "Propriedades da seleção", hint, safe: true, ...limited(tokens, inspect) }]
+    if (single && t.canFrame) actions.push({ label: "Enquadrar", safe: true, run: inspect })
     const loose = tokens.filter((item) => !item.locked),
         fixed = tokens.filter((item) => item.locked),
         mixed = loose.length && fixed.length
@@ -150,7 +159,7 @@ export function tokenMenu(menu: TokenMenu): Action[] {
     const { items, tokens, drawings, owner, under, sheet, send, inspect, select } = menu,
         target: Action[] = under ? [under] : []
     let visibility: Action[] = [],
-        edition: Action[] = tokens.length === 1 && !drawings && tokens[0].canFrame ? [{ label: "Enquadrar", run: inspect }] : []
+        edition: Action[] = tokens.length === 1 && !drawings && tokens[0].canFrame ? [{ label: "Enquadrar", safe: true, run: inspect }] : []
     if (owner) {
         const master = tokens.filter((t) => exclusion(t) === "master"),
             whole = joined(items, tokens)
@@ -168,5 +177,5 @@ export function tokenMenu(menu: TokenMenu): Action[] {
         if (whole.length > tokens.length) target.push({ label: "Selecionar grupo", keep: true, run: () => select(whole) })
         edition = editActions(menu)
     }
-    return [visibility, target, edition, sheet].flatMap((section) => section.map((action, i) => (i ? action : { ...action, divide: true })))
+    return [visibility, target, edition, sheet.map((action) => ({ ...action, safe: true }))].flatMap((section) => section.map((action, i) => (i ? action : { ...action, divide: true })))
 }

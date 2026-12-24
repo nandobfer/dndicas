@@ -1,4 +1,4 @@
-import { useMemo, useState } from "react"
+import { useEffect, useMemo, useState } from "react"
 import { ArrowDown, ArrowDownToLine, ArrowUp, ArrowUpToLine, Copy, Eye, Image as ImageIcon, Layers, Scaling, Tag, Trash2, Wrench } from "lucide-react"
 import { Button } from "@/components/ui/opex/button"
 import { Input } from "@/components/ui/opex/input"
@@ -32,6 +32,10 @@ type Props = {
     owner: boolean
     commit: (cmd: Command) => void
     remove: () => void
+    /** Há alterações não aplicadas nos campos. */
+    onDirty?: (dirty: boolean) => void
+    /** Há um enquadramento ainda não salvo. */
+    onFraming?: (dirty: boolean) => void
 }
 
 export function TokenInspector(props: Props) {
@@ -46,24 +50,25 @@ function Inspector(props: Props) {
     if (props.owner) return <OwnerInspector {...props} />
     return props.items.length === 1 && t.canFrame ? (
         <WindowSection title="Imagem" Icon={ImageIcon}>
-            <Framing item={t} commit={props.commit} />
+            <Framing item={t} commit={props.commit} onDirty={props.onFraming} />
         </WindowSection>
     ) : null
 }
 
-function Framing({ item, commit, disabled }: { item: View; commit: Props["commit"]; disabled?: boolean }) {
+function Framing({ item, commit, disabled, onDirty }: { item: View; commit: Props["commit"]; disabled?: boolean; onDirty?: Props["onFraming"] }) {
     if (!item.image)
         return <p className="text-xs text-muted-foreground">Adicione um retrato na preparação para ajustar o enquadramento.</p>
     return (
         <TokenFramingEditor
             item={item}
             disabled={disabled}
+            onDirty={onDirty}
             save={(framing) => commit({ action: "frame", target: references([item])[0], framing })}
         />
     )
 }
 
-function OwnerInspector({ campaign, unit = "m", responsible, preview, items, scene = items, commit, remove }: Props) {
+function OwnerInspector({ campaign, unit = "m", responsible, preview, items, scene = items, commit, remove, onDirty, onFraming }: Props) {
     const t = items[0],
         targets = references(items),
         single = items.length === 1,
@@ -78,6 +83,10 @@ function OwnerInspector({ campaign, unit = "m", responsible, preview, items, sce
         dirty = !!Object.keys(patch).length,
         errors = draftErrors(patch, items),
         invalid = !!Object.keys(errors).length
+    useEffect(() => {
+        onDirty?.(dirty)
+        return () => onDirty?.(false)
+    }, [dirty, onDirty])
     const initial = useMemo(() => ({ light: savedLight(t, unit), sight: savedSight(t) }), [t, unit])
     const light = draft.light ?? initial.light,
         sight = draft.sight ?? initial.sight,
@@ -147,7 +156,7 @@ function OwnerInspector({ campaign, unit = "m", responsible, preview, items, sce
                 {single && t.canFrame && (
                     <>
                         {t.image && waiting}
-                        <Framing item={t} commit={commit} disabled={dirty} />
+                        <Framing item={t} commit={commit} disabled={dirty} onDirty={onFraming} />
                     </>
                 )}
             </WindowSection>

@@ -68,12 +68,15 @@ describe("visibilidade", () => {
         expect(actions[0].hint).toBe("Só este token")
         expect(actions[1]).toMatchObject({ hint: "1 fica de fora: marcador privado", affects: ["a", "b"] })
         actions[1].run!()
-        expect(send).toHaveBeenLastCalledWith(expect.objectContaining({ scope: "group", hidden: false }))
+        expect(send).toHaveBeenLastCalledWith(expect.objectContaining({ scope: "group", hidden: false, group: { from: { id: "a", revision: 1 }, members: ["a", "b", "luz"] } }))
         expect(ids(send)).toEqual(["a", "b"])
         find("Selecionar grupo")!.run!()
         expect(select.mock.lastCall![0].map((t: View) => t.id)).toEqual(["a", "b", "luz"])
         // Pela luz, só o grupo muda.
-        expect(open([items[2]], { items }).labels.slice(0, 2)).toEqual(["Mostrar grupo (2)", "Ocultar grupo (2)"])
+        const light = open([items[2]], { items })
+        expect(light.labels.slice(0, 2)).toEqual(["Mostrar grupo (2)", "Ocultar grupo (2)"])
+        light.actions[0].run!()
+        expect(light.send).toHaveBeenLastCalledWith(expect.objectContaining({ group: { from: { id: "luz", revision: 1 }, members: ["a", "b", "luz"] } }))
     })
     it("trata a camada Mestre à parte e avisa quem ficará visível", () => {
         const items = [token("a", { layer: "master" }), token("b", { layer: "master", hidden: true }), token("c")]

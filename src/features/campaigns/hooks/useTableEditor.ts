@@ -44,6 +44,8 @@ export function useTableEditor(
         redo?: () => void
         library: () => void
         inspect: () => void
+        /** Troca de alvo: com alterações não aplicadas em Propriedades, só segue depois de confirmar o descarte. */
+        leave: (run: () => void) => void
         text: (d: Drawing) => void
         token: (cmd: Command) => void
         ping: (p: Point) => void
@@ -182,7 +184,8 @@ export function useTableEditor(
     function reopen(next: Ref[]) {
         select(next)
         highlight(undefined)
-        setMenu((old) => old && { ...old, turn: (old.turn ?? 0) + 1 })
+        // O menu desta renderização: a confirmação do descarte pode já ter fechado o atual.
+        setMenu(menu && { ...menu, turn: (menu.turn ?? 0) + 1 })
     }
     const options: Action[] = []
     const combatMenu = useCombatMenu()
@@ -306,8 +309,13 @@ export function useTableEditor(
         if (door) setMenu({ at, hits: [], door: door.id, point })
         else {
             const hits = candidates(items, drawings.items, grid, at, zoom, touch ? TOUCH_REACH : undefined)
-            if (!hits.some((hit) => refs.some((r) => matches(r, hit)))) select(hits.slice(0, 1))
-            setMenu({ at, hits, point })
+            const show = () => setMenu({ at, hits, point })
+            if (hits.some((hit) => refs.some((r) => matches(r, hit)))) show()
+            else
+                actions.leave(() => {
+                    select(hits.slice(0, 1))
+                    show()
+                })
         }
         return true
     }

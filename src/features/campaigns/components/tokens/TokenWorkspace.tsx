@@ -12,7 +12,7 @@ import { FogTools } from "../vision/FogTools"
 import { BarrierTools } from "../barriers/BarrierTools"
 import { doorActions, doorAt, touchDoor } from "../../barriers/door-menu"
 import { usePendingPreparation, useCampaignBarriers, type BarrierSaved } from "../../hooks/useCampaignBarriers"
-import { isMenuKey } from "../../table/editor/commands"
+import { guarded, isMenuKey } from "../../table/editor/commands"
 import { tokenRef } from "../../table/editor/selection"
 import { useActingToken } from "../../hooks/useActingToken"
 import { TableContextMenu } from "../tools/TableContextMenu"
@@ -126,6 +126,10 @@ function Session({
         [preview, show] = useState<string>(),
         [confirm, ask] = useState<Command>(),
         [mini, minimize] = useState(false),
+        [fieldsDirty, onDirty] = useState(false),
+        [framingDirty, onFraming] = useState(false),
+        /** O que segue depois de descartar as alterações de Propriedades. */
+        [leaving, setLeaving] = useState<() => void>(),
         // Raiz do palco: recebe `--toolbar-space` da barra, então é onde os painéis dela abrem.
         [panels, hostPanels] = useState<HTMLDivElement | null>(null),
         [lighting, light] = useState<"vision" | "fog">(),
@@ -148,6 +152,7 @@ function Session({
         if (panel) closeDock("sheets", "fight")
     }, [panel])
     const covered = compact && isWindow(docked)
+    const unsaved = panel === "inspect" && (fieldsDirty || framingDirty)
     const [editingWalls, setWalls] = useState(false)
     const barriers = useCampaignBarriers(campaign, map.id, draft, publication, saved)
     const {
@@ -200,7 +205,11 @@ function Session({
         undo: data?.undo ? () => history("undo") : undefined,
         redo: data?.redo ? () => history("redo") : undefined,
         library: () => open("library"),
-        inspect: () => open("inspect"),
+        inspect: () => {
+            minimize(false)
+            open("inspect")
+        },
+        leave,
         token: commit,
         text: (item) =>
             setEditor({
@@ -278,6 +287,7 @@ function Session({
         place(undefined)
         show(undefined)
         ask(undefined)
+        setLeaving(undefined)
     }
     if (!draft && previousMode !== tools.mode) {
         rememberMode(tools.mode)
@@ -299,6 +309,15 @@ function Session({
         window.addEventListener("keydown", cancel)
         return () => window.removeEventListener("keydown", cancel)
     }, [editor, drawingConfirm])
+    /** Fecha o painel e segue. Com alterações não aplicadas em Propriedades, confirma o descarte antes. */
+    function leave(run: () => void) {
+        const go = () => {
+            open(undefined)
+            run()
+        }
+        if (unsaved) setLeaving(() => go)
+        else go()
+    }
     function history(action: "undo" | "redo") {
         if (editingWalls && draft) {
             const b = data?.barriers
@@ -343,7 +362,7 @@ function Session({
     function shortcut(e: KeyboardEvent) {
         if (blocked) return false
         if (isMenuKey(e) && !editingWalls && !placing && !table.menu) {
-            open(undefined)
+            if (panel !== "inspect") open(undefined)
             return table.openActions()
         }
         if (!draft) return table.shortcut(e)
@@ -565,7 +584,8 @@ function Session({
                 }
                 if (e.target === control?.element()) {
                     place(undefined)
-                    open(undefined)
+                    // As Propriedades continuam abertas sobre a mesma seleção: o rascunho delas é local.
+                    if (panel !== "inspect") open(undefined)
                     table.context(e)
                 }
             }}
@@ -575,11 +595,15 @@ function Session({
                     key={table.menu.turn ?? 0}
                     point={table.menu.point}
                     title={table.title}
-                    actions={table.options}
-                    common={table.common.filter(
-                        (a) =>
-                            ((table.editor.refs.length && !table.menu?.door) || ["Colar aqui", "Desfazer", "Refazer"].includes(a.label)) &&
-                            !(draft && ["Copiar", "Colar aqui"].includes(a.label)),
+                    actions={table.menu.door ? table.options : guarded(table.options, leave, unsaved)}
+                    common={guarded(
+                        table.common.filter(
+                            (a) =>
+                                ((table.editor.refs.length && !table.menu?.door) || ["Colar aqui", "Desfazer", "Refazer"].includes(a.label)) &&
+                                !(draft && ["Copiar", "Colar aqui"].includes(a.label)),
+                        ),
+                        leave,
+                        unsaved,
                     )}
                     close={table.close}
                     focus={table.focus}
@@ -955,6 +979,8 @@ function Session({
                                             items={selected}
                                             scene={items}
                                             owner={owner}
+                                            onDirty={onDirty}
+                                            onFraming={onFraming}
                                             commit={(cmd) => {
                                                 if (!draft && cmd.action === "duplicate") {
                                                     open(undefined)
@@ -980,6 +1006,20 @@ function Session({
                 <Button className="absolute bottom-[calc(var(--table-mode,0px)_+_2rem)] left-[var(--toolbar-space,4rem)]" onClick={() => minimize(false)}>
                     Restaurar · {title}
                 </Button>
+            )}
+            {visible && leaving && (
+                <ConfirmDialog
+                    open
+                    onOpenChange={() => setLeaving(undefined)}
+                    title="Descartar as alterações não aplicadas?"
+                    description="As Propriedades do token têm alterações que ainda não foram salvas."
+                    variant="destructive"
+                    confirmLabel="Descartar e continuar"
+                    onConfirm={() => {
+                        setLeaving(undefined)
+                        leaving()
+                    }}
+                />
             )}
             {visible && confirm && (
                 <ConfirmDialog

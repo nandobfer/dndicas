@@ -98,10 +98,17 @@ export function executeCommand(
             })
         case "visibility": {
             const eligible = (item: Token) => !exclusion(item, access(item).missing)
-            if (cmd.scope === "group") {
-                // A revisão dos outros membros não muda quando alguém entra, sai ou troca de camada: confira o conjunto.
-                const members = membersOf(all, t).filter(eligible)
-                if (members.length !== selected.length || !members.every((item) => selected.includes(item))) throw conflict()
+            if (cmd.group) {
+                // A revisão dos outros membros não muda quando alguém entra, sai ou troca de camada: confira quem abriu
+                // o menu, a composição inteira e, dentro dela, quem é elegível.
+                const { from, members } = cmd.group,
+                    opener = items.get(from.id)
+                if (!opener || opener.revision !== from.revision) throw conflict()
+                const current = membersOf(all, opener),
+                    wanted = new Set(members),
+                    able = current.filter(eligible)
+                if (current.length !== wanted.size || !current.every((item) => wanted.has(item.id))) throw conflict()
+                if (able.length !== selected.length || !able.every((item) => selected.includes(item))) throw conflict()
             } else if (!selected.every(eligible)) throw invalid()
             return selected.filter((item) => item.hidden !== cmd.hidden).map((item) => update(item, { hidden: cmd.hidden }))
         }

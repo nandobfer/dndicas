@@ -124,6 +124,11 @@ async function tokens(field: "live" | "draft" = "live") {
 type Target = Pick<Token, "id" | "revision">
 const refs = (...list: Target[]) => list.map(({ id, revision }) => ({ id, revision }))
 const show = (scope: string, hidden: boolean, ...list: Target[]) => ({ action: "visibility", scope, hidden, targets: refs(...list) })
+/** `opener`: quem abriu o menu. `members`: o grupo inteiro que o menu mostrava, com os que ficam de fora. */
+const showGroup = (value: boolean, opener: Target, members: Target[], ...list: Target[]) => ({
+    ...show("group", value, ...list),
+    group: { from: refs(opener)[0], members: members.map((t) => t.id) },
+})
 const hidden = async (field?: "live" | "draft") => Object.fromEntries(Object.entries(await tokens(field)).map(([name, t]) => [name, t.hidden]))
 const seen = async () => {
     m.actor = "p"
@@ -170,7 +175,7 @@ it("revela um membro ou o grupo inteiro, e a luz do grupo continua privada", asy
     expect(await hidden()).toEqual({ Pet: false, A: false, B: true, Luz: true })
     expect(await seen()).toEqual(["A", "Pet"])
     t = await tokens()
-    await ok(show("group", false, t.A, t.B))
+    await ok(showGroup(false, t.A, [t.A, t.B, t.Luz], t.A, t.B))
     expect(await hidden()).toEqual({ Pet: false, A: false, B: false, Luz: true })
     expect(await seen()).toEqual(["A", "B", "Pet"])
     expect((await tokens()).Luz).toEqual(t.Luz)
@@ -186,7 +191,8 @@ it.each(["desagrupar", "membro novo", "membro que sai da camada Mestre"])("recus
     await ok({ action: "group", targets: refs(...(master ? [t.A, t.B, t.C] : [t.A, t.B])) })
     if (master) await ok({ action: "edit", targets: refs((await tokens()).C), patch: { layer: "master" } })
     t = await tokens()
-    const old = show("group", true, t.A, t.B)
+    const members = master ? [t.A, t.B, t.C] : [t.A, t.B]
+    const old = showGroup(true, t.A, members, t.A, t.B)
     if (change === "desagrupar") await ok({ action: "ungroup", targets: refs(t.A) })
     else if (master) await ok({ action: "edit", targets: refs(t.C), patch: { layer: "creatures" } })
     else await ok({ action: "group", targets: refs(t.A, t.C) })
@@ -194,8 +200,43 @@ it.each(["desagrupar", "membro novo", "membro que sai da camada Mestre"])("recus
     expect(await hidden()).toEqual({ A: false, B: false, C: false })
     // Com as revisões de agora, a composição errada também é recusada.
     t = await tokens()
-    expect((await call(show("group", true, t.A, t.B))).status).toBe(409)
+    expect((await call(showGroup(true, t.A, members, t.A, t.B))).status).toBe(409)
     expect(await hidden()).toEqual({ A: false, B: false, C: false })
+})
+it("recusa a ação de grupo quando a luz privada que abriu o menu foi excluída, com as revisões dos NPCs intactas", async () => {
+    await add("A", 35)
+    await add("B", 105)
+    await light(175)
+    let t = await tokens()
+    await ok({ action: "group", targets: refs(t.A, t.B, t.Luz) })
+    await hide("A", "B")
+    t = await tokens()
+    const all = [t.A, t.B, t.Luz],
+        byLight = showGroup(false, t.Luz, all, t.A, t.B),
+        byNpc = showGroup(false, t.A, all, t.A, t.B)
+    await ok({ action: "delete", targets: refs(t.Luz) })
+    const now = await tokens()
+    expect([now.A, now.B]).toEqual([t.A, t.B])
+    // Pela luz, quem abriu o menu não existe mais; por um NPC, a composição já é outra.
+    for (const old of [byLight, byNpc]) expect((await call(old)).status).toBe(409)
+    expect(await hidden()).toEqual({ A: true, B: true })
+    await ok(showGroup(false, now.A, [now.A, now.B], now.A, now.B))
+    expect(await hidden()).toEqual({ A: false, B: false })
+})
+it("abre o grupo por um membro privado e exige a referência só no escopo de grupo", async () => {
+    await add("A", 35)
+    await add("B", 105)
+    await light(175)
+    let t = await tokens()
+    await ok({ action: "group", targets: refs(t.A, t.B, t.Luz) })
+    t = await tokens()
+    const all = [t.A, t.B, t.Luz]
+    expect((await call(show("group", true, t.A, t.B))).status).toBe(400)
+    expect((await call({ ...showGroup(true, t.A, all, t.A), scope: "single" })).status).toBe(400)
+    // Omitir um membro elegível nos alvos não passa.
+    expect((await call(showGroup(true, t.Luz, all, t.A))).status).toBe(409)
+    await ok(showGroup(true, t.Luz, all, t.A, t.B))
+    expect(await hidden()).toEqual({ A: true, B: true, Luz: true })
 })
 it("uma revisão antiga cancela a seleção inteira", async () => {
     await add("A", 35)
@@ -272,7 +313,7 @@ it("ocultar durante o arraste do jogador encerra o gesto e não deixa rastro do 
     expect(ticket).toBeTruthy()
     m.actor = "gm"
     t = await tokens()
-    await ok(show("group", true, t.Pet, t.Segredo))
+    await ok(showGroup(true, t.Pet, [t.Pet, t.Segredo], t.Pet, t.Segredo))
     m.actor = "p"
     expect((await call(move, { path: ["gestures"], drag: ticket })).status).not.toBe(200)
     expect((await call(move)).status).toBe(409)

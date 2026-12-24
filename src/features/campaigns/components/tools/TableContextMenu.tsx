@@ -1,4 +1,5 @@
 import { Fragment, type ReactNode } from "react"
+import { createPortal } from "react-dom"
 import {
     GlassDropdownMenu as Menu,
     GlassDropdownMenuTrigger as Trigger,
@@ -88,12 +89,16 @@ export function TableContextMenu({
                 if (!v) close()
             }}
         >
-            <Trigger
-                tabIndex={-1}
-                aria-label="Ações da mesa"
-                className="pointer-events-none fixed size-px"
-                style={{ left: point.x, top: point.y }}
-            />
+            {/* Fora da janela da preparação: o `transform` dela viraria a origem do `fixed` e deslocaria o menu. */}
+            {createPortal(
+                <Trigger
+                    tabIndex={-1}
+                    aria-label="Ações da mesa"
+                    className="pointer-events-none fixed size-px"
+                    style={{ left: point.x, top: point.y }}
+                />,
+                document.body,
+            )}
             <Content
                 align="start"
                 collisionPadding={8}

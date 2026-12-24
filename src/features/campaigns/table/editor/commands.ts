@@ -13,6 +13,8 @@ export type Action = {
     affects?: string[]
     /** A ação reabre o menu em vez de fechá-lo. */
     keep?: boolean
+    /** Não grava tokens nem troca a seleção: vale com alterações não aplicadas em Propriedades. */
+    safe?: boolean
     /** Começa uma seção: separador antes da ação. */
     divide?: boolean
     danger?: boolean
@@ -26,13 +28,26 @@ export function commands(
     redo?: () => void,
 ) {
     return [
-        { label: "Copiar", key: "Ctrl+C", run: copy },
+        { label: "Copiar", key: "Ctrl+C", run: copy, safe: true },
         { label: "Colar aqui", key: "Ctrl+V", run: paste },
         { label: "Duplicar", key: "Ctrl+D", run: duplicate },
         { label: "Excluir", key: "Delete", run: remove, danger: true },
         { label: "Desfazer", key: "Ctrl+Z", run: undo },
         { label: "Refazer", key: "Ctrl+Shift+Z", run: redo },
     ] satisfies Action[]
+}
+/** Passa por `guard` toda ação que pode desmontar as Propriedades. Com `asking`, o menu fecha para dar lugar à confirmação. */
+export function guarded(actions: Action[], guard: (run: () => void) => void, asking: boolean): Action[] {
+    return actions.map((action) => {
+        if (action.safe) return action
+        const { run, children, keep } = action
+        return {
+            ...action,
+            keep: keep && !asking,
+            run: run && (() => guard(run)),
+            children: children && guarded(children, guard, asking),
+        }
+    })
 }
 export function shortcut(actions: Action[], e: KeyboardEvent) {
     if (e.defaultPrevented || e.isComposing || e.altKey || e.repeat) return false

@@ -154,6 +154,7 @@ describe("mesa publicada", () => {
     it("devolve o estado oficial, mantém a seleção e orienta quando o servidor recusa", async () => {
         const { command } = table([token("Goblin", 35, { hidden: true })])
         const refused = Promise.withResolvers<never>()
+        m.get.mockRejectedValue(Error("sem rede"))
         command.mockReturnValueOnce(refused.promise)
         right(35)
         fireEvent.click(await item("Mostrar aos jogadores"))
@@ -162,8 +163,51 @@ describe("mesa publicada", () => {
         await waitFor(() => expect(actions().items[0].hidden).toBe(true))
         expect(chosen()).toEqual(["Goblin"])
         expect(m.error).toHaveBeenCalledExactlyOnceWith(expect.stringMatching(/Nada foi alterado.*tente de novo/))
+        await waitFor(() => expect(actions().blocked).toBe(false))
         right(35)
         expect(await item("Mostrar aos jogadores")).toBeTruthy()
+    })
+    it("depois de uma recusa relê o quadro, e a próxima tentativa usa o grupo e as revisões atuais", async () => {
+        const { command } = table([token("a", 35, { groupId: "g" }), token("b", 175, { groupId: "g" })])
+        // Outra janela desfez o grupo e o quadro novo ainda não chegou a esta.
+        const now = [token("a", 35, { revision: 5 }), token("b", 175, { revision: 5 })],
+            reading = Promise.withResolvers<object>()
+        m.get.mockClear()
+        m.get.mockReturnValueOnce(reading.promise)
+        command.mockRejectedValueOnce(Error("recusado"))
+        right(35)
+        fireEvent.click(await item(/^Ocultar grupo \(2\)/))
+        await waitFor(() => expect(m.get).toHaveBeenCalledExactlyOnceWith("/campaigns/c/table/tokens", expect.objectContaining({ headers: { "X-Scene": "s" } })))
+        // Até a leitura terminar, nada de repetir com o quadro antigo.
+        expect(actions().blocked).toBe(true)
+        await act(async () => reading.resolve({ data: { version: 1, revision: 5, sequence: 5, conflicts: [], items: now, vision: { shared: true, empty: false } } }))
+        await waitFor(() => expect(actions().blocked).toBe(false))
+        expect(chosen()).toEqual(["a"])
+        right(35)
+        command.mockReturnValueOnce(new Promise(() => {}))
+        const own = await item("Ocultar dos jogadores")
+        expect(screen.queryByRole("menuitem", { name: /grupo/ })).toBeNull()
+        fireEvent.click(own)
+        await waitFor(() => expect(command).toHaveBeenLastCalledWith("tokens", { action: "visibility", scope: "single", hidden: true, targets: [{ id: "a", revision: 5 }] }, expect.any(String)))
+    })
+    it("uma releitura atrasada ou com falha não desfaz o quadro nem trava a mesa", async () => {
+        const { publish, command } = table([token("a", 35)])
+        const reading = Promise.withResolvers<object>()
+        m.get.mockReturnValueOnce(reading.promise)
+        command.mockRejectedValueOnce(Error("recusado"))
+        right(35)
+        fireEvent.click(await item("Ocultar dos jogadores"))
+        await waitFor(() => expect(m.error).toHaveBeenCalledOnce())
+        publish([token("a", 35, { revision: 2, name: "novo" })])
+        await act(async () => reading.resolve({ data: { version: 1, revision: 1, sequence: 1, conflicts: [], items: [token("a", 35)], vision: { shared: true, empty: false } } }))
+        await waitFor(() => expect(actions().blocked).toBe(false))
+        expect(actions().items[0]).toMatchObject({ revision: 2, name: "novo" })
+        m.get.mockRejectedValueOnce(Error("sem rede"))
+        command.mockRejectedValueOnce(Error("recusado"))
+        right(35)
+        fireEvent.click(await item("Ocultar dos jogadores"))
+        await waitFor(() => expect(m.error).toHaveBeenCalledTimes(2))
+        await waitFor(() => expect(actions().blocked).toBe(false))
     })
     it("abrir o menu num item da seleção mantém todos, e a ação vale para eles numa só chamada", async () => {
         const items = [token("a", 35, { hidden: true }), token("b", 175), token("c", 315)]
@@ -284,6 +328,93 @@ describe("preparação", () => {
         await item("Ocultar dos jogadores")
         fireEvent.click(screen.getByLabelText("Minimizar janela Preparando: Torre"))
         await waitFor(() => expect(screen.queryByRole("menu")).toBeNull())
+    })
+    it("ancora o menu na tela, fora da janela deslocada, no botão direito e no toque longo", async () => {
+        const { ready } = preparation([token("Goblin", 35)])
+        await ready()
+        // Dentro da janela, o `transform` dela somaria a posição da janela à do clique.
+        expect(screen.getByLabelText("Mapa").closest("[data-glass-window]")).toBeTruthy()
+        for (const open of [() => void right(35), () => act(() => void m.hold.current!({ x: 35, y: 35 }))]) {
+            open()
+            const menuitem = await item("Ocultar dos jogadores"),
+                anchor = screen.getByLabelText("Ações da mesa")
+            expect(anchor.parentElement).toBe(document.body)
+            expect([anchor.style.left, anchor.style.top]).toEqual(["35px", "35px"])
+            fireEvent.keyDown(menuitem, { key: "Escape" })
+            await waitFor(() => expect(screen.queryByRole("menu")).toBeNull())
+        }
+    })
+    async function draftName(x: number, value: string) {
+        right(x)
+        fireEvent.click(await item("Propriedades"))
+        fireEvent.change(await screen.findByLabelText("Nome"), { target: { value } })
+    }
+    it("abrir e cancelar o menu sobre a mesma seleção preserva o rascunho das Propriedades", async () => {
+        const { ready } = preparation([token("Goblin", 35)])
+        await ready()
+        await draftName(35, "Chefe")
+        const open = [
+            () => void right(35),
+            () => act(() => void actions().shortcut(new KeyboardEvent("keydown", { key: "F10", shiftKey: true }))),
+            () => act(() => void m.hold.current!({ x: 35, y: 35 })),
+        ]
+        for (const show of open) {
+            show()
+            expect(screen.getByLabelText("Nome")).toHaveValue("Chefe")
+            fireEvent.keyDown(await item("Ocultar dos jogadores"), { key: "Escape" })
+            await waitFor(() => expect(screen.queryByRole("menu")).toBeNull())
+            expect(screen.getByLabelText("Nome")).toHaveValue("Chefe")
+        }
+        right(35)
+        fireEvent.click(await item("Propriedades"))
+        expect(screen.getByLabelText("Nome")).toHaveValue("Chefe")
+        expect(screen.queryByRole("alertdialog")).toBeNull()
+        expect(m.post).not.toHaveBeenCalled()
+    })
+    it.each(["botão direito", "teclado"])("confirma o descarte antes de uma ação que fecharia Propriedades com alterações: %s", async (way) => {
+        const { ready } = preparation([token("Goblin", 35)])
+        await ready()
+        await draftName(35, "Chefe")
+        const show = () => {
+            if (way === "teclado") act(() => void actions().shortcut(new KeyboardEvent("keydown", { key: "ContextMenu" })))
+            else right(35)
+        }
+        show()
+        fireEvent.click(await item("Ocultar dos jogadores"))
+        fireEvent.click(await screen.findByRole("button", { name: "Voltar" }))
+        await waitFor(() => expect(screen.queryByRole("alertdialog")).toBeNull())
+        expect(m.post).not.toHaveBeenCalled()
+        expect(screen.getByLabelText("Nome")).toHaveValue("Chefe")
+        show()
+        fireEvent.click(await item("Ocultar dos jogadores"))
+        fireEvent.click(await screen.findByRole("button", { name: "Descartar e continuar" }))
+        await waitFor(() => expect(m.post).toHaveBeenCalledOnce())
+        expect(m.post.mock.calls[0][1]).toMatchObject({ action: "visibility", hidden: true })
+        expect(screen.queryByLabelText("Nome")).toBeNull()
+    })
+    it("confirma o descarte antes de trocar de alvo, e o menu segue no novo token", async () => {
+        const { ready } = preparation([token("a", 35), token("cima", 175, { order: 2 }), token("baixo", 175, { order: 1 })])
+        await ready()
+        await draftName(35, "Chefe")
+        right(175)
+        expect(screen.queryByRole("menu")).toBeNull()
+        fireEvent.click(await screen.findByRole("button", { name: "Voltar" }))
+        expect(chosen()).toEqual(["a"])
+        expect(screen.getByLabelText("Nome")).toHaveValue("Chefe")
+        right(175)
+        fireEvent.click(await screen.findByRole("button", { name: "Descartar e continuar" }))
+        expect(await screen.findByText("cima · Visível aos jogadores")).toBeTruthy()
+        expect(chosen()).toEqual(["cima"])
+        // Pela lista de sobrepostos, a mesma confirmação, e o menu reabre no escolhido.
+        fireEvent.click(await item("Propriedades"))
+        fireEvent.change(await screen.findByLabelText("Nome"), { target: { value: "Outro" } })
+        right(175)
+        fireEvent.click(await item("Selecionar sob o ponteiro"))
+        fireEvent.click(await item(/Token · baixo/))
+        fireEvent.click(await screen.findByRole("button", { name: "Descartar e continuar" }))
+        expect(await screen.findByText("baixo · Visível aos jogadores")).toBeTruthy()
+        expect(chosen()).toEqual(["baixo"])
+        expect(m.post).not.toHaveBeenCalled()
     })
     it("oferece Múltipla e Ações em tela de toque", async () => {
         vi.stubGlobal("matchMedia", (query: string) => ({ matches: query === COMPACT_QUERY, media: query, addEventListener: vi.fn(), removeEventListener: vi.fn(), addListener: vi.fn(), removeListener: vi.fn() }))

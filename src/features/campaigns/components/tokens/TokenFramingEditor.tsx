@@ -1,4 +1,4 @@
-import { useRef, useState } from "react"
+import { useEffect, useRef, useState } from "react"
 import { Button } from "@/components/ui/opex/button"
 import { Slider } from "@/components/ui/opex/slider"
 import { framedImage, normalizeFraming } from "../../tokens/geometry"
@@ -9,14 +9,22 @@ export function TokenFramingEditor({
     save,
     label,
     disabled,
+    onDirty,
 }: {
     item: Pick<View, "image" | "name" | "rotation" | "flipX" | "framing" | "circle" | "color" | "size">
     save: (frame: View["framing"]) => void
     label?: string
     disabled?: boolean
+    /** Há um enquadramento ainda não salvo. */
+    onDirty?: (dirty: boolean) => void
 }) {
     const [frame, set] = useState(item.framing),
         drag = useRef<{ x: number; y: number } | null>(null)
+    const dirty = (Object.keys(initialFrame) as (keyof typeof frame)[]).some((key) => frame[key] !== item.framing[key])
+    useEffect(() => {
+        onDirty?.(dirty)
+        return () => onDirty?.(false)
+    }, [dirty, onDirty])
     const [image, loaded] = useState({ width: 1, height: 1 })
     const unit = 120 / Math.max(item.size.width, item.size.height)
     const width = unit * item.size.width,

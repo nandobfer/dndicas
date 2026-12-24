@@ -4,8 +4,8 @@ O contrato está em [Tokens](../../aicontext/modules/campaign-tokens.md#menu-de-
 
 ## Coberto por testes
 
-- Servidor (`tests/backend/campaigns/token-visibility.test.ts`): seleção mista, grupo com luz privada, desfazer e refazer, conflitos de grupo e de revisão, recusas, separação entre preparação e mesa, visão do jogador, arraste em curso e registro das tentativas.
-- Interface (`token-visibility.test.tsx`, `token-menu.test.ts`, `token-groups.test.ts`, `token-workspace.test.tsx`, `combat-batch.test.tsx`, em `tests/frontend/campaigns/`): menu na mesa e na preparação, contagens, exclusões, sobreposição, toque longo, teclado, destaque, falha e menu do jogador.
+- Servidor (`tests/backend/campaigns/token-visibility.test.ts`): seleção mista, grupo com luz privada, desfazer e refazer, conflitos de grupo e de revisão, exclusão da luz que abriu o menu, recusas, separação entre preparação e mesa, visão do jogador, arraste em curso e registro das tentativas.
+- Interface (`token-visibility.test.tsx`, `token-menu.test.ts`, `token-groups.test.ts`, `token-workspace.test.tsx`, `combat-batch.test.tsx`, em `tests/frontend/campaigns/`): menu na mesa e na preparação, contagens, exclusões, sobreposição, toque longo, teclado, destaque, falha com releitura do quadro, alterações não aplicadas em Propriedades, âncora fora da janela e menu do jogador.
 
 ## Pendente: conferência no navegador
 
@@ -22,6 +22,8 @@ O contrato está em [Tokens](../../aicontext/modules/campaign-tokens.md#menu-de-
 | Menu junto às quatro bordas do mapa | Fica inteiro na tela, com rolagem se precisar |
 | Celular em pé e deitado, com toque longo e **Ações** | Visibilidade visível sem rolar; submenus dentro da tela |
 | Preparação: abrir, agir, Esc e minimizar | O menu fica acima da janela; Esc fecha só o menu; minimizar também o fecha |
+| Preparação com a janela arrastada para a direita e para baixo, no botão direito e no toque longo | O menu abre junto ao token, inclusive perto das bordas da tela |
+| Propriedades com o nome alterado e não aplicado: botão direito no mesmo token e Esc; depois **Ocultar dos jogadores** | O nome digitado continua no campo; a ação pede confirmação antes de descartar |
 | Teclado: Shift+F10, setas, Enter e Esc | Todas as ações são alcançáveis e o foco volta ao mapa |
 
 ## Limitações

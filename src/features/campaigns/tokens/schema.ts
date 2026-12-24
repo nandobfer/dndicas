@@ -90,10 +90,19 @@ export type Transform = z.infer<typeof transform>
 const edit = z
     .strictObject({ action: z.literal("edit"), targets, patch: props.extend({ position: point }).partial() })
     .refine((c) => !c.patch.position || c.targets.length === 1)
-/** `selection` nunca expande grupos; `group` só vale com exatamente os membros elegíveis do grupo atual. */
+/**
+ * `selection` nunca expande grupos. `group` leva só os membros elegíveis em `targets` e, em `group`, o token que abriu
+ * o menu e a composição inteira, com os que ficam de fora: excluir um deles não muda a revisão dos outros.
+ */
 const visibility = z
-    .strictObject({ action: z.literal("visibility"), scope: z.enum(["single", "selection", "group"]), hidden: z.boolean(), targets })
-    .refine((c) => c.scope !== "single" || c.targets.length === 1)
+    .strictObject({
+        action: z.literal("visibility"),
+        scope: z.enum(["single", "selection", "group"]),
+        hidden: z.boolean(),
+        targets,
+        group: z.strictObject({ from: ref, members: z.array(objectId).min(2).max(TARGET_LIMIT) }).optional(),
+    })
+    .refine((c) => (c.scope !== "single" || c.targets.length === 1) && (c.scope === "group") === !!c.group)
 export const command = z.discriminatedUnion("action", [
     move,
     z.strictObject({ action: z.literal("create"), origin, position: point, free: z.boolean() }),

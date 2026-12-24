@@ -85,10 +85,12 @@ export function useCampaignTokens(
                 : null,
         [room, refresh],
     )
+    const read = async (signal: AbortSignal) =>
+        unwrapApi((await api.get<ApiResponse<Board>>(url, { signal, headers: draft ? undefined : { "X-Scene": sceneId } })).data)
     const query = useQuery({
         queryKey: key,
         enabled: !room?.ready,
-        queryFn: async ({ signal }) => unwrapApi((await api.get<ApiResponse<Board>>(url, { signal, headers: draft ? undefined : { "X-Scene": sceneId } })).data),
+        queryFn: ({ signal }) => read(signal),
         gcTime: 0,
         refetchInterval: room?.ready ? false : 15000,
         refetchOnReconnect: "always",
@@ -138,8 +140,17 @@ export function useCampaignTokens(
             }
             toast.error(apiErrorMessage(e, "Não foi possível aplicar a alteração. Confira a mesa."))
         },
-        onSettled: async (_, error) => {
+        onSettled: async (_, error, cmd) => {
             if (room?.ready && !draft && !error) return
+            // Com a sala conectada a consulta fica desligada, e invalidar não busca nada: a recusa relê o quadro aqui.
+            if (room?.ready && cmd.action === "visibility") {
+                const { presentation } = room
+                await read(AbortSignal.timeout(9000)).then(
+                    // Quem trocou de perspectiva no meio da leitura já recebeu outro quadro.
+                    (fresh) => room.ready && room.presentation === presentation && client.setQueryData<Board>(key, fresh),
+                    () => undefined,
+                )
+            }
             if (!draft) await client.invalidateQueries({ queryKey: ["campaigns", user, id, "drawings", "table"] })
             await client.invalidateQueries({ queryKey: key })
             if (draft) await client.invalidateQueries({ queryKey: ["campaigns", user, id, "scenes"] })
