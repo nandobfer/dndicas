@@ -30,7 +30,7 @@ const coord = z.int().min(0).max(120)
 export const light = z.strictObject({ x: z.number(), y: z.number(), range: z.number().positive().max(10000), description: label })
 const place = z.number().min(0).max(120),
     extent = z.number().positive().max(120)
-/** Só estes viram parede em ambiente aberto: as paredes da mesa bloqueiam movimento e visão juntos. */
+/** Só estes viram parede em ambiente aberto: as paredes comuns da mesa bloqueiam movimento e visão juntos. */
 export const solidKind = z.enum(["building", "rock", "wall"])
 export const featureKind = z.enum(["object", "vegetation", "water", "slope"])
 const path = z.strictObject({ name: label, width: z.number().min(1).max(120), points: z.array(z.strictObject({ x: place, y: place })).min(2).max(60) })

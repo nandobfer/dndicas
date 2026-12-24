@@ -148,9 +148,8 @@ export function battlemapFlow(d: Draft, availability: Availability | undefined, 
     else if (reworded && !running) notices.push({ id: "reworded", tone: "warning", text: "O pedido mudou depois desta planta. Repita a planta para usá-lo ou siga com a atual." })
     if (c.stale) notices.push({ id: "stale", tone: "warning", text: "A arte é anterior aos ajustes. Confira a sobreposição antes de aprovar." })
     if (isFree(c.plan)) {
-        // A parede da mesa barra passagem e visão juntas: um vazio que se vê e não se cruza não tem como ser aplicado.
-        if (c.plan.features.some((row) => row.kind === "chasm"))
-            notices.push({ id: "chasm", tone: "warning", text: "Esta planta tem abismo. A mesa não impede que as peças passem por cima dele: controle isso durante o jogo ou, em Editar paredes, feche a área, o que também bloqueia a visão." })
+        if (c.graph.walls.some((w) => w.void))
+            notices.push({ id: "chasm", tone: "info", text: "Esta planta tem abismo: as peças dos jogadores param na beirada (linha tracejada), mas se vê o outro lado. Para mudar isso, use Editar paredes antes de aplicar." })
         if (c.plan.barriers.some((row) => row.blocks))
             notices.push({ id: "barrier", tone: "info", text: "Esta planta tem barreira fechada, sem porta: ela bloqueia passagem e visão. Para mudar isso, use Editar paredes antes de aplicar." })
     }

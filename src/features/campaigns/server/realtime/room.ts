@@ -705,7 +705,7 @@ async function open(s: Scope, first: Identity, remove: () => void) {
         if (board.vision?.ambient && (board.vision.ambient.manualFog || board.vision.ambient.persistent))
             board.vision = { ...board.vision, fogRevision: board.sequence }
         if (board.vision && p.perspective && drawingSequence === undefined)
-            Object.assign(board.vision, { scene: p.perspective.scene(sourceKey), walls: p.perspective.walls() })
+            Object.assign(board.vision, { scene: p.perspective.scene(sourceKey), walls: p.perspective.walls(), voids: p.perspective.voids() })
         const sameScope = previous && previous.vision?.as === board.vision?.as && oldView?.scopeKey === p.perspective?.scopeKey
         const { revision: sequence } = await verify(p)
         if (

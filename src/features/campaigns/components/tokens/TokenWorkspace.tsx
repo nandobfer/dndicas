@@ -5,7 +5,7 @@ import { useLayoutEffect } from "react"
 import { useRoom } from "../../table/realtime/session"
 import { mountVision } from "../../vision/renderer"
 import { presets } from "../../vision/presets"
-import { decodeWalls } from "../../vision/scene"
+import { decodeWalls, solidWalls } from "../../vision/scene"
 import { spatialIndex } from "../../barriers/collision"
 import { VisionTools } from "../vision/VisionTools"
 import { FogTools } from "../vision/FogTools"
@@ -348,7 +348,8 @@ function Session({
         return true
     }
     const segments = data?.vision?.walls,
-        walls = useMemo(() => (owner || !segments ? undefined : spatialIndex(decodeWalls(segments))), [owner, segments])
+        voids = data?.vision?.voids,
+        walls = useMemo(() => (owner || !segments ? undefined : spatialIndex(decodeWalls(solidWalls({ walls: segments, voids })))), [owner, segments, voids])
     const vision = useRef<ReturnType<typeof mountVision> | null>(null)
     const positions = useTokenInteraction(
         control,

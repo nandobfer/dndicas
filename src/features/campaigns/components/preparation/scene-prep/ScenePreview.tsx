@@ -12,7 +12,7 @@ import { useScenePreview } from "../../../hooks/useScenePreview"
 import type { Camera, Point } from "../../../maps/geometry"
 import type { LinkedSceneDto, ScenePreviewDto } from "../../../scene-prep/dto"
 import type { PreviewInput } from "../../../scene-prep/schema"
-import { decodeWalls } from "../../../vision/scene"
+import { decodeWalls, solidWalls } from "../../../vision/scene"
 import { mountVision } from "../../../vision/renderer"
 import { MapViewport, type Control } from "../../maps/MapViewport"
 
@@ -87,7 +87,7 @@ function Stage({ data, eye, look }: { data: ScenePreviewDto; eye: PreviewInput; 
     const listed = useRef(items)
     useLayoutEffect(() => void (listed.current = items), [items])
     const preview = useMemo(() => ({ ...map, video: undefined }), [map])
-    const segments = useMemo(() => decodeWalls(vision.walls ?? []), [vision.walls])
+    const segments = useMemo(() => decodeWalls(solidWalls(vision)), [vision])
 
     const { width, height, grid } = map
     const seen = useRef<ReturnType<typeof mountVision> | null>(null)

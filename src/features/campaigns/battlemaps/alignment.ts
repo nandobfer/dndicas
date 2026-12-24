@@ -68,20 +68,27 @@ function compareContour(d: Draft, detected: z.infer<typeof analysis>, contrast: 
     for (const { a, b, door, found } of gaps) {
         const s = { a, b },
             v = diff(b, a),
-            wide = length(v)
+            wide = length(v),
+            along = (p: Segment["a"]) => ((p.x - a.x) * v.x + (p.y - a.y) * v.y) / wide
+        /** Parede no meio do vão: duas frestas nas pontas não são a passagem inteira. */
+        const split = closed.some((row) => {
+            const [from, to] = [along(row.a), along(row.b)].sort((p, q) => p - q) as [number, number]
+            return to - from > 0.1 * size && from > 0 && to < wide && away(at(row, 0.5), [s]) < 0.5
+        })
         if (!found.length) {
             // Sem parede nenhuma por perto, quem avisa é o contorno. Uma boca só some se a arte fechou o vão.
             const shut = [0.25, 0.5, 0.75].every((t) => away(at(s, t), closed) < 0.5)
             if (shut || (door && away(at(s, 0.5), seen) <= 1)) push({ ...s, key: `gap:${fingerprint(s)}`, message: door ? "Porta da planta sem vão na arte. Confira a imagem" : "Passagem da planta fechada na arte. Confira a imagem" })
+            else if (split) push({ ...s, key: `gap:${fingerprint(s)}`, message: "Confira posição e largura dos vãos" })
             continue
         }
         // Numa curva, o mesmo vão pode vir partido em dois trechos.
-        const ends = found.flatMap((vent) => [vent.a, vent.b]).map((p) => ((p.x - a.x) * v.x + (p.y - a.y) * v.y) / wide),
+        const ends = found.flatMap((vent) => [vent.a, vent.b]).map(along),
             [from, to] = [Math.min(...ends), Math.max(...ends)]
-        if (Math.max(Math.abs(from), Math.abs(to - wide), Math.abs(to - from - wide)) > 0.4 * size) push({ ...s, key: `gap:${fingerprint(s)}`, message: "Confira posição e largura dos vãos" })
+        if (split || Math.max(Math.abs(from), Math.abs(to - wide), Math.abs(to - from - wide)) > 0.4 * size) push({ ...s, key: `gap:${fingerprint(s)}`, message: "Confira posição e largura dos vãos" })
     }
-    // Uma porta secreta não aparece na arte de propósito.
-    const hidden = new Set(g.doors.filter((o) => o.secret).map((o) => o.wall))
+    // Uma porta secreta não aparece na arte de propósito, e a beirada de um abismo não é parede.
+    const hidden = new Set([...g.doors.filter((o) => o.secret).map((o) => o.wall), ...g.walls.filter((w) => w.void).map((w) => w.id)])
     const state = new Map<string, { kind: "missing" | "shift" | "unsure"; far: number }>()
     for (const [id, s] of lines) {
         if (hidden.has(id)) continue

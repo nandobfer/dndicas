@@ -15,7 +15,7 @@ import type { DiceEvent } from "../../dice/schema"
 import type { PlaybackEvent, PlaybackRequest, MapPlaybackView } from "../../maps/playback"
 import type { SoundEvent, SoundRequest } from "../../sound/schema"
 import { Assembly, mergeMemory, type Fragment } from "../../vision/reconciliation"
-import { mergeScene, wallTest, type Glimpse, type SourceMove, type Wall } from "../../vision/scene"
+import { mergeScene, solidWalls, wallTest, type Glimpse, type SourceMove, type Wall } from "../../vision/scene"
 import { Doc, applyUpdate } from "yjs"
 import { MOVE_BLOCKED, MoveBlocked, isMoveBlockedResponse } from "../../barriers/blocked"
 
@@ -327,11 +327,11 @@ export class TableSession {
         for (const { sources } of this.motion()) for (const s of sources ?? []) if (!moved.has(s.key)) moved.set(s.key, s.position)
         return moved
     }
-    private barriers?: { walls: Wall[]; crosses: ReturnType<typeof wallTest> }
+    private barriers?: { walls?: Wall[]; voids?: Wall[]; crosses: ReturnType<typeof wallTest> }
     private crosses(a: Point, b: Point) {
-        const { walls } = this.scenery
-        if (!walls?.length) return false
-        if (this.barriers?.walls !== walls) this.barriers = { walls, crosses: wallTest(walls) }
+        const { walls, voids } = this.scenery
+        if (!walls?.length && !voids?.length) return false
+        if (!this.barriers || this.barriers.walls !== walls || this.barriers.voids !== voids) this.barriers = { walls, voids, crosses: wallTest(solidWalls({ walls, voids })) }
         return this.barriers.crosses(a, b)
     }
     /**

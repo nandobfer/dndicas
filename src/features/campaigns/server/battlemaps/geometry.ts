@@ -134,6 +134,7 @@ export function mergeSaved(before: Graph, saved: Graph) {
                 s,
                 doors.map((o) => [o.start, o.end]),
             )
+            if (saved.walls.find((w) => w.id === id)!.void) result.walls.at(-1)!.void = true
             doors.forEach(({ locked, open, secret }, n) =>
                 Object.assign(result.doors[result.doors.length - doors.length + n], { locked, open, secret }),
             )

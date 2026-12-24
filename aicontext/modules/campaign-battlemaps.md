@@ -46,7 +46,7 @@
 - As listas abaixo descrevem as plantas anteriores à DND-158; as novas estão em [Planta por contornos](#planta-por-contornos-dnd-158). Interior e Subterrâneo usavam salas, aberturas e paredes de contorno. Exterior e Misto (`isOpen`) são terreno contínuo até a borda, que **nunca** vira parede:
   - `paths`: linhas com largura, curvas e diagonais livres;
   - `features`: desenhados e sem bloqueio (objeto, vegetação, água, desnível);
-  - `solids`: construção fechada, rochedo ou muro. São os únicos obstáculos que viram parede, porque as paredes da mesa bloqueiam movimento e visão juntos. Um caminho sempre abre passagem por eles;
+  - `solids`: construção fechada, rochedo ou muro. São os únicos obstáculos que viram parede, porque as paredes comuns da mesa bloqueiam movimento e visão juntos. Um caminho sempre abre passagem por eles;
   - `rooms` e `openings`: só no Misto, com porta entre o cômodo e o terreno. Num Exterior, o que a IA devolver é descartado (`readOpenPlan`, em `battlemaps/open-plan.ts`) sem perder a geração paga. As listas da planta podem vir vazias, mas precisam vir (`paths`, `features` e `solids`; no Misto, também `rooms` e `openings`): sem elas a etapa falha, para um objeto de erro não virar terreno vazio.
 - `server/battlemaps/prompts.ts` monta os pedidos da planta e da arte por ambiente. O ambiente confirmado prevalece sobre as instruções do agente. **O nome do mapa não vai à IA**: "A estrada até a cervejaria" traria o destino para o mapa.
 - A referência da arte desenha terreno, caminhos, elementos e sólidos. A grade fica centralizada numa imagem de outra proporção e só essa faixa é recortada (`frame`); em terreno aberto, o pedido informa a faixa e as posições em porcentagem da imagem inteira, a partir do mesmo retângulo desenhado (`drawn`, milésimos de célula) e com as casas decimais que esse passo exige na grade: centros diferentes na referência nunca saem iguais no texto. O reforço de paredes ignora rochedos e não faz nada quando a planta não tem paredes.
@@ -58,20 +58,20 @@ As plantas novas têm `version: 2` (`battlemaps/plan-v2.ts`). As antigas não fo
 
 - **Formas** (`Outline`): retângulo, elipse, polígono e túnel (linha com largura), em células com decimais. `curve` suaviza; `natural` marca rocha em vez de alvenaria. A grade é só escala.
 - `floors`: chão transitável. Pisos do mesmo `group` são um espaço contínuo, sem parede entre eles; grupos diferentes têm parede. Em Subterrâneo e Interior, o que não é piso é rocha ou parede. Em Exterior e Misto, o terreno é aberto e `floors` só existe no Misto, para as construções em que se entra.
-- `solids` (pilar, rocha, muro, construção) bloqueiam. `features`, com runa e abismo, só são desenhados.
-- **Abismo** (`chasm`): não é piso na circulação nem no elenco, então separa os dois lados; um `path` por cima é ponte. A mesa **não** barra tokens sobre ele: a parede dela bloqueia passagem e visão juntas, e um vazio não tapa a visão. A janela avisa o mestre antes de aplicar.
+- `solids` (pilar, rocha, muro, construção) bloqueiam. `features` só são desenhados, menos o abismo.
+- **Abismo** (`chasm`): não é piso na circulação nem no elenco, então separa os dois lados; um `path` por cima é ponte. Na mesa, a beirada é uma parede com `void: true`: barra o token do jogador e não tapa a visão nem a luz (`resolveSightSegments`). O editor de paredes a mostra tracejada.
 - `accesses`: boca, passagem, porta, trancada e secreta abrem vão no contorno mais próximo (até 1 célula). Escada, alçapão e chegada (`INNER`) ficam no meio do piso, sem vão. Em lugar fechado, o vão precisa ter outro piso ou a borda do mapa do outro lado: virado para a rocha, é recusado (`outside`). Um piso curto (`sills`), usado na mesa e na arte, liga ambientes que quase se tocam e leva até a borda a saída que para rente a ela.
 - `barriers`: `blocks: false` só desenha; `true` vira parede contínua, sem porta, e só ela pode isolar uma área de propósito. Uma porta na barreira só existe se o mestre a criar no editor de paredes.
 - `battlemaps/contours.ts` divide as bordas nos cruzamentos, mantém só os trechos entre lados diferentes, simplifica e devolve o mesmo `Graph` da mesa: visão, colisão e editor não mudam. `circulation` percorre o piso a cada 1/4 de célula com um token de 1 célula.
 - `battlemaps/terrain.ts` é o leitor único da planta (v1 e v2) para arte, textos, conferência, prévia e [elenco](campaign-cast-distribution.md). Não leia `rooms`, `solids` ou o retângulo envolvente direto.
-- A conferência da arte (`compareContour`, em `battlemaps/alignment.ts`) vale nos dois sentidos: aponta o vão que a arte tem a mais e o vão da planta que sumiu, mudou de lugar ou de largura (0,4 célula). Porta secreta nunca é denunciada.
+- A conferência da arte (`compareContour`, em `battlemaps/alignment.ts`) vale nos dois sentidos: aponta o vão que a arte tem a mais e o vão da planta que sumiu, mudou de lugar ou de largura (0,4 célula). Parede no meio do vão conta: duas frestas nas pontas não valem pela passagem. Porta secreta nunca é denunciada.
 
 ### Problemas e correção automática
 
 - `battlemaps/problems.ts`: cada problema é `{ phase, path, reason }`, com códigos fixos e até 5 por tentativa. `path` leva o índice (`accesses[2].kind`). Nunca guarde o valor recebido, chave desconhecida ou texto da resposta. Mensagem e regra saem de tabelas.
 - A leitura só normaliza o inequívoco: chave extra, número em texto, ponto final repetido, lista opcional ausente e sobra de até meia célula fora do mapa. Não inventa piso nem acesso. Uma planta inválida nunca vira mapa vazio.
 - Só `contract` e `invalid` admitem correção (`server/battlemaps/repair.ts`): **uma** chamada a mais, ao mesmo provedor e modelo, no prazo da primeira e só com 1 minuto de sobra. Leva a planta reprovada e os problemas. JSON ilegível, prazo, provedor, interrupção e arte nunca repetem sozinhos.
-- `amend` não confia na resposta inteira: aplica só os elementos apontados sobre a planta reprovada. Se não bastar, aceita acréscimos e, por último, vizinhos a até 1 célula. Cada tentativa é validada por inteiro. Uma correção que só passa mexendo no que estava certo é recusada (`changed`).
+- `amend` não confia na resposta inteira: aplica só os elementos apontados sobre a planta reprovada. Se não bastar, aceita acréscimos e, por último, vizinhos a até 1 célula. Cada tentativa é validada por inteiro. Uma correção que só passa mexendo no que estava certo é recusada (`changed`). Um acesso válido que a resposta omitiu fica, e uma porta estreita aponta o acesso que a abriu. Lista ausente continua ausente na mescla, para a leitura reprovar.
 - O mestre autoriza na confirmação (**Solicitar planta**, **Repetir planta** e **Preparar tudo** no nível Completo), ligada por padrão. `repair` guarda a autorização e `repaired`, o despacho, gravado antes da chamada. O consumo usa `campaign-battlemap-repair`, e a tela mostra "Corrigindo planta".
 
 ### Posse e recuperação
@@ -94,7 +94,7 @@ As plantas novas têm `version: 2` (`battlemaps/plan-v2.ts`). As antigas não fo
 | `battlemaps/repair` | O que foi pedido, quantos problemas restaram e a duração |
 | `battlemaps/recovery` | `resumed`, `reconciled` ou `interrupted`, se o pedido tinha saído, consumo e a demora desde a queda, não desde o começo da etapa |
 
-- Consumo: `calls`, `inputTokens`, `outputTokens` e `costUsd`, somados de `AiConsumption` pela origem e pelo assunto do trabalho, com a correção. Se uma chamada não informou o valor, a soma é nula, nunca zero.
+- Consumo: `calls` são os envios marcados no trabalho (`dispatched` e `repaired`); `metered`, os que deixaram linha em `AiConsumption`. `inputTokens`, `outputTokens` e `costUsd` só têm valor quando todas as chamadas o informaram; senão são nulos, nunca zero, e a parte conhecida do custo vai em `partialCostUsd`.
 - Custo por planta válida: soma de `costUsd` de **todas** as tentativas `battlemaps/plan`, mais as `battlemaps/recovery` com `stage: "plan"` (a queda não deixa registro em `plan`), dividida pelas `battlemaps/plan` com `result: "done"`. Não some `battlemaps/repair`, que já está incluída, e conte à parte os valores nulos.
 - Sem ID, nome, descrição, pedido, resposta ou mensagem do provedor.
 
@@ -103,7 +103,7 @@ As plantas novas têm `version: 2` (`battlemaps/plan-v2.ts`). As antigas não fo
 ```bash
 docker logs --since 168h dndicas 2>&1 | grep -F '"module":"campaign-battlemap"' | jq -s 'group_by([.environment, .version, .operation, .stage, .result, .code])
   | map({environment: .[0].environment, version: .[0].version, operation: .[0].operation, stage: .[0].stage, result: .[0].result, code: .[0].code,
-         total: length, custo: (map(.costUsd // 0) | add), semCusto: (map(select(.sent and .costUsd == null)) | length), duracaoMediaMs: (map(.durationMs) | add / length)})'
+         total: length, custo: (map(.costUsd // 0) | add), custoParcial: (map(.partialCostUsd // 0) | add), semCusto: (map(select(.sent and .costUsd == null)) | length), duracaoMediaMs: (map(.durationMs) | add / length)})'
 ```
 
 - Retenção: os registros vivem só no log do container (`json-file`, sem rotação nem coletor). **Recriar o container num deploy apaga o histórico**: extraia o resumo antes de publicar, ou a janela começa no último deploy. O Prometheus não recebe estes registros.

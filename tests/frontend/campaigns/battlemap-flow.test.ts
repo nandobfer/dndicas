@@ -48,9 +48,10 @@ describe("ação principal por estado", () => {
         expect(text).toContain("Conferindo a arte guardada")
         expect(text).toContain("sem gerar outra arte")
     })
-    it("avisa do que a mesa não aplica sozinha: abismo e barreira fechada", () => {
+    it("avisa como a mesa aplica o abismo e a barreira fechada", () => {
         const free = { version: 2, environment: "underground", floors: [], solids: [], accesses: [], paths: [], lights: [], rooms: [], openings: [], features: [{ kind: "chasm" }], barriers: [{ blocks: true }] } as unknown as Content["plan"]
-        expect(battlemapFlow(draft(content({ plan: free })), on, false).notices.map((n) => n.id)).toEqual(expect.arrayContaining(["chasm", "barrier"]))
+        const graph = { walls: [{ id: "w", a: "a", b: "b", revision: 0, void: true }], doors: [], vertices: [] } as unknown as Content["graph"]
+        expect(battlemapFlow(draft(content({ plan: free, graph })), on, false).notices.map((n) => n.id)).toEqual(expect.arrayContaining(["chasm", "barrier"]))
     })
     it("pendências da análise bloqueiam a aprovação com motivo", () => {
         const f = battlemapFlow(draft(content({ plan, asset: "art", checked: true, issues: [issue] }), { accepted: content({ plan }) }), on, false)

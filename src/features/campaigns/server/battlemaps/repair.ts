@@ -54,7 +54,10 @@ function pair(before: unknown[], after: unknown[]) {
     take(same)
     take((a, b) => !!name(a) && name(a) === name(b))
     take((a, b, i, j) => i === j && before.length === after.length)
-    take((a, b) => !name(a) && !name(b) && near(boxOf(a), boxOf(b)))
+    const beside = (a: unknown, b: unknown) => !name(a) && !name(b) && near(boxOf(a), boxOf(b))
+    // Dois acessos lado a lado: o do mesmo tipo é o mesmo acesso.
+    take((a, b) => isItem(a) && isItem(b) && a.kind === b.kind && beside(a, b))
+    take(beside)
     return { found, extra: [...free].map((j) => after[j]) }
 }
 /** Até onde a correção pode ir: só os elementos apontados; com acréscimos para ligar; com os vizinhos deles. */
@@ -63,7 +66,8 @@ const REACHES = ["pointed", "added", "linked"] as const
 const MAX_CHECKS = 6
 /**
  * Aplica a correção sobre a planta reprovada: o que não foi apontado volta a ser o da candidata. Um elemento só deixa de ser protegido
- * quando a própria validação o reprova. Se a planta só vale trocando partes alheias ao erro, a correção é recusada.
+ * quando a própria validação o reprova. Se a planta só vale trocando partes alheias ao erro, a correção é recusada. Uma lista ausente
+ * nunca vira lista vazia: a leitura precisa ver a falta, ou duas respostas sem planta passariam por um lugar vazio.
  */
 export async function amend<T>(candidate: unknown, answer: unknown, problems: readonly Problem[], check: (plan: unknown) => T): Promise<T> {
     if (!isItem(candidate) || !isItem(answer)) return check(answer)
@@ -71,6 +75,8 @@ export async function amend<T>(candidate: unknown, answer: unknown, problems: re
     /** Elementos liberados, por índice na candidata, e listas liberadas por inteiro. */
     const pointed = new Map<List, Set<number>>(LISTS.map((list) => [list, new Set()])),
         whole = new Set<List>(LISTS.filter((list) => candidate[list] !== undefined && candidate[list] !== null && !Array.isArray(candidate[list])))
+    /** Acessos demais só se resolvem tirando algum. Nos outros casos, um acesso que a correção omitiu não sai: pode ser a passagem secreta. */
+    const crowded = problems.some(({ path, reason }) => path === "accesses" && reason === "many")
     const adding = new Set<List>()
     /** `origins`: de que elemento da candidata veio cada um da planta conferida. Falso: nada novo a liberar. */
     const release = (found: readonly Problem[], origins?: Map<List, (number | null)[]>) => {
@@ -100,18 +106,23 @@ export async function amend<T>(candidate: unknown, answer: unknown, problems: re
             LISTS.map((list) => {
                 const before = rows(candidate, list),
                     after = rows(answer, list)
-                if (whole.has(list)) return [list, (origins.set(list, after.map(() => null)), after)]
+                const keeping = whole.has(list) && list === "accesses" && !crowded && Array.isArray(candidate[list])
+                if (!Array.isArray(answer[list])) {
+                    origins.set(list, before.map((_, i) => i))
+                    return [list, Array.isArray(candidate[list]) ? candidate[list] : (answer[list] ?? candidate[list])]
+                }
+                if (whole.has(list) && !keeping) return [list, (origins.set(list, after.map(() => null)), after)]
                 const { found, extra } = pair(before, after),
                     result: unknown[] = [],
                     from: (number | null)[] = []
                 before.forEach((row, i) => {
                     const free = pointed.get(list)!.has(i) || (reach === "linked" && linked(list, row) && boxes.some((box) => near(box, boxOf(row))))
-                    const next = !free ? row : found.has(i) ? after[found.get(i)!] : extra.shift()
+                    const next = keeping ? (found.has(i) ? after[found.get(i)!] : row) : !free ? row : found.has(i) ? after[found.get(i)!] : extra.shift()
                     if (next === undefined) return
                     result.push(next)
                     from.push(i)
                 })
-                if (adding.has(list) || (reach !== "pointed" && ["floors", "accesses", "paths"].includes(list))) for (const row of extra) from.push(result.push(row) && null)
+                if (keeping || adding.has(list) || (reach !== "pointed" && ["floors", "accesses", "paths"].includes(list))) for (const row of extra) from.push(result.push(row) && null)
                 origins.set(list, from)
                 return [list, result]
             }),

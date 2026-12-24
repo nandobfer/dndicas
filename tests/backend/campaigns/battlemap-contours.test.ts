@@ -8,7 +8,7 @@ import { PlanError } from "@/features/campaigns/battlemaps/problems"
 import type { Draft } from "@/features/campaigns/battlemaps/schema"
 import { compare } from "@/features/campaigns/battlemaps/alignment"
 import { inspect } from "@/features/campaigns/battlemaps/validation"
-import { wallsOf } from "@/features/campaigns/barriers/geometry"
+import { resolveSightSegments, resolveVoidSegments, wallsOf } from "@/features/campaigns/barriers/geometry"
 import { validateBarrierGraph } from "@/features/campaigns/barriers/graph"
 
 const S = initialGrid.size
@@ -172,6 +172,20 @@ describe("planta reprovada", () => {
     ])("%s", (_name, answer, problem) => expect(reject("underground", answer)).toContainEqual({ phase: "geometry", ...problem }))
     it("um pilar que entope o corredor deixa a passagem estreita", () =>
         expect(reject("indoor", { floors: [room, { shape: "rect", name: "Corredor", group: "s", x: 10, y: 5, w: 5, h: 2 }, { shape: "rect", name: "Fundo", group: "s", x: 15, y: 3, w: 4, h: 6 }], solids: [{ shape: "ellipse", name: "Pilar", kind: "pillar", x: 12.5, y: 6, rx: 0.6, ry: 0.6 }], accesses: [{ kind: "stairs", x: 4, y: 6 }, { kind: "door", x: 10, y: 6 }] })).toContainEqual({ phase: "geometry", path: "floors[2]", reason: "narrow" }))
+    it("a porta estreita aponta o acesso que a abriu", () =>
+        expect(reject("indoor", {
+            floors: [{ shape: "rect", name: "A", x: 1, y: 2, w: 5, h: 6 }, { shape: "rect", name: "B", x: 6, y: 7.3, w: 5, h: 5 }, { shape: "rect", name: "C", x: 6, y: 2, w: 5, h: 5.3 }],
+            accesses: [{ kind: "stairs", x: 3, y: 5 }, { kind: "secret", x: 6, y: 3.5 }, { kind: "door", x: 6, y: 7.65 }, { kind: "door", x: 8.5, y: 7.3 }],
+        })).toEqual([{ phase: "geometry", path: "accesses[2]", reason: "crowded" }]))
+    it("uma porta que ficou estreita depois também aponta o acesso que a abriu", () => {
+        const { d, problems } = build("indoor", {
+            floors: [{ shape: "rect", name: "A", x: 1, y: 2, w: 5, h: 6 }, { shape: "rect", name: "B", x: 6, y: 2, w: 5, h: 6 }],
+            accesses: [{ kind: "stairs", x: 3, y: 5 }, { kind: "secret", x: 6, y: 3 }, { kind: "door", x: 6, y: 6 }],
+        })
+        expect(problems).toEqual([])
+        const doors = d.current.graph.doors.map((door) => (door.secret ? door : { ...door, end: (door.start + door.end) / 2 }))
+        expect(inspect(d, { ...d.current, graph: { ...d.current.graph, doors } })?.problems).toEqual([{ phase: "geometry", path: "accesses[2]", reason: "narrow" }])
+    })
     it("recusa contornos com detalhes demais em vez de sobrecarregar a mesa", () => {
         const solids = Array.from({ length: 80 }, (_, i) => ({ shape: "ellipse", name: "Pilar", kind: "pillar", x: 6 + (i % 10) * 11, y: 6 + Math.floor(i / 10) * 13, rx: 4.5, ry: 5 }))
         expect(reject("outdoor", { solids }, 120, 120)).toContainEqual({ phase: "geometry", path: "solids", reason: "segments" })
@@ -196,6 +210,17 @@ describe("abismo", () => {
         expect(build("underground", { floors: [hall], features: [chasm], accesses: [stairs], paths: [{ name: "Ponte", width: 2, points: P([7, 5], [14, 5]) }] }).problems).toEqual([])
         expect(build("underground", { floors: [hall], features: [chasm], accesses: [stairs, { kind: "stairs", x: 16, y: 5 }] }).problems).toEqual([])
     })
+    it("a beirada impede a passagem sem tapar a visão, e a ponte a interrompe", () => {
+        const both = [stairs, { kind: "stairs", x: 16, y: 5 }],
+            plain = build("underground", { floors: [hall], accesses: both }).graph,
+            { graph } = build("underground", { floors: [hall], features: [chasm], accesses: both, paths: [{ name: "Ponte", width: 2, points: P([7, 5], [14, 5]) }] })
+        const total = (list: { a: { x: number; y: number }; b: { x: number; y: number } }[]) => list.reduce((sum, { a, b }) => sum + Math.hypot(a.x - b.x, a.y - b.y) / S, 0)
+        expect(total(resolveSightSegments(graph))).toBeCloseTo(total(resolveSightSegments(plain)))
+        // Duas beiradas de 8 células menos a largura da ponte, e os dois lados da ponte sobre o vazio.
+        expect(total(resolveVoidSegments(graph))).toBeCloseTo(2 * 6 + 2 * 3)
+        expect(crossed(graph, [7, 2.5], [14, 2.5])).toBe(true)
+        expect(crossed(graph, [7, 5.1], [14, 5.1])).toBe(false)
+    })
 })
 describe("conferência da arte por contornos", () => {
     const { d, graph } = build("indoor", {
@@ -211,6 +236,12 @@ describe("conferência da arte por contornos", () => {
     it("a arte fiel não gera pendência", () => expect(messages(art())).toEqual([]))
     it("aponta a porta que sumiu", () => expect(messages(art(() => []))).toEqual(["Porta da planta sem vão na arte. Confira a imagem"]))
     it("aponta a porta que mudou de largura", () => expect(messages(art((from, to) => [[from, from + (to - from) / 3]]))).toEqual(["Confira posição e largura dos vãos"]))
+    it("duas frestas nas pontas da porta não valem pela passagem inteira", () => {
+        const side = (from: number, to: number, k: number): [number, number][] => [[from, from + (to - from) * k], [to - (to - from) * k, to]]
+        expect(messages(art((from, to) => side(from, to, 0.25)))).toEqual(["Confira posição e largura dos vãos"])
+        // Um vão contínuo que a IA descreveu em dois pedaços que se tocam continua valendo.
+        expect(messages(art((from, to) => side(from, to, 0.5)))).toEqual([])
+    })
     it("aponta a boca que a arte fechou", () => expect(messages([...art(), { a: point({ x: 2 * S, y: 0 }), b: point({ x: 4 * S, y: 0 }), uncertain: false, doors: [] }])).toEqual(["Passagem da planta fechada na arte. Confira a imagem"]))
     it("não denuncia uma porta secreta", () => {
         const secret = structuredClone(d)

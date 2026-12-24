@@ -87,6 +87,7 @@ export const scenePreviewRoute = withRoute<{ id: string; sceneId: string }>(asyn
                     empty: vision.empty,
                     scene: vision.scene((id) => keys.get(id) ?? keys.set(id, `s${next++}`).get(id)!),
                     walls: vision.walls(),
+                    voids: vision.voids(),
                 },
                 doors: projectBarriers(graph, "", false).doors.filter((door) => knownDoor(vision, door)).map(({ a, b, open }) => ({ a, b, open })),
                 exposure: asset.exposure ?? null,

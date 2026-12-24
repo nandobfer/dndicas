@@ -25,7 +25,7 @@ import { edit } from "@/features/campaigns/table/editor/schema"
 import { references, type Board } from "@/features/campaigns/tokens/schema"
 import type { Draft } from "@/features/campaigns/battlemaps/schema"
 import { spatialIndex } from "@/features/campaigns/barriers/collision"
-import { resolveBlockingSegments } from "@/features/campaigns/barriers/geometry"
+import { projectPointToSegment, resolveBlockingSegments, wallsOf } from "@/features/campaigns/barriers/geometry"
 import sharp from "sharp"
 import { append } from "@/features/campaigns/battlemaps/geometry"
 import { reference } from "@/features/campaigns/server/battlemaps/artwork"
@@ -299,31 +299,42 @@ it("Aplicar \u00e0 cena: a ativa\u00e7\u00e3o publica as paredes e o jogador col
 // DND-158: as duas cenas de aceite, da resposta da IA ao token na mesa.
 const P = (...points: [number, number][]) => points.map(([x, y]) => ({ x, y }))
 const cell = (x: number, y: number) => ({ x: x * 70, y: y * 70 })
-/** Corredor da escada ao sul, salão redondo com quatro nichos, um globo em cada um e a barreira fechada em volta do altar. */
-const NICHES = [[3.6, 2.6], [11.4, 2.6], [3.6, 10.4], [11.4, 10.4]] as const
+/** Câmara quase quadrada, escada ao sul, dois nichos a oeste e dois a leste com um globo em cada, e a barreira fechada em volta do altar. */
+const NICHES = [[2.2, 3.5], [2.2, 8.5], [12.8, 3.5], [12.8, 8.5]] as const
 const SANCTUARY = {
     floors: [
-        { shape: "ellipse", name: "Santuário", group: "s", x: 7.5, y: 6.5, rx: 5, ry: 5 },
-        { shape: "tunnel", name: "Corredor sul", group: "s", width: 2, points: P([7.5, 11], [7.5, 14.5]) },
+        { shape: "rect", name: "Santuário", group: "s", x: 2.5, y: 1.2, w: 10, h: 9.6 },
+        { shape: "tunnel", name: "Corredor sul", group: "s", width: 2, points: P([7.5, 10.5], [7.5, 14.5]) },
         ...NICHES.map(([x, y], i) => ({ shape: "ellipse", name: `Nicho ${i + 1}`, group: "s", x, y, rx: 1.5, ry: 1.5 })),
     ],
     accesses: [{ kind: "stairs", x: 7.5, y: 13.5 }],
     features: [
-        { shape: "ellipse", name: "Círculo rúnico", kind: "rune", x: 7.5, y: 6.5, rx: 3, ry: 3 },
+        { shape: "ellipse", name: "Círculo rúnico", kind: "rune", x: 7.5, y: 6, rx: 2.8, ry: 2.8 },
         ...NICHES.map(([x, y], i) => ({ shape: "ellipse", name: `Globo ${i + 1}`, kind: "object", x, y, rx: 0.3, ry: 0.3 })),
     ],
-    barriers: [{ shape: "ellipse", name: "Barreira", blocks: true, x: 7.5, y: 6.5, rx: 2, ry: 2 }],
+    barriers: [{ shape: "ellipse", name: "Barreira", blocks: true, x: 7.5, y: 6, rx: 2.3, ry: 2.3 }],
     lights: NICHES.map(([x, y], i) => ({ x, y, range: 4, description: `Globo ${i + 1}` })),
 }
-/** Boca a oeste, câmara com reentrância e pilar, e um túnel sinuoso que se bifurca. */
+/** Uma boca a oeste e outra a leste, câmara com reentrância e pilar, e um túnel sinuoso que se bifurca. */
 const CAVE = {
     floors: [
         { shape: "polygon", name: "Câmara", group: "g", natural: true, curve: true, points: P([0, 7], [4, 3], [9, 4], [10, 8], [8, 11], [6, 9.5], [3, 12], [0, 11]) },
-        { shape: "tunnel", name: "Túnel", group: "g", natural: true, curve: true, width: 2, points: P([9, 7], [12, 7], [14, 10], [18, 11]) },
+        { shape: "tunnel", name: "Túnel", group: "g", natural: true, curve: true, width: 2, points: P([9, 7], [12, 7], [14, 10], [18, 11], [20, 11]) },
         { shape: "tunnel", name: "Ramo", group: "g", natural: true, width: 2, points: P([12, 7], [15, 3], [18, 3]) },
     ],
-    accesses: [{ kind: "mouth", x: 0, y: 9, width: 2 }],
+    accesses: [{ kind: "mouth", x: 0, y: 9, width: 2 }, { kind: "mouth", x: 20, y: 11, width: 2 }],
     solids: [{ shape: "ellipse", name: "Coluna", kind: "pillar", x: 5, y: 7, rx: 0.7, ry: 0.7 }],
+}
+const MOUTHS = [[0, 9], [20, 11]] as const
+/** Distância, em células, entre o meio de uma boca e a parede mais próxima. */
+const clearance = (graph: Draft["current"]["graph"], [x, y]: readonly [number, number]) => Math.min(...[...wallsOf(graph).values()].map((s) => projectPointToSegment(cell(x, y), s).distance)) / 70
+/** Cor da referência da arte em cada ponto da grade. */
+async function painted(d: Draft) {
+    const { data: pixels, info } = await sharp(await reference(d)).removeAlpha().raw().toBuffer({ resolveWithObject: true })
+    return (x: number, y: number) => {
+        const from = (Math.round(y * 70) * info.width + Math.round(x * 70)) * info.channels
+        return pixels.subarray(from, from + 3).toString("hex")
+    }
 }
 async function applied(d: Draft) {
     const done = await update(d, "apply", { name: "Aceite", replace: false })
@@ -361,35 +372,44 @@ it("santuário dos quatro globos: escada ao sul, nichos e barreira fechada chega
     const reopened = await data(battlemap(d.id))
     expect(reopened.current).toEqual(d.current)
     expect(reopened.current.plan).toMatchObject({ version: 2, features: [{ kind: "rune" }, ...NICHES.map((_, i) => ({ name: `Globo ${i + 1}` }))] })
-
     expect(reopened.current.lights).toEqual(NICHES.map(([x, y], i) => expect.objectContaining({ ...cell(x, y), description: `Globo ${i + 1}` })))
+    // A referência da arte: um globo em cada nicho, sobre o piso, e o corredor inteiro livre em volta da barreira.
+    const color = await painted(d),
+        floor = color(7.5, 12)
+    expect(new Set(NICHES.map(([x, y]) => color(x, y)))).toEqual(new Set(["8a5a2b"]))
+    for (const [x, y] of NICHES) expect(color(x + (x < 7.5 ? -0.8 : 0.8), y)).toBe(floor)
+    for (let turn = 0; turn < 24; turn++) expect(color(7.5 + 3.7 * Math.cos((turn * Math.PI) / 12), 6 + 3.7 * Math.sin((turn * Math.PI) / 12))).toBe(floor)
+    expect(color(1, 6)).not.toBe(floor)
     const place = survey(d)
-    for (const [x, y] of [[0.5, 0.5], [7.5, 6.5]] as const) {
+    for (const [x, y] of [[0.5, 0.5], [7.5, 6]] as const) {
         // Nem na rocha nem dentro da barreira, onde ninguém chega.
         const spot = place.nearest(cell(x, y), 1, [])!
-        expect(Math.hypot(spot.x / 70 - 7.5, spot.y / 70 - 6.5)).toBeGreaterThan(2.4)
+        expect(Math.hypot(spot.x / 70 - 7.5, spot.y / 70 - 6)).toBeGreaterThan(2.7)
         expect(place.fits({ position: spot, size: 1 }, [])).toBe(true)
     }
 
     const { scene } = await applied(d)
     const move = await walker(scene!, cell(7.5, 13.5))
-    expect(await move(cell(7.5, 10))).toEqual(cell(7.5, 10))
-    // A runa não barra ninguém; a barreira barra dos dois lados, sem porta para o jogador abrir.
-    expect(await move(cell(7.5, 9.2))).toEqual(cell(7.5, 9.2))
-    expect(await move(cell(7.5, 6.5))).toBeNull()
-    expect(await move(cell(4.5, 9.2))).toEqual(cell(4.5, 9.2))
-    expect(await move(cell(3.7, 10.2))).toEqual(cell(3.7, 10.2))
+    // A volta inteira pelo corredor; de cada lado, a barreira fecha o centro, sem porta para o jogador abrir.
+    for (const [x, y] of [[7.5, 9.6], [11.3, 9.6], [11.3, 6], [11.3, 2.4], [7.5, 2.4], [3.7, 2.4], [3.7, 6], [3.7, 9.6]] as const) {
+        expect(await move(cell(x, y))).toEqual(cell(x, y))
+        expect(await move(cell(7.5, 6))).toBeNull()
+    }
+    // A runa não barra ninguém, e do corredor se entra no nicho.
+    expect(await move(cell(4.95, 7.6))).toEqual(cell(4.95, 7.6))
+    expect(await move(cell(3.7, 8.5))).toEqual(cell(3.7, 8.5))
+    expect(await move(cell(2.3, 8.5))).toEqual(cell(2.3, 8.5))
     expect(await move(cell(1, 13))).toBeNull()
     m.actor = "gm"
     const master = ((await (await tokens(scene!)).json()).data as Board).barriers!
     expect(master.doors).toEqual([])
     expect(master.graph!.walls).toHaveLength(d.current.graph.walls.length)
     const seen = await commit({ action: "replace", stamp: master.stamp, graph: master.graph! })
-    expect(seen.perspective.sees(cell(4.6, 9.4))).toBe(true)
-    expect(seen.perspective.sees(cell(7.5, 6.5))).toBe(false)
+    expect(seen.perspective.sees(cell(4.6, 9))).toBe(true)
+    expect(seen.perspective.sees(cell(7.5, 6))).toBe(false)
 }, 60000)
 
-it("gruta com câmara, túnel sinuoso e bifurcação: sem porta nem parede interna, e a rocha barra o token", async () => {
+it("gruta com duas bocas, câmara, túnel sinuoso e bifurcação: sem porta nem parede interna, e a rocha barra o token", async () => {
     answer = CAVE
     // Na revisão, o mestre fecha com um muro curto a passagem a oeste da coluna.
     let drawn = 0
@@ -401,15 +421,14 @@ it("gruta com câmara, túnel sinuoso e bifurcação: sem porta nem parede inter
     expect(d.current.graph.doors).toEqual([])
     expect(d.current.graph.walls).toHaveLength(drawn + 1)
     // A referência da arte mostra o mesmo piso contínuo: a boca e os dois ramos são piso, e entre eles há rocha.
-    const { data: pixels, info } = await sharp(await reference(d)).removeAlpha().raw().toBuffer({ resolveWithObject: true })
-    const color = (x: number, y: number) => {
-        const from = (Math.round(y * 70) * info.width + Math.round(x * 70)) * info.channels
-        return pixels.subarray(from, from + 3).toString("hex")
-    }
-    const floor = color(7, 5)
-    expect([color(0.3, 9), color(12, 7), color(16.5, 3), color(16, 10.5)]).toEqual([floor, floor, floor, floor])
+    const color = await painted(d),
+        floor = color(7, 5)
+    expect([color(0.2, 9), color(19.8, 11), color(12, 7), color(16.5, 3), color(16, 10.5)]).toEqual(Array(5).fill(floor))
     for (const [x, y] of [[16.5, 6.5], [5, 7], [1, 2]] as const) expect(color(x, y)).not.toBe(floor)
-    expect((await data(battlemap(d.id))).current).toEqual(d.current)
+    const reopened = await data(battlemap(d.id))
+    expect(reopened.current).toEqual(d.current)
+    // As duas bocas seguem abertas depois da edição do mestre e de reabrir.
+    for (const mouth of MOUTHS) expect(clearance(reopened.current.graph, mouth)).toBeGreaterThan(0.8)
     const place = survey(d),
         spot = place.nearest(cell(16, 7), 1, [])!
     expect(place.fits({ position: spot, size: 1 }, [])).toBe(true)
@@ -432,10 +451,43 @@ it("gruta com câmara, túnel sinuoso e bifurcação: sem porta nem parede inter
     expect(await move(cell(16, 10.5))).toBeNull()
     expect(await move(cell(12, 7))).toEqual(cell(12, 7))
     expect(await move(cell(14, 10))).toEqual(cell(14, 10))
+    // Até a outra boca, na borda leste, e de volta.
+    expect(await move(cell(17.5, 10.9))).toEqual(cell(17.5, 10.9))
+    expect(await move(cell(19.4, 11))).toEqual(cell(19.4, 11))
+    expect(await move(cell(17.5, 10.9))).toEqual(cell(17.5, 10.9))
+    expect(await move(cell(14, 10))).toEqual(cell(14, 10))
     // A visão segue o mesmo contorno: alcança a bifurcação, e a rocha esconde o outro ramo.
     m.actor = "gm"
     const master = ((await (await tokens(scene!)).json()).data as Board).barriers!
+    for (const mouth of MOUTHS) expect(clearance(master.graph!, mouth)).toBeGreaterThan(0.8)
     const seen = await commit({ action: "replace", stamp: master.stamp, graph: master.graph! })
     expect(seen.perspective.sees(cell(12, 7))).toBe(true)
     expect(seen.perspective.sees(cell(16, 3))).toBe(false)
+}, 60000)
+
+it("salão cortado por um abismo: o token do jogador só atravessa pela ponte e enxerga o outro lado", async () => {
+    answer = {
+        floors: [{ shape: "rect", name: "Salão", x: 1, y: 1, w: 18, h: 8 }],
+        accesses: [{ kind: "stairs", x: 3, y: 5 }, { kind: "stairs", x: 16, y: 5 }],
+        features: [{ shape: "rect", name: "Fenda", kind: "chasm", x: 9, y: 0, w: 3, h: 10 }],
+        paths: [{ name: "Ponte", width: 2, points: P([7, 5], [14, 5]) }],
+    }
+    const d = await savedMap({ name: "Fenda", environment: "underground", columns: 20, rows: 10 })
+    const { scene } = await applied(d)
+    const move = await walker(scene!, cell(7, 2.5))
+    expect(await move(cell(14, 2.5))).toBeNull()
+    expect(await move(cell(10.5, 2.5))).toBeNull()
+    m.actor = "gm"
+    const master = ((await (await tokens(scene!)).json()).data as Board).barriers!
+    expect(master.graph!.walls.filter((w) => w.void)).toHaveLength(d.current.graph.walls.filter((w) => w.void).length)
+    // Do mesmo lado de onde não se passa, o outro lado aparece.
+    const seen = await commit({ action: "replace", stamp: master.stamp, graph: master.graph! })
+    expect(seen.perspective.sees(cell(13, 2.5))).toBe(true)
+    expect(await move(cell(7, 5))).toEqual(cell(7, 5))
+    expect(await move(cell(10.5, 5))).toEqual(cell(10.5, 5))
+    // Do meio da ponte também não se cai no vazio.
+    expect(await move(cell(10.5, 2.5))).toBeNull()
+    expect(await move(cell(14, 5))).toEqual(cell(14, 5))
+    expect(await move(cell(14, 7.5))).toEqual(cell(14, 7.5))
+    expect(await move(cell(7, 7.5))).toBeNull()
 }, 60000)

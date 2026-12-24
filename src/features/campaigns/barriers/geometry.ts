@@ -33,6 +33,7 @@ export function snapBarrierPoint(g: Graph, p: Point, grid: Grid, zoom: number, f
         cross = gridToWorld(grid, { x: Math.round(q.x), y: Math.round(q.y) })
     return length(diff(p, cross)) <= r ? cross : p
 }
+/** Tudo o que impede a passagem, inclusive a beirada de um vazio. */
 export function resolveBlockingSegments(g: Graph) {
     const lines = wallsOf(g),
         result: Segment[] = []
@@ -48,3 +49,7 @@ export function resolveBlockingSegments(g: Graph) {
     }
     return result
 }
+/** Só o que também tapa a visão e a luz. */
+export const resolveSightSegments = (g: Graph) => resolveBlockingSegments({ ...g, walls: g.walls.filter((w) => !w.void) })
+/** Só o que impede a passagem sem tapar a visão. */
+export const resolveVoidSegments = (g: Graph) => resolveBlockingSegments({ ...g, walls: g.walls.filter((w) => w.void) })

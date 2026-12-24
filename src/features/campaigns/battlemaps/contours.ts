@@ -151,7 +151,7 @@ export function regions(plan: FreePlan, columns: number, rows: number) {
         floorAt: (p: Point) => floors.find((row) => covers(row.area, p))?.index ?? -1,
         /** Vazio onde não se anda. Um caminho por cima é ponte. */
         chasm: (p: Point) => hit(chasms, p) && !hit(paths, p),
-        rings: [...floors.map((row) => row.area), ...solids.map((row) => row.area), ...(solids.length ? paths : [])].flatMap((area) => area.rings),
+        rings: [...floors.map((row) => row.area), ...solids.map((row) => row.area), ...chasms, ...(solids.length || chasms.length ? paths : [])].flatMap((area) => area.rings),
         floors: floors.slice(0, declared),
         sills: sills.flatMap((row) => row.area.rings),
         open,
@@ -232,11 +232,12 @@ function between({ kind, x, y, width }: Access, floors: Floor[]): Floor[] {
 }
 export type Regions = ReturnType<typeof regions>
 
-export type Wall = Segment & { door?: { locked: boolean; secret: boolean }; barrier?: number }
+/** `void`: beirada de um abismo, que impede a passagem sem tapar a visão. */
+export type Wall = Segment & { door?: { locked: boolean; secret: boolean }; barrier?: number; void?: boolean }
 /** Vão aberto na parede por um acesso; `outer` quando leva para fora de um lugar fechado. */
 export type Portal = Segment & { access: number; outer: boolean }
 /** `pinned`: outra linha encosta no ponto de partida, que por isso não pode sair. */
-type Chain = { points: Point[]; closed: boolean; pinned?: boolean; sides: [number, number]; barrier?: number }
+type Chain = { points: Point[]; closed: boolean; pinned?: boolean; sides: [number, number]; barrier?: number; void?: boolean }
 
 const cross = (a: Point, b: Point, p: Point) => (b.x - a.x) * (p.y - a.y) - (b.y - a.y) * (p.x - a.x)
 const crosses = (s: Segment, t: Segment) => cross(s.a, s.b, t.a) * cross(s.a, s.b, t.b) < -1e-9 && cross(t.a, t.b, s.a) * cross(t.a, t.b, s.b) < -1e-9
@@ -250,8 +251,8 @@ export function selfCrossing(points: Ring) {
     return sides.some((s, i) => sides.some((t, j) => j > i + 1 && !(i === 0 && j === sides.length - 1) && crosses(s, t)))
 }
 
-type Edge = { a: number; b: number; sides: [number, number]; barrier?: number }
-/** Divide tudo nos cruzamentos e devolve só os trechos que são parede ou barreira. */
+type Edge = { a: number; b: number; sides: [number, number]; barrier?: number; void?: boolean }
+/** Divide tudo nos cruzamentos e devolve só os trechos que são parede, barreira ou beirada de abismo. */
 function arrange(area: Regions, lines: (Segment & { barrier?: number })[], columns: number, rows: number, WELD: number) {
     // Distância da borda em que cada lado é consultado.
     const SIDE = WELD * 1.5
@@ -313,17 +314,19 @@ function arrange(area: Regions, lines: (Segment & { barrier?: number })[], colum
                 b = order[i]!,
                 key = a < b ? `${a}:${b}` : `${b}:${a}`,
                 known = edges.get(key)
-            if (known && (known.barrier === undefined || row.barrier !== undefined)) continue
+            if (known && !(known.void && row.barrier !== undefined)) continue
             const s = { a: points[a]!, b: points[b]! },
                 size = length(diff(s.b, s.a)),
                 mid = at(s, 0.5),
                 n = { x: (-(s.b.y - s.a.y) / size) * SIDE, y: ((s.b.x - s.a.x) / size) * SIDE }
             // O que passa da borda do mapa não existe na mesa; a própria borda fecha o contorno.
             if (mid.x < -1e-9 || mid.y < -1e-9 || mid.x > columns + 1e-9 || mid.y > rows + 1e-9) continue
-            const sides = [area.zone({ x: mid.x + n.x, y: mid.y + n.y }), area.zone({ x: mid.x - n.x, y: mid.y - n.y })].sort((p, q) => p - q) as [number, number]
+            const [one, two] = [{ x: mid.x + n.x, y: mid.y + n.y }, { x: mid.x - n.x, y: mid.y - n.y }],
+                sides = [area.zone(one), area.zone(two)].sort((p, q) => p - q) as [number, number]
             const [low, high] = sides
             if (low !== high && area.walkable(high) && (low !== EDGE || !area.open)) edges.set(key, { a, b, sides })
             else if (row.barrier !== undefined && area.walkable(low) && area.walkable(high)) edges.set(key, { a, b, sides, barrier: row.barrier })
+            else if (area.walkable(low) && area.walkable(high) && area.chasm(one) !== area.chasm(two)) edges.set(key, { a, b, sides, void: true })
         }
     }
     return { points, edges: [...edges.values()] }
@@ -333,7 +336,7 @@ function arrange(area: Regions, lines: (Segment & { barrier?: number })[], colum
 function chain({ points, edges }: { points: Point[]; edges: Edge[] }): Chain[] {
     const around = new Map<number, Edge[]>()
     for (const edge of edges) for (const id of [edge.a, edge.b]) around.set(id, [...(around.get(id) ?? []), edge])
-    const label = (edge: Edge) => `${edge.sides}|${edge.barrier}`
+    const label = (edge: Edge) => `${edge.sides}|${edge.barrier}|${edge.void}`
     const joint = (id: number) => {
         const list = around.get(id)!
         return list.length !== 2 || label(list[0]!) !== label(list[1]!)
@@ -351,7 +354,7 @@ function chain({ points, edges }: { points: Point[]; edges: Edge[] }): Chain[] {
             edge = here === start || joint(here) ? undefined : around.get(here)!.find((next) => !used.has(next))
         }
         const closed = here === start
-        result.push({ points: (closed ? ids.slice(0, -1) : ids).map((id) => points[id]!), closed, pinned: closed && joint(start), sides: first.sides, barrier: first.barrier })
+        result.push({ points: (closed ? ids.slice(0, -1) : ids).map((id) => points[id]!), closed, pinned: closed && joint(start), sides: first.sides, barrier: first.barrier, void: first.void })
     }
     for (const [id, list] of around) if (joint(id)) for (const edge of list) if (!used.has(edge)) walk(id, edge)
     for (const edge of edges) if (!used.has(edge)) walk(edge.a, edge)
@@ -504,7 +507,7 @@ export function contours(plan: FreePlan, columns: number, rows: number): Contour
         let best: { row: Chain; score: number } | undefined,
             rock = Infinity
         for (const row of chains) {
-            if (row.barrier !== undefined || row.sides.includes(BLOCK)) continue
+            if (row.barrier !== undefined || row.void || row.sides.includes(BLOCK)) continue
             const { distance } = measure(row.closed ? [...row.points, row.points[0]!] : row.points).nearest(access),
                 score = distance + (area.walkable(row.sides[0]) === inner || area.open ? 0 : 0.25)
             if (distance > REACH) continue
@@ -531,7 +534,7 @@ export function contours(plan: FreePlan, columns: number, rows: number): Contour
         }
         let from = 0
         for (const cut of [...open.sort((a, b) => a.from - b.from), { from: line.total, to: line.total } as Cut]) {
-            if (cut.from - from > 1e-3) walls.push(...steps(line.part(from, cut.from)).map((s) => ({ ...s, barrier: row.barrier })))
+            if (cut.from - from > 1e-3) walls.push(...steps(line.part(from, cut.from)).map((s) => ({ ...s, barrier: row.barrier, ...(row.void ? { void: true } : {}) })))
             from = cut.to
             const s = { a: line.point(cut.from), b: line.point(cut.to) }
             if (cut.access !== undefined) portals.push({ ...s, access: cut.access, outer: row.sides[0] === EDGE })

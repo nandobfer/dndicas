@@ -102,9 +102,10 @@ function compileFree(plan: FreePlan, grid: Grid, columns: number, rows: number) 
     const { walls, problems } = contours(plan, columns, rows)
     if (problems.length) throw new PlanError(problems)
     const g = emptyGraph()
-    for (const { a, b, door } of walls) {
+    for (const { a, b, door, void: edge } of walls) {
         append(g, { a: gridToWorld(grid, a), b: gridToWorld(grid, b) }, door ? [[0, 1]] : [])
         if (door) Object.assign(g.doors.at(-1)!, door)
+        if (edge) g.walls.at(-1)!.void = true
     }
     return g
 }

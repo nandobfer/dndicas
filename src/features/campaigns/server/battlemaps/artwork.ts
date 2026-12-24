@@ -1,5 +1,5 @@
 import sharp from "sharp"
-import { resolveBlockingSegments, at, span, wallsOf } from "../../barriers/geometry"
+import { resolveSightSegments, at, span, wallsOf } from "../../barriers/geometry"
 import type { Segment } from "../../barriers/schema"
 import type { Draft } from "../../battlemaps/schema"
 import { isFree, type FreePlan, type Outline } from "../../battlemaps/plan-v2"
@@ -95,7 +95,7 @@ export async function reference(d: Draft, ratio?: CampaignRatio) {
         { width, height } = ratio ? dimensions(ratio) : d,
         box = frame(columns, rows, { width, height })
     const g = d.current.graph,
-        segments = resolveBlockingSegments({ ...g, doors: g.doors.map((o) => ({ ...o, open: !o.secret, locked: false })) }).filter(masonry(d)),
+        segments = resolveSightSegments({ ...g, doors: g.doors.map((o) => ({ ...o, open: !o.secret, locked: false })) }).filter(masonry(d)),
         open = isOpen(d.current.plan?.environment)
     const floors =
         (isFree(d.current.plan) ? shapes(d.current.plan, columns, rows) : open ? terrain(d) : "") +
@@ -124,7 +124,7 @@ function structure(d: Draft) {
         lines = wallsOf(g),
         size = d.grid.size
     const path = (segments: Segment[]) => segments.map(({ a, b }) => `M${a.x} ${a.y}L${b.x} ${b.y}`).join(" ")
-    const walls = path(resolveBlockingSegments({ ...g, doors: g.doors.map((o) => ({ ...o, locked: false, open: !o.secret })) }).filter(masonry(d)))
+    const walls = path(resolveSightSegments({ ...g, doors: g.doors.map((o) => ({ ...o, locked: false, open: !o.secret })) }).filter(masonry(d)))
     const { plan } = d.current,
         solid = masonry(d)
     const doors = path(g.doors.filter((o) => !o.secret).map((o) => span(lines.get(o.wall)!, o)).filter((s) => !isFree(plan) || solid(s)))

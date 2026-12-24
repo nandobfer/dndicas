@@ -43,7 +43,8 @@ export function inspect(d: Draft, c: Content): { message: string; problems: Prob
     if (message) return { message, problems: [] }
     if (!c.plan) return
     if (isFree(c.plan)) {
-        const problems = narrowDoors(c.graph, d.grid.size).length ? [{ phase: "geometry", path: "accesses", reason: "narrow" } as const] : walk(d, c.graph, c.plan)
+        const tight = narrowAccesses(d, c.graph, c.plan),
+            problems = tight.length ? tight : walk(d, c.graph, c.plan)
         return problems.length ? { message: limited(problems).map(describeProblem).join(" "), problems: limited(problems) } : undefined
     }
     if (narrowDoors(c.graph, d.grid.size).length || !reachable(d, c.graph, c.plan))
@@ -53,6 +54,19 @@ export function inspect(d: Draft, c: Content): { message: string; problems: Prob
                 : "Há ambientes sem passagem livre de uma célula até a entrada.",
             problems: [],
         }
+}
+/** Portas estreitas demais, cada uma pelo acesso que a abriu: sem o índice, a correção teria de liberar todos os acessos. */
+function narrowAccesses(d: Draft, g: Graph, plan: FreePlan): Problem[] {
+    const doors = narrowDoors(g, d.grid.size)
+    if (!doors.length) return []
+    const lines = wallsOf(g),
+        { portals } = contours(plan, d.settings.columns, d.settings.rows)
+    return doors.map((door) => {
+        const middle = worldToGrid(d.grid, at(span(lines.get(door.wall)!, door), 0.5)),
+            near = portals.map((row) => ({ access: row.access, far: projectPointToSegment(middle, row).distance })).sort((a, b) => a.far - b.far)[0]
+        // Uma porta que o mestre desenhou não vem de nenhum acesso.
+        return { phase: "geometry", path: near && near.far <= 1 ? `accesses[${near.access}]` : "accesses", reason: "narrow" }
+    })
 }
 const openDoors = (g: Graph) => resolveBlockingSegments({ ...g, doors: g.doors.map((o) => ({ ...o, open: true, locked: false })) })
 /** Circulação da planta por contornos sobre as paredes atuais, que o mestre pode ter ajustado. */

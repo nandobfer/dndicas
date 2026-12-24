@@ -45,5 +45,7 @@ export type Vision = {
     scene?: SceneView
     /** Segmentos que bloqueiam a visão e o movimento. */
     walls?: Wall[]
+    /** Segmentos que bloqueiam só o movimento. */
+    voids?: Wall[]
 }
 export const visionCommand = z.strictObject({ action: z.literal("ambient"), stamp: z.string().max(50), ambient })

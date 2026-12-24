@@ -213,6 +213,32 @@ describe("a correção não troca o que estava certo", () => {
         expect(d.failure).toBeUndefined()
         expect(d.current.plan).toMatchObject({ floors: sanctuary.floors.map(({ points }) => ({ points })), accesses: [{ kind: "mouth" }], features: [{ name: "Runas" }], barriers: [{ blocks: false }] })
     })
+    it("alargar uma porta não tira a porta secreta que a resposta omitiu", async () => {
+        const rooms = [{ shape: "rect", name: "A", x: 1, y: 2, w: 5, h: 6 }, { shape: "rect", name: "B", x: 6, y: 7.3, w: 5, h: 5 }, { shape: "rect", name: "C", x: 6, y: 2, w: 5, h: 5.3 }],
+            [stairs, secret, between] = [{ kind: "stairs", x: 3, y: 5 }, { kind: "secret", x: 6, y: 3.5, width: 1 }, { kind: "door", x: 8.5, y: 7.3, width: 1 }]
+        replies({ floors: rooms, accesses: [secret, { kind: "door", x: 6, y: 7.65, width: 1 }, between, stairs] }, { floors: rooms, accesses: [{ kind: "door", x: 6, y: 6, width: 1 }, between, stairs] })
+        const d = await generate(await start(), "plan", { repair: true })
+        expect(d.failure).toBeUndefined()
+        expect(m.generate.mock.calls[1]![0].prompt).toContain("accesses[1]")
+        expect(d.current.plan).toMatchObject({ accesses: [secret, { kind: "door", y: 6 }, between, stairs] })
+        expect(d.current.graph.doors.filter((door) => door.secret)).toHaveLength(1)
+    })
+    it("sem índice apontado, um acesso omitido também fica", async () => {
+        const row = { floors: [], accesses: [{ kind: "secret", x: 2, y: 2 }, { kind: "door", x: 3, y: 2 }] },
+            seen: unknown[] = []
+        await amend(row, { floors: [], accesses: [{ kind: "door", x: 3.2, y: 2 }] }, [{ phase: "geometry", path: "accesses", reason: "narrow" }], (plan) => seen.push((plan as typeof row).accesses))
+        expect(seen).toEqual([[{ kind: "secret", x: 2, y: 2 }, { kind: "door", x: 3.2, y: 2 }]])
+    })
+    it("duas respostas sem as listas da planta falham e guardam a última planta válida", async () => {
+        replies({ solids: [{ shape: "ellipse", name: "Rochedo", kind: "rock", x: 5, y: 5, rx: 2, ry: 2 }], features: [], paths: [{ name: "Trilha", width: 2, points: P([0, 10], [15, 10]) }] })
+        const valid = await generate(await call("", { ...settings, environment: "outdoor" }), "plan")
+        expect(valid.current.plan).toMatchObject({ solids: [{ name: "Rochedo" }] })
+        replies({ error: "não consegui" }, {})
+        const d = await generate(valid, "plan", { repair: true })
+        expect(m.generate).toHaveBeenCalledTimes(3)
+        expect(d.failure).toMatchObject({ stage: "plan", code: "contract", repaired: true })
+        expect(d.current).toEqual(valid.current)
+    })
     const candidate = { floors: [{ name: "Longe", shape: "rect", x: 1, y: 1, w: 3, h: 3 }, { name: "Perto", shape: "rect", x: 20, y: 20, w: 3, h: 3 }], accesses: [{ kind: "door", x: 21, y: 20 }] },
         problems = [{ phase: "geometry", path: "accesses[0]", reason: "access" }] as const
     type Rooms = typeof candidate
@@ -246,9 +272,23 @@ it("o registro da planta soma o consumo das duas chamadas e nunca trata custo de
     await spend({ costUsd: 0.02 })
     await spend({ costUsd: null })
     const [known, unknown] = records("plan")
-    expect(known).toMatchObject({ result: "done", calls: 2, inputTokens: 200, outputTokens: 80 })
+    expect(known).toMatchObject({ result: "done", calls: 2, metered: 2, inputTokens: 200, outputTokens: 80 })
     expect(known.costUsd).toBeCloseTo(0.03)
-    expect(unknown).toMatchObject({ calls: 2, inputTokens: 200, costUsd: null })
+    expect(known).not.toHaveProperty("partialCostUsd")
+    expect(unknown).toMatchObject({ calls: 2, metered: 2, inputTokens: 200, costUsd: null, partialCostUsd: 0.01 })
+})
+it("uma correção enviada que cai antes de registrar o consumo não faz a soma parcial passar por total", async () => {
+    m.generate.mockImplementationOnce(async ({ dispatch, consumption }) => {
+        await dispatch()
+        await AiConsumption.collection.insertOne({ dedupKey: crypto.randomUUID(), ...consumption, inputTokens: 100, outputTokens: 40, costUsd: 0.01 })
+        return { text: JSON.stringify(broken) }
+    })
+    m.generate.mockImplementationOnce(async ({ dispatch }) => {
+        await dispatch()
+        throw Error("conexão caiu")
+    })
+    expect((await generate(await start(), "plan", { repair: true })).failure).toBeDefined()
+    expect(records("plan")).toEqual([expect.objectContaining({ calls: 2, metered: 1, inputTokens: null, outputTokens: null, costUsd: null, partialCostUsd: 0.01 })])
 })
 
 describe("retomada depois de uma queda", () => {

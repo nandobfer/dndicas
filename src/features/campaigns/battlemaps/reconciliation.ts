@@ -14,7 +14,8 @@ export function reconcile(before: Graph, incoming: Graph, replace: boolean) {
     const result = replace ? emptyGraph() : structuredClone(before)
     result.enabled = before.enabled
     const existing = wallsOf(before),
-        prior = new Map([...existing].map(([id, s]) => [fingerprint(s), id]))
+        prior = new Map([...existing].map(([id, s]) => [fingerprint(s), id])),
+        kind = (g: Graph, id: string) => !!g.walls.find((w) => w.id === id)!.void
     let preserved = 0,
         conflicts = 0
     for (const [id, s] of wallsOf(incoming)) {
@@ -24,6 +25,7 @@ export function reconcile(before: Graph, incoming: Graph, replace: boolean) {
             preserved++
             const priorDoors = before.doors.filter((o) => o.wall === old)
             if (
+                kind(before, old) !== kind(incoming, id) ||
                 priorDoors.length !== doors.length ||
                 doors.some(
                     (o) =>
@@ -45,6 +47,7 @@ export function reconcile(before: Graph, incoming: Graph, replace: boolean) {
             s,
             doors.map((o) => [o.start, o.end]),
         )
+        if (kind(incoming, id)) result.walls.at(-1)!.void = true
         doors.forEach(({ locked, open, secret }, n) =>
             Object.assign(result.doors[result.doors.length - doors.length + n], { locked, open, secret }),
         )

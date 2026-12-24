@@ -6,6 +6,7 @@ import type { Environment } from "../../battlemaps/environment"
 import type { Problem } from "../../battlemaps/problems"
 import type { FailureCode, Stage } from "../../battlemaps/schema"
 import { STAGE_TIMEOUT } from "../../battlemaps/stages"
+import { Jobs } from "../../models/media"
 import type { Attempt } from "./failures"
 
 /**
@@ -32,16 +33,23 @@ export const originOf = (stage: Stage) => `campaign-battlemap-${stage === "detec
 export const REPAIR_ORIGIN = "campaign-battlemap-repair"
 export const subjectOf = ({ campaignId, _id }: Pick<Job, "_id" | "campaignId">) => `${campaignId}/${_id}`
 /**
- * O que as chamadas desta etapa consumiram, com a correção. Um valor que alguma chamada não informou fica nulo, nunca zero: a soma parcial
- * pareceria mais barata do que foi.
+ * O que as chamadas desta etapa consumiram, com a correção. `calls` são os envios marcados no trabalho; `metered`, os que deixaram consumo:
+ * uma chamada que cai no meio pode ter sido cobrada sem registrar nada. O total com algum valor desconhecido fica nulo, nunca zero, e o
+ * que se sabe dele vai à parte, em `partialCostUsd`.
  */
 async function spentBy(job: Job, stage: Stage) {
     try {
+        const sent = await Jobs.findById(job._id).select("dispatched repaired").lean()
         const rows = await AiConsumption.find({ origin: { $in: [originOf(stage), REPAIR_ORIGIN] }, subject: subjectOf(job) })
             .select("inputTokens outputTokens costUsd listCost")
             .lean<{ inputTokens?: number | null; outputTokens?: number | null; costUsd?: number | null; listCost?: { usd?: number | null } | null }[]>()
-        const sum = (values: (number | null | undefined)[]) => (values.length && values.every((value) => typeof value === "number") ? values.reduce<number>((total, value) => total + value!, 0) : null)
-        return { calls: rows.length, inputTokens: sum(rows.map((row) => row.inputTokens)), outputTokens: sum(rows.map((row) => row.outputTokens)), costUsd: sum(rows.map((row) => row.costUsd ?? row.listCost?.usd)) }
+        const calls = Math.max(rows.length, Number(!!sent?.dispatched) + Number(!!sent?.repaired))
+        const known = (values: (number | null | undefined)[]) => values.filter((value) => typeof value === "number"),
+            add = (values: number[]) => values.reduce((total, value) => total + value, 0),
+            sum = (values: (number | null | undefined)[]) => (calls && known(values).length === calls ? add(known(values)) : null)
+        const costs = rows.map((row) => row.costUsd ?? row.listCost?.usd),
+            costUsd = sum(costs)
+        return { calls, metered: rows.length, inputTokens: sum(rows.map((row) => row.inputTokens)), outputTokens: sum(rows.map((row) => row.outputTokens)), costUsd, ...(costUsd === null && known(costs).length ? { partialCostUsd: add(known(costs)) } : {}) }
     } catch {
         return {}
     }
