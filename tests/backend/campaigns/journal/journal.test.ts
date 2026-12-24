@@ -14,6 +14,7 @@ import { CAMPAIGN_EVENTS } from "@/features/campaigns/constants"
 import { JOURNAL_LIMITS } from "@/features/campaigns/journal/constants"
 import { journalRoute } from "@/features/campaigns/server/journal/route"
 import { removeMember } from "@/features/campaigns/server/members"
+import { seedPlayers } from "../accounts"
 
 const U = vi.hoisted(() => ({ gm: "a00000000000000000000001", A: "a00000000000000000000002", B: "a00000000000000000000003", admin: "a00000000000000000000009" }))
 const m = vi.hoisted(() => ({
@@ -55,6 +56,7 @@ beforeEach(async () => {
     m.permissions = ["campaigns.play", "campaigns.journal.agent"]
     m.realUserId = undefined
     m.read.mockImplementation(async () => ({ contentType: "image/png", body: new Response(new Uint8Array([1, 2, 3])).body }))
+    await seedPlayers([U.gm, U.A, U.B])
     id = String((await CampaignModel.create({ name: "Mesa", ownerId: U.gm }))._id)
     other = String((await CampaignModel.create({ name: "Outra", ownerId: U.gm }))._id)
     const members = await MemberModel.create(

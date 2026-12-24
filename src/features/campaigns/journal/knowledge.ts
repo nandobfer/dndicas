@@ -1,6 +1,7 @@
 import { z } from "zod"
 import type { PlayWhen } from "../play/when"
 import { hasHiddenMarker } from "./blocks"
+import { JOURNAL_LIMITS } from "./constants"
 import type { JournalMentionDto } from "./types"
 
 /**
@@ -64,9 +65,9 @@ export const knowledgeInputSchema = z
     .strictObject({
         kind: z.enum(KNOWLEDGE_KINDS),
         text: text(KNOWLEDGE_LIMITS.text).default(""),
-        /** De onde sai o nome revelado: um apelido desta entrada ou outra entrada. */
+        /** De onde sai o nome revelado: um apelido desta entrada ou outra entrada, com o nome que o mestre viu ao confirmar. */
         identity: z
-            .union([z.strictObject({ alias: z.string().trim().min(2).max(KNOWLEDGE_LIMITS.alias) }), z.strictObject({ entryId: objectId })])
+            .union([z.strictObject({ alias: z.string().trim().min(2).max(KNOWLEDGE_LIMITS.alias) }), z.strictObject({ entryId: objectId, name: z.string().trim().min(1).max(JOURNAL_LIMITS.title).optional() })])
             .nullable()
             .default(null),
         shown: z.enum(KNOWLEDGE_SHOWN).default("confirmed"),
@@ -146,8 +147,10 @@ export interface MasterKnowledgeDto {
     text: string
     mentions: JournalMentionDto[]
     identity: { alias: string } | { entryId: string } | null
-    /** Nome que a identidade revela hoje; nulo quando o apelido ou a entrada não existe mais. */
+    /** Nome que os destinatários leem; nulo quando o apelido ou a entrada não existe mais. */
     identityName: string | null
+    /** Nome da outra entrada, quando mudou depois da revelação: só chega aos jogadores se o mestre confirmar. */
+    identityNow: string | null
     shown: KnowledgeShown
     believer: JournalMentionDto | null
     truth: KnowledgeTruth

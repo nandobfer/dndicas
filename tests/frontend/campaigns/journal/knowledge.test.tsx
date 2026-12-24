@@ -26,6 +26,7 @@ vi.mock("@/features/campaigns/components/journal/editor/JournalMarkdownEditor", 
 
 const { CampaignJournalPage } = await import("@/features/campaigns/components/journal/JournalPage")
 const { CampaignJournalButton } = await import("@/features/campaigns/components/journal/JournalWindow")
+const { useCampaignRealtime } = await import("@/features/campaigns/hooks/useCampaignRealtime")
 const { CAMPAIGN_EVENTS } = await import("@/features/campaigns/constants")
 
 const ok = <T,>(data: T) => ({ data: { success: true, data } })
@@ -38,7 +39,7 @@ const known = (over: Partial<JournalKnowledgeDto> = {}): JournalKnowledgeDto => 
 const entryOf = (over: Partial<JournalEntryDto> = {}): JournalEntryDto => ({ id: E, kind: "chapter", status: null, title: "Mirella", body: "Guia do grupo.", tags: [], aliases: [], relations: [], attachments: [], subject: null, portraitUrl: null, mentions: [], images: [], details: null, sources: [], timeline: null, publishedAt: null, ...over })
 const masterOf = (mode: "party" | "members" | "master" = "members", memberIds = [ANA]): JournalEntryDto["master"] => ({ visibility: { mode, memberIds }, pending: false, happened: false, revision: 4, secretAliases: ["A Víbora"], unseen: [], portraitFailed: false })
 const item = (over: Partial<MasterKnowledgeDto> = {}): MasterKnowledgeDto => ({
-    id: "k1", entryId: E, kind: "fact", text: "Mirella trai o grupo.", mentions: [], identity: null, identityName: null, shown: "rumor", believer: null, truth: "false", npcs: [],
+    id: "k1", entryId: E, kind: "fact", text: "Mirella trai o grupo.", mentions: [], identity: null, identityName: null, identityNow: null, shown: "rumor", believer: null, truth: "false", npcs: [],
     grants: [{ to: ANA, how: "Leu a carta", by: [], session: null, at: "2026-12-02T15:00:00.000Z" }], waiting: [],
     history: [{ at: "2026-12-02T15:00:00.000Z", by: "Mestre", action: "create", added: [ANA], removed: [] }], revision: 3, updatedAt: "2026-12-02T15:00:00.000Z", ...over,
 })
@@ -49,7 +50,8 @@ let knowledge: EntryKnowledgeDto
 let entry: (as?: string) => JournalEntryDto
 let chronology: (cursor?: string) => ChronologyDto
 let broken: boolean
-const summaryOf = (canEdit: boolean): JournalSummaryDto => ({ campaignId: "c1", name: "Brumas", color: "#8b5cf6", status: "active", canEdit, myMemberId: canEdit ? "gm" : ANA, counts, state: { scene: "", location: "", situation: "", pendingDecision: "", mentions: [], publishedAt: null }, activeQuests: [], ...(canEdit ? { members: [{ memberId: ANA, name: "Ana" }, { memberId: BRUNO, name: "Bruno" }] } : {}) }) as JournalSummaryDto
+let blocked: boolean
+const summaryOf = (canEdit: boolean): JournalSummaryDto => ({ campaignId: "c1", name: "Brumas", color: "#8b5cf6", status: "active", canEdit, myMemberId: canEdit ? "gm" : ANA, counts, state: { scene: "", location: "", situation: "", pendingDecision: "", mentions: [], publishedAt: null }, activeQuests: [], ...(canEdit ? { members: [{ memberId: ANA, name: "Ana", ...(blocked ? { blocked: true } : {}) }, { memberId: BRUNO, name: "Bruno" }] } : {}) }) as JournalSummaryDto
 const urls = () => http.get.mock.calls.map(([url, config]) => [url, config?.params?.as ?? null] as [string, string | null])
 
 beforeEach(() => {
@@ -58,6 +60,7 @@ beforeEach(() => {
     window.location.hash = ""
     owner = true
     broken = false
+    blocked = false
     entry = (as) => entryOf(owner && !as ? { master: masterOf() } : {})
     knowledge = { revision: 4, items: [item()], known: [], sessions: [{ id: "s2", title: "O baile", startedAt: Date.parse("2026-12-02T15:00:00Z") }] }
     chronology = () => ({ sessions: [], others: null, next: null })
@@ -155,6 +158,41 @@ describe("mestre", () => {
         await waitFor(() => expect(http.post).toHaveBeenCalledWith(`/campaigns/c1/journal/entries/${E}/knowledge/k1/revoke`, { from: "all" }, { headers: expect.objectContaining({ "If-Match": "3" }) }))
     })
 
+    it("do que é do grupo todo, dá para tirar só uma pessoa, vendo quantos perdem e quantos mantêm", async () => {
+        http.post.mockResolvedValue(ok(knowledge))
+        knowledge = { ...knowledge, items: [item({ grants: [{ to: "party", how: "", by: [], session: null, at: "2026-12-02T15:00:00.000Z" }] })] }
+        const card = await section()
+        fireEvent.click(await within(card).findByRole("button", { name: /Retirar/ }))
+        const dialog = await screen.findByRole("alertdialog")
+        expect(dialog.textContent).toContain("2 jogadores perdem o acesso e 0 mantêm")
+        fireEvent.click(within(dialog).getByLabelText("Ana"))
+        expect((within(dialog).getByRole("checkbox", { name: "Grupo todo" }) as HTMLInputElement).checked).toBe(false)
+        expect(dialog.textContent).toContain("1 jogador perde o acesso e 1 mantém")
+        fireEvent.click(within(dialog).getByRole("button", { name: "Retirar" }))
+        await waitFor(() => expect(http.post).toHaveBeenCalledWith(`/campaigns/c1/journal/entries/${E}/knowledge/k1/revoke`, { from: [BRUNO] }, expect.anything()))
+    })
+
+    it("quando a entrada revelada muda de nome, o mestre é avisado e só confirma o novo se quiser", async () => {
+        http.patch.mockResolvedValue(ok(knowledge))
+        knowledge = { ...knowledge, items: [item({ kind: "identity", identity: { entryId: "d".repeat(24) }, identityName: "Duque Varn", identityNow: "Líder da conspiração" })] }
+        const card = await section()
+        expect((await within(card).findByTestId("master-knowledge-k1")).textContent).toContain("A entrada agora se chama “Líder da conspiração”")
+        fireEvent.click(within(card).getByRole("button", { name: /Corrigir/ }))
+        const dialog = await screen.findByTestId("knowledge-dialog")
+        fireEvent.click(within(dialog).getByRole("button", { name: "Revelar o nome novo" }))
+        fireEvent.click(within(dialog).getByRole("button", { name: "Salvar" }))
+        await waitFor(() => expect(http.patch).toHaveBeenCalled())
+        expect(http.patch.mock.calls[0]![1]).toMatchObject({ knowledge: { identity: { entryId: "d".repeat(24), name: "Líder da conspiração" } } })
+    })
+
+    it("ver como jogador não oferece quem perdeu o acesso", async () => {
+        blocked = true
+        await open()
+        fireEvent.click(screen.getByRole("combobox", { name: "Ver como" }))
+        expect(await screen.findByRole("option", { name: "Ver como Bruno" })).toBeTruthy()
+        expect(screen.queryByRole("option", { name: "Ver como Ana" })).toBeNull()
+    })
+
     it("ver como jogador lê tudo como a pessoa, sem ações, e voltar usa a própria leitura", async () => {
         entry = (as) => (as === ANA ? entryOf({ title: "Mirella de Ana", knowledge: [known()] }) : entryOf({ master: masterOf() }))
         await open()
@@ -208,9 +246,14 @@ describe("jogador", () => {
 describe("cronologia", () => {
     const at = Date.parse("2026-12-02T15:00:00Z")
     const session = (id: string, title: string, over = {}) => ({ session: { id, startedAt: at }, title, summary: "", link: null, events: [], discoveries: [], entities: [], ...over })
+    // Quem hospeda a janela (lobby, mesa) é que ouve os avisos.
+    const Lobby = () => {
+        useCampaignRealtime("u1", "c1")
+        return <CampaignJournalButton campaignId="c1" />
+    }
     const show = async () => {
         // Na janela a aba é estado local; na página ela vem da URL.
-        renderWithQueryClient(<CampaignJournalButton campaignId="c1" />)
+        renderWithQueryClient(<Lobby />)
         fireEvent.click(screen.getByTestId("campaign-journal-button"))
         fireEvent.click(await screen.findByRole("tab", { name: "Cronologia" }))
         return screen.findByTestId("journal-timeline")
@@ -237,6 +280,28 @@ describe("cronologia", () => {
         fireEvent.click(within(line).getByText("Lista compacta"))
         await waitFor(() => expect(within(line).getAllByRole("listitem").length).toBeGreaterThan(0))
         for (const title of ["O baile", "A queda", "A chegada", "O portão", "Outros acontecimentos", "Um boato"]) expect(within(line).getByText(title)).toBeTruthy()
+    })
+
+    it("a lista compacta traz também quem apareceu", async () => {
+        owner = false
+        chronology = () => ({ sessions: [session("s2", "O baile", { entities: [{ ...event("n1", "Barão"), kind: "npc" }, { ...event("l1", "Moinho"), kind: "location" }] })], others: null, next: null })
+        const line = await show()
+        fireEvent.click(within(line).getByText("Lista compacta"))
+        await waitFor(() => expect(within(line).queryByRole("button", { name: /O baile/ })).toBeNull())
+        for (const title of ["O baile", "Barão", "Moinho"]) expect(within(line).getByText(title)).toBeTruthy()
+    })
+
+    it.each([
+        ["a análise foi despublicada", "analysis"],
+        ["a gravação deixou de ser compartilhada", "recordingRevoked"],
+    ] as const)("quando %s, o resumo e o link somem mesmo se a releitura falhar", async (_name, name) => {
+        owner = false
+        chronology = () => ({ sessions: [session("s2", "O baile", { summary: "Houve um baile." })], others: null, next: null })
+        const line = await show()
+        expect(line.textContent).toContain("Houve um baile.")
+        broken = true
+        act(() => pusher.handlers.get(CAMPAIGN_EVENTS[name])!.forEach((fn) => fn({ campaignId: "c1" })))
+        await waitFor(() => expect(document.body.textContent).not.toContain("Houve um baile."))
     })
 
     it("o mestre vê o que ficou de fora e marca como acontecido ali mesmo", async () => {

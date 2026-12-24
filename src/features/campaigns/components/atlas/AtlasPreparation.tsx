@@ -33,7 +33,8 @@ export function AtlasPreparation({ campaign, navigation, active }: { campaign: C
             />
         )
     const members = summary.data.members ?? []
-    const viewed = members.find((member) => member.memberId === as)
+    const viewable = members.filter((member) => !member.blocked)
+    const viewed = viewable.find((member) => member.memberId === as)
     return (
         // Os tooltips e as janelas abertas a partir do atlas também são os do jogador.
         <ViewAsContext.Provider value={viewed?.memberId ?? null}>
@@ -45,7 +46,7 @@ export function AtlasPreparation({ campaign, navigation, active }: { campaign: C
                     actions={
                         <>
                             {!viewed && <AssembleButton assembly={assembly} onStart={() => assemble(true)} />}
-                            <ViewAsSelect members={members} value={viewed?.memberId ?? null} onChange={setAs} />
+                            <ViewAsSelect members={viewable} value={viewed?.memberId ?? null} onChange={setAs} />
                         </>
                     }
                 />

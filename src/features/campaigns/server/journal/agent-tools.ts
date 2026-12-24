@@ -201,6 +201,7 @@ const chronologyTool = defineTool({
         const viewer = await viewerOf(context)
         const page = await chronology(viewer, input.continuarDe ?? null, {
             onEntry: (doc) => noteBlocks(context, viewer, doc),
+            onMoment: (ref) => context.journalRefs?.moments.add(ref),
             onSession: (session, published) => {
                 const summary = published && summaryItem(published)
                 if (published) noteItems(context, published.recordingId, summary ? [summary] : published.items.slice(0, 1))

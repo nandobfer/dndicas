@@ -1,6 +1,6 @@
 "use client"
 
-import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from "@tanstack/react-query"
+import { useInfiniteQuery, useMutation, useQuery, useQueryClient, type QueryFilters } from "@tanstack/react-query"
 import { toast } from "sonner"
 import { useAuth } from "@/core/hooks/useAuth"
 import { useDebounce } from "@/core/hooks/useDebounce"
@@ -17,6 +17,9 @@ import { useViewAs, viewAsKey, viewAsParams } from "./useViewAs"
  * o `campaigns.journal.changed` (só para os afetados) invalida tudo de uma vez pelo `useCampaignRealtime`.
  */
 export const campaignJournalKey = (userId: string | null | undefined, campaignId: string) => ["campaigns", userId, campaignId, "journal"] as const
+
+/** A linha do tempo de todas as visões guardadas (a própria e as de "Ver como jogador"). */
+export const campaignChronologyFilter = (userId: string | null | undefined, campaignId: string): QueryFilters => ({ queryKey: campaignJournalKey(userId, campaignId), predicate: ({ queryKey }) => queryKey.at(-1) === "chronology" })
 
 const path = (campaignId: string) => `/campaigns/${campaignId}/journal`
 

@@ -170,6 +170,7 @@ function Form({ campaignId, entryId, item = null, start, entry, knowledge, membe
     const visibility = entry.master?.visibility ?? { mode: "master" as const, memberIds: [] }
     const waiting = waitingFor(form.to.map((to) => ({ to })), visibility)
     const aliases = [...new Set([...(entry.master?.secretAliases ?? []), ...entry.aliases])]
+    const renamed = item?.identityNow && item.identityName && item.identity && "entryId" in item.identity && form.other?.id === item.identity.entryId && form.other.title !== item.identityNow ? item.identityNow : null
     const editing = JSON.stringify(form) !== JSON.stringify(initial)
     const close = () => (actions.busy ? undefined : editing ? setDiscard(true) : onClose())
 
@@ -200,7 +201,17 @@ function Form({ campaignId, entryId, item = null, start, entry, knowledge, membe
                     {form.kind === "identity" && (
                         <Field label="Identidade revelada" hint="Só quem recebe passa a ver este nome, inclusive na busca e nas menções.">
                             {form.alias || form.other ? (
-                                <Picked title={form.alias ?? form.other!.title} onRemove={() => set({ alias: null, other: null })} />
+                                <div className="space-y-2">
+                                    <Picked title={form.alias ?? form.other!.title} onRemove={() => set({ alias: null, other: null })} />
+                                    {renamed && (
+                                        <p role="status" className="flex flex-wrap items-center gap-2 text-xs text-amber-200">
+                                            A entrada agora se chama “{renamed}”. Quem recebeu continua lendo “{form.other!.title}”.
+                                            <Button size="sm" variant="outline" onClick={() => set({ other: { ...form.other!, title: renamed } })}>
+                                                Revelar o nome novo
+                                            </Button>
+                                        </p>
+                                    )}
+                                </div>
                             ) : (
                                 <div className="space-y-2">
                                     {aliases.length > 0 && (
@@ -304,7 +315,7 @@ function Form({ campaignId, entryId, item = null, start, entry, knowledge, membe
 
 /** O que uma das pessoas vai ler, calculado pelo servidor. Some quando o texto muda: nunca mostra uma conferência velha. */
 function Check({ campaignId, entryId, form, members, releasing }: { campaignId: string; entryId: string; form: KnowledgeForm; members: readonly JournalMemberOption[]; releasing: boolean }) {
-    const readers = form.to.includes(PARTY) ? members : members.filter(({ memberId }) => form.to.includes(memberId))
+    const readers = members.filter(({ memberId, blocked }) => !blocked && (form.to.includes(PARTY) || form.to.includes(memberId)))
     const preview = useKnowledgePreview(campaignId, entryId)
     const [shown, setShown] = useState<{ name: string; result: KnowledgePreview } | null>(null)
     const { input } = knowledgeInput(form)

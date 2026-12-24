@@ -29,7 +29,8 @@ export interface JournalKnowledgeDoc {
     entryId: string
     kind: KnowledgeKind
     text: string
-    identity: { alias?: string; entryId?: string } | null
+    /** `name`: o nome da outra entrada como o mestre aprovou ao revelar. */
+    identity: { alias?: string; entryId?: string; name?: string } | null
     shown: KnowledgeShown
     believerId: string | null
     /** Só do mestre. */
@@ -39,7 +40,7 @@ export interface JournalKnowledgeDoc {
     grants: KnowledgeGrant[]
     /** Só do mestre, da mais antiga à mais nova. */
     history: KnowledgeHistory[]
-    /** Texto e apelido sem acentos, para a busca. */
+    /** Texto e nome revelado sem acentos, para a busca. */
     search: string
     revision: number
     createdBy: string
@@ -56,7 +57,7 @@ const knowledge = new Schema<JournalKnowledgeDoc>(
         entryId: { type: String, required: true },
         kind: { type: String, required: true },
         text: { type: String, default: "" },
-        identity: { type: new Schema({ alias: String, entryId: String }, { _id: false }), default: null },
+        identity: { type: new Schema({ alias: String, entryId: String, name: String }, { _id: false }), default: null },
         shown: { type: String, required: true },
         believerId: { type: String, default: null },
         truth: { type: String, required: true },

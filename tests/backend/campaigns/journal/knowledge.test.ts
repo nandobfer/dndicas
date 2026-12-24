@@ -11,6 +11,7 @@ import { plays } from "@/features/campaigns/models/plays"
 import { sessions } from "@/features/campaigns/models/recordings"
 import { removeMember } from "@/features/campaigns/server/members"
 import { deployment } from "@/lib/integrations/deployment"
+import { changeAccount } from "../accounts"
 import { addEntry, editEntry, happen, journal, op, party, read, setupWorld, world } from "../world/fixture"
 import { audit, publish, U } from "../world/mocks"
 
@@ -114,6 +115,30 @@ describe("conhecimento por pessoa", () => {
         expect(await everything(U.A, [entry.id], ["strahd"])).not.toMatch(/Strahd/)
     })
 
+    it("renomear a entrada privada por trás da identidade não chega a quem recebeu o nome antigo; só confirmar de novo troca", async () => {
+        const secret = await addEntry({ title: "Duque Varn" })
+        const entry = await addEntry({ title: "O Viajante", visibility: party })
+        const identity = (name?: string) => ({ kind: "identity", identity: { entryId: secret.id, ...(name ? { name } : {}) }, grants: [grant(world.a)] })
+        const { items } = await tell(entry.id, identity("Duque Varn"))
+        const { revision } = (await editEntry(secret.id, secret.revision, { title: "Duque, líder da conspiração" })) as { revision: number }
+
+        expect((await known(entry.id))[0]!.identity).toEqual({ name: "Duque Varn", entry: null })
+        expect((await get<JournalSearchDto>("search?q=conspira")).entries).toEqual({ hasMore: false, items: [] })
+        expect((await get<JournalSearchDto>("search?q=varn")).entries.items.map((item) => item.id)).toEqual([entry.id])
+        expect(await everything(U.A, [entry.id, secret.id], ["duque", "conspira"])).not.toMatch(/conspiração/)
+        expect((await get<EntryKnowledgeDto>(base(entry.id), U.gm)).items[0]).toMatchObject({ identityName: "Duque Varn", identityNow: "Duque, líder da conspiração" })
+
+        // Corrigir outra parte mantém o nome; um nome que o mestre não viu é recusado.
+        await correct(entry.id, items[0]!.id, 1, { ...identity("Duque Varn"), text: "Ele mesmo." })
+        expect((await known(entry.id))[0]).toMatchObject({ text: "Ele mesmo.", identity: { name: "Duque Varn" } })
+        await correct(entry.id, items[0]!.id, 2, identity("Outro nome"), 400)
+        // Liberar a entrada com outro nome não troca o que foi revelado, só passa a abrir a entrada.
+        await editEntry(secret.id, revision, { title: "Duque, líder da conspiração", visibility: only(world.a) })
+        expect((await known(entry.id))[0]!.identity).toMatchObject({ name: "Duque Varn", entry: { id: secret.id } })
+        await correct(entry.id, items[0]!.id, 2, identity("Duque, líder da conspiração"))
+        expect((await known(entry.id))[0]!.identity).toMatchObject({ name: "Duque, líder da conspiração" })
+    })
+
     it("um apelido secreto escrito no texto sai oculto para quem não o recebeu, e o mestre é avisado antes", async () => {
         const entry = await addEntry({ title: "O Viajante", aliases: [{ name: "Strahd", secret: true }], visibility: party })
         const input = fact("Strahd matou o prefeito.", [grant("party", { how: "Strahd confessou" })])
@@ -169,6 +194,19 @@ describe("quem recebe", () => {
         publish.mockClear()
         await correct(entry.id, items[0]!.id, 2, fact("Já caiu.", [grant(world.b)]))
         expect(sent()).toEqual([[[gm], { campaignId: world.id }], [[bia], { campaignId: world.id, revoked: true }]])
+    })
+
+    it("quem perdeu a permissão ou a conta não recebe novidade, só a ordem de descartar o que tem aberto", async () => {
+        const entry = await addEntry({ title: "Ponte", visibility: party })
+        for (const change of [{ roles: [] }, { status: "inactive" }]) {
+            await changeAccount(U.A, change)
+            publish.mockClear()
+            const { items } = await tell(entry.id, fact("Vai cair.", [grant(world.a)]))
+            const sent = () => publish.mock.calls.filter(([channels]) => channels.includes(`private-campaigns-u-${U.A}`)).map(([, , payload]) => payload)
+            expect(sent()).toEqual([])
+            await revoke(entry.id, items.at(-1)!.id, 1)
+            expect(sent()).toEqual([{ campaignId: world.id, revoked: true }])
+        }
     })
 
     it("tirar uma pessoa do que é do grupo deixa os outros jogadores", async () => {
@@ -231,7 +269,44 @@ describe("na época", () => {
     })
 })
 
+async function epoch(entryId: string, session: string, day: number, over: Record<string, unknown> = {}) {
+    const doc = (await JournalEntries.findById(entryId).lean())!
+    const layer = { kind: doc.kind, happened: true, draft: doc.draft, made: {} }
+    await JournalMoments.create({ campaignId: world.id, entryId, session, startedAt: T + day * DAY, now: layer, before: null, publication: doc.publication, readers: [world.a, world.b], closed: false, dirty: false, ...over })
+}
+
+describe("na época, os nomes", () => {
+    it("um apelido descoberto depois continua oculto no texto daquele dia, no como descobriu e na linha do tempo", async () => {
+        const [second, fifth] = [await play(2), await play(5)]
+        const entry = await addEntry({ title: "O Viajante", aliases: [{ name: "Strahd", secret: true }], visibility: party })
+        for (const [session, day] of [[second, 2], [fifth, 5]] as const) await epoch(entry.id, session, day)
+        await tell(entry.id, fact("Strahd matou o prefeito.", [grant(world.a, { session: second, how: "Strahd confessou" })]))
+        await tell(entry.id, { kind: "identity", identity: { alias: "Strahd" }, grants: [grant(world.a, { session: fifth })] })
+
+        const { moments } = await get<JournalMomentsDto>(`entries/${entry.id}/moments`)
+        const then = Object.fromEntries(moments.map((row) => [Math.round((row.startedAt - T) / DAY), row.entry]))
+        expect(then[2]!.knowledge).toMatchObject([{ text: "[oculto] matou o prefeito.", discovery: { how: "[oculto] confessou" } }])
+        expect(JSON.stringify(then[2])).not.toContain("Strahd")
+        expect(then[5]!.knowledge!.map((item) => item.text)).toEqual(["Strahd matou o prefeito.", ""])
+        expect((await known(entry.id))[0]!.text).toBe("Strahd matou o prefeito.")
+
+        const { sessions: line } = await get<ChronologyDto>("chronology")
+        expect(line.map((row) => row.discoveries.map(({ knowledge }) => knowledge.text || knowledge.identity?.name))).toEqual([["Strahd"], ["[oculto] matou o prefeito."]])
+    })
+})
+
 describe("linha do tempo", () => {
+    it("a descoberta ligada ao que ainda não aconteceu não entrega o título nem abre a sessão", async () => {
+        const session = await play(3)
+        const chapter = await addEntry({ kind: "chapter", title: "A traição do duque", happened: false, visibility: party })
+        await tell(chapter.id, fact("Haverá um baile.", [grant(world.a, { session })]))
+        const page = await get<ChronologyDto>("chronology")
+        expect(page).toEqual({ sessions: [], others: null, next: null })
+        expect((await get<ChronologyDto>("chronology", U.gm)).sessions[0]!.discoveries).toHaveLength(1)
+        await happen(chapter.id, chapter.revision)
+        expect((await get<ChronologyDto>("chronology")).sessions[0]!.discoveries).toMatchObject([{ entry: { title: "A traição do duque" } }])
+    })
+
     it("traz o que aconteceu por sessão, sem futuro, número, contagem ou lacuna do que está oculto", async () => {
         const [first, second] = [await play(1, "Plano: a emboscada"), await play(2, "Plano: o baile")]
         const event = async (title: string, order: number, over: Record<string, unknown> = {}) => addEntry({ kind: "event", title, body: `${title}.`, visibility: party, happened: true, timeline: { order, label: "" }, ...over })
@@ -295,6 +370,19 @@ describe("ver como jogador", () => {
         await get(`entries?as=${world.b}`, U.A, 403)
         expect((await journal(`entries/${entry.id}?as=${world.a}`, "PATCH", {}, {})).status).toBe(400)
         expect((await journal(`notes?as=${world.a}`, "POST", { title: "x", body: "y" })).status).toBe(400)
+    })
+})
+
+describe("ver como quem perdeu o acesso", () => {
+    it.each([["sem a permissão", { roles: [] }], ["com a conta desativada", { status: "inactive" }]])("%s, o jogador não é oferecido e a visão dele não abre", async (_name, change) => {
+        const members = async () => (await get<{ members: { memberId: string; blocked?: true }[] }>("summary", U.gm)).members
+        expect((await members()).every((member) => !member.blocked)).toBe(true)
+        await get(`entries?as=${world.a}`, U.gm)
+        await changeAccount(U.A, change)
+        for (const path of ["summary", "entries", "chronology"]) await get(`${path}?as=${world.a}`, U.gm, 404)
+        await get(`entries?as=${world.b}`, U.gm)
+        // Continua na lista de quem recebe: o vínculo existe, e o mestre precisa poder retirar o que ele tem.
+        expect((await members()).filter((member) => member.blocked).map((member) => member.memberId)).toEqual([world.a])
     })
 })
 

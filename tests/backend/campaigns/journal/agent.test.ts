@@ -3,7 +3,9 @@ import mongoose, { Types } from "mongoose"
 import { MongoMemoryReplSet } from "mongodb-memory-server"
 import { CampaignModel, MemberModel } from "@/features/campaigns/models"
 import { JournalEntries, JournalStates } from "@/features/campaigns/models/journal"
+import { JournalMoments } from "@/features/campaigns/models/journal-moments"
 import { JournalKnowledge } from "@/features/campaigns/models/knowledge"
+import { plays } from "@/features/campaigns/models/plays"
 import { ensureCampaignIndexes } from "@/lib/db/migrations/ensure-campaign-indexes"
 import { foldAccents } from "@/features/campaign-shared/journal/search"
 import type { Actor } from "@/features/auth/server/actor"
@@ -68,6 +70,11 @@ async function seed(title: string, options: { visibility?: Visibility; published
 async function tell(entryId: string, text: string) {
     const doc = await JournalKnowledge.create({ campaignId: id, entryId, kind: "fact", text, search: foldAccents(text), shown: "rumor", truth: "false", grants: [{ to: a, how: "Leu a carta", session: null, by: [], at: new Date() }], createdBy: U.gm, updatedBy: U.gm, operation: crypto.randomUUID() })
     return String(doc._id)
+}
+
+async function playedOn(_id: string, day: number) {
+    await plays().deleteOne({ _id } as never)
+    await plays().insertOne({ _id, campaignId: id, sessionId: null, title: "", chapter: "", status: "closed", versions: [], current: null, scenes: {}, clues: {}, recordings: [], operations: [], revision: 1, startedAt: day * 86_400_000, endedAt: day * 86_400_000 + 1000, createdBy: U.gm } as never)
 }
 
 async function scopeFor(userId: string, campaign = id) {
@@ -218,12 +225,41 @@ describe("retomada da conversa", () => {
     })
 
     it.each([
+        ["ocultada", { closed: true }],
+        ["sem este leitor", { readers: [] }],
+    ])("época %s redige a resposta que citou o título e o rótulo daquele dia", async (_name, change) => {
+        const entry = await seed("A ponte", { kind: "event" })
+        await JournalEntries.updateOne({ _id: entry }, { $set: { happened: true } })
+        const doc = (await JournalEntries.findById(entry).lean())!
+        await playedOn("partida-1", 1)
+        const past = { ...doc.publication!, title: "O portal do culto", timeline: { order: 1, label: "Noite do eclipse" } }
+        await JournalMoments.create({ campaignId: id, entryId: entry, session: "partida-1", startedAt: 86_400_000, now: { kind: "event", happened: true, draft: doc.draft, made: {} }, before: null, publication: past, readers: [a], closed: false, dirty: false })
+        const scope = await scopeFor(U.A)
+        const context = contextFor(scope)
+        expect(JSON.stringify(await run("get_campaign_timeline", {}, context))).toContain("O portal do culto")
+        const talk = await createSession(U.A, scope)
+        await OpexMessage.create({ sessionId: new Types.ObjectId(talk.id), seq: 1, role: "assistant", text: "O portal do culto, na Noite do eclipse.", modelMessages: "[]", journalRefs: storedRefs(context.journalRefs!) })
+        expect((await getSessionDetail(talk.id, scope)).messages[0]!.text).toContain("O portal do culto")
+
+        await JournalMoments.updateOne({ entryId: entry }, { $set: change })
+        expect(await journalRefsLost(scope, context.journalRefs!)).toBe(true)
+        expect((await getSessionDetail(talk.id, scope)).messages[0]!.text).toBe(JOURNAL_REDACTED_TEXT)
+        // A própria entrada continua visível, com o título de hoje.
+        expect(JSON.stringify(await run("get_campaign_timeline", {}, contextFor(scope)))).toContain("A ponte")
+    })
+
+    it.each([
         ["retirada", { grants: [] }],
         ["corrigida", { text: "Ela é leal." }],
         ["excluída", { deletedAt: new Date() }],
+        // Com quem descobriu sem nome, só a sessão e o "você" mudam no que o Agente leu.
+        ["com outra sessão", { "grants.0.session": "partida-2" }],
+        ["sem quem descobriu", { "grants.0.by": [] }],
     ])("informação %s interrompe a resposta em andamento e redige a que já a usou", async (_name, change) => {
         const entry = await seed("Mirella")
         const known = await tell(entry, "Ela trai o grupo.")
+        await JournalKnowledge.updateOne({ _id: known }, { $set: { "grants.0.by": [a], "grants.0.session": "partida-1" } })
+        for (const [index, _id] of ["partida-1", "partida-2"].entries()) await playedOn(_id, index + 1)
         const scope = await scopeFor(U.A)
         const context = contextFor(scope)
         await run("get_campaign_journal_entry", { id: entry }, context)

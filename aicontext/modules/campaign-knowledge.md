@@ -12,7 +12,7 @@ tela em `journal/knowledge.ts`.
 | Campo | Quem lê |
 |---|---|
 | `kind`: fato, identidade ou descoberta | quem recebeu |
-| `text` (markdown do Diário, até 2.000) e `identity` (apelido desta entrada ou outra entrada) | quem recebeu |
+| `text` (markdown do Diário, até 2.000) e `identity` (apelido desta entrada ou outra entrada, com o nome revelado) | quem recebeu |
 | `shown`: confirmada, rumor ou crença de alguém (`believerId`) | quem recebeu |
 | `grants`: para quem, como descobriu, em qual sessão e por quem | cada um lê só a própria entrega |
 | `truth`, `npcs` (sabe, acredita, suspeita, nega) e `history` (50 mudanças) | só o mestre |
@@ -32,6 +32,8 @@ O destinatário é o vínculo do jogador (`memberId`) ou `"party"`, que vale par
 - Um apelido secreto só aparece para quem recebeu a identidade, e só no que ele sabe e na busca. O texto comum da entrada continua com `[oculto]`.
 - Numa época antiga, a informação só aparece se já era conhecida naquele momento (`since`: o começo da sessão da descoberta ou, sem ela, a data em
   que o mestre contou). Retirar vale também para as épocas.
+- O recorte da época vem **antes** de resolver nomes, textos e links (`knowledgeAt`): um apelido descoberto na sessão 5 continua `[oculto]` no que se
+  sabia na sessão 2. As descobertas da linha do tempo seguem a mesma regra, na sessão delas.
 - Não há aviso, contagem nem lacuna sobre o que está oculto.
 
 O sistema não tem como saber que o mestre escreveu um segredo no texto comum da entrada. A conferência no diálogo avisa quando o texto cita um apelido
@@ -48,11 +50,19 @@ título.
 - `POST …/knowledge/preview` devolve o que uma pessoa leria, sem gravar.
 - Quem sai da campanha perde o que recebeu (`forgetMember`, na transação da saída). Voltar por convite não devolve.
 - Retirar não apaga o que a pessoa já leu: só impede de ler de novo.
+- Do que é do grupo todo dá para retirar uma pessoa só: a entrega do grupo vira uma para cada um dos demais. A tela mostra quantos perdem e quantos
+  mantêm.
+- Uma identidade que aponta para outra entrada guarda o **nome que o mestre confirmou** (`identity.name`). Renomear aquela entrada não muda o que foi
+  revelado, nem na busca: a tela do mestre avisa do nome novo e só "Revelar o nome novo" troca. Um nome que ele não viu responde 400.
 
 ## Tempo real
 
 `notifyJournal` avisa só quem foi afetado. `revoked` faz a tela descartar Diário, análises e Atlas antes de reler; `news` mostra "Há algo novo no seu
-diário.". Nenhum traz id, título ou nome, e quem perde uma informação não vê mensagem nenhuma.
+diário.". Nenhum traz id, título ou nome, e quem perde uma informação não vê mensagem nenhuma. Novidade só vai para quem tem vínculo, conta ativa e
+`campaigns.play`; quem perdeu a permissão com a tela aberta recebe apenas a ordem de descartar.
+
+A Cronologia também depende das análises e das gravações: os avisos delas a releem, e perder acesso (análise despublicada, gravação que deixou de ser
+compartilhada) descarta o que estava na tela antes da releitura.
 
 ## Linha do tempo
 
@@ -61,7 +71,8 @@ diário.". Nenhum traz id, título ou nome, e quem perde uma informação não v
 - Uma seção por sessão, da mais recente para a mais antiga, em páginas: resumo publicado, acontecimentos, descobertas e entidades. O que não tem sessão
   visível vai para "Outros acontecimentos", sem dizer que havia uma.
 - O jogador só fica sabendo de uma sessão que pode ouvir, ler, ou em que viu ou descobriu algo.
-- Só entra para o jogador o que já aconteceu (`happened`). O mestre vê o resto com o motivo de ter ficado de fora e o botão "Marcar como aconteceu".
+- Só entra para o jogador o que já aconteceu (`happened`). O resto sai antes de montar as sessões: não abre uma sessão nem traz as descobertas ligadas
+  a ele. O mestre vê o resto com o motivo de ter ficado de fora e o botão "Marcar como aconteceu".
 - Cada item aparece como estava naquela sessão, se houver época visível; senão, com o selo "Como está hoje".
 - O plano da campanha nunca é consultado, e `timeline.order` não sai para o jogador: um salto de 2 para 5 diria que há algo no meio.
 - `server/journal/sessions.ts` reúne partidas e gravações numa lista só, sem uma busca por item.
@@ -69,7 +80,8 @@ diário.". Nenhum traz id, título ou nome, e quem perde uma informação não v
 ## Ver como jogador
 
 `?as=<vínculo>` nas leituras do Diário, das Sessões (análise) e do Atlas (`server/journal/view-as.ts`). Só o dono, só leitura: escrever com `as` responde 400. É
-a mesma função que atende o jogador, com uma diferença: das notas, entram só as compartilhadas com o mestre.
+a mesma função que atende o jogador, com uma diferença: das notas, entram só as compartilhadas com o mestre. Quem está com a conta desativada ou sem
+`campaigns.play` não lê nada, então não é oferecido e a visão dele responde 404. Ele continua entre os destinatários, para o mestre poder retirar.
 
 No cliente, `hooks/useViewAs.ts` guarda a pessoa escolhida e dá a cada visão uma chave de cache própria, para a leitura do mestre nunca aparecer na
 visão do jogador.
@@ -77,7 +89,9 @@ visão do jogador.
 ## Agente Opex
 
 O Agente do Diário recebe as informações pelas mesmas funções e tem `get_campaign_timeline`. A resposta guarda `journalRefs.knowledge` com um resumo (hash) do que a
-pessoa recebeu: retirar ou corrigir a informação redige a resposta que a usou, inclusive durante a geração.
+pessoa recebeu, com os mesmos campos entregues ao modelo (`knowledgeRef`: um campo novo na ferramenta entra lá também). Retirar ou corrigir a
+informação redige a resposta que a usou, inclusive durante a geração. `journalRefs.moments` faz o mesmo com as épocas citadas pela linha do tempo:
+"Ocultar épocas anteriores" redige a resposta que trouxe o título daquele dia.
 
 ## Tela
 
@@ -90,5 +104,5 @@ Sem chave nova no Perfix: leitura por `campaigns.play` com vínculo ativo, escri
 
 ## Testes
 
-`tests/backend/campaigns/journal/knowledge.test.ts` e `tests/frontend/campaigns/journal/knowledge.test.tsx`. Ao criar uma leitura que mostre entradas,
+`tests/backend/campaigns/journal/knowledge.test.ts`, `agent.test.ts` (redação) e `tests/frontend/campaigns/journal/knowledge.test.tsx`. Ao criar uma leitura que mostre entradas,
 acrescente-a à varredura das respostas de quem não recebeu a informação. Roteiro manual em `docs/campaigns/validacao-dnd-142.md`.

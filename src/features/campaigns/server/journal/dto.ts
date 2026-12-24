@@ -16,7 +16,7 @@ import { sourceOf } from "../../journal/sources"
 import type { JournalAttachmentDto, JournalDetailsDto, JournalEntryDraftDto, JournalEntryDto, JournalMentionDto, JournalParticipantDto, JournalSourceDto } from "../../journal/types"
 import { secretNames } from "./blocks"
 import { catalogImages, catalogNames } from "./catalog"
-import { knowledgeFor, knownNames, knownUntil, type KnowledgeMoment } from "./knowledge-view"
+import { knowledgeAt, knownNames, type KnowledgeMoment } from "./knowledge-view"
 import { journalLinkTargets, rewriteJournalLinks, withoutJournalLinks } from "./markdown"
 import { subjectKey, subjectRef } from "./subjects"
 import { contentOf, isPending, kindOf, journalVisibilityFilter, noteVisibilityFilter, publicOf, visibleRecordings, type JournalViewer } from "./visibility"
@@ -200,6 +200,8 @@ export async function entryDtos(viewer: JournalViewer, docs: JournalEntryDoc[], 
         return content ? [{ doc, content, body: shorten ? shorten(content.body) : content.body }] : []
     })
     const links = rows.map(({ body }) => linkTargets(body))
+    const momentOf = (doc: JournalEntryDoc) => until?.get(doc)?.session ?? null
+    const moments = new Map(rows.map(({ doc }) => [momentOf(doc), until?.get(doc)] as const))
     const mapIds = viewer.owner ? rows.flatMap(({ content }) => content.details?.map ?? []) : []
     const [refs, secrets, assets, recordings, monsters, maps, pictures, past, knowledge] = await Promise.all([
         visibleRefs(viewer, rows.flatMap(({ content }, i) => [...links[i]!.entries, ...content.relations.map((relation) => relation.entryId), ...detailEntries(content.details)]), links.flatMap((link) => link.notes)),
@@ -211,7 +213,7 @@ export async function entryDtos(viewer: JournalViewer, docs: JournalEntryDoc[], 
         mapIds.length ? Maps.find({ campaignId: viewer.campaignId, status: "active", _id: { $in: mapIds } }).select({ name: 1 }).lean() : [],
         catalogImages(rows.map(({ body }) => body)),
         rows.length ? JournalMoments.distinct("entryId", { ...momentsFor(viewer), entryId: { $in: rows.map(({ doc }) => String(doc._id)) } }) : [],
-        knowledgeFor(viewer, [...new Set(rows.map(({ doc }) => String(doc._id)))]),
+        knowledgeAt(viewer, [...moments.values()], [...new Set(rows.map(({ doc }) => String(doc._id)))]),
     ])
     const subjects = await loadSubjects(viewer, [...rows.map(({ doc }) => doc), ...refs.docs])
     const badges = new Map(refs.docs.map((doc) => [String(doc._id), mentionDto(viewer, doc, subjects)]))
@@ -250,7 +252,7 @@ export async function entryDtos(viewer: JournalViewer, docs: JournalEntryDoc[], 
             const asset = assets.get(assetId)
             return asset ? [attachmentDto(viewer, id, asset, hidden)] : []
         }
-        const known = knownUntil(knowledge.get(id), until?.get(doc))
+        const known = knowledge[[...moments.keys()].indexOf(momentOf(doc))]!.get(id) ?? []
         const aliases = (content.aliases ?? []).flatMap((alias) => (alias.secret ? [] : [alias.name]))
         const named = new Set([content.title, ...aliases].map(nameKey))
         const dto: JournalEntryDto = {

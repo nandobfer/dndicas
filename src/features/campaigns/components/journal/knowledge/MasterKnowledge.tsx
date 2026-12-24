@@ -11,7 +11,7 @@ import { rarityColors } from "@/lib/config/colors"
 import { cn } from "@/lib/utils"
 import { useCampaignJournalSummary } from "../../../hooks/useCampaignJournal"
 import { useEntryKnowledge, useKnowledgeActions } from "../../../hooks/useCampaignKnowledge"
-import { KNOWLEDGE_ACTION_LABELS, KNOWLEDGE_KIND_LABELS, KNOWLEDGE_SHOWN_LABELS, KNOWLEDGE_STANCE_LABELS, KNOWLEDGE_TRUTH_LABELS, type KnowledgeTruth, type MasterKnowledgeDto } from "../../../journal/knowledge"
+import { KNOWLEDGE_ACTION_LABELS, KNOWLEDGE_KIND_LABELS, KNOWLEDGE_SHOWN_LABELS, KNOWLEDGE_STANCE_LABELS, KNOWLEDGE_TRUTH_LABELS, PARTY, type KnowledgeTruth, type MasterKnowledgeDto } from "../../../journal/knowledge"
 import { recipientName } from "../../../journal/knowledge-form"
 import type { JournalMemberOption } from "../../../journal/types"
 import { WindowSkeleton } from "../../window"
@@ -100,6 +100,7 @@ function Item({ campaignId, item, members, onEdit }: { campaignId: string; item:
                 {item.believer && <JournalMentionBadge campaignId={campaignId} id={item.believer.id} kind={item.believer.kind} label={item.believer.title} />}
             </div>
             {item.identity && <p className="break-words text-sm">{item.identityName ? <>Identidade: <strong>{item.identityName}</strong></> : <span className="text-amber-200">O nome revelado não existe mais: ninguém o recebe.</span>}</p>}
+            {item.identityName && item.identityNow && <p className="break-words text-xs text-amber-200">A entrada agora se chama “{item.identityNow}”. Quem recebeu continua lendo o nome revelado; use Corrigir para trocar.</p>}
             {item.text && (
                 <JournalBody campaignId={campaignId} mentions={item.mentions}>
                     {item.text}
@@ -158,7 +159,7 @@ function Item({ campaignId, item, members, onEdit }: { campaignId: string; item:
                     ))}
                 </ol>
             )}
-            {asking === "revoke" && <RevokeDialog campaignId={campaignId} item={item} name={name} onClose={() => ask(null)} />}
+            {asking === "revoke" && <RevokeDialog campaignId={campaignId} item={item} members={members} onClose={() => ask(null)} />}
             {asking === "remove" && <RemoveDialog campaignId={campaignId} item={item} onClose={() => ask(null)} />}
         </li>
     )
@@ -176,15 +177,21 @@ const Changed = () => (
     </p>
 )
 
-function RevokeDialog({ campaignId, item, name, onClose }: { campaignId: string; item: MasterKnowledgeDto; name: (to: string) => string; onClose: () => void }) {
+function RevokeDialog({ campaignId, item, members, onClose }: { campaignId: string; item: MasterKnowledgeDto; members: readonly JournalMemberOption[]; onClose: () => void }) {
     const id = useId()
     const actions = useKnowledgeActions(campaignId, item.entryId)
     const seen = useSeen(item)
-    const [from, setFrom] = useState(() => item.grants.map(({ to }) => to))
-    const chosen = from.filter((to) => item.grants.some((grant) => grant.to === to))
+    const party = item.grants.some(({ to }) => to === PARTY)
+    // Do que é do grupo todo, dá para tirar só alguns: cada jogador de hoje é uma opção.
+    const reached = party && members.length ? members.map(({ memberId }) => memberId) : item.grants.map(({ to }) => to)
+    const [from, setFrom] = useState<string[] | null>(null)
+    const chosen = from ? reached.filter((to) => from.includes(to)) : reached
+    const everyone = chosen.length === reached.length
+    const kept = reached.length - chosen.length
+    const rows = [...(party && members.length ? [{ to: PARTY, on: everyone, next: (on: boolean) => (on ? reached : []) }] : []), ...reached.map((to) => ({ to, on: chosen.includes(to), next: (on: boolean) => (on ? [...chosen, to] : chosen.filter((other) => other !== to)) }))]
     const confirm = async () => {
         if (seen.conflict) return seen.accept()
-        const result = await actions.revoke(seen.target, chosen.length === item.grants.length ? "all" : chosen)
+        const result = await actions.revoke(seen.target, everyone ? "all" : chosen)
         if (result === "ok") onClose()
         else seen.setConflict(result === "conflict")
     }
@@ -203,15 +210,21 @@ function RevokeDialog({ campaignId, item, name, onClose }: { campaignId: string;
             <div className="space-y-2">
                 {seen.conflict && <Changed />}
                 <ul className="space-y-1" aria-label="Quem deixa de ver">
-                    {item.grants.map(({ to }) => (
+                    {rows.map(({ to, on, next }) => (
                         <li key={to} className="flex min-h-9 items-center gap-2 text-sm pointer-coarse:min-h-11">
-                            <Checkbox id={`${id}-${to}`} checked={from.includes(to)} onCheckedChange={(on) => setFrom(on ? [...from, to] : from.filter((other) => other !== to))} />
+                            <Checkbox id={`${id}-${to}`} checked={on} onCheckedChange={(value) => setFrom(next(value === true))} />
                             <label htmlFor={`${id}-${to}`} className="cursor-pointer">
-                                {name(to)}
+                                {recipientName(to, members)}
                             </label>
                         </li>
                     ))}
                 </ul>
+                {!(reached.length === 1 && reached[0] === PARTY) && (
+                    <p role="status" className="text-xs text-white/70">
+                        {chosen.length === 1 ? "1 jogador perde o acesso" : `${chosen.length} jogadores perdem o acesso`} e {kept === 1 ? "1 mantém" : `${kept} mantêm`}.
+                        {party && !everyone && chosen.length > 0 && " Quem entrar na campanha depois não recebe mais."}
+                    </p>
+                )}
             </div>
         </ConfirmDialog>
     )

@@ -56,7 +56,7 @@ export function knowledgeInput(form: KnowledgeForm): { input: KnowledgeInput; er
     const parsed = knowledgeInputSchema.safeParse({
         kind: form.kind,
         text: form.text,
-        identity: form.kind !== "identity" ? null : form.alias ? { alias: form.alias } : form.other ? { entryId: form.other.id } : null,
+        identity: form.kind !== "identity" ? null : form.alias ? { alias: form.alias } : form.other ? { entryId: form.other.id, name: form.other.title } : null,
         shown: form.shown,
         believerId: form.shown === "belief" ? (form.believer?.id ?? null) : null,
         truth: form.truth,

@@ -44,8 +44,8 @@ const KIND_TABS: Partial<Record<CampaignJournalTab, JournalEntryKind>> = {
  */
 export function JournalView({ summary, color, start }: { summary: JournalSummaryDto; color: string; start?: JournalEntryEditorStart | null }) {
     const [as, setAs] = useState<string | null>(null)
-    const members = (summary.canEdit && summary.members) || []
-    // Quem saiu da campanha enquanto era visto devolve o mestre à própria leitura.
+    const members = ((summary.canEdit && summary.members) || []).filter((member) => !member.blocked)
+    // Quem saiu da campanha ou perdeu o acesso enquanto era visto devolve o mestre à própria leitura.
     const viewed = members.find((member) => member.memberId === as)
     if (!members.length) return <JournalContent summary={summary} color={color} start={start} />
     return (
@@ -68,8 +68,9 @@ export function JournalView({ summary, color, start }: { summary: JournalSummary
 /** O diário como o servidor o entrega à pessoa escolhida. */
 function ViewedJournal({ campaignId, color }: { campaignId: string; color: string }) {
     const summary = useCampaignJournalSummary(campaignId)
-    if (summary.data) return <JournalContent summary={summary.data} color={color} />
+    // O erro vem antes: quem perdeu o acesso não continua sendo visto pelo que estava guardado.
     if (summary.isError) return <ErrorState title="Não foi possível carregar o diário desta pessoa" onRetry={() => void summary.refetch()} />
+    if (summary.data) return <JournalContent summary={summary.data} color={color} />
     return <Skeleton className="h-96 w-full rounded-xl" aria-label="Carregando o diário desta pessoa" />
 }
 

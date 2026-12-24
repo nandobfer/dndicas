@@ -5,12 +5,14 @@ import { MemberModel } from "../../models"
 import { CAMPAIGN_EVENTS } from "../../constants"
 import type { JournalVisibilityMode } from "../../journal/constants"
 import { PARTY } from "../../journal/knowledge"
+import { authorizedUsers } from "../table-realtime"
 
 /**
  * Aviso de mudança no diário (DND-102). O evento leva só `{ campaignId }` (nunca título, conteúdo ou id) e vai apenas para
  * quem é afetado: o mestre sempre; quando muda o que os jogadores leem ou quem vê, os destinatários antes e depois. Quem deixou de ver
  * algo recebe também `revoked`: a tela descarta o que tinha antes de reler (DND-142). Quem ganhou uma informação recebe `news`, sem dizer
- * qual. Disparado depois do commit.
+ * qual. Só é avisado quem ainda pode jogar (vínculo, conta ativa e `campaigns.play`); quem perdeu a permissão com a tela aberta recebe apenas a
+ * ordem de descartar. Disparado depois do commit.
  */
 
 export type JournalAudience =
@@ -45,10 +47,10 @@ export async function notifyJournal(campaignId: string, ownerId: string, audienc
     try {
         const groups = new Map<string, { notice: Notice; users: Set<string> }>([["{}", { notice: {}, users: new Set([ownerId]) }]])
         if (audience.kind !== "owner") {
-            const rows = await MemberModel.find({ campaignId, status: "joined" }).select({ userId: 1 }).lean()
+            const [rows, active] = await Promise.all([MemberModel.find({ campaignId, status: "joined" }).select({ userId: 1 }).lean(), authorizedUsers(campaignId)])
             for (const row of rows) {
                 const notice = row.userId === ownerId ? null : noticeFor(audience, String(row._id))
-                if (!notice) continue
+                if (!notice || (!notice.revoked && !active.includes(row.userId))) continue
                 const key = JSON.stringify(notice)
                 const group = groups.get(key) ?? { notice, users: new Set<string>() }
                 groups.set(key, { notice, users: group.users.add(row.userId) })

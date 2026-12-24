@@ -234,6 +234,7 @@ function CompactRow({ campaignId, group, title }: { campaignId: string; group: C
     const rows = [
         ...group.events.map((event) => ({ key: event.id, entry: event as ChronologyEntityDto, what: event.label })),
         ...group.discoveries.map(({ entry, knowledge }) => ({ key: knowledge.id, entry, what: knowledge.identity?.name ?? "Descoberta" })),
+        ...group.entities.map((entity) => ({ key: entity.id, entry: entity, what: JOURNAL_ENTRY_KIND_LABELS[entity.kind] })),
     ]
     return (
         <li className="space-y-1 p-3 text-sm">

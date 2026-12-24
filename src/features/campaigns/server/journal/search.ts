@@ -5,6 +5,7 @@ import { JournalEntries, JournalNotes, JournalStates, type JournalEntryDoc, type
 import { JOURNAL_ENTRY_KINDS, JOURNAL_LIMITS, type JournalEntryKind } from "../../journal/constants"
 import type { JournalGalleryItem, JournalSearchDto, JournalSummaryDto } from "../../journal/types"
 import { userLabels } from "../dto"
+import { authorizedUsers } from "../table-realtime"
 import { secretNames } from "./blocks"
 import { fileName, fileUrl, projectTexts, searchText } from "./dto"
 import { knowledgeMatching, knownText, type Known } from "./knowledge-view"
@@ -155,8 +156,8 @@ export async function summary(viewer: JournalViewer): Promise<JournalSummaryDto>
     }
     if (viewer.owner) {
         const players = await MemberModel.find({ campaignId: viewer.campaignId, status: "joined", role: "player" }).sort({ joinedAt: 1 }).select({ userId: 1 }).lean()
-        const labels = await userLabels(players.map((player) => player.userId))
-        dto.members = players.map((player) => ({ memberId: String(player._id), name: labels.get(player.userId)?.name ?? "Jogador" }))
+        const [labels, active] = await Promise.all([userLabels(players.map((player) => player.userId)), authorizedUsers(viewer.campaignId)])
+        dto.members = players.map((player) => ({ memberId: String(player._id), name: labels.get(player.userId)?.name ?? "Jogador", ...(active.includes(player.userId) ? {} : { blocked: true as const }) }))
     }
     return dto
 }

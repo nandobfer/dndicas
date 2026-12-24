@@ -194,6 +194,8 @@ export interface JournalNoteDto {
 export interface JournalMemberOption {
     memberId: string
     name: string
+    /** Conta desativada ou sem permissão de jogar: não lê nada, e "Ver como" não o oferece. */
+    blocked?: true
 }
 
 export interface JournalSummaryDto {

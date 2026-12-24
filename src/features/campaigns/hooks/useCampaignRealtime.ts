@@ -11,7 +11,7 @@ import { bindTable } from "../table/reconciliation"
 import { campaignRoutes } from "../routes"
 import { CAMPAIGN_EVENTS } from "../constants"
 import type { Campaign } from "../types"
-import { campaignJournalKey } from "./useCampaignJournal"
+import { campaignChronologyFilter, campaignJournalKey } from "./useCampaignJournal"
 import { campaignPlanKey } from "./useCampaignPlan"
 import { campaignAtlasKey } from "./useCampaignAtlas"
 import { campaignPlaysKey } from "./useCampaignPlay"
@@ -72,6 +72,16 @@ export function useCampaignRealtime(userId: string | null | undefined, id?: stri
             editor = invalidate("editor"),
             npcs = invalidate("npcs"),
             analysis = invalidate("analysis"),
+            // A linha do tempo traz resumos e links das análises e das gravações. Quem pode ter perdido um deles descarta o que tinha antes de reler.
+            chronology = ({ campaignId }: { campaignId: string }, lost: boolean) => {
+                const filter = campaignChronologyFilter(userId, campaignId)
+                void (lost ? client.resetQueries(filter) : client.invalidateQueries(filter))
+            },
+            // O aviso do mestre traz a gravação; o do jogador só chega quando a publicação muda.
+            published = (event: { campaignId: string; recordingId?: string }) => {
+                analysis(event)
+                chronology(event, !event.recordingId)
+            },
             structure = invalidate("structure"),
             history = invalidate("history"),
             chapters = invalidate("chapters"),
@@ -111,7 +121,7 @@ export function useCampaignRealtime(userId: string | null | undefined, id?: stri
         channel.bind(CAMPAIGN_EVENTS.npcs, world)
         channel.bind(CAMPAIGN_EVENTS.control, control)
         channel.bind(CAMPAIGN_EVENTS.journal, journal)
-        channel.bind(CAMPAIGN_EVENTS.analysis, analysis)
+        channel.bind(CAMPAIGN_EVENTS.analysis, published)
         channel.bind(CAMPAIGN_EVENTS.materials, materials)
         channel.bind(CAMPAIGN_EVENTS.structure, structure)
         // A reconstrução compara a proposta com o plano, as partidas e o diário de agora.
@@ -176,19 +186,21 @@ export function useCampaignRealtime(userId: string | null | undefined, id?: stri
         events.forEach((event) => channel.bind(event, refresh))
         channel.bind(CAMPAIGN_EVENTS.revoked, lost)
         const unbindTable = bindTable(channel, client, userId)
-        const recordings = () => {
+        const recordings = (then?: (event: {campaignId:string}) => void) => {
             let latest=0
             return ({campaignId,revision}:{campaignId:string,revision:number})=>{
                 if(campaignId!==id||revision<=latest)return
                 latest=revision
                 invalidate('recordings')({campaignId})
+                then?.({campaignId})
             }
         }
-        const currentRecording=recordings(),historyRecording=recordings()
+        const currentRecording=recordings(),historyRecording=recordings((event)=>chronology(event,false))
         const revokeRecording = ({campaignId}:{campaignId:string})=>{
             void client.resetQueries({queryKey:['campaigns',userId,campaignId,'recordings','history']})
             // Os links de evidência da análise dependem do compartilhamento da gravação.
             void client.resetQueries({queryKey:['campaigns',userId,campaignId,'analysis']})
+            chronology({campaignId},true)
         }
         channel.bind(CAMPAIGN_EVENTS.recording, currentRecording)
         channel.bind(CAMPAIGN_EVENTS.recordingHistory, historyRecording)
@@ -237,7 +249,7 @@ export function useCampaignRealtime(userId: string | null | undefined, id?: stri
             channel.unbind(CAMPAIGN_EVENTS.npcs, world)
             channel.unbind(CAMPAIGN_EVENTS.control, control)
             channel.unbind(CAMPAIGN_EVENTS.journal, journal)
-            channel.unbind(CAMPAIGN_EVENTS.analysis, analysis)
+            channel.unbind(CAMPAIGN_EVENTS.analysis, published)
             channel.unbind(CAMPAIGN_EVENTS.materials, materials)
             channel.unbind(CAMPAIGN_EVENTS.structure, structure)
             historyEvents.forEach((event) => channel.unbind(event, history))

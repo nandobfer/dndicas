@@ -22,6 +22,8 @@ acontecimento só do mestre, um que ainda não aconteceu e um apelido secreto.
 
 ## Não conferido
 
+- Correções da revisão feitas depois desta conferência (nome revelado que não muda sozinho, nomes na época, descobertas de algo futuro, análise
+  despublicada com a Cronologia aberta, retirar uma pessoa do grupo, entidades na lista compacta e jogador sem permissão): só nos testes automatizados.
 - "Contar no diário" no Escudo e a revelação de identidade: só nos testes automatizados.
 - Agente Opex com modelo real (chamada paga): só nos testes automatizados, com o modelo simulado.
 - Aparelho físico, Safari e Firefox.

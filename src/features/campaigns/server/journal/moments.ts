@@ -4,16 +4,17 @@ import { hideAliases, mentions, nameKey } from "../../journal/aliases"
 import { withoutHiddenBlocks } from "../../journal/blocks"
 import { detailTexts, hasDetail, mapDetailTexts } from "../../journal/details"
 import type { JournalEntryDto, JournalMomentsDto } from "../../journal/types"
-import type { JournalEntryDoc, JournalPublication } from "../../models/journal"
+import { JournalEntries, type JournalEntryDoc, type JournalPublication } from "../../models/journal"
 import { publicWhen, type PlayWhen } from "../../play/when"
 import { JournalMoments, type JournalMomentDoc } from "../../models/journal-moments"
 import { analyses } from "../../models/session-analysis"
 import { missing } from "../access"
+import { hashOf } from "../analysis/items"
 import { sourceHeads } from "../analysis/source"
 import { publicText, secretNames } from "./blocks"
 import { assetsOf, entryDtos, momentsFor } from "./dto"
 import { entryChanged, findVisibleEntry, ownerTransaction } from "./entries"
-import type { JournalViewer } from "./visibility"
+import { contentOf, journalVisibilityFilter, kindOf, type JournalViewer } from "./visibility"
 
 /**
  * "Na sessão de… × Hoje" (DND-132). O jogador só recebe uma época se via a entrada naquele momento e ainda a vê hoje. Links, apelidos
@@ -78,6 +79,24 @@ export function momentDoc(viewer: JournalViewer, live: JournalEntryDoc, row: Jou
     return { ...live, kind: row.now.kind, happened: row.now.happened, draft: { ...row.now.draft, subject: live.draft.subject, ...(viewer.owner ? {} : { aliases: live.draft.aliases }) }, publication: publication && { ...publication, subject: live.publication?.subject ?? null } }
 }
 
+/** Prende a resposta do Agente Opex à época que ele leu: ocultá-la ou esconder parte do que foi entregue muda a referência. */
+export const momentRef = (viewer: JournalViewer, session: string, doc: JournalEntryDoc) => {
+    const content = contentOf(doc, viewer)
+    return `${String(doc._id)}/${session}/${hashOf(kindOf(doc, viewer), content?.title ?? "", content?.timeline?.label ?? "")}`
+}
+/** Épocas que o leitor ainda vê como foram entregues. O mestre continua vendo as que ocultou dos jogadores. */
+export async function visibleMoments(viewer: JournalViewer, refs: string[]): Promise<string[]> {
+    if (!refs.length) return []
+    const ids = [...new Set(refs.map((ref) => ref.split("/")[0]!))]
+    const live = new Map((await JournalEntries.find({ ...journalVisibilityFilter(viewer), _id: { $in: ids } }).lean<JournalEntryDoc[]>()).map((doc) => [String(doc._id), doc]))
+    if (viewer.owner) return refs.filter((ref) => live.has(ref.split("/")[0]!))
+    const rows = await JournalMoments.find({ ...momentsFor(viewer), entryId: { $in: [...live.keys()] }, session: { $in: [...new Set(refs.map((ref) => ref.split("/")[1]!))] } }).lean<JournalMomentDoc[]>()
+    return rows.flatMap((row) => {
+        const doc = momentDoc(viewer, live.get(row.entryId)!, row)
+        return doc ? [momentRef(viewer, row.session, doc)] : []
+    })
+}
+
 export async function readMoments(viewer: JournalViewer, entryId: string): Promise<JournalMomentsDto> {
     const live = await findVisibleEntry(viewer, entryId)
     const { campaignId, owner } = viewer
@@ -120,6 +139,6 @@ export async function hideMoments(campaignId: string, userId: string, entryId: s
         const doc = await findVisibleEntry(viewer, entryId)
         return { viewer, doc, hidden: await closeMoments(viewer.campaignId, entryId, session) }
     })
-    if (hidden) await entryChanged(viewer, entryId, "ocultar-epocas", { kind: "visibility", before: doc.visibility, after: doc.visibility })
+    if (hidden) await entryChanged(viewer, entryId, "ocultar-epocas", { kind: "visibility", before: doc.visibility, after: doc.visibility, narrowed: true })
     return { hidden }
 }

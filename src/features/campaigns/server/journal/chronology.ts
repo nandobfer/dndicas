@@ -8,9 +8,9 @@ import { JournalMoments, type JournalMomentDoc } from "../../models/journal-mome
 import { campaignRoutes } from "../../routes"
 import { publishedSessions, type PublishedSession } from "../analysis/queries"
 import { mentionDtos, momentsFor, projectTexts } from "./dto"
-import { knowledgeFor } from "./knowledge-view"
+import { knowledgeAt, knowledgeFor } from "./knowledge-view"
 import { withoutJournalLinks } from "./markdown"
-import { momentDoc } from "./moments"
+import { momentDoc, momentRef } from "./moments"
 import { campaignSessions, sessionDto, type CampaignSession } from "./sessions"
 import { contentOf, journalVisibilityFilter, kindOf, publicOf, type JournalViewer } from "./visibility"
 
@@ -43,23 +43,28 @@ export interface ChronologyReads {
     onSession?: (session: CampaignSession, published: PublishedSession | undefined) => void
     /** Cada entrada devolvida como está hoje. */
     onEntry?: (doc: JournalEntryDoc) => void
+    /** Referência de cada entrada devolvida como estava numa sessão. */
+    onMoment?: (ref: string) => void
 }
 
-export async function chronology(viewer: JournalViewer, cursor: string | null = null, { onSession, onEntry }: ChronologyReads = {}): Promise<ChronologyDto> {
+export async function chronology(viewer: JournalViewer, cursor: string | null = null, { onSession, ...reads }: ChronologyReads = {}): Promise<ChronologyDto> {
     const { campaignId, owner } = viewer
     const skip = Math.max(0, Math.trunc(Number(cursor)) || 0)
     const root = owner ? "draft" : "publication"
-    const [rows, sessions, published, knowledge, epochs] = await Promise.all([
+    const [entries, sessions, published, knowledge, epochs] = await Promise.all([
         JournalEntries.find(journalVisibilityFilter(viewer)).select({ kind: 1, "publication.kind": 1, "publication.version": 1, visibility: 1, happened: 1, revision: 1, [`${root}.sources`]: 1, [`${root}.timeline`]: 1 }).sort({ createdAt: 1, _id: 1 }).lean<Row[]>(),
         campaignSessions(campaignId),
         publishedSessions(viewer),
         knowledgeFor(viewer),
         JournalMoments.find(momentsFor(viewer)).select({ entryId: 1, session: 1 }).lean<Pick<JournalMomentDoc, "entryId" | "session">[]>(),
     ])
-    const recap = new Map(published.flatMap((session) => (sessions.of(session.recordingId) ? [[sessions.of(session.recordingId)!.id, session] as const] : [])))
-    const told = [...knowledge].flatMap(([entryId, list]) => list.flatMap(({ dto }) => (dto.master && !dto.master.to.length ? [] : [{ entryId, knowledge: dto }])))
-    const visited = new Map<string, Set<CampaignSession>>()
+    const storyOf = (row: Row) => isStoryFact(kindOf(row, viewer), contentOf(row, viewer)!.timeline)
+    // O que ainda não aconteceu sai antes de tudo: não abre sessão, não participa dela nem traz as descobertas ligadas a ele.
+    const rows = entries.filter((row) => owner || row.happened || !storyOf(row))
     const alive = new Set(rows.map((row) => String(row._id)))
+    const recap = new Map(published.flatMap((session) => (sessions.of(session.recordingId) ? [[sessions.of(session.recordingId)!.id, session] as const] : [])))
+    const told = [...knowledge].flatMap(([entryId, list]) => list.flatMap(({ dto }) => (!alive.has(entryId) || (dto.master && !dto.master.to.length) ? [] : [{ entryId, knowledge: dto }])))
+    const visited = new Map<string, Set<CampaignSession>>()
     for (const { entryId, session } of epochs) {
         const at = alive.has(entryId) ? sessions.of(session) : undefined
         if (at) visited.set(entryId, (visited.get(entryId) ?? new Set()).add(at))
@@ -79,15 +84,14 @@ export async function chronology(viewer: JournalViewer, cursor: string | null = 
         const entryId = String(row._id)
         const content = contentOf(row, viewer)!
         const kind = kindOf(row, viewer)
-        const story = isStoryFact(kind, content.timeline)
+        const story = storyOf(row)
         const linked = [...new Set([...(content.sources ?? []).map((source) => sessions.of(sourceSession(source))), ...(visited.get(entryId) ?? [])])].filter(open).sort((a, b) => a.startedAt - b.startedAt)
         const first = story ? (linked[0] ?? null) : undefined
-        if (first !== undefined && (owner || row.happened)) {
+        if (first !== undefined) {
             orderOf.set(entryId, content.timeline?.order ?? Infinity)
             groupOf(first).events.push({ entryId, session: first })
         }
-        // O que ainda não aconteceu não aparece para o jogador nem como participante de uma sessão.
-        if (isEvent(kind) || (story && !owner && !row.happened)) continue
+        if (isEvent(kind)) continue
         for (const session of linked) if (session !== first) groupOf(session).entities.push({ entryId, session })
     }
     for (const item of told) groupOf(sessions.of(item.knowledge.discovery.session?.id) ?? null).discoveries.push(item)
@@ -97,7 +101,8 @@ export async function chronology(viewer: JournalViewer, cursor: string | null = 
     const dated = sessions.list.flatMap((session) => groups.get(session.id) ?? [])
     const page = dated.slice(skip, skip + KNOWLEDGE_LIMITS.sessions)
     const loose = skip ? undefined : groups.get(null)
-    const dtos = await groupDtos(viewer, [...page, ...(loose ? [loose] : [])], onEntry)
+    if (!owner) await asDiscovered(viewer, page)
+    const dtos = await groupDtos(viewer, [...page, ...(loose ? [loose] : [])], reads)
     page.forEach(({ session, published }) => onSession?.(session!, published))
     return {
         sessions: page.map(({ session, published: analysis }, index) => {
@@ -117,8 +122,18 @@ export async function chronology(viewer: JournalViewer, cursor: string | null = 
 
 export const summaryItem = (session: PublishedSession) => session.items.find((item) => item.group === "recap" && item.section === "summary")
 
+/** Cada descoberta como era na sessão dela: um nome revelado depois não aparece no texto daquele dia. */
+async function asDiscovered(viewer: JournalViewer, groups: Group[]): Promise<void> {
+    const told = groups.filter(({ session, discoveries }) => session && discoveries.length)
+    const ids = [...new Set(told.flatMap(({ discoveries }) => discoveries.map(({ entryId }) => entryId)))]
+    const then = await knowledgeAt(viewer, told.map(({ session }) => ({ session: session!.id, startedAt: session!.startedAt })), ids)
+    told.forEach((group, index) => {
+        group.discoveries = group.discoveries.map(({ entryId, knowledge }) => ({ entryId, knowledge: then[index]!.get(entryId)?.find(({ dto }) => dto.id === knowledge.id)?.dto ?? knowledge }))
+    })
+}
+
 /** Os itens da página, cada um como estava na sessão dele quando há uma época que o leitor pode ver. */
-async function groupDtos(viewer: JournalViewer, groups: Group[], onEntry?: (doc: JournalEntryDoc) => void): Promise<ChronologyGroupDto[]> {
+async function groupDtos(viewer: JournalViewer, groups: Group[], { onEntry, onMoment }: ChronologyReads): Promise<ChronologyGroupDto[]> {
     const items = groups.flatMap(({ session, events, entities, discoveries }) => [...events, ...entities, ...discoveries.map(({ entryId }) => ({ entryId, session }))])
     const ids = [...new Set(items.map(({ entryId }) => entryId))]
     if (!ids.length) return groups.map(() => ({ events: [], discoveries: [], entities: [] }))
@@ -127,7 +142,7 @@ async function groupDtos(viewer: JournalViewer, groups: Group[], onEntry?: (doc:
         JournalMoments.find({ ...momentsFor(viewer), entryId: { $in: ids } }).sort({ startedAt: -1 }).lean<JournalMomentDoc[]>(),
     ])
     const live = new Map(docs.map((doc) => [String(doc._id), doc]))
-    const shown = new Map<string, { doc: JournalEntryDoc; then: boolean }>()
+    const shown = new Map<string, { doc: JournalEntryDoc; then: string | null }>()
     const keyOf = ({ entryId, session }: Item) => `${entryId}:${session?.id ?? ""}`
     for (const item of items) {
         const doc = live.get(item.entryId)
@@ -137,10 +152,10 @@ async function groupDtos(viewer: JournalViewer, groups: Group[], onEntry?: (doc:
         const own = session ? epochs.filter((row) => row.entryId === item.entryId) : []
         const row = own.find((row) => row.session === session!.id) ?? own.find((row) => row.startedAt <= session!.startedAt)
         const past = row && momentDoc(viewer, doc, row)
-        shown.set(keyOf(item), { doc: past || doc, then: Boolean(past) })
+        shown.set(keyOf(item), { doc: past || doc, then: past ? row!.session : null })
     }
     const list = [...shown]
-    list.forEach(([, { doc, then }]) => !then && onEntry?.(doc))
+    list.forEach(([, { doc, then }]) => (then === null ? onEntry?.(doc) : onMoment?.(momentRef(viewer, then, doc))))
     const events = new Set(groups.flatMap((group) => group.events.map(keyOf)))
     const told = list.filter(([key]) => events.has(key))
     const [badges, texts] = await Promise.all([mentionDtos(viewer, list.map(([, { doc }]) => doc)), projectTexts(viewer, told.map(([, { doc }]) => contentOf(doc, viewer)?.body ?? ""), [], true)])
@@ -150,7 +165,7 @@ async function groupDtos(viewer: JournalViewer, groups: Group[], onEntry?: (doc:
     const entity = (item: Item): ChronologyEntityDto[] => {
         const found = shown.get(keyOf(item))
         const doc = live.get(item.entryId)
-        return found && doc ? [{ ...badge.get(keyOf(item))!, shown: found.then ? "then" : "today", ...(viewer.owner ? { master: { left: leftOut(doc, false), revision: doc.revision } } : {}) }] : []
+        return found && doc ? [{ ...badge.get(keyOf(item))!, shown: found.then === null ? "today" : "then", ...(viewer.owner ? { master: { left: leftOut(doc, isStoryFact(doc.kind, doc.draft.timeline)), revision: doc.revision } } : {}) }] : []
     }
     return groups.map(({ session, events, entities, discoveries }) => ({
         events: events.flatMap((item) =>
@@ -159,7 +174,6 @@ async function groupDtos(viewer: JournalViewer, groups: Group[], onEntry?: (doc:
                     ...dto,
                     label: contentOf(shown.get(keyOf(item))!.doc, viewer)?.timeline?.label ?? "",
                     excerpt: excerpt.get(keyOf(item)) ?? "",
-                    ...(viewer.owner ? { master: { left: leftOut(live.get(item.entryId)!, true), revision: live.get(item.entryId)!.revision } } : {}),
                 }),
             ),
         ),

@@ -33,10 +33,10 @@ const same = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b)
 
 type Fields = Pick<JournalKnowledgeDoc, "kind" | "text" | "identity" | "shown" | "believerId" | "truth" | "npcs" | "grants" | "search">
 
-const searchOf = ({ text, identity }: Pick<Fields, "text" | "identity">) => foldAccents([identity?.alias ?? "", withoutJournalLinks(text)].join("\n"))
+const searchOf = ({ text, identity }: Pick<Fields, "text" | "identity">) => foldAccents([identity?.alias ?? identity?.name ?? "", withoutJournalLinks(text)].join("\n"))
 
 /** Confere as referências (outra campanha nunca passa) e monta o registro. O que já estava nele pode ter sido removido depois. */
-async function fieldsFrom(viewer: JournalViewer, entry: Pick<JournalEntryDoc, "_id" | "draft">, input: KnowledgeInput, before: JournalKnowledgeDoc | null, session: ClientSession): Promise<Fields> {
+async function fieldsFrom(viewer: JournalViewer, entry: Pick<JournalEntryDoc, "_id" | "draft">, input: KnowledgeInput, before: JournalKnowledgeDoc | null, session: ClientSession, preview = false): Promise<Fields> {
     const { campaignId } = viewer
     const { identity } = input
     let alias: string | undefined
@@ -50,6 +50,7 @@ async function fieldsFrom(viewer: JournalViewer, entry: Pick<JournalEntryDoc, "_
     const known = new Set(before ? [before.believerId, before.identity?.entryId, ...before.npcs.map((npc) => npc.entryId), ...linkTargets(before.text).entries] : [])
     const added = [...new Set([input.believerId, other, ...input.npcs.map((npc) => npc.entryId), ...linkTargets(input.text).entries])].filter((id): id is string => Boolean(id) && !known.has(id))
     if (added.length && (await JournalEntries.countDocuments({ campaignId, deletedAt: null, _id: { $in: added } }).session(session)) !== added.length) throw invalid("Uma entrada citada não existe mais nesta campanha.")
+    const name = identity && "entryId" in identity ? await approvedName(campaignId, identity, before, session, preview) : undefined
 
     const members = [...new Set(input.grants.flatMap((grant) => [...(grant.to === PARTY ? [] : [grant.to]), ...grant.by]))].filter((id) => !before?.grants.some((grant) => grant.by.includes(id) && !input.grants.some(({ to }) => to === id)))
     if (members.length && (await MemberModel.countDocuments({ campaignId, status: "joined", role: "player", _id: { $in: members } }).session(session)) !== members.length) throw invalid("Um destinatário não participa mais da campanha.")
@@ -62,8 +63,17 @@ async function fieldsFrom(viewer: JournalViewer, entry: Pick<JournalEntryDoc, "_
         if (grant.session && !id && old?.session !== grant.session) throw invalid("A sessão escolhida não existe mais.")
         return { to: grant.to, how: grant.how, session: id ?? grant.session, by: [...new Set(grant.by)], at: old ? new Date(old.at) : at }
     })
-    const base = { kind: input.kind, text: input.text, identity: alias ? { alias } : other ? { entryId: other } : null, shown: input.shown, believerId: input.believerId, truth: input.truth, npcs: input.npcs }
+    const base = { kind: input.kind, text: input.text, identity: alias ? { alias } : other ? { entryId: other, name } : null, shown: input.shown, believerId: input.believerId, truth: input.truth, npcs: input.npcs }
     return { ...base, grants, search: searchOf(base) }
+}
+
+/** O nome que os destinatários leem: o que já valia ou o título de agora, se for o que o mestre viu. Nunca muda sem ele confirmar. */
+async function approvedName(campaignId: string, { entryId, name }: { entryId: string; name?: string }, before: JournalKnowledgeDoc | null, session: ClientSession, preview: boolean): Promise<string | undefined> {
+    const kept = before?.identity?.entryId === entryId ? before.identity.name : undefined
+    const title = (await JournalEntries.findOne({ campaignId, _id: entryId, deletedAt: null }).select({ "draft.title": 1 }).session(session).lean())?.draft.title
+    if (title === undefined || (kept !== undefined && (name ?? kept) === kept)) return kept
+    if (name !== undefined && name !== title && !preview) throw invalid("O nome da entrada escolhida mudou. Escolha-a de novo para revelar o nome atual.")
+    return name ?? title
 }
 
 async function loadEntry(viewer: JournalViewer, entryId: string, session: ClientSession): Promise<JournalEntryDoc> {
@@ -176,7 +186,7 @@ export interface Target {
 }
 
 /** O que um jogador lê: mudou, quem já tinha a informação recarrega. */
-const readKey = ({ kind, text, identity, shown, believerId }: Fields) => JSON.stringify([kind, text, identity?.alias ?? null, identity?.entryId ?? null, shown, believerId])
+const readKey = ({ kind, text, identity, shown, believerId }: Fields) => JSON.stringify([kind, text, identity?.alias ?? null, identity?.entryId ?? null, identity?.name ?? null, shown, believerId])
 
 export const updateKnowledge = (campaignId: string, userId: string, target: Target, input: KnowledgeInput, release: number | null) =>
     change(campaignId, userId, target, async (viewer, doc, entry, session) => {
@@ -213,11 +223,11 @@ export async function previewKnowledge(viewer: JournalViewer, entryId: string, i
     const reader = await viewAs(viewer, memberId)
     const { entry, fields } = await mongoose.connection.transaction(async (session) => {
         const entry = await loadEntry(viewer, entryId, session)
-        return { entry, fields: await fieldsFrom(viewer, entry, input, null, session) }
+        return { entry, fields: await fieldsFrom(viewer, entry, input, null, session, true) }
     })
     const now = new Date()
     const draft = { _id: new mongoose.Types.ObjectId(), campaignId: viewer.campaignId, entryId, ...fields, history: [], revision: 0, createdAt: now, updatedAt: now } as unknown as JournalKnowledgeDoc
-    const [item] = (await projectKnowledge(reader, [draft], true)).get(entryId) ?? []
+    const [item] = (await projectKnowledge(reader, [draft], [undefined], true))[0]!.get(entryId) ?? []
     const secrets = (entry.draft.aliases ?? []).filter((alias) => alias.secret && alias.name !== fields.identity?.alias && mentions(input.text, alias.name))
     return {
         visible: Boolean(publicOf(entry)) && (entry.visibility.mode === "party" || entry.visibility.memberIds.includes(memberId)),
