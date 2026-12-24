@@ -93,6 +93,22 @@ describe("pista inacessível", () => {
             "O grupo pode falar com os mortos e perguntar a Mira.",
             "O fantasma da guarda está na torre. O fantasma de Mira conta tudo.",
             "O fantasma de Mira conta tudo se o grupo não a atacar.",
+            "O fantasma de Mira assombra a torre e revela o segredo a quem o acalma.",
+            "À noite, o fantasma de Mira aparece no cais para contar o segredo.",
+            "O fantasma de Mira que assombra a torre conta tudo.",
+            "O fantasma de Mira, preso na torre, pode revelar o nome.",
+            "O fantasma de Mira aparece na torre. Ele conta o segredo.",
+            "O grupo pode conversar com o fantasma de Mira.",
+            "O grupo invoca o fantasma de Mira. Mira conta tudo.",
+            "O segredo é revelado pelo fantasma de Mira.",
+            "O corpo de Mira guarda uma carta.",
+            "O grupo pode falar com os mortos no corpo de Mira.",
+            "A alma de Mira vaga na torre. Ela conta o segredo.",
+            "Um diário no túmulo de Mira",
+            "O grupo examina o corpo de Mira.",
+            "As memórias de Mira revelam o lugar.",
+            "Em sonhos, Mira mostra o lugar.",
+            "O culto ressuscita Mira, e ela conta tudo.",
         ])("vale: %s", (text) => expect(lost(text)).toBe(false))
 
         it.each([
@@ -105,6 +121,21 @@ describe("pista inacessível", () => {
             "O fantasma de Mira nunca fala.",
             "O fantasma de Mira aparece. Ele não diz nada.",
             "Não existe fantasma de Mira.",
+            // O fantasma ou o corpo dela só ambienta: quem conta é ela, ou outra pessoa.
+            "O fantasma de Mira assombra a torre. Mira recebe o grupo na taverna e conta o segredo.",
+            "O fantasma de Mira assombra a torre.",
+            "O fantasma de Mira assombra a torre. Ela recebe o grupo na taverna e conta o segredo.",
+            "O fantasma de Mira assombra a torre e Mira conta o segredo na taverna.",
+            "O fantasma de Mira assombra a torre, e o guarda conta o segredo.",
+            "O fantasma de Mira assombra a torre, contam os aldeões.",
+            "O fantasma de Mira assombra a torre, diz o guarda.",
+            "Tobias viu o fantasma de Mira e conta tudo.",
+            "Mira conta o segredo na taverna. O fantasma de Mira assombra a torre.",
+            "O fantasma de Mira diz o nome. Mira recebe o grupo na taverna e conta o segredo.",
+            "Mira aparece como um fantasma na torre. Tobias recebe o grupo.",
+            "O túmulo de Mira fica no cemitério. Mira conta o segredo.",
+            "O grupo reza no túmulo de Mira.",
+            "O grupo encontra uma carta no corpo de Mira. Mira conta o segredo na taverna.",
         ])("não vale: %s", (text) => expect(lost(text)).toBe(true))
 
         it("quem sumiu vale quando o texto conta com o resgate dele", () => {
@@ -116,7 +147,7 @@ describe("pista inacessível", () => {
     })
 
     it("explicar uma forma não conserta outra que depende da mesma pessoa", () => {
-        const [row] = check(clue([way("O fantasma de Mira aparece", "Mira"), way("Mira conta na taverna", "Mira")]))
+        const [row] = check(clue([way("O fantasma de Mira aparece e conta tudo", "Mira"), way("Mira conta na taverna", "Mira")]))
         expect(row).toMatchObject({ kind: "unavailable", nature: "contradiction" })
         expect(row!.evidence.at(-1)!.text).toBe("Mira conta na taverna")
     })

@@ -132,6 +132,8 @@ export type ReconcileRequestDoc = {
     from: "check" | "simulation"
     /** Achado de onde veio. Nulo na simulação. */
     finding: string | null
+    /** A causa desse achado quando foi encaminhado: depois de corrigido, é ela que diz o que mais conferir. */
+    root: string | null
     title: string
     text: string
     targets: string[]

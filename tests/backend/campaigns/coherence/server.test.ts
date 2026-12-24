@@ -445,6 +445,10 @@ describe("encaminhar para os ajustes", () => {
         expect(after.solved.find((row) => row.key === key)).toMatchObject({ confirmed: true })
         expect(after.checked).toEqual(checked)
         expect(seller(after)).toMatchObject({ checkedAt: seller(back).checkedAt, fresh: seller(back).fresh })
+        // A cena em que Mira ainda tem papel tem a mesma causa: entra no recorte, mesmo sem outra verificação no meio.
+        const informant = after.findings.find((row) => row.targets.includes(P("Informante")))!
+        expect(informant.checkedAt).toBeGreaterThan(checked!.at)
+        expect(after.findings.filter((row) => row.root !== informant.root).map((row) => row.checkedAt)).toEqual(back.findings.filter((row) => row.root !== informant.root).map((row) => row.checkedAt))
         const about = (rows: { targets: string[] }[] | null) => rows?.filter((row) => row.targets.includes(P("Vendedor")))
         const [next] = await coherenceChecks().find({}).toArray()
         expect(about(next!.findings)).toEqual(about(mark!.findings))

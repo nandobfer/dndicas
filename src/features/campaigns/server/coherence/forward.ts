@@ -22,17 +22,17 @@ import { loadCoherence, type CoherenceSource } from "./source"
  */
 const REQUESTS = 200
 
-async function originOf(campaignId: string, { base, context }: CoherenceSource, { from }: ForwardInput): Promise<Pick<ReconcileRequestDoc, "from" | "finding" | "title"> & { targets: readonly string[]; places: Place[] }> {
+async function originOf(campaignId: string, { base, context }: CoherenceSource, { from }: ForwardInput): Promise<Pick<ReconcileRequestDoc, "from" | "finding" | "root" | "title"> & { targets: readonly string[]; places: Place[] }> {
     if (from.type === "finding") {
         const finding = findingsIn(context).find((row) => row.key === from.key)
         if (finding?.stamp !== from.stamp) throw findingGone()
-        return { from: "check", finding: finding.key, title: finding.title, targets: finding.byHand ? [] : finding.targets, places: [...finding.evidence, ...finding.entryIds.map((id) => ({ kind: "entry" as const, id }))] }
+        return { from: "check", finding: finding.key, root: finding.root, title: finding.title, targets: finding.byHand ? [] : finding.targets, places: [...finding.evidence, ...finding.entryIds.map((id) => ({ kind: "entry" as const, id }))] }
     }
     const open = await simulations().findOne({ _id: campaignId, revision: from.revision })
     if (!open || hypothesisProblem(base, open.hypothesis)) throw coherenceConflict()
     const impact = simulate(base, open.hypothesis).impacts.find((row) => row.id === from.id)
     if (impact?.stamp !== from.stamp) throw findingGone()
-    return { from: "simulation", finding: null, title: "Ajuste que você pediu", targets: impact.byHand ? [] : impact.targets, places: impact.basis }
+    return { from: "simulation", finding: null, root: null, title: "Ajuste que você pediu", targets: impact.byHand ? [] : impact.targets, places: impact.basis }
 }
 
 export async function forward(master: Master, input: ForwardInput) {

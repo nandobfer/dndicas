@@ -37,7 +37,7 @@ export async function check(master: Master, { key }: CheckInput) {
         const same = (row: CheckedFinding) => row.key === key
         const [sent] = await reconcileRequests().find({ campaignId, finding: key }, { session }).sort({ at: -1 }).limit(1).toArray()
         // Como está agora, como estava na verificação e como foi encaminhado: a causa pode ter mudado no meio.
-        const known = [...(now ? marks([now]) : []), ...(last?.findings.filter(same) ?? []), ...(last?.before?.filter(same) ?? []), ...(sent ? [{ key, title: sent.title, root: key, targets: sent.targets, at: sent.at }] : [])]
+        const known = [...(now ? marks([now]) : []), ...(last?.findings.filter(same) ?? []), ...(last?.before?.filter(same) ?? []), ...(sent ? [{ key, title: sent.title, root: sent.root ?? key, targets: sent.targets, at: sent.at }] : [])]
         if (!known.length) throw findingGone()
         // Corrigido antes de entrar numa verificação: passa a constar entre os resolvidos.
         const solved = now || last?.findings.some(same) ? [] : [known[0]!]
