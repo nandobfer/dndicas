@@ -43,8 +43,8 @@ const PARTY = "(?:o grupo|os personagens|os aventureiros|os jogadores|alguem)"
 const NAME = "zz[a-z]+(?:\\s+zz[a-z]+)*"
 /** Quem chega ou está em algum lugar: "surge Tobias" muda de sujeito; "surge na torre", não. */
 const MOVES = `(?:aparece|surge|volta|retorna|fica|esta|vaga|vagueia|flutua|paira|espera|aguarda|chega|entra|sai|cai|passa|vem|vive|mora|some|desaparece|desperta|acorda|aproxima|manifesta|materializa)(?:va|ra|u)?`
-/** Terminam como verbo, mas não são: "toda noite", "gente", "seu". */
-const NO_VERB = "(?:[a-z]*mente|ainda|agora|hoje|sempre|ontem|noite|tarde|madrugada|repente|quase|fora|la|ali|ca|aqui|ai|cada|tod[ao]|cert[ao]|outr[ao]|nenhuma|alguma|muita|pouca|tanta|uma|ess[ae]|est[ae]|aquel[ae]|ness[ae]|nest[ae]|naquel[ae]|dess[ae]|dest[ae]|sua|seu|minha|meu|tua|teu|nossa|dela|dele|nela|nele|el[ea]|eu|gente|metade|parte|nada|era|seria|havia|existe|foi|que|para|contra|entre|sobre|ante|perante|durante|mediante|desde|ate|onde|enquanto|quando|pela|numa|duma|dona|padre|madre|mestre|embora|triste|alegre|sete|nove|onze|doze|quinze|vinte|trinta)\\b"
+/** Terminam como verbo, mas não são: "você", "toda noite", "gente", "seu". */
+const NO_VERB = "(?:[a-z]*mente|ainda|agora|hoje|sempre|ontem|noite|tarde|madrugada|repente|quase|fora|la|ali|ca|aqui|ai|cada|tod[ao]|cert[ao]|outr[ao]|nenhuma|alguma|muita|pouca|tanta|uma|ess[ae]|est[ae]|aquel[ae]|ness[ae]|nest[ae]|naquel[ae]|dess[ae]|dest[ae]|sua|seu|minha|meu|tua|teu|nossa|dela|dele|nela|nele|el[ea]|eu|voce|vossa|mesma|propria|gente|metade|parte|nada|era|seria|havia|existe|foi|que|para|contra|entre|sobre|ante|perante|durante|mediante|desde|ate|onde|enquanto|quando|pela|numa|duma|dona|padre|madre|mestre|embora|triste|alegre|sete|nove|onze|doze|quinze|vinte|trinta)\\b"
 /** Uma ação no singular, pela terminação: "bate", "abriu", "atravessava". */
 const VERB = `(?!zz|${NO_VERB}|${MOVES}\\b)(?:[a-z]{2,}(?:[aei]|ou|eu|iu)|ve|le|ri|faz|traz|diz|tem|quer|poe|mantem|contem|conduz|produz|seduz|desfaz|fez|trouxe|pos|viu|deu)(?:-(?:se|lhes?|l?[oa]s?|n[oa]s?))?\\b`
 /** O que o mesmo sujeito ainda faz depois de um "e" ou de uma vírgula: "bate na porta", "chama Tobias", mas não "padre Tobias recebe". */
@@ -132,14 +132,20 @@ const NAMED = new RegExp(`^(?:mas |porem )?[ao] (?:${GHOST}|${BODY}|${VISION})\\
 const PERSON = "alguem|guardas?|homem|mulher|velh[oa]|menin[oa]|garot[oa]|moc[oa]|rapaz|jovem|crianca|senhora?|soldad[oa]|capita|capitao|rei|rainha|principe|princesa|nobre|lorde|barao|baronesa|conde|condessa|duque|duquesa|prefeit[oa]|juiz|juiza|chefe|lider|mestre|mestra|dono|dona|padre|madre|monge|monja|sacerdote|sacerdotisa|clerig[oa]|abade|mag[oa]|brux[oa]|feiticeir[oa]|bard[oa]|druid[oa]|ladrao|ladra|assassin[oa]|cacador|cacadora|pescador|pescadora|mercador|mercadora|vendedor|vendedora|ferreir[oa]|taverneir[oa]|taberneir[oa]|estalajadeir[oa]|coveir[oa]|cavaleir[oa]|barqueir[oa]|marinheir[oa]|curandeir[oa]|cozinheir[oa]|herdeir[oa]|escudeir[oa]|prisioneir[oa]|carcereir[oa]|conselheir[oa]|mensageir[oa]|escriba|bibliotecari[oa]|irma|irmao|pai|mae|filh[oa]|marido|espos[oa]|viuv[oa]|vizinh[oa]|amig[oa]|ti[oa]|prim[oa]|av[o]|net[oa]|sobrinh[oa]|serv[oa]|criad[oa]|ajudante|aprendiz|aldeao|aldea|cultista|informante|testemunha|elf[oa]|anao|ana|orc|goblin|gnomo|estranh[oa]|desconhecid[oa]|rival|inimig[oa]|alia[dt][oa]"
 /** Quem mais "ele" ou "ela" pode ser. Lugar não conta: "aparece em Valen", "assombra a torre de Valen", "assombra a Torre Negra". */
 const PLACE = "(?:torre|cidade|vila|aldeia|floresta|bosque|reino|porto|ruinas|castelo|templo|mansao|ponte|cemiterio|rio|cais|praca|montanha|ilha|vale|estrada|fortaleza)"
-const OTHER = new RegExp(`(?<!\\b(?:(?:em|n[ao]s?|pel[ao]s?|${PLACE}\\s+d[aeo]s?|(?:assombr|habit|rond|percorr|atravess)[a-z]+(?:\\s+[ao]s?)?)\\s+(?:zz[a-z]+\\s+)*))\\bzz([a-z]+)|\\b(${PERSON})\\b`, "g")
+const OTHER = new RegExp(`(?<!\\b(?:(?:em|n[ao]s?|pel[ao]s?|${PLACE}(?:\\s+d[aeo]s?)?|(?:assombr|habit|rond|percorr|atravess)[a-z]+(?:\\s+[ao]s?)?)\\s+(?:zz[a-z]+\\s+)*))\\bzz([a-z]+)|\\b(${PERSON})\\b`, "g")
+/** Cenário que age sozinho e a quem "ele" não se refere: "e o chão treme". */
+const SCENERY = "grupo|chao|vento|ar|frio|calor|silencio|tempo|ceu|sol|lua|sino|teto|fogo|noite|dia|manha|nevoa|neblina|chuva|tempestade|luz|sombra|porta|janela|parede|vela|tocha|lareira|agua|terra|sala|casa|temperatura|escuridao"
 /** Outra oração com sujeito próprio, mesmo sem nome conhecido: "mas o forasteiro recebe o grupo". */
-const OTHERS = new RegExp(`(?:\\b(?:e|mas|ou|onde|enquanto|porque)|,)\\s+${MANNER}(?:o|a|uma?|seu|sua|ess[ea]|aquel[ea]|outr[oa])\\s+(?!grupo\\b)[a-z]+(?:\\s+(?:d[aeo]s?\\s+)?[a-z]+)?\\s+(?:receb|atend|acolh|esper|aguard|encontr|serv|trabalh|viv|mor|cheg|procur|observ|conhec|sab|chor|convers|fal)(?:e|a|ia|eu|ou|ava)\\b`)
+const OTHERS = new RegExp(`(?:\\b(?:e|mas|ou|onde|enquanto|porque)|,)\\s+${MANNER}(?:o|a|uma?|seu|sua|ess[ea]|aquel[ea]|outr[oa])\\s+(?!(?:${SCENERY}|${PLACE})\\b)[a-z]+(?:\\s+(?:d[aeo]s?\\s+)?[a-z]+)?\\s+${MANNER}(?:${VERB}|${MOVES}\\b)`)
 /** "Tobias viu o fantasma de @": o nome que abre a frase não chega marcado. */
-const FIRST = new RegExp(`^(?!(?:se|caso|como)\\b|${NO_VERB})([a-z]+)\\s+${MANNER}${VERB}`, "g")
-const rival = (row: string, she: boolean) => OTHERS.test(row) || [...row.matchAll(OTHER), ...row.matchAll(FIRST)].some(([, name, person]) => {
-    const who = (name ?? person)!
-    return who === "guarda" || (she ? !who.endsWith("o") || who === "ana" : !who.endsWith("a") || /^(?:capita|escriba|cultista|testemunha)$/.test(who))
+const FIRST = new RegExp(`^(?!(?:se|caso|como|[aeo]|os|as|um|n[ao]s?|em|d[aeo]s?|pel[ao]s?|aos?|com|sem|sob|depois|entao|assim)\\b|${NO_VERB})([a-z]+)\\s+${MANNER}${VERB}`)
+/** O artigo diz o gênero; a última letra, não ("Luca", "o druida"). Antes de um nome, "a" pode ser só preposição: "conta a Luca". */
+const HE = /\b(?:o|ao|d?[oe]ste|d?esse|d?aquele|do|no|pelo|um|seu|meu|outro) $/
+const SHE_IS = /\b(?:d?esta|d?essa|d?aquela|da|na|pela|uma|sua|minha|outra|dona) $/
+/** Sem artigo que o negue, qualquer pessoa citada pode ser o "ele" ou "ela" da frase seguinte. */
+const rival = (row: string, she: boolean) => OTHERS.test(row) || FIRST.test(row) || [...row.matchAll(OTHER)].some(({ 2: person, index }) => {
+    const before = row.slice(0, index)
+    return !(she ? HE.test(before) : SHE_IS.test(before) || (person && /\b(?:a|da|na|pela|uma) (?:[a-z]+ )?$/.test(before)))
 })
 /** "O fantasma de @… Ela conta": quem conta é a pessoa, e não o fantasma. */
 const SHE = /^(?:mas |porem )?(?:(?:eh|foi|sera) )?ela\b/

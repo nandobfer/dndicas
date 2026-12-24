@@ -33,7 +33,7 @@ do diário, das entregas, do tempo ou do atlas é corrigido no editor de cada um
   morte dela. Quando entra outro sujeito ("assombra a torre e Tobias recebe o grupo e conta"), o que vem depois não é do fantasma: uma
   sequência de ações ("assombra a torre, bate na porta e revela") continua sendo dele, e um nome próprio, um artigo ou "chega Tobias" troca o sujeito. As
   ações são reconhecidas pela terminação (`VERB`, com as exceções em `NO_VERB`). "Ele conta" ou "é ele quem revela" na frase seguinte só vale se a anterior não
-  cita outra pessoa a quem "ele" possa se referir (`rival`). Se outra frase diz que a
+  cita outra pessoa a quem "ele" possa se referir (`rival`): o gênero vem do artigo ("o druida"), nunca da última letra, e sem artigo a pessoa conta. Se outra frase diz que a
   própria pessoa conta, a forma fica fechada. Na dúvida também: o mestre ignora com o motivo, ou a IA lê o trecho. Explicar uma forma não conserta outra.
 - A viagem é medida entre cenas que podem acontecer no mesmo caminho (`areExclusive`), a partir da última em comum.
 - `byHand`: os Ajustes não têm como resolver (falta uma forma de descobrir, uma exigência do plano, um caminho para a missão). A tela abre o lugar da correção
