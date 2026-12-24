@@ -8,7 +8,7 @@ import { rarityColors } from "@/lib/config/colors"
 import { NOTES, PRESENCE_LABELS, REASONS, SITUATION_LABELS, type Situation } from "../../../../cast/distribution/constants"
 import type { DistributionSceneDto, OccurrenceDto } from "../../../../cast/distribution/dto"
 import type { OccurrenceEdit } from "../../../../cast/distribution/schema"
-import { canMove, rowActions, type RowAction } from "../../../../cast/distribution/view"
+import { rowActions, type RowAction } from "../../../../cast/distribution/view"
 import type { DistributionActions } from "../../../../hooks/useCastDistribution"
 import { Portrait } from "../CastCard"
 
@@ -38,14 +38,16 @@ interface Props {
     editable: boolean
     disabled: boolean
     actions: DistributionActions
-    /** Nome de cada mapa em que ficou um token dele. */
-    maps: ReadonlyMap<string, string>
+    /** Mapas anteriores em que ficou um token dele. */
+    maps: ReadonlyMap<string, DistributionSceneDto>
+    /** O token muda de lugar por aqui. */
+    movable: boolean
     /** Está escolhido no mapa aberto. */
     picked: boolean
     onPick: (tokenId: string) => void
 }
 
-export function OccurrenceRow({ row, scene, place, editable, disabled, actions, maps, picked, onPick }: Props) {
+export function OccurrenceRow({ row, scene, place, editable, disabled, actions, maps, movable, picked, onPick }: Props) {
     const { proposal, token } = row
     return (
         <li data-testid="occurrence" className="flex flex-wrap items-start gap-3 rounded-xl border border-white/10 p-2.5 text-sm">
@@ -63,16 +65,16 @@ export function OccurrenceRow({ row, scene, place, editable, disabled, actions, 
                         {NOTES[note]}
                     </p>
                 ))}
-                {row.left.map(({ sceneId, live }) => (
+                {row.left.map(({ sceneId, live }) => [sceneId, live, maps.get(sceneId)?.name, maps.get(sceneId)?.blocked] as const).map(([sceneId, live, name, blocked]) => (
                     <div key={sceneId} className="flex flex-wrap items-center gap-1 rounded-lg border border-amber-400/25 bg-amber-500/10 p-1.5 text-xs text-amber-100">
-                        <span className="mr-auto">Ficou também em “{maps.get(sceneId)}”.</span>
-                        {editable && !live && (
-                            <Button size="sm" variant="ghost" className="px-2" disabled={disabled} aria-label={`Tirar de ${maps.get(sceneId)}: ${row.name}`} onClick={() => void actions.edit({ type: "left", key: row.key, sceneId, keep: false })}>
+                        <span className="mr-auto">Ficou também em “{name}”.</span>
+                        {editable && !live && blocked !== "playing" && blocked !== "played" && (
+                            <Button size="sm" variant="ghost" className="px-2" disabled={disabled} aria-label={`Tirar de ${name}: ${row.name}`} onClick={() => void actions.edit({ type: "left", key: row.key, sceneId, keep: false })}>
                                 <Trash2 aria-hidden /> Tirar de lá
                             </Button>
                         )}
                         {editable && (
-                            <Button size="sm" variant="ghost" className="px-2" disabled={disabled} aria-label={`Manter em ${maps.get(sceneId)}: ${row.name}`} onClick={() => void actions.edit({ type: "left", key: row.key, sceneId, keep: true })}>
+                            <Button size="sm" variant="ghost" className="px-2" disabled={disabled} aria-label={`Manter em ${name}: ${row.name}`} onClick={() => void actions.edit({ type: "left", key: row.key, sceneId, keep: true })}>
                                 <Check aria-hidden /> Manter nos dois
                             </Button>
                         )}
@@ -87,7 +89,7 @@ export function OccurrenceRow({ row, scene, place, editable, disabled, actions, 
             </div>
             {editable && (
                 <div className="flex flex-wrap gap-1">
-                    {token && scene && canMove(row, scene) && (
+                    {token && movable && (
                         <Button size="sm" variant="ghost" className="px-2" aria-pressed={picked} aria-label={`Mover no mapa: ${row.name}`} onClick={() => onPick(token.id)}>
                             <Move aria-hidden /> Mover
                         </Button>

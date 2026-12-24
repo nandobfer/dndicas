@@ -7,7 +7,7 @@ import { isCurrent } from "../../../cast/distribution/reconcile"
 import { shareTokens } from "../../../cast/distribution/resolve"
 import { placementOutput, type PlacementOutput } from "../../../cast/distribution/schema"
 import type { Occurrence, OccurrenceRecord, Proposal } from "../../../cast/distribution/types"
-import { distributions, type DistributionAnalysis, type DistributionDoc } from "../../../models/cast-distribution"
+import { distributions, type AnalysisResult, type DistributionAnalysis, type DistributionDoc } from "../../../models/cast-distribution"
 import { structureStages } from "../../../models/structure"
 import type { StructureFailure } from "../../../structure/constants"
 import { ownerTransaction } from "../../journal/entries"
@@ -160,30 +160,27 @@ export interface AnalysisJob {
     settings: CampaignStructurerSettings
 }
 const mine = ({ doc, claim }: AnalysisJob) => ({ _id: doc._id, claim, busy: true })
-export async function markAnalysis(job: AnalysisJob, sceneId: string, set: Partial<DistributionAnalysis>) {
+/** `result`: a análise terminou, e o pedido dela passa a contá-la na mesma gravação. */
+async function markAnalysis(job: AnalysisJob, { sceneId, lot }: DistributionAnalysis, set: Partial<DistributionAnalysis>, result?: AnalysisResult) {
     const fields = Object.fromEntries(Object.entries(set).map(([name, value]) => [`analyses.$.${name}`, value]))
-    const saved = await distributions().updateOne({ ...mine(job), "analyses.sceneId": sceneId }, { $set: { ...fields, "analyses.$.at": Date.now() } })
+    const saved = await distributions().updateOne(
+        { ...mine(job), "analyses.sceneId": sceneId },
+        { $set: { ...fields, "analyses.$.at": Date.now() }, ...(result && lot ? { $push: { "lots.$[lot].results": result } } : {}) },
+        result && lot ? { arrayFilters: [{ "lot.id": lot }] } : {},
+    )
     if (!saved.matchedCount) throw new LostLease()
 }
 const FAILURES: Partial<Record<StructureFailure, AnalysisFailure>> = { timeout: "timeout", provider: "provider", invalid: "invalid", unavailable: "unavailable", access: "access", interrupted: "interrupted" }
 const analysisFailure = (error: unknown): AnalysisFailure => (error instanceof PlacementError ? error.code : ((error instanceof StageError && FAILURES[error.code]) || "internal"))
 
-export interface AnalysisResult {
-    sceneId: string
-    round: number
-    failure: AnalysisFailure | null
-    reused: boolean
-    people: number
-    /** Quantos ficaram sem resposta que servisse. */
-    missing: number
-    changes: number
-}
 /** Uma análise nunca se repete sozinha: qualquer falha depois do envio pode ter sido cobrada, e só o mestre decide pagar de novo. */
-export async function analyseScene(job: AnalysisJob, analysis: DistributionAnalysis): Promise<AnalysisResult> {
+export async function analyseScene(job: AnalysisJob, analysis: DistributionAnalysis): Promise<void> {
     const { doc, settings } = job, { sceneId, round } = analysis, { campaignId, ownerId: userId } = doc
     const own = settings.structurer.instructions
+    const start = Date.now()
     let sent = false, people = 0
-    const result = (row: Partial<AnalysisResult>): AnalysisResult => ({ sceneId, round, failure: null, reused: false, people, missing: 0, changes: 0, ...row })
+    const finish = (set: Partial<DistributionAnalysis>, row: Partial<AnalysisResult> = {}) =>
+        markAnalysis(job, analysis, set, { sceneId, round, failure: set.failure ?? null, reused: set.reused ?? false, people, missing: 0, changes: 0, ms: Date.now() - start, ...row })
     const read = (session: ClientSession) =>
         loadDistribution(campaignId, doc._id, session).then(async (state) => {
             const board = state && (await loadBoard(state, sceneId, session))
@@ -193,18 +190,12 @@ export async function analyseScene(job: AnalysisJob, analysis: DistributionAnaly
     try {
         if (analysis.model !== modelOf(settings)) throw new StageError("unavailable", true)
         const before = await ownerTransaction(campaignId, userId, (_viewer, session) => read(session))
-        if (!before) {
-            await markAnalysis(job, sceneId, { state: "done", failure: null, key: null, reused: false })
-            return result({})
-        }
+        if (!before) return await finish({ state: "done", failure: null, key: null, reused: false })
         const { placement } = before
         people = placement.people.size
         const changed = !!analysis.quote && analysis.quote !== placement.quote
         // O servidor caiu depois de enviar: sem resposta guardada, ela pode ter sido cobrada.
-        if (analysis.state === "sent" && (changed || !(await paidFor(campaignId, placement)))) {
-            await markAnalysis(job, sceneId, { state: "failed", failure: "interrupted" })
-            return result({ failure: "interrupted" })
-        }
+        if (analysis.state === "sent" && (changed || !(await paidFor(campaignId, placement)))) return await finish({ state: "failed", failure: "interrupted" })
         // O mestre confirmou o custo de outro pedido: este só sai com nova confirmação.
         if (changed) throw new PlacementError("estimate")
         const output = await payStage(
@@ -217,7 +208,7 @@ export async function analyseScene(job: AnalysisJob, analysis: DistributionAnaly
                 keyOf: (_stage, hash) => `place:${doc._id}:${round}:${sceneId}:${hash}:${job.claim}`,
                 owns: async () => !!(await distributions().findOne({ ...mine(job), analyses: { $elemMatch: { sceneId, round } } }, { projection: { _id: 1 } })),
                 sending: async () => {
-                    await markAnalysis(job, sceneId, { state: "sent" })
+                    await markAnalysis(job, analysis, { state: "sent", people })
                     sent = true
                 },
                 settled: async () => undefined,
@@ -241,14 +232,12 @@ export async function analyseScene(job: AnalysisJob, analysis: DistributionAnaly
             return { changes: plan.changes.length, missing: [...now.placement.people.values()].filter((group) => !records.some((record) => record.key === group[0]!.key)).length }
         })
         if (changes) await announceScene({ campaignId, userId }, sceneId, "posicionar-com-ia", { tokens: changes })
-        await markAnalysis(job, sceneId, { state: "done", failure: null, key: placement.key, reused: !sent })
-        return result({ reused: !sent, missing, changes })
+        await finish({ state: "done", failure: null, key: placement.key, reused: !sent }, { missing, changes })
     } catch (error) {
         if (error instanceof LostLease || job.signal.aborted) throw error
         const failure = analysisFailure(error)
         logger.warn({ module: "campaign-distribution", campaignId, code: failure, ...(failure === "internal" ? { reason: (error as Error)?.name } : {}) }, "Posicionamento com IA falhou.")
-        await markAnalysis(job, sceneId, { state: "failed", failure })
-        return result({ failure })
+        await finish({ state: "failed", failure })
     }
 }
 export const pendingAnalysis = (doc: Pick<DistributionDoc, "analyses">) => doc.analyses.find((row) => isAnalysing(row.state))

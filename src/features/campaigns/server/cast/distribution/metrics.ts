@@ -3,9 +3,9 @@ import { deployment } from "@/lib/integrations/deployment"
 import { logger } from "@/lib/logger"
 import type { AnalysisFailure } from "../../../cast/distribution/constants"
 import type { Outcome } from "../../../cast/distribution/types"
-import type { DistributionDoc } from "../../../models/cast-distribution"
+import { distributions, type AnalysisResult } from "../../../models/cast-distribution"
 import { paidRows } from "../../structure/costs"
-import { PLACEMENT_ORIGIN, type AnalysisResult } from "./ai"
+import { PLACEMENT_ORIGIN } from "./ai"
 
 /** Um registro por lote (DND-157): só contagens, tempo e custo. Ids, nomes, textos, mapas, posições e pedidos à IA nunca entram. */
 
@@ -41,11 +41,11 @@ export const measureDistribution = ({ outcomes, ...lot }: Lot & { outcomes: read
     })
 
 /** Paradas antes do envio: não há custo a descobrir. */
-const FREE = new Set<AnalysisFailure | null>(["unavailable", "access", "size", "estimate"])
-/** Todas as cenas analisadas na mesma passada, num registro só. Custo sem registro ou sem preço conta em `unknownCost` e nunca vira zero. */
-export const measurePlacement = ({ campaignId, _id }: Pick<DistributionDoc, "campaignId" | "_id">, ms: number, results: readonly AnalysisResult[]) =>
+const FREE = new Set<AnalysisFailure | null>(["unavailable", "access", "size", "estimate", "stopped"])
+/** Todas as cenas de uma confirmação, num registro só. Custo sem registro ou sem preço conta em `unknownCost` e nunca vira zero. */
+const measurePlacement = (campaignId: string, sessionId: string, results: readonly AnalysisResult[]) =>
     emit("elenco/posicionar", "Elenco posicionado com IA.", async () => {
-        const paid = (await paidRows(PLACEMENT_ORIGIN, campaignId).catch(() => [])).filter((row) => row._id.owner === _id)
+        const paid = (await paidRows(PLACEMENT_ORIGIN, campaignId).catch(() => [])).filter((row) => row._id.owner === sessionId)
         const pending: Record<string, number> = {}, failures: Record<string, number> = {}
         let usd = 0, unknownCost = 0
         for (const { sceneId, round, failure, reused, people, missing } of results) {
@@ -58,5 +58,19 @@ export const measurePlacement = ({ campaignId, _id }: Pick<DistributionDoc, "cam
             usd += rows.reduce((sum, row) => sum + row.usd, 0)
         }
         const eligible = results.reduce((sum, row) => sum + row.people, 0)
-        return { ms, scenes: results.length, changes: results.reduce((sum, row) => sum + row.changes, 0), eligible, resolved: eligible - total(pending), pending, failures, reused: results.filter((row) => row.reused).length, usd, unknownCost }
+        return { ms: results.reduce((sum, row) => sum + row.ms, 0), scenes: results.length, changes: results.reduce((sum, row) => sum + row.changes, 0), eligible, resolved: eligible - total(pending), pending, failures, reused: results.filter((row) => row.reused).length, usd, unknownCost }
     })
+
+/** Um resumo por pedido, quando a última cena dele termina, mesmo que outra passada a tenha terminado. Só emite quem o tira da lista. */
+export async function measureLots(sessionId: string) {
+    try {
+        const doc = await distributions().findOne({ _id: sessionId }, { projection: { campaignId: 1, lots: 1 } })
+        for (const { id, scenes, results } of doc?.lots ?? []) {
+            if (results.length < scenes) continue
+            const taken = await distributions().updateOne({ _id: sessionId, "lots.id": id }, { $pull: { lots: { id } } })
+            if (taken.modifiedCount) await measurePlacement(doc!.campaignId, sessionId, results)
+        }
+    } catch {
+        // Sem banco agora: o pedido continua na lista para a próxima passada.
+    }
+}

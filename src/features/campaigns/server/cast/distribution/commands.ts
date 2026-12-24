@@ -2,11 +2,14 @@ import type { ClientSession } from "mongoose"
 import type { CampaignStructurerSettings } from "@/features/ai/campaign-structurer"
 import { loadCampaignStructurer, structurerAvailability } from "@/features/ai/server/campaign-structurer"
 import { DomainError } from "@/lib/api/route"
-import { ANALYSIS_FAILURES, isAnalysing, REASONS } from "../../../cast/distribution/constants"
+import { ANALYSIS_FAILURES, REASONS } from "../../../cast/distribution/constants"
+import { leftBehind, pinnedTokens } from "../../../cast/distribution/reconcile"
 import type { OccurrenceEdit } from "../../../cast/distribution/schema"
 import { footprint } from "../../../encounters/placement"
 import { gridToWorld, worldToGrid } from "../../../maps/geometry"
-import { distributions } from "../../../models/cast-distribution"
+import { castMembers } from "../../../models/cast"
+import { distributions, idleDistribution } from "../../../models/cast-distribution"
+import { CampaignPlans } from "../../../models/plan"
 import type { Token } from "../../../tokens/schema"
 import { missing } from "../../access"
 import { ownerTransaction } from "../../journal/entries"
@@ -16,8 +19,9 @@ import { auditCast, notifyCast } from "../realtime"
 import { syncCast } from "../sync"
 import { modelOf, PlacementError, placementOf } from "./ai"
 import { announceScene, distributeScene, newTokenId, saveRecords, sceneGone, writeTokens } from "./apply"
-import { loadBoard, loadDistribution, planScene, recordOf, type SceneBoard, type TableScene } from "./load"
-import { queueAnalyses } from "./queue"
+import { loadBoard, loadDistribution, planScene, recordOf, type Distribution, type SceneBoard, type TableScene } from "./load"
+import { measureLots } from "./metrics"
+import { closeQueue, queueAnalyses, unchanged } from "./queue"
 import { askDistribution } from "./request"
 import { wakeDistributions } from "./wake"
 
@@ -54,6 +58,15 @@ const within = ({ scene }: SceneBoard, token: Token) => {
     })
 }
 
+/** Outra sessão que ainda vai acontecer usa esta ficha neste mapa. */
+async function usedElsewhere({ campaignId, sessionId }: Distribution, sceneId: string, npcId: string, session: ClientSession) {
+    for (const id of await castMembers().distinct("sessionId", { campaignId, sessionId: { $ne: sessionId }, "slots.npcId": npcId }, { session })) {
+        const other = await loadDistribution(campaignId, id, session)
+        if (other?.scenes.get(sceneId)?.blocked !== "played" && other?.occurrences.some((row) => row.sceneId === sceneId && row.npcId === npcId)) return true
+    }
+    return false
+}
+
 /** Muda um participante numa cena, sem mexer nos outros. */
 export async function editOccurrence(master: Master, sessionId: string, edit: OccurrenceEdit) {
     const { campaignId, userId } = master, { key } = edit
@@ -64,17 +77,25 @@ export async function editOccurrence(master: Master, sessionId: string, edit: Oc
         if (!state || !row) throw missing()
         const record = recordOf(state, key)
         if (edit.type === "left") {
-            const old = record.left.find((item) => item.sceneId === edit.sceneId), board = old && (await loadBoard(state, edit.sceneId, session))
-            if (!old || !board) throw missing()
+            const here = (item: { sceneId: string }) => item.sceneId === edit.sceneId
+            const inUse = () => refuse("O roteiro usa este token neste mapa, então ele não é uma sobra. Confira a tela, que foi atualizada.", "TOKEN_IN_USE")
+            // Conferido agora, e não pelo que a tela mostrava: o mapa pode ter voltado ao roteiro.
+            const old = leftBehind(record, state.occurrences).find(here)
+            if (!old) throw [...record.left, ...record.placed].some(here) ? inUse() : missing()
+            const board = await loadBoard(state, edit.sceneId, session)
+            if (!board) throw missing()
             const token = board.tokens.find((item) => item.id === old.tokenId)
             const drop = !edit.keep && !!token?.value
             if (drop) {
                 requireOpen(board.scene)
                 if (token.live) throw refuse("Este token já foi publicado. Mude-o pela mesa.", "TOKEN_LIVE")
                 if (token.conflict) throw refuse(REASONS.conflict, "TOKEN_CONFLICT")
+                if (await usedElsewhere(state, edit.sceneId, old.npcId, session)) throw inUse()
+                // Escrever no plano serializa com quem religa uma cena agora: um dos dois recomeça e relê o que o outro gravou.
+                await CampaignPlans.updateOne({ campaignId }, { $set: { updatedAt: new Date() } }, { session, timestamps: false })
                 await writeTokens(master, board, [{ id: token.id, before: token.value, after: null }], session)
             }
-            await saveRecords(state, [{ ...record, left: record.left.filter((item) => item !== old) }], session)
+            await saveRecords(state, [{ ...record, left: record.left.filter((item) => item !== old), placed: record.placed.filter((item) => item !== old) }], session)
             return drop ? edit.sceneId : null
         }
         const choice = edit.type === "in" || edit.type === "out" || edit.type === "auto"
@@ -104,7 +125,7 @@ export async function editOccurrence(master: Master, sessionId: string, edit: Oc
         }
         if (!token?.value) throw missing()
         if (edit.type === "hide" && row.encounterId) throw refuse("O encontro decide quando ele aparece. Mude pela tela do encontro.", "ENCOUNTER_RULE")
-        if (edit.type === "move" && row.mark) throw refuse("A posição dele foi marcada no encontro. Mude por lá.", "ENCOUNTER_RULE")
+        if (edit.type === "move" && pinnedTokens(state.occurrences, outcomes).has(token.id)) throw refuse("A posição dele foi marcada no encontro. Mude por lá.", "ENCOUNTER_RULE")
         const after: Token = { ...token.value, ...(edit.type === "move" ? { position: edit.position } : edit.type === "hide" ? { hidden: edit.hidden } : {}) }
         if (!within(board, after)) throw new DomainError(400, "O token precisa ficar inteiro dentro do mapa.", "OUTSIDE_MAP")
         await writeTokens(master, board, [{ id: token.id, before: token.value, after }], session)
@@ -140,9 +161,8 @@ export async function analyse(master: Master, sessionId: string, scenes: readonl
             if (placement?.quote !== quote) throw refuse(ANALYSIS_FAILURES.estimate, "ESTIMATE_CHANGED")
         }
     })
-    // Primeiro o pedido, que cria o documento; a fila da IA o mantém aberto até responder.
-    await askDistribution(campaignId, userId, sessionId)
-    const queued = await queueAnalyses(sessionId, scenes.map(({ id, quote }) => ({ sceneId: id, quote })), model)
+    // Pede a distribuição e enfileira as cenas na mesma gravação.
+    const queued = await queueAnalyses(sessionId, scenes.map(({ id, quote }) => ({ sceneId: id, quote })), model, { campaignId, ownerId: userId })
     if (queued) wakeDistributions()
     await announce(master, sessionId, "posicionar-com-ia", { scenes: queued })
 }
@@ -153,7 +173,7 @@ export async function authoriseAuto(master: Master, sessionId: string, model: st
     if (model) await requireModel(model)
     await distributions().updateOne(
         { _id: sessionId },
-        { $set: { campaignId, ownerId, instance: instance(), auto: model ? { model, done: [] } : null, wantsAi: { on: !!model, at: now }, updatedAt: now }, $setOnInsert: { asked: 0, done: 0, busy: false, attempts: 0, next: 0, failed: false, analyses: [] } },
+        { $set: { campaignId, ownerId, instance: instance(), auto: model ? { model, done: [] } : null, wantsAi: { on: !!model, at: now }, updatedAt: now }, $setOnInsert: idleDistribution() },
         { upsert: true },
     )
     await announce(master, sessionId, model ? "autorizar-ia" : "dispensar-ia")
@@ -164,9 +184,9 @@ export async function stopDistribution(master: Master, sessionId: string) {
     const { campaignId } = master
     const doc = await distributions().findOne({ _id: sessionId, campaignId, busy: true })
     if (!doc) return
-    const analyses = doc.analyses.map((row) => (isAnalysing(row.state) ? { ...row, state: "failed" as const, failure: row.state === "sent" ? ("interrupted" as const) : ("stopped" as const), at: Date.now() } : row))
     // O pedido pode sair entre a leitura e a gravação: nesse caso, lê de novo para não dizer que nada foi cobrado.
-    const saved = await distributions().updateOne({ _id: sessionId, busy: true, analyses: doc.analyses }, { $set: { busy: false, auto: null, analyses, updatedAt: Date.now() }, $unset: { claim: 1, until: 1 } })
+    const saved = await distributions().updateOne({ _id: sessionId, busy: true, ...unchanged(doc) }, { $set: { busy: false, auto: null, ...closeQueue(doc, "stopped"), updatedAt: Date.now() }, $unset: { claim: 1, until: 1 } })
     if (!saved.matchedCount) return stopDistribution(master, sessionId)
+    await measureLots(sessionId)
     await announce(master, sessionId, "parar-distribuição")
 }

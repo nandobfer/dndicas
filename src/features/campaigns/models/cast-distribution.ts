@@ -17,7 +17,29 @@ export interface DistributionAnalysis {
     key: string | null
     /** Aproveitou uma resposta já paga. */
     reused: boolean
+    /** Pedido de que faz parte; ausente nas de antes dele existir. */
+    lot?: string
+    /** Quantos foram no pedido à IA, contados ao enviar. */
+    people?: number
     at: number
+}
+/** Como terminou a análise de uma cena: só contagens. */
+export interface AnalysisResult {
+    sceneId: string
+    round: number
+    failure: AnalysisFailure | null
+    reused: boolean
+    people: number
+    /** Quantos ficaram sem resposta que servisse. */
+    missing: number
+    changes: number
+    ms: number
+}
+/** As cenas de uma mesma confirmação. Sai da lista quando a última termina, com um resumo só. */
+export interface AnalysisLot {
+    id: string
+    scenes: number
+    results: AnalysisResult[]
 }
 
 /**
@@ -41,12 +63,16 @@ export interface DistributionDoc {
     /** A última passada parou por erro, e não por falta de algo. */
     failed: boolean
     analyses: DistributionAnalysis[]
+    /** Pedidos em curso. O resultado de cada cena entra junto com o estado dela, para sobreviver a uma queda do servidor. */
+    lots?: AnalysisLot[]
     /** Autorização dada ao preparar o elenco: uma análise por cena da mesa, quando ela tiver mapa e fichas. */
     auto: { model: string; done: string[] } | null
     /** O que o mestre escolheu da última vez ao preparar o elenco. */
     wantsAi?: { on: boolean; at: number }
     updatedAt: number
 }
+/** Sessão que ainda não pediu nada. */
+export const idleDistribution = () => ({ asked: 0, done: 0, busy: false, attempts: 0, next: 0, failed: false, analyses: [] })
 export const distributions = () => mongoose.connection.collection<DistributionDoc>("campaign_distributions")
 
 /** O que se decidiu de uma ocorrência. O `_id` é a chave dela, que começa pelo id do participante. */

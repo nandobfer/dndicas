@@ -5,7 +5,7 @@ import { Loader2, Map as MapIcon, MapPin, Sparkles } from "lucide-react"
 import { Button } from "@/components/ui/opex/button"
 import { isAnalysing, REASONS } from "../../../../cast/distribution/constants"
 import type { AnalysisDto, DistributionSceneDto, OccurrenceDto } from "../../../../cast/distribution/dto"
-import { canAnalyse, shownOnPublish, type SceneGroup } from "../../../../cast/distribution/view"
+import { canAnalyse, movableTokens, shownOnPublish, type SceneGroup } from "../../../../cast/distribution/view"
 import type { DistributionActions } from "../../../../hooks/useCastDistribution"
 import { costText, plural } from "../../materials/materials-ui"
 import { OccurrenceRow } from "./OccurrenceRow"
@@ -42,7 +42,8 @@ export function SceneCard({ group, rows, editable, running, ai, actions, openMap
     const mapOpen = scene !== null && openMap === scene.id
     const [picked, pick] = useState<string | null>(null)
     const [reach, setReach] = useState(0)
-    const maps = new Map(behind.map((row) => [row.id, row.name]))
+    const maps = new Map(behind.map((row) => [row.id, row]))
+    const movable = movableTokens(group.rows, scene)
     const pickFromList = (id: string) => {
         pick(id)
         setReach((now) => now + 1)
@@ -55,7 +56,7 @@ export function SceneCard({ group, rows, editable, running, ai, actions, openMap
     const list = (
         <ul aria-label={`Participantes em ${title}`} className="space-y-2">
             {rows.map((row) => (
-                <OccurrenceRow key={row.key} row={row} scene={scene} place={places.length > 1 ? (row.placeId && group.titles[row.placeId]) || null : null} disabled={!editable || actions.busy} editable={editable} actions={actions} maps={maps} picked={mapOpen && picked === row.token?.id} onPick={pickFromList} />
+                <OccurrenceRow key={row.key} row={row} scene={scene} place={places.length > 1 ? (row.placeId && group.titles[row.placeId]) || null : null} disabled={!editable || actions.busy} editable={editable} actions={actions} maps={maps} movable={!!row.token && movable.has(row.token.id)} picked={mapOpen && picked === row.token?.id} onPick={pickFromList} />
             ))}
         </ul>
     )

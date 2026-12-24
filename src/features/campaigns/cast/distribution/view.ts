@@ -72,5 +72,9 @@ export function rowActions(row: OccurrenceDto, scene: Pick<DistributionSceneDto,
 }
 /** A IA tem quem posicionar nesta cena, e nenhum pedido dela está em curso. */
 export const canAnalyse = (scene: DistributionSceneDto | null): boolean => !!scene && scene.eligible > 0 && scene.blocked !== "playing" && scene.blocked !== "played" && !isAnalysing(scene.analysis?.state)
-/** Pode ser arrastado aqui. */
-export const canMove = (row: OccurrenceDto, scene: Pick<DistributionSceneDto, "blocked">) => !!row.token && !row.pinned && rowActions(row, scene).length > 0
+/** Tokens que mudam de lugar por aqui. A regra é do token, e não da linha: a lista e o mapa respondem o mesmo por ele. */
+export function movableTokens(rows: readonly OccurrenceDto[], scene: Pick<DistributionSceneDto, "blocked"> | null): Set<string> {
+    const free = new Map<string, boolean>()
+    for (const row of rows) if (row.token) free.set(row.token.id, (free.get(row.token.id) ?? true) && !row.pinned && rowActions(row, scene).length > 0)
+    return new Set([...free].flatMap(([id, ok]) => (ok ? [id] : [])))
+}

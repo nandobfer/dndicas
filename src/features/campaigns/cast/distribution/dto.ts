@@ -20,10 +20,10 @@ export interface OccurrenceDto {
     decision: "in" | "out" | null
     /** Está num encontro: é ele que decide a posição marcada e quando aparece. */
     encounter: boolean
-    /** A posição foi marcada no encontro e só muda por lá. */
+    /** A posição do token foi marcada no encontro e só muda por lá, mesmo quando esta linha é de outra cena do roteiro. */
     pinned: boolean
     proposal: { presence: Presence; reason: string; sure: boolean } | null
-    /** Tokens dele que ficaram num mapa anterior, porque você os ajustou ou publicou. */
+    /** Tokens dele que ficaram num mapa anterior: você os ajustou ou publicou, ou o mapa está aberto na mesa. */
     left: { sceneId: string; live: boolean }[]
     token: { id: string; position: Point; side: number; hidden: boolean; live: boolean } | null
 }

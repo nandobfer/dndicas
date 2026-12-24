@@ -10,7 +10,7 @@ mestre, e as reservas do [encontro](campaign-encounters.md) (emboscada, reforço
 
 | Onde | O que é |
 |---|---|
-| `campaign_distributions` | Um por sessão: pedido (`asked`/`done`), posse na fila, análises por cena, autorização dada no preparo (`auto`) e a última escolha (`wantsAi`) |
+| `campaign_distributions` | Um por sessão: pedido (`asked`/`done`), posse na fila, análises por cena, pedidos à IA em curso (`lots`), autorização dada no preparo (`auto`) e a última escolha (`wantsAi`) |
 | `campaign_cast_occurrences` | Uma por ocorrência já decidida: escolha do mestre, proposta da IA, o retrato do último token que gravamos e os tokens que ficaram num mapa anterior (`left`) |
 
 - Uma **ocorrência** é participante + vaga + cena do roteiro. Quem entra, onde e o que falta é **calculado na leitura**, nunca gravado.
@@ -19,6 +19,11 @@ mestre, e as reservas do [encontro](campaign-encounters.md) (emboscada, reforço
 
 - Na troca de mapa, o token que o mestre ajustou ou publicou fica no mapa antigo e em `left`. O aviso, com acesso aos dois mapas, continua até o mestre
   escolher **Tirar de lá** ou **Manter nos dois** (ou tirar o token por conta própria).
+- O que é sobra se **calcula na hora** (`leftBehind`): soma a `left` os tokens de `placed` em mapa que o roteiro já não usa. Assim o aviso aparece mesmo com o
+  mapa antigo aberto na mesa, onde a fila não mexe, e some se o mapa voltar ao roteiro. **Tirar de lá** confere isso na própria transação, também nas outras
+  sessões, e responde 409 `TOKEN_IN_USE` se o token voltou a ser usado.
+- A posição marcada no encontro prende o **token**, e não a linha (`pinnedTokens`, `movableTokens`): nenhuma cena do roteiro que o usa oferece mover, e o
+  servidor recusa.
 
 ## Regras puras (`cast/distribution/`)
 
@@ -64,7 +69,9 @@ mestre, e as reservas do [encontro](campaign-encounters.md) (emboscada, reforço
 
 ### Registro de cada lote (`metrics.ts`)
 
-Um `logger.info` por passada da fila, com todas as cenas dela somadas e quem ainda não tem mapa, com `operation` `elenco/distribuir` ou `elenco/posicionar`: elegíveis, resolvidos, pendentes por motivo, ajustes manuais, tempo, falha,
+Um `logger.info` por lote, com `operation` `elenco/distribuir` (uma passada da fila, com quem ainda não tem mapa) ou `elenco/posicionar` (um pedido à IA, com todas as
+cenas dele). `queue.ts` grava as cenas do pedido **de uma vez**, com o mesmo `lot`; cada resultado entra em `lots` junto com o estado da análise, e o resumo sai quando a
+última cena termina, em qualquer passada. Campos: elegíveis, resolvidos, pendentes por motivo, ajustes manuais, tempo, falha,
 reuso, custo e pedidos sem custo conhecido, ambiente e versão. **Nunca** leva ids, nomes, textos, mapas, posições ou pedidos à IA.
 Limite: não há coletor de métricas de negócio; a leitura é pelos logs, e `version` só separa publicações se `APP_VERSION` subir.
 

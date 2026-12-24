@@ -3,7 +3,6 @@ import mongoose from "mongoose"
 import { defaults, type CampaignStructurerSettings } from "@/features/ai/campaign-structurer"
 import { loadCampaignStructurer } from "@/features/ai/server/campaign-structurer"
 import { logger } from "@/lib/logger"
-import { isAnalysing } from "../../../cast/distribution/constants"
 import { outcomesWithoutScene } from "../../../cast/distribution/reconcile"
 import { distributions, type DistributionDoc } from "../../../models/cast-distribution"
 import { ownerTransaction } from "../../journal/entries"
@@ -11,11 +10,11 @@ import { instance } from "../../materials/uploads"
 import { backoff, free, LEASE, leased, LostLease } from "../../structure/job"
 import { notifyCast } from "../realtime"
 import { syncCast } from "../sync"
-import { analyseScene, pendingAnalysis, placementOf, type AnalysisJob, type AnalysisResult } from "./ai"
+import { analyseScene, pendingAnalysis, placementOf, type AnalysisJob } from "./ai"
 import { distributeScene } from "./apply"
 import { loadBoard, loadDistribution, planScene, type Distribution } from "./load"
-import { measureDistribution, measurePlacement } from "./metrics"
-import { queueAnalyses } from "./queue"
+import { measureDistribution, measureLots } from "./metrics"
+import { closeQueue, queueAnalyses, unchanged } from "./queue"
 import { wakeDistributions } from "./wake"
 
 /** Worker da distribuição (DND-157), no molde da montagem do atlas: fila no Mongo, posse renovada e espera crescente. */
@@ -78,18 +77,13 @@ async function run(job: AnalysisJob) {
         const doc = await current(job)
         await distribute(job)
         if (doc.auto) await authorise(job, doc.auto)
-        const start = Date.now(), results: AnalysisResult[] = []
-        try {
-            for (;;) {
-                const analysis = pendingAnalysis(await current(job))
-                if (!analysis) break
-                results.push(await analyseScene(job, analysis))
-                await notifyCast(doc.campaignId, doc.ownerId)
-            }
-        } finally {
-            // Interrompido no meio, o que já foi analisado também conta.
-            if (results.length) await measurePlacement(doc, Date.now() - start, results)
+        for (;;) {
+            const analysis = pendingAnalysis(await current(job))
+            if (!analysis) break
+            await analyseScene(job, analysis)
+            await notifyCast(doc.campaignId, doc.ownerId)
         }
+        await measureLots(doc._id)
         // Algo mudou durante a passada: `asked` ou uma análise nova pedem outra volta.
         const saved = await distributions().updateOne(
             { _id: doc._id, claim: job.claim, busy: true, asked: doc.asked, analyses: { $not: { $elemMatch: { state: { $in: ["queued", "sent"] } } } } },
@@ -133,7 +127,7 @@ async function authorise(job: AnalysisJob, auto: NonNullable<DistributionDoc["au
         for (const [sceneId, scene] of state?.scenes ?? []) if (!scene.blocked && !auto.done.includes(sceneId) && (await isReady(state!, sceneId, job.settings, session))) out.push(sceneId)
         return out
     })
-    if (ready.length) await queueAnalyses(_id, ready.map((sceneId) => ({ sceneId, quote: null })), auto.model, true)
+    if (ready.length) await queueAnalyses(_id, ready.map((sceneId) => ({ sceneId, quote: null })), auto.model)
 }
 async function isReady(state: Distribution, sceneId: string, settings: CampaignStructurerSettings, session: mongoose.ClientSession) {
     const board = await loadBoard(state, sceneId, session)
@@ -142,20 +136,17 @@ async function isReady(state: Distribution, sceneId: string, settings: CampaignS
     return placementOf(state, board, settings.structurer.instructions, session).then((row) => !!row, () => true)
 }
 
-async function fail(job: AnalysisJob, error: unknown) {
+async function fail(job: AnalysisJob, error: unknown): Promise<void> {
     const { doc, claim, settings } = job
-    const now = await distributions().findOne({ _id: doc._id, claim }, { projection: { attempts: 1, analyses: 1 } })
+    const now = await distributions().findOne({ _id: doc._id, claim }, { projection: { attempts: 1, analyses: 1, lots: 1 } })
     if (!now) return
     const attempts = now.attempts + 1, over = attempts >= settings.attempts
-    logger.warn({ module: "campaign-distribution", campaignId: doc.campaignId, attempts, reason: (error as Error)?.name }, "Distribuição do elenco falhou.")
-    await distributions().updateOne(
-        { _id: doc._id, claim, busy: true },
-        {
-            $set: {
-                attempts,
-                updatedAt: Date.now(),
-                ...(over ? { busy: false, failed: true, analyses: now.analyses.map((row) => (isAnalysing(row.state) ? { ...row, state: "failed" as const, failure: row.state === "sent" ? ("interrupted" as const) : ("internal" as const) } : row)) } : { next: Date.now() + backoff(attempts) }),
-            },
-        },
+    const saved = await distributions().updateOne(
+        { _id: doc._id, claim, busy: true, ...(over ? unchanged(now) : {}) },
+        { $set: { attempts, updatedAt: Date.now(), ...(over ? { busy: false, failed: true, ...closeQueue(now, "internal") } : { next: Date.now() + backoff(attempts) }) } },
     )
+    // Entrou outro pedido enquanto a falha era registrada: lê de novo para não o apagar.
+    if (over && !saved.matchedCount) return fail(job, error)
+    if (over) await measureLots(doc._id)
+    logger.warn({ module: "campaign-distribution", campaignId: doc.campaignId, attempts, reason: (error as Error)?.name }, "Distribuição do elenco falhou.")
 }

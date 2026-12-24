@@ -86,6 +86,23 @@ beforeEach(() => {
 })
 
 describe("elenco nas cenas", () => {
+    it.each([["a", "b"], ["b", "a"]])("o token com posição marcada no encontro não oferece Mover em nenhuma das linhas dele (%s, %s)", async (told, fought) => {
+        const shared = token("t-Mira")
+        dto.occurrences = [row("Mira", { placeId: told, token: shared }), row("Mira", { key: "Mira:1:b", placeId: fought, encounter: true, pinned: true, token: shared }), row("Vela")]
+        await show()
+        expect(screen.getAllByTestId("occurrence")).toHaveLength(3)
+        expect(screen.getAllByRole("button", { name: /Mover no mapa/ }).map((item) => item.getAttribute("aria-label"))).toEqual(["Mover no mapa: Vela"])
+        fireEvent.click(line("Vela").getByRole("button", { name: "Mover no mapa: Vela" }))
+        await waitFor(() => expect(document.activeElement?.getAttribute("aria-label")).toBe("Mover Vela para a esquerda"))
+    })
+    it("o mapa anterior de uma partida mostra a sobra sem oferecer tirá-la", async () => {
+        dto.scenes = [scene(), scene({ id: "antiga", name: "Praça", blocked: "playing" })]
+        dto.occurrences = [row("Mira", { notes: ["left"], left: [{ sceneId: "antiga", live: false }] })]
+        await show()
+        expect(line("Mira").getByText(/Ficou também em “Praça”/)).toBeTruthy()
+        expect(line("Mira").queryByRole("button", { name: /Tirar de Praça/ })).toBeNull()
+        expect(line("Mira").getByRole("button", { name: /Manter em Praça/ })).toBeTruthy()
+    })
     it("resume, agrupa por cena e diz por que cada um está assim", async () => {
         await show()
         expect(screen.getByText(/2 em cena · 1 aguarda mapa/)).toBeTruthy()

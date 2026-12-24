@@ -60,6 +60,17 @@ export function imprintOf(token: Token): string {
 
 /** A proposta ainda é sobre esta cena, com o roteiro, o mapa e as paredes de agora. */
 export const isCurrent = (proposal: Proposal, sceneId: string, basis: string) => proposal.sceneId === sceneId && proposal.basis === basis
+/**
+ * Tokens dele em mapas que o roteiro não usa mais para esta ficha. Os de `placed` ainda esperam: o mapa antigo pode estar aberto na mesa, onde a
+ * distribuição não mexe. Calculado na hora: um mapa que voltou ao roteiro deixa de ser sobra.
+ */
+export const leftBehind = ({ left, placed }: OccurrenceRecord, occurrences: readonly Occurrence[]): Placed[] =>
+    [...left, ...placed].filter((item) => !occurrences.some((row) => row.sceneId === item.sceneId && row.npcId === item.npcId))
+/** Tokens cuja posição o encontro marcou: só mudam por lá, seja qual for a cena do roteiro pela qual se chegou a eles. */
+export function pinnedTokens(occurrences: readonly Occurrence[], outcomes: readonly Outcome[]): Set<string> {
+    const marked = new Set(occurrences.flatMap((row) => (row.mark ? [row.key] : [])))
+    return new Set(outcomes.flatMap(({ key, tokenId }) => (tokenId && marked.has(key) ? [tokenId] : [])))
+}
 const absent = (presence: Proposal["presence"]): presence is "cited" | "away" => presence === "cited" || presence === "away"
 
 export function arrangeScene({ sceneId, survey, tokens, occurrences, records, basis, blocked, renew = new Set(), newId, sideOf }: SceneInput): ScenePlan {
@@ -123,7 +134,7 @@ export function arrangeScene({ sceneId, survey, tokens, occurrences, records, ba
         const wanted = verdicts.find(({ no }) => !no)
         const say = (situation: Situation, reason: Reason | null = null, tokenId: string | null = null, notes: readonly Note[] = []) => {
             for (const { row, no } of verdicts) {
-                const behind = recordOf(row.key).left.length ? ["left" as const] : []
+                const behind = leftBehind(recordOf(row.key), occurrences).length ? ["left" as const] : []
                 // O token pode ficar por causa de outra cena do roteiro: quem saiu desta diz isso, e por quê.
                 if (no && (wanted || !tokenId)) outcomes.push({ key: row.key, ...no, tokenId: null, notes: behind })
                 else outcomes.push({ key: row.key, situation, reason, tokenId, notes: [...notes, ...(row.speaks && row.encounterId ? ["reserved" as const] : []), ...behind] })
@@ -236,4 +247,4 @@ export function arrangeScene({ sceneId, survey, tokens, occurrences, records, ba
 
 /** Quem não tem cena da mesa: o motivo já veio do roteiro. */
 export const outcomesWithoutScene = (occurrences: readonly Occurrence[], records: ReadonlyMap<string, OccurrenceRecord>): Outcome[] =>
-    occurrences.flatMap((row) => (row.sceneId || !row.held ? [] : [{ key: row.key, tokenId: null, notes: records.get(row.key)?.left.length ? ["left" as const] : [], ...(records.get(row.key)?.decision === "out" ? { situation: "out" as const, reason: "master" as const } : row.held) }]))
+    occurrences.flatMap((row) => (row.sceneId || !row.held ? [] : [{ key: row.key, tokenId: null, notes: leftBehind(records.get(row.key) ?? emptyRecord(row.key), occurrences).length ? ["left" as const] : [], ...(records.get(row.key)?.decision === "out" ? { situation: "out" as const, reason: "master" as const } : row.held) }]))

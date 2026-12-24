@@ -4,7 +4,7 @@ import { useEffect, useMemo, useRef } from "react"
 import { ArrowDown, ArrowLeft, ArrowRight, ArrowUp } from "lucide-react"
 import { Button } from "@/components/ui/opex/button"
 import type { DistributionSceneDto, OccurrenceDto } from "../../../../cast/distribution/dto"
-import { canMove } from "../../../../cast/distribution/view"
+import { movableTokens } from "../../../../cast/distribution/view"
 import type { DistributionActions } from "../../../../hooks/useCastDistribution"
 import { PlacementStage, type StageMarker } from "../../PlacementStage"
 
@@ -24,13 +24,14 @@ export function SceneMap({ scene, rows, editable, actions, picked, onPick, reach
     }, [reach])
     const markers = useMemo(() => {
         const ground = scene.others.map(({ id, name, position, side }): StageMarker => ({ key: id, name, position, size: side, color: COLORS.other, hidden: false, ground: true }))
+        const movable = movableTokens(rows, scene)
         // Duas cenas do roteiro no mesmo mapa apontam para o mesmo token.
-        const own = new Map(rows.flatMap((row): [string, StageMarker][] => (row.token ? [[row.token.id, { key: row.token.id, name: row.name, position: row.token.position, size: row.token.side, color: row.encounter ? COLORS.encounter : COLORS.own, hidden: row.token.hidden, fixed: !canMove(row, scene) }]] : [])))
+        const own = new Map(rows.flatMap((row): [string, StageMarker][] => (row.token ? [[row.token.id, { key: row.token.id, name: row.name, position: row.token.position, size: row.token.side, color: row.encounter ? COLORS.encounter : COLORS.own, hidden: row.token.hidden, fixed: !movable.has(row.token.id) }]] : [])))
         return [...ground, ...own.values()]
     }, [scene, rows])
     const move = async (id: string, position: { x: number; y: number } | null) => {
-        const row = rows.find((item) => item.token?.id === id && canMove(item, scene))
-        if (row && position) await actions.edit({ type: "move", key: row.key, position })
+        const row = rows.find((item) => item.token?.id === id)
+        if (row && position && movableTokens(rows, scene).has(id)) await actions.edit({ type: "move", key: row.key, position })
     }
     return (
         <PlacementStage label={`Mapa de ${scene.name}`} scene={scene} markers={markers} editable={editable} picked={picked} onPick={onPick} onPlace={async (items) => { for (const { key, position } of items) await move(key, position) }}>

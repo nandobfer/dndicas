@@ -287,6 +287,117 @@ describe("sem IA", () => {
         await send("edit", { type: "left", key: again.key, sceneId, keep: true }, 404)
     })
 
+    it("o mapa anterior aberto na mesa também mostra o conflito, e só ele espera para mudar", async () => {
+        await linkScene("Portão", sceneId)
+        await write("Portão", person("Mira"))
+        await write("Portão", person("Tobias"))
+        await prepareCast()
+        await sweep()
+        await send("edit", { type: "move", key: of(await load(), "Tobias").key, position: cell(3, 3) })
+        await open(sceneId)
+        const next = await makeScene("Outro mapa")
+        await linkScene("Portão", next)
+        await sweep()
+        expect(await names(sceneId)).toEqual(["Mira", "Tobias"])
+        expect(await names(next)).toEqual(["Mira", "Tobias"])
+        const dto = await load()
+        expect(dto.scenes.find((row) => row.id === sceneId)).toMatchObject({ blocked: "open" })
+        for (const name of ["Mira", "Tobias"]) expect(of(dto, name)).toMatchObject({ sceneId: next, situation: "placed", left: [{ sceneId, live: false }], notes: expect.arrayContaining(["left"]) })
+        // A pedido, muda mesmo com o mapa aberto, e só no rascunho.
+        const kept = await send("edit", { type: "left", key: of(dto, "Mira").key, sceneId, keep: true })
+        expect(of(kept, "Mira").left).toEqual([])
+        const solved = await send("edit", { type: "left", key: of(dto, "Tobias").key, sceneId, keep: false })
+        expect(of(solved, "Tobias").left).toEqual([])
+        expect(await names(sceneId)).toEqual(["Mira"])
+        expect(await names(next)).toEqual(["Mira", "Tobias"])
+    })
+
+    it("o conflito de um mapa que estava aberto continua quando ele fecha", async () => {
+        await linkScene("Portão", sceneId)
+        await write("Portão", person("Tobias"))
+        await prepareCast()
+        await sweep()
+        await send("edit", { type: "move", key: of(await load(), "Tobias").key, position: cell(3, 3) })
+        await open(sceneId)
+        await linkScene("Portão", null)
+        await sweep()
+        expect(of(await load(), "Tobias")).toMatchObject({ situation: "waiting-map", left: [{ sceneId }] })
+        await CampaignModel.updateOne({ _id: world.id }, { $unset: { table: 1 } })
+        expect(of(await load(), "Tobias").left).toEqual([{ sceneId, live: false }])
+        await send("run", { sceneId: null })
+        await sweep()
+        expect(of(await load(), "Tobias").left).toEqual([{ sceneId, live: false }])
+    })
+
+    it("a aba antiga não tira o token do mapa que voltou ao roteiro", async () => {
+        await linkScene("Portão", sceneId)
+        await write("Portão", person("Tobias"))
+        await prepareCast()
+        await sweep()
+        const { key } = of(await load(), "Tobias")
+        await send("edit", { type: "move", key, position: cell(3, 3) })
+        const next = await makeScene("Outro mapa")
+        await linkScene("Portão", next)
+        await sweep()
+        expect(of(await load(), "Tobias").left).toEqual([{ sceneId, live: false }])
+        // A cena volta ao mapa antigo, e a fila ainda não passou.
+        await linkScene("Portão", sceneId)
+        for (const keep of [false, true]) expect((await send("edit", { type: "left", key, sceneId, keep }, 409)).code).toBe("TOKEN_IN_USE")
+        expect((await tokens(sceneId)).map((row) => row.position)).toEqual([cell(3, 3)])
+        await sweep()
+        await send("edit", { type: "left", key, sceneId, keep: false }, 409)
+        expect(of(await load(), "Tobias")).toMatchObject({ sceneId, situation: "present", left: [], token: { position: cell(3, 3) } })
+        // Sobra de uma cena do roteiro, mas outra passou a usar a mesma ficha ali.
+        await linkScene("Portão", next)
+        await sweep()
+        await write("Fosso", person("Tobias"))
+        await linkScene("Fosso", sceneId)
+        expect((await send("edit", { type: "left", key, sceneId, keep: false }, 409)).code).toBe("TOKEN_IN_USE")
+        expect(await names(sceneId)).toEqual(["Tobias"])
+    })
+
+    it("religar a cena enquanto a sobra é retirada não perde o token", async () => {
+        await linkScene("Portão", sceneId)
+        await write("Portão", person("Tobias"))
+        await prepareCast()
+        await sweep()
+        const { key } = of(await load(), "Tobias")
+        await send("edit", { type: "move", key, position: cell(3, 3) })
+        await linkScene("Portão", await makeScene("Outro mapa"))
+        await sweep()
+        const update = CampaignPlans.updateOne.bind(CampaignPlans) as (...args: unknown[]) => unknown
+        // A outra aba grava depois da conferência e antes da retirada.
+        const spy = vi.spyOn(CampaignPlans, "updateOne").mockImplementationOnce((async (...args: unknown[]) => {
+            await linkScene("Portão", sceneId)
+            return update(...args)
+        }) as never)
+        expect((await send("edit", { type: "left", key, sceneId, keep: false }, 409)).code).toBe("TOKEN_IN_USE")
+        spy.mockRestore()
+        expect((await tokens(sceneId)).map((row) => row.position)).toEqual([cell(3, 3)])
+    })
+
+    it("a sobra que outra sessão usa no mesmo mapa também não sai", async () => {
+        const TWO = P("Noite 2")
+        await CampaignPlans.updateOne({ campaignId: world.id }, { $set: { nodes: plan(add("A cripta", "chapter"), add("Noite 1", "session", "A cripta"), add("Portão", "scene", "Noite 1"), add("Fosso", "scene", "Noite 1"), add("Noite 2", "session", "A cripta"), add("Praça", "scene", "Noite 2")).nodes } })
+        await linkScene("Portão", sceneId)
+        await write("Portão", person("Tobias"))
+        await prepareCast()
+        await sweep()
+        const { key, npcId } = of(await load(), "Tobias")
+        await send("edit", { type: "move", key, position: cell(3, 3) })
+        await linkScene("Portão", await makeScene("Outro mapa"))
+        await sweep()
+        await read(script(`${TWO}/blocks`, "POST", { id: randomUUID(), sceneId: P("Praça"), index: null, content: person("Tobias") }))
+        await read(cast(TWO))
+        const { planRevision } = (await read(script(TWO))) as SessionPrepDto
+        await read(script(`${TWO}/scenes/${P("Praça")}/resource`, "POST", { kind: "scene", id: sceneId }, { rev: planRevision }))
+        await castMembers().updateMany({ sessionId: TWO }, { $set: { "slots.0.npcId": npcId } })
+        expect((await send("edit", { type: "left", key, sceneId, keep: false }, 409)).code).toBe("TOKEN_IN_USE")
+        expect(await names(sceneId)).toEqual(["Tobias"])
+        // Manter não mexe no token: só encerra o aviso.
+        expect(of(await send("edit", { type: "left", key, sceneId, keep: true }), "Tobias").left).toEqual([])
+    })
+
     it("fora de parede, e o mesmo mapa em duas cenas do roteiro ganha um token por ficha", async () => {
         const wall = { a: randomUUID(), b: randomUUID() }
         const x = 10.5 * initialGrid.size
@@ -330,6 +441,23 @@ describe("sem IA", () => {
         expect(JSON.stringify(await encounters().findOne({ _id: block }))).toBe(plan)
         await send("edit", { type: "hide", key: of(dto, "Goblin 3").key, hidden: false }, 409)
         await send("edit", { type: "move", key: of(dto, "Goblin 1").key, position: cell(1, 1) }, 409)
+    })
+
+    it("a posição marcada no encontro vale para o token, seja qual for a cena por onde se chega a ele", async () => {
+        await linkScene("Portão", sceneId)
+        await linkScene("Fosso", sceneId)
+        await write("Portão", person("Goblin"))
+        const block = await write("Fosso", fight(1))
+        await prepareCast()
+        const encounter = (await read(fights(`${ONE}/${block}`))) as EncounterDto
+        await read(fights(`${ONE}/${block}/edit`, "POST", { type: "positions", items: [{ key: encounter.units[0]!.key, position: cell(5, 5) }] }, { rev: encounter.revision }))
+        await sweep()
+        const { occurrences: rows } = await load()
+        expect(rows.map((row) => row.encounter).sort()).toEqual([false, true])
+        expect(new Set(rows.map((row) => row.token!.id)).size).toBe(1)
+        expect(rows.map((row) => row.pinned)).toEqual([true, true])
+        for (const { key } of rows) expect((await send("edit", { type: "move", key, position: cell(1, 1) }, 409)).code).toBe("ENCOUNTER_RULE")
+        expect((await tokens(sceneId)).map((row) => row.position)).toEqual([cell(5, 5)])
     })
 
     it("com a cena aberta, só grava a pedido, e sempre no rascunho; com partida, nem assim", async () => {
@@ -555,6 +683,78 @@ describe("com IA", () => {
         const dto = await load()
         expect(dto).toMatchObject({ busy: false, failed: false })
         expect(of(dto, "Tobias").token!.position).toEqual(cell(4, 3))
+    })
+
+    it("o pedido entra inteiro na fila e tem um resumo só, com o worker correndo ao lado, interrompido ou parado", async () => {
+        await ready()
+        await write("Fosso", person("Ireena"))
+        const second = await makeScene("Fosso")
+        await linkScene("Fosso", second)
+        await prepareCast()
+        await sweep()
+        const info = vi.spyOn(logger, "info")
+        const lots = () => info.mock.calls.map(([row]) => row as Record<string, unknown>).filter((row) => row.operation === "elenco/posicionar")
+        placing({ Mira: { presence: "here", cell: [3, 4] }, Ireena: { presence: "here", cell: [3, 4] } })
+        const both = await quoted([sceneId, second])
+
+        // O worker passa sem parar enquanto o pedido é gravado.
+        let asked = false
+        const asking = send("analyse", { scenes: both, model: MODEL }).finally(() => (asked = true))
+        const seen = new Set<number>()
+        while (!asked) {
+            await sweep()
+            seen.add((await distributions().findOne({ _id: ONE }))!.analyses.length)
+        }
+        await asking
+        await sweep()
+        expect([...seen].filter((count) => count === 1)).toEqual([])
+        expect(lots()).toEqual([expect.objectContaining({ scenes: 2 })])
+
+        // Um segundo pedido, feito com o primeiro em curso, tem o próprio resumo.
+        info.mockClear()
+        await rewrite("Espera na ponte.")
+        const [first] = await quoted([sceneId])
+        await sessionBlocks().updateOne({ "content.title": "Ireena" }, { $set: { "content.play": "Espera no fosso." } })
+        const [other] = await quoted([second])
+        await send("analyse", { scenes: [first], model: MODEL })
+        const answer = writer.answer
+        writer.generate.mockImplementationOnce(async (request) => {
+            await request.dispatch?.()
+            await send("analyse", { scenes: [other], model: MODEL })
+            return { text: JSON.stringify(answer(request.prompt)) }
+        })
+        await sweep()
+        expect(lots().map((row) => row.scenes)).toEqual([1, 1])
+
+        // Caiu depois da primeira cena: a passada seguinte termina o mesmo pedido.
+        info.mockClear()
+        await rewrite("Espera na torre.")
+        await sessionBlocks().updateOne({ "content.title": "Ireena" }, { $set: { "content.play": "Espera na torre." } })
+        await ask([sceneId, second])
+        let calls = 0
+        const generate = writer.generate.getMockImplementation()!
+        writer.generate.mockImplementation(async (request) => {
+            if (++calls === 2) {
+                await request.dispatch?.()
+                await distributions().updateOne({ _id: ONE }, { $set: { claim: "outro", until: 1 } })
+            }
+            return { text: JSON.stringify(answer(request.prompt)) }
+        })
+        await sweep()
+        expect(lots()).toEqual([])
+        writer.generate.mockImplementation(generate)
+        await sweep()
+        expect(lots()).toEqual([expect.objectContaining({ scenes: 2, failures: expect.any(Object) })])
+
+        // Parado antes de sair: o pedido termina ali, sem custo.
+        info.mockClear()
+        await rewrite("Espera na cripta.")
+        await ask([sceneId])
+        await send("stop")
+        await sweep()
+        expect(lots()).toEqual([expect.objectContaining({ scenes: 1, failures: { stopped: 1 }, unknownCost: 0 })])
+        expect((await distributions().findOne({ _id: ONE }))!.lots).toEqual([])
+        info.mockRestore()
     })
 
     it("falha ou resposta inútil mantém a distribuição sem IA e não paga de novo sozinha", async () => {
