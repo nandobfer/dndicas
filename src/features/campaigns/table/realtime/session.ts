@@ -19,6 +19,7 @@ import { mergeScene, solidWalls, wallTest, type Glimpse, type SourceMove, type W
 import { Doc, applyUpdate } from "yjs"
 import { MOVE_BLOCKED, MoveBlocked, isMoveBlockedResponse } from "../../barriers/blocked"
 import type { TableSignals } from "../telemetry"
+import { SYNC_REASON_HEADER } from "../../telemetry-catalog"
 import { CommandRefused, UnconfirmedOperation } from "./errors"
 
 type Sample = Extract<Command, { action: "move" }> | import("../../tokens/schema").Transform | Visual
@@ -710,8 +711,10 @@ export class TableSession {
         finish?: { session: string; sequence: number },
     ) {
         const data = { type: "command", kind, cmd, operation, finish }
-        const lookup = async () => {
-            const found = (await api.get(`${this.base}/operations/${operation}${kind === "drawings" ? "?editor=1" : ""}`)).data.data.result
+        // Declara ao servidor por que o comando não foi pela sala.
+        let reason: "oversize" | "fallback" = "oversize"
+        const lookup = async (config?: { headers: Record<string, string> }) => {
+            const found = (await api.get(`${this.base}/operations/${operation}${kind === "drawings" ? "?editor=1" : ""}`, config)).data.data.result
             return found?.kind === kind ? ({ ...found, synced: true } as DrawingResult) : undefined
         }
         if (this.ready && new TextEncoder().encode(JSON.stringify(data)).length < 65000) {
@@ -728,7 +731,8 @@ export class TableSession {
             if (result) return result
             if (result === false) throw new MoveBlocked()
             if (result === null) throw new CommandRefused("A seleção mudou ou você não tem permissão. Confira a mesa e tente novamente.")
-            const found = await lookup().catch(() => {
+            reason = "fallback"
+            const found = await lookup({ headers: { [SYNC_REASON_HEADER]: reason } }).catch(() => {
                 throw new UnconfirmedOperation()
             })
             if (found) {
@@ -751,11 +755,12 @@ export class TableSession {
                                 "If-Match": this.version,
                                 "X-Access-Version": this.campaign.accessVersion,
                                 "X-Scene": this.sceneId,
+                                [SYNC_REASON_HEADER]: reason,
                             },
                         },
                     )
                 ).data.data as DrawingResult,
-            lookup,
+            () => lookup(),
         )
         await Promise.all([this.key, this.drawingKey].map((queryKey) => this.client.invalidateQueries({ queryKey })))
         return result

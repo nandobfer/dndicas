@@ -411,7 +411,7 @@ describe("na mesa", () => {
         fireEvent.click(press(portao))
         fireEvent.click(within(await screen.findByRole("alertdialog")).getByRole("button", { name: "Voltar" }))
         await waitFor(() => expect(screen.queryByRole("alertdialog")).toBeNull())
-        expect(http.post).not.toHaveBeenCalled()
+        expect(http.post.mock.calls.map(([url]) => url)).toEqual([expect.stringMatching(/\/scenes\/dismiss$/)])
         fireEvent.click(press(portao))
         const dialog = within(await screen.findByRole("alertdialog"))
         fireEvent.click(dialog.getByRole("checkbox", { name: /mesmo assim/ }))

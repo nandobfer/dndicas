@@ -30,7 +30,7 @@ import { requirePlayable } from "../adventures/playable"
 import { Scenes } from "../../models/scenes"
 import { objectId } from "../../scenes/schema"
 import { activationMeter } from "../attempt-meter"
-import { measureCampaign } from "../telemetry"
+import { firstOutcome, measureCampaign } from "../telemetry"
 import { holdPlan } from "../cast/distribution/hold"
 import { runSceneCommand } from "../scenes"
 
@@ -200,7 +200,7 @@ const linkChanged = () => new DomainError(409, "O mapa ligado a esta cena mudou 
  */
 export async function playOnTable(master: Master, id: string, operation: string, command: Extract<PlayCommand, { type: "current" }>, activation: PlayActivation) {
     const repeated = (value: unknown) => value === "repeated"
-    const done = await measureCampaign("scene.activate", () => activationMeter()(activateLinked(master, id, operation, command, activation), repeated), { skip: repeated })
+    const done = await measureCampaign("scene.activate", () => activationMeter()(activateLinked(master, id, operation, command, activation), repeated), { skip: repeated, ignore: () => !firstOutcome(master.campaignId, operation) })
     if (done !== "repeated") await announceChange(master, id, auditOf(command), done)
 }
 async function activateLinked(master: Master, id: string, operation: string, command: Extract<PlayCommand, { type: "current" }>, { scene, tableVersion, tableSelection, confirmed, publication }: PlayActivation) {

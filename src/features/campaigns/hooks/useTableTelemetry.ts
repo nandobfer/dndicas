@@ -1,48 +1,64 @@
-import { useCallback, useEffect, useMemo, useRef } from "react"
+import { createContext, useCallback, useContext, useEffect, useMemo } from "react"
 import { useTelemetry } from "@nandobfer/integracoes/telemetria/react"
 import type { TelemetryOperation } from "@/features/telemetry/catalog"
 import type { TableSession } from "../table/realtime/session"
 import { TableSignals } from "../table/telemetry"
 
-/** Instante em que a pessoa abriu a mesa. Vale para uma abertura: a segunda leitura já não o tem. */
-export type TableOpening = { take: () => number | undefined }
-export function startOpening(at?: number): TableOpening {
-    return {
-        take() {
-            const started = at
-            at = undefined
-            return started
-        },
+/**
+ * Guarda a abertura acima da página. Quando a campanha chega, `CampaignScope` a envolve com a chamada e a página remonta: sem isto, cada
+ * link direto para a mesa contaria uma desistência e só metade da espera.
+ */
+export class TableOpening {
+    private pages = 0
+    private signals?: TableSignals
+    private exit?: () => void
+    current(client: ConstructorParameters<typeof TableSignals>[0]) {
+        return (this.signals ??= new TableSignals(client))
+    }
+    /** Uma página da mesa montou. Devolve a desmontagem dela. */
+    enter(signals: TableSignals) {
+        this.pages++
+        this.exit ??= signals.enter()
+        return () => {
+            this.pages--
+            // Na remontagem, a página nova entra antes desta microtarefa. Se nenhuma entrou, a pessoa saiu da mesa.
+            queueMicrotask(() => {
+                if (this.pages) return
+                this.exit?.()
+                this.exit = this.signals = undefined
+            })
+        }
     }
 }
-const openNow = () => startOpening(performance.now())
-/** Nasce na página, antes de o código da mesa ser baixado, para a espera incluir esse download. */
-export const useTableOpening = (table: boolean): TableOpening => useMemo(() => (table ? openNow() : startOpening()), [table])
+export const TableOpeningContext = createContext<TableOpening | null>(null)
+
+/**
+ * Espera de quem abriu a mesa. Nasce na página, no primeiro desenho: a consulta da campanha e o download do código da mesa entram na
+ * conta, e a abertura que termina antes da mesa também é medida.
+ */
+export function useTableOpening(table: boolean, { error, absent }: { error?: unknown; absent: boolean }) {
+    const client = useTelemetry<TelemetryOperation>()
+    const opening = useContext(TableOpeningContext)!
+    const signals = useMemo(() => (table ? opening.current(client) : undefined), [client, table, opening])
+    useEffect(() => (signals ? opening.enter(signals) : undefined), [signals, opening])
+    useEffect(() => {
+        if (error) signals?.refused(error)
+        else if (absent) signals?.absent()
+    }, [signals, error, absent])
+    return signals
+}
 
 /** Liga as esperas, os comandos e o desenho da mesa à coleta. Devolve o aviso de que a cena aceita a primeira ação. */
 export function useTableTelemetry(
-    opening: TableOpening | undefined,
+    signals: TableSignals | undefined,
     room: TableSession | null,
     { scene, lost, disconnected }: { scene?: string | null; lost: boolean; disconnected: boolean },
 ) {
-    const client = useTelemetry<TelemetryOperation>(),
-        signals = useRef<TableSignals>(undefined)
-    useEffect(() => {
-        const current = new TableSignals(client, opening?.take())
-        signals.current = current
-        const abort = new AbortController()
-        document.addEventListener("visibilitychange", () => current.visibility(), { signal: abort.signal })
-        return () => {
-            abort.abort()
-            current.leave()
-            signals.current = undefined
-        }
-    }, [client, opening])
-    useEffect(() => signals.current?.table({ scene, lost, disconnected }), [scene, lost, disconnected, client, opening])
+    useEffect(() => signals?.table({ scene, lost, disconnected }), [scene, lost, disconnected, signals])
     useEffect(() => {
         if (!room) return
-        room.bindSignals(signals.current)
+        room.bindSignals(signals)
         return () => room.bindSignals()
-    }, [room, client, opening])
-    return useCallback(() => signals.current?.usable(), [])
+    }, [room, signals])
+    return useCallback(() => signals?.usable(), [signals])
 }

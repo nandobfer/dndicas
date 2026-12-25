@@ -16,14 +16,15 @@ export const CAMPAIGN_BROWSER_OPERATIONS = [
     { name: "campaigns.call.reconnect", feature: "campaigns", side: "browser", label: "Reconectar a chamada" },
 ] as const satisfies readonly TelemetryOperationDef[]
 
-/** Todo resultado possível. `refused`, `denied` e `conflict` são respostas esperadas; só `error` é falha técnica. */
-export const CAMPAIGN_RESULTS = ["ok", "refused", "denied", "conflict", "error", "cancelled"] as const
+/** Todo resultado possível. `refused`, `denied` e `conflict` são respostas esperadas; `error` é falha técnica, e `partial`, entrega com parte perdida por ela. */
+export const CAMPAIGN_RESULTS = ["ok", "partial", "refused", "denied", "conflict", "error", "cancelled"] as const
 export type CampaignResult = (typeof CAMPAIGN_RESULTS)[number]
 
 const write = ["ok", "refused", "denied", "conflict", "error"] as const
-const work = ["ok", "refused", "error", "cancelled"] as const
+/** Comando que só o mestre alcança: a falta de acesso é rara e conta como `refused`. */
+const master = ["ok", "refused", "conflict", "error"] as const
 
-/** Resultados publicados por operação: cada par é uma série. O que não está na lista conta como `refused`. */
+/** Resultados publicados por operação: cada par é uma série. O que não está na lista conta como `refused` ou, se nem ele estiver, não conta. */
 export const CAMPAIGN_SERVER_OPERATIONS = {
     "invite.accept": ["ok", "refused", "denied", "error"],
     "member.leave": ["ok", "refused", "error"],
@@ -36,21 +37,60 @@ export const CAMPAIGN_SERVER_OPERATIONS = {
     "table.edit": write,
     "table.history": write,
     "table.explore": write,
-    "scene.activate": CAMPAIGN_RESULTS,
+    "scene.activate": ["ok", "refused", "denied", "conflict", "error", "cancelled"],
+    /** A pergunta antes de um mapa "Só mestre" ir para a mesa. */
+    "scene.expose": ["ok", "cancelled"],
     "dice.roll": write,
     "dice.check": write,
     "combat.command": write,
     "call.admit": write,
     "recording.command": write,
-    "recording.finish": work,
-    "transcript.finish": work,
-    "analysis.finish": work,
+    "recording.finish": ["ok", "partial", "error", "cancelled"],
+    /** `queue`: entrou na fila sozinha. `start`, `retry` e `reprocess`: comandos do mestre. */
+    "transcript.queue": ["ok"],
+    "transcript.start": master,
+    "transcript.retry": master,
+    "transcript.finish": ["ok", "partial", "refused", "error"],
+    "analysis.queue": ["ok"],
+    "analysis.start": master,
+    "analysis.retry": master,
+    "analysis.reprocess": master,
+    "analysis.finish": ["ok", "partial", "refused", "error"],
     "analysis.review": write,
+    "analysis.publish": master,
+    /** `save`: só o mestre lê. `publish`: mudou o que algum jogador lê. */
+    "journal.save": master,
     "journal.publish": write,
     "journal.consult": ["ok", "refused", "denied", "error"],
 } as const satisfies Record<string, readonly CampaignResult[]>
 
 export type CampaignOperation = keyof typeof CAMPAIGN_SERVER_OPERATIONS
+
+/** Só contadas: pôr um trabalho na fila não tem espera a medir, e o fim dele está nas etapas longas. */
+export const CAMPAIGN_UNTIMED: ReadonlySet<CampaignOperation> = new Set<CampaignOperation>([
+    "scene.expose",
+    "recording.finish",
+    "transcript.queue",
+    "transcript.start",
+    "transcript.retry",
+    "transcript.finish",
+    "analysis.queue",
+    "analysis.start",
+    "analysis.retry",
+    "analysis.reprocess",
+    "analysis.finish",
+])
+
+/** `oversize`: HTTP porque o comando não cabe na sala. `fallback`: HTTP porque a sala não respondeu. `http`: os demais. */
+export const CAMPAIGN_TRANSPORTS = ["ws", "http", "oversize", "fallback"] as const
+export type CampaignTransport = (typeof CAMPAIGN_TRANSPORTS)[number]
+/** O motivo que o navegador declara ao usar HTTP. Só estes dois valores são aceitos. */
+export const SYNC_REASON_HEADER = "X-Sync-Reason"
+export const syncReason = (value: string | null | undefined): CampaignTransport => (value === "oversize" || value === "fallback" ? value : "http")
+
+/** Comando sem resposta da sala. `confirmed`: já tinha valido. `resent`: valeu no reenvio. `discarded`: recusado no reenvio. `failed`: uma tentativa de reenvio falhou, e a seguinte ainda pode valer. */
+export const CAMPAIGN_RECOVERIES = ["confirmed", "resent", "discarded", "failed"] as const
+export type CampaignRecovery = (typeof CAMPAIGN_RECOVERIES)[number]
 
 /** Por que uma sala da mesa foi encerrada. `failure` é a única falha técnica; as demais são ação de alguém ou regra da sala. */
 export const CAMPAIGN_ROOM_CLOSES = ["empty", "scene", "administration", "config", "limit", "failure"] as const

@@ -12,6 +12,7 @@ import { analysisIdOf } from "../../analysis/source"
 import { requireCampaignOwner, missing } from "../../access"
 import { notify } from "../realtime"
 import { loadCast, type Cast } from "./attribution"
+import { measureCampaign } from "../../telemetry"
 import { agentAvailability, queueTranscript, wakeTranscripts } from "./worker"
 import { effectiveText } from "./queries"
 
@@ -74,39 +75,49 @@ async function closedSession(campaignId: string, rid: string) {
 
 /**
  * "Transcrever sessão". A entrada na fila e o registro da operação vão na mesma transação (DND-108): repetido, o pedido devolve a
- * primeira resposta mesmo que ela tenha se perdido.
+ * primeira resposta mesmo que ela tenha se perdido. A revisão e o estado são conferidos nessa transação: uma mudança no meio do caminho
+ * recusa o pedido.
  */
-export async function startTranscript(id: string, user: string, rid: string, input: z.infer<typeof transcriptCommand>) {
+export async function startTranscript(...args: Parameters<typeof start>) {
+    const { revision } = await measureCampaign("transcript.start", () => start(...args), { skip: (value) => value.replay })
+    return { revision }
+}
+async function start(id: string, user: string, rid: string, input: z.infer<typeof transcriptCommand>) {
     const campaignId = String((await requireCampaignOwner(id, user))._id)
     const key = keyOf(campaignId, input.operation),
         kind = "transcript-start"
-    const answered = async () => {
-        const previous = await events().findOne({ _id: key })
+    const answered = async (session?: ClientSession) => {
+        const previous = await events().findOne({ _id: key }, { session })
         if (!previous) return null
         if (previous.kind !== kind || previous.actor !== user || previous.session !== rid) throw conflict()
-        return { revision: previous.revision ?? 0 }
+        return { revision: previous.revision ?? 0, replay: true }
     }
     const previous = await answered()
     if (previous) return previous
     const r = await closedSession(campaignId, rid)
-    const t = await transcripts().findOne({ _id: rid })
-    if ((t?.revision ?? 0) !== input.revision) return (await answered()) ?? refuse()
     if (r.audioStatus !== "available" || r.expiresAt <= Date.now()) throw new DomainError(409, "O áudio desta sessão não está mais disponível para transcrever.")
     const availability = await agentAvailability()
     if (!availability.available) throw new DomainError(409, "A transcrição de sessões está indisponível. Confira Integrações › Agentes.")
-    if (t && !["disabled", "limit", "failed"].includes(t.status)) throw conflict()
     let revision: number | undefined
     await queueTranscript(r, {
-        start: true,
-        record: async (session) => {
-            revision = (await transcripts().findOne({ _id: rid }, { session }))?.revision ?? 0
-            await events().insertOne({ _id: key, actor: user, session: rid, campaignId, kind, revision, at: Date.now() }, { session })
+        start: {
+            admit: async (current, session) => {
+                // A transação pode repetir: vale só o que a última tentativa gravou.
+                revision = undefined
+                if (await answered(session)) return false
+                if ((current?.revision ?? 0) !== input.revision || (current && !["disabled", "limit", "failed"].includes(current.status))) throw conflict()
+                return true
+            },
+            record: async (session) => {
+                revision = (await transcripts().findOne({ _id: rid }, { session }))?.revision ?? 0
+                await events().insertOne({ _id: key, actor: user, session: rid, campaignId, kind, revision, at: Date.now() }, { session })
+            },
         },
     })
-    // Outro pedido entrou na frente: o mesmo devolve a resposta dele, e um diferente é conflito.
+    // O mesmo pedido entrou na frente, ou o áudio deixou de estar disponível.
     if (revision === undefined) return (await answered()) ?? refuse()
     await audit(user, campaignId, { recording: rid, kind, revision })
-    return { revision }
+    return { revision, replay: false }
 }
 
 /**
@@ -114,7 +125,11 @@ export async function startTranscript(id: string, user: string, rid: string, inp
  * revisão, as transições de trechos, faixas e sessão e o registro da operação vão numa só transação: uma queda no
  * meio não deixa trechos pendentes numa sessão parada, e a mesma operação pode ser repetida. O aviso sai depois.
  */
-export async function retryTranscript(id: string, user: string, rid: string, input: z.infer<typeof transcriptCommand>) {
+export async function retryTranscript(...args: Parameters<typeof retry>) {
+    const { revision } = await measureCampaign("transcript.retry", () => retry(...args), { skip: (value) => value.replay })
+    return { revision }
+}
+async function retry(id: string, user: string, rid: string, input: z.infer<typeof transcriptCommand>) {
     const campaignId = String((await requireCampaignOwner(id, user))._id)
     const key = keyOf(campaignId, input.operation),
         kind = "transcript-retry"
@@ -123,7 +138,7 @@ export async function retryTranscript(id: string, user: string, rid: string, inp
     const previous = await events().findOne({ _id: key })
     if (previous) {
         if (previous.kind !== kind || previous.actor !== user || previous.session !== rid) throw conflict()
-        return { revision: previous.revision ?? 0 }
+        return { revision: previous.revision ?? 0, replay: true }
     }
     const r = await closedSession(campaignId, rid)
     if (r.audioStatus !== "available" || r.expiresAt <= Date.now()) throw new DomainError(409, "O áudio desta sessão não está mais disponível para transcrever.")
@@ -154,7 +169,7 @@ export async function retryTranscript(id: string, user: string, rid: string, inp
         await notify(r, "transcript", false, false)
         wakeTranscripts()
     }
-    return { revision: result.revision }
+    return result
 }
 
 type Change = EditDoc["changes"][number]

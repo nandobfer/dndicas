@@ -36,7 +36,8 @@ import { drawingChanges } from "./drawing-commands"
 import { resolveActing } from "./acting"
 import { tokenAccess } from "./token-access"
 import { visibilityMeter } from "./token-metrics"
-import { countCommand, measureCampaign, tableSignal } from "./telemetry"
+import { SYNC_REASON_HEADER, syncReason } from "../telemetry-catalog"
+import { countCommand, measureCampaign, measureResend, tableSignal } from "./telemetry"
 import { liveSceneMeter } from "./attempt-meter"
 import { reservedTokens } from "./encounters/reserved"
 import { invalidatePreviews, publishTokens } from "./token-realtime"
@@ -446,8 +447,9 @@ export async function commitTable(
             if (e instanceof z.ZodError) throw invalid()
             throw e
         })
-    const result = await measureCampaign(tableSignal(kind, cmd.action), () => measure(attempt, (r) => r.repeat), { skip: (r) => r.repeat })
-    countCommand(live ? "ws" : "http", result.repeat)
+    const transport = live ? "ws" : syncReason(headers.get(SYNC_REASON_HEADER))
+    const result = await measureResend(transport, { campaignId, operation }, measureCampaign(tableSignal(kind, cmd.action), () => measure(attempt, (r) => r.repeat), { skip: (r) => r.repeat }), (r) => r.repeat)
+    countCommand(transport, result.repeat)
     if (result.repeat)
         return ok(
             { operation, revision: result.revision, created: result.created, synced: true, repeated: true },

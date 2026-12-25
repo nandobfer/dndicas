@@ -20,6 +20,7 @@ import { POST as webhook } from "@/app/api/livekit/webhook/route"
 import { wake, recoverRecordings } from "@/features/campaigns/server/recordings/recovery"
 import { scopedService } from "@/lib/integrations/scoped"
 import type { IntegrationsPersistence } from "@nandobfer/integracoes/server"
+import { collect, outcomes, published } from "../../telemetry/signals"
 const mock = vi.hoisted(() => ({
     remove: vi.fn(),
     storage: vi.fn(),
@@ -812,4 +813,33 @@ it("revalida visibilidade e Range, expira e remove mantendo histórico", async (
     await expect(advance()).rejects.toThrow()
     expect((await advance()).audioStatus).toBe("expired")
     expect((await read(req, id, "a", [rid])).status).toBe(200)
+})
+it.each([
+    ["nenhum áudio pronto", false],
+    ["parte do áudio pronta", true],
+])("com %s, a gravação só conta como finalizada quando não resta áudio a recuperar, com a espera inteira (DND-108)", async (_, some) => {
+    collect()
+    const work = () => published("dndicas_campaign_stage_seconds_sum", { stage: "recording", phase: "work" })
+    const before = { ok: outcomes("recording.finish").ok ?? 0, work: work() }
+    const gained = () => ({ ok: (outcomes("recording.finish").ok ?? 0) - before.ok, partial: outcomes("recording.finish").partial ?? 0, work: work() - before.work })
+    const { id: session } = await execute(id, "a", "start", op())
+    const now = Date.now()
+    await sessions().updateOne({ _id: session }, { $set: { intervals: [{ start: now - 3000 }] } })
+    await segments().insertOne({ _id: "late", session, member: "m", identity: "i", room, sid: "mic", interval: 0, requested: now - 2000, start: now - 1000, end: now, state: "process" })
+    if (some) await segments().insertOne({ _id: "ready", session, member: "m", identity: "i", room, sid: "other", interval: 0, requested: now - 3000, start: now - 3000, end: now - 2000, state: "ready", clean: true })
+    mock.convert.mockRejectedValue(Object.assign(Error("ENOSPC"), { code: "ENOSPC" }))
+    await execute(id, "a", "end", op(1), session)
+    for (let i = 0; i < 3; i++) await expect(advance()).rejects.toThrow()
+    expect(await advance()).toMatchObject({ open: false, status: some ? "partial" : "finalizing", retryAudio: true, finalizedAt: expect.any(Number) })
+    expect(gained()).toEqual({ ok: 0, partial: 0, work: 0 })
+    // A recuperação só acontece uma hora depois da primeira passada.
+    const hour = 3_600_000
+    await sessions().updateOne({ _id: session }, { $inc: { endRequestedAt: -hour, finalizedAt: -hour } })
+    mock.convert.mockResolvedValue({ length: 1000, bytes: 100 })
+    const done = await advance()
+    expect(done).toMatchObject({ status: "completed", retryAudio: false, finishedAt: expect.any(Number) })
+    expect(gained()).toMatchObject({ ok: 1, partial: 0 })
+    expect(gained().work).toBeGreaterThanOrEqual(3600)
+    await advance()
+    expect(gained()).toMatchObject({ ok: 1, partial: 0 })
 })

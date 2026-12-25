@@ -9,6 +9,7 @@ import { plays } from "../../models/plays"
 import { events } from "../../models/recordings"
 import { analyses, stages, type AnalysisDoc } from "../../models/session-analysis"
 import { missing, requireCampaignOwner } from "../access"
+import { measureCampaign } from "../telemetry"
 import { isImageStage } from "./images"
 import { notifyAnalysis } from "./realtime"
 import { canonicalId, fixAnalysisId, loadSource, materialOf, type AnalysisSource } from "./source"
@@ -21,7 +22,9 @@ import { wakeAnalyses } from "./worker"
 export const analysisCommand = z.strictObject({ operation: z.uuid(), revision: z.int().nonnegative() })
 export const retryCommand = analysisCommand.extend({ stage: z.string().min(1).max(120).optional() })
 type Command = z.infer<typeof analysisCommand>
-type Kind = "analysis-start" | "analysis-retry" | "analysis-reprocess"
+const SIGNALS = { "analysis-start": "analysis.start", "analysis-retry": "analysis.retry", "analysis-reprocess": "analysis.reprocess" } as const
+type Kind = keyof typeof SIGNALS
+type Change = (current: AnalysisDoc | null, source: AnalysisSource, session: ClientSession) => Promise<void>
 
 export const analysisConflict = () => new DomainError(409, "A análise mudou. Atualize a página e tente novamente.")
 export const operationKey = (campaignId: string, operation: string) => `${deployment("livekit").instance}:${campaignId}:${operation}`
@@ -29,7 +32,11 @@ export async function auditAnalysis(user: string, campaignId: string, depois: Re
     await recordAudit({ userId: user, entidade: "Campanha", entidadeId: campaignId, acao: "ATUALIZAR", depois }).catch(() => logger.warn("Falha na auditoria da análise."))
 }
 
-async function run(id: string, user: string, target: string, input: Command, kind: Kind, change: (current: AnalysisDoc | null, source: AnalysisSource, session: ClientSession) => Promise<void>) {
+async function run(id: string, user: string, target: string, input: Command, kind: Kind, change: Change) {
+    const { revision } = await measureCampaign(SIGNALS[kind], () => attempt(id, user, target, input, kind, change), { skip: (value) => value.replay })
+    return { revision }
+}
+async function attempt(id: string, user: string, target: string, input: Command, kind: Kind, change: Change) {
     const campaignId = String((await requireCampaignOwner(id, user))._id)
     // A gravação de uma partida leva à revisão da partida (DND-132).
     const rid = await canonicalId(campaignId, target)
@@ -55,7 +62,7 @@ async function run(id: string, user: string, target: string, input: Command, kin
         await notifyAnalysis({ _id: rid, campaignId, createdBy: user })
         wakeAnalyses()
     }
-    return { revision: result.revision }
+    return result
 }
 
 /** Volta à fila como uma tentativa nova, com os próprios horários. */

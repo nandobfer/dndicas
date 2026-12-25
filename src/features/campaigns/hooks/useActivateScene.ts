@@ -235,7 +235,11 @@ export function useActivateScene(
             else send(target)
         },
         confirm: () => question && send(question.target, { publication: question.publication }),
-        cancel: () => ask(undefined),
+        /** O mestre desistiu de pôr o mapa na mesa. O aviso serve só à medição: sem ele, nada muda. */
+        cancel() {
+            if (question && !sending) void api.post(`/campaigns/${campaign.id}/scenes/dismiss`).catch(() => {})
+            ask(undefined)
+        },
         dismiss: () => fail(undefined),
         check,
     }

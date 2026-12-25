@@ -407,3 +407,74 @@ describe("DND-108: correções e medição", () => {
         expect(outcomes("analysis.finish").error).toBe(start.error)
     })
 })
+
+describe("medição (DND-108)", () => {
+    const names = ["queue", "start", "retry", "reprocess", "finish"]
+    const all = () => Object.fromEntries(names.map((name) => [name, outcomes(`analysis.${name}`)]))
+    let before: ReturnType<typeof all>
+    const gained = () =>
+        Object.fromEntries(
+            Object.entries(all())
+                .map(([name, row]) => [name, Object.fromEntries(Object.entries(row).map(([key, value]) => [key, value - (before[name]![key] ?? 0)]).filter(([, value]) => value))] as const)
+                .filter(([, row]) => Object.keys(row).length),
+        )
+    beforeEach(() => {
+        collect()
+        before = all()
+    })
+
+    it("a fila automática, o reprocessamento e o fim são contados separados, e a repetição não conta", async () => {
+        await queueAnalysis(await seedSession(world))
+        await drain()
+        expect(gained()).toEqual({ queue: { ok: 1 }, finish: { ok: 1 } })
+        const input = await command()
+        await reprocessAnalysis(world.campaignId, "a", "s1", input)
+        await reprocessAnalysis(world.campaignId, "a", "s1", input)
+        await expect(reprocessAnalysis(world.campaignId, "a", "s1", { ...input, operation: op() })).rejects.toMatchObject({ status: 409 })
+        await drain()
+        expect(gained()).toEqual({ queue: { ok: 1 }, reprocess: { ok: 1, conflict: 1 }, finish: { ok: 2 } })
+    })
+
+    it("a análise desligada não entra na fila; o pedido do mestre conta como início", async () => {
+        mock.settings.current = settings({ automatic: false } as never)
+        await queueAnalysis(await seedSession(world))
+        expect(gained()).toEqual({})
+        await startAnalysis(world.campaignId, "a", "s1", await command())
+        await drain()
+        expect(gained()).toEqual({ start: { ok: 1 }, finish: { ok: 1 } })
+    })
+
+    it("uma etapa que falhou deixa o resultado parcial, e tentar de novo é contado à parte", async () => {
+        let broken = true
+        mock.generate.mockImplementation(async ({ prompt }: { prompt: string }) => {
+            if (broken && stageOf(prompt) === "points") throw new Error("provedor fora")
+            return { text: answerFor(prompt), usage, durationMs: 1 }
+        })
+        await queueAnalysis(await seedSession(world))
+        await drain(6)
+        expect((await analysis()).status).toBe("partial")
+        expect(gained()).toEqual({ queue: { ok: 1 }, finish: { partial: 1 } })
+        broken = false
+        await retryAnalysis(world.campaignId, "a", "s1", await command())
+        await drain()
+        expect(gained()).toEqual({ queue: { ok: 1 }, retry: { ok: 1 }, finish: { partial: 1, ok: 1 } })
+    })
+
+    it("falhar ao gravar só o horário de início não interrompe a análise", async () => {
+        await queueAnalysis(await seedSession(world))
+        const collection = mongoose.mongo.Collection.prototype,
+            update = collection.updateOne
+        const failing = vi.spyOn(collection, "updateOne").mockImplementation(function (this: typeof collection, ...args: Parameters<typeof update>) {
+            const change = args[1] as { $set?: object }
+            return change.$set && Object.keys(change.$set).join() === "startedAt" ? Promise.reject(new Error("queda")) : update.apply(this, args)
+        } as typeof update)
+        try {
+            await sweepAnalyses({ schedule: false })
+        } finally {
+            failing.mockRestore()
+        }
+        expect(mock.generate).toHaveBeenCalled()
+        await drain()
+        expect((await analysis()).status).toBe("review")
+    })
+})

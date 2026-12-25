@@ -21,7 +21,7 @@ function commandError(error: unknown): TelemetryErrorType {
 
 /**
  * Espera percebida de quem está na mesa (DND-108). Há no máximo uma espera aberta, e só conta o tempo com a página à vista.
- * Vive em `CampaignTable`, que não remonta quando a mesa pausa. Definições: `aicontext/modules/telemetry.md`.
+ * Nasce antes de a campanha e o código da mesa chegarem, e não remonta quando a mesa pausa. Definições: `aicontext/modules/telemetry.md`.
  */
 export class TableSignals {
     private waiting?: { operation: Wait; since: number }
@@ -35,7 +35,29 @@ export class TableSignals {
         private readonly client: Pick<TelemetryClient<TelemetryOperation>, "record">,
         openedAt = performance.now(),
     ) {
-        this.wait("campaigns.table.open", openedAt)
+        this.waiting = { operation: "campaigns.table.open", since: openedAt }
+    }
+    /** Começa a contar o prazo. Devolve a saída da mesa. */
+    enter() {
+        const abort = new AbortController()
+        document.addEventListener("visibilitychange", () => this.visibility(), { signal: abort.signal })
+        this.arm()
+        return () => {
+            abort.abort()
+            this.leave()
+        }
+    }
+    /** Nova tentativa de abrir, depois de a primeira ter falhado. */
+    reopen() {
+        if (!this.waiting) this.wait("campaigns.table.open")
+    }
+    /** A mesa não chegou à tela: a campanha não carregou ou o acesso acabou. */
+    refused(error: unknown) {
+        this.settle("error", telemetryErrorType(error))
+    }
+    /** A campanha não tem mesa a abrir (arquivada ou aventura): a página mostra o lobby. */
+    absent() {
+        this.discard()
     }
     private wait(operation: Wait, since = performance.now()) {
         this.waiting = { operation, since }

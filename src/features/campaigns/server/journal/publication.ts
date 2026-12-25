@@ -188,9 +188,9 @@ export async function syncPortrait(campaignId: string, entryId: string, dropped:
 }
 
 /** Retratos e avisos de uma ou mais entradas, depois do commit. */
-export async function settleChanges({ campaignId, ownerId }: { campaignId: string; ownerId: string }, changes: readonly EntryChange[]) {
+export async function settleChanges({ campaignId, ownerId }: { campaignId: string; ownerId: string }, changes: readonly EntryChange[], measured = false) {
     for (const { id, dropped } of changes) await syncPortrait(campaignId, id, dropped)
     const read = changes.filter((change) => change.audience.kind !== "owner")
     if (!read.length) return notifyJournal(campaignId, ownerId, { kind: "owner" })
-    for (const { audience } of read) await notifyJournal(campaignId, ownerId, audience)
+    for (const { audience } of read) await notifyJournal(campaignId, ownerId, audience, measured)
 }

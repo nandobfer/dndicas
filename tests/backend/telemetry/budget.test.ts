@@ -4,13 +4,15 @@ import {
     CAMPAIGN_AI_AREAS,
     CAMPAIGN_AI_ORIGINS,
     CAMPAIGN_BROWSER_OPERATIONS,
+    CAMPAIGN_RECOVERIES,
     CAMPAIGN_RESULTS,
     CAMPAIGN_ROOM_CLOSES,
     CAMPAIGN_SERVER_OPERATIONS,
     CAMPAIGN_STAGES,
+    CAMPAIGN_TRANSPORTS,
     type CampaignOperation,
 } from "@/features/campaigns/telemetry-catalog"
-import { countAiCost, countBytes, countCampaign, countCommand, countRoomClosed, countRoomOpened, observeStage, seedCampaignSeries } from "@/features/campaigns/server/telemetry"
+import { countAiUsage, countBytes, countCampaign, countCommand, countRecovery, countRoomClosed, countRoomOpened, observeStage, seedCampaignSeries } from "@/features/campaigns/server/telemetry"
 import { CAMPAIGN_SERIES_QUOTA, TELEMETRY_SCRAPE_SAMPLES_LIMIT, TELEMETRY_SERIES_LIMIT } from "@/features/telemetry/budget"
 import { TELEMETRY_CATALOG } from "@/features/telemetry/catalog"
 import { telemetry } from "@/features/telemetry/server/telemetry"
@@ -25,14 +27,15 @@ beforeAll(() => {
     telemetry.configure({ enabled: true, sampleRate: 1 })
     seedCampaignSeries()
     for (const operation of operations) for (const result of CAMPAIGN_RESULTS) countCampaign(operation, result, 0.2)
-    for (const transport of ["ws", "http"] as const) for (const repeated of [true, false]) countCommand(transport, repeated)
+    for (const transport of CAMPAIGN_TRANSPORTS) for (const repeated of [true, false]) countCommand(transport, repeated)
     for (const direction of ["in", "out"] as const) countBytes(direction, 10)
+    for (const outcome of CAMPAIGN_RECOVERIES) countRecovery({ campaignId: "c", operation: outcome }, outcome)
     countRoomOpened()
     for (const reason of CAMPAIGN_ROOM_CLOSES) countRoomClosed(reason)
     for (const stage of CAMPAIGN_STAGES) for (const phase of ["wait", "work"] as const) observeStage(stage, phase, 1_000, 61_000)
     for (const origin of Object.keys(CAMPAIGN_AI_ORIGINS)) {
-        countAiCost(origin, 0.1, 0.2)
-        countAiCost(origin, null, null)
+        countAiUsage(origin, { charged: 0.1, estimated: 0.2, input: 10, output: 5 })
+        countAiUsage(origin, {})
     }
 })
 
@@ -71,8 +74,9 @@ it("os nomes são estáveis e estão no formato que o Prognóstico lê", () => {
     ])
     expect(operations).toEqual([
         "invite.accept", "member.leave", "member.remove", "sheet.link", "npc.save", "table.join", "table.move", "table.draw", "table.edit",
-        "table.history", "table.explore", "scene.activate", "dice.roll", "dice.check", "combat.command", "call.admit", "recording.command",
-        "recording.finish", "transcript.finish", "analysis.finish", "analysis.review", "journal.publish", "journal.consult",
+        "table.history", "table.explore", "scene.activate", "scene.expose", "dice.roll", "dice.check", "combat.command", "call.admit", "recording.command",
+        "recording.finish", "transcript.queue", "transcript.start", "transcript.retry", "transcript.finish", "analysis.queue", "analysis.start",
+        "analysis.retry", "analysis.reprocess", "analysis.finish", "analysis.review", "analysis.publish", "journal.save", "journal.publish", "journal.consult",
     ])
     const text = telemetry.render()
     expect(text).toMatch(/^app_operation_duration_seconds_count\{feature="campaigns",operation="campaigns\.table\.open",side="browser",outcome="ok",error_type="none"\} 0$/m)
@@ -83,10 +87,10 @@ it("os nomes são estáveis e estão no formato que o Prognóstico lê", () => {
 
 it("só valores do catálogo viram rótulo", () => {
     countCampaign("dice.roll", "507f1f77bcf86cd799439011" as never)
-    countAiCost("campanha-secreta", 9, 9)
+    countAiUsage("campanha-secreta", { charged: 9, estimated: 9, input: 9 })
     const allowed = new Set<string>([
         ...operations, ...CAMPAIGN_RESULTS, ...TELEMETRY_CATALOG.names, ...CAMPAIGN_ROOM_CLOSES, ...CAMPAIGN_STAGES, ...CAMPAIGN_AI_AREAS,
-        "ws", "http", "new", "repeated", "in", "out", "wait", "work", "charged", "estimated",
+        ...CAMPAIGN_TRANSPORTS, ...CAMPAIGN_RECOVERIES, "input", "output", "new", "repeated", "in", "out", "wait", "work", "charged", "estimated",
         "campaigns", "browser", "none", "validation", "unauthorized", "not_found", "conflict", "rate_limited", "timeout", "network", "server", "unknown",
         "0", "1", "2", "3", "4", "5", "other",
     ])

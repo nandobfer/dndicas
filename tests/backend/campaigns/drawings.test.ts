@@ -149,7 +149,7 @@ it("recupera confirmação perdida só para o autor atual sem repetir auditoria 
     expect(await lookup()).toBeNull()
     expect((await drawings(req(), { params: Promise.resolve(params) })).status).toBe(409)
 })
-function call(body?: unknown, path = body ? ["commands"] : [], operation = crypto.randomUUID(), version = 1) {
+function call(body?: unknown, path = body ? ["commands"] : [], operation = crypto.randomUUID(), version = 1, reason?: string) {
     const handler = path[0] === "gestures" || path[0] === "focus" ? (body ? postTool : getTool) : drawings
     return handler(
         new NextRequest("http://localhost/", {
@@ -159,6 +159,7 @@ function call(body?: unknown, path = body ? ["commands"] : [], operation = crypt
                 "X-Operation": operation,
                 "If-Match": String(version),
                 "X-Access-Version": "1",
+                ...(reason ? { "X-Sync-Reason": reason } : {}),
             },
         }),
         { params: Promise.resolve({ id, path }) },
@@ -176,6 +177,38 @@ it("recarrega medida fixada para outro participante e registra uma operação po
     expect(m.audit).toHaveBeenCalledOnce()
     expect((await call({ action: "delete", id: item.id, revision: 1 })).status).toBe(403)
     expect(newShape("measure", Array(129).fill(at), { options })).toBeNull()
+})
+it("separa o HTTP por tamanho do que veio da sala sem resposta, com um desfecho por pedido (DND-108)", async () => {
+    collect()
+    const names = ["http", "oversize", "fallback", "ws"],
+        ends = ["confirmed", "resent", "discarded", "failed"]
+    const count = () => ({
+        ...Object.fromEntries(names.map((transport) => [transport, published("dndicas_campaign_sync_commands_total", { transport })])),
+        ...Object.fromEntries(ends.map((outcome) => [outcome, published("dndicas_campaign_sync_recoveries_total", { outcome })])),
+    })
+    const before = count()
+    const gained = () => Object.fromEntries(Object.entries(count()).map(([key, value]) => [key, value - before[key]!]).filter(([, value]) => value))
+    const lookup = async (operationId: string) =>
+        (await (await operationResult(new NextRequest("http://localhost/", { headers: { "X-Sync-Reason": "fallback" } }), { params: Promise.resolve({ id, operationId }) })).json()).data.result
+    const post = (reason?: string, operation = crypto.randomUUID(), version = 1) => call(create, undefined, operation, version, reason)
+    expect((await post("oversize")).status).toBe(200)
+    // Um valor desconhecido não vira rótulo.
+    expect((await post("minha-campanha")).status).toBe(200)
+    expect(gained()).toEqual({ oversize: 1, http: 1 })
+    // A sala não respondeu e o comando não tinha valido: vale no reenvio, e consultar de novo não conta outra vez.
+    const resent = crypto.randomUUID()
+    expect(await lookup(resent)).toBeNull()
+    expect((await post("fallback", resent)).status).toBe(200)
+    expect(await lookup(resent)).toMatchObject({ kind: "drawings" })
+    expect(gained()).toEqual({ oversize: 1, http: 1, fallback: 1, resent: 1 })
+    // Já tinha valido: a consulta basta, e nada é reenviado.
+    const confirmed = crypto.randomUUID()
+    expect((await post(undefined, confirmed)).status).toBe(200)
+    for (let i = 0; i < 2; i++) expect(await lookup(confirmed)).toMatchObject({ kind: "drawings" })
+    expect(gained()).toEqual({ oversize: 1, http: 2, fallback: 1, resent: 1, confirmed: 1 })
+    // A mesa mudou enquanto a sala estava fora: o pendente é descartado.
+    expect((await post("fallback", crypto.randomUUID(), 9)).status).toBe(409)
+    expect(gained()).toEqual({ oversize: 1, http: 2, fallback: 1, resent: 1, confirmed: 1, discarded: 1 })
 })
 it("serializa repetições, preserva autoria e nega escrita alheia", async () => {
     collect()

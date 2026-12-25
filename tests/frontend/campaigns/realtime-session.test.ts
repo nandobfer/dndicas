@@ -239,7 +239,7 @@ it("confirma sem HTTP com sala pronta e recupera o mesmo UUID em queda", async (
     room.disconnect()
     expect(await retry).toMatchObject({ revision: 2 })
     expect(api.post).not.toHaveBeenCalled()
-    expect(api.get).toHaveBeenCalledWith(`/campaigns/a/table/operations/${id}`)
+    expect(api.get).toHaveBeenCalledWith(`/campaigns/a/table/operations/${id}`, { headers: { "X-Sync-Reason": "fallback" } })
     await expect(room.command("tokens", move("i"), crypto.randomUUID())).rejects.toThrow("reconexão")
     expect(api.get).toHaveBeenCalledOnce()
     expect(api.post).not.toHaveBeenCalled()
@@ -267,6 +267,23 @@ it("recupera a colagem gravada quando a resposta do POST de fallback se perde", 
     expect(api.post).toHaveBeenCalledOnce()
     expect(api.get).toHaveBeenCalledTimes(2)
     expect(commits.size).toBe(1)
+})
+it("declara por que o comando foi por HTTP: grande demais para a sala ou sem resposta dela (DND-108)", async () => {
+    vi.clearAllMocks()
+    const room = new TableSession({ id: "a", me: { userId: "b" }, accessVersion: 4 } as Campaign, "scene", 5, new QueryClient(), vi.fn())
+    room.ready = true
+    const send = vi.spyOn(room, "send").mockImplementation(() => {})
+    vi.mocked(api.get).mockResolvedValue({ data: { data: { result: null } } })
+    vi.mocked(api.post).mockResolvedValue({ data: { data: { kind: "group", revision: 2 } } })
+    const reasons = () => vi.mocked(api.post).mock.calls.map(([, , config]) => config?.headers?.["X-Sync-Reason"])
+    const paste = (count: number) => ({ action: "paste", targets: Array.from({ length: count }, (_, i) => ({ type: "drawing", id: `desenho-${i}`.padEnd(80, "x"), revision: 1 })), delta: { x: 1, y: 1 } })
+    await room.command("group", paste(1000), crypto.randomUUID())
+    expect(send).not.toHaveBeenCalled()
+    expect(reasons()).toEqual(["oversize"])
+    const lost = room.command("group", paste(1), crypto.randomUUID())
+    room.disconnect()
+    await lost
+    expect(reasons()).toEqual(["oversize", "fallback"])
 })
 it("arrastar por vários quadros usa só a sala, sem HTTP, e solta com um cancelamento (DND-108)", () => {
     vi.useFakeTimers()

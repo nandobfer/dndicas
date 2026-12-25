@@ -6,4 +6,4 @@ export const TELEMETRY_SERIES_LIMIT = 500
 export const TELEMETRY_SCRAPE_SAMPLES_LIMIT = 5_000
 
 /** Cota de Campanhas, com as séries do próprio SDK. O restante fica para as outras áreas (DND-123). */
-export const CAMPAIGN_SERIES_QUOTA = 410
+export const CAMPAIGN_SERIES_QUOTA = 440

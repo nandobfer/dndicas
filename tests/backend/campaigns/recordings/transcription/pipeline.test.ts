@@ -946,6 +946,90 @@ describe("DND-108: correções e medição", () => {
         await expect(startTranscript(campaignId, "a", "s1", { operation: op(), revision: 1 })).rejects.toMatchObject({ status: 409 })
     })
 
+    it("falhar ao gravar só o horário de início não prende a faixa: ela é transcrita na mesma passada", async () => {
+        const r = await seed()
+        await track("s1", "A", m.a, T0, 30000, [{ start: 10000, end: 30000 }])
+        texts.set("A:0", "Segue o jogo.")
+        await queueTranscript(r)
+        const collection = mongoose.mongo.Collection.prototype,
+            update = collection.updateOne
+        const failing = vi.spyOn(collection, "updateOne").mockImplementation(function (this: typeof collection, ...args: Parameters<typeof update>) {
+            const change = args[1] as { $set?: object }
+            return change.$set && Object.keys(change.$set).join() === "startedAt" ? Promise.reject(new Error("queda")) : update.apply(this, args)
+        } as typeof update)
+        try {
+            await drain()
+        } finally {
+            failing.mockRestore()
+        }
+        expect((await page("s1")).map((l) => l.text)).toEqual(["Segue o jogo."])
+        const done = await transcripts().findOne({ _id: "s1" })
+        expect(done).toMatchObject({ status: "done" })
+        expect(done!.startedAt).toBeUndefined()
+        expect(await tracks().findOne({ session: "s1", claim: { $exists: true } })).toBeNull()
+    })
+
+    it.each([
+        ["outra revisão", { status: "limit", revision: 2 }],
+        ["outro estado", { status: "done", revision: 1 }],
+    ] as const)("uma mudança entre a leitura e a fila recusa o pedido sem alterar nada: %s", async (_, change) => {
+        mock.settings.transcription.enabled = false
+        const r = await seed()
+        await queueTranscript(r)
+        await track("s1", "A", m.a, T0, 30000, [{ start: 10000, end: 30000 }])
+        mock.settings.transcription.enabled = true
+        const transaction = mongoose.connection.transaction.bind(mongoose.connection)
+        const between = vi.spyOn(mongoose.connection, "transaction").mockImplementationOnce(async (...args: Parameters<typeof transaction>) => {
+            await transcripts().updateOne({ _id: "s1" }, { $set: change })
+            return transaction(...args)
+        })
+        try {
+            await expect(startTranscript(campaignId, "a", "s1", { operation: op(), revision: 1 })).rejects.toMatchObject({ status: 409 })
+        } finally {
+            between.mockRestore()
+        }
+        expect(await transcripts().findOne({ _id: "s1" })).toMatchObject(change)
+        expect(await tracks().countDocuments({ session: "s1" })).toBe(0)
+        expect(await events().countDocuments({ campaignId, kind: "transcript-start" })).toBe(0)
+    })
+
+    it("entrar na fila sozinha, transcrever a pedido e tentar de novo são contados separados, e a repetição não conta", async () => {
+        collect()
+        const gained = () => ["queue", "start", "retry", "finish"].map((name) => outcomes(`transcript.${name}`))
+        const [queue, start, retry, finish] = gained()
+        const plus = (before: Record<string, number>, over: Record<string, number>) => ({ ...before, ...Object.fromEntries(Object.entries(over).map(([key, value]) => [key, (before[key] ?? 0) + value])) })
+        mock.settings.transcription.enabled = false
+        const r = await seed()
+        await track("s1", "A", m.a, T0, 30000, [{ start: 10000, end: 30000 }])
+        await queueTranscript(r)
+        expect(gained()).toEqual([queue, start, retry, finish])
+        mock.settings.transcription.enabled = true
+        texts.set("A:0", "fail")
+        const input = { operation: op(), revision: 1 }
+        await startTranscript(campaignId, "a", "s1", input)
+        await startTranscript(campaignId, "a", "s1", input)
+        await expect(startTranscript(campaignId, "a", "s1", { operation: op(), revision: 1 })).rejects.toMatchObject({ status: 409 })
+        for (let i = 0; i < 4; i++) {
+            await drain()
+            await tracks().updateMany({}, { $set: { next: 0 } })
+            await chunks().updateMany({}, { $set: { next: 0 } })
+            await transcripts().updateMany({}, { $set: { next: 0 } })
+        }
+        const failed = (await transcripts().findOne({ _id: "s1" }))!
+        expect(failed.status).toBe("failed")
+        const again = { operation: op(), revision: failed.revision }
+        texts.set("A:0", "Agora sim.")
+        await retryTranscript(campaignId, "a", "s1", again)
+        await retryTranscript(campaignId, "a", "s1", again)
+        await drain()
+        expect(gained()).toEqual([queue, plus(start!, { ok: 1, conflict: 1 }), plus(retry!, { ok: 1 }), plus(finish!, { error: 1, ok: 1 })])
+        const other = await seed("s2")
+        await track("s2", "B", m.b, T0, 30000, [{ start: 10000, end: 30000 }])
+        await queueTranscript(other)
+        await queueTranscript(other)
+        expect(gained()[0]).toEqual(plus(queue!, { ok: 1 }))
+    })
+
     it("se o registro do pedido falha, a sessão não entra na fila, e o mesmo pedido vale depois", async () => {
         mock.settings.transcription.enabled = false
         const r = await seed()

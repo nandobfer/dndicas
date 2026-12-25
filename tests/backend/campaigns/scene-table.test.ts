@@ -22,6 +22,7 @@ import { corridor } from "./barrier-fixture"
 import { seedMap, seedScene, tableOf } from "./scene-fixture"
 import { op, read, setupWorld, world } from "./world/fixture"
 import { state, U } from "./world/mocks"
+import { collect, outcomes } from "../telemetry/signals"
 
 vi.mock("@/lib/db", async () => (await import("./world/mocks")).db)
 vi.mock("@/core/database/db", async () => (await import("./world/mocks")).coreDb)
@@ -328,6 +329,37 @@ it("o desfecho de um pedido sem resposta é definitivo: valeu, ou não vale mais
     state.user = U.A
     expect((await scenes("settle", "POST")).status).toBe(403)
     state.user = U.gm
+})
+
+it("um pedido cancelado conta um desfecho, chegue antes ou depois do cancelamento (DND-108)", async () => {
+    collect()
+    const a = await seedScene(world.id, "Praça")
+    const settle = async (operation: string) => read(scenes("settle", "POST", { operation }))
+    const before = outcomes("scene.activate")
+    const gained = () => Object.fromEntries(Object.entries(outcomes("scene.activate")).map(([key, value]) => [key, value - (before[key] ?? 0)]).filter(([, value]) => value))
+    const lost = op()
+    expect(await settle(lost)).toEqual({ applied: false })
+    for (let i = 0; i < 2; i++) expect((await send(a.id, "activate", { operation: lost })).status).toBe(409)
+    expect(gained()).toEqual({ cancelled: 1 })
+    // A recusa saiu primeiro, e a resposta dela se perdeu: o cancelamento que vem depois é do mesmo pedido.
+    const refused = op()
+    expect((await send(a.id, "activate", { operation: refused, version: 99 })).status).toBe(409)
+    expect(await settle(refused)).toEqual({ applied: false })
+    expect(gained()).toEqual({ cancelled: 1, conflict: 1 })
+    expect((await send(a.id, "activate")).status).toBe(200)
+    expect(gained()).toEqual({ cancelled: 1, conflict: 1, ok: 1 })
+})
+
+it("desistir da pergunta de exposição é medido à parte, só pelo mestre e sem tocar na mesa (DND-108)", async () => {
+    collect()
+    const [table, expose, activate] = [await tableOf(world.id), outcomes("scene.expose"), outcomes("scene.activate")]
+    expect(await read(scenes("dismiss", "POST"))).toEqual({ dismissed: true })
+    state.user = U.A
+    expect((await scenes("dismiss", "POST")).status).toBe(403)
+    state.user = U.gm
+    expect(outcomes("scene.expose")).toEqual({ ...expose, cancelled: (expose.cancelled ?? 0) + 1 })
+    expect(outcomes("scene.activate")).toEqual(activate)
+    expect(await tableOf(world.id)).toEqual(table)
 })
 
 it("registra cada atualização da cena na mesa, e nada quando ela está guardada", async () => {

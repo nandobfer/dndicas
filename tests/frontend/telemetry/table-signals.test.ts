@@ -5,7 +5,7 @@ import { CommandRefused, UnconfirmedOperation } from "@/features/campaigns/table
 import { COMMAND_EVERY, RENDER_EVERY, TableSignals, WAIT_LIMIT } from "@/features/campaigns/table/telemetry"
 
 const record = vi.fn()
-let signals: TableSignals
+let signals: TableSignals, leave: () => void
 const table = (over: Partial<Parameters<TableSignals["table"]>[0]> = {}) => signals.table({ scene: "a:1", lost: false, disconnected: false, ...over })
 const sent = () => record.mock.calls.map(([operation, { outcome, errorType, durationMs }]) => [operation, errorType ?? outcome, durationMs])
 function hide(value: boolean) {
@@ -17,6 +17,7 @@ beforeEach(() => {
     vi.useFakeTimers()
     record.mockClear()
     signals = new TableSignals({ record })
+    leave = signals.enter()
 })
 afterEach(() => {
     vi.useRealTimers()

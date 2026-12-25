@@ -23,7 +23,7 @@ import { bodyIndex, entryDraftDto, entryDtos } from "./dto"
 import { normalizeBody } from "./mentions"
 import { closeIfNarrowed } from "./moments"
 import { contentKey, nextPublication, settleChanges, syncPortrait, type PublicCopy } from "./publication"
-import { notifyJournal, type JournalAudience } from "./realtime"
+import { notifyJournal, publishes, type JournalAudience } from "./realtime"
 import { subjectIds, subjectKey, subjectRef } from "./subjects"
 import { journalVisibilityFilter, kindField, loadViewer, publicOf, recentSort, recordingFilter, type JournalViewer } from "./visibility"
 import { measureCampaign } from "../telemetry"
@@ -178,7 +178,7 @@ const withRemoved = (dto: JournalEntryDraftDto, removed: string[]) => (removed.l
 export async function createEntryIn(viewer: JournalViewer, session: ClientSession, operation: string, input: JournalEntryInput, entryId?: string) {
     const { campaignId, userId } = viewer
     const existing = await JournalEntries.findOne({ campaignId, createdBy: userId, operation }).session(session).lean<JournalEntryDoc>()
-    if (existing) return { id: String(existing._id), created: false, removed: [] }
+    if (existing) return { id: String(existing._id), created: false, published: false, removed: [] }
     await checkReferences(viewer, input, null, session)
     const { content, removed } = await contentFrom(viewer, input, null, session)
     const visibility = visibilityOf(input)
@@ -187,22 +187,25 @@ export async function createEntryIn(viewer: JournalViewer, session: ClientSessio
         [{ ...(entryId ? { _id: entryId } : {}), campaignId, kind: input.kind, draft: content, publication, visibility, happened: input.happened ?? false, revision: 1, dirty: false, createdBy: userId, updatedBy: userId, operation, deletedAt: null }],
         { session },
     )
-    return { id: String(doc!._id), created: true, removed }
+    return { id: String(doc!._id), created: true, published: !!publication, removed }
 }
 
-/** Retrato, auditoria e aviso da criação, depois do commit. */
-export async function entryCreated(viewer: JournalViewer, entryId: string) {
+/** Retrato, auditoria e aviso da criação, depois do commit. `measured`: a publicação já foi contada. */
+export async function entryCreated(viewer: JournalViewer, entryId: string, measured = false) {
     await syncPortrait(viewer.campaignId, entryId)
     const doc = await JournalEntries.findOne({ campaignId: viewer.campaignId, _id: entryId, deletedAt: null }).select({ visibility: 1, "publication.version": 1 }).lean<Pick<JournalEntryDoc, "visibility" | "publication">>()
     await audit(viewer, entryId, "CRIAR", "criar", { visibility: doc?.visibility.mode, recipients: doc?.visibility.memberIds.length })
-    await notifyJournal(viewer.campaignId, viewer.ownerId, doc && publicOf(doc) ? { kind: "visibility", before: null, after: doc.visibility } : { kind: "owner" })
+    await notifyJournal(viewer.campaignId, viewer.ownerId, doc && publicOf(doc) ? { kind: "visibility", before: null, after: doc.visibility } : { kind: "owner" }, measured)
 }
+
+/** A recusa vale para o que foi pedido; o sucesso, para o que os jogadores passaram a ler. */
+const signalOf = (published: boolean) => (published ? "journal.publish" : "journal.save")
 
 export async function createEntry(campaignId: string, userId: string, operation: string, input: JournalEntryInput) {
     const commit = () => ownerTransaction(campaignId, userId, async (viewer, session) => ({ viewer, ...(await createEntryIn(viewer, session, operation, input)) }))
-    const result = await measureCampaign("journal.publish", commit, { skip: (value) => !value.created })
+    const result = await measureCampaign(signalOf(input.visibility.mode !== "master"), commit, { skip: (value) => !value.created, as: (value) => signalOf(value.published) })
     if (result.created) {
-        await entryCreated(result.viewer, result.id)
+        await entryCreated(result.viewer, result.id, true)
         if (input.happened) await entryFactChanged(campaignId, result.viewer.ownerId, result.id)
     }
     return withRemoved(await entryResult(campaignId, userId, result.id), result.removed)
@@ -260,17 +263,17 @@ export async function updateEntryIn(viewer: JournalViewer, session: ClientSessio
 }
 
 /** Retrato, auditoria e aviso da edição, depois do commit. */
-export async function entryUpdated(viewer: JournalViewer, entryId: string, { visibility, audience, dropped }: Awaited<ReturnType<typeof updateEntryIn>>, action = "editar", ids: Record<string, string> = {}) {
+export async function entryUpdated(viewer: JournalViewer, entryId: string, { visibility, audience, dropped }: Awaited<ReturnType<typeof updateEntryIn>>, action = "editar", ids: Record<string, string> = {}, measured = false) {
     await audit(viewer, entryId, "ATUALIZAR", action, { visibility: visibility.mode, recipients: visibility.memberIds.length, ...ids })
-    await settleChanges(viewer, [{ id: entryId, audience, dropped }])
+    await settleChanges(viewer, [{ id: entryId, audience, dropped }], measured)
 }
 
 /** Salva a entrada: o texto e quem vê valem na hora. */
 export async function updateEntry(campaignId: string, userId: string, entryId: string, revision: number, input: JournalEntryInput) {
     if (!mongoose.isObjectIdOrHexString(entryId)) throw missing()
     const commit = () => ownerTransaction(campaignId, userId, async (viewer, session) => ({ viewer, change: await updateEntryIn(viewer, session, entryId, revision, input) }))
-    const { viewer, change } = await measureCampaign("journal.publish", commit)
-    await entryUpdated(viewer, entryId, change)
+    const { viewer, change } = await measureCampaign(signalOf(input.visibility.mode !== "master"), commit, { as: ({ change }) => signalOf(publishes(change.audience)) })
+    await entryUpdated(viewer, entryId, change, undefined, undefined, true)
     if (change.remarked) await entryFactChanged(campaignId, viewer.ownerId, entryId)
     return withRemoved(await entryResult(campaignId, userId, entryId), change.removed)
 }

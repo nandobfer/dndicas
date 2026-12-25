@@ -1,7 +1,7 @@
 import { beforeEach, expect, it, vi } from "vitest"
 import { z } from "zod"
 import { MOVE_BLOCKED } from "@/features/campaigns/barriers/blocked"
-import { campaignFailure, countAiCost, countCampaign, measureCampaign, observeStage, tableSignal } from "@/features/campaigns/server/telemetry"
+import { campaignFailure, countAiUsage, countCampaign, countRecovery, firstOutcome, measureCampaign, measureResend, observeStage, tableSignal } from "@/features/campaigns/server/telemetry"
 import { OpexToolError } from "@/features/opex-agent/server/tools/define"
 import { telemetry } from "@/features/telemetry/server/telemetry"
 import { DomainError } from "@/lib/api/route"
@@ -59,13 +59,14 @@ it("os comandos da mesa caem numa operação só", () => {
 })
 
 it("o custo desconhecido é contado à parte e nunca vira zero", () => {
-    countAiCost("campaign-session-analysis", 0.5, 0.7)
-    countAiCost("campaign-session-analysis", null, 0.3)
-    countAiCost("campaign-session-analysis", undefined, undefined)
-    countAiCost("maddox", 10, 10)
+    countAiUsage("campaign-session-analysis", { charged: 0.5, estimated: 0.7, input: 900, output: 100 })
+    countAiUsage("campaign-session-analysis", { charged: null, estimated: 0.3, input: 50 })
+    countAiUsage("campaign-session-analysis", {})
+    countAiUsage("maddox", { charged: 10, estimated: 10, input: 10 })
     expect(published("dndicas_campaign_ai_cost_usd_total", { area: "analysis", kind: "charged" })).toBe(0.5)
     expect(published("dndicas_campaign_ai_cost_usd_total", { area: "analysis", kind: "estimated" })).toBe(1)
     expect(published("dndicas_campaign_ai_unknown_cost_total", { area: "analysis" })).toBe(2)
+    expect(["input", "output"].map((kind) => published("dndicas_campaign_ai_tokens_total", { area: "analysis", kind }))).toEqual([950, 100])
     expect(telemetry.render()).not.toContain("maddox")
 })
 
@@ -93,4 +94,35 @@ it("uma falha da coleta não chega à operação", async () => {
     expect(await measureCampaign("journal.consult", async () => 1, { skip: broken })).toBe(1)
     expect(broken).toHaveBeenCalledOnce()
     expect(() => countCampaign("inexistente" as never, "ok")).not.toThrow()
+})
+
+it("o retorno pode ser parcial, mudar de operação ou não ter tempo", async () => {
+    await measureCampaign("transcript.finish", async () => 1, { result: () => "partial" })
+    expect(outcomes("transcript.finish")).toEqual({ partial: 1 })
+    expect(published("dndicas_campaign_operation_duration_seconds_count", { operation: "transcript.finish" })).toBe(0)
+    await measureCampaign("journal.publish", async () => 1, { as: () => "journal.save" })
+    expect([outcomes("journal.save"), outcomes("journal.publish")]).toEqual([{ ok: 1 }, {}])
+})
+
+it("o mesmo pedido sem efeito conta um desfecho, em qualquer ordem e por campanha", async () => {
+    expect([firstOutcome("C1", "A"), firstOutcome("c1", "a"), firstOutcome("c2", "a")]).toEqual([true, false, true])
+    const refuse = () => measureCampaign("scene.activate", async () => Promise.reject(new DomainError(409, "x")), { ignore: () => !firstOutcome("c3", "a") }).catch(() => {})
+    await refuse()
+    await refuse()
+    expect(outcomes("scene.activate")).toEqual({ conflict: 1 })
+})
+
+it("separa o que já tinha valido do que valeu, foi recusado ou falhou no reenvio", async () => {
+    const recovered = () => Object.fromEntries(["confirmed", "resent", "discarded", "failed"].map((outcome) => [outcome, published("dndicas_campaign_sync_recoveries_total", { outcome })]))
+    const resend = (operation: string, run: Promise<boolean>, transport: "fallback" | "http" = "fallback") => measureResend(transport, { campaignId: "c", operation }, run, (repeated) => repeated).catch(() => {})
+    await resend("0", Promise.resolve(false), "http")
+    expect(recovered()).toEqual({ confirmed: 0, resent: 0, discarded: 0, failed: 0 })
+    await resend("1", Promise.resolve(false))
+    // A resposta do reenvio se perdeu e a consulta seguinte o encontrou: continua sendo um só.
+    countRecovery({ campaignId: "c", operation: "1" }, "confirmed")
+    await resend("2", Promise.resolve(true))
+    await resend("3", Promise.reject(new DomainError(409, "x")))
+    await resend("4", Promise.reject(new Error("banco fora")))
+    await resend("4", Promise.resolve(false))
+    expect(recovered()).toEqual({ confirmed: 1, resent: 2, discarded: 1, failed: 1 })
 })

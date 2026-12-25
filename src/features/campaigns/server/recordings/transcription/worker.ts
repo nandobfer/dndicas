@@ -6,7 +6,7 @@ import { aiEndUserOf } from "@/lib/ai/end-user"
 import { transcribeAudio } from "@/lib/ai/transcribe"
 import { loadSessionTranscription, attributionAvailability, transcriptionAvailability } from "@/features/ai/server/session-transcription"
 import type { SessionTranscriptionSettings } from "@/features/ai/session-transcription"
-import { sessions, segments, transcripts, tracks, chunks, lines, type ChunkDoc, type LineDoc, type Recording, type Segment, type TrackDoc } from "../../../models/recordings"
+import { sessions, segments, transcripts, tracks, chunks, lines, type ChunkDoc, type LineDoc, type Recording, type Segment, type TrackDoc, type TranscriptDoc } from "../../../models/recordings"
 import { chunkLines, needsBridge, planAudio, sharedAudio, trimHead, trimTail, type BorderSide, type Range } from "../../../recordings/transcript-chunking"
 import { normalizeSearch, type FailureCode, type TranscriptStatus, type Uncertain } from "../../../recordings/transcript-types"
 import { countCampaign, observeStage } from "../../telemetry"
@@ -56,7 +56,13 @@ export function similarity(a: string, b: string) {
     return (2 * both) / (x.size + y.size)
 }
 
-type QueueOptions = { start?: boolean; /** Registro do pedido do mestre, na transação que o faz valer. */ record?: (session: ClientSession) => Promise<void> }
+/** O pedido do mestre, na transação que o faz valer. */
+interface StartRequest {
+    /** Confere o pedido com o que a transação leu, antes de qualquer escrita. `false`: ele já valeu. Lança para recusar. */
+    admit: (current: TranscriptDoc | null, session: ClientSession) => Promise<boolean>
+    record: (session: ClientSession) => Promise<void>
+}
+type QueueOptions = { start?: StartRequest }
 
 /**
  * Enfileira a transcrição de uma sessão encerrada com áudio disponível (fim da sessão ou faixas atrasadas). Idempotente:
@@ -77,7 +83,8 @@ async function enqueue(r: Recording, options: QueueOptions) {
     const ready = await segments().find({ session: r._id, state: "ready" }).project<Pick<Segment, "_id" | "member">>({ _id: 1, member: 1 }).toArray()
     // As faixas novas, a mudança de geração e a reabertura são uma só transação: uma queda no meio não deixa faixa
     // criada numa transcrição concluída. A reabertura também vale para faixa aberta já existente (repetição idempotente).
-    const queued = await mongoose.connection.transaction(async (session) => {
+    const queued = await mongoose.connection.transaction(async (session): Promise<"new" | "active" | null> => {
+        if (options.start && !(await options.start.admit(await transcripts().findOne({ _id: r._id }, { session }), session))) return null
         const created = ready.length
             ? (
                   await tracks().bulkWrite(
@@ -113,26 +120,29 @@ async function enqueue(r: Recording, options: QueueOptions) {
             { upsert: true, returnDocument: "before", session },
         )
         if (!before) {
-            await options.record?.(session)
-            return enabled || !!options.start
+            await options.start?.record(session)
+            return enabled || options.start ? "new" : null
         }
         const reopen: TranscriptStatus[] = options.start ? ["disabled", "done", "partial", "failed", "limit"] : ["done", "partial", "failed"]
-        if (!reopen.includes(before.status)) return ACTIVE.includes(before.status)
+        if (!reopen.includes(before.status)) return ACTIVE.includes(before.status) ? "active" : null
         const open = created > 0 || (!!ready.length && !!(await tracks().findOne({ session: r._id, state: { $in: ["pending", "planned"] } }, { session })))
-        if (!open && !options.start) return false
+        if (!open && !options.start) return null
         const updated = await transcripts().updateOne(
             { _id: r._id, status: before.status },
             { $set: { status: "queued", next: 0, queuedAt: now, updatedAt: now }, $inc: { revision: 1, generation: open && !created ? 1 : 0 }, $unset: { startedAt: 1, finishedAt: 1 } },
             { session },
         )
-        if (updated.modifiedCount) await options.record?.(session)
-        return updated.modifiedCount > 0
+        if (!updated.modifiedCount) return null
+        await options.start?.record(session)
+        return "new"
     })
     if (queued) {
+        // O pedido do mestre é medido por quem o recebe.
+        if (queued === "new" && !options.start) countCampaign("transcript.queue", "ok")
         await notify(r, "transcript", false, false)
         wakeTranscripts()
     }
-    return queued
+    return !!queued
 }
 
 let timer: ReturnType<typeof setTimeout> | undefined
@@ -209,7 +219,6 @@ async function workTrack(id: string, settings: SessionTranscriptionSettings) {
         { returnDocument: "after" },
     )
     if (!track) return
-    await transcripts().updateOne({ _id: track.session, status: { $in: ACTIVE }, queuedAt: { $exists: true }, startedAt: { $exists: false } }, { $set: { startedAt: now } })
     const lease = new AbortController()
     const renew = setInterval(
         () =>
@@ -224,6 +233,10 @@ async function workTrack(id: string, settings: SessionTranscriptionSettings) {
     renew.unref?.()
     let space: Awaited<ReturnType<typeof workspace>> | undefined
     try {
+        // O horário só serve à medição: sem ele, a faixa segue.
+        await transcripts()
+            .updateOne({ _id: track.session, status: { $in: ACTIVE }, queuedAt: { $exists: true }, startedAt: { $exists: false } }, { $set: { startedAt: now } })
+            .catch(() => logger.warn({ session: track.session }, "Horário de início da transcrição não gravado."))
         space = await workspace()
         await processTrack(track, claim, settings, space.dir, lease.signal)
     } catch (error) {
@@ -603,7 +616,7 @@ export async function settle(id: string, settings: SessionTranscriptionSettings)
             return
         }
         // Limite de minutos e áudio vencido são regra; trecho que esgotou as tentativas é falha.
-        countCampaign("transcript.finish", status === "done" ? "ok" : c.failed ? "error" : "refused")
+        countCampaign("transcript.finish", status === "done" ? "ok" : status === "partial" && c.failed ? "partial" : c.failed ? "error" : "refused")
         observeStage("transcript", "wait", updated.queuedAt, updated.startedAt)
         observeStage("transcript", "work", updated.startedAt, updated.finishedAt)
         const r = await sessions().findOne({ _id: id })

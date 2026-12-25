@@ -28,7 +28,7 @@ import { notifyScenes } from "./table-realtime"
 import { clearTokenGestures } from "./token-realtime"
 import { sceneTokens } from "./token-scenes"
 import { activationMeter, liveSceneMeter } from "./attempt-meter"
-import { countCampaign, measureCampaign } from "./telemetry"
+import { countCampaign, firstOutcome, measureCampaign } from "./telemetry"
 import { readiness } from "./scene-readiness"
 import { applyPending, closeTable, discardPending, putOnTable, requireSettledMap, sceneOnTable } from "./scene-table"
 import { announceScene, announceShift } from "./scene-notice"
@@ -197,6 +197,11 @@ export const sceneRoute = withRoute<{ id: string }>(async ({ req, params }) => {
     const { id: actor, realUserId } = await requirePermissionActor(CAMPAIGNS_PLAY_PERMISSION)
     const path = (params as { path?: string[] }).path ?? [],
         [target, suffix] = path
+    if (req.method === "POST" && path.length === 1 && target === "dismiss") {
+        await requireReadingOwner(params.id, actor)
+        countCampaign("scene.expose", "cancelled")
+        return ok({ dismissed: true }, { headers: privateHeaders })
+    }
     if (req.method === "POST" && path.length === 1 && target === "settle") {
         const operation = z.uuid().safeParse(req.headers.get("X-Operation")).data
         if (!operation) throw invalid()
@@ -458,7 +463,9 @@ export async function runSceneCommand({ campaignId, actor, realUserId, action, t
         }
     })
     const settled = () => measure(attempt, (value) => "repeated" in value)
-    const result = await (action === "activate" && !measured ? measureCampaign("scene.activate", settled, { skip: (value) => "repeated" in value }) : settled())
+    const result = await (action === "activate" && !measured ? measureCampaign("scene.activate", settled, { skip: (value) => "repeated" in value, ignore: () => !firstOutcome(campaignId, operation) }) : settled())
+    // O mestre confirmou que o mapa "Só mestre" vai para a mesa. Desistir da pergunta chega por `dismiss`.
+    if (action === "activate" && confirmed && !("repeated" in result)) countCampaign("scene.expose", "ok")
     const created = result.changed && ["create", "duplicate"].includes(action)
     if (result.changed) {
         if ("publish" in result && result.publish) {
@@ -505,7 +512,7 @@ async function settleOperation(id: string, actor: string, operation: string): Pr
         await new SceneOperations({ campaignId, operation, command: CANCELLED, sceneId: CANCELLED, revision: 0, version: campaign.table?.version ?? 0 }).save({ session })
         return { applied: false, cancelled: true }
     })
-    if (cancelled) countCampaign("scene.activate", "cancelled")
+    if (cancelled && firstOutcome(id.toLowerCase(), operation)) countCampaign("scene.activate", "cancelled")
     return { applied }
 }
 /** O que identifica a cena na mesa, sem o que é só do andar. */

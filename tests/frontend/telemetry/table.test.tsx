@@ -1,5 +1,5 @@
 /** @vitest-environment happy-dom */
-import { startOpening, type TableOpening } from "@/features/campaigns/hooks/useTableTelemetry"
+import { TableOpeningContext, useTableOpening, TableOpening } from "@/features/campaigns/hooks/useTableTelemetry"
 import { useLayoutEffect } from "react"
 import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react"
 import { afterEach, beforeEach, expect, it, vi } from "vitest"
@@ -73,9 +73,16 @@ function publish(revision: number) {
     const board: Board = { version: 2, revision, conflicts: [], items: [hero], vision: { shared: true, empty: false }, barriers: { stamp: `s${revision}`, enabled: true, doors: [door] } }
     for (const message of fragments({ board, revision, replace: true }, revision)) act(() => room.receive(message as unknown as Parameters<TableSession["receive"]>[0]))
 }
-const shown = (opening?: TableOpening) => (
+/** A mesa como a página a mostra: a espera nasce fora dela. */
+function Opened() {
+    return <CampaignTable campaign={campaign} paused={false} presence={null} signals={useTableOpening(true, { absent: false })} />
+}
+const opening = new TableOpening()
+const shown = () => (
     <Collected>
-        <CampaignTable campaign={campaign} paused={false} presence={null} opening={opening} />
+        <TableOpeningContext.Provider value={opening}>
+            <Opened />
+        </TableOpeningContext.Provider>
     </Collected>
 )
 
@@ -84,7 +91,7 @@ it("a mesa só conta como aberta quando aceita a primeira ação, e o comando do
         const { operation } = message as { operation?: string }
         if (operation) queueMicrotask(() => room.pending.get(operation)?.({ revision: 1, synced: true } as never))
     })
-    const view = render(shown(startOpening(performance.now() - 2_000)))
+    const view = render(shown())
     // O mapa já está na tela, mas os tokens ainda não chegaram.
     expect(screen.getByLabelText("Mapa")).toBeTruthy()
     leavePage()

@@ -21,6 +21,8 @@ export type Recording = Omit<Summary, "id"> & {
     claim?: string
     until?: number
     finalizedAt?: number
+    /** Não resta áudio a recuperar: pronto, com lacuna, perdido ou excluído (DND-108). */
+    finishedAt?: number
     audioDeletedAt?: number
     attempts?: number
     gaps?: number

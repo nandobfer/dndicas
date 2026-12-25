@@ -7,6 +7,7 @@ import type { Campaign } from "../types"
 import type { Group, Ref } from "../table/editor/schema"
 import { postWithRecovery, UnconfirmedOperation, useRoom } from "../table/realtime/session"
 import type { DrawingResult } from "./useCampaignDrawings"
+import { SYNC_REASON_HEADER } from "../telemetry-catalog"
 import { MoveBlocked } from "../barriers/blocked"
 export function useTableCommands(c: Campaign, version: number, select: (refs: Ref[]) => void) {
     const client = useQueryClient(),
@@ -30,8 +31,8 @@ export function useTableCommands(c: Campaign, version: number, select: (refs: Re
             const operation = retry?.operation ?? crypto.randomUUID()
             // Uma nova tentativa pode ter outro deslocamento progressivo. Reenvie o corpo original.
             if (retry) cmd = retry.cmd
-            const lookup = async () => {
-                const found = (await api.get(`${base}/operations/${operation}`)).data.data.result
+            const lookup = async (config?: { headers: Record<string, string> }) => {
+                const found = (await api.get(`${base}/operations/${operation}`, config)).data.data.result
                 return found?.kind === "group" ? (found as DrawingResult) : undefined
             }
             const send = async () =>
@@ -47,12 +48,12 @@ export function useTableCommands(c: Campaign, version: number, select: (refs: Re
             try {
                 const recovered =
                     retry &&
-                    (await lookup().catch(() => {
+                    (await lookup({ headers: { [SYNC_REASON_HEADER]: "fallback" } }).catch(() => {
                         throw new UnconfirmedOperation()
                     }))
                 if (retry && !recovered && room && !room.ready) throw new UnconfirmedOperation()
                 const result =
-                    recovered ?? (room ? await room.command("group", cmd, operation) : await postWithRecovery("group", send, lookup))
+                    recovered ?? (room ? await room.command("group", cmd, operation) : await postWithRecovery("group", send, () => lookup()))
                 if (origins && pendingPastes.get(origins)?.operation === operation) pendingPastes.delete(origins)
                 if (recovered || !room) await reconcile()
                 return result

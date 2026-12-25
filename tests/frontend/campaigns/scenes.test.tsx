@@ -158,7 +158,8 @@ it("só pergunta quando há um mapa “Só mestre”, e voltar não envia nada",
     const dialog = within(await screen.findByRole("alertdialog"))
     expect(dialog.getByRole<HTMLButtonElement>("button", { name: "Ativar cena" }).disabled).toBe(true)
     fireEvent.click(dialog.getByRole("button", { name: "Voltar" }))
-    expect(http.post).not.toHaveBeenCalled()
+    // Só o aviso de que o mestre desistiu, que não muda nada (DND-108).
+    expect(http.post.mock.calls).toEqual([["/campaigns/c/scenes/dismiss"]])
 })
 it("um mapa trocado por baixo mostra o que há agora e pergunta de novo", async () => {
     http.post.mockRejectedValueOnce({ isAxiosError: true, response: { status: 409, data: { success: false, error: "O que vai para a mesa mudou.", code: "PUBLICATION_CHANGED" } } })

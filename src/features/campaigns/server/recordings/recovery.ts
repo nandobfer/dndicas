@@ -159,18 +159,20 @@ export async function step(r: Recording) {
     // para que uma queda antes do enfileiramento seja reconciliada por `recoverTranscripts`.
     const queue =
         !(patch.open ?? r.open) && (patch.audioStatus ?? r.audioStatus) === "available" && (changed || (patch.valid ?? r.valid ?? 0) > (r.valid ?? 0)) ? randomUUID() : undefined
+    // `finalizedAt` é da primeira passada, que pode deixar áudio por recuperar: o fim é a passada que não deixa nenhum.
+    const finished = !r.finishedAt && (r.status === "finalizing" || !!r.retryAudio) && patch.open === false && !patch.retryAudio && patch.status !== "finalizing"
     const updated = await sessions().findOneAndUpdate(
         { _id: r._id, claim: r.claim, revision: r.revision },
         {
-            $set: { ...patch, attempts: 0, next: Date.now() + 1800, ...(queue ? { transcribe: queue } : {}) },
+            $set: { ...patch, ...(finished ? { finishedAt: Date.now() } : {}), attempts: 0, next: Date.now() + 1800, ...(queue ? { transcribe: queue } : {}) },
             $inc: { revision: changed ? 1 : 0 },
         },
         { returnDocument: "after" },
     )
-    if (updated && r.status === "finalizing" && updated.status !== "finalizing") {
-        const result = ["deleting", "deleted"].includes(updated.audioStatus) ? "cancelled" : updated.status === "completed" ? "ok" : "error"
+    if (updated && finished) {
+        const result = ["deleting", "deleted"].includes(updated.audioStatus) ? "cancelled" : updated.status === "completed" ? "ok" : updated.status === "partial" ? "partial" : "error"
         countCampaign("recording.finish", result)
-        observeStage("recording", "work", updated.endRequestedAt, updated.finalizedAt)
+        observeStage("recording", "work", updated.endRequestedAt, updated.finishedAt)
     }
     if (updated && changed) {
         const kind = !r.open ? updated.audioStatus : !updated.open ? "finalized" : updated.status
