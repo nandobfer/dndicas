@@ -382,6 +382,15 @@ describe("decisões", () => {
         const safe = await decide("protect", ["Ponte"])
         expect(target(safe, "Ponte").hold).toBe("protected")
         expect((await decide("accept", ["Ponte"], {}, 409)).code).toBe("REVISION_CONFLICT")
+        // A história muda e outra rodada roda: o protegido vai só como fixo, e continua igual.
+        const before = nodeIn(await everything(), "Ponte")
+        await JournalMoments.collection.updateOne({}, { $set: { "now.draft.status": "dead" } })
+        ai.generate.mockClear()
+        await propose()
+        await sweep()
+        expect(asked()).not.toHaveLength(0)
+        expect(asked()).not.toContain("Ponte")
+        expect(nodeIn(await everything(), "Ponte")).toEqual(before)
         expect(target(await decide("unprotect", ["Ponte"]), "Ponte").hold).toBeNull()
     })
 

@@ -4,7 +4,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest"
 import AuditLog from "@/core/database/audit-log"
 import type { CoherenceDto, SimulationDto } from "@/features/campaigns/coherence/dto"
 import type { Hypothesis } from "@/features/campaigns/coherence/types"
-import { CampaignModel } from "@/features/campaigns/models"
+import { CampaignModel, MemberModel } from "@/features/campaigns/models"
 import { coherenceChecks, coherenceDecisions, coherenceReadings, coherenceRuns, simulations } from "@/features/campaigns/models/coherence"
 import { JournalEntries } from "@/features/campaigns/models/journal"
 import { CampaignPlans, CampaignPlanVersions } from "@/features/campaigns/models/plan"
@@ -104,10 +104,12 @@ async function snapshot() {
 
 describe("acesso", () => {
     it("é só do mestre; `*`, ex-membro, outro mestre e simulação de outro usuário não abrem", async () => {
+        await MemberModel.updateOne({ campaignId: world.id, userId: U.B }, { $set: { status: "left" } })
         const attempts: [string, string][] = [["", "GET"], ["simulation", "GET"], ["simulation", "PUT"], ["simulation", "DELETE"], ["simulation/analyze", "POST"], ...["check", "decide", "forward", "analyze", "stop"].map((path): [string, string] => [path, "POST"])]
         for (const [path, method] of attempts) {
             const data = method === "GET" || method === "DELETE" ? undefined : {}
             await read(api(path, method, data, { as: U.A }), 403)
+            await read(api(path, method, data, { as: U.B }), 404)
             state.permissions = ["*", "campaigns.play"]
             await read(api(path, method, data, { as: U.admin }), 404)
             state.permissions = ["campaigns.play"]

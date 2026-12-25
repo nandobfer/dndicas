@@ -4,7 +4,7 @@ import AuditLog from "@/core/database/audit-log"
 import type { HistoryApplyDto, HistoryChoicesDto, HistoryDto, HistoryEstimateDto, HistoryItemDto, HistoryWithdrawDto } from "@/features/campaigns/history/dto"
 import { effective } from "@/features/campaigns/history/types"
 import { isBatchable, needsAnswer } from "@/features/campaigns/history/view"
-import { CampaignModel } from "@/features/campaigns/models"
+import { CampaignModel, MemberModel } from "@/features/campaigns/models"
 import { histories, historyItems } from "@/features/campaigns/models/history"
 import { JournalEntries, JournalNotes, JournalStates } from "@/features/campaigns/models/journal"
 import { CampaignPlans, CampaignPlanVersions } from "@/features/campaigns/models/plan"
@@ -23,7 +23,7 @@ import { AiConsumption } from "@/lib/db/models/AiConsumption"
 import { telemetry } from "@/features/telemetry/server/telemetry"
 import { fresh, preparation, results } from "../../telemetry/signals"
 import { publish, state, U } from "../world/mocks"
-import { addEntry, caller, editEntry, party, read, setupWorld, world, type Handler } from "../world/fixture"
+import { addEntry, caller, editEntry, journal, party, read, setupWorld, world, type Handler } from "../world/fixture"
 import { addMaterial, addVersion } from "../structure/mocks"
 import { ai, BOOK, calls, DIARY, promptsOf, RECAP, resetHistory } from "./mocks"
 
@@ -123,9 +123,11 @@ const NOITE = randomUUID()
 
 describe("acesso", () => {
     it("é só do mestre, mesmo para quem tem `*`, e respeita campanha arquivada", async () => {
+        await MemberModel.updateOne({ campaignId: world.id, userId: U.B }, { $set: { status: "left" } })
         const attempts: [string, string, unknown?][] = [["", "GET"], ["sources", "GET"], ["estimate", "POST", input({ journal: true })], ["start", "POST", input({ journal: true })], ["cancel", "POST", {}], ["future", "POST", {}], ["withdraw", "POST", { batch: randomUUID() }]]
         for (const [path, method, body] of attempts) {
             await read(api(path, method, body, { as: U.A }), 403)
+            await read(api(path, method, body, { as: U.B }), 404)
             state.permissions = ["*", "campaigns.play"]
             await read(api(path, method, body, { as: U.admin }), 404)
             state.permissions = ["campaigns.play"]
@@ -620,6 +622,42 @@ describe("aprovação", () => {
         expect(hidden.draft.body).toContain("> [!segredo]\n> Ajuda o grupo.")
         expect(JSON.stringify(hidden.publication)).not.toContain("Ajuda o grupo")
         expect(JSON.stringify(open.publication)).toContain("Senhor de Ravena")
+    })
+
+    it("o jogador não recebe nada do que foi reconstruído, nem pelo Diário nem por aviso", async () => {
+        const { diary, recap } = await library()
+        const mira = await addEntry({ title: "Mira", body: "Uma guia.", visibility: party })
+        await run({ materials: [diary, recap] })
+        await decide()
+        publish.mockClear()
+        expect((await approve(null)).result.left).toEqual([])
+        const sent = publish.mock.calls as [string[], string, Record<string, unknown>][]
+
+        const created = (await entries()).filter((row) => String(row._id) !== mira.id)
+        expect(created.map((row) => row.draft.title)).toEqual(expect.arrayContaining(["A ponte cai", "O Duque morre", "Duque Varn"]))
+        const nights = await plays().find({ campaignId: world.id }).toArray()
+        expect(nights).toHaveLength(3)
+        const open = async (as: string) => {
+            const paths = ["summary", "entries", "chronology", "gallery", "state", ...["Ravena", "ponte", "Duque", "amuleto"].flatMap((q) => [`search?q=${q}`, `mentions?q=${q}`]), `entries/${mira.id}`]
+            return (await Promise.all(paths.map(async (path) => JSON.stringify(await read(journal(path, "GET", undefined, { as })))))).join("\n")
+        }
+        const secrets = ["Ajuda o grupo", "O grupo descansa em Ravena", "Quem derrubou a ponte", ...created.flatMap((row) => [String(row._id), row.draft.title, row.draft.body])]
+        const master = await open(U.gm)
+        for (const row of created) expect(master).toContain(row.draft.title)
+        for (const secret of secrets.slice(0, 3)) expect(master).toContain(secret)
+        for (const player of [U.A, U.B]) {
+            const text = await open(player)
+            expect(text).toContain("Uma guia.")
+            for (const secret of [...secrets, ...nights.flatMap((night) => [night._id, night.title])]) expect(text, secret).not.toContain(secret)
+            for (const row of created) await read(journal(`entries/${String(row._id)}`, "GET", undefined, { as: player }), 404)
+        }
+
+        expect(sent.some(([channels]) => channels.some((channel) => channel.includes(U.gm)))).toBe(true)
+        for (const [channels, , payload] of sent) {
+            // Quem já lia a Mira só é avisado de que o Diário mudou.
+            if (channels.some((channel) => !channel.includes(U.gm))) expect(payload).toEqual({ campaignId: world.id })
+            expect(JSON.stringify(payload)).not.toMatch(/Mira|Duque|Ravena|ponte|amuleto/)
+        }
     })
 
     it("entrada editada em outra janela para só aquele item", async () => {

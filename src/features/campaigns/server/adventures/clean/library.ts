@@ -25,7 +25,7 @@ export function cleanMaterial(doc: MaterialDoc, ctx: CleanContext): MaterialDoc 
 export function cleanMaterialVersion(doc: VersionDoc, ctx: CleanContext): VersionDoc | null {
     if (!versionGoes(doc) || !ctx.has(doc.material)) return null
     // `source` e `address` são do recebimento na origem; o endereço pode ter parâmetros privados.
-    return { ...without(doc, "claim", "until", "url", "address", "source", "replace"), createdBy: ctx.ownerId, instance: ctx.instance, attempts: 0, next: 0, createdAt: ctx.now, updatedAt: ctx.now }
+    return { ...without(doc, "claim", "until", "metered", "url", "address", "source", "replace"), createdBy: ctx.ownerId, instance: ctx.instance, attempts: 0, next: 0, createdAt: ctx.now, updatedAt: ctx.now }
 }
 
 export function cleanMaterialPart(doc: PartDoc, ctx: CleanContext): PartDoc | null {

@@ -518,9 +518,18 @@ describe("preparar de novo", () => {
     it("a retomada conta e acorda só o que ficou parado", async () => {
         await seed()
         await start([ONE])
+        ai.before = async (stage) => {
+            if (stage === "scene") throw new Error("queda")
+        }
+        await sweep()
+        expect(calls()).toContain("outline")
+        ai.before = null
+        ai.generate.mockClear()
         await sessionPreps().updateOne({ _id: ONE }, { $set: { claim: "morto", until: Date.now() - 1, next: 0 } })
         expect(await recoverPreps()).toBe(1)
         await vi.waitFor(async () => expect((await sessionPreps().findOne({ _id: ONE }))!.state).toBe("ready"))
+        // O que já tinha sido pago antes da queda não é pedido de novo.
+        expect(calls()).not.toContain("outline")
         expect(await recoverPreps()).toBe(0)
     })
 })

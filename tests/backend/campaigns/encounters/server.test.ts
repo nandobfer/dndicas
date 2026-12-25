@@ -9,7 +9,7 @@ import { CAMPAIGN_EVENTS } from "@/features/campaigns/constants"
 import type { EncounterDto, EncounterRunDto } from "@/features/campaigns/encounters/dto"
 import type { EncounterCommand } from "@/features/campaigns/encounters/schema"
 import { initialGrid } from "@/features/campaigns/maps/schema"
-import { CampaignModel } from "@/features/campaigns/models"
+import { CampaignModel, MemberModel } from "@/features/campaigns/models"
 import { Barriers } from "@/features/campaigns/models/barriers"
 import { castMembers } from "@/features/campaigns/models/cast"
 import { CombatFacts } from "@/features/campaigns/models/combat-facts"
@@ -177,6 +177,8 @@ describe("acesso", () => {
         const path = `${ONE}/${block}`
         await read(api(path, "GET", undefined, { as: U.A }), 403)
         await read(api(path, "GET", undefined, { as: U.admin }), 404)
+        await MemberModel.updateOne({ campaignId: world.id, userId: U.B }, { $set: { status: "left" } })
+        await read(api(path, "GET", undefined, { as: U.B }), 404)
         for (const action of ["edit", "start", "wave", "reveal", "outcome"]) await read(api(`${path}/${action}`, "POST", {}, { as: U.A }), 403)
         state.realUserId = U.admin
         await read(api(path), 404)

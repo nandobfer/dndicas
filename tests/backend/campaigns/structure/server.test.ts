@@ -453,9 +453,19 @@ describe("retomada", () => {
     it("rodada órfã depois de um reinício volta sozinha", async () => {
         const { book, note } = await library()
         await post("start", 0, input({ materials: [book, note] }))
+        // O processo morre com a primeira resposta já paga e guardada.
+        ai.before = (stage) => {
+            if (stage === "outline") throw new Error("queda")
+        }
+        await work()
+        const paid = calls().filter((stage) => stage !== "outline")
+        expect(paid).not.toEqual([])
+        ai.before = null
+        ai.generate.mockClear()
         await structures().updateOne({ _id: world.id }, { $set: { claim: "processo-morto", until: Date.now() - 1, next: 0 } })
         expect((await recoverStructures()).resumed).toBe(1)
-        await vi.waitFor(async () => expect((await load()).run!.state).toBe("ready"), { timeout: 10000 })
+        await vi.waitFor(async () => expect((await load()).run!.state).toBe("ready"))
+        for (const stage of paid) expect(calls()).not.toContain(stage)
     })
 
     it("parar no meio descarta a resposta que ainda vinha", async () => {
