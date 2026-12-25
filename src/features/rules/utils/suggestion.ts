@@ -6,6 +6,7 @@ import MentionList, { MentionListProps, MentionListRef } from '../components/men
 import type { UnifiedEntity, UnifiedSearchOptions } from '@/core/utils/search-core'
 import { searchUnifiedEntitiesOnServer } from '@/core/utils/unified-search-client'
 import type { EntityType } from '@/lib/config/colors'
+import { onAnchorMove } from './anchor-move'
 
 type MentionListItem = MentionListProps["items"][number]
 type MentionSuggestionProps = SuggestionProps<MentionListItem, MentionListItem>
@@ -132,6 +133,7 @@ export const getSuggestionConfig = (options?: {
 
         render: () => {
             let popup: Instance | null = null
+            let release: (() => void) | undefined
 
             return {
                 onStart: (props: MentionSuggestionProps) => {
@@ -173,6 +175,7 @@ export const getSuggestionConfig = (options?: {
                             ],
                         },
                     })
+                    release = onAnchorMove(() => void popup?.popperInstance?.update())
                 },
 
                 onUpdate: (props: MentionSuggestionProps) => {
@@ -217,6 +220,7 @@ export const getSuggestionConfig = (options?: {
                         clearTimeout(debounceTimer)
                         debounceTimer = null
                     }
+                    release?.()
                     if (popup) {
                         popup.destroy()
                     }

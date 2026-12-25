@@ -1,6 +1,6 @@
 # Character Sheets
 
-Na [mesa humana](campaign-combat.md) o `SheetForm` usa a apresentação compacta na janela. `SheetRollContext` fornece as ações de dados e `adjustHp` encaminha dano e cura relativos. `campaignSheetClient` mantém o controle de revisão por ficha ao alternar entre alterações de recursos e edição geral por HTTP.
+Na [mesa humana](campaign-combat.md) o `SheetForm` usa sempre `layoutMode="desktop"`, o mesmo desenho da página, em [escala](campaign-combat.md#ficha-na-mesa-dnd-165). Nesse modo nenhum bloco pode depender da largura da tela: ponto novo com `sm:` ou `lg:` precisa respeitar `forceDesktopLayout`. O Owlbear também usa `desktop`, mas mantém o próprio cabeçalho e as notas responsivas. `SheetRollContext` fornece as ações de dados e `adjustHp` encaminha dano e cura relativos. `campaignSheetClient` mantém o controle de revisão por ficha ao alternar entre alterações de recursos e edição geral por HTTP.
 
 **DND-85:** assistente, cards e busca ficam em `src/features/character-sheets/components`. `AssistedSheetCreationModal.save` injeta o destino da criação. O `CharacterSheetClientProvider` usa contexto React local: `sheetApi` e `sheetKeysFor` isolam transporte e cache. A campanha humana fornece transporte serializado, retrato privado e invalidação por campanha, sem canal de snapshot pessoal. `loadLevelUpContext` aceita ficha e magias locais; `applyLevelUp` com `local` usa o mesmo cálculo e devolve os ganhos, deixando persistência, auditoria e eventos para a transação da campanha. Os fluxos pessoais e Maddox usam a persistência padrão.
 

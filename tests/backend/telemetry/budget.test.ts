@@ -81,6 +81,8 @@ it("os nomes são estáveis e estão no formato que o Prognóstico lê", () => {
         "campaigns.table.render",
         "campaigns.call.join",
         "campaigns.call.reconnect",
+        "campaigns.sheet.fit",
+        "campaigns.sheet.zoom",
     ])
     expect(operations).toEqual([
         "invite.accept", "member.leave", "member.remove", "sheet.link", "npc.save", "table.join", "table.move", "table.draw", "table.edit",

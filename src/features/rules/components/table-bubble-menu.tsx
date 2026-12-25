@@ -1,37 +1,43 @@
 "use client"
 
-import { useEffect, useState, type RefObject } from "react"
+import { useEffect, useLayoutEffect, useRef, useState, type RefObject } from "react"
+import { createPortal } from "react-dom"
 import type { Editor } from "@tiptap/react"
 import { ArrowDownToLine, ArrowLeftToLine, ArrowRightToLine, ArrowUpToLine, Columns2, Rows2, Trash2 } from "lucide-react"
 import { GlassTooltipProvider, SimpleGlassTooltip } from "@/components/ui/glass-tooltip"
 import { cn } from "@/core/utils"
+import { onAnchorMove } from "../utils/anchor-move"
 
-/** Ações de linhas e colunas, junto da célula em foco. O contêiner precisa ser `relative`. */
+const GAP = 8
+
+const clamp = (value: number, min: number, max: number) => Math.max(min, Math.min(value, max))
+
+/** Parte da tela em que o conteúdo aparece, descontado o que as áreas de rolagem em volta escondem. */
+function visibleArea(element: HTMLElement) {
+    const area = { left: 0, top: 0, right: window.innerWidth, bottom: window.innerHeight }
+    for (let node = element.parentElement; node && node !== document.body; node = node.parentElement) {
+        const { overflowX, overflowY } = getComputedStyle(node)
+        if (!/auto|scroll/.test(`${overflowX} ${overflowY}`)) continue
+        const { left, top, right, bottom } = node.getBoundingClientRect()
+        area.left = Math.max(area.left, left)
+        area.top = Math.max(area.top, top)
+        area.right = Math.min(area.right, right)
+        area.bottom = Math.min(area.bottom, bottom)
+    }
+    return area
+}
+
+/** Ações de linhas e colunas, junto da célula em foco. Fica fora do editor: a rolagem e a escala em volta dele não o cortam nem encolhem. */
 export const TableBubbleMenu = ({ editor, containerRef }: { editor: Editor | null; containerRef: RefObject<HTMLDivElement | null> }) => {
     const [isVisible, setIsVisible] = useState(false)
-    const [pos, setPos] = useState({ top: 0, left: 0 })
+    const menuRef = useRef<HTMLDivElement>(null)
 
     useEffect(() => {
         if (!editor) return
 
         const handleSelectionUpdate = () => {
             const inTable = editor.isActive("tableCell") || editor.isActive("tableHeader")
-            if (!inTable || !editor.isFocused) {
-                setIsVisible(false)
-                return
-            }
-            const { from } = editor.state.selection
-            const coords = editor.view.coordsAtPos(from)
-            const containerRect = containerRef.current?.getBoundingClientRect()
-            const rawLeft = coords.left - (containerRect?.left ?? 0)
-            const containerWidth = containerRect?.width ?? 400
-            const MENU_HALF_WIDTH = 120 // half of estimated ~240px menu width
-            const clampedLeft = Math.max(MENU_HALF_WIDTH, Math.min(rawLeft, containerWidth - MENU_HALF_WIDTH))
-            setPos({
-                top: coords.top - (containerRect?.top ?? 0) - 46,
-                left: clampedLeft,
-            })
-            setIsVisible(true)
+            setIsVisible(inTable && editor.isFocused)
         }
 
         const handleBlur = () => setIsVisible(false)
@@ -45,27 +51,58 @@ export const TableBubbleMenu = ({ editor, containerRef }: { editor: Editor | nul
             editor.off("focus", handleSelectionUpdate)
             editor.off("blur", handleBlur)
         }
-    }, [editor, containerRef])
+    }, [editor])
+
+    useLayoutEffect(() => {
+        if (!editor || !isVisible) return
+
+        const place = () => {
+            const menu = menuRef.current
+            if (!menu || !containerRef.current) return
+            const area = visibleArea(containerRef.current)
+            // Sem largura para uma linha só, os botões quebram em mais linhas. A altura é medida depois disso.
+            menu.style.maxWidth = `${area.right - area.left}px`
+            const cell = editor.view.coordsAtPos(editor.state.selection.from)
+            const { offsetWidth: width, offsetHeight: height } = menu
+            const above = cell.top - height - GAP
+            const top = above >= area.top ? above : cell.bottom + GAP
+            menu.style.left = `${clamp(cell.left - width / 2, area.left, area.right - width)}px`
+            menu.style.top = `${clamp(top, area.top, area.bottom - height)}px`
+            // Com a célula fora da área visível, o menu ficaria solto sobre outro conteúdo.
+            const outside = cell.bottom <= area.top || cell.top >= area.bottom || cell.right < area.left || cell.left > area.right
+            menu.style.visibility = outside ? "hidden" : "visible"
+        }
+
+        place()
+        editor.on("selectionUpdate", place)
+        window.addEventListener("scroll", place, true)
+        window.addEventListener("resize", place)
+        const release = onAnchorMove(place)
+
+        return () => {
+            editor.off("selectionUpdate", place)
+            window.removeEventListener("scroll", place, true)
+            window.removeEventListener("resize", place)
+            release()
+        }
+    }, [editor, containerRef, isVisible])
 
     if (!isVisible || !editor) return null
 
     const btnClass = "h-7 w-7 p-0 hover:bg-white/10 rounded transition-colors flex items-center justify-center cursor-pointer"
     const divider = <div className="w-px h-5 bg-white/15 mx-0.5 self-center" />
 
-    return (
+    return createPortal(
         <GlassTooltipProvider>
             <div
-                style={{
-                    position: "absolute",
-                    top: pos.top,
-                    left: pos.left,
-                    zIndex: 50,
-                    transform: "translateX(-50%)",
-                    pointerEvents: "auto",
-                }}
+                ref={menuRef}
+                role="group"
+                aria-label="Ações da tabela"
+                data-touch-targets
+                style={{ position: "fixed", top: 0, left: 0, width: "max-content", zIndex: 9999, pointerEvents: "auto" }}
                 onMouseDown={(e) => e.preventDefault()}
             >
-                <div className="flex items-center gap-0.5 rounded-lg border border-white/10 bg-black/80 backdrop-blur-md p-1 shadow-2xl">
+                <div className="flex flex-wrap items-center gap-0.5 rounded-lg border border-white/10 bg-black/80 backdrop-blur-md p-1 shadow-2xl">
                     <SimpleGlassTooltip content="Adicionar coluna à esquerda">
                         <button type="button" aria-label="Adicionar coluna à esquerda" className={btnClass} onClick={() => editor.chain().focus().addColumnBefore().run()}>
                             <ArrowLeftToLine className="h-3.5 w-3.5 text-white/70" />
@@ -115,6 +152,7 @@ export const TableBubbleMenu = ({ editor, containerRef }: { editor: Editor | nul
                     </SimpleGlassTooltip>
                 </div>
             </div>
-        </GlassTooltipProvider>
+        </GlassTooltipProvider>,
+        document.body,
     )
 }

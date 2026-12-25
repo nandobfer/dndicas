@@ -13,6 +13,8 @@ const sizes = {
     wide: { width: "min(1440px,94vw)", min: 360 },
     editor: { width: "min(820px,88vw)", min: 360 },
     preparation: { width: "min(720px,90vw)", min: 360 },
+    /** Ficha de personagem: o desenho desktop em escala. */
+    sheet: { width: "min(1200px,90vw)", min: 360 },
     /** Janelas de comando da mesa: estreitas, para o centro do mapa ficar livre. */
     panel: { width: "min(440px,92vw)", min: 320 },
     library: { width: "min(640px,92vw)", min: 320 },
@@ -37,6 +39,7 @@ export function PreparationWindow({
     attention = 0,
     layout,
     onLayoutChange,
+    actions,
 }: {
     title: string
     children: ReactNode
@@ -52,6 +55,8 @@ export function PreparationWindow({
     /** Onde a janela estava da última vez, lido só ao abrir. */
     layout?: WindowLayout
     onLayoutChange?: (layout: WindowLayout) => void
+    /** Controles próprios no cabeçalho da janela. */
+    actions?: ReactNode
 }) {
     const group: WindowGroup = compact ? "sound" : size === "shield" ? "shield" : "preparation"
     const [mini, minimize] = useState(false)
@@ -87,6 +92,7 @@ export function PreparationWindow({
                     id={wide ? "battlemap-editor" : editor ? "scene-editor" : group}
                     layout={layout}
                     onLayoutChange={onLayoutChange}
+                    actions={actions}
                     title={title}
                     onClose={() => (guard.current ? guard.current(close) : close())}
                     onMinimize={() => minimize(true)}

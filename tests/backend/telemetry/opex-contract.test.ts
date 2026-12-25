@@ -96,6 +96,8 @@ const EXPECTED: Record<string, [label: string, ...deliveries: string[]]> = {
     "campaigns.table.render": ["Desenhar a mesa", "DND-83 › DND-86 › 356", "DND-83 › DND-107 › 377"],
     "campaigns.call.join": ["Entrar na chamada", "DND-83 › DND-93 › 363", "DND-83 › DND-94 › 364"],
     "campaigns.call.reconnect": ["Reconectar a chamada", "DND-83 › DND-94 › 364"],
+    "campaigns.sheet.fit": ["Abrir a ficha na mesa", "DND-83 › DND-165 › 532"],
+    "campaigns.sheet.zoom": ["Usar o zoom manual da ficha", "DND-83 › DND-165 › 532"],
 }
 
 it("cada operação da amostra chega ao nome, à entrega, à issue e ao épico certos", () => {

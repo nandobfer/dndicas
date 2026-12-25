@@ -25,8 +25,8 @@ import { RollDestination } from "../dice/RollDestination"
 import { IconOptions, WindowError, WindowSection, type IconOption } from "../window"
 import { PreparationWindow } from "../table/PreparationWindow"
 import { CampaignNpcs } from "../preparation/CampaignNpcs"
-import { CampaignSheetEditor } from "../preparation/CampaignSheetEditor"
 import { CampaignPreparation } from "../preparation/CampaignPreparation"
+import { CharacterSheetWindow } from "./CharacterSheetWindow"
 import { CombatPanel } from "./CombatPanel"
 import { CombatantStateEditor, Summary } from "./CombatantStateEditor"
 
@@ -165,6 +165,10 @@ export function CombatProvider({ campaign, children }: { campaign: Campaign; chi
     }
     const change = (c: Change, revision?: number) =>
         send({ action: "state", key: key!, change: c }, revision ?? (current ? current.revision : undefined))
+    const leave = () => {
+        select(undefined)
+        expand(false)
+    }
     const toolbar = current && (
         <div className="@container space-y-3 p-2 text-sm">
             <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
@@ -278,39 +282,26 @@ export function CombatProvider({ campaign, children }: { campaign: Campaign; chi
                     {(!key || current) && (
                     <AnimatePresence>
                     {current && (
-                        <PreparationWindow
-                            editor
-                            hidden={suspended}
-                            key={current.id}
-                            title={current.name}
-                            close={() => {
-                                select(undefined)
-                                expand(false)
-                            }}
-                        >
-                            <SheetRollContext.Provider value={rollable(current) && dice.enabled && !queue && !suspended ? (choice) => launch(current, choice) : null}>
-                                <SheetRollSuffix.Provider value={(choice) => suffix(current, choice)}>
-                                    {current.kind === "character" ? (
-                                        <CampaignSheetEditor
-                                            campaign={campaign}
-                                            card={{ _id: current.id.split(":")[1], name: current.name, revision: current.revision! }}
-                                            apply={change}
-                                            toolbar={toolbar}
-                                            hpBusy={busy}
-                                            close={() => {
-                                                select(undefined)
-                                                expand(false)
-                                            }}
-                                        />
-                                    ) : (
-                                        <>
-                                            {toolbar}
-                                            <CampaignNpcs campaign={campaign} only={current.id.split(":")[1]} paused={busy} apply={change} />
-                                        </>
-                                    )}
-                                </SheetRollSuffix.Provider>
-                            </SheetRollContext.Provider>
-                        </PreparationWindow>
+                        <SheetRollContext.Provider key={current.id} value={rollable(current) && dice.enabled && !queue && !suspended ? (choice) => launch(current, choice) : null}>
+                            <SheetRollSuffix.Provider value={(choice) => suffix(current, choice)}>
+                                {current.kind === "character" ? (
+                                    <CharacterSheetWindow
+                                        hidden={suspended}
+                                        campaign={campaign}
+                                        card={{ _id: current.id.split(":")[1], name: current.name, revision: current.revision! }}
+                                        apply={change}
+                                        toolbar={toolbar}
+                                        hpBusy={busy}
+                                        close={leave}
+                                    />
+                                ) : (
+                                    <PreparationWindow editor hidden={suspended} title={current.name} close={leave}>
+                                        {toolbar}
+                                        <CampaignNpcs campaign={campaign} only={current.id.split(":")[1]} paused={busy} apply={change} />
+                                    </PreparationWindow>
+                                )}
+                            </SheetRollSuffix.Provider>
+                        </SheetRollContext.Provider>
                     )}
                     </AnimatePresence>
                     )}

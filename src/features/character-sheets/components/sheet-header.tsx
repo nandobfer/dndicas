@@ -53,6 +53,7 @@ interface SheetHeaderProps {
     items?: CharacterItem[]
     isReadOnly?: boolean
     isOwlbear?: boolean
+    forceDesktopLayout?: boolean
 }
 
 type UseSheetHeaderSectionsProps = SheetHeaderProps
@@ -104,7 +105,7 @@ export function buildCharacterPortraitAIPayload(sheet: CharacterSheet, items: Ch
   }
 }
 
-export function useSheetHeaderSections({ sheet, form, items = [], isReadOnly = false, isOwlbear = false }: UseSheetHeaderSectionsProps) {
+export function useSheetHeaderSections({ sheet, form, items = [], isReadOnly = false, isOwlbear = false, forceDesktopLayout = false }: UseSheetHeaderSectionsProps) {
   const { watch, setFieldLocally, patchField } = form
   const {portrait,adjustHp,hpBusy} = useSheetConfig()
   const [adjusting, setAdjusting] = useState(false)
@@ -247,7 +248,7 @@ export function useSheetHeaderSections({ sheet, form, items = [], isReadOnly = f
     <GlassCard className="border-white/10 bg-white/[0.02]">
       <GlassCardContent className={cn(
         "grid h-full grid-cols-1 gap-4 p-4",
-        shouldShowIdentityImage && "sm:grid-cols-[132px_minmax(0,1fr)]"
+        shouldShowIdentityImage && (forceDesktopLayout ? "grid-cols-[132px_minmax(0,1fr)]" : "sm:grid-cols-[132px_minmax(0,1fr)]")
       )}>
         {shouldShowIdentityImage && (
           <div className="flex h-full min-h-[176px] flex-col">
@@ -270,7 +271,7 @@ export function useSheetHeaderSections({ sheet, form, items = [], isReadOnly = f
                   onRemove={() => portrait ? void portrait(null).then(()=>setFieldLocally('photo',null)).catch(()=>undefined) : patchField("photo", null)}
                   aspectRatio="portrait"
                   disabled={isReadOnly}
-                  className={adjustHp ? 'min-h-0 w-full [&>div]:w-full' : 'min-h-0 flex-1 [&>div]:h-full'}
+                  className={adjustHp && !forceDesktopLayout ? 'min-h-0 w-full [&>div]:w-full' : 'min-h-0 flex-1 [&>div]:h-full'}
                   getAIPayload={() => buildCharacterPortraitAIPayload(currentSheet, items)}
                   aiContextLabel="Personagem"
                 />
@@ -744,8 +745,8 @@ export function useSheetHeaderSections({ sheet, form, items = [], isReadOnly = f
   }
 }
 
-export function SheetHeader({ sheet, form, items = [], isReadOnly = false, isOwlbear = false }: SheetHeaderProps) {
-  const sections = useSheetHeaderSections({ sheet, form, items, isReadOnly, isOwlbear })
+export function SheetHeader({ sheet, form, items = [], isReadOnly = false, isOwlbear = false, forceDesktopLayout = false }: SheetHeaderProps) {
+  const sections = useSheetHeaderSections({ sheet, form, items, isReadOnly, isOwlbear, forceDesktopLayout })
 
   if (isOwlbear) {
     return (
@@ -769,10 +770,10 @@ export function SheetHeader({ sheet, form, items = [], isReadOnly = false, isOwl
   return (
     <>
       {sections.levelUpBanner}
-      <div className="flex flex-col lg:flex-row items-stretch gap-2 w-full">
+      <div className={cn("flex items-stretch gap-2 w-full", forceDesktopLayout ? "flex-row" : "flex-col lg:flex-row")}>
         <div className="flex-[4]">{sections.identityCard}</div>
-        <div className="flex-none w-full lg:w-36">{sections.levelCard}</div>
-        <div className="flex-none w-full lg:w-40">{sections.armorClassCard}</div>
+        <div className={cn("flex-none", forceDesktopLayout ? "w-36" : "w-full lg:w-36")}>{sections.levelCard}</div>
+        <div className={cn("flex-none", forceDesktopLayout ? "w-40" : "w-full lg:w-40")}>{sections.armorClassCard}</div>
         <div className="flex-[3] h-full">{sections.hitPointsCard}</div>
         <div className="flex-[2]">{sections.hitDiceAndDeathSavesCard}</div>
       </div>
