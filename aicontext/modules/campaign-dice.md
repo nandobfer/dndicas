@@ -32,6 +32,14 @@ Em tela compacta (DND-106), **Dados** no dock da mesa abre e fecha a mesma barra
 
 `useTableDicePreview` mede a região livre e sincroniza somente o palco local. A barra usa as máscaras mesmo sem WebGL. O palco local também pode usar essas máscaras em caso de falha. O palco oficial recebe `surface.roll` com a cor histórica, independente da câmera do mapa. `settled` libera a conta e inicia a retirada individual após 5 s. Falha de WebGL ou preferência de movimento reduzido permitem apresentação numérica direta. O histórico abre sem pausar o palco e cada total usa `DiceResultTooltip`. Veja o [ensaio visual](../../docs/campaigns/validacao-dnd-91.md).
 
+### Falha do visual 3D (DND-164)
+
+Na mesa, falha só do 3D (inicialização, perda de contexto, animação rejeitada ou limite de 7,5 s) não gera aviso: `settled` chega sem faces e o cartão mostra o total oficial pelos 5 s habituais. A rolagem seguinte volta a animar. Não reintroduza mensagem a partir de `error` ou da ausência de `faces` em `TableDiceOverlay`. Erros que impedem obter o resultado (recusa, confirmação pendente ou falha de leitura) vêm de `useCampaignDice.error` e continuam na `TableDiceBar`. A prévia de composição (`TableDiceStandby`) também falha em silêncio: troca os modelos pelas miniaturas, sem texto. Ela não tenta o motor de novo enquanto o rascunho está aberto; um aviso ali ficaria ao lado dos resultados oficiais e sobreviveria a rolagens já animadas. O FAB, o Maddox e o laboratório mantêm os próprios avisos.
+
+Cobertura: `tests/frontend/campaigns/table-dice-visual-failure.test.tsx`, com a superfície real e motor simulado.
+
+**Pendente de conferência no navegador**, como mestre e como jogador: (1) receber uma rolagem com a aba em segundo plano por mais de 8 s, voltar e rolar de novo; (2) chamar `WEBGL_lose_context.loseContext()` no canvas dos dados durante uma rolagem e rolar de novo; (3) abrir a mesa com WebGL desativado e rolar, também com a barra aberta e dados preparados enquanto outra pessoa rola. Esperado: só o cartão numérico (e as miniaturas do rascunho), sem aviso, e animação normal na rolagem seguinte de (1) e (2).
+
 ## Autorização e gravação
 
 `server/realtime/room.ts` revalida sessão, Perfix (`campaigns.play`), identidade efetiva e vínculo antes da operação e para cada destinatário. O pacote stateless `dice-roll` leva `operation` (UUID), `terms`, `mode` e `modifierParts`. Os schemas estritos em `dice/schema.ts` e `server/realtime/gestures.ts` impedem atribuir autor, forçar resultados ou selecionar destinatários.

@@ -8,7 +8,7 @@ import type { DiceRollMode, DiceRollResponse } from "@/features/dice-roller/type
 
 function card(result: DiceRollResponse, reduced = false) {
     const row = { sequence: 1, author: { name: "Lia", primaryColor: "#60a5fa", memberId: "m" }, result }
-    return <TableDiceResults stage={{ current: null }} rows={[row]} error="" rolling={[]} reduced={reduced} />
+    return <TableDiceResults stage={{ current: null }} rows={[row]} rolling={[]} reduced={reduced} />
 }
 
 const success = "Sucesso crítico",
@@ -71,7 +71,7 @@ it("libera os gestos fora do total e só recorta o halo durante transbordamento 
                 <canvas aria-label="Mapa" onWheel={zoom} />
                 <div data-map-overlay="dice">
                     <div ref={stage} />
-                    <TableDiceResults stage={stage} rows={entries} rolling={rolling} error="" reduced={false} />
+                    <TableDiceResults stage={stage} rows={entries} rolling={rolling} reduced={false} />
                 </div>
             </div>
         )
