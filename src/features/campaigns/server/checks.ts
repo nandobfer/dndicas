@@ -21,6 +21,7 @@ import { publicRoll } from "./dice-dto"
 import { forbidden, invalid } from "./preparation"
 import { privateHeaders } from "./table"
 import { requirePlayable } from "./adventures/playable"
+import { measureCampaign } from "./telemetry"
 
 type Scope = { id: string; sceneId: string; version: number; accessVersion: number }
 type Actor = { id: string; realUserId: string }
@@ -95,11 +96,13 @@ export async function openCheck(scope: Scope, actor: Actor, input: unknown): Pro
             } satisfies RecordCheck).save({ session })
             return { campaignId, check: String(row._id), members, repeated: false, expired }
         })
-    const { repeated, expired, ...change } = await transact().catch((error) => {
-        // Outra sala gravou a mesma operação primeiro: a segunda leitura encontra o pedido.
-        if (error?.code === 11000) return transact()
-        throw error
-    })
+    const ask = () =>
+        transact().catch((error) => {
+            // Outra sala gravou a mesma operação primeiro: a segunda leitura encontra o pedido.
+            if (error?.code === 11000) return transact()
+            throw error
+        })
+    const { repeated, expired, ...change } = await measureCampaign("dice.check", ask, { skip: (value) => value.repeated })
     if (expired) await audit(actor, change.check, "ATUALIZAR", { campaignId: change.campaignId, operation, action: "expire", targets: expired })
     if (!repeated)
         await audit(actor, change.check, "CRIAR", {
@@ -115,7 +118,7 @@ export async function openCheck(scope: Scope, actor: Actor, input: unknown): Pro
 
 export async function cancelCheck(scope: Scope, actor: Actor, input: unknown): Promise<CheckChange> {
     const { operation, check, target } = checkCancel.parse(input)
-    const change = await mongoose.connection.transaction(async (session) => {
+    const cancel = () => mongoose.connection.transaction(async (session) => {
         const campaignId = await master(scope, actor, session)
         const row = await CheckRequests.findOne({ campaignId, _id: check }).session(session)
         if (!row || (target && !row.targets.some((t) => t.operation === target))) throw missing()
@@ -128,6 +131,7 @@ export async function cancelCheck(scope: Scope, actor: Actor, input: unknown): P
         }
         return { campaignId, check, members: open.map((t) => t.memberId) }
     })
+    const change = await measureCampaign("dice.check", cancel, { skip: (value) => !value.members.length })
     if (change.members.length)
         await audit(actor, check, "ATUALIZAR", { campaignId: change.campaignId, operation, action: "cancel", targets: change.members.length })
     return change

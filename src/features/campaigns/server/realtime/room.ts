@@ -42,6 +42,8 @@ import { commitCombat } from "../combat"
 import type { RoomScene } from "./vision-scene"
 import type { SoundEvent, SoundView } from "../../sound/schema"
 import { requirePlayable } from "../adventures/playable"
+import { campaignFailure, countBytes, countCampaign, countRoomClosed, countRoomOpened } from "../telemetry"
+import type { CampaignRoomClose } from "../../telemetry-catalog"
 
 type Identity = { id: string; realUserId: string; viewAs: string; expires: number; sessionVersion: unknown }
 type Scope = { id: string; sceneId: string; version: number; accessVersion: number }
@@ -92,6 +94,8 @@ const round = (ms: number) => Math.round(ms * 100) / 100
 function measurement(m: Record<string, number | undefined>) {
     return Object.fromEntries(Object.entries(m).map(([k, v]) => [k, v !== undefined && k.endsWith("Ms") ? round(v) : v]))
 }
+/** Lotação não é falta de acesso: quem chama pode tentar de novo. */
+const full = () => new DomainError(503, "A mesa está cheia agora. Tente de novo em instantes.", "TABLE_FULL")
 async function check(s: Scope, a: Identity) {
     if (a.expires <= Date.now() || (await currentSessionVersion(a.realUserId)) !== (a.sessionVersion ?? 0)) throw missing()
     const access = await resolveAccess(a.realUserId, a.viewAs)
@@ -146,6 +150,7 @@ export function allowedPositions(known: { id: string }[], items: Position[]) {
     return items.filter((i) => known.some((t) => t.id === i.id))
 }
 async function open(s: Scope, first: Identity, remove: () => void) {
+    const log = loggerFor({ module: "campaign-vision", campaignId: s.id })
     let scale = 0,
         stamp = "",
         solid = spatialIndex([])
@@ -212,7 +217,7 @@ async function open(s: Scope, first: Identity, remove: () => void) {
         }
     }
     function refresh(id: string) {
-        if (!closed && s.id === id) chain = chain.then(() => distribute()).catch(() => link.close())
+        if (!closed && s.id === id) chain = chain.then(() => distribute()).catch(fail)
     }
     /** Outros andares da mesma campanha: a luta é uma só, e cada sala a projeta para quem está nela. */
     function refreshElsewhere() {
@@ -232,7 +237,7 @@ async function open(s: Scope, first: Identity, remove: () => void) {
                 await Promise.all([distribute(), ...[...peers].map(([id, q]) => (valid(q) ? rebuild(id, q) : undefined))])
                 refreshElsewhere()
             })
-            .catch(() => link.close())
+            .catch(fail)
             .finally(() => {
                 if (--settling === 0) releaseFrames()
             })
@@ -372,8 +377,16 @@ async function open(s: Scope, first: Identity, remove: () => void) {
     function releaseFrames() {
         for (const [event, message] of waiting.splice(0)) {
             pending--
-            if (!closed) void handle(event, message).catch(() => link.close())
+            if (!closed) void handle(event, message).catch(fail)
         }
+    }
+    let counted = false
+    /** Falha técnica: a sala fecha para todos se recuperarem. O registro diz qual, sem a mensagem, que pode trazer dados da campanha. */
+    function fail(error: unknown) {
+        if (closed) return
+        const { name, code } = (error ?? {}) as { name?: string; code?: unknown }
+        log.error({ reason: name, code }, "campaign.table.room-failed")
+        link.close("failure")
     }
     const link = await controller(
         `${s.id}:${s.sceneId}`,
@@ -411,11 +424,11 @@ async function open(s: Scope, first: Identity, remove: () => void) {
                     return
                 }
                 if (message.type === "cancel" && !committing.has(message.session)) {
-                    void handle(event, message).catch(() => link.close())
+                    void handle(event, message).catch(fail)
                     return
                 }
                 if (message.type === "frame") {
-                    if (!settling) void handle(event, message).catch(() => link.close())
+                    if (!settling) void handle(event, message).catch(fail)
                     else {
                         pending++
                         waiting.push([event, message])
@@ -459,7 +472,7 @@ async function open(s: Scope, first: Identity, remove: () => void) {
                         settle,
                     )
                 })
-                .catch(() => link.close())
+                .catch(fail)
                 .finally(() => {
                     if (finishing) committing.delete(finishing)
                     settle()
@@ -467,8 +480,9 @@ async function open(s: Scope, first: Identity, remove: () => void) {
                     if (spatial) spatialWrites--
                 })
         },
-        () => {
+        (reason: CampaignRoomClose = "failure") => {
             closed = true
+            if (counted) countRoomClosed(reason)
             listeners.delete(refresh)
             presentations.delete(present)
             soundListeners.delete(hear)
@@ -479,8 +493,8 @@ async function open(s: Scope, first: Identity, remove: () => void) {
             clearTimeout(looking)
             remove()
         },
+        countBytes,
     )
-    const log = loggerFor({ module: "campaign-vision", campaignId: s.id })
     /** Percepção do destinatário com os arrastes em curso. Sem perspectiva própria, ele é o mestre e vê tudo. */
     function sight(q: Peer): Sight | undefined {
         const base = (q.shown ?? q).perspective
@@ -555,7 +569,7 @@ async function open(s: Scope, first: Identity, remove: () => void) {
         meta = link.doc.getMap("metadata")
     link.doc.on("update", (update: Uint8Array) => {
         bytes += update.length
-        if (bytes > 12 * 1024 * 1024) link.close()
+        if (bytes > 12 * 1024 * 1024) link.close("limit")
     })
     const fresh = (p: Peer) => Date.now() < Math.min(p.actor.expires, p.checked + 10000)
     const valid = (p: Peer) => p.active && fresh(p) && ((p.owner && !p.as) || !!p.perspective)
@@ -572,6 +586,17 @@ async function open(s: Scope, first: Identity, remove: () => void) {
         gestures.orders.delete(id)
         link.revoke(id)
         roster()
+    }
+    /** Quem perdeu o acesso sai sozinho. Só uma falha técnica chega à sala inteira. `false`: a conexão foi encerrada. */
+    async function only(id: string, run: () => Promise<unknown>) {
+        try {
+            await run()
+            return true
+        } catch (error) {
+            if (!(error instanceof DomainError)) throw error
+            drop(id)
+            return false
+        }
     }
     /** Fora da fila: um cursor ou gesto que chegue depois da troca de andar já não encontra a conexão. */
     function depart(campaignId: string, memberId: string, sceneId: string) {
@@ -900,6 +925,8 @@ async function open(s: Scope, first: Identity, remove: () => void) {
         if (!p) return discard?.()
         if (type === "leave") return drop(id)
         if (type === "join") {
+            const started = performance.now()
+            const seconds = () => (performance.now() - started) / 1000
             try {
                 // A entrada e os lançamentos passam pela mesma fila. Congele o corte no join, não na emissão do token.
                 const { campaignId } = await verify(p)
@@ -908,7 +935,9 @@ async function open(s: Scope, first: Identity, remove: () => void) {
                 p.active = true
                 roster()
                 greetSound(id, p)
-            } catch {
+                countCampaign("table.join", "ok", seconds())
+            } catch (error) {
+                countCampaign("table.join", campaignFailure(error), seconds())
                 drop(id)
             }
             return
@@ -922,7 +951,7 @@ async function open(s: Scope, first: Identity, remove: () => void) {
             p.cursorSequence = (p.cursorSequence ?? 0) + 1
             p.as = m.member
             pruneDrags()
-            await rebuild(id, p)
+            if (!(await only(id, () => rebuild(id, p)))) return
             p.active = true
             await distribute(id)
             return
@@ -958,13 +987,13 @@ async function open(s: Scope, first: Identity, remove: () => void) {
             return
         }
         if (m.type === "combat-watch") {
-            await verify(p)
+            if (!(await only(id, () => verify(p)))) return
             watching.set(id, "")
             await distribute(id, undefined, m.requestId)
             return
         }
         if (m.type === "combat") {
-            await verify(p)
+            if (!(await only(id, () => verify(p)))) return
             if (closed || !valid(p) || peers.get(id) !== p) return
             const { operation, cmd, revision } = m
             let confirmed: number
@@ -972,12 +1001,12 @@ async function open(s: Scope, first: Identity, remove: () => void) {
                 confirmed = await commitCombat(s, p.actor, { operation, cmd, revision })
             } catch (error) {
                 if (error instanceof DomainError || error instanceof ZodError) link.send(id, { type: "combat-refused", operation })
-                else link.close()
+                else fail(error)
                 return
             }
             await distribute()
             refreshElsewhere()
-            await verify(p)
+            if (!(await only(id, () => verify(p)))) return
             if (!closed && valid(p)) link.send(id, { type: "combat-ack", operation, revision: confirmed })
             return
         }
@@ -991,7 +1020,7 @@ async function open(s: Scope, first: Identity, remove: () => void) {
                 saved = await commitRoll(s, p.actor, input)
             } catch (error) {
                 if (error instanceof DomainError || error instanceof ZodError) link.send(id, { type: "dice-refused", operation })
-                else link.close()
+                else fail(error)
                 return
             }
             // Fora da pública nada mudou para os demais: nenhum aviso acompanha a rolagem.
@@ -1014,7 +1043,7 @@ async function open(s: Scope, first: Identity, remove: () => void) {
                 else change = await { "check-open": openCheck, "check-cancel": cancelCheck, "check-dismiss": dismissCheck }[kind](s, p.actor, input)
             } catch (error) {
                 if (error instanceof DomainError || error instanceof ZodError) link.send(id, { type: "check-refused", operation })
-                else link.close()
+                else fail(error)
                 return
             }
             const informed = change ?? { campaignId: s.id, check: (m as { check: string }).check, members: [p.member] }
@@ -1050,7 +1079,7 @@ async function open(s: Scope, first: Identity, remove: () => void) {
                             link.send(peer, { type: "history", cursor: result.cursor })
                         }
                 if (result.updates?.length) {
-                    if (result.drawingRevision !== Number(meta.get("revision")) + 1) return link.close()
+                    if (result.drawingRevision !== Number(meta.get("revision")) + 1) return fail(new Error("Revisão dos desenhos fora de ordem"))
                     for (const { id, after } of result.updates)
                         if (after) drawings.set(id, after)
                         else drawings.delete(id)
@@ -1117,7 +1146,7 @@ async function open(s: Scope, first: Identity, remove: () => void) {
                         // Só a colisão tem motivo próprio. Os demais códigos não saem da sala.
                         ...(error instanceof DomainError && error.code === MOVE_BLOCKED ? { code: MOVE_BLOCKED } : {}),
                     })
-                else link.close()
+                else fail(error)
             }
             return
         }
@@ -1252,9 +1281,11 @@ async function open(s: Scope, first: Identity, remove: () => void) {
         await link.flush()
         if ((await check(s, first)).revision !== start.revision || closed) throw missing()
     } catch (e) {
-        link.close()
+        link.close("failure")
         throw e
     }
+    counted = true
+    countRoomOpened()
     listeners.add(refresh)
     presentations.add(present)
     soundListeners.add(hear)
@@ -1263,7 +1294,7 @@ async function open(s: Scope, first: Identity, remove: () => void) {
     departures.add(depart)
     lifetime.timer = setInterval(() => {
         if (peers.size) idle = Date.now()
-        if (Date.now() - idle > 35000) link.close()
+        if (Date.now() - idle > 35000) link.close("empty")
         pruneDrags()
         for (const [id, p] of peers) {
             if (p.actor.expires <= Date.now() || (!p.active && p.until <= Date.now()) || Date.now() - p.checked >= 10000) drop(id)
@@ -1273,7 +1304,8 @@ async function open(s: Scope, first: Identity, remove: () => void) {
     return async (a: Identity, clientId: number, cursor: boolean) => {
         const current = await check(s, a)
         const board = await execute(s, a, "tokens")
-        if (closed || peers.size >= 128) throw missing()
+        if (closed) throw missing()
+        if (peers.size >= 128) throw full()
         const g = await link.grant(clientId, false)
         if (closed || peers.size >= 128 || a.expires <= Date.now()) {
             link.revoke(g.id)
@@ -1285,12 +1317,12 @@ async function open(s: Scope, first: Identity, remove: () => void) {
 }
 const globalRooms = globalThis as typeof globalThis & { __campaignRooms?: Map<string, ReturnType<typeof open>> }
 const rooms = (globalRooms.__campaignRooms ??= new Map<string, ReturnType<typeof open>>())
-export async function admit(s: Scope, a: Identity, clientId: number, cursor: boolean) {
+async function admitted(s: Scope, a: Identity, clientId: number, cursor: boolean) {
     await check(s, a)
     const key = JSON.stringify(s)
     let room = rooms.get(key)
     if (!room) {
-        if (rooms.size >= 64) throw missing()
+        if (rooms.size >= 64) throw full()
         const remove = () => {
             if (rooms.get(key) === room) rooms.delete(key)
         }
@@ -1301,4 +1333,13 @@ export async function admit(s: Scope, a: Identity, clientId: number, cursor: boo
         rooms.set(key, room)
     }
     return (await room)(a, clientId, cursor)
+}
+/** Abre ou reutiliza a sala e emite o acesso. A entrada só conta quando a pessoa recebe a mesa (`join`); a recusa conta aqui. */
+export async function admit(s: Scope, a: Identity, clientId: number, cursor: boolean) {
+    try {
+        return await admitted(s, a, clientId, cursor)
+    } catch (error) {
+        countCampaign("table.join", campaignFailure(error))
+        throw error
+    }
 }

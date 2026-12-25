@@ -26,6 +26,7 @@ import { contentKey, nextPublication, settleChanges, syncPortrait, type PublicCo
 import { notifyJournal, type JournalAudience } from "./realtime"
 import { subjectIds, subjectKey, subjectRef } from "./subjects"
 import { journalVisibilityFilter, kindField, loadViewer, publicOf, recentSort, recordingFilter, type JournalViewer } from "./visibility"
+import { measureCampaign } from "../telemetry"
 
 /** Entradas do diário (DND-102): criação, edição, versões, restauração e exclusão lógica. Salvar já vale (DND-153). */
 
@@ -198,7 +199,8 @@ export async function entryCreated(viewer: JournalViewer, entryId: string) {
 }
 
 export async function createEntry(campaignId: string, userId: string, operation: string, input: JournalEntryInput) {
-    const result = await ownerTransaction(campaignId, userId, async (viewer, session) => ({ viewer, ...(await createEntryIn(viewer, session, operation, input)) }))
+    const commit = () => ownerTransaction(campaignId, userId, async (viewer, session) => ({ viewer, ...(await createEntryIn(viewer, session, operation, input)) }))
+    const result = await measureCampaign("journal.publish", commit, { skip: (value) => !value.created })
     if (result.created) {
         await entryCreated(result.viewer, result.id)
         if (input.happened) await entryFactChanged(campaignId, result.viewer.ownerId, result.id)
@@ -266,7 +268,8 @@ export async function entryUpdated(viewer: JournalViewer, entryId: string, { vis
 /** Salva a entrada: o texto e quem vê valem na hora. */
 export async function updateEntry(campaignId: string, userId: string, entryId: string, revision: number, input: JournalEntryInput) {
     if (!mongoose.isObjectIdOrHexString(entryId)) throw missing()
-    const { viewer, change } = await ownerTransaction(campaignId, userId, async (viewer, session) => ({ viewer, change: await updateEntryIn(viewer, session, entryId, revision, input) }))
+    const commit = () => ownerTransaction(campaignId, userId, async (viewer, session) => ({ viewer, change: await updateEntryIn(viewer, session, entryId, revision, input) }))
+    const { viewer, change } = await measureCampaign("journal.publish", commit)
     await entryUpdated(viewer, entryId, change)
     if (change.remarked) await entryFactChanged(campaignId, viewer.ownerId, entryId)
     return withRemoved(await entryResult(campaignId, userId, entryId), change.removed)

@@ -6,6 +6,7 @@ import { processAudio, InvalidRecordingAudio } from "@/features/livekit/server/a
 import { logger } from "@/lib/logger"
 import { sessions, events, people, segments, indexes, type Recording } from "../../models/recordings"
 import { notify } from "./realtime"
+import { countCampaign, observeStage } from "../telemetry"
 import { pathFor, reconcile, missedTracks } from "./reconciliation"
 
 async function finish(r: Recording): Promise<Partial<Recording> | null> {
@@ -166,6 +167,11 @@ export async function step(r: Recording) {
         },
         { returnDocument: "after" },
     )
+    if (updated && r.status === "finalizing" && updated.status !== "finalizing") {
+        const result = ["deleting", "deleted"].includes(updated.audioStatus) ? "cancelled" : updated.status === "completed" ? "ok" : "error"
+        countCampaign("recording.finish", result)
+        observeStage("recording", "work", updated.endRequestedAt, updated.finalizedAt)
+    }
     if (updated && changed) {
         const kind = !r.open ? updated.audioStatus : !updated.open ? "finalized" : updated.status
         await events().insertOne({

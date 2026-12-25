@@ -16,7 +16,7 @@ vi.mock("@/features/campaigns/table/realtime/session", async (original) => ({
     useTableSession() {
         const [hidden, hide] = useState(false)
         const [publish, toggle] = useState(false)
-        return { room: { ready: true }, hidden, hide, publish, toggle }
+        return { room: { bindSignals: vi.fn(), ready: true }, hidden, hide, publish, toggle }
     },
 }))
 

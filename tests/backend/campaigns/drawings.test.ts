@@ -16,6 +16,7 @@ import { GET as operationResult } from "@/app/api/campaigns/[id]/table/operation
 import { GET as getTool, POST as postTool } from "@/app/api/campaigns/[id]/table/tools/[[...path]]/route"
 import { DELETE } from "@/app/api/campaigns/[id]/scenes/[[...path]]/route"
 import { newShape } from "@/features/campaigns/drawings/geometry"
+import { collect, outcomes, published } from "../telemetry/signals"
 const m = vi.hoisted(() => ({
     user: "p",
     allowed: true,
@@ -177,9 +178,13 @@ it("recarrega medida fixada para outro participante e registra uma operação po
     expect(newShape("measure", Array(129).fill(at), { options })).toBeNull()
 })
 it("serializa repetições, preserva autoria e nega escrita alheia", async () => {
+    collect()
     const op = crypto.randomUUID()
+    const count = () => [outcomes("table.draw").ok ?? 0, ...["new", "repeated"].map((kind) => published("dndicas_campaign_sync_commands_total", { transport: "http", kind }))]
+    const before = count()
     const responses = await Promise.all([call(create, undefined, op), call(create, undefined, op)])
     expect(responses.map((r) => r.status)).toEqual([200, 200])
+    expect(count()).toEqual(before.map((value) => value + 1))
     expect(m.audit).toHaveBeenCalledTimes(1)
     expect(JSON.stringify(m.publish.mock.calls)).not.toContain(shape.text)
     const [item] = (await (await call()).json()).data.items

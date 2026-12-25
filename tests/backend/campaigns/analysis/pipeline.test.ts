@@ -10,7 +10,9 @@ import { reprocessAnalysis, retryAnalysis, startAnalysis } from "@/features/camp
 import { readAnalysis } from "@/features/campaigns/server/analysis/queries"
 import { editLine } from "@/features/campaigns/server/recordings/transcription/commands"
 import { WINDOW_CHARS } from "@/features/campaigns/analysis/windows"
-import { T0, answerFor, codeOf, line, narration, op, resetWorld, seedSession, stageOf, type World } from "./fixture"
+import { plays } from "@/features/campaigns/models/plays"
+import { collect, outcomes, published } from "../../telemetry/signals"
+import { T0, answerFor, codeOf, line, narration, op, recording, resetWorld, seedSession, stageOf, transcript, type World } from "./fixture"
 
 const mock = vi.hoisted(() => ({ generate: vi.fn(), notify: vi.fn(), audit: vi.fn(async () => {}), settings: { current: null as unknown } }))
 vi.mock("@/lib/db", () => ({ dbConnect: vi.fn(), recordAudit: mock.audit }))
@@ -358,5 +360,50 @@ describe("quem lê", () => {
         expect(dto).toMatchObject({ status: "none", items: [] })
         expect(dto).not.toHaveProperty("stages")
         expect(dto).not.toHaveProperty("revision")
+    })
+})
+
+describe("DND-108: correções e medição", () => {
+    it("corrigir uma fala da segunda gravação da partida também deixa a análise desatualizada", async () => {
+        await queueAnalysis(await seedSession(world))
+        await drain()
+        const { a } = world.members
+        await sessions().insertOne(recording(world, { _id: "s2", startedAt: T0 + 700_000, endedAt: T0 + 900_000 }))
+        await transcripts().insertOne(transcript(world, { _id: "s2" }))
+        await lines().insertOne(line(9, a, "O sino toca.", { session: "s2" }))
+        await plays().deleteMany({})
+        await plays().insertOne({ _id: "p1", campaignId: world.campaignId, sessionId: null, title: "", chapter: "", status: "closed", versions: [], current: null, scenes: {}, clues: {}, recordings: ["s1", "s2"], operations: [], revision: 1, startedAt: T0, endedAt: T0 + 900_000, createdBy: "a" } as never)
+        expect((await analysis()).stale).toBeUndefined()
+        await editLine(world.campaignId, "a", "s2", "l9", { operation: op(), revision: 1, text: "O sino toca três vezes." })
+        expect(await analysis()).toMatchObject({ stale: true, status: "review" })
+        await plays().deleteMany({})
+    })
+
+    it("conta o fim da análise uma vez, com a espera e o trabalho separados", async () => {
+        collect()
+        const start = outcomes("analysis.finish").ok ?? 0
+        const count = (phase: string) => published("dndicas_campaign_stage_seconds_count", { stage: "analysis", phase })
+        const before = [count("wait"), count("work")]
+        await queueAnalysis(await seedSession(world))
+        await drain(6)
+        expect((await analysis()).status).toBe("review")
+        expect(outcomes("analysis.finish").ok).toBe(start + 1)
+        expect([count("wait"), count("work")]).toEqual(before.map((n) => n + 1))
+        const { queuedAt, startedAt, finishedAt } = await analysis()
+        expect([queuedAt! <= startedAt!, startedAt! <= finishedAt!]).toEqual([true, true])
+        // Reprocessar é outra tentativa: os horários antigos não viram uma duração enorme.
+        await reprocessAnalysis(world.campaignId, "a", "s1", await command())
+        expect(await analysis()).not.toHaveProperty("startedAt")
+        expect((await analysis()).queuedAt!).toBeGreaterThanOrEqual(finishedAt!)
+    })
+
+    it("sem o agente, a análise termina como recusa, e não como falha", async () => {
+        collect()
+        const start = outcomes("analysis.finish")
+        await queueAnalysis(await seedSession(world))
+        mock.settings.current = settings({}, false)
+        await drain(6)
+        expect(outcomes("analysis.finish").refused).toBe((start.refused ?? 0) + 1)
+        expect(outcomes("analysis.finish").error).toBe(start.error)
     })
 })

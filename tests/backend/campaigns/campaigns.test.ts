@@ -14,6 +14,8 @@ import { AccessRole, AccessAudit } from "@/features/perfix/server/models"
 import { grantCampaignsPlay } from "@/lib/db/migrations/grant-campaigns-play"
 import { ensureCampaignIndexes } from "@/lib/db/migrations/ensure-campaign-indexes"
 import { DomainError } from "@/lib/api/route"
+import { closers } from "@/features/hocuspocus/server/lifecycle"
+import { collect, outcomes } from "../telemetry/signals"
 import * as campaigns from "@/app/api/campaigns/route"
 import * as detail from "@/app/api/campaigns/[id]/route"
 import { GET as presence } from "@/app/api/campaigns/[id]/presence/route"
@@ -32,6 +34,8 @@ vi.mock("@/lib/pusher/channels", () => ({ publishToChannels: mock.publish }))
 const brokerGet = vi.fn()
 vi.mock("@/lib/pusher/server", () => ({ getPusherServer: async () => ({ authorizeChannel: mock.sign }), getRawPusherServer: async () => ({ get: brokerGet }) }))
 vi.mock("@/features/opex-agent/server/anonymous", () => ({ readAnonymousId: async () => null }))
+const calls = vi.hoisted(() => vi.fn(async (_campaign?: string) => {}))
+vi.mock("@/features/livekit/server/recovery", async (original) => ({ ...(await original<object>()), review: calls }))
 vi.mock("@/lib/storage/s3", () => ({
     uploadFile: mock.upload,
     deleteFile: mock.erase,
@@ -312,4 +316,50 @@ it("migra apenas quem possui maddox.play, reverte falha e respeita revogações 
     await grantCampaignsPlay()
     expect((await read()).slice(0, 2)).toEqual([[base], [base]])
     expect(await AccessAudit.countDocuments()).toBe(1)
+})
+
+it("renovar o convite e trocar a capa não fecham a mesa; o que muda quem joga fecha, com o motivo (DND-108)", async () => {
+    const { id } = await create()
+    const close = vi.fn()
+    closers.set(close, `${id}:cena`)
+    try {
+        const { token } = await rotateInvite(id, owner)
+        await changeCover(id, owner)
+        expect(mock.audit).toHaveBeenCalledWith(expect.objectContaining({ acao: "ENVIAR_CONVITE" }))
+        expect(close).not.toHaveBeenCalled()
+        await joinByInvite(token, player)
+        expect(close).toHaveBeenLastCalledWith("administration")
+    } finally {
+        closers.delete(close)
+    }
+})
+it("conta a entrada, a saída e a recusa do convite; voltar pela mesma URL não é outra entrada (DND-108)", async () => {
+    collect()
+    const { id } = await create()
+    const { token } = await rotateInvite(id, owner)
+    const before = [outcomes("invite.accept"), outcomes("member.leave")]
+    await joinByInvite(token, player)
+    await joinByInvite(token, player)
+    await expect(joinByInvite("x".repeat(43), other)).rejects.toMatchObject({ status: 404 })
+    expect(outcomes("invite.accept")).toEqual({ ...before[0], ok: (before[0]!.ok ?? 0) + 1, denied: (before[0]!.denied ?? 0) + 1 })
+    await removeMember(id, player)
+    expect(outcomes("member.leave").ok).toBe((before[1]!.ok ?? 0) + 1)
+})
+it("com o LiveKit e o armazenamento fora do ar, o lobby, o convite e a remoção continuam (DND-108)", async () => {
+    calls.mockRejectedValue(new Error("LiveKit fora do ar"))
+    mock.upload.mockRejectedValue(new Error("armazenamento fora do ar"))
+    try {
+        const { id } = await create()
+        const { token } = await rotateInvite(id, owner)
+        await joinByInvite(token, player)
+        const joined = (await getCampaignDetail(id, owner)).members.find((member) => member.userId === player)!
+        expect((await listMyCampaigns(player)).some((campaign) => campaign.id === id)).toBe(true)
+        await removeMember(id, owner, joined.id)
+        await vi.waitFor(() => expect(calls).toHaveBeenCalledWith(id))
+        await expect(getCampaignDetail(id, player)).rejects.toMatchObject({ status: 404 })
+        expect((await getCampaignDetail(id, owner)).members.some((member) => member.userId === player)).toBe(false)
+    } finally {
+        calls.mockReset().mockResolvedValue(undefined)
+        mock.upload.mockReset()
+    }
 })

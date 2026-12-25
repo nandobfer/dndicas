@@ -31,6 +31,10 @@ export type AnalysisDoc = {
     /** Versão publicada em vigor (0 = nenhuma). */
     published: number
     notifiedAt?: number
+    /** Horários da tentativa atual (DND-108): entrada na fila, primeiro processamento e fim. Ausentes nos registros antigos. */
+    queuedAt?: number
+    startedAt?: number
+    finishedAt?: number
     createdAt: number
     updatedAt: number
 }

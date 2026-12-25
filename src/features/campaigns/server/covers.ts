@@ -52,7 +52,7 @@ export async function changeCover(id: string, userId: string, req?: Request) {
         throw error
     }
     if (previous) await cleanup(previous)
-    await changed(id, userId, "ATUALIZAR", { coverUrl })
+    await changed(id, userId, "ATUALIZAR", { coverUrl }, undefined, undefined, false)
     return { coverUrl }
 }
 

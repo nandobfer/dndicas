@@ -14,6 +14,8 @@ import { RELATION_TYPE_LABELS } from "../../journal/relations"
 import type { ChronologyEntityDto, ChronologyGroupDto, JournalEntryDto, JournalStateDto } from "../../journal/types"
 import type { JournalEntryDoc } from "../../models/journal"
 import { publishedSessions, type PublishedSession } from "../analysis/queries"
+import { USABLE_TRANSCRIPT } from "../analysis/source"
+import { measureCampaign } from "../telemetry"
 import { effectiveText } from "../recordings/transcription/queries"
 import { analysisRef, blockRefs, journalViewerOf } from "./agent-refs"
 import { chronology, summaryItem } from "./chronology"
@@ -39,8 +41,8 @@ async function viewerOf(context: OpexToolContext) {
         // Tudo o que as ferramentas devolvem (inclusive "nada encontrado") depende do acesso à campanha.
         context.journalRefs?.campaigns.add(viewer.campaignId)
         return viewer
-    } catch {
-        throw new OpexToolError("Você não tem mais acesso a esta campanha.")
+    } catch (cause) {
+        throw new OpexToolError("Você não tem mais acesso a esta campanha.", { cause })
     }
 }
 
@@ -116,8 +118,8 @@ const getTool = defineTool({
     input: z.strictObject({ id: z.string().regex(/^[a-f0-9]{24}$/i, "Id inválido.") }),
     async execute(input, context) {
         const viewer = await viewerOf(context)
-        const entry = await getEntry(viewer, input.id.toLowerCase(), (doc) => noteBlocks(context, viewer, doc)).catch(() => {
-            throw new OpexToolError("Entrada não encontrada no diário da campanha.")
+        const entry = await getEntry(viewer, input.id.toLowerCase(), (doc) => noteBlocks(context, viewer, doc)).catch((cause: unknown) => {
+            throw new OpexToolError("Entrada não encontrada no diário da campanha.", { cause })
         })
         note(context, "entries", entry.id)
         entry.relations.forEach((relation) => note(context, "entries", relation.entryId))
@@ -247,7 +249,7 @@ const transcriptTool = defineTool({
             .sort({ startedAt: -1 })
             .limit(200)
             .toArray()
-        const ready = new Set((await transcripts().find({ _id: { $in: allowed.map((row) => row._id) }, status: { $in: ["done", "partial"] } }, { projection: { _id: 1 } }).toArray()).map((row) => row._id))
+        const ready = new Set((await transcripts().find({ _id: { $in: allowed.map((row) => row._id) }, status: { $in: USABLE_TRANSCRIPT } }, { projection: { _id: 1 } }).toArray()).map((row) => row._id))
         const ids = allowed.filter((row) => ready.has(row._id)).map((row) => row._id)
         const term = normalizeSearch(input.consulta).trim()
         if (!ids.length || term.length < JOURNAL_LIMITS.queryMin) return { falas: [] }
@@ -338,7 +340,9 @@ const analysisTool = defineTool({
     },
 })
 
-export const campaignJournalTools = [searchTool, getTool, listTool, stateTool, chronologyTool, transcriptTool, sessionsTool, analysisTool] as OpexToolDef<unknown>[]
+const tools = [searchTool, getTool, listTool, stateTool, chronologyTool, transcriptTool, sessionsTool, analysisTool] as OpexToolDef<unknown>[]
+/** Cada chamada do agente é uma consulta ao Diário, como a busca da tela. */
+export const campaignJournalTools = tools.map((tool) => ({ ...tool, execute: (input: unknown, context: OpexToolContext) => measureCampaign("journal.consult", () => tool.execute(input, context)) }))
 
 /** Bloco do prompt de sistema com a pessoa numa campanha (estável enquanto ela estiver lá). */
 export function campaignJournalInstructions(campaignName: string, owner: boolean): string {

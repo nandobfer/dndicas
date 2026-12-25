@@ -58,7 +58,9 @@ async function run(id: string, user: string, target: string, input: Command, kin
     return { revision: result.revision }
 }
 
-const requeue = { status: "queued" as const, next: 0 }
+/** Volta à fila como uma tentativa nova, com os próprios horários. */
+const requeue = () => ({ status: "queued" as const, next: 0, queuedAt: Date.now() })
+const restarted = { startedAt: 1, finishedAt: 1 } as const
 /** O que há para ler agora. Faltando transcrição, começa só com o que já está pronto; sem nada pronto, o mestre espera. */
 async function readable({ campaignId, recordings, play }: AnalysisSource, session: ClientSession, waiting: string) {
     const material = await materialOf({ ...play, campaignId, recordings: play?.recordings ?? recordings.map((r) => r._id) }, session)
@@ -76,10 +78,10 @@ export const startAnalysis = (id: string, user: string, rid: string, input: Comm
         if (source.play) await fixAnalysisId(source.play, session)
         const now = Date.now()
         const { id: _id, instance, campaignId, createdBy } = source
-        if (current) await analyses().updateOne({ _id }, { $set: { ...requeue, incomplete, updatedAt: now }, $inc: { revision: 1 } }, { session })
+        if (current) await analyses().updateOne({ _id }, { $set: { ...requeue(), incomplete, updatedAt: now }, $inc: { revision: 1 }, $unset: restarted }, { session })
         else
             await analyses().insertOne(
-                { _id, instance, campaignId, createdBy, ...requeue, revision: 1, generation: 1, incomplete, published: 0, createdAt: now, updatedAt: now },
+                { _id, instance, campaignId, createdBy, ...requeue(), revision: 1, generation: 1, incomplete, published: 0, createdAt: now, updatedAt: now },
                 { session },
             )
     })
@@ -102,7 +104,7 @@ export const retryAnalysis = (id: string, user: string, rid: string, input: z.in
             { $set: { state: "pending", attempts: 0, next: 0, updatedAt: Date.now() }, $unset: { code: 1 } },
             { session },
         )
-        await analyses().updateOne({ _id: rid }, { $set: { ...requeue, updatedAt: Date.now() }, $inc: { revision: 1 } }, { session })
+        await analyses().updateOne({ _id: rid }, { $set: { ...requeue(), updatedAt: Date.now() }, $inc: { revision: 1 }, $unset: restarted }, { session })
     })
 
 /** Refaz tudo com a transcrição atual, preservando edições, decisões e a versão no ar. */
@@ -111,5 +113,5 @@ export const reprocessAnalysis = (id: string, user: string, rid: string, input: 
         if (!current || current.status === "disabled") throw analysisConflict()
         const { incomplete } = await readable(source, session, "Aguarde o fim da transcrição para reprocessar a análise.")
         await stages().updateMany({ session: source.id, key: { $not: isImageStage } }, { $set: { state: "pending", attempts: 0, next: 0, updatedAt: Date.now() }, $unset: { code: 1 } }, { session })
-        await analyses().updateOne({ _id: source.id }, { $set: { ...requeue, incomplete, updatedAt: Date.now() }, $inc: { revision: 1, generation: 1 } }, { session })
+        await analyses().updateOne({ _id: source.id }, { $set: { ...requeue(), incomplete, updatedAt: Date.now() }, $inc: { revision: 1, generation: 1 }, $unset: restarted }, { session })
     })

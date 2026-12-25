@@ -94,6 +94,10 @@ export type TranscriptDoc = {
     /** Enfileiramento da análise pendente (DND-103), gravado junto com o fim da transcrição e limpo ao enfileirar. */
     analyze?: string
     notifiedAt?: number
+    /** Horários da tentativa atual (DND-108): entrada na fila, primeiro processamento e fim. Ausentes nos registros antigos. */
+    queuedAt?: number
+    startedAt?: number
+    finishedAt?: number
     createdAt: number
     updatedAt: number
 }

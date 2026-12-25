@@ -28,6 +28,7 @@ import { notifyScenes } from "./table-realtime"
 import { clearTokenGestures } from "./token-realtime"
 import { sceneTokens } from "./token-scenes"
 import { activationMeter, liveSceneMeter } from "./attempt-meter"
+import { countCampaign, measureCampaign } from "./telemetry"
 import { readiness } from "./scene-readiness"
 import { applyPending, closeTable, discardPending, putOnTable, requireSettledMap, sceneOnTable } from "./scene-table"
 import { announceScene, announceShift } from "./scene-notice"
@@ -328,7 +329,8 @@ export async function runSceneCommand({ campaignId, actor, realUserId, action, t
         if (action === "delete") await detachScene(campaignId, id, session)
         if (action === "delete") await (await import("./exploration")).forget({ campaignId, sceneId: id }, session)
         if (action === "delete") await MapPlaybacks.deleteMany({ campaignId, sceneId: id }, { session })
-        let moved = false
+        let moved = false,
+            remapped = false
         const before = floorAt(campaign, id)?.name
         if (action === "delete") await scene.deleteOne({ session })
         else if (resolving) {
@@ -343,6 +345,7 @@ export async function runSceneCommand({ campaignId, actor, realUserId, action, t
             await campaign.save({ session, timestamps: false })
         } else if (!already && !shift) {
             const newLink = !!input && (source?.mapVersionId !== mapVersionId || source.mapId !== mapId)
+            remapped = action === "edit" && newLink
             if (action === "edit" && onTable) await requireSettledMap(campaign, scene, session)
             else if (action === "edit" && newLink && (await Barriers.exists({ campaignId, sceneId: id, baseMap: { $exists: true } }).session(session)))
                 throw new DomainError(
@@ -450,10 +453,12 @@ export async function runSceneCommand({ campaignId, actor, realUserId, action, t
             shift,
             // A cena na mesa mudou sem trocar de mapa: a sala relê o que está em jogo, sem fechar.
             live: !moved && ((action === "edit" && onTable) || action === "apply"),
+            remapped,
             renamed: before !== undefined && before !== floorAt(campaign, id)?.name,
         }
     })
-    const result = await measure(attempt, (value) => "repeated" in value)
+    const settled = () => measure(attempt, (value) => "repeated" in value)
+    const result = await (action === "activate" && !measured ? measureCampaign("scene.activate", settled, { skip: (value) => "repeated" in value }) : settled())
     const created = result.changed && ["create", "duplicate"].includes(action)
     if (result.changed) {
         if ("publish" in result && result.publish) {
@@ -478,7 +483,7 @@ export async function runSceneCommand({ campaignId, actor, realUserId, action, t
         if ("shift" in result && result.shift) await announceShift(campaignId, result.seat, result.id)
         if ("live" in result && result.live) await announceScene(campaignId, result.id, result.renamed)
         // O mapa da cena mudou, ou ela saiu: quem estava nela procura lugar de novo.
-        if (action === "update" || action === "delete") await requestDistribution(campaignId, actor)
+        if (action === "delete" || ("remapped" in result && result.remapped)) await requestDistribution(campaignId, actor)
     }
     return result
 }
@@ -489,17 +494,19 @@ const CANCELLED = "cancelled"
  * `applied: false` quer dizer que não valeu nem vai valer, mesmo que ainda esteja a caminho.
  */
 async function settleOperation(id: string, actor: string, operation: string): Promise<{ applied: boolean }> {
-    return mongoose.connection.transaction(async (session) => {
+    const { applied, cancelled } = await mongoose.connection.transaction(async (session) => {
         const campaign = await requireReadingOwner(id, actor, session),
             campaignId = String(campaign._id)
         const old = await SceneOperations.findOne({ campaignId, operation }).session(session).lean()
-        if (old) return { applied: old.command !== CANCELLED }
+        if (old) return { applied: old.command !== CANCELLED, cancelled: false }
         // Disputa a mesma escrita que o pedido: um dos dois espera o outro.
         campaign.revision++
         await campaign.save({ session, timestamps: false })
         await new SceneOperations({ campaignId, operation, command: CANCELLED, sceneId: CANCELLED, revision: 0, version: campaign.table?.version ?? 0 }).save({ session })
-        return { applied: false }
+        return { applied: false, cancelled: true }
     })
+    if (cancelled) countCampaign("scene.activate", "cancelled")
+    return { applied }
 }
 /** O que identifica a cena na mesa, sem o que é só do andar. */
 const entryOf = ({ sceneId, sceneRevision, name, mapId, mapVersionId, grid, imageRevision }: Floor) => ({ sceneId, sceneRevision, name, mapId, mapVersionId, grid, imageRevision })

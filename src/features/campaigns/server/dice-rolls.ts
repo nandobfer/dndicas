@@ -16,6 +16,7 @@ import { publicRoll } from "./dice-dto"
 import { canReadRoll, readableRolls, resolveDestination, type RollReader } from "./dice-access"
 import { privateHeaders } from "./table"
 import { requirePlayable } from "./adventures/playable"
+import { measureCampaign } from "./telemetry"
 
 type Scope = { id: string; sceneId: string; version: number; accessVersion: number }
 const conflict = () => new DomainError(409, "A mesa ou a rolagem mudou. Confira a composição.")
@@ -105,10 +106,12 @@ export async function commitRoll(scope: Scope, actor: { id: string; realUserId: 
             },
             { readConcern: { level: "snapshot" } },
         )
-    const saved = await transact().catch((error) => {
-        if (error?.code === 11000 && error.keyPattern?.operation) return transact(true)
-        throw error
-    })
+    const roll = () =>
+        transact().catch((error) => {
+            if (error?.code === 11000 && error.keyPattern?.operation) return transact(true)
+            throw error
+        })
+    const saved = await measureCampaign("dice.roll", roll, { skip: (value) => value.repeated })
     const open = saved.visibility === "public"
     if (!saved.repeated)
         await recordAudit({

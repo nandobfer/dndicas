@@ -13,6 +13,7 @@ import { analysisImage, commandImage, readReferences } from "@/features/campaign
 import { matchReferences } from "@/features/campaigns/server/analysis/images"
 import { readAnalysis } from "@/features/campaigns/server/analysis/queries"
 import { holdAnalysisWorker, queueAnalysis, sweepAnalyses } from "@/features/campaigns/server/analysis/worker"
+import { AiConsumption } from "@/lib/db/models/AiConsumption"
 import { answerFor, op, resetWorld, seedSession, stageOf, type World } from "./fixture"
 
 const mock = vi.hoisted(() => ({ text: vi.fn(), image: vi.fn(), notify: vi.fn(), automatic: 3, available: true, files: new Map<string, { body: Buffer; type: string }>() }))
@@ -112,6 +113,16 @@ describe("geração automática", () => {
         await drain(1)
         expect((await highlight()).image!.assetId).toBe(bridge.image!.assetId)
         expect(mock.image).toHaveBeenCalledTimes(2)
+    })
+
+    it("sem valor cobrado, mostra o custo de tabela da ilustração, e não custo desconhecido (DND-108)", async () => {
+        await analyze()
+        const bridge = await highlight()
+        const job = (await Jobs.findOne({ operation: `analysis:s1:${bridge._id}:1` }).lean())!
+        await AiConsumption.collection.insertOne({ dedupKey: `campaign-image:${job._id}`, inputTokens: 10, outputTokens: 20, costUsd: null, listCost: { usd: 0.04 } })
+        await stages().updateOne({ key: `image:${bridge._id}` }, { $set: { state: "pending", next: 0 } })
+        await drain(1)
+        expect((await stage())!.usage).toEqual({ input: 10, output: 20, cost: 0.04 })
     })
 
     it("respeita o máximo automático da sessão", async () => {

@@ -117,6 +117,12 @@ describe("Agente Opex — custo do OpenCode Go no consumo", () => {
         expect(record).toMatchObject({ apiKeyId: "key_go", billing: { source: "go", allowanceUsd: 0.004 } })
     })
 
+    it("com uma campanha no escopo, o consumo tem origem própria", async () => {
+        await sendMessage(new Types.ObjectId().toString(), { text: "oi" }, "admin-1", { ...scope, campaign: { id: "c1" } } as unknown as typeof scope)
+        await vi.waitFor(() => expect(mocks.recordAiConsumption).toHaveBeenCalledTimes(1))
+        expect(mocks.recordAiConsumption).toHaveBeenCalledWith(expect.objectContaining({ origin: "opex-agent-campaign" }))
+    })
+
     it("sem custo informado pelo provedor, o consumo fica sem custo (null, nunca 0)", async () => {
         mocks.streamText.mockReturnValue({
             fullStream: (async function* () {

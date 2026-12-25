@@ -36,6 +36,7 @@ import { drawingChanges } from "./drawing-commands"
 import { resolveActing } from "./acting"
 import { tokenAccess } from "./token-access"
 import { visibilityMeter } from "./token-metrics"
+import { countCommand, measureCampaign, tableSignal } from "./telemetry"
 import { liveSceneMeter } from "./attempt-meter"
 import { reservedTokens } from "./encounters/reserved"
 import { invalidatePreviews, publishTokens } from "./token-realtime"
@@ -445,7 +446,8 @@ export async function commitTable(
             if (e instanceof z.ZodError) throw invalid()
             throw e
         })
-    const result = await measure(attempt, (r) => r.repeat)
+    const result = await measureCampaign(tableSignal(kind, cmd.action), () => measure(attempt, (r) => r.repeat), { skip: (r) => r.repeat })
+    countCommand(live ? "ws" : "http", result.repeat)
     if (result.repeat)
         return ok(
             { operation, revision: result.revision, created: result.created, synced: true, repeated: true },

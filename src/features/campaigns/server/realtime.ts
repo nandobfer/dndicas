@@ -15,8 +15,10 @@ export async function changed(
     depois: Record<string, unknown>,
     event: keyof Omit<typeof CAMPAIGN_EVENTS, "revoked" | "scenes" | "table"> = "changed",
     revoked?: string,
+    /** `false` quando a sala não usa o que mudou: a mesa continua aberta para todos (DND-108). */
+    rooms = true,
 ) {
-    invalidateRooms(campaignId)
+    if (rooms) invalidateRooms(campaignId, undefined, "administration")
     await recordAudit({ userId, entidade: "Campanha", entidadeId: campaignId, acao, depois })
     if (revoked) await publishToChannels([campaignsUserChannel(revoked)], CAMPAIGN_EVENTS.revoked, { campaignId })
     try {

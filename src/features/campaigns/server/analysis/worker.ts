@@ -13,6 +13,7 @@ import { analyses, stages, type AnalysisDoc, type StageDoc } from "../../models/
 import { loadFacts, objectiveDrafts, type SessionFacts } from "./facts"
 import { advanceImages, isImageStage, pickImages, referenceOptions } from "./images"
 import { hashOf, saveItems } from "./items"
+import { countCampaign, observeStage } from "../telemetry"
 import { notifyAnalysis } from "./realtime"
 import { analysisIdOf, fixAnalysisId, loadSource, materialOf, USABLE_TRANSCRIPT, type AnalysisSource } from "./source"
 import { analysisStage, digestStage, featsStage, highlightsStage, outsideDrafts, pointsStage, recapStage, sessionWindows, writtenStage, writtenWindows, type AiStage, type DigestEvent, type InsightOutput, type RecapOutput, type StageInput } from "./stages"
@@ -52,14 +53,14 @@ async function enqueue(source: Pick<AnalysisSource, "id" | "instance" | "campaig
     const { id, instance, campaignId, createdBy } = source
     const before = await analyses().findOne({ _id: id }, { session })
     if (!before) {
-        const doc: AnalysisDoc = { _id: id, instance, campaignId, createdBy, status: automatic ? "queued" : "disabled", revision: 1, generation: 1, next: 0, incomplete, published: 0, createdAt: now, updatedAt: now }
+        const doc: AnalysisDoc = { _id: id, instance, campaignId, createdBy, status: automatic ? "queued" : "disabled", revision: 1, generation: 1, next: 0, incomplete, published: 0, ...(automatic ? { queuedAt: now } : {}), createdAt: now, updatedAt: now }
         await analyses().insertOne(doc, { session })
         return doc
     }
     const start = before.status === "disabled" && automatic
     return analyses().findOneAndUpdate(
         { _id: id },
-        { $set: { ...(start ? { status: "queued" as const, next: 0 } : before.status === "disabled" ? {} : { stale: true }), incomplete, updatedAt: now }, $inc: { revision: 1 } },
+        { $set: { ...(start ? { status: "queued" as const, next: 0, queuedAt: now } : before.status === "disabled" ? {} : { stale: true }), incomplete, updatedAt: now }, $inc: { revision: 1 } },
         { session, returnDocument: "after" },
     )
 }
@@ -179,6 +180,10 @@ async function work(id: string, settings: SessionAnalysisSettings) {
         { returnDocument: "after" },
     )
     if (!analysis) return
+    if (analysis.queuedAt && !analysis.startedAt) {
+        analysis.startedAt = now
+        await analyses().updateOne({ _id: id, claim }, { $set: { startedAt: now } })
+    }
     const lease = new AbortController()
     const renew = setInterval(
         () =>
@@ -365,6 +370,12 @@ async function settle(analysis: AnalysisDoc, claim: string, all: StageDoc[]) {
     const failed = all.filter((s) => s.state === "failed")
     const status: AnalysisStatus = failed.some((s) => s.key === "facts") ? "failed" : failed.length ? "partial" : "review"
     const now = Date.now()
-    const saved = await analyses().updateOne({ _id: analysis._id, claim }, { $set: { status, updatedAt: now }, $inc: { revision: 1 }, $unset: { claim: 1, until: 1 } })
-    if (saved.matchedCount) await notifyAnalysis(analysis)
+    const saved = await analyses().updateOne({ _id: analysis._id, claim }, { $set: { status, finishedAt: now, updatedAt: now }, $inc: { revision: 1 }, $unset: { claim: 1, until: 1 } })
+    if (!saved.matchedCount) return
+    // Sem agente configurado, a etapa é recusada: ninguém falhou.
+    const broken = failed.some((s) => s.code !== "unavailable" && s.code !== "dependency")
+    countCampaign("analysis.finish", !failed.length ? "ok" : broken ? "error" : "refused")
+    observeStage("analysis", "wait", analysis.queuedAt, analysis.startedAt)
+    observeStage("analysis", "work", analysis.startedAt, now)
+    await notifyAnalysis(analysis)
 }

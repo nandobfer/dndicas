@@ -51,6 +51,8 @@ const secret = () => torches === "hidden"
 const grouped = () => (torches === "group" || secret() ? "g" : undefined)
 let enemy = false
 import { controller } from "@/features/hocuspocus/server/controller"
+import type { CloseReason } from "@/features/hocuspocus/server/lifecycle"
+import { collect, outcomes, published } from "../telemetry/signals"
 import { currentSessionVersion } from "@/features/auth/auth-options"
 import { requirePermissions } from "@/features/perfix/server/access"
 const commit = vi.hoisted(() => vi.fn())
@@ -80,7 +82,7 @@ vi.mock("@/lib/logger", async (importOriginal) => {
     return {
         ...original,
         loggerFor: (bindings: Record<string, unknown>) =>
-            bindings.module === "campaign-vision" ? { info: (data: object, msg: string) => logged({ ...bindings, ...data }, msg), warn: (data: object, msg: string) => logged({ ...bindings, ...data }, msg) } : original.loggerFor(bindings),
+            bindings.module === "campaign-vision" ? { info: (data: object, msg: string) => logged({ ...bindings, ...data }, msg), warn: (data: object, msg: string) => logged({ ...bindings, ...data }, msg), error: (data: object, msg: string) => logged({ ...bindings, ...data }, msg) } : original.loggerFor(bindings),
     }
 })
 vi.mock("@/features/auth/auth-options", () => ({ currentSessionVersion: vi.fn(async () => 1) }))
@@ -203,7 +205,7 @@ vi.mock("@/features/campaigns/server/table-commands", () => ({
 
 const scope = { id: "table", sceneId: "scene", version: 1, accessVersion: 1 }
 const actor = (id: string) => ({ id, realUserId: id, viewAs: "none", sessionVersion: 1, expires: Date.now() + 60000 })
-let receive: Parameters<typeof controller>[1], close: () => void, doc: Doc
+let receive: Parameters<typeof controller>[1], close: (reason?: CloseReason) => void, doc: Doc
 const send = vi.fn(),
     revoke = vi.fn(),
     flush = vi.fn(async () => {}),
@@ -228,8 +230,11 @@ beforeEach(() => {
     doc = new Doc()
     vi.mocked(controller).mockImplementation(async (_, onEvent, end) => {
         receive = onEvent
-        close = () => {
-            end()
+        let ended = false
+        close = (reason: CloseReason = "scene") => {
+            if (ended) return
+            ended = true
+            end(reason)
             doc.destroy()
         }
         return { send, revoke, grant, close, doc, flush }
@@ -1601,4 +1606,93 @@ it("nega publicação antiga, perda de perfil, identidade inválida e expiraçã
     await expect(admit(scope, actor("p"), 2, true)).rejects.toThrow()
     await expect(admit(scope, { ...actor("p"), expires: 0 }, 2, true)).rejects.toThrow()
     expect(controller).not.toHaveBeenCalled()
+})
+
+const closed = (reason: string) => published("dndicas_campaign_rooms_closed_total", { reason })
+it("quem perdeu o acesso sai sozinho ao abrir ou comandar o combate, e a sala segue para os demais (DND-108)", async () => {
+    await joined()
+    for (const denied of [{ type: "combat-watch", requestId: crypto.randomUUID() }, { type: "combat", operation: crypto.randomUUID(), revision: 1, cmd: { action: "next" } }]) {
+        revoke.mockClear()
+        await admit(scope, actor("p"), 3, false)
+        receive({ id: "3", type: "join", payload: "" })
+        await vi.waitFor(() => expect(send).toHaveBeenCalledWith("3", expect.objectContaining({ type: "roster" })))
+        send.mockClear()
+        vi.mocked(requirePermissions).mockImplementationOnce(() => {
+            throw new DomainError(403, "Sem acesso")
+        })
+        message("3", denied)
+        await vi.waitFor(() => expect(revoke).toHaveBeenCalledWith("3"))
+        expect(presentations.size).toBe(1)
+        expect(send).not.toHaveBeenCalledWith("3", expect.objectContaining({ type: "combat-state" }))
+    }
+    message("1", { type: "combat-watch", requestId: crypto.randomUUID() })
+    await vi.waitFor(() => expect(send).toHaveBeenCalledWith("1", expect.objectContaining({ type: "combat-state" })))
+})
+it("a falha técnica fecha a sala, com o motivo contado e um registro sem dados da campanha (DND-108)", async () => {
+    collect()
+    await joined()
+    const before = closed("failure")
+    vi.mocked(requirePermissions).mockImplementationOnce(() => {
+        throw Object.assign(new Error("mongodb://interno Lia"), { code: 91 })
+    })
+    message("2", { type: "combat-watch", requestId: crypto.randomUUID() })
+    await vi.waitFor(() => expect(presentations.size).toBe(0))
+    expect(closed("failure")).toBe(before + 1)
+    const entry = logged.mock.calls.find(([, name]) => name === "campaign.table.room-failed")!
+    expect(entry[0]).toEqual({ module: "campaign-vision", campaignId: scope.id, reason: "Error", code: 91 })
+})
+it("conta a entrada de quem recebeu a mesa, a recusa e cada sala uma vez, pelo motivo do encerramento (DND-108)", async () => {
+    collect()
+    const start = outcomes("table.join"),
+        rooms = published("dndicas_campaign_rooms_opened_total")
+    await joined()
+    await vi.waitFor(() => expect(outcomes("table.join").ok).toBe((start.ok ?? 0) + 2))
+    expect(published("dndicas_campaign_rooms_opened_total")).toBe(rooms + 1)
+    vi.mocked(requirePermissions).mockImplementationOnce(() => {
+        throw new DomainError(403, "Sem acesso")
+    })
+    await expect(admit(scope, actor("p"), 3, false)).rejects.toMatchObject({ status: 403 })
+    expect(outcomes("table.join").denied).toBe((start.denied ?? 0) + 1)
+    const before = { scene: closed("scene"), administration: closed("administration") }
+    close("administration")
+    close("administration")
+    expect([closed("administration"), closed("scene")]).toEqual([before.administration + 1, before.scene])
+})
+it("a mesa cheia diz que está cheia, sem parecer falta de acesso (DND-108)", async () => {
+    await admit(scope, actor("gm"), 0, false)
+    await Promise.all(Array.from({ length: 127 }, (_, i) => admit(scope, actor("p"), i + 1, false)))
+    collect()
+    const refused = outcomes("table.join").refused ?? 0
+    await expect(admit(scope, actor("p"), 200, false)).rejects.toMatchObject({ status: 503, code: "TABLE_FULL" })
+    expect(outcomes("table.join").refused).toBe(refused + 1)
+})
+it("o mestre sai e o jogador continua; só depois de 35 s sem ninguém a sala fecha, como vazia (DND-108)", async () => {
+    collect()
+    vi.useFakeTimers({ toFake: ["setInterval", "clearInterval", "Date"] })
+    await joined()
+    const before = { empty: closed("empty"), failure: closed("failure") }
+    receive({ id: "1", type: "leave", payload: "" })
+    await vi.waitFor(() => expect(revoke).toHaveBeenCalledWith("1"))
+    send.mockClear()
+    const operation = crypto.randomUUID()
+    sound.commitSound.mockRejectedValueOnce(new DomainError(403, "Somente o mestre pode fazer isso.", "OWNER_ONLY"))
+    message("2", { type: "sound", operation, revision: 1, cmd: { action: "stop", channel: "musica" } })
+    await vi.waitFor(() => expect(sounds("2").at(-1)).toMatchObject({ type: "sound-refused", operation }))
+    receive({ id: "2", type: "leave", payload: "" })
+    await vi.waitFor(() => expect(revoke).toHaveBeenCalledWith("2"))
+    vi.advanceTimersByTime(34_000)
+    expect(closed("empty")).toBe(before.empty)
+    vi.advanceTimersByTime(3_000)
+    expect([closed("empty"), closed("failure")]).toEqual([before.empty + 1, before.failure])
+})
+it("a recusa ao entrar em Ver como encerra só a conexão do mestre, e a sala segue (DND-108)", async () => {
+    await joined()
+    vi.mocked(requirePermissions).mockImplementationOnce(() => {
+        throw new DomainError(403, "Sem acesso")
+    })
+    message("1", { type: "observe", member: "a".repeat(24) })
+    await vi.waitFor(() => expect(revoke).toHaveBeenCalledWith("1"))
+    expect(presentations.size).toBe(1)
+    message("2", { type: "combat-watch", requestId: crypto.randomUUID() })
+    await vi.waitFor(() => expect(send).toHaveBeenCalledWith("2", expect.objectContaining({ type: "combat-state" })))
 })

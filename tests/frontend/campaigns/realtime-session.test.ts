@@ -268,3 +268,31 @@ it("recupera a colagem gravada quando a resposta do POST de fallback se perde", 
     expect(api.get).toHaveBeenCalledTimes(2)
     expect(commits.size).toBe(1)
 })
+it("arrastar por vários quadros usa só a sala, sem HTTP, e solta com um cancelamento (DND-108)", () => {
+    vi.useFakeTimers()
+    try {
+        vi.mocked(api.get).mockClear()
+        vi.mocked(api.post).mockClear()
+        const room = new TableSession({ id: "a", me: { userId: "b" }, accessVersion: 4 } as Campaign, "scene", 5, new QueryClient(), vi.fn())
+        room.ready = true
+        const send = vi.spyOn(room, "send").mockImplementation(() => {})
+        const sample = (x: number) => ({ items: [{ id: "i", position: { x, y: 0 } }] }) as unknown as Parameters<TableSession["update"]>[0]
+        room.update(sample(0))
+        const { requestId } = send.mock.calls[0]![0] as { requestId: string }
+        room.receive({ type: "reserved", requestId, session: "s", name: "Lia" } as unknown as Parameters<TableSession["receive"]>[0])
+        for (let step = 1; step <= 30; step++) {
+            room.update(sample(step))
+            vi.advanceTimersByTime(50)
+            room.tick()
+        }
+        room.end()
+        const types = send.mock.calls.map(([packet]) => (packet as { type: string }).type)
+        expect(types.filter((type) => type === "frame").length).toBeGreaterThanOrEqual(30)
+        expect(types.filter((type) => type === "reserve")).toHaveLength(1)
+        expect(types.at(-1)).toBe("cancel")
+        expect(api.get).not.toHaveBeenCalled()
+        expect(api.post).not.toHaveBeenCalled()
+    } finally {
+        vi.useRealTimers()
+    }
+})

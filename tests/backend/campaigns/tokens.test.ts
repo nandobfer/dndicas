@@ -375,7 +375,7 @@ it("atualiza o carimbo de uma porta distante sem recalcular a percepção e inva
         receive = onEvent
         const doc = new Doc()
         close = () => {
-            end()
+            end("scene")
             doc.destroy()
         }
         const grant = async (client: number) => ({ id: String(client), token: "", until: Date.now() + 30000, url: "", name: "" })
@@ -437,7 +437,7 @@ it("trocar o tipo da parede pela mesa refaz a visão de quem está parado, nos d
         receive = onEvent
         const doc = new Doc()
         close = () => {
-            end()
+            end("scene")
             doc.destroy()
         }
         const grant = async (client: number) => ({ id: String(client), token: "", until: Date.now() + 30000, url: "", name: "" })

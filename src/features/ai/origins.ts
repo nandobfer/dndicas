@@ -36,6 +36,7 @@ export const AI_CONSUMPTION_ORIGIN_LABELS: Record<string, string> = {
     "memory-curator": "Curador de memórias (migração para o Engramind)",
     "opex-agent": "Agente Opex",
     "opex-anonymous-agent": "Agente Opex (visitantes)",
+    "opex-agent-campaign": "Agente Opex (campanhas)",
     "opex-title": "Agente Opex (títulos)",
     "maddox-interview": "Agente Maddox (entrevistas)",
     "maddox-narration": "Agente Maddox (narração)",

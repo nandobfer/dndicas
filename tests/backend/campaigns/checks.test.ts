@@ -11,6 +11,7 @@ import { commitRoll, historyRoute, lookupRoute } from "@/features/campaigns/serv
 import type { CheckView } from "@/features/campaigns/checks/schema"
 import * as engine from "@/features/dice-roller/server/dice-engine"
 import { oid, tableFixture, uuid, who } from "./table-fixture"
+import { collect, outcomes } from "../telemetry/signals"
 
 const m = vi.hoisted(() => ({ audit: vi.fn(), actor: vi.fn() }))
 vi.mock("@/lib/db", () => ({ dbConnect: vi.fn(), recordAudit: m.audit }))
@@ -86,7 +87,10 @@ describe("abrir", () => {
     })
     it("repete a mesma operação sem duplicar e recusa outra com o mesmo UUID", async () => {
         const input = request()
+        collect()
+        const before = outcomes("dice.check").ok ?? 0
         const [a, b] = await Promise.all([openCheck(t.scope, gm, input), openCheck(t.scope, gm, input)])
+        expect(outcomes("dice.check").ok).toBe(before + 1)
         expect(a).toEqual(b)
         expect(await CheckRequests.countDocuments({ campaignId: t.scope.id })).toBe(1)
         expect(m.audit).toHaveBeenCalledOnce()

@@ -4,12 +4,14 @@ import mongoose from "mongoose"
 import { MongoMemoryReplSet } from "mongodb-memory-server"
 import { DomainError } from "@/lib/api/route"
 import { CampaignModel, MemberModel } from "@/features/campaigns/models"
-import { sessions, people, segments, transcripts, tracks, chunks, lines, edits, indexes, type Recording } from "@/features/campaigns/models/recordings"
+import { events, sessions, people, segments, transcripts, tracks, chunks, lines, edits, indexes, type Recording } from "@/features/campaigns/models/recordings"
 import { deployment } from "@/lib/integrations/deployment"
 import { holdTranscriptWorker, queueTranscript, recoverTranscripts, sweepTranscripts } from "@/features/campaigns/server/recordings/transcription/worker"
 import { readTranscript } from "@/features/campaigns/server/recordings/transcription/queries"
 import { attributeLines, editLine, retryTranscript, startTranscript } from "@/features/campaigns/server/recordings/transcription/commands"
+import { suggestCharacters } from "@/features/campaigns/server/recordings/transcription/attribution"
 import { read } from "@/features/campaigns/server/recordings/queries"
+import { collect, outcomes, published } from "../../../telemetry/signals"
 import { buildTimeline } from "@/features/campaigns/recordings/transcript-timeline"
 import { CHUNKING, planChunks } from "@/features/campaigns/recordings/transcript-chunking"
 import type { LinesPage, SearchHit, Transcript } from "@/features/campaigns/recordings/transcript-types"
@@ -926,5 +928,76 @@ describe("revisão adversarial 2: fila, falha da faixa e repetição", () => {
         expect(await retryTranscript(campaignId, "a", "s1", input)).toEqual(first)
         // Uma operação nova continua sujeita às condições atuais.
         await expect(retryTranscript(campaignId, "a", "s1", { operation: op(), revision: first.revision })).rejects.toBeInstanceOf(DomainError)
+    })
+})
+
+describe("DND-108: correções e medição", () => {
+    it("repetir \"Transcrever sessão\" devolve a primeira resposta, e outro pedido é conflito", async () => {
+        mock.settings.transcription.enabled = false
+        const r = await seed()
+        await track("s1", "A", m.a, T0, 30000, [{ start: 10000, end: 30000 }])
+        await queueTranscript(r)
+        mock.settings.transcription.enabled = true
+        const input = { operation: op(), revision: 1 }
+        const [first, second] = await Promise.all([startTranscript(campaignId, "a", "s1", input), startTranscript(campaignId, "a", "s1", input)])
+        expect(second).toEqual(first)
+        expect(await startTranscript(campaignId, "a", "s1", input)).toEqual(first)
+        expect(await events().countDocuments({ campaignId, kind: "transcript-start" })).toBe(1)
+        await expect(startTranscript(campaignId, "a", "s1", { operation: op(), revision: 1 })).rejects.toMatchObject({ status: 409 })
+    })
+
+    it("se o registro do pedido falha, a sessão não entra na fila, e o mesmo pedido vale depois", async () => {
+        mock.settings.transcription.enabled = false
+        const r = await seed()
+        await track("s1", "A", m.a, T0, 30000, [{ start: 10000, end: 30000 }])
+        await queueTranscript(r)
+        mock.settings.transcription.enabled = true
+        const input = { operation: op(), revision: 1 }
+        const insert = vi.spyOn(mongoose.mongo.Collection.prototype, "insertOne").mockRejectedValueOnce(new Error("queda"))
+        await expect(startTranscript(campaignId, "a", "s1", input)).rejects.toThrow("queda")
+        insert.mockRestore()
+        expect(await transcripts().findOne({ _id: "s1" })).toMatchObject({ status: "disabled", revision: 1 })
+        expect(await startTranscript(campaignId, "a", "s1", input)).toEqual({ revision: 2 })
+    })
+
+    it("cada cobrança da sugestão de personagem tem a própria chave", async () => {
+        await scene()
+        await drain()
+        await lines().updateMany({}, { $unset: { suggestion: 1 } })
+        mock.generate.mockReset().mockResolvedValue({ text: "resposta inválida" })
+        const doc = (await transcripts().findOne({ _id: "s1" }))!
+        for (const claim of ["posse-1", "posse-2"]) await suggestCharacters({ ...doc, claim }, mock.settings.attribution)
+        const keys = mock.generate.mock.calls.map(([request]) => (request as { consumptionKey: string }).consumptionKey)
+        expect(keys.length).toBeGreaterThan(1)
+        expect(new Set(keys).size).toBe(keys.length)
+    })
+
+    it("conta o fim uma vez, com a espera e o trabalho separados, e a nova tentativa mede a si mesma", async () => {
+        collect()
+        mock.settings.attribution.enabled = false
+        const start = outcomes("transcript.finish"),
+            waits = published("dndicas_campaign_stage_seconds_count", { stage: "transcript", phase: "wait" })
+        const r = await seed()
+        await track("s1", "A", m.a, T0, 30000, [{ start: 10000, end: 30000 }])
+        texts.set("A:0", "fail")
+        await queueTranscript(r)
+        for (let i = 0; i < 4; i++) {
+            await drain(1)
+            await tracks().updateMany({}, { $set: { next: 0 } })
+            await chunks().updateMany({}, { $set: { next: 0 } })
+            await transcripts().updateMany({}, { $set: { next: 0 } })
+        }
+        const failed = (await transcripts().findOne({ _id: "s1" }))!
+        expect(failed.status).toBe("failed")
+        expect(outcomes("transcript.finish").error).toBe((start.error ?? 0) + 1)
+        texts.set("A:0", "Agora foi.")
+        await retryTranscript(campaignId, "a", "s1", { operation: op(), revision: failed.revision })
+        expect(await transcripts().findOne({ _id: "s1" })).not.toHaveProperty("startedAt")
+        await drain()
+        const done = (await transcripts().findOne({ _id: "s1" }))!
+        expect(done.queuedAt!).toBeGreaterThanOrEqual(failed.finishedAt!)
+        expect(done.finishedAt!).toBeGreaterThanOrEqual(done.startedAt!)
+        expect(outcomes("transcript.finish")).toEqual({ ...start, error: (start.error ?? 0) + 1, ok: (start.ok ?? 0) + 1 })
+        expect(published("dndicas_campaign_stage_seconds_count", { stage: "transcript", phase: "wait" })).toBe(waits + 2)
     })
 })

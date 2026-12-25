@@ -18,13 +18,15 @@ import { Assembly, mergeMemory, type Fragment } from "../../vision/reconciliatio
 import { mergeScene, solidWalls, wallTest, type Glimpse, type SourceMove, type Wall } from "../../vision/scene"
 import { Doc, applyUpdate } from "yjs"
 import { MOVE_BLOCKED, MoveBlocked, isMoveBlockedResponse } from "../../barriers/blocked"
+import type { TableSignals } from "../telemetry"
+import { CommandRefused, UnconfirmedOperation } from "./errors"
 
 type Sample = Extract<Command, { action: "move" }> | import("../../tokens/schema").Transform | Visual
 /** Tempo com a página oculta, em ms, a partir do qual o aparelho de toque renova a conexão ao voltar. */
 export const STALE_AFTER = 15000
 /** Prazo da sala para confirmar o acesso e a cena na volta. Sem resposta, a conexão é refeita. */
 export const REVALIDATE_WITHIN = 5000
-export class UnconfirmedOperation extends Error {}
+export { UnconfirmedOperation }
 
 export async function postWithRecovery(kind: string, send: () => Promise<DrawingResult>, lookup: () => Promise<DrawingResult | undefined>) {
     for (let attempt = 0; attempt < 2; attempt++) {
@@ -163,6 +165,8 @@ export class TableSession {
     admission = 0
     diceSince = 0
     provider?: HocuspocusProvider
+    /** Medição da mesa. Nada do jogo depende dela. */
+    signals?: TableSignals
     ready = false
     hidden = false
     members = new Map<string, string>()
@@ -186,6 +190,9 @@ export class TableSession {
         this.movement = movement
         // Sem Canvas não há o que reter.
         if (!paint) this.settle()
+    }
+    bindSignals(signals?: TableSignals) {
+        this.signals = signals
     }
     updateDisplay(campaign: Campaign, hidden: boolean) {
         this.campaign = campaign
@@ -684,13 +691,24 @@ export class TableSession {
         if (m.type === "ack" || m.type === "refused")
             this.pending.get(m.operation)?.(m.type === "ack" ? m.result : m.code === MOVE_BLOCKED ? false : null)
     }
-    async command(
+    async command(...args: Parameters<TableSession["execute"]>) {
+        if (!this.ready || this.switching || this.observing) throw Error("Aguarde a reconexão ou volte à visão do mestre.")
+        const done = this.signals?.command()
+        try {
+            const result = await this.execute(...args)
+            done?.()
+            return result
+        } catch (error) {
+            done?.(error)
+            throw error
+        }
+    }
+    private async execute(
         kind: "tokens" | "drawings" | "group" | "barriers" | "vision" | "exploration",
         cmd: unknown,
         operation: string,
         finish?: { session: string; sequence: number },
     ) {
-        if (!this.ready || this.switching || this.observing) throw Error("Aguarde a reconexão ou volte à visão do mestre.")
         const data = { type: "command", kind, cmd, operation, finish }
         const lookup = async () => {
             const found = (await api.get(`${this.base}/operations/${operation}${kind === "drawings" ? "?editor=1" : ""}`)).data.data.result
@@ -709,7 +727,7 @@ export class TableSession {
             })
             if (result) return result
             if (result === false) throw new MoveBlocked()
-            if (result === null) throw Error("A seleção mudou ou você não tem permissão. Confira a mesa e tente novamente.")
+            if (result === null) throw new CommandRefused("A seleção mudou ou você não tem permissão. Confira a mesa e tente novamente.")
             const found = await lookup().catch(() => {
                 throw new UnconfirmedOperation()
             })
@@ -837,6 +855,7 @@ export class TableSession {
                 this.checking?.stop()
                 cleanup()
                 if (this.ready && !stopped) {
+                    this.signals?.dropped()
                     // Uma revogação pode chegar sem aviso Pusher. Confira o acesso
                     // antes de conservar uma projeção durante a reconexão.
                     void this.client.invalidateQueries({ queryKey: this.key })

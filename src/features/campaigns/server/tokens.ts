@@ -36,6 +36,7 @@ import { authorizeChanges, executeCommand } from "./token-commands"
 import { prepared, conflict } from "./token-scenes"
 import { history, reverse } from "./token-history"
 import { visibilityMeter } from "./token-metrics"
+import { countCommand, measureCampaign, tableSignal } from "./telemetry"
 import { invalidatePreviews, notifyTokens, pendingPreview, preview, reserveDrag, startDrag } from "./token-realtime"
 import { notifyScenes } from "./table-realtime"
 
@@ -315,7 +316,11 @@ export async function tokenService(
         if (e instanceof z.ZodError) throw invalid()
         throw e
     })
-    const result = await measure(attempt, (r) => r.type === "repeat")
+    // Só o que muda a mesa conta: leitura, prévia do arraste e rascunho da preparação ficam de fora.
+    const counted = !!cmd && !gesture && !draft
+    const tried = () => measure(attempt, (r) => r.type === "repeat")
+    const result = await (counted ? measureCampaign(tableSignal("tokens", cmd.action), tried, { skip: (r) => r.type === "repeat" }) : tried())
+    if (counted) countCommand("http", result.type === "repeat")
     if (result.type === "read") return ok(result.board, { headers: privateHeaders })
     if (result.type === "image") {
         const file = await getFileObject(result.key)

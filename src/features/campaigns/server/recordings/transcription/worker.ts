@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto"
-import mongoose from "mongoose"
+import mongoose, { type ClientSession } from "mongoose"
 import { deployment } from "@/lib/integrations/deployment"
 import { logger } from "@/lib/logger"
 import { aiEndUserOf } from "@/lib/ai/end-user"
@@ -9,6 +9,7 @@ import type { SessionTranscriptionSettings } from "@/features/ai/session-transcr
 import { sessions, segments, transcripts, tracks, chunks, lines, type ChunkDoc, type LineDoc, type Recording, type Segment, type TrackDoc } from "../../../models/recordings"
 import { chunkLines, needsBridge, planAudio, sharedAudio, trimHead, trimTail, type BorderSide, type Range } from "../../../recordings/transcript-chunking"
 import { normalizeSearch, type FailureCode, type TranscriptStatus, type Uncertain } from "../../../recordings/transcript-types"
+import { countCampaign, observeStage } from "../../telemetry"
 import { pathFor } from "../reconciliation"
 import { notify } from "../realtime"
 import { analyze, downloadTrack, extract, workspace, TrackUnavailable } from "./audio"
@@ -55,18 +56,20 @@ export function similarity(a: string, b: string) {
     return (2 * both) / (x.size + y.size)
 }
 
+type QueueOptions = { start?: boolean; /** Registro do pedido do mestre, na transação que o faz valer. */ record?: (session: ClientSession) => Promise<void> }
+
 /**
  * Enfileira a transcrição de uma sessão encerrada com áudio disponível (fim da sessão ou faixas atrasadas). Idempotente:
  * cria a transcrição e as faixas que faltam; com o agente desligado, grava `disabled` (o dono inicia depois).
  */
-export async function queueTranscript(r: Recording, options: { start?: boolean } = {}) {
+export async function queueTranscript(r: Recording, options: QueueOptions = {}) {
     const queued = await enqueue(r, options)
     // A pendência gravada com o áudio pronto só sai depois que a fila foi persistida (ou não há o que enfileirar).
     if (r.transcribe) await sessions().updateOne({ _id: r._id, transcribe: r.transcribe }, { $unset: { transcribe: 1 } })
     return queued
 }
 
-async function enqueue(r: Recording, options: { start?: boolean }) {
+async function enqueue(r: Recording, options: QueueOptions) {
     if (!mediaAvailable(r)) return null
     const { settings } = await loadSessionTranscription()
     const enabled = settings.transcription.enabled,
@@ -100,6 +103,7 @@ async function enqueue(r: Recording, options: { start?: boolean }) {
                     revision: 1,
                     next: 0,
                     spoken: 0,
+                    ...(enabled || options.start ? { queuedAt: now } : {}),
                     createdAt: now,
                     updatedAt: now,
                 },
@@ -108,16 +112,20 @@ async function enqueue(r: Recording, options: { start?: boolean }) {
             },
             { upsert: true, returnDocument: "before", session },
         )
-        if (!before) return enabled || !!options.start
+        if (!before) {
+            await options.record?.(session)
+            return enabled || !!options.start
+        }
         const reopen: TranscriptStatus[] = options.start ? ["disabled", "done", "partial", "failed", "limit"] : ["done", "partial", "failed"]
         if (!reopen.includes(before.status)) return ACTIVE.includes(before.status)
         const open = created > 0 || (!!ready.length && !!(await tracks().findOne({ session: r._id, state: { $in: ["pending", "planned"] } }, { session })))
         if (!open && !options.start) return false
         const updated = await transcripts().updateOne(
             { _id: r._id, status: before.status },
-            { $set: { status: "queued", next: 0, updatedAt: now }, $inc: { revision: 1, generation: open && !created ? 1 : 0 } },
+            { $set: { status: "queued", next: 0, queuedAt: now, updatedAt: now }, $inc: { revision: 1, generation: open && !created ? 1 : 0 }, $unset: { startedAt: 1, finishedAt: 1 } },
             { session },
         )
+        if (updated.modifiedCount) await options.record?.(session)
         return updated.modifiedCount > 0
     })
     if (queued) {
@@ -201,6 +209,7 @@ async function workTrack(id: string, settings: SessionTranscriptionSettings) {
         { returnDocument: "after" },
     )
     if (!track) return
+    await transcripts().updateOne({ _id: track.session, status: { $in: ACTIVE }, queuedAt: { $exists: true }, startedAt: { $exists: false } }, { $set: { startedAt: now } })
     const lease = new AbortController()
     const renew = setInterval(
         () =>
@@ -586,13 +595,17 @@ export async function settle(id: string, settings: SessionTranscriptionSettings)
         // A pendência da análise (DND-103) sai junto com o fim: uma queda antes do enfileiramento é retomada por `recoverAnalyses`.
         const updated = await transcripts().findOneAndUpdate(
             { _id: id, claim, status: { $in: ACTIVE }, generation: owned.generation ?? { $exists: false } },
-            { $set: { status, analyze: randomUUID(), notifiedAt: done, updatedAt: done }, $inc: { revision: 1 }, $unset: { claim: 1, until: 1 } },
+            { $set: { status, analyze: randomUUID(), notifiedAt: done, finishedAt: done, updatedAt: done }, $inc: { revision: 1 }, $unset: { claim: 1, until: 1 } },
             { returnDocument: "after" },
         )
         if (!updated) {
             wakeTranscripts()
             return
         }
+        // Limite de minutos e áudio vencido são regra; trecho que esgotou as tentativas é falha.
+        countCampaign("transcript.finish", status === "done" ? "ok" : c.failed ? "error" : "refused")
+        observeStage("transcript", "wait", updated.queuedAt, updated.startedAt)
+        observeStage("transcript", "work", updated.startedAt, updated.finishedAt)
         const r = await sessions().findOne({ _id: id })
         if (r) await notify(r, "transcript", false, false)
         await import("../../analysis/worker").then((m) => m.queueAnalysis(updated)).catch(() => logger.warn({ session: id }, "Fila da análise pendente."))

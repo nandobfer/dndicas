@@ -16,6 +16,7 @@ import { ownerTransaction } from "../journal/entries"
 import type { Master } from "../materials/access"
 import { isMine, loadEncounter, readEncounterScript, type Script } from "./load"
 import { auditEncounter, notifyEncounters } from "./realtime"
+import { measureCampaign } from "../telemetry"
 
 export const encounterConflict = () => new DomainError(409, "O encontro mudou em outra janela. Confira como ele está agora e tente de novo.", "REVISION_CONFLICT")
 
@@ -59,7 +60,7 @@ export async function editEncounter(master: Master, sessionId: string, blockId: 
  */
 export async function settleEncounter(master: Master, sessionId: string, blockId: string, revision: number, { outcome, endCombat }: OutcomeInput, playId: string | null = null) {
     const script = await readEncounterScript(master, sessionId, blockId, playId)
-    const ended = await ownerTransaction(master.campaignId, master.userId, async ({ campaignId }, session) => {
+    const settle = () => ownerTransaction(master.campaignId, master.userId, async ({ campaignId }, session) => {
         const { doc, fight, ends } = await loadEncounter(master, sessionId, blockId, script, session)
         if (doc.revision !== revision) throw encounterConflict()
         const end = endCombat && ends
@@ -78,6 +79,8 @@ export async function settleEncounter(master: Master, sessionId: string, blockId
         await saveEncounter({ ...doc, outcome: outcome && { ...outcome, at: new Date() } }, session)
         return end
     })
+    // Registrar o desfecho sem mexer na luta não é um comando de combate.
+    const ended = await (endCombat ? measureCampaign("combat.command", settle) : settle())
     await auditEncounter(master.userId, blockId, { action: outcome ? "resolver" : "reabrir", desfecho: outcome?.kind ?? null, combateEncerrado: ended })
     if (ended) refreshCombat(master.campaignId)
     await notifyEncounters(master.campaignId, master.userId)

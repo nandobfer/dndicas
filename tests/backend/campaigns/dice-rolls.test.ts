@@ -8,6 +8,7 @@ import { DiceRolls } from "@/features/campaigns/models/dice-rolls"
 import { commitRoll, historyRoute, lookupRoute } from "@/features/campaigns/server/dice-rolls"
 import * as engine from "@/features/dice-roller/server/dice-engine"
 import { DomainError } from "@/lib/api/route"
+import { collect, outcomes } from "../telemetry/signals"
 const m = vi.hoisted(() => ({ audit: vi.fn(), actor: vi.fn() }))
 vi.mock("@/lib/db", () => ({ dbConnect: vi.fn(), recordAudit: m.audit }))
 vi.mock("@/features/auth/server/actor", () => ({ requirePermissionActor: m.actor }))
@@ -85,11 +86,14 @@ it("preserva as faces se o driver repetir a transação e reverte falha definiti
 it("serializa repetições simultâneas e isola o autor real", async () => {
     const draw = vi.spyOn(engine, "rollDice"),
         input = roll()
+    collect()
+    const before = outcomes("dice.roll").ok ?? 0
     const run = () => commitRoll(scope, actor, input)
     const [a, b] = await Promise.all([run(), run()])
     expect(a.entry).toEqual(b.entry)
     expect((await run()).repeated).toBe(true)
     expect(draw).toHaveBeenCalledOnce()
+    expect(outcomes("dice.roll").ok).toBe(before + 1)
     expect(m.audit).toHaveBeenCalledOnce()
     expect(a.entry.result.modifierParts).toEqual(input.modifierParts)
     expect(await lookup(input.operation)).toEqual({ sequence: 1, ...a.entry })

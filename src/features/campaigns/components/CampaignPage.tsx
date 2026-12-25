@@ -20,6 +20,7 @@ import { StaticMemberAvatar } from "@/features/campaign-shared/components/visual
 import { CampaignInvitePanel } from "@/features/campaign-shared/components/CampaignInvitePanel"
 import { withBasePath } from "@/lib/base-path"
 import { useCampaignAction, useInviteLink, type Action } from "../hooks/useCampaigns"
+import { useTableOpening } from "../hooks/useTableTelemetry"
 import { useCampaignPresence, presenceLabel } from "../hooks/useCampaignRealtime"
 import { campaignRoutes } from "../routes"
 import { CampaignDialog } from "./CampaignDialog"
@@ -60,6 +61,7 @@ export function CampaignPage({ campaignId, table = false }: { campaignId: string
     return query ? content : <CampaignScope id={id}>{content}</CampaignScope>
 }
 function CampaignContent({ id, table }: { id: string; table: boolean }) {
+    const opening = useTableOpening(table)
     const router = useRouter(),
         query = useContext(CampaignQuery)!,
         action = useCampaignAction(id)
@@ -121,7 +123,7 @@ function CampaignContent({ id, table }: { id: string; table: boolean }) {
     if (active && table && !adventure)
         return (
             <Suspense fallback={<Skeleton className="h-72" />}>
-                <Table key={`${id}:${campaign.me.id}`} campaign={campaign} presence={online} paused={query.isError} />
+                <Table key={`${id}:${campaign.me.id}`} campaign={campaign} presence={online} paused={query.isError} opening={opening} />
             </Suspense>
         )
     return (
