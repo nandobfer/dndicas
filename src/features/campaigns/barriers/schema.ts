@@ -7,8 +7,13 @@ import type { Point } from "../maps/geometry"
 const id = z.uuid(),
     revision = z.int().nonnegative()
 const vertex = point.extend({ id, revision })
-/** `void`: beirada de um vazio. Impede a passagem, mas não tapa a visão nem a luz. */
-const wall = z.strictObject({ id, a: id, b: id, revision, void: z.literal(true).optional() })
+/**
+ * `void`: beirada de um vazio. `seeThrough`: parede invisível, como o contorno de um telhado (DND-162). As duas impedem a passagem sem
+ * tapar a visão nem a luz. Sem nenhuma, a parede é comum.
+ */
+const wall = z
+    .strictObject({ id, a: id, b: id, revision, void: z.literal(true).optional(), seeThrough: z.literal(true).optional() })
+    .refine((w) => !(w.void && w.seeThrough))
 const door = z.strictObject({
     id,
     wall: id,

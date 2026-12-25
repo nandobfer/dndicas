@@ -46,7 +46,7 @@ const shelf = (...items: object[]) => ({ items, broken: [], published: [], activ
 const table = { version: 2, activeScene: scene }
 const get = vi.hoisted(() => vi.fn())
 const post = vi.hoisted(() => vi.fn())
-vi.mock("@/lib/api", () => ({ api: { get, post }, unwrapApi: (x: unknown) => x }))
+vi.mock("@/lib/api", async (original) => ({ ...(await original<typeof import("@/lib/api")>()), api: { get, post }, unwrapApi: (x: unknown) => x }))
 vi.mock("@/features/campaigns/hooks/usePreparation", () => ({ usePreparation: () => ({ rows: [], query: {} }) }))
 const library = vi.hoisted(() => vi.fn())
 vi.mock("@/features/campaigns/hooks/useCampaignTable", () => ({

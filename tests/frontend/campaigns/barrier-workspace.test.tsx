@@ -191,3 +191,15 @@ it("a confirma\u00e7\u00e3o de descarte mostra mapa restaurado, perdas, hist\u00
     expect(plain).not.toContain("Luz ambiente")
     expect(plain).toContain("N\u00e3o h\u00e1 hist\u00f3rico privado")
 })
+
+// DND-162: tipo da parede no editor.
+const sent = (send: ReturnType<typeof vi.fn>) => send.mock.calls.at(-1)![0].graph.walls as { seeThrough?: true }[]
+it("troca o tipo da parede selecionada para invisível", () => {
+    const { click, send } = setup(true)
+    click(-50)
+    fireEvent.click(screen.getByRole("button", { name: "Invisível" }))
+    expect(send).toHaveBeenCalledWith(expect.objectContaining({ action: "replace", stamp: "s" }))
+    expect(sent(send)).toEqual([expect.objectContaining({ seeThrough: true })])
+    // Um trecho só: não há o que levar ao contorno.
+    expect(screen.queryByText("Aplicar ao contorno inteiro")).toBeNull()
+})

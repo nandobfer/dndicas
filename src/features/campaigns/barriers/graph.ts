@@ -1,5 +1,5 @@
 import type { Point } from "../maps/geometry"
-import { diff, length, projectPointToSegment, wallsOf } from "./geometry"
+import { diff, length, projectPointToSegment, setWallKind, wallsOf, type WallKind } from "./geometry"
 import type { Graph } from "./schema"
 
 export function validateBarrierGraph(g: Graph) {
@@ -63,13 +63,43 @@ export function connect(g: Graph, p: Point, uid: () => string, moving?: string) 
     }
     return id
 }
-export function drawWalls(g: Graph, points: Point[], uid: () => string) {
+export function drawWalls(g: Graph, points: Point[], uid: () => string, kind: WallKind = "solid") {
     let a = connect(g, points[0], uid)
     for (const p of points.slice(1)) {
         const b = connect(g, p, uid)
-        if (a !== b) g.walls.push({ id: uid(), a, b, revision: 0 })
+        if (a !== b) {
+            g.walls.push({ id: uid(), a, b, revision: 0 })
+            setWallKind(g.walls.at(-1)!, kind)
+        }
         a = b
     }
+}
+/**
+ * Contornos do mapa: paredes seguidas, na ordem do traço, até uma ponta solta ou um encontro de três ou mais. Uma beirada de vazio não
+ * continua numa parede.
+ */
+export function contoursOf(g: Graph): string[][] {
+    const around = new Map<string, Graph["walls"]>()
+    for (const w of g.walls) for (const v of [w.a, w.b]) around.set(v, [...(around.get(v) ?? []), w])
+    const used = new Set<string>()
+    /** As paredes que seguem de `w` pelo vértice. */
+    const walk = (w: Graph["walls"][number], vertex: string) => {
+        const found: string[] = []
+        for (let here = w, v = vertex; ; ) {
+            const next = around.get(v)!.length === 2 ? around.get(v)!.find((o) => o !== here) : undefined
+            if (!next || used.has(next.id) || !!next.void !== !!here.void) return found
+            used.add(next.id)
+            found.push(next.id)
+            v = next.a === v ? next.b : next.a
+            here = next
+        }
+    }
+    return g.walls.flatMap((w) => {
+        if (used.has(w.id)) return []
+        used.add(w.id)
+        const ahead = walk(w, w.b)
+        return [[...walk(w, w.a).reverse(), w.id, ...ahead]]
+    })
 }
 export function removeElement(g: Graph, id: string) {
     g.walls = g.walls.filter((w) => ![w.id, w.a, w.b].includes(id))

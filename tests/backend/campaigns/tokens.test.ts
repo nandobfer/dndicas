@@ -9,6 +9,8 @@ import { controller } from "@/features/hocuspocus/server/controller"
 import { admit } from "@/features/campaigns/server/realtime/room"
 import { Assembly } from "@/features/campaigns/vision/reconciliation"
 import * as perception from "@/features/campaigns/vision/perception"
+import { encodeWalls } from "@/features/campaigns/vision/scene"
+import { resolveBlockingSegments } from "@/features/campaigns/barriers/geometry"
 import { normal, daylight } from "@/features/campaigns/vision/schema"
 let responsible: string
 import { Changes, TableOps } from "@/features/campaigns/models/table-operations"
@@ -411,6 +413,58 @@ it("atualiza o carimbo de uma porta distante sem recalcular a percepção e inva
         expect(near.doors).toMatchObject([{ open: true }])
     } finally {
         calculate.mockRestore()
+        close?.()
+    }
+})
+it("trocar o tipo da parede pela mesa refaz a visão de quem está parado, nos dois sentidos (DND-162)", async () => {
+    await call(add())
+    await call({ ...add({ kind: "npc", name: "Atrás da parede", npcId }), position: { x: 175, y: 35 } })
+    const other = (await read()).items.find((t) => t.position.x === 175)!.id
+    const graph = { ...corridor(), doors: [] }
+    await Barriers.create({ campaignId: id, sceneId, live: graph, stamp: "comum" })
+    snapshotAccess.mockImplementation(async (userId: string) => ({ userId, allowed: true }))
+    const scope = { id, sceneId, version: 1, accessVersion: 1 }
+    const actor = (id: string) => ({ id, realUserId: id, viewAs: "none", sessionVersion: 1, expires: Date.now() + 60000 })
+    const assembly = new Assembly(),
+        boards: Board[] = []
+    let receive: Parameters<typeof controller>[1], close: (() => void) | undefined
+    const send = vi.fn((peer, packet) => {
+        if (peer !== "2" || packet.type !== "perspective") return
+        const batch = assembly.append(packet)
+        if (batch) boards.push(batch.board)
+    })
+    vi.mocked(controller).mockImplementationOnce(async (_, onEvent, end) => {
+        receive = onEvent
+        const doc = new Doc()
+        close = () => {
+            end()
+            doc.destroy()
+        }
+        const grant = async (client: number) => ({ id: String(client), token: "", until: Date.now() + 30000, url: "", name: "" })
+        return { send, revoke: vi.fn(), grant, close, doc, flush: async () => {} }
+    })
+    const behind = () => boards.at(-1)!.items.some((t) => t.id === other)
+    async function retype(seeThrough: boolean) {
+        const operation = crypto.randomUUID()
+        const walls = graph.walls.map((w) => ({ ...w, ...(seeThrough ? { seeThrough } : {}) }))
+        const cmd = { action: "replace", stamp: boards.at(-1)!.barriers!.stamp, graph: { ...graph, walls } }
+        receive({ id: "1", type: "message", payload: JSON.stringify({ type: "command", kind: "barriers", operation, cmd }) })
+        await vi.waitFor(() => expect(send).toHaveBeenCalledWith("1", expect.objectContaining({ type: "ack", operation })))
+    }
+    try {
+        await admit(scope, actor("gm"), 1, false)
+        await admit(scope, actor("p"), 2, true)
+        for (const id of ["1", "2"]) receive!({ id, type: "join", payload: "" })
+        await vi.waitFor(() => expect(boards[0]?.barriers?.stamp).toBe("comum"))
+        expect(behind()).toBe(false)
+        await retype(true)
+        expect(behind()).toBe(true)
+        // É com `walls` que o navegador desenha a sombra; `voids` só barra o token.
+        expect(boards.at(-1)!.vision).toMatchObject({ walls: [], voids: encodeWalls(resolveBlockingSegments(graph)) })
+        await retype(false)
+        expect(behind()).toBe(false)
+        expect(boards.at(-1)!.vision).toMatchObject({ walls: encodeWalls(resolveBlockingSegments(graph)), voids: [] })
+    } finally {
         close?.()
     }
 })

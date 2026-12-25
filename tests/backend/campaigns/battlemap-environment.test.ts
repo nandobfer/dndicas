@@ -9,6 +9,7 @@ import { validate } from "@/features/campaigns/battlemaps/validation"
 import { compare } from "@/features/campaigns/battlemaps/alignment"
 import { describe as adjust } from "@/features/campaigns/server/battlemaps/service"
 import { dimensions, normalize, reference } from "@/features/campaigns/server/battlemaps/artwork"
+import { readPlan } from "@/features/campaigns/battlemaps/plan-v2"
 import { imagePrompt, planInstructions, planPrompt } from "@/features/campaigns/server/battlemaps/prompts"
 import { sweepToken } from "@/features/campaigns/barriers/collision"
 import { resolveBlockingSegments } from "@/features/campaigns/barriers/geometry"
@@ -238,6 +239,27 @@ describe("pedidos à IA", () => {
         const prompt = imagePrompt(draft("outdoor", 14, 10, square), "3:2")
         expect(prompt).toContain("não desenhe salas, interiores, porões")
         expect(prompt).toContain("quadro de avisos (50% da largura, 35.059% da altura)")
+    })
+    it.each(["outdoor", "mixed"] as const)("%s: a arte cobre o telhado e deixa a ruína aberta (DND-162)", (environment) => {
+        const d = draft("outdoor", 14, 10, square)
+        const pedido = (...solids: object[]) => {
+            const lists = { paths: [], features: [], solids, ...(environment === "mixed" ? { floors: [{ shape: "rect", name: "Estábulo", x: 1, y: 6, w: 3, h: 3 }], accesses: [{ kind: "door", x: 2.5, y: 6, width: 1 }] } : {}) }
+            d.settings.environment = environment
+            d.current.plan = readPlan(lists, environment, 14, 10)
+            return imagePrompt(d, "3:2")
+        }
+        const barn = { shape: "rect", kind: "building", name: "Celeiro", x: 1, y: 1, w: 3, h: 3 },
+            ruin = { ...barn, name: "Ruína", x: 6, seeThrough: false },
+            rock = { ...barn, name: "Rochedo", kind: "rock", x: 11, w: 2 }
+        const list = (prompt: string, title: string) => prompt.split(". ").find((row) => row.startsWith(title)) ?? ""
+        const both = pedido(barn, ruin, rock)
+        expect(both).toContain("com telhado, exceto as listadas como sem telhado.")
+        for (const [title, name] of [["Construções vistas pelo telhado", "Celeiro"], ["Construções sem telhado", "Ruína"], ["Obstáculos sólidos", "Rochedo"]] as const)
+            expect(["Celeiro", "Ruína", "Rochedo"].filter((row) => list(both, title).includes(row)), title).toEqual([name])
+        expect(list(both, "Construções sem telhado")).toContain("nunca as cubra")
+        const roofs = pedido(barn, rock)
+        expect(roofs).toContain("com telhado.")
+        expect(roofs).not.toMatch(/Construções sem telhado|exceto/)
     })
     it("subterrâneo aceita piso contínuo e formas naturais, e interior continua com salas retas por padrão", () => {
         const d = draft("outdoor", 14, 10, square)

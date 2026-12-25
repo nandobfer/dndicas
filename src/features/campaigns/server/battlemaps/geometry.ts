@@ -2,7 +2,7 @@ import { createHash } from "node:crypto"
 import type { ClientSession } from "mongoose"
 import { CampaignModel } from "../../models"
 import { fingerprint } from "../../battlemaps/alignment"
-import { span, wallsOf } from "../../barriers/geometry"
+import { setWallKind, span, wallKind, wallsOf } from "../../barriers/geometry"
 import { append } from "../../battlemaps/geometry"
 import { portals } from "../../battlemaps/reconciliation"
 import { intersects } from "../../battlemaps/validation"
@@ -103,7 +103,10 @@ async function legacySave(campaignId: string, filter: Record<string, unknown>, s
     return undefined
 }
 
-/** Beirada de vazio e parede comum no mesmo lugar são diferentes: só a parede tapa a visão. */
+/**
+ * Beirada de vazio e parede no mesmo lugar são diferentes. Entre comum e invisível, não: o tipo que a cena usa vale sobre o do battlemap,
+ * ou a oferta das paredes dele nunca sairia da tela depois de uma revisão (DND-162).
+ */
 const edges = (g: Graph) => new Set(g.walls.filter((w) => w.void).map((w) => w.id))
 const wallKeys = (g: Graph) => {
     const voids = edges(g)
@@ -123,14 +126,15 @@ export function missingFrom(current: Graph, saved: Graph) {
 /**
  * Mescla a geometria salva no grafo da cena sem apagar ajustes. Paredes equivalentes conservam IDs e o estado das portas
  * já existentes; vãos ausentes entram na parede equivalente da cena com o estado aprovado. Parede nova que cruza uma da
- * cena, vão que se sobrepõe a uma porta diferente da cena e parede comum no lugar de uma beirada de vazio (ou o contrário) são conflitos
- * e pedem revisão no battlemap.
+ * cena, vão que se sobrepõe a uma porta diferente da cena e parede no lugar de uma beirada de vazio (ou o contrário) são conflitos
+ * e pedem revisão no battlemap. Entre parede comum e invisível, fica o tipo da cena.
  */
 export function mergeSaved(before: Graph, saved: Graph) {
     const result = structuredClone(before),
         existing = wallsOf(before),
         prior = new Map([...existing].map(([id, s]) => [fingerprint(s), id])),
-        [own, voids] = [edges(before), edges(saved)]
+        [own, voids] = [edges(before), edges(saved)],
+        kinds = new Map(saved.walls.map((w) => [w.id, wallKind(w)]))
     let conflicts = 0
     for (const [id, s] of wallsOf(saved)) {
         const doors = saved.doors.filter((o) => o.wall === id)
@@ -142,7 +146,7 @@ export function mergeSaved(before: Graph, saved: Graph) {
                 s,
                 doors.map((o) => [o.start, o.end]),
             )
-            if (voids.has(id)) result.walls.at(-1)!.void = true
+            setWallKind(result.walls.at(-1)!, kinds.get(id)!)
             doors.forEach(({ locked, open, secret }, n) =>
                 Object.assign(result.doors[result.doors.length - doors.length + n], { locked, open, secret }),
             )

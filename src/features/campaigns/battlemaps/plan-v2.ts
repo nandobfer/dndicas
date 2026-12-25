@@ -21,7 +21,8 @@ const polygon = z.object({ shape: z.literal("polygon"), points: z.array(point).m
 const shaped = <T extends z.ZodRawShape>(extra: T) => z.discriminatedUnion("shape", [polygon.extend(extra), ellipse.extend(extra), rect.extend(extra), tunnel.extend(extra)])
 
 const floor = shaped({ name: label.catch("Ambiente"), group: label.optional(), natural: z.boolean().optional() })
-const solid = shaped({ name: label.catch("Bloqueio"), kind: z.enum(SOLID_KINDS) })
+/** `seeThrough` só vale em `building`: construção vista pelo telhado, que barra a passagem sem tapar a visão (DND-162). */
+const solid = shaped({ name: label.catch("Bloqueio"), kind: z.enum(SOLID_KINDS), seeThrough: z.boolean().optional().catch(undefined) })
 const feature = shaped({ name: label.catch("Elemento"), kind: z.enum(FEATURE_KINDS) })
 const access = z.object({ name: label.optional().catch(undefined), kind: z.enum(ACCESS_KINDS), x: free, y: free, width: z.number().positive().max(120).default(1) })
 const barrierFields = { name: label.catch("Barreira"), blocks: z.boolean() }
@@ -49,7 +50,7 @@ export const isFree = (value: Plan | undefined): value is FreePlan => !!value &&
 
 const NUMBERS = new Set(["x", "y", "w", "h", "rx", "ry", "width", "range"]),
     CHOICES = new Set(["shape", "kind"]),
-    FLAGS = new Set(["curve", "natural", "blocks"])
+    FLAGS = new Set(["curve", "natural", "blocks", "seeThrough"])
 const NUMERIC = /^\s*-?\d+(?:[.,]\d+)?\s*$/
 /** Só variações de escrita com um único sentido possível: número e sim/não em texto, maiúsculas e campo nulo. */
 export function tidy(value: unknown): unknown {
@@ -86,6 +87,11 @@ function fit<T extends Outline>(row: T, columns: number, rows: number): T {
     return { ...row, x, y, w: end.x - x, h: end.y - y }
 }
 
+/** Em lugar aberto, uma construção é vista pelo telhado, a não ser que a IA diga o contrário. Nos outros casos o campo não existe. */
+function roofed<T extends FreePlan["solids"][number]>({ seeThrough, ...row }: T, chosen: Environment) {
+    return row.kind === "building" && isOpen(chosen) ? { ...row, seeThrough: seeThrough ?? true } : row
+}
+
 /** Sem estas listas, um objeto de erro passaria por um lugar vazio. As demais, quando faltam, só não existem. */
 const REQUIRED: Record<Environment, readonly (keyof z.infer<typeof plan>)[]> = {
     outdoor: ["solids", "features", "paths"],
@@ -111,7 +117,7 @@ export function readPlan(json: unknown, chosen: Environment, columns: number, ro
     const result: FreePlan = {
         ...answer,
         floors: answer.floors.map((row) => fit(row, columns, rows)),
-        solids: answer.solids.map((row) => fit(row, columns, rows)),
+        solids: answer.solids.map((row) => roofed(fit(row, columns, rows), chosen) as typeof row),
         features: answer.features.map((row) => fit(row, columns, rows)),
         barriers: answer.barriers.map((row) => fit(row, columns, rows)),
         accesses: answer.accesses.map((row) => ({ ...row, x: settle(row.x, columns), y: settle(row.y, rows), width: Math.max(1, row.width) })),

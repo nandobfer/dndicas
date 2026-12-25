@@ -680,6 +680,7 @@ function Session({
                     redo={top?.redo}
                     items={items}
                     selection={selected}
+                    review={owner ? { campaign, sceneId: map.id, saved: draft ? saved : undefined } : undefined}
                     onDraft={tools.setTouchDraft}
                 />
             )}

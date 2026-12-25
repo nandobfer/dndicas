@@ -2,6 +2,7 @@ import { randomUUID } from "node:crypto"
 import { isDeepStrictEqual as same } from "node:util"
 import type { ClientSession } from "mongoose"
 import { Barriers, type BarrierRow } from "../models/barriers"
+import { wallReviews } from "../models/wall-review"
 import { emptyGraph, graph, type Graph, type Portal, type Projection } from "../barriers/schema"
 import { doorReach } from "../barriers/doors"
 import type { View } from "../tokens/schema"
@@ -91,6 +92,7 @@ function copying({ base, draft, live }: BarrierRow, duplicate: boolean): Graph {
 export async function sceneBarriers(scope: Scope, action: string, id: string, session: ClientSession, sequence: number) {
     if (action === "delete") {
         await Barriers.deleteOne(scope, { session })
+        await wallReviews().deleteOne({ _id: scope.sceneId, campaignId: scope.campaignId }, { session })
         return
     }
     if (action !== "duplicate" && action !== "activate") return

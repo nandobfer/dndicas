@@ -7,6 +7,7 @@ import { planTree } from "../../plan/tree"
 import type { PlanContent, PlanNode } from "../../plan/types"
 import { PREP_LIMITS as L, type PrepVersionKind } from "../../session-prep/constants"
 import type { PrepBlock } from "../../session-prep/types"
+import { holdPlan } from "../cast/distribution/hold"
 import { requestDistribution } from "../cast/distribution/request"
 import { ownerTransaction } from "../journal/entries"
 import type { Master } from "../materials/access"
@@ -63,6 +64,8 @@ export async function snapshotPrep(campaignId: string, sessionId: string, kind: 
 
 /** Antes de o mestre mudar algo: guarda o que a IA entregou e, depois de um tempo parado, o que ele tinha deixado. */
 export async function beforeEdit(prep: SessionPrepDoc, script: Script, session: ClientSession, force = false, kind: "auto" | "reconcile" = "auto"): Promise<number | null> {
+    // Quem confere o roteiro disputa o preparo (`holdDestinations`), e um que acabou de nascer não disputa: a primeira edição grava o plano.
+    if (!prep.editedAt) await holdPlan(prep.campaignId, session)
     const first = !prep.editedAt || (prep.finishedAt ?? 0) > prep.editedAt
     const version = force || first || Date.now() - prep.editedAt! > L.idleMs ? await snapshotPrep(prep.campaignId, prep._id, kind, script, session) : null
     await sessionPreps().updateOne({ _id: prep._id, campaignId: prep.campaignId }, { $set: { editedAt: Date.now() } }, { session })

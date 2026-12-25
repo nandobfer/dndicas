@@ -7,6 +7,7 @@ export const AI_CONSUMPTION_ORIGIN_LABELS: Record<string, string> = {
     'campaign-battlemap-image':'Battlemaps — Arte',
     'campaign-battlemap-detection':'Battlemaps — Detecção',
     'campaign-battlemap-review':'Battlemaps — Conferência',
+    'campaign-battlemap-walls':'Battlemaps — Revisão de paredes',
     "image-generator": "Gerador de imagens",
     'campaign-image':'Campanhas — Geração de imagens',
     "campaign-recording-transcription": "Transcrição de sessões",

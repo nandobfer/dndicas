@@ -53,6 +53,12 @@ describe("ação principal por estado", () => {
         const graph = { walls: [{ id: "w", a: "a", b: "b", revision: 0, void: true }], doors: [], vertices: [] } as unknown as Content["graph"]
         expect(battlemapFlow(draft(content({ plan: free, graph })), on, false).notices.map((n) => n.id)).toEqual(expect.arrayContaining(["chasm", "barrier"]))
     })
+    it("avisa que os telhados não tapam a visão, só quando há algum", () => {
+        const free = { version: 2, environment: "outdoor", floors: [], solids: [], accesses: [], paths: [], lights: [], rooms: [], openings: [], features: [], barriers: [] } as unknown as Content["plan"]
+        const ids = (wall: object) => battlemapFlow(draft(content({ plan: free, graph: { walls: [{ id: "w", a: "a", b: "b", revision: 0, ...wall }], doors: [], vertices: [] } as unknown as Content["graph"] })), on, false).notices.map((n) => n.id)
+        expect(ids({ seeThrough: true })).toContain("roof")
+        expect(ids({})).not.toContain("roof")
+    })
     it("pendências da análise bloqueiam a aprovação com motivo", () => {
         const f = battlemapFlow(draft(content({ plan, asset: "art", checked: true, issues: [issue] }), { accepted: content({ plan }) }), on, false)
         expect(f.primary).toMatchObject({ id: "approve", disabled: expect.stringContaining("pendência") })

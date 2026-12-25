@@ -7,7 +7,7 @@ import { eligible, lightField, observerField, perceive, perception } from "../vi
 import { spatialIndex } from "../barriers/collision"
 import { tokenAccess } from "./token-access"
 import { readBarrierGeometry, type Scope } from "./barrier-scenes"
-import { projectPointToSegment, resolveSightSegments, resolveVoidSegments, span, wallsOf } from "../barriers/geometry"
+import { projectPointToSegment, resolveSightSegments, resolveVoidSegments, span, wallKind, wallsOf } from "../barriers/geometry"
 import type { Graph, Segment } from "../barriers/schema"
 import type { Portal } from "../barriers/schema"
 import { shapeWorldPoints, shapeBounds } from "../drawings/geometry"
@@ -55,8 +55,9 @@ export function projectScene(list: Token[], access: Awaited<ReturnType<typeof to
     let encoded: ReturnType<typeof encodeWalls> | undefined, edges: ReturnType<typeof encodeWalls> | undefined
     // Compare a parede inteira e cada vão separadamente: uma porta distante pode
     // dividir um segmento longo que passa junto do observador.
-    const walls = wallsOf(graph)
-    const openings = graph.doors.filter((d) => d.open && !d.locked).map((d) => span(walls.get(d.wall)!, d))
+    // Só as que tapam a visão: trocar o tipo de uma parede, sem mexer nas coordenadas, também muda o que se percebe (DND-162).
+    const walls = wallsOf({ ...graph, walls: graph.walls.filter((w) => wallKind(w) === "solid") })
+    const openings = graph.doors.flatMap((d) => (d.open && !d.locked && walls.has(d.wall) ? [span(walls.get(d.wall)!, d)] : []))
     function dependencies(member: string) {
         const unit = grid.size / grid.distance
         const observers = sources.filter((t) => eligible(t, member, ambient.shared))

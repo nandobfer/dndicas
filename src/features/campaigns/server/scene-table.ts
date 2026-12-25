@@ -46,7 +46,7 @@ export async function requireSettledMap(campaign: Campaign, scene: Scene, sessio
 }
 
 /** A geometria que o editor da cena mostra: a que está em jogo, se ela está na mesa, ou a preparação. */
-export async function editedGeometry(campaign: Pick<Campaign, "table">, scope: { campaignId: string; sceneId: string }, session: ClientSession): Promise<{ graph: Graph; stamp: string; onTable: boolean }> {
+export async function editedGeometry(campaign: Pick<Campaign, "table">, scope: { campaignId: string; sceneId: string }, session?: ClientSession): Promise<{ graph: Graph; stamp: string; onTable: boolean }> {
     const row = await loadBarriers(scope, session)
     return floorAt(campaign, scope.sceneId) ? { graph: row.live, stamp: row.stamp, onTable: true } : { graph: row.draft ?? row.live, stamp: row.draftStamp ?? row.stamp, onTable: false }
 }

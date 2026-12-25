@@ -1,5 +1,5 @@
 import sharp from "sharp"
-import { resolveSightSegments, at, span, wallsOf } from "../../barriers/geometry"
+import { resolveBlockingSegments, resolveSightSegments, at, span, wallKind, wallsOf } from "../../barriers/geometry"
 import type { Segment } from "../../barriers/schema"
 import type { Draft } from "../../battlemaps/schema"
 import { isFree, type FreePlan, type Outline } from "../../battlemaps/plan-v2"
@@ -95,7 +95,8 @@ export async function reference(d: Draft, ratio?: CampaignRatio) {
         { width, height } = ratio ? dimensions(ratio) : d,
         box = frame(columns, rows, { width, height })
     const g = d.current.graph,
-        segments = resolveSightSegments({ ...g, doors: g.doors.map((o) => ({ ...o, open: !o.secret, locked: false })) }).filter(masonry(d)),
+        // O contorno do telhado entra na referência: é ele que diz à arte onde fica a construção.
+        segments = resolveBlockingSegments({ ...g, walls: g.walls.filter((w) => wallKind(w) !== "edge"), doors: g.doors.map((o) => ({ ...o, open: !o.secret, locked: false })) }).filter(masonry(d)),
         open = isOpen(d.current.plan?.environment)
     const floors =
         (isFree(d.current.plan) ? shapes(d.current.plan, columns, rows) : open ? terrain(d) : "") +
@@ -118,7 +119,7 @@ export async function normalize(d: Draft, ratio: CampaignRatio, bytes: Buffer) {
     return cropped.webp({ quality: 94 }).toBuffer()
 }
 
-/** Mascara a arquitetura sobre a textura. Portas secretas usam o mesmo traço da parede. */
+/** Mascara a arquitetura sobre a textura. Portas secretas usam o mesmo traço da parede. Telhado não tem alvenaria à vista: fica só a arte. */
 function structure(d: Draft) {
     const g = d.current.graph,
         lines = wallsOf(g),
@@ -170,27 +171,28 @@ export async function inspectImage(bytes: Buffer, d: Draft) {
         }
         return sum > 180
     }
-    const tiles: { label: string; image: Buffer }[] = []
-    if (d.upload && Math.max(d.width, d.height) > 3072) {
-        // Um único despacho. Os recortes se sobrepõem no centro; a resposta usa o quadro completo.
-        const width = Math.ceil(d.width * 0.55),
-            height = Math.ceil(d.height * 0.55)
-        for (const top of [0, d.height - height])
-            for (const left of [0, d.width - width]) {
-                const image = await sharp(bytes)
-                    .autoOrient()
-                    .extract({ left, top, width, height })
-                    .resize(1280, 1280, { fit: "inside", withoutEnlargement: true })
-                    .jpeg({ quality: 90 })
-                    .toBuffer()
-                const bounds = [left / d.width, top / d.height, (left + width) / d.width, (top + height) / d.height].map(
-                    (x) => +(1000 * x).toFixed(3),
-                )
-                tiles.push({
-                    label: `Detalhe [x1,y1,x2,y2]=[${bounds}]. Responda no sistema global da primeira imagem, sem repetir segmentos.`,
-                    image,
-                })
-            }
-    }
-    return { data, contrast, tiles }
+    return { data, contrast, tiles: d.upload ? await detailTiles(bytes) : [] }
+}
+/** Quatro recortes sobrepostos no centro, para um mapa grande demais para um quadro só. Um único despacho. */
+export async function detailTiles(bytes: Buffer): Promise<{ label: string; image: Buffer }[]> {
+    const tiles: { label: string; image: Buffer }[] = [],
+        { autoOrient: full } = await sharp(bytes).metadata()
+    if (Math.max(full.width, full.height) <= 3072) return tiles
+    const width = Math.ceil(full.width * 0.55),
+        height = Math.ceil(full.height * 0.55)
+    for (const top of [0, full.height - height])
+        for (const left of [0, full.width - width]) {
+            const image = await sharp(bytes)
+                .autoOrient()
+                .extract({ left, top, width, height })
+                .resize(1280, 1280, { fit: "inside", withoutEnlargement: true })
+                .jpeg({ quality: 90 })
+                .toBuffer()
+            const bounds = [left / full.width, top / full.height, (left + width) / full.width, (top + height) / full.height].map((x) => +(1000 * x).toFixed(3))
+            tiles.push({
+                label: `Detalhe [x1,y1,x2,y2]=[${bounds}]. Responda no sistema global da primeira imagem, sem repetir segmentos.`,
+                image,
+            })
+        }
+    return tiles
 }

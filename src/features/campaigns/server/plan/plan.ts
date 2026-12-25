@@ -1,6 +1,7 @@
 import type { ClientSession } from "mongoose"
 import { recordAudit } from "@/lib/db"
 import { DomainError } from "@/lib/api/route"
+import { CampaignModel } from "../../models"
 import { CampaignPlans, type CampaignPlanDoc } from "../../models/plan"
 import { applyEdit, completePlan, EMPTY_PLAN, linksPlace, PlanError } from "../../plan/commands"
 import { PLAN_LIMITS } from "../../plan/constants"
@@ -61,7 +62,11 @@ export async function storePlan(viewer: Pick<JournalViewer, "campaignId" | "user
         // O roteiro acompanha as sessões unidas ou separadas, seja qual for a tela (DND-130).
         await followSessions(campaignId, userId, contentOf(before), content, joins, session)
     }
-    else await CampaignPlans.create([{ campaignId, ...fields, revision: 1 }], { session })
+    else {
+        await CampaignPlans.create([{ campaignId, ...fields, revision: 1 }], { session })
+        // Quem confere o plano disputa a escrita dele (`holdPlan`), e o que ainda não existia não disputa: o primeiro grava a campanha.
+        await CampaignModel.updateOne({ _id: campaignId }, { $set: { updatedAt: new Date() } }, { session })
+    }
 }
 
 /** Marcar "Agora" ou "Aconteceu" é o que separa o plano da história: antes da primeira vez, o original é guardado. */

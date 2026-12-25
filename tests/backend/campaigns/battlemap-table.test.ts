@@ -18,7 +18,8 @@ import { tableTokens } from "@/features/campaigns/server/tokens"
 import { execute } from "@/features/campaigns/server/battlemaps/jobs"
 import { portals } from "@/features/campaigns/battlemaps/reconciliation"
 import { MOVE_BLOCKED } from "@/features/campaigns/barriers/blocked"
-import { normal } from "@/features/campaigns/vision/schema"
+import { COVER, LIT, playerLight } from "@/features/campaigns/vision/player-light"
+import { daylight, normal } from "@/features/campaigns/vision/schema"
 import type { RoomScene } from "@/features/campaigns/server/realtime/vision-scene"
 import { commitTable } from "@/features/campaigns/server/table-commands"
 import { edit } from "@/features/campaigns/table/editor/schema"
@@ -499,4 +500,86 @@ it("salão cortado por um abismo: o token do jogador só atravessa pela ponte e 
     expect(await move(cell(14, 5))).toEqual(cell(14, 5))
     expect(await move(cell(14, 7.5))).toEqual(cell(14, 7.5))
     expect(await move(cell(7, 7.5))).toBeNull()
+}, 60000)
+
+it("aldeia vista de cima: o telhado barra o token do jogador, mas não esconde o que há atrás", async () => {
+    answer = {
+        paths: [{ name: "Estrada", width: 2, points: P([0, 8], [16, 8]) }],
+        features: [],
+        solids: [
+            { shape: "rect", name: "Celeiro", kind: "building", x: 5, y: 2, w: 3, h: 3 },
+            { shape: "rect", name: "Rochedo", kind: "rock", x: 11, y: 2, w: 1, h: 3 },
+        ],
+    }
+    const d = await savedMap({ name: "Aldeia", environment: "outdoor", columns: 16, rows: 10 })
+    expect(d.current.graph.walls.filter((w) => w.seeThrough)).toHaveLength(4)
+    const { scene } = await applied(d)
+    const move = await walker(scene!, cell(3, 3.5))
+    expect(await move(cell(9.5, 3.5))).toBeNull()
+    // O jogador recebe a mesma lista de uma beirada de abismo: nada diz que ali é um telhado.
+    const seenByPlayer = JSON.stringify(await (await tokens(scene!)).json())
+    expect(seenByPlayer).not.toContain("seeThrough")
+    m.actor = "gm"
+    const master = ((await (await tokens(scene!)).json()).data as Board).barriers!
+    expect(master.graph!.walls.filter((w) => w.seeThrough)).toHaveLength(4)
+    const seen = await commit({ action: "replace", stamp: master.stamp, graph: master.graph! })
+    expect(seen.perspective.sees(cell(6.5, 3.5))).toBe(true)
+    expect(seen.perspective.sees(cell(9.5, 3.5))).toBe(true)
+    // O rochedo, atrás dele, continua tapando.
+    expect(seen.perspective.sees(cell(13, 3.5))).toBe(false)
+}, 60000)
+
+it("aldeia no escuro: a tocha ilumina o telhado e o terreno além dele, e o rochedo faz sombra", async () => {
+    answer = {
+        paths: [{ name: "Estrada", width: 2, points: P([0, 9], [16, 9]) }],
+        features: [],
+        solids: [
+            { shape: "rect", name: "Celeiro", kind: "building", x: 5, y: 2, w: 3, h: 3 },
+            { shape: "rect", name: "Rochedo", kind: "rock", x: 11, y: 2, w: 1, h: 3 },
+        ],
+    }
+    const { scene } = await applied(await savedMap({ name: "Aldeia", environment: "outdoor", columns: 16, rows: 10 }))
+    // O jogador olha do sudeste, com linha livre até os três pontos: o que ele deixa de ver é só falta de luz.
+    await walker(scene!, cell(13.5, 8))
+    const torch = { enabled: true, bright: 16, dim: 4, intensity: 1, angle: 360, direction: 0, color: "#ffffff" }
+    const place = async (name: string, position: { x: number; y: number }, then?: object) => {
+        expect((await tokens(scene!, { action: "create", origin: { kind: "npc", name, npcId }, position, free: true })).status).toBe(200)
+        const made = ((await (await tokens(scene!)).json()).data as Board).items.find((t) => t.position.x === position.x && t.position.y === position.y)!
+        if (then) expect((await tokens(scene!, { ...then, targets: references([made]) })).status).toBe(200)
+        return made.id
+    }
+    await place("Tocha", cell(3, 3.5), { action: "edit", patch: { light: torch } })
+    const lit = await place("Vulto", cell(9.5, 4)),
+        hidden = await place("Emboscada", cell(9.5, 3), { action: "visibility", scope: "single", hidden: true })
+    const master = ((await (await tokens(scene!)).json()).data as Board).barriers!
+    const [roof, beyond, shadow] = [cell(6.5, 3.5), cell(9.5, 3.5), cell(13, 3.5)]
+    const day = await commit({ action: "replace", stamp: master.stamp, graph: master.graph! })
+    expect([roof, beyond, shadow].map(day.perspective.sees)).toEqual([true, true, true])
+    await editTable(
+        new NextRequest("http://localhost/", {
+            method: "POST",
+            headers: { "If-Match": String(await tableVersion()), "X-Access-Version": "1", "X-Operation": crypto.randomUUID() },
+            body: JSON.stringify({ kind: "vision", cmd: { action: "ambient", stamp: day.board.barriers!.stamp, ambient: { ...daylight, level: "dark" } } }),
+        }),
+        { params: Promise.resolve({ id }) },
+    ).then((res) => expect(res.status).toBe(200))
+    const dark = ((await (await tokens(scene!)).json()).data as Board).barriers!
+    const night = await commit({ action: "replace", stamp: dark.stamp, graph: dark.graph! })
+    expect([roof, beyond, shadow].map(night.perspective.sees)).toEqual([true, true, false])
+    // No quadro entregue ao jogador: quem está além do telhado aparece iluminado; quem está oculto, não.
+    m.actor = "p"
+    const delivered: Board = (await (await tokens(scene!)).json()).data
+    expect(delivered.items.map((t) => t.id)).toContain(lit)
+    expect(JSON.stringify(delivered)).not.toContain(hidden)
+    // A máscara que o navegador desenha, com as fontes e as paredes que a sala envia a este jogador.
+    const { grid, scene: sources, walls } = night.perspective
+    const { x: width, y: height } = cell(16, 10)
+    const mask = playerLight({ grid, width, height, items: () => delivered.items })
+    mask.update({ scene: sources((key) => `k${key}`), walls: walls() })
+    mask.read()
+    const drawn = [roof, beyond, shadow].map(({ x, y }) => {
+        const { layers } = mask.pixels([Math.round(x), Math.round(y), 1, 1], 1)
+        return { lit: layers[LIT]![0]! > 0, covered: layers[COVER]![3] === 255 }
+    })
+    expect(drawn).toEqual([{ lit: true, covered: false }, { lit: true, covered: false }, { lit: false, covered: true }])
 }, 60000)

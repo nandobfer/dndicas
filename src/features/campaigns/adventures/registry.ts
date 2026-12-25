@@ -32,6 +32,7 @@ export const COPY_RULES = {
     campaign_scene_descriptions: "copy",
     campaign_scene_preps: "copy",
     campaign_scene_inspections: "reset",
+    campaign_wall_reviews: "reset",
 
     // Mapas, cenas e atlas
     campaign_maps: "copy",
