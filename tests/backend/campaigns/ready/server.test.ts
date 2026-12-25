@@ -43,6 +43,8 @@ import type { PrepContent } from "@/features/campaigns/session-prep/schema"
 import { emptyBlock } from "@/features/campaigns/session-prep/types"
 import { MonsterModel } from "@/features/monsters/models/monster"
 import { AiConsumption } from "@/lib/db/models/AiConsumption"
+import { telemetry } from "@/features/telemetry/server/telemetry"
+import { fresh, preparation, results } from "../../telemetry/signals"
 import { image, resetCast, writer } from "../cast/mocks"
 import { add, P, plan } from "../plan/build"
 import { ai, resetPreps } from "../session-prep/mocks"
@@ -583,5 +585,84 @@ describe("acesso", () => {
         expect(dto.items.some((row) => row.canPrepare || row.canCheck)).toBe(false)
         expect((await api(`${ONE}/start`, "POST", body())).status).toBeGreaterThanOrEqual(400)
         expect(((await read(cast(ONE))) as CastDto).members).toHaveLength(1)
+    })
+})
+
+describe("a coleta para o Prognóstico (DND-147)", () => {
+    beforeEach(fresh)
+    const keysOf = async (...kinds: string[]) => (await load()).items.filter((row) => kinds.includes(row.kind)).map((row) => row.key)
+    const cancel = async () => read(api(`${ONE}/cancel`, "POST", {}, { operation: (await readyRuns().findOne({ _id: ONE }))!.operation }))
+
+    it("a rodada conta uma vez, com a espera na fila e sem o tempo, que inclui o mestre", async () => {
+        await write(GATE, fight())
+        const operation = op()
+        for (let i = 0; i < 2; i++) await start("narrative", {}, 202, operation)
+        await settle()
+        await turn()
+        expect((await load()).run!.state).toBe("done")
+        expect(results("ready.run")).toEqual({ ok: 1 })
+        expect(preparation("wait_seconds_count", "ready.run")).toEqual({ "": 1 })
+        expect(preparation("operation_duration_seconds_count", "ready.run")).toEqual({})
+        expect(preparation("resumes_total", "ready.run")).toEqual({})
+    })
+
+    it("a que caiu no meio é retomada e tem um só desfecho", async () => {
+        await write(GATE, fight())
+        await start()
+        await readyRuns().updateOne({ _id: ONE }, { $set: { claim: randomUUID(), until: Date.now() - 1 } })
+        await settle()
+        expect(results("ready.run")).toEqual({ ok: 1 })
+        expect(preparation("resumes_total", "ready.run")).toEqual({ "": 1 })
+    })
+
+    it("com parte pronta e parte que falhou, é parcial; sem nada pronto, é falha", async () => {
+        await write(GATE, fight())
+        await write(GATE, letter())
+        image.fail = "after"
+        const some = await run("full", { only: await keysOf("cast", "document") })
+        expect(steps(some)).toEqual({ Goblin: "failed", "Carta do duque": "done" })
+        expect(results("ready.run")).toEqual({ partial: 1 })
+        const none = await run("full", { only: await keysOf("cast") })
+        expect(steps(none)).toEqual({ Goblin: "failed" })
+        expect(results("ready.run")).toEqual({ partial: 1, error: 1 })
+    })
+
+    it("perder o acesso no meio é recusa, não defeito", async () => {
+        await write(GATE, fight())
+        await start()
+        await CampaignModel.updateOne({ _id: world.id }, { $set: { status: "archived" } })
+        await turn()
+        expect((await readyRuns().findOne({ _id: ONE }))!.state).toBe("done")
+        expect(results("ready.run")).toEqual({ refused: 1 })
+        expect(preparation("failures_total", "ready.run")).toEqual({ access: 1 })
+    })
+
+    it("parar conta uma vez, e começar outra encerra a que esperava o mestre", async () => {
+        await write(GATE, fight())
+        await start()
+        for (let i = 0; i < 2; i++) await cancel()
+        await turn()
+        expect(results("ready.run")).toEqual({ cancelled: 1 })
+        // A parada já teve o desfecho dela: começar por cima não conta outro.
+        await start()
+        expect(results("ready.run")).toEqual({ cancelled: 1 })
+        await readyRuns().updateOne({ _id: ONE }, { $set: { state: "waiting" } })
+        await start()
+        expect(results("ready.run")).toEqual({ cancelled: 2 })
+        await settle()
+        expect(results("ready.run")).toEqual({ cancelled: 2, ok: 1 })
+    })
+
+    it("desligada, nada é gravado para ela; ligada, nenhum nome sai", async () => {
+        telemetry.configure({ enabled: false })
+        await write(GATE, fight())
+        await run()
+        expect((await readyRuns().findOne({ _id: ONE }))!.metered).toBeUndefined()
+        expect(telemetry.render()).not.toContain("dndicas_preparation")
+        fresh()
+        await write(GATE, letter())
+        await run()
+        expect(results("ready.run")).toEqual({ ok: 1 })
+        expect(telemetry.render()).not.toMatch(new RegExp(`Goblin|Carta|Portão|${world.id}|${U.gm}`))
     })
 })

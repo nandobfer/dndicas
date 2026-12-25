@@ -19,6 +19,8 @@ import { holdArcWorker } from "@/features/campaigns/server/arcs/wake"
 import { sweepArcs } from "@/features/campaigns/server/arcs/worker"
 import { holdDivergenceWorker } from "@/features/campaigns/server/divergence/wake"
 import { playsRoute } from "@/features/campaigns/server/plays/route"
+import { telemetry } from "@/features/telemetry/server/telemetry"
+import { fresh, preparation, results } from "../../telemetry/signals"
 import { withAuditOrigin } from "@/lib/db/audit-origin"
 import { AiConsumption } from "@/lib/db/models/AiConsumption"
 import { resetChapters } from "../chapters/mocks"
@@ -533,5 +535,91 @@ describe("contexto da preparação", () => {
         await post("outcome", { arcId: ARC, outcome: "completed", note: "", entryId: null })
         expect(await arcsContext(world.id)).not.toContain("culto")
         expect(await arcsContext(world.other)).toBe("")
+    })
+})
+
+describe("a coleta para o Prognóstico (DND-147)", () => {
+    beforeEach(() => fresh())
+    const days = () => ({ sessions: [{ session: "S1", parts: [{ count: 2, unit: "day", approximate: false, quote: "Passaram dois dias" }], why: "O resumo conta.", confidence: "sure" }] })
+    const newFact = async () => {
+        const entry = await addEntry({ kind: "event", title: "O mapa", body: "Entregaram o mapa ao culto." })
+        await happen(entry.id, entry.revision)
+    }
+    const trigger = () => put(`clocks/${randomUUID()}`, clockOf([{ id: randomUUID(), kind: "fact", text: "O grupo ajuda o culto", step: 1 }]))
+
+    it("a leitura automática conta uma vez, sem a espera programada, e a rodada sem trabalho não conta", async () => {
+        await trigger()
+        await newFact()
+        const now = Date.now()
+        await arcRuns().updateMany({}, { $set: { startedAt: now - 600_000, next: now - 2000 } })
+        await sweepArcs({ schedule: false })
+        expect((await load()).run.state).toBe("ready")
+        expect(results("arcs.run")).toEqual({ ok: 1 })
+        const waited = preparation("wait_seconds_sum")["arcs.run"]!
+        expect(waited).toBeGreaterThanOrEqual(2)
+        expect(waited).toBeLessThan(300)
+        await arcRuns().updateMany({}, { $set: { state: "waiting" }, $inc: { round: 1, generation: 1 } })
+        expect((await sweep()).run.state).toBe("ready")
+        expect(results("arcs.run")).toEqual({ ok: 1 })
+        expect(preparation("operation_duration_seconds_count", "arcs.run")).toEqual({ "": 1 })
+    })
+
+    it("um fato novo no meio troca a rodada: a trocada não é falha, e só a nova tem desfecho", async () => {
+        await trigger()
+        await newFact()
+        await analyze()
+        ai.before = async () => {
+            ai.before = null
+            await newFact()
+        }
+        await sweep()
+        expect([results("arcs.run"), preparation("failures_total")]).toEqual([{}, {}])
+        expect((await sweep()).run.state).toBe("ready")
+        expect(results("arcs.run")).toEqual({ ok: 1 })
+        expect(preparation("resumes_total")).toEqual({})
+    })
+
+    it("só a última tentativa encerra, e pedir de novo é outra medição", async () => {
+        await play("Passaram dois dias.")
+        ai.answers.time = () => "não sei"
+        await analyze()
+        await sweep()
+        expect(results("arcs.run")).toEqual({})
+        for (let i = 0; i < 4; i++) await sweep()
+        expect((await load()).run.state).toBe("failed")
+        expect(results("arcs.run")).toEqual({ error: 1 })
+        expect(preparation("failures_total")).toEqual({ "arcs.run/invalid": 1 })
+        await arcRuns().updateMany({}, { $set: { "metered.at": Date.now() - 7_200_000 } })
+        ai.answers.time = days
+        await analyze()
+        await sweep()
+        expect(results("arcs.run")).toEqual({ error: 1, ok: 1 })
+        expect(preparation("operation_duration_seconds_sum")["arcs.run"]).toBeLessThan(3600)
+    })
+
+    it("a que caiu no meio é retomada e continua a mesma conta", async () => {
+        await play("Passaram dois dias.")
+        await analyze()
+        const { round } = (await arcRuns().findOne({}))!
+        await arcRuns().updateMany({}, { $set: { claim: "morto", until: Date.now() - 1, metered: { round, at: Date.now() - 600_000 } } })
+        await sweep()
+        expect(results("arcs.run")).toEqual({ ok: 1 })
+        expect(preparation("resumes_total")).toEqual({ "arcs.run": 1 })
+        expect(preparation("operation_duration_seconds_sum")["arcs.run"]).toBeGreaterThanOrEqual(600)
+    })
+
+    it("desligada, lê igual e nada é gravado para ela; ligada, nenhum texto sai", async () => {
+        telemetry.configure({ enabled: false })
+        await play("Passaram dois dias.")
+        ai.answers.time = days
+        await analyze()
+        expect((await sweep()).run.state).toBe("ready")
+        expect((await arcRuns().findOne({}))!.metered).toBeUndefined()
+        expect(telemetry.render()).not.toContain("dndicas_preparation")
+        fresh()
+        await analyze()
+        await sweep()
+        expect(results("arcs.run")).toEqual({ ok: 1 })
+        expect(telemetry.render()).not.toMatch(new RegExp(`Passaram|culto|${world.id}|${U.gm}`))
     })
 })

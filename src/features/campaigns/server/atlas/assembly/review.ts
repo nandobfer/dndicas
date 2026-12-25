@@ -7,6 +7,7 @@ import { AtlasNodes } from "../../../models/atlas"
 import { assemblies, atlasPages, placementId, placements } from "../../../models/atlas-assembly"
 import { STRUCTURE_FAILURES } from "../../../structure/constants"
 import { requireWritable, type Master } from "../../materials/access"
+import { runsCancelled } from "../../preparation-telemetry"
 import { createMark } from "../marks"
 import { createPlace, updatePlace } from "../nodes"
 import { announceAtlas, auditAtlas } from "../realtime"
@@ -36,7 +37,10 @@ export async function cancelAssembly(master: Master) {
     const { campaignId, userId } = master
     const now = Date.now()
     const saved = await assemblies().updateOne({ _id: campaignId, state: "running" }, { $set: { state: "canceled", updatedAt: now, finishedAt: now }, $inc: { revision: 1, generation: 1 }, $unset: { claim: 1, until: 1, again: 1 } })
-    if (saved.matchedCount) await auditAtlas(userId, "LugarAtlas", campaignId, "ATUALIZAR", { campaignId, action: "parar-montagem" })
+    if (saved.matchedCount) {
+        runsCancelled("atlas.build")
+        await auditAtlas(userId, "LugarAtlas", campaignId, "ATUALIZAR", { campaignId, action: "parar-montagem" })
+    }
     await announceAtlas(campaignId, userId, [])
     return null
 }

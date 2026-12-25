@@ -8,6 +8,7 @@ import type { SheetFailure } from "../../cast/constants"
 import { castMembers, type CastMemberDoc } from "../../models/cast"
 import { isMaster } from "../materials/access"
 import { instance } from "../materials/uploads"
+import { claimed, runEnded, runStarted } from "../preparation-telemetry"
 import { backoff, failureOf, free, LEASE, leased, LostLease } from "../structure/job"
 import { requestDistribution } from "./distribution/request"
 import { runImage } from "./images"
@@ -47,7 +48,9 @@ export async function sweepCast(options: { schedule?: boolean } = {}) {
 
 async function claim(): Promise<CastMemberDoc | null> {
     const now = Date.now()
-    return castMembers().findOneAndUpdate({ instance: instance(), busy: true, ...free(now) }, { $set: { claim: randomUUID(), until: now + LEASE } }, { sort: { next: 1 }, returnDocument: "after" })
+    const own = { claim: randomUUID(), until: now + LEASE }
+    const before = await castMembers().findOneAndUpdate({ instance: instance(), busy: true, ...free(now) }, { $set: own }, { sort: { next: 1 }, returnDocument: "before" })
+    return claimed(before, own, before?.revision)
 }
 
 async function work(doc: CastMemberDoc) {
@@ -72,12 +75,18 @@ async function work(doc: CastMemberDoc) {
 const pending = (state: string) => state === "queued" || state === "running"
 async function run(job: CastJob) {
     if (!(await isMaster(job.doc.campaignId, job.doc.ownerId, { status: "active" }))) return stop(job, "access")
+    // `revision` só muda de novo quando este preparo termina.
+    await runStarted("cast.run", job.doc, { round: job.doc.revision, since: job.doc.next }, (metered) => commit(job, { metered }))
+    const picturing = pending(job.doc.image.state)
     if (pending(job.doc.sheet.state)) {
         await runSheet(job)
         await commit(job, { attempts: 0 })
     }
     if (pending(job.doc.image.state) && !(await runImage(job))) return
     await commit(job, { busy: false, attempts: 0 }, { bump: true })
+    const { image } = job.doc
+    const unpictured = picturing && image.state === "failed"
+    runEnded("cast.run", job.doc, unpictured ? "partial" : "ok", unpictured ? image.failure : null)
     await requestDistribution(job.doc.campaignId, job.doc.ownerId, job.doc.sessionId)
 }
 
@@ -93,6 +102,7 @@ async function stop(job: CastJob, code: SheetFailure) {
         },
         { bump: true },
     )
+    runEnded("cast.run", job.doc, "error", code)
 }
 
 /** Repetir só ajuda quando o motivo é passageiro; as fichas já criadas e as respostas pagas continuam valendo. */

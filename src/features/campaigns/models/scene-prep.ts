@@ -1,5 +1,6 @@
 import mongoose from "mongoose"
 import type { Grid } from "../maps/schema"
+import type { Metered } from "../preparation-telemetry-catalog"
 import type { Candidate } from "../scene-prep/candidates"
 import type { PlaceFailure, PlaceKind, PlaceState } from "../scene-prep/constants"
 import type { Finding, ImageEdit, PlaceSource, Rect } from "../scene-prep/schema"
@@ -83,6 +84,8 @@ export type ScenePrepDoc = {
     next: number
     claim?: string
     until?: number
+    /** Da primeira tarefa da fila. Sai com ela: a seguinte, ou a mesma pedida de novo, é outra medição. */
+    metered?: Metered
     createdAt: number
     updatedAt: number
 }

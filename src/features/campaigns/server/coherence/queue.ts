@@ -3,6 +3,8 @@ import { coherenceRuns, simulations, type CoherenceRunDoc } from "../../models/c
 import { ownerTransaction } from "../journal/entries"
 import type { Master } from "../materials/access"
 import { instance } from "../materials/uploads"
+import { runsCancelled } from "../preparation-telemetry"
+import { operationOf } from "./job"
 import { auditCoherence, notifyCoherence } from "./realtime"
 import { loadCoherence } from "./source"
 import { wakeCoherence } from "./wake"
@@ -45,8 +47,9 @@ export async function analyze(master: Master, revision: number, operation: strin
 /** O que já foi lido fica; o que estava no caminho não é gravado. */
 export async function stop(master: Master) {
     const { campaignId, userId } = master
-    const saved = await coherenceRuns().updateOne({ _id: campaignId, state: "running" }, { $set: { state: "idle", updatedAt: Date.now() }, $inc: { revision: 1, generation: 1 }, $unset: { claim: 1, until: 1 } })
-    if (!saved.matchedCount) return
+    const saved = await coherenceRuns().findOneAndUpdate({ _id: campaignId, state: "running" }, { $set: { state: "idle", updatedAt: Date.now() }, $inc: { revision: 1, generation: 1 }, $unset: { claim: 1, until: 1 } }, { projection: { simulation: 1 } })
+    if (!saved) return
+    runsCancelled(operationOf(saved))
     await auditCoherence(userId, campaignId, { action: "parar-leitura" })
     await notifyCoherence(campaignId, userId)
 }

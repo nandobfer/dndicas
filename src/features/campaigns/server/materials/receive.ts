@@ -11,8 +11,9 @@ import { downloadVersion, fingerprint } from "./files"
 import { alive, commit, sha256, type Job } from "./job"
 import { entriesOf, entryPath, isLink, openZip, streamOf } from "./readers/zip"
 import { ReaderError } from "./readers/types"
+import { countItems, runEnded } from "../preparation-telemetry"
 import { notifyMaterials } from "./realtime"
-import { attachVersion, discardVersion, draftVersion, findDuplicate, titleOf, usedBytes } from "./uploads"
+import { attachVersion, countReceived, discardVersion, draftVersion, findDuplicate, titleOf, usedBytes } from "./uploads"
 
 const LINK_FAILURES: Record<SafeFetchError["code"], MaterialFailure> = { invalid: "link-blocked", blocked: "link-blocked", redirect: "link-unavailable", "too-large": "too-large", timeout: "link-unavailable", status: "link-unavailable", network: "link-unavailable" }
 
@@ -47,6 +48,7 @@ export async function receiveLink(job: Job) {
         if ((error as { code?: unknown }).code === 11000) throw new ReaderError("duplicate")
         throw error
     }
+    countReceived({ kind: format.kind, size: page.bytes.length }, version.version!)
 }
 
 /** Entradas que os sistemas criam sozinhos: somem sem aviso. */
@@ -95,7 +97,10 @@ export async function receiveArchive(job: Job) {
     }
     const skippedCounts: NonNullable<VersionDoc["skippedCounts"]> = {}
     for (const { reason } of skipped) skippedCounts[reason] = (skippedCounts[reason] ?? 0) + 1
-    await commit(job, { state: "ready", skippedCounts, total: added, counts: { total: added, done: added, unreadable: 0, failed: 0, waiting: 0, ai: 0 }, skipped: skipped.slice(0, 500), readAt: Date.now() }, undefined, ["failure"])
+    const { metered } = job.version
+    await commit(job, { state: "ready", skippedCounts, total: added, counts: { total: added, done: added, unreadable: 0, failed: 0, waiting: 0, ai: 0 }, skipped: skipped.slice(0, 500), readAt: Date.now() }, undefined, ["metered", "failure"])
+    runEnded("material.import", { metered }, "ok")
+    countItems("materials", "deduplicated", skippedCounts.duplicate ?? 0)
 }
 
 async function receiveEntry(job: Job, zip: ZipFile, entry: Entry, path: string, source: string, budget: number): Promise<{ bytes: number; refused?: ArchiveRefusal }> {

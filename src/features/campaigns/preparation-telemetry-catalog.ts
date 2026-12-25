@@ -24,7 +24,7 @@ export const PREPARATION_BROWSER_OPERATIONS: readonly (TelemetryOperationDef & {
     ...PREPARATION_VIEWS.map((view) => ({ name: `preparation.${view}.open` as const, feature: "preparation", side: "browser" as const, label: `Abrir a preparação: ${VIEW_LABELS[view]}`, outcomes: ["ok", "error"] as const })),
     { name: "preparation.scene.return", feature: "preparation", side: "browser", label: "Voltar à cena que estava aberta", outcomes: ["ok"] },
     ...PREPARATION_VIEWS.flatMap((view) =>
-        PREPARATION_SIZES.map((size) => ({ name: `preparation.${view}.interact_${size}` as const, feature: "preparation", side: "browser" as const, label: `Interação mais lenta do minuto: ${VIEW_LABELS[view]}, ${SIZE_LABELS[size]}`, outcomes: ["ok"] as const })),
+        PREPARATION_SIZES.map((size) => ({ name: `preparation.${view}.interact_${size}` as const, feature: "preparation", side: "browser" as const, label: `Interação mais lenta: ${VIEW_LABELS[view]}, ${SIZE_LABELS[size]}`, outcomes: ["ok"] as const })),
     ),
 ]
 
@@ -48,12 +48,12 @@ export const PREPARATION_RUNS = {
     "session.redo": run,
     "cast.run": parts,
     "placement.run": parts,
-    "scene.prepare": parts,
-    "battlemap.run": run,
+    "scene.prepare": run,
+    "battlemap.run": unstoppable,
     "atlas.build": run,
     "arcs.run": unstoppable,
-    "coherence.run": unstoppable,
-    "simulation.run": unstoppable,
+    "coherence.run": run,
+    "simulation.run": run,
     "divergence.run": unstoppable,
     "reconcile.run": unstoppable,
     "history.run": run,
@@ -111,6 +111,7 @@ const CODES: Record<string, { category: PreparationFailure; refused?: true }> = 
     "too-large": { category: "limit", refused: true },
     "too-long": { category: "limit", refused: true },
     estimate: { category: "limit", refused: true },
+    space: { category: "limit", refused: true },
     invalid: { category: "invalid" },
     contract: { category: "invalid" },
     unreadable: { category: "invalid" },
@@ -124,8 +125,13 @@ const CODES: Record<string, { category: PreparationFailure; refused?: true }> = 
     source: { category: "invalid", refused: true },
     missing: { category: "invalid", refused: true },
     model: { category: "invalid", refused: true },
+    /** O que o pedido usava mudou enquanto ele rodava. */
+    changed: { category: "invalid", refused: true },
+    cycle: { category: "invalid", refused: true },
     access: { category: "access", refused: true },
     unavailable: { category: "access" },
+    /** O servidor caiu depois do envio. */
+    interrupted: { category: "internal" },
 }
 export const preparationFailure = (code: string | null | undefined): { category: PreparationFailure; refused?: true } => CODES[code ?? ""] ?? { category: "internal" }
 

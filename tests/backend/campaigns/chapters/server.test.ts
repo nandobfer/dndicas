@@ -27,6 +27,8 @@ import { addMaterial, part } from "../structure/mocks"
 import { addEntry, caller, read, setupWorld, world, type Handler } from "../world/fixture"
 import { audit, publish, state, U } from "../world/mocks"
 import { ai, block, calls, isOf, promptsOf, resetChapters, story } from "./mocks"
+import { telemetry } from "@/features/telemetry/server/telemetry"
+import { fresh, preparation, results } from "../../telemetry/signals"
 
 vi.mock("@/lib/db", async () => (await import("../world/mocks")).db)
 vi.mock("@/core/database/db", async () => (await import("../world/mocks")).coreDb)
@@ -806,5 +808,96 @@ describe("fila", () => {
         await chapterPreps().updateOne({ _id: CRYPT }, { $set: { claim: "morto", until: Date.now() - 1, next: 0 } })
         expect(await recoverChapters()).toBe(1)
         await vi.waitFor(async () => expect((await load()).run.state).toBe("ready"))
+    })
+})
+
+describe("a coleta para o Prognóstico (DND-147)", () => {
+    beforeEach(() => fresh())
+    const both = () => ({ chapters: [P("Chegada"), CRYPT].map((id) => ({ id, revision: 0, scopes: null })) })
+
+    it("o lote conta como um pedido, e cada capítulo tem o seu desfecho", async () => {
+        await seed()
+        await start(both())
+        ai.before = (_stage, prompt) => {
+            if (block(prompt, "capitulo").startsWith("Chegada")) throw new Error("fora do ar")
+        }
+        for (let i = 0; i < 4; i++) await work()
+        expect(preparation("requests_total")).toEqual({ "chapter.run/batch": 1 })
+        expect(results("chapter.run")).toEqual({ ok: 1, error: 1 })
+        expect(preparation("failures_total")).toEqual({ "chapter.run/provider": 1 })
+        await post("retry", {}, 200, P("Chegada"))
+        expect(preparation("requests_total")).toEqual({ "chapter.run/batch": 1, "chapter.run/one": 1 })
+    })
+
+    it("quem espera a sua vez no lote ainda não começou", async () => {
+        await seed(add("Porta", "milestone", "Chegada"), update("A cripta", { requires: [all("Porta")] }))
+        await start(both())
+        await chapterPreps().updateOne({ _id: P("Chegada") }, { $set: { next: Date.now() + 60_000 } })
+        await sweepChapters({ schedule: false })
+        expect((await chapterPreps().findOne({ _id: CRYPT }))!.metered).toBeUndefined()
+        expect(preparation("wait_seconds_count")).toEqual({})
+    })
+
+    it("a que caiu no meio é retomada, e parar conta como cancelada, não como falha", async () => {
+        await seed()
+        await start()
+        await chapterPreps().updateOne({ _id: CRYPT }, { $set: { claim: "morto", until: Date.now() - 1 } })
+        ai.before = async (stage) => {
+            if (stage === "cast") await read(api(`${CRYPT}/cancel`, "POST", {}))
+        }
+        await work()
+        expect(preparation("resumes_total")).toEqual({ "chapter.run": 1 })
+        expect(results("chapter.run")).toEqual({ cancelled: 1 })
+        expect(preparation("failures_total")).toEqual({})
+    })
+
+    it("aplicar conta fichas criadas e aproveitadas e a decisão de cada parte", async () => {
+        const twins = [await addEntry({ title: "Mira", body: "A guia." }), await addEntry({ title: "Mira", body: "A bruxa." })]
+        await seed()
+        const dto = await run()
+        const refused = item(dto, "O guardião")
+        await command({ type: "reject", ids: [refused.id] })
+        expect(preparation("suggestions_total", "chapters")).toEqual({ discarded: 1 })
+        await command({ type: "target", id: item(dto, "Mira", "npc").id, target: `entry:${twins[1]!.id}` })
+        fresh()
+        const after = await apply()
+        const approved = after.parts.filter((row) => row.status === "approved")
+        expect(results("chapter.apply")).toEqual({ ok: 1 })
+        const made = await JournalEntries.countDocuments({ campaignId: world.id, _id: { $nin: twins.map((row) => row.id) } })
+        expect(preparation("items_total")).toEqual({ "chapters/created": made, "chapters/reused": 1 })
+        expect(preparation("suggestions_total")).toEqual({ "chapters/accepted": approved.length })
+    })
+
+    it("homônimo sem escolha é recusa do pedido, não defeito, e nada é contado como criado", async () => {
+        await addEntry({ title: "Mira", body: "A guia." })
+        await addEntry({ title: "Mira", body: "A bruxa." })
+        await seed()
+        await run()
+        await apply(409)
+        expect(results("chapter.apply").error).toBeUndefined()
+        expect(Object.values(results("chapter.apply"))).toEqual([1])
+        expect([preparation("items_total"), preparation("suggestions_total")]).toEqual([{}, {}])
+    })
+
+    it("refazer uma parte não conta como uma rodada", async () => {
+        await seed()
+        const dto = await run()
+        fresh()
+        ai.answers.redo = () => ({ title: "O guardião", text: [part("Agora é um fantasma.", [], true)], ways: [] })
+        await post(`parts/${item(dto, "O guardião").id}/redo`, { guidance: "" })
+        await work()
+        expect([results("chapter.redo"), results("chapter.run"), preparation("requests_total")]).toEqual([{ ok: 1 }, {}, {}])
+    })
+
+    it("desligada, prepara igual e nada é gravado para ela; ligada, nenhum texto sai", async () => {
+        telemetry.configure({ enabled: false })
+        await seed()
+        expect((await run()).run.state).toBe("ready")
+        expect((await chapterPreps().findOne({}))!.metered).toBeUndefined()
+        expect(telemetry.render()).not.toContain("dndicas_preparation")
+        fresh()
+        await run()
+        expect(results("chapter.run")).toEqual({ ok: 1 })
+        expect(telemetry.render()).not.toMatch(new RegExp(`cripta|guardião|duque|${world.id}|${U.gm}`))
     })
 })

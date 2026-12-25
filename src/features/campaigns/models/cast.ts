@@ -1,6 +1,7 @@
 import mongoose from "mongoose"
 import type { CastAsked, CastControl, CastDoubt, CastImage, CastPlace, CastSheet, CastSlot, CastToken, CastTrace } from "../cast/types"
 import type { PrepRef } from "../session-prep/schema"
+import type { Metered } from "../preparation-telemetry-catalog"
 
 /**
  * Elenco da sessão (DND-135), só do mestre: um documento por participante do roteiro, com as escolhas, as fichas que ele virou e o
@@ -63,6 +64,8 @@ export type CastMemberDoc = {
     next: number
     claim?: string
     until?: number
+    /** Só para a coleta (DND-147). */
+    metered?: Metered
     updatedAt: number
 }
 

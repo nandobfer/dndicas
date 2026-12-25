@@ -1,5 +1,5 @@
 import mongoose from "mongoose"
-import { describe, expect, it, vi } from "vitest"
+import { beforeEach, describe, expect, it, vi } from "vitest"
 import { CampaignModel } from "@/features/campaigns/models"
 import { JournalEntries } from "@/features/campaigns/models/journal"
 import { Assets } from "@/features/campaigns/models/media"
@@ -9,6 +9,8 @@ import { PLAN_LIMITS } from "@/features/campaigns/plan/constants"
 import type { PlanCommand } from "@/features/campaigns/plan/schema"
 import type { CampaignPlanDto, PlanEditDto, PlanVersionDetailDto, PlanVersionDto } from "@/features/campaigns/plan/types"
 import { planRoute } from "@/features/campaigns/server/plan/route"
+import { telemetry } from "@/features/telemetry/server/telemetry"
+import { fresh, preparation, results } from "../../telemetry/signals"
 import { audit, publish, state, U } from "../world/mocks"
 import { addEntry, caller, editEntry, happen, journal, op, prep, read, setupWorld, world, type Handler } from "../world/fixture"
 import { add, all, connect, move, P, remove, update } from "./build"
@@ -327,5 +329,32 @@ describe("capítulo aprofundado (DND-129)", () => {
         let rev = 0
         for (const name of names) await edit(rev++, [add(name, "chapter", null, { brief: brief(name, PLAN_LIMITS.blocks, text).map((row, i) => ({ ...row, ways: ways(name, i) })) })])
         expect((await load()).nodes).toHaveLength(40)
+    })
+})
+
+describe("a coleta para o Prognóstico (DND-147)", () => {
+    beforeEach(async () => {
+        fresh()
+        await edit(0, chapters)
+        await save(1, { kind: "manual", name: "Antes da virada" })
+        await edit(1, [update("a", { title: "Mudou" })])
+    })
+
+    it("só a restauração conta, uma vez por pedido", async () => {
+        expect(preparation("operations_total")).toEqual({})
+        const operation = op()
+        for (let i = 0; i < 2; i++) await read(api("versions/1/restore", "POST", {}, { rev: 2, operation }))
+        expect((await load()).revision).toBe(3)
+        expect(results("plan.restore")).toEqual({ ok: 1 })
+        await restore(1, 1, 409)
+        await restore(3, 99, 404)
+        expect(preparation("operations_total")).toEqual({ "plan.restore/ok": 1, "plan.restore/conflict": 1, "plan.restore/refused": 1 })
+        expect(telemetry.render()).not.toMatch(new RegExp(`virada|Mudou|${world.id}|${U.gm}`))
+    })
+
+    it("desligada, a versão volta igual e nada é contado", async () => {
+        telemetry.configure({ enabled: false })
+        expect(titles(await restore(2, 1))).toEqual(["a", "a1", "b"])
+        expect(telemetry.render()).not.toContain("dndicas_preparation")
     })
 })

@@ -4,6 +4,8 @@ import { environmentLabel } from "@/lib/observability/environment"
 import type { AnalysisFailure } from "../../../cast/distribution/constants"
 import type { Outcome } from "../../../cast/distribution/types"
 import { distributions, type AnalysisResult } from "../../../models/cast-distribution"
+import { preparationFailure } from "../../../preparation-telemetry-catalog"
+import { runEnded, runsCancelled } from "../../preparation-telemetry"
 import { paidRows } from "../../structure/costs"
 import { PLACEMENT_ORIGIN } from "./ai"
 
@@ -56,13 +58,28 @@ const measurePlacement = (campaignId: string, sessionId: string, results: readon
         return { ms: results.reduce((sum, row) => sum + row.ms, 0), scenes: results.length, changes: results.reduce((sum, row) => sum + row.changes, 0), eligible, resolved: eligible - total(pending), pending, failures, reused: results.filter((row) => row.reused).length, usd, unknownCost }
     })
 
+/** O pedido inteiro num resultado só. `stopped`: quem encerrou foi o mestre, mesmo o que já tinha sido enviado. */
+function countPlacement(results: readonly AnalysisResult[], stopped: boolean) {
+    const failures = results.flatMap(({ failure }) => failure ?? [])
+    if (failures.includes("stopped") || (stopped && failures.includes("interrupted"))) return runsCancelled("placement.run")
+    const doc = { metered: { round: "", at: Date.now() - results.reduce((sum, row) => sum + row.ms, 0) } }
+    const broken = failures.find((failure) => !preparationFailure(failure).refused)
+    if (failures.length === results.length && failures.length) return runEnded("placement.run", doc, "error", broken ?? failures[0])
+    // Uma cena que mudou ou não cabe não é defeito: as outras valem.
+    runEnded("placement.run", doc, broken ? "partial" : "ok", broken)
+}
+
 /** Um resumo por pedido, quando a última cena dele termina, mesmo que outra passada a tenha terminado. Só emite quem o tira da lista. */
-export async function measureLots(sessionId: string) {
+export async function measureLots(sessionId: string, stopped = false) {
     try {
         const doc = await distributions().findOne({ _id: sessionId }, { projection: { campaignId: 1, lots: 1 } })
         for (const { id, scenes, results } of doc?.lots ?? []) {
             if (results.length < scenes) continue
-            await measurePlacement(doc!.campaignId, sessionId, results, async () => (await distributions().updateOne({ _id: sessionId, "lots.id": id }, { $pull: { lots: { id } } })).modifiedCount > 0)
+            await measurePlacement(doc!.campaignId, sessionId, results, async () => {
+                const taken = (await distributions().updateOne({ _id: sessionId, "lots.id": id }, { $pull: { lots: { id } } })).modifiedCount > 0
+                if (taken) countPlacement(results, stopped)
+                return taken
+            })
         }
     } catch {
         // Sem banco agora: o pedido continua na lista para a próxima passada ou para a retomada.

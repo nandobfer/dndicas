@@ -141,6 +141,12 @@ export const countItems = <A extends PreparationArea>(area: A, kind: Preparation
 export const countSuggestions = (area: SuggestionArea, decision: PreparationDecision, amount = 1) => {
     if (amount > 0) safely(() => suggestions({ area, decision }, amount))
 }
+/** O que o mestre aprovou: como a IA escreveu ou depois de mudar. */
+export function countApproved(area: SuggestionArea, items: readonly { edit: unknown }[]) {
+    const adjusted = items.filter((item) => item.edit).length
+    countSuggestions(area, "accepted", items.length - adjusted)
+    countSuggestions(area, "adjusted", adjusted)
+}
 export const countMaterial = (type: MaterialKind, bytes: number) => safely(() => materials({ type, size: materialSize(bytes) }))
 export const observeCycle = (from: number, to = Date.now()) => {
     if (to >= from) safely(() => cycles({}, (to - from) / 1000))

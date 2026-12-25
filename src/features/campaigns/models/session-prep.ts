@@ -6,6 +6,7 @@ import type { PrepBlock } from "../session-prep/types"
 import type { StructureFailure, StructureFreedom, StructureState } from "../structure/constants"
 import type { Budget } from "../server/structure/capacity"
 import type { ChapterContext, ChapterScope } from "./chapters"
+import type { Metered } from "../preparation-telemetry-catalog"
 
 /**
  * Preparação de sessões (DND-130), só do mestre: uma por sessão do plano, com andamento, gasto e erro próprios. As cenas são itens
@@ -75,6 +76,8 @@ export type SessionPrepDoc = {
     startedAt: number
     updatedAt: number
     finishedAt?: number
+    /** Só para a coleta (DND-147). */
+    metered?: Metered
     /** Última mudança do mestre e a última versão guardada, para a cópia depois de um tempo parado. */
     editedAt?: number
     savedAt?: number

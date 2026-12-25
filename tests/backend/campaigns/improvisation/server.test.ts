@@ -20,6 +20,8 @@ import { playsRoute } from "@/features/campaigns/server/plays/route"
 import type { PrepContent } from "@/features/campaigns/session-prep/schema"
 import { emptyBlock } from "@/features/campaigns/session-prep/types"
 import { MonsterModel } from "@/features/monsters/models/monster"
+import { telemetry } from "@/features/telemetry/server/telemetry"
+import { fresh, results } from "../../telemetry/signals"
 import { add, P, plan } from "../plan/build"
 import { addEntry, caller, op, read, setupWorld, world, type Handler } from "../world/fixture"
 import { audit, publish, state, U } from "../world/mocks"
@@ -266,5 +268,33 @@ describe("partida em andamento", () => {
         const after = await loadPlay(play.id)
         expect(after).toMatchObject({ changed: true, versions: [{}] })
         expect(JSON.stringify(after.script)).toContain("Runas brilham.")
+    })
+})
+
+describe("a coleta para o Prognóstico (DND-147)", () => {
+    beforeEach(fresh)
+
+    it("incorporar conta uma vez, mesmo repetido ou pedido duas vezes ao mesmo tempo", async () => {
+        const { draft } = await shop()
+        const m = await master()
+        await Promise.all([incorporateImprovisation(m, draft._id, 1, {}), incorporateImprovisation(m, draft._id, 1, {})])
+        await incorporate(draft._id)
+        expect(results("improvise.incorporate")).toEqual({ ok: 1 })
+        expect(telemetry.render()).not.toMatch(new RegExp(`Bram|Empório|Vallaki|${world.id}|${U.gm}`))
+    })
+
+    it("a recusa e a disputa com outra janela não são defeito, e depois ainda dá certo", async () => {
+        const { draft } = await shop()
+        await incorporate(draft._id, { destination: { type: "scene", sessionId: S, sceneId: randomUUID() } }, 1, 400)
+        await incorporate(draft._id, {}, 9, 409)
+        await incorporate(draft._id)
+        expect(results("improvise.incorporate")).toEqual({ refused: 1, conflict: 1, ok: 1 })
+    })
+
+    it("desligada, o improviso entra igual e nada é contado", async () => {
+        telemetry.configure({ enabled: false })
+        const { draft } = await shop()
+        expect((await incorporate(draft._id)).status).toBe("incorporated")
+        expect(telemetry.render()).not.toContain("dndicas_preparation")
     })
 })

@@ -30,6 +30,8 @@ import { getCampaignDetail, listMyCampaigns } from "@/features/campaigns/server/
 import { removeFiles } from "@/features/campaigns/server/materials/files"
 import { LostLease } from "@/features/campaigns/server/structure/job"
 import { sceneTokens } from "@/features/campaigns/server/token-scenes"
+import { telemetry } from "@/features/telemetry/server/telemetry"
+import { fresh, preparation, results } from "../../telemetry/signals"
 import { add, all, any, P, plan } from "../plan/build"
 import { addEntry, op, read, setupWorld, world } from "../world/fixture"
 import { audit, publish, state, storage, U } from "../world/mocks"
@@ -826,5 +828,90 @@ describe("quem pode", () => {
         expect(list.find((row) => row.id === base)).toMatchObject({ kind: "adventure", adventure: { levels: { from: 3, to: 6 }, chapters: 2, sessions: 2, created: [{ id, name: "Mesa nova" }] } })
         expect(list.find((row) => row.id === id)!.origin).toEqual({ id: base, name: "Base da cripta" })
         expect((await getCampaignDetail(id, U.A)).origin).toBeUndefined()
+    })
+})
+
+describe("a coleta para o Prognóstico (DND-147)", () => {
+    beforeEach(fresh)
+    const long = () => ({ round: 1, at: Date.now() - 600_000 })
+    const spent = () => preparation("operation_duration_seconds_sum", "adventure.run")[""] ?? 0
+    const fail = async () => {
+        storage.copyFile.mockRejectedValue(new Error("fora"))
+        const { id } = await ask(request(adventure()))
+        await settle()
+        expect(results("adventure.run")).toEqual({})
+        for (let i = 0; i < 4; i++) await settle()
+        expect((await status(id)).state).toBe("failed")
+        return id
+    }
+
+    it("guardar, começar e trazer são pedidos diferentes, e cada cópia tem um desfecho", async () => {
+        const base = await copy(request(adventure()))
+        const made = (await copies().findOne({}))!
+        expect(preparation("items_total")).toEqual({ "adventure/created": Object.values(made.counts).reduce((sum, amount) => sum + amount, 0) })
+        await copy(request(campaign("Mesa nova"), { sourceId: base }))
+        await copy(request(into(world.other)))
+        expect([results("adventure.save"), results("adventure.start"), results("adventure.run")]).toEqual([{ ok: 1 }, { ok: 1 }, { ok: 3 }])
+    })
+
+    it("repetir o pedido não conta de novo, e a espera é separada da execução", async () => {
+        const operation = op()
+        for (let i = 0; i < 2; i++) await ask(request(adventure()), operation)
+        await sweepCopies({ schedule: false })
+        await ask(request(adventure()), operation)
+        expect([results("adventure.save"), results("adventure.run")]).toEqual([{ ok: 1 }, { ok: 1 }])
+        expect(preparation("wait_seconds_count")).toEqual({ "adventure.run": 1 })
+        expect(preparation("operation_duration_seconds_count", "adventure.run")).toEqual({ "": 1 })
+        expect(preparation("resumes_total")).toEqual({})
+    })
+
+    it("a que caiu no meio é retomada e tem um só desfecho, contado desde o início", async () => {
+        const { id } = await ask(request(adventure()))
+        await copies().updateOne({ _id: id }, { $set: { claim: "morto", until: Date.now() - 1, metered: long() } })
+        await settle()
+        expect(results("adventure.run")).toEqual({ ok: 1 })
+        expect(preparation("resumes_total")).toEqual({ "adventure.run": 1 })
+        expect(spent()).toBeGreaterThanOrEqual(600)
+    })
+
+    it("só a última tentativa é falha, e dispensar a que falhou não é outro desfecho", async () => {
+        const id = await fail()
+        expect(results("adventure.run")).toEqual({ error: 1 })
+        await read(api(`copies/${id}/cancel`, "POST"))
+        await settle()
+        expect(results("adventure.run")).toEqual({ error: 1 })
+        expect(preparation("failures_total")).toEqual({ "adventure.run/internal": 1 })
+        expect(preparation("items_total")).toEqual({})
+    })
+
+    it("tentar de novo é outra medição, sem o tempo da anterior", async () => {
+        const id = await fail()
+        await copies().updateOne({ _id: id }, { $set: { metered: long() } })
+        storage.copyFile.mockReset().mockResolvedValue(undefined)
+        await read(api(`copies/${id}/retry`, "POST"))
+        await settle()
+        expect(results("adventure.run")).toEqual({ error: 1, ok: 1 })
+        expect(spent()).toBeLessThan(600)
+    })
+
+    it("parar conta uma vez, e perder o acesso é recusa, não defeito", async () => {
+        const { id } = await ask(request(adventure()))
+        for (let i = 0; i < 2; i++) await read(api(`copies/${id}/cancel`, "POST"))
+        await settle()
+        expect(results("adventure.run")).toEqual({ cancelled: 1 })
+        storage.copyFile.mockImplementationOnce(async () => void access.blocked.add(U.gm))
+        await ask(request(adventure()))
+        await settle()
+        expect(results("adventure.run")).toEqual({ cancelled: 1, refused: 1 })
+    })
+
+    it("desligada, nada é gravado para ela; ligada, nenhum nome sai", async () => {
+        telemetry.configure({ enabled: false })
+        await copy(request(adventure()))
+        expect((await copies().findOne({}))!.metered).toBeUndefined()
+        expect(telemetry.render()).not.toContain("dndicas_preparation")
+        fresh()
+        await copy(request(adventure("Nome da base")))
+        expect(telemetry.render()).not.toMatch(new RegExp(`Nome da base|Varn|Cripta|${world.id}|${U.gm}`))
     })
 })

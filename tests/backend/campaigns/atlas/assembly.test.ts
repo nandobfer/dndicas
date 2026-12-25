@@ -15,6 +15,8 @@ import { recoverAssemblies } from "@/features/campaigns/server/atlas/assembly/re
 import { sweepAssemblies } from "@/features/campaigns/server/atlas/assembly/worker"
 import { instance } from "@/features/campaigns/server/materials/uploads"
 import { logger } from "@/lib/logger"
+import { telemetry } from "@/features/telemetry/server/telemetry"
+import { fresh, preparation, results } from "../../telemetry/signals"
 import { pdf } from "../materials/files"
 import { files, store } from "../materials/mocks"
 import { add, plan } from "../plan/build"
@@ -945,4 +947,91 @@ it("A Most Potent Brew: da cidade à cervejaria, com o bar, a entrada do porão 
     expect((await marksOn("Porão da cervejaria")).map((mark) => mark.title).sort()).toEqual(["Laboratório do mago", "Sala das centopeias", "Sala do enigma"])
     expect(unsettled(review)).toEqual({ points: ["Porão da cervejaria"], rest: [expect.objectContaining({ kind: "parent", title: "Estrada dos Vinhedos", reason: "unplaced" })] })
     expect(calls()).toEqual(["places", "maps", "reading", "reading"])
+})
+
+describe("a coleta para o Prognóstico (DND-147)", () => {
+    beforeEach(() => fresh())
+    const breakMaps = async () => {
+        await buildCoast()
+        await addBook("Mapa da região")
+        known.pages = { "Mapa da região": { place: "Costa da Espada" } }
+        ai.before = (stage) => {
+            if ((stage as string) === "maps") throw new Error("fora do ar")
+        }
+        await begin()
+    }
+
+    it("a montagem conta uma vez, mesmo com outra volta pedida no meio, e sem a pausa das aprovações na espera", async () => {
+        await buildCoast()
+        await requestAssembly(world.id, U.gm, "structure")
+        const now = Date.now()
+        await assemblies().updateMany({}, { $set: { startedAt: now - 600_000, next: now - 2000 } })
+        let late = false
+        ai.before = async () => {
+            if (late) return
+            late = true
+            await addLocation("Ruínas", { body: "Ficam longe." })
+            await requestAssembly(world.id, U.gm, "session")
+        }
+        await sweepAssemblies({ schedule: false })
+        expect((await status()).state).toBe("ready")
+        expect(results("atlas.build")).toEqual({ ok: 1 })
+        expect(preparation("operation_duration_seconds_count", "atlas.build")).toEqual({ "": 1 })
+        const waited = preparation("wait_seconds_sum")["atlas.build"]!
+        expect(waited).toBeGreaterThanOrEqual(2)
+        expect(waited).toBeLessThan(300)
+        expect(preparation("resumes_total")).toEqual({})
+    })
+
+    it("só a última tentativa encerra, e a que o mestre manda de novo é outra medição", async () => {
+        await breakMaps()
+        await work()
+        expect(results("atlas.build")).toEqual({})
+        await work()
+        expect((await status()).state).toBe("failed")
+        expect(results("atlas.build")).toEqual({ error: 1 })
+        expect(preparation("failures_total")).toEqual({ "atlas.build/provider": 1 })
+        expect(preparation("resumes_total")).toEqual({})
+        await assemblies().updateMany({}, { $set: { "metered.at": Date.now() - 7_200_000 } })
+        ai.before = null
+        expect((await assemble()).state).toBe("ready")
+        expect(results("atlas.build")).toEqual({ error: 1, ok: 1 })
+        expect(preparation("operation_duration_seconds_sum")["atlas.build"]).toBeLessThan(3600)
+    })
+
+    it("a que caiu no meio é retomada e continua a mesma conta", async () => {
+        await buildCoast()
+        await begin()
+        const { round } = (await assemblies().findOne({}))!
+        await assemblies().updateMany({}, { $set: { claim: "morto", until: Date.now() - 1, metered: { round, at: Date.now() - 600_000 } } })
+        await work()
+        expect(results("atlas.build")).toEqual({ ok: 1 })
+        expect(preparation("resumes_total")).toEqual({ "atlas.build": 1 })
+        expect(preparation("operation_duration_seconds_sum")["atlas.build"]).toBeGreaterThanOrEqual(600)
+    })
+
+    it("parar conta uma vez, e a passada que estava no meio não conta outro desfecho", async () => {
+        await buildCoast()
+        await begin()
+        ai.before = async () => {
+            for (let i = 0; i < 2; i++) await read(atlas("assembly", "DELETE"))
+        }
+        await work()
+        expect((await status()).state).toBe("canceled")
+        expect(results("atlas.build")).toEqual({ cancelled: 1 })
+        expect(preparation("operation_duration_seconds_count")).toEqual({})
+    })
+
+    it("desligada, monta igual e nada é gravado para ela; ligada, nenhum nome sai", async () => {
+        telemetry.configure({ enabled: false })
+        await buildCoast()
+        expect((await assemble()).state).toBe("ready")
+        expect((await assemblies().findOne({}))!.metered).toBeUndefined()
+        expect(telemetry.render()).not.toContain("dndicas_preparation")
+        fresh()
+        await addLocation("Ruínas", { body: "Ficam longe." })
+        await assemble()
+        expect(results("atlas.build")).toEqual({ ok: 1 })
+        expect(telemetry.render()).not.toMatch(new RegExp(`Phandalin|Costa|Ruínas|${world.id}|${U.gm}`))
+    })
 })

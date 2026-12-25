@@ -43,6 +43,8 @@ import { add, P, plan } from "../plan/build"
 import { resetPreps } from "../session-prep/mocks"
 import { addCharacter, caller, read, setupWorld, world, type Handler } from "../world/fixture"
 import { publish, state, U } from "../world/mocks"
+import { telemetry } from "@/features/telemetry/server/telemetry"
+import { fresh, preparation, results } from "../../telemetry/signals"
 
 vi.mock("@/lib/db", async () => (await import("../world/mocks")).db)
 vi.mock("@/core/database/db", async () => (await import("../world/mocks")).coreDb)
@@ -566,14 +568,14 @@ describe("sem IA", () => {
     })
 })
 
-describe("com IA", () => {
-    const ready = async () => {
-        await linkScene("Portão", sceneId)
-        for (const name of ["Mira", "Tobias", "Strahd"]) await write("Portão", person(name))
-        await prepareCast()
-        await sweep()
-    }
+const ready = async () => {
+    await linkScene("Portão", sceneId)
+    for (const name of ["Mira", "Tobias", "Strahd"]) await write("Portão", person(name))
+    await prepareCast()
+    await sweep()
+}
 
+describe("com IA", () => {
     it("posiciona quem está, tira quem é só citado e mostra a estimativa antes", async () => {
         await ready()
         placing({ Mira: { presence: "here", cell: [3, 4] }, Tobias: { presence: "away" }, Strahd: { presence: "cited", reason: "Só falam <b>dele</b>." } })
@@ -986,4 +988,79 @@ it("os códigos trocados não chegam a quem não existe", async () => {
     await analyse()
     const mira: OccurrenceDto = of(await load(), "Mira")
     expect(mira).toMatchObject({ situation: "placed", token: { live: false } })
+})
+
+describe("a coleta para o Prognóstico (DND-147)", () => {
+    beforeEach(() => fresh())
+    const here = () => placing({ Mira: { presence: "here", cell: [3, 4] }, Tobias: { presence: "here", cell: [5, 4] }, Strahd: { presence: "here", cell: [7, 4] }, Ireena: { presence: "here", cell: [3, 4] } })
+
+    it("o pedido conta uma vez, com quantas cenas tiver, e a passada sem IA não conta", async () => {
+        await ready()
+        await write("Fosso", person("Ireena"))
+        const second = await makeScene("Fosso")
+        await linkScene("Fosso", second)
+        await prepareCast()
+        await sweep()
+        expect(results("placement.run")).toEqual({})
+        here()
+        await ask([sceneId, second])
+        await sweep()
+        await sweep()
+        expect(results("placement.run")).toEqual({ ok: 1 })
+        expect(preparation("wait_seconds_count")["placement.run"]).toBe(1)
+        expect(preparation("operation_duration_seconds_count")["placement.run"]).toBe(1)
+    })
+
+    it("a resposta que não chegou é falha, e a cena que mudou é recusa do pedido", async () => {
+        await ready()
+        writer.lost = true
+        await analyse()
+        expect(results("placement.run")).toEqual({ error: 1 })
+        writer.lost = false
+        here()
+        const answer = writer.answer
+        const map = await makeMap("Novo")
+        writer.generate.mockImplementationOnce(async (request) => {
+            await request.dispatch?.()
+            await Scenes.updateOne({ _id: sceneId }, { $set: map })
+            return { text: JSON.stringify(answer(request.prompt)) }
+        })
+        await analyse()
+        expect(results("placement.run")).toEqual({ error: 1, refused: 1 })
+    })
+
+    it("parar conta como cancelada, uma vez, mesmo com a leitura da tela e a rotina logo depois", async () => {
+        await ready()
+        await ask([sceneId])
+        await send("stop")
+        await recoverDistributions()
+        await sweep()
+        expect(results("placement.run")).toEqual({ cancelled: 1 })
+        expect(preparation("failures_total")).toEqual({})
+    })
+
+    it("o servidor que caiu no meio conta a retomada, e o desfecho uma vez só", async () => {
+        await ready()
+        here()
+        await ask([sceneId])
+        await distributions().updateOne({ _id: ONE }, { $set: { next: 0, claim: "antigo", until: 1 } })
+        await sweep()
+        await recoverDistributions()
+        expect(preparation("resumes_total")).toEqual({ "placement.run": 1 })
+        expect(results("placement.run")).toEqual({ ok: 1 })
+    })
+
+    it("desligada, posiciona igual; ligada, nenhum texto sai", async () => {
+        telemetry.configure({ enabled: false })
+        await ready()
+        here()
+        await analyse()
+        expect(of(await load(), "Mira").token!.position).toEqual(cell(2, 3))
+        expect(telemetry.render()).not.toContain("dndicas_preparation")
+        fresh()
+        await rewrite("Espera na ponte.")
+        await analyse()
+        expect(results("placement.run")).toEqual({ ok: 1 })
+        expect(telemetry.render()).not.toMatch(new RegExp(`Mira|Portão|ponte|${world.id}|${U.gm}`))
+    })
 })

@@ -11,8 +11,10 @@ import { loadRecords, recordOf } from "../analysis/records"
 import { requireWritable, type Master } from "../materials/access"
 import { instance } from "../materials/uploads"
 import { setHouseRules } from "../plan/house-rules"
+import { countSuggestions, runsCancelled } from "../preparation-telemetry"
 import { structureConflict, structureMissing, structureRunning } from "./access"
 import { addItem, dropItem, loadItems, settleItem, writeItem, type StoredItem } from "./items"
+import { operationOf } from "./job"
 import { joinSheets } from "./join"
 import { configOf } from "./queries"
 import { newId, sheetPages } from "./reading"
@@ -66,8 +68,10 @@ export async function retryStructure(master: Master, revision: number) {
 }
 
 export async function cancelStructure(master: Master) {
-    const saved = await structures().updateOne({ _id: master.campaignId, state: "running" }, { $set: { state: "canceled", updatedAt: Date.now() }, $inc: { revision: 1, generation: 1 }, $unset: { claim: 1, until: 1 } })
-    if (saved.matchedCount) await announce(master, "parar")
+    const saved = await structures().findOneAndUpdate({ _id: master.campaignId, state: "running" }, { $set: { state: "canceled", updatedAt: Date.now() }, $inc: { revision: 1, generation: 1 }, $unset: { claim: 1, until: 1 } }, { projection: { redo: 1 } })
+    if (!saved) return
+    runsCancelled(operationOf(saved))
+    await announce(master, "parar")
 }
 
 export async function redoItem(master: Master, revision: number, id: string, guidance: string) {
@@ -154,7 +158,9 @@ async function settleReading(campaignId: string, doc: StructureDoc, command: Ext
 export async function commandStructure(master: Master, revision: number, command: StructureCommand) {
     requireWritable(master)
     const { campaignId } = master
+    let discarded = 0
     await mongoose.connection.transaction(async (session) => {
+        discarded = 0
         const doc = await structures().findOneAndUpdate({ _id: campaignId, revision }, { $inc: { revision: 1 }, $set: { updatedAt: Date.now() } }, { session })
         if (!doc) throw structureConflict()
         if (command.type === "swap") {
@@ -181,6 +187,7 @@ export async function commandStructure(master: Master, revision: number, command
                 pendingOnly(item)
                 await save({ ...item, status: "rejected" })
             }
+            discarded = new Set(command.ids).size
             return
         }
         const item = find(command.id)
@@ -215,11 +222,13 @@ export async function commandStructure(master: Master, revision: number, command
             }
             case "dismiss-update": {
                 if (!item.update) return
+                discarded = 1
                 // O que ele dispensou passa a ser o ponto de comparação: a mesma sugestão não volta.
                 const kept = Object.fromEntries(Object.keys(item.update).map((key) => [key, effective(item)[key as keyof StructureContent]]))
                 return save({ ...item, machine: { ...item.machine, ...item.update }, edit: { ...item.edit, ...kept }, update: null })
             }
         }
     })
+    countSuggestions("structure", "discarded", discarded)
     await announce(master, command.type)
 }

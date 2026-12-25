@@ -5,6 +5,7 @@ import { loadMaterialReader } from "@/features/ai/server/material-reader"
 import { logger } from "@/lib/logger"
 import { ACTIVE_VERSIONS, FINAL_FAILURES } from "../../materials/constants"
 import { versions, type VersionDoc, type VersionPhase } from "../../models/materials"
+import { claimed, countItems, runEnded, runStarted } from "../preparation-telemetry"
 import { readWithAi } from "./ai"
 import { workspace } from "./files"
 import { finishVersion } from "./finish"
@@ -59,14 +60,16 @@ async function take({ phases, max }: (typeof LANES)[number], lane: number, setti
     return jobs
 }
 
-function claim(phases: VersionPhase[]) {
+async function claim(phases: VersionPhase[]): Promise<VersionDoc | null> {
     const now = Date.now()
-    return versions().findOneAndUpdate(
+    const set = { claim: randomUUID(), until: now + LEASE, state: "reading" as const, updatedAt: now }
+    const before = await versions().findOneAndUpdate(
         { instance: instance(), state: { $in: ACTIVE_VERSIONS }, phase: { $in: phases }, next: { $lte: now }, $or: [{ until: { $exists: false } }, { until: { $lte: now } }] },
-        { $set: { claim: randomUUID(), until: now + LEASE, state: "reading", updatedAt: now } },
+        { $set: set },
         // `finish` antes de `ai`: um texto pronto não espera o digitalizado do lado.
-        { sort: { phase: -1, next: 1, createdAt: 1 }, returnDocument: "after" },
+        { sort: { phase: -1, next: 1, createdAt: 1 }, returnDocument: "before" },
     )
+    return claimed<VersionDoc, typeof set>(before, set, before?._id)
 }
 
 async function work(version: VersionDoc, settings: MaterialReaderSettings) {
@@ -86,6 +89,7 @@ async function work(version: VersionDoc, settings: MaterialReaderSettings) {
     let space: Awaited<ReturnType<typeof workspace>> | undefined
     const job: Job = { version, claim: version.claim!, signal: lease.signal, dir: "", settings, slice: Date.now() + SLICE }
     try {
+        await runStarted("material.import", version, { round: version._id }, (metered) => versions().updateOne(owner, { $set: { metered } }))
         await notifyMaterials(version.campaignId, version.createdBy)
         space = await workspace()
         job.dir = space.dir
@@ -111,5 +115,8 @@ async function fail(job: Job, error: unknown) {
     if (attempts < ATTEMPTS && !FINAL_FAILURES.includes(code)) return commit(job, { attempts, next: Date.now() + backoff(attempts) })
     // O que já foi lido continua valendo.
     const kept = job.version.counts.done > 0
-    await commit(job, { attempts, state: kept ? "partial" : "failed", failure: code, readAt: Date.now() })
+    const { metered } = job.version
+    await commit(job, { attempts, state: kept ? "partial" : "failed", failure: code, readAt: Date.now() }, undefined, ["metered"])
+    runEnded("material.import", { metered }, kept ? "partial" : "error", code)
+    if (code === "duplicate") countItems("materials", "deduplicated", 1)
 }

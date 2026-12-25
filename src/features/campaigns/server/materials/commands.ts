@@ -3,6 +3,7 @@ import { DomainError } from "@/lib/api/route"
 import { ACTIVE_VERSIONS, type ConflictDecision } from "../../materials/constants"
 import type { MaterialPatch } from "../../materials/schema"
 import { conflicts, marks, materials, parts, versions, type MaterialDoc, type VersionDoc } from "../../models/materials"
+import { countRequest, runsCancelled } from "../preparation-telemetry"
 import { materialMissing, stale, type Master } from "./access"
 import { auditMaterial, notifyMaterials } from "./realtime"
 import { wakeMaterials } from "./wake"
@@ -47,31 +48,34 @@ export async function patchMaterial(master: Master, id: string, revision: number
     await done(master)
 }
 
-/** A versão sai de cena já; o arquivo é apagado pela limpeza, depois que o endereço de envio vence. */
-async function dropVersions(list: Pick<VersionDoc, "_id">[], session: ClientSession) {
+/** A versão sai de cena já; o arquivo é apagado pela limpeza, depois que o endereço de envio vence. Devolve quantas ainda não tinham terminado. */
+async function dropVersions(list: Pick<VersionDoc, "_id" | "state">[], session: ClientSession): Promise<number> {
     const ids = list.map((v) => v._id)
     await versions().updateMany({ _id: { $in: ids } }, { $set: { state: "removing", next: 0, updatedAt: Date.now() }, $unset: { hash: 1, source: 1, claim: 1, until: 1, url: 1, sketch: 1, outline: 1 } }, { session })
     await parts().deleteMany({ version: { $in: ids } }, { session })
     await marks().deleteMany({ version: { $in: ids } }, { session })
     await conflicts().deleteMany({ $or: [{ "a.version": { $in: ids } }, { "b.version": { $in: ids } }] }, { session })
+    return list.filter(({ state }) => state === "waiting" || ACTIVE_VERSIONS.includes(state)).length
 }
 
 export async function deleteMaterial(master: Master, id: string, revision: number) {
-    await transaction(async (session) => {
+    const open = await transaction(async (session) => {
         await owned(master, id, revision, session)
-        await dropVersions(await versions().find({ material: id }, { session, projection: { _id: 1 } }).toArray(), session)
+        const dropped = await dropVersions(await versions().find({ material: id }, { session, projection: { _id: 1, state: 1 } }).toArray(), session)
         const removed = await materials().deleteOne({ _id: id, revision }, { session })
         if (!removed.deletedCount) throw stale()
         await materials().deleteMany({ campaignId: master.campaignId, "movedTo.materialId": id }, { session })
         await materials().updateMany({ campaignId: master.campaignId, similar: id }, { $unset: { similar: 1 } }, { session })
+        return dropped
     })
+    runsCancelled("material.import", open)
     await auditMaterial(master.userId, id, "EXCLUIR", { campaignId: master.campaignId })
     await done(master)
     wakeMaterials()
 }
 
 export async function deleteVersion(master: Master, id: string, number: number, revision: number) {
-    await transaction(async (session) => {
+    const open = await transaction(async (session) => {
         const material = await owned(master, id, revision, session)
         const list = await versions().find({ material: id, state: { $nin: ["uploading", "removing"] } }, { session }).sort({ version: -1 }).toArray()
         const version = list.find((v) => v.version === number)
@@ -79,9 +83,11 @@ export async function deleteVersion(master: Master, id: string, number: number, 
         if (list.length === 1) throw new DomainError(409, "Esta é a única versão. Exclua o material inteiro.")
         const others = list.filter((v) => v !== version)
         const current = material.current === number ? (others.find((v) => v.counts.done) ?? others[0]!).version! : material.current
-        await dropVersions([version], session)
+        const dropped = await dropVersions([version], session)
         await advance(id, revision, { $set: { current } }, session)
+        return dropped
     })
+    runsCancelled("material.import", open)
     await auditMaterial(master.userId, id, "EXCLUIR", { campaignId: master.campaignId, version: number })
     await done(master)
 }
@@ -111,6 +117,7 @@ export async function joinMaterial(master: Master, id: string, revision: number,
 /** Ler com IA o que passou do limite automático (e comparar de novo, agora com o texto que faltava). Devolve quantos entraram na fila; o que já está lendo não conta. */
 export async function readWaiting(master: Master, ids: string[]) {
     const result = await versions().updateMany({ _id: { $in: ids }, campaignId: master.campaignId, state: "waiting" }, { $set: { state: "queued", phase: "ai", ai: true, attempts: 0, next: 0, updatedAt: Date.now() }, $unset: { failure: 1, compared: 1 } })
+    countRequest("material.import", result.modifiedCount)
     if (result.modifiedCount) {
         await auditMaterial(master.userId, master.campaignId, "ATUALIZAR", { action: "ler-com-ia", versions: result.modifiedCount })
         await done(master)
@@ -139,6 +146,7 @@ export async function retryVersion(master: Master, id: string, number: number) {
         )
         if (!updated.matchedCount) throw busy()
     })
+    countRequest("material.import", 1)
     await auditMaterial(master.userId, id, "ATUALIZAR", { campaignId: master.campaignId, action: "tentar-de-novo", version: number })
     await done(master)
     wakeMaterials()

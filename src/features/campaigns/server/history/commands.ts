@@ -15,6 +15,7 @@ import { loadViewer } from "../journal/visibility"
 import { requireWritable, type Master } from "../materials/access"
 import { instance } from "../materials/uploads"
 import { contentOf } from "../plan/plan"
+import { countSuggestions, runsCancelled } from "../preparation-telemetry"
 import { loadPlan } from "./apply-plan"
 import { goneNotes, historyConflict, historyMissing, loadItems, requireNotes, writeItem } from "./items"
 import { auditHistory, notifyHistory } from "./realtime"
@@ -78,7 +79,9 @@ export async function retryHistory(master: Master, revision: number) {
 
 export async function cancelHistory(master: Master) {
     const saved = await histories().updateOne({ _id: master.campaignId, state: "running" }, { $set: { state: "canceled", updatedAt: Date.now() }, $inc: { revision: 1, generation: 1 }, $unset: { claim: 1, until: 1 } })
-    if (saved.matchedCount) await announce(master, "parar")
+    if (!saved.matchedCount) return
+    runsCancelled("history.run")
+    await announce(master, "parar")
 }
 
 /* ------------------------------------------------------------------ itens */
@@ -198,7 +201,10 @@ async function edit(campaignId: string, item: HistoryItem, changes: HistoryEdit,
 export async function commandHistory(master: Master, command: HistoryCommand) {
     requireWritable(master)
     const { campaignId } = master
+    let discarded = 0
     await mongoose.connection.transaction(async (session) => {
+        // O Mongo pode repetir a transação: a conta recomeça com ela.
+        discarded = 0
         const items = await loadItems(campaignId, session)
         const find = ({ id, revision }: { id: string; revision: number }) => {
             const item = items.find((row) => row.id === id)
@@ -212,6 +218,7 @@ export async function commandHistory(master: Master, command: HistoryCommand) {
                 if (item.status === "approved" || item.status === "known") throw decided()
                 if (command.status !== "rejected" && lostTo(item, items)) throw new DomainError(409, LOST, "CONTRADICTION")
                 await writeItem(campaignId, item, { status: command.status }, session)
+                if (command.status === "rejected") discarded++
             }
             return
         }
@@ -237,7 +244,9 @@ export async function commandHistory(master: Master, command: HistoryCommand) {
                 if (!item.update) throw historyConflict()
                 // As fontes de agora ficam guardadas, para a mesma mudança não voltar na próxima rodada.
                 await writeItem(campaignId, item, { update: null, sources: item.update.sources }, session)
+                discarded++
         }
     })
+    countSuggestions("history", "discarded", discarded)
     await announce(master, command.type)
 }

@@ -68,3 +68,6 @@ export async function commit(job: Job, set: Partial<StructureDoc>, { unset = [],
     )
     if (!saved.matchedCount) throw new LostLease()
 }
+
+/** Refazer um item só não é uma rodada nova. */
+export const operationOf = ({ redo }: Pick<StructureDoc, "redo">) => (redo ? "structure.redo" : "structure.run")

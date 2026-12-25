@@ -4,9 +4,10 @@ import { loadCampaignStructurer } from "@/features/ai/server/campaign-structurer
 import { logger } from "@/lib/logger"
 import { identifications, structures, structureStages, type StructureDoc } from "../../models/structure"
 import { instance } from "../materials/uploads"
+import { claimed, runEnded, runStarted } from "../preparation-telemetry"
 import { runIdentification } from "./identify"
 import { loadItems, saveRedo, saveRound } from "./items"
-import { backoff, commit, failureOf, free, LEASE, leased, LostLease, type Job } from "./job"
+import { backoff, commit, failureOf, free, LEASE, leased, LostLease, operationOf, type Job } from "./job"
 import { notifyStructure } from "./realtime"
 import { roundSpent } from "./costs"
 import { generate, regenerate } from "./stages"
@@ -50,7 +51,9 @@ async function take(lane: keyof typeof running, max: number, claim: () => Promis
 
 async function round() {
     const now = Date.now()
-    const doc = await structures().findOneAndUpdate({ instance: instance(), state: "running", ...free(now) }, { $set: { claim: randomUUID(), until: now + LEASE, updatedAt: now } }, { sort: { next: 1 }, returnDocument: "after" })
+    const own = { claim: randomUUID(), until: now + LEASE, updatedAt: now }
+    const before = await structures().findOneAndUpdate({ instance: instance(), state: "running", ...free(now) }, { $set: own }, { sort: { next: 1 }, returnDocument: "before" })
+    const doc = claimed(before, own, before?.generation)
     return doc && (() => work(doc))
 }
 
@@ -75,14 +78,19 @@ async function work(doc: StructureDoc) {
 
 async function run(job: Job) {
     const { redo, _id: campaignId } = job.doc
+    const operation = operationOf(job.doc)
+    // `generation`: continuar de onde parou é outra execução da mesma rodada.
+    await runStarted(operation, job.doc, { round: job.doc.generation, since: job.doc.next }, (metered) => commit(job, { metered }))
     if (redo) {
         const items = await loadItems(campaignId)
         const item = items.find((row) => row.id === redo.item)
-        if (item) return saveRedo(job, item.id, await regenerate(job, item, items, redo.guidance))
-        return commit(job, { state: "ready" }, { unset: ["redo", "failure"], bump: true })
+        if (item) await saveRedo(job, item.id, await regenerate(job, item, items, redo.guidance))
+        else await commit(job, { state: "ready" }, { unset: ["redo", "failure"], bump: true })
+        return runEnded(operation, job.doc, item ? "ok" : "refused")
     }
     const result = await generate(job)
     const saved = await saveRound(job, result)
+    runEnded(operation, job.doc, "ok")
     // Só contagens: nem campanha, nem nomes, nem textos.
     logger.info({ module: "campaign-structure", ...result.counts, ...saved, seconds: Math.round((Date.now() - job.doc.startedAt) / 1000), ...(await roundSpent("campaign-structure", campaignId, job.doc.round ?? 0)) }, "Estruturação concluída.")
     await structureStages().deleteMany({ campaignId, updatedAt: { $lt: Date.now() - KEEP } })
@@ -96,6 +104,7 @@ async function fail(job: Job, error: unknown) {
     logger.warn({ module: "campaign-structure", campaignId: job.doc._id, code, attempts, ...(code === "internal" ? { reason: (error as Error)?.name } : {}) }, "Estruturação da campanha falhou.")
     if (!final && attempts < job.settings.attempts) return commit(job, { attempts, next: Date.now() + backoff(attempts) })
     await commit(job, { attempts, state: "failed", failure: code, finishedAt: Date.now() }, { bump: true })
+    runEnded(operationOf(job.doc), job.doc, "error", code)
 }
 
 async function text() {

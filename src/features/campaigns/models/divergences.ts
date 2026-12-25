@@ -1,6 +1,7 @@
 import mongoose from "mongoose"
 import type { DivergenceRunState, DivergenceStage, MatchWay, Verdict } from "../divergence/constants"
 import type { EffectReading, MatchReading } from "../divergence/types"
+import type { Metered } from "../preparation-telemetry-catalog"
 import type { StructureFailure } from "../structure/constants"
 
 /**
@@ -33,6 +34,8 @@ export type DivergenceRunDoc = {
     startedAt: number
     updatedAt: number
     finishedAt?: number
+    /** Só para a coleta (DND-147). */
+    metered?: Metered
 }
 
 /** `stamp` e `target`: o fato e o item do plano como a IA os leu. Se um deles mudou, a leitura não vale mais. */

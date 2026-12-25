@@ -34,6 +34,7 @@ import { requestDistribution } from "../cast/distribution/request"
 import { auditChapter, notifyChapters } from "./realtime"
 import { planDocOf } from "./round"
 import { chapterState, type ChapterState } from "./state"
+import { countApproved, countItems, countSuggestions, measurePreparation } from "../preparation-telemetry"
 
 /**
  * Aplicação de um capítulo (DND-129): fichas, plano, proposta e auditoria numa transação só. Ou entra tudo o que o mestre
@@ -58,9 +59,10 @@ async function resolverOf(campaignId: string, parts: readonly StoredPart[], sess
 const PEOPLE: ReadonlySet<string> = new Set(["npc", "character", "faction"])
 
 /** Cria as fichas e só depois as liga umas às outras. Registro que já existe é usado como está. */
-async function placeSheets(viewer: JournalViewer, { parts, records }: ChapterState, session: ClientSession): Promise<{ parts: StoredPart[]; resolve: Resolve; created: number }> {
+async function placeSheets(viewer: JournalViewer, { parts, records }: ChapterState, session: ClientSession): Promise<{ parts: StoredPart[]; resolve: Resolve; created: number; reused: number }> {
     const fresh = new Map<string, ReturnType<typeof blankSheet>>()
     const placed: StoredPart[] = []
+    let reused = 0
     for (const part of parts) {
         if (!isCast(part.kind) || part.status !== "pending") {
             placed.push(part)
@@ -72,7 +74,7 @@ async function placeSheets(viewer: JournalViewer, { parts, records }: ChapterSta
             const input = blankSheet(part.kind, effectivePart(part).title, record)
             await createEntryIn(viewer, session, `chapter:${part.id}`, input, part.id)
             fresh.set(part.id, input)
-        }
+        } else reused++
         placed.push({ ...part, status: "approved", news: false, applied: { entryId: record?.entry?.id ?? part.id } })
     }
     const resolve = await resolverOf(viewer.campaignId, placed, session)
@@ -84,7 +86,7 @@ async function placeSheets(viewer: JournalViewer, { parts, records }: ChapterSta
         const details = { ...emptyDetails(), scope: content.scope, participants: participants.map((id) => ({ kind: "entry" as const, id, count: 1 })) }
         await updateEntryIn(viewer, session, part.id, 1, sheetInput(part, content, { ...base, details }, resolve), { history: false })
     }
-    return { parts: placed, resolve, created: fresh.size }
+    return { parts: placed, resolve, created: fresh.size, reused }
 }
 
 /* ------------------------------------------------------------------ plano */
@@ -210,8 +212,10 @@ function settled(part: StoredPart, places: ChapterState["places"], after: PlanCo
     return { ...rest, status: "approved", news: false, machine: { ...part.machine, ...update }, edit: Object.keys(edit).length ? edit : null, update: null, last: marks.get(part.id) ?? null }
 }
 
-export async function applyChapter(campaignId: string, userId: string, chapterId: string, revision: number, { planRevision, expected }: { planRevision: number; expected: readonly string[] }) {
-    const { viewer, created } = await ownerTransaction(campaignId, userId, async (viewer, session) => {
+export const applyChapter = (...args: Parameters<typeof apply>) => measurePreparation("chapter.apply", () => apply(...args))
+
+async function apply(campaignId: string, userId: string, chapterId: string, revision: number, { planRevision, expected }: { planRevision: number; expected: readonly string[] }) {
+    const { viewer, created, reused, fresh, updated } = await ownerTransaction(campaignId, userId, async (viewer, session) => {
         const own = viewer.campaignId
         const doc = await chapterPreps().findOne({ _id: chapterId, campaignId: own }, { session })
         if (!doc) throw chapterMissing()
@@ -233,7 +237,7 @@ export async function applyChapter(campaignId: string, userId: string, chapterId
         if (!changes.length) throw new DomainError(400, "Não há nada novo para aplicar.", "NOTHING_TO_APPLY")
         if (counts.sheets > L.sheets) throw new DomainError(400, `Uma aplicação cria até ${L.sheets} fichas. Recuse algumas e prepare de novo depois.`, "CHAPTER_LIMIT")
 
-        const { parts, resolve, created } = await placeSheets(viewer, state, session)
+        const { parts, resolve, created, reused } = await placeSheets(viewer, state, session)
         const open = new Set(before.nodes.filter((node) => node.parentId === chapterId && node.kind === "session" && node.session && !isLived(before, node.id, state.lived)).map((node) => node.id))
         const { plan: after, joined } = (() => {
             try {
@@ -254,8 +258,14 @@ export async function applyChapter(campaignId: string, userId: string, chapterId
         const saved = await chapterPreps().updateOne({ _id: chapterId, campaignId: own, revision }, { $set: { options, chosen: state.chosen, appliedAt: now, updatedAt: now }, $inc: { revision: 1 } }, { session })
         if (!saved.matchedCount) throw chapterConflict()
         await auditChapter(userId, chapterId, { action: "aplicar", ...counts, joined: joined.size }, session)
-        return { viewer, created }
+        const fresh = state.parts.filter((part) => part.status === "pending")
+        const updated = state.parts.filter((part) => part.status === "approved" && !isCast(part.kind) && takesUpdate(part, state.places.get(part.id)!)).length
+        return { viewer, created, reused, fresh, updated }
     })
+    countItems("chapters", "created", created)
+    countItems("chapters", "reused", reused)
+    countApproved("chapters", fresh)
+    countSuggestions("chapters", "accepted", updated)
     if (created) await notifyJournal(viewer.campaignId, viewer.ownerId, { kind: "owner" })
     await notifyPlan(viewer.campaignId, viewer.ownerId)
     await notifyChapters(viewer.campaignId, viewer.ownerId)

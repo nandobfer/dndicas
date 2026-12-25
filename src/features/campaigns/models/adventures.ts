@@ -2,6 +2,7 @@ import mongoose from "mongoose"
 import type { CopyFailure, CopyStage, CopyState } from "../adventures/constants"
 import type { CopiedCollection } from "../adventures/registry"
 import type { PlanContent, PlanNode } from "../plan/types"
+import type { Metered } from "../preparation-telemetry-catalog"
 import type { CastMemberDoc } from "./cast"
 import type { CopyRequest } from "../adventures/schema"
 
@@ -49,6 +50,8 @@ export type CopyDoc = {
     createdAt: number
     updatedAt: number
     finishedAt?: number
+    /** Só para a coleta (DND-147). Tentar de novo a apaga: é outra medição. */
+    metered?: Metered
 }
 
 /** `requires`: os pré-requisitos, com os ids do destino, que um item parcial trouxe. Os outros ainda faltam, e não foi o mestre quem os tirou. */

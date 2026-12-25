@@ -1,6 +1,7 @@
 import mongoose from "mongoose"
 import type { AnalysisFailure, AnalysisState } from "../cast/distribution/constants"
 import type { OccurrenceRecord } from "../cast/distribution/types"
+import type { Metered } from "../preparation-telemetry-catalog"
 
 /** Análise de uma cena da mesa pela IA. Uma por mapa: a resposta vale para todos os que estão nele. */
 export interface DistributionAnalysis {
@@ -70,6 +71,8 @@ export interface DistributionDoc {
     /** O que o mestre escolheu da última vez ao preparar o elenco. */
     wantsAi?: { on: boolean; at: number }
     updatedAt: number
+    /** Só para a coleta (DND-147) e só em memória: o tempo de cada pedido já está em `lots`. */
+    metered?: Metered
 }
 /** Sessão que ainda não pediu nada. */
 export const idleDistribution = () => ({ asked: 0, done: 0, busy: false, attempts: 0, next: 0, failed: false, analyses: [] })

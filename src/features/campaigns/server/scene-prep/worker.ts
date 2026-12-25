@@ -15,6 +15,7 @@ import type { ImageEdit, PlaceSource } from "../../scene-prep/schema"
 import { mayRead } from "../materials/access"
 import { instance } from "../materials/uploads"
 import { actor } from "../media/access"
+import { claimed, runEnded, runStarted } from "../preparation-telemetry"
 import { backoff, free, LEASE, leased, LostLease } from "../structure/job"
 import { placeNode } from "./access"
 import { findCandidates } from "./candidates"
@@ -52,9 +53,11 @@ async function drain(lane: Lane) {
     }
 }
 
-function claim(lane: Lane) {
+async function claim(lane: Lane): Promise<ScenePrepDoc | null> {
     const now = Date.now()
-    return scenePreps().findOneAndUpdate({ instance: instance(), "tasks.0": LANES[lane], ...free(now) }, { $set: { claim: randomUUID(), until: now + LEASE, updatedAt: now } }, { sort: { next: 1, updatedAt: 1 }, returnDocument: "after" })
+    const set = { claim: randomUUID(), until: now + LEASE, updatedAt: now }
+    const before = await scenePreps().findOneAndUpdate({ instance: instance(), "tasks.0": LANES[lane], ...free(now) }, { $set: set }, { sort: { next: 1, updatedAt: 1 }, returnDocument: "before" })
+    return claimed<ScenePrepDoc, typeof set>(before, set, before?.tasks[0])
 }
 
 async function work(doc: ScenePrepDoc) {
@@ -64,7 +67,10 @@ async function work(doc: ScenePrepDoc) {
         async (signal) => {
             const job: PlaceJob = { doc, claim: doc.claim!, signal }
             try {
+                // Na primeira tentativa, `next` é quando a tarefa entrou na fila ou chegou a vez dela.
+                await runStarted("scene.prepare", doc, { round: doc.tasks[0]!, ...(doc.attempts ? {} : { since: doc.next }) }, (metered) => scenePreps().updateOne(owner, { $set: { metered } }))
                 await run(job)
+                runEnded("scene.prepare", doc, "ok")
             } catch (error) {
                 if (error instanceof LostLease || signal.aborted) return
                 await fail(job, error).catch((reason: unknown) => logger.error({ module: "campaign-scene-prep", campaignId: doc.campaignId, sceneId: doc._id, reason: (reason as Error)?.name }, "Não foi possível registrar a falha da preparação de um lugar."))
@@ -193,4 +199,5 @@ async function fail(job: PlaceJob, error: unknown) {
     // Sem a origem, a conferência que viria depois não tem o que conferir.
     const lost = task === "origin" && doc.tasks.includes("inspect") ? { "inspection.state": "failed", "inspection.failure": code } : {}
     await commit(job, { [`${step}.state`]: "failed", [`${step}.failure`]: code, ...lost, attempts: 0, next: Date.now(), tasks: task === "origin" ? [] : doc.tasks.slice(1) }, { bump: task === "image" })
+    runEnded("scene.prepare", doc, "error", code)
 }

@@ -22,6 +22,7 @@ import type { Master } from "../materials/access"
 import { notifyPlan } from "../plan/realtime"
 import { adoptedScript, compareScript, remember } from "../plays/commands"
 import { auditPlay, notifyPlay } from "../plays/realtime"
+import { measurePreparation } from "../preparation-telemetry"
 import { blockMissing, isPlayed, playedScene, prepConflict } from "../session-prep/access"
 import { storePrepBlocks } from "../session-prep/blocks"
 import { announce } from "../session-prep/commands"
@@ -116,10 +117,11 @@ const destinationOf = (doc: ImprovisationDoc, chosen: ImprovisationDestination |
     return { type: "world" }
 }
 
-export async function incorporateImprovisation(master: Master, id: string, revision: number, raw: IncorporateInput): Promise<ImprovisationResult> {
+/** `fresh` nulo: o improviso já tinha entrado, e o resultado é o de antes. */
+async function incorporate(master: Master, id: string, revision: number, raw: IncorporateInput) {
     const input = incorporateSchema.parse(raw)
     const draft = await loadImprovisation(master.campaignId, id)
-    if (draft.status === "incorporated") return draft.result!
+    if (draft.status === "incorporated") return { result: draft.result!, fresh: null }
     const { difficulty } = draft.content
     // Lido antes da transação, como na tela do encontro: a leitura confere o elenco com o roteiro.
     const encounter = difficulty && draft.place ? await readEncounterScript(master, draft.place.sessionId, difficulty.blockId, draft.playId) : null
@@ -170,8 +172,14 @@ export async function incorporateImprovisation(master: Master, id: string, revis
     }).catch((error: { code?: number }) => {
         throw error.code === 11000 ? prepConflict() : error
     })
-    if (repeated) return result
+    return { result, fresh: repeated ? null : { viewer, doc, playId, difficulty } }
+}
 
+export async function incorporateImprovisation(master: Master, id: string, revision: number, raw: IncorporateInput): Promise<ImprovisationResult> {
+    const { result, fresh } = await measurePreparation("improvise.incorporate", () => incorporate(master, id, revision, raw), { skip: ({ fresh }) => !fresh })
+    if (!fresh) return result
+
+    const { viewer, doc, playId, difficulty } = fresh
     const { campaignId, ownerId, userId } = viewer
     const { destination, entries, sceneId, play } = result
     const created = entries.filter((row) => row.created)

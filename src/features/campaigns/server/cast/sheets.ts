@@ -20,6 +20,7 @@ import { partyDto } from "../chapters/queries"
 import { ownerTransaction } from "../journal/entries"
 import { LISTED } from "../materials/queries"
 import { notifySheet } from "../preparation"
+import { countItems } from "../preparation-telemetry"
 import { StageError } from "../structure/job"
 import { linkRecord, recordsChanged } from "../world/links"
 import { advance, asks, commit, type CastJob } from "./job"
@@ -185,6 +186,7 @@ async function fill(job: CastJob, written: Written, notes: string) {
             return { viewer, slots, issued, linked, created: existing ? null : { id: String(npc._id), hp: npc.hpMax } }
         })
         Object.assign(doc, { slots: done.slots, issued: done.issued, warnings })
+        if (done.created) countItems("cast", "created", 1)
         if (done.created) await recordAudit({ userId: ownerId, entidade: "NpcCampanha", entidadeId: done.created.id, acao: "CRIAR", depois: { campaignId, operation: "elenco", revision: 1, hpMax: done.created.hp } })
         if (done.linked) await recordsChanged({ campaignId, ownerId, userId: ownerId }, { changes: [done.linked], action: "vincular" })
         await advance(job, {})

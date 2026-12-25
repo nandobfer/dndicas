@@ -22,6 +22,8 @@ import { reconcileRoute } from "@/features/campaigns/server/reconcile/route"
 import { holdReconcileWorker } from "@/features/campaigns/server/reconcile/wake"
 import { sweepReconcile } from "@/features/campaigns/server/reconcile/worker"
 import { emptyBlock, type PrepBlock } from "@/features/campaigns/session-prep/types"
+import { telemetry } from "@/features/telemetry/server/telemetry"
+import { fresh, preparation, results } from "../../telemetry/signals"
 import { AiConsumption } from "@/lib/db/models/AiConsumption"
 import { resetChapters } from "../chapters/mocks"
 import { add, P, plan } from "../plan/build"
@@ -555,5 +557,87 @@ describe("encaminhar para os ajustes", () => {
         expect(await reconcileRequests().countDocuments({})).toBe(0)
         await post("forward", body(now.stamp))
         expect(await reconcileRequests().countDocuments({})).toBe(1)
+    })
+})
+
+describe("a coleta para o Prognóstico (DND-147)", () => {
+    beforeEach(() => fresh())
+
+    it.each(["coherence.run", "simulation.run"])("%s: uma vez por rodada, e repetir o pedido não conta", async (name) => {
+        await (name === "simulation.run" ? suppose() : kill())
+        const operation = op()
+        for (let i = 0; i < 2; i++) await post(name === "simulation.run" ? "simulation/analyze" : "analyze", {}, 202, { rev: 0, operation })
+        await sweep()
+        await sweep()
+        expect(preparation("operations_total")).toEqual({ [`${name}/ok`]: 1 })
+        expect(preparation("wait_seconds_count")).toEqual({ [name]: 1 })
+        expect(preparation("operation_duration_seconds_count")).toEqual({ [name]: 1 })
+        expect(preparation("resumes_total")).toEqual({})
+    })
+
+    it.each(["coherence.run", "simulation.run"])("%s: só a última tentativa encerra, e pedir de novo é outra medição", async (name) => {
+        const path = name === "simulation.run" ? "simulation/analyze" : "analyze"
+        await (name === "simulation.run" ? suppose() : kill())
+        ai.before = () => {
+            throw new Error("503")
+        }
+        await analyze(path)
+        await sweep()
+        expect(preparation("operations_total")).toEqual({})
+        for (let i = 0; i < 4; i++) await sweep()
+        expect((await load()).run.state).toBe("failed")
+        expect(preparation("operations_total")).toEqual({ [`${name}/error`]: 1 })
+        expect(preparation("failures_total")).toEqual({ [`${name}/provider`]: 1 })
+        await coherenceRuns().updateMany({}, { $set: { "metered.at": Date.now() - 7_200_000 } })
+        ai.before = null
+        await analyze(path)
+        await sweep()
+        expect(results(name)).toEqual({ error: 1, ok: 1 })
+        expect(preparation("operation_duration_seconds_sum")[name]).toBeLessThan(3600)
+    })
+
+    it.each(["coherence.run", "simulation.run"])("%s: a que caiu no meio é retomada e continua a mesma conta", async (name) => {
+        await (name === "simulation.run" ? suppose() : kill())
+        await analyze(name === "simulation.run" ? "simulation/analyze" : "analyze")
+        const { round } = (await coherenceRuns().findOne({}))!
+        await coherenceRuns().updateMany({}, { $set: { claim: "morto", until: Date.now() - 1, metered: { round, at: Date.now() - 600_000 } } })
+        await sweep()
+        expect(preparation("operations_total")).toEqual({ [`${name}/ok`]: 1 })
+        expect(preparation("resumes_total")).toEqual({ [name]: 1 })
+        expect(preparation("operation_duration_seconds_sum")[name]).toBeGreaterThanOrEqual(600)
+    })
+
+    it("sem hipótese aberta não há o que analisar, e a leitura parada no meio conta como cancelada, não como falha", async () => {
+        await suppose()
+        await analyze("simulation/analyze")
+        await simulations().deleteMany({})
+        expect((await sweep()).run.state).toBe("ready")
+        await kill()
+        await analyze()
+        ai.before = async () => void (await post("stop"))
+        expect((await sweep()).run.state).toBe("idle")
+        await post("stop")
+        expect(preparation("operations_total")).toEqual({ "coherence.run/cancelled": 1 })
+        expect(preparation("failures_total")).toEqual({})
+    })
+
+    it("desligada, lê igual e nada é gravado para ela", async () => {
+        telemetry.configure({ enabled: false })
+        await kill()
+        await analyze()
+        expect((await sweep()).run.state).toBe("ready")
+        expect((await coherenceRuns().findOne({}))!.metered).toBeUndefined()
+        expect(telemetry.render()).not.toContain("dndicas_preparation")
+    })
+
+    it("nem a hipótese, nem a ideia, nem o texto da campanha saem na coleta", async () => {
+        ai.answers.simulation = () => ({ ideas: [{ group: "consequence", title: "O culto recruta", text: "Poderia buscar outra espiã.", quote: "Se Mira morrer" }] })
+        await suppose()
+        await analyze("simulation/analyze")
+        await sweep()
+        expect((await area()).current!.ideas).toHaveLength(1)
+        expect(results("simulation.run")).toEqual({ ok: 1 })
+        expect(JSON.stringify((await coherenceRuns().findOne({}))!.metered)).toMatch(/^\{"round":\d+,"at":\d+\}$/)
+        expect(telemetry.render()).not.toMatch(new RegExp(`Mira|morrer|dead|recruta|selo|${ids.mira}|${world.id}|${U.gm}`))
     })
 })

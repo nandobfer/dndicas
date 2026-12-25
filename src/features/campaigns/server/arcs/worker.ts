@@ -6,6 +6,7 @@ import { logger } from "@/lib/logger"
 import { arcReadings, arcRuns, type ArcReadingDoc, type ArcRunDoc } from "../../models/arcs"
 import { mayRead } from "../materials/access"
 import { instance } from "../materials/uploads"
+import { claimed, runEnded, runStarted } from "../preparation-telemetry"
 import { backoff, failureOf, free, LEASE, leased, LostLease } from "../structure/job"
 import { commit, type ArcJob } from "./job"
 import { notifyArcs } from "./realtime"
@@ -43,7 +44,8 @@ export async function sweepArcs(options: { schedule?: boolean } = {}) {
 
 async function claim() {
     const now = Date.now()
-    return arcRuns().findOneAndUpdate({ instance: instance(), state: PENDING, ...free(now) }, { $set: { claim: randomUUID(), until: now + LEASE, updatedAt: now } }, { sort: { next: 1, startedAt: 1 }, returnDocument: "after" })
+    const own = { claim: randomUUID(), until: now + LEASE, updatedAt: now }
+    return claimed(await arcRuns().findOneAndUpdate({ instance: instance(), state: PENDING, ...free(now) }, { $set: own }, { sort: { next: 1, startedAt: 1 }, returnDocument: "before" }), own)
 }
 
 async function work(doc: ArcRunDoc) {
@@ -87,6 +89,8 @@ async function run(job: ArcJob) {
         if (needless) return commit(job, { state: doc.facts === undefined ? "idle" : "ready", read: false }, { bump: true })
         await commit(job, { state: "running" })
     }
+    // `next`: esperar os fatos pararem de mudar não é espera na fila.
+    await runStarted("arcs.run", doc, { round: doc.round, since: doc.next }, (metered) => commit(job, { metered }))
     const happened = await loadFacts(doc._id)
     let open = false
     if (doc.read) {
@@ -100,6 +104,7 @@ async function run(job: ArcJob) {
     if (ideas) await save(job, [ideas])
     // Com algo em aberto, a leitura não se diz atualizada: a tela avisa, e a próxima lê de novo.
     await commit(job, { state: "ready", read: false, ideas: null, ...(doc.read ? { facts: open ? `${facts}:open` : facts } : {}), attempts: 0, finishedAt: Date.now() }, { bump: true })
+    runEnded("arcs.run", doc, "ok")
 }
 
 /** Repetir só ajuda quando o motivo é passageiro; o que já foi respondido continua guardado. */
@@ -109,4 +114,5 @@ async function fail(job: ArcJob, error: unknown) {
     logger.warn({ module: "campaign-arcs", campaignId: job.doc._id, code, attempts, ...(code === "internal" ? { reason: (error as Error)?.name } : {}) }, "Leitura dos arcos falhou.")
     if (!final && attempts < job.settings.attempts) return commit(job, { attempts, next: Date.now() + backoff(attempts) })
     await commit(job, { attempts, state: "failed", failure: code, finishedAt: Date.now() }, { bump: true })
+    runEnded("arcs.run", job.doc, "error", code)
 }

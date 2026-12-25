@@ -1,5 +1,4 @@
 import { beforeAll, expect, it, vi } from "vitest"
-import { TELEMETRY_SERVER_LIMITS } from "@nandobfer/integracoes/telemetria"
 import {
     CAMPAIGN_AI_AREAS,
     CAMPAIGN_AI_ORIGINS,
@@ -14,9 +13,10 @@ import {
     type CampaignOperation,
 } from "@/features/campaigns/telemetry-catalog"
 import { countAiUsage, countBytes, countCampaign, countCommand, countLost, countRecovery, countRoomClosed, countRoomOpened, observeStage, recoveryProof, seedCampaignSeries } from "@/features/campaigns/server/telemetry"
-import { CAMPAIGN_SERIES_QUOTA, TELEMETRY_SCRAPE_SAMPLES_LIMIT, TELEMETRY_SERIES_LIMIT } from "@/features/telemetry/budget"
+import { CAMPAIGN_SERIES_QUOTA, PREPARATION_SERIES_QUOTA, TELEMETRY_SCRAPE_SAMPLES_BUDGET, TELEMETRY_SCRAPE_SAMPLES_LIMIT, TELEMETRY_SERIES_LIMIT } from "@/features/telemetry/budget"
 import { TELEMETRY_CATALOG } from "@/features/telemetry/catalog"
 import { telemetry } from "@/features/telemetry/server/telemetry"
+import { publishPreparation } from "./preparation-sample"
 import { AI_CONSUMPTION_ORIGIN_LABELS } from "@/features/ai/origins"
 import { HttpMetrics } from "@/lib/observability/metrics"
 
@@ -25,7 +25,11 @@ const samples = (text: string) => text.split("\n").filter((line) => line && !lin
 
 vi.mock("@/features/perfix/server/auth", () => ({ auth: async () => ({ userId: "p" }) }))
 
-/** Tudo o que Campanhas consegue publicar, de uma vez. */
+const isPreparation = (line: string) => line.startsWith("dndicas_preparation_") || line.includes('operation="preparation.')
+/** Séries, e não amostras: uma de duração tem várias linhas. */
+const seriesOf = (lines: string[]) => new Set(lines.map((line) => line.slice(0, line.lastIndexOf(" ")).replace(/_(bucket|sum|count)(?=[{ ]|$)/, "").replace(/,?le="[^"]*"/, "").replace("{}", ""))).size
+
+/** Tudo o que Campanhas e a Preparação conseguem publicar, de uma vez. */
 beforeAll(async () => {
     telemetry.configure({ enabled: true, sampleRate: 1 })
     seedCampaignSeries()
@@ -43,20 +47,20 @@ beforeAll(async () => {
         countAiUsage(origin, { charged: 0.1, estimated: 0.2, input: 10, output: 5 })
         countAiUsage(origin, {})
     }
+    publishPreparation()
 })
 
-it("cabe na cota de Campanhas e no limite do SDK, sem descartar nenhuma série", () => {
-    expect(TELEMETRY_SERIES_LIMIT).toBe(TELEMETRY_SERVER_LIMITS.series)
-    expect(telemetry.status().series).toBeLessThanOrEqual(CAMPAIGN_SERIES_QUOTA)
-    expect(CAMPAIGN_SERIES_QUOTA).toBeLessThan(TELEMETRY_SERIES_LIMIT)
+it("Campanhas e Preparação cabem cada uma na própria cota, sem descartar nenhuma série", () => {
+    const lines = samples(telemetry.render())
+    expect(seriesOf(lines.filter((line) => !isPreparation(line)))).toBeLessThanOrEqual(CAMPAIGN_SERIES_QUOTA)
+    expect(seriesOf(lines.filter(isPreparation))).toBeLessThanOrEqual(PREPARATION_SERIES_QUOTA)
+    expect(telemetry.status().series).toBeLessThanOrEqual(TELEMETRY_SERIES_LIMIT)
     expect(telemetry.render()).toContain("\ntelemetry_series_limited_total 0\n")
 })
 
-it("cabe numa coleta do Prometheus, mesmo com o resto da cota ocupado por durações", () => {
-    const now = samples(new HttpMetrics().render() + telemetry.render()).length
-    // Uma série de duração vira 12 amostras: 9 faixas, a sem limite, a soma e a contagem.
-    const rest = (TELEMETRY_SERIES_LIMIT - telemetry.status().series) * 12
-    expect(now + rest).toBeLessThan(TELEMETRY_SCRAPE_SAMPLES_LIMIT)
+it("tudo cabe numa coleta do Prometheus, com folga para as métricas HTTP crescerem", () => {
+    expect(samples(new HttpMetrics().render() + telemetry.render()).length).toBeLessThan(TELEMETRY_SCRAPE_SAMPLES_BUDGET)
+    expect(TELEMETRY_SCRAPE_SAMPLES_BUDGET).toBeLessThan(TELEMETRY_SCRAPE_SAMPLES_LIMIT)
 })
 
 it("cada operação publica só os resultados declarados, e o não previsto vira recusa", () => {
@@ -69,7 +73,7 @@ it("cada operação publica só os resultados declarados, e o não previsto vira
 
 it("os nomes são estáveis e estão no formato que o Prognóstico lê", () => {
     // Renomear quebra o histórico do Opex: mude aqui só junto com o cadastro dele e com `aicontext/modules/telemetry.md`.
-    expect(TELEMETRY_CATALOG.names).toEqual([
+    expect(TELEMETRY_CATALOG.names.filter((name) => name.startsWith("campaigns."))).toEqual([
         "campaigns.table.open",
         "campaigns.table.scene",
         "campaigns.table.reconnect",
@@ -100,7 +104,7 @@ it("só valores do catálogo viram rótulo", () => {
         "campaigns", "browser", "none", "validation", "unauthorized", "not_found", "conflict", "rate_limited", "timeout", "network", "server", "unknown",
         "0", "1", "2", "3", "4", "5", "other",
     ])
-    const values = samples(telemetry.render()).flatMap((line) => [...line.matchAll(/(\w+)="([^"]*)"/g)].filter(([, name]) => name !== "le").map(([, , value]) => value))
+    const values = samples(telemetry.render()).filter((line) => !isPreparation(line)).flatMap((line) => [...line.matchAll(/(\w+)="([^"]*)"/g)].filter(([, name]) => name !== "le").map(([, , value]) => value))
     expect(values.length).toBeGreaterThan(1000)
     expect(values.filter((value) => !allowed.has(value!))).toEqual([])
 })

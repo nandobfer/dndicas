@@ -1,6 +1,7 @@
 import mongoose from "mongoose"
 import type { HistoryStage } from "../history/constants"
 import type { HistoryItem } from "../history/types"
+import type { Metered } from "../preparation-telemetry-catalog"
 import type { StructureFailure, StructureState } from "../structure/constants"
 import type { StructureConfig } from "./structure"
 
@@ -53,6 +54,8 @@ export type HistoryDoc = {
     startedAt: number
     updatedAt: number
     finishedAt?: number
+    /** Só para a coleta (DND-147). */
+    metered?: Metered
 }
 
 export type HistoryItemDoc = Omit<HistoryItem, "id"> & {

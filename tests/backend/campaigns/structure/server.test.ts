@@ -30,6 +30,8 @@ import { CAMPAIGN_EVENTS } from "@/features/campaigns/constants"
 import { campaignsUserChannel } from "@/lib/pusher/channel-names"
 import { addEntry, addNpc, caller, editEntry, journal, link, party, read, setupWorld, world, type Handler } from "../world/fixture"
 import { addMaterial, addVersion, ai, BOOK, calls, claimsOf, code, NOTE, part, promptsOf, resetStructurer, story } from "./mocks"
+import { telemetry } from "@/features/telemetry/server/telemetry"
+import { fresh, preparation, results } from "../../telemetry/signals"
 
 vi.mock("@/lib/db", async () => (await import("../world/mocks")).db)
 vi.mock("@/core/database/db", async () => (await import("../world/mocks")).coreDb)
@@ -1387,5 +1389,95 @@ describe("identificar num texto do diário", () => {
         await addEntry({ title: "Duque Varn" })
         ai.available = false
         expect(await ask("O Duque Varn chegou.")).toMatchObject({ state: "failed", failure: expect.any(String), mentions: [{ text: "Duque Varn" }] })
+    })
+})
+
+describe("a coleta para o Prognóstico (DND-147)", () => {
+    beforeEach(() => fresh())
+    const begin = async () => {
+        const { book, note } = await library()
+        await post("start", 0, input({ materials: [book, note] }))
+    }
+
+    it("só a última tentativa encerra, e continuar é outra medição, sem somar a resposta que já existia", async () => {
+        ai.before = (stage) => {
+            if (stage === "outline") throw new Error("fora do ar")
+        }
+        await begin()
+        await work()
+        expect(results("structure.run")).toEqual({})
+        await work()
+        expect(results("structure.run")).toEqual({ error: 1 })
+        expect(preparation("failures_total")).toEqual({ "structure.run/provider": 1 })
+        await structures().updateMany({}, { $set: { "metered.at": Date.now() - 7_200_000 } })
+        ai.before = null
+        fresh()
+        await post("retry", (await load()).run!.revision)
+        await work()
+        expect(results("structure.run")).toEqual({ ok: 1 })
+        expect(preparation("operation_duration_seconds_sum")["structure.run"] ?? 0).toBeLessThan(3600)
+        expect(preparation("ai_answers_total", "structure").reused).toBeGreaterThan(0)
+        expect(preparation("resumes_total")).toEqual({})
+    })
+
+    it("a que caiu no meio é retomada e continua a mesma conta", async () => {
+        await begin()
+        const { generation } = (await structures().findOne({}))!
+        await structures().updateMany({}, { $set: { claim: "morto", until: Date.now() - 1, metered: { round: generation, at: Date.now() - 600_000 } } })
+        await work()
+        expect(results("structure.run")).toEqual({ ok: 1 })
+        expect(preparation("resumes_total")).toEqual({ "structure.run": 1 })
+        expect(preparation("operation_duration_seconds_sum")["structure.run"]).toBeGreaterThanOrEqual(600)
+    })
+
+    it("parar conta como cancelada, uma vez, e não como falha", async () => {
+        ai.before = async (stage) => {
+            if (stage === "cast") await read(api("cancel", "POST", {}))
+        }
+        await begin()
+        await work()
+        await read(api("cancel", "POST", {}))
+        expect(results("structure.run")).toEqual({ cancelled: 1 })
+        expect(preparation("failures_total")).toEqual({})
+    })
+
+    it("aprovar conta o que entrou como a IA escreveu, o que o mestre mudou e o que ele recusou", async () => {
+        const { book, note } = await library()
+        const dto = await run({ materials: [book, note] })
+        await command({ type: "edit", id: item(dto, "Mira").id, changes: { segments: ["Uma ladra arrependida."] } })
+        await command({ type: "reject", ids: [item(dto, "A paz").id] })
+        fresh()
+        const after = await approve(["A ponte"])
+        const approved = after.items.filter((row) => row.status === "approved")
+        expect(results("structure.approve")).toEqual({ ok: 1 })
+        expect(preparation("suggestions_total")).toEqual({ "structure/accepted": approved.length - 1, "structure/adjusted": 1 })
+        // Só fichas do mundo são itens criados; capítulos e marcos são do plano.
+        expect(preparation("items_total")).toEqual({ "structure/created": await JournalEntries.countDocuments({ campaignId: world.id }) })
+        await command({ type: "reject", ids: [item(after, "Duque Varn").id] })
+        expect(preparation("suggestions_total", "structure").discarded).toBe(1)
+        await post("approve", 1, { ids: [item(after, "O túmulo").id], expected: [] }, 409)
+        expect(results("structure.approve")).toEqual({ ok: 1, conflict: 1 })
+    })
+
+    it("refazer um item não conta como uma rodada", async () => {
+        const { book, note } = await library()
+        const dto = await run({ materials: [book, note] })
+        fresh()
+        ai.answers.redo = () => ({ title: "Mira", aliases: [], text: [part("Mira é uma espiã.", [], true)], motivation: null, location: null, relations: [], steps: [], reward: "" })
+        await post(`items/${item(dto, "Mira").id}/redo`, dto.run!.revision, { guidance: "" }, 202)
+        await work()
+        expect([results("structure.redo"), results("structure.run")]).toEqual([{ ok: 1 }, {}])
+    })
+
+    it("desligada, estrutura igual e nada é gravado para ela; ligada, nenhum texto sai", async () => {
+        telemetry.configure({ enabled: false })
+        const { book, note } = await library()
+        expect((await run({ materials: [book, note] })).run!.state).toBe("ready")
+        expect((await structures().findOne({}))!.metered).toBeUndefined()
+        expect(telemetry.render()).not.toContain("dndicas_preparation")
+        fresh()
+        await run({ materials: [book, note], idea: "Outra ideia." })
+        expect(results("structure.run")).toEqual({ ok: 1 })
+        expect(telemetry.render()).not.toMatch(new RegExp(`Ravena|Mira|ideia|${world.id}|${U.gm}`))
     })
 })

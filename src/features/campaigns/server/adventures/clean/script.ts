@@ -11,7 +11,7 @@ import { cleanTexts } from "./text"
 
 export function cleanPrep(doc: SessionPrepDoc, ctx: CleanContext): SessionPrepDoc | null {
     if (!ctx.has(doc._id)) return null
-    const { claim: _claim, until: _until, failure: _failure, rewrite: _rewrite, editedAt: _edited, savedAt: _saved, heldAt: _held, finishedAt: _finished, ...rest } = doc
+    const { claim: _claim, until: _until, failure: _failure, rewrite: _rewrite, editedAt: _edited, savedAt: _saved, heldAt: _held, finishedAt: _finished, metered: _metered, ...rest } = doc
     return {
         ...rest,
         instance: ctx.instance,

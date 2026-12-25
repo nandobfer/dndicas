@@ -18,6 +18,7 @@ import { sourceKey } from "../preparation"
 import { requireSession } from "../session-prep/access"
 import { readScript } from "../session-prep/versions"
 import { pairPlayed, playedScript } from "./played"
+import { countItems } from "../preparation-telemetry"
 
 /** O elenco acompanha o roteiro (DND-135): quem entrou aparece, quem saiu some, e o que o mestre decidiu fica. Sem IA e sem custo. */
 
@@ -297,6 +298,10 @@ export function currentCast(campaignId: string, session: ClientSession): Current
 }
 
 /** Confere o elenco com o roteiro de agora. Campanha arquivada só lê: nada é gravado. */
+const linkedSheet = (doc: CastMemberDoc | undefined) => (doc?.sheet.choice?.kind === "linked" ? doc.sheet.choice.npcId : null)
+/** O participante passou a usar uma ficha que já existia na campanha. */
+export const reusesSheet = (before: CastMemberDoc | undefined, after: CastMemberDoc) => ![null, linkedSheet(before)].includes(linkedSheet(after))
+
 export async function syncCast(master: Master, sessionId: string): Promise<{ members: CastMemberDoc[]; content: PlanContent; stock: CastStock; scenes: Awaited<ReturnType<typeof readScript>>["scenes"] }> {
     const { campaignId } = master
     const content = contentOf(await planDocOf(campaignId))
@@ -313,9 +318,10 @@ export async function syncCast(master: Master, sessionId: string): Promise<{ mem
         if (old && plain(old) === plain(doc)) continue
         const { _id, revision, ...set } = { ...doc, updatedAt: Date.now() }
         // Outra aba pode ter gravado antes, ou a chave estar com quem ainda não mudou: a próxima leitura acerta.
-        await (old ? castMembers().updateOne({ _id, revision, busy: false }, { $set: set, $inc: { revision: 1 } }) : castMembers().insertOne(doc)).catch((error: { code?: number }) => {
+        const saved = await (old ? castMembers().updateOne({ _id, revision, busy: false }, { $set: set, $inc: { revision: 1 } }) : castMembers().insertOne(doc)).catch((error: { code?: number }) => {
             if (error.code !== 11000) throw error
         })
+        if (saved && (!("modifiedCount" in saved) || saved.modifiedCount) && reusesSheet(old, doc)) countItems("cast", "reused", 1)
     }
     return { members: await castMembers().find({ campaignId, sessionId }).sort({ listed: -1, order: 1, _id: 1 }).toArray(), content, stock, scenes }
 }

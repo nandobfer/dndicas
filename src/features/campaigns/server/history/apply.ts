@@ -24,6 +24,7 @@ import type { Master } from "../materials/access"
 import { factsChanged } from "../facts-changed"
 import { keepPlayed } from "../plan/versions"
 import { notifyPlay } from "../plays/realtime"
+import { countItems, countSuggestions, measurePreparation } from "../preparation-telemetry"
 import { applyNext, applyPoint, linkEvent, planNode, type PlanSeen } from "./apply-plan"
 import { goneNotes, historyConflict, historyMissing, loadItems, ownEntries, requireNotes, settleItem, writeItem } from "./items"
 import { historyTimeline } from "./order"
@@ -47,6 +48,16 @@ interface Context extends PlanSeen {
 }
 
 export async function approveItems(master: Master, input: HistoryApproveInput, operation: string): Promise<ApplyResult> {
+    const { result } = await measurePreparation("history.apply", () => approve(master, input, operation), {
+        // O que este mesmo pedido já tinha aprovado não conta de novo.
+        skip: ({ result, repeated }) => repeated > 0 && result.applied.length === repeated,
+        result: ({ result: { applied, left } }) => (applied.length ? "ok" : left.every((row) => row.code === "REVISION_CONFLICT") ? "conflict" : "refused"),
+    })
+    return result
+}
+
+/** `repeated`: quantos dos aprovados já tinham entrado por este mesmo pedido. */
+async function approve(master: Master, input: HistoryApproveInput, operation: string): Promise<{ result: ApplyResult; repeated: number }> {
     const { campaignId, userId } = master
     const all = await loadItems(campaignId)
     const byId = new Map(all.map((item) => [item.id, item]))
@@ -63,6 +74,7 @@ export async function approveItems(master: Master, input: HistoryApproveInput, o
         else if (input.batch && !isBatchable(settled.find((row) => row.id === id)!, settled)) result.left.push({ id, reason: "Precisa da sua decisão. Abra o item para aprovar." })
         else wanted.push(id)
     }
+    const repeated = result.applied.length
     const updates = wanted.filter((id) => byId.get(id)!.status === "approved" && byId.get(id)!.update)
     const order = [...updates, ...withNeeded(wanted.filter((id) => !updates.includes(id)), settled)]
     for (const id of wanted) if (!order.includes(id)) result.left.push({ id, reason: "Este item já foi decidido." })
@@ -82,7 +94,12 @@ export async function approveItems(master: Master, input: HistoryApproveInput, o
                 back()
                 return applyOne(viewer, session, id, seen.get(id), input.uncertain, context)
             })
-            for (const run of done) await run()
+            if (done) {
+                countItems("history", "created", 1)
+                // O que entrou só por ser necessário não foi decidido pelo mestre.
+                if (seen.has(id)) countSuggestions("history", !updates.includes(id) && rewritten(byId.get(id)!) ? "adjusted" : "accepted")
+                for (const run of done) await run()
+            }
             result.applied.push(id)
         } catch (error) {
             back()
@@ -92,10 +109,13 @@ export async function approveItems(master: Master, input: HistoryApproveInput, o
     }
     if (result.applied.length) await notifyHistory(campaignId, userId)
     if (result.applied.some((id) => byId.get(id)?.kind === "event")) await factsChanged(campaignId, userId)
-    return result
+    return { result, repeated }
 }
+/** O mestre mudou o conteúdo. Só `order` não diz: uma vizinha que muda de lugar também a renumera. */
+const rewritten = ({ edit }: HistoryItem) => Object.keys(edit ?? {}).some((key) => key !== "order")
 
-async function applyOne(viewer: JournalViewer, session: ClientSession, id: string, seen: number | undefined, wish: boolean, context: Context): Promise<Done[]> {
+/** Nulo: nada entrou, e a pergunta voltou para o mestre. */
+async function applyOne(viewer: JournalViewer, session: ClientSession, id: string, seen: number | undefined, wish: boolean, context: Context): Promise<Done[] | null> {
     const { campaignId } = viewer
     const stored = await loadItems(campaignId, session)
     const records = await loadRecords(campaignId, null, session)
@@ -113,7 +133,7 @@ async function applyOne(viewer: JournalViewer, session: ClientSession, id: strin
     if (update && item.kind === "contradiction") {
         // As fontes mudaram: a pergunta volta para o mestre.
         await writeItem(campaignId, item, { status: "pending", choice: null, machine: update.machine, sources: update.sources, update: null }, session)
-        return []
+        return null
     }
     if (item.kind === "contradiction") throw refuse("Diga qual dos lados vale.")
     if (!update && isUndecided(item)) throw refuse("Diga primeiro a quem ou a que este item se refere.", "UNDECIDED")

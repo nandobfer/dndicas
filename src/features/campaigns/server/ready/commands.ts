@@ -5,6 +5,7 @@ import type { ReadyCheckInput, ReadyStartInput } from "../../ready/schema"
 import { reviewCast } from "../cast/commands"
 import type { Master } from "../materials/access"
 import { instance } from "../materials/uploads"
+import { runsCancelled } from "../preparation-telemetry"
 import { livedSession } from "../session-prep/access"
 import { selectSteps } from "./plan"
 import { auditReady, notifyReady } from "./realtime"
@@ -47,12 +48,16 @@ export async function startReady(master: Master, sessionId: string, operation: s
         _id: sessionId, campaignId, ownerId: userId, instance: instance(), operation, level, scenes, only: only ?? null, limitUsd, ...(level === "full" && repair ? { repair } : {}), state: "running",
         expanded: !found.script, steps: found.script ? steps : [...steps, ...found.waiting], drafts, attempts: 0, next: now, startedAt: now, updatedAt: now,
     }
-    const saving = state.run ? readyRuns().replaceOne({ _id: sessionId, operation: state.run.operation, state: { $ne: "running" } }, run).then((saved) => saved.matchedCount > 0) : readyRuns().insertOne(run).then(() => true)
+    /** Como estava a rodada que esta substitui. */
+    let replaced: ReadyRunDoc | null = null
+    const saving = state.run ? readyRuns().findOneAndReplace({ _id: sessionId, operation: state.run.operation, state: { $ne: "running" } }, run, { returnDocument: "before" }).then((before) => (replaced = before) !== null) : readyRuns().insertOne(run).then(() => true)
     const saved = await saving.catch((error: { code?: number }) => {
         if (error.code === 11000) return false
         throw error
     })
     if (!saved && (await readyRuns().findOne({ _id: sessionId }, { projection: { operation: 1 } }))?.operation !== operation) throw running()
+    // Quem ainda esperava o mestre acaba aqui; a que terminou ou foi parada já teve o desfecho dela.
+    if ((replaced as ReadyRunDoc | null)?.state === "waiting") runsCancelled("ready.run")
     wakeReady()
     await auditReady(userId, sessionId, { campaignId, action: "preparar", level, steps: steps.length, limitUsd })
     await notifyReady(campaignId, userId)
@@ -66,6 +71,7 @@ export async function cancelReady(master: Master, sessionId: string, operation: 
     const saved = await readyRuns().updateOne({ _id: sessionId, operation, updatedAt: run.updatedAt }, { $set: { state: "canceled", steps, updatedAt: Date.now() }, $unset: { claim: 1, until: 1 } })
     // O coordenador gravou neste instante: para com o que ele deixou.
     if (!saved.matchedCount) return cancelReady(master, sessionId, operation)
+    runsCancelled("ready.run")
     await auditReady(master.userId, sessionId, { campaignId: master.campaignId, action: "parar" })
     await notifyReady(master.campaignId, master.userId)
 }

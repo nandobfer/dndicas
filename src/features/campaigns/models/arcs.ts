@@ -2,6 +2,7 @@ import mongoose from "mongoose"
 import type { StoryCalendar } from "../arcs/calendar"
 import type { ArcRunState, ArcStage, Certainty } from "../arcs/constants"
 import type { Clock, Confidence, StoryDate, StoryMove, TimeSpan } from "../arcs/types"
+import type { Metered } from "../preparation-telemetry-catalog"
 import type { StructureFailure } from "../structure/constants"
 
 /**
@@ -64,6 +65,8 @@ export type ArcRunDoc = {
     startedAt: number
     updatedAt: number
     finishedAt?: number
+    /** Só para a coleta (DND-147). */
+    metered?: Metered
 }
 
 type Read = { _id: string; campaignId: string; createdAt: number }

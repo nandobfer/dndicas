@@ -1,9 +1,27 @@
 import type { ClientSession } from "mongoose"
-import { sessionBlocks, sessionPreps } from "../../models/session-prep"
+import { sessionBlocks, sessionPreps, type SessionPrepDoc } from "../../models/session-prep"
 import type { PlanContent } from "../../plan/types"
 import { holderIn, type Joins } from "../../session-prep/arrange"
+import { measuring, runsCancelled } from "../preparation-telemetry"
+import { operationOf } from "./job"
 import { loadPrepBlocks, scenesOf } from "./blocks"
 import { ensurePrep, snapshotPrep } from "./versions"
+
+type Stopped = Pick<SessionPrepDoc, "_id" | "generation" | "rewrite">
+const stopped = new WeakMap<ClientSession, Stopped[]>()
+/** As rodadas que esta gravação do plano vai parar. A transação é de quem chamou: só são contadas quando ela termina, pelo que ficou gravado. */
+async function countStopped(campaignId: string, ids: string[], session: ClientSession) {
+    if (!measuring()) return
+    const rows = await sessionPreps().find({ campaignId, _id: { $in: ids }, state: "running" }, { session, projection: { generation: 1, rewrite: 1 } }).toArray()
+    const waiting = stopped.has(session)
+    // Uma transação repetida pelo banco troca a lista, e não a soma.
+    stopped.set(session, rows)
+    if (waiting) return
+    const settle = async () => {
+        for (const doc of stopped.get(session) ?? []) if (await sessionPreps().findOne({ _id: doc._id, state: "canceled", generation: doc.generation + 1 }, { projection: { _id: 1 } })) runsCancelled(operationOf(doc))
+    }
+    session.once("ended", () => void settle().catch(() => undefined))
+}
 
 /**
  * O roteiro acompanha as sessões unidas e separadas (DND-130), por qualquer tela. O das cenas já vai com elas. O que é da própria
@@ -62,5 +80,6 @@ export async function followSessions(campaignId: string, ownerId: string, before
             { session },
         )
     // O que estava sendo escrito era para uma sessão que não existe mais.
+    if (left.length) await countStopped(campaignId, left, session)
     if (left.length) await sessionPreps().updateMany({ campaignId, _id: { $in: left }, state: "running" }, { $set: { state: "canceled", updatedAt: Date.now() }, $inc: { revision: 1, generation: 1 }, $unset: { claim: 1, until: 1 } }, { session })
 }

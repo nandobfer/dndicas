@@ -24,6 +24,7 @@ import { actor, checkGeneratorAccess, denied, type Actor } from "../media/access
 import { settings } from "../media/generations"
 import { requireCampaignOwner, missing } from "../access"
 import { stageAsset, readAsset, discardAsset } from "../map-assets"
+import { claimed, runEnded, runStarted } from "../preparation-telemetry"
 import { bestRatio, inspectImage, normalize, reference } from "./artwork"
 import { failureOf, type Attempt, type Failed } from "./failures"
 import { here, hold, LEASE } from "./lease"
@@ -32,6 +33,7 @@ import { imagePrompt, planInstructions, planPrompt } from "./prompts"
 import { notifyBattlemaps } from "./realtime"
 import { amend, repairPrompt } from "./repair"
 import { RECOVERY_MARGIN, STAGE_TIMEOUT } from "../../battlemaps/stages"
+import type { Metered } from "../../preparation-telemetry-catalog"
 
 export type Row = InstanceType<typeof Jobs>
 const unavailable = (stage: Stage) =>
@@ -322,10 +324,12 @@ async function produce(j: Row, d: Draft, signal: AbortSignal, attempt: Attempt, 
  */
 export async function finish(j: Row, outcome: { result: Content } | Failed): Promise<boolean> {
     const result = "result" in outcome ? outcome.result : undefined
+    let metered: Metered | undefined
     const settled = await mongoose.connection.transaction(async (session) => {
         const job = await Jobs.findOne({ _id: j._id, status: "running", claim: j.claim ?? { $exists: false } }).session(session)
         if (!job) return false
         const { campaignId, createdBy: owner, battlemap: id } = job
+        metered = job.metered ?? undefined
         job.counts = !!job.dispatched
         job.completedAt = new Date()
         const prior = await Versions.findOne({ campaignId, owner, id: id! }).sort({ revision: -1 }).session(session)
@@ -374,7 +378,10 @@ export async function finish(j: Row, outcome: { result: Content } | Failed): Pro
         }).save({ session })
         return true
     })
-    if (settled) await notifyBattlemaps(j.campaignId, j.createdBy)
+    if (settled) {
+        runEnded("battlemap.run", { metered }, result ? "ok" : "error", "code" in outcome ? outcome.code : null)
+        await notifyBattlemaps(j.campaignId, j.createdBy)
+    }
     return settled
 }
 export async function execute(j: Row) {
@@ -389,6 +396,10 @@ export async function execute(j: Row) {
     const lease = hold(String(j._id), claim)
     let result: Content | undefined, draft: Draft | undefined, clock: AbortSignal | undefined, problem: string | undefined
     try {
+        const round = String(j._id)
+        // A volta à fila já soltou a posse de quem caiu: é `requeues` que diz que esta é uma retomada.
+        const run = claimed({ ...(j.requeues ? { claim } : {}), ...(j.metered ? { metered: j.metered as Metered } : {}) }, {}, round)!
+        await runStarted("battlemap.run", run, { round, since: j.createdAt.getTime() }, (metered) => Jobs.updateOne({ _id: j._id, claim }, { metered }))
         await authorize(j)
         const prior = await Versions.findOne({ campaignId: j.campaignId, id: j.battlemap!, owner: j.createdBy }).sort({ revision: -1 })
         if (!prior || prior.data.job !== String(j._id)) throw missing()

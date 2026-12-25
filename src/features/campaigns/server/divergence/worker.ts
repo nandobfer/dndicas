@@ -6,6 +6,7 @@ import { logger } from "@/lib/logger"
 import { divergenceReadings, divergenceRuns, type DivergenceReadingDoc, type DivergenceRunDoc } from "../../models/divergences"
 import { mayRead } from "../materials/access"
 import { instance } from "../materials/uploads"
+import { claimed, countItems, measuring, runEnded, runStarted } from "../preparation-telemetry"
 import { backoff, failureOf, free, LEASE, leased, LostLease } from "../structure/job"
 import { commit, type DivergenceJob } from "./job"
 import { notifyDivergences } from "./realtime"
@@ -44,7 +45,8 @@ export async function sweepDivergences(options: { schedule?: boolean } = {}) {
 
 async function claim() {
     const now = Date.now()
-    return divergenceRuns().findOneAndUpdate({ instance: instance(), state: PENDING, ...free(now) }, { $set: { claim: randomUUID(), until: now + LEASE, updatedAt: now } }, { sort: { next: 1, startedAt: 1 }, returnDocument: "after" })
+    const own = { claim: randomUUID(), until: now + LEASE, updatedAt: now }
+    return claimed(await divergenceRuns().findOneAndUpdate({ instance: instance(), state: PENDING, ...free(now) }, { $set: own }, { sort: { next: 1, startedAt: 1 }, returnDocument: "before" }), own)
 }
 
 async function work(doc: DivergenceRunDoc) {
@@ -73,12 +75,21 @@ type Reading = DivergenceReadingDoc extends infer T ? (T extends unknown ? Omit<
 async function save(job: DivergenceJob, kind: Reading["kind"], rows: Reading[]) {
     const { _id: campaignId, generation } = job.doc
     const docs = rows.map((row) => ({ ...row, _id: [campaignId, kind, row.factId, ...(row.kind === "effect" ? [row.unitId] : [])].join(":"), campaignId, generation, createdAt: Date.now() }) as DivergenceReadingDoc)
+    const added = kind === "effect" && measuring() ? await unseen(campaignId, docs) : 0
     await mongoose.connection.transaction(async (session) => {
         await commit(job, {}, { session })
         await holdDivergences(campaignId, session)
         await divergenceReadings().deleteMany({ campaignId, kind }, { session })
         if (docs.length) await divergenceReadings().insertMany(docs, { session })
     })
+    countItems("divergence", "new", added)
+}
+/** Quantos efeitos a leitura anterior não tinha. Só quem tem a posse troca as leituras: se ela se perder, a troca falha e nada é contado. */
+async function unseen(campaignId: string, docs: readonly DivergenceReadingDoc[]) {
+    const before = await divergenceReadings().find({ campaignId, kind: "effect" }, { projection: { _id: 1 } }).toArray().catch(() => null)
+    if (!before) return 0
+    const known = new Set(before.map((row) => row._id))
+    return docs.filter((row) => !known.has(row._id)).length
 }
 
 async function run(job: DivergenceJob) {
@@ -91,9 +102,12 @@ async function run(job: DivergenceJob) {
         if (needless) return commit(job, { state: doc.facts === undefined ? "idle" : "ready" }, { bump: true })
         await commit(job, { state: "running" })
     }
+    // `next`: esperar os fatos pararem de mudar não é espera na fila.
+    await runStarted("divergence.run", doc, { round: doc.round, since: doc.next }, (metered) => commit(job, { metered }))
     await save(job, "match", (await readMatches(job, source)).map((row) => ({ kind: "match" as const, ...row })))
     await save(job, "effect", (await readEffects(job, source)).map((row) => ({ kind: "effect" as const, ...row })))
     await commit(job, { state: "ready", facts, plan: planHash(source), attempts: 0, finishedAt: Date.now() }, { bump: true })
+    runEnded("divergence.run", doc, "ok")
 }
 
 /** Repetir só ajuda quando o motivo é passageiro; o que já foi respondido continua guardado. */
@@ -103,4 +117,5 @@ async function fail(job: DivergenceJob, error: unknown) {
     logger.warn({ module: "campaign-divergences", campaignId: job.doc._id, code, attempts, ...(code === "internal" ? { reason: (error as Error)?.name } : {}) }, "Análise de divergências falhou.")
     if (!final && attempts < job.settings.attempts) return commit(job, { attempts, next: Date.now() + backoff(attempts) })
     await commit(job, { attempts, state: "failed", failure: code, finishedAt: Date.now() }, { bump: true })
+    runEnded("divergence.run", job.doc, "error", code)
 }

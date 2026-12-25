@@ -49,3 +49,5 @@ export const asks =
             schema,
             request,
         )
+
+export const operationOf = ({ simulation }: Pick<CoherenceRunDoc, "simulation">) => (simulation ? "simulation.run" : "coherence.run")
