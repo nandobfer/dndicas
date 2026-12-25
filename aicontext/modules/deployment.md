@@ -75,6 +75,7 @@ atualize a verificação em `src/lib/observability/prometheus.ts`. Não há recu
 operação e `dndicas_http_requests_in_flight` conta as abertas. Operações são grupos fixos (ex.: criação
 e ingresso em campanhas, publicação de cena, leituras e escritas na mesa, histórico de rolagens, busca).
 Não há URLs, IDs ou detalhes de erro nas séries. Mensagens WebSocket não entram nas contagens HTTP.
+O mesmo endereço entrega as [operações de Campanhas](telemetry.md) (DND-108), que incluem o que passa pelo WebSocket.
 Uptime, CPU acumulada, RSS e heap vêm do próprio processo a cada coleta. As séries reiniciam com o processo.
 
 ## Uso de mostrar e ocultar tokens (DND-160)
@@ -86,7 +87,7 @@ A repetição da mesma operação não conta, e uma falha ao registrar não afet
 
 Limites da medição:
 
-- Não há coletor de métricas de negócio. A consulta é pelos logs do container.
+- A visibilidade não tem série própria: na [telemetria](telemetry.md), entra em `table.edit`. O detalhe é pelos logs do container.
 - `APP_VERSION` não sobe a cada deploy, então `version` nem sempre separa duas publicações.
 - Mudanças de visibilidade feitas em **Propriedades** não entram na contagem.
 
@@ -100,6 +101,6 @@ Mesmo formato e mesmos limites da seção acima, com `module: "campaign-scenes"`
 
 Lacunas:
 
-- `scene_publish`, no Prometheus, conta só a rota de Cenas. A ativação pelo Escudo aparece no log e em `cena_publicada`, no Umami.
+- `scene_publish`, no Prometheus, conta só a rota de Cenas. Use `scene.activate`, da [telemetria](telemetry.md), que cobre também o Escudo.
 - Desistir no diálogo do mapa "Só mestre" não é contado.
 - Não há painel nem alerta novo.

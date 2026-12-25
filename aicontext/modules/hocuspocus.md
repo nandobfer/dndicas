@@ -34,4 +34,6 @@ O proxy dedicado em `deploy/nginx/hocuspocus-{http,server}.conf` exige a lista e
 
 O `Y.Doc` contém somente desenhos públicos confirmados e metadados. O controlador usa `tokenService` e `drawingService` sobre MongoDB. Cada cliente recebe seu quadro de tokens privadamente. As amostras são transitórias, com autorização pelo quadro e sessão de gesto; revogue a sala ao alterar as capacidades. Em caso de perda da confirmação, consulte `table/operations/[operationId]` e preserve o UUID na recuperação HTTP.
 
+Desde a DND-108, toda sala encerra com um motivo fechado (`CloseReason`, em `server/lifecycle.ts`), usado na [telemetria](telemetry.md). Quem chama `invalidateRooms` informa o motivo. Quem perde o acesso ao comandar sai sozinho. Só uma falha técnica fecha a sala para todos, com o registro `campaign.table.room-failed`, sem dados da campanha. Mesa ou servidor cheios respondem 503 com `TABLE_FULL`, e não campanha não encontrada. Renovar o convite e trocar a capa não fecham a sala. Trocar nome ou cor, receber ou remover participante continua fechando.
+
 `table/realtime/session.ts` mantém uma conexão por mesa, sincroniza o cache e descarta o documento ao reconectar. Preserve o carregamento tardio de Yjs e do provider. A preparação não herda o contexto. [Operação e reversão](../../docs/campaigns/hocuspocus.md).

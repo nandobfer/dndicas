@@ -8,6 +8,8 @@ Os [andares e passagens](campaign-floors.md) e os [mapas em vídeo](campaign-map
 
 DND-110: `integrations.hocuspocus.{view,edit,test,logs,explore}` protegem a integração. A mesa usa `campaigns.play` e vínculo ativo. Alterar atribuições ou perfis encerra as salas para forçar nova admissão. Veja [Hocuspocus](hocuspocus.md).
 
+DND-108: `integrations.telemetria.{view,edit,test,logs,explore}` protegem a [Telemetria](telemetry.md), sem concessão retroativa. O envio das medições exige só a sessão.
+
 DND-93/94: o catálogo gera `integrations.livekit.{view,edit,test,logs,explore}` sem concessão retroativa. O ensaio exige `view` e `test`. O ingresso pelo lobby ou mesa exige `campaigns.play` e vínculo ativo, inclusive para `*`. A identidade real deve coincidir com a efetiva. Silenciar outro jogador também exige propriedade validada por `requireCampaignOwner`; o curinga não confere esse poder. Alterações de perfis e de usuários disparam revalidação após o commit. Veja [LiveKit](livekit.md).
 
 ## Autoridade e referência
