@@ -1,6 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from "vitest"
 import type { NextRequest } from "next/server"
 import type { AnalysisItem, BatchResult, SessionAnalysis } from "@/features/campaigns/analysis/types"
+import { MemberModel } from "@/features/campaigns/models"
 import { JournalEntries, JournalStates, JournalVersions } from "@/features/campaigns/models/journal"
 import { JournalMoments } from "@/features/campaigns/models/journal-moments"
 import { CampaignPlans } from "@/features/campaigns/models/plan"
@@ -16,7 +17,7 @@ import { playsRoute } from "@/features/campaigns/server/plays/route"
 import { add, P, plan } from "../plan/build"
 import { addEntry, caller, editEntry, op, party, read, setupWorld, world, type Handler } from "../world/fixture"
 import { U } from "../world/mocks"
-import { answer, codeOf, drain, generateCount, resetAnalysis, type Answers } from "./ai"
+import { addPeople, addRecording, answer, codeOf, drain, generateCount, prompts, resetAnalysis, type Answers } from "./ai"
 
 vi.mock("@/lib/db", async () => (await import("../world/mocks")).db)
 vi.mock("@/core/database/db", async () => (await import("../world/mocks")).coreDb)
@@ -571,6 +572,42 @@ describe("o que a correção e a retirada não podem apagar", () => {
 })
 
 describe("roteiro", () => {
+    it("com falas gravadas, a cena narrada traz a fala do mestre, e a que só foi citada ou inventada fica sem registro", async () => {
+        const gm = String((await MemberModel.findOne({ campaignId: world.id, userId: U.gm }))!._id)
+        const recording = await addRecording(T, [[gm, "O portão range e se abre."], [world.a, "Quero ir ao altar amanhã."], [gm, "O corredor está vazio."]])
+        await addPeople(recording, [{ member: gm, user: U.gm, name: "Ana", owner: true }, { member: world.a, user: U.A, name: "Bia" }])
+        const event = (text: string, ref: string) => ({ type: "event", nature: "ocorreu", text, about: [], refs: [ref] })
+        answer({
+            digest: (prompt) => ({ events: [event("A passagem se abriu", codeOf(prompt, "O portão range")), event("O grupo foi ao altar", codeOf(prompt, "Quero ir ao altar")), event("O altar desabou", "L99")] }),
+            plan: (prompt) => ({
+                items: [
+                    { target: codeOf(prompt, "cena: Portão"), text: "O portão se abriu.", refs: [codeOf(prompt, "A passagem se abriu"), "E99"] },
+                    { target: codeOf(prompt, "cena: Altar"), text: "O altar desabou.", refs: ["E99"] },
+                ],
+            }),
+        })
+        const { nodes } = (await CampaignPlans.findOne({ campaignId: world.id }).lean())!
+        const id = await play({ summary: "", recordings: [recording] })
+
+        // A fala do jogador e o código inexistente não viram fato para a comparação.
+        expect(prompts("plan")).toHaveLength(1)
+        expect(prompts("plan")[0]).not.toMatch(/foi ao altar|desabou/)
+        const review = await view(id)
+        const [portao, altar] = ["Portão", "Altar"].map((title) => find(review, title, "plan"))
+        expect(portao!.plan).toMatchObject({ nodeId: SCENE, outcome: "happened", marked: false })
+        expect(portao!.evidence).toEqual([{ at: T + 10_000, lineId: `${recording}-0`, link: expect.stringContaining(recording), speaker: "mestre (narração)", text: "O portão range e se abre." }])
+        expect(altar).toMatchObject({ plan: { nodeId: P("Altar"), outcome: "unknown" }, evidence: [] })
+        expect(JSON.stringify(review)).not.toContain("desabou")
+        expect(review.items.filter((item) => item.group === "outside")).toMatchObject([{ nature: "intencao", evidence: [{ lineId: `${recording}-1`, speaker: "jogador Bia (fora do personagem)" }] }])
+
+        expect((await CampaignPlans.findOne({ campaignId: world.id }).lean())!.nodes).toEqual(nodes)
+        expect((await plays().findOne({ _id: id }))!.scenes).toEqual({})
+        expect(await JournalEntries.countDocuments({})).toBe(0)
+        await post(review.recordingId, { kind: "apply-plan", ...refOf(portao!), entry: "new" })
+        expect((await node(SCENE)).entryId).toBe(String((await entry("Portão"))!._id))
+        expect((await node(P("Altar"))).entryId).toBeNull()
+    })
+
     it("retirar devolve o plano e a marca da cena ao que eram, com a versão de antes guardada", async () => {
         const id = await play()
         const portao = find(await view(id), "Portão", "plan")
