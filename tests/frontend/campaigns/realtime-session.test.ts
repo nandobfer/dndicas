@@ -437,6 +437,35 @@ describe("a conferência dos comandos sem resposta tem limite (DND-108)", () => 
         expect(asked()).toEqual([operation])
     })
 
+    it.each([
+        ["Do Not Track", "doNotTrack", "1"],
+        ["Global Privacy Control", "globalPrivacyControl", true],
+    ])("%s ligado e desligado sem a sala cair: o próximo comando sem resposta ainda é conferido", async (_, key, value) => {
+        const { room, drop, back, asked } = table()
+        const first = await drop()
+        back()
+        await vi.advanceTimersByTimeAsync(0)
+        expect(asked()).toEqual([first])
+        // A passada marcada vence com a preferência ligada.
+        Object.defineProperty(navigator, key, { value, configurable: true })
+        try {
+            await vi.advanceTimersByTimeAsync(5_000)
+            expect(asked()).toEqual([first])
+        } finally {
+            Reflect.deleteProperty(navigator, key)
+        }
+        // A sala segue no ar e não responde ao comando; a consulta do jogo também falha.
+        const second = crypto.randomUUID()
+        const sent = room.command("tokens", move("i"), second).catch(() => {})
+        await vi.advanceTimersByTimeAsync(9_000)
+        await sent
+        expect(room.ready).toBe(true)
+        expect(asked()).toEqual([first])
+        vi.mocked(api.get).mockResolvedValue({ data: { data: { result: null } } })
+        await vi.advanceTimersByTimeAsync(5_000)
+        expect(asked()).toEqual([first, first, second])
+    })
+
     it("a fila tem teto: o mais antigo sai e entra na mesma soma", async () => {
         const { UNSETTLED_ITEMS, Unsettled } = await import("@/features/campaigns/table/realtime/unsettled")
         vi.useFakeTimers()

@@ -40,7 +40,11 @@ export class Unsettled {
     }
     private later() {
         if (!this.room.ready() || this.running || (!this.items.length && !this.lost)) return
-        this.timer ??= setTimeout(() => void this.settle(), UNSETTLED_DELAY)
+        this.timer ??= setTimeout(() => {
+            // `settle` pode sair sem conferir: um agendamento vencido não pode impedir o próximo.
+            this.timer = undefined
+            void this.settle()
+        }, UNSETTLED_DELAY)
     }
     /** A sala caiu: a próxima volta confere. */
     pause() {

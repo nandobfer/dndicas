@@ -124,6 +124,19 @@ Execução da rodada 4:
 - **Prova por mutação:** 14 trechos desfeitos um por vez, numa cópia, e todos derrubam algum teste. Na primeira passada, 6 do F18
   sobreviveram: os testes não faziam a sala cair e voltar depois de desligar. Foram reforçados.
 
+## Revisão adversarial, rodada 5
+
+O achado procedia e foi corrigido.
+
+| Achado | Correção | Teste |
+|---|---|---|
+| F19. Se a passada marcada vencia com Do Not Track ou Global Privacy Control ligados, desligar a preferência sem a sala cair deixava a fila parada | O agendamento vencido se apaga antes de conferir | `realtime-session.test.ts`: as duas preferências, na mesma conexão, com um comando novo sem resposta. Os dois casos falham sem a correção |
+
+Execução da rodada 5:
+
+- **Testes afetados:** 48 arquivos. 711 testes passaram e 1 foi pulado (já era antes).
+- **Tipos e lint** dos arquivos alterados: sem erros.
+
 ## Matriz da revisão
 
 Cada linha traz os testes que a sustentam. **Novo** marca o que esta entrega acrescentou. Caminhos em `tests/backend/campaigns`, salvo indicação.
