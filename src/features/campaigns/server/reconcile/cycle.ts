@@ -16,10 +16,12 @@ const ACTING = 5 * 60_000
 /** Quantas decisões recentes o ciclo lembra: só as simultâneas importam. */
 const KEPT = 50
 
-/** Ainda há o que ajustar nos lugares do ciclo. O fixado e o já jogado não o seguram. */
+/** Espera ajuste. O fixado e o já jogado não seguram o ciclo. */
+const open = (view: View) => view.pending.length > 0 && !view.target.hold
+/** O que ainda há para ajustar nos lugares do ciclo. */
 const waiting = ({ places }: Cycle, views: readonly View[]) => {
     const scope = new Set(places)
-    return views.some((view) => view.pending.length > 0 && !view.target.hold && within(scope, view))
+    return views.filter((view) => open(view) && within(scope, view))
 }
 
 /** O que a transação leu: os itens que ela resolveu, como estavam antes, e os que ficaram como estavam. */
@@ -50,7 +52,7 @@ export async function inCycle<T>(campaignId: string, run: () => Promise<T>, chan
         change = changeIn(value)
         if (!change) return { value, acted: null }
         const at = Date.now()
-        const row = { at, ids: change.solved.map((view) => view.target.id) }
+        const row = { at, ids: change.solved.filter(open).map((view) => view.target.id) }
         await reconcileRuns().updateOne({ _id: campaignId, cycle: { $exists: true } }, { $push: { "cycle.solved": { $each: [row], $slice: -KEPT } } }, QUICK).catch(() => undefined)
         return { value, acted: { id, from, at, ...change } }
     } finally {
@@ -63,12 +65,15 @@ export const openCycle = async (campaignId: string) =>
     measuring() ? (await reconcileRuns().findOne({ _id: campaignId }, { ...QUICK, projection: { cycle: 1 } }).catch(() => null))?.cycle : undefined
 
 /**
- * Foi esta decisão que tirou a última pendência: tirou alguma, e nada do que ela deixou esperava. Duas janelas podem resolver as duas últimas ao
- * mesmo tempo, sem uma ver a outra: o que outra decisão resolveu desde o começo desta também conta, e a última a registrar vê as duas.
+ * Quando a última pendência saiu, se foi por esta decisão: ela tirou alguma, e nada do que deixou esperava. Duas janelas podem resolver as duas
+ * últimas ao mesmo tempo, sem uma ver a outra: o que outra decisão resolveu desde o começo desta também conta, com a hora dela, e a última a
+ * registrar vê as duas. O que se decidiu fora dos lugares do ciclo não muda a hora. Nulo se não dá para comprovar.
  */
-function ended(cycle: Cycle, { from, solved, rest }: Acted) {
-    const meanwhile = new Set(cycle.solved?.flatMap((row) => (row.at >= from ? row.ids : [])))
-    return waiting(cycle, solved) && !waiting(cycle, rest.filter((view) => !meanwhile.has(view.target.id)))
+function endOf(cycle: Cycle, { from, at, solved, rest }: Acted): number | null {
+    if (!waiting(cycle, solved).length) return null
+    const meanwhile = new Map((cycle.solved ?? []).filter((row) => row.at >= from).flatMap((row) => row.ids.map((id) => [id, row.at] as const)))
+    const others = waiting(cycle, rest).map((view) => meanwhile.get(view.target.id))
+    return others.some((time) => time === undefined) ? null : Math.max(at, ...(others as number[]))
 }
 
 /**
@@ -77,12 +82,12 @@ function ended(cycle: Cycle, { from, solved, rest }: Acted) {
  */
 export async function endCycle(campaignId: string, cycle: Cycle | undefined, views: readonly View[], acted: Acted | null) {
     if (!cycle) return
-    const done = !waiting(cycle, views)
-    if (acted && !(done && ended(cycle, acted))) return void (await leave(campaignId, acted.id))
+    const done = !waiting(cycle, views).length
+    const end = acted && done ? endOf(cycle, acted) : null
+    if (acted && end === null) return void (await leave(campaignId, acted.id))
     if (!done || (!acted && cycle.acting?.some((row) => Date.now() - row.from < ACTING))) return
     // Se um novo pedido somou lugares, ou se uma decisão começou depois da leitura, quem ler depois resolve.
     const same = acted ? { "cycle.from": cycle.from, "cycle.places": cycle.places } : { cycle }
     const closed = await reconcileRuns().updateOne({ _id: campaignId, ...same }, { $unset: { cycle: 1 } }, QUICK).catch(() => null)
-    // Outra decisão pode ter resolvido o resto antes desta resposta: vale a hora da última.
-    if (acted && closed?.modifiedCount) observeCycle(cycle.from, Math.max(acted.at, ...(cycle.solved ?? []).map((row) => row.at)))
+    if (end !== null && closed?.modifiedCount) observeCycle(cycle.from, end)
 }

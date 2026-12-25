@@ -105,7 +105,8 @@ a leitura seguinte o fecha sem tempo.
 
 **Nada do ciclo entra na transação do mestre** (`reconcile/cycle.ts`): lá, uma falha ou demora da coleta cancelaria a decisão. Quem diz se zerou é a
 leitura que já monta a resposta, depois do commit. O tempo só sai se a decisão comprovadamente tirou a última pendência: nada do que ela deixou
-esperava, ou foi resolvido por outra decisão ao mesmo tempo (`cycle.solved`). Na dúvida, fecha sem tempo: a edição que zera entre a decisão e a
+esperava, ou foi resolvido por outra decisão ao mesmo tempo (`cycle.solved`), e aí vale a hora
+da última que contribuiu. Decidir fora dos lugares pedidos, ou sobre um item já resolvido, não muda essa hora. Na dúvida, fecha sem tempo: a edição que zera entre a decisão e a
 resposta, ou a aplicação que só libera outro item por tirar a ligação com ele. Até a resposta, `cycle.acting` avisa as outras janelas para não fechar o ciclo; a marca de uma decisão
 que caiu vale 5 minutos. Cada acesso tem 1 segundo de prazo, e o que falhar só perde a medida.
 

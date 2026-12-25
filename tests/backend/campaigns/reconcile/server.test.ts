@@ -826,6 +826,50 @@ describe("a coleta para o Prognóstico (DND-147)", () => {
         expect(preparation("reconcile_cycle_seconds_sum")[""]).toBeGreaterThanOrEqual(3_600)
     })
 
+    /** Faz `run` com o relógio adiantado em uma hora. */
+    async function anHourLater(run: () => Promise<unknown>) {
+        const now = Date.now.bind(Date)
+        const clock = vi.spyOn(Date, "now").mockImplementation(() => now() + 3_600_000)
+        try {
+            await run()
+        } finally {
+            clock.mockRestore()
+        }
+    }
+
+    it("D3: a decisão posterior fora do que foi pedido não aumenta o tempo do ciclo", async () => {
+        await propose()
+        await sweep()
+        const open = await waitingNow()
+        await reconcileRuns().updateMany({}, { $set: { "cycle.places": [P("A guerra")], "cycle.from": Date.now() - 7_200_000 } })
+        const answer = await keepUnanswered(open.filter((row) => row.title === "Cerco"))
+        await anHourLater(() => keepUnanswered(open.filter((row) => row.title !== "Cerco")))
+        // As duas ficaram guardadas no ciclo, a de fora por último.
+        const { solved } = (await reconcileRuns().findOne({}))!.cycle!
+        expect(solved!.map((row) => row.ids.length)).toEqual([1, open.length - 1])
+        expect(solved![1]!.at - solved![0]!.at).toBeGreaterThanOrEqual(3_600_000)
+        await answer()
+        expect(preparation("reconcile_cycle_seconds_count")).toEqual({ "": 1 })
+        expect(preparation("reconcile_cycle_seconds_sum")[""]).toBeGreaterThanOrEqual(7_200)
+        expect(preparation("reconcile_cycle_seconds_sum")[""]).toBeLessThan(7_260)
+    })
+
+    it("D3: proteger depois um item já resolvido também não aumenta o tempo do ciclo", async () => {
+        await propose([TWO])
+        await sweep()
+        const open = await waitingNow()
+        await reconcileRuns().updateMany({}, { $set: { "cycle.from": Date.now() - 7_200_000 } })
+        const answer = await keepUnanswered(open.filter((row) => row.title !== "Emboscada"))
+        await keepUnanswered(open.filter((row) => row.title === "Emboscada"))
+        const solved = seen(await kept("Emboscada"))
+        const master = await loadMaster(world.id, U.gm)
+        await anHourLater(() => decideOnServer(master, op(), { action: "protect", items: [solved] } as never))
+        await answer()
+        expect(preparation("reconcile_cycle_seconds_count")).toEqual({ "": 1 })
+        expect(preparation("reconcile_cycle_seconds_sum")[""]).toBeGreaterThanOrEqual(7_200)
+        expect(preparation("reconcile_cycle_seconds_sum")[""]).toBeLessThan(7_260)
+    })
+
     it("D3: arquivar a cena leva a outra pendência que estava nela, e a aplicação encerra com tempo", async () => {
         await sessionBlocks().updateOne({ _id: P("Carta") }, { $set: { locked: false } })
         ai.answer = (item) => (item.canArchive && item.fields[0]!.text === "Ponte" ? { item: item.item, action: "archive", why: "Sem função.", causes: item.causes.map((row) => row.code) } : turnToGuide(item))

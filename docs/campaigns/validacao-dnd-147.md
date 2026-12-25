@@ -60,6 +60,12 @@ Não houve teste de carga, navegador real, emulador, chamada de IA nem build do 
 | R14. Uma decisão parcial levava o crédito pelo fim do ciclo se outra aba zerasse as pendências antes da resposta dela | O tempo só sai se nada do que a decisão deixou esperava, ou se outra decisão simultânea o resolveu. Na dúvida, fecha sem tempo | `reconcile/server.test.ts`: a edição entre o commit e a resposta, na decisão e na aplicação, e duas decisões seguidas antes da primeira resposta |
 | R15. O envio de saída ainda agendava novas tentativas | O cliente temporário é desligado com o lote já no ar: uma tentativa só | `tests/frontend/telemetry/preparation-exit.test.ts`: 429, 503 e falha de rede com a aba viva e relógio controlado |
 
+### Rodada 5 da revisão independente
+
+| Achado | Correção | Teste |
+|---|---|---|
+| R16. Uma decisão posterior fora dos lugares pedidos aumentava o tempo do ciclo | O fim é a hora da última decisão que tirou uma pendência necessária para zerar. Decidir em outro lugar, ou proteger um item já resolvido, não conta | `reconcile/server.test.ts`: as duas situações, uma hora depois e antes da primeira resposta, com relógio controlado |
+
 ## Revisão por critério
 
 Caminhos a partir de `tests/backend/campaigns/`. Em **negrito**, os casos escritos nesta entrega.
@@ -147,6 +153,8 @@ coleta inteira acima de 5.000, inclusive as métricas HTTP. Exigiu a versão 0.3
   e lint sem erros. Os 8 trechos desfeitos um por vez derrubam algum teste.
 - **Teste instável corrigido:** um caso de cenas falhou uma vez com a máquina carregada. Era só do teste: depois de recarregar os módulos, uma cópia
   do agendador ficava solta e rodava a fila no meio do caso. Reproduzido com 16 s simulados; com a correção, passa na mesma simulação.
+- **Depois da rodada 5:** os testes que dependem do ciclo e todos os da coleta: 3 arquivos, 104 testes passaram. Tipos e lint sem erros. Os 6
+  trechos desfeitos um por vez derrubam algum teste.
 
 ## Lacunas
 
