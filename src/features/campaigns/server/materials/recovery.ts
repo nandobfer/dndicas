@@ -2,6 +2,7 @@ import mongoose from "mongoose"
 import { loadMaterialReader, readerAvailability } from "@/features/ai/server/material-reader"
 import { loadSessionTranscription, transcriptionAvailability } from "@/features/ai/server/session-transcription"
 import { versions } from "../../models/materials"
+import { countResume } from "../preparation-telemetry"
 import { cleanMaterials, instance } from "./uploads"
 import { sweepMaterials } from "./worker"
 
@@ -28,6 +29,7 @@ async function resumeUnavailable() {
         [speech.available, "audio" as const],
     ] as const)
         if (available) resumed += (await versions().updateMany({ ...stopped, kind }, { $set: { state: "queued", phase: "ai", next: 0, attempts: 0, updatedAt: Date.now() }, $unset: { failure: 1, compared: 1 } })).modifiedCount
+    countResume("material.import", "automatic", resumed)
     return resumed
 }
 

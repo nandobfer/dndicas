@@ -1419,6 +1419,8 @@ describe("a coleta para o Prognóstico (DND-147)", () => {
         await work()
         expect(results("structure.run")).toEqual({ error: 1 })
         expect(preparation("failures_total")).toEqual({ "structure.run/provider": 1 })
+        // Um pedido, e a tentativa do meio aparece como repetição automática.
+        expect([preparation("requests_total"), preparation("resumes_total")]).toEqual([{ "structure.run/one": 1 }, { "structure.run/automatic": 1 }])
         await structures().updateMany({}, { $set: { "metered.at": Date.now() - 7_200_000 } })
         ai.before = null
         fresh()
@@ -1427,7 +1429,8 @@ describe("a coleta para o Prognóstico (DND-147)", () => {
         expect(results("structure.run")).toEqual({ ok: 1 })
         expect(preparation("operation_duration_seconds_sum")["structure.run"] ?? 0).toBeLessThan(3600)
         expect(preparation("ai_answers_total", "structure").reused).toBeGreaterThan(0)
-        expect(preparation("resumes_total")).toEqual({})
+        // O mestre mandou continuar: é a mesma estruturação, e não outro pedido.
+        expect([preparation("requests_total"), preparation("resumes_total")]).toEqual([{}, { "structure.run/master": 1 }])
     })
 
     it("a que caiu no meio é retomada e continua a mesma conta", async () => {
@@ -1436,7 +1439,7 @@ describe("a coleta para o Prognóstico (DND-147)", () => {
         await structures().updateMany({}, { $set: { claim: "morto", until: Date.now() - 1, metered: { round: generation, at: Date.now() - 600_000 } } })
         await work()
         expect(results("structure.run")).toEqual({ ok: 1 })
-        expect(preparation("resumes_total")).toEqual({ "structure.run": 1 })
+        expect(preparation("resumes_total")).toEqual({ "structure.run/interrupted": 1 })
         expect(preparation("operation_duration_seconds_sum")["structure.run"]).toBeGreaterThanOrEqual(600)
     })
 
@@ -1476,7 +1479,7 @@ describe("a coleta para o Prognóstico (DND-147)", () => {
         ai.answers.redo = () => ({ title: "Mira", aliases: [], text: [part("Mira é uma espiã.", [], true)], motivation: null, location: null, relations: [], steps: [], reward: "" })
         await post(`items/${item(dto, "Mira").id}/redo`, dto.run!.revision, { guidance: "" }, 202)
         await work()
-        expect([results("structure.redo"), results("structure.run")]).toEqual([{ ok: 1 }, {}])
+        expect([results("structure.redo"), results("structure.run"), preparation("requests_total")]).toEqual([{ ok: 1 }, {}, { "structure.redo/one": 1 }])
     })
 
     it("desligada, estrutura igual e nada é gravado para ela; ligada, nenhum texto sai", async () => {

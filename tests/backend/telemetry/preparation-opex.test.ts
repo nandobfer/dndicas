@@ -1,9 +1,12 @@
 import { beforeAll, expect, it } from "vitest"
-import { PREPARATION_BROWSER_OPERATIONS, PREPARATION_BUCKETS, PREPARATION_SERVER_OPERATIONS } from "@/features/campaigns/preparation-telemetry-catalog"
-import { countPreparation, seedPreparationSeries } from "@/features/campaigns/server/preparation-telemetry"
+import { MATERIAL_KINDS } from "@/features/campaigns/materials/constants"
+import { MATERIAL_STAGES, PREPARATION_BROWSER_OPERATIONS, PREPARATION_BUCKETS, PREPARATION_SERVER_OPERATIONS } from "@/features/campaigns/preparation-telemetry-catalog"
+import { countPreparation, observeCycle, seedPreparationSeries } from "@/features/campaigns/server/preparation-telemetry"
+import { telemetry } from "@/features/telemetry/server/telemetry"
+import type { PreparationAction } from "@/lib/observability/umami"
 import record from "../../../docs/campaigns/dnd-147/opex.json"
 import campaigns from "../../../docs/campaigns/dnd-108/opex.json"
-import { group, names, OPERATION_VALUE, read, samplesOf } from "./opex"
+import { complementaryGroup, group, names, OPERATION_VALUE, read, samplesOf } from "./opex"
 import { operations } from "./preparation-sample"
 import { collect } from "./signals"
 
@@ -103,6 +106,69 @@ it("cada operação da amostra chega ao nome, à entrega, à issue e ao épico c
     const reached = Object.fromEntries([...seen].map((operation) => [operation, [labels.find(({ value }) => value === operation)?.label, ...(deliveries[operation] ?? []).map((code) => `${tasks[code]?.epic} › ${code} › ${tasks[code]?.issue}`)]]))
     expect(reached).toEqual(EXPECTED)
     expect(Object.keys(deliveries).sort()).toEqual([...seen].sort())
-    expect(Object.keys(tasks).sort()).toEqual([...new Set(Object.values(deliveries).flat())].sort())
     expect([record.project, record.environment, record.repository]).toEqual([campaigns.project, campaigns.environment, campaigns.repository])
+})
+
+const signals: Record<string, { read: string; by?: string; deliveries?: string[] }> = record.series
+
+it("extração, classificação e ciclo da reconciliação entram no Opex como grupos próprios", () => {
+    const [extraction, classification, cycle] = record.complementaryGroups.map((item) => complementaryGroup.parse(item))
+    for (const [stage, item] of [["extraction", extraction!], ["classification", classification!]] as const) {
+        expect(item.names.map(({ value }) => value)).toEqual([...MATERIAL_KINDS])
+        expect(item.total.outcomes!.map(({ value }) => value)).toEqual([...MATERIAL_STAGES[stage]])
+        const rows = samplesOf(item.total.metric)
+        expect(new Set(rows.map(({ labels }) => labels[item.operationLabel!]))).toEqual(new Set(MATERIAL_KINDS))
+        expect(new Set(rows.map(({ labels }) => labels[item.total.outcomeLabel!]))).toEqual(new Set(MATERIAL_STAGES[stage]))
+    }
+    expect(cycle!.names.map(({ value }) => value)).toEqual([cycle!.single])
+    expect(cycle!.total).toEqual({ metric: `${cycle!.histogram}_count`, outcome: "ok" })
+    // Sem rótulo, ela só ganha amostra quando o primeiro ciclo se encerra.
+    observeCycle(Date.now() - 1000)
+    expect(telemetry.render()).toMatch(new RegExp(`^${cycle!.total.metric} \\d+$`, "m"))
+    expect(record.complementaryGroups.map(({ total }) => total.metric.replace(/_count$/, ""))).toEqual(Object.keys(signals).filter((metric) => signals[metric]!.read === "opex"))
+})
+
+it("toda série complementar publicada diz onde é lida e a que entregas pertence", () => {
+    const main = [mapping.total.metric, mapping.histogram]
+    const published = [...telemetry.render().matchAll(/^# TYPE (dndicas_preparation_\w+) /gm)].map(([, metric]) => metric!).filter((metric) => !main.includes(metric))
+    expect(Object.keys(signals).sort()).toEqual(published.sort())
+    const tables: Record<string, Record<string, string[]>> = { operation: record.deliveries, area: record.areas }
+    const used = new Set<string>()
+    for (const [metric, { by, deliveries }] of Object.entries(signals)) {
+        if (!by) {
+            expect(deliveries, metric).not.toHaveLength(0)
+            continue
+        }
+        for (const { labels } of [...samplesOf(metric), ...samplesOf(`${metric}_count`)]) {
+            expect(tables[by]![labels[by]!], `${metric} ${labels[by]}`).toBeTruthy()
+            if (by === "area") used.add(labels.area!)
+        }
+    }
+    expect(Object.keys(record.areas).sort()).toEqual([...used].sort())
+})
+
+/** Escrito à mão a partir do épico #436, como o das operações. Ação nova sem entrega não compila. */
+const EVENTS: Record<PreparationAction, string[]> = {
+    preparacao_mapa_usado: ["DND-126"],
+    preparacao_linha_usada: ["DND-126"],
+    preparacao_lista_usada: ["DND-126"],
+    preparacao_item_expandido: ["DND-126"],
+    preparacao_busca_feita: ["DND-124", "DND-127"],
+    preparacao_busca_vazia: ["DND-124", "DND-127"],
+    preparacao_entidade_aberta: ["DND-124", "DND-140"],
+    preparacao_mencao_aberta: ["DND-125"],
+    preparacao_rede_aberta: ["DND-139"],
+    preparacao_atlas_aberto: ["DND-140"],
+    preparacao_calendario_aberto: ["DND-141"],
+    preparacao_escudo_aberto: ["DND-131"],
+    preparacao_improviso_iniciado: ["DND-144"],
+    preparacao_cena_retomada: ["DND-124", "DND-131"],
+}
+
+it("cada evento de uso tem a entrega dele, e toda entrega citada leva à issue e ao épico", () => {
+    expect(record.events).toEqual(EVENTS)
+    const cited = [record.deliveries, record.areas, record.events].flatMap((table) => Object.values(table).flat())
+    const direct = Object.values(signals).flatMap(({ deliveries }) => deliveries ?? [])
+    expect(Object.keys(record.tasks).sort()).toEqual([...new Set([...cited, ...direct])].sort())
+    expect(record.tasks["DND-125"]).toEqual({ issue: 438, epic: "DND-123" })
 })

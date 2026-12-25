@@ -5,7 +5,7 @@ import { loadMaterialReader } from "@/features/ai/server/material-reader"
 import { logger } from "@/lib/logger"
 import { ACTIVE_VERSIONS, FINAL_FAILURES } from "../../materials/constants"
 import { versions, type VersionDoc, type VersionPhase } from "../../models/materials"
-import { claimed, countItems, materialEnded, runStarted } from "../preparation-telemetry"
+import { claimed, countItems, countResume, materialEnded, runStarted } from "../preparation-telemetry"
 import { readWithAi } from "./ai"
 import { workspace } from "./files"
 import { finishVersion } from "./finish"
@@ -112,7 +112,10 @@ async function fail(job: Job, error: unknown) {
     const code = error instanceof ReaderError ? error.code : "internal"
     const attempts = job.version.attempts + 1
     logger.warn({ module: "campaign-materials", version: job.version._id, phase: job.version.phase, code, attempts, ...(code === "internal" ? { reason: (error as Error)?.name } : {}) }, "Leitura do material falhou.")
-    if (attempts < ATTEMPTS && !FINAL_FAILURES.includes(code)) return commit(job, { attempts, next: Date.now() + backoff(attempts) })
+    if (attempts < ATTEMPTS && !FINAL_FAILURES.includes(code)) {
+        await commit(job, { attempts, next: Date.now() + backoff(attempts) })
+        return countResume("material.import", "automatic")
+    }
     // O que já foi lido continua valendo.
     const kept = job.version.counts.done > 0
     const { metered } = job.version

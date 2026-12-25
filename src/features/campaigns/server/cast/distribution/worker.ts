@@ -3,11 +3,12 @@ import mongoose from "mongoose"
 import { defaults, type CampaignStructurerSettings } from "@/features/ai/campaign-structurer"
 import { loadCampaignStructurer } from "@/features/ai/server/campaign-structurer"
 import { logger } from "@/lib/logger"
+import { isAnalysing } from "../../../cast/distribution/constants"
 import { outcomesWithoutScene } from "../../../cast/distribution/reconcile"
 import { distributions, type DistributionDoc } from "../../../models/cast-distribution"
 import { ownerTransaction } from "../../journal/entries"
 import { instance } from "../../materials/uploads"
-import { claimed, runStarted } from "../../preparation-telemetry"
+import { claimed, countResume, runStarted } from "../../preparation-telemetry"
 import { backoff, free, LEASE, leased, LostLease } from "../../structure/job"
 import { notifyCast } from "../realtime"
 import { syncCast } from "../sync"
@@ -154,5 +155,7 @@ async function fail(job: AnalysisJob, error: unknown): Promise<void> {
     // Entrou outro pedido enquanto a falha era registrada: lê de novo para não o apagar.
     if (over && !saved.matchedCount) return fail(job, error)
     if (over) await measureLots(doc._id)
+    // Sem cena esperando a IA, a passada só distribuía o elenco.
+    else if (saved.matchedCount && now.analyses.some((row) => isAnalysing(row.state))) countResume("placement.run", "automatic")
     logger.warn({ module: "campaign-distribution", campaignId: doc.campaignId, attempts, reason: (error as Error)?.name }, "Distribuição do elenco falhou.")
 }

@@ -4,7 +4,7 @@ import { loadCampaignStructurer } from "@/features/ai/server/campaign-structurer
 import { logger } from "@/lib/logger"
 import { identifications, structures, structureStages, type StructureDoc } from "../../models/structure"
 import { instance } from "../materials/uploads"
-import { claimed, runEnded, runStarted } from "../preparation-telemetry"
+import { claimed, countResume, runEnded, runStarted } from "../preparation-telemetry"
 import { runIdentification } from "./identify"
 import { loadItems, saveRedo, saveRound } from "./items"
 import { backoff, commit, failureOf, free, LEASE, leased, LostLease, operationOf, type Job } from "./job"
@@ -102,7 +102,10 @@ async function fail(job: Job, error: unknown) {
     // Lido de novo: uma resposta aproveitada nesta passada zerou a conta.
     const attempts = ((await structures().findOne({ _id: job.doc._id }, { projection: { attempts: 1 } }))?.attempts ?? 0) + 1
     logger.warn({ module: "campaign-structure", campaignId: job.doc._id, code, attempts, ...(code === "internal" ? { reason: (error as Error)?.name } : {}) }, "Estruturação da campanha falhou.")
-    if (!final && attempts < job.settings.attempts) return commit(job, { attempts, next: Date.now() + backoff(attempts) })
+    if (!final && attempts < job.settings.attempts) {
+        await commit(job, { attempts, next: Date.now() + backoff(attempts) })
+        return countResume(operationOf(job.doc), "automatic")
+    }
     await commit(job, { attempts, state: "failed", failure: code, finishedAt: Date.now() }, { bump: true })
     runEnded(operationOf(job.doc), job.doc, "error", code)
 }

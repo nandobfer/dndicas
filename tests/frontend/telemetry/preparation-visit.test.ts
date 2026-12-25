@@ -20,6 +20,7 @@ const hide = (hidden: boolean) => {
     document.dispatchEvent(new Event("visibilitychange"))
 }
 let visit: PreparationVisit
+const leaves: (() => void)[] = []
 /** A pessoa pede para ir, e a tela muda 10 ms depois. */
 const go = (place: PreparationPlace) => {
     visit.moved()
@@ -31,8 +32,22 @@ beforeEach(() => {
     vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "performance", "requestAnimationFrame", "cancelAnimationFrame"] })
     vi.clearAllMocks()
     visit = new PreparationVisit({ record })
+    const enter = visit.enter.bind(visit)
+    visit.enter = (opening) => {
+        const leave = enter(opening)
+        let left = false
+        const once = () => {
+            if (!left) leave()
+            left = true
+        }
+        leaves.push(once)
+        return once
+    }
 })
-afterEach(() => {
+afterEach(async () => {
+    // A visita deste caso não pode responder à página do seguinte.
+    for (const leave of leaves.splice(0)) leave()
+    await Promise.resolve()
     document.body.innerHTML = ""
     vi.restoreAllMocks()
     vi.useRealTimers()
@@ -66,13 +81,19 @@ describe("abertura da área", () => {
         expect(recorded()).toEqual([["preparation.timeline.open", "ok", 400]])
     })
 
-    it("sair antes de responder não conta, e a volta não vira outra abertura", () => {
+    it("sair antes de responder não conta, e a volta mede a primeira abertura concluída", () => {
         visit.enter(false)
         go(network)
+        later(700)
+        go(home)
+        expect(recorded()).toEqual([])
+        go(network)
+        later(300)
+        visit.ready("network", 1)
         go(home)
         go(network)
         visit.ready("network", 1)
-        expect(recorded()).toEqual([])
+        expect(recorded()).toEqual([["preparation.network.open", "ok", 310]])
     })
 
     it("a falha conta uma vez, e tentar de novo não vira sucesso", () => {
@@ -206,7 +227,29 @@ describe("interação", () => {
         expect(operation).toBe("preparation.network.interact_medium")
         expect(ms).toBeGreaterThanOrEqual(400)
         expect(ms).toBeLessThan(450)
-        go(home)
+        hide(true)
+        expect(recorded()).toHaveLength(2)
+    })
+
+    it("trocar de área no mesmo minuto não gera outra amostra", () => {
+        visit.ready("network", 1)
+        record.mockClear()
+        for (let i = 0; i < 4; i++) {
+            gesture(100 + i * 100)
+            go(home)
+            go(network)
+        }
+        expect(recorded()).toEqual([])
+        hide(true)
+        hide(false)
+        gesture(900)
+        hide(true)
+        expect(recorded().map(([operation]) => operation)).toEqual(["preparation.network.interact_small"])
+        expect(recorded()[0]![2]).toBeGreaterThanOrEqual(400)
+        hide(false)
+        later(INTERACT_EVERY)
+        gesture(50)
+        hide(true)
         expect(recorded()).toHaveLength(2)
     })
 
@@ -230,5 +273,24 @@ describe("interação", () => {
         gesture(100)
         go(home)
         expect(recorded()).toEqual([])
+    })
+})
+
+describe("quem recusa a coleta no navegador", () => {
+    it.each([
+        ["Global Privacy Control", "globalPrivacyControl", true],
+        ["Do Not Track", "doNotTrack", "1"],
+    ])("%s: nenhum uso sai para o Umami", (_name, key, value) => {
+        Object.defineProperty(navigator, key, { value, configurable: true })
+        try {
+            visit.enter(false)
+            visit.did("preparacao_escudo_aberto")
+            visit.did("preparacao_busca_feita")
+            expect(uses()).toEqual([])
+        } finally {
+            Reflect.deleteProperty(navigator, key)
+        }
+        visit.did("preparacao_escudo_aberto")
+        expect(uses()).toEqual(["preparacao_escudo_aberto"])
     })
 })

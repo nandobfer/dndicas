@@ -527,7 +527,7 @@ describe("a coleta para o Prognóstico (DND-147)", () => {
         for (let i = 0; i < 4; i++) await sweep()
         expect(results("divergence.run")).toEqual({ error: 1 })
         expect(preparation("failures_total")).toEqual({ "divergence.run/provider": 1 })
-        expect(preparation("resumes_total")).toEqual({})
+        expect(preparation("resumes_total")).toEqual({ "divergence.run/automatic": 1 })
         await divergenceRuns().updateMany({}, { $set: { "metered.at": Date.now() - 7_200_000 } })
         ai.before = null
         await run()
@@ -542,7 +542,7 @@ describe("a coleta para o Prognóstico (DND-147)", () => {
         await divergenceRuns().updateMany({}, { $set: { claim: "morto", until: Date.now() - 1, metered: { round, at: Date.now() - 600_000 } } })
         await sweep()
         expect(results("divergence.run")).toEqual({ ok: 1 })
-        expect(preparation("resumes_total")).toEqual({ "divergence.run": 1 })
+        expect(preparation("resumes_total")).toEqual({ "divergence.run/interrupted": 1 })
         expect(preparation("operation_duration_seconds_sum")["divergence.run"]).toBeGreaterThanOrEqual(600)
     })
 

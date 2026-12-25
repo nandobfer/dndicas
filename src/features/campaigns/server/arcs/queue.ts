@@ -6,6 +6,7 @@ import { arcReadings, arcRuns, storyTimes, type ArcRunDoc } from "../../models/a
 import { ownerTransaction } from "../journal/entries"
 import type { Master } from "../materials/access"
 import { instance } from "../materials/uploads"
+import { countRequest } from "../preparation-telemetry"
 import { auditArcs, notifyArcs } from "./realtime"
 import { wakeArcs } from "./wake"
 import { arcConflict, arcGone, checkLinks } from "./write"
@@ -34,6 +35,7 @@ export async function analyzeArcs(master: Master, revision: number, ideasFor?: s
         if (!saved.matchedCount) throw arcConflict()
         return null
     })
+    countRequest("arcs.run")
     await auditArcs(userId, campaignId, ideasFor ? { action: "sugerir-participacao", id: ideasFor } : { action: "analisar" })
     await notifyArcs(campaignId, userId)
     wakeArcs()

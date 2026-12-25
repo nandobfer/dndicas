@@ -5,6 +5,7 @@ import {
     PREPARATION_DECISIONS,
     PREPARATION_ITEMS,
     PREPARATION_REQUESTS,
+    PREPARATION_RESUMES,
     PREPARATION_RUNS,
     PREPARATION_SERVER_OPERATIONS,
     PREPARATION_SUGGESTIONS,
@@ -12,7 +13,7 @@ import {
     type PreparationOperation,
     type PreparationRun,
 } from "@/features/campaigns/preparation-telemetry-catalog"
-import { claimed, countClassified, countItems, countMaterial, countPreparation, countPreparationAi, countRequest, countReusedAnswer, countSuggestions, materialEnded, observeCycle, runEnded, runStarted, seedPreparationSeries } from "@/features/campaigns/server/preparation-telemetry"
+import { claimed, countClassified, countItems, countMaterial, countPreparation, countPreparationAi, countRequest, countResume, countReusedAnswer, countSuggestions, materialEnded, observeCycle, runEnded, runStarted, seedPreparationSeries } from "@/features/campaigns/server/preparation-telemetry"
 import { MATERIAL_KINDS } from "@/features/campaigns/materials/constants"
 import type { Metered } from "@/features/campaigns/preparation-telemetry-catalog"
 
@@ -31,7 +32,10 @@ export function publishPreparation() {
         void runStarted(operation, doc, { round: 1, since: Date.now() - 1000 }, async () => undefined)
         for (const code of ["provider", "timeout", "limit", "invalid", "access", "internal"]) runEnded(operation, doc, "error", code)
     }
-    for (const operation of PREPARATION_REQUESTS) for (const amount of [1, 2]) countRequest(operation, amount)
+    for (const operation of runs) {
+        for (const scope of PREPARATION_REQUESTS[operation]) countRequest(operation, 1, scope)
+        for (const cause of PREPARATION_RESUMES) countResume(operation, cause)
+    }
     for (const [area, kinds] of Object.entries(PREPARATION_ITEMS)) for (const kind of kinds) countItems(area as PreparationArea, kind as never, 1)
     for (const area of PREPARATION_SUGGESTIONS) for (const decision of PREPARATION_DECISIONS) countSuggestions(area, decision)
     for (const kind of MATERIAL_KINDS) for (const bytes of [1, 5e6, 3e7, 1e8]) countMaterial(kind, bytes)

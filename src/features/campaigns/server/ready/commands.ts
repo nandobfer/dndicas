@@ -5,7 +5,7 @@ import type { ReadyCheckInput, ReadyStartInput } from "../../ready/schema"
 import { reviewCast } from "../cast/commands"
 import type { Master } from "../materials/access"
 import { instance } from "../materials/uploads"
-import { runsCancelled } from "../preparation-telemetry"
+import { countRequest, runsCancelled } from "../preparation-telemetry"
 import { livedSession } from "../session-prep/access"
 import { selectSteps } from "./plan"
 import { auditReady, notifyReady } from "./realtime"
@@ -58,6 +58,7 @@ export async function startReady(master: Master, sessionId: string, operation: s
     if (!saved && (await readyRuns().findOne({ _id: sessionId }, { projection: { operation: 1 } }))?.operation !== operation) throw running()
     // Quem ainda esperava o mestre acaba aqui; a que terminou ou foi parada já teve o desfecho dela.
     if ((replaced as ReadyRunDoc | null)?.state === "waiting") runsCancelled("ready.run")
+    if (saved) countRequest("ready.run")
     wakeReady()
     await auditReady(userId, sessionId, { campaignId, action: "preparar", level, steps: steps.length, limitUsd })
     await notifyReady(campaignId, userId)

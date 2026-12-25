@@ -15,7 +15,7 @@ import { loadViewer } from "../journal/visibility"
 import { requireWritable, type Master } from "../materials/access"
 import { instance } from "../materials/uploads"
 import { contentOf } from "../plan/plan"
-import { countSuggestions, runsCancelled } from "../preparation-telemetry"
+import { countRequest, countResume, countSuggestions, runsCancelled } from "../preparation-telemetry"
 import { loadPlan } from "./apply-plan"
 import { goneNotes, historyConflict, historyMissing, loadItems, requireNotes, writeItem } from "./items"
 import { auditHistory, notifyHistory } from "./realtime"
@@ -53,6 +53,7 @@ export async function startHistory(master: Master, revision: number, input: Hist
         const saved = await histories().updateOne({ _id: campaignId, revision, state: { $ne: "running" } }, { $set: { ...begin(master, "read"), mode: "build", config }, $inc: { revision: 1, generation: 1, round: 1 }, $unset: { failure: 1, claim: 1, until: 1 } })
         if (!saved.matchedCount) throw runConflict()
     }
+    countRequest("history.run")
     wakeHistory()
     await announce(master, "iniciar", { materials: config.materials.length, journal: config.journal, plays: config.plays.length, analyses: config.analyses.length, notes: config.notes.length })
 }
@@ -63,6 +64,7 @@ export async function startFuture(master: Master, revision: number) {
     if (!(await loadItems(master.campaignId)).some((item) => item.kind === "point" && item.status === "approved")) throw new DomainError(409, "Confirme primeiro o ponto atual da campanha.", "POINT_REQUIRED")
     const saved = await histories().updateOne({ _id: master.campaignId, revision, state: { $ne: "running" } }, { $set: { ...begin(master, "future"), mode: "future" }, $inc: { revision: 1, generation: 1, round: 1 }, $unset: { failure: 1, claim: 1, until: 1 } })
     if (!saved.matchedCount) throw runConflict()
+    countRequest("history.run")
     wakeHistory()
     await announce(master, "sugerir")
 }
@@ -73,6 +75,7 @@ export async function retryHistory(master: Master, revision: number) {
     const before = await histories().findOne({ _id: master.campaignId }, { projection: { mode: 1 } })
     const saved = await histories().updateOne({ _id: master.campaignId, revision, state: { $in: ["failed", "canceled"] } }, { $set: begin(master, before?.mode === "future" ? "future" : "read"), $inc: { revision: 1, generation: 1 }, $unset: { failure: 1, claim: 1, until: 1 } })
     if (!saved.matchedCount) throw runConflict()
+    countResume("history.run", "master")
     wakeHistory()
     await announce(master, "continuar")
 }

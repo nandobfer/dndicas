@@ -22,7 +22,7 @@ import type { JournalViewer } from "../journal/visibility"
 import type { Master } from "../materials/access"
 import { retireNpc } from "../npc-create"
 import { notifySheet } from "../preparation"
-import { countItems, countRequest, countSuggestions, measurePreparation, measuring, runsCancelled } from "../preparation-telemetry"
+import { countItems, countRequest, countResume, countSuggestions, measurePreparation, measuring, runsCancelled } from "../preparation-telemetry"
 import { sceneOnTable } from "../scene-table"
 import { storePrepBlocks } from "../session-prep/blocks"
 import { editScript } from "../session-prep/edit"
@@ -122,11 +122,12 @@ export async function prepareCast(master: Master, sessionId: string, { items, im
     const linked: EntryChange[] = []
     let sheets = 0,
         started = 0,
+        resumed = 0,
         reused = 0
     let viewer: JournalViewer | undefined
     // O registro novo, o roteiro e a fila mudam juntos: uma falha não deixa ninguém pela metade.
     await editScript(master, sessionId, async (editing) => {
-        created.length = linked.length = sheets = started = reused = 0
+        created.length = linked.length = sheets = started = resumed = reused = 0
         viewer = editing.viewer
         // Duas sessões que citam a mesma pessoa passam por aqui uma de cada vez, e a segunda já encontra o que a primeira criou.
         await CampaignModel.updateOne({ _id: master.campaignId }, { $inc: { revision: 1 } }, { session: editing.session, timestamps: false })
@@ -166,12 +167,15 @@ export async function prepareCast(master: Master, sessionId: string, { items, im
                 if (bound.created) world = { ...world, records: await castRecords(master.campaignId, editing.session) }
             }
             if (next.busy) started++
+            // Continua o que já teve desfecho com falha. Quem foi parado volta a "por fazer" e conta como pedido.
+            if (next.busy && (doc.sheet.state === "failed" || doc.image.state === "failed")) resumed++
             await store(next, editing.session)
         }
         if (!stored) throw new DomainError(409, "Esta pessoa já está sendo preparada em outra sessão. Quando terminar, ela aparece pronta aqui.", "CAST_RUNNING")
         await storePrepBlocks(master.campaignId, editing.blocks, blocks, editing.session)
     })
-    countRequest("cast.run", started)
+    countRequest("cast.run", started - resumed, started > 1 ? "batch" : "one")
+    countResume("cast.run", "master", resumed)
     countItems("cast", "reused", reused)
     for (const id of created) await entryCreated(viewer!, id)
     if (linked.length) await recordsChanged({ campaignId: master.campaignId, ownerId: master.userId, userId: master.userId }, { changes: linked, action: "vincular" })

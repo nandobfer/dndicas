@@ -1064,7 +1064,7 @@ describe("a coleta para o Prognóstico (DND-147)", () => {
         await distributions().updateOne({ _id: ONE }, { $set: { next: 0, claim: "antigo", until: 1 } })
         await sweep()
         await recoverDistributions()
-        expect(preparation("resumes_total")).toEqual({ "placement.run": 1 })
+        expect(preparation("resumes_total")).toEqual({ "placement.run/interrupted": 1 })
         expect(results("placement.run")).toEqual({ ok: 1 })
     })
 

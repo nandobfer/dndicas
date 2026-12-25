@@ -932,7 +932,7 @@ describe("a coleta para o Prognóstico (DND-147)", () => {
         await copies().updateOne({ _id: id }, { $set: { claim: "morto", until: Date.now() - 1, metered: long() } })
         await settle()
         expect(results("adventure.run")).toEqual({ ok: 1 })
-        expect(preparation("resumes_total")).toEqual({ "adventure.run": 1 })
+        expect(preparation("resumes_total")).toEqual({ "adventure.run/interrupted": 1 })
         expect(spent()).toBeGreaterThanOrEqual(600)
     })
 
@@ -953,6 +953,9 @@ describe("a coleta para o Prognóstico (DND-147)", () => {
         await read(api(`copies/${id}/retry`, "POST"))
         await settle()
         expect(results("adventure.run")).toEqual({ error: 1, ok: 1 })
+        // Continuar a que falhou não é outro pedido.
+        expect(preparation("requests_total")).toEqual({ "adventure.run/one": 1 })
+        expect(preparation("resumes_total")["adventure.run/master"]).toBe(1)
         expect(spent()).toBeLessThan(600)
     })
 

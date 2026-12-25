@@ -8,7 +8,7 @@ import type { SheetFailure } from "../../cast/constants"
 import { castMembers, type CastMemberDoc } from "../../models/cast"
 import { isMaster } from "../materials/access"
 import { instance } from "../materials/uploads"
-import { claimed, runEnded, runStarted } from "../preparation-telemetry"
+import { claimed, countResume, runEnded, runStarted } from "../preparation-telemetry"
 import { backoff, failureOf, free, LEASE, leased, LostLease } from "../structure/job"
 import { requestDistribution } from "./distribution/request"
 import { runImage } from "./images"
@@ -112,7 +112,10 @@ async function fail(job: CastJob, error: unknown) {
     const { code, final } = error instanceof CastError ? { code: error.code, final: true } : access ? { code: "access" as const, final: true } : failureOf(error)
     const attempts = ((await castMembers().findOne({ _id }, { projection: { attempts: 1 } }))?.attempts ?? 0) + 1
     logger.warn({ module: "campaign-cast", campaignId, memberId: _id, code, attempts, ...(code === "internal" ? { reason: (error as Error)?.name } : {}) }, "Preparo de participante falhou.")
-    if (!final && attempts < job.settings.attempts) return commit(job, { attempts, next: Date.now() + backoff(attempts) })
+    if (!final && attempts < job.settings.attempts) {
+        await commit(job, { attempts, next: Date.now() + backoff(attempts) })
+        return countResume("cast.run", "automatic")
+    }
     await commit(job, { attempts })
     await stop(job, code)
 }

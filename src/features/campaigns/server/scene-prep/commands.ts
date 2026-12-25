@@ -29,7 +29,7 @@ import { drawSource, materialVersion, openSource, PlaceError, placeFailure, stor
 import { chosenGround, groundOf, markPlace } from "./ground"
 import { loadInspector, modelOf } from "./inspect"
 import { requestDistribution } from "../cast/distribution/request"
-import { countRequest, runsCancelled } from "../preparation-telemetry"
+import { countRequest, countResume, runsCancelled } from "../preparation-telemetry"
 import { swapSceneMap } from "./link"
 import { auditPlace, notifyPlaces } from "./realtime"
 import { wakePlaces } from "./wake"
@@ -101,7 +101,8 @@ export async function startPlaces(master: Master, { sessionId, scenes, limitUsd 
         const saved = await scenePreps().updateOne({ _id: doc._id, tasks: [] }, { $set: { ...queue(inspector ? ["origin", "inspect"] : ["origin"]), "origin.state": "queued", ...inspected, updatedAt: Date.now() }, $inc: { revision: 1 }, $unset: { "origin.failure": 1, ...RELEASE } })
         queued += saved.modifiedCount
     }
-    countRequest("scene.prepare", queued)
+    // Cada parte tem o seu desfecho: procurar o mapa e conferir com a IA são duas.
+    countRequest("scene.prepare", queued * (inspector ? 2 : 1), scenes.length > 1 ? "batch" : "one")
     wakePlaces()
     await announcePlace(master, sessionId, "iniciar", { scenes: scenes.length, inspection: limitUsd !== null, limitUsd })
 }
@@ -161,7 +162,7 @@ export async function retryPlace(master: Master, sceneId: string, revision: numb
     const step = doc.image.state === "failed" ? "image" : doc.origin.state === "failed" ? "origin" : null
     if (!step) throw new DomainError(409, "Não há nada para tentar de novo neste lugar.")
     await change(doc, revision, { [`${step}.state`]: "queued", ...queue([step]) }, { [`${step}.failure`]: 1, ...RELEASE })
-    countRequest("scene.prepare", 1)
+    countResume("scene.prepare", "master")
     wakePlaces()
     await announcePlace(master, sceneId, "tentar-de-novo", { step })
 }

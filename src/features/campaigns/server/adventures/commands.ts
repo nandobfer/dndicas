@@ -8,7 +8,7 @@ import { copies, type CopyDoc } from "../../models/adventures"
 import { CampaignPlanVersions } from "../../models/plan"
 import { loadMaster, requireWritable, type Master } from "../materials/access"
 import { instance } from "../materials/uploads"
-import { measurePreparation, runsCancelled } from "../preparation-telemetry"
+import { countRequest, countResume, measurePreparation, runsCancelled } from "../preparation-telemetry"
 import { originalMissing } from "./baseline"
 import { auditCopy, notifyCopy } from "./notify"
 import { wakeCopies } from "./wake"
@@ -68,6 +68,7 @@ async function askCopy(userId: string, operation: string, request: CopyRequest):
         if (twin) return { copy: twin, repeated: true }
         throw error
     }
+    countRequest("adventure.run")
     await auditCopy(userId, copy._id, "CRIAR", { sourceId: copy.sourceId, targetId: copy.targetId, target: request.target.kind, version: request.version })
     wakeCopies()
     await notifyCopy(copy._id, userId)
@@ -106,6 +107,7 @@ export async function retryCopy(userId: string, copyId: string) {
     const again = copy.failure === "storage" || copy.failure === "internal" ? {} : { stage: "read" as const }
     const saved = await copies().updateOne({ _id: copyId, state: "failed", $or: [{ until: { $exists: false } }, { until: { $lte: now } }] }, { $set: { state: "running", dirty: false, attempts: 0, next: now, updatedAt: now, ...again }, $unset: { failure: 1, detail: 1, claim: 1, until: 1, metered: 1 }, $inc: { revision: 1 } })
     if (!saved.matchedCount) throw new DomainError(409, "A cópia está sendo limpa. Tente de novo em instantes.", "COPY_BUSY")
+    countResume("adventure.run", "master")
     await auditCopy(userId, copyId, "ATUALIZAR", { state: "running" })
     wakeCopies()
     await notifyCopy(copyId, userId)

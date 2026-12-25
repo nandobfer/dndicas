@@ -5,7 +5,7 @@ import { COPY_LIMITS as L, FINAL_COPY_FAILURES } from "../../adventures/constant
 import { copies, copyOrigins, copyPieces, type CopyDoc } from "../../models/adventures"
 import { CampaignPlans } from "../../models/plan"
 import { instance } from "../materials/uploads"
-import { claimed, countItems, runEnded, runStarted } from "../preparation-telemetry"
+import { claimed, countItems, countResume, runEnded, runStarted } from "../preparation-telemetry"
 import { changed } from "../realtime"
 import { backoff, free, leased, LostLease } from "../structure/job"
 import { mayCopy } from "./access"
@@ -85,7 +85,10 @@ async function failed(job: CopyJob, error: unknown) {
     const attempts = copy.attempts + 1
     logger.warn({ module: "campaign-copies", copyId: copy._id, stage: copy.stage, attempts, code, reason: (error as Error)?.name }, "Uma etapa da cópia de preparação falhou.")
     const final = FINAL_COPY_FAILURES.includes(code)
-    if (!final && code !== "changed" && attempts < L.attempts) return commit(job, { attempts, next: Date.now() + backoff(attempts) })
+    if (!final && code !== "changed" && attempts < L.attempts) {
+        await commit(job, { attempts, next: Date.now() + backoff(attempts) })
+        return countResume("adventure.run", "automatic")
+    }
     await commit(job, { state: "failed", failure: code, ...(error instanceof CopyError && error.detail ? { detail: error.detail } : {}), attempts, dirty: true, next: Date.now() + (final ? 0 : KEEP) })
     // Aqui, "limit" é a escolha que não cabe no destino, e não o limite do provedor.
     runEnded("adventure.run", copy, "error", code === "limit" ? "size" : code)

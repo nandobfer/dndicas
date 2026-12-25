@@ -6,7 +6,7 @@ import { logger } from "@/lib/logger"
 import { arcReadings, arcRuns, type ArcReadingDoc, type ArcRunDoc } from "../../models/arcs"
 import { mayRead } from "../materials/access"
 import { instance } from "../materials/uploads"
-import { claimed, runEnded, runStarted } from "../preparation-telemetry"
+import { claimed, countRequest, countResume, runEnded, runStarted } from "../preparation-telemetry"
 import { backoff, failureOf, free, LEASE, leased, LostLease } from "../structure/job"
 import { commit, type ArcJob } from "./job"
 import { notifyArcs } from "./realtime"
@@ -88,6 +88,8 @@ async function run(job: ArcJob) {
         const needless = doc.facts === facts || !hasReading(story) || !(await mayRead(doc._id, doc.ownerId)) || !(await structurerAvailability(job.settings)).available
         if (needless) return commit(job, { state: doc.facts === undefined ? "idle" : "ready", read: false }, { bump: true })
         await commit(job, { state: "running" })
+        // Só agora se sabe que há o que ler: a espera que não dá em nada não é um pedido.
+        countRequest("arcs.run", 1, "auto")
     }
     // `next`: esperar os fatos pararem de mudar não é espera na fila.
     await runStarted("arcs.run", doc, { round: doc.round, since: doc.next }, (metered) => commit(job, { metered }))
@@ -112,7 +114,10 @@ async function fail(job: ArcJob, error: unknown) {
     const { code, final } = failureOf(error)
     const attempts = ((await arcRuns().findOne({ _id: job.doc._id }, { projection: { attempts: 1 } }))?.attempts ?? 0) + 1
     logger.warn({ module: "campaign-arcs", campaignId: job.doc._id, code, attempts, ...(code === "internal" ? { reason: (error as Error)?.name } : {}) }, "Leitura dos arcos falhou.")
-    if (!final && attempts < job.settings.attempts) return commit(job, { attempts, next: Date.now() + backoff(attempts) })
+    if (!final && attempts < job.settings.attempts) {
+        await commit(job, { attempts, next: Date.now() + backoff(attempts) })
+        return countResume("arcs.run", "automatic")
+    }
     await commit(job, { attempts, state: "failed", failure: code, finishedAt: Date.now() }, { bump: true })
     runEnded("arcs.run", job.doc, "error", code)
 }

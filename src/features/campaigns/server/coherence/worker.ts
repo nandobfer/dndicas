@@ -8,7 +8,7 @@ import { hypothesisProblem } from "../../coherence/hypothesis"
 import { simulate } from "../../coherence/simulate"
 import { coherenceReadings, coherenceRuns, simulations, type CoherenceRunDoc } from "../../models/coherence"
 import { instance } from "../materials/uploads"
-import { claimed, runEnded, runStarted } from "../preparation-telemetry"
+import { claimed, countResume, runEnded, runStarted } from "../preparation-telemetry"
 import { backoff, failureOf, free, LEASE, leased, LostLease, StageError } from "../structure/job"
 import { commit, progress, type CoherenceJob, operationOf } from "./job"
 import { notifyCoherence } from "./realtime"
@@ -132,7 +132,10 @@ async function fail(job: CoherenceJob, error: unknown) {
     const { code, final } = failureOf(error)
     const attempts = ((await coherenceRuns().findOne({ _id: job.doc._id }, { projection: { attempts: 1 } }))?.attempts ?? 0) + 1
     logger.warn({ module: "campaign-coherence", campaignId: job.doc._id, code, attempts, ...(code === "internal" ? { reason: (error as Error)?.name } : {}) }, "Leitura de coerência falhou.")
-    if (!final && attempts < job.settings.attempts) return commit(job, { attempts, next: Date.now() + backoff(attempts) })
+    if (!final && attempts < job.settings.attempts) {
+        await commit(job, { attempts, next: Date.now() + backoff(attempts) })
+        return countResume(operationOf(job.doc), "automatic")
+    }
     await commit(job, { attempts, state: "failed", failure: code, finishedAt: Date.now() }, { bump: true })
     runEnded(operationOf(job.doc), job.doc, "error", code)
 }

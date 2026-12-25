@@ -1,6 +1,7 @@
 import { telemetryErrorType, type TelemetryErrorType } from "@nandobfer/integracoes/telemetria"
 import type { TelemetryClient } from "@nandobfer/integracoes/telemetria/browser"
 import type { TelemetryOperation } from "@/features/telemetry/catalog"
+import { optedOut } from "@/features/telemetry/opt-out"
 import { trackCampaignAction, type PreparationAction } from "@/lib/observability/umami"
 import { preparationSize, type PreparationSize, type PreparationView } from "../preparation-telemetry-catalog"
 import type { PreparationArea } from "../world/constants"
@@ -32,6 +33,7 @@ export class PreparationVisit {
     /** Quando a pessoa pediu para ir ao próximo lugar. */
     private movedAt?: number
     private place?: PreparationPlace
+    /** Áreas que já responderam, ou falharam, nesta visita. */
     private opened = new Set<PreparationView>()
     private opening?: { view: PreparationView; since: number }
     private timer?: ReturnType<typeof setTimeout>
@@ -39,7 +41,8 @@ export class PreparationVisit {
     private returning?: { scene: string; since: number }
     private sizes = new Map<PreparationView, PreparationSize>()
     private measuring = false
-    private slowest?: { since: number; view: PreparationView; size: PreparationSize; ms: number }
+    /** O minuto aberto de cada área. `sent`: já foi entregue, e o resto do minuto não gera outra amostra. */
+    private minutes = new Map<PreparationView, { since: number; size: PreparationSize; ms: number; sent: boolean }>()
     private done = new Set<PreparationAction>()
 
     constructor(private readonly client: Pick<TelemetryClient<TelemetryOperation>, "record">) {}
@@ -69,7 +72,7 @@ export class PreparationVisit {
         this.exit?.abort()
         this.exit = this.movedAt = this.hiddenAt = undefined
         this.closed()
-        this.hidden = 0
+        this.summarize()
         this.opened.clear()
         this.sizes.clear()
         this.done.clear()
@@ -94,18 +97,16 @@ export class PreparationVisit {
     moved() {
         this.movedAt = this.now()
     }
-    /** O lugar que a tela passou a mostrar. Só a primeira abertura de cada área na visita é medida. */
+    /** O lugar que a tela passou a mostrar. Só a primeira abertura concluída de cada área na visita é medida. */
     show(next: PreparationPlace) {
         const since = this.movedAt ?? this.now()
         this.movedAt = undefined
         const before = this.place
         this.place = next
         if (next.view !== before?.view) {
-            this.summarize()
-            // Sair antes de a área responder não é falha nem desistência: a espera só deixa de existir.
+            // Sair antes de a área responder não é falha nem desistência: a espera só deixa de existir, e a próxima entrada mede de novo.
             this.discard()
             if (next.view && !this.opened.has(next.view)) {
-                this.opened.add(next.view)
                 this.opening = { view: next.view, since }
                 this.arm()
             }
@@ -116,7 +117,6 @@ export class PreparationVisit {
     }
     /** A central saiu da tela. A visita continua: na mesa, ela pode ser reaberta. */
     closed() {
-        this.summarize()
         this.discard()
         this.place = this.returning = undefined
         this.left = null
@@ -127,6 +127,7 @@ export class PreparationVisit {
         const action = OPENED[view]
         if (action) this.did(action)
         if (this.opening?.view === view) this.settle("ok")
+        this.opened.add(view)
     }
     failed(view: PreparationView, error: unknown) {
         if (this.opening?.view === view) this.settle("error", telemetryErrorType(error))
@@ -145,7 +146,9 @@ export class PreparationVisit {
     private settle(outcome: "ok" | "error", errorType?: TelemetryErrorType) {
         const done = this.opening
         this.discard()
-        if (done) this.client.record(`preparation.${done.view}.open`, { outcome, errorType, durationMs: this.now() - done.since })
+        if (!done) return
+        this.opened.add(done.view)
+        this.client.record(`preparation.${done.view}.open`, { outcome, errorType, durationMs: this.now() - done.since })
     }
     private discard() {
         clearTimeout(this.timer)
@@ -173,20 +176,30 @@ export class PreparationVisit {
             }),
         )
     }
-    /** Sai só a interação mais lenta de cada minuto. */
+    /** Uma amostra por minuto e área: a interação mais lenta. Trocar de área não encerra o minuto. */
     private interaction(view: PreparationView, size: PreparationSize, ms: number) {
         const now = this.now()
-        if (this.slowest && now - this.slowest.since >= INTERACT_EVERY) this.summarize()
-        if (!this.slowest || ms > this.slowest.ms) this.slowest = { since: this.slowest?.since ?? now, view, size, ms }
+        for (const [area, { since }] of this.minutes)
+            if (now - since >= INTERACT_EVERY) {
+                this.summarize(area)
+                this.minutes.delete(area)
+            }
+        const minute = this.minutes.get(view)
+        if (!minute) this.minutes.set(view, { since: now, size, ms, sent: false })
+        else if (ms > minute.ms) Object.assign(minute, { size, ms })
     }
-    private summarize() {
-        if (this.slowest) this.client.record(`preparation.${this.slowest.view}.interact_${this.slowest.size}`, { outcome: "ok", durationMs: this.slowest.ms })
-        this.slowest = undefined
+    /** Entrega o que ainda não saiu. O minuto continua aberto. */
+    private summarize(only?: PreparationView) {
+        for (const [view, minute] of this.minutes) {
+            if (minute.sent || (only && only !== view)) continue
+            minute.sent = true
+            this.client.record(`preparation.${view}.interact_${minute.size}`, { outcome: "ok", durationMs: minute.ms })
+        }
     }
 
-    /** Uso de um recurso, no máximo uma vez por visita. Só o nome fixo é enviado. */
+    /** Uso de um recurso, no máximo uma vez por visita. Só o nome fixo é enviado, e nada sai de quem recusa a coleta no navegador. */
     did(action: PreparationAction) {
-        if (this.done.has(action)) return
+        if (this.done.has(action) || optedOut()) return
         this.done.add(action)
         trackCampaignAction(action)
     }

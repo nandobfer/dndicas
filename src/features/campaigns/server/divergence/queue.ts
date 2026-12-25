@@ -8,6 +8,7 @@ import { items } from "../../models/session-analysis"
 import { ownerTransaction } from "../journal/entries"
 import type { Master } from "../materials/access"
 import { instance } from "../materials/uploads"
+import { countRequest } from "../preparation-telemetry"
 import { auditDivergences, notifyDivergences } from "./realtime"
 import { wakeDivergences } from "./wake"
 
@@ -36,6 +37,7 @@ export async function analyze(master: Master, revision: number) {
         if (!saved.matchedCount) throw divergenceConflict()
         return null
     })
+    countRequest("divergence.run")
     await auditDivergences(userId, campaignId, { action: "analisar" })
     await notifyDivergences(campaignId, userId)
     wakeDivergences()

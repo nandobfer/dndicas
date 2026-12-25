@@ -15,7 +15,7 @@ import { estimateCast } from "../cast/queries"
 import { loadMaster, mayRead, type Master } from "../materials/access"
 import { instance } from "../materials/uploads"
 import { actor } from "../media/access"
-import { claimed, runEnded, runStarted } from "../preparation-telemetry"
+import { claimed, countResume, runEnded, runStarted } from "../preparation-telemetry"
 import { choosePlace, retryPlace, startPlaces } from "../scene-prep/commands"
 import { groundOf } from "../scene-prep/ground"
 import { generateDescription, readDescription } from "../scene-prep/describe"
@@ -94,7 +94,11 @@ async function work(run: ReadyRunDoc) {
                 const attempts = run.attempts + 1
                 logger.warn({ module: "campaign-ready", campaignId: run.campaignId, sessionId: run._id, attempts, reason: (error as Error)?.name }, "Uma passada da preparação da sessão falhou.")
                 if (attempts >= L.attempts) await end(run, "A preparação parou por uma falha. Tente de novo.").catch(() => undefined)
-                else await commit(run, { attempts, next: Date.now() + backoff(attempts) }).catch(() => undefined)
+                else
+                    await commit(run, { attempts, next: Date.now() + backoff(attempts) }).then(
+                        () => countResume("ready.run", "automatic"),
+                        () => undefined,
+                    )
             }
         },
     )

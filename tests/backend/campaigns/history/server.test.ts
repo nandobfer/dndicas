@@ -1000,7 +1000,7 @@ describe("a coleta para o Prognóstico (DND-147)", () => {
         await histories().updateMany({}, { $set: { claim: "morto", until: Date.now() - 1, metered: long() } })
         await work()
         expect(results("history.run")).toEqual({ ok: 1 })
-        expect(preparation("resumes_total")).toEqual({ "history.run": 1 })
+        expect(preparation("resumes_total")).toEqual({ "history.run/interrupted": 1 })
         expect(spent()).toBeGreaterThanOrEqual(600)
     })
 
@@ -1021,7 +1021,8 @@ describe("a coleta para o Prognóstico (DND-147)", () => {
         await read(api("retry", "POST", {}, { rev: (await load()).run!.revision }))
         await work()
         expect(results("history.run")).toEqual({ error: 1, ok: 1 })
-        expect(preparation("resumes_total")).toEqual({})
+        expect(preparation("resumes_total")).toEqual({ "history.run/automatic": 1, "history.run/master": 1 })
+        expect(preparation("requests_total")).toEqual({ "history.run/one": 1 })
         expect(spent()).toBeLessThan(600)
     })
 

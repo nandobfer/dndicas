@@ -10,6 +10,7 @@ import { traceSheet } from "../../cast/trace"
 import type { CastSlot } from "../../cast/types"
 import { foldText, phrasePattern } from "../../materials/text"
 import { CampaignModel, MemberModel } from "../../models"
+import { castMembers } from "../../models/cast"
 import { materials, parts, versions } from "../../models/materials"
 import { Npcs } from "../../models/preparation"
 import { sessionBlocks } from "../../models/session-prep"
@@ -21,7 +22,7 @@ import { ownerTransaction } from "../journal/entries"
 import { LISTED } from "../materials/queries"
 import { notifySheet } from "../preparation"
 import { countItems } from "../preparation-telemetry"
-import { StageError } from "../structure/job"
+import { LostLease, StageError } from "../structure/job"
 import { linkRecord, recordsChanged } from "../world/links"
 import { advance, asks, commit, type CastJob } from "./job"
 import { sheetInstructions, sheetPrompt } from "./prompts"
@@ -157,8 +158,10 @@ async function fill(job: CastJob, written: Written, notes: string) {
         const done = await ownerTransaction(campaignId, ownerId, async (viewer, session) => {
             await touch(campaignId, session)
             const existing = await Npcs.findOne({ campaignId, createdBy: ownerId, operation }).session(session)
-            // O participante foi lido antes: quem controla pode ter saído da campanha desde então.
-            const { memberId, permissions } = doc.control
+            // `doc` foi lido antes da IA escrever. Quem controlava pode ter saído desde então, e até voltado: o que vale é o controle gravado agora.
+            const current = await castMembers().findOne({ _id: doc._id }, { session, projection: { control: 1 } })
+            if (!current) throw new LostLease()
+            const { memberId, permissions } = current.control
             const controls = !!memberId && !!(await MemberModel.exists({ _id: memberId, campaignId, status: "joined" }).session(session))
             const life = existing ? null : lifeOf(written.block, doc.hp, warnings)
             const npc =
@@ -183,14 +186,14 @@ async function fill(job: CastJob, written: Written, notes: string) {
             const slots = doc.slots.map((row) => (row.n === target.n ? slot : row))
             const issued = Math.max(doc.issued ?? 0, target.n)
             await commit(job, { slots, issued, warnings }, { session })
-            return { viewer, slots, issued, linked, created: existing ? null : { id: String(npc._id), hp: npc.hpMax } }
+            return { viewer, slots, issued, linked, controller: controls ? memberId : null, created: existing ? null : { id: String(npc._id), hp: npc.hpMax } }
         })
         Object.assign(doc, { slots: done.slots, issued: done.issued, warnings })
         if (done.created) countItems("cast", "created", 1)
         if (done.created) await recordAudit({ userId: ownerId, entidade: "NpcCampanha", entidadeId: done.created.id, acao: "CRIAR", depois: { campaignId, operation: "elenco", revision: 1, hpMax: done.created.hp } })
         if (done.linked) await recordsChanged({ campaignId, ownerId, userId: ownerId }, { changes: [done.linked], action: "vincular" })
         await advance(job, {})
-        await notifySheet(campaignId, ownerId, "npcs", [doc.control.memberId])
+        await notifySheet(campaignId, ownerId, "npcs", [done.controller])
     }
 }
 

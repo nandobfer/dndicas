@@ -54,6 +54,14 @@ async function start(master: Master, revision: number, operation: string, reques
     })
 }
 
+/**
+ * O mestre decidiu ou aplicou: a hora entra junto com a mudança, na mesma transação. A leitura seguinte, desta ou de outra janela, diz se foi
+ * isto que encerrou o ciclo.
+ */
+export async function markCycle(campaignId: string, session: ClientSession) {
+    if (measuring()) await reconcileRuns().updateOne({ _id: campaignId, cycle: { $exists: true } }, { $set: { "cycle.acted": Date.now() } }, { session })
+}
+
 /** Com as mesmas entradas, as propostas que já existem são as mesmas: nada é pedido de novo nem cobrado. */
 export async function propose(master: Master, revision: number, operation: string, places: string[]) {
     const { views } = await loadReconcileSource(master.campaignId)
@@ -62,7 +70,8 @@ export async function propose(master: Master, revision: number, operation: strin
         throw new DomainError(400, "Não há nada para ajustar neste escopo.", "NOTHING_TO_DO")
     }
     if (!(await start(master, revision, operation, { places, target: null }))) return
-    countRequest("reconcile.run", places.length)
+    // Vários lugares, uma rodada só.
+    countRequest("reconcile.run", 1, places.length > 1 ? "batch" : "one")
     await auditReconcile(master.userId, master.campaignId, { action: "propor", places: places.length })
     await notifyReconcile(master.campaignId, master.userId)
     wakeReconcile()

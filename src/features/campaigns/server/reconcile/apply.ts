@@ -10,7 +10,7 @@ import { countItems, measurePreparation } from "../preparation-telemetry"
 import { rewritten } from "../session-prep/edit"
 import type { z } from "zod"
 import { nextOf, rowId, type View } from "./board"
-import { reconcileConflict } from "./queue"
+import { markCycle, reconcileConflict } from "./queue"
 import { auditReconcile } from "./realtime"
 import { holdRequests } from "./requests"
 import { settle } from "./review"
@@ -122,6 +122,7 @@ async function apply(master: Master, operation: string, { items }: z.output<type
                 { _id: operation, campaignId, kind: "apply", changes, planVersion: written.planVersion, sessionVersions: written.sessions.flatMap(({ sessionId, version }) => (version === null ? [] : [{ sessionId, version }])), at, by: userId, undone: null },
                 { session },
             )
+            await markCycle(campaignId, session)
             const count = (type: ReconcileChange["type"]) => changes.filter((row) => row.type === type).length
             await auditReconcile(userId, campaignId, { action: "aplicar", adaptados: count("text"), arquivados: count("archived") + count("removed"), mantidos: count("settled") }, session)
             return { viewer, written, ...reachOf(loaded.views, rows) }

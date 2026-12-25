@@ -991,7 +991,7 @@ describe("a coleta para o Prognóstico (DND-147)", () => {
         expect((await status()).state).toBe("failed")
         expect(results("atlas.build")).toEqual({ error: 1 })
         expect(preparation("failures_total")).toEqual({ "atlas.build/provider": 1 })
-        expect(preparation("resumes_total")).toEqual({})
+        expect(preparation("resumes_total")).toEqual({ "atlas.build/automatic": 1 })
         await assemblies().updateMany({}, { $set: { "metered.at": Date.now() - 7_200_000 } })
         ai.before = null
         expect((await assemble()).state).toBe("ready")
@@ -1006,7 +1006,7 @@ describe("a coleta para o Prognóstico (DND-147)", () => {
         await assemblies().updateMany({}, { $set: { claim: "morto", until: Date.now() - 1, metered: { round, at: Date.now() - 600_000 } } })
         await work()
         expect(results("atlas.build")).toEqual({ ok: 1 })
-        expect(preparation("resumes_total")).toEqual({ "atlas.build": 1 })
+        expect(preparation("resumes_total")).toEqual({ "atlas.build/interrupted": 1 })
         expect(preparation("operation_duration_seconds_sum")["atlas.build"]).toBeGreaterThanOrEqual(600)
     })
 

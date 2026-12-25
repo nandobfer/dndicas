@@ -2,6 +2,7 @@ import { randomUUID } from "node:crypto"
 import { isAnalysing, type AnalysisFailure } from "../../../cast/distribution/constants"
 import { distributions, idleDistribution, type DistributionAnalysis, type DistributionDoc } from "../../../models/cast-distribution"
 import { instance } from "../../materials/uploads"
+import { countRequest } from "../../preparation-telemetry"
 
 export interface Asked {
     sceneId: string
@@ -40,7 +41,10 @@ export async function queueAnalyses(sessionId: string, scenes: readonly Asked[],
                 ? { $set: { ...by, instance: instance(), busy: true, failed: false, attempts: 0, next: at, analyses, lots, updatedAt: at }, $inc: { asked: 1 } }
                 : { $set: { busy: true, next: at, analyses, lots, auto: { ...doc.auto!, done: [...doc.auto!.done, ...added.keys()] } } },
         )
-        if (saved.matchedCount) return added.size
+        if (!saved.matchedCount) continue
+        // Um pedido é uma execução, com quantas cenas tiver.
+        countRequest("placement.run", 1, !by ? "auto" : added.size > 1 ? "batch" : "one")
+        return added.size
     }
 }
 

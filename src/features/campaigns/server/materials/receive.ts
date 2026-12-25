@@ -11,7 +11,7 @@ import { downloadVersion, fingerprint } from "./files"
 import { alive, commit, sha256, type Job } from "./job"
 import { entriesOf, entryPath, isLink, openZip, streamOf } from "./readers/zip"
 import { ReaderError } from "./readers/types"
-import { countItems, materialEnded } from "../preparation-telemetry"
+import { countItems, countRequest, materialEnded } from "../preparation-telemetry"
 import { notifyMaterials } from "./realtime"
 import { attachVersion, countReceived, discardVersion, draftVersion, findDuplicate, titleOf, usedBytes } from "./uploads"
 
@@ -152,6 +152,7 @@ async function receiveEntry(job: Job, zip: ZipFile, entry: Entry, path: string, 
             await discardVersion(child)
             return { bytes, refused: "duplicate" }
         }
+        countRequest("material.import", 1, "batch")
         await notifyMaterials(version.campaignId, version.createdBy)
         return { bytes }
     } finally {

@@ -604,7 +604,7 @@ describe("a coleta para o Prognóstico (DND-147)", () => {
         await arcRuns().updateMany({}, { $set: { claim: "morto", until: Date.now() - 1, metered: { round, at: Date.now() - 600_000 } } })
         await sweep()
         expect(results("arcs.run")).toEqual({ ok: 1 })
-        expect(preparation("resumes_total")).toEqual({ "arcs.run": 1 })
+        expect(preparation("resumes_total")).toEqual({ "arcs.run/interrupted": 1 })
         expect(preparation("operation_duration_seconds_sum")["arcs.run"]).toBeGreaterThanOrEqual(600)
     })
 

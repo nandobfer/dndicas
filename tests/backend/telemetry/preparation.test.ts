@@ -2,12 +2,12 @@ import { afterEach, beforeAll, describe, expect, it, vi } from "vitest"
 import { CAMPAIGN_AI_ORIGINS, CAMPAIGN_RESULTS, CAMPAIGN_SERVER_OPERATIONS } from "@/features/campaigns/telemetry-catalog"
 import {
     MATERIAL_SIZES,
-    MATERIAL_STAGES,
     PREPARATION_AI_AREAS,
     PREPARATION_AI_ORIGINS,
     PREPARATION_DECISIONS,
     PREPARATION_FAILURES,
     PREPARATION_ITEMS,
+    PREPARATION_RESUMES,
     PREPARATION_SCOPES,
     PREPARATION_SERVER_OPERATIONS,
     preparationFailure,
@@ -55,8 +55,8 @@ describe("o catálogo da Preparação", () => {
         countPreparation("hipótese-secreta" as never, "ok")
         countPreparationAi("aventura-secreta", { charged: 9, estimated: 9, input: 9 })
         const allowed = new Set<string>([
-            ...operations, ...CAMPAIGN_RESULTS, ...PREPARATION_FAILURES, ...PREPARATION_SCOPES, ...Object.keys(PREPARATION_ITEMS), ...Object.values(PREPARATION_ITEMS).flat(),
-            ...PREPARATION_DECISIONS, ...MATERIAL_KINDS, ...MATERIAL_SIZES, ...Object.keys(MATERIAL_STAGES), ...PREPARATION_AI_AREAS, "charged", "estimated", "input", "output", "new", "reused",
+            ...operations, ...CAMPAIGN_RESULTS, ...PREPARATION_FAILURES, ...PREPARATION_SCOPES, ...PREPARATION_RESUMES, ...Object.keys(PREPARATION_ITEMS), ...Object.values(PREPARATION_ITEMS).flat(),
+            ...PREPARATION_DECISIONS, ...MATERIAL_KINDS, ...MATERIAL_SIZES, ...PREPARATION_AI_AREAS, "charged", "estimated", "input", "output", "new", "reused",
         ])
         const lines = telemetry.render().split("\n").filter((line) => line.startsWith("dndicas_preparation_"))
         const values = lines.flatMap((line) => [...line.matchAll(/(\w+)="([^"]*)"/g)].filter(([, name]) => name !== "le").map(([, , value]) => value!))
@@ -97,7 +97,7 @@ describe("o medidor", () => {
         expect(save).not.toHaveBeenCalled()
         runEnded("arcs.run", resumed, "ok")
         expect(preparation("operation_duration_seconds_sum")["arcs.run"]).toBeGreaterThanOrEqual(600)
-        expect(preparation("resumes_total")).toEqual({ "arcs.run": 1 })
+        expect(preparation("resumes_total")).toEqual({ "arcs.run/interrupted": 1 })
         expect(preparation("wait_seconds_count")).toEqual({})
 
         const next = claimed({ round: 4, metered: { round: 3, at } }, { claim: "novo" })!
@@ -105,7 +105,7 @@ describe("o medidor", () => {
         await runStarted("arcs.run", next, { round: 4, since: Date.now() - 5000 }, save)
         expect(save).toHaveBeenCalledExactlyOnceWith({ round: 4, at: expect.any(Number) })
         expect(preparation("wait_seconds_count")).toEqual({ "arcs.run": 1 })
-        expect(preparation("resumes_total")).toEqual({ "arcs.run": 1 })
+        expect(preparation("resumes_total")).toEqual({ "arcs.run/interrupted": 1 })
     })
 
     it("o relógio que andou para trás e o custo desconhecido não inventam número", async () => {

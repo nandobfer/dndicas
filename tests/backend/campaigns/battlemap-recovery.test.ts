@@ -583,7 +583,7 @@ describe("a coleta para o Prognóstico (DND-147)", () => {
         expect(results("battlemap.run")).toEqual({})
         await execute(await jobOf(d))
         expect(results("battlemap.run")).toEqual({ ok: 1 })
-        expect(preparation("resumes_total")).toEqual({ "battlemap.run": 1 })
+        expect(preparation("resumes_total")).toEqual({ "battlemap.run/interrupted": 1 })
         expect(preparation("wait_seconds_count")).toEqual({})
         expect(preparation("operation_duration_seconds_sum")["battlemap.run"]).toBeGreaterThanOrEqual(600)
     })

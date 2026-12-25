@@ -9,7 +9,7 @@ import { ownerTransaction } from "../journal/entries"
 import type { Master } from "../materials/access"
 import { countSuggestions, measurePreparation } from "../preparation-telemetry"
 import { inputOf, isMine, loadBoard, rowId, viewsOf, type View } from "./board"
-import { reconcileConflict } from "./queue"
+import { markCycle, reconcileConflict } from "./queue"
 import { auditReconcile, notifyReconcile } from "./realtime"
 import { loadReconcileSource } from "./source"
 
@@ -98,6 +98,7 @@ async function record(master: Master, operation: string, input: DecideInput): Pr
                 if (view.item && input.action === "protect") await put({ state: "open" })
             }
         }
+        await markCycle(campaignId, session)
         return { changed: true, suggested: rows.filter(({ view }) => proposed(view!)).length }
     }).catch((error: { code?: number }) => {
         throw error.code === 11000 ? reconcileConflict() : error

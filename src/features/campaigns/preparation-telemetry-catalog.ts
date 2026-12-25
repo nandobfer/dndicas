@@ -90,10 +90,39 @@ export const PREPARATION_BUCKETS = [0.25, 1, 5, 15, 60, 300, 900, 3_600, 14_400]
 /** Do primeiro pedido de ajustes até zerar o que ele pediu (decisão D3 do dono, 25/12/2026): de 1 minuto a 30 dias. */
 export const RECONCILE_CYCLE_BUCKETS = [60, 600, 3_600, 21_600, 86_400, 259_200, 604_800, 2_592_000] as const
 
-/** Um pedido para um item só ou para vários de uma vez. */
-export const PREPARATION_SCOPES = ["one", "batch"] as const
+/** O pedido veio sozinho, junto com outros, ou o próprio servidor começou o trabalho depois de uma mudança. */
+export const PREPARATION_SCOPES = ["one", "batch", "auto"] as const
 export type PreparationScope = (typeof PREPARATION_SCOPES)[number]
-export const PREPARATION_REQUESTS = ["material.import", "chapter.run", "session.run", "cast.run", "scene.prepare", "reconcile.run"] as const satisfies readonly PreparationRun[]
+/** Como cada trabalho pode ser pedido. Cada trabalho conta um, e um lote de cinco conta cinco: é a mesma unidade dos desfechos. */
+export const PREPARATION_REQUESTS = {
+    /** `batch`: arquivo de dentro de um ZIP. */
+    "material.import": ["one", "batch"],
+    "structure.run": ["one"],
+    "structure.redo": ["one"],
+    "chapter.run": ["one", "batch"],
+    "chapter.redo": ["one"],
+    "session.run": ["one", "batch"],
+    "session.redo": ["one"],
+    "cast.run": ["one", "batch"],
+    "placement.run": ["one", "batch", "auto"],
+    "scene.prepare": ["one", "batch"],
+    "battlemap.run": ["one"],
+    "atlas.build": ["one", "auto"],
+    "arcs.run": ["one", "auto"],
+    "coherence.run": ["one"],
+    "simulation.run": ["one"],
+    "divergence.run": ["one", "auto"],
+    "reconcile.run": ["one", "batch"],
+    "history.run": ["one"],
+    "adventure.run": ["one"],
+    "ready.run": ["one"],
+} as const satisfies Record<PreparationRun, readonly PreparationScope[]>
+/**
+ * Por que um trabalho voltou a andar. `interrupted`: o servidor caiu, e outro assumiu. `automatic`: a tentativa falhou e outra foi marcada,
+ * sem desfecho. `master`: o mestre mandou continuar o que tinha falhado ou parado, e o trabalho terá outro desfecho.
+ */
+export const PREPARATION_RESUMES = ["interrupted", "automatic", "master"] as const
+export type PreparationResume = (typeof PREPARATION_RESUMES)[number]
 
 export const PREPARATION_FAILURES = ["provider", "timeout", "limit", "invalid", "access", "internal"] as const
 export type PreparationFailure = (typeof PREPARATION_FAILURES)[number]
@@ -120,6 +149,8 @@ const CODES: Record<string, { category: PreparationFailure; refused?: true }> = 
     password: { category: "invalid", refused: true },
     unsupported: { category: "invalid", refused: true },
     empty: { category: "invalid", refused: true },
+    /** O arquivo chegou com outro tamanho. */
+    incomplete: { category: "invalid", refused: true },
     duplicate: { category: "invalid", refused: true },
     "link-blocked": { category: "invalid", refused: true },
     source: { category: "invalid", refused: true },

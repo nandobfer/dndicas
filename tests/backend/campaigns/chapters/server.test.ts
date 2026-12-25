@@ -815,18 +815,19 @@ describe("a coleta para o Prognóstico (DND-147)", () => {
     beforeEach(() => fresh())
     const both = () => ({ chapters: [P("Chegada"), CRYPT].map((id) => ({ id, revision: 0, scopes: null })) })
 
-    it("o lote conta como um pedido, e cada capítulo tem o seu desfecho", async () => {
+    it("cada capítulo do lote é um pedido com o seu desfecho, e tentar de novo é retomada", async () => {
         await seed()
         await start(both())
         ai.before = (_stage, prompt) => {
             if (block(prompt, "capitulo").startsWith("Chegada")) throw new Error("fora do ar")
         }
         for (let i = 0; i < 4; i++) await work()
-        expect(preparation("requests_total")).toEqual({ "chapter.run/batch": 1 })
+        expect(preparation("requests_total")).toEqual({ "chapter.run/batch": 2 })
         expect(results("chapter.run")).toEqual({ ok: 1, error: 1 })
         expect(preparation("failures_total")).toEqual({ "chapter.run/provider": 1 })
         await post("retry", {}, 200, P("Chegada"))
-        expect(preparation("requests_total")).toEqual({ "chapter.run/batch": 1, "chapter.run/one": 1 })
+        expect(preparation("requests_total")).toEqual({ "chapter.run/batch": 2 })
+        expect(preparation("resumes_total", "chapter.run").master).toBe(1)
     })
 
     it("quem espera a sua vez no lote ainda não começou", async () => {
@@ -846,7 +847,7 @@ describe("a coleta para o Prognóstico (DND-147)", () => {
             if (stage === "cast") await read(api(`${CRYPT}/cancel`, "POST", {}))
         }
         await work()
-        expect(preparation("resumes_total")).toEqual({ "chapter.run": 1 })
+        expect(preparation("resumes_total")).toEqual({ "chapter.run/interrupted": 1 })
         expect(results("chapter.run")).toEqual({ cancelled: 1 })
         expect(preparation("failures_total")).toEqual({})
     })
@@ -886,7 +887,7 @@ describe("a coleta para o Prognóstico (DND-147)", () => {
         ai.answers.redo = () => ({ title: "O guardião", text: [part("Agora é um fantasma.", [], true)], ways: [] })
         await post(`parts/${item(dto, "O guardião").id}/redo`, { guidance: "" })
         await work()
-        expect([results("chapter.redo"), results("chapter.run"), preparation("requests_total")]).toEqual([{ ok: 1 }, {}, {}])
+        expect([results("chapter.redo"), results("chapter.run"), preparation("requests_total")]).toEqual([{ ok: 1 }, {}, { "chapter.redo/one": 1 }])
     })
 
     it("desligada, prepara igual e nada é gravado para ela; ligada, nenhum texto sai", async () => {

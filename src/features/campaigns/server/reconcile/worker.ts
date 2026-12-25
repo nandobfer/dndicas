@@ -5,7 +5,7 @@ import { loadCampaignStructurer } from "@/features/ai/server/campaign-structurer
 import { logger } from "@/lib/logger"
 import { reconcileItems, reconcileRuns, type ReconcileItemDoc, type ReconcileRunDoc } from "../../models/reconcile"
 import { instance } from "../materials/uploads"
-import { claimed, runEnded, runStarted } from "../preparation-telemetry"
+import { claimed, countResume, runEnded, runStarted } from "../preparation-telemetry"
 import { backoff, failureOf, free, LEASE, leased, LostLease } from "../structure/job"
 import { lanes } from "../structure/reading"
 import { inputOf, rowId, type View } from "./board"
@@ -113,7 +113,10 @@ async function fail(job: ReconcileJob, error: unknown) {
     const { code, final } = failureOf(error)
     const attempts = ((await reconcileRuns().findOne({ _id: job.doc._id }, { projection: { attempts: 1 } }))?.attempts ?? 0) + 1
     logger.warn({ module: "campaign-reconcile", campaignId: job.doc._id, code, attempts, ...(code === "internal" ? { reason: (error as Error)?.name } : {}) }, "Ajustes da preparação falharam.")
-    if (!final && attempts < job.settings.attempts) return commit(job, { attempts, next: Date.now() + backoff(attempts) })
+    if (!final && attempts < job.settings.attempts) {
+        await commit(job, { attempts, next: Date.now() + backoff(attempts) })
+        return countResume("reconcile.run", "automatic")
+    }
     await commit(job, { attempts, state: "failed", failure: code, finishedAt: Date.now() }, { bump: true })
     runEnded("reconcile.run", job.doc, "error", code)
 }

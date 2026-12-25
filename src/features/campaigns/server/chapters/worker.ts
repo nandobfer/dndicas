@@ -5,7 +5,7 @@ import { loadCampaignStructurer } from "@/features/ai/server/campaign-structurer
 import { logger } from "@/lib/logger"
 import { chapterPreps, type ChapterPrepDoc } from "../../models/chapters"
 import { instance } from "../materials/uploads"
-import { claimed, runEnded, runStarted } from "../preparation-telemetry"
+import { claimed, countResume, runEnded, runStarted } from "../preparation-telemetry"
 import { settleBudget } from "../structure/capacity"
 import { roundSpent } from "../structure/costs"
 import { backoff, failureOf, free, LEASE, leased, LostLease } from "../structure/job"
@@ -123,7 +123,10 @@ async function fail(job: ChapterJob, error: unknown) {
     // Lido de novo: uma resposta aproveitada nesta passada zerou a conta.
     const attempts = ((await chapterPreps().findOne({ _id: job.doc._id }, { projection: { attempts: 1 } }))?.attempts ?? 0) + 1
     logger.warn({ module: "campaign-chapters", campaignId: job.doc.campaignId, chapterId: job.doc._id, code, attempts, ...(code === "internal" ? { reason: (error as Error)?.name } : {}) }, "Preparação de capítulo falhou.")
-    if (!final && attempts < job.settings.attempts) return commit(job, { attempts, next: Date.now() + backoff(attempts) })
+    if (!final && attempts < job.settings.attempts) {
+        await commit(job, { attempts, next: Date.now() + backoff(attempts) })
+        return countResume(operationOf(job.doc), "automatic")
+    }
     await commit(job, { attempts, state: "failed", failure: code, finishedAt: Date.now() }, { bump: true })
     runEnded(operationOf(job.doc), job.doc, "error", code)
 }

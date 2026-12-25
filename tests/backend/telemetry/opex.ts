@@ -19,6 +19,15 @@ export const group = z.strictObject({
     histogram: metricName,
     names,
 })
+/** Os grupos complementares: um contador sem tempo, ou uma operação só (`single`), sem rótulo que a separe. */
+export const complementaryGroup = z.strictObject({
+    layer: z.enum(["operation", "request"]),
+    operationLabel: labelName.optional(),
+    single: z.string().regex(/^[\w-]{1,40}$/).optional(),
+    total: group.shape.total.partial({ outcomeLabel: true, outcomes: true }).extend({ outcome: z.enum(["ok", "client", "server", "failure", "cancelled"]).optional() }),
+    histogram: metricName.optional(),
+    names,
+})
 export const OPERATION_VALUE = /^[\w.:<>{}/-]{1,80}$/
 
 type Sample = { labels: Record<string, string>; value: number }

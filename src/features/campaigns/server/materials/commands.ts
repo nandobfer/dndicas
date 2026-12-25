@@ -3,7 +3,7 @@ import { DomainError } from "@/lib/api/route"
 import { ACTIVE_VERSIONS, type ConflictDecision } from "../../materials/constants"
 import type { MaterialPatch } from "../../materials/schema"
 import { conflicts, marks, materials, parts, versions, type MaterialDoc, type VersionDoc } from "../../models/materials"
-import { countRequest, runsCancelled } from "../preparation-telemetry"
+import { countResume, runsCancelled } from "../preparation-telemetry"
 import { materialMissing, stale, type Master } from "./access"
 import { auditMaterial, notifyMaterials } from "./realtime"
 import { wakeMaterials } from "./wake"
@@ -117,7 +117,6 @@ export async function joinMaterial(master: Master, id: string, revision: number,
 /** Ler com IA o que passou do limite automático (e comparar de novo, agora com o texto que faltava). Devolve quantos entraram na fila; o que já está lendo não conta. */
 export async function readWaiting(master: Master, ids: string[]) {
     const result = await versions().updateMany({ _id: { $in: ids }, campaignId: master.campaignId, state: "waiting" }, { $set: { state: "queued", phase: "ai", ai: true, attempts: 0, next: 0, updatedAt: Date.now() }, $unset: { failure: 1, compared: 1 } })
-    countRequest("material.import", result.modifiedCount)
     if (result.modifiedCount) {
         await auditMaterial(master.userId, master.campaignId, "ATUALIZAR", { action: "ler-com-ia", versions: result.modifiedCount })
         await done(master)
@@ -146,7 +145,8 @@ export async function retryVersion(master: Master, id: string, number: number) {
         )
         if (!updated.matchedCount) throw busy()
     })
-    countRequest("material.import", 1)
+    // À espera do mestre, a leitura ainda não tinha terminado: é o mesmo pedido.
+    if (version.state !== "waiting") countResume("material.import", "master")
     await auditMaterial(master.userId, id, "ATUALIZAR", { campaignId: master.campaignId, action: "tentar-de-novo", version: number })
     await done(master)
     wakeMaterials()

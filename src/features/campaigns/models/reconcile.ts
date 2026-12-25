@@ -40,9 +40,9 @@ export type ReconcileRunDoc = {
     startedAt: number
     updatedAt: number
     finishedAt?: number
-    /** Só para a coleta (DND-147). `cycle`: desde o primeiro pedido até zerar as pendências dos lugares pedidos. */
+    /** Só para a coleta (DND-147). `cycle`: desde o primeiro pedido até zerar as pendências dos lugares pedidos. `acted`: a última decisão ou aplicação do mestre, até uma leitura dizer se ela zerou. */
     metered?: Metered
-    cycle?: { from: number; places: string[] }
+    cycle?: { from: number; places: string[]; acted?: number }
 }
 
 export type ReconcileItemDoc = {

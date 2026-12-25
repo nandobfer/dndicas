@@ -57,6 +57,61 @@
       {"value": "improvise.incorporate", "label": "Incorporar um improviso", "feature": "Preparação"}
     ]
   },
+  "complementaryGroups": [
+    {
+      "layer": "operation",
+      "operationLabel": "type",
+      "total": {
+        "metric": "dndicas_preparation_material_extraction_total",
+        "outcomeLabel": "result",
+        "outcomes": [
+          {"value": "ok", "outcome": "ok"},
+          {"value": "partial", "outcome": "failure"},
+          {"value": "refused", "outcome": "client"},
+          {"value": "error", "outcome": "server"}
+        ]
+      },
+      "names": [
+        {"value": "pdf", "label": "Extrair o conteúdo: PDF", "feature": "Preparação"},
+        {"value": "docx", "label": "Extrair o conteúdo: documento", "feature": "Preparação"},
+        {"value": "text", "label": "Extrair o conteúdo: texto", "feature": "Preparação"},
+        {"value": "sheet", "label": "Extrair o conteúdo: planilha", "feature": "Preparação"},
+        {"value": "image", "label": "Extrair o conteúdo: imagem", "feature": "Preparação"},
+        {"value": "audio", "label": "Extrair o conteúdo: áudio", "feature": "Preparação"},
+        {"value": "web", "label": "Extrair o conteúdo: página web", "feature": "Preparação"},
+        {"value": "archive", "label": "Extrair o conteúdo: compactado", "feature": "Preparação"}
+      ]
+    },
+    {
+      "layer": "operation",
+      "operationLabel": "type",
+      "total": {
+        "metric": "dndicas_preparation_material_classification_total",
+        "outcomeLabel": "result",
+        "outcomes": [
+          {"value": "ok", "outcome": "ok"},
+          {"value": "error", "outcome": "server"}
+        ]
+      },
+      "names": [
+        {"value": "pdf", "label": "Classificar com IA: PDF", "feature": "Preparação"},
+        {"value": "docx", "label": "Classificar com IA: documento", "feature": "Preparação"},
+        {"value": "text", "label": "Classificar com IA: texto", "feature": "Preparação"},
+        {"value": "sheet", "label": "Classificar com IA: planilha", "feature": "Preparação"},
+        {"value": "image", "label": "Classificar com IA: imagem", "feature": "Preparação"},
+        {"value": "audio", "label": "Classificar com IA: áudio", "feature": "Preparação"},
+        {"value": "web", "label": "Classificar com IA: página web", "feature": "Preparação"},
+        {"value": "archive", "label": "Classificar com IA: compactado", "feature": "Preparação"}
+      ]
+    },
+    {
+      "layer": "operation",
+      "single": "reconcile_cycle",
+      "total": {"metric": "dndicas_preparation_reconcile_cycle_seconds_count", "outcome": "ok"},
+      "histogram": "dndicas_preparation_reconcile_cycle_seconds",
+      "names": [{"value": "reconcile_cycle", "label": "Do pedido de ajustes até zerar as pendências", "feature": "Preparação"}]
+    }
+  ],
   "sdkNames": [
     {"value": "preparation.timeline.open", "label": "Abrir a preparação: linha do tempo", "feature": "Preparação"},
     {"value": "preparation.network.open", "label": "Abrir a preparação: rede", "feature": "Preparação"},
@@ -130,8 +185,58 @@
     "preparation.calendar.interact_medium": ["DND-141"],
     "preparation.calendar.interact_large": ["DND-141"]
   },
+  "areas": {
+    "materials": ["DND-127"],
+    "structure": ["DND-128"],
+    "chapters": ["DND-129"],
+    "sessions": ["DND-130"],
+    "cast": ["DND-135"],
+    "placement": ["DND-157"],
+    "scenes": ["DND-136"],
+    "battlemaps": ["DND-136", "DND-158"],
+    "divergence": ["DND-133"],
+    "reconcile": ["DND-134"],
+    "arcs": ["DND-141"],
+    "coherence": ["DND-143"],
+    "atlas": ["DND-140", "DND-155"],
+    "history": ["DND-145"],
+    "adventure": ["DND-146"]
+  },
+  "series": {
+    "dndicas_preparation_material_extraction_total": {"read": "opex", "deliveries": ["DND-127"]},
+    "dndicas_preparation_material_classification_total": {"read": "opex", "deliveries": ["DND-127"]},
+    "dndicas_preparation_reconcile_cycle_seconds": {"read": "opex", "deliveries": ["DND-134"]},
+    "dndicas_preparation_materials_total": {"read": "prometheus", "deliveries": ["DND-127"]},
+    "dndicas_preparation_wait_seconds": {"read": "prometheus", "by": "operation"},
+    "dndicas_preparation_requests_total": {"read": "prometheus", "by": "operation"},
+    "dndicas_preparation_resumes_total": {"read": "prometheus", "by": "operation"},
+    "dndicas_preparation_failures_total": {"read": "prometheus", "by": "operation"},
+    "dndicas_preparation_items_total": {"read": "prometheus", "by": "area"},
+    "dndicas_preparation_suggestions_total": {"read": "prometheus", "by": "area"},
+    "dndicas_preparation_ai_cost_usd_total": {"read": "prometheus", "by": "area"},
+    "dndicas_preparation_ai_tokens_total": {"read": "prometheus", "by": "area"},
+    "dndicas_preparation_ai_unknown_cost_total": {"read": "prometheus", "by": "area"},
+    "dndicas_preparation_ai_answers_total": {"read": "prometheus", "by": "area"}
+  },
+  "events": {
+    "preparacao_mapa_usado": ["DND-126"],
+    "preparacao_linha_usada": ["DND-126"],
+    "preparacao_lista_usada": ["DND-126"],
+    "preparacao_item_expandido": ["DND-126"],
+    "preparacao_busca_feita": ["DND-124", "DND-127"],
+    "preparacao_busca_vazia": ["DND-124", "DND-127"],
+    "preparacao_entidade_aberta": ["DND-124", "DND-140"],
+    "preparacao_mencao_aberta": ["DND-125"],
+    "preparacao_rede_aberta": ["DND-139"],
+    "preparacao_atlas_aberto": ["DND-140"],
+    "preparacao_calendario_aberto": ["DND-141"],
+    "preparacao_escudo_aberto": ["DND-131"],
+    "preparacao_improviso_iniciado": ["DND-144"],
+    "preparacao_cena_retomada": ["DND-124", "DND-131"]
+  },
   "tasks": {
     "DND-124": {"issue": 437, "epic": "DND-123"},
+    "DND-125": {"issue": 438, "epic": "DND-123"},
     "DND-126": {"issue": 439, "epic": "DND-123"},
     "DND-127": {"issue": 440, "epic": "DND-123"},
     "DND-128": {"issue": 441, "epic": "DND-123"},

@@ -19,7 +19,7 @@ import { recordOf } from "../analysis/records"
 import { requireWritable, type Master } from "../materials/access"
 import { instance } from "../materials/uploads"
 import { contentOf } from "../plan/plan"
-import { countRequest, countSuggestions, runsCancelled } from "../preparation-telemetry"
+import { countRequest, countResume, countSuggestions, runsCancelled } from "../preparation-telemetry"
 import { changesOf } from "../structure/commands"
 import { settleItem } from "../structure/items"
 import { longText, plain, textOf } from "../structure/sheets"
@@ -105,7 +105,7 @@ export async function retryChapter(master: Master, chapterId: string, revision: 
     await requireOpenChapters(master.campaignId, await planNow(master.campaignId), [chapterId])
     const saved = await chapterPreps().findOneAndUpdate({ _id: chapterId, campaignId: master.campaignId, revision, state: { $in: ["failed", "canceled"] } }, { $set: { ...begin(), instance: instance(), ownerId: master.userId }, $inc: { revision: 1, generation: 1 }, $unset: RELEASE }, { projection: { redo: 1 } })
     if (!saved) throw chapterConflict()
-    if (!saved.redo) countRequest("chapter.run", 1)
+    countResume(operationOf(saved), "master")
     wakeChapters()
     await announce(master, chapterId, "continuar")
 }
@@ -138,6 +138,7 @@ export async function redoPart(master: Master, chapterId: string, revision: numb
         await storeParts(campaignId, chapterId, parts, session)
         return part.kind
     })
+    countRequest("chapter.redo")
     wakeChapters()
     await announce(master, chapterId, "refazer-parte", { kind })
 }

@@ -15,7 +15,7 @@ import type { ImageEdit, PlaceSource } from "../../scene-prep/schema"
 import { mayRead } from "../materials/access"
 import { instance } from "../materials/uploads"
 import { actor } from "../media/access"
-import { claimed, runEnded, runStarted } from "../preparation-telemetry"
+import { claimed, countResume, runEnded, runStarted } from "../preparation-telemetry"
 import { backoff, free, LEASE, leased, LostLease } from "../structure/job"
 import { placeNode } from "./access"
 import { findCandidates } from "./candidates"
@@ -194,10 +194,14 @@ async function fail(job: PlaceJob, error: unknown) {
     const task = doc.tasks[0]!
     const attempts = doc.attempts + 1
     logger.warn({ module: "campaign-scene-prep", campaignId: doc.campaignId, sceneId: doc._id, task, code, attempts, ...(code === "internal" ? { reason: (error as Error)?.name } : {}) }, "Preparação de lugar falhou.")
-    if (!final && attempts < L.attempts) return commit(job, { attempts, next: Date.now() + backoff(attempts) })
+    if (!final && attempts < L.attempts) {
+        await commit(job, { attempts, next: Date.now() + backoff(attempts) })
+        return countResume("scene.prepare", "automatic")
+    }
     const step = STEP[task]
     // Sem a origem, a conferência que viria depois não tem o que conferir.
     const lost = task === "origin" && doc.tasks.includes("inspect") ? { "inspection.state": "failed", "inspection.failure": code } : {}
     await commit(job, { [`${step}.state`]: "failed", [`${step}.failure`]: code, ...lost, attempts: 0, next: Date.now(), tasks: task === "origin" ? [] : doc.tasks.slice(1) }, { bump: task === "image" })
     runEnded("scene.prepare", doc, "error", code)
+    if ("inspection.state" in lost) runEnded("scene.prepare", {}, "error", code)
 }

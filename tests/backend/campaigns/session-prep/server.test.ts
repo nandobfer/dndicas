@@ -1020,11 +1020,11 @@ describe("diário e mesa", () => {
 describe("a coleta para o Prognóstico (DND-147)", () => {
     beforeEach(() => fresh())
 
-    it("o lote conta como um pedido, cada sessão tem o seu desfecho, e as cenas entram como criadas ou aproveitadas", async () => {
+    it("cada sessão do lote é um pedido com o seu desfecho, e as cenas entram como criadas ou aproveitadas", async () => {
         await seed()
         await start([ONE, TWO])
         await work()
-        expect(preparation("requests_total")).toEqual({ "session.run/batch": 1 })
+        expect(preparation("requests_total")).toEqual({ "session.run/batch": 2, "atlas.build/auto": 1 })
         expect(results("session.run")).toEqual({ ok: 2 })
         expect(preparation("items_total")).toEqual({ "sessions/created": 6 })
         fresh()
@@ -1040,7 +1040,7 @@ describe("a coleta para o Prognóstico (DND-147)", () => {
         const { generation } = (await sessionPreps().findOne({ _id: ONE }))!
         await sessionPreps().updateOne({ _id: ONE }, { $set: { claim: "morto", until: Date.now() - 1, metered: { round: generation, at: Date.now() - 600_000 } } })
         await work()
-        expect(preparation("resumes_total")).toEqual({ "session.run": 1 })
+        expect(preparation("resumes_total")).toEqual({ "session.run/interrupted": 1 })
         expect(preparation("operation_duration_seconds_sum")["session.run"]).toBeGreaterThanOrEqual(600)
         fresh()
         await start([ONE])
@@ -1088,7 +1088,7 @@ describe("a coleta para o Prognóstico (DND-147)", () => {
         fresh()
         await post("rewrite", { mode: "redo", target: { type: "scene", id: sceneIn(first, "encontro").id }, guidance: "" })
         await work()
-        expect([results("session.redo"), results("session.run"), preparation("requests_total")]).toEqual([{ ok: 1 }, {}, {}])
+        expect([results("session.redo"), results("session.run"), preparation("requests_total")]).toEqual([{ ok: 1 }, {}, { "session.redo/one": 1 }])
     })
 
     it("desligada, prepara igual e nada é gravado para ela; ligada, nenhum texto sai", async () => {

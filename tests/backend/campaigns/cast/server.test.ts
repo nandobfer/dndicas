@@ -448,6 +448,21 @@ describe("escolhas do mestre", () => {
             await work()
             expect((await sheets()).map((row) => row.controllerMemberId ?? null)).toEqual([null, null])
         })
+
+        it("não recupera a permissão antiga quando sai e volta enquanto a IA escreve a ficha", async () => {
+            await write("Portão", guide)
+            await on(of(await load(), "Mira"), "update", control(world.a))
+            await prepare([of(await load(), "Mira")])
+            writer.generate.mockImplementationOnce(async (request) => {
+                await request.dispatch?.()
+                await removeMember(world.id, U.A)
+                await joinByInvite((await rotateInvite(world.id, U.gm)).token, U.A)
+                return { text: JSON.stringify({ sheet: SHEET, origins: [] }) }
+            })
+            await work()
+            expect(await MemberModel.exists({ _id: world.a, status: "joined" })).toBeTruthy()
+            expect((await sheets()).map((row) => [row.controllerMemberId ?? null, row.permissions?.read ?? false, row.permissions?.edit ?? false])).toEqual([[null, false, false]])
+        })
     })
 
     it("a ficha removida não volta sozinha, só quando o mestre pede", async () => {
@@ -948,7 +963,7 @@ describe("a coleta para o Prognóstico (DND-147)", () => {
         await write("Portão", guide)
         await write("Portão", fight())
         await run((await load()).members)
-        expect(preparation("requests_total")).toEqual({ "cast.run/batch": 1 })
+        expect(preparation("requests_total")).toEqual({ "cast.run/batch": 2 })
         expect(results("cast.run")).toEqual({ ok: 2 })
         expect(preparation("items_total")).toEqual({ "cast/created": 4 })
         fresh()
@@ -979,7 +994,7 @@ describe("a coleta para o Prognóstico (DND-147)", () => {
         await prepare((await load()).members)
         await castMembers().updateMany({}, { $set: { claim: "morto", until: 0 } })
         await work()
-        expect(preparation("resumes_total")).toEqual({ "cast.run": 1 })
+        expect(preparation("resumes_total")).toEqual({ "cast.run/interrupted": 1 })
         expect(results("cast.run")).toEqual({ ok: 1 })
         fresh()
         await on(of(await load(), "Mira"), "rewrite", { guidance: "" })

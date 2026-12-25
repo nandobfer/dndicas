@@ -6,7 +6,7 @@ import { logger } from "@/lib/logger"
 import { divergenceReadings, divergenceRuns, type DivergenceReadingDoc, type DivergenceRunDoc } from "../../models/divergences"
 import { mayRead } from "../materials/access"
 import { instance } from "../materials/uploads"
-import { claimed, countItems, measuring, runEnded, runStarted } from "../preparation-telemetry"
+import { claimed, countItems, countRequest, countResume, measuring, runEnded, runStarted } from "../preparation-telemetry"
 import { backoff, failureOf, free, LEASE, leased, LostLease } from "../structure/job"
 import { commit, type DivergenceJob } from "./job"
 import { notifyDivergences } from "./realtime"
@@ -101,6 +101,8 @@ async function run(job: DivergenceJob) {
         const needless = doc.facts === facts || !(await mayRead(doc._id, doc.ownerId)) || !(await structurerAvailability(job.settings)).available
         if (needless) return commit(job, { state: doc.facts === undefined ? "idle" : "ready" }, { bump: true })
         await commit(job, { state: "running" })
+        // Só agora se sabe que há o que ler: a espera que não dá em nada não é um pedido.
+        countRequest("divergence.run", 1, "auto")
     }
     // `next`: esperar os fatos pararem de mudar não é espera na fila.
     await runStarted("divergence.run", doc, { round: doc.round, since: doc.next }, (metered) => commit(job, { metered }))
@@ -115,7 +117,10 @@ async function fail(job: DivergenceJob, error: unknown) {
     const { code, final } = failureOf(error)
     const attempts = ((await divergenceRuns().findOne({ _id: job.doc._id }, { projection: { attempts: 1 } }))?.attempts ?? 0) + 1
     logger.warn({ module: "campaign-divergences", campaignId: job.doc._id, code, attempts, ...(code === "internal" ? { reason: (error as Error)?.name } : {}) }, "Análise de divergências falhou.")
-    if (!final && attempts < job.settings.attempts) return commit(job, { attempts, next: Date.now() + backoff(attempts) })
+    if (!final && attempts < job.settings.attempts) {
+        await commit(job, { attempts, next: Date.now() + backoff(attempts) })
+        return countResume("divergence.run", "automatic")
+    }
     await commit(job, { attempts, state: "failed", failure: code, finishedAt: Date.now() }, { bump: true })
     runEnded("divergence.run", job.doc, "error", code)
 }

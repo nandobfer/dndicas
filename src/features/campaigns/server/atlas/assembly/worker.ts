@@ -5,7 +5,7 @@ import { loadCampaignStructurer } from "@/features/ai/server/campaign-structurer
 import { logger } from "@/lib/logger"
 import { assemblies, atlasPages, placements, type AssemblyDoc } from "../../../models/atlas-assembly"
 import { instance } from "../../materials/uploads"
-import { claimed, runEnded, runStarted } from "../../preparation-telemetry"
+import { claimed, countResume, runEnded, runStarted } from "../../preparation-telemetry"
 import { backoff, failureOf, free, LEASE, leased, LostLease } from "../../structure/job"
 import { announceAtlas } from "../realtime"
 import { placePlaces } from "./apply"
@@ -119,7 +119,10 @@ async function fail(job: AssemblyJob, error: unknown) {
     const { code, final } = failureOf(error)
     const attempts = ((await assemblies().findOne({ _id: doc._id }, { projection: { attempts: 1 } }))?.attempts ?? 0) + 1
     logger.warn({ module: "campaign-atlas", campaignId: doc._id, code, attempts, ...(code === "internal" ? { reason: (error as Error)?.name } : {}) }, "Montagem do atlas falhou.")
-    if (!final && attempts < job.settings.attempts) return commit(job, { attempts, next: Date.now() + backoff(attempts) })
+    if (!final && attempts < job.settings.attempts) {
+        await commit(job, { attempts, next: Date.now() + backoff(attempts) })
+        return countResume("atlas.build", "automatic")
+    }
     const now = Date.now()
     await commit(job, { attempts, state: "failed", failure: code, finishedAt: now, revision: doc.revision + 1, totals: { runs: doc.totals.runs + 1, failures: doc.totals.failures + 1, ms: doc.totals.ms + now - doc.startedAt } })
     runEnded("atlas.build", doc, "error", code)

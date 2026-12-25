@@ -605,7 +605,7 @@ describe("a coleta para o Prognóstico (DND-147)", () => {
         await coherenceRuns().updateMany({}, { $set: { claim: "morto", until: Date.now() - 1, metered: { round, at: Date.now() - 600_000 } } })
         await sweep()
         expect(preparation("operations_total")).toEqual({ [`${name}/ok`]: 1 })
-        expect(preparation("resumes_total")).toEqual({ [name]: 1 })
+        expect(preparation("resumes_total")).toEqual({ [`${name}/interrupted`]: 1 })
         expect(preparation("operation_duration_seconds_sum")[name]).toBeGreaterThanOrEqual(600)
     })
 

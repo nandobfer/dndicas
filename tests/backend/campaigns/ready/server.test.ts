@@ -612,7 +612,7 @@ describe("a coleta para o Prognóstico (DND-147)", () => {
         await readyRuns().updateOne({ _id: ONE }, { $set: { claim: randomUUID(), until: Date.now() - 1 } })
         await settle()
         expect(results("ready.run")).toEqual({ ok: 1 })
-        expect(preparation("resumes_total", "ready.run")).toEqual({ "": 1 })
+        expect(preparation("resumes_total", "ready.run")).toEqual({ interrupted: 1 })
     })
 
     it("com parte pronta e parte que falhou, é parcial; sem nada pronto, é falha", async () => {

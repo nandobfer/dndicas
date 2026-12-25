@@ -1102,10 +1102,10 @@ describe("a coleta para o Prognóstico (DND-147)", () => {
         await sweepPlaces({ schedule: false })
         expect(results("scene.prepare")).toEqual({ ok: 2 })
         expect(preparation("wait_seconds_count")).toEqual({ "scene.prepare": 2 })
-        expect(preparation("requests_total")).toEqual({ "scene.prepare/batch": 1 })
+        expect(preparation("requests_total")).toEqual({ "scene.prepare/batch": 2 })
         await choose("map", source)
         expect(results("scene.prepare")).toEqual({ ok: 3 })
-        expect(preparation("requests_total")).toEqual({ "scene.prepare/batch": 1, "scene.prepare/one": 1 })
+        expect(preparation("requests_total")).toEqual({ "scene.prepare/batch": 2, "scene.prepare/one": 1 })
         expect(preparation("operation_duration_seconds_count", "scene.prepare")).toEqual({ "": 3 })
         expect(preparation("resumes_total")).toEqual({})
         expect((await scenePreps().findOne({ _id: CRYPT }))!.metered).toBeUndefined()
@@ -1123,7 +1123,7 @@ describe("a coleta para o Prognóstico (DND-147)", () => {
         await post("retry")
         await work()
         expect(results("scene.prepare")).toEqual({ ...failed, ok: 2 })
-        expect(preparation("resumes_total")).toEqual({})
+        expect(preparation("resumes_total")).toEqual({ "scene.prepare/master": 1 })
     })
 
     it("a que caiu no meio é retomada e ainda tem um só desfecho, contado desde o início", async () => {
@@ -1131,7 +1131,7 @@ describe("a coleta para o Prognóstico (DND-147)", () => {
         await scenePreps().updateOne({ _id: CRYPT }, { $set: { claim: "morto", until: Date.now() - 1, next: 0, metered: { round: "origin", at: Date.now() - 600_000 } } })
         await work()
         expect(results("scene.prepare")).toEqual({ ok: 1 })
-        expect(preparation("resumes_total")).toEqual({ "scene.prepare": 1 })
+        expect(preparation("resumes_total")).toEqual({ "scene.prepare/interrupted": 1 })
         expect(preparation("operation_duration_seconds_sum")["scene.prepare"]).toBeGreaterThanOrEqual(600)
     })
 

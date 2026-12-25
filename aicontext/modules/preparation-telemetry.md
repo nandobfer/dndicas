@@ -24,8 +24,11 @@ mesmos resultados e a mesma chave de ligar da [telemetria de Campanhas](telemetr
 
 `runStarted` quando o worker assume, `runEnded` depois de gravar o estado final. Só conta quem ainda tinha a posse.
 
-- **Início e retomada.** O início fica no documento (`metered`), então outro processo continua a mesma conta. Uma posse vencida sem ser
-  devolvida conta em `resumes_total`.
+- **Pedido.** `countRequest` depois de gravar um trabalho novo, na mesma unidade do desfecho: um lote de cinco conta cinco. `one`, `batch` ou
+  `auto`, quando o próprio servidor começa. Continuar o que falhou ou parou **não** é pedido.
+- **Início.** Fica no documento (`metered`), então outro processo continua a mesma conta.
+- **Retomada.** `resumes_total`, por causa: `interrupted` (a posse venceu sem ser devolvida), `automatic` (a tentativa falhou e outra foi
+  marcada) e `master` (o mestre mandou continuar). Só depois de `master` há outro desfecho.
 - **Tentativas.** Uma tentativa que ainda vai se repetir não é desfecho. A duração inclui os intervalos entre elas.
 - **Falha.** `error` só quando as tentativas acabam. O motivo interno vira uma de seis categorias (`CODES`). Arquivo com senha, espaço cheio
   ou pedido que não cabe são `refused`. **Motivo novo sem linha em `CODES` conta como falha interna.**
@@ -33,7 +36,7 @@ mesmos resultados e a mesma chave de ligar da [telemetria de Campanhas](telemetr
 
 | Operação | O que é uma rodada | Particularidades | Entregas |
 |---|---|---|---|
-| `material.import` | Um arquivo ou versão, da leitura local ao fim | À espera do mestre não é fim. `partial`: parte ilegível por falha. O ZIP conta um, e cada arquivo de dentro conta outro. Sem espera na fila | DND-127 |
+| `material.import` | Um arquivo ou versão, da leitura local ao fim | À espera do mestre não é fim. `partial`: parte ilegível, com o motivo dela. Envio recusado ou perdido na confirmação termina ali mesmo, sem tempo. O ZIP conta um, e cada arquivo de dentro conta outro. Sem espera na fila | DND-127 |
 | `structure.run`, `structure.redo` | A estruturação; refazer um item | — | DND-128 |
 | `chapter.run`, `chapter.redo` | Cada capítulo; refazer um item | — | DND-129 |
 | `session.run`, `session.redo` | Cada sessão; refazer um bloco | — | DND-130 |
@@ -78,13 +81,14 @@ Prefixo `dndicas_preparation_`. Tempo em segundos, sem amostragem. O denominador
 | `operations_total{operation,result}` | Desfechos |
 | `operation_duration_seconds{operation}` | Execução, de 0,25 s a 4 h, sem a fila |
 | `wait_seconds{operation}` | Espera na fila, antes da primeira passada |
-| `requests_total{operation,scope}` | Pedidos: `one` ou `batch`. Cada arquivo enviado é um pedido |
-| `resumes_total{operation}` | Retomadas depois de uma queda |
+| `requests_total{operation,scope}` | Trabalhos novos: `one`, `batch` ou `auto`. Cada arquivo, também o de dentro de um ZIP, é um |
+| `resumes_total{operation,cause}` | Retomadas: `interrupted`, `automatic` ou `master` |
 | `failures_total{operation,code}` | Motivo do que não terminou ou terminou em parte: `provider`, `timeout`, `limit`, `invalid`, `access`, `internal`. Inclui as recusas |
 | `items_total{area,kind}` | `created`, `reused`, `deduplicated` (repetição evitada), `preserved` (travado ou protegido), `new` (divergência inédita), `kept` (ficou ao desfazer ou retirar) |
 | `suggestions_total{area,decision}` | Sugestão da IA `accepted`, `adjusted` ou `discarded`. A que ficou parada não conta |
 | `materials_total{type,size}` | Materiais recebidos, por tipo e faixa (`1mb`, `10mb`, `50mb`, `200mb`) |
-| `material_stages_total{type,stage,result}` | Extração e classificação pela IA, por tipo. Classificação que falha não derruba a leitura |
+| `material_extraction_total{type,result}` | Extração do conteúdo, por tipo |
+| `material_classification_total{type,result}` | Classificação pela IA, por tipo. A que falha não derruba a leitura |
 | `reconcile_cycle_seconds` | Da D3, de 1 minuto a 30 dias |
 | `ai_cost_usd_total{area,kind}` | Custo de IA, em dólares: `charged` e `estimated` |
 | `ai_tokens_total{area,kind}` | Tokens de entrada e de saída |
@@ -95,8 +99,9 @@ Prefixo `dndicas_preparation_`. Tempo em segundos, sem amostragem. O denominador
 é somada em Campanhas: **não estão em `cast`**. Origem de IA nova entra em `PREPARATION_AI_ORIGINS`.
 
 **Ciclo da reconciliação.** Abre no primeiro pedido de ajustes (`cycle`, em `campaign_reconcile_runs`). Um novo pedido soma os lugares e mantém o
-início. Fecha quando nada mais espera nesses lugares; item travado, protegido ou já jogado não segura. Se zerou por outro caminho, por exemplo a
-edição do item, fecha sem tempo.
+início. Fecha quando nada mais espera nesses lugares; item travado, protegido ou já jogado não segura. A decisão grava a própria hora no ciclo,
+na mesma transação, e qualquer leitura seguinte pode fechá-lo: o tempo vai até a decisão, e não até a leitura. Se zerou por outro caminho, por
+exemplo a edição do item, fecha sem tempo.
 
 **Divergência inédita.** Compara fato e item do plano com a análise anterior. Mudar só o texto do efeito não conta.
 
@@ -107,12 +112,12 @@ duas, e mora em `CampaignScope`: a remontagem da página não a reinicia. O temp
 
 | Operação | Início → fim | Não conta | Entregas |
 |---|---|---|---|
-| `preparation.timeline.open` | Pedido de abrir a área → plano à vista | Segunda abertura na mesma visita | DND-126 |
+| `preparation.timeline.open` | Pedido de abrir a área → plano à vista | Segunda abertura na mesma visita. Sair durante a espera não gasta a primeira | DND-126 |
 | `preparation.network.open` | → rede à vista | Dados antigos mantidos durante uma troca | DND-139 |
 | `preparation.atlas.open` | → atlas à vista, com a imagem do mapa desenhada | — | DND-140 |
 | `preparation.calendar.open` | → calendário à vista | A outra aba dessa área | DND-141 |
 | `preparation.scene.return` | Pedido de voltar, vindo de outra área → a mesma cena à vista | Ir a outra cena | DND-124, DND-131 |
-| `preparation.<área>.interact_<faixa>` | Clique, tecla ou roda → quadro seguinte. Só a mais lenta de cada minuto | Arrastar; página oculta | a mesma da área |
+| `preparation.<área>.interact_<faixa>` | Clique, tecla ou roda → quadro seguinte. Só a mais lenta de cada minuto e área; trocar de área não reinicia o minuto | Arrastar; página oculta | a mesma da área |
 
 - Passados 60 s à vista, a abertura vira `error` com `timeout`. **Sair antes não é falha nem abandono**: não gera desfecho.
 - Faixas de elementos carregados: `small` até 50, `medium` até 200, `large` acima. O número exato fica no navegador.
@@ -121,17 +126,21 @@ duas, e mora em `CampaignScope`: a remontagem da página não a reinicia. O temp
 
 ## Uso, no Umami
 
-Eventos fixos, no máximo um de cada por visita, sem texto, título nem id. Continuam valendo as regras do [Umami](integrations.md#umami).
+Eventos fixos, no máximo um de cada por visita, sem texto, título nem id. Nada sai de quem liga Do Not Track ou Global Privacy Control. Continuam valendo as regras do [Umami](integrations.md#umami).
 
-| Evento | Quando |
-|---|---|
-| `preparacao_mapa_usado`, `preparacao_linha_usada`, `preparacao_lista_usada` | Cada modo da linha do tempo à vista |
-| `preparacao_item_expandido` | Um item do plano aberto |
-| `preparacao_busca_feita`, `preparacao_busca_vazia` | Busca respondida no Mundo ou nos materiais; sem resultado |
-| `preparacao_entidade_aberta`, `preparacao_mencao_aberta` | Registro aberto no Mundo ou no atlas; menção aberta com a central à vista |
-| `preparacao_rede_aberta`, `preparacao_atlas_aberto`, `preparacao_calendario_aberto` | A área respondeu |
-| `preparacao_escudo_aberto`, `preparacao_improviso_iniciado` | Na mesa |
-| `preparacao_cena_retomada` | Junto com `preparation.scene.return` |
+| Evento | Quando | Entregas |
+|---|---|---|
+| `preparacao_mapa_usado`, `preparacao_linha_usada`, `preparacao_lista_usada` | Cada modo da linha do tempo à vista | DND-126 |
+| `preparacao_item_expandido` | Um item do plano aberto | DND-126 |
+| `preparacao_busca_feita`, `preparacao_busca_vazia` | Busca respondida no Mundo ou nos materiais; sem resultado | DND-124, DND-127 |
+| `preparacao_entidade_aberta` | Registro aberto no Mundo ou no atlas | DND-124, DND-140 |
+| `preparacao_mencao_aberta` | Menção aberta com a central à vista | DND-125 |
+| `preparacao_rede_aberta` | A área respondeu | DND-139 |
+| `preparacao_atlas_aberto` | A área respondeu | DND-140 |
+| `preparacao_calendario_aberto` | A área respondeu | DND-141 |
+| `preparacao_escudo_aberto` | Na mesa | DND-131 |
+| `preparacao_improviso_iniciado` | Na mesa | DND-144 |
+| `preparacao_cena_retomada` | Junto com `preparation.scene.return` | DND-124, DND-131 |
 
 A unidade é a visita: divida `preparacao_busca_vazia` por `preparacao_busca_feita`. São 18 ações no total, e o Opex mostra 20.
 
@@ -178,13 +187,23 @@ sum by (area) (increase(dndicas_preparation_ai_unknown_cost_total[30d]))
 | Coleta indisponível | Sem a série, `up == 0` ou `telemetry_series_limited_total` acima de zero |
 
 **Abandono.** Só `cancelled` é desistência medida. Uma rodada sem desfecho pode estar rodando, ter caído ou ter começado antes de a coleta
-ligar. Para estimar, compare `requests_total` com os desfechos da mesma operação, em janelas longas, e diga que é estimativa.
+ligar. Para estimar, some `requests_total` e `resumes_total{cause="master"}`, tire os desfechos da mesma operação, em janelas longas, e diga que é
+estimativa.
 
 ### Cadastro no Opex
 
-Segue o [passo a passo de Campanhas](telemetry.md#cadastro-no-opex), com um segundo grupo. Os valores estão em
-[`opex.json`](../../docs/campaigns/dnd-147/opex.json), e `tests/backend/telemetry/preparation-opex.test.ts` os confere. As séries
-complementares e os eventos do Umami não entram no cadastro.
+Segue o [passo a passo de Campanhas](telemetry.md#cadastro-no-opex). Os valores estão em [`opex.json`](../../docs/campaigns/dnd-147/opex.json),
+e `tests/backend/telemetry/preparation-opex.test.ts` os confere com o que o dndicas publica.
+
+| Parte do arquivo | O que fazer |
+|---|---|
+| `group`, `names`, `sdkNames` | O grupo principal e os nomes do navegador |
+| `complementaryGroups` | Mais três grupos: extração, classificação e ciclo da reconciliação. O do ciclo só pode ser gravado depois do primeiro ciclo encerrado, porque o Opex recusa métrica ainda sem amostra |
+| `deliveries`, `tasks` | Vínculo de cada operação com a entrega, a issue e o épico |
+| `series` | Onde ler cada série complementar: `opex`, com grupo próprio, ou `prometheus`, pelas consultas acima. `by` diz qual rótulo leva à entrega: `operation` (`deliveries`) ou `area` (`areas`) |
+| `events` | Entrega de cada evento de uso. O Opex mostra os eventos no comportamento do projeto e não os vincula a tarefas: a ligação é esta tabela |
+
+Pedidos, retomadas, falhas, espera, itens, sugestões e custo ficam em `prometheus`: não são desfechos, e o Opex os somaria como se fossem.
 
 ## Limitações
 

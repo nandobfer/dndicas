@@ -24,6 +24,20 @@ Não houve teste de carga, navegador real, emulador, chamada de IA nem build do 
 
 **F2 só se repete em campanha que já guardou a cópia do plano.** Na primeira sessão, gravar essa cópia já fazia os pedidos se esperarem.
 
+### Rodada 1 da revisão independente
+
+| Achado | Correção | Teste |
+|---|---|---|
+| R1. Sair e voltar enquanto a IA escrevia a ficha devolvia a permissão antiga | A ficha usa o controle gravado na hora de criá-la, dentro da transação | `cast/server.test.ts` |
+| R2. Pedidos e retomadas não cobriam todas as operações e misturavam lote com item | Toda rodada conta o pedido na unidade do desfecho, e a retomada diz a causa | `tests/backend/telemetry/preparation.test.ts` e o teste de cada área |
+| R3. Envio recusado na confirmação ficava sem desfecho | Quem encerra a reserva conta a recusa ou a falha, uma vez só | `materials/server.test.ts` |
+| R4. Leitura parcial perdia o motivo | Vale o motivo da parte que falhou; entre vários, o técnico | `materials/server.test.ts` |
+| R5. Outra aba podia fechar o ciclo da reconciliação sem tempo | A decisão grava a hora na própria transação, e qualquer leitura fecha com ela | `reconcile/server.test.ts` |
+| R6. Sair durante a espera impedia medir a abertura seguinte | A área só conta como aberta quando responde ou falha | `tests/frontend/telemetry/preparation-visit.test.ts` |
+| R7. Trocar de área gerava mais de uma amostra por minuto | O minuto é de cada área e continua aberto na troca | `preparation-visit.test.ts` |
+| R8. O uso ia ao Umami mesmo com Global Privacy Control | O mesmo bloqueio da coleta vale para o uso | `preparation-visit.test.ts` |
+| R9. Séries complementares e eventos sem entrega nem leitura definida | O cadastro liga cada um à entrega e diz onde ler | `tests/backend/telemetry/preparation-opex.test.ts` |
+
 ## Revisão por critério
 
 Caminhos a partir de `tests/backend/campaigns/`. Em **negrito**, os casos escritos nesta entrega.
@@ -85,17 +99,20 @@ interação passam a ser medidos em uso real por esta entrega.
 
 ## Orçamento da coleta
 
-Com tudo ligado, o processo publica até 1.199 de 1.300 séries e 3.561 amostras. O teste falha acima de 4.500, porque o Prometheus recusa a
+Com tudo ligado, o processo publica até 1.258 de 1.300 séries e 3.620 amostras. O teste falha acima de 4.500, porque o Prometheus recusa a
 coleta inteira acima de 5.000, inclusive as métricas HTTP. Exigiu a versão 0.37.0 de `@nandobfer/integracoes`, já publicada.
 
 ## Execução
 
 - **Testes afetados:** 272 arquivos, 4.720 testes passaram e 1 foi pulado. Os arquivos de teste criados ou alterados depois disso, e todos os da
   coleta, rodaram de novo: 27 arquivos, 815 testes, todos passaram. A suíte completa fica para o CI.
+- **Depois da rodada 1:** todos os testes de Campanhas e da coleta, no servidor e na tela: 318 arquivos, 5.244 testes passaram e 1 foi pulado.
 - **Tipos e lint:** `tsc --noEmit` e ESLint sem erros.
 - **Prova por mutação:** 41 trechos desfeitos um por vez, numa cópia: as quatro correções, a limpeza da memória do navegador e as regras de
   contagem. Na primeira passada, 3 não derrubaram nenhum teste (posicionamento parcial, bloqueios preservados e link repetido). Ganharam teste, e
   agora todos derrubam.
+- **Mutação da rodada 1:** 13 trechos de R1 a R8 desfeitos um por vez. Um não derrubou nada na primeira passada (duas confirmações simultâneas do
+  mesmo envio recusado). Ganhou teste, e agora todos derrubam.
 
 ## Lacunas
 
@@ -109,6 +126,6 @@ coleta inteira acima de 5.000, inclusive as métricas HTTP. Exigiu a versão 0.3
 
 ## Depois da publicação
 
-1. Cadastrar no Opex o segundo grupo de operações, com os valores de [`opex.json`](dnd-147/opex.json).
+1. Cadastrar no Opex o grupo principal e os complementares de [`opex.json`](dnd-147/opex.json). O do ciclo, só depois do primeiro encerrado.
 2. Conferir em Integrações › Telemetria se a coleta está ligada.
 3. Esperar algumas dezenas de usos por operação antes de concluir sobre p95. A análise cabe ao Prognóstico.

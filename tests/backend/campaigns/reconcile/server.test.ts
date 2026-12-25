@@ -22,7 +22,9 @@ import { holdAnalysisWorker } from "@/features/campaigns/server/analysis/worker"
 import { divergencesRoute } from "@/features/campaigns/server/divergence/route"
 import { holdDivergenceWorker } from "@/features/campaigns/server/divergence/wake"
 import { playsRoute } from "@/features/campaigns/server/plays/route"
+import { loadMaster } from "@/features/campaigns/server/materials/access"
 import { recoverReconcile } from "@/features/campaigns/server/reconcile/recovery"
+import { decide as decideOnServer } from "@/features/campaigns/server/reconcile/review"
 import { reconcileRoute } from "@/features/campaigns/server/reconcile/route"
 import { holdReconcileWorker } from "@/features/campaigns/server/reconcile/wake"
 import { sweepReconcile } from "@/features/campaigns/server/reconcile/worker"
@@ -708,7 +710,7 @@ describe("a coleta para o Prognóstico (DND-147)", () => {
         await reconcileRuns().updateMany({}, { $set: { claim: "morto", until: Date.now() - 1, next: 0, metered: { round: 1, at: from } } })
         await sweep()
         expect(results("reconcile.run")).toEqual({ ok: 1 })
-        expect(preparation("resumes_total")).toEqual({ "reconcile.run": 1 })
+        expect(preparation("resumes_total")).toEqual({ "reconcile.run/interrupted": 1 })
         expect(preparation("operation_duration_seconds_sum")["reconcile.run"]).toBeGreaterThanOrEqual(600)
     })
 
@@ -769,6 +771,31 @@ describe("a coleta para o Prognóstico (DND-147)", () => {
         expect((await reconcileRuns().findOne({}))!.cycle).toBeUndefined()
         await load()
         expect(preparation("reconcile_cycle_seconds_count")).toEqual({ "": 1 })
+    })
+
+    it("D3: outra janela que lê entre a decisão e a resposta dela encerra o ciclo com o tempo da decisão", async () => {
+        await propose([TWO])
+        await sweep()
+        const open = (await load()).targets.filter((row) => !row.hold)
+        // A decisão já valeu, e a resposta do pedido ainda não foi montada.
+        await decideOnServer(await loadMaster(world.id, U.gm), op(), { action: "keep", items: open.map(seen) } as never)
+        const acted = Date.now() - 3_600_000
+        expect((await reconcileRuns().findOne({}))!.cycle!.acted).toBeGreaterThan(acted)
+        await reconcileRuns().updateMany({}, { $set: { "cycle.from": acted - 7_200_000, "cycle.acted": acted } })
+        await Promise.all([load(), load()])
+        expect(preparation("reconcile_cycle_seconds_count")).toEqual({ "": 1 })
+        expect(preparation("reconcile_cycle_seconds_sum")).toEqual({ "": 7_200 })
+        expect((await reconcileRuns().findOne({}))!.cycle).toBeUndefined()
+    })
+
+    it("D3: a decisão que não zerou não empresta a hora dela ao que zerar depois por outro caminho", async () => {
+        await propose([TWO])
+        await sweep()
+        await decide("keep", ["Ponte"])
+        expect((await reconcileRuns().findOne({}))!.cycle!.acted).toBeUndefined()
+        await reconcileRuns().updateMany({}, { $set: { "cycle.places": [P("lugar que saiu")] } })
+        await load()
+        expect(preparation("reconcile_cycle_seconds_count")).toEqual({})
     })
 
     it("D3: se zerar por outro caminho, a leitura encerra o ciclo sem inventar um tempo", async () => {

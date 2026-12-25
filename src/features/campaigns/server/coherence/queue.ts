@@ -3,7 +3,7 @@ import { coherenceRuns, simulations, type CoherenceRunDoc } from "../../models/c
 import { ownerTransaction } from "../journal/entries"
 import type { Master } from "../materials/access"
 import { instance } from "../materials/uploads"
-import { runsCancelled } from "../preparation-telemetry"
+import { countRequest, runsCancelled } from "../preparation-telemetry"
 import { operationOf } from "./job"
 import { auditCoherence, notifyCoherence } from "./realtime"
 import { loadCoherence } from "./source"
@@ -39,6 +39,7 @@ export async function analyze(master: Master, revision: number, operation: strin
         return true
     })
     if (!started) return
+    countRequest(simulation ? "simulation.run" : "coherence.run")
     await auditCoherence(userId, campaignId, { action: simulation ? "analisar-simulacao" : "ler-com-ia" })
     await notifyCoherence(campaignId, userId)
     wakeCoherence()
