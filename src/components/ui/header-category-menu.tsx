@@ -22,16 +22,88 @@ const PANEL_WIDE_WIDTH = 440
 const PANEL_NARROW_WIDTH = 260
 const panelWidthFor = (category: NavCategory) => (category.items.length > 5 ? PANEL_WIDE_WIDTH : PANEL_NARROW_WIDTH)
 
-/**
- * Posição do container (relativa ao grupo de links): a borda esquerda alinha com a da categoria
- * aberta, sem deixar o container sair da janela.
- */
-export function anchorPanelLeft(root: { left: number }, trigger: { left: number }, panelWidth: number, viewportWidth: number, margin = PANEL_VIEWPORT_MARGIN) {
-    const maxLeft = viewportWidth - margin - panelWidth - root.left
-    const minLeft = margin - root.left
-    return Math.round(Math.max(minLeft, Math.min(trigger.left - root.left, maxLeft)))
+/** Distância entre os links e o container. */
+const PANEL_GAP = 12
+
+/** Borda esquerda do container na tela: alinha com a da categoria aberta, sem deixar o container sair da janela. */
+export function anchorPanelLeft(trigger: { left: number }, panelWidth: number, viewportWidth: number, margin = PANEL_VIEWPORT_MARGIN) {
+    return Math.round(Math.max(margin, Math.min(trigger.left, viewportWidth - margin - panelWidth)))
 }
 export const PANEL_ID = "header-category-panel"
+
+/**
+ * Popover nativo: o navegador desenha o container acima das janelas glass sem tirá-lo do lugar no DOM, e o header continua
+ * abaixo delas. Sem suporte no navegador, ele abre na camada do header.
+ */
+const showPanel = (node: HTMLDivElement | null) => node?.showPopover?.()
+
+type Box = Pick<DOMRect, "left" | "top" | "right" | "bottom">
+
+function closestFixed(node: Element | null): Element | null {
+    while (node && getComputedStyle(node).position !== "fixed") node = node.parentElement
+    return node
+}
+
+/**
+ * O que está na frente da janela `owner` em algum canto de `part`, sem contar o painel. Uma janela glass é sempre maior que os
+ * botões, então, se cobre parte deles, cobre um canto.
+ */
+function coverAt(part: Box, owner: Element | null, panel: Element): Box | null {
+    for (const x of [part.left + 0.5, part.right - 0.5]) {
+        for (const y of [part.top + 0.5, part.bottom - 0.5]) {
+            const hit = document.elementsFromPoint(x, y).find((node) => !panel.contains(node))
+            if (!hit || owner?.contains(hit)) continue
+            // As alças passam da borda da janela: ali, o que cobre é só a alça.
+            for (const node of [hit.closest("[data-glass-window]") ?? closestFixed(hit), hit]) {
+                const box = node?.getBoundingClientRect()
+                if (box && box.left <= x && x <= box.right && box.top <= y && y <= box.bottom) return box
+            }
+        }
+    }
+    return null
+}
+
+/** Partes dos botões de uma janela que estão à vista, ou seja, que receberiam o clique sem o painel. */
+function visibleParts(actions: Element, panel: Element): Box[] {
+    const owner = actions.closest("[data-glass-window]")
+    const { left, top, right, bottom } = actions.getBoundingClientRect()
+    const pending: Box[] = [{ left, top, right, bottom }]
+    const visible: Box[] = []
+    for (let part = pending.pop(); part; part = pending.pop()) {
+        const cover = coverAt(part, owner, panel)
+        if (!cover) {
+            visible.push(part)
+            continue
+        }
+        const middle = { ...part, top: Math.max(part.top, cover.top), bottom: Math.min(part.bottom, cover.bottom) }
+        const rest = [
+            { ...part, bottom: middle.top },
+            { ...part, top: middle.bottom },
+            { ...middle, right: cover.left },
+            { ...middle, left: cover.right },
+        ]
+        pending.push(...rest.filter((box) => box.right - box.left >= 1 && box.bottom - box.top >= 1))
+    }
+    return visible
+}
+
+/**
+ * Recorte do container onde ele cobriria os botões à vista de uma janela glass, que assim continuam visíveis e recebem o
+ * clique. Vazio quando ele não cobre nenhum.
+ */
+function clipWindowActions(panel: HTMLElement): string {
+    const box = panel.getBoundingClientRect()
+    const holes = [...document.querySelectorAll("[data-window-actions]")].flatMap((actions) => {
+        const { left, top, right, bottom } = actions.getBoundingClientRect()
+        const overlaps = left < box.right && box.left < right && top < box.bottom && box.top < bottom
+        return overlaps ? visibleParts(actions, panel) : []
+    })
+    if (!holes.length) return ""
+    const x = (value: number) => Math.round(value - box.left)
+    const y = (value: number) => Math.round(value - box.top)
+    // O contorno passa bem do container, para não cortar a sombra dele.
+    return `path(evenodd, "M-99 -99H9999V9999H-99Z${holes.map((hole) => `M${x(hole.left)} ${y(hole.top)}H${x(hole.right)}V${y(hole.bottom)}H${x(hole.left)}Z`).join("")}")`
+}
 
 export const headerNavLinkClass = (active: boolean, open = false) =>
     cn(
@@ -105,21 +177,48 @@ export function HeaderCategoryMenu({ categories, active, pathname }: HeaderCateg
 
     const openCategory = categories.find((category) => category.id === openId) ?? null
     const openPanelWidth = openCategory ? panelWidthFor(openCategory) : 0
-    const [panelLeft, setPanelLeft] = React.useState(0)
+    const [panelPosition, setPanelPosition] = React.useState({ left: 0, top: 0, slide: false })
+    const lastOpenId = React.useRef<NavCategoryId | null>(null)
 
     // Um único container: ao trocar de categoria ele é reposicionado sob a nova, sem remontar.
+    // Ele só desliza nessa troca: ao abrir, já aparece no lugar.
     React.useLayoutEffect(() => {
+        const slide = lastOpenId.current !== null
+        lastOpenId.current = openId
         if (!openId) return
         const measure = () => {
             const root = rootRef.current
             const trigger = triggerRefs.current.get(openId)
             if (!root || !trigger) return
-            setPanelLeft(anchorPanelLeft(root.getBoundingClientRect(), trigger.getBoundingClientRect(), openPanelWidth, window.innerWidth))
+            setPanelPosition({
+                left: anchorPanelLeft(trigger.getBoundingClientRect(), openPanelWidth, window.innerWidth),
+                top: root.getBoundingClientRect().bottom + PANEL_GAP,
+                slide,
+            })
         }
         measure()
         window.addEventListener("resize", measure)
         return () => window.removeEventListener("resize", measure)
     }, [openId, openPanelWidth])
+
+    // A cada quadro: o container desliza e a janela pode estar em transição (ex.: logo após restaurar).
+    const surfaceRef = React.useRef<HTMLDivElement>(null)
+    React.useLayoutEffect(() => {
+        if (!openId) return
+        let frameId = 0
+        let applied: string | null = null
+        const update = () => {
+            const surface = surfaceRef.current
+            const clip = surface ? clipWindowActions(surface) : null
+            if (surface && clip !== null && clip !== applied) {
+                surface.style.clipPath = clip
+                applied = clip
+            }
+            frameId = requestAnimationFrame(update)
+        }
+        update()
+        return () => cancelAnimationFrame(frameId)
+    }, [openId])
     itemRefs.current = []
 
     const onTriggerKeyDown = (event: React.KeyboardEvent, id: NavCategoryId) => {
@@ -200,19 +299,24 @@ export function HeaderCategoryMenu({ categories, active, pathname }: HeaderCateg
                 {openCategory && (
                     <motion.div
                         key="header-category-panel"
+                        ref={showPanel}
                         id={PANEL_ID}
+                        popover="manual"
                         role="region"
                         aria-label={openCategory.label}
                         initial={{ opacity: 0, y: -8, scale: 0.98 }}
                         animate={{ opacity: 1, y: 0, scale: 1 }}
                         exit={{ opacity: 0, y: -6, scale: 0.98, transition: { duration: 0.12 } }}
                         transition={reduceMotion ? { duration: 0 } : { type: "spring", stiffness: 420, damping: 34 }}
-                        style={{ left: `${panelLeft}px` }}
-                        className={cn("absolute top-[calc(100%+12px)] z-50", !reduceMotion && "transition-[left] duration-150 ease-out")}
+                        style={{ left: `${panelPosition.left}px`, top: `${panelPosition.top}px` }}
+                        // `inset-auto`, `overflow-visible` e `bg-transparent` anulam os estilos padrão do popover. O clique é só
+                        // da superfície de dentro, para passar pelo recorte dela.
+                        className={cn("pointer-events-none fixed inset-auto overflow-visible bg-transparent", panelPosition.slide && !reduceMotion && "transition-[left] duration-150 ease-out")}
                     >
                         <motion.div
+                            ref={surfaceRef}
                             layout={!reduceMotion}
-                            className="overflow-hidden rounded-2xl border border-white/10 bg-black/60 p-2 shadow-2xl shadow-black/50 backdrop-blur-xl"
+                            className="pointer-events-auto overflow-hidden rounded-2xl border border-white/10 bg-black/60 p-2 shadow-2xl shadow-black/50 backdrop-blur-xl"
                         >
                             <ul className={cn("grid gap-1", openPanelWidth === PANEL_WIDE_WIDTH ? "w-[440px] grid-cols-2" : "w-[260px] grid-cols-1")}>
                                 {openCategory.items.map((item, index) => {

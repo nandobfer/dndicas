@@ -642,7 +642,7 @@ a faixa amarela da simulação (`ViewAsBanner`) fica logo abaixo do header, só 
 - **Desktop (a partir de `lg`, 1024px):** `HeaderCategoryMenu`, com **Início** (link direto) e as
   categorias **Fichas**, **Campanhas**, **Catálogo** e **Administração**. Hover do mouse ou clique abrem um
   container glass único com os itens, ancorado na própria categoria: a borda esquerda alinha com a dela
-  (`anchorPanelLeft`, medida em relação ao grupo e limitada a 10px das bordas da janela). Trocar de categoria
+  (`anchorPanelLeft`, medida na tela e limitada a 10px das bordas da janela). Trocar de categoria
   reposiciona e troca o conteúdo do mesmo container, sem fechar; com mouse, o clique
   depois do hover mantém aberto, no toque e no teclado ele alterna. Esc (ouvido no `document`, vale mesmo
   aberto só pelo hover; o foco volta à categoria se estava no menu), clique fora, escolha de item ou mudança
@@ -697,21 +697,30 @@ breadcrumb no header.
   e o minimizar sempre clicáveis) e o que abre de dentro dela continua por cima. Não suba a camada das janelas
   para `z-50` ou mais: os overlays abertos de dentro da janela passariam a ficar atrás dela. Também não suba os
   FABs acima de `z-[48]`.
-- **Painel de categorias do header:** ele não usa portal e vive dentro do `<header>` (`z-40`, que cria o próprio
-  contexto de empilhamento). Por isso o header usa `has-[#header-category-panel]:z-[49]`: só enquanto o painel está
-  aberto, o header inteiro sobe acima das janelas (`z-[48]`) e continua abaixo dos overlays (`z-50`). Fechado, ele
-  volta a `z-40`. As janelas não passam do fim do header, então subir o header não cobre nenhuma delas. O
-  menu mobile e o menu do usuário usam portal (`z-[60]`/`z-[61]`) e não precisam disso.
+- **Painel de categorias do header:** é um popover nativo (`popover="manual"` + `showPopover()`), que o navegador desenha
+  acima das janelas sem tirá-lo do lugar no DOM: clique fora, Esc e ordem do Tab continuam iguais. Fica em `fixed`, com
+  posição relativa à tela. Só ele sobe: o header fica sempre em `z-40`. Não volte a subir o header inteiro com o painel
+  aberto (era `has-[#header-category-panel]:z-[49]`): ele cobriria a barra de uma janela no topo da tela. Em navegador sem
+  popover, o painel abre na camada do header, atrás das janelas. O menu mobile e o menu do usuário usam portal
+  (`z-[60]`/`z-[61]`).
+- **Botões da janela sob o painel de categorias:** o painel abre um recorte (`clip-path`) na parte à vista de cada
+  `data-window-actions`, então minimizar, maximizar e fechar continuam visíveis e recebem o clique. O que outra janela ou
+  o chat já cobre não é recortado (`elementsFromPoint`). No resto da sobreposição, vale o painel.
+  Mantenha esse atributo no grupo de botões da `GlassWindow`. Ao mexer nessas camadas, rode
+  `node tests/scripts/dnd-163-browser.cjs [chromium|firefox|webkit]`: ele clica por coordenadas, o que o happy-dom não
+  verifica. Fica fora do CI.
 - O container (`data-testid="glass-windows-layer"`) é `pointer-events-none` e não tem `overflow-hidden` (a sombra
   não é cortada nas bordas); a janela tem `pointer-events: auto`. A barra de minimizadas
   (`data-testid="glass-windows-taskbar"`) começa na borda esquerda também no desktop (o recuo da antiga sidebar
   saiu).
-- **Movimento livre (DND-150):** substitui o Y travado e o arraste só horizontal da DND-68. A janela anda nos dois eixos
-  e fica inteira dentro da área útil (`measureWindowArea`), que vai do fim de `[data-app-header]` até a parte de baixo da
-  tela, descontadas `--safe-top` e `--safe-bottom`. Sem header (mesa da campanha, catálogo no Owlbear), a área começa no
-  topo da tela. Não reserve 64 px para um header que não existe.
-- **Abertura:** `WINDOW_OPEN_TOP` (64 px) é só a posição inicial, para a janela não abrir sobre o cabeçalho da mesa. Use a
-  constante em `initialPosition`. A posição é comparada por valor: um novo render não tira a janela do lugar.
+- **Movimento livre (DND-150, DND-163):** a janela anda nos dois eixos e fica inteira dentro da área útil
+  (`measureWindowArea`), que é a tela inteira, descontadas `--safe-top` e `--safe-bottom`. O header não reduz essa área:
+  arrastada ou redimensionada até o topo, a janela o cobre e recebe os cliques na sobreposição; o resto dele segue
+  funcionando.
+- **Abertura:** a janela abre abaixo do header e só o cobre por ação da pessoa. `WINDOW_OPEN_TOP` (64 px) é só a posição
+  inicial, para ela não abrir sobre o cabeçalho da mesa. Use a constante em `initialPosition`; se o header terminar mais
+  abaixo (`getHeaderBottom`), vale o fim dele, que também limita a altura de abertura. A posição é comparada por valor: um
+  novo render não tira a janela do lugar.
 - **Gesto (`use-window-gesture.ts`):** mover e redimensionar usam o mesmo código de ponteiro, não o `drag` do Framer Motion.
   Os limites são medidos no início de cada gesto, a janela só se move após 3 px e o resultado é gravado uma vez, no fim.
   Botão no título precisa de `data-window-action`, senão o clique nele começa um arraste.
@@ -723,11 +732,12 @@ breadcrumb no header.
   marcas dos cantos (`data-window-mark`) encostam na borda, dentro dela.
 - **Maximizar:** o botão fica entre minimizar e fechar. É um estado à parte: a posição e o tamanho de antes, em px,
   ficam gravados, então restaurar não depende de a tela ter mudado, e o conteúdo não remonta. A rolagem volta depois que
-  a largura e a altura chegam ao destino. Maximizada, a janela ocupa a área útil, acompanha a tela e não tem alças nem arraste.
+  a largura e a altura chegam ao destino. Maximizada, a janela ocupa a tela inteira, inclusive sobre o header (DND-163),
+  acompanha o tamanho dela e não tem alças nem arraste. A navegação volta ao restaurar, minimizar ou fechar.
 - **O que fica guardado:** `layout` (`WindowLayout`: posição, tamanho e maximizado), no `WindowProvider`, porque a
   janela desmonta ao minimizar. As janelas da mesa ficam montadas e guardam o próprio estado.
-- **Mudança de tela:** a posição é corrigida e gravada no `resize`, quando a janela muda de tamanho ou reaparece, e quando o
-  header entra ou sai (`APP_HEADER_EVENT`, emitido pelo `GlassHeader`). O teclado virtual sobe a janela só pelo CSS, com
+- **Mudança de tela:** a posição é corrigida e gravada no `resize` e quando a janela muda de tamanho ou reaparece. O header
+  entrar ou sair da página não a move. O teclado virtual sobe a janela só pelo CSS, com
   `--window-top` e `--window-y`, sem mudar a posição gravada. Movida ou redimensionada enquanto o teclado a cobre, ela usa
   topo e altura próprios (`data-window-lifted`, `--window-lift-*`) e volta aos gravados quando ele fecha, sem
   reaplicá-los na próxima abertura; X e largura ficam. Maximizar e restaurar com o teclado aberto preserva esse retângulo. Todo gesto tem o topo do teclado como limite de baixo.

@@ -4,7 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import { act, fireEvent, render, screen, waitFor } from "@testing-library/react"
 import { MotionGlobalConfig } from "framer-motion"
 import { GlassWindow } from "@/components/ui/glass-window"
-import { APP_HEADER_EVENT, type WindowEdge, type WindowLayout } from "@/components/ui/glass-window-bounds"
+import type { WindowEdge, WindowLayout } from "@/components/ui/glass-window-bounds"
 import { WindowProvider, useWindows } from "@/core/context/window-context"
 
 type Position = { x: number, y: number }
@@ -141,6 +141,12 @@ describe("GlassWindow no WindowProvider", () => {
         expect(windowElement().style.pointerEvents).toBe("auto")
     })
 
+    it("a altura de abertura cabe abaixo do header, para telas baixas não a empurrarem para cima dele", async () => {
+        const height = vi.spyOn(CSSStyleDeclaration.prototype, "setProperty")
+        await openWindow({ x: 300, y: 200 }, 80)
+        const measured = height.mock.calls.filter(([name]) => name === "height").map(([, value]) => value)
+        expect(measured).toContain("min(min(400px, 40vh), calc(100dvh - 80px - var(--safe-bottom)))")
+    })
     it("não abre passando da borda direita nem da de baixo", async () => {
         await openWindow({ x: 5000, y: 5000 })
         expect(rectOf()).toMatchObject({ x: 880, y: 468 })
@@ -159,14 +165,23 @@ describe("GlassWindow no WindowProvider", () => {
 })
 
 describe("mover", () => {
-    it("com header, alcança as quatro bordas da área útil e para no fim dele", async () => {
+    it("com header, alcança as quatro bordas da tela, por cima dele", async () => {
         await openWindow({ x: 300, y: 200 })
         await drag(-5000, -5000)
-        expect(rectOf()).toMatchObject({ x: 0, y: 64 })
+        expect(rectOf()).toMatchObject({ x: 0, y: 0 })
         await drag(5000, 5000)
         expect(rectOf()).toMatchObject({ x: 880, y: 468 })
         await drag(-80, -68)
         expect(rectOf()).toMatchObject({ x: 800, y: 400 })
+    })
+
+    it("solta sobre parte do header, fica ali (DND-163)", async () => {
+        await openWindow({ x: 300, y: 200 })
+        await drag(0, -170)
+        expect(rectOf()).toMatchObject({ x: 300, y: 30 })
+        await resizeScreen(1270)
+        await settle()
+        expect(rectOf()).toMatchObject({ x: 300, y: 30 })
     })
 
     it("sem header, chega ao topo da tela", async () => {
@@ -187,7 +202,7 @@ describe("mover", () => {
         await drag(5000, 5000)
         expect(rectOf()).toMatchObject({ x: 980, y: 468 })
         await drag(-5000, -5000)
-        expect(rectOf()).toMatchObject({ x: 0, y: 64 })
+        expect(rectOf()).toMatchObject({ x: 0, y: 0 })
     })
 
     it("clicar no título não tira a janela do lugar, nem depois de estreitar encostada na borda", async () => {
@@ -208,7 +223,7 @@ describe("mover", () => {
         await resize("e", 20, 0)
         MotionGlobalConfig.skipAnimations = false
         fireEvent.click(button(maximize))
-        await waitFor(() => expect(rectOf()).toMatchObject({ x: 0, y: 64 }))
+        await waitFor(() => expect(rectOf()).toMatchObject({ x: 0, y: 0 }))
         fireEvent.click(button(restoreSize))
         await waitFor(() => expect(rectOf().x).toBeGreaterThan(5))
 
@@ -272,6 +287,11 @@ describe("redimensionar", () => {
         expect(windowElement().style.maxWidth).toBe("100%")
     })
 
+    it("pela borda de cima, cobre o header até o topo da tela sem mover a de baixo (DND-163)", async () => {
+        await openWindow({ x: 300, y: 200 })
+        await resize("n", 0, -5000)
+        expect(rectOf()).toEqual({ x: 300, y: 0, width: 400, height: 500 })
+    })
     it("as alças ficam fora do título e do card, que recorta o conteúdo", async () => {
         await openWindow()
         const edges = [...windowElement().querySelectorAll("[data-window-resize]")]
@@ -286,7 +306,7 @@ describe("redimensionar durante a transição de restaurar", () => {
         await resize("se", 20, 20)
         MotionGlobalConfig.skipAnimations = false
         fireEvent.click(button(maximize))
-        await waitFor(() => expect(rectOf()).toMatchObject({ x: 0, y: 64, width: 1280 }))
+        await waitFor(() => expect(rectOf()).toMatchObject({ x: 0, y: 0, width: 1280 }))
         fireEvent.click(button(restoreSize))
         await waitFor(() => expect(rectOf().x).toBeGreaterThan(5))
 
@@ -470,10 +490,10 @@ describe("maximizar", () => {
         toggle.focus()
         fireEvent.click(toggle)
         await settle()
-        expect(rectOf()).toEqual({ x: 0, y: 64, width: 1280, height: 704 })
+        expect(rectOf()).toEqual({ x: 0, y: 0, width: 1280, height: 768 })
         expect(windowElement().querySelector("[data-window-resize]")).toBeNull()
         await drag(100, 100)
-        expect(rectOf()).toMatchObject({ x: 0, y: 64 })
+        expect(rectOf()).toMatchObject({ x: 0, y: 0 })
         expect(document.activeElement).toBe(button(restoreSize))
 
         fireEvent.click(button(restoreSize))
@@ -499,8 +519,8 @@ describe("maximizar", () => {
     })
 
     it("repõe a rolagem só quando a largura chega ao destino, mesmo que a altura não mude", async () => {
-        natural = { width: 400, height: 704 }
-        await openWindow({ x: 300, y: 64 })
+        natural = { width: 400, height: 768 }
+        await openWindow({ x: 300, y: 0 }, null)
         await resize("e", 20, 0)
         const scroller = windowElement().querySelector("[data-window-scroll]")!
         let top = 300
@@ -520,8 +540,8 @@ describe("maximizar", () => {
         expect(widths).toEqual([420])
     })
 
-    it("sem header ocupa a tela inteira, e acompanha o tamanho dela", async () => {
-        await openWindow({ x: 300, y: 200 }, null)
+    it.each([["com", 64], ["sem", null]])("%s header ocupa a tela inteira, e acompanha o tamanho dela", async (_, header) => {
+        await openWindow({ x: 300, y: 200 }, header)
         fireEvent.click(button(maximize))
         await settle()
         expect(rectOf()).toEqual({ x: 0, y: 0, width: 1280, height: 768 })
@@ -536,10 +556,33 @@ describe("maximizar", () => {
         fireEvent.click(button(maximize))
         await settle()
         await reopen()
-        expect(rectOf()).toEqual({ x: 0, y: 64, width: 1280, height: 704 })
+        expect(rectOf()).toEqual({ x: 0, y: 0, width: 1280, height: 768 })
         fireEvent.click(button(restoreSize))
         await settle()
         expect(rectOf()).toEqual({ x: 300, y: 200, width: 450, height: 300 })
+    })
+
+    it.each([0, 30])("sobre o header, em y = %i, restaurar devolve a posição e o tamanho exatos (DND-163)", async (top) => {
+        await openWindow({ x: 300, y: 200 })
+        await drag(0, top - 200)
+        await resize("e", 50, 0)
+        const before = { x: 300, y: top, width: 450, height: 300 }
+        expect(rectOf()).toEqual(before)
+
+        fireEvent.click(button(maximize))
+        await settle()
+        fireEvent.click(button(restoreSize))
+        await settle()
+        expect(rectOf()).toEqual(before)
+
+        await reopen()
+        expect(rectOf()).toEqual(before)
+        fireEvent.click(button(maximize))
+        await settle()
+        await reopen()
+        fireEvent.click(button(restoreSize))
+        await settle()
+        expect(rectOf()).toEqual(before)
     })
 })
 
@@ -568,14 +611,14 @@ describe("mudança de tela", () => {
         expect(rectOf()).toMatchObject({ x: 680, y: 200 })
     })
 
-    it("refaz os limites quando o header entra ou sai", async () => {
+    it("o header que entra na página não empurra a janela (DND-163)", async () => {
         const { setHeader } = await openWindow({ x: 300, y: 64 }, null)
         await drag(0, -5000)
         expect(rectOf().y).toBe(0)
         setHeader(64)
-        act(() => void window.dispatchEvent(new Event(APP_HEADER_EVENT)))
+        await resizeScreen(1270)
         await settle()
-        expect(rectOf().y).toBe(64)
+        expect(rectOf()).toMatchObject({ x: 300, y: 0 })
     })
 })
 
