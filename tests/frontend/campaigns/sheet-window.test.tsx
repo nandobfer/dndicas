@@ -9,9 +9,18 @@ import { CampaignSheetEditor } from "@/features/campaigns/components/preparation
 import { PreparationWindow } from "@/features/campaigns/components/table/PreparationWindow"
 import { COMPACT_QUERY } from "@/features/campaigns/hooks/useTableLayout"
 import type { Campaign } from "@/features/campaigns/types"
+import { getSuggestionConfig } from "@/features/rules/utils/suggestion"
 import { useSheetConfig } from "@/features/character-sheets/api/character-sheet-client-config"
 import { TOOLBAR, installLayout, layout, resized } from "./sheet-stage"
 
+vi.mock("@tiptap/react", async (original) => ({
+    ...(await original<typeof import("@tiptap/react")>()),
+    ReactRenderer: class {
+        element = document.createElement("div")
+        updateProps() {}
+        destroy() {}
+    },
+}))
 const sheet = vi.hoisted(() => ({ canEdit: true, renders: 0, mounts: 0 }))
 vi.mock("@/features/character-sheets/api/character-sheets-queries", () => ({ useSheet: () => ({ data: { _id: "x", name: "Ana", canEdit: sheet.canEdit }, refetch: vi.fn() }) }))
 vi.mock("@/features/campaigns/components/media/ImageSourcePicker", () => ({ ImageSourcePicker: () => <button>Alterar retrato</button> }))
@@ -131,6 +140,33 @@ describe("escala automática", () => {
         expect(stage().style.width).toBe("1912px")
         expect(sheet.renders).toBe(renders)
     })
+    /** Usa o botão da janela e espera a largura chegar à ficha. */
+    const maximize = async (name: RegExp, expected: string) => {
+        click(name)
+        await vi.waitFor(() => {
+            resized()
+            expect(percent()).toBe(expected)
+        })
+    }
+    it("Maximizar leva a 100% e Restaurar volta ao tamanho anterior, no mesmo trecho da ficha", async () => {
+        render(tree())
+        const opened = scale()
+        const reading = () => (scroller().scrollTop - TOOLBAR) / scale()
+        scrollTo(TOOLBAR + 1000 * opened)
+        await maximize(/^Maximizar janela/, "100%")
+        expect(document.querySelector("[data-glass-window]")).toHaveAttribute("data-maximized")
+        expect(reading()).toBeCloseTo(1000, 0)
+        await maximize(/^Restaurar tamanho/, "62%")
+        expect(document.querySelector("[data-glass-window]")).not.toHaveAttribute("data-maximized")
+        expect(scale()).toBeCloseTo(opened)
+        expect(reading()).toBeCloseTo(1000, 0)
+    })
+    it("maximizada em tela menor que o desktop da página, para no piso de 976 px do plano", async () => {
+        Object.assign(layout, { screen: 900, frame: 810 })
+        render(tree())
+        await maximize(/^Maximizar janela/, "91%")
+        expect(stage().style.width).toBe("976px")
+    })
     it("outra tela recalcula a referência", () => {
         render(tree())
         resized({ screen: 1440 })
@@ -176,6 +212,16 @@ describe("zoom manual", () => {
         expect(button("Aumentar zoom da ficha")).not.toBeDisabled()
         for (let i = 0; i < 25; i++) click("Diminuir zoom da ficha")
         expect(percent()).toBe("25%")
+    })
+    it("em tela estreita, diminuir e aumentar continuam no cabeçalho e no teclado", () => {
+        Object.assign(layout, { screen: 320, frame: 304 })
+        phone = true
+        render(tree())
+        for (const name of ["Diminuir zoom da ficha", "Aumentar zoom da ficha", "Ajustar à janela"]) {
+            expect(button(name).className).not.toMatch(/hidden/)
+            act(() => button(name).focus())
+            expect(document.activeElement).toBe(button(name))
+        }
     })
     it("o percentual só é anunciado quando a pessoa o muda", () => {
         render(tree())
@@ -254,6 +300,41 @@ describe("gestos", () => {
         const from = scale()
         expect(wheel(document.querySelector("[data-window-handle]")!, { deltaY: -10, ctrlKey: true }).defaultPrevented).toBe(true)
         expect(scale()).toBe(from)
+    })
+})
+
+describe("lista de @ já aberta", () => {
+    /** Abre a lista em um ponto da ficha, sem escala, e devolve a posição dela na tela. */
+    async function openMentions(at: { x: number; y: number }) {
+        const rect = () => new DOMRect(at.x * scale() - scroller().scrollLeft, at.y * scale() + TOOLBAR - scroller().scrollTop, 0, 0)
+        const list = getSuggestionConfig().render()
+        type Start = Parameters<typeof list.onStart>[0]
+        list.onStart({ editor: {}, items: [], query: "", command: vi.fn(), clientRect: rect } as unknown as Start)
+        const position = () => /translate(?:3d)?\(([-\d.]+)px, ([-\d.]+)px/.exec(document.querySelector<HTMLElement>("[data-tippy-root]")!.style.transform)!.slice(1).map(Number)
+        const follows = () =>
+            vi.waitFor(() => {
+                expect(position()[0]).toBeCloseTo(rect().left, -1)
+                // A lista abre a uma distância fixa do cursor.
+                expect(Math.abs(position()[1] - rect().bottom)).toBeLessThan(15)
+            })
+        await follows()
+        return { follows, position, close: () => list.onExit() }
+    }
+
+    it("acompanha o cursor no zoom, ao redimensionar a janela e ao rolar, sem nova digitação", async () => {
+        render(tree())
+        const list = await openMentions({ x: 600, y: 700 })
+        const opened = list.position()
+        click("Aumentar zoom da ficha")
+        await list.follows()
+        expect(list.position()).not.toEqual(opened)
+        click("Ajustar à janela")
+        resized({ frame: 800 })
+        await list.follows()
+        scrollTo(150)
+        await list.follows()
+        list.close()
+        expect(document.querySelector("[data-tippy-root]")).toBeNull()
     })
 })
 

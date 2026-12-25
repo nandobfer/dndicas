@@ -15,15 +15,14 @@ export function SheetZoomControls({ scale }: { scale: SheetScale }) {
         most = zoom.scale >= SHEET_ZOOM_MAX
     return (
         // Sem a ação padrão do mouse, o campo em edição continua com o foco.
-        <div role="group" aria-label="Zoom da ficha" className="flex items-center gap-1" onMouseDown={(event) => event.preventDefault()}>
-            {/* Na largura mínima de um celular não cabem todos: lá, a pinça faz o mesmo. */}
-            <button type="button" data-window-action aria-label="Diminuir zoom da ficha" title="Diminuir zoom" aria-disabled={least} className={cn(BUTTON, "max-[359px]:hidden")} onClick={() => !least && scale.step(-1)}>
+        <div role="group" aria-label="Zoom da ficha" className="flex items-center gap-1 max-[359px]:gap-0" onMouseDown={(event) => event.preventDefault()}>
+            <button type="button" data-window-action aria-label="Diminuir zoom da ficha" title="Diminuir zoom" aria-disabled={least} className={BUTTON} onClick={() => !least && scale.step(-1)}>
                 <Minus className="size-3.5" aria-hidden />
             </button>
             <span data-sheet-percent className="min-w-8 text-center text-[10px] font-bold tabular-nums text-white/60">
                 {percent}
             </span>
-            <button type="button" data-window-action aria-label="Aumentar zoom da ficha" title="Aumentar zoom" aria-disabled={most} className={cn(BUTTON, "max-[359px]:hidden")} onClick={() => !most && scale.step(1)}>
+            <button type="button" data-window-action aria-label="Aumentar zoom da ficha" title="Aumentar zoom" aria-disabled={most} className={BUTTON} onClick={() => !most && scale.step(1)}>
                 <Plus className="size-3.5" aria-hidden />
             </button>
             <button
@@ -41,7 +40,7 @@ export function SheetZoomControls({ scale }: { scale: SheetScale }) {
             <span role="status" className="sr-only">
                 {zoom.manual ? `Zoom da ficha em ${percent}` : "Ficha ajustada à janela"}
             </span>
-            <span aria-hidden className="mx-0.5 h-4 w-px bg-white/10" />
+            <span aria-hidden className="mx-0.5 h-4 w-px bg-white/10 max-[359px]:hidden" />
         </div>
     )
 }

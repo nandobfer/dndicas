@@ -1,5 +1,6 @@
 import { useLayoutEffect, useRef, type ReactNode } from "react"
 import { measureWindowArea } from "@/components/ui/glass-window-bounds"
+import { announceAnchorMove } from "@/features/rules/utils/anchor-move"
 import { contentAt, type SheetScale } from "../../table/sheet-scale"
 import { bindSheetGestures, type Grab } from "./sheet-gestures"
 
@@ -82,6 +83,7 @@ export function SheetScaleSurface({ children, ...props }: Props) {
             box.style.height = `${sheet.offsetHeight * size}px`
             const { outer } = edges()
             place(reading, { x: outer.left, y: outer.top })
+            announceAnchorMove()
         }
         const refocus = () => {
             const active = document.activeElement
@@ -104,12 +106,6 @@ export function SheetScaleSurface({ children, ...props }: Props) {
             if (hidden) refocus()
             hidden = false
             latest.current.onFit()
-        }
-        const zoomed = () => {
-            draw()
-            // A lista de @ aberta fica em outra camada e só se reposiciona quando a página rola.
-            const active = document.activeElement
-            if (active instanceof HTMLElement && active.isContentEditable && sheet.contains(active)) window.dispatchEvent(new Event("scroll"))
         }
         const grab: Grab = (at) => {
             const { left, top, ratio } = edges(),
@@ -136,6 +132,7 @@ export function SheetScaleSurface({ children, ...props }: Props) {
             "scroll",
             () => {
                 if (!scroller.clientWidth) return
+                announceAnchorMove()
                 // A própria escala rolou a área: o trecho lido continua sendo o que a pessoa escolheu.
                 if (scroller.scrollTop === placed.top && scroller.scrollLeft === placed.left) return
                 remember()
@@ -144,7 +141,7 @@ export function SheetScaleSurface({ children, ...props }: Props) {
         )
         bindSheetGestures(frame, scroller, () => scale.current().scale, grab, abort.signal)
 
-        const unsubscribe = scale.subscribe(zoomed)
+        const unsubscribe = scale.subscribe(draw)
         const observer = new ResizeObserver(measure)
         // A camada muda com a tela; a área de rolagem, com a janela; a vista e a ficha, com o conteúdo.
         for (const element of [frame.parentElement, scroller, view, sheet]) if (element) observer.observe(element)

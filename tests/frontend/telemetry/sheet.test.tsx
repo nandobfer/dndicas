@@ -20,6 +20,8 @@ const count = () => ({ fit: collected(fit, "ok"), zoom: collected(zoom, "ok") })
 let before: ReturnType<typeof count>,
     send: ReturnType<typeof connectCollector>
 let phone = false
+/** Janela pequena de um computador: a mesma medida do celular, sem toque. */
+let short = false
 const gained = () => ({ fit: count().fit - before.fit, zoom: count().zoom - before.zoom })
 const button = (name: string) => screen.getByRole("button", { name })
 const window_ = (key = "1") => (
@@ -29,9 +31,9 @@ const window_ = (key = "1") => (
 )
 
 beforeEach(() => {
-    phone = false
+    phone = short = false
     installLayout()
-    vi.stubGlobal("matchMedia", (query: string) => ({ matches: phone && query === COMPACT_QUERY, addEventListener() {}, removeEventListener() {} }))
+    vi.stubGlobal("matchMedia", (query: string) => ({ matches: (query === COMPACT_QUERY && (phone || short)) || (query === "(pointer: coarse)" && phone), addEventListener() {}, removeEventListener() {} }))
     send = connectCollector()
     before = count()
 })
@@ -82,6 +84,15 @@ it("no celular nada é medido", async () => {
     act(leavePage)
     expect(send.mock.calls.map(([, init]) => String(init.body)).join("\n")).not.toContain("campaigns.sheet")
     expect(gained()).toEqual({ fit: 0, zoom: 0 })
+})
+
+it("janela pequena de computador não é celular: conta", async () => {
+    short = true
+    Object.assign(layout, { screen: 1280, frame: 1264 })
+    render(window_())
+    fireEvent.click(button("Aumentar zoom da ficha"))
+    act(leavePage)
+    await waitFor(() => expect(gained()).toEqual({ fit: 1, zoom: 1 }))
 })
 
 it("sem o destino, a ficha e o zoom continuam", async () => {

@@ -14,22 +14,23 @@ type Props = Omit<ComponentProps<typeof CampaignSheetEditor>, "frame"> & { hidde
 
 /** Ficha de personagem na mesa: o desenho desktop da página da ficha, em escala. Cada abertura começa ajustada à janela. */
 export function CharacterSheetWindow({ hidden, ...editor }: Props) {
-    const { compact, touch } = useTableLayout(),
+    const { compact, touch, large } = useTableLayout(),
         docked = useCompactWindows()
     const client = useTelemetry<TelemetryOperation>()
     const [scale] = useState(() => new SheetScale()),
         [signals] = useState(() => new SheetSignals(client))
     useEffect(() => signals.watch(), [signals])
-    // No celular a ficha inteira abre pequena e a pinça é o uso normal: medir ali distorceria a proporção.
+    // No celular a ficha inteira abre pequena e a pinça é o uso normal: medir ali distorceria a proporção. Janela pequena sem toque conta.
+    const phone = compact && large
     const onFit = useCallback(() => {
-        if (!compact) signals.fitted()
-    }, [signals, compact])
+        if (!phone) signals.fitted()
+    }, [signals, phone])
     useEffect(
         () =>
             scale.subscribe(() => {
-                if (!compact && scale.current().manual) signals.zoomed()
+                if (!phone && scale.current().manual) signals.zoomed()
             }),
-        [scale, signals, compact],
+        [scale, signals, phone],
     )
     return (
         <PreparationWindow editor size="sheet" hidden={hidden} title={editor.card.name} close={editor.close} actions={<SheetZoomControls scale={scale} />}>
