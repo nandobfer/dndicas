@@ -731,6 +731,8 @@ describe("a coleta para o Prognóstico (DND-147)", () => {
         const operation = op()
         for (let i = 0; i < 2; i++) await post("apply", { items: [seen(target(dto, "Ponte"))] }, 200, { operation })
         expect([results("reconcile.apply_part"), results("reconcile.apply_all")]).toEqual([{ ok: 1 }, {}])
+        // A carta fixada, na mesma cena, continuou como estava.
+        expect(preparation("items_total", "reconcile")).toEqual({ preserved: 1 })
         await decide("accept", ["Emboscada"])
         await apply(["Emboscada"])
         expect([results("reconcile.apply_part"), results("reconcile.apply_all")]).toEqual([{ ok: 1 }, { ok: 1 }])

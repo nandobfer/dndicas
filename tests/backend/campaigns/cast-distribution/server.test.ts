@@ -1029,6 +1029,24 @@ describe("a coleta para o Prognóstico (DND-147)", () => {
         expect(results("placement.run")).toEqual({ error: 1, refused: 1 })
     })
 
+    it("com uma cena posicionada e outra que falhou, o pedido é parcial", async () => {
+        await ready()
+        await write("Fosso", person("Ireena"))
+        const second = await makeScene("Fosso")
+        await linkScene("Fosso", second)
+        await prepareCast()
+        await sweep()
+        here()
+        writer.generate.mockImplementationOnce(async (request) => {
+            await request.dispatch?.()
+            throw new Error("conexão perdida")
+        })
+        await ask([sceneId, second])
+        await sweep()
+        expect(results("placement.run")).toEqual({ partial: 1 })
+        expect(Object.values(preparation("failures_total"))).toEqual([1])
+    })
+
     it("parar conta como cancelada, uma vez, mesmo com a leitura da tela e a rotina logo depois", async () => {
         await ready()
         await ask([sceneId])

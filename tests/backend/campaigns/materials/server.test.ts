@@ -953,6 +953,17 @@ describe("a coleta para o Prognóstico (DND-147)", () => {
         expect(preparation("failures_total")).toEqual({ "material.import/invalid": 1 })
     })
 
+    it("o link que traz um texto já guardado conta como repetição evitada", async () => {
+        await text("Colado", "O mesmo conteúdo.")
+        await drain()
+        fresh()
+        ai.fetch.mockResolvedValue({ bytes: Buffer.from("O mesmo conteúdo."), contentType: "text/plain", address: "https://site.test/nota.txt" })
+        await read(api("links", "POST", { batch: randomUUID(), url: "https://site.test/nota.txt" }), 201)
+        await drain()
+        expect(preparation("items_total", "materials")).toEqual({ deduplicated: 1 })
+        expect(results("material.import")).toEqual({ refused: 1 })
+    })
+
     it("a falha técnica só conta quando as tentativas acabam", async () => {
         const { material } = await text("Nota", "Um texto.")
         files.delete((await versionOf(material.id)).key)
