@@ -18,6 +18,7 @@ import { tableTokens } from "@/features/campaigns/server/tokens"
 import { execute } from "@/features/campaigns/server/battlemaps/jobs"
 import { portals } from "@/features/campaigns/battlemaps/reconciliation"
 import { MOVE_BLOCKED } from "@/features/campaigns/barriers/blocked"
+import { COVER, LIT, playerLight } from "@/features/campaigns/vision/player-light"
 import { daylight, normal } from "@/features/campaigns/vision/schema"
 import type { RoomScene } from "@/features/campaigns/server/realtime/vision-scene"
 import { commitTable } from "@/features/campaigns/server/table-commands"
@@ -570,4 +571,15 @@ it("aldeia no escuro: a tocha ilumina o telhado e o terreno além dele, e o roch
     const delivered: Board = (await (await tokens(scene!)).json()).data
     expect(delivered.items.map((t) => t.id)).toContain(lit)
     expect(JSON.stringify(delivered)).not.toContain(hidden)
+    // A máscara que o navegador desenha, com as fontes e as paredes que a sala envia a este jogador.
+    const { grid, scene: sources, walls } = night.perspective
+    const { x: width, y: height } = cell(16, 10)
+    const mask = playerLight({ grid, width, height, items: () => delivered.items })
+    mask.update({ scene: sources((key) => `k${key}`), walls: walls() })
+    mask.read()
+    const drawn = [roof, beyond, shadow].map(({ x, y }) => {
+        const { layers } = mask.pixels([Math.round(x), Math.round(y), 1, 1], 1)
+        return { lit: layers[LIT]![0]! > 0, covered: layers[COVER]![3] === 255 }
+    })
+    expect(drawn).toEqual([{ lit: true, covered: false }, { lit: true, covered: false }, { lit: false, covered: true }])
 }, 60000)

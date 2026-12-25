@@ -6,7 +6,7 @@ export type WallReviewDoc = {
     _id: string
     campaignId: string
     createdBy: string
-    /** `signature`: a geometria de quando o mestre pediu. */
+    /** `signature`: a geometria, a planta e o roteiro de quando o mestre pediu. */
     job: { operation: string; signature: string; /** Marcado antes de enviar. A chamada nunca é repetida sozinha. */ sent?: boolean; until: number } | null
     /** Todas as revisões aceitas nesta cena: repetir um pedido, mesmo antigo, não paga outra chamada. */
     operations: string[]

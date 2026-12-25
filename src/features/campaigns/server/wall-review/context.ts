@@ -19,8 +19,12 @@ import { sha256 } from "../materials/job"
 import { contentOf } from "../plan/plan"
 import { sceneText } from "../scene-prep/describe"
 import { editedGeometry } from "../scene-table"
+import { contextText } from "./prompt"
 
-export type ReviewScene = { ownerId: string; graph: Graph; stamp: string; mapVersionId: string; onTable: boolean; signature: string }
+/** `context`: a planta e o roteiro como vão no pedido. `signature` cobre tudo o que a IA analisa. */
+export type ReviewScene = { graph: Graph; stamp: string; mapVersionId: string; onTable: boolean; plan: KnownPlan | null; context: string; signature: string }
+
+export const signatureOf = (mapVersionId: string, graph: Graph, context: string) => sha256(JSON.stringify([geometryText(mapVersionId, graph), context]))
 
 /** A cena como o mestre a edita: na mesa, as paredes e o mapa em jogo, nunca um mapa guardado para depois. */
 export async function reviewScene(campaignId: string, sceneId: string, session?: ClientSession): Promise<ReviewScene> {
@@ -30,25 +34,33 @@ export async function reviewScene(campaignId: string, sceneId: string, session?:
     if (!scene || !campaign) throw missing()
     const { graph, stamp, onTable } = await editedGeometry(campaign, { campaignId, sceneId }, session)
     const mapVersionId = floorAt(campaign, sceneId)?.mapVersionId ?? scene.mapVersionId
-    return { ownerId: campaign.ownerId, graph, stamp, mapVersionId, onTable, signature: sha256(geometryText(mapVersionId, graph)) }
+    const plan = await knownPlan(campaignId, campaign.ownerId, mapVersionId, session)
+    const context = contextText(plan, await linkedScript(campaignId, sceneId, session))
+    return { graph, stamp, mapVersionId, onTable, plan, context, signature: signatureOf(mapVersionId, graph, context) }
 }
 
+async function findArt(campaignId: string, mapVersionId: string, session?: ClientSession) {
+    const version = await MapVersions.findOne({ campaignId, _id: mapVersionId }).select("assetId").session(session ?? null).lean()
+    const asset = version && (await MapAssets.findOne({ campaignId, _id: version.assetId, state: "ready" }).select("storageKey width height origin.kept").session(session ?? null).lean())
+    return asset ? { key: asset.storageKey, width: asset.width, height: asset.height, assetId: version.assetId, kept: asset.origin?.kept } : null
+}
 /** Arte do mapa. Num mapa em vídeo, `storageKey` é a imagem estática. */
 export async function mapArt(campaignId: string, mapVersionId: string) {
-    const version = await MapVersions.findOne({ campaignId, _id: mapVersionId }).select("assetId").lean()
-    const asset = version && (await MapAssets.findOne({ campaignId, _id: version.assetId, state: "ready" }).select("storageKey width height origin.kept").lean())
-    if (!asset) throw missing()
-    return { key: asset.storageKey, width: asset.width, height: asset.height, assetId: version.assetId, kept: asset.origin?.kept }
+    const art = await findArt(campaignId, mapVersionId)
+    if (!art) throw missing()
+    return art
 }
 
 export type KnownPlan = Pick<Draft, "settings" | "grid"> & { plan: Plan }
 /** A planta salva pelo battlemap para este mapa, se houver. Só ajuda a IA e a conferência: a geometria que vale é a da cena. */
-export async function knownPlan(campaignId: string, owner: string, mapVersionId: string): Promise<KnownPlan | null> {
-    const art = await mapArt(campaignId, mapVersionId)
-    if (art.kept && art.kept !== mapVersionId) return knownPlan(campaignId, owner, art.kept)
+async function knownPlan(campaignId: string, owner: string, mapVersionId: string, session?: ClientSession): Promise<KnownPlan | null> {
+    const art = await findArt(campaignId, mapVersionId, session)
+    if (!art) return null
+    if (art.kept && art.kept !== mapVersionId) return knownPlan(campaignId, owner, art.kept, session)
     const row = await Versions.findOne({ campaignId, owner, "data.versionId": mapVersionId, "data.lastSaved.asset": art.assetId })
         .sort({ "data.savedAt": -1, createdAt: -1 })
         .select("data.settings data.grid data.lastSaved.plan")
+        .session(session ?? null)
         .lean()
     const plan = row?.data.lastSaved?.plan
     return plan ? { plan, settings: row.data.settings, grid: row.data.grid } : null
@@ -56,11 +68,14 @@ export async function knownPlan(campaignId: string, owner: string, mapVersionId:
 
 const SCRIPT = 8000
 /** O lugar como o roteiro o descreve agora, em cada cena que usa esta na mesa. Vale também para um mapa importado, sem planta. */
-export async function linkedScript(campaignId: string, sceneId: string): Promise<string> {
-    const content = contentOf(await planDocOf(campaignId))
+async function linkedScript(campaignId: string, sceneId: string, session?: ClientSession): Promise<string> {
+    const content = contentOf(await planDocOf(campaignId, session))
     const sessions = new Set(content.nodes.flatMap((node) => (node.kind === "session" ? [node.id] : [])))
     const places = content.nodes.flatMap((node) => (node.kind === "scene" && node.sceneId === sceneId && node.parentId && sessions.has(node.parentId) ? [{ node, sessionId: node.parentId }] : []))
-    return cut((await Promise.all(places.map((place) => sceneText(campaignId, place)))).join("\n\n"), SCRIPT)
+    const texts: string[] = []
+    // Uma leitura por vez: a aplicação lê dentro da transação dela.
+    for (const place of places) texts.push(await sceneText(campaignId, place, session))
+    return cut(texts.join("\n\n"), SCRIPT)
 }
 
 /** Diz se a planta tem um cômodo em que se entra encostado no trecho. */

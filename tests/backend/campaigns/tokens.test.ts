@@ -9,6 +9,8 @@ import { controller } from "@/features/hocuspocus/server/controller"
 import { admit } from "@/features/campaigns/server/realtime/room"
 import { Assembly } from "@/features/campaigns/vision/reconciliation"
 import * as perception from "@/features/campaigns/vision/perception"
+import { encodeWalls } from "@/features/campaigns/vision/scene"
+import { resolveBlockingSegments } from "@/features/campaigns/barriers/geometry"
 import { normal, daylight } from "@/features/campaigns/vision/schema"
 let responsible: string
 import { Changes, TableOps } from "@/features/campaigns/models/table-operations"
@@ -457,8 +459,11 @@ it("trocar o tipo da parede pela mesa refaz a visão de quem está parado, nos d
         expect(behind()).toBe(false)
         await retype(true)
         expect(behind()).toBe(true)
+        // É com `walls` que o navegador desenha a sombra; `voids` só barra o token.
+        expect(boards.at(-1)!.vision).toMatchObject({ walls: [], voids: encodeWalls(resolveBlockingSegments(graph)) })
         await retype(false)
         expect(behind()).toBe(false)
+        expect(boards.at(-1)!.vision).toMatchObject({ walls: encodeWalls(resolveBlockingSegments(graph)), voids: [] })
     } finally {
         close?.()
     }

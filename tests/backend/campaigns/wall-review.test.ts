@@ -7,8 +7,10 @@ import { setWallKind, wallKind } from "@/features/campaigns/barriers/geometry"
 import { drawWalls } from "@/features/campaigns/barriers/graph"
 import { WALL_REVIEW_FAILURES, WALL_REVIEW_STALE, type WallReviewDto } from "@/features/campaigns/barriers/review"
 import { emptyGraph, type Graph } from "@/features/campaigns/barriers/schema"
+import { initialGrid } from "@/features/campaigns/maps/schema"
 import { CampaignModel } from "@/features/campaigns/models"
 import { Barriers } from "@/features/campaigns/models/barriers"
+import { Versions } from "@/features/campaigns/models/battlemaps"
 import { CampaignPlans } from "@/features/campaigns/models/plan"
 import { Scenes } from "@/features/campaigns/models/scenes"
 import { sessionBlocks, type SessionBlockDoc } from "@/features/campaigns/models/session-prep"
@@ -111,6 +113,25 @@ const edit = (change: (g: Graph) => void) => {
     change(next)
     return Barriers.updateOne({ campaignId: world.id, sceneId: scene.id }, { $set: { live: next, stamp: op() } })
 }
+/** O roteiro com uma cena ligada a esta e outra que não é daqui. */
+async function writeScript() {
+    const content = plan(
+        add("Capítulo", "chapter"),
+        add("Noite", "session", "Capítulo"),
+        add("A vila", "scene", "Noite", { summary: "Entra-se na cervejaria; os celeiros só aparecem pelo telhado.", sceneId: scene.id }),
+        add("Outro lugar", "scene", "Noite", { summary: "LUGAR-DE-OUTRO-MAPA" }),
+    )
+    await CampaignPlans.create({ campaignId: world.id, ...content, revision: 1, editedAt: new Date(), updatedBy: U.gm })
+    const block = (name: string, content: object) => ({ _id: P(name), campaignId: world.id, sessionId: null, sceneId: P("A vila"), order: 0, content, trace: [], alerts: [], edited: false, locked: false, removed: false, suggestion: null, revision: 1, updatedAt: 0 }) as unknown as SessionBlockDoc
+    await sessionBlocks().insertMany([block("lido", { kind: "aloud", title: "", text: "Palha cobre os celeiros." }), block("nota", { kind: "notes", title: "", text: "SEGREDO-DO-MESTRE" })])
+}
+const summarize = (title: string, summary: string) => CampaignPlans.updateOne({ campaignId: world.id, "nodes.title": title }, { $set: { "nodes.$.summary": summary } }).then((done) => expect(done.modifiedCount).toBe(1))
+const rewrite = (name: string, text: string) => sessionBlocks().updateOne({ _id: P(name) }, { $set: { "content.text": text } }).then((done) => expect(done.modifiedCount).toBe(1))
+/** A planta que o Battlemaps salvou para o mapa da cena. */
+async function savedPlan() {
+    const { insertedId } = await Versions.collection.insertOne({ campaignId: world.id, owner: U.gm, data: { versionId: scene.mapVersionId, settings: { columns: 9, rows: 6, description: "Vila com dois celeiros." }, grid: initialGrid, lastSaved: { asset: scene.assetId, plan: { rooms: [], openings: [], lights: [] } } } })
+    return (description: string) => Versions.collection.updateOne({ _id: insertedId }, { $set: { "data.settings.description": description } })
+}
 
 describe("pedir a revisão", () => {
     it("uma chamada, com a arte limpa e a numerada, e nenhum identificador interno", async () => {
@@ -134,15 +155,7 @@ describe("pedir a revisão", () => {
     it("num mapa importado, sem planta, a descrição do roteiro ligado chega à IA", async () => {
         await reviewed()
         expect(ai.generate.mock.calls[0]![0].prompt).not.toContain("<CENA>")
-        const content = plan(
-            add("Capítulo", "chapter"),
-            add("Noite", "session", "Capítulo"),
-            add("A vila", "scene", "Noite", { summary: "Entra-se na cervejaria; os celeiros só aparecem pelo telhado.", sceneId: scene.id }),
-            add("Outro lugar", "scene", "Noite", { summary: "LUGAR-DE-OUTRO-MAPA" }),
-        )
-        await CampaignPlans.create({ campaignId: world.id, ...content, revision: 1, editedAt: new Date(), updatedBy: U.gm })
-        const block = (name: string, content: object) => ({ _id: P(name), campaignId: world.id, sessionId: null, sceneId: P("A vila"), order: 0, content, trace: [], alerts: [], edited: false, locked: false, removed: false, suggestion: null, revision: 1, updatedAt: 0 }) as unknown as SessionBlockDoc
-        await sessionBlocks().insertMany([block("lido", { kind: "aloud", title: "", text: "Palha cobre os celeiros." }), block("nota", { kind: "notes", title: "", text: "SEGREDO-DO-MESTRE" })])
+        await writeScript()
         await reviewed()
         const { prompt, messages } = ai.generate.mock.calls[1]![0]
         const [, script = ""] = /<CENA>([\s\S]*)<\/CENA>/.exec(prompt) ?? []
@@ -177,9 +190,13 @@ describe("pedir a revisão", () => {
         await call("start", {}, { status: 409 })
         expect(ai.generate).not.toHaveBeenCalled()
     })
-    it("as paredes mudam antes do envio: nada é cobrado", async () => {
+    it.each([
+        ["as paredes mudam", () => edit((g) => void g.vertices[0]!.x++)],
+        ["o roteiro muda", () => summarize("A vila", "Os celeiros são jogáveis por dentro.")],
+    ])("%s antes do envio: nada é cobrado", async (_, change) => {
+        await writeScript()
         ai.generate.mockImplementation(async ({ dispatch }: StreamCall) => {
-            await edit((g) => void g.vertices[0]!.x++)
+            await change()
             await dispatch()
             throw new Error("não devia enviar")
         })
@@ -272,6 +289,45 @@ describe("aplicar", () => {
         expect(dto.proposal!.stale).toBe(true)
         expect((await apply(dto, wallsOf(dto), { status: 409 })).code).toBe(WALL_REVIEW_STALE)
         expect((await row()).draft).toBeUndefined()
+    })
+    it.each([
+        ["o resumo da cena", () => summarize("A vila", "Os celeiros são jogáveis por dentro.")],
+        ["um trecho do roteiro", () => rewrite("lido", "Lá dentro, o piso dos celeiros está coberto de palha.")],
+    ])("%s muda durante a análise: a proposta paga fica, mas não se aplica", async (_, change) => {
+        await writeScript()
+        const gate = hold()
+        await call("start", {})
+        await gate.sent.promise
+        await change()
+        gate.free.resolve()
+        await settleWallReviews()
+        const dto = await load()
+        expect(wallsOf(dto)).toHaveLength(8)
+        expect(dto.proposal!.stale).toBe(true)
+        expect((await apply(dto, wallsOf(dto), { status: 409 })).code).toBe(WALL_REVIEW_STALE)
+        const now = await row()
+        expect(now.draft).toBeUndefined()
+        expect(kinds(now.live)).toEqual(Array(12).fill("solid"))
+    })
+    it("o que não foi à IA não invalida; o roteiro mudado entre duas aplicações, sim", async () => {
+        await writeScript()
+        const dto = await reviewed()
+        await summarize("Outro lugar", "Mudou.")
+        await rewrite("nota", "Outra nota.")
+        const next = (await apply(dto, wallsOf(dto, 0))) as WallReviewDto
+        expect(next.proposal).toMatchObject({ stale: false, groups: [{ name: "Celeiro leste" }] })
+        await summarize("A vila", "Os celeiros são jogáveis por dentro.")
+        expect((await apply(next, wallsOf(next), { status: 409 })).code).toBe(WALL_REVIEW_STALE)
+        expect(kinds((await row()).draft!)).toEqual([...Array(4).fill("clear"), ...Array(8).fill("solid")])
+    })
+    it("a descrição da planta que foi no pedido também invalida", async () => {
+        const describePlan = await savedPlan()
+        const dto = await reviewed()
+        expect(ai.generate.mock.calls[0]![0].prompt).toContain("Vila com dois celeiros.")
+        expect(dto.proposal!.stale).toBe(false)
+        await describePlan("Vila com dois celeiros em que se entra.")
+        expect((await load()).proposal!.stale).toBe(true)
+        expect((await apply(dto, wallsOf(dto), { status: 409 })).code).toBe(WALL_REVIEW_STALE)
     })
     it("na mesa, vale na hora; a porta aberta por um jogador não invalida e continua aberta", async () => {
         await activate()

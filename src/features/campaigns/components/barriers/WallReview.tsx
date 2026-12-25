@@ -93,7 +93,7 @@ export function WallReview({ target: { campaign, sceneId, saved }, stamp, disabl
                             )}
                             {proposal?.stale && (
                                 <p role="status" className="rounded-xl border border-amber-400/30 bg-amber-500/15 p-3 text-xs text-amber-200">
-                                    As paredes, as portas ou o mapa mudaram depois desta revisão. Ela não pode mais ser aplicada.
+                                    As paredes, as portas, o mapa ou a descrição do lugar mudaram depois desta revisão. Ela não pode mais ser aplicada.
                                 </p>
                             )}
                             {proposal && !proposal.stale && !items.length && (

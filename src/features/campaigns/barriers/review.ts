@@ -8,13 +8,13 @@ import type { Graph, Segment } from "./schema"
  * apaga geometria. Beirada de vazio fica fora.
  */
 
-/** A geometria mudou depois da análise: a proposta não se aplica mais. */
+/** O que a IA analisou (geometria, planta ou roteiro) mudou: a proposta não se aplica mais. */
 export const WALL_REVIEW_STALE = "WALL_REVIEW_STALE"
 export const WALL_REVIEW_FAILURES = {
     unavailable: "A revisão está desligada ou sem conexão. Peça a quem administra o Dndicas para ver a etapa Detecção e conferência em Integrações › Agentes › Battlemaps.",
     limit: "O provedor de IA recusou por limite de uso. Tente mais tarde ou troque o tipo das paredes à mão.",
     answer: "A IA não devolveu uma resposta válida. Tente de novo ou troque o tipo das paredes à mão.",
-    changed: "As paredes ou o mapa mudaram antes do envio. Nada foi cobrado. Peça a revisão de novo.",
+    changed: "As paredes, o mapa ou a descrição do lugar mudaram antes do envio. Nada foi cobrado. Peça a revisão de novo.",
     interrupted: "A revisão foi interrompida depois de enviada e pode ter sido cobrada. Peça de novo só se quiser pagar outra chamada.",
     lost: "A revisão foi interrompida antes de ser enviada. Tente de novo.",
     stopped: "A revisão foi parada depois de enviada e pode ter sido cobrada.",
@@ -42,7 +42,7 @@ export interface WallReviewDto {
     /** A análise em andamento: parar vale só para ela. */
     running: string | null
     failure: string | null
-    /** `stale`: as paredes, as portas ou o mapa mudaram desde a análise. `onTable`: aplicar aparece para o grupo na hora. */
+    /** `stale`: as paredes, as portas, o mapa, a planta ou o roteiro mudaram desde a análise. `onTable`: aplicar aparece para o grupo na hora. */
     proposal: { id: string; groups: WallGroup[]; stale: boolean; onTable: boolean } | null
 }
 

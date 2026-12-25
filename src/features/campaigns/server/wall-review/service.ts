@@ -5,7 +5,7 @@ import { DomainError } from "@/lib/api/route"
 import { recordAudit } from "@/lib/db"
 import { logger } from "@/lib/logger"
 import { jsonOf } from "../../analysis/schema"
-import { geometryText, nameContours, readReview, retype, WALL_REVIEW_FAILURES, WALL_REVIEW_STALE, type ApplyWalls, type EditableKind, type WallGroup, type WallReviewDto, type WallReviewFailure } from "../../barriers/review"
+import { nameContours, readReview, retype, WALL_REVIEW_FAILURES, WALL_REVIEW_STALE, type ApplyWalls, type EditableKind, type WallGroup, type WallReviewDto, type WallReviewFailure } from "../../barriers/review"
 import { providerLimited } from "../../battlemaps/provider-limit"
 import { MemberModel } from "../../models"
 import { Scenes } from "../../models/scenes"
@@ -16,7 +16,6 @@ import { liveSceneMeter } from "../attempt-meter"
 import { changed } from "../barrier-scenes"
 import { writePrivateBarrier } from "../barriers"
 import { mayRead, type Master } from "../materials/access"
-import { sha256 } from "../materials/job"
 import { invalid } from "../preparation"
 import { readAsset } from "../map-assets"
 import { loadInspector, type Inspector } from "../scene-prep/inspect"
@@ -24,7 +23,7 @@ import { notifyPlaces } from "../scene-prep/realtime"
 import { announceScene } from "../scene-notice"
 import { sceneOnTable, writeLiveBarrier } from "../scene-table"
 import { notifyScenes } from "../table-realtime"
-import { besideRoom, knownPlan, linkedScript, mapArt, reviewScene } from "./context"
+import { besideRoom, mapArt, reviewScene, signatureOf } from "./context"
 import { expireWallReviews } from "./expire"
 import { reviewPicture } from "./picture"
 import { INSTRUCTIONS, reviewPrompt } from "./prompt"
@@ -40,7 +39,7 @@ const TIMEOUT = 180_000
 const ORIGIN = "campaign-battlemap-walls"
 
 const running = () => new DomainError(409, "As paredes já estão em revisão. Espere terminar ou pare antes de pedir outra.", "WALL_REVIEW_RUNNING")
-const stale = () => new DomainError(409, "As paredes, as portas ou o mapa mudaram depois da revisão. Nada foi aplicado. Revise de novo.", WALL_REVIEW_STALE)
+const stale = () => new DomainError(409, "As paredes, as portas, o mapa ou a descrição do lugar mudaram depois da revisão. Nada foi aplicado. Revise de novo.", WALL_REVIEW_STALE)
 
 class Refused extends Error {
     constructor(readonly code: WallReviewFailure | null) {
@@ -131,7 +130,7 @@ async function run(doc: WallReviewDoc, settings: Inspector, controller: AbortCon
     try {
         const groups = await ask(doc, settings, controller.signal, sent)
         if (!(await mayRead(campaignId, createdBy))) throw new Refused("access")
-        // Se a geometria mudou enquanto a IA respondia, a proposta paga fica guardada e aparece como desatualizada.
+        // Se a geometria, a planta ou o roteiro mudou enquanto a IA respondia, a proposta paga fica guardada e aparece como desatualizada.
         await wallReviews().updateOne(own, { $set: { proposal: { id: operation, signature, groups, createdAt: Date.now() }, job: null, failure: null, updatedAt: Date.now() } })
         logger.info({ module: ORIGIN, groups: groups.length }, "Paredes revisadas.")
     } catch (error) {
@@ -147,7 +146,7 @@ async function run(doc: WallReviewDoc, settings: Inspector, controller: AbortCon
     await notifyPlaces(campaignId, createdBy)
 }
 
-/** Uma chamada. Acesso, cena, geometria e posse são conferidos de novo logo antes de pagar. */
+/** Uma chamada. Acesso, cena, geometria, planta, roteiro e posse são conferidos de novo logo antes de pagar. */
 async function ask(doc: WallReviewDoc, settings: Inspector, stop: AbortSignal, sent: { value: boolean }): Promise<WallGroup[]> {
     const { _id, campaignId, createdBy } = doc
     const { operation, signature } = doc.job!
@@ -156,12 +155,12 @@ async function ask(doc: WallReviewDoc, settings: Inspector, stop: AbortSignal, s
         if (scene.signature !== signature) throw new Refused("changed")
         return scene
     }
-    const { graph, mapVersionId, ownerId } = await current()
+    const { graph, mapVersionId, plan, context } = await current()
     const contours = nameContours(graph)
-    const [art, plan, script] = await Promise.all([mapArt(campaignId, mapVersionId), knownPlan(campaignId, ownerId, mapVersionId), linkedScript(campaignId, _id)])
+    const art = await mapArt(campaignId, mapVersionId)
     const bytes = Buffer.from(await new Response(await readAsset(art.key)).arrayBuffer())
     const { art: clean, numbered, tiles } = await reviewPicture(bytes, art, contours)
-    const prompt = reviewPrompt(contours, art, plan, script)
+    const prompt = reviewPrompt(contours, art, context)
 
     let refused: unknown
     const check = async () => {
@@ -264,7 +263,7 @@ export async function applyWallReview(master: Master, sceneId: string, operation
         if (now.onTable) await writeLiveBarrier({ campaign, scene, who, stamp: now.stamp, graph, operation, signature, session })
         else await writePrivateBarrier({ campaign, scene, who: { ...who, version: -1 }, cmd: { action: "replace", stamp: now.stamp, graph }, operation, signature, session })
         const groups = doc.proposal.groups.map((row) => ({ ...row, walls: row.walls.filter(({ id }) => !accepted.has(id)) })).filter((row) => row.walls.length)
-        const rest = groups.length ? { ...doc.proposal, groups, signature: sha256(geometryText(now.mapVersionId, graph)) } : null
+        const rest = groups.length ? { ...doc.proposal, groups, signature: signatureOf(now.mapVersionId, graph, now.context) } : null
         await wallReviews().updateOne({ _id: sceneId, campaignId }, { $set: { proposal: rest, updatedAt: Date.now() } }, { session })
         return { repeat: false, walls: accepted.size, revision: now.onTable ? null : scene.revision }
     })
