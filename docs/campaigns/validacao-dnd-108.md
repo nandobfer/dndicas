@@ -97,7 +97,7 @@ Os quatro achados procediam e foram corrigidos.
 | F12. Quem nunca participou da campanha somava descartes e gravava marcas, sem limite | A sala entrega uma prova assinada a quem admite, e só com ela o desfecho conta. Até 60 por pessoa e por minuto | `drawings.test.ts`: estranho, prova alheia, forjada, vencida e de outra campanha não contam; quem foi removido conta |
 | F13. Com a coleta desligada, as marcas continuavam sendo lidas e gravadas | A contagem para antes do banco. A sala não entrega a prova, e o navegador não guarda comandos | `scene-table.test.ts`, `drawings.test.ts`, `realtime-room.test.ts` |
 | F14. Se a sala voltava antes de a consulta falhar, o comando ficava sem desfecho | Entrar na fila com a sala no ar agenda a conferência | `drawings.test.ts`, com a consulta retida até a sala voltar |
-| F15. A fila de conferência não tinha limite e consultava tudo ao mesmo tempo | 20 comandos, 10 minutos, 3 tentativas, um por vez, 5 s entre passadas. O excesso é somado em `lost` | `realtime-session.test.ts`, `realtime-room.test.ts` |
+| F15. A fila de conferência não tinha limite e consultava tudo ao mesmo tempo | 20 comandos, 10 minutos, 3 tentativas, um por vez, 5 s entre passadas. O excesso é só somado (desde a rodada 4, em série própria) | `realtime-session.test.ts`, `realtime-room.test.ts` |
 
 Execução da rodada 3:
 
@@ -106,6 +106,23 @@ Execução da rodada 3:
 - **Tipos:** `tsc --noEmit` sem erros. **Lint:** um erro em `useTableCommands.ts`, em linha anterior a esta entrega.
 - **Prova por mutação:** 24 trechos desfeitos um por vez, numa cópia, e todos derrubam algum teste. Antes disso, 4 passaram: 2 ganharam teste e
   2 eram conferências repetidas da coleta desligada, retiradas do código.
+
+## Revisão adversarial, rodada 4
+
+Os três achados procediam e foram corrigidos.
+
+| Achado | Correção | Teste |
+|---|---|---|
+| F16. O mesmo comando podia contar como confirmado e perdido | A desistência saiu dos desfechos e virou `dndicas_campaign_sync_unsettled_total`, só de diagnóstico | `drawings.test.ts`: o servidor confirma e todas as respostas se perdem; `realtime-room.test.ts` |
+| F17. A fila de conferência ignorava Do Not Track e Global Privacy Control | A preferência é uma função só, usada pelo coletor e pela sala. Com ela, não há prova, fila, conferência nem aviso | `realtime-session.test.ts`: as duas preferências, antes e depois de enfileirar, com a consulta e o reenvio do jogo iguais |
+| F18. Desligar a coleta não parava o que já estava na fila | A lista sem prova esvazia a fila, a soma e o agendamento. A rota encerra a conferência antes de ler o comando | `drawings.test.ts`, `realtime-session.test.ts` |
+
+Execução da rodada 4:
+
+- **Testes afetados:** 253 arquivos. 4.179 testes passaram e 1 foi pulado (já era antes).
+- **Tipos e lint** dos arquivos alterados: sem erros.
+- **Prova por mutação:** 14 trechos desfeitos um por vez, numa cópia, e todos derrubam algum teste. Na primeira passada, 6 do F18
+  sobreviveram: os testes não faziam a sala cair e voltar depois de desligar. Foram reforçados.
 
 ## Matriz da revisão
 

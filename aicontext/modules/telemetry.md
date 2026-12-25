@@ -110,7 +110,8 @@ publicação. Só `createEntry` e `updateEntry` medem recusa e tempo; os outros 
 | Série | O que mede |
 |---|---|
 | `dndicas_campaign_sync_commands_total{transport,kind}` | Comandos confirmados, `new` ou `repeated`. `ws`: pela sala. `oversize`: HTTP porque não cabe nela. `fallback`: HTTP porque ela não respondeu. `http`: os demais |
-| `dndicas_campaign_sync_recoveries_total{outcome}` | Comandos sem resposta da sala. `confirmed`: já tinha valido. `resent`: valeu no reenvio. `discarded`: recusado, na consulta ou no reenvio. `failed`: a consulta ou o reenvio falhou. `lost`: o navegador desistiu de conferir |
+| `dndicas_campaign_sync_recoveries_total{outcome}` | Comandos sem resposta da sala. `confirmed`: já tinha valido. `resent`: valeu no reenvio. `discarded`: recusado, na consulta ou no reenvio. `failed`: a consulta ou o reenvio falhou |
+| `dndicas_campaign_sync_unsettled_total` | Comandos que o navegador desistiu de conferir. É diagnóstico: o servidor pode ter contado o desfecho e só a resposta ter se perdido. **Não some com os desfechos** |
 | `dndicas_campaign_sync_bytes_total{direction}` | Volume das mensagens entre a sala e o Hocuspocus. Não inclui o `Y.Doc` nem a compressão da rede |
 | `dndicas_campaign_rooms_opened_total` | Salas abertas |
 | `dndicas_campaign_rooms_closed_total{reason}` | Salas encerradas. Só `failure` é defeito |
@@ -131,7 +132,7 @@ máximo 60 desfechos por minuto; o resto não conta, e a resposta não muda.
 Se nem a consulta teve resposta, o servidor não sabe dela. Com a sala no ar, o navegador consulta de novo com o motivo `recheck`, e o
 desfecho sai como `confirmed`, `discarded` ou `failed`. Isso só mede: não reenvia nem muda a tela. A fila (`table/realtime/unsettled.ts`)
 guarda até 20 comandos por 10 minutos, confere um por vez e tenta 3 vezes, com 5 s entre as passadas. O que passa disso vira só um número, que
-a sala soma em `lost`.
+a sala soma em `dndicas_campaign_sync_unsettled_total`.
 
 Motivos de encerramento: `empty` (35 s sem ninguém), `scene` (troca de cena ou andar), `administration` (participante, nome, cor, perfil),
 `config` (configuração trocada ou processo parando), `limit` (volume da sala) e `failure`.
@@ -223,10 +224,12 @@ de deploys, e páginas de uma versão anterior aparecem como `other`. As séries
 - **Integrações › Telemetria** liga por ambiente e define a amostragem do navegador. Padrão: ligada só em produção.
 - A mudança chega ao servidor em até 30 s. Páginas abertas param no próximo envio, pela resposta da rota.
 - A prévia e o desenvolvimento não têm o endpoint do Prometheus: ligar ali serve só para testar a coleta.
-- Do Not Track e Global Privacy Control desligam a coleta naquele navegador.
+- Do Not Track e Global Privacy Control (`features/telemetry/opt-out.ts`) desligam a coleta naquele navegador: as operações medidas, a prova da
+  sala, a fila de conferência e o aviso de desistência. A consulta e o reenvio do jogo continuam, sem a prova, e por isso sem desfecho.
 - A rota exige sessão, mesma origem, tamanho, frequência e catálogo. A pessoa serve só ao limite por minuto, em memória, e não é gravada.
 - `campaign_counted_outcomes` guarda por 7 dias o identificador do pedido e o da campanha, só para não contar duas vezes. Nada disso vai à coleta.
 - Desligada, a contagem não lê nem grava essas marcas, a sala não entrega a prova e o navegador não guarda comandos para conferir.
+  O que já estava na fila é descartado na próxima lista de participantes sem prova, e a rota responde à conferência sem ler o comando.
 - Sem conseguir ler a configuração, vale a última conhecida. No boot, desligada.
 - Permissões: `integrations.telemetria.{view,edit,test,logs,explore}`, sem concessão retroativa. Veja [Perfix](perfix.md).
 
