@@ -925,6 +925,27 @@ describe("a coleta para o Prognóstico (DND-147)", () => {
         expect(results("material.import")).toEqual({ partial: 1, ok: 1 })
     })
 
+    it("extração e classificação saem por tipo; a resposta que não classifica é falha dela, e não da leitura", async () => {
+        let answer: () => { text: string } = () => ({ text: JSON.stringify({ category: "adventure" }) })
+        ai.generate.mockImplementation(async () => answer())
+        const long = (name: string) => `${name}. ${"O barão guarda a chave da cripta sob o altar da capela. ".repeat(8)}`
+        await send("a.txt", long("Um"))
+        await drain()
+        expect(preparation("material_stages_total")).toEqual({ "text/extraction/ok": 1, "text/classification/ok": 1 })
+        fresh()
+        answer = () => {
+            throw new Error("503")
+        }
+        await send("b.txt", long("Dois"))
+        await drain()
+        expect(preparation("material_stages_total")).toEqual({ "text/extraction/ok": 1, "text/classification/error": 1 })
+        expect(results("material.import")).toEqual({ ok: 1 })
+        fresh()
+        await send("quebrado.pdf", "%PDF-1.7 lixo")
+        await drain()
+        expect(preparation("material_stages_total")).toEqual({ "pdf/extraction/refused": 1 })
+    })
+
     it("o arquivo que não dá para ler é recusa, com a categoria da falha", async () => {
         await send("quebrado.pdf", "%PDF-1.7 lixo")
         await drain()

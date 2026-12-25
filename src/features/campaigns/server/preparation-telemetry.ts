@@ -2,6 +2,7 @@ import { telemetry } from "@/features/telemetry/server/telemetry"
 import { MATERIAL_KINDS, type MaterialKind } from "../materials/constants"
 import {
     MATERIAL_SIZES,
+    MATERIAL_STAGES,
     materialSize,
     PREPARATION_AI_AREAS,
     PREPARATION_AI_ORIGINS,
@@ -42,6 +43,7 @@ const failures = telemetry.counter("dndicas_preparation_failures_total", "Trabal
 const items = telemetry.counter("dndicas_preparation_items_total", "Itens da Preparação criados, aproveitados ou preservados")
 const suggestions = telemetry.counter("dndicas_preparation_suggestions_total", "Sugestões da IA que o mestre aceitou, ajustou ou descartou")
 const materials = telemetry.counter("dndicas_preparation_materials_total", "Materiais recebidos, por tipo e faixa de tamanho")
+const stages = telemetry.counter("dndicas_preparation_material_stages_total", "Extração e classificação dos materiais, por tipo e resultado")
 const cycles = telemetry.histogram("dndicas_preparation_reconcile_cycle_seconds", { help: "Do primeiro pedido de ajustes até não sobrar pendência no que foi pedido", limits: RECONCILE_CYCLE_BUCKETS })
 const aiCost = telemetry.counter("dndicas_preparation_ai_cost_usd_total", "Custo de IA da Preparação, cobrado e estimado")
 const aiTokens = telemetry.counter("dndicas_preparation_ai_tokens_total", "Tokens de IA da Preparação, de entrada e de saída")
@@ -62,6 +64,7 @@ export function seedPreparationSeries() {
         for (const [area, kinds] of each(PREPARATION_ITEMS)) for (const kind of kinds) items({ area, kind }, 0)
         for (const area of PREPARATION_SUGGESTIONS) for (const decision of PREPARATION_DECISIONS) suggestions({ area, decision }, 0)
         for (const type of MATERIAL_KINDS) for (const size of MATERIAL_SIZES) materials({ type, size }, 0)
+        for (const type of MATERIAL_KINDS) for (const [stage, results] of each(MATERIAL_STAGES)) for (const result of results) stages({ type, stage, result }, 0)
         for (const area of PREPARATION_AI_AREAS) {
             for (const kind of ["charged", "estimated"]) aiCost({ area, kind }, 0)
             for (const kind of ["input", "output"]) aiTokens({ area, kind }, 0)
@@ -115,18 +118,27 @@ export async function runStarted(operation: PreparationRun, doc: { metered?: Met
     }
 }
 
-/** O estado final foi gravado por quem tinha a posse. `code`: o motivo interno da falha, publicado só como categoria. */
-export function runEnded(operation: PreparationRun, doc: { metered?: Metered }, result: CampaignResult, code?: string | null) {
+/** O estado final foi gravado por quem tinha a posse. `code`: o motivo interno da falha, publicado só como categoria. Devolve o resultado contado. */
+export function runEnded(operation: PreparationRun, doc: { metered?: Metered }, result: CampaignResult, code?: string | null): CampaignResult | undefined {
     if (!measuring()) return
     const seconds = doc.metered && result !== "cancelled" ? (Date.now() - doc.metered.at) / 1000 : undefined
     if (result === "error") {
         const { category, refused } = preparationFailure(code)
         safely(() => failures({ operation, code: category }))
-        return countPreparation(operation, refused ? "refused" : "error", seconds)
+        const counted = refused ? "refused" : "error"
+        countPreparation(operation, counted, seconds)
+        return counted
     }
     if (result === "partial" && code) safely(() => failures({ operation, code: preparationFailure(code).category }))
     countPreparation(operation, result, seconds)
+    return result
 }
+/** A leitura de um material terminou. O desfecho dela é o da extração: a revisão com IA que falha não derruba o que foi lido. */
+export function materialEnded(type: MaterialKind, doc: { metered?: Metered }, result: "ok" | "partial" | "error", code?: string | null) {
+    const counted = runEnded("material.import", doc, result, code)
+    if (counted) safely(() => stages({ type, stage: "extraction", result: counted }))
+}
+export const countClassified = (type: MaterialKind, result: "ok" | "error") => safely(() => stages({ type, stage: "classification", result }))
 /** Parado pelo mestre. O tempo não entra: ele diria quando alguém desistiu, e não quanto o trabalho leva. */
 export const runsCancelled = (operation: PreparationRun, amount = 1) => {
     for (let i = 0; i < amount; i++) countPreparation(operation, "cancelled")

@@ -11,7 +11,7 @@ import { downloadVersion, fingerprint } from "./files"
 import { alive, commit, sha256, type Job } from "./job"
 import { entriesOf, entryPath, isLink, openZip, streamOf } from "./readers/zip"
 import { ReaderError } from "./readers/types"
-import { countItems, runEnded } from "../preparation-telemetry"
+import { countItems, materialEnded } from "../preparation-telemetry"
 import { notifyMaterials } from "./realtime"
 import { attachVersion, countReceived, discardVersion, draftVersion, findDuplicate, titleOf, usedBytes } from "./uploads"
 
@@ -99,7 +99,7 @@ export async function receiveArchive(job: Job) {
     for (const { reason } of skipped) skippedCounts[reason] = (skippedCounts[reason] ?? 0) + 1
     const { metered } = job.version
     await commit(job, { state: "ready", skippedCounts, total: added, counts: { total: added, done: added, unreadable: 0, failed: 0, waiting: 0, ai: 0 }, skipped: skipped.slice(0, 500), readAt: Date.now() }, undefined, ["metered", "failure"])
-    runEnded("material.import", { metered }, "ok")
+    materialEnded(job.version.kind, { metered }, "ok")
     countItems("materials", "deduplicated", skippedCounts.duplicate ?? 0)
 }
 

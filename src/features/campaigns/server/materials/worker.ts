@@ -5,7 +5,7 @@ import { loadMaterialReader } from "@/features/ai/server/material-reader"
 import { logger } from "@/lib/logger"
 import { ACTIVE_VERSIONS, FINAL_FAILURES } from "../../materials/constants"
 import { versions, type VersionDoc, type VersionPhase } from "../../models/materials"
-import { claimed, countItems, runEnded, runStarted } from "../preparation-telemetry"
+import { claimed, countItems, materialEnded, runStarted } from "../preparation-telemetry"
 import { readWithAi } from "./ai"
 import { workspace } from "./files"
 import { finishVersion } from "./finish"
@@ -117,6 +117,6 @@ async function fail(job: Job, error: unknown) {
     const kept = job.version.counts.done > 0
     const { metered } = job.version
     await commit(job, { attempts, state: kept ? "partial" : "failed", failure: code, readAt: Date.now() }, undefined, ["metered"])
-    runEnded("material.import", { metered }, kept ? "partial" : "error", code)
+    materialEnded(job.version.kind, { metered }, kept ? "partial" : "error", code)
     if (code === "duplicate") countItems("materials", "deduplicated", 1)
 }

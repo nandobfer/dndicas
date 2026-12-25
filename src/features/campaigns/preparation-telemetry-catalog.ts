@@ -161,6 +161,9 @@ export type PreparationDecision = (typeof PREPARATION_DECISIONS)[number]
 export const PREPARATION_SUGGESTIONS = ["structure", "chapters", "sessions", "cast", "divergence", "reconcile", "history"] as const satisfies readonly PreparationArea[]
 export type SuggestionArea = (typeof PREPARATION_SUGGESTIONS)[number]
 
+/** Como terminou a extração do conteúdo e a classificação pela IA, por tipo de material. A desistência não tem tipo: fica só em `material.import`. */
+export const MATERIAL_STAGES = { extraction: ["ok", "partial", "refused", "error"], classification: ["ok", "error"] } as const satisfies Record<string, readonly CampaignResult[]>
+
 const MB = 1024 * 1024
 export const MATERIAL_SIZES = ["1mb", "10mb", "50mb", "200mb"] as const
 /** Faixa fixa que contém o arquivo. O tamanho exato não é publicado. */

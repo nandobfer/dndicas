@@ -3,7 +3,7 @@ import { SIMILAR, similarity, sketchOf, suggestCategory } from "../../materials/
 import { buildMarks } from "../../materials/structure"
 import type { VersionCounts } from "../../materials/types"
 import { marks, materials, parts, versions, type PartDoc } from "../../models/materials"
-import { runEnded } from "../preparation-telemetry"
+import { materialEnded } from "../preparation-telemetry"
 import { commit, countsOf, type Job } from "./job"
 import { currentVersions, reviewVersion } from "./review"
 
@@ -36,7 +36,7 @@ export async function finishVersion(job: Job) {
     const failure = state === "failed" ? (job.version.failure ?? (counts.failed ? ((await parts().findOne({ version: id, state: "failed" }))?.failure ?? "internal") : "empty")) : state === "waiting" ? job.version.failure : undefined
     const { metered } = job.version
     await commit(job, { state, counts, pending, readAt: Date.now(), ...(failure ? { failure } : {}) }, undefined, ["metered", ...(failure ? [] : ["failure" as const])])
-    if (state !== "waiting") runEnded("material.import", { metered }, state === "ready" ? "ok" : state === "partial" ? "partial" : "error", failure)
+    if (state !== "waiting") materialEnded(job.version.kind, { metered }, state === "ready" ? "ok" : state === "partial" ? "partial" : "error", failure)
 }
 
 /** Categoria provável e "parece outra versão de…". Só sugestões: a escolha do mestre fica. */

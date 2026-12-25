@@ -2,6 +2,7 @@ import { afterEach, beforeAll, describe, expect, it, vi } from "vitest"
 import { CAMPAIGN_AI_ORIGINS, CAMPAIGN_RESULTS, CAMPAIGN_SERVER_OPERATIONS } from "@/features/campaigns/telemetry-catalog"
 import {
     MATERIAL_SIZES,
+    MATERIAL_STAGES,
     PREPARATION_AI_AREAS,
     PREPARATION_AI_ORIGINS,
     PREPARATION_DECISIONS,
@@ -55,7 +56,7 @@ describe("o catálogo da Preparação", () => {
         countPreparationAi("aventura-secreta", { charged: 9, estimated: 9, input: 9 })
         const allowed = new Set<string>([
             ...operations, ...CAMPAIGN_RESULTS, ...PREPARATION_FAILURES, ...PREPARATION_SCOPES, ...Object.keys(PREPARATION_ITEMS), ...Object.values(PREPARATION_ITEMS).flat(),
-            ...PREPARATION_DECISIONS, ...MATERIAL_KINDS, ...MATERIAL_SIZES, ...PREPARATION_AI_AREAS, "charged", "estimated", "input", "output", "new", "reused",
+            ...PREPARATION_DECISIONS, ...MATERIAL_KINDS, ...MATERIAL_SIZES, ...Object.keys(MATERIAL_STAGES), ...PREPARATION_AI_AREAS, "charged", "estimated", "input", "output", "new", "reused",
         ])
         const lines = telemetry.render().split("\n").filter((line) => line.startsWith("dndicas_preparation_"))
         const values = lines.flatMap((line) => [...line.matchAll(/(\w+)="([^"]*)"/g)].filter(([, name]) => name !== "le").map(([, , value]) => value!))
