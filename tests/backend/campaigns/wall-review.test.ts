@@ -11,12 +11,17 @@ import { initialGrid } from "@/features/campaigns/maps/schema"
 import { CampaignModel } from "@/features/campaigns/models"
 import { Barriers } from "@/features/campaigns/models/barriers"
 import { Versions } from "@/features/campaigns/models/battlemaps"
-import { CampaignPlans } from "@/features/campaigns/models/plan"
+import { CampaignPlans, CampaignPlanVersions } from "@/features/campaigns/models/plan"
 import { Scenes } from "@/features/campaigns/models/scenes"
-import { sessionBlocks, type SessionBlockDoc } from "@/features/campaigns/models/session-prep"
+import { sessionBlocks, sessionPreps, sessionVersions, type SessionBlockDoc } from "@/features/campaigns/models/session-prep"
 import { Changes, TableOps } from "@/features/campaigns/models/table-operations"
 import { wallReviews } from "@/features/campaigns/models/wall-review"
 import { route as barriers } from "@/features/campaigns/server/barriers"
+import { command } from "@/features/campaigns/server/battlemaps/command"
+import { loadMaster } from "@/features/campaigns/server/materials/access"
+import { actor } from "@/features/campaigns/server/media/access"
+import { editPlan } from "@/features/campaigns/server/plan/plan"
+import { commandBlock } from "@/features/campaigns/server/session-prep/edit"
 import { expireWallReviews } from "@/features/campaigns/server/wall-review/expire"
 import { wallReviewRoute } from "@/features/campaigns/server/wall-review/route"
 import { settleWallReviews } from "@/features/campaigns/server/wall-review/service"
@@ -28,6 +33,23 @@ import { audit, publish, state, storage, U } from "./world/mocks"
 const ai = vi.hoisted(() => ({ available: true, generate: vi.fn() }))
 /** Quem perdeu o vínculo ou a permissão no meio da análise. */
 const revoked = vi.hoisted(() => new Set<string>())
+/** O que outra aba confirma logo depois que a próxima transação do mestre abre a foto do banco. */
+const race = vi.hoisted(() => ({ meanwhile: null as (() => Promise<unknown>) | null }))
+vi.mock("@/features/campaigns/server/access", async (original) => {
+    const real = await original<typeof import("@/features/campaigns/server/access")>()
+    return {
+        ...real,
+        requireCampaignOwner: async (...args: Parameters<typeof real.requireCampaignOwner>) => {
+            const campaign = await real.requireCampaignOwner(...args),
+                { meanwhile } = race
+            if (args[2] && meanwhile) {
+                race.meanwhile = null
+                await meanwhile()
+            }
+            return campaign
+        },
+    }
+})
 vi.mock("@/lib/db", async () => (await import("./world/mocks")).db)
 vi.mock("@/core/database/db", async () => (await import("./world/mocks")).coreDb)
 vi.mock("@/lib/pusher/channels", async () => (await import("./world/mocks")).pusher)
@@ -66,13 +88,16 @@ function hold() {
     return gate
 }
 
+const forget = () => Promise.all([wallReviews(), sessionBlocks(), sessionPreps(), sessionVersions()].map((rows) => rows.deleteMany({})).concat([CampaignPlans, CampaignPlanVersions, Versions].map((rows) => rows.collection.deleteMany({}))))
+
 let scene: Awaited<ReturnType<typeof seedScene>>, graph: Graph, art: Buffer
 beforeEach(async () => {
     ai.available = true
     revoked.clear()
+    race.meanwhile = null
     ai.generate.mockReset()
     answers(barns)
-    await Promise.all([wallReviews().deleteMany({}), CampaignPlans.deleteMany({}), sessionBlocks().deleteMany({})])
+    await forget()
     art ??= await sharp({ create: { width: 640, height: 480, channels: 3, background: "#7a9a5a" } }).png().toBuffer()
     storage.getFileObject.mockImplementation(async () => ({ contentType: "image/png", body: new Response(new Uint8Array(art)).body }) as never)
     scene = await seedScene(world.id, "Vila")
@@ -127,9 +152,14 @@ async function writeScript() {
 }
 const summarize = (title: string, summary: string) => CampaignPlans.updateOne({ campaignId: world.id, "nodes.title": title }, { $set: { "nodes.$.summary": summary } }).then((done) => expect(done.modifiedCount).toBe(1))
 const rewrite = (name: string, text: string) => sessionBlocks().updateOne({ _id: P(name) }, { $set: { "content.text": text } }).then((done) => expect(done.modifiedCount).toBe(1))
+/** As mesmas mudanças pelos caminhos de verdade, como em outra aba. */
+const INSIDE = "Os celeiros são jogáveis por dentro."
+const planEdit = async (commands: Parameters<typeof editPlan>[4]) => editPlan(world.id, U.gm, (await CampaignPlans.findOne({ campaignId: world.id }).lean())?.revision ?? 0, op(), commands)
+const blockEdit = async () => commandBlock(await loadMaster(world.id, U.gm), P("Noite"), P("lido"), (await sessionBlocks().findOne({ _id: P("lido") }))!.revision, { type: "edit", content: { kind: "aloud", title: "", text: INSIDE } })
+const MAP = op()
 /** A planta que o Battlemaps salvou para o mapa da cena. */
 async function savedPlan() {
-    const { insertedId } = await Versions.collection.insertOne({ campaignId: world.id, owner: U.gm, data: { versionId: scene.mapVersionId, settings: { columns: 9, rows: 6, description: "Vila com dois celeiros." }, grid: initialGrid, lastSaved: { asset: scene.assetId, plan: { rooms: [], openings: [], lights: [] } } } })
+    const { insertedId } = await Versions.collection.insertOne({ campaignId: world.id, owner: U.gm, id: MAP, revision: 1, operation: op(), signature: "", data: { id: MAP, revision: 1, current: {}, versionId: scene.mapVersionId, settings: { columns: 9, rows: 6, description: "Vila com dois celeiros." }, grid: initialGrid, lastSaved: { asset: scene.assetId, plan: { rooms: [], openings: [], lights: [] } } } })
     return (description: string) => Versions.collection.updateOne({ _id: insertedId }, { $set: { "data.settings.description": description } })
 }
 
@@ -328,6 +358,49 @@ describe("aplicar", () => {
         await describePlan("Vila com dois celeiros em que se entra.")
         expect((await load()).proposal!.stale).toBe(true)
         expect((await apply(dto, wallsOf(dto), { status: 409 })).code).toBe(WALL_REVIEW_STALE)
+    })
+    it.each<[string, () => Promise<unknown>, () => Promise<unknown>]>([
+        ["o resumo da cena", writeScript, () => planEdit([{ type: "update", id: P("A vila"), changes: { summary: INSIDE } }])],
+        ["um trecho do roteiro", () => writeScript().then(async () => commandBlock(await loadMaster(world.id, U.gm), P("Noite"), P("nota"), 1, { type: "lock", locked: true })), blockEdit],
+        ["o primeiro trecho editado de uma sessão", writeScript, blockEdit],
+        ["o primeiro plano da campanha", async () => {}, () => planEdit([
+            { type: "add", id: P("Capítulo"), kind: "chapter", parentId: null, index: 0, changes: { title: "Capítulo" } },
+            { type: "add", id: P("Noite"), kind: "session", parentId: P("Capítulo"), index: 0, changes: { title: "Noite" } },
+            { type: "add", id: P("A vila"), kind: "scene", parentId: P("Noite"), index: 0, changes: { title: "A vila", summary: INSIDE, sceneId: scene.id } },
+        ])],
+        ["a descrição da planta", savedPlan, async () => command(await actor(world.id, U.gm), { id: MAP, cmd: "describe", revision: 1, accessVersion: 1, operation: op(), input: { description: INSIDE, style: "", environment: "outdoor" } })],
+    ])("%s muda em outra aba com a aplicação já aberta: recusa e não grava nada", async (_, prepare, edited) => {
+        await prepare()
+        for (const onTable of [false, true]) {
+            if (onTable) await activate()
+            const dto = await reviewed()
+            expect(dto.proposal).toMatchObject({ stale: false, onTable })
+            const before = await row()
+            const [changes, revision] = [await Changes.countDocuments(), (await Scenes.findById(scene.id).lean().orFail()).revision]
+            race.meanwhile = edited
+            expect((await apply(dto, wallsOf(dto), { status: 409 })).code).toBe(WALL_REVIEW_STALE)
+            expect(race.meanwhile).toBeNull()
+            expect(await row()).toEqual(before)
+            expect([await Changes.countDocuments(), (await Scenes.findById(scene.id).lean().orFail()).revision]).toEqual([changes, revision])
+            const next = await load()
+            expect(next.proposal).toMatchObject({ id: dto.proposal!.id, stale: true })
+            expect(wallsOf(next)).toEqual(wallsOf(dto))
+            // A outra aba salvou: a próxima análise já lê o texto novo.
+            await reviewed()
+            expect(ai.generate.mock.lastCall![0].prompt).toContain(INSIDE)
+            // Na mesa, a mesma corrida com o roteiro de antes.
+            await forget()
+            await prepare()
+        }
+    })
+    it("uma edição do roteiro que não toca neste lugar não atrapalha a aplicação aberta", async () => {
+        await writeScript()
+        const dto = await reviewed()
+        race.meanwhile = () => planEdit([{ type: "update", id: P("Outro lugar"), changes: { summary: "Mudou." } }])
+        await apply(dto)
+        expect(race.meanwhile).toBeNull()
+        expect(kinds((await row()).draft!)).toEqual(barnsClear)
+        expect(await Changes.countDocuments({ sceneId: scene.id })).toBe(1)
     })
     it("na mesa, vale na hora; a porta aberta por um jogador não invalida e continua aberta", async () => {
         await activate()

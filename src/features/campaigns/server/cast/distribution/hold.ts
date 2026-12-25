@@ -9,8 +9,9 @@ import { sessionPreps } from "../../../models/session-prep"
 export const holdPlan = (campaignId: string, session: ClientSession) => CampaignPlans.updateOne({ campaignId }, { $set: { updatedAt: new Date() } }, { session, timestamps: false })
 
 /**
- * Para apagar um token que ninguém mais usa. Quem muda um trecho do roteiro grava também o preparo da sessão; quem muda a ficha no elenco grava a
- * campanha, que `writeTokens` já escreve.
+ * Para apagar um token que ninguém mais usa, ou aplicar uma revisão de paredes feita sobre o texto do roteiro (DND-162). Quem muda um trecho do
+ * roteiro grava também o preparo da sessão; quem muda a ficha no elenco grava a campanha, que `writeTokens` já escreve. A primeira edição do
+ * roteiro de uma sessão grava o plano (`beforeEdit`), e o primeiro plano, a campanha (`storePlan`).
  */
 export async function holdDestinations(campaignId: string, session: ClientSession) {
     await holdPlan(campaignId, session)

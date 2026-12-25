@@ -24,7 +24,8 @@ cena. As reservas do [encontro](campaign-encounters.md) (emboscada, reforço) co
   sessões, e responde 409 `TOKEN_IN_USE` se o token voltou a ser usado.
 - A conferência só vale se ninguém mudar o destino no meio dela. A retirada escreve no plano e no preparo das sessões (`hold.ts`) e na campanha
   (`writeTokens`), para disputar com quem os muda, e a edição do encontro chama `holdPlan`. **Caminho novo que mude em que mapa uma ficha é usada, sem gravar um
-  desses três, precisa chamá-lo na mesma transação.**
+  desses três, precisa chamá-lo na mesma transação.** O que ainda não existe não disputa: a primeira edição do roteiro de uma sessão grava o plano (`beforeEdit`),
+  e o primeiro plano grava a campanha (`storePlan`). Aplicar a [revisão de paredes](campaign-barriers.md) usa a mesma trava.
 - A posição marcada no encontro prende o **token**, e não a linha (`pinnedTokens`, `movableTokens`): nenhuma cena do roteiro que o usa oferece mover, e o
   servidor recusa.
 

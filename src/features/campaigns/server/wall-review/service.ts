@@ -15,6 +15,7 @@ import { missing, requireCampaignOwner } from "../access"
 import { liveSceneMeter } from "../attempt-meter"
 import { changed } from "../barrier-scenes"
 import { writePrivateBarrier } from "../barriers"
+import { holdDestinations } from "../cast/distribution/hold"
 import { mayRead, type Master } from "../materials/access"
 import { invalid } from "../preparation"
 import { readAsset } from "../map-assets"
@@ -248,6 +249,9 @@ export async function applyWallReview(master: Master, sceneId: string, operation
             if (old.signature !== signature) throw changed()
             return { repeat: true, walls: 0, revision: old.version === -1 ? old.revision : null }
         }
+        // Antes de reler: sem disputar a escrita do plano e dos trechos, uma edição confirmada depois da foto da transação passaria
+        // despercebida. A planta já disputa: toda ação do Battlemaps grava a campanha, que a gravação das paredes também grava.
+        await holdDestinations(campaignId, session)
         const scene = await Scenes.findOne({ _id: sceneId, campaignId }).session(session)
         const now = await reviewScene(campaignId, sceneId, session)
         const doc = await wallReviews().findOne({ _id: sceneId, campaignId, "proposal.id": input.review }, { session })
