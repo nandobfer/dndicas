@@ -17,6 +17,7 @@ import { requestDistribution } from "../cast/distribution/request"
 import { floorAt } from "../floors/access"
 import type { Master } from "../materials/access"
 import { snapshot } from "../maps"
+import { countItems } from "../preparation-telemetry"
 import { announceEdit } from "../scene-notice"
 import { editedGeometry, requireSettledMap, writeLiveBarrier } from "../scene-table"
 import { calibrated, runSceneCommand } from "../scenes"
@@ -102,6 +103,8 @@ export async function linkPlace(master: Master, sceneId: string, revision: numbe
         changes.imageId = doc.image.assetId!
     }
     let { turn } = doc.scene
+    /** O que este vínculo fez com a cena da mesa. Ligar de novo a mesma não é nada novo. */
+    let outcome: "created" | "reused" | null = null
     if (needsMap(doc.kind)) {
         const map = await Maps.findOne({ campaignId, _id: doc.image.mapId, status: "active" }).lean()
         if (!map) throw new DomainError(404, "O mapa não está mais disponível. Restaure-o ou escolha a origem de novo.")
@@ -111,10 +114,13 @@ export async function linkPlace(master: Master, sceneId: string, revision: numbe
         if (!v.calibrated) throw new DomainError(409, "Calibre a grade do mapa antes de criar a cena.", "UNCALIBRATED")
         const target = { mapId: String(map._id), mapVersionId: map.currentVersionId }
         const current = node.sceneId ? await Scenes.findOne({ campaignId, _id: node.sceneId }).lean() : null
-        if (current?.mapVersionId === target.mapVersionId) changes.sceneId = String(current._id)
-        else if (current && current.mapId === target.mapId && String(current._id) === doc.scene.sceneId && (await sameCoordinates(campaignId, current.mapVersionId, target.mapVersionId))) {
+        if (current?.mapVersionId === target.mapVersionId) {
+            changes.sceneId = String(current._id)
+            if (changes.sceneId !== doc.scene.sceneId) outcome = "reused"
+        } else if (current && current.mapId === target.mapId && String(current._id) === doc.scene.sceneId && (await sameCoordinates(campaignId, current.mapVersionId, target.mapVersionId))) {
             // A mesma cena, com a imagem corrigida ou a grade recalibrada: tokens, paredes e luz continuam nela.
-            await swapSceneMap({ campaignId, actor: userId, sceneId: String(current._id), mapId: target.mapId, from: current.mapVersionId, versionId: target.mapVersionId, operation: `place:${sceneId}:swap:${target.mapVersionId}:${current.revision}`, confirmed })
+            const swapped = await swapSceneMap({ campaignId, actor: userId, sceneId: String(current._id), mapId: target.mapId, from: current.mapVersionId, versionId: target.mapVersionId, operation: `place:${sceneId}:swap:${target.mapVersionId}:${current.revision}`, confirmed })
+            if (swapped) outcome = "reused"
             changes.sceneId = String(current._id)
         } else {
             if (current && !replace) throw new DomainError(409, `O roteiro já usa a cena “${current.name}”. Confirme para criar outra e ligar no lugar dela; a atual continua na lista de cenas.`, "SCENE_LINKED")
@@ -123,6 +129,8 @@ export async function linkPlace(master: Master, sceneId: string, revision: numbe
             const made = await SceneOperations.findOne({ campaignId, operation: operationOf(turn) }).lean()
             const alive = made ? await Scenes.exists({ campaignId, _id: made.sceneId }) : null
             if (made && (!alive || made.sceneId === node.sceneId)) turn++
+            // A cena de uma tentativa interrompida ainda não foi contada: só a que já esteve ligada aqui é reaproveitada.
+            outcome = made && alive && made.sceneId !== node.sceneId && made.sceneId === doc.scene.sceneId ? "reused" : "created"
             changes.sceneId = made && alive && made.sceneId !== node.sceneId ? made.sceneId : (await runSceneCommand({ campaignId, actor: userId, action: "create", revision: Number.NaN, expected: null, input: { name, ...target }, operation: operationOf(turn) })).id
         }
     }
@@ -130,6 +138,7 @@ export async function linkPlace(master: Master, sceneId: string, revision: numbe
     // A mesma cena, com outra imagem: o plano não muda, mas o mapa sim.
     else for (const id of [changes.sceneId, changes.imageId]) if (id) await markPlace(campaignId, node, id, doc.ground ?? { stamp: await groundOf(campaignId, sceneId), at: 0 })
     await scenePreps().updateOne({ _id: sceneId, campaignId }, { $set: { "scene.state": "done", "scene.turn": turn, ...(changes.sceneId ? { "scene.sceneId": changes.sceneId } : {}), updatedAt: Date.now() }, $unset: { "scene.failure": 1 }, $inc: { revision: 1 } })
+    if (outcome) countItems("scenes", outcome, 1)
     await auditPlace(userId, sceneId, { campaignId, action: "ligar", scene: changes.sceneId ?? null, image: changes.imageId ?? null, replace })
     await notifyPlaces(campaignId, userId)
     // A mesma cena com outra imagem não passa por `linkResources`.

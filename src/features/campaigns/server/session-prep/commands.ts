@@ -14,7 +14,9 @@ import type { Master } from "../materials/access"
 import { instance } from "../materials/uploads"
 import { setHouseRules } from "../plan/house-rules"
 import { contentOf } from "../plan/plan"
+import { countRequest, countResume, runsCancelled } from "../preparation-telemetry"
 import { blockMissing, isPlayed, playedScene, prepConflict, requireOpenSession } from "./access"
+import { operationOf } from "./job"
 import { auditPrep, notifyPreps } from "./realtime"
 import { ensurePrep, readScript } from "./versions"
 import { wakePreps } from "./wake"
@@ -77,6 +79,7 @@ export async function startPreps(master: Master, input: PrepStartInput) {
     await starting.catch((error: { code?: number }) => {
         throw error.code === 11000 ? prepConflict() : error
     })
+    countRequest("session.run", input.sessions.length)
     wakePreps()
     for (const { id } of input.sessions) await auditPrep(userId, id, { action: "iniciar", batch: input.sessions.length, scopes: scopes.get(id)!.length, freedom: input.freedom })
     await notifyPreps(campaignId, userId)
@@ -87,8 +90,9 @@ export async function retryPrep(master: Master, sessionId: string, revision: num
     await requireAgent()
     const content = await planNow(master.campaignId)
     requireOpenSession(content, sessionId, await livedEntries(master.campaignId, content))
-    const saved = await sessionPreps().updateOne({ _id: sessionId, campaignId: master.campaignId, revision, state: { $in: ["failed", "canceled"] } }, { $set: { ...begin(), ownerId: master.userId }, $inc: { revision: 1, generation: 1 }, $unset: RELEASE })
-    if (!saved.matchedCount) throw prepConflict()
+    const saved = await sessionPreps().findOneAndUpdate({ _id: sessionId, campaignId: master.campaignId, revision, state: { $in: ["failed", "canceled"] } }, { $set: { ...begin(), ownerId: master.userId }, $inc: { revision: 1, generation: 1 }, $unset: RELEASE }, { projection: { rewrite: 1 } })
+    if (!saved) throw prepConflict()
+    countResume(operationOf(saved), "master")
     wakePreps()
     await announce(master, sessionId, "continuar")
 }
@@ -96,11 +100,12 @@ export async function retryPrep(master: Master, sessionId: string, revision: num
 /** Só a rodada que o mestre vê: outra aba pode já ter começado uma nova. */
 export async function cancelPrep(master: Master, sessionId: string, revision: number) {
     const { campaignId } = master
-    const saved = await sessionPreps().updateOne({ _id: sessionId, campaignId, revision, state: "running" }, { $set: { state: "canceled", updatedAt: Date.now() }, $inc: { revision: 1, generation: 1 }, $unset: { claim: 1, until: 1 } })
-    if (!saved.matchedCount) {
+    const saved = await sessionPreps().findOneAndUpdate({ _id: sessionId, campaignId, revision, state: "running" }, { $set: { state: "canceled", updatedAt: Date.now() }, $inc: { revision: 1, generation: 1 }, $unset: { claim: 1, until: 1 } }, { projection: { rewrite: 1 } })
+    if (!saved) {
         if (await sessionPreps().findOne({ _id: sessionId, campaignId, state: "running" }, { projection: { _id: 1 } })) throw prepConflict()
         return
     }
+    runsCancelled(operationOf(saved))
     // Quem esperava por esta segue já, sem ela.
     await sessionPreps().updateMany({ campaignId, waits: sessionId, state: "running", claim: { $exists: false } }, { $set: { next: Date.now() } })
     wakePreps()
@@ -125,6 +130,7 @@ export async function startRewrite(master: Master, sessionId: string, revision: 
         const saved = await sessionPreps().updateOne({ _id: sessionId, campaignId, revision, state: { $ne: "running" } }, { $set: { ...begin(), ownerId: userId, context: null, waits: [], alone: [], rewrite: input }, $inc: { revision: 1, generation: 1, round: 1 }, $unset: RELEASE }, { session })
         if (!saved.matchedCount) throw prepConflict()
     })
+    countRequest("session.redo")
     wakePreps()
     await announce(master, sessionId, input.mode, { target: input.target.type })
 }

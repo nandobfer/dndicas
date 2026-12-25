@@ -21,6 +21,7 @@ ver, e quem um encontro reserva continua guardado. Quem vai para que cena, sozin
 
 - Uma **vaga** é um lugar no grupo ("Goblin 2"). A operação `cast:<participante>:<vaga>:<tentativa>` cai no índice único das fichas: repetir
   o pedido ou retomar a fila nunca cria duas. O número de uma vaga que já teve ficha não volta (`issued`): repetido, acharia a ficha que saiu.
+- Se quem ia controlar o NPC saiu da campanha antes de a ficha existir, ela nasce sem controlador. `fill` confere na mesma transação.
 - `server/npc-create.ts` cria ficha e troca retrato para a tela de NPCs e para o elenco. Não duplique essa lógica.
 
 ## Regras puras (`cast/`)

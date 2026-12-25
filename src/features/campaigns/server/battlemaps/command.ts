@@ -8,6 +8,7 @@ import { missing, requireCampaignOwner } from "../access"
 import { requestDistribution } from "../cast/distribution/request"
 import { discardAsset } from "../map-assets"
 import { conflict, denied, mutate, type Actor } from "../media/access"
+import { countRequest } from "../preparation-telemetry"
 import { liveSceneMeter } from "../attempt-meter"
 import { announceEdit } from "../scene-notice"
 import { configuration, reserve } from "./jobs"
@@ -112,6 +113,7 @@ export async function command(a: Actor, { id, cmd, revision, accessVersion, oper
     if (cleanup) await discardAsset(cleanup)
     if (data.job) await recover(a, data.job)
     if (!repeat) {
+        if (stage) countRequest("battlemap.run")
         await notifyBattlemaps(campaignId, owner)
         await recordAudit({
             userId: owner,

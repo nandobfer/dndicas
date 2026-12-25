@@ -9,11 +9,12 @@ import { freeze, thaw } from "../chapters/frozen"
 import { requestDistribution } from "../cast/distribution/request"
 import { instance } from "../materials/uploads"
 import { notifyPlan } from "../plan/realtime"
+import { claimed, countResume, runEnded, runStarted } from "../preparation-telemetry"
 import { settleBudget } from "../structure/capacity"
 import { roundSpent } from "../structure/costs"
 import { backoff, failureOf, free, LEASE, leased, LostLease } from "../structure/job"
 import { buildContext } from "./context"
-import { commit, type PrepJob } from "./job"
+import { commit, operationOf, type PrepJob } from "./job"
 import { notifyPreps } from "./realtime"
 import { saveRewrite, saveRound } from "./round"
 import { prepare, rewrite } from "./stages"
@@ -49,7 +50,9 @@ export async function sweepPreps(options: { schedule?: boolean } = {}) {
 
 async function claim() {
     const now = Date.now()
-    return sessionPreps().findOneAndUpdate({ instance: instance(), state: "running", ...free(now) }, { $set: { claim: randomUUID(), until: now + LEASE, updatedAt: now } }, { sort: { next: 1, startedAt: 1 }, returnDocument: "after" })
+    const own = { claim: randomUUID(), until: now + LEASE, updatedAt: now }
+    const before = await sessionPreps().findOneAndUpdate({ instance: instance(), state: "running", ...free(now) }, { $set: own }, { sort: { next: 1, startedAt: 1 }, returnDocument: "before" })
+    return claimed(before, own, before?.generation)
 }
 
 async function work(doc: SessionPrepDoc) {
@@ -91,6 +94,9 @@ async function held(job: PrepJob): Promise<boolean> {
 
 async function run(job: PrepJob) {
     if (await held(job)) return
+    const operation = operationOf(job.doc)
+    // `generation`: continuar de onde parou é outra execução da mesma rodada.
+    await runStarted(operation, job.doc, { round: job.doc.generation, since: job.doc.next }, (metered) => commit(job, { metered }))
     const budget = await settleBudget(job.doc.budget, job.settings)
     if (budget !== job.doc.budget) await commit(job, { budget })
     job.doc.budget = budget
@@ -100,9 +106,13 @@ async function run(job: PrepJob) {
         if (!(await freeze(job.doc, context))) await commit(job, { context })
     }
     const { rewrite: wanted, campaignId, ownerId } = job.doc
-    if (wanted) return saveRewrite(job, await rewrite(job, wanted))
+    if (wanted) {
+        await saveRewrite(job, await rewrite(job, wanted))
+        return runEnded(operation, job.doc, "ok")
+    }
     const generated = await prepare(job)
     await saveRound(job, generated)
+    runEnded(operation, job.doc, "ok")
     logger.info({ module: "campaign-sessions", ...generated.counts, seconds: Math.round((Date.now() - job.doc.startedAt) / 1000), ...(await roundSpent("campaign-sessions", campaignId, job.doc.round, job.doc._id)) }, "Preparação de sessão concluída.")
     await notifyPlan(campaignId, ownerId)
     await requestAssembly(campaignId, ownerId, "session")
@@ -115,6 +125,10 @@ async function fail(job: PrepJob, error: unknown) {
     // Lido de novo: uma resposta aproveitada nesta passada zerou a conta.
     const attempts = ((await sessionPreps().findOne({ _id: job.doc._id }, { projection: { attempts: 1 } }))?.attempts ?? 0) + 1
     logger.warn({ module: "campaign-sessions", campaignId: job.doc.campaignId, sessionId: job.doc._id, code, attempts, ...(code === "internal" ? { reason: (error as Error)?.name } : {}) }, "Preparação de sessão falhou.")
-    if (!final && attempts < job.settings.attempts) return commit(job, { attempts, next: Date.now() + backoff(attempts) })
+    if (!final && attempts < job.settings.attempts) {
+        await commit(job, { attempts, next: Date.now() + backoff(attempts) })
+        return countResume(operationOf(job.doc), "automatic")
+    }
     await commit(job, { attempts, state: "failed", failure: code, finishedAt: Date.now() }, { bump: true })
+    runEnded(operationOf(job.doc), job.doc, "error", code)
 }

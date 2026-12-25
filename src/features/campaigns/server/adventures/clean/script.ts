@@ -11,7 +11,7 @@ import { cleanTexts } from "./text"
 
 export function cleanPrep(doc: SessionPrepDoc, ctx: CleanContext): SessionPrepDoc | null {
     if (!ctx.has(doc._id)) return null
-    const { claim: _claim, until: _until, failure: _failure, rewrite: _rewrite, editedAt: _edited, savedAt: _saved, heldAt: _held, finishedAt: _finished, ...rest } = doc
+    const { claim: _claim, until: _until, failure: _failure, rewrite: _rewrite, editedAt: _edited, savedAt: _saved, heldAt: _held, finishedAt: _finished, metered: _metered, ...rest } = doc
     return {
         ...rest,
         instance: ctx.instance,
@@ -94,7 +94,7 @@ const sourceGoes = (source: PlaceSource, ctx: CleanContext) => ctx.has(source.id
 /** O lugar da cena, com o mapa e a conferência prontos. Pela metade, volta a pedir a imagem. */
 export function cleanScenePrep(doc: ScenePrepDoc, ctx: CleanContext): ScenePrepDoc | null {
     if (!ctx.has(doc._id) || !ctx.has(doc.sessionId)) return null
-    const { claim: _claim, until: _until, ground, ...rest } = doc
+    const { claim: _claim, until: _until, metered: _metered, ground, ...rest } = doc
     const source = doc.source && sourceGoes(doc.source, ctx) ? doc.source : null
     const { mapId, versionId, assetId } = doc.image
     const pictured = doc.image.state === "done" && [mapId, versionId, assetId].every((id) => !id || ctx.has(id)) && Boolean(mapId || assetId)

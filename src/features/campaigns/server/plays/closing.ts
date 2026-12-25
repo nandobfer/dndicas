@@ -2,7 +2,7 @@ import { randomUUID } from "node:crypto"
 import type { ClientSession } from "mongoose"
 import { DomainError } from "@/lib/api/route"
 import { JournalNotes, type JournalNoteDoc } from "../../models/journal"
-import { MemberModel } from "../../models"
+import { CampaignModel, MemberModel } from "../../models"
 import { plays, type PlayDoc } from "../../models/plays"
 import { analyses, stages } from "../../models/session-analysis"
 import { ACTIVE_ANALYSIS } from "../../analysis/constants"
@@ -103,6 +103,8 @@ export async function registerPlay(master: Master, input: ManualPlayInput, opera
     const { id, viewer, created } = await ownerTransaction(master.campaignId, master.userId, async (viewer, session) => {
         requirePlayable(viewer)
         const { campaignId } = viewer
+        // Escrever na campanha faz pedidos simultâneos se esperarem: o segundo já encontra a sessão ou a gravação do primeiro.
+        await CampaignModel.updateOne({ _id: campaignId }, { $set: { updatedAt: new Date() } }, { session })
         const known = await plays().findOne({ campaignId, operations: operation }, { session, projection: { _id: 1 } })
         if (known) return { id: known._id, viewer, created: false }
         for (const recording of input.recordings) await requireRecording(campaignId, recording, session)

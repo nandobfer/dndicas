@@ -187,6 +187,6 @@ export async function stopDistribution(master: Master, sessionId: string) {
     // O pedido pode sair entre a leitura e a gravação: nesse caso, lê de novo para não dizer que nada foi cobrado.
     const saved = await distributions().updateOne({ _id: sessionId, busy: true, ...unchanged(doc) }, { $set: { busy: false, auto: null, ...closeQueue(doc, "stopped"), updatedAt: Date.now() }, $unset: { claim: 1, until: 1 } })
     if (!saved.matchedCount) return stopDistribution(master, sessionId)
-    await measureLots(sessionId)
+    await measureLots(sessionId, true)
     await announce(master, sessionId, "parar-distribuição")
 }

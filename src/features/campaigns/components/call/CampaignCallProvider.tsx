@@ -3,7 +3,11 @@ import { createContext, useContext, useState, type ReactNode } from "react"
 import { isAxiosError } from "axios"
 import { useCampaign } from "../../hooks/useCampaigns"
 import { useCampaignCall } from "../../hooks/useCampaignCall"
+import { useTelemetry } from "@nandobfer/integracoes/telemetria/react"
+import type { TelemetryOperation } from "@/features/telemetry/catalog"
+import { PreparationVisitContext } from "../../hooks/usePreparationTelemetry"
 import { TableOpening, TableOpeningContext } from "../../hooks/useTableTelemetry"
+import { PreparationVisit } from "../../preparation/telemetry"
 import { usePreferences } from "../../call/preferences"
 import type { Campaign, CampaignMember } from "../../types"
 import type { Peer } from "@/features/livekit/client/session"
@@ -15,17 +19,21 @@ export function CampaignScope({ id, children }: { id: string; children: ReactNod
     const query = useCampaign(id),
         c = query.data
     const [opening] = useState(() => new TableOpening())
+    const telemetry = useTelemetry<TelemetryOperation>()
+    const [visit] = useState(() => new PreparationVisit(telemetry))
     const denied = isAxiosError(query.error) && [401, 403, 404].includes(query.error.response?.status ?? 0)
     return (
         <CampaignQuery.Provider value={query}>
             <TableOpeningContext.Provider value={opening}>
-                {c?.status === "active" && c.kind !== "adventure" && !denied ? (
-                    <CampaignCallProvider campaign={c} key={`${c.id}:${c.me.userId}:${c.me.id}`}>
-                        <RecordingProvider campaign={c}>{children}</RecordingProvider>
-                    </CampaignCallProvider>
-                ) : (
-                    children
-                )}
+                <PreparationVisitContext.Provider value={visit}>
+                    {c?.status === "active" && c.kind !== "adventure" && !denied ? (
+                        <CampaignCallProvider campaign={c} key={`${c.id}:${c.me.userId}:${c.me.id}`}>
+                            <RecordingProvider campaign={c}>{children}</RecordingProvider>
+                        </CampaignCallProvider>
+                    ) : (
+                        children
+                    )}
+                </PreparationVisitContext.Provider>
             </TableOpeningContext.Provider>
         </CampaignQuery.Provider>
     )

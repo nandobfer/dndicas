@@ -9,11 +9,13 @@ import { Textarea } from "@/components/ui/opex/textarea"
 import { requestOpexCompose } from "@/features/opex-agent/compose"
 import type { OpexFocusItem } from "@/features/opex-agent/focus"
 import { cn } from "@/lib/utils"
+import { usePreparationVisit } from "../../hooks/usePreparationTelemetry"
 import { IMPROVISATION_KINDS, IMPROVISATION_LABELS, IMPROVISATION_LIMITS, IMPROVISATION_REQUESTS, type ImprovisationKind } from "../../improvisation/constants"
 
 /** Pede um improviso para a cena aberta no Agente Opex que já existe. O pedido usa IA; abrir o menu, não. */
 export function ImproviseMenu({ campaignId, focus, encounter }: { campaignId: string; focus: readonly OpexFocusItem[]; encounter: boolean }) {
     const id = useId()
+    const visit = usePreparationVisit()
     const [open, setOpen] = useState(false)
     const [kind, setKind] = useState<ImprovisationKind>("npc")
     const [guidance, setGuidance] = useState("")
@@ -26,6 +28,7 @@ export function ImproviseMenu({ campaignId, focus, encounter }: { campaignId: st
     const send = () => {
         const text = [IMPROVISATION_REQUESTS[kind], guidance.trim()].filter(Boolean).join("\n\n")
         if (!requestOpexCompose({ text, campaignId, focus })) return void toast.error("O Agente Opex não está disponível agora. Seu texto continua aqui.")
+        visit?.did("preparacao_improviso_iniciado")
         setOpen(false)
         setGuidance("")
     }

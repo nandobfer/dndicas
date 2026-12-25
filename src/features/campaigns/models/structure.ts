@@ -3,6 +3,7 @@ import type { SheetKind, StorySection, StructureFailure, StructureFreedom, Struc
 import type { Budget } from "../server/structure/capacity"
 import type { Segment, StructureItem } from "../structure/types"
 import type { PlanLevels } from "../plan/schema"
+import type { Metered } from "../preparation-telemetry-catalog"
 
 /**
  * Estruturação da campanha (DND-128), só do mestre. Uma por campanha: refazer atualiza a mesma proposta. Nada daqui entra no
@@ -69,6 +70,8 @@ export type StructureDoc = {
     startedAt: number
     updatedAt: number
     finishedAt?: number
+    /** Só para a coleta (DND-147). */
+    metered?: Metered
     /** O mestre concluiu a revisão. */
     reviewedAt?: number
     /** Última aprovação concluída: a montagem do atlas (DND-155) parte dela. */

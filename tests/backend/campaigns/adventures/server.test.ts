@@ -15,6 +15,7 @@ import { marks, materials, parts, versions, type MaterialDoc, type PartDoc, type
 import { CampaignPlans } from "@/features/campaigns/models/plan"
 import { Npcs } from "@/features/campaigns/models/preparation"
 import { sceneDescriptions } from "@/features/campaigns/models/scene-description"
+import { scenePreps, type ScenePrepDoc } from "@/features/campaigns/models/scene-prep"
 import { Scenes } from "@/features/campaigns/models/scenes"
 import { sessionBlocks, sessionPreps } from "@/features/campaigns/models/session-prep"
 import { Changes, TableOps } from "@/features/campaigns/models/table-operations"
@@ -30,8 +31,10 @@ import { getCampaignDetail, listMyCampaigns } from "@/features/campaigns/server/
 import { removeFiles } from "@/features/campaigns/server/materials/files"
 import { LostLease } from "@/features/campaigns/server/structure/job"
 import { sceneTokens } from "@/features/campaigns/server/token-scenes"
+import { telemetry } from "@/features/telemetry/server/telemetry"
+import { fresh, preparation, results } from "../../telemetry/signals"
 import { add, all, any, P, plan } from "../plan/build"
-import { addEntry, op, read, setupWorld, world } from "../world/fixture"
+import { addCharacter, addEntry, addNpc, editEntry, op, party, read, setupWorld, world } from "../world/fixture"
 import { audit, publish, state, storage, U } from "../world/mocks"
 import { adventure, api, ask, campaign, clear, copy, dump, entriesOf, into, LIVED, only, planOf, request, seed, settle, SPELL, status, titled, type Seeded } from "./fixture"
 
@@ -156,6 +159,20 @@ describe("aventura já jogada, usada por dois grupos", () => {
         expect(storage.deleteFile).not.toHaveBeenCalled()
         expect(await copyPieces().countDocuments({})).toBe(0)
     })
+
+    it("a cópia não leva o que a coleta anotou nas rodadas", async () => {
+        await scenePreps().insertOne({ _id: P("Salão"), instance: "x", campaignId: world.id, sessionId: P("Noite 1"), createdBy: U.gm, revision: 1, kind: null, origin: { state: "idle", candidates: [] }, source: null, edit: null, name: "Salão", image: { state: "idle", turn: 0 }, review: { state: "idle", findings: [] }, inspection: null, scene: { state: "idle", turn: 0, sceneId: null }, tasks: [], attempts: 0, next: 0, createdAt: 1, updatedAt: 1 } as ScenePrepDoc)
+        // As coleções da cópia em que a coleta anota; as outras nunca têm esse campo.
+        const marked = ["campaign_material_versions", "campaign_scene_preps", "campaign_session_preps", "campaign_cast_members"]
+        for (const name of marked) await mongoose.connection.collection(name).updateMany({ campaignId: { $in: [world.id, new mongoose.Types.ObjectId(world.id)] as never[] } }, { $set: { metered: { round: "MARCA-DA-COLETA", at: 1 } } })
+        const origin = await dump(world.id)
+        for (const name of marked) expect(text(origin[name]), name).toContain("MARCA-DA-COLETA")
+
+        const saved = await dump(await copy(request(adventure())))
+        for (const name of marked) expect(saved[name]?.length, name).toBeGreaterThan(0)
+        const carried = Object.entries(saved).flatMap(([name, rows]) => (/MARCA-DA-COLETA|"metered"/.test(text(rows)) ? [name] : []))
+        expect(carried).toEqual([])
+    })
 })
 
 /** Na origem, o Salão pede a Capela, que pede o Salão, ou a Saída, que está em outro capítulo. */
@@ -183,6 +200,53 @@ describe("trazer para uma campanha que já existe", () => {
         expect(nodes.filter((node) => node.kind === "chapter").map((node) => [node.title, node.order])).toEqual([["Capítulo 1", 0], ["Capítulo 2", 1]])
         expect(nodes.find((node) => node.title === "Noite 2")!.involved).toEqual([String(duke._id)])
         expect(paths).toHaveLength(1)
+    })
+
+    it("não leva nada do grupo de origem nem mexe no que o destino já tinha", async () => {
+        const duke = (await JournalEntries.findById(s.duke).lean())!
+        const { title, body, subject, relations } = duke.draft
+        await editEntry(s.duke, duke.revision, { title, body, subject, relations, visibility: { mode: "members", memberIds: [world.a] } })
+        await AtlasNodes.updateMany({ campaignId: world.id }, { $set: { visibility: { mode: "members", memberIds: [world.a, world.b] } } })
+        const heroes = [s.hero, (await addCharacter("HEROI-DO-GRUPO"))._id].map(String)
+        await addEntry({ title: "Taverneira", body: "Já morava aqui.", visibility: party }, { campaign: world.other })
+        await addNpc("Guarda")
+        await Npcs.updateOne({ campaignId: world.id, "statBlock.name": "Guarda" }, { $set: { campaignId: world.other } })
+        await CampaignPlans.create({ campaignId: world.other, ...plan(add("Já existia", "chapter")), revision: 1, editedAt: new Date(), updatedBy: U.gm })
+        const members = (await MemberModel.find({ campaignId: world.id }).lean()).map((row) => String(row._id))
+        // O mestre das duas campanhas é a mesma pessoa: só o id de usuário dele pode aparecer.
+        const theirs = [world.id, ...members, U.A, U.B, ...heroes]
+        const origin = text(await dump(world.id))
+        for (const mark of [...theirs, ...LIVED, '"mode":"members"', '"mode":"party"']) expect(origin, mark).toContain(mark)
+        expect((await JournalEntries.findById(s.duke).lean())!.publication).not.toBeNull()
+        const before = await dump(world.other)
+
+        await copy(request(into(world.other)))
+        const after = await dump(world.other)
+        for (const [name, rows] of Object.entries(before)) {
+            for (const row of rows) {
+                const now = after[name]!.find((other) => other._id === row._id)
+                // O plano é um documento só, que recebe os capítulos novos: o que já estava nele continua igual.
+                if (name === "campaign_plans") expect(now!.nodes).toEqual(expect.arrayContaining(row.nodes as unknown[]))
+                else expect(now, name).toEqual(row)
+            }
+        }
+        const old = new Set(Object.entries(before).flatMap(([name, rows]) => (name === "campaign_plans" ? [] : rows.map((row) => row._id))))
+        const added = Object.values(after).flat().filter((row) => !old.has(row._id))
+        for (const mark of [...theirs, ...LIVED]) expect(text(added), mark).not.toContain(mark)
+        const seen = added.filter((row) => row.visibility)
+        expect(seen).toHaveLength(4)
+        for (const row of seen) expect(row).toMatchObject({ visibility: { mode: "master", memberIds: [] } })
+        for (const row of added) expect(row.publication ?? null).toBeNull()
+        for (const name of ["campaign_characters", "campaign_plays", "campaign_journal_notes", "campaign_journal_moments", "campaign_journal_entry_versions"]) expect(after[name], name).toEqual(before[name])
+
+        const goblin = (await Npcs.findOne({ campaignId: world.other, "statBlock.name": "Goblin" }).lean())!
+        expect(goblin).toMatchObject({ hpCurrent: goblin.hpMax, conditions: [], permissions: { read: false, edit: false, move: false } })
+        expect(await titled(world.other, "Cripta")).toMatchObject({ happened: false })
+        expect(await encounters().findOne({ campaignId: world.other })).toMatchObject({ started: null, outcome: null, party: [] })
+        expect((await Tokens.find({ campaignId: world.other }).lean()).map((row) => row.live)).toEqual([null])
+        const { currentNodeId, nodes } = await planOf(world.other)
+        expect(currentNodeId).toBeNull()
+        expect(nodes.find((node) => node.title === "Salão")).toMatchObject({ status: "suggested", entryId: null })
     })
 
     it("atravessa a aventura: a mesma pessoa vinda da base e da campanha é uma só", async () => {
@@ -826,5 +890,93 @@ describe("quem pode", () => {
         expect(list.find((row) => row.id === base)).toMatchObject({ kind: "adventure", adventure: { levels: { from: 3, to: 6 }, chapters: 2, sessions: 2, created: [{ id, name: "Mesa nova" }] } })
         expect(list.find((row) => row.id === id)!.origin).toEqual({ id: base, name: "Base da cripta" })
         expect((await getCampaignDetail(id, U.A)).origin).toBeUndefined()
+    })
+})
+
+describe("a coleta para o Prognóstico (DND-147)", () => {
+    beforeEach(fresh)
+    const long = () => ({ round: 1, at: Date.now() - 600_000 })
+    const spent = () => preparation("operation_duration_seconds_sum", "adventure.run")[""] ?? 0
+    const fail = async () => {
+        storage.copyFile.mockRejectedValue(new Error("fora"))
+        const { id } = await ask(request(adventure()))
+        await settle()
+        expect(results("adventure.run")).toEqual({})
+        for (let i = 0; i < 4; i++) await settle()
+        expect((await status(id)).state).toBe("failed")
+        return id
+    }
+
+    it("guardar, começar e trazer são pedidos diferentes, e cada cópia tem um desfecho", async () => {
+        const base = await copy(request(adventure()))
+        const made = (await copies().findOne({}))!
+        expect(preparation("items_total")).toEqual({ "adventure/created": Object.values(made.counts).reduce((sum, amount) => sum + amount, 0) })
+        await copy(request(campaign("Mesa nova"), { sourceId: base }))
+        await copy(request(into(world.other)))
+        expect([results("adventure.save"), results("adventure.start"), results("adventure.run")]).toEqual([{ ok: 1 }, { ok: 1 }, { ok: 3 }])
+    })
+
+    it("repetir o pedido não conta de novo, e a espera é separada da execução", async () => {
+        const operation = op()
+        for (let i = 0; i < 2; i++) await ask(request(adventure()), operation)
+        await sweepCopies({ schedule: false })
+        await ask(request(adventure()), operation)
+        expect([results("adventure.save"), results("adventure.run")]).toEqual([{ ok: 1 }, { ok: 1 }])
+        expect(preparation("wait_seconds_count")).toEqual({ "adventure.run": 1 })
+        expect(preparation("operation_duration_seconds_count", "adventure.run")).toEqual({ "": 1 })
+        expect(preparation("resumes_total")).toEqual({})
+    })
+
+    it("a que caiu no meio é retomada e tem um só desfecho, contado desde o início", async () => {
+        const { id } = await ask(request(adventure()))
+        await copies().updateOne({ _id: id }, { $set: { claim: "morto", until: Date.now() - 1, metered: long() } })
+        await settle()
+        expect(results("adventure.run")).toEqual({ ok: 1 })
+        expect(preparation("resumes_total")).toEqual({ "adventure.run/interrupted": 1 })
+        expect(spent()).toBeGreaterThanOrEqual(600)
+    })
+
+    it("só a última tentativa é falha, e dispensar a que falhou não é outro desfecho", async () => {
+        const id = await fail()
+        expect(results("adventure.run")).toEqual({ error: 1 })
+        await read(api(`copies/${id}/cancel`, "POST"))
+        await settle()
+        expect(results("adventure.run")).toEqual({ error: 1 })
+        expect(preparation("failures_total")).toEqual({ "adventure.run/internal": 1 })
+        expect(preparation("items_total")).toEqual({})
+    })
+
+    it("tentar de novo é outra medição, sem o tempo da anterior", async () => {
+        const id = await fail()
+        await copies().updateOne({ _id: id }, { $set: { metered: long() } })
+        storage.copyFile.mockReset().mockResolvedValue(undefined)
+        await read(api(`copies/${id}/retry`, "POST"))
+        await settle()
+        expect(results("adventure.run")).toEqual({ error: 1, ok: 1 })
+        // Continuar a que falhou não é outro pedido.
+        expect(preparation("requests_total")).toEqual({ "adventure.run/one": 1 })
+        expect(preparation("resumes_total")["adventure.run/master"]).toBe(1)
+        expect(spent()).toBeLessThan(600)
+    })
+
+    it("parar conta uma vez, e perder o acesso é recusa, não defeito", async () => {
+        const { id } = await ask(request(adventure()))
+        for (let i = 0; i < 2; i++) await read(api(`copies/${id}/cancel`, "POST"))
+        await settle()
+        expect(results("adventure.run")).toEqual({ cancelled: 1 })
+        storage.copyFile.mockImplementationOnce(async () => void access.blocked.add(U.gm))
+        await ask(request(adventure()))
+        await settle()
+        expect(results("adventure.run")).toEqual({ cancelled: 1, refused: 1 })
+    })
+
+    it("desligada, nada é gravado para ela; ligada, nenhum nome sai", async () => {
+        telemetry.configure({ enabled: false })
+        await copy(request(adventure()))
+        expect((await copies().findOne({}))!.metered).toBeUndefined()
+        expect(telemetry.render()).not.toContain("dndicas_preparation")
+        fresh()
+        await copy(request(adventure("Nome da base")))
+        expect(telemetry.render()).not.toMatch(new RegExp(`Nome da base|Varn|Cripta|${world.id}|${U.gm}`))
     })
 })

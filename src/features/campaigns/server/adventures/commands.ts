@@ -8,6 +8,7 @@ import { copies, type CopyDoc } from "../../models/adventures"
 import { CampaignPlanVersions } from "../../models/plan"
 import { loadMaster, requireWritable, type Master } from "../materials/access"
 import { instance } from "../materials/uploads"
+import { countRequest, countResume, measurePreparation, runsCancelled } from "../preparation-telemetry"
 import { originalMissing } from "./baseline"
 import { auditCopy, notifyCopy } from "./notify"
 import { wakeCopies } from "./wake"
@@ -24,9 +25,17 @@ export async function authorizeCopy({ sourceId, target }: Pick<CopyRequest, "sou
 
 /** Repetir o pedido com a mesma `operation` devolve a mesma cópia. */
 export async function startCopy(userId: string, operation: string, request: CopyRequest): Promise<CopyDoc> {
+    const run = () => askCopy(userId, operation, request)
+    const { kind } = request.target
+    // Trazer trechos para uma campanha que já existe não é guardar nem começar: só a cópia dela é medida.
+    const { copy } = kind === "existing" ? await run() : await measurePreparation(kind === "adventure" ? "adventure.save" : "adventure.start", run, { skip: ({ repeated }) => repeated })
+    return copy
+}
+
+async function askCopy(userId: string, operation: string, request: CopyRequest): Promise<{ copy: CopyDoc; repeated: boolean }> {
     await authorizeCopy(request, userId)
     const known = await copies().findOne({ ownerId: userId, operation })
-    if (known) return known
+    if (known) return { copy: known, repeated: true }
     if (request.version === "original") {
         const missing = originalMissing({ original: await CampaignPlanVersions.findOne({ campaignId: request.sourceId, kind: "original" }).lean() })
         if (missing) throw new DomainError(409, missing, "NO_ORIGINAL")
@@ -56,13 +65,14 @@ export async function startCopy(userId: string, operation: string, request: Copy
         await copies().insertOne(copy)
     } catch (error) {
         const twin = (error as { code?: unknown })?.code === 11000 ? await copies().findOne({ ownerId: userId, operation }) : null
-        if (twin) return twin
+        if (twin) return { copy: twin, repeated: true }
         throw error
     }
+    countRequest("adventure.run")
     await auditCopy(userId, copy._id, "CRIAR", { sourceId: copy.sourceId, targetId: copy.targetId, target: request.target.kind, version: request.version })
     wakeCopies()
     await notifyCopy(copy._id, userId)
-    return copy
+    return { copy, repeated: false }
 }
 
 /**
@@ -71,13 +81,15 @@ export async function startCopy(userId: string, operation: string, request: Copy
  */
 export async function cancelCopy(userId: string, copyId: string) {
     const now = Date.now()
-    const saved = await copies().findOneAndUpdate({ _id: copyId, ownerId: userId, state: { $in: ["running", "failed"] } }, { $set: { state: "canceled", dirty: true, attempts: 0, next: now, updatedAt: now, finishedAt: now }, $inc: { revision: 1 } }, { returnDocument: "after" })
+    const saved = await copies().findOneAndUpdate({ _id: copyId, ownerId: userId, state: { $in: ["running", "failed"] } }, { $set: { state: "canceled", dirty: true, attempts: 0, next: now, updatedAt: now, finishedAt: now }, $inc: { revision: 1 } }, { returnDocument: "before" })
     if (!saved) {
         const copy = await copies().findOne({ _id: copyId, ownerId: userId })
         if (!copy) throw copyMissing()
         if (copy.state === "ready") throw new DomainError(409, "A cópia já terminou.", "COPY_FINISHED")
         return
     }
+    // A que falhou já teve o desfecho dela: aqui só é dispensada.
+    if (saved.state === "running") runsCancelled("adventure.run")
     await auditCopy(userId, copyId, "ATUALIZAR", { state: "canceled", stage: saved.stage })
     wakeCopies()
     await notifyCopy(copyId, userId)
@@ -93,8 +105,9 @@ export async function retryCopy(userId: string, copyId: string) {
     const now = Date.now()
     // Com espaço, limite ou arquivo faltando, a origem ou o destino mudou: separa de novo.
     const again = copy.failure === "storage" || copy.failure === "internal" ? {} : { stage: "read" as const }
-    const saved = await copies().updateOne({ _id: copyId, state: "failed", $or: [{ until: { $exists: false } }, { until: { $lte: now } }] }, { $set: { state: "running", dirty: false, attempts: 0, next: now, updatedAt: now, ...again }, $unset: { failure: 1, detail: 1, claim: 1, until: 1 }, $inc: { revision: 1 } })
+    const saved = await copies().updateOne({ _id: copyId, state: "failed", $or: [{ until: { $exists: false } }, { until: { $lte: now } }] }, { $set: { state: "running", dirty: false, attempts: 0, next: now, updatedAt: now, ...again }, $unset: { failure: 1, detail: 1, claim: 1, until: 1, metered: 1 }, $inc: { revision: 1 } })
     if (!saved.matchedCount) throw new DomainError(409, "A cópia está sendo limpa. Tente de novo em instantes.", "COPY_BUSY")
+    countResume("adventure.run", "master")
     await auditCopy(userId, copyId, "ATUALIZAR", { state: "running" })
     wakeCopies()
     await notifyCopy(copyId, userId)

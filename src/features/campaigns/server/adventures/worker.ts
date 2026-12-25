@@ -5,6 +5,7 @@ import { COPY_LIMITS as L, FINAL_COPY_FAILURES } from "../../adventures/constant
 import { copies, copyOrigins, copyPieces, type CopyDoc } from "../../models/adventures"
 import { CampaignPlans } from "../../models/plan"
 import { instance } from "../materials/uploads"
+import { claimed, countItems, countResume, runEnded, runStarted } from "../preparation-telemetry"
 import { changed } from "../realtime"
 import { backoff, free, leased, LostLease } from "../structure/job"
 import { mayCopy } from "./access"
@@ -19,6 +20,8 @@ import { wakeCopies } from "./wake"
 const REST = 60_000
 /** Quanto uma cópia que falhou guarda do que já fez, à espera de "Tentar de novo". */
 const KEEP = 24 * 3600_000
+/** Só para a coleta: a cópia não tem número de rodada, e tentar de novo apaga o início gravado. */
+const ROUND = 1
 const STAGES = { read: readStage, files: filesStage, heavy: heavyStage, finish: finishStage }
 let busy = false
 
@@ -38,9 +41,10 @@ export async function sweepCopies(options: { schedule?: boolean } = {}) {
     const next = await copies().findOne({ instance: instance(), $or: [{ state: "running" }, { dirty: true }] }, { sort: { next: 1 }, projection: { next: 1, until: 1 } })
     if (next) wakeCopies(Math.min(REST, Math.max(1000, Math.max(next.next, next.until ?? 0) - Date.now())))
 }
-function claim() {
+async function claim() {
     const now = Date.now()
-    return copies().findOneAndUpdate(due(now), { $set: { claim: randomUUID(), until: now + L.leaseMs } }, { sort: { next: 1 }, returnDocument: "after" })
+    const own = { claim: randomUUID(), until: now + L.leaseMs }
+    return claimed(await copies().findOneAndUpdate(due(now), { $set: own }, { sort: { next: 1 }, returnDocument: "before" }), own, ROUND)
 }
 const release = (copy: CopyDoc) => copies().updateOne({ _id: copy._id, claim: copy.claim! }, { $unset: { claim: 1, until: 1 } }).catch(() => undefined)
 
@@ -53,6 +57,8 @@ async function work(copy: CopyDoc) {
         },
         async (signal) => {
             const job: CopyJob = { copy, signal }
+            // Na primeira passada, `next` ainda é a hora do pedido.
+            await runStarted("adventure.run", copy, { round: ROUND, since: copy.next }, (metered) => copies().updateOne({ _id: copy._id, claim: copy.claim!, state: "running" }, { $set: { metered } }))
             try {
                 while (copy.state === "running") {
                     if (!(await mayCopy(copy))) throw new CopyError("access")
@@ -64,6 +70,10 @@ async function work(copy: CopyDoc) {
             }
         },
     )
+    if (copy.state === "ready") {
+        runEnded("adventure.run", copy, "ok")
+        countItems("adventure", "created", Object.values(copy.counts).reduce((sum, amount) => sum + amount, 0))
+    }
     await release(copy)
     if (copy.state === "ready") await announce(copy)
     await notifyCopy(copy._id, copy.ownerId)
@@ -75,8 +85,13 @@ async function failed(job: CopyJob, error: unknown) {
     const attempts = copy.attempts + 1
     logger.warn({ module: "campaign-copies", copyId: copy._id, stage: copy.stage, attempts, code, reason: (error as Error)?.name }, "Uma etapa da cópia de preparação falhou.")
     const final = FINAL_COPY_FAILURES.includes(code)
-    if (!final && code !== "changed" && attempts < L.attempts) return commit(job, { attempts, next: Date.now() + backoff(attempts) })
+    if (!final && code !== "changed" && attempts < L.attempts) {
+        await commit(job, { attempts, next: Date.now() + backoff(attempts) })
+        return countResume("adventure.run", "automatic")
+    }
     await commit(job, { state: "failed", failure: code, ...(error instanceof CopyError && error.detail ? { detail: error.detail } : {}), attempts, dirty: true, next: Date.now() + (final ? 0 : KEEP) })
+    // Aqui, "limit" é a escolha que não cabe no destino, e não o limite do provedor.
+    runEnded("adventure.run", copy, "error", code === "limit" ? "size" : code)
     await auditCopy(copy.ownerId, copy._id, "ATUALIZAR", { state: "failed", stage: copy.stage, code })
 }
 

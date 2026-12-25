@@ -19,10 +19,12 @@ import { recordOf } from "../analysis/records"
 import { requireWritable, type Master } from "../materials/access"
 import { instance } from "../materials/uploads"
 import { contentOf } from "../plan/plan"
+import { countRequest, countResume, countSuggestions, runsCancelled } from "../preparation-telemetry"
 import { changesOf } from "../structure/commands"
 import { settleItem } from "../structure/items"
 import { longText, plain, textOf } from "../structure/sheets"
 import { chapterConflict, chapterMissing, chapterRunning, partMissing } from "./access"
+import { operationOf } from "./job"
 import { loadParts, storeParts, type StoredPart } from "./parts"
 import { requireChapter, scopesOf } from "./queries"
 import { auditChapter, notifyChapters } from "./realtime"
@@ -91,6 +93,7 @@ export async function startChapters(master: Master, input: ChapterStartInput) {
     await starting.catch((error: { code?: number }) => {
         throw error.code === 11000 ? chapterConflict() : error
     })
+    countRequest("chapter.run", input.chapters.length)
     wakeChapters()
     for (const { id } of input.chapters) await auditChapter(userId, id, { action: "iniciar", batch: input.chapters.length, scopes: scopes.get(id)!.length, freedom: input.freedom })
     await notifyChapters(campaignId, userId)
@@ -100,16 +103,18 @@ export async function startChapters(master: Master, input: ChapterStartInput) {
 export async function retryChapter(master: Master, chapterId: string, revision: number) {
     await requireAgent()
     await requireOpenChapters(master.campaignId, await planNow(master.campaignId), [chapterId])
-    const saved = await chapterPreps().updateOne({ _id: chapterId, campaignId: master.campaignId, revision, state: { $in: ["failed", "canceled"] } }, { $set: { ...begin(), instance: instance(), ownerId: master.userId }, $inc: { revision: 1, generation: 1 }, $unset: RELEASE })
-    if (!saved.matchedCount) throw chapterConflict()
+    const saved = await chapterPreps().findOneAndUpdate({ _id: chapterId, campaignId: master.campaignId, revision, state: { $in: ["failed", "canceled"] } }, { $set: { ...begin(), instance: instance(), ownerId: master.userId }, $inc: { revision: 1, generation: 1 }, $unset: RELEASE }, { projection: { redo: 1 } })
+    if (!saved) throw chapterConflict()
+    countResume(operationOf(saved), "master")
     wakeChapters()
     await announce(master, chapterId, "continuar")
 }
 
 export async function cancelChapter(master: Master, chapterId: string) {
     const { campaignId } = master
-    const saved = await chapterPreps().updateOne({ _id: chapterId, campaignId, state: "running" }, { $set: { state: "canceled", updatedAt: Date.now() }, $inc: { revision: 1, generation: 1 }, $unset: { claim: 1, until: 1 } })
-    if (!saved.matchedCount) return
+    const saved = await chapterPreps().findOneAndUpdate({ _id: chapterId, campaignId, state: "running" }, { $set: { state: "canceled", updatedAt: Date.now() }, $inc: { revision: 1, generation: 1 }, $unset: { claim: 1, until: 1 } }, { projection: { redo: 1 } })
+    if (!saved) return
+    runsCancelled(operationOf(saved))
     // Quem esperava por este segue já, sem ele.
     await chapterPreps().updateMany({ campaignId, waits: chapterId, state: "running", claim: { $exists: false } }, { $set: { next: Date.now() } })
     wakeChapters()
@@ -133,6 +138,7 @@ export async function redoPart(master: Master, chapterId: string, revision: numb
         await storeParts(campaignId, chapterId, parts, session)
         return part.kind
     })
+    countRequest("chapter.redo")
     wakeChapters()
     await announce(master, chapterId, "refazer-parte", { kind })
 }
@@ -301,6 +307,8 @@ export async function commandChapter(master: Master, chapterId: string, revision
         }
         if (command.type === "pacing") await preferred(campaignId, { ...doc.config, minutes: command.minutes, pace: command.pace }, session)
     })
+    // Só o que estava pendente pode ser recusado.
+    if (command.type === "reject") countSuggestions("chapters", "discarded", new Set(command.ids).size)
     await announce(master, chapterId, command.type)
 }
 

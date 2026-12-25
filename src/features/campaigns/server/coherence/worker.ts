@@ -8,8 +8,9 @@ import { hypothesisProblem } from "../../coherence/hypothesis"
 import { simulate } from "../../coherence/simulate"
 import { coherenceReadings, coherenceRuns, simulations, type CoherenceRunDoc } from "../../models/coherence"
 import { instance } from "../materials/uploads"
+import { claimed, countResume, runEnded, runsCancelled, runStarted } from "../preparation-telemetry"
 import { backoff, failureOf, free, LEASE, leased, LostLease, StageError } from "../structure/job"
-import { commit, progress, type CoherenceJob } from "./job"
+import { commit, progress, type CoherenceJob, operationOf } from "./job"
 import { notifyCoherence } from "./realtime"
 import { loadCoherence } from "./source"
 import { readSimulation, readUnit, simulationStamp } from "./stages"
@@ -46,7 +47,8 @@ export async function sweepCoherence(options: { schedule?: boolean } = {}) {
 
 async function claim() {
     const now = Date.now()
-    return coherenceRuns().findOneAndUpdate({ instance: instance(), state: "running", ...free(now) }, { $set: { claim: randomUUID(), until: now + LEASE, updatedAt: now } }, { sort: { next: 1, startedAt: 1 }, returnDocument: "after" })
+    const own = { claim: randomUUID(), until: now + LEASE, updatedAt: now }
+    return claimed(await coherenceRuns().findOneAndUpdate({ instance: instance(), state: "running", ...free(now) }, { $set: own }, { sort: { next: 1, startedAt: 1 }, returnDocument: "before" }), own)
 }
 
 async function work(doc: CoherenceRunDoc) {
@@ -72,9 +74,16 @@ async function work(doc: CoherenceRunDoc) {
 
 const finish = (job: CoherenceJob, left = 0) => commit(job, { state: "ready", left, attempts: 0, finishedAt: Date.now() }, { bump: true })
 
+const started = (job: CoherenceJob) => runStarted(operationOf(job.doc), job.doc, { round: job.doc.round, since: job.doc.startedAt }, (metered) => commit(job, { metered }))
+async function done(job: CoherenceJob, left = 0) {
+    await finish(job, left)
+    runEnded(operationOf(job.doc), job.doc, "ok")
+}
+
 /** Cada cena, NPC ou missão é gravada assim que fica pronta: parar ou falhar no meio não perde o que já foi pago. */
 async function readAll(job: CoherenceJob) {
     const campaignId = job.doc._id
+    await started(job)
     const { units, unread } = await loadCoherence(campaignId)
     const batch = unread.slice(0, L.readings)
     if (!units.length) throw new StageError("empty", true)
@@ -94,27 +103,32 @@ async function readAll(job: CoherenceJob) {
     }
     await commit(job, {})
     await coherenceReadings().deleteMany({ campaignId, unit: { $nin: units.map((unit) => unit.id) } })
-    await finish(job, unread.length - batch.length)
+    await done(job, unread.length - batch.length)
 }
 
-/** Se o mestre saiu da simulação ou trocou a hipótese, não há o que analisar. */
+/** O mestre saiu da simulação ou trocou a hipótese, ou ela deixou de valer: não há o que analisar, e o pedido termina como cancelado. */
+async function gone(job: CoherenceJob) {
+    await finish(job)
+    runsCancelled(operationOf(job.doc))
+}
 async function analyzeSimulation(job: CoherenceJob, revision: number) {
     const campaignId = job.doc._id
     const doc = await simulations().findOne({ _id: campaignId, revision })
-    if (!doc) return finish(job)
+    if (!doc) return gone(job)
     await progress(job, "simulation", 0, 1)
     const { base } = await loadCoherence(campaignId)
-    if (hypothesisProblem(base, doc.hypothesis)) return finish(job)
+    if (hypothesisProblem(base, doc.hypothesis)) return gone(job)
+    await started(job)
     const result = simulate(base, doc.hypothesis)
     const stamp = simulationStamp(result, doc.context)
     // Uma retomada depois de gravar não paga de novo pela mesma análise.
-    if (doc.reading?.stamp === stamp) return finish(job)
+    if (doc.reading?.stamp === stamp) return done(job)
     const ideas = await readSimulation(job, result, doc.context)
     await mongoose.connection.transaction(async (session) => {
         await commit(job, {}, { session })
         await simulations().updateOne({ _id: campaignId, revision }, { $set: { reading: { stamp, ideas } } }, { session })
     })
-    await finish(job)
+    await done(job)
 }
 
 /** Repetir só ajuda quando o motivo é passageiro; o que já foi respondido continua guardado. */
@@ -122,6 +136,10 @@ async function fail(job: CoherenceJob, error: unknown) {
     const { code, final } = failureOf(error)
     const attempts = ((await coherenceRuns().findOne({ _id: job.doc._id }, { projection: { attempts: 1 } }))?.attempts ?? 0) + 1
     logger.warn({ module: "campaign-coherence", campaignId: job.doc._id, code, attempts, ...(code === "internal" ? { reason: (error as Error)?.name } : {}) }, "Leitura de coerência falhou.")
-    if (!final && attempts < job.settings.attempts) return commit(job, { attempts, next: Date.now() + backoff(attempts) })
+    if (!final && attempts < job.settings.attempts) {
+        await commit(job, { attempts, next: Date.now() + backoff(attempts) })
+        return countResume(operationOf(job.doc), "automatic")
+    }
     await commit(job, { attempts, state: "failed", failure: code, finishedAt: Date.now() }, { bump: true })
+    runEnded(operationOf(job.doc), job.doc, "error", code)
 }

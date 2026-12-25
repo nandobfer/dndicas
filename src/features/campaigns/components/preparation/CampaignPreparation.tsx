@@ -4,6 +4,7 @@ import { MotionConfig } from "framer-motion"
 import { ClipboardList, Compass, FileStack, Globe2, History as Past, Hourglass, Layers, MapPinned, Route, ScanSearch, Users, Shield, Sparkles, Waypoints, Map as MapIcon } from "lucide-react"
 import { CampaignMaps } from "../maps/CampaignMaps"
 import { IntegrationTabs } from "@/features/integrations/components/tabs/IntegrationTabs"
+import { usePreparationPlace } from "../../hooks/usePreparationTelemetry"
 import { useMarkedPlace } from "../../hooks/useMarkedPlace"
 import type { Campaign } from "../../types"
 import type { PreparationArea } from "../../world/constants"
@@ -104,6 +105,7 @@ export function CampaignPreparation({
     const mounted = (id: PreparationTab) => visited.has(id)
     const root = useRef<HTMLElement>(null)
     useMarkedPlace(central?.location.mark ?? null)
+    usePreparationPlace(central?.location ?? null, root)
     // IDs únicos por instância: a mesa pode montar duas Preparações ao mesmo tempo (Cenas e combate, uma delas minimizada).
     const scope = "preparation-" + useId().replace(/[^a-zA-Z0-9]/g, "")
     // O IntegrationTabs gera IDs fixos (`integration-tab-{id}`) e aponta `aria-controls` para o painel interno dele (vazio e

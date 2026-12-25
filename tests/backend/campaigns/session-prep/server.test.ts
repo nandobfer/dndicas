@@ -30,6 +30,8 @@ import { addMaterial, addVersion, BOOK } from "../structure/mocks"
 import { addEntry, caller, op, read, setupWorld, world, type Handler } from "../world/fixture"
 import { audit, publish, state, U } from "../world/mocks"
 import { agent, ai, block, calls, code, part, promptsOf, resetPreps, sessionOf, story } from "./mocks"
+import { telemetry } from "@/features/telemetry/server/telemetry"
+import { fresh, preparation, results } from "../../telemetry/signals"
 
 vi.mock("@/lib/db", async () => (await import("../world/mocks")).db)
 vi.mock("@/core/database/db", async () => (await import("../world/mocks")).coreDb)
@@ -516,9 +518,18 @@ describe("preparar de novo", () => {
     it("a retomada conta e acorda só o que ficou parado", async () => {
         await seed()
         await start([ONE])
+        ai.before = async (stage) => {
+            if (stage === "scene") throw new Error("queda")
+        }
+        await sweep()
+        expect(calls()).toContain("outline")
+        ai.before = null
+        ai.generate.mockClear()
         await sessionPreps().updateOne({ _id: ONE }, { $set: { claim: "morto", until: Date.now() - 1, next: 0 } })
         expect(await recoverPreps()).toBe(1)
         await vi.waitFor(async () => expect((await sessionPreps().findOne({ _id: ONE }))!.state).toBe("ready"))
+        // O que já tinha sido pago antes da queda não é pedido de novo.
+        expect(calls()).not.toContain("outline")
         expect(await recoverPreps()).toBe(0)
     })
 })
@@ -1003,5 +1014,92 @@ describe("diário e mesa", () => {
         const path = `${ONE}/scenes/${dto.scenes[0]!.id}/resource`
         await read(api(path, "POST", { kind: "scene", id: "f".repeat(24) }, { rev: dto.planRevision }), 400)
         await read(api(path, "POST", { kind: "image", id: null }, { rev: dto.planRevision }))
+    })
+})
+
+describe("a coleta para o Prognóstico (DND-147)", () => {
+    beforeEach(() => fresh())
+
+    it("cada sessão do lote é um pedido com o seu desfecho, e as cenas entram como criadas ou aproveitadas", async () => {
+        await seed()
+        await start([ONE, TWO])
+        await work()
+        expect(preparation("requests_total")).toEqual({ "session.run/batch": 2, "atlas.build/auto": 1 })
+        expect(results("session.run")).toEqual({ ok: 2 })
+        expect(preparation("items_total")).toEqual({ "sessions/created": 6 })
+        fresh()
+        ai.take = 2
+        await run()
+        expect(preparation("requests_total")).toEqual({ "session.run/one": 1 })
+        expect(preparation("items_total")).toEqual({ "sessions/reused": 3 })
+    })
+
+    it("a que caiu no meio é retomada, e parar conta como cancelada, uma vez, e não como falha", async () => {
+        await seed()
+        await start([ONE])
+        const { generation } = (await sessionPreps().findOne({ _id: ONE }))!
+        await sessionPreps().updateOne({ _id: ONE }, { $set: { claim: "morto", until: Date.now() - 1, metered: { round: generation, at: Date.now() - 600_000 } } })
+        await work()
+        expect(preparation("resumes_total")).toEqual({ "session.run/interrupted": 1 })
+        expect(preparation("operation_duration_seconds_sum")["session.run"]).toBeGreaterThanOrEqual(600)
+        fresh()
+        await start([ONE])
+        await post("cancel")
+        await work()
+        expect(results("session.run")).toEqual({ cancelled: 1 })
+        expect(preparation("failures_total")).toEqual({})
+    })
+
+    it("unir a sessão em preparo a outra encerra a rodada dela, só depois de gravado", async () => {
+        await seed()
+        await start([ONE, TWO])
+        await edit(...mergeCommands(await content(), ONE, new Set()))
+        await vi.waitFor(() => expect(results("session.run")).toEqual({ cancelled: 1 }))
+        await work()
+        expect(results("session.run")).toEqual({ cancelled: 1, ok: 1 })
+    })
+
+    it("a edição recusada não conta a rodada como parada", async () => {
+        await seed()
+        await start([ONE, TWO])
+        await read(planApi("commands", "POST", { commands: [remove("Noite 2")] }, { rev: 99, operation: op() }), 409)
+        await work()
+        expect(results("session.run")).toEqual({ ok: 2 })
+    })
+
+    it("conta o que o mestre fez com cada trecho da IA, e não o que ele fez com o próprio texto", async () => {
+        await addEntry({ title: "Mira", body: "Guia." })
+        await seed()
+        const first = await run()
+        const fight = blockIn(first, "encounter")
+        const changed = await onBlock(fight, { type: "edit", content: { ...fight.content, terrain: "Uma ponte de cordas." } })
+        await onBlock(blockIn(changed, "encounter"), { type: "edit", content: { ...fight.content, terrain: "Uma ponte de pedra." } })
+        await onBlock(blockIn(first, "alternative", "chegada"), { type: "remove" })
+        await onBlock(blockIn(first, "npc"), { type: "lock", locked: true })
+        expect(preparation("suggestions_total")).toEqual({ "sessions/adjusted": 1, "sessions/discarded": 1 })
+        ai.take = 2
+        await onBlock(blockIn(await run(), "encounter"), { type: "suggestion", use: true })
+        expect(preparation("suggestions_total")).toEqual({ "sessions/adjusted": 1, "sessions/discarded": 1, "sessions/accepted": 1 })
+    })
+
+    it("refazer uma cena não conta como uma rodada", async () => {
+        await seed()
+        const first = await run()
+        fresh()
+        await post("rewrite", { mode: "redo", target: { type: "scene", id: sceneIn(first, "encontro").id }, guidance: "" })
+        await work()
+        expect([results("session.redo"), results("session.run"), preparation("requests_total")]).toEqual([{ ok: 1 }, {}, { "session.redo/one": 1 }])
+    })
+
+    it("desligada, prepara igual e nada é gravado para ela; ligada, nenhum texto sai", async () => {
+        telemetry.configure({ enabled: false })
+        await seed()
+        expect((await run()).run!.state).toBe("ready")
+        expect((await sessionPreps().findOne({}))!.metered).toBeUndefined()
+        expect(telemetry.render()).not.toContain("dndicas_preparation")
+        fresh()
+        await run()
+        expect(results("session.run")).toEqual({ ok: 1 })
+        expect(telemetry.render()).not.toMatch(new RegExp(`Noite|cripta|sino|${world.id}|${U.gm}`))
     })
 })

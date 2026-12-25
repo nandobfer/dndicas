@@ -10,8 +10,11 @@ import { notifyMaterials } from "@/features/campaigns/server/materials/realtime"
 import { cleanMaterials, discardVersion } from "@/features/campaigns/server/materials/uploads"
 import { holdMaterialsWorker } from "@/features/campaigns/server/materials/wake"
 import { sweepMaterials } from "@/features/campaigns/server/materials/worker"
+import { telemetry } from "@/features/telemetry/server/telemetry"
 import { AiConsumption } from "@/lib/db/models/AiConsumption"
 import { SafeFetchError } from "@/lib/net/safe-fetch"
+import { NextRequest } from "next/server"
+import { fresh, preparation, results } from "../../telemetry/signals"
 import { audit, publish, state, U } from "../world/mocks"
 import { caller, read, setupWorld, world, type Handler } from "../world/fixture"
 import { docx, filler, pdf, xlsx, zip } from "./files"
@@ -845,5 +848,241 @@ describe("custo", () => {
         expect((await detail(material.id)).current.cost).toEqual({ usd: 0.03, calls: 1 })
         await AiConsumption.collection.insertOne(row("2", {}) as never)
         expect((await detail(material.id)).current.cost).toEqual({ usd: null, calls: 2 })
+    })
+})
+
+describe("a coleta para o Prognóstico (DND-147)", () => {
+    beforeEach(() => fresh())
+    const scanned = (count: number) => pdf(Array.from({ length: count }, (_, i) => ({ image: [40 + i * 3, 90, 120] as [number, number, number] })))
+
+    it("o material lido conta uma vez, mesmo passando por várias fases, e o repetido não vira outro", async () => {
+        await send("livro.pdf", scanned(2))
+        await drain()
+        expect(results("material.import")).toEqual({ ok: 1 })
+        expect(preparation("operation_duration_seconds_count", "material.import")).toEqual({ "": 1 })
+        expect(preparation("resumes_total")).toEqual({})
+        expect(preparation("materials_total")).toEqual({ "pdf/1mb": 1 })
+        expect((await send("copia.pdf", scanned(2))).status).toBe("duplicate")
+        await drain()
+        expect(results("material.import")).toEqual({ ok: 1, refused: 1 })
+        expect(preparation("items_total", "materials")).toEqual({ created: 1, deduplicated: 1 })
+        expect(preparation("requests_total")).toEqual({ "material.import/one": 2 })
+        expect(preparation("materials_total")).toEqual({ "pdf/1mb": 1 })
+    })
+
+    it("confirmar o mesmo envio de novo não conta outro material", async () => {
+        const { id, url } = await reserve("a.txt", 5)
+        files.set(url.replace("https://storage.test/", ""), Buffer.from("certo"))
+        await Promise.all([complete(id), complete(id)])
+        await complete(id)
+        expect(preparation("items_total")).toEqual({ "materials/created": 1 })
+        expect(preparation("materials_total")).toEqual({ "text/1mb": 1 })
+    })
+
+    it("a versão nova aproveita o material, e o compactado conta cada arquivo", async () => {
+        const { material } = await send("a.txt", "Primeira versão.")
+        await send("a.txt", "Segunda versão.", { replace: material.id })
+        expect(preparation("items_total", "materials")).toEqual({ created: 1, reused: 1 })
+        await drain()
+        fresh()
+        await send("pacote.zip", zip([{ name: "um.txt", data: "Conteúdo um." }, { name: "dois.txt", data: "Conteúdo dois." }]))
+        await drain()
+        expect(results("material.import")).toEqual({ ok: 3 })
+        // Um pedido para cada desfecho, também para o que veio dentro do pacote.
+        expect(preparation("requests_total")).toEqual({ "material.import/one": 1, "material.import/batch": 2 })
+        expect(preparation("materials_total")).toEqual({ "archive/1mb": 1, "text/1mb": 2 })
+    })
+
+    it("à espera do mestre não é fim; ler com IA depois é que encerra, uma vez", async () => {
+        ai.settings.automaticPages = 1
+        const { material } = await send("livro.pdf", scanned(2))
+        await drain()
+        const { id, state: current } = (await detail(material.id)).current
+        expect([current, results("material.import")]).toEqual(["waiting", {}])
+        expect((await versionOf(material.id)).metered).toBeUndefined()
+        for (let i = 0; i < 2; i++) await read(api("read", "POST", { versions: [id] }))
+        await drain()
+        expect(results("material.import")).toEqual({ ok: 1 })
+        expect(preparation("requests_total")).toEqual({ "material.import/one": 1 })
+    })
+
+    it("o envio que não chegou, chegou incompleto ou não é aceito termina como recusa, uma vez, mesmo confirmado de novo", async () => {
+        const arrive = async (name: string, size: number, body: Buffer | string) => {
+            const sent = await reserve(name, size)
+            files.set(sent.url.replace("https://storage.test/", ""), Buffer.from(body as string))
+            return sent.id
+        }
+        const lost = (await reserve("a.txt", 5)).id
+        await complete(lost, 400)
+        await complete(lost, 404)
+        await complete(await arrive("a.txt", 100, "curto"), 400)
+        await complete(await arrive("livro.pdf", 6, Buffer.from([0x4d, 0x5a, 0, 0, 1, 2])), 415)
+        expect(preparation("requests_total")).toEqual({ "material.import/one": 3 })
+        expect(results("material.import")).toEqual({ refused: 3 })
+        expect(preparation("failures_total")).toEqual({ "material.import/invalid": 3 })
+        // Duas janelas confirmam ao mesmo tempo o que não chegou: as duas leem a reserva aberta, e só uma a encerra.
+        const twice = (await reserve("c.txt", 5)).id
+        let waiting = 0
+        let both = () => {}
+        const met = new Promise<void>((resolve) => (both = resolve))
+        const head = store.headFile.getMockImplementation()!
+        const absent = async (key: string) => {
+            if (++waiting === 2) both()
+            await met
+            return head(key)
+        }
+        store.headFile.mockImplementationOnce(absent).mockImplementationOnce(absent)
+        await Promise.all([complete(twice, 400), complete(twice, 400)])
+        expect(results("material.import")).toEqual({ refused: 4 })
+        // Quem só abandonou o envio não tem desfecho.
+        await reserve("b.txt", 5)
+        expect(results("material.import")).toEqual({ refused: 4 })
+    })
+
+    it("a confirmação que o armazenamento não respondeu continua aberta; o texto que não foi guardado termina como erro", async () => {
+        const { id, url } = await reserve("a.txt", 5)
+        files.set(url.replace("https://storage.test/", ""), Buffer.from("certo"))
+        store.copyFile.mockRejectedValueOnce(new Error("rede"))
+        await complete(id, 502)
+        expect(results("material.import")).toEqual({})
+        await complete(id)
+        await drain()
+        expect(results("material.import")).toEqual({ ok: 1 })
+        store.uploadFile.mockRejectedValueOnce(new Error("rede"))
+        await read(api("texts", "POST", { batch: randomUUID(), title: "Nota", text: "Perdida." }), 502)
+        expect(results("material.import")).toEqual({ ok: 1, error: 1 })
+        expect(preparation("failures_total")).toEqual({ "material.import/internal": 1 })
+        expect(preparation("requests_total")).toEqual({ "material.import/one": 2 })
+    })
+
+    it("só a última tentativa é falha, e a leitura incompleta é parcial; tentar de novo é outra medição", async () => {
+        let broken = true
+        let calls = 0
+        ai.generate.mockImplementation(async ({ files: sent }: { files?: unknown[] }) => {
+            if (!sent) return { text: "{}" }
+            if (broken && ++calls % 2 === 0) throw new Error("503")
+            return { text: vision({ text: `Página lida ${calls}` }) }
+        })
+        const { material } = await send("livro.pdf", scanned(3))
+        await drain()
+        expect((await detail(material.id)).current.state).toBe("partial")
+        expect(results("material.import")).toEqual({ partial: 1 })
+        // A leitura incompleta também diz por que ficou incompleta.
+        expect(preparation("failures_total")).toEqual({ "material.import/provider": 1 })
+        broken = false
+        const past = Date.now()
+        await read(api(`${material.id}/versions/1/retry`, "POST"))
+        await sweepMaterials({ schedule: false })
+        expect((await versionOf(material.id)).metered!.at).toBeGreaterThanOrEqual(past)
+        await drain()
+        expect(results("material.import")).toEqual({ partial: 1, ok: 1 })
+        expect(preparation("requests_total")).toEqual({ "material.import/one": 1 })
+        expect(preparation("resumes_total")["material.import/master"]).toBe(1)
+    })
+
+    it("extração e classificação saem por tipo; a resposta que não classifica é falha dela, e não da leitura", async () => {
+        let answer: () => { text: string } = () => ({ text: JSON.stringify({ category: "adventure" }) })
+        ai.generate.mockImplementation(async () => answer())
+        const long = (name: string) => `${name}. ${"O barão guarda a chave da cripta sob o altar da capela. ".repeat(8)}`
+        await send("a.txt", long("Um"))
+        await drain()
+        expect([preparation("material_extraction_total"), preparation("material_classification_total")]).toEqual([{ "text/ok": 1 }, { "text/ok": 1 }])
+        fresh()
+        answer = () => {
+            throw new Error("503")
+        }
+        await send("b.txt", long("Dois"))
+        await drain()
+        expect([preparation("material_extraction_total"), preparation("material_classification_total")]).toEqual([{ "text/ok": 1 }, { "text/error": 1 }])
+        expect(results("material.import")).toEqual({ ok: 1 })
+        fresh()
+        await send("quebrado.pdf", "%PDF-1.7 lixo")
+        await drain()
+        expect([preparation("material_extraction_total"), preparation("material_classification_total")]).toEqual([{ "pdf/refused": 1 }, {}])
+    })
+
+    it("o arquivo que não dá para ler é recusa, com a categoria da falha", async () => {
+        await send("quebrado.pdf", "%PDF-1.7 lixo")
+        await drain()
+        expect(results("material.import")).toEqual({ refused: 1 })
+        expect(preparation("failures_total")).toEqual({ "material.import/invalid": 1 })
+    })
+
+    it("o link que traz um texto já guardado conta como repetição evitada", async () => {
+        await text("Colado", "O mesmo conteúdo.")
+        await drain()
+        fresh()
+        ai.fetch.mockResolvedValue({ bytes: Buffer.from("O mesmo conteúdo."), contentType: "text/plain", address: "https://site.test/nota.txt" })
+        await read(api("links", "POST", { batch: randomUUID(), url: "https://site.test/nota.txt" }), 201)
+        await drain()
+        expect(preparation("items_total", "materials")).toEqual({ deduplicated: 1 })
+        expect(results("material.import")).toEqual({ refused: 1 })
+    })
+
+    it("a falha técnica só conta quando as tentativas acabam", async () => {
+        const { material } = await text("Nota", "Um texto.")
+        files.delete((await versionOf(material.id)).key)
+        await sweepMaterials({ schedule: false })
+        expect(results("material.import")).toEqual({})
+        await drain()
+        expect((await versionOf(material.id)).state).toBe("failed")
+        expect(results("material.import")).toEqual({ error: 1 })
+        expect(preparation("failures_total")).toEqual({ "material.import/internal": 1 })
+    })
+
+    it("a que caiu no meio é retomada e ainda tem um só desfecho, contado desde o início", async () => {
+        const { material } = await send("livro.pdf", scanned(1))
+        const { _id } = await versionOf(material.id)
+        await versions().updateOne({ _id }, { $set: { state: "reading", claim: "morto", until: Date.now() - 1, next: 0, metered: { round: _id, at: Date.now() - 600_000 } } })
+        await drain()
+        expect(results("material.import")).toEqual({ ok: 1 })
+        expect(preparation("resumes_total")).toEqual({ "material.import/interrupted": 1 })
+        expect(preparation("operation_duration_seconds_sum")["material.import"]).toBeGreaterThanOrEqual(600)
+    })
+
+    it("desistir do envio ou excluir antes do fim é cancelamento; excluir o que já foi lido, não", async () => {
+        const { id } = await reserve("a.txt", 5)
+        for (let i = 0; i < 2; i++) await read(api(`uploads/${id}`, "DELETE"))
+        expect(results("material.import")).toEqual({ cancelled: 1 })
+        const remove = async (material: string) => read(api(material, "DELETE", undefined, { rev: (await detail(material)).revision }))
+        await remove((await text("Fila", "Ainda na fila.")).material.id)
+        await drain()
+        expect(results("material.import")).toEqual({ cancelled: 2 })
+        const { material } = await text("Pronta", "Já lida.")
+        await drain()
+        await remove(material.id)
+        expect(results("material.import")).toEqual({ cancelled: 2, ok: 1 })
+    })
+
+    it("abrir o arquivo conta uma vez: os trechos seguintes não, e o que não existe é recusa", async () => {
+        const { material } = await send("livro.pdf", book())
+        const open = (range?: string, id = material.id) => {
+            state.user = U.gm
+            return (materialsRoute as unknown as Handler)(new NextRequest("http://localhost/", { headers: range ? { Range: range } : {} }), { params: Promise.resolve({ id: world.id, path: [id, "versions", "1", "file"] }) as Promise<{ id: string }> })
+        }
+        for (const range of [undefined, "bytes=0-", "bytes=0-99", "bytes=100-199", "bytes=10-", "bytes=-50"]) expect((await open(range)).status).toBeLessThan(300)
+        expect(results("material.open")).toEqual({ ok: 3 })
+        expect((await open(undefined, randomUUID())).status).toBe(404)
+        expect(results("material.open")).toEqual({ ok: 3, refused: 1 })
+        store.getFileObject.mockRejectedValueOnce(new Error("fora do ar"))
+        expect((await open()).status).toBe(502)
+        expect(results("material.open")).toEqual({ ok: 3, refused: 1, error: 1 })
+    })
+
+    it("desligada, a leitura segue igual e nada é gravado para ela", async () => {
+        telemetry.configure({ enabled: false })
+        const { material } = await send("livro.pdf", scanned(1))
+        await sweepMaterials({ schedule: false })
+        expect((await versionOf(material.id)).metered).toBeUndefined()
+        await drain()
+        expect((await detail(material.id)).current.state).toBe("ready")
+        expect(telemetry.render()).not.toContain("dndicas_preparation")
+    })
+
+    it("nenhum nome de arquivo, título, texto ou identificador sai na coleta", async () => {
+        const { material } = await send("Segredo de Strahd.pdf", book(), { folder: "Pasta oculta" })
+        await text("Bilhete", "O barão mente.")
+        await drain()
+        expect(telemetry.render()).not.toMatch(new RegExp(`Segredo|Strahd|oculta|Bilhete|barão|${material.id}|${world.id}|${U.gm}`))
     })
 })

@@ -26,6 +26,7 @@ import { withoutJournalLinks } from "../journal/markdown"
 import { mayRead, type Master } from "../materials/access"
 import { sha256 } from "../materials/job"
 import { livedEntries } from "../plan/facts"
+import { countRequest, runEnded, runsCancelled } from "../preparation-telemetry"
 import { isPlayed } from "../session-prep/access"
 import { loadPrepBlocks } from "../session-prep/blocks"
 import { excerptOf } from "../world/records"
@@ -211,6 +212,7 @@ export async function generateDescription(master: Master, sceneId: string, revis
         if (now?.operations?.includes(operation)) return
         throw now?.job && now.job.until > Date.now() ? running() : placeConflict()
     }
+    countRequest("scene.prepare", 1)
     const controller = new AbortController()
     const done = run(doc, settings, controller).finally(() => live.delete(operation))
     live.set(operation, { controller, done })
@@ -221,6 +223,8 @@ async function run(doc: SceneDescriptionDoc, settings: BattlemapSettings["plan"]
     const { _id, campaignId, createdBy } = doc
     const operation = doc.job!.operation
     const own = { _id, campaignId, "job.operation": operation }
+    // Sem fila e sem retomada: a geração começa e termina neste processo.
+    const measure = { metered: { round: operation, at: Date.now() } }
     const keep = async () => {
         const kept = await sceneDescriptions().updateOne(own, { $set: { "job.until": Date.now() + LEASE } })
         if (!kept.matchedCount) controller.abort()
@@ -231,14 +235,15 @@ async function run(doc: SceneDescriptionDoc, settings: BattlemapSettings["plan"]
         const input = await descriptionInput(campaignId, place)
         const suggestion = await ask(doc, settings, input, controller.signal)
         if (!(await mayRead(campaignId, createdBy))) throw new Refused("access")
-        await finish(doc, { ...suggestion, source: stampOf(input.scene), createdAt: Date.now() })
+        if (await finish(doc, { ...suggestion, source: stampOf(input.scene), createdAt: Date.now() })) runEnded("scene.prepare", measure, "ok")
         logger.info({ module: ORIGIN, sized: !!suggestion.size, orientation: suggestion.size ? orientationOf(suggestion.size) : null }, "Descrição do lugar gerada.")
     } catch (error) {
         const code = error instanceof Refused ? error.code : error instanceof DomainError ? "access" : "failed"
         if (code) {
             logger.warn({ module: ORIGIN, campaignId, sceneId: _id, code, ...(code === "failed" ? { reason: (error as Error)?.name } : {}) }, "Descrição do lugar não gerada.")
             // Se nem isto gravar, a posse vence e a falha aparece na próxima leitura.
-            await sceneDescriptions().updateOne(own, { $set: { job: null, failure: code, updatedAt: Date.now() } }).catch(() => undefined)
+            const saved = await sceneDescriptions().updateOne(own, { $set: { job: null, failure: code, updatedAt: Date.now() } }).catch(() => undefined)
+            if (saved?.matchedCount) runEnded("scene.prepare", measure, "error", code)
         }
     } finally {
         clearInterval(beat)
@@ -331,20 +336,20 @@ function sizing(size: PlaceSuggestion["size"] | undefined) {
     }
     return { sizedBy: { $cond: [untouched, "ai", "$sizedBy"] }, "request.columns": { $cond: [untouched, size.columns, "$request.columns"] }, "request.rows": { $cond: [untouched, size.rows, "$request.rows"] } }
 }
-/** Preenche o pedido se o mestre não mexeu no texto nem no ambiente; senão, o que foi pago fica só como sugestão. */
-async function finish(doc: SceneDescriptionDoc, suggestion: NonNullable<SceneDescriptionDoc["suggestion"]>) {
+/** Preenche o pedido se o mestre não mexeu no texto nem no ambiente; senão, o que foi pago fica só como sugestão. `false`: a geração já não era esta. */
+async function finish(doc: SceneDescriptionDoc, suggestion: NonNullable<SceneDescriptionDoc["suggestion"]>): Promise<boolean> {
     const { _id, campaignId, job } = doc
     const own = { _id, campaignId, "job.operation": job!.operation }
     const done = { suggestion, job: null, failure: null, updatedAt: Date.now() }
     const { description, environment } = suggestion
-    await mongoose.connection.transaction(async (session) => {
+    return mongoose.connection.transaction(async (session) => {
         await holdOpen(doc, session)
         const filled = await sceneDescriptions().updateOne(
             { ...own, "request.description": job!.description, "request.environment": job!.environment },
             [{ $set: { ...literal(done), "request.description": { $literal: description }, "request.environment": environment, ...sizing(suggestion.size), filled: "$revision", revision: { $add: ["$revision", 1] } } }],
             { session },
         )
-        if (!filled.matchedCount) await sceneDescriptions().updateOne(own, { $set: done }, { session })
+        return filled.matchedCount > 0 || (await sceneDescriptions().updateOne(own, { $set: done }, { session })).matchedCount > 0
     })
 }
 /** Num pipeline, texto que começa com `$` seria lido como campo. */
@@ -359,6 +364,7 @@ export async function stopDescription(master: Master, sceneId: string, operation
         if (await sceneDescriptions().findOne({ _id: sceneId, campaignId, job: { $ne: null } })) throw new DomainError(409, "Essa geração já terminou e outra começou. A nova continua em andamento.", "DESCRIPTION_CHANGED")
         return
     }
+    runsCancelled("scene.prepare")
     live.get(operation)?.controller.abort()
     await auditPlace(master.userId, sceneId, { campaignId, action: "descrição-parar" })
 }
@@ -368,5 +374,6 @@ export async function expireDescriptions(sceneId?: string): Promise<number> {
     const { modifiedCount } = await sceneDescriptions().updateMany({ ...(sceneId ? { _id: sceneId } : {}), "job.until": { $lte: Date.now() } }, [
         { $set: { failure: { $cond: ["$job.sent", "interrupted", "lost"] }, job: null, updatedAt: Date.now() } },
     ])
+    for (let i = 0; i < modifiedCount; i++) runEnded("scene.prepare", {}, "error", "interrupted")
     return modifiedCount
 }

@@ -1,4 +1,5 @@
 import mongoose from "mongoose"
+import type { Metered } from "../preparation-telemetry-catalog"
 import type { ReadyLevel, RunState, StepState } from "../ready/constants"
 
 /**
@@ -58,6 +59,8 @@ export interface ReadyRunDoc {
     until?: number
     startedAt: number
     updatedAt: number
+    /** Só para a coleta (DND-147). */
+    metered?: Metered
 }
 export const readyMarks = () => mongoose.connection.collection<ReadyMarkDoc>("campaign_ready_marks")
 export const readyRuns = () => mongoose.connection.collection<ReadyRunDoc>("campaign_ready_runs")

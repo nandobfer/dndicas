@@ -11,8 +11,10 @@ import { loadRecords, recordOf } from "../analysis/records"
 import { requireWritable, type Master } from "../materials/access"
 import { instance } from "../materials/uploads"
 import { setHouseRules } from "../plan/house-rules"
+import { countRequest, countResume, countSuggestions, runsCancelled } from "../preparation-telemetry"
 import { structureConflict, structureMissing, structureRunning } from "./access"
 import { addItem, dropItem, loadItems, settleItem, writeItem, type StoredItem } from "./items"
+import { operationOf } from "./job"
 import { joinSheets } from "./join"
 import { configOf } from "./queries"
 import { newId, sheetPages } from "./reading"
@@ -51,6 +53,7 @@ export async function startStructure(master: Master, revision: number, input: St
         const saved = await structures().updateOne({ _id: campaignId, revision, state: { $ne: "running" } }, { $set: { ...begin(), instance: instance(), ownerId: userId, config, known }, $inc: { revision: 1, generation: 1, round: 1 }, $unset: { failure: 1, redo: 1, claim: 1, until: 1, reviewedAt: 1 } })
         if (!saved.matchedCount) throw structureConflict()
     }
+    countRequest("structure.run")
     await setHouseRules(campaignId, config.houseRules)
     wakeStructure()
     await announce(master, "iniciar", { materials: config.materials.length, idea: config.idea.length > 0, freedom: config.freedom })
@@ -59,15 +62,18 @@ export async function startStructure(master: Master, revision: number, input: St
 /** Continua de onde parou: a proposta conhecida é a mesma, então o que já foi respondido não é pedido de novo. */
 export async function retryStructure(master: Master, revision: number) {
     await requireAgent()
-    const saved = await structures().updateOne({ _id: master.campaignId, revision, state: { $in: ["failed", "canceled"] } }, { $set: { ...begin(), instance: instance(), ownerId: master.userId }, $inc: { revision: 1, generation: 1 }, $unset: { failure: 1, claim: 1, until: 1 } })
-    if (!saved.matchedCount) throw structureConflict()
+    const saved = await structures().findOneAndUpdate({ _id: master.campaignId, revision, state: { $in: ["failed", "canceled"] } }, { $set: { ...begin(), instance: instance(), ownerId: master.userId }, $inc: { revision: 1, generation: 1 }, $unset: { failure: 1, claim: 1, until: 1 } }, { projection: { redo: 1 } })
+    if (!saved) throw structureConflict()
+    countResume(operationOf(saved), "master")
     wakeStructure()
     await announce(master, "continuar")
 }
 
 export async function cancelStructure(master: Master) {
-    const saved = await structures().updateOne({ _id: master.campaignId, state: "running" }, { $set: { state: "canceled", updatedAt: Date.now() }, $inc: { revision: 1, generation: 1 }, $unset: { claim: 1, until: 1 } })
-    if (saved.matchedCount) await announce(master, "parar")
+    const saved = await structures().findOneAndUpdate({ _id: master.campaignId, state: "running" }, { $set: { state: "canceled", updatedAt: Date.now() }, $inc: { revision: 1, generation: 1 }, $unset: { claim: 1, until: 1 } }, { projection: { redo: 1 } })
+    if (!saved) return
+    runsCancelled(operationOf(saved))
+    await announce(master, "parar")
 }
 
 export async function redoItem(master: Master, revision: number, id: string, guidance: string) {
@@ -78,6 +84,7 @@ export async function redoItem(master: Master, revision: number, id: string, gui
     if (item.status !== "pending" || item.locked) throw new DomainError(409, "Só dá para refazer um item pendente e desbloqueado.", "INVALID_STATE")
     const saved = await structures().updateOne({ _id: campaignId, revision, state: { $ne: "running" } }, { $set: { ...begin(), instance: instance(), ownerId: master.userId, redo: { item: id, guidance } }, $inc: { revision: 1, generation: 1, round: 1 }, $unset: { failure: 1, claim: 1, until: 1 } })
     if (!saved.matchedCount) throw structureConflict()
+    countRequest("structure.redo")
     wakeStructure()
     await announce(master, "refazer-item", { kind: item.kind })
 }
@@ -154,7 +161,9 @@ async function settleReading(campaignId: string, doc: StructureDoc, command: Ext
 export async function commandStructure(master: Master, revision: number, command: StructureCommand) {
     requireWritable(master)
     const { campaignId } = master
+    let discarded = 0
     await mongoose.connection.transaction(async (session) => {
+        discarded = 0
         const doc = await structures().findOneAndUpdate({ _id: campaignId, revision }, { $inc: { revision: 1 }, $set: { updatedAt: Date.now() } }, { session })
         if (!doc) throw structureConflict()
         if (command.type === "swap") {
@@ -181,6 +190,7 @@ export async function commandStructure(master: Master, revision: number, command
                 pendingOnly(item)
                 await save({ ...item, status: "rejected" })
             }
+            discarded = new Set(command.ids).size
             return
         }
         const item = find(command.id)
@@ -215,11 +225,13 @@ export async function commandStructure(master: Master, revision: number, command
             }
             case "dismiss-update": {
                 if (!item.update) return
+                discarded = 1
                 // O que ele dispensou passa a ser o ponto de comparação: a mesma sugestão não volta.
                 const kept = Object.fromEntries(Object.keys(item.update).map((key) => [key, effective(item)[key as keyof StructureContent]]))
                 return save({ ...item, machine: { ...item.machine, ...item.update }, edit: { ...item.edit, ...kept }, update: null })
             }
         }
     })
+    countSuggestions("structure", "discarded", discarded)
     await announce(master, command.type)
 }

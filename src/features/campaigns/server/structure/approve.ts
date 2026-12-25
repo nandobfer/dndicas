@@ -30,6 +30,7 @@ import { auditStructure, notifyStructure } from "./realtime"
 import { blankSheet, inputOf, linked, linksIn, longText, plain, readersInput, sheetInput, textOf, type Resolve } from "./sheets"
 import { hasHappened, type LivedEntries } from "../../plan/view"
 import { livedEntries } from "../plan/facts"
+import { countApproved, countItems, countSuggestions, measurePreparation } from "../preparation-telemetry"
 
 /**
  * Aprovação (DND-128): as fichas viram entradas do diário só do mestre, e a história e o roteiro entram no plano. As fichas vão
@@ -308,7 +309,9 @@ async function rehearse(viewer: Viewer, chosen: readonly StoredItem[], items: re
 
 const idsOf = (items: readonly StoredItem[]) => new Set(items.map((item) => item.id))
 
-export async function approveItems(campaignId: string, userId: string, revision: number, ids: string[], expected: string[]) {
+export const approveItems = (...args: Parameters<typeof approve>) => measurePreparation("structure.approve", () => approve(...args))
+
+async function approve(campaignId: string, userId: string, revision: number, ids: string[], expected: string[]) {
     // Primeira transação: confere a revisão e a lista que o mestre viu, e marca que a aprovação começou.
     const { viewer, approval } = await ownerTransaction(campaignId, userId, async (viewer, session) => {
         const records = await loadRecords(viewer.campaignId, null, session)
@@ -331,7 +334,7 @@ export async function approveItems(campaignId: string, userId: string, revision:
                 const items = await loadItems(own, session)
                 requireConfirmed(approval, items)
                 const batch = items.filter((item) => approval.marks.has(item.id) && item.status === "pending" && isSheet(item.kind)).slice(0, BATCH)
-                if (!batch.length) return []
+                if (!batch.length) return null
                 const records = await loadRecords(own, null, session)
                 const settled = batch.map((item) => settleItem(item, records, idsOf(items)))
                 // Surgiu um homônimo depois da conferência: o que já entrou fica, e o mestre escolhe.
@@ -341,11 +344,16 @@ export async function approveItems(campaignId: string, userId: string, revision:
                 const fresh = new Set(settled.map((item) => item.id))
                 for (const item of items) if (item.applied?.linked && citedBy(effective(item)).some((id) => fresh.has(id)) && (await entryDoc(own, item.applied.entryId, session))?.revision === item.applied.revision) await writeItem(own, { ...item, applied: { ...item.applied, linked: false, relink: true } }, session)
                 await auditStructure(userId, own, "ATUALIZAR", { action: "aprovar", operation: approval.id, step: "fichas", items: batch.length }, session)
-                return batch.map((item) => item.id)
+                return { batch, reused: settled.filter((item) => recordOf(records, item.target)?.entry).length }
             })
-            for (const id of placed) approval.marks.delete(id)
-            journal ||= placed.length > 0
-            if (placed.length < BATCH) break
+            if (!placed) break
+            const { batch, reused } = placed
+            for (const { id } of batch) approval.marks.delete(id)
+            journal = true
+            countItems("structure", "created", batch.length - reused)
+            countItems("structure", "reused", reused)
+            countApproved("structure", batch)
+            if (batch.length < BATCH) break
         }
         const { count, refused } = await linkApproved(campaignId, userId, approval.id)
         journal ||= count > 0
@@ -400,12 +408,13 @@ async function updateSheets(campaignId: string, userId: string, approval: Approv
         return { viewer, ids: chosen.map((item) => item.id), changes }
     })
     for (const id of done.ids) approval.marks.delete(id)
+    countSuggestions("structure", "accepted", done.ids.length)
     await settleRead(done.viewer, done.changes)
     return done.ids.length > 0
 }
 
 async function approvePlan(campaignId: string, userId: string, approval: Approval) {
-    await ownerTransaction(campaignId, userId, async (viewer, session) => {
+    const chosen = await ownerTransaction(campaignId, userId, async (viewer, session) => {
         const items = await loadItems(viewer.campaignId, session)
         requireConfirmed(approval, items)
         const chosen = items.filter((item) => approval.marks.has(item.id) && !isSheet(item.kind) && (item.status === "pending" || item.update))
@@ -419,7 +428,11 @@ async function approvePlan(campaignId: string, userId: string, approval: Approva
         }
         for (const item of chosen) await writeItem(viewer.campaignId, approved(item), session)
         if (chosen.length) await auditStructure(userId, viewer.campaignId, "ATUALIZAR", { action: "aprovar", operation: approval.id, step: "plano", items: chosen.length }, session)
+        return chosen
     })
+    const fresh = chosen.filter((item) => item.status === "pending")
+    countApproved("structure", fresh)
+    countSuggestions("structure", "accepted", chosen.length - fresh.length)
 }
 
 /** Concluir a revisão guarda o plano original, se ainda não houver um. */

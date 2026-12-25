@@ -4,6 +4,7 @@ import { useCallback, useMemo, useState } from "react"
 import { Eye } from "lucide-react"
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/core/ui/select"
 import { useCampaignJournalSummary } from "../../hooks/useCampaignJournal"
+import { usePreparationView } from "../../hooks/usePreparationTelemetry"
 import type { NetworkSpot } from "../../network/links"
 import type { JournalMemberOption } from "../../journal/types"
 import type { Campaign } from "../../types"
@@ -21,6 +22,7 @@ const NO_MEMBERS: readonly JournalMemberOption[] = []
 /** Área "Rede" da preparação: o mestre liga os registros, confere a história de cada vínculo e o que cada jogador recebe. */
 export function NetworkPreparation({ campaign, navigation, active }: { campaign: Campaign; navigation: PreparationNavigation; active: boolean }) {
     const summary = useCampaignJournalSummary(campaign.id)
+    usePreparationView("network", { active: active && !summary.data, ready: false, elements: 0, error: summary.error })
     if (!summary.data)
         return (
             <PreparationState

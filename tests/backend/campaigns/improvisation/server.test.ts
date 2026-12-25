@@ -20,6 +20,8 @@ import { playsRoute } from "@/features/campaigns/server/plays/route"
 import type { PrepContent } from "@/features/campaigns/session-prep/schema"
 import { emptyBlock } from "@/features/campaigns/session-prep/types"
 import { MonsterModel } from "@/features/monsters/models/monster"
+import { telemetry } from "@/features/telemetry/server/telemetry"
+import { fresh, results } from "../../telemetry/signals"
 import { add, P, plan } from "../plan/build"
 import { addEntry, caller, op, read, setupWorld, world, type Handler } from "../world/fixture"
 import { audit, publish, state, U } from "../world/mocks"
@@ -48,7 +50,7 @@ const record = (over: Partial<ImprovisedRecord> = {}): ImprovisedRecord => ({ id
 const content = (over: Partial<ImprovisationContent> = {}): ImprovisationContent => ({ title: "A loja", records: [], blocks: [], difficulty: null, ...over })
 const block = (value: PrepContent, replaces: ImprovisationContent["blocks"][number]["replaces"] = null) => ({ id: randomUUID(), content: value, replaces })
 const npcBlock = (entryId: string, title = "Bram"): PrepContent => ({ ...emptyBlock("npc", title), ref: { type: "entry", id: entryId }, objective: "Vender rápido." }) as PrepContent
-const make = async (value: ImprovisationContent, place: typeof HERE | null = HERE) => createImprovisation(await master(), { kind: "merchant", place, playId: null, content: value })
+const make = async (value: ImprovisationContent, place: typeof HERE | null = HERE, playId: string | null = null) => createImprovisation(await master(), { kind: "merchant", place, playId, content: value })
 const get = (id: string, status = 200) => read(api(id), status) as Promise<ImprovisationDto>
 const incorporate = (id: string, body: unknown = {}, rev = 1, status = 200) => read(api(`${id}/incorporate`, "POST", body, { rev }), status) as Promise<ImprovisationDto & { code: string }>
 const entry = (id: string) => JournalEntries.findById(id).lean<JournalEntryDoc>()
@@ -57,12 +59,12 @@ const loadPlay = (id: string) => read(playApi(id)) as Promise<PlayDto>
 const written = () => Promise.all([JournalEntries.countDocuments({ campaignId: world.id }), sessionBlocks().countDocuments({ campaignId: world.id })])
 
 /** Loja, dono e boato ligados à cidade que já existe. */
-async function shop() {
+async function shop(playId: string | null = null) {
     const city = await addEntry({ title: "Vallaki", kind: "location" })
     const place = record({ secret: "O porão leva à cripta.", stock: [{ id: randomUUID(), name: "Corda | grossa", itemId: null, price: "1 PO", quantity: 3 }], relations: [{ entryId: city.id, label: "fica em" }] })
     const owner = record({ key: "dono", kind: "npc", title: "Bram", text: "Fala rápido.", relations: [{ entryId: place.id, label: "dono de" }] })
     const rumor = record({ key: "boato", kind: "clue", title: "A luz no moinho", text: "Dizem que há luz.", secret: "É a bruxa.", relations: [{ entryId: city.id, label: "ouvido em" }] })
-    return { city, place, owner, rumor, draft: await make(content({ records: [owner, place, rumor], blocks: [block(npcBlock(owner.id))] })) }
+    return { city, place, owner, rumor, draft: await make(content({ records: [owner, place, rumor], blocks: [block(npcBlock(owner.id))] }), HERE, playId) }
 }
 
 describe("rascunho", () => {
@@ -258,6 +260,26 @@ describe("partida em andamento", () => {
         expect(after.script.blocks.map((row) => row.content.title)).toContain("Bram")
     })
 
+    it("guarda quem incorporou, em que partida nasceu e o que virou cada registro", async () => {
+        const known = await addEntry({ title: "Bram", kind: "npc" })
+        const before = await entry(known.id)
+        const { play } = await start()
+        const { draft, owner, place, rumor } = await shop(play.id)
+        audit.mockClear()
+        await incorporate(draft._id)
+        const doc = await improvisations().findOne({ _id: draft._id })
+        expect(doc).toMatchObject({ status: "incorporated", createdBy: U.gm, playId: play.id, place: HERE, result: { sceneId: HERE.sceneId, play: "updated" } })
+        expect(doc!.result!.entries).toEqual([
+            { recordId: owner.id, entryId: known.id, created: false },
+            { recordId: place.id, entryId: place.id, created: true },
+            { recordId: rumor.id, entryId: rumor.id, created: true },
+        ])
+        for (const { id } of [place, rumor]) expect(await entry(id)).toMatchObject({ createdBy: U.gm, updatedBy: U.gm, operation: `improvisation:${draft._id}:${id}` })
+        expect(await entry(known.id)).toEqual(before)
+        const depois = { action: "incorporar", kind: "merchant", destination: "scene", created: 2, linked: 1, blocks: 1, play: "updated" }
+        expect(audit.mock.calls.filter(([row]) => row.entidade === "ImprovisoCampanha")).toEqual([[{ userId: U.gm, entidade: "ImprovisoCampanha", entidadeId: draft._id, acao: "ATUALIZAR", depois }]])
+    })
+
     it("com outra mudança pendente, a troca de roteiro fica com o mestre", async () => {
         const { play } = await start()
         await sessionBlocks().updateOne({ _id: P("runas") }, { $set: { "content.text": "Rascunho do mestre." } })
@@ -266,5 +288,33 @@ describe("partida em andamento", () => {
         const after = await loadPlay(play.id)
         expect(after).toMatchObject({ changed: true, versions: [{}] })
         expect(JSON.stringify(after.script)).toContain("Runas brilham.")
+    })
+})
+
+describe("a coleta para o Prognóstico (DND-147)", () => {
+    beforeEach(fresh)
+
+    it("incorporar conta uma vez, mesmo repetido ou pedido duas vezes ao mesmo tempo", async () => {
+        const { draft } = await shop()
+        const m = await master()
+        await Promise.all([incorporateImprovisation(m, draft._id, 1, {}), incorporateImprovisation(m, draft._id, 1, {})])
+        await incorporate(draft._id)
+        expect(results("improvise.incorporate")).toEqual({ ok: 1 })
+        expect(telemetry.render()).not.toMatch(new RegExp(`Bram|Empório|Vallaki|${world.id}|${U.gm}`))
+    })
+
+    it("a recusa e a disputa com outra janela não são defeito, e depois ainda dá certo", async () => {
+        const { draft } = await shop()
+        await incorporate(draft._id, { destination: { type: "scene", sessionId: S, sceneId: randomUUID() } }, 1, 400)
+        await incorporate(draft._id, {}, 9, 409)
+        await incorporate(draft._id)
+        expect(results("improvise.incorporate")).toEqual({ refused: 1, conflict: 1, ok: 1 })
+    })
+
+    it("desligada, o improviso entra igual e nada é contado", async () => {
+        telemetry.configure({ enabled: false })
+        const { draft } = await shop()
+        expect((await incorporate(draft._id)).status).toBe("incorporated")
+        expect(telemetry.render()).not.toContain("dndicas_preparation")
     })
 })

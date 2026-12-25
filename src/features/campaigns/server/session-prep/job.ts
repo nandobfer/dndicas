@@ -57,3 +57,6 @@ export const asks =
             schema,
             request,
         )
+
+/** Refazer um trecho ou uma cena não é uma rodada nova. */
+export const operationOf = ({ rewrite }: Pick<SessionPrepDoc, "rewrite">) => (rewrite ? "session.redo" : "session.run")

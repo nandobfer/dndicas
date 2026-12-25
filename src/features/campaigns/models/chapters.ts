@@ -6,6 +6,7 @@ import type { Source } from "../server/structure/blocks"
 import type { Budget } from "../server/structure/capacity"
 import type { Fact, Reading } from "../server/structure/reading"
 import type { StructureFailure, StructureFreedom, StructureState } from "../structure/constants"
+import type { Metered } from "../preparation-telemetry-catalog"
 
 /**
  * Preparação de capítulos (DND-129), só do mestre: uma por capítulo, com andamento, gasto e erro próprios. Nada daqui entra no plano
@@ -90,6 +91,8 @@ export type ChapterPrepDoc = {
     startedAt: number
     updatedAt: number
     finishedAt?: number
+    /** Só para a coleta (DND-147). */
+    metered?: Metered
     appliedAt?: number
 }
 

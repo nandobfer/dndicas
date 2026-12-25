@@ -48,7 +48,7 @@ const aiUnknown = telemetry.counter("dndicas_campaign_ai_unknown_cost_total", "G
 /** Desligada, a medição também não lê nem grava nada. */
 export const measuring = () => telemetry.settings().enabled
 
-function safely(emit: () => void) {
+export function safely(emit: () => void) {
     try {
         emit()
     } catch {
@@ -100,16 +100,18 @@ export function countCampaign(operation: CampaignOperation, result: CampaignResu
     })
 }
 
+export interface MeasureOptions<T, O> {
+    skip?: (value: T) => boolean
+    result?: (value: T) => CampaignResult
+    as?: (value: T) => O
+    ignore?: (error: unknown) => Promise<boolean>
+}
 /**
  * Mede `run` e devolve o resultado, ou relança o erro, sem alteração. `skip` tira da conta o que não é uso novo, como a repetição do
  * mesmo pedido; `result` classifica um retorno que não é sucesso; `as` troca a operação pelo que o commit fez; `ignore` tira da conta
  * a recusa de um pedido que já foi contado.
  */
-export async function measureCampaign<T>(
-    operation: CampaignOperation,
-    run: () => Promise<T>,
-    { skip, result, as, ignore }: { skip?: (value: T) => boolean; result?: (value: T) => CampaignResult; as?: (value: T) => CampaignOperation; ignore?: (error: unknown) => Promise<boolean> } = {},
-): Promise<T> {
+export async function measured<T, O>(count: (operation: O, result: CampaignResult, seconds: number) => void, operation: O, run: () => Promise<T>, { skip, result, as, ignore }: MeasureOptions<T, O>): Promise<T> {
     const start = performance.now()
     const seconds = () => (performance.now() - start) / 1000
     let value: T
@@ -117,14 +119,15 @@ export async function measureCampaign<T>(
         value = await run()
     } catch (error) {
         const took = seconds()
-        if (measuring() && !(await ignore?.(error))) countCampaign(operation, campaignFailure(error), took)
+        if (measuring() && !(await ignore?.(error))) count(operation, campaignFailure(error), took)
         throw error
     }
     safely(() => {
-        if (!skip?.(value)) countCampaign(as?.(value) ?? operation, result?.(value) ?? "ok", seconds())
+        if (!skip?.(value)) count(as?.(value) ?? operation, result?.(value) ?? "ok", seconds())
     })
     return value
 }
+export const measureCampaign = <T>(operation: CampaignOperation, run: () => Promise<T>, options: MeasureOptions<T, CampaignOperation> = {}) => measured(countCampaign, operation, run, options)
 
 /**
  * Se este é o primeiro desfecho do pedido. A recusa e o cancelamento, ou o reenvio da mesma desistência, chegam em qualquer ordem e em
@@ -237,9 +240,9 @@ export function tableSignal(kind: string, action: string): CampaignOperation {
     return action === "move" ? "table.move" : "table.edit"
 }
 
-type Usage = Partial<Record<"charged" | "estimated" | "input" | "output", number | null>>
+export type AiUsage = Partial<Record<"charged" | "estimated" | "input" | "output", number | null>>
 /** Consumo recém-registrado de uma geração. O custo desconhecido é contado à parte e nunca vira zero; os tokens contam mesmo sem ele. */
-export function countAiUsage(origin: string, { charged, estimated, input, output }: Usage) {
+export function countAiUsage(origin: string, { charged, estimated, input, output }: AiUsage) {
     const area = CAMPAIGN_AI_ORIGINS[origin]
     if (!area) return
     safely(() => {

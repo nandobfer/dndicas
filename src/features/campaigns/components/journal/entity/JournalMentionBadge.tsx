@@ -13,6 +13,7 @@ import { journalHref } from "../../../journal/links"
 import { requestOpenCampaignJournal } from "../../../journal/open-journal"
 import type { JournalMentionDto, JournalPreviewDto } from "../../../journal/types"
 import { journalPreviewKey } from "../../../hooks/useJournalMentions"
+import { usePreparationVisit } from "../../../hooks/usePreparationTelemetry"
 import { useCampaignJournalNavigation } from "../journal-navigation"
 import { revealTableWhileDragging } from "../../../tokens/place-token"
 import { useEntityDetails, useJournalMentions } from "./entity-context"
@@ -70,12 +71,16 @@ export function JournalMentionBadge({ campaignId, id, kind, label, focusable = t
     const details = useEntityDetails()
     const cards = useContext(MentionCardsContext)
     const openEntry = useOpenEntry(campaignId)
+    const visit = usePreparationVisit()
     const known = mentions?.find(id)
     const mention: JournalMentionDto = known ?? { id, kind: kind ?? "reference", title: label, status: null, portraitUrl: null }
     const Icon = KIND_ICONS[mention.kind]
     if (mentions?.missing(id)) return <MentionChip label={label} type="Removido" muted title="Esta entrada não existe mais." className={className} />
 
-    const open = () => openEntry(mention.id, mention.kind)
+    const open = () => {
+        visit?.mentioned()
+        openEntry(mention.id, mention.kind)
+    }
     const carried = carriedEntry(mention, label || mention.title)
     const drag = (event: DragEvent<HTMLElement>) => {
         event.dataTransfer.setData(MENTION_DRAG_TYPE, JSON.stringify(carried))

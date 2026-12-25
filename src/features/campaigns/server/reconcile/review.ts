@@ -7,7 +7,9 @@ import type { DecideInput } from "../../reconcile/schema"
 import type { Target } from "../../reconcile/types"
 import { ownerTransaction } from "../journal/entries"
 import type { Master } from "../materials/access"
+import { countSuggestions, measurePreparation } from "../preparation-telemetry"
 import { inputOf, isMine, loadBoard, rowId, viewsOf, type View } from "./board"
+import { inCycle, type Acted, type Solved } from "./cycle"
 import { reconcileConflict } from "./queue"
 import { auditReconcile, notifyReconcile } from "./realtime"
 import { loadReconcileSource } from "./source"
@@ -43,15 +45,33 @@ function accepted(view: View, input: Extract<DecideInput, { action: "accept" }>,
     return { state: "accepted", ...(view.takes ? { takes: view.takes } : {}) }
 }
 
-export async function decide(master: Master, operation: string, input: DecideInput) {
+/** Veio da IA, e não do próprio mestre. */
+const proposed = ({ item }: View) => Boolean(item && item.action !== "none" && (item.action !== "adapt" || Object.keys(item.fields).length))
+
+export async function decide(master: Master, operation: string, input: DecideInput): Promise<Acted | null> {
+    const run = () => measurePreparation("reconcile.decide", () => record(master, operation, input), { skip: ({ changed }) => !changed })
+    // Aceitar ou recusar uma proposta não tira a pendência: só manter e proteger tiram.
+    const clears = input.action === "keep" || input.action === "protect"
+    const { value, acted } = clears ? await inCycle(master.campaignId, run, ({ changed }) => changed) : { value: await run(), acted: null }
+    const { changed, suggested } = value
+    if (!changed) return null
+    if (input.action === "accept") countSuggestions("reconcile", input.fields ? "adjusted" : "accepted", suggested)
+    if (input.action === "reject") countSuggestions("reconcile", "discarded", suggested)
+    await auditReconcile(master.userId, master.campaignId, { action: input.action, items: input.items.length })
+    await notifyReconcile(master.campaignId, master.userId, ["keep", "reopen", "protect", "unprotect"].includes(input.action))
+    return acted
+}
+
+/** `changed`: os itens decididos e os outros, como estavam; nulo se o pedido já valia. `suggested`: quantos dos itens decididos tinham uma proposta da IA. */
+async function record(master: Master, operation: string, input: DecideInput): Promise<{ changed: Solved | null; suggested: number }> {
     const { campaignId, userId } = master
     // O que aconteceu é lido fora da transação; o que se decide, dentro dela.
     const { affects } = await loadReconcileSource(campaignId)
-    const changed = await ownerTransaction(campaignId, userId, async (_viewer, session) => {
+    return ownerTransaction(campaignId, userId, async (_viewer, session) => {
         const loaded = await loadBoard(campaignId, session)
         const views = viewsOf(loaded, affects)
         const rows = input.items.map(({ id, stamp }) => ({ id, stamp, view: views.get(id), item: loaded.items.get(id), guard: loaded.guards.get(id) }))
-        if (rows.every((row) => row.item?.operation === operation || row.guard?.operation === operation)) return false
+        if (rows.every((row) => row.item?.operation === operation || row.guard?.operation === operation)) return { changed: null, suggested: 0 }
         if (rows.some((row) => row.view?.stamp !== row.stamp)) throw reconcileConflict()
         for (const row of rows) {
             const view = row.view!
@@ -84,11 +104,10 @@ export async function decide(master: Master, operation: string, input: DecideInp
                 if (view.item && input.action === "protect") await put({ state: "open" })
             }
         }
-        return true
+        const chosen = new Set(rows.map((row) => row.id))
+        const changed = { solved: rows.map((row) => row.view!), rest: [...views.values()].filter(({ target }) => !chosen.has(target.id)) }
+        return { changed, suggested: rows.filter(({ view }) => proposed(view!)).length }
     }).catch((error: { code?: number }) => {
         throw error.code === 11000 ? reconcileConflict() : error
     })
-    if (!changed) return
-    await auditReconcile(userId, campaignId, { action: input.action, items: input.items.length })
-    await notifyReconcile(campaignId, userId, ["keep", "reopen", "protect", "unprotect"].includes(input.action))
 }

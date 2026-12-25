@@ -29,13 +29,14 @@ import { drawSource, materialVersion, openSource, PlaceError, placeFailure, stor
 import { chosenGround, groundOf, markPlace } from "./ground"
 import { loadInspector, modelOf } from "./inspect"
 import { requestDistribution } from "../cast/distribution/request"
+import { countRequest, countResume, runsCancelled } from "../preparation-telemetry"
 import { swapSceneMap } from "./link"
 import { auditPlace, notifyPlaces } from "./realtime"
 import { wakePlaces } from "./wake"
 
 /** O que o mestre pede na preparação de um lugar (DND-136). Nada aqui publica nem mostra algo aos jogadores. */
 
-const RELEASE = { claim: 1, until: 1 } as const
+const RELEASE = { claim: 1, until: 1, metered: 1 } as const
 const unavailable = () => new DomainError(409, PLACE_FAILURES.unavailable, "AI_UNAVAILABLE")
 export async function announcePlace(master: Master, sceneId: string, action: string, details: Record<string, unknown> = {}) {
     await auditPlace(master.userId, sceneId, { campaignId: master.campaignId, action, ...details })
@@ -93,11 +94,15 @@ export async function startPlaces(master: Master, { sessionId, scenes, limitUsd 
     const docs = await Promise.all(scenes.map((id) => ensurePlace(master, id)))
     if (docs.some((doc) => doc.tasks.length)) throw placeRunning()
     const batch = randomUUID()
+    let queued = 0
     for (const doc of docs) {
-        const inspected = inspector ? { inspection: inspectionOf(null, limitUsd!, modelOf(inspector.settings), batch) } : {}
+        const inspected = inspector ? { inspection: { ...inspectionOf(null, limitUsd!, modelOf(inspector.settings), batch), several: scenes.length > 1 } } : {}
         // Outra janela pode ter começado esta cena neste instante: a dela vale.
-        await scenePreps().updateOne({ _id: doc._id, tasks: [] }, { $set: { ...queue(inspector ? ["origin", "inspect"] : ["origin"]), "origin.state": "queued", ...inspected, updatedAt: Date.now() }, $inc: { revision: 1 }, $unset: { "origin.failure": 1, ...RELEASE } })
+        const saved = await scenePreps().updateOne({ _id: doc._id, tasks: [] }, { $set: { ...queue(inspector ? ["origin", "inspect"] : ["origin"]), "origin.state": "queued", ...inspected, updatedAt: Date.now() }, $inc: { revision: 1 }, $unset: { "origin.failure": 1, ...RELEASE } })
+        queued += saved.modifiedCount
     }
+    // Só a procura do mapa. A conferência com a IA é outro trabalho, e só existe quando a procura acha uma imagem: o worker a conta.
+    countRequest("scene.prepare", queued, scenes.length > 1 ? "batch" : "one")
     wakePlaces()
     await announcePlace(master, sessionId, "iniciar", { scenes: scenes.length, inspection: limitUsd !== null, limitUsd })
 }
@@ -144,6 +149,7 @@ export async function choosePlace(master: Master, sceneId: string, revision: num
         { kind: input.kind, source: input.source, edit: input.edit, name: input.name, ground, "origin.state": "done", "image.state": "queued", "image.turn": doc.image.turn + 1, "image.before": acceptedOf(doc), "review.state": "idle", "scene.state": "idle", ...queue(["image"]) },
         { "origin.failure": 1, "image.failure": 1, "review.confirmedAt": 1, ...RELEASE },
     )
+    countRequest("scene.prepare", 1)
     wakePlaces()
     await announcePlace(master, sceneId, "escolher", { kind: input.kind, source: input.source.source, covers: input.edit.covers.length })
 }
@@ -156,6 +162,7 @@ export async function retryPlace(master: Master, sceneId: string, revision: numb
     const step = doc.image.state === "failed" ? "image" : doc.origin.state === "failed" ? "origin" : null
     if (!step) throw new DomainError(409, "Não há nada para tentar de novo neste lugar.")
     await change(doc, revision, { [`${step}.state`]: "queued", ...queue([step]) }, { [`${step}.failure`]: 1, ...RELEASE })
+    countResume("scene.prepare", "master")
     wakePlaces()
     await announcePlace(master, sceneId, "tentar-de-novo", { step })
 }
@@ -178,6 +185,8 @@ export async function cancelPlace(master: Master, sceneId: string, revision: num
         else set.inspection = null
     }
     await change(doc, revision, set, RELEASE)
+    // A gravação só vale para a fila que foi lida. A conferência que ainda esperava a imagem não chegou a ser um trabalho.
+    runsCancelled("scene.prepare")
     await announcePlace(master, sceneId, "parar")
 }
 
@@ -192,6 +201,7 @@ export async function inspectPlace(master: Master, sceneId: string, revision: nu
     // O mesmo pedido sobre a mesma imagem é uma chamada nova, e não a resposta de antes.
     const again = doc.inspection?.key === sourceKey(source)
     await change(doc, revision ?? doc.revision, { inspection: inspectionOf(source, limitUsd, modelOf(settings), randomUUID(), again), ...queue(["inspect"]) }, RELEASE)
+    countRequest("scene.prepare", 1)
     wakePlaces()
     await announcePlace(master, sceneId, "conferir-com-ia", { limitUsd, again })
 }

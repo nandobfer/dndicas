@@ -6,6 +6,7 @@ import { Button } from "@/components/ui/opex/button"
 import { journalErrorStatus } from "@/features/campaign-shared/journal/JournalWindowShell"
 import { cn } from "@/lib/utils"
 import { useCampaignNetwork, useNetworkActions } from "../../hooks/useCampaignNetwork"
+import { usePreparationView } from "../../hooks/usePreparationTelemetry"
 import { JOURNAL_ENTRY_KIND_LABELS } from "../../journal/constants"
 import { buildGraph, mostLinked } from "../../network/graph"
 import type { NetworkSpot } from "../../network/links"
@@ -41,6 +42,7 @@ export function NetworkView({ surface, as = null, spot, go, actions, active = tr
     const denied = status === 403 || status === 404
     const wide = width >= WIDE
     const mode = spot.mode ?? (wide ? "mapa" : "lista")
+    usePreparationView(surface.place === "preparacao" ? "network" : null, { active, ready: Boolean(data) && !isPlaceholderData && !denied, elements: data?.nodes.length ?? 0, error: query.error })
 
     if (!data || (query.isError && denied))
         return (

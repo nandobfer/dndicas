@@ -90,6 +90,8 @@ mestre confirmou, os itens e a base (`basis`) que o justificava.
 `campaign_reconcile_runs` (rodada), `_items` (proposta e decisão por item), `_applications` (histórico, com antes e depois por campo), `_guards` (protegido e
 já tratado), `_shelf` (guardados) e `_requests` (pedidos do mestre).
 
+`cycle` e `metered` na rodada servem só à [coleta](preparation-telemetry.md#séries-do-servidor): desligada, não são lidos nem gravados.
+
 ## API (`/api/campaigns/[id]/reconcile/[[...path]]`)
 
 `GET /`, `POST propose`, `another`, `decide`, `apply`, `undo/[aplicação]` e `reuse`. Toda escrita leva `X-Operation` e devolve a tela refeita. `propose` e `another`

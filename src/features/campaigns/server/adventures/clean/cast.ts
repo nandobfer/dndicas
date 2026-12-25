@@ -22,7 +22,7 @@ export function cleanMember(doc: CastMemberDoc, ctx: CleanContext): CastMemberDo
     // Fora do roteiro e sem ficha, não há o que guardar.
     if (!places.length && !slots.some((slot) => slot.npcId)) return null
     const known = doc.ref?.type !== "entry" || ctx.has(doc.ref.id)
-    const { played: _played, claim: _claim, until: _until, owes: _owes, ...rest } = doc
+    const { played: _played, claim: _claim, until: _until, owes: _owes, metered: _metered, ...rest } = doc
     const sheet = { ...doc.sheet, choice: choice(doc.sheet.choice, ctx), task: null, state: settled(doc.sheet.state) }
     return {
         ...cleanTexts({ ...rest, written: doc.written, suggestion: doc.suggestion }, ctx),

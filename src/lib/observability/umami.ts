@@ -18,12 +18,30 @@ function analyticsPage(pathname: string, table: boolean) {
     return null
 }
 
+const PREPARATION = "/campanhas/preparacao"
+
 const actions = {
     campanha_criada: "/campanhas",
     convite_aceito: "/campanhas/convite",
     cena_publicada: "/campanhas/mesa",
     mesa_rolagem_confirmada: "/campanhas/mesa",
+    preparacao_mapa_usado: PREPARATION,
+    preparacao_linha_usada: PREPARATION,
+    preparacao_lista_usada: PREPARATION,
+    preparacao_item_expandido: PREPARATION,
+    preparacao_busca_feita: PREPARATION,
+    preparacao_busca_vazia: PREPARATION,
+    preparacao_entidade_aberta: PREPARATION,
+    preparacao_mencao_aberta: PREPARATION,
+    preparacao_rede_aberta: PREPARATION,
+    preparacao_atlas_aberto: PREPARATION,
+    preparacao_calendario_aberto: PREPARATION,
+    preparacao_escudo_aberto: "/campanhas/mesa",
+    preparacao_improviso_iniciado: "/campanhas/mesa",
+    preparacao_cena_retomada: PREPARATION,
 } as const
+/** Uso da Preparação (DND-147), no máximo um de cada por visita: conte por `PreparationVisit.did`. */
+export type PreparationAction = Extract<keyof typeof actions, `preparacao_${string}`>
 
 interface Tracker {
     track: (payload: { website: string; hostname: string; url: string; name?: string }) => Promise<void>

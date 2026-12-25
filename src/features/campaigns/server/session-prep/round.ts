@@ -10,6 +10,7 @@ import { planDocOf } from "../chapters/round"
 import { mayRead } from "../materials/access"
 import { contentOf, storePlan } from "../plan/plan"
 import { snapshot } from "../plan/versions"
+import { countItems } from "../preparation-telemetry"
 import { StageError } from "../structure/job"
 import { storePrepBlocks } from "./blocks"
 import { commit, type PrepJob } from "./job"
@@ -30,7 +31,7 @@ async function openPlan({ doc: { campaignId, _id, ownerId } }: PrepJob, session:
 
 export async function saveRound(job: PrepJob, { scenes, drafts, gaps }: Generated) {
     const { campaignId, _id: sessionId, ownerId, context } = job.doc
-    await mongoose.connection.transaction(async (session) => {
+    const { created, reused } = await mongoose.connection.transaction(async (session) => {
         const { plan, content } = await openPlan(job, session)
         const script = await readScript(campaignId, sessionId, content, session)
         const alive = await existingEntries(campaignId, scenes.flatMap((scene) => scene.involved), session)
@@ -49,7 +50,11 @@ export async function saveRound(job: PrepJob, { scenes, drafts, gaps }: Generate
         const placed = drafts.filter((draft) => !draft.sceneId || next.scenes.has(draft.sceneId))
         await storePrepBlocks(campaignId, script.blocks, mergeBlocks(script.blocks.filter((block) => !block.sceneId || next.scenes.has(block.sceneId)), placed, randomUUID, sessionId), session)
         await commit(job, { state: "ready", attempts: 0, gaps, trimmed: 0, wrote: next.wrote, finishedAt: Date.now() }, { unset: ["failure", "rewrite"], bump: true, session })
+        const reused = content.nodes.filter((node) => next.scenes.has(node.id)).length
+        return { created: next.scenes.size - reused, reused }
     })
+    countItems("sessions", "created", created)
+    countItems("sessions", "reused", reused)
 }
 
 /** Só a cena ou o trecho pedido; o plano e o resto do roteiro não mudam. */

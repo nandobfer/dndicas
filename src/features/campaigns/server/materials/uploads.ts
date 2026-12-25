@@ -11,6 +11,7 @@ import { detectFormat, incompatibleHint } from "../../materials/formats"
 import type { LinkInput, ReserveInput, TextInput } from "../../materials/schema"
 import type { UploadReservationDto, UploadResultDto } from "../../materials/types"
 import { materials, versions, type MaterialDoc, type VersionDoc } from "../../models/materials"
+import { countItems, countMaterial, countRequest, runEnded, runsCancelled } from "../preparation-telemetry"
 import { materialMissing, type Master } from "./access"
 import { inspectObject, materialKey, removeFiles, uploadKey } from "./files"
 import { auditMaterial, notifyMaterials } from "./realtime"
@@ -57,6 +58,12 @@ export async function findDuplicate(campaignId: string, hash: string): Promise<A
     return material ? { status: "duplicate", material, version: version!.version! } : null
 }
 
+/** Conteúdo novo na biblioteca. O arquivo que troca a versão de um material o aproveita. */
+export function countReceived({ kind, size }: Pick<VersionDoc, "kind" | "size">, version: number) {
+    countMaterial(kind, size)
+    countItems("materials", version > 1 ? "reused" : "created", 1)
+}
+
 /**
  * Liga a versão recebida a um material (novo ou existente) e a põe na fila, tudo na mesma transação. O índice único do hash
  * decide os envios simultâneos do mesmo arquivo: só um entra.
@@ -64,7 +71,7 @@ export async function findDuplicate(campaignId: string, hash: string): Promise<A
 export async function attachVersion(version: VersionDoc, title: string): Promise<Attached> {
     const now = Date.now()
     try {
-        return await mongoose.connection.transaction(async (session) => {
+        const attached = await mongoose.connection.transaction(async (session) => {
             let material: MaterialDoc | null
             if (version.replace) {
                 material = await materials().findOneAndUpdate(
@@ -98,6 +105,9 @@ export async function attachVersion(version: VersionDoc, title: string): Promise
             if (!saved.matchedCount) throw new AlreadyConfirmed()
             return { status: "queued" as const, material, version: material.latest }
         })
+        // O tipo e o tamanho de um link só são conhecidos quando ele é buscado.
+        if (version.origin !== "link") countReceived(version, attached.version)
+        return attached
     } catch (error) {
         if (error instanceof AlreadyConfirmed) {
             const saved = await versions().findOne({ _id: version._id })
@@ -119,10 +129,27 @@ export async function attachVersion(version: VersionDoc, title: string): Promise
  * Descarta uma reserva. O endereço de envio ainda vale por um tempo, então a limpeza final espera ele vencer. Se a confirmação
  * chegou antes, o arquivo já é do material: nada é apagado.
  */
-export async function discardVersion(version: VersionDoc) {
+export async function discardVersion(version: VersionDoc): Promise<boolean> {
     const discarded = await versions().updateOne({ _id: version._id, state: "uploading" }, { $set: { state: "removing", next: version.createdAt + L.uploadSeconds * 1000, updatedAt: Date.now() }, $unset: { hash: 1, source: 1 } })
     if (discarded.matchedCount) await removeFiles(version).catch(() => undefined)
+    return discarded.matchedCount > 0
 }
+/** O pedido acabou antes de haver o que ler. Só conta quem encerrou a reserva: a confirmação repetida e a já cancelada não contam de novo. */
+async function refuseVersion(version: VersionDoc, code: string) {
+    if (!(await discardVersion(version))) return false
+    runEnded("material.import", {}, "error", code)
+    return true
+}
+/** Duas confirmações do mesmo envio repetido são uma repetição só. */
+async function discardDuplicate(version: VersionDoc) {
+    if (await refuseVersion(version, "duplicate")) countItems("materials", "deduplicated", 1)
+}
+/** Sem a versão ligada a um material, o que o mestre mandou não tem como continuar. */
+const attachNew = (version: VersionDoc, title: string) =>
+    attachVersion(version, title).catch(async (error: unknown) => {
+        await refuseVersion(version, error instanceof DomainError ? "missing" : "internal").catch(() => undefined)
+        throw error
+    })
 
 export async function reserveUpload(master: Master, input: ReserveInput): Promise<UploadReservationDto> {
     const hint = incompatibleHint(input.name)
@@ -133,8 +160,11 @@ export async function reserveUpload(master: Master, input: ReserveInput): Promis
     if ((await versions().countDocuments({ campaignId: master.campaignId, batch: input.batch })) >= L.batchFiles) throw new DomainError(409, `Envie até ${L.batchFiles} arquivos por vez.`)
     const mime = "application/octet-stream"
     const version = draftVersion({ campaignId: master.campaignId, createdBy: master.userId, folder: input.folder, batch: input.batch, kind: "text", mime, name: input.name, size: input.size, origin: "upload", ...(input.replace ? { replace: input.replace } : {}) })
+    const url = await getUploadUrl(uploadKey(master.campaignId, version._id), mime, L.uploadSeconds)
     await versions().insertOne(version)
-    return { id: version._id, url: await getUploadUrl(uploadKey(master.campaignId, version._id), mime, L.uploadSeconds), headers: { "Content-Type": mime } }
+    // Cada arquivo do lote reserva o próprio envio: o servidor não sabe quantos virão.
+    countRequest("material.import", 1)
+    return { id: version._id, url, headers: { "Content-Type": mime } }
 }
 
 /** Confere o arquivo que chegou ao storage (tamanho, tipo real e duplicata) e o põe na fila. Repetir é seguro. */
@@ -143,54 +173,64 @@ export async function completeUpload(master: Master, id: string): Promise<Upload
     if (!version) throw materialMissing()
     if (version.state !== "uploading") return result(await attachVersion(version, version.name))
     const source = uploadKey(version.campaignId, id)
-    const refuse = async (status: number, message: string, code: string) => {
-        await discardVersion(version)
+    const refuse = async (status: number, message: string, code: string, reason: string) => {
+        await refuseVersion(version, reason)
         return new DomainError(status, message, code)
     }
     let found: Awaited<ReturnType<typeof inspectObject>>
     try {
         const { contentLength } = await headFile(source)
-        if (!contentLength) throw await refuse(400, "O arquivo está vazio.", "MATERIAL_EMPTY")
-        if (contentLength !== version.size) throw await refuse(400, "O arquivo chegou incompleto. Envie de novo.", "MATERIAL_INCOMPLETE")
+        if (!contentLength) throw await refuse(400, "O arquivo está vazio.", "MATERIAL_EMPTY", "empty")
+        if (contentLength !== version.size) throw await refuse(400, "O arquivo chegou incompleto. Envie de novo.", "MATERIAL_INCOMPLETE", "incomplete")
         await copyFile(source, version.key)
         found = await inspectObject(version.key)
     } catch (error) {
         if (error instanceof DomainError) throw error
-        if (storageErrorInfo(error).kind === "not_found") throw await refuse(400, "O arquivo não chegou. Envie de novo.", "MATERIAL_NOT_UPLOADED")
+        if (storageErrorInfo(error).kind === "not_found") throw await refuse(400, "O arquivo não chegou. Envie de novo.", "MATERIAL_NOT_UPLOADED", "missing")
         throw new DomainError(502, "O armazenamento não respondeu. Tente confirmar de novo.", "MATERIAL_STORAGE")
     }
     const format = detectFormat(found.head, version.name)
-    if (!format.ok) throw await refuse(415, format.hint, "MATERIAL_UNSUPPORTED")
-    if (format.kind === "archive" && version.replace) throw await refuse(415, "Para trocar a versão, envie o arquivo direto, sem compactar.", "MATERIAL_UNSUPPORTED")
-    const attached = await attachVersion({ ...version, kind: format.kind, mime: format.mime, size: found.size, hash: found.hash, phase: format.kind === "archive" ? "receive" : "open" }, titleOf(version.name))
-    if (attached.status === "duplicate") await discardVersion(version)
+    if (!format.ok) throw await refuse(415, format.hint, "MATERIAL_UNSUPPORTED", format.reason)
+    if (format.kind === "archive" && version.replace) throw await refuse(415, "Para trocar a versão, envie o arquivo direto, sem compactar.", "MATERIAL_UNSUPPORTED", "unsupported")
+    const attached = await attachVersion({ ...version, kind: format.kind, mime: format.mime, size: found.size, hash: found.hash, phase: format.kind === "archive" ? "receive" : "open" }, titleOf(version.name)).catch(async (error: unknown) => {
+        // O material a trocar saiu: confirmar de novo não resolve. Uma falha do banco, sim, e a reserva espera.
+        if (error instanceof DomainError) await refuseVersion(version, "missing")
+        throw error
+    })
+    if (attached.status === "duplicate") await discardDuplicate(version)
     return finish(master, attached, format.kind, version.origin)
 }
 
 export async function cancelUpload(master: Master, id: string) {
     const version = await versions().findOne({ _id: id, campaignId: master.campaignId, createdBy: master.userId, state: "uploading" })
-    if (version) await discardVersion(version)
+    if (version && (await discardVersion(version))) runsCancelled("material.import")
 }
 
 export async function addText(master: Master, input: TextInput): Promise<UploadResultDto> {
     const bytes = Buffer.from(input.text, "utf8")
     const hash = createHash("sha256").update(bytes).digest("hex")
     const known = await findDuplicate(master.campaignId, hash)
-    if (known) return result(known)
+    if (known) {
+        countRequest("material.import", 1)
+        runEnded("material.import", {}, "error", "duplicate")
+        countItems("materials", "deduplicated", 1)
+        return result(known)
+    }
     await requireTarget(master.campaignId, input.replace)
     await requireRoom(master.campaignId, bytes.length)
     const version = draftVersion({ campaignId: master.campaignId, createdBy: master.userId, folder: input.folder, batch: input.batch, kind: "text", mime: "text/plain", name: `${input.title}.md`.slice(-L.name), size: bytes.length, hash, origin: "text", ...(input.replace ? { replace: input.replace } : {}) })
     // O hash só entra na confirmação: até lá, outra gravação igual pode vencer.
     const { hash: _hash, ...reserved } = version
     await versions().insertOne(reserved)
+    countRequest("material.import", 1)
     try {
         await uploadFile(version.key, bytes, "text/plain; charset=utf-8")
     } catch {
-        await discardVersion(version)
+        await refuseVersion(version, "storage")
         throw new DomainError(502, "O armazenamento não respondeu. Tente de novo.", "MATERIAL_STORAGE")
     }
-    const attached = await attachVersion(version, input.title)
-    if (attached.status === "duplicate") await discardVersion(version)
+    const attached = await attachNew(version, input.title)
+    if (attached.status === "duplicate") await discardDuplicate(version)
     return finish(master, attached, "text", "text")
 }
 
@@ -200,7 +240,8 @@ export async function addLink(master: Master, input: LinkInput): Promise<UploadR
     const address = publicAddress(input.url)
     const version = draftVersion({ campaignId: master.campaignId, createdBy: master.userId, folder: input.folder, batch: input.batch, kind: "web", mime: "text/html", name: linkName(address), size: 0, origin: "link", phase: "receive", url: input.url, address, ...(input.replace ? { replace: input.replace } : {}) })
     await versions().insertOne(version)
-    return finish(master, await attachVersion(version, linkName(address)), "web", "link")
+    countRequest("material.import", 1)
+    return finish(master, await attachNew(version, linkName(address)), "web", "link")
 }
 
 export const linkName = (address: string) => {

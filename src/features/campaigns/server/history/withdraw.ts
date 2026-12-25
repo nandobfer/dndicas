@@ -21,6 +21,7 @@ import { factsChanged } from "../facts-changed"
 import { livedEntries } from "../plan/facts"
 import { contentOf } from "../plan/plan"
 import { notifyPlay } from "../plays/realtime"
+import { countItems, measurePreparation } from "../preparation-telemetry"
 import { editHistoryPlan, loadPlan, nextCommands } from "./apply-plan"
 import { historyConflict, historyMissing, loadItems, writeItem } from "./items"
 import { auditHistory, notifyHistory } from "./realtime"
@@ -36,7 +37,20 @@ export interface WithdrawResult {
 }
 const RANK = { next: 0, point: 1, contradiction: 2, event: 3, entity: 4, session: 5 } as const
 
-export async function withdrawItem(master: Master, seen: { id: string; revision: number }): Promise<WithdrawResult> {
+async function measure(run: () => Promise<WithdrawResult>, ignore?: () => Promise<boolean>) {
+    const result = await measurePreparation("history.withdraw", run, {
+        // Outra janela retirou tudo antes: não sobrou nada para este pedido.
+        skip: ({ withdrawn, kept }) => !withdrawn.length && !kept.length,
+        result: ({ withdrawn, kept }) => (withdrawn.length ? "ok" : kept.every((row) => row.reason === historyConflict().message) ? "conflict" : "refused"),
+        ignore,
+    })
+    // Um item pode ter mais de um motivo para ficar.
+    countItems("history", "kept", new Set(result.kept.filter((row) => row.whole).map((row) => row.id)).size)
+    return result
+}
+
+export const withdrawItem = (master: Master, seen: { id: string; revision: number }) => measure(() => oneItem(master, seen))
+async function oneItem(master: Master, seen: { id: string; revision: number }): Promise<WithdrawResult> {
     const item = (await loadItems(master.campaignId)).find((row) => row.id === seen.id)
     if (!item) throw historyMissing()
     if (item.revision !== seen.revision) throw historyConflict()
@@ -45,9 +59,17 @@ export async function withdrawItem(master: Master, seen: { id: string; revision:
 }
 
 export async function withdrawBatch(master: Master, batch: string): Promise<WithdrawResult> {
-    const items = (await loadItems(master.campaignId)).filter((item) => item.applied?.batch === batch)
-    if (!items.length) throw new DomainError(404, "Esta importação já foi desfeita.", "NOT_FOUND")
-    return withdrawAll(master, items)
+    // Desfazer de novo é o mesmo pedido, e não uma recusa nova.
+    let undone = false
+    return measure(
+        async () => {
+            const items = (await loadItems(master.campaignId)).filter((item) => item.applied?.batch === batch)
+            undone = !items.length
+            if (undone) throw new DomainError(404, "Esta importação já foi desfeita.", "NOT_FOUND")
+            return withdrawAll(master, items)
+        },
+        async () => undone,
+    )
 }
 
 async function withdrawAll({ campaignId, userId }: Master, items: readonly HistoryItem[]): Promise<WithdrawResult> {

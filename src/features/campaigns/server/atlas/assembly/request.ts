@@ -3,6 +3,7 @@ import { logger } from "@/lib/logger"
 import { ASSEMBLY_LIMITS as L, type AssemblyTrigger } from "../../../atlas/assembly-schema"
 import { assemblies, type AssemblyDoc } from "../../../models/atlas-assembly"
 import { instance } from "../../materials/uploads"
+import { countRequest } from "../../preparation-telemetry"
 import { wakeAssemblies } from "./wake"
 
 /** Aprovações seguidas (fichas, capítulo, sessão) entram na mesma montagem. */
@@ -19,7 +20,9 @@ export interface Confirmation {
 export async function startAssembly(campaignId: string, ownerId: string, trigger: AssemblyTrigger, { delay = 0, expected, confirmed }: { delay?: number; expected?: number; confirmed?: Confirmation } = {}): Promise<boolean> {
     const now = Date.now()
     // Uma aprovação libera a leitura do que é novo; o pedido do mestre só acrescenta o que ele confirmou.
+    let joined = false
     const again = async () => {
+        joined = true
         // Um mapa que ele decidiu agora ganha a própria leitura, antes de a montagem saber que há outra volta.
         if (confirmed?.approved.length) await assemblies().updateOne({ _id: campaignId, state: "running", approved: { $exists: true } }, { $addToSet: { approved: { $each: confirmed.approved } }, $inc: { budget: confirmed.maps } })
         return assemblies().updateOne({ _id: campaignId, state: "running" }, { $set: { again: true, requestedAt: now }, ...(confirmed ? {} : { $unset: { approved: 1 } }) })
@@ -37,6 +40,8 @@ export async function startAssembly(campaignId: string, ownerId: string, trigger
             throw error
         })
     if (!saved.matchedCount && !("upsertedCount" in saved && saved.upsertedCount)) return false
+    // Somar-se à que está em andamento não é outra montagem.
+    if (!joined) countRequest("atlas.build", 1, trigger === "master" ? "one" : "auto")
     wakeAssemblies(delay)
     return true
 }

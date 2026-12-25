@@ -4,6 +4,8 @@ import { beforeEach, describe, expect, it, vi } from "vitest"
 import { useQueryClient, type QueryClient } from "@tanstack/react-query"
 import { fireEvent, screen, waitFor, within } from "@testing-library/react"
 import { renderWithQueryClient } from "../../test-utils"
+import { PreparationVisitContext } from "@/features/campaigns/hooks/usePreparationTelemetry"
+import { visiting } from "../../telemetry/visit"
 import { CALENDAR_PRESETS } from "@/features/campaigns/arcs/calendar"
 import { elapsed, walk } from "@/features/campaigns/arcs/clocks"
 import type { ArcsDto } from "@/features/campaigns/arcs/dto"
@@ -341,5 +343,25 @@ describe("estados", () => {
         expect((await screen.findByTestId("arcs-summary")).textContent).toContain("4 dias depois do começo · 1 relógio correndo · 2 decisões para revisar")
         click("Revisar")
         expect(go).toHaveBeenCalledWith({ area: "arcos-e-tempo", arcs: "revisar", arc: null })
+    })
+})
+
+describe("coleta da abertura", () => {
+    it("o calendário conta quando aparece, e a leitura que falha conta como falha", async () => {
+        const mount = () => {
+            const { visit, measured } = visiting({ area: "arcos-e-tempo", view: "calendar" })
+            const { unmount } = renderWithQueryClient(
+                <PreparationVisitContext.Provider value={visit}>
+                    <Host start={{ arcs: "calendario" }} />
+                </PreparationVisitContext.Provider>,
+            )
+            return { measured, unmount }
+        }
+        const { measured, unmount } = mount()
+        await waitFor(() => expect(measured()).toEqual(["preparation.calendar.open/ok"]))
+        unmount()
+        http.get.mockRejectedValue(new Error("fora"))
+        const failed = mount()
+        await waitFor(() => expect(failed.measured()).toEqual(["preparation.calendar.open/error"]))
     })
 })

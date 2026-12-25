@@ -9,6 +9,7 @@ import type { PlanContent, PlanVersionDetailDto, PlanVersionDto, StoredPlanConte
 import { requestDistribution } from "../cast/distribution/request"
 import { ownerTransaction } from "../journal/entries"
 import type { JournalViewer } from "../journal/visibility"
+import { measurePreparation } from "../preparation-telemetry"
 import { readFacts } from "./facts"
 import { contentOf, planConflict, readPlan, storePlan } from "./plan"
 import { notifyPlan } from "./realtime"
@@ -105,7 +106,7 @@ export function restoredContent(today: PlanContent, stored: StoredPlanContent): 
 }
 
 export async function restoreVersion(campaignId: string, userId: string, revision: number, operation: string, version: number) {
-    const { viewer, done } = await ownerTransaction(campaignId, userId, async (viewer, session) => {
+    const run = () => ownerTransaction(campaignId, userId, async (viewer, session) => {
         const doc = await CampaignPlans.findOne({ campaignId: viewer.campaignId }).session(session).lean<CampaignPlanDoc>()
         if (doc?.lastOperation === operation) return { viewer, done: false }
         const saved = await CampaignPlanVersions.findOne({ campaignId: viewer.campaignId, version }).session(session).lean<CampaignPlanVersionDoc>()
@@ -117,6 +118,7 @@ export async function restoreVersion(campaignId: string, userId: string, revisio
         await storePlan(viewer, doc, content, { operation, lastVersion, joins: saved.joins }, session)
         return { viewer, done: true }
     })
+    const { viewer, done } = await measurePreparation("plan.restore", run, { skip: ({ done }) => !done })
     if (done) {
         await recordAudit({ userId, entidade: "PlanoCampanha", entidadeId: viewer.campaignId, acao: "RESTAURAR", depois: { action: "restaurar", version, revision: revision + 1 } })
         await notifyPlan(viewer.campaignId, viewer.ownerId)

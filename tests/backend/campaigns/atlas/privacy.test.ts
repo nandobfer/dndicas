@@ -1,8 +1,10 @@
 import mongoose from "mongoose"
 import { afterEach, describe, expect, it, vi } from "vitest"
 import { entryLink } from "@/features/campaigns/journal/links"
-import { Atlases, AtlasNodes } from "@/features/campaigns/models/atlas"
+import { Atlases, AtlasJourneys, AtlasMarks, AtlasNodes } from "@/features/campaigns/models/atlas"
 import { MapAssets } from "@/features/campaigns/models/maps"
+import { joinByInvite, rotateInvite } from "@/features/campaigns/server/invites"
+import { removeMember } from "@/features/campaigns/server/members"
 import { setExposure } from "@/features/campaigns/server/scene-prep/commands"
 import { MemberModel } from "@/features/campaigns/models"
 import { addEntry, editEntry, read, setupWorld, world } from "../world/fixture"
@@ -64,6 +66,30 @@ describe("o que o jogador recebe do atlas", () => {
         await addMark(places.region, { entryId: den.id, visibility: party })
         expect((await mapOf(places.region, U.A)).marks.map((mark) => mark.title)).toContain("Covil")
         expect(JSON.stringify(await mapOf(places.region, U.B))).not.toContain("Covil")
+    })
+
+    it("quem sai e volta por convite não recupera nada do que o atlas mostrava só a ele", async () => {
+        const { entries, places } = await buildRegion()
+        const both = { mode: "members", memberIds: [world.a, world.b] }
+        const den = await addLocation("Covil", { visibility: party })
+        const denPlace = await addPlace({ entryId: den.id, parentId: places.region, point: { x: 640, y: 480 } })
+        await patchPlace(denPlace.id, { visibility: both })
+        await addMark(places.region, { shape: "path", label: "Trilha de Bia", points: [{ x: 1, y: 1 }, { x: 2, y: 2 }], visibility: both })
+        await addJourney({ name: "Fuga de Bia", visibility: both, stops: [stop(entries.city.id), stop(entries.region.id)] })
+        await Atlases.updateOne({ campaignId: world.id }, { $push: { withheld: { entryId: "f".repeat(24), visibility: both } } })
+        expect(await everything(U.A)).toContain("Fuga de Bia")
+        const revisions = async () => (await Promise.all([AtlasNodes.findById(denPlace.id), AtlasMarks.findOne({ label: "Trilha de Bia" }), AtlasJourneys.findOne({ name: "Fuga de Bia" })])).map((doc) => doc!.revision)
+        const before = await revisions()
+
+        await removeMember(world.id, U.A)
+        await joinByInvite((await rotateInvite(world.id, U.gm)).token, U.A)
+
+        const text = await everything(U.A)
+        for (const leak of ["Covil", "Trilha de Bia", "Fuga de Bia"]) expect(text).not.toContain(leak)
+        // Quem ficou continua vendo, e a edição aberta em outra janela vira conflito em vez de devolver o acesso.
+        expect(await everything(U.B)).toContain("Trilha de Bia")
+        expect(await revisions()).toEqual(before.map((revision) => revision + 1))
+        expect((await Atlases.findOne({ campaignId: world.id }))!.withheld.map(({ visibility }) => visibility.memberIds)).toEqual([[world.b]])
     })
 
     it("a parada oculta some, as outras são renumeradas e o desvio não é desenhado", async () => {

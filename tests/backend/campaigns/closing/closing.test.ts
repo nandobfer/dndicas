@@ -79,6 +79,24 @@ describe("registrar a sessão", () => {
         expect((await manual({ recordings: [recording] }, 409)).code).toBe("RECORDING_LINKED")
     })
 
+    it("o mesmo pedido enviado duas vezes ao mesmo tempo registra uma sessão só", async () => {
+        // A primeira guarda a cópia do plano. Daí em diante, registrar não muda mais nada além da própria sessão.
+        await manual()
+        const operation = op()
+        const twice = await Promise.all([1, 2, 3].map(() => manual({ summary: "O grupo salvou Mirella." }, 201, operation)))
+        expect(new Set(twice.map((dto) => dto.play.id)).size).toBe(1)
+        expect(await plays().countDocuments({})).toBe(2)
+        expect(await plays().countDocuments({ operations: operation })).toBe(1)
+    })
+
+    it("a mesma gravação em dois pedidos simultâneos entra em uma sessão só", async () => {
+        await manual()
+        const recording = await addRecording(T, [])
+        const sent = await Promise.all([1, 2].map(async () => (await api("manual", "POST", { sessionId: null, title: "Noite", startedAt: T, endedAt: T + 1, recordings: [recording] })).status))
+        expect(sent.sort()).toEqual([201, 409])
+        expect(await plays().countDocuments({ recordings: recording })).toBe(1)
+    })
+
     it("com a sessão do plano, guarda o roteiro usado e aceita trocar depois", async () => {
         const { play } = await manual({ sessionId: S, title: "" })
         expect(play).toMatchObject({ title: "Descida", chapter: "A cripta" })

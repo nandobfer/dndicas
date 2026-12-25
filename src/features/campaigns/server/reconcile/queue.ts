@@ -8,6 +8,7 @@ import { reconcileRuns, type ReconcileRunDoc } from "../../models/reconcile"
 import { ownerTransaction } from "../journal/entries"
 import type { Master } from "../materials/access"
 import { instance } from "../materials/uploads"
+import { countRequest, measuring } from "../preparation-telemetry"
 import type { z } from "zod"
 import { inputOf, type View } from "./board"
 import { auditReconcile, notifyReconcile } from "./realtime"
@@ -25,7 +26,7 @@ const fresh = (campaignId: string, ownerId: string, now: number): ReconcileRunDo
 /** Falta uma proposta: não há nenhuma, ou o texto ou o que aconteceu mudou desde a que há. O que o mestre reescreveu não é trocado. */
 export const lacks = (view: View) => !view.target.hold && view.pending.length > 0 && (!view.item || (!view.item.edit && view.item.input !== inputOf(view)))
 
-const within = (scope: ReadonlySet<string>, { target }: Pick<View, "target">) => inScope(scope, { placeId: target.placeId, sceneId: target.scene?.id ?? null })
+export const within = (scope: ReadonlySet<string>, { target }: Pick<View, "target">) => inScope(scope, { placeId: target.placeId, sceneId: target.scene?.id ?? null })
 /** O que a rodada lê, na ordem do plano. O que passar do limite fica para a próxima. */
 export function wanted(views: ReadonlyMap<string, View>, places: readonly string[]): { now: View[]; left: number } {
     const chosen = new Set(places)
@@ -41,9 +42,11 @@ async function start(master: Master, revision: number, operation: string, reques
         await reconcileRuns().updateOne({ _id: campaignId }, { $setOnInsert: fresh(campaignId, viewer.ownerId, now) }, { upsert: true, session })
         const run = await reconcileRuns().findOne({ _id: campaignId }, { session })
         if (run!.operation === operation) return false
+        // Outro pedido no mesmo ciclo soma os lugares dele e mantém o início.
+        const cycle = measuring() ? { cycle: { ...run!.cycle, from: run!.cycle?.from ?? now, places: [...new Set([...(run!.cycle?.places ?? []), ...request.places])] } } : {}
         const saved = await reconcileRuns().updateOne(
             { _id: campaignId, revision, state: { $ne: "running" } },
-            { $set: { state: "running", ownerId: viewer.ownerId, instance: instance(), request, operation, left: 0, attempts: 0, next: now, startedAt: now, updatedAt: now, progress: { done: 0, total: 1 } }, $inc: { revision: 1, generation: 1, round: 1 }, $unset: { claim: 1, until: 1, failure: 1 } },
+            { $set: { state: "running", ownerId: viewer.ownerId, instance: instance(), request, operation, left: 0, attempts: 0, next: now, startedAt: now, updatedAt: now, progress: { done: 0, total: 1 }, ...cycle }, $inc: { revision: 1, generation: 1, round: 1 }, $unset: { claim: 1, until: 1, failure: 1 } },
             { session },
         )
         if (!saved.matchedCount) throw reconcileConflict()
@@ -59,6 +62,8 @@ export async function propose(master: Master, revision: number, operation: strin
         throw new DomainError(400, "Não há nada para ajustar neste escopo.", "NOTHING_TO_DO")
     }
     if (!(await start(master, revision, operation, { places, target: null }))) return
+    // Vários lugares, uma rodada só.
+    countRequest("reconcile.run", 1, places.length > 1 ? "batch" : "one")
     await auditReconcile(master.userId, master.campaignId, { action: "propor", places: places.length })
     await notifyReconcile(master.campaignId, master.userId)
     wakeReconcile()
@@ -70,6 +75,7 @@ export async function proposeAnother(master: Master, revision: number, operation
     if ((await reconcileRuns().findOne({ _id: master.campaignId, operation }, { projection: { _id: 1 } }))) return
     if (!view || view.stamp !== item.stamp || view.target.hold || !view.pending.length) throw reconcileConflict()
     if (!(await start(master, revision, operation, { places: [view.target.placeId], target: { id: item.id, guidance } }))) return
+    countRequest("reconcile.run", 1)
     await auditReconcile(master.userId, master.campaignId, { action: "pedir-outra" })
     await notifyReconcile(master.campaignId, master.userId)
     wakeReconcile()

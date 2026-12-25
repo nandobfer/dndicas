@@ -4,6 +4,7 @@ import { loadCampaignStructurer } from "@/features/ai/server/campaign-structurer
 import { logger } from "@/lib/logger"
 import { histories, type HistoryDoc } from "../../models/history"
 import { instance } from "../materials/uploads"
+import { claimed, countResume, runEnded, runStarted } from "../preparation-telemetry"
 import { backoff, failureOf, free, LEASE, leased, LostLease } from "../structure/job"
 import { suggestNext } from "./future"
 import { saveRound } from "./items"
@@ -41,7 +42,9 @@ export async function sweepHistories(options: { schedule?: boolean } = {}) {
 
 async function claim() {
     const now = Date.now()
-    return histories().findOneAndUpdate({ instance: instance(), state: "running", ...free(now) }, { $set: { claim: randomUUID(), until: now + LEASE, updatedAt: now } }, { sort: { next: 1 }, returnDocument: "after" })
+    const own = { claim: randomUUID(), until: now + LEASE, updatedAt: now }
+    const before = await histories().findOneAndUpdate({ instance: instance(), state: "running", ...free(now) }, { $set: own }, { sort: { next: 1 }, returnDocument: "before" })
+    return claimed(before, own, before?.generation)
 }
 
 async function work(doc: HistoryDoc) {
@@ -50,10 +53,13 @@ async function work(doc: HistoryDoc) {
         () => histories().updateOne(owner, { $set: { until: Date.now() + LEASE } }),
         async (signal) => {
             let job: HistoryJob | undefined
+            // `generation`: continuar depois de uma falha é a mesma rodada para o gasto, mas outra medição.
+            await runStarted("history.run", doc, { round: doc.generation, since: doc.startedAt }, (metered) => histories().updateOne(owner, { $set: { metered } }))
             try {
                 const { settings } = await loadCampaignStructurer()
                 job = { doc, claim: doc.claim!, signal, settings }
                 await saveRound(job, await (doc.mode === "future" ? suggestNext(job) : rebuild(job)))
+                runEnded("history.run", doc, "ok")
             } catch (error) {
                 if (job && !(error instanceof LostLease) && !signal.aborted) await fail(job, error).catch(() => undefined)
             }
@@ -69,6 +75,10 @@ async function fail(job: HistoryJob, error: unknown) {
     // Lido de novo: uma resposta aproveitada nesta passada zerou a conta.
     const attempts = ((await histories().findOne({ _id: job.doc._id }, { projection: { attempts: 1 } }))?.attempts ?? 0) + 1
     logger.warn({ module: "campaign-history", campaignId: job.doc._id, code, attempts, ...(code === "internal" ? { reason: (error as Error)?.name } : {}) }, "Reconstrução do histórico falhou.")
-    if (!final && attempts < job.settings.attempts) return commit(job, { attempts, next: Date.now() + backoff(attempts) })
+    if (!final && attempts < job.settings.attempts) {
+        await commit(job, { attempts, next: Date.now() + backoff(attempts) })
+        return countResume("history.run", "automatic")
+    }
     await commit(job, { attempts, state: "failed", failure: code, finishedAt: Date.now() }, { bump: true })
+    runEnded("history.run", job.doc, "error", code)
 }

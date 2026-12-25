@@ -4,7 +4,7 @@ import AuditLog from "@/core/database/audit-log"
 import type { HistoryApplyDto, HistoryChoicesDto, HistoryDto, HistoryEstimateDto, HistoryItemDto, HistoryWithdrawDto } from "@/features/campaigns/history/dto"
 import { effective } from "@/features/campaigns/history/types"
 import { isBatchable, needsAnswer } from "@/features/campaigns/history/view"
-import { CampaignModel } from "@/features/campaigns/models"
+import { CampaignModel, MemberModel } from "@/features/campaigns/models"
 import { histories, historyItems } from "@/features/campaigns/models/history"
 import { JournalEntries, JournalNotes, JournalStates } from "@/features/campaigns/models/journal"
 import { CampaignPlans, CampaignPlanVersions } from "@/features/campaigns/models/plan"
@@ -20,8 +20,10 @@ import { sweepHistories } from "@/features/campaigns/server/history/worker"
 import { planRoute } from "@/features/campaigns/server/plan/route"
 import type { PlanContent } from "@/features/campaigns/plan/types"
 import { AiConsumption } from "@/lib/db/models/AiConsumption"
+import { telemetry } from "@/features/telemetry/server/telemetry"
+import { fresh, preparation, results } from "../../telemetry/signals"
 import { publish, state, U } from "../world/mocks"
-import { addEntry, caller, editEntry, party, read, setupWorld, world, type Handler } from "../world/fixture"
+import { addEntry, caller, editEntry, journal, party, read, setupWorld, world, type Handler } from "../world/fixture"
 import { addMaterial, addVersion } from "../structure/mocks"
 import { ai, BOOK, calls, DIARY, promptsOf, RECAP, resetHistory } from "./mocks"
 
@@ -121,9 +123,11 @@ const NOITE = randomUUID()
 
 describe("acesso", () => {
     it("é só do mestre, mesmo para quem tem `*`, e respeita campanha arquivada", async () => {
+        await MemberModel.updateOne({ campaignId: world.id, userId: U.B }, { $set: { status: "left" } })
         const attempts: [string, string, unknown?][] = [["", "GET"], ["sources", "GET"], ["estimate", "POST", input({ journal: true })], ["start", "POST", input({ journal: true })], ["cancel", "POST", {}], ["future", "POST", {}], ["withdraw", "POST", { batch: randomUUID() }]]
         for (const [path, method, body] of attempts) {
             await read(api(path, method, body, { as: U.A }), 403)
+            await read(api(path, method, body, { as: U.B }), 404)
             state.permissions = ["*", "campaigns.play"]
             await read(api(path, method, body, { as: U.admin }), 404)
             state.permissions = ["campaigns.play"]
@@ -620,6 +624,42 @@ describe("aprovação", () => {
         expect(JSON.stringify(open.publication)).toContain("Senhor de Ravena")
     })
 
+    it("o jogador não recebe nada do que foi reconstruído, nem pelo Diário nem por aviso", async () => {
+        const { diary, recap } = await library()
+        const mira = await addEntry({ title: "Mira", body: "Uma guia.", visibility: party })
+        await run({ materials: [diary, recap] })
+        await decide()
+        publish.mockClear()
+        expect((await approve(null)).result.left).toEqual([])
+        const sent = publish.mock.calls as [string[], string, Record<string, unknown>][]
+
+        const created = (await entries()).filter((row) => String(row._id) !== mira.id)
+        expect(created.map((row) => row.draft.title)).toEqual(expect.arrayContaining(["A ponte cai", "O Duque morre", "Duque Varn"]))
+        const nights = await plays().find({ campaignId: world.id }).toArray()
+        expect(nights).toHaveLength(3)
+        const open = async (as: string) => {
+            const paths = ["summary", "entries", "chronology", "gallery", "state", ...["Ravena", "ponte", "Duque", "amuleto"].flatMap((q) => [`search?q=${q}`, `mentions?q=${q}`]), `entries/${mira.id}`]
+            return (await Promise.all(paths.map(async (path) => JSON.stringify(await read(journal(path, "GET", undefined, { as })))))).join("\n")
+        }
+        const secrets = ["Ajuda o grupo", "O grupo descansa em Ravena", "Quem derrubou a ponte", ...created.flatMap((row) => [String(row._id), row.draft.title, row.draft.body])]
+        const master = await open(U.gm)
+        for (const row of created) expect(master).toContain(row.draft.title)
+        for (const secret of secrets.slice(0, 3)) expect(master).toContain(secret)
+        for (const player of [U.A, U.B]) {
+            const text = await open(player)
+            expect(text).toContain("Uma guia.")
+            for (const secret of [...secrets, ...nights.flatMap((night) => [night._id, night.title])]) expect(text, secret).not.toContain(secret)
+            for (const row of created) await read(journal(`entries/${String(row._id)}`, "GET", undefined, { as: player }), 404)
+        }
+
+        expect(sent.some(([channels]) => channels.some((channel) => channel.includes(U.gm)))).toBe(true)
+        for (const [channels, , payload] of sent) {
+            // Quem já lia a Mira só é avisado de que o Diário mudou.
+            if (channels.some((channel) => !channel.includes(U.gm))) expect(payload).toEqual({ campaignId: world.id })
+            expect(JSON.stringify(payload)).not.toMatch(/Mira|Duque|Ravena|ponte|amuleto/)
+        }
+    })
+
     it("entrada editada em outra janela para só aquele item", async () => {
         const { diary } = await library()
         const mira = await addEntry({ title: "Mira", body: "Uma guia." })
@@ -933,5 +973,108 @@ describe("próxima preparação", () => {
         const { result } = await withdraw({ item: seen(item(history, "Os escombros")) })
         expect(result.kept.map((row) => row.reason)).toEqual(expect.arrayContaining([expect.stringContaining("“Os escombros” foi mudado ou usado depois")]))
         expect((await CampaignPlans.findOne({ campaignId: world.id }).lean())!.nodes.map((node) => node.id)).toContain(night)
+    })
+})
+
+describe("a coleta para o Prognóstico (DND-147)", () => {
+    beforeEach(fresh)
+    const begin = async () => {
+        const { diary } = await library()
+        await read(api("start", "POST", input({ materials: [diary] }), { rev: 0 }))
+    }
+    const long = () => ({ round: 1, at: Date.now() - 600_000 })
+    const spent = () => preparation("operation_duration_seconds_sum", "history.run")[""] ?? 0
+
+    it("a rodada conta uma vez, com a espera separada da execução", async () => {
+        await begin()
+        await work()
+        await work()
+        expect(results("history.run")).toEqual({ ok: 1 })
+        expect(preparation("wait_seconds_count")).toEqual({ "history.run": 1 })
+        expect(preparation("operation_duration_seconds_count", "history.run")).toEqual({ "": 1 })
+        expect(preparation("resumes_total")).toEqual({})
+    })
+
+    it("a que caiu no meio é retomada e tem um só desfecho, contado desde o início", async () => {
+        await begin()
+        await histories().updateMany({}, { $set: { claim: "morto", until: Date.now() - 1, metered: long() } })
+        await work()
+        expect(results("history.run")).toEqual({ ok: 1 })
+        expect(preparation("resumes_total")).toEqual({ "history.run/interrupted": 1 })
+        expect(spent()).toBeGreaterThanOrEqual(600)
+    })
+
+    it("só a última tentativa é falha, e continuar depois dela é outra medição", async () => {
+        ai.before = () => {
+            throw new Error("503")
+        }
+        await begin()
+        await work()
+        expect(results("history.run")).toEqual({})
+        for (let i = 0; i < 8; i++) await work()
+        expect((await load()).run!.state).toBe("failed")
+        expect(results("history.run")).toEqual({ error: 1 })
+        expect(preparation("failures_total")).toEqual({ "history.run/provider": 1 })
+
+        ai.before = null
+        await histories().updateMany({}, { $set: { metered: long() } })
+        await read(api("retry", "POST", {}, { rev: (await load()).run!.revision }))
+        await work()
+        expect(results("history.run")).toEqual({ error: 1, ok: 1 })
+        expect(preparation("resumes_total")).toEqual({ "history.run/automatic": 1, "history.run/master": 1 })
+        expect(preparation("requests_total")).toEqual({ "history.run/one": 1 })
+        expect(spent()).toBeLessThan(600)
+    })
+
+    it("parar no meio encerra a rodada uma vez, e o que chega depois não conta", async () => {
+        ai.before = async () => {
+            ai.before = null
+            for (let i = 0; i < 2; i++) await read(api("cancel", "POST", {}))
+        }
+        await begin()
+        await work()
+        await work()
+        expect(results("history.run")).toEqual({ cancelled: 1 })
+    })
+
+    it("aprovar e desfazer contam uma vez por pedido, com o que entrou de fato", async () => {
+        const { diary } = await library()
+        const dto = await run({ materials: [diary] })
+        const operation = randomUUID()
+        const chosen = [item(dto, "Mira"), item(dto, "Duque Varn")]
+        for (let i = 0; i < 2; i++) await approve(chosen, {}, { operation }, dto)
+        expect(results("history.apply")).toEqual({ ok: 1 })
+        expect(preparation("items_total")).toEqual({ "history/created": 2 })
+        expect(preparation("suggestions_total")).toEqual({ "history/accepted": 2 })
+        // Os mesmos itens, em outro pedido e com a revisão de antes.
+        await approve(chosen, {}, {}, dto)
+        expect(results("history.apply")).toEqual({ ok: 1, conflict: 1 })
+
+        await withdraw({ batch: operation })
+        await withdraw({ batch: operation }, 404)
+        expect(results("history.withdraw")).toEqual({ ok: 1 })
+        expect(preparation("items_total")).toEqual({ "history/created": 2 })
+    })
+
+    it("ajustar e recusar são decisões diferentes, e recusar de novo não conta", async () => {
+        const { diary } = await library()
+        let dto = await run({ materials: [diary] })
+        dto = await command({ type: "edit", item: seen(item(dto, "Mira")), changes: { text: "Do meu jeito." } })
+        await approve([item(dto, "Mira")], {}, {}, dto)
+        for (let i = 0; i < 2; i++) dto = await command({ type: "status", items: [seen(item(await load(), "O dragão"))], status: "rejected" })
+        expect(preparation("suggestions_total")).toEqual({ "history/adjusted": 1, "history/discarded": 1 })
+    })
+
+    it("desligada, nada é gravado para ela; ligada, nenhum texto sai", async () => {
+        telemetry.configure({ enabled: false })
+        await begin()
+        await work()
+        const doc = (await histories().findOne({}))!
+        expect([doc.state, doc.metered]).toEqual(["ready", undefined])
+        expect(telemetry.render()).not.toContain("dndicas_preparation")
+        fresh()
+        const dto = await load()
+        await approve([item(dto, "Mira")], {}, {}, dto)
+        expect(telemetry.render()).not.toMatch(new RegExp(`Mira|Duque|Ravena|Diário|${world.id}|${U.gm}`))
     })
 })

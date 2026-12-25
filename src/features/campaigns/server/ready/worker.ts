@@ -15,6 +15,7 @@ import { estimateCast } from "../cast/queries"
 import { loadMaster, mayRead, type Master } from "../materials/access"
 import { instance } from "../materials/uploads"
 import { actor } from "../media/access"
+import { claimed, countResume, runEnded, runStarted } from "../preparation-telemetry"
 import { choosePlace, retryPlace, startPlaces } from "../scene-prep/commands"
 import { groundOf } from "../scene-prep/ground"
 import { generateDescription, readDescription } from "../scene-prep/describe"
@@ -49,9 +50,11 @@ export async function sweepReady(options: { schedule?: boolean } = {}) {
     const next = await readyRuns().findOne({ instance: instance(), state: { $in: ["running", "waiting"] } }, { sort: { next: 1 }, projection: { next: 1 } })
     if (next) wakeReady(Math.min(REST, Math.max(LOOK, next.next - Date.now())))
 }
-function claim() {
+async function claim() {
     const now = Date.now()
-    return readyRuns().findOneAndUpdate({ instance: instance(), state: { $in: ["running", "waiting"] }, ...free(now) }, { $set: { claim: randomUUID(), until: now + LEASE } }, { sort: { next: 1 }, returnDocument: "after" })
+    const own = { claim: randomUUID(), until: now + LEASE }
+    const before = await readyRuns().findOneAndUpdate({ instance: instance(), state: { $in: ["running", "waiting"] }, ...free(now) }, { $set: own }, { sort: { next: 1 }, returnDocument: "before" })
+    return claimed(before, own, before?.operation)
 }
 
 interface Job {
@@ -61,11 +64,17 @@ interface Job {
 }
 const owner = (run: ReadyRunDoc) => ({ _id: run._id, claim: run.claim!, operation: run.operation, state: run.state })
 /** Grava só se a posse ainda for desta passada: parar ou recomeçar a rodada a derruba. */
-async function commit(run: ReadyRunDoc, set: Partial<ReadyRunDoc> = {}) {
+async function commit(run: ReadyRunDoc, set: Partial<ReadyRunDoc> = {}, code?: string) {
     const now = Date.now()
     const saved = await readyRuns().updateOne(owner(run), { $set: { steps: run.steps, until: now + LEASE, updatedAt: now, ...set } })
     if (!saved.matchedCount) throw new LostLease()
     Object.assign(run, set)
+    // Sem o tempo: a rodada passa por outras filas e pela espera do mestre, e não daria para dizer quanto foi trabalho.
+    if (set.state === "done") runEnded("ready.run", {}, outcome(run.steps), code)
+}
+function outcome(steps: readonly ReadyStep[]) {
+    if (!steps.some((step) => step.state === "failed")) return "ok"
+    return steps.some((step) => step.state === "done") ? "partial" : "error"
 }
 
 async function work(run: ReadyRunDoc) {
@@ -74,8 +83,10 @@ async function work(run: ReadyRunDoc) {
     await leased(
         () => readyRuns().updateOne(owner(run), { $set: { until: Date.now() + LEASE } }),
         async (signal) => {
+            // Só a primeira passada diz quanto a rodada esperou: depois dela, `updatedAt` já andou.
+            await runStarted("ready.run", run, { round: run.operation, since: run.updatedAt === run.startedAt ? run.startedAt : undefined }, (metered) => readyRuns().updateOne(owner(run), { $set: { metered } }))
             try {
-                if (!(await mayRead(run.campaignId, run.ownerId))) return await end(run, "O acesso à campanha mudou.")
+                if (!(await mayRead(run.campaignId, run.ownerId))) return await end(run, "O acesso à campanha mudou.", "access")
                 await pass({ run, signal, master: await loadMaster(run.campaignId, run.ownerId) })
             } catch (error) {
                 lost = error instanceof LostLease || signal.aborted
@@ -83,7 +94,11 @@ async function work(run: ReadyRunDoc) {
                 const attempts = run.attempts + 1
                 logger.warn({ module: "campaign-ready", campaignId: run.campaignId, sessionId: run._id, attempts, reason: (error as Error)?.name }, "Uma passada da preparação da sessão falhou.")
                 if (attempts >= L.attempts) await end(run, "A preparação parou por uma falha. Tente de novo.").catch(() => undefined)
-                else await commit(run, { attempts, next: Date.now() + backoff(attempts) }).catch(() => undefined)
+                else
+                    await commit(run, { attempts, next: Date.now() + backoff(attempts) }).then(
+                        () => countResume("ready.run", "automatic"),
+                        () => undefined,
+                    )
             }
         },
     )
@@ -91,9 +106,9 @@ async function work(run: ReadyRunDoc) {
     await readyRuns().updateOne({ _id: run._id, claim: run.claim! }, { $unset: { claim: 1, until: 1 } }).catch(() => undefined)
     if (JSON.stringify([run.state, run.steps]) !== before) await notifyReady(run.campaignId, run.ownerId)
 }
-async function end(run: ReadyRunDoc, note: string) {
+async function end(run: ReadyRunDoc, note: string, code?: string) {
     for (const step of run.steps) if (step.state === "pending" || step.state === "sent" || step.state === "waiting") Object.assign(step, { state: "failed", note })
-    await commit(run, { state: "done" })
+    await commit(run, { state: "done" }, code)
 }
 
 const idOf = (step: ReadyStep) => step.key.slice(step.key.indexOf(":") + 1)

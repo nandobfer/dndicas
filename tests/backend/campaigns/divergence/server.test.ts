@@ -20,6 +20,8 @@ import { divergencesRoute } from "@/features/campaigns/server/divergence/route"
 import { holdDivergenceWorker } from "@/features/campaigns/server/divergence/wake"
 import { sweepDivergences } from "@/features/campaigns/server/divergence/worker"
 import { playsRoute } from "@/features/campaigns/server/plays/route"
+import { telemetry } from "@/features/telemetry/server/telemetry"
+import { fresh, preparation, results } from "../../telemetry/signals"
 import { AiConsumption } from "@/lib/db/models/AiConsumption"
 import { add, all, connect, P, plan } from "../plan/build"
 import { resetChapters } from "../chapters/mocks"
@@ -457,5 +459,137 @@ describe("decisões do mestre", () => {
         const { key } = row(await load(), "branch")!
         await post("verdicts", { key, verdict: "accepted" }, 0)
         expect(row(await load(), "branch")).toMatchObject({ verdict: "accepted" })
+    })
+})
+
+describe("a coleta para o Prognóstico (DND-147)", () => {
+    beforeEach(async () => {
+        fresh()
+        linkBrakka()
+    })
+    const improvise = async () => told(await play(), "improvised", BRAKKA)
+    const run = async () => {
+        await analyze()
+        await sweep()
+    }
+
+    it("a divergência nova conta uma vez, e reanalisar igual conta zero", async () => {
+        await improvise()
+        await run()
+        expect(results("divergence.run")).toEqual({ ok: 1 })
+        expect(preparation("items_total")).toEqual({ "divergence/new": 1 })
+        await run()
+        expect(results("divergence.run")).toEqual({ ok: 2 })
+        expect(preparation("items_total")).toEqual({ "divergence/new": 1 })
+        // Só a que não estava na leitura anterior.
+        const before = ai.answers.effects!
+        ai.answers.effects = (prompt) => ({ effects: [...(before(prompt) as { effects: object[] }).effects, { fact: factCode(prompt, BRAKKA), item: itemCode(prompt, "Noite 2"), contradicts: false, confidence: "likely", why: "A sessão conta com a luta." }] })
+        await CampaignPlans.updateOne({ campaignId: world.id }, { $set: { "nodes.$[node].summary": "Outro resumo." } }, { arrayFilters: [{ "node.id": P("Rendição") }] })
+        await run()
+        expect(await divergenceReadings().countDocuments({ kind: "effect" })).toBe(2)
+        expect(preparation("items_total")).toEqual({ "divergence/new": 2 })
+    })
+
+    it("quem perdeu a posse antes de gravar não conta nada", async () => {
+        await improvise()
+        await analyze()
+        ai.before = async (stage) => {
+            if (stage === "effects") await divergenceRuns().updateMany({}, { $inc: { generation: 1 } })
+        }
+        await sweep()
+        expect([preparation("operations_total"), preparation("items_total")]).toEqual([{}, {}])
+    })
+
+    it("a automática não conta a espera programada, e a rodada sem trabalho não conta", async () => {
+        await improvise()
+        await factsChanged(world.id, U.gm)
+        const now = Date.now()
+        await divergenceRuns().updateMany({}, { $set: { startedAt: now - 600_000, next: now - 2000 } })
+        await sweepDivergences({ schedule: false })
+        expect(results("divergence.run")).toEqual({ ok: 1 })
+        const waited = preparation("wait_seconds_sum")["divergence.run"]!
+        expect(waited).toBeGreaterThanOrEqual(2)
+        expect(waited).toBeLessThan(300)
+        await factsChanged(world.id, U.gm)
+        await sweep()
+        expect((await load()).run.state).toBe("ready")
+        expect(results("divergence.run")).toEqual({ ok: 1 })
+        expect(preparation("wait_seconds_count")).toEqual({ "divergence.run": 1 })
+    })
+
+    it("só a última tentativa encerra, e pedir de novo é outra medição", async () => {
+        await improvise()
+        ai.before = () => {
+            throw new Error("503")
+        }
+        await run()
+        expect(results("divergence.run")).toEqual({})
+        for (let i = 0; i < 4; i++) await sweep()
+        expect(results("divergence.run")).toEqual({ error: 1 })
+        expect(preparation("failures_total")).toEqual({ "divergence.run/provider": 1 })
+        expect(preparation("resumes_total")).toEqual({ "divergence.run/automatic": 1 })
+        await divergenceRuns().updateMany({}, { $set: { "metered.at": Date.now() - 7_200_000 } })
+        ai.before = null
+        await run()
+        expect(results("divergence.run")).toEqual({ error: 1, ok: 1 })
+        expect(preparation("operation_duration_seconds_sum")["divergence.run"]).toBeLessThan(3600)
+    })
+
+    it("a que caiu no meio é retomada e continua a mesma conta", async () => {
+        await improvise()
+        await analyze()
+        const { round } = (await divergenceRuns().findOne({}))!
+        await divergenceRuns().updateMany({}, { $set: { claim: "morto", until: Date.now() - 1, metered: { round, at: Date.now() - 600_000 } } })
+        await sweep()
+        expect(results("divergence.run")).toEqual({ ok: 1 })
+        expect(preparation("resumes_total")).toEqual({ "divergence.run/interrupted": 1 })
+        expect(preparation("operation_duration_seconds_sum")["divergence.run"]).toBeGreaterThanOrEqual(600)
+    })
+
+    it("a decisão conta uma vez por pedido, e só é sobre a IA quando ela tinha proposto", async () => {
+        const id = await play()
+        const factId = `item:${await told(id, "improvised", BRAKKA)}`
+        await told(id, "skipped", "Portão")
+        await run()
+        const operation = op()
+        const { key } = row(await load(), "invalidation", "Rendição")!
+        for (let i = 0; i < 2; i++) await post("verdicts", { key, verdict: "dismissed" }, 0, 200, { operation })
+        expect([results("divergence.review"), preparation("suggestions_total")]).toEqual([{ ok: 1 }, { "divergence/discarded": 1 }])
+        await post("verdicts", { key, verdict: null }, 1)
+        await post("verdicts", { key: row(await load(), "omission", "Portão")!.key, verdict: "dismissed" }, 0)
+        expect(preparation("suggestions_total")).toEqual({ "divergence/discarded": 1 })
+        await post("verdicts", { key, verdict: "accepted" }, 0, 409)
+        await post("matches", { action: "clear", factId: "item:nada" }, 0, 409)
+        expect(results("divergence.review")).toEqual({ ok: 3, conflict: 2 })
+
+        const unitId = P("Emboscada de Brakka")
+        await post("matches", { action: "set", factId, unitId, way: "replaces" }, 0)
+        await post("matches", { action: "clear", factId }, 1)
+        await post("matches", { action: "set", factId, unitId, way: "is" }, 2)
+        await post("matches", { action: "clear", factId }, 3)
+        await post("matches", { action: "set", factId, unitId: null }, 4)
+        // Trocar o que o próprio mestre já tinha dito não é responder à IA.
+        await post("matches", { action: "set", factId, unitId, way: "is" }, 5)
+        expect(preparation("suggestions_total")).toEqual({ "divergence/accepted": 1, "divergence/adjusted": 1, "divergence/discarded": 2 })
+    })
+
+    it("desligada, analisa igual, sem gravar nem ler nada a mais", async () => {
+        telemetry.configure({ enabled: false })
+        await improvise()
+        const find = vi.spyOn(divergenceReadings(), "find")
+        await run()
+        expect(find).toHaveBeenCalled()
+        expect(find.mock.calls.filter(([filter]) => (filter as { kind?: string } | undefined)?.kind)).toEqual([])
+        find.mockRestore()
+        expect((await load()).run.state).toBe("ready")
+        expect((await divergenceRuns().findOne({}))!.metered).toBeUndefined()
+        expect(telemetry.render()).not.toContain("dndicas_preparation")
+    })
+
+    it("nenhum texto do plano, da IA ou da história sai na coleta", async () => {
+        await improvise()
+        await run()
+        await post("verdicts", { key: row(await load(), "invalidation")!.key, verdict: "dismissed" }, 0)
+        expect(telemetry.render()).not.toMatch(new RegExp(`Brakka|Rendição|trégua|inimigo|${world.id}|${U.gm}`))
     })
 })

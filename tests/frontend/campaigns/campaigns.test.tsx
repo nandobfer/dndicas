@@ -1,6 +1,7 @@
 /** @vitest-environment happy-dom */
 import { beforeEach, it, expect, vi } from "vitest"
-import { act, fireEvent, screen, waitFor, within } from "@testing-library/react"
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react"
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query"
 import { renderWithQueryClient } from "../test-utils"
 import { CampaignsPage } from "@/features/campaigns/components/CampaignsPage"
 import { CampaignPage } from "@/features/campaigns/components/CampaignPage"
@@ -260,6 +261,21 @@ it("deduplica presença, recupera estado, troca canal e sai ao perder acesso", a
     expect(router.replace).toHaveBeenCalledWith("/campanhas")
     expect(screen.queryByText("Serra")).toBeNull()
     expect(channels.has(campaignsPresenceChannel("c1", 2, player.userId))).toBe(false)
+})
+
+it("perder o acesso apaga da memória tudo daquela campanha e nada das outras", async () => {
+    available = true
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+    const sections = ["plan", "atlas", "network", "coherence", "materials", "journal"]
+    for (const id of ["c1", "c2"]) for (const section of sections) client.setQueryData(["campaigns", "u1", id, section], `SEGREDO-${id}`)
+    api.get.mockResolvedValue(ok({ ...campaign, me: player }))
+    render(<QueryClientProvider client={client}><CampaignPage campaignId="c1" /></QueryClientProvider>)
+    await waitFor(() => expect(channels.has(campaignsUserChannel("u1"))).toBe(true))
+    act(() => {
+        channels.get(campaignsUserChannel("u1"))!.emit(CAMPAIGN_EVENTS.revoked, { campaignId: "c1" })
+    })
+    expect(sections.map((section) => client.getQueryData(["campaigns", "u1", "c1", section]))).toEqual(sections.map(() => undefined))
+    expect(client.getQueryData(["campaigns", "u1", "c2", "plan"])).toBe("SEGREDO-c2")
 })
 
 it("remove Voo e Deslocamento do NPC e preserva Nado ao reabrir a ficha", async () => {

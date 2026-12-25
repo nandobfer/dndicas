@@ -3,6 +3,7 @@ import type { Claim, MapLabel, ParentReason } from "../atlas/assembly"
 import type { AssemblyStage, AssemblyTrigger } from "../atlas/assembly-schema"
 import type { AtlasLevel } from "../atlas/constants"
 import type { AtlasPoint } from "../atlas/schema"
+import type { Metered } from "../preparation-telemetry-catalog"
 import type { PlaceFailure } from "../scene-prep/constants"
 import type { Rect } from "../scene-prep/schema"
 import type { StructureFailure, StructureState } from "../structure/constants"
@@ -47,6 +48,8 @@ export type AssemblyDoc = {
     startedAt: number
     updatedAt: number
     finishedAt?: number
+    /** Só para a coleta (DND-147). */
+    metered?: Metered
 }
 
 export type PlacementDoubt =

@@ -22,6 +22,7 @@ import type { JournalViewer } from "../journal/visibility"
 import type { Master } from "../materials/access"
 import { retireNpc } from "../npc-create"
 import { notifySheet } from "../preparation"
+import { countItems, countRequest, countResume, countSuggestions, measurePreparation, measuring, runsCancelled } from "../preparation-telemetry"
 import { sceneOnTable } from "../scene-table"
 import { storePrepBlocks } from "../session-prep/blocks"
 import { editScript } from "../session-prep/edit"
@@ -30,7 +31,7 @@ import { bindRecord } from "../session-prep/records"
 import { linkRecord, recordsChanged } from "../world/links"
 import { requestDistribution } from "./distribution/request"
 import { auditCast, notifyCast } from "./realtime"
-import { castRecords, castStock, catalogPortrait, countOf, foreignSheet, isBound, needsRecord, ownSheets, recognize, seedOf, settleMember, syncCast } from "./sync"
+import { castRecords, castStock, catalogPortrait, countOf, foreignSheet, isBound, needsRecord, ownSheets, recognize, reusesSheet, seedOf, settleMember, syncCast } from "./sync"
 import { wakeCast } from "./wake"
 
 /** Decisões do mestre sobre o elenco (DND-135). Cada uma leva a revisão que ele viu. */
@@ -119,11 +120,14 @@ export async function prepareCast(master: Master, sessionId: string, { items, im
     const stock = await castStock(master.campaignId)
     const created: string[] = []
     const linked: EntryChange[] = []
-    let sheets = 0
+    let sheets = 0,
+        started = 0,
+        resumed = 0,
+        reused = 0
     let viewer: JournalViewer | undefined
     // O registro novo, o roteiro e a fila mudam juntos: uma falha não deixa ninguém pela metade.
     await editScript(master, sessionId, async (editing) => {
-        created.length = linked.length = sheets = 0
+        created.length = linked.length = sheets = started = resumed = reused = 0
         viewer = editing.viewer
         // Duas sessões que citam a mesma pessoa passam por aqui uma de cada vez, e a segunda já encontra o que a primeira criou.
         await CampaignModel.updateOne({ _id: master.campaignId }, { $inc: { revision: 1 } }, { session: editing.session, timestamps: false })
@@ -142,6 +146,7 @@ export async function prepareCast(master: Master, sessionId: string, { items, im
             const plan = planOf(doc, images)
             if ((plan?.sheets || doc.owes) && (await madeElsewhere(doc, editing.session))) continue
             stored++
+            if (reusesSheet(seen, doc)) reused++
             if (!plan) {
                 await store(doc, editing.session)
                 continue
@@ -161,11 +166,17 @@ export async function prepareCast(master: Master, sessionId: string, { items, im
                 next.owes = false
                 if (bound.created) world = { ...world, records: await castRecords(master.campaignId, editing.session) }
             }
+            if (next.busy) started++
+            // Continua o que já teve desfecho com falha. Quem foi parado volta a "por fazer" e conta como pedido.
+            if (next.busy && (doc.sheet.state === "failed" || doc.image.state === "failed")) resumed++
             await store(next, editing.session)
         }
         if (!stored) throw new DomainError(409, "Esta pessoa já está sendo preparada em outra sessão. Quando terminar, ela aparece pronta aqui.", "CAST_RUNNING")
         await storePrepBlocks(master.campaignId, editing.blocks, blocks, editing.session)
     })
+    countRequest("cast.run", started - resumed, started > 1 ? "batch" : "one")
+    countResume("cast.run", "master", resumed)
+    countItems("cast", "reused", reused)
     for (const id of created) await entryCreated(viewer!, id)
     if (linked.length) await recordsChanged({ campaignId: master.campaignId, ownerId: master.userId, userId: master.userId }, { changes: linked, action: "vincular" })
     if (created.length || linked.length) await notifyPreps(master.campaignId, master.userId)
@@ -180,11 +191,12 @@ export async function cancelCast(master: Master, sessionId: string, id: string) 
     if (!doc.busy) return
     const active = (state: string) => state === "queued" || state === "running"
     const back = (state: CastMemberDoc["sheet"]["state"]) => (active(state) ? "idle" : state)
-    await castMembers().updateOne(
+    const saved = await castMembers().updateOne(
         { _id: id, busy: true },
         // Desfazer um "refazer" parado deixa a ficha como estava.
         { $set: { busy: false, "sheet.state": back(doc.sheet.state), "sheet.task": null, "image.state": back(doc.image.state), updatedAt: Date.now() }, $unset: { claim: 1, until: 1 }, $inc: { revision: 1 } },
     )
+    if (saved.matchedCount) runsCancelled("cast.run")
     await announce(master, sessionId, "parar")
 }
 
@@ -252,7 +264,8 @@ export async function updateCast(master: Master, sessionId: string, id: string, 
     const { campaignId, userId } = master
     const stock = await castStock(campaignId)
     const done = await ownerTransaction(campaignId, userId, async (_viewer, session) => {
-        let doc = structuredClone(await memberOf(master, sessionId, id, revision, session))
+        const before = await memberOf(master, sessionId, id, revision, session)
+        let doc = structuredClone(before)
         await CampaignModel.updateOne({ _id: campaignId }, { $inc: { revision: 1 } }, { session, timestamps: false })
         const settled = () => {
             if (ownSheets(doc)) throw new DomainError(409, "Este participante já tem ficha. Use “Refazer a ficha” ou remova as fichas dele em NPCs.", "SHEET_EXISTS")
@@ -315,8 +328,9 @@ export async function updateCast(master: Master, sessionId: string, id: string, 
         doc.slots = extras.slots
         doc = settleMember(doc, stock)
         await store(doc, session)
-        return { control, ...extras }
+        return { control, reused: reusesSheet(before, doc), ...extras }
     })
+    if (done.reused) countItems("cast", "reused", 1)
     for (const key of done.files) await cleanup(key)
     for (const npcId of done.retired) await recordAudit({ userId, entidade: "NpcCampanha", entidadeId: npcId, acao: "ATUALIZAR", depois: { campaignId, operation: "elenco retirar", active: false } })
     if (done.control?.touched.length || done.retired.length) {
@@ -337,6 +351,7 @@ export async function rewriteCast(master: Master, sessionId: string, id: string,
     if (choice?.kind !== "catalog") await requireAgent()
     doc.sheet = { ...doc.sheet, choice, guidance: input.guidance, state: "queued", failure: null, task: "rewrite" }
     await ownerTransaction(master.campaignId, master.userId, (_viewer, session) => store({ ...doc, chosen: true, round: doc.round + 1, busy: true, attempts: 0, next: Date.now() }, session))
+    countRequest("cast.run", 1)
     await announce(master, sessionId, "refazer")
     wakeCast()
 }
@@ -357,7 +372,7 @@ export async function renewSlot(master: Master, sessionId: string, id: string, r
 /** O que ficou como sugestão porque o mestre tinha mudado: aplicar em todas as fichas dele ou dispensar. */
 export async function settleSuggestion(master: Master, sessionId: string, id: string, revision: number, accept: boolean) {
     const { campaignId, userId } = master
-    const members = await ownerTransaction(campaignId, userId, async (_viewer, session) => {
+    const settle = () => ownerTransaction(campaignId, userId, async (_viewer, session) => {
         const doc = structuredClone(await memberOf(master, sessionId, id, revision, session))
         const members: (string | null | undefined)[] = []
         if (accept && doc.suggestion) {
@@ -374,8 +389,10 @@ export async function settleSuggestion(master: Master, sessionId: string, id: st
             }
         }
         await store({ ...doc, suggestion: null }, session)
-        return members
+        return { members, decided: Boolean(doc.suggestion) }
     })
+    const { members, decided } = await (accept ? measurePreparation("cast.approve", settle) : settle())
+    if (decided) countSuggestions("cast", accept ? "accepted" : "discarded")
     if (accept) {
         ;(await import("../combat-refresh")).refreshCombat(campaignId)
         await notifySheet(campaignId, userId, "npcs", members)
@@ -383,9 +400,20 @@ export async function settleSuggestion(master: Master, sessionId: string, id: st
     await announce(master, sessionId, accept ? "aceitar-sugestão" : "dispensar-sugestão")
 }
 
+/** O mestre mudou alguma das fichas depois de escritas pela IA? Só para a coleta (DND-147). */
+async function touchedSheets({ campaignId, slots }: CastMemberDoc): Promise<boolean> {
+    const bases = new Map(slots.flatMap((slot) => (slot.npcId ? [[slot.npcId, slot.base] as const] : [])))
+    const rows = await Npcs.find({ campaignId, _id: { $in: [...bases.keys()] } }).select({ revision: 1 }).lean()
+    return rows.some((row) => row.revision > bases.get(String(row._id))!)
+}
 export async function reviewCast(master: Master, sessionId: string, id: string, revision: number) {
-    const doc = await memberOf(master, sessionId, id, revision)
-    await ownerTransaction(master.campaignId, master.userId, (_viewer, session) => store({ ...doc, review: false }, session))
+    const decision = await measurePreparation("cast.approve", async () => {
+        const doc = await memberOf(master, sessionId, id, revision)
+        const touched = doc.review && measuring() ? await touchedSheets(doc).catch(() => null) : null
+        await ownerTransaction(master.campaignId, master.userId, (_viewer, session) => store({ ...doc, review: false }, session))
+        return touched === null ? null : touched ? ("adjusted" as const) : ("accepted" as const)
+    })
+    if (decision) countSuggestions("cast", decision)
     await announce(master, sessionId, "conferir")
 }
 

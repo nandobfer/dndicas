@@ -7,6 +7,7 @@ import { CAMPAIGNS_PLAY_PERMISSION } from "../../constants"
 import { MATERIAL_LIMITS } from "../../materials/constants"
 import { decisionSchema, joinSchema, linkSchema, materialPatchSchema, readSchema, reserveSchema, searchSchema, textSchema } from "../../materials/schema"
 import { missing } from "../access"
+import { measurePreparation } from "../preparation-telemetry"
 import { loadMaster, requireWritable } from "./access"
 import { decideConflict, deleteMaterial, deleteVersion, joinMaterial, patchMaterial, readWaiting, retryVersion } from "./commands"
 import { serveFile } from "./files"
@@ -49,7 +50,11 @@ export const materialsRoute = withRoute<{ id: string }>(async ({ req, params }) 
                 const version = number.parse(third)
                 if (!fourth) return reply(await readVersion(master, first, version))
                 if (fourth === "parts" && fifth) return reply(await readPart(master, first, version, number.parse(fifth)))
-                if (fourth === "file" && !fifth) return await serveFile((await versionOf(master, first, version)).doc, req, () => loadMaster(params.id, account.id))
+                if (fourth === "file" && !fifth) {
+                    const open = async () => serveFile((await versionOf(master, first, version)).doc, req, () => loadMaster(params.id, account.id))
+                    // O leitor de PDF e o player pedem o resto em trechos: só o começo do arquivo é uma abertura.
+                    return await (/^bytes=(?!0+-)/.test(req.headers.get("range") ?? "") ? open() : measurePreparation("material.open", open))
+                }
             }
             throw missing()
         }

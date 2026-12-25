@@ -16,6 +16,8 @@ import type { BlockAddInput, BlockCommand, PrepContent, SceneCommand } from "../
 import { independentRoutes, refsOf, textsOf, type PrepBlock } from "../../session-prep/types"
 import { requestDistribution } from "../cast/distribution/request"
 import { planDocOf } from "../chapters/round"
+import type { PreparationDecision } from "../../preparation-telemetry-catalog"
+import { countSuggestions } from "../preparation-telemetry"
 import { catalogNames } from "../journal/catalog"
 import { ownerTransaction } from "../journal/entries"
 import type { JournalViewer } from "../journal/visibility"
@@ -110,8 +112,16 @@ export async function addBlock(master: Master, sessionId: string, input: BlockAd
     await requestDistribution(master.campaignId, master.userId, sessionId)
 }
 
+/** O que a ação fez com o que a IA escreveu. Nulo quando o trecho já era do mestre, ou quando nada foi decidido. */
+function decisionOf(block: PrepBlock, command: BlockCommand): PreparationDecision | null {
+    if (command.type === "suggestion") return command.use ? "accepted" : "discarded"
+    if (block.edited) return null
+    if (command.type === "remove") return "discarded"
+    return command.type === "edit" && !sameContent(command.content, block.content) ? "adjusted" : null
+}
+
 export async function commandBlock(master: Master, sessionId: string, blockId: string, revision: number, command: BlockCommand) {
-    const kind = await editScript(
+    const { kind, decision } = await editScript(
         master,
         sessionId,
         async (editing) => {
@@ -122,10 +132,11 @@ export async function commandBlock(master: Master, sessionId: string, blockId: s
             if (block.sceneId && isPlayed(content, block.sceneId, lived)) throw playedScene()
             const next = await changed(editing, block, command)
             await storePrepBlocks(viewer.campaignId, blocks, next, session)
-            return block.content.kind
+            return { kind: block.content.kind, decision: decisionOf(block, command) }
         },
         command.type === "remove" || (command.type === "suggestion" && command.use),
     )
+    if (decision) countSuggestions("sessions", decision)
     await announce(master, sessionId, command.type, { kind })
     if (command.type !== "lock") await requestDistribution(master.campaignId, master.userId, sessionId)
 }

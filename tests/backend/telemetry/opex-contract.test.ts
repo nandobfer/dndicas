@@ -1,55 +1,16 @@
 import { beforeAll, expect, it } from "vitest"
-import { z } from "zod"
 import { CAMPAIGN_BROWSER_OPERATIONS, CAMPAIGN_RESULTS, CAMPAIGN_SERVER_OPERATIONS, CAMPAIGN_UNTIMED, type CampaignOperation } from "@/features/campaigns/telemetry-catalog"
 import { countCampaign, seedCampaignSeries } from "@/features/campaigns/server/telemetry"
-import { telemetry } from "@/features/telemetry/server/telemetry"
 import record from "../../../docs/campaigns/dnd-108/opex.json"
+import { group, names, OPERATION_VALUE, read as readSample, samplesOf } from "./opex"
 import { collect } from "./signals"
 
-/**
- * O cadastro que o dono faz no Opex (`docs/campaigns/dnd-108/opex.json`) contra a amostra que o dndicas publica. O contrato e a leitura
- * são transcritos do repositório `opex`, em `src/features/observability`: `project-schemas.ts` e `metric-types.ts` (cadastro),
- * `prometheus-source.ts` (`outcomeOf`, `rowsOf`) e `logic/percentiles.ts` (faixas). Se mudarem lá, mude aqui.
- */
-const metricName = z.string().regex(/^[a-zA-Z_:][a-zA-Z0-9_:]{0,120}$/).refine((name) => !/^(?:app_operation_|telemetry_)/.test(name))
-const labelName = z.string().regex(/^[a-zA-Z_][a-zA-Z0-9_]{0,60}$/)
-const names = z.array(z.strictObject({ value: z.string().min(1).max(120), label: z.string().min(1).max(60), feature: z.string().min(1).max(60) })).max(100)
-const group = z.strictObject({
-    layer: z.enum(["operation", "request"]),
-    operationLabel: labelName,
-    total: z.strictObject({
-        metric: metricName,
-        outcomeLabel: labelName,
-        outcomes: z.array(z.strictObject({ value: z.string().min(1).max(120), outcome: z.enum(["ok", "client", "server", "failure", "cancelled"]) })).max(100),
-    }),
-    histogram: metricName,
-    names,
-})
-const OPERATION_VALUE = /^[\w.:<>{}/-]{1,80}$/
-
+/** O cadastro que o dono faz no Opex (`docs/campaigns/dnd-108/opex.json`) contra a amostra que o dndicas publica. */
 const operations = Object.keys(CAMPAIGN_SERVER_OPERATIONS) as CampaignOperation[]
 const mapping = group.parse(record.group)
 
-type Sample = { labels: Record<string, string>; value: number }
-const samplesOf = (metric: string): Sample[] =>
-    telemetry
-        .render()
-        .split("\n")
-        .filter((row) => row.startsWith(`${metric}{`))
-        .map((row) => ({ labels: Object.fromEntries([...row.matchAll(/(\w+)="([^"]*)"/g)].map(([, name, value]) => [name!, value!])), value: Number(row.slice(row.lastIndexOf(" ") + 1)) }))
-
-/** O que o Opex conclui da amostra: um valor sem classificação vira `unknown`. */
-function read(operation: string) {
-    const outcomes: Record<string, number> = {}
-    for (const { labels, value } of samplesOf(mapping.total.metric)) {
-        if (labels[mapping.operationLabel] !== operation || !value) continue
-        const outcome = mapping.total.outcomes.find((item) => item.value === labels[mapping.total.outcomeLabel])?.outcome ?? "unknown"
-        outcomes[outcome] = (outcomes[outcome] ?? 0) + value
-    }
-    const buckets = samplesOf(`${mapping.histogram}_bucket`).filter(({ labels }) => labels[mapping.operationLabel] === operation)
-    const seconds = samplesOf(`${mapping.histogram}_sum`).find(({ labels }) => labels[mapping.operationLabel] === operation)?.value
-    return { outcomes, buckets, seconds }
-}
+const read = (operation: string) => readSample(mapping, operation)
+const isCampaign = ({ labels }: { labels: Record<string, string> }) => !labels.operation!.startsWith("preparation.")
 
 beforeAll(() => {
     collect()
@@ -144,7 +105,7 @@ it("cada operação da amostra chega ao nome, à entrega, à issue e ao épico c
     // Sai do texto publicado, como na coleta: o rótulo que o grupo aponta e o das operações do navegador.
     const seen = new Set([
         ...samplesOf(mapping.total.metric).map((sample) => sample.labels[mapping.operationLabel]!),
-        ...samplesOf("app_operation_duration_seconds_count").map((sample) => sample.labels.operation!),
+        ...samplesOf("app_operation_duration_seconds_count").filter(isCampaign).map((sample) => sample.labels.operation!),
     ])
     const reached = Object.fromEntries([...seen].map((operation) => [operation, [labels.find(({ value }) => value === operation)?.label, ...(deliveries[operation] ?? []).map((code) => `${tasks[code]?.epic} › ${code} › ${tasks[code]?.issue}`)]]))
     expect(reached).toEqual(EXPECTED)

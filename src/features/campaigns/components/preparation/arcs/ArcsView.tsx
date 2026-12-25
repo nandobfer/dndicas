@@ -9,6 +9,7 @@ import { apiErrorMessage } from "@/lib/api"
 import { dateText } from "../../../arcs/calendar"
 import { useCampaignArcs } from "../../../hooks/useCampaignArcs"
 import { useCampaignPlan } from "../../../hooks/useCampaignPlan"
+import { usePreparationView } from "../../../hooks/usePreparationTelemetry"
 import { lostAccess } from "../../../hooks/useCampaignWorld"
 import type { Campaign } from "../../../types"
 import { markOf, type ArcsSection } from "../../../world/links"
@@ -33,6 +34,7 @@ export function ArcsView({ campaign, navigation, active }: { campaign: Campaign;
     const query = useCampaignArcs(campaign.id, active)
     const { plan, run, query: planQuery } = useCampaignPlan(campaign.id, active)
     const data = query.isError && lostAccess(query.error) ? undefined : query.data
+    usePreparationView("calendar", { active: active && !data && navigation.location.arcs === "calendario", ready: false, elements: 0, error: query.error })
     if (!data)
         return query.isError ? (
             <div className="pt-4">

@@ -24,7 +24,8 @@ fatos e abre cenas, combate e imagens. Nada dela chega aos jogadores.
   notas do diário (só as escolhidas, uma a uma) e se a sessão planejada terminou. Nada é obrigatório, e dá para completar depois.
 - **Quanto tempo passou na história?** alimenta o [calendário](campaign-arcs.md) (DND-141). Fica fora das fontes da análise e não a desatualiza.
 - **Registrar sessão** (Diário › Sessões) cria a partida já encerrada, para a sessão jogada sem Escudo ou sem gravação: `origin: "manual"` e
-  `sessionId: null` quando não estava no plano. Quem lê `sessionId` precisa tratar o nulo.
+  `sessionId: null` quando não estava no plano. Quem lê `sessionId` precisa tratar o nulo. `registerPlay` escreve na campanha no começo da
+  transação: dois pedidos simultâneos se esperam, e o segundo encontra a sessão do primeiro.
 - `closing` tem revisão própria. Mudar o que a análise lê marca a análise como desatualizada; mudar só a sessão do plano ou se
   ela terminou refaz apenas a etapa `plan`.
 - Encerrar não muda plano nem diário. Isso acontece na [revisão](campaign-session-analysis.md#uma-análise-por-partida-dnd-132), item a item.

@@ -3,10 +3,12 @@ import mongoose from "mongoose"
 import { defaults, type CampaignStructurerSettings } from "@/features/ai/campaign-structurer"
 import { loadCampaignStructurer } from "@/features/ai/server/campaign-structurer"
 import { logger } from "@/lib/logger"
+import { isAnalysing } from "../../../cast/distribution/constants"
 import { outcomesWithoutScene } from "../../../cast/distribution/reconcile"
 import { distributions, type DistributionDoc } from "../../../models/cast-distribution"
 import { ownerTransaction } from "../../journal/entries"
 import { instance } from "../../materials/uploads"
+import { claimed, countResume, runStarted } from "../../preparation-telemetry"
 import { backoff, free, LEASE, leased, LostLease } from "../../structure/job"
 import { notifyCast } from "../realtime"
 import { syncCast } from "../sync"
@@ -43,7 +45,8 @@ export async function sweepDistributions(options: { schedule?: boolean } = {}) {
 
 async function claim() {
     const now = Date.now()
-    return distributions().findOneAndUpdate({ instance: instance(), busy: true, ...free(now) }, { $set: { claim: randomUUID(), until: now + LEASE, updatedAt: now } }, { sort: { next: 1 }, returnDocument: "after" })
+    const own = { claim: randomUUID(), until: now + LEASE, updatedAt: now }
+    return claimed(await distributions().findOneAndUpdate({ instance: instance(), busy: true, ...free(now) }, { $set: own }, { sort: { next: 1 }, returnDocument: "before" }), own)
 }
 
 async function work(doc: DistributionDoc) {
@@ -78,8 +81,12 @@ async function run(job: AnalysisJob) {
         await distribute(job)
         if (doc.auto) await authorise(job, doc.auto)
         for (;;) {
-            const analysis = pendingAnalysis(await current(job))
+            const now = await current(job)
+            const analysis = pendingAnalysis(now)
             if (!analysis) break
+            // Um pedido é uma execução, com quantas cenas tiver. A espera dele é a da primeira cena.
+            const first = analysis.state === "queued" && !now.lots?.find((lot) => lot.id === analysis.lot)?.results.length
+            await runStarted("placement.run", job.doc, { round: analysis.lot ?? "", ...(first ? { since: analysis.at } : {}) }, async () => undefined)
             await analyseScene(job, analysis)
             await notifyCast(doc.campaignId, doc.ownerId)
         }
@@ -148,5 +155,7 @@ async function fail(job: AnalysisJob, error: unknown): Promise<void> {
     // Entrou outro pedido enquanto a falha era registrada: lê de novo para não o apagar.
     if (over && !saved.matchedCount) return fail(job, error)
     if (over) await measureLots(doc._id)
+    // Sem cena esperando a IA, a passada só distribuía o elenco.
+    else if (saved.matchedCount && now.analyses.some((row) => isAnalysing(row.state))) countResume("placement.run", "automatic")
     logger.warn({ module: "campaign-distribution", campaignId: doc.campaignId, attempts, reason: (error as Error)?.name }, "Distribuição do elenco falhou.")
 }

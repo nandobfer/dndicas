@@ -18,11 +18,13 @@ export async function requireLease(job: PlaceJob) {
 /** Grava só se a posse ainda for desta passada. `set` aceita caminhos (`image.state`). */
 export async function commit(job: PlaceJob, set: Record<string, unknown>, { unset = [], bump = false, session }: { unset?: string[]; bump?: boolean; session?: ClientSession } = {}) {
     const now = Date.now()
+    // A fila só muda quando a tarefa termina.
+    const gone = "tasks" in set ? [...unset, "metered"] : unset
     const saved = await scenePreps().updateOne(
         owned(job),
         {
             $set: { until: now + LEASE, updatedAt: now, ...set },
-            ...(unset.length ? { $unset: Object.fromEntries(unset.map((key) => [key, 1])) } : {}),
+            ...(gone.length ? { $unset: Object.fromEntries(gone.map((key) => [key, 1])) } : {}),
             ...(bump ? { $inc: { revision: 1 } } : {}),
         },
         { session },

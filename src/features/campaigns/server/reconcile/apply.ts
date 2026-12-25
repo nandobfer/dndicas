@@ -1,14 +1,17 @@
 import { DomainError } from "@/lib/api/route"
 import { reconcileApplications, reconcileItems, type ReconcileChange } from "../../models/reconcile"
 import type { PlanCommand } from "../../plan/schema"
+import { planTree } from "../../plan/tree"
 import { HOLD_LABELS } from "../../reconcile/constants"
 import { subjectLabel, usable, writeBrief, writeNode, writeScript, type Fields } from "../../reconcile/patch"
 import type { applySchema } from "../../reconcile/schema"
 import { ownerTransaction } from "../journal/entries"
 import type { Master } from "../materials/access"
+import { countItems, measurePreparation } from "../preparation-telemetry"
 import { rewritten } from "../session-prep/edit"
 import type { z } from "zod"
 import { nextOf, rowId, type View } from "./board"
+import { inCycle, type Acted } from "./cycle"
 import { reconcileConflict } from "./queue"
 import { auditReconcile } from "./realtime"
 import { holdRequests } from "./requests"
@@ -32,9 +35,30 @@ function ready(view: View | undefined, stamp: string) {
     return { view, item }
 }
 
-export async function applyItems(master: Master, operation: string, { items }: z.output<typeof applySchema>) {
+/** Até onde a aplicação foi nos lugares que ela tocou: se levou tudo o que tinha proposta, e quantos itens fixados ficaram como estavam. */
+function reachOf(views: ReadonlyMap<string, View>, rows: readonly { view: View }[]) {
+    const places = new Set(rows.map(({ view }) => view.target.placeId))
+    const chosen = new Set(rows.map(({ view }) => view.target.id))
+    const near = [...views.values()].filter(({ target, pending }) => places.has(target.placeId) && pending.length > 0)
+    return {
+        // "Continua servindo" não muda nada: deixá-lo de fora não é aplicar só uma parte.
+        whole: near.every(({ target, item }) => target.hold !== null || !item || !["adapt", "archive"].includes(item.action) || chosen.has(target.id)),
+        fixed: near.filter(({ target: { hold } }) => hold === "locked" || hold === "protected").length,
+    }
+}
+
+export async function applyItems(master: Master, operation: string, input: z.output<typeof applySchema>): Promise<Acted | null> {
+    const run = () => measurePreparation("reconcile.apply_part", () => apply(master, operation, input), { skip: (value) => !value, as: (value) => (value!.whole ? "reconcile.apply_all" : "reconcile.apply_part") })
+    const { value: done, acted } = await inCycle(master.campaignId, run, (value) => value)
+    if (!done) return null
+    countItems("reconcile", "preserved", done.fixed)
+    await wrote(done.viewer, done.written)
+    return acted
+}
+
+async function apply(master: Master, operation: string, { items }: z.output<typeof applySchema>) {
     const { campaignId, userId } = master
-    const done = await once(
+    return once(
         campaignId,
         operation,
         ownerTransaction(campaignId, userId, async (viewer, session) => {
@@ -104,9 +128,12 @@ export async function applyItems(master: Master, operation: string, { items }: z
             )
             const count = (type: ReconcileChange["type"]) => changes.filter((row) => row.type === type).length
             await auditReconcile(userId, campaignId, { action: "aplicar", adaptados: count("text"), arquivados: count("archived") + count("removed"), mantidos: count("settled") }, session)
-            return { viewer, written }
+            // Uma cena arquivada leva o que estava nela.
+            const tree = planTree(content)
+            const chosen = new Set(items.map((row) => row.id))
+            const gone = new Set(archived.flatMap((id) => tree.subtreeOf(id).map((node) => node.id)))
+            const rest = [...loaded.views.values()].filter(({ target }) => !chosen.has(target.id) && !gone.has(target.nodeId))
+            return { viewer, written, solved: rows.map((row) => row.view), rest, ...reachOf(loaded.views, rows) }
         }),
     )
-    if (!done) return
-    await wrote(done.viewer, done.written)
 }

@@ -14,6 +14,7 @@ import { CHAPTER_LIMITS } from "../../../chapters/constants"
 import type { ChapterDto } from "../../../chapters/dto"
 import { canPrepare, chapterOf, grownIn, type PartDraft } from "../../../chapters/view"
 import { useCampaignChapters, useChapterActions } from "../../../hooks/useCampaignChapters"
+import { usePreparationUse, usePreparationView, useSceneShown } from "../../../hooks/usePreparationTelemetry"
 import type { JournalMentionDto } from "../../../journal/types"
 import { branchCommands } from "../../../plan/commands"
 import type { PlanKind } from "../../../plan/constants"
@@ -72,6 +73,7 @@ function lastFocus(key: string) {
 export function TimelineView({ campaign, navigation, active }: { campaign: Campaign; navigation: PreparationNavigation; active: boolean }) {
     const plan = useCampaignPlan(campaign.id, active)
     const { query } = plan
+    usePreparationView("timeline", { active: active && !plan.plan, ready: false, elements: 0, error: query.error })
     return (
         <div className="pt-4">
             {plan.plan ? (
@@ -296,6 +298,13 @@ function Timeline({ campaign, navigation, data, plan, active }: { campaign: Camp
         const ids = [...new Set(changed)].filter((id) => plain.tree.byId.has(id))
         if (ids.length) setGrowth({ chapterId: "", order: new Map(ids.map((id, i) => [id, i])), pulse: true })
     }
+    /** O plano de hoje está na tela, e não uma revisão, os ajustes ou uma versão antiga. */
+    const onPlan = active && viewing === null && !review && !adjusting
+    usePreparationView("timeline", { active, ready: true, elements: onPlan ? model.content.nodes.length : null })
+    useSceneShown(onPlan && node ? node.id : null)
+    usePreparationUse("preparacao_mapa_usado", onPlan && mode === "mapa")
+    usePreparationUse("preparacao_linha_usada", onPlan && mode === "linha")
+    usePreparationUse("preparacao_lista_usada", onPlan && mode === "lista")
     const startPicking = () => {
         open(null)
         setPicking(new Set())

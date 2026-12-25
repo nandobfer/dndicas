@@ -15,6 +15,8 @@ import { execute } from "@/features/campaigns/server/battlemaps/jobs"
 import { recoverBattlemaps } from "@/features/campaigns/server/battlemaps/recovery"
 import { stageAsset } from "@/features/campaigns/server/map-assets"
 import type { Draft } from "@/features/campaigns/battlemaps/schema"
+import { telemetry } from "@/features/telemetry/server/telemetry"
+import { fresh, preparation, results } from "../telemetry/signals"
 
 /** DND-158: uma correção por planta, posse de quem executa e retomada depois de uma queda. */
 const m = vi.hoisted(() => ({
@@ -548,4 +550,59 @@ it("a cópia de preparação não leva as marcas de trabalho em curso do rascunh
     const data = { job: "j", running: "plan", repairing: true, verifying: true, current: {} }
     const row = cleanBattlemap({ _id: "r", id: "b", data } as never, { ownerId: "o", has: () => true } as never)
     expect(row?.data).toEqual({ current: {} })
+})
+
+describe("a coleta para o Prognóstico (DND-147)", () => {
+    beforeEach(() => fresh())
+
+    it("a etapa conta uma vez, com a correção dentro dela e a espera à parte", async () => {
+        replies(broken, sanctuary)
+        const d = await send(await start(), "plan", { repair: true })
+        const job = await jobOf(d)
+        await execute(job)
+        await execute(job)
+        expect(results("battlemap.run")).toEqual({ ok: 1 })
+        expect(preparation("wait_seconds_count")).toEqual({ "battlemap.run": 1 })
+        expect(preparation("operation_duration_seconds_count", "battlemap.run")).toEqual({ "": 1 })
+        expect(preparation("resumes_total")).toEqual({})
+        expect(telemetry.render()).not.toMatch(new RegExp(`Santuário|segredo|Gruta|${d.id}|${d.job}|${id}`))
+    })
+
+    it("a falha do provedor é um erro, com a categoria dela", async () => {
+        m.generate.mockRejectedValueOnce(Error("rede"))
+        await generate(await start(), "plan")
+        expect(results("battlemap.run")).toEqual({ error: 1 })
+        expect(preparation("failures_total")).toEqual({ "battlemap.run/provider": 1 })
+    })
+
+    it("a que caiu volta para a fila, é retomada e conta desde o primeiro início", async () => {
+        replies(sanctuary)
+        const d = await send(await start(), "plan")
+        await crash(d, { metered: { round: d.job, at: Date.now() - 600_000 } })
+        await recoverBattlemaps()
+        expect(results("battlemap.run")).toEqual({})
+        await execute(await jobOf(d))
+        expect(results("battlemap.run")).toEqual({ ok: 1 })
+        expect(preparation("resumes_total")).toEqual({ "battlemap.run/interrupted": 1 })
+        expect(preparation("wait_seconds_count")).toEqual({})
+        expect(preparation("operation_duration_seconds_sum")["battlemap.run"]).toBeGreaterThanOrEqual(600)
+    })
+
+    it("a interrompida depois do envio se encerra uma vez, mesmo com passadas simultâneas", async () => {
+        const d = await send(await start(), "plan")
+        await crash(d, { dispatched: true })
+        await Promise.all([recoverBattlemaps(), recoverBattlemaps(), call(d.id)])
+        expect(results("battlemap.run")).toEqual({ error: 1 })
+        expect(preparation("failures_total")).toEqual({ "battlemap.run/internal": 1 })
+    })
+
+    it("desligada, a etapa segue igual e nada é gravado para ela", async () => {
+        telemetry.configure({ enabled: false })
+        replies(sanctuary)
+        const d = await send(await start(), "plan")
+        await execute(await jobOf(d))
+        expect(await jobOf(d)).toMatchObject({ status: "done" })
+        expect((await jobOf(d)).metered).toBeUndefined()
+        expect(telemetry.render()).not.toContain("dndicas_preparation")
+    })
 })

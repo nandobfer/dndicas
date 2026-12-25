@@ -4,6 +4,7 @@ import type { ArchiveRefusal, ConflictDecision, MaterialCategory, MaterialChoice
 import type { Heading, OutlineItem } from "../materials/structure"
 import type { PlannedChunk } from "../recordings/transcript-chunking"
 import type { MarkDto, VersionCounts, VersionDto } from "../materials/types"
+import type { Metered } from "../preparation-telemetry-catalog"
 
 /**
  * Biblioteca de materiais do mestre (DND-127). O material é a identidade permanente; cada arquivo recebido é uma versão; a
@@ -82,6 +83,8 @@ export type VersionDoc = {
     next: number
     claim?: string
     until?: number
+    /** Sai quando a leitura termina ou para à espera do mestre: o que ele pedir depois é outra medição. */
+    metered?: Metered
     createdAt: number
     updatedAt: number
     readAt?: number

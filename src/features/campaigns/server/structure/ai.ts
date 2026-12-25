@@ -11,6 +11,7 @@ import { sha256 } from "../materials/job"
 import type { Budget } from "./capacity"
 import { commit, LostLease, owned, StageError, TooLong, type Job } from "./job"
 import { notifyStructure } from "./realtime"
+import { countReusedAnswer } from "../preparation-telemetry"
 
 export interface Ask {
     settings: CampaignStructurerSettings
@@ -119,6 +120,7 @@ export async function payStage<S extends string, T extends z.ZodType>(job: Stage
         const kept = schema.safeParse(row.output)
         if (!kept.success) continue
         await structureStages().updateOne({ _id: row._id }, { $set: { updatedAt: Date.now() }, ...binding })
+        countReusedAnswer(job.origin)
         return kept.data
     }
     if (request.divisible && paid.some((row) => row._id === id && row.refused)) throw new TooLong()

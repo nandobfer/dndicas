@@ -28,8 +28,10 @@ import { holdPlaceWorker } from "@/features/campaigns/server/scene-prep/wake"
 import { sweepPlaces } from "@/features/campaigns/server/scene-prep/worker"
 import { scenePreviewRoute } from "@/features/campaigns/server/scene-preview"
 import { sceneRoute } from "@/features/campaigns/server/scenes"
+import { telemetry } from "@/features/telemetry/server/telemetry"
 import { AiConsumption } from "@/lib/db/models/AiConsumption"
 import { NextRequest } from "next/server"
+import { fresh, preparation, results } from "../../telemetry/signals"
 import { corridor } from "../barrier-fixture"
 import { pdf } from "../materials/files"
 import { files, store } from "../materials/mocks"
@@ -63,6 +65,9 @@ const [NIGHT, CRYPT, TOWER] = ["Noite 1", "A cripta do duque", "A torre submersa
 beforeEach(async () => {
     files.clear()
     holdPlaceWorker(true)
+    // Depois de um `vi.resetModules()`, a rota carrega outra cópia do agendador: solta, ela rodaria a fila no meio de um caso.
+    const wake = await import("@/features/campaigns/server/scene-prep/wake")
+    wake.holdPlaceWorker(true)
     Object.assign(ai, { available: true, price: 0.01 })
     ai.generate.mockReset()
     ai.generate.mockImplementation(async ({ dispatch }: { dispatch: () => Promise<void> }) => {
@@ -1076,5 +1081,136 @@ describe("prévia como jogador", () => {
         expect((await (await preview(id, "x=35&y=35")).json()).data.doors).toHaveLength(1)
         expect((await preview(id, "x=35&y=35", U.A)).status).toBe(403)
         expect((await preview(id, "x=35")).status).toBe(400)
+    })
+})
+
+describe("a coleta para o Prognóstico (DND-147)", () => {
+    beforeEach(() => fresh())
+    /** Escolhe uma imagem cujo arquivo sumiu: a preparação falha. */
+    async function lost() {
+        const source = await addImage("Perdida")
+        const { key } = (await Assets.findById(source.id).lean())!
+        const kept = files.get(key)!
+        files.delete(key)
+        await start()
+        await work()
+        await choose("map", source, { ...NO_EDIT, rotation: 180 })
+        return () => files.set(key, kept)
+    }
+
+    it("cada tarefa da cena é uma medição, com a espera separada", async () => {
+        const source = await addMap("Cripta do duque")
+        await start([CRYPT, TOWER])
+        // Sem `work`, que zera a hora em que a tarefa entrou na fila.
+        await sweepPlaces({ schedule: false })
+        expect(results("scene.prepare")).toEqual({ ok: 2 })
+        expect(preparation("wait_seconds_count")).toEqual({ "scene.prepare": 2 })
+        expect(preparation("requests_total")).toEqual({ "scene.prepare/batch": 2 })
+        await choose("map", source)
+        expect(results("scene.prepare")).toEqual({ ok: 3 })
+        expect(preparation("requests_total")).toEqual({ "scene.prepare/batch": 2, "scene.prepare/one": 1 })
+        expect(preparation("operation_duration_seconds_count", "scene.prepare")).toEqual({ "": 3 })
+        expect(preparation("resumes_total")).toEqual({})
+        expect((await scenePreps().findOne({ _id: CRYPT }))!.metered).toBeUndefined()
+    })
+
+    it("a conferência com a IA só vira pedido quando há imagem: cada pedido tem um desfecho", async () => {
+        await start([CRYPT], 1)
+        await work()
+        expect((await place()).run!.inspection).toBeNull()
+        expect([preparation("requests_total"), results("scene.prepare")]).toEqual([{ "scene.prepare/one": 1 }, { ok: 1 }])
+        fresh()
+        // Num lote, só a cena que tem imagem.
+        await addMap("Cripta do duque")
+        await start([CRYPT, TOWER], 1)
+        await work()
+        expect(ai.generate).toHaveBeenCalledTimes(1)
+        expect([preparation("requests_total"), results("scene.prepare")]).toEqual([{ "scene.prepare/batch": 3 }, { ok: 3 }])
+    })
+
+    it("parar ou falhar antes de achar a imagem encerra só a procura; depois, só a conferência", async () => {
+        await addMap("Cripta do duque")
+        await start([CRYPT], 1)
+        await post("cancel")
+        expect([preparation("requests_total"), results("scene.prepare")]).toEqual([{ "scene.prepare/one": 1 }, { cancelled: 1 }])
+        fresh()
+        await start([CRYPT], 1)
+        ai.generate.mockImplementationOnce(async () => {
+            throw new Error("fora")
+        })
+        await scenePreps().updateMany({}, { $set: { tasks: ["origin", "inspect"], sessionId: NIGHT } })
+        await editPlan(world.id, U.gm, (await load()).planRevision, op(), [{ type: "remove", id: CRYPT }])
+        await work()
+        const { ok, ...failed } = results("scene.prepare")
+        expect([preparation("requests_total"), ok, Object.values(failed)]).toEqual([{ "scene.prepare/one": 1 }, undefined, [1]])
+        fresh()
+        await start([TOWER], 1)
+        await scenePreps().updateOne({ _id: TOWER }, { $set: { tasks: ["inspect"] } })
+        await post("cancel", {}, 202, TOWER)
+        expect(results("scene.prepare")).toEqual({ cancelled: 1 })
+    })
+
+    it("a que falhou conta uma vez, e tentar de novo é outra medição, com o tempo dela", async () => {
+        const restore = await lost()
+        expect((await place()).run!.image.state).toBe("failed")
+        const { ok, ...failed } = results("scene.prepare")
+        expect(ok).toBe(1)
+        expect(Object.values(failed)).toEqual([1])
+        expect(Object.values(preparation("failures_total"))).toEqual([1])
+        expect((await scenePreps().findOne({ _id: CRYPT }))!.metered).toBeUndefined()
+        restore()
+        await post("retry")
+        await work()
+        expect(results("scene.prepare")).toEqual({ ...failed, ok: 2 })
+        expect(preparation("resumes_total")).toEqual({ "scene.prepare/master": 1 })
+    })
+
+    it("a que caiu no meio é retomada e ainda tem um só desfecho, contado desde o início", async () => {
+        await start()
+        await scenePreps().updateOne({ _id: CRYPT }, { $set: { claim: "morto", until: Date.now() - 1, next: 0, metered: { round: "origin", at: Date.now() - 600_000 } } })
+        await work()
+        expect(results("scene.prepare")).toEqual({ ok: 1 })
+        expect(preparation("resumes_total")).toEqual({ "scene.prepare/interrupted": 1 })
+        expect(preparation("operation_duration_seconds_sum")["scene.prepare"]).toBeGreaterThanOrEqual(600)
+    })
+
+    it("parar conta o que estava na fila, e nada mais termina por ela", async () => {
+        await start()
+        await post("cancel")
+        await work()
+        expect(results("scene.prepare")).toEqual({ cancelled: 1 })
+    })
+
+    it("a cena criada conta uma vez, ligar de novo não conta, e a corrigida é aproveitada", async () => {
+        const source = await addMap("Cripta")
+        await start()
+        await work()
+        await choose("map", source)
+        await review()
+        for (let i = 0; i < 2; i++) await post("link", { name: "Cripta" })
+        expect(preparation("items_total")).toEqual({ "scenes/created": 1 })
+        await choose("map", source, { ...NO_EDIT, covers: [{ mode: "blur", area: { x: 0.2, y: 0.4, w: 0.1, h: 0.2 } }] })
+        await review()
+        for (let i = 0; i < 2; i++) await post("link", { name: "Cripta" })
+        expect(preparation("items_total")).toEqual({ "scenes/created": 1, "scenes/reused": 1 })
+    })
+
+    it("desligada, a preparação segue igual e nada é gravado para ela", async () => {
+        telemetry.configure({ enabled: false })
+        await start()
+        await work()
+        expect((await place()).run!.origin.state).toBe("waiting")
+        expect((await scenePreps().findOne({ _id: CRYPT }))!.metered).toBeUndefined()
+        expect(telemetry.render()).not.toContain("dndicas_preparation")
+    })
+
+    it("nenhum nome ou identificador sai na coleta", async () => {
+        const source = await addMap("Cripta do duque")
+        await start()
+        await work()
+        await choose("map", source)
+        await review()
+        await post("link", { name: "Cripta" })
+        expect(telemetry.render()).not.toMatch(new RegExp(`Cripta|duque|${CRYPT}|${source.id}|${world.id}|${U.gm}`))
     })
 })

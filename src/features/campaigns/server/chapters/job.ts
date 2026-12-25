@@ -53,3 +53,6 @@ export const asks =
             schema,
             request,
         )
+
+/** Refazer uma parte só não é uma rodada nova. */
+export const operationOf = ({ redo }: Pick<ChapterPrepDoc, "redo">) => (redo ? "chapter.redo" : "chapter.run")

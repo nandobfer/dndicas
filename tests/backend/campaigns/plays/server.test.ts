@@ -1,8 +1,12 @@
 import { randomUUID } from "node:crypto"
 import { beforeEach, describe, expect, it, vi } from "vitest"
 import { NextRequest } from "next/server"
+import { PARTY, type EntryKnowledgeDto } from "@/features/campaigns/journal/knowledge"
+import { emptyKnowledge, knowledgeInput } from "@/features/campaigns/journal/knowledge-form"
+import type { ChronologyDto, JournalEntryDto } from "@/features/campaigns/journal/types"
 import { CampaignModel, MemberModel } from "@/features/campaigns/models"
 import { JournalEntries } from "@/features/campaigns/models/journal"
+import { JournalKnowledge } from "@/features/campaigns/models/knowledge"
 import { CampaignPlans, CampaignPlanVersions, type CampaignPlanDoc, type CampaignPlanVersionDoc } from "@/features/campaigns/models/plan"
 import { playNotes, plays } from "@/features/campaigns/models/plays"
 import { events, sessions, type Recording } from "@/features/campaigns/models/recordings"
@@ -22,7 +26,7 @@ import { PREP_LIMITS } from "@/features/campaigns/session-prep/constants"
 import { deployment } from "@/lib/integrations/deployment"
 import { logger } from "@/lib/logger"
 import { add, P, plan, remove, update } from "../plan/build"
-import { addEntry, caller, op, read, setupWorld, world, type Handler } from "../world/fixture"
+import { addEntry, caller, journal, op, party, read, setupWorld, world, type Handler } from "../world/fixture"
 import { audit, publish, state, U } from "../world/mocks"
 
 vi.mock("@/lib/db", async () => (await import("../world/mocks")).db)
@@ -227,6 +231,36 @@ describe("condução", () => {
         // Só pista se marca como descoberta.
         await send(`${play.id}/clues/${P("runas")}`, { found: true, sceneId: null }, 0, 404)
         await send(`${play.id}/scenes/${P("Altar")}`, as("outra"), 1, 400)
+    })
+
+    it("a pista descoberta chega ao diário pela mão do mestre, ligada à partida e sem a verdade dela", async () => {
+        const ring = await addEntry({ title: "Anel", kind: "item", body: "Um anel antigo.\n\n> [!segredo]\n> NOTA-DO-MESTRE", visibility: party })
+        await sessionBlocks().updateOne({ _id: P("anel") }, { $set: { "content.reveals": "O anel tem o brasão do duque.", "content.ref": { type: "entry", id: ring.id } } })
+        const { play } = await start()
+        const path = `entries/${ring.id}/knowledge`
+        const seen = (as: string) => read(journal(`entries/${ring.id}`, "GET", undefined, { as })) as Promise<JournalEntryDto>
+        await send(`${play.id}/clues/${P("anel")}`, { found: true, sceneId: P("Altar") })
+        expect((await seen(U.A)).knowledge ?? []).toEqual([])
+
+        // O que `ClueDiscovery` preenche e o diálogo envia, com a sessão resolvida pela lista que o servidor devolve.
+        const { script, state: now } = await load(play.id)
+        const clue = script.blocks.find(({ id }) => id === P("anel"))!.content
+        if (clue.kind !== "clue") throw new Error("O trecho não é uma pista")
+        const scene = script.scenes.find(({ id }) => id === now.clues[P("anel")]!.sceneId)!.title
+        const session = ((await read(journal(path))) as EntryKnowledgeDto).sessions.find((row) => row.play === play.id)!.id
+        const { input } = knowledgeInput(emptyKnowledge({ text: clue.reveals, to: [PARTY], discovery: { how: `Na cena “${scene}”`, session, by: [] } }))
+        await read(journal(path, "POST", { knowledge: input, release: null }, { as: U.A }), 403)
+        await read(journal(path, "POST", { knowledge: input, release: null }), 201)
+
+        expect(await JournalKnowledge.find({ campaignId: world.id }).lean()).toMatchObject([{ entryId: ring.id, createdBy: U.gm, updatedBy: U.gm, grants: [{ to: PARTY, session: play.id }] }])
+        for (const as of [U.A, U.B]) {
+            const entry = await seen(as)
+            const chronology = (await read(journal("chronology", "GET", undefined, { as }))) as ChronologyDto
+            const told = { text: "O anel tem o brasão do duque.", discovery: { how: "Na cena “Altar”", session: { id: play.id } } }
+            expect(entry.knowledge).toMatchObject([told])
+            expect(chronology.sessions[0]!.discoveries).toMatchObject([{ entry: { id: ring.id }, knowledge: told }])
+            expect(JSON.stringify([entry, chronology])).not.toMatch(/está vivo|NOTA-DO-MESTRE|"truth"|"master"/)
+        }
     })
 
     it("pôr em jogo com atraso não apaga a marca que outra aba salvou", async () => {

@@ -6,7 +6,7 @@ import AuditLog from "@/core/database/audit-log"
 import type { CastDto, CastMemberDto } from "@/features/campaigns/cast/dto"
 import { CAMPAIGN_EVENTS } from "@/features/campaigns/constants"
 import { initialGrid } from "@/features/campaigns/maps/schema"
-import { CampaignModel } from "@/features/campaigns/models"
+import { CampaignModel, MemberModel } from "@/features/campaigns/models"
 import { castMembers } from "@/features/campaigns/models/cast"
 import { JournalEntries } from "@/features/campaigns/models/journal"
 import { MapAssets, Maps, MapVersions } from "@/features/campaigns/models/maps"
@@ -18,6 +18,8 @@ import { sessionBlocks, sessionPreps } from "@/features/campaigns/models/session
 import { structureStages } from "@/features/campaigns/models/structure"
 import { TokenOps, Tokens } from "@/features/campaigns/models/tokens"
 import { castRoute } from "@/features/campaigns/server/cast/route"
+import { joinByInvite, rotateInvite } from "@/features/campaigns/server/invites"
+import { removeMember } from "@/features/campaigns/server/members"
 import { recoverCast } from "@/features/campaigns/server/cast/recovery"
 import { holdCastWorker } from "@/features/campaigns/server/cast/wake"
 import { sweepCast } from "@/features/campaigns/server/cast/worker"
@@ -34,6 +36,8 @@ import { addMaterial } from "../structure/mocks"
 import { addCharacter, addEntry, addNpc, caller, editEntry, journal, link, npcs, read, setupWorld, world, type Handler } from "../world/fixture"
 import { audit, publish, state, storage, U } from "../world/mocks"
 import { image, resetCast, SHEET, writer } from "./mocks"
+import { telemetry } from "@/features/telemetry/server/telemetry"
+import { fresh, preparation, results } from "../../telemetry/signals"
 
 vi.mock("@/lib/db", async () => (await import("../world/mocks")).db)
 vi.mock("@/core/database/db", async () => (await import("../world/mocks")).coreDb)
@@ -95,6 +99,7 @@ const run = async (rows: CastMemberDto[], images = "none", id = ONE) => {
     await work()
     return load(id)
 }
+const withImage = (row: CastMemberDto, over: object) => on(row, "update", { image: { kind: "generate", assetId: null, prompt: "", ...over } })
 const sheets = () => Npcs.find({ campaignId: world.id, active: true }).sort({ _id: 1 }).lean()
 /** O que o mestre faz direto na ficha, pela rota de NPCs. */
 const editSheet = async (id: string, change: (block: Record<string, unknown>) => void) => {
@@ -417,6 +422,49 @@ describe("escolhas do mestre", () => {
         await on(goblin, "update", { control: { memberId: world.a, permissions: { read: true, edit: false, move: true } } })
         expect((await sheets()).map((row) => [row.controllerMemberId, row.permissions?.move])).toEqual([[world.a, true], [world.a, true]])
     })
+    describe("quem controla e sai da campanha", () => {
+        const control = (memberId: string) => ({ control: { memberId, permissions: { read: true, edit: true, move: true } } })
+        const chosen = async () => {
+            await catalog()
+            await write("Portão", fight(2))
+            await on(of(await load(), "Goblin"), "update", control(world.a))
+        }
+        const none = { memberId: null, permissions: { read: false, edit: false, move: false } }
+
+        it("não recebe a ficha criada depois, nem quando volta por convite", async () => {
+            await chosen()
+            await removeMember(world.id, U.A)
+            await joinByInvite((await rotateInvite(world.id, U.gm)).token, U.A)
+            expect(of(await load(), "Goblin").control).toEqual(none)
+            await run((await load()).members)
+            expect((await sheets()).map((row) => [row.controllerMemberId ?? null, row.permissions?.edit ?? false])).toEqual([[null, false], [null, false]])
+        })
+
+        it("não recebe a ficha mesmo que o preparo já estivesse lido quando ele saiu", async () => {
+            await chosen()
+            await prepare([of(await load(), "Goblin")])
+            // O vínculo acaba sem passar pela saída: só a conferência na hora de criar a ficha segura.
+            await MemberModel.updateOne({ _id: world.a }, { $set: { status: "left" } })
+            await work()
+            expect((await sheets()).map((row) => row.controllerMemberId ?? null)).toEqual([null, null])
+        })
+
+        it("não recupera a permissão antiga quando sai e volta enquanto a IA escreve a ficha", async () => {
+            await write("Portão", guide)
+            await on(of(await load(), "Mira"), "update", control(world.a))
+            await prepare([of(await load(), "Mira")])
+            writer.generate.mockImplementationOnce(async (request) => {
+                await request.dispatch?.()
+                await removeMember(world.id, U.A)
+                await joinByInvite((await rotateInvite(world.id, U.gm)).token, U.A)
+                return { text: JSON.stringify({ sheet: SHEET, origins: [] }) }
+            })
+            await work()
+            expect(await MemberModel.exists({ _id: world.a, status: "joined" })).toBeTruthy()
+            expect((await sheets()).map((row) => [row.controllerMemberId ?? null, row.permissions?.read ?? false, row.permissions?.edit ?? false])).toEqual([[null, false, false]])
+        })
+    })
+
     it("a ficha removida não volta sozinha, só quando o mestre pede", async () => {
         await catalog()
         await write("Portão", fight(2))
@@ -511,7 +559,6 @@ describe("a ficha escrita", () => {
 })
 
 describe("retrato", () => {
-    const withImage = (row: CastMemberDto, over: object) => on(row, "update", { image: { kind: "generate", assetId: null, prompt: "", ...over } })
     it("gera uma imagem para o grupo e põe um arquivo próprio em cada ficha, uma vez só", async () => {
         await catalog()
         await write("Portão", fight(3))
@@ -905,5 +952,83 @@ describe("sigilo e roteiro", () => {
         for (const name of ["Aria", "Bruenor"]) await write("Portão", { ...emptyBlock("npc", name), attitude: "Leal." } as PrepContent)
         expect((await load()).members).toMatchObject([{ name: "Aria", sheet: { choice: { kind: "linked", npcId: npc.id } } }])
         expect((await load()).members).toHaveLength(1)
+    })
+})
+
+describe("a coleta para o Prognóstico (DND-147)", () => {
+    beforeEach(() => fresh())
+
+    it("cada participante tem o seu desfecho, e as fichas contam como criadas ou aproveitadas", async () => {
+        await catalog()
+        await write("Portão", guide)
+        await write("Portão", fight())
+        await run((await load()).members)
+        expect(preparation("requests_total")).toEqual({ "cast.run/batch": 2 })
+        expect(results("cast.run")).toEqual({ ok: 2 })
+        expect(preparation("items_total")).toEqual({ "cast/created": 4 })
+        fresh()
+        await write("Salão", { ...guide } as PrepContent, TWO)
+        await load(TWO)
+        await load(TWO)
+        expect(preparation("items_total")).toEqual({ "cast/reused": 1 })
+    })
+
+    it("a ficha que falhou não entra como criada, e a imagem que faltou deixa o preparo parcial", async () => {
+        writer.answer = () => ({ sheet: { ...SHEET, attributes: {} } })
+        await write("Portão", guide)
+        const failed = await run((await load()).members)
+        expect(results("cast.run")).toEqual({ error: 1 })
+        expect(preparation("failures_total")).toEqual({ "cast.run/invalid": 1 })
+        expect(preparation("items_total")).toEqual({})
+        fresh()
+        writer.answer = () => ({ sheet: SHEET, origins: [] })
+        const mira = of(await withImage(of(failed, "Mira"), {}), "Mira")
+        image.fail = "after"
+        await run([mira], "generate")
+        expect(results("cast.run")).toEqual({ partial: 1 })
+        expect(preparation("items_total")).toEqual({ "cast/created": 1 })
+    })
+
+    it("a que caiu no meio é retomada, e parar conta como cancelada, uma vez, e não como falha", async () => {
+        await write("Portão", guide)
+        await prepare((await load()).members)
+        await castMembers().updateMany({}, { $set: { claim: "morto", until: 0 } })
+        await work()
+        expect(preparation("resumes_total")).toEqual({ "cast.run/interrupted": 1 })
+        expect(results("cast.run")).toEqual({ ok: 1 })
+        fresh()
+        await on(of(await load(), "Mira"), "rewrite", { guidance: "" })
+        const mira = of(await load(), "Mira")
+        await on(mira, "cancel")
+        await work()
+        expect(results("cast.run")).toEqual({ cancelled: 1 })
+        expect(preparation("failures_total")).toEqual({})
+    })
+
+    it("conferir a ficha diz se ela ficou como a IA escreveu ou se o mestre a mudou", async () => {
+        await write("Portão", guide)
+        const mira = of(await run((await load()).members), "Mira")
+        await on(mira, "review")
+        expect(preparation("suggestions_total")).toEqual({ "cast/accepted": 1 })
+        expect(results("cast.approve")).toEqual({ ok: 1 })
+        await on(of(await load(), "Mira"), "rewrite", { guidance: "" })
+        await work()
+        await editSheet(mira.sheets[0]!.npcId!, (sheet) => void (sheet.armorClass = "18"))
+        await on(of(await load(), "Mira"), "review")
+        expect(preparation("suggestions_total")).toEqual({ "cast/accepted": 1, "cast/adjusted": 1 })
+    })
+
+    it("desligada, prepara igual e nada é gravado para ela; ligada, nenhum texto sai", async () => {
+        telemetry.configure({ enabled: false })
+        await write("Portão", guide)
+        await run((await load()).members)
+        expect(await sheets()).toHaveLength(1)
+        expect((await castMembers().findOne({}))!.metered).toBeUndefined()
+        expect(telemetry.render()).not.toContain("dndicas_preparation")
+        fresh()
+        await on(of(await load(), "Mira"), "rewrite", { guidance: "" })
+        await work()
+        expect(results("cast.run")).toEqual({ ok: 1 })
+        expect(telemetry.render()).not.toMatch(new RegExp(`Mira|cripta|${world.id}|${U.gm}`))
     })
 })

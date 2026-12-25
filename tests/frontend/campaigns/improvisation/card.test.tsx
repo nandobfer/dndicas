@@ -2,6 +2,8 @@
 import { beforeEach, describe, expect, it, vi } from "vitest"
 import { act, fireEvent, screen, waitFor, within } from "@testing-library/react"
 import { renderWithQueryClient } from "../../test-utils"
+import { PreparationVisitContext } from "@/features/campaigns/hooks/usePreparationTelemetry"
+import { visiting } from "../../telemetry/visit"
 import ImprovisationCard from "@/features/campaigns/components/improvisation/ImprovisationCard"
 import { SceneImprovisations } from "@/features/campaigns/components/shield/SceneImprovisations"
 import { ShieldProvider, type Shield } from "@/features/campaigns/components/shield/shield-context"
@@ -17,6 +19,8 @@ import type { OpexPart } from "@/features/opex-agent/types"
 
 const http = vi.hoisted(() => ({ get: vi.fn(), post: vi.fn(), patch: vi.fn(), put: vi.fn(), delete: vi.fn() }))
 const page = vi.hoisted(() => ({ path: "/" }))
+const use = vi.hoisted(() => vi.fn())
+vi.mock("@/lib/observability/umami", () => ({ trackCampaignAction: use }))
 const toast = vi.hoisted(() => ({ error: vi.fn(), success: vi.fn(), info: vi.fn() }))
 vi.mock("sonner", () => ({ toast }))
 vi.mock("next/navigation", () => ({ useRouter: () => ({ push: vi.fn(), replace: vi.fn() }), usePathname: () => page.path, useSearchParams: () => new URLSearchParams() }))
@@ -289,7 +293,7 @@ describe("improvisar na cena do Escudo", () => {
     it("pede ao chat que já existe, com a cena e a orientação, e não oferece ajuste sem encontro", async () => {
         const asked: OpexComposeRequest[] = []
         const stop = onOpexCompose((request) => asked.push(request))
-        renderWithQueryClient(<ShieldProvider value={shield}>{<SceneImprovisations scene={scene} />}</ShieldProvider>)
+        renderWithQueryClient(<PreparationVisitContext.Provider value={visiting().visit}><ShieldProvider value={shield}>{<SceneImprovisations scene={scene} />}</ShieldProvider></PreparationVisitContext.Provider>)
         click("Improvisar")
         expect(screen.queryByRole("button", { name: "Ajustar a dificuldade" })).toBeNull()
         click("Rumor")
@@ -298,6 +302,7 @@ describe("improvisar na cena do Escudo", () => {
         stop()
         expect(asked).toEqual([{ text: "Improvise um rumor que o grupo pode ouvir agora.\n\nsobre o burgomestre", campaignId: C, focus: [{ kind: "session", id: SESSION, label: "Chegada" }, { kind: "scene", id: SCENE, label: "Praça" }] }])
         expect(screen.queryByRole("form", { name: "Improvisar nesta cena" })).toBeNull()
+        expect(use.mock.calls).toEqual([["preparacao_improviso_iniciado"]])
     })
     it("sem o Agente Opex, avisa e mantém o que foi escrito", () => {
         renderWithQueryClient(<ShieldProvider value={shield}>{<SceneImprovisations scene={scene} />}</ShieldProvider>)

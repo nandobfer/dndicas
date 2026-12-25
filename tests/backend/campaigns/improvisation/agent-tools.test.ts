@@ -10,6 +10,8 @@ import { playNotes, plays } from "@/features/campaigns/models/plays"
 import { Characters } from "@/features/campaigns/models/preparation"
 import { sessionBlocks, sessionPreps, sessionVersions } from "@/features/campaigns/models/session-prep"
 import { Tokens } from "@/features/campaigns/models/tokens"
+import { simulations } from "@/features/campaigns/models/coherence"
+import { coherenceRoute } from "@/features/campaigns/server/coherence/route"
 import { focusNote } from "@/features/campaigns/server/improvisation/focus"
 import { emptyJournalRefs } from "@/features/campaigns/server/journal/agent-refs"
 import { playsRoute } from "@/features/campaigns/server/plays/route"
@@ -116,6 +118,20 @@ describe("ler a situação", () => {
         expect(await run("get_campaign_play_context")).toMatchObject({ partida: null, sessao: { sessao: S } })
         await expect(run("get_campaign_script_scene")).rejects.toThrow("Não há cena em jogo")
         await expect(run("get_campaign_script_scene", { cena: randomUUID() })).rejects.toThrow("não está no plano")
+    })
+})
+
+describe("hipótese aberta no E se…", () => {
+    it("nada do que o Opex lê da preparação a mostra", async () => {
+        const bram = await addEntry({ title: "Bram", kind: "npc", status: "alive" })
+        const simulation = caller("coherence", coherenceRoute as unknown as Handler)
+        await start()
+        const reads = async () => JSON.stringify([await run("get_campaign_play_context"), await run("get_campaign_script_scene")])
+        const before = await reads()
+        const { revision } = (await read(simulation("simulation"))) as { revision: number }
+        await read(simulation("simulation", "PUT", { hypothesis: { type: "being", entryId: bram.id, status: "dead" }, context: "HIPOTESE-DO-MESTRE" }, { rev: revision }))
+        expect(JSON.stringify(await simulations().find({}).toArray())).toContain("HIPOTESE-DO-MESTRE")
+        expect(await reads()).toBe(before)
     })
 })
 

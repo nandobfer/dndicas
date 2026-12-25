@@ -4,6 +4,7 @@ import { jsonOf } from "../../analysis/schema"
 import { classifyOutputSchema, conflictOutputSchema } from "../../materials/schema"
 import { foldText, locateQuote } from "../../materials/text"
 import { conflicts, materials, parts, versions, type ConflictDoc, type ConflictSide, type PartDoc } from "../../models/materials"
+import { countClassified } from "../preparation-telemetry"
 import { askReader, clearance } from "./ai"
 import { alive, commit, LostLease, sha256, type Job } from "./job"
 import { classifyInstructions, classifyPrompt, conflictInstructions, conflictPrompt } from "./prompts"
@@ -31,12 +32,15 @@ export async function reviewVersion(job: Job, read: readonly Digest[]) {
         alive(job)
         if (error instanceof LostLease) throw error
         logger.warn({ module: "campaign-materials", version: job.version._id }, "Revisão do material não foi concluída.")
+        const { classified } = job.version
         await commit(job, { classified: true, compared: "failed" })
+        if (!classified) countClassified(job.version.kind, "error")
     }
 }
 
 async function classify(job: Job, read: readonly Digest[]) {
     const { version } = job
+    let found: "ok" | "error" | undefined
     const material = await materials().findOne({ _id: version.material })
     if (material?.categoryBy === "suggested") {
         await clearance(job)
@@ -47,10 +51,12 @@ async function classify(job: Job, read: readonly Digest[]) {
             origin: "campaign-material-review",
         })
         const category = classifyOutputSchema.safeParse(jsonOf(answer)).data?.category
+        found = category ? "ok" : "error"
         // Condicionado à escolha: o mestre pode ter corrigido durante a chamada.
         if (category) await materials().updateOne({ _id: version.material, categoryBy: "suggested" }, { $set: { category } })
     }
     await commit(job, { classified: true })
+    if (found) countClassified(version.kind, found)
 }
 
 type Pair = { code: string; name: string; a: Side; b: Side }

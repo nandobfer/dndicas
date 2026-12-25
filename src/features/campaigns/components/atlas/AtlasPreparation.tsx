@@ -4,6 +4,7 @@ import { useCallback, useState } from "react"
 import { MapPinned } from "lucide-react"
 import { useCampaignJournalSummary } from "../../hooks/useCampaignJournal"
 import { useAtlasAssembly } from "../../hooks/useAtlasAssembly"
+import { usePreparationView } from "../../hooks/usePreparationTelemetry"
 import { ViewAsContext } from "../../hooks/useViewAs"
 import { formatPlace } from "../../materials/references"
 import type { Campaign } from "../../types"
@@ -19,6 +20,7 @@ import { AtlasView, type AtlasSpot } from "./AtlasView"
 /** Área "Atlas" da preparação: o mestre organiza os lugares, desenha, liga cenas e confere o que cada jogador recebe. */
 export function AtlasPreparation({ campaign, navigation, active }: { campaign: Campaign; navigation: PreparationNavigation; active: boolean }) {
     const summary = useCampaignJournalSummary(campaign.id)
+    usePreparationView("atlas", { active: active && !summary.data, ready: false, elements: 0, error: summary.error })
     const assembly = useAtlasAssembly(campaign.id)
     const [assembling, assemble] = useState(false)
     const { location, go } = navigation
@@ -52,7 +54,7 @@ export function AtlasPreparation({ campaign, navigation, active }: { campaign: C
                 />
                 {viewed && <ViewAsNotice name={viewed.name} />}
                 {!viewed && <AssemblyStatus assembly={assembly} onStart={() => assemble(true)} />}
-                <AtlasView key={viewed?.memberId ?? "master"} campaignId={campaign.id} as={viewed?.memberId ?? null} location={location} onGo={move} journey={location.mark?.startsWith("journey:") ? location.mark.slice(8) : null} editor={{ campaign, members, onMaps: () => go({ area: "mapas" }), assembly, onAssemble: () => assemble(true), onSource: ({ materialId, version, page }) => go({ area: "materiais", material: materialId, version, place: formatPlace({ part: page }), fromProposal: false }) }} />
+                <AtlasView key={viewed?.memberId ?? "master"} campaignId={campaign.id} as={viewed?.memberId ?? null} location={location} onGo={move} journey={location.mark?.startsWith("journey:") ? location.mark.slice(8) : null} editor={{ campaign, members, active, onMaps: () => go({ area: "mapas" }), assembly, onAssemble: () => assemble(true), onSource: ({ materialId, version, page }) => go({ area: "materiais", material: materialId, version, place: formatPlace({ part: page }), fromProposal: false }) }} />
                 {assembling && <AssemblyDialog campaignId={campaign.id} assembly={assembly} onClose={() => assemble(false)} />}
             </div>
         </JournalMasterProvider>

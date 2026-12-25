@@ -1,6 +1,7 @@
 import mongoose from "mongoose"
 import type { CoherenceRunState, CoherenceStage } from "../coherence/constants"
 import type { Hypothesis, Reading } from "../coherence/types"
+import type { Metered } from "../preparation-telemetry-catalog"
 import type { StructureFailure } from "../structure/constants"
 
 /**
@@ -32,6 +33,8 @@ export type CoherenceRunDoc = {
     startedAt: number
     updatedAt: number
     finishedAt?: number
+    /** Só para a coleta (DND-147). */
+    metered?: Metered
 }
 /** `at`: quando o mestre o conferiu. `root` e `targets` dizem o que é conferido junto com ele. */
 export type CheckedFinding = { key: string; title: string; root: string; targets: string[]; at: number }

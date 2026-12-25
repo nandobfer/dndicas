@@ -61,6 +61,8 @@ const jobs = new Schema(
         claim: String,
         until: Date,
         requeues: Number,
+        /** Só com a coleta ligada: a volta à fila apaga `startedAt`, e a medição continua do primeiro início. */
+        metered: Schema.Types.Mixed,
         /** Quando a posse se perdeu, enquanto o armazenamento não confirma se a arte ficou guardada. */
         verifying: Date,
         /** O mestre autorizou uma correção automática da planta, e ela já foi enviada. */

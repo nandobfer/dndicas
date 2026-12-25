@@ -30,6 +30,7 @@ import { closeDock, toggleDock, useDock } from "../../table/dock"
 import { TableDock } from "./TableDock"
 import { TableParticipants } from "./TableParticipants"
 import { TableQuality } from "./TableQuality"
+import { usePreparationStay } from "../../hooks/usePreparationTelemetry"
 import { useTableTelemetry } from "../../hooks/useTableTelemetry"
 import type { TableSignals } from "../../table/telemetry"
 import { useCampaignFloors } from "../../hooks/useCampaignFloors"
@@ -57,6 +58,7 @@ export default function CampaignTable({
     const [attention, call] = useState(0)
     const navigation = useSessionPreparationNavigation(campaign.me.userId, campaign.id)
     const { go } = navigation
+    usePreparationStay(owner)
     /** Sem destino, a central volta para onde o mestre estava. */
     function prepare(mode: "central" | "scenes" | "create", to?: Partial<PreparationLocation>) {
         if (to) go(to)

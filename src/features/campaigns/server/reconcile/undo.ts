@@ -11,6 +11,7 @@ import type { undoSchema } from "../../reconcile/schema"
 import type { Board } from "../../reconcile/types"
 import { ownerTransaction } from "../journal/entries"
 import type { Master } from "../materials/access"
+import { countItems, measurePreparation } from "../preparation-telemetry"
 import { rewritten } from "../session-prep/edit"
 import { existingEntries } from "../session-prep/versions"
 import type { z } from "zod"
@@ -136,10 +137,17 @@ export function undoDto(doc: ReconcileApplicationDoc, loaded: Loaded, shelf: Rea
 
 export const shelfOf = async (campaignId: string, session?: ClientSession) => new Map((await reconcileShelf().find({ campaignId }, { session }).toArray()).map((row) => [row._id, row]))
 
-export async function undoApplication(master: Master, id: string, operation: string, { stamp, overwrite }: z.output<typeof undoSchema>) {
+export async function undoApplication(master: Master, id: string, operation: string, input: z.output<typeof undoSchema>) {
+    const done = await measurePreparation("reconcile.undo", () => undo(master, id, operation, input), { skip: (value) => !value })
+    if (!done) return
+    countItems("reconcile", "kept", done.left)
+    await wrote(done.viewer, done.written)
+}
+
+async function undo(master: Master, id: string, operation: string, { stamp, overwrite }: z.output<typeof undoSchema>) {
     const { campaignId, userId } = master
     const chosen = new Set(overwrite)
-    const done = await ownerTransaction(campaignId, userId, async (viewer, session) => {
+    return ownerTransaction(campaignId, userId, async (viewer, session) => {
         const doc = await reconcileApplications().findOne({ _id: id, campaignId }, { session })
         if (!doc) throw missingItem("Esta aplicação não existe mais.")
         if (doc.undone?.operation === operation) return null
@@ -158,10 +166,8 @@ export async function undoApplication(master: Master, id: string, operation: str
         await reconcileItems().updateMany({ _id: { $in: ids }, application: id, state: "applied" }, { $set: { state: "open", updatedAt: at }, $unset: { application: 1 }, $inc: { revision: 1 } }, { session })
         await reconcileApplications().updateOne({ _id: id }, { $set: { undone: { at, operation, left: [...left] } } }, { session })
         await auditReconcile(userId, campaignId, { action: "desfazer", ficaram: left.size }, session)
-        return { viewer, written }
+        return { viewer, written, left: left.size }
     })
-    if (!done) return
-    await wrote(done.viewer, done.written)
 }
 
 async function revert(writer: Writer, { board }: Loaded, steps: readonly Step[], shelf: ReadonlyMap<string, ReconcileShelfDoc>, chosen: ReadonlySet<string>): Promise<Written> {

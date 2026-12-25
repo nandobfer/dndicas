@@ -13,6 +13,7 @@ import type { Master } from "../materials/access"
 import { citedIn } from "../session-prep/queries"
 import { costSum, paidRows } from "../structure/costs"
 import { isMine, nextOf, type View } from "./board"
+import { endCycle, openCycle, type Acted } from "./cycle"
 import { ignoredIn } from "./reuse"
 import { loadReconcileSource, type ReconcileSource } from "./source"
 import { shelfOf, undoDto } from "./undo"
@@ -80,8 +81,10 @@ function reusableOf(state: ReconcileSource, shelf: Awaited<ReturnType<typeof she
     return [...fromShelf, ...fromPlan]
 }
 
-export async function readReconcile(master: Master): Promise<ReconcileDto> {
+/** `acted`: a decisão ou aplicação a que esta leitura responde. */
+export async function readReconcile(master: Master, acted: Acted | null = null): Promise<ReconcileDto> {
     const { campaignId } = master
+    const cycle = await openCycle(campaignId)
     const state = await loadReconcileSource(campaignId)
     const [run, available, paid, applied, shelf] = await Promise.all([
         reconcileRuns().findOne({ _id: campaignId }),
@@ -92,6 +95,7 @@ export async function readReconcile(master: Master): Promise<ReconcileDto> {
     ])
     const links = linksBetween(state.source, state.targets)
     const views = [...state.views.values()]
+    await endCycle(campaignId, cycle, views, acted)
     const shown = views.filter((view) => view.guard?.protected ? view.target.hold === "protected" : view.pending.length > 0 && view.target.hold !== "played")
     const marks = new Set(shown.flatMap((view) => view.pending.map((cause) => cause.mark)))
     const targets = shown.map((view) => targetDto(view, state, links))

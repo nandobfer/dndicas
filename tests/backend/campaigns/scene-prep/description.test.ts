@@ -14,6 +14,8 @@ import { settleDescriptions } from "@/features/campaigns/server/scene-prep/descr
 import { recoverPlaces } from "@/features/campaigns/server/scene-prep/recovery"
 import { scenePrepRoute } from "@/features/campaigns/server/scene-prep/route"
 import { holdPlaceWorker } from "@/features/campaigns/server/scene-prep/wake"
+import { telemetry } from "@/features/telemetry/server/telemetry"
+import { fresh, preparation, results } from "../../telemetry/signals"
 import { add, P, plan } from "../plan/build"
 import { addEntry, caller, happen, op, read, setupWorld, world, type Handler } from "../world/fixture"
 import { audit, publish, state, U } from "../world/mocks"
@@ -468,5 +470,51 @@ describe("acesso", () => {
         expect(seen).toContain("descrição-salvar")
         expect(seen).toContain("descrição-gerar")
         expect(seen).not.toMatch(/TEXTO-PRIVADO|colina/)
+    })
+})
+
+describe("a coleta para o Prognóstico (DND-147)", () => {
+    beforeEach(() => fresh())
+
+    it("a descrição gerada conta uma vez, e repetir o mesmo pedido não conta", async () => {
+        const [seen, operation] = [await load(), op()]
+        await generate(seen, 202, operation)
+        await settleDescriptions()
+        await generate(seen, 202, operation)
+        await settleDescriptions()
+        expect(results("scene.prepare")).toEqual({ ok: 1 })
+        expect(preparation("requests_total")).toEqual({ "scene.prepare/one": 1 })
+        expect(preparation("operation_duration_seconds_count", "scene.prepare")).toEqual({ "": 1 })
+        expect(telemetry.render()).not.toMatch(new RegExp(`estrada|colina|${ROAD}|${world.id}|${operation}`))
+    })
+
+    it("a que falha é um erro só", async () => {
+        ai.generate.mockRejectedValue(new Error("503"))
+        await generated()
+        expect(results("scene.prepare")).toEqual({ error: 1 })
+        expect(Object.values(preparation("failures_total"))).toEqual([1])
+    })
+
+    it("a parada é cancelamento, e a resposta atrasada não conta", async () => {
+        const gate = hold()
+        await generate(await load())
+        await gate.sent.promise
+        const generation = (await load()).generation!
+        await stop(generation)
+        await stop(generation)
+        gate.free.resolve()
+        await settleDescriptions()
+        expect(results("scene.prepare")).toEqual({ cancelled: 1 })
+    })
+
+    it("a interrompida por uma queda vira erro uma vez, sem inventar tempo", async () => {
+        await generated()
+        fresh()
+        await sceneDescriptions().updateOne({ _id: ROAD }, { $set: { job: { operation: op(), description: "", environment: "outdoor", until: Date.now() - 1, sent: true } } })
+        await recoverPlaces()
+        await recoverPlaces()
+        expect(results("scene.prepare")).toEqual({ error: 1 })
+        expect(preparation("failures_total")).toEqual({ "scene.prepare/internal": 1 })
+        expect(preparation("operation_duration_seconds_count")).toEqual({})
     })
 })

@@ -5,6 +5,7 @@ import { loadCampaignStructurer } from "@/features/ai/server/campaign-structurer
 import { logger } from "@/lib/logger"
 import { assemblies, atlasPages, placements, type AssemblyDoc } from "../../../models/atlas-assembly"
 import { instance } from "../../materials/uploads"
+import { claimed, countResume, runEnded, runStarted } from "../../preparation-telemetry"
 import { backoff, failureOf, free, LEASE, leased, LostLease } from "../../structure/job"
 import { announceAtlas } from "../realtime"
 import { placePlaces } from "./apply"
@@ -40,7 +41,8 @@ export async function sweepAssemblies(options: { schedule?: boolean } = {}) {
 
 async function claim() {
     const now = Date.now()
-    return assemblies().findOneAndUpdate({ instance: instance(), state: "running", ...free(now) }, { $set: { claim: randomUUID(), until: now + LEASE, updatedAt: now } }, { sort: { next: 1, startedAt: 1 }, returnDocument: "after" })
+    const own = { claim: randomUUID(), until: now + LEASE, updatedAt: now }
+    return claimed(await assemblies().findOneAndUpdate({ instance: instance(), state: "running", ...free(now) }, { $set: own }, { sort: { next: 1, startedAt: 1 }, returnDocument: "before" }), own)
 }
 
 async function work(doc: AssemblyDoc) {
@@ -49,6 +51,8 @@ async function work(doc: AssemblyDoc) {
         () => assemblies().updateOne(owner, { $set: { until: Date.now() + LEASE } }),
         async (signal) => {
             const job: AssemblyJob = { doc, claim: doc.claim!, signal, settings: defaults }
+            // `next`: a pausa que junta aprovações seguidas não é espera na fila.
+            await runStarted("atlas.build", doc, { round: doc.round, since: doc.next }, (metered) => commit(job, { metered }))
             try {
                 job.settings = (await loadCampaignStructurer()).settings
                 await run(job)
@@ -89,7 +93,10 @@ async function finish(job: AssemblyJob): Promise<boolean> {
         { _id: doc._id, claim, generation: doc.generation, state: "running", again: { $ne: true } },
         { $set: { state: "ready", attempts: 0, left: doc.left, totals: { ...totals, runs: totals.runs + 1, ms: totals.ms + now - doc.startedAt }, finishedAt: now, updatedAt: now }, $inc: { revision: 1 } },
     )
-    if (saved.matchedCount) await measure(doc, now)
+    if (saved.matchedCount) {
+        runEnded("atlas.build", doc, "ok")
+        await measure(doc, now)
+    }
     // Algo foi aprovado durante a montagem, ou a posse se perdeu: a próxima volta diz qual dos dois.
     return !!saved.matchedCount
 }
@@ -112,7 +119,11 @@ async function fail(job: AssemblyJob, error: unknown) {
     const { code, final } = failureOf(error)
     const attempts = ((await assemblies().findOne({ _id: doc._id }, { projection: { attempts: 1 } }))?.attempts ?? 0) + 1
     logger.warn({ module: "campaign-atlas", campaignId: doc._id, code, attempts, ...(code === "internal" ? { reason: (error as Error)?.name } : {}) }, "Montagem do atlas falhou.")
-    if (!final && attempts < job.settings.attempts) return commit(job, { attempts, next: Date.now() + backoff(attempts) })
+    if (!final && attempts < job.settings.attempts) {
+        await commit(job, { attempts, next: Date.now() + backoff(attempts) })
+        return countResume("atlas.build", "automatic")
+    }
     const now = Date.now()
     await commit(job, { attempts, state: "failed", failure: code, finishedAt: now, revision: doc.revision + 1, totals: { runs: doc.totals.runs + 1, failures: doc.totals.failures + 1, ms: doc.totals.ms + now - doc.startedAt } })
+    runEnded("atlas.build", doc, "error", code)
 }
