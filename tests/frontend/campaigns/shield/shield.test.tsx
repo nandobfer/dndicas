@@ -4,6 +4,8 @@ import { beforeEach, describe, expect, it, vi } from "vitest"
 import { useQueryClient, type QueryClient } from "@tanstack/react-query"
 import { act, cleanup, fireEvent, screen, waitFor, within } from "@testing-library/react"
 import { renderWithQueryClient } from "../../test-utils"
+import { PreparationVisitContext } from "@/features/campaigns/hooks/usePreparationTelemetry"
+import { visiting } from "../../telemetry/visit"
 import { P } from "../../../backend/campaigns/plan/build"
 import type { ClosingDto, PlayDto, PlayScriptDto, PlaysDto } from "@/features/campaigns/play/dto"
 import { onOpenCombat } from "@/features/campaigns/combat/open-combat"
@@ -21,6 +23,7 @@ import { CampaignScenes } from "@/features/campaigns/components/scenes/CampaignS
 import { ShieldButton } from "@/features/campaigns/components/shield/ShieldButton"
 import { PreparationWindow } from "@/features/campaigns/components/table/PreparationWindow"
 import { DiceContext, type TableDice } from "@/features/campaigns/hooks/useCampaignDice"
+import { trackCampaignAction } from "@/lib/observability/umami"
 import { campaignPlaysKey } from "@/features/campaigns/hooks/useCampaignPlay"
 
 const http = vi.hoisted(() => ({ get: vi.fn(), request: vi.fn(), post: vi.fn(), patch: vi.fn(), put: vi.fn(), delete: vi.fn() }))
@@ -845,5 +848,21 @@ describe("reconectar", () => {
         fireEvent.click(screen.getByRole("button", { name: /Escudo/ }))
         expect(await screen.findByRole("region", { name: "Fuga" })).toBeTruthy()
         expect(screen.getByLabelText<HTMLTextAreaElement>("Texto do registro").value).toBe("Pela metade")
+    })
+})
+
+describe("coleta", () => {
+    it("abrir o Escudo conta uma vez por visita", async () => {
+        const { visit } = visiting()
+        renderWithQueryClient(
+            <PreparationVisitContext.Provider value={visit}>
+                <ShieldButton campaign={campaign} paused={false} openScript={openScript} openScenes={openScenes} />
+            </PreparationVisitContext.Provider>,
+        )
+        expect(trackCampaignAction).not.toHaveBeenCalled()
+        const toggle = () => fireEvent.click(screen.getByRole("button", { name: /Escudo/ }))
+        toggle()
+        await screen.findByRole("tab", { name: /Cenas/ })
+        expect(vi.mocked(trackCampaignAction).mock.calls).toEqual([["preparacao_escudo_aberto"]])
     })
 })

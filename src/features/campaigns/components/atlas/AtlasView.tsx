@@ -13,6 +13,7 @@ import type { AtlasPoint } from "../../atlas/schema"
 import { ancestorsOf, outline, trailOf } from "../../atlas/tree"
 import type { AtlasMarkDto, AtlasPlaceDto } from "../../atlas/types"
 import { placeImageUrl, useAtlasActions, useAtlasMap, useCampaignAtlas } from "../../hooks/useCampaignAtlas"
+import { usePreparationView } from "../../hooks/usePreparationTelemetry"
 import { lostAccess } from "../../hooks/useCampaignWorld"
 import type { AtlasAssembly } from "../../hooks/useAtlasAssembly"
 import type { JournalMemberOption } from "../../journal/types"
@@ -40,6 +41,8 @@ export interface AtlasSpot {
 interface Editor {
     campaign: Campaign
     members: readonly JournalMemberOption[]
+    /** A área está à vista. */
+    active: boolean
     /** Leva à biblioteca de mapas. */
     onMaps: () => void
     /** A montagem pela IA (DND-155). `onAssemble`: abre a estimativa. */
@@ -48,6 +51,8 @@ interface Editor {
     /** Abre a página do material de onde um mapa saiu. */
     onSource: (source: MapSource) => void
 }
+
+const IMAGE_FAILED = new Error("A imagem do mapa não abriu.")
 
 /** O mapa a abrir: o pedido, o que mostra o registro pedido ou o mais amplo. */
 function openPlace(places: readonly AtlasPlaceDto[], { atlas, spot }: AtlasSpot): AtlasPlaceDto | null {
@@ -101,6 +106,14 @@ export function AtlasView({ campaignId, as = null, location, onGo, journey = nul
     const src = current && map?.image ? placeImageUrl(campaignId, current.id, map.image.key, as) : null
     const [width, height] = [map?.image?.width, map?.image?.height]
     const image = useMemo(() => (src && width && height ? { src, width, height } : null), [src, width, height])
+    /** A imagem do mapa: `null` enquanto carrega. */
+    const [drawn, setDrawn] = useState<boolean | null>(null)
+    usePreparationView(editor ? "atlas" : null, {
+        active: editor?.active ?? false,
+        ready: Boolean(data) && (!current?.hasMap || (Boolean(map) && !image) || drawn === true),
+        elements: places.length + (map?.marks.length ?? 0),
+        error: query.error ?? mapQuery.error ?? (drawn === false ? IMAGE_FAILED : null),
+    })
     const routes = useMemo(
         () =>
             (map?.routes ?? []).flatMap((route) => {
@@ -422,7 +435,7 @@ export function AtlasView({ campaignId, as = null, location, onGo, journey = nul
                 </div>
                 <div className={cn("min-h-0 min-w-0 @3xl:block", mode === "list" && "hidden")}>
                     {current && image && map ? (
-                        <AtlasMap ref={canvas} key={`${current.id}:${image.src}`} campaignId={campaignId} map={map} image={image} routes={routes} selected={selected} places={places} parent={parentMap} draft={active?.draft ?? null} onDraft={draw} onSelect={select} onOpen={open} />
+                        <AtlasMap ref={canvas} key={`${current.id}:${image.src}`} campaignId={campaignId} map={map} image={image} routes={routes} selected={selected} places={places} parent={parentMap} draft={active?.draft ?? null} onDraft={draw} onSelect={select} onOpen={open} onDrawn={setDrawn} />
                     ) : current?.hasMap && mapQuery.isError ? (
                         <ErrorState card title="Não foi possível carregar este mapa." description="Os lugares continuam na lista." onRetry={() => void mapQuery.refetch()} isRetrying={mapQuery.isFetching} />
                     ) : current?.hasMap && !map ? (

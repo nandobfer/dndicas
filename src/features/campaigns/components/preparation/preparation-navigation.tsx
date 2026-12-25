@@ -2,6 +2,7 @@
 
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from "react"
 import { useSearchParams } from "next/navigation"
+import { usePreparationVisit } from "../../hooks/usePreparationTelemetry"
 import { isNetworkStep } from "../../network/links"
 import { parsePreparation, preparationQuery, type PreparationLocation } from "../../world/links"
 
@@ -31,10 +32,15 @@ export function useUrlPreparationNavigation(): PreparationNavigation {
     const params = useSearchParams()
     const [location, setLocation] = useState(() => parsePreparation(new URLSearchParams(params.toString())))
     const current = useRef(location)
-    const show = useCallback((next: PreparationLocation) => {
-        current.current = next
-        setLocation(next)
-    }, [])
+    const visit = usePreparationVisit()
+    const show = useCallback(
+        (next: PreparationLocation) => {
+            visit?.moved()
+            current.current = next
+            setLocation(next)
+        },
+        [visit],
+    )
     useEffect(() => {
         const back = () => show(parsePreparation(new URLSearchParams(window.location.search)))
         window.addEventListener("popstate", back)
@@ -78,6 +84,13 @@ export function useSessionPreparationNavigation(userId: string, campaignId: stri
             /* Sem armazenamento, a janela só não lembra a posição. */
         }
     }, [key, location])
-    const go = useCallback((change: Partial<PreparationLocation>) => setLocation((before) => movePreparation(before, change)), [])
+    const visit = usePreparationVisit()
+    const go = useCallback(
+        (change: Partial<PreparationLocation>) => {
+            visit?.moved()
+            setLocation((before) => movePreparation(before, change))
+        },
+        [visit],
+    )
     return useMemo(() => ({ location, go, windowed: true }), [location, go])
 }

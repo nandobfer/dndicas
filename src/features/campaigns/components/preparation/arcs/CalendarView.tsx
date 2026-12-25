@@ -16,6 +16,7 @@ import { CalendarEditor } from "./CalendarEditor"
 import { DateDialog, SpanDialog } from "./TimeDialogs"
 import { EntryRef, PlanRef } from "./arcs-fields"
 import { useArcs } from "./arcs-context"
+import { usePreparationView } from "../../../hooks/usePreparationTelemetry"
 import { MARKED } from "../../../hooks/useMarkedPlace"
 import { markOf } from "../../../world/links"
 
@@ -26,7 +27,8 @@ const KIND_TONE: Record<AgendaItem["kind"], string> = { span: "bg-white/40", dat
 type Dialog = { type: "calendar" } | { type: "span"; span?: SpanDto; playId?: string } | { type: "date"; date?: StoryDate } | { type: "remove-span"; span: SpanDto } | { type: "remove-date"; date: StoryDate }
 
 export function CalendarView({ nodes }: { nodes: readonly PlanNode[] }) {
-    const { data, actions, editable } = useArcs()
+    const { data, actions, editable, navigation } = useArcs()
+    usePreparationView("calendar", { active: navigation.location.area === "arcos-e-tempo", ready: true, elements: data.spans.length + data.dates.length + data.clocks.length })
     const [dialog, ask] = useState<Dialog | null>(null)
     const close = () => ask(null)
     const calendar = data.calendar.value

@@ -10,6 +10,7 @@ import { apiErrorMessage } from "@/lib/api"
 import { cn } from "@/lib/utils"
 import { usePlaceActions, usePlaces } from "../../../hooks/useCampaignScenePrep"
 import { useSessionPrep, type SessionPrepActions } from "../../../hooks/useCampaignSessionPrep"
+import { useSceneShown } from "../../../hooks/usePreparationTelemetry"
 import { lostAccess } from "../../../hooks/useCampaignWorld"
 import { formatPlace } from "../../../materials/references"
 import { requestOpenShield } from "../../../play/open-shield"
@@ -66,6 +67,7 @@ export function ScriptPage(props: ScriptPageProps) {
     const back = useRef<HTMLButtonElement>(null)
     useEffect(() => back.current?.focus({ preventScroll: true }), [])
     const gone = query.isError && lostAccess(query.error)
+    useSceneShown(query.data && !gone && navigation.location.area === "sessoes" ? sessionId : null)
     return (
         <section aria-label="Roteiro da sessão" data-testid="script-page" className="space-y-4">
             <Button ref={back} size="sm" variant="ghost" onClick={() => navigation.go({ script: null, cast: false, ready: false, encounter: null })}>

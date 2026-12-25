@@ -3,6 +3,7 @@
 import { SearchX, Sparkles } from "lucide-react"
 import { apiErrorMessage } from "@/lib/api"
 import { useMaterialSearch } from "../../../hooks/useCampaignMaterials"
+import { usePreparationSearch } from "../../../hooks/usePreparationTelemetry"
 import type { MaterialCategory } from "../../../materials/constants"
 import type { MaterialRef, SearchHitDto } from "../../../materials/types"
 import { PreparationState, preparationStatus } from "../PreparationState"
@@ -37,6 +38,7 @@ export function HitButton({ hit, onOpen, current }: { hit: SearchHitDto; onOpen:
 export function MaterialSearchResults({ campaignId, term, category, enabled, onOpen, onClear }: { campaignId: string; term: string; category: MaterialCategory | null; enabled: boolean; onOpen: (ref: MaterialRef) => void; onClear: () => void }) {
     const query = useMaterialSearch(campaignId, term, { category: category ?? undefined, enabled })
     const groups = query.data?.groups ?? []
+    usePreparationSearch(enabled && query.isSuccess, groups.length)
     return (
         <PreparationState
             status={preparationStatus({ loading: query.isPending, error: query.isError && !query.data, count: groups.length, filtered: true })}

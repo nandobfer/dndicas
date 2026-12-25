@@ -5,6 +5,7 @@ import { AnimatePresence } from "framer-motion"
 import { Shield } from "lucide-react"
 import { Button } from "@/components/ui/opex/button"
 import { usePlayQueue } from "../../hooks/useCampaignPlay"
+import { usePreparationUse } from "../../hooks/usePreparationTelemetry"
 import { useShieldState } from "../../hooks/useShieldState"
 import { onOpenShield } from "../../play/open-shield"
 import { onTokenPlacing } from "../../tokens/place-token"
@@ -15,6 +16,7 @@ import { ShieldWindow } from "./ShieldWindow"
 /** Escudo do Mestre na mesa (DND-131). A fila de salvamento vive aqui: fechar a janela não interrompe o que falta enviar. */
 export function ShieldButton({ campaign, paused, openScript, openScenes }: { campaign: Campaign; paused: boolean; openScript: (sessionId: string) => void; openScenes: () => void }) {
     const [view, set] = useShieldState(campaign.me.userId, campaign.id)
+    usePreparationUse("preparacao_escudo_aberto", view.open)
     const queue = usePlayQueue(campaign.id)
     const [attention, call] = useState(0)
     const unsaved = queue.waiting || queue.queue.refused.length > 0

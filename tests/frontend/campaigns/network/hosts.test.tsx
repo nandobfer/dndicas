@@ -1,8 +1,10 @@
 /** @vitest-environment happy-dom */
 import { useEffect, useState } from "react"
 import { beforeEach, describe, expect, it, vi } from "vitest"
-import { fireEvent, screen, waitFor } from "@testing-library/react"
+import { act, fireEvent, screen, waitFor } from "@testing-library/react"
 import { renderWithQueryClient } from "../../test-utils"
+import { PreparationVisitContext } from "@/features/campaigns/hooks/usePreparationTelemetry"
+import { visiting } from "../../telemetry/visit"
 import { ViewAsContext } from "@/features/campaigns/hooks/useViewAs"
 import { NetworkPreparation } from "@/features/campaigns/components/network/NetworkPreparation"
 import { JournalNetwork } from "@/features/campaigns/components/network/JournalNetwork"
@@ -41,10 +43,12 @@ beforeEach(() => {
 })
 
 let location: PreparationLocation
+let go: (next: Partial<PreparationLocation>) => void
 function Preparation() {
     const [state, setState] = useState<PreparationLocation>({ ...PREPARATION_START, area: "rede", network: { ...NETWORK_START, focus: ID(1), at: null } })
     useEffect(() => {
         location = state
+        go = (next) => setState((before) => ({ ...before, ...next }))
     }, [state])
     return <NetworkPreparation campaign={{ id: "c1", name: "Brumas" } as Campaign} active navigation={{ location: state, windowed: false, go: (next: Partial<PreparationLocation>) => setState((before) => ({ ...before, ...next })) } as never} />
 }
@@ -60,6 +64,35 @@ describe("preparação", () => {
         await screen.findByTestId("network-view")
         expect(screen.queryByRole("button", { name: "Vínculo" })).toBeNull()
         expect(location.network.focus).toBe(ID(1))
+    })
+
+    it("a coleta não dá como aberta a rede que ainda mostra a leitura anterior", async () => {
+        const view = visiting({ area: "rede", view: "network" })
+        let answer = () => {}
+        const get = http.get.getMockImplementation()!
+        http.get.mockImplementation(async (url: string, config?: object) => {
+            if (url === "/campaigns/c1/network") await new Promise<void>((resolve) => (answer = resolve))
+            return get(url, config)
+        })
+        const tree = (visit: typeof view.visit) => (
+            <PreparationVisitContext.Provider value={visit}>
+                <Preparation />
+            </PreparationVisitContext.Provider>
+        )
+        const { rerender } = renderWithQueryClient(tree(view.visit))
+        await waitFor(() => expect(reads()).toHaveLength(1))
+        expect(view.measured()).toEqual([])
+        act(() => answer())
+        await waitFor(() => expect(view.measured()).toEqual(["preparation.network.open/ok"]))
+        // Outra visita chega enquanto a tela troca de momento e ainda mostra o anterior.
+        act(() => go({ network: { ...location.network, at: ID(9) } }))
+        await waitFor(() => expect(reads()).toHaveLength(2))
+        const next = visiting({ area: "rede", view: "network" })
+        rerender(tree(next.visit))
+        expect(screen.getByTestId("network-view")).toBeTruthy()
+        expect(next.measured()).toEqual([])
+        act(() => answer())
+        await waitFor(() => expect(next.measured()).toEqual(["preparation.network.open/ok"]))
     })
 
     it("a posição e o caminho de volta da linha do tempo passam pela URL", () => {

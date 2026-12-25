@@ -9,6 +9,7 @@ import { ErrorState } from "@/components/feedback/ErrorState"
 import { RarityChip } from "@/features/campaign-shared/components/visuals"
 import { lostAccess } from "../../hooks/useCampaignWorld"
 import { useCampaignPresence } from "../../hooks/useCampaignRealtime"
+import { usePreparationStay } from "../../hooks/usePreparationTelemetry"
 import { campaignRoutes } from "../../routes"
 import type { Campaign } from "../../types"
 import { onOpenPreparation } from "../../world/open-preparation"
@@ -23,6 +24,8 @@ export function PreparationPage({ campaignId }: { campaignId: string }) {
     const query = useContext(CampaignQuery)
     if (!query) throw new Error("PreparationPage precisa do CampaignScope do layout da campanha")
     const campaign = query.data
+    // Só o mestre prepara; até a campanha chegar, não se sabe quem é.
+    usePreparationStay(!campaign || campaign.me.role === "owner", true)
     const back = (
         <Link href={campaignRoutes.detail(campaignId)} className="inline-flex items-center gap-1 text-sm text-white/60 hover:text-white">
             <ArrowLeft className="h-4 w-4" aria-hidden /> {campaign?.kind === "adventure" ? "Voltar à aventura" : "Voltar à campanha"}

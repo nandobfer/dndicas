@@ -3,6 +3,8 @@ import { useState } from "react"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import { act, fireEvent, screen, waitFor, within } from "@testing-library/react"
 import { renderWithQueryClient } from "../../test-utils"
+import { PreparationVisitContext } from "@/features/campaigns/hooks/usePreparationTelemetry"
+import { visiting } from "../../telemetry/visit"
 import type { AssemblyDto, AssemblyEstimateDto, AssemblyReviewDto, AtlasCardDto, AtlasDto, AtlasMapDto, AtlasMarkDto, AtlasPlaceDto } from "@/features/campaigns/atlas/types"
 import type { Campaign } from "@/features/campaigns/types"
 import { parsePreparation, preparationQuery, PREPARATION_START, type PreparationLocation } from "@/features/campaigns/world/links"
@@ -568,5 +570,42 @@ describe("montagem pela IA", () => {
         await items()
         expect(screen.queryByText(/para revisar/)).toBeNull()
         expect(http.get.mock.calls.some(([url]) => String(url).includes("assembly"))).toBe(false)
+    })
+})
+
+describe("coleta da abertura", () => {
+    const opened = () => {
+        const { visit, measured } = visiting({ area: "atlas", view: "atlas" })
+        renderWithQueryClient(
+            <PreparationVisitContext.Provider value={visit}>
+                <Preparation />
+            </PreparationVisitContext.Provider>,
+        )
+        return measured
+    }
+
+    it("o atlas só está aberto quando a imagem do mapa aparece", async () => {
+        asMaster()
+        let appear = () => {}
+        vi.spyOn(HTMLImageElement.prototype, "decode").mockReturnValue(new Promise<void>((resolve) => (appear = resolve)))
+        const measured = opened()
+        await items()
+        expect(measured()).toEqual([])
+        await act(async () => appear())
+        await waitFor(() => expect(measured()).toEqual(["preparation.atlas.open/ok"]))
+    })
+
+    it("a imagem que não abre é uma abertura que falhou", async () => {
+        asMaster()
+        vi.spyOn(HTMLImageElement.prototype, "decode").mockRejectedValue(new Error("quebrada"))
+        const measured = opened()
+        await waitFor(() => expect(measured()).toEqual(["preparation.atlas.open/error"]))
+    })
+
+    it("sem mapa nenhum, a lista já é o atlas aberto", async () => {
+        asMaster()
+        atlas = { ...atlas, places: [] }
+        const measured = opened()
+        await waitFor(() => expect(measured()).toEqual(["preparation.atlas.open/ok"]))
     })
 })

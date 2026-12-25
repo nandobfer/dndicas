@@ -16,6 +16,7 @@ import { LoadMore } from "@/features/campaign-shared/journal/JournalLists"
 import { apiErrorMessage } from "@/lib/api"
 import { JOURNAL_ENTRY_KIND_LABELS, JOURNAL_STATUS_LABELS, JOURNAL_VISIBILITY_LABELS, JOURNAL_VISIBILITY_MODES, statusesOf, type JournalEntryStatus, type JournalVisibilityMode } from "../../../journal/constants"
 import { useCampaignJournalSummary } from "../../../hooks/useCampaignJournal"
+import { usePreparationSearch } from "../../../hooks/usePreparationTelemetry"
 import { lostAccess, useWorldRecords } from "../../../hooks/useCampaignWorld"
 import { WORLD_KIND_PLURALS, WORLD_KINDS, WORLD_LIMITS, type WorldKind } from "../../../world/constants"
 import type { Campaign } from "../../../types"
@@ -112,6 +113,7 @@ function WorldList({ campaign, navigation, active }: { campaign: Campaign; navig
     const query = useWorldRecords(campaign.id, { kind, status, audience, q: q.trim() }, active)
     const visible = query.isError && lostAccess(query.error) ? [] : (query.data?.pages ?? [])
     const items = visible.flatMap((page) => page.items)
+    usePreparationSearch(active && Boolean(q.trim()) && query.isSuccess, items.length)
     const counts = visible.at(-1)?.counts
     const total = counts && WORLD_KINDS.reduce((sum, value) => sum + counts[value], 0)
     const filtered = Boolean(kind || status || audience || q.trim())
