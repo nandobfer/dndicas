@@ -1,0 +1,114 @@
+# DND-147 · Telemetria para o Prognóstico e revisão integrada da Preparação
+
+A coleta, os sinais e as consultas estão em [Telemetria da Preparação](../../aicontext/modules/preparation-telemetry.md). Aqui ficam a
+revisão, as correções e o que foi ou não provado.
+
+## O que é simulado e o que é real
+
+| Evidência | Origem |
+|---|---|
+| Regras, contagens, privacidade, retomada e fiação da coleta | **Simulada.** Vitest, MongoDB em memória, coletor falso. IA, armazenamento e Pusher substituídos |
+| Tempos de tela citados abaixo | **De entregas anteriores**, com as condições de cada uma. Nada foi medido de novo aqui |
+| Sinais novos em produção | **Nenhum ainda.** Só existem depois da publicação e do cadastro no Opex |
+
+Não houve teste de carga, navegador real, emulador, chamada de IA nem build do dndicas. O tempo dos testes não é medida de desempenho.
+
+## Defeitos corrigidos
+
+| Defeito | O que a pessoa via | Correção | Teste |
+|---|---|---|---|
+| F1. Sair da campanha não limpava as permissões do atlas | Quem saía e voltava por convite recuperava lugares, marcas e viagens liberados antes | A saída tira a pessoa de tudo no atlas, inclusive do que ficou retido de um lugar removido | `atlas/privacy.test.ts` |
+| F2. Dois registros simultâneos da mesma sessão podiam valer | Sessão duplicada, com risco de pagar a análise duas vezes | O segundo pedido espera e encontra a sessão do primeiro. Vale também para a mesma gravação em dois pedidos | `closing/closing.test.ts` |
+| F3. O elenco guardava o controle de quem saiu | A ficha criada depois era entregue a quem não estava mais na campanha | A saída zera o controle, e criar a ficha confere de novo se a pessoa participa | `cast/server.test.ts` |
+| F4. A cópia de aventura levava a anotação interna da coleta | Nada na tela. O registro copiado guardava dados da rodada de origem. Surgiu nesta entrega | A cópia não leva a anotação | `adventures/server.test.ts` |
+
+**F2 só se repete em campanha que já guardou a cópia do plano.** Na primeira sessão, gravar essa cópia já fazia os pedidos se esperarem.
+
+## Revisão por critério
+
+Caminhos a partir de `tests/backend/campaigns/`. Em **negrito**, os casos escritos nesta entrega.
+
+### Importação, preparação e reuso
+
+| Ponto | Evidência |
+|---|---|
+| Progresso | `materials.test.tsx` e `ready.test.tsx`, em `tests/frontend/campaigns/` |
+| Estimativa e teto antes de gastar | `materials`, `scene-prep`, `atlas/assembly`, `ready` e `history`. Preço que falta aparece como parcial, nunca zero |
+| Consumo registrado | `tests/backend/telemetry/preparation*.test.ts` e `tests/backend/ai/campaign-consumption.test.ts` |
+| Queda sem nova cobrança | Material, elenco, atlas, histórico, cópia e **Preparar tudo** já tinham teste. **Estruturação e sessão contam agora as chamadas à IA** |
+| Pedido e arquivo repetidos | `materials`, `adventures`, `ready`, `improvisation`, `history`, `atlas/assembly` |
+
+### Escudo, improviso, encontros, pistas e encerramento
+
+| Ponto | Evidência |
+|---|---|
+| Autoria do improviso | **Guarda quem incorporou, em que partida nasceu e o que virou cada registro** (`improvisation/server.test.ts`) |
+| Improviso não muda o plano sozinho | `improvisation/server.test.ts`, `improvisation/agent-tools.test.ts`, `divergence/server.test.ts` |
+| Fichas, ND e iniciativa | `cast/server.test.ts`, `encounters/server.test.ts` |
+| Pista do Escudo ao Diário | **Só entra pela mão do mestre, ligada à partida e sem a verdade dela** (`plays/server.test.ts`) |
+| Encerramento por resumo | `closing/apply.test.ts` |
+| Encerramento por transcrição fictícia | **A cena narrada traz a fala e o falante. A que só foi citada, ou que a IA inventou, fica sem registro** (`closing/apply.test.ts`) |
+| Estado histórico e atual | `plays/server.test.ts`, `closing/moments.test.ts` |
+
+### Plano original, história vivida e plano atual
+
+| Ponto | Evidência |
+|---|---|
+| As três linhas | `divergence/compare.test.ts`, `plan/server.test.ts`, `history/server.test.ts` |
+| Aplicação parcial, com o resto pendente | `reconcile/server.test.ts` |
+| Edição no meio | `reconcile/server.test.ts`: recusa até o mestre escolher, sem gravar parte |
+| Restaurar e desfazer | `reconcile/server.test.ts`, `plan/server.test.ts`: a edição posterior e o que foi jogado ficam |
+| Item protegido | **Continua fora de uma nova rodada da IA** (`reconcile/server.test.ts`) |
+
+### Permissões e segredos
+
+| Ponto | Evidência |
+|---|---|
+| Perda de acesso, em toda área | `world/privacy`, `plays`, `divergence`, `materials`, `atlas/privacy`. **Coerência, histórico e encontros ganharam o caso de quem saiu** |
+| Arquivos por endereço | `materials/server.test.ts`, `atlas/privacy.test.ts`, `media-library.test.ts` |
+| Avisos em tempo real | Só o identificador da campanha, só a quem pode ler |
+| Memória do navegador | **A perda de acesso apaga o que a tela guardou** (`tests/frontend/campaigns/campaigns.test.tsx`) |
+| Agente do Opex | **A hipótese "E se…" não aparece em nada que ele lê** (`improvisation/agent-tools.test.ts`) |
+| Reconstrução | **O jogador não recebe nada do que foi reconstruído, nem pelo Diário nem por aviso** (`history/server.test.ts`) |
+| Reuso | **Não leva nada do grupo de origem nem mexe no que o destino já tinha** (`adventures/server.test.ts`) |
+
+## Desempenho: o que já se sabe
+
+| Área | Evidência existente | Lacuna |
+|---|---|---|
+| Linha do tempo | 600 itens: quadro mediano de 16,7 ms, 95% até 33,3 ms, pior de 50 ms. Chromium sem janela e API simulada ([DND-149](validacao-dnd-149.md)) | Abertura com API real, celular e Safari |
+| Retorno à cena | Volta ao mesmo trecho e foco, sem tempo (DND-149) | Tempo |
+| Busca, rede, atlas e calendário | Só funcionamento, sem número | Todos os tempos |
+
+**Nenhum gargalo foi demonstrado, e isso não quer dizer que não exista.** Fora da linha do tempo não há medida. As aberturas, o retorno e a
+interação passam a ser medidos em uso real por esta entrega.
+
+## Orçamento da coleta
+
+Com tudo ligado, o processo publica até 1.199 de 1.300 séries e 3.561 amostras. O teste falha acima de 4.500, porque o Prometheus recusa a
+coleta inteira acima de 5.000, inclusive as métricas HTTP. Exigiu a versão 0.37.0 de `@nandobfer/integracoes`, já publicada.
+
+## Execução
+
+- **Testes afetados:** 272 arquivos, 4.720 testes passaram e 1 foi pulado. Os arquivos de teste criados ou alterados depois disso, e todos os da
+  coleta, rodaram de novo: 27 arquivos, 815 testes, todos passaram. A suíte completa fica para o CI.
+- **Tipos e lint:** `tsc --noEmit` e ESLint sem erros.
+- **Prova por mutação:** 41 trechos desfeitos um por vez, numa cópia: as quatro correções, a limpeza da memória do navegador e as regras de
+  contagem. Na primeira passada, 3 não derrubaram nenhum teste (posicionamento parcial, bloqueios preservados e link repetido). Ganharam teste, e
+  agora todos derrubam.
+
+## Lacunas
+
+- **Não conferido em navegador.** Os roteiros pendentes de DND-134, DND-145, DND-159 e DND-160 continuam pendentes.
+- **IA real não foi chamada.** A qualidade das leituras não foi avaliada.
+- **Segredo revelado pelo Escudo** só tem teste de tela, com a API simulada. O servidor do Diário tem o próprio (`journal/reveal.test.ts`).
+- **Pista sem entrada ligada:** o caso novo cobre a pista que já tem entrada no Diário.
+- **Do registro ao improviso de origem** só há uma chave interna. Nenhuma tela mostra essa ligação, nem a documentação a promete.
+- **Estruturação, capítulos e sessões** não têm teto em dinheiro. O custo passa a ser medido.
+- **Cobertura do Prometheus:** a DND-108 achou o alvo respondendo em cerca de 55% das amostras. Limita qualquer comparação.
+
+## Depois da publicação
+
+1. Cadastrar no Opex o segundo grupo de operações, com os valores de [`opex.json`](dnd-147/opex.json).
+2. Conferir em Integrações › Telemetria se a coleta está ligada.
+3. Esperar algumas dezenas de usos por operação antes de concluir sobre p95. A análise cabe ao Prognóstico.

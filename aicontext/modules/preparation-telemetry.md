@@ -192,3 +192,5 @@ complementares e os eventos do Umami não entram no cadastro.
 - `scene.prepare` conta uma descrição que caiu como falha `internal`, mesmo que ela já não tivesse mais serventia.
 - Envio de arquivo abandonado antes do fim conta o pedido e não tem desfecho.
 - Sem dimensão por campanha, sessão ou pessoa.
+
+Revisão integrada, evidências e lacunas: [validação da DND-147](../../docs/campaigns/validacao-dnd-147.md).
