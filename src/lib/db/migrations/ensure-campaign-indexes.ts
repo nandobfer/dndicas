@@ -8,6 +8,7 @@ import { Tokens, TokenOps, TokenAssets } from "@/features/campaigns/models/token
 import { Scenes, SceneOperations } from "@/features/campaigns/models/scenes"
 import { Maps, MapVersions, MapAssets } from "@/features/campaigns/models/maps"
 import { Characters, HpPreviews, Npcs } from "@/features/campaigns/models/preparation"
+import { countedOutcomeIndexes } from "@/features/campaigns/models/counted-outcomes"
 import { CombatFacts } from "@/features/campaigns/models/combat-facts"
 import { FloorSeats, Passages, Places, Transitions } from "@/features/campaigns/models/floors"
 import { MapPlaybacks } from "@/features/campaigns/models/map-playback"
@@ -70,7 +71,7 @@ export async function ensureCampaignIndexes(): Promise<void> {
         SoundStates.createIndexes(), SoundTracks.createIndexes(),
         MapPlaybacks.createIndexes(),
         Places.createIndexes(), Passages.createIndexes(), FloorSeats.createIndexes(), Transitions.createIndexes(),
-        CombatFacts.createIndexes(), analysisIndexes(),
+        CombatFacts.createIndexes(), analysisIndexes(), countedOutcomeIndexes(),
         materialIndexes(), structureIndexes(), historyIndexes(), chapterIndexes(), sessionPrepIndexes(), castIndexes(), distributionIndexes(), encounterIndexes(), scenePrepIndexes(), sceneDescriptionIndexes(), wallReviewIndexes(), playIndexes(), improvisationIndexes(), rewardIndexes(), readyIndexes(), atlasIndexes(), divergenceIndexes(), arcIndexes(), reconcileIndexes(), coherenceIndexes(), assemblyIndexes(), adventureIndexes(),
     ])
 }

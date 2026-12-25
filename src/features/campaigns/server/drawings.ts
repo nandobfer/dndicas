@@ -15,11 +15,10 @@ import { missing, requireCampaignMember } from "./access"
 import { requireFloor, sequenceOf } from "./floors/access"
 import { privateHeaders } from "./table"
 import { requirePlayable } from "./adventures/playable"
+import { measureResend } from "./telemetry"
 
 const conflict = () => new DomainError(409, "A mesa ou o desenho mudou. Confira antes de editar novamente.")
-export const drawings = withRoute<{ id: string }>(async ({ req, params }) => {
-    return drawingService(params, req, await requirePermissionActor("campaigns.play"))
-})
+export const drawings = withRoute<{ id: string }>(({ req, params }) => measureResend(req, params.id, async () => drawingService(params, req, await requirePermissionActor("campaigns.play"))))
 
 export async function drawingService(
     params: { id: string; path?: string[] },

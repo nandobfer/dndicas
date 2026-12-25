@@ -72,7 +72,8 @@ export function attachMap(
         held: number | undefined,
         pen: number | undefined,
         modifiers: Modifiers = { free: false, multiple: false },
-        hold: ((client: Point) => boolean) | undefined
+        hold: ((client: Point) => boolean) | undefined,
+        drawn: ((ms: number) => void) | undefined
     const pointers = new Map<number, Point>(),
         abort = new AbortController(),
         signal = abort.signal
@@ -84,7 +85,9 @@ export function attachMap(
             ground = false
             return renderer.drawBack(frame)
         }
+        const start = performance.now()
         renderer.draw(frame)
+        drawn?.(performance.now() - start)
         status(screenToWorld(frame.camera, frame.pointer), frame.camera.zoom)
     }
     const paint = () => {
@@ -575,6 +578,13 @@ export function attachMap(
             hold = callback
             return () => {
                 if (hold === callback) hold = undefined
+            }
+        },
+        /** Tempo de cada quadro completo, em ms. O fundo em vídeo, desenhado sozinho, não entra. */
+        onDraw(callback: (ms: number) => void) {
+            drawn = callback
+            return () => {
+                if (drawn === callback) drawn = undefined
             }
         },
         /** Limite de pixels por pixel de CSS do desenho. Câmera, acerto e encaixe não mudam. */

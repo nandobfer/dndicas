@@ -30,6 +30,8 @@ import { closeDock, toggleDock, useDock } from "../../table/dock"
 import { TableDock } from "./TableDock"
 import { TableParticipants } from "./TableParticipants"
 import { TableQuality } from "./TableQuality"
+import { useTableTelemetry } from "../../hooks/useTableTelemetry"
+import type { TableSignals } from "../../table/telemetry"
 import { useCampaignFloors } from "../../hooks/useCampaignFloors"
 import { EmptyTable } from "./EmptyTable"
 import { FloorCurtain } from "../floors/FloorCurtain"
@@ -41,10 +43,12 @@ export default function CampaignTable({
     campaign,
     presence,
     paused,
+    signals,
 }: {
     campaign: Campaign
     presence: ReturnType<typeof useCampaignPresence>
     paused: boolean
+    signals?: TableSignals
 }) {
     const table = useCampaignResource<Table>(campaign, "table"),
         owner = campaign.me.role === "owner",
@@ -73,6 +77,7 @@ export default function CampaignTable({
     const [history, showHistory] = useState(false)
     const disconnected = paused || table.paused
     const { room, publish, toggle, hidden, hide } = useTableSession(campaign, disconnected ? undefined : scene?.id, table.data?.version)
+    const usable = useTableTelemetry(signals, room, { scene: table.data && (scene ? `${scene.id}:${table.data.version}` : null), lost: !!table.lost, disconnected })
     const floors = useCampaignFloors(campaign, table.data, disconnected)
     // "Ver como" de quem está em outro andar: o mestre vai até lá e a visão abre quando a sala do andar responder.
     const following = useRef<{ sceneId: string; member: string }>(undefined),
@@ -194,6 +199,7 @@ export default function CampaignTable({
                         paused={disconnected}
                         floors={floors}
                         observe={observe}
+                        usable={usable}
                     />
                 </TableContext.Provider>
             ) : (

@@ -1,5 +1,5 @@
 /** @vitest-environment happy-dom */
-import { expect, it, vi } from "vitest"
+import { afterEach, describe, expect, it, vi } from "vitest"
 import { QueryClient } from "@tanstack/react-query"
 import { TableContext, TableSession, interpolate, useTableSession } from "@/features/campaigns/table/realtime/session"
 import { useCampaignTokens } from "@/features/campaigns/hooks/useCampaignTokens"
@@ -239,7 +239,7 @@ it("confirma sem HTTP com sala pronta e recupera o mesmo UUID em queda", async (
     room.disconnect()
     expect(await retry).toMatchObject({ revision: 2 })
     expect(api.post).not.toHaveBeenCalled()
-    expect(api.get).toHaveBeenCalledWith(`/campaigns/a/table/operations/${id}`)
+    expect(api.get).toHaveBeenCalledWith(`/campaigns/a/table/operations/${id}`, { headers: { "X-Sync-Reason": "fallback" } })
     await expect(room.command("tokens", move("i"), crypto.randomUUID())).rejects.toThrow("reconexão")
     expect(api.get).toHaveBeenCalledOnce()
     expect(api.post).not.toHaveBeenCalled()
@@ -267,4 +267,255 @@ it("recupera a colagem gravada quando a resposta do POST de fallback se perde", 
     expect(api.post).toHaveBeenCalledOnce()
     expect(api.get).toHaveBeenCalledTimes(2)
     expect(commits.size).toBe(1)
+})
+it("declara por que o comando foi por HTTP: grande demais para a sala ou sem resposta dela (DND-108)", async () => {
+    vi.clearAllMocks()
+    const room = new TableSession({ id: "a", me: { userId: "b" }, accessVersion: 4 } as Campaign, "scene", 5, new QueryClient(), vi.fn())
+    room.ready = true
+    const send = vi.spyOn(room, "send").mockImplementation(() => {})
+    vi.mocked(api.get).mockResolvedValue({ data: { data: { result: null } } })
+    vi.mocked(api.post).mockResolvedValue({ data: { data: { kind: "group", revision: 2 } } })
+    const reasons = () => vi.mocked(api.post).mock.calls.map(([, , config]) => config?.headers?.["X-Sync-Reason"])
+    const paste = (count: number) => ({ action: "paste", targets: Array.from({ length: count }, (_, i) => ({ type: "drawing", id: `desenho-${i}`.padEnd(80, "x"), revision: 1 })), delta: { x: 1, y: 1 } })
+    await room.command("group", paste(1000), crypto.randomUUID())
+    expect(send).not.toHaveBeenCalled()
+    expect(reasons()).toEqual(["oversize"])
+    const lost = room.command("group", paste(1), crypto.randomUUID())
+    room.disconnect()
+    await lost
+    expect(reasons()).toEqual(["oversize", "fallback"])
+})
+describe("a conferência dos comandos sem resposta tem limite (DND-108)", () => {
+    /** Uma mesa sem HTTP, com a sala indo e voltando. `asked`: comandos conferidos, na ordem. */
+    function table() {
+        vi.useFakeTimers()
+        vi.clearAllMocks()
+        const room = new TableSession({ id: "a", me: { userId: "b" }, accessVersion: 4 } as Campaign, "scene", 5, new QueryClient(), vi.fn())
+        const send = vi.spyOn(room, "send").mockImplementation(() => {})
+        const back = (proof: string | undefined = "prova") => room.receive({ type: "roster", members: [], diceSince: 0, proof } as unknown as Parameters<typeof room.receive>[0])
+        const down = () => vi.mocked(api.get).mockRejectedValue(Error("Sem rede"))
+        const asked = () => vi.mocked(api.get).mock.calls.filter(([, config]) => (config?.headers as Record<string, string>)?.["X-Sync-Reason"] === "recheck").map(([url]) => url.split("/").at(-1))
+        const lost = () => send.mock.calls.map(([message]) => message as { type: string; count: number }).filter(({ type }) => type === "lost").map(({ count }) => count)
+        down()
+        back()
+        return {
+            room, back, down, asked, lost,
+            /** A sala volta, ou avisa de alguém, com a coleta desligada. */
+            off: () => room.receive({ type: "roster", members: [], diceSince: 0 } as unknown as Parameters<typeof room.receive>[0]),
+            async drop() {
+                const operation = crypto.randomUUID()
+                if (!room.ready) back()
+                const sent = room.command("tokens", move("i"), operation).catch(() => {})
+                room.disconnect()
+                await sent
+                return operation
+            },
+        }
+    }
+    afterEach(() => {
+        vi.useRealTimers()
+        vi.mocked(api.get).mockReset()
+    })
+
+    it("um de cada vez, com a prova da sala", async () => {
+        const { room, drop, back, asked } = table()
+        // Cada volta tenta um só: sem rede para ele, sem rede para os outros.
+        const operations = [await drop(), await drop(), await drop()]
+        const before = asked().length
+        back()
+        await vi.advanceTimersByTimeAsync(0)
+        expect(asked()).toHaveLength(before + 1)
+        room.disconnect()
+        vi.mocked(api.get).mockClear()
+        const answers: (() => void)[] = []
+        vi.mocked(api.get).mockImplementation(() => new Promise((resolve) => answers.push(() => resolve({ data: { data: { result: null } } }))))
+        back()
+        for (let i = 1; i <= 3; i++) {
+            expect(asked()).toHaveLength(i)
+            answers.at(-1)!()
+            await vi.advanceTimersByTimeAsync(0)
+        }
+        expect(asked().sort()).toEqual(operations.sort())
+        expect(api.get).toHaveBeenCalledWith(expect.any(String), { headers: { "X-Sync-Reason": "recheck", "X-Sync-Proof": "prova" }, timeout: 10_000 })
+        await vi.advanceTimersByTimeAsync(60_000)
+        expect(asked()).toHaveLength(3)
+    })
+
+    it("desiste depois de três tentativas, espaçadas, e avisa a sala uma vez", async () => {
+        const { drop, back, asked, lost } = table()
+        const operation = await drop()
+        back()
+        await vi.advanceTimersByTimeAsync(4_999)
+        expect(asked()).toEqual([operation])
+        await vi.advanceTimersByTimeAsync(1)
+        expect([asked().length, lost()]).toEqual([2, []])
+        await vi.advanceTimersByTimeAsync(5_000)
+        expect([asked().length, lost()]).toEqual([3, [1]])
+        await vi.advanceTimersByTimeAsync(120_000)
+        expect([asked().length, lost()]).toEqual([3, [1]])
+    })
+
+    it("fora do ar não consulta, e o que venceu sai da fila sem consulta", async () => {
+        const { drop, back, asked, lost } = table()
+        await drop()
+        await vi.advanceTimersByTimeAsync(10 * 60_000 + 1)
+        expect(asked()).toEqual([])
+        back()
+        await vi.advanceTimersByTimeAsync(0)
+        expect([asked(), lost()]).toEqual([[], [1]])
+    })
+
+    it("desligar a coleta esvazia a fila, cancela a passada marcada e esquece a consulta em curso", async () => {
+        const { room, drop, back, off, asked, lost } = table()
+        await drop()
+        back()
+        await vi.advanceTimersByTimeAsync(0)
+        // Passada marcada, com a sala no ar.
+        expect(asked()).toHaveLength(1)
+        off()
+        await vi.advanceTimersByTimeAsync(60_000)
+        room.disconnect()
+        back()
+        await vi.advanceTimersByTimeAsync(60_000)
+        expect([asked().length, lost()]).toEqual([1, []])
+        // Consulta em curso, com outro comando esperando.
+        await drop()
+        await drop()
+        let fail!: () => void
+        vi.mocked(api.get).mockImplementation(() => new Promise((_, reject) => (fail = () => reject(Error("Sem rede")))))
+        back()
+        const before = asked().length
+        off()
+        fail()
+        await vi.advanceTimersByTimeAsync(0)
+        room.disconnect()
+        back()
+        await vi.advanceTimersByTimeAsync(60_000)
+        expect([asked().length, lost()]).toEqual([before, []])
+    })
+
+    it.each([
+        ["Do Not Track", "doNotTrack", "1"],
+        ["Global Privacy Control", "globalPrivacyControl", true],
+    ])("%s: não confere nem avisa, e a recuperação do jogo continua", async (_, key, value) => {
+        const { room, drop, back, asked, lost } = table()
+        const prefer = () => Object.defineProperty(navigator, key, { value, configurable: true })
+        try {
+            // Ligada com a sala no ar e a próxima passada já marcada.
+            await drop()
+            back()
+            await vi.advanceTimersByTimeAsync(0)
+            expect(asked()).toHaveLength(1)
+            prefer()
+            await vi.advanceTimersByTimeAsync(60_000)
+            expect([asked().length, lost()]).toEqual([1, []])
+            vi.mocked(api.get).mockClear()
+            // E desde o começo.
+            await drop()
+            back()
+            await vi.advanceTimersByTimeAsync(11 * 60_000)
+            expect([asked(), lost()]).toEqual([[], []])
+            // Consulta e reenvio por HTTP seguem iguais, sem a prova.
+            const operation = crypto.randomUUID()
+            vi.mocked(api.get).mockClear().mockResolvedValue({ data: { data: { result: null } } })
+            vi.mocked(api.post).mockClear().mockResolvedValue({ data: { data: { operation, revision: 2 } } })
+            const sent = room.command("tokens", move("i"), operation)
+            room.disconnect()
+            await expect(sent).resolves.toMatchObject({ operation })
+            expect(vi.mocked(api.get).mock.calls.map(([url, config]) => [url.split("/").at(-1), config?.headers])).toEqual([[operation, { "X-Sync-Reason": "fallback" }]])
+            const headers = vi.mocked(api.post).mock.calls[0]![2]!.headers as Record<string, unknown>
+            expect(headers).toMatchObject({ "X-Operation": operation, "X-Sync-Reason": "fallback" })
+            expect(headers).not.toHaveProperty("X-Sync-Proof")
+        } finally {
+            Reflect.deleteProperty(navigator, key)
+        }
+        // Sem a preferência, volta a conferir.
+        vi.mocked(api.get).mockReset().mockRejectedValue(Error("Sem rede"))
+        const operation = await drop()
+        back()
+        await vi.advanceTimersByTimeAsync(0)
+        expect(asked()).toEqual([operation])
+    })
+
+    it.each([
+        ["Do Not Track", "doNotTrack", "1"],
+        ["Global Privacy Control", "globalPrivacyControl", true],
+    ])("%s ligado e desligado sem a sala cair: o próximo comando sem resposta ainda é conferido", async (_, key, value) => {
+        const { room, drop, back, asked } = table()
+        const first = await drop()
+        back()
+        await vi.advanceTimersByTimeAsync(0)
+        expect(asked()).toEqual([first])
+        // A passada marcada vence com a preferência ligada.
+        Object.defineProperty(navigator, key, { value, configurable: true })
+        try {
+            await vi.advanceTimersByTimeAsync(5_000)
+            expect(asked()).toEqual([first])
+        } finally {
+            Reflect.deleteProperty(navigator, key)
+        }
+        // A sala segue no ar e não responde ao comando; a consulta do jogo também falha.
+        const second = crypto.randomUUID()
+        const sent = room.command("tokens", move("i"), second).catch(() => {})
+        await vi.advanceTimersByTimeAsync(9_000)
+        await sent
+        expect(room.ready).toBe(true)
+        expect(asked()).toEqual([first])
+        vi.mocked(api.get).mockResolvedValue({ data: { data: { result: null } } })
+        await vi.advanceTimersByTimeAsync(5_000)
+        expect(asked()).toEqual([first, first, second])
+    })
+
+    it("a fila tem teto: o mais antigo sai e entra na mesma soma", async () => {
+        const { UNSETTLED_ITEMS, Unsettled } = await import("@/features/campaigns/table/realtime/unsettled")
+        vi.useFakeTimers()
+        let ready = false
+        const ask = vi.fn(async () => true),
+            lose = vi.fn()
+        const queue = new Unsettled({ ready: () => ready, ask, lose })
+        for (let i = 0; i < UNSETTLED_ITEMS + 2; i++) queue.add(`c${i}`)
+        queue.add(`c${UNSETTLED_ITEMS}`)
+        ready = true
+        await queue.settle()
+        expect(ask.mock.calls.flat()).toEqual(Array.from({ length: UNSETTLED_ITEMS }, (_, i) => `c${i + 2}`))
+        expect(lose.mock.calls).toEqual([[2]])
+        // Esvaziar descarta também a soma por avisar e a passada marcada.
+        ready = false
+        for (let i = 0; i < UNSETTLED_ITEMS + 2; i++) queue.add(`d${i}`)
+        ready = true
+        queue.add("d")
+        expect(vi.getTimerCount()).toBe(1)
+        queue.clear()
+        expect(vi.getTimerCount()).toBe(0)
+        await queue.settle()
+        expect([ask.mock.calls.length, lose.mock.calls.length]).toEqual([UNSETTLED_ITEMS, 1])
+    })
+})
+it("arrastar por vários quadros usa só a sala, sem HTTP, e solta com um cancelamento (DND-108)", () => {
+    vi.useFakeTimers()
+    try {
+        vi.mocked(api.get).mockClear()
+        vi.mocked(api.post).mockClear()
+        const room = new TableSession({ id: "a", me: { userId: "b" }, accessVersion: 4 } as Campaign, "scene", 5, new QueryClient(), vi.fn())
+        room.ready = true
+        const send = vi.spyOn(room, "send").mockImplementation(() => {})
+        const sample = (x: number) => ({ items: [{ id: "i", position: { x, y: 0 } }] }) as unknown as Parameters<TableSession["update"]>[0]
+        room.update(sample(0))
+        const { requestId } = send.mock.calls[0]![0] as { requestId: string }
+        room.receive({ type: "reserved", requestId, session: "s", name: "Lia" } as unknown as Parameters<TableSession["receive"]>[0])
+        for (let step = 1; step <= 30; step++) {
+            room.update(sample(step))
+            vi.advanceTimersByTime(50)
+            room.tick()
+        }
+        room.end()
+        const types = send.mock.calls.map(([packet]) => (packet as { type: string }).type)
+        expect(types.filter((type) => type === "frame").length).toBeGreaterThanOrEqual(30)
+        expect(types.filter((type) => type === "reserve")).toHaveLength(1)
+        expect(types.at(-1)).toBe("cancel")
+        expect(api.get).not.toHaveBeenCalled()
+        expect(api.post).not.toHaveBeenCalled()
+    } finally {
+        vi.useRealTimers()
+    }
 })

@@ -26,6 +26,7 @@ import { completeLinks } from "./links"
 import { applyContext, applyProposal, settleProposal } from "./proposals"
 import { notifyAnalysis } from "./realtime"
 import { loadRecords } from "./records"
+import { measureCampaign } from "../telemetry"
 import { canonicalId, fixAnalysisId, loadSource } from "./source"
 
 /**
@@ -81,7 +82,7 @@ export async function reviewItems(id: string, user: string, rid: string, input: 
     const kind = `analysis-${input.kind}`
     const refs = "items" in input ? input.items : [{ id: input.item, revision: input.revision }]
     if (new Set(refs.map((ref) => ref.id)).size !== refs.length) throw new DomainError(400, "Há itens repetidos.")
-    const result = await ownerTransaction(id, user, async (viewer, session) => {
+    const commit = () => ownerTransaction(id, user, async (viewer, session) => {
         const key = operationKey(viewer.campaignId, input.operation)
         const previous = await events().findOne({ _id: key }, { session })
         if (previous) {
@@ -109,6 +110,7 @@ export async function reviewItems(id: string, user: string, rid: string, input: 
         await events().insertOne({ _id: key, actor: user, session: rid, campaignId: viewer.campaignId, kind, at: Date.now(), ...(entry ? { entry } : {}) }, { session })
         return { viewer, replay: false, after, entry }
     })
+    const result = await measureCampaign("analysis.review", commit, { skip: (value) => value.replay })
     if (!result.replay) {
         for (const done of result.after) await done().catch(() => logger.warn({ session: rid }, "Aviso da revisão pendente."))
         await auditAnalysis(user, result.viewer.campaignId, { recording: rid, kind, items: refs.map((ref) => ref.id) })

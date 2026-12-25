@@ -320,7 +320,7 @@ export async function updateCast(master: Master, sessionId: string, id: string, 
     for (const key of done.files) await cleanup(key)
     for (const npcId of done.retired) await recordAudit({ userId, entidade: "NpcCampanha", entidadeId: npcId, acao: "ATUALIZAR", depois: { campaignId, operation: "elenco retirar", active: false } })
     if (done.control?.touched.length || done.retired.length) {
-        ;(await import("@/features/hocuspocus/server/lifecycle")).invalidateRooms(campaignId)
+        ;(await import("@/features/hocuspocus/server/lifecycle")).invalidateRooms(campaignId, undefined, "administration")
         const { notifyLink } = await import("../token-realtime")
         for (const npcId of done.control?.touched ?? []) await notifyLink(campaignId, "npcs", npcId).catch(() => undefined)
         await notifySheet(campaignId, userId, done.control?.touched.length ? "control" : "npcs", [...(done.control?.members ?? [])])

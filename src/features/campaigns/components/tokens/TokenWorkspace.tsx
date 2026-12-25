@@ -110,6 +110,7 @@ function Session({
     saved,
     floors,
     observe,
+    usable,
 }: {
     campaign: Campaign
     camera: RefObject<Camera | null>
@@ -124,6 +125,8 @@ function Session({
     floors?: CampaignFloors
     /** "Ver como" que também alcança quem está em outro andar. */
     observe?: (member: string) => void
+    /** A cena aceita a primeira ação (medição, DND-108). */
+    usable?: () => void
 }) {
     const [control, attach] = useState<Control | null>(null),
         [pan, mode] = useState(false),
@@ -464,6 +467,11 @@ function Session({
     }, [control, passages, switching, owner])
     // Depois dos efeitos que entregam tokens e visão ao Canvas: daqui em diante ele pinta este quadro.
     useLayoutEffect(() => room?.rendered(board), [room, board])
+    const interactive = !!control && !!room && !switching && !!data && !paused
+    useEffect(() => {
+        if (interactive) usable?.()
+    }, [interactive, usable])
+    useEffect(() => (room ? control?.onDraw?.((ms) => room.signals?.drawn(ms)) : undefined), [control, room])
     // Toque longo: o mesmo caminho do botão direito, só em Selecionar e Mover câmera.
     const hold = useRef<(client: Point) => boolean>(() => false)
     useLayoutEffect(() => {

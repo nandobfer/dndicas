@@ -20,6 +20,10 @@ import { campaignJournalScope } from "@/features/campaigns/server/journal/agent-
 import { JOURNAL_REDACTED_TEXT, emptyJournalRefs, journalRefsLost, redactJournalHistory, sanitizeJournalLinks, storedRefs } from "@/features/campaigns/server/journal/agent-refs"
 import { AccessAudit, AccessRole } from "@/features/perfix/server/models"
 import { grantCampaignsJournalAgent } from "@/lib/db/migrations/grant-campaigns-journal-agent"
+import { telemetry } from "@/features/telemetry/server/telemetry"
+import { collect, outcomes } from "../../telemetry/signals"
+import { lines, sessions, transcripts } from "@/features/campaigns/models/recordings"
+import { deployment } from "@/lib/integrations/deployment"
 
 vi.mock("@/lib/db", async (importOriginal) => ({ ...(await importOriginal<typeof import("@/lib/db")>()), dbConnect: vi.fn(), recordAudit: vi.fn() }))
 vi.mock("@/lib/pusher/channels", () => ({ publishToChannels: vi.fn() }))
@@ -195,10 +199,27 @@ describe("ferramentas de consulta", () => {
         expect(master).toContain('"verdade":"Falsa"')
     })
 
+    it("acha as falas da sessão que parou no limite de minutos, e não as da que falhou (DND-108)", async () => {
+        const instance = deployment("livekit").instance
+        for (const status of ["done", "partial", "limit", "failed", "queued"]) {
+            await sessions().insertOne({ _id: `${id}:${status}`, instance, campaignId: id, open: false, visibility: "campaign", startedAt: 1 } as never)
+            await transcripts().insertOne({ _id: `${id}:${status}`, instance, campaignId: id, status } as never)
+            await lines().insertOne({ _id: `${id}:${status}:fala`, session: `${id}:${status}`, at: 1, end: 2, machine: { text: "O dragão acordou" }, search: foldAccents("O dragão acordou") } as never)
+        }
+        const { falas } = await run("search_campaign_transcripts", { consulta: "dragao" }, contextFor(await scopeFor(U.A)))
+        expect((falas as { sessao: string }[]).map((row) => row.sessao.split(":")[1]).sort()).toEqual(["done", "limit", "partial"])
+    })
+
     it("perdeu o vínculo no meio da conversa: a ferramenta recusa", async () => {
         const context = contextFor(await scopeFor(U.A))
+        collect()
+        const before = outcomes("journal.consult")
+        await run("search_campaign_journal", { consulta: "dragao vermelho" }, context)
         await MemberModel.updateOne({ _id: a }, { $set: { status: "removed" } })
         await expect(run("search_campaign_journal", { consulta: "dragao" }, context)).rejects.toThrow("Você não tem mais acesso a esta campanha.")
+        // A consulta e a falta de acesso contam à parte, sem o texto buscado (DND-108).
+        expect(outcomes("journal.consult")).toEqual({ ...before, ok: (before.ok ?? 0) + 1, denied: (before.denied ?? 0) + 1 })
+        expect(telemetry.render()).not.toMatch(/dragao/)
     })
 })
 

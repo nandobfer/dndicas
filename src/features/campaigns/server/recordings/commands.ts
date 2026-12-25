@@ -16,6 +16,7 @@ import { interrupt } from "./reconciliation"
 import { linkToOpenPlay } from "../plays/recordings"
 import { notifyPlay } from "../plays/realtime"
 import { requirePlayable } from "../adventures/playable"
+import { measureCampaign } from "../telemetry"
 export const base = z.strictObject({
     operation: z.uuid(),
     revision: z.int().nonnegative(),
@@ -127,9 +128,9 @@ export async function execute(id: string, user: string, action: Action, input: z
             return { result: { id: r._id, revision: r.revision }, r, linked }
         })
     }
-    const data =
+    const commit = async () =>
         action === "start"
-            ? await withGate(false, async (held) =>
+            ? withGate(false, async (held) =>
                   withGate(
                       false,
                       async (storageHeld) => {
@@ -147,7 +148,8 @@ export async function execute(id: string, user: string, action: Action, input: z
                       true,
                   ),
               )
-            : await save()
+            : save()
+    const data = await measureCampaign("recording.command", commit, { skip: (value) => !value.r })
     if (data.r) {
         wake()
         if (action === "pause" || action === "end") await interrupt(data.r).catch(() => wake())

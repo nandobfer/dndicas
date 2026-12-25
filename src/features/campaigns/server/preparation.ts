@@ -18,6 +18,7 @@ import { copyPortrait } from "./npc-create"
 import type { EntryChange } from "./journal/publication"
 import { LevelUpError } from "@/features/character-sheets/level-up/level-up-context"
 import { requirePlayable } from "./adventures/playable"
+import { measureCampaign } from "./telemetry"
 
 type Kind = "characters" | "npcs"
 export async function notifySheet(id: string, ownerId: string, event: Kind | "control", members: Effect["members"]) {
@@ -156,13 +157,16 @@ export function preparationRoute(kind: Kind, run: (ctx: Context) => Promise<Resu
             }
             return mongoose.connection.transaction((session) => execute(session))
         }
-        const result = await prepare().catch(async (err) => {
+        const attempt = () => prepare().catch(async (err) => {
             if (portraitKey) await cleanup(portraitKey)
             if (err instanceof LevelUpError) throw new DomainError(err.status, err.message)
             if (err instanceof z.ZodError || err instanceof mongoose.Error.ValidationError || err instanceof mongoose.Error.CastError)
                 throw invalid()
             throw err
         })
+        const signal = !write || (action && action !== "control") ? null : kind === "npcs" ? "npc.save" : resource ? null : "sheet.link"
+        // Sem `effect`, nada foi gravado: prévia de PV ou repetição do mesmo pedido.
+        const result = await (signal ? measureCampaign(signal, attempt, { skip: (value) => !value.effect }) : attempt())
         if (portraitKey && !result.effect) await cleanup(portraitKey)
         if (portrait && !write) {
             if (!result.key) throw missing()
@@ -184,7 +188,7 @@ export function preparationRoute(kind: Kind, run: (ctx: Context) => Promise<Resu
         const { effect, id } = result
         if (effect) {
             if (action === "control" || (req.method === "DELETE" && !action))
-                (await import("@/features/hocuspocus/server/lifecycle")).invalidateRooms(id)
+                (await import("@/features/hocuspocus/server/lifecycle")).invalidateRooms(id, undefined, "administration")
             else (await import("./combat-refresh")).refreshCombat(id)
             if (effect.previous) await cleanup(effect.previous)
             await recordAudit({

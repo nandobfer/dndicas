@@ -29,7 +29,7 @@ vi.mock("@/features/campaigns/components/tokens/TokenWorkspace", () => ({
 vi.mock("@/features/campaigns/components/preparation/CampaignPreparation", () => ({ CampaignPreparation: () => null }))
 vi.mock("@/features/campaigns/table/realtime/session", async (original) => ({
     ...(await original<typeof import("@/features/campaigns/table/realtime/session")>()),
-    useTableSession: () => ({ room: { ready: true, members: new Map([["x", "p"]]) }, hidden: false, hide: vi.fn(), publish: false, toggle: vi.fn() }),
+    useTableSession: () => ({ room: { ready: true, members: new Map([["x", "p"]]), bindSignals: vi.fn() }, hidden: false, hide: vi.fn(), publish: false, toggle: vi.fn() }),
 }))
 
 const members = [

@@ -16,6 +16,7 @@ import { recordFight } from "./combat-facts"
 import { privateHeaders } from "./table"
 import { z } from "zod"
 import { requirePlayable } from "./adventures/playable"
+import { measureCampaign } from "./telemetry"
 
 export async function saveFight(campaignId: string, fight: Fight, updatedBy: string, session: ClientSession) {
     await Combats.updateOne({ campaignId }, { $set: { fight, updatedBy } }, { upsert: true, session })
@@ -31,7 +32,7 @@ export async function commitCombat(
 ) {
     const msg = request.parse(input),
         { cmd, operation } = msg
-    const saved = await mongoose.connection.transaction(async (session) => {
+    const commit = () => mongoose.connection.transaction(async (session) => {
         const { campaign, member } = await requireCampaignMember(scope.id, actor.id, session)
         requirePlayable(campaign)
         if (campaign.accessVersion !== scope.accessVersion || campaign.table?.version !== scope.version) throw conflict()
@@ -69,6 +70,7 @@ export async function commitCombat(
         await new CombatOps({ ...who, campaignId, operation, signature, revision }).save({ session })
         return { revision, repeat: false, effect, campaignId, ownerId: campaign.ownerId }
     })
+    const saved = await measureCampaign("combat.command", commit, { skip: (value) => value.repeat })
     if (!saved.repeat) {
         const e = saved.effect
         if (e) await notifySheet(saved.campaignId!, saved.ownerId!, e.kind, [e.member])

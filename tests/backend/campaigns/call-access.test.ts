@@ -3,6 +3,7 @@ import { afterEach, beforeEach, it, expect, vi } from "vitest"
 afterEach(() => vi.unstubAllEnvs())
 import { POST } from "@/app/api/campaigns/[id]/call/access/route"
 import { DomainError } from "@/lib/api/route"
+import { collect, outcomes } from "../telemetry/signals"
 const mock = vi.hoisted(() => ({ access: vi.fn(), member: vi.fn(), read: vi.fn(), write: vi.fn(), jwt: vi.fn(), config: vi.fn() }))
 vi.mock("@/features/campaigns/server/access", async (orig) => ({
     ...(await orig<typeof import("@/features/campaigns/server/access")>()),
@@ -113,4 +114,15 @@ it("revalida remoção durante emissão, campanha arquivada e falha da integraç
     const r = await send()
     expect(r.status).toBe(503)
     expect(await r.text()).not.toContain("SEGREDO")
+})
+
+it("separa admissão, conflito de versão, falta de acesso e LiveKit ou banco fora do ar (DND-108)", async () => {
+    collect()
+    expect((await send()).status).toBe(200)
+    expect((await send({ accessVersion: 2 })).status).toBe(409)
+    mock.member.mockRejectedValueOnce(new DomainError(404, "Ausente"))
+    expect((await send()).status).toBe(404)
+    mock.config.mockRejectedValueOnce(Error("livekit fora"))
+    expect((await send()).status).toBe(503)
+    expect(outcomes("call.admit")).toEqual({ ok: 1, conflict: 1, denied: 1, error: 1 })
 })

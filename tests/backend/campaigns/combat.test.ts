@@ -11,6 +11,7 @@ import { commitCombat } from "@/features/campaigns/server/combat"
 import { snapshot } from "@/features/campaigns/server/combat-dto"
 import { commitRoll } from "@/features/campaigns/server/dice-rolls"
 import type { Command } from "@/features/campaigns/combat/schema"
+import { collect, outcomes } from "../telemetry/signals"
 const audit = vi.hoisted(() => vi.fn())
 vi.mock("@/lib/db", () => ({ dbConnect: vi.fn(), recordAudit: audit }))
 vi.mock("@/lib/pusher/channels", () => ({ publishToChannels: vi.fn(async () => {}) }))
@@ -94,6 +95,8 @@ beforeEach(async () => {
 })
 it("recupera dano sem ACK, serializa cura e turno e mantém recursos após o fim", async () => {
     await send({ action: "start" }, 3)
+    collect()
+    const before = outcomes("combat.command")
     const op = uuid(),
         hurt = { action: "state", key, change: { action: "damage", amount: 7 } } as const
     await Promise.all([send(hurt, 1, p, op), send(hurt, 1, p, op)])
@@ -101,6 +104,8 @@ it("recupera dano sem ACK, serializa cura e turno e mantém recursos após o fim
     expect(audit).toHaveBeenCalledTimes(5)
     await expect(send(hurt, 1, gm, op)).rejects.toMatchObject({ status: 409 })
     await expect(send(hurt, 2, p, op)).rejects.toMatchObject({ status: 409 })
+    // Dois envios do mesmo pedido são um comando; as duas disputas ficam à parte (DND-108).
+    expect(outcomes("combat.command")).toEqual({ ...before, ok: (before.ok ?? 0) + 1, conflict: (before.conflict ?? 0) + 2 })
     await Promise.all([send({ action: "state", key, change: { action: "heal", amount: 5 } }, 2, p), send({ action: "next" }, 4)])
     const view = await snapshot(scope.id, "p")
     expect(view.actors).toHaveLength(1)

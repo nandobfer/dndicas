@@ -114,12 +114,12 @@ it("preserva o UUID da colagem durante a reconexão e recupera a confirmação s
         const url = `/campaigns/c/table/operations/${operation}`
         room.ready = false
         await paste()
-        expect(get).toHaveBeenNthCalledWith(1, url)
+        expect(get).toHaveBeenNthCalledWith(1, url, { headers: { "X-Sync-Reason": "fallback" } })
         expect(command).toHaveBeenCalledOnce()
 
         room.ready = true
         await paste()
-        expect(get).toHaveBeenNthCalledWith(2, url)
+        expect(get).toHaveBeenNthCalledWith(2, url, { headers: { "X-Sync-Reason": "fallback" } })
         expect(command).toHaveBeenCalledOnce()
 
         // A confirmação encerrou a pendência: uma nova colagem recebe outro UUID.
@@ -145,7 +145,7 @@ it("recupera A sem duplicar depois de confirmar a colagem de B", async () => {
         await paste("a")
         await paste("b")
         await paste("a")
-        expect(get).toHaveBeenCalledWith(`/campaigns/c/table/operations/${command.mock.calls[0][2]}`)
+        expect(get).toHaveBeenCalledWith(`/campaigns/c/table/operations/${command.mock.calls[0][2]}`, { headers: { "X-Sync-Reason": "fallback" } })
         expect(command).toHaveBeenCalledTimes(2)
         await paste("a")
         expect(command.mock.calls[2][2]).not.toBe(command.mock.calls[0][2])
@@ -166,7 +166,7 @@ it("repete o mesmo UUID e deslocamento quando a confirmação fica indisponível
         paste(20)
         await waitFor(() => expect(command).toHaveBeenCalledTimes(2))
         expect(command.mock.calls[1]).toEqual(command.mock.calls[0])
-        expect(get).toHaveBeenCalledWith(`/campaigns/c/table/operations/${command.mock.calls[0][2]}`)
+        expect(get).toHaveBeenCalledWith(`/campaigns/c/table/operations/${command.mock.calls[0][2]}`, { headers: { "X-Sync-Reason": "fallback" } })
     } finally {
         get.mockRestore()
     }

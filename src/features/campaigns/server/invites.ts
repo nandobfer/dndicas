@@ -8,6 +8,7 @@ import { requireCampaignOwner } from "./access"
 import { userLabels } from "./dto"
 import { changed } from "./realtime"
 import { requirePlayable } from "./adventures/playable"
+import { measureCampaign } from "./telemetry"
 
 export async function inviteLink(id: string, userId: string) {
     const campaign = await requireCampaignOwner(id, userId)
@@ -25,7 +26,7 @@ export async function rotateInvite(id: string, userId: string) {
         campaign.set("invite", { token, rotatedAt: new Date() })
         await campaign.save({ session })
     })
-    await changed(id, userId, "ENVIAR_CONVITE", { via: "link" })
+    await changed(id, userId, "ENVIAR_CONVITE", { via: "link" }, undefined, undefined, false)
     return { token }
 }
 
@@ -83,14 +84,18 @@ async function persistJoin(token: string, userId: string) {
 }
 
 export async function joinByInvite(token: string, userId: string) {
+    // Quem já participa só está voltando pela URL do convite: não é uma entrada.
+    const { campaignId, joined } = await measureCampaign("invite.accept", () => join(token, userId), { skip: (value) => !value.joined })
+    if (joined) await changed(campaignId, userId, "ACEITAR_CONVITE", { status: "joined" }, "members")
+    return { campaignId }
+}
+async function join(token: string, userId: string) {
     await dbConnect()
-    const { campaignId, joined } = await persistJoin(token, userId).catch(async (error: unknown) => {
+    return persistJoin(token, userId).catch(async (error: unknown) => {
         // E11000 não é repetido automaticamente pelo driver. Só o vínculo vigente vale como sucesso.
         if (!(error instanceof mongoose.mongo.MongoServerError) || error.code !== 11000) throw error
         const { campaign, member } = await requireValidInvite(token, userId)
         if (member?.status !== "joined") throw new DomainError(409, "A participação mudou. Abra o convite novamente.")
         return { campaignId: String(campaign._id), joined: false }
     })
-    if (joined) await changed(campaignId, userId, "ACEITAR_CONVITE", { status: "joined" }, "members")
-    return { campaignId }
 }

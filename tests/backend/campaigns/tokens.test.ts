@@ -375,7 +375,7 @@ it("atualiza o carimbo de uma porta distante sem recalcular a percepção e inva
         receive = onEvent
         const doc = new Doc()
         close = () => {
-            end()
+            end("scene")
             doc.destroy()
         }
         const grant = async (client: number) => ({ id: String(client), token: "", until: Date.now() + 30000, url: "", name: "" })
@@ -437,7 +437,7 @@ it("trocar o tipo da parede pela mesa refaz a visão de quem está parado, nos d
         receive = onEvent
         const doc = new Doc()
         close = () => {
-            end()
+            end("scene")
             doc.destroy()
         }
         const grant = async (client: number) => ({ id: String(client), token: "", until: Date.now() + 30000, url: "", name: "" })
@@ -745,11 +745,11 @@ it("recupera por UUID o mesmo comando WebSocket atrasado depois do fechamento da
     try {
         room.disconnect()
         await expect(pending).rejects.toMatchObject({ response: { status: 409 } })
-        expect(get).toHaveBeenCalledWith(`${room.base}/operations/${operation}`)
+        expect(get).toHaveBeenCalledWith(`${room.base}/operations/${operation}`, { headers: { "X-Sync-Reason": "fallback" } })
         expect(post).toHaveBeenCalledWith(
             `${room.base}/tokens/commands`,
             packet.cmd,
-            expect.objectContaining({ headers: { "X-Operation": operation, "If-Match": 1, "X-Access-Version": 1, "X-Scene": sceneId } }),
+            expect.objectContaining({ headers: { "X-Operation": operation, "If-Match": 1, "X-Access-Version": 1, "X-Scene": sceneId, "X-Sync-Reason": "fallback" } }),
         )
         const board = await read()
         expect(board.items[0].position).toEqual(point)

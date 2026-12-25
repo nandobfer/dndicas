@@ -13,6 +13,7 @@ import { analyses, stages, type AnalysisDoc, type StageDoc } from "../../models/
 import { loadFacts, objectiveDrafts, type SessionFacts } from "./facts"
 import { advanceImages, isImageStage, pickImages, referenceOptions } from "./images"
 import { hashOf, saveItems } from "./items"
+import { countCampaign, observeStage } from "../telemetry"
 import { notifyAnalysis } from "./realtime"
 import { analysisIdOf, fixAnalysisId, loadSource, materialOf, USABLE_TRANSCRIPT, type AnalysisSource } from "./source"
 import { analysisStage, digestStage, featsStage, highlightsStage, outsideDrafts, pointsStage, recapStage, sessionWindows, writtenStage, writtenWindows, type AiStage, type DigestEvent, type InsightOutput, type RecapOutput, type StageInput } from "./stages"
@@ -52,19 +53,22 @@ async function enqueue(source: Pick<AnalysisSource, "id" | "instance" | "campaig
     const { id, instance, campaignId, createdBy } = source
     const before = await analyses().findOne({ _id: id }, { session })
     if (!before) {
-        const doc: AnalysisDoc = { _id: id, instance, campaignId, createdBy, status: automatic ? "queued" : "disabled", revision: 1, generation: 1, next: 0, incomplete, published: 0, createdAt: now, updatedAt: now }
+        const doc: AnalysisDoc = { _id: id, instance, campaignId, createdBy, status: automatic ? "queued" : "disabled", revision: 1, generation: 1, next: 0, incomplete, published: 0, ...(automatic ? { queuedAt: now } : {}), createdAt: now, updatedAt: now }
         await analyses().insertOne(doc, { session })
-        return doc
+        return { analysis: doc, queued: automatic }
     }
     const start = before.status === "disabled" && automatic
-    return analyses().findOneAndUpdate(
+    const analysis = await analyses().findOneAndUpdate(
         { _id: id },
-        { $set: { ...(start ? { status: "queued" as const, next: 0 } : before.status === "disabled" ? {} : { stale: true }), incomplete, updatedAt: now }, $inc: { revision: 1 } },
+        { $set: { ...(start ? { status: "queued" as const, next: 0, queuedAt: now } : before.status === "disabled" ? {} : { stale: true }), incomplete, updatedAt: now }, $inc: { revision: 1 } },
         { session, returnDocument: "after" },
     )
+    return { analysis, queued: start }
 }
-async function announce(analysis: AnalysisDoc | null) {
+/** Depois do commit. `queued`: entrou na fila agora, e não estava nela antes. */
+async function announce({ analysis, queued }: Partial<Awaited<ReturnType<typeof enqueue>>>) {
     if (!analysis) return
+    if (queued) countCampaign("analysis.queue", "ok")
     await notifyAnalysis(analysis)
     if (analysis.status === "queued") wakeAnalyses()
 }
@@ -76,17 +80,17 @@ async function announce(analysis: AnalysisDoc | null) {
 export async function queueAnalysis(t: TranscriptDoc) {
     if (!t.analyze) return
     const { settings } = await loadSessionAnalysis()
-    const { analysis, linked } = await mongoose.connection.transaction(async (session) => {
+    const { entered, linked } = await mongoose.connection.transaction(async (session) => {
         const owned = await transcripts().updateOne({ _id: t._id, analyze: t.analyze }, { $unset: { analyze: 1 } }, { session })
-        if (!owned.modifiedCount) return { analysis: null, linked: [] }
+        if (!owned.modifiedCount) return { entered: {}, linked: [] }
         const linked = await plays().find({ campaignId: t.campaignId, recordings: t._id }, { session }).toArray()
         if (linked.length) await plays().updateMany({ _id: { $in: linked.map((play) => play._id) }, analyze: { $exists: false } }, { $set: { analyze: randomUUID() } }, { session })
         // A gravação que já tinha a própria análise antes de entrar na partida continua com ela.
         const own = linked.length ? (await analyses().findOne({ _id: t._id }, { session, projection: { _id: 1 } })) && !(await ownsAnalysis(linked, t._id, session)) : true
         const state = { ready: USABLE_TRANSCRIPT.includes(t.status), incomplete: t.status !== "done" }
-        return { analysis: own ? await enqueue({ id: t._id, instance: t.instance, campaignId: t.campaignId, createdBy: t.createdBy }, state, settings, session) : null, linked }
+        return { entered: own ? await enqueue({ id: t._id, instance: t.instance, campaignId: t.campaignId, createdBy: t.createdBy }, state, settings, session) : {}, linked }
     })
-    await announce(analysis)
+    await announce(entered)
     for (const play of linked) await queuePlayAnalysis(play._id)
 }
 async function ownsAnalysis(linked: PlayDoc[], id: string, session: ClientSession) {
@@ -97,17 +101,17 @@ async function ownsAnalysis(linked: PlayDoc[], id: string, session: ClientSessio
 /** Partida encerrada: entra na fila quando nenhuma gravação dela espera transcrição. Até lá, a pendência fica gravada e é retomada. */
 export async function queuePlayAnalysis(playId: string) {
     const { settings } = await loadSessionAnalysis()
-    const analysis = await mongoose.connection.transaction(async (session) => {
+    const entered = await mongoose.connection.transaction(async (session) => {
         const play = await plays().findOne({ _id: playId, status: "closed", analyze: { $exists: true } }, { session })
-        if (!play) return null
+        if (!play) return {}
         const material = await materialOf(play, session)
-        if (material.busy) return null
+        if (material.busy) return {}
         const owned = await plays().updateOne({ _id: playId, analyze: play.analyze }, { $unset: { analyze: 1 } }, { session })
-        if (!owned.modifiedCount) return null
+        if (!owned.modifiedCount) return {}
         const { campaignId, createdBy } = play
         return enqueue({ id: await fixAnalysisId(play, session), instance: instance(), campaignId, createdBy }, material, settings, session)
     })
-    await announce(analysis)
+    await announce(entered)
 }
 
 let timer: ReturnType<typeof setTimeout> | undefined
@@ -179,6 +183,13 @@ async function work(id: string, settings: SessionAnalysisSettings) {
         { returnDocument: "after" },
     )
     if (!analysis) return
+    if (analysis.queuedAt && !analysis.startedAt) {
+        // O horário só serve à medição: sem ele, a análise segue.
+        const saved = await analyses()
+            .updateOne({ _id: id, claim }, { $set: { startedAt: now } })
+            .catch(() => logger.warn({ session: id }, "Horário de início da análise não gravado."))
+        if (saved) analysis.startedAt = now
+    }
     const lease = new AbortController()
     const renew = setInterval(
         () =>
@@ -365,6 +376,12 @@ async function settle(analysis: AnalysisDoc, claim: string, all: StageDoc[]) {
     const failed = all.filter((s) => s.state === "failed")
     const status: AnalysisStatus = failed.some((s) => s.key === "facts") ? "failed" : failed.length ? "partial" : "review"
     const now = Date.now()
-    const saved = await analyses().updateOne({ _id: analysis._id, claim }, { $set: { status, updatedAt: now }, $inc: { revision: 1 }, $unset: { claim: 1, until: 1 } })
-    if (saved.matchedCount) await notifyAnalysis(analysis)
+    const saved = await analyses().updateOne({ _id: analysis._id, claim }, { $set: { status, finishedAt: now, updatedAt: now }, $inc: { revision: 1 }, $unset: { claim: 1, until: 1 } })
+    if (!saved.matchedCount) return
+    // Sem agente configurado, a etapa é recusada: ninguém falhou.
+    const broken = failed.some((s) => s.code !== "unavailable" && s.code !== "dependency")
+    countCampaign("analysis.finish", !failed.length ? "ok" : !broken ? "refused" : status === "partial" ? "partial" : "error")
+    observeStage("analysis", "wait", analysis.queuedAt, analysis.startedAt)
+    observeStage("analysis", "work", analysis.startedAt, now)
+    await notifyAnalysis(analysis)
 }

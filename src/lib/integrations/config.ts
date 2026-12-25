@@ -62,6 +62,7 @@ export type IntegrationConfigMap = {
         secretKey?: string
     }
     analytics_umami: { active: boolean; scriptUrl: string; websiteId: string }
+    telemetria: { productionEnabled: boolean; previewEnabled: boolean; developmentEnabled: boolean; samplePercent: number }
     translation: {
         provider: string
         libretranslateUrl?: string

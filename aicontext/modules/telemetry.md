@@ -1,0 +1,240 @@
+# Telemetria (DND-108)
+
+Mede uso, falha e tempo das operações do app para o Prognóstico do Opex. Usa a telemetria de `@nandobfer/integracoes`. O dndicas só
+coleta: quem consulta o Prometheus e mostra os números é o Opex.
+
+**Leia ao criar uma operação medida, um ponto de escrita novo na mesa ou outra área com sinais próprios (DND-123).**
+
+## Onde fica
+
+| Arquivo | Papel |
+|---|---|
+| `src/features/telemetry/catalog.ts` | Catálogo único do SDK. Outra área acrescenta a própria lista aqui |
+| `src/features/telemetry/budget.ts` | Limites de séries e de amostras, e a cota de Campanhas |
+| `src/features/telemetry/server/telemetry.ts` | Instância única do processo |
+| `src/features/telemetry/server/settings.ts` | Aplica Integrações › Telemetria, no boot e a cada 30 s |
+| `src/features/telemetry/components/AppTelemetry.tsx` | Coleta no navegador |
+| `src/app/api/telemetry/route.ts` | Recebe os lotes do navegador |
+| `src/features/campaigns/telemetry-catalog.ts` | Operações, resultados e motivos de Campanhas |
+| `src/features/campaigns/server/telemetry.ts` | Medidor do servidor (`measureCampaign`, `countCampaign`) |
+| `src/features/campaigns/table/telemetry.ts` | Esperas da mesa no navegador (`TableSignals`) |
+
+As séries saem no [endpoint privado que já existia](deployment.md#prometheus-em-produção), depois das de HTTP. Não crie outro exportador
+nem outra instância: a chave do SDK é uma só por processo.
+
+## Regras
+
+- **Um lado por sinal.** O servidor mede resultado, regra e processamento. O navegador mede só a espera percebida.
+- **Conte depois do commit e fora do callback da transação**, que o Mongo pode repetir.
+- **Repetição do mesmo pedido não é uso.** Passe `skip` a `measureCampaign`. Se o pedido pode ser recusado e cancelado, passe também `ignore` com `firstOutcome`.
+  Quem decide é o banco (`campaign_counted_outcomes`), nunca a memória do processo.
+- **A coleta nunca interrompe o jogo.** As funções do medidor não lançam e não mudam o retorno nem o erro.
+- **Nenhum dado de alguém vira dimensão**: ids, nomes, URLs, textos, coordenadas, mensagens de erro. Só valores fechados do catálogo.
+- **Nome publicado não muda.** Renomear quebra o histórico do Opex.
+- **Ponto de escrita novo** (comando da mesa, forma de rolar, de publicar) passa pelo ponto único da tabela abaixo ou ganha a própria medição.
+
+## Limites
+
+- **500 séries por processo**, no SDK. A série nova acima disso é descartada e aparece em `telemetry_series_limited_total`.
+- **5.000 amostras por coleta**, no Prometheus. Acima disso a coleta inteira falha, inclusive as métricas de HTTP.
+- Uma operação de navegador custa 32 séries. Cada par operação e resultado do servidor custa uma, e cada operação com tempo, mais uma.
+- Campanhas tem cota de 440 séries, com as do próprio SDK. O resto é das outras áreas.
+
+`tests/backend/telemetry/budget.test.ts` trava os limites. Se faltar espaço, reduza operações de navegador antes de pedir aumento no SDK.
+
+## Resultados do servidor
+
+| `result` | Quando | No Opex |
+|---|---|---|
+| `ok` | Concluída | `ok` |
+| `partial` | Terminou, mas uma falha técnica deixou parte de fora | `failure` |
+| `refused` | Regra do jogo, dado inválido, parede no caminho, mesa cheia, limite | `client` |
+| `denied` | Sem acesso (401, 403, 404) | `client` |
+| `conflict` | O estado mudou antes (409) | `client` |
+| `error` | Falha técnica | `server` |
+| `cancelled` | Desistência | `cancelled` |
+
+**Só `error` e `partial` são defeito.** `campaignFailure` classifica os erros. Um resultado fora da lista da operação conta como `refused`.
+
+## Operações do servidor
+
+Séries `dndicas_campaign_operations_total{operation,result}` e `dndicas_campaign_operation_duration_seconds{operation}`, sem amostragem.
+O tempo vai do início do comando ao commit, ou à recusa, em segundos. O denominador é a soma de todos os resultados da operação.
+
+| Operação | Nome para o Opex | O que conta | Ponto único | Entregas |
+|---|---|---|---|---|
+| `invite.accept` | Aceitar convite | Entrada nova. Voltar pelo convite estando dentro não conta | `invites.ts` | DND-84 |
+| `member.leave` | Sair da campanha | Saída voluntária | `members.ts` | DND-84 |
+| `member.remove` | Remover participante | Remoção pelo mestre. É revogação esperada, não falta de acesso | `members.ts` | DND-84 |
+| `sheet.link` | Vincular ficha | Criar ou vincular ficha de jogador | `preparation.ts` | DND-85 |
+| `npc.save` | Salvar NPC ou pet | Criar, editar, excluir e delegar o controle | `preparation.ts` | DND-85 |
+| `table.join` | Entrar na mesa | Sala entregue à pessoa. Reconectar conta de novo | `realtime/room.ts` | DND-87, DND-107, DND-110 |
+| `table.move` | Mover tokens | Soltura confirmada. Quadros do arraste não contam | `table-commands.ts` | DND-88, DND-95 |
+| `table.draw` | Desenhar na mesa | Mudança em desenhos | `table-commands.ts` | DND-89, DND-110 |
+| `table.edit` | Editar a mesa | Demais mudanças: token, parede, porta, luz | `table-commands.ts` | DND-88, DND-95, DND-96 |
+| `table.history` | Desfazer e refazer | Os dois comandos | `table-commands.ts` | DND-109 |
+| `table.explore` | Editar a névoa | Ferramentas de exploração do mestre | `table-commands.ts` | DND-97 |
+| `scene.activate` | Ativar cena | Por Cenas ou pelo Escudo, um desfecho por pedido. `cancelled`: resposta perdida que não chegou a valer | `scenes.ts`, `plays/commands.ts` | DND-87, DND-131, DND-159 |
+| `scene.expose` | Confirmar mapa Só mestre na mesa | Resposta à pergunta de exposição. `ok`: confirmou e a cena foi ativada; `cancelled`: desistiu, uma vez por pergunta | `scenes.ts` | DND-87, DND-159 |
+| `dice.roll` | Rolar dados | Rolagem gravada, de qualquer origem | `dice-rolls.ts` | DND-90, DND-91, DND-104 |
+| `dice.check` | Pedir teste | Pedir e cancelar | `checks.ts` | DND-104 |
+| `combat.command` | Comandar o combate | Comando, encontro iniciado, reforço e desfecho que encerra a luta | `combat.ts`, `encounters/` | DND-92, DND-137 |
+| `call.admit` | Autorizar entrada na chamada | Cada emissão de acesso, inclusive renovação | `call/access/route.ts` | DND-93, DND-94 |
+| `recording.command` | Comandar a gravação | Iniciar, pausar, retomar e encerrar | `recordings/commands.ts` | DND-100 |
+| `recording.finish` | Finalizar a gravação | Não resta áudio a recuperar. Com lacuna = `partial`; sem áudio = `error`; áudio excluído antes = `cancelled` | `recordings/recovery.ts` | DND-100 |
+| `transcript.queue` | Transcrição automática na fila | Entrou na fila sozinha: fim da gravação ou faixa atrasada | `recordings/transcription/worker.ts` | DND-101 |
+| `transcript.start` | Transcrever a pedido | Pedido do mestre | `recordings/transcription/commands.ts` | DND-101 |
+| `transcript.retry` | Tentar a transcrição de novo | Pedido do mestre | `recordings/transcription/commands.ts` | DND-101 |
+| `transcript.finish` | Terminar a transcrição | Fim da tentativa. Trecho perdido = `partial`; limite de minutos ou áudio vencido = `refused` | `recordings/transcription/worker.ts` | DND-101 |
+| `analysis.queue` | Análise automática na fila | Entrou na fila sozinha, depois da transcrição ou da partida | `analysis/worker.ts` | DND-103 |
+| `analysis.start` | Analisar a pedido | Pedido do mestre | `analysis/commands.ts` | DND-103 |
+| `analysis.retry` | Tentar a análise de novo | Pedido do mestre, da análise ou de uma etapa | `analysis/commands.ts` | DND-103 |
+| `analysis.reprocess` | Refazer a análise | Pedido do mestre | `analysis/commands.ts` | DND-103 |
+| `analysis.finish` | Terminar a análise | Fim da tentativa. Etapa com falha = `partial`; nada aproveitável = `error`; agente sem configuração = `refused` | `analysis/worker.ts` | DND-103 |
+| `analysis.review` | Revisar a análise | Lote de decisões do mestre | `analysis/review.ts` | DND-103 |
+| `analysis.publish` | Publicar o resumo da sessão | Resumo, análise e destaques liberados aos jogadores. Despublicar não conta | `analysis/publish.ts` | DND-103 |
+| `journal.save` | Gravar no Diário (Só mestre) | Criar ou editar sem mudar o que os jogadores leem | `journal/entries.ts` | DND-102 |
+| `journal.publish` | Publicar no Diário | Mudou o que algum jogador lê, por qualquer caminho: tela, revelação no Escudo, análise | `journal/entries.ts`, `journal/realtime.ts` | DND-102 |
+| `journal.consult` | Consultar o Diário | Busca na tela e cada ferramenta do agente | `journal/route.ts`, `agent-tools.ts` | DND-102 |
+
+`CAMPAIGN_UNTIMED` lista as operações sem tempo: pôr na fila não tem espera a medir, e o fim das etapas passa do que cabe no SDK e está nas
+etapas longas.
+
+**Automático e manual.** `queue` é o que o app fez sozinho; `start`, `retry` e `reprocess`, o que o mestre pediu. O fim não repete a origem.
+
+**Diário.** A tentativa recusada conta pela visibilidade pedida; a concluída, pelo que mudou para os jogadores. Fechar parte da entrada não é
+publicação. Só `createEntry` e `updateEntry` medem recusa e tempo; os outros caminhos contam em `notifyJournal`, depois do commit.
+
+### Séries complementares
+
+| Série | O que mede |
+|---|---|
+| `dndicas_campaign_sync_commands_total{transport,kind}` | Comandos confirmados, `new` ou `repeated`. `ws`: pela sala. `oversize`: HTTP porque não cabe nela. `fallback`: HTTP porque ela não respondeu. `http`: os demais |
+| `dndicas_campaign_sync_recoveries_total{outcome}` | Comandos sem resposta da sala. `confirmed`: já tinha valido. `resent`: valeu no reenvio. `discarded`: recusado, na consulta ou no reenvio. `failed`: a consulta ou o reenvio falhou |
+| `dndicas_campaign_sync_unsettled_total` | Comandos que o navegador desistiu de conferir. É diagnóstico: o servidor pode ter contado o desfecho e só a resposta ter se perdido. **Não some com os desfechos** |
+| `dndicas_campaign_sync_bytes_total{direction}` | Volume das mensagens entre a sala e o Hocuspocus. Não inclui o `Y.Doc` nem a compressão da rede |
+| `dndicas_campaign_rooms_opened_total` | Salas abertas |
+| `dndicas_campaign_rooms_closed_total{reason}` | Salas encerradas. Só `failure` é defeito |
+| `dndicas_campaign_stage_seconds{stage,phase}` | Espera (`wait`) e processamento (`work`) de gravação, transcrição e análise, pelos horários do banco |
+| `dndicas_campaign_ai_cost_usd_total{area,kind}` | Custo de IA das sessões, em dólares |
+| `dndicas_campaign_ai_tokens_total{area,kind}` | Tokens de entrada (`input`) e de saída (`output`), com ou sem custo conhecido |
+| `dndicas_campaign_ai_unknown_cost_total{area}` | Gerações sem custo informado |
+
+**Sincronização.** O navegador declara o motivo do HTTP em `X-Sync-Reason`. Cada comando tem um desfecho, contado
+uma vez; só `failed` pode vir antes de outro, porque a tentativa seguinte ainda pode valer. As rotas contam desde a conferência de acesso
+(`measureResend`): quem saiu da campanha é `discarded`, mesmo que o reenvio nunca aconteça.
+
+Só conta quem a sala já admitiu. Ela entrega uma prova assinada com o `AUTH_SECRET` (`server/admission-proof.ts`), que vale 24 h para aquela
+pessoa e aquela campanha, e é renovada a cada entrada ou saída. O navegador a devolve em `X-Sync-Proof`. Como não depende do vínculo atual,
+quem foi removido ainda conta o descarte; quem nunca entrou na mesa não conta nem grava. A prova não dá acesso a nada. Cada pessoa soma no
+máximo 60 desfechos por minuto; o resto não conta, e a resposta não muda.
+
+Se nem a consulta teve resposta, o servidor não sabe dela. Com a sala no ar, o navegador consulta de novo com o motivo `recheck`, e o
+desfecho sai como `confirmed`, `discarded` ou `failed`. Isso só mede: não reenvia nem muda a tela. A fila (`table/realtime/unsettled.ts`)
+guarda até 20 comandos por 10 minutos, confere um por vez e tenta 3 vezes, com 5 s entre as passadas. O que passa disso vira só um número, que
+a sala soma em `dndicas_campaign_sync_unsettled_total`.
+
+Motivos de encerramento: `empty` (35 s sem ninguém), `scene` (troca de cena ou andar), `administration` (participante, nome, cor, perfil),
+`config` (configuração trocada ou processo parando), `limit` (volume da sala) e `failure`.
+
+**Etapas longas.** Os horários (`queuedAt`, `startedAt`, `finishedAt`) valem para a tentativa atual. Registros anteriores à DND-108 não têm
+horário e ficam sem tempo. A gravação só tem `work`: do pedido de encerrar até não restar áudio a recuperar (`finishedAt`). `finalizedAt` é da
+primeira passada e pode vir antes.
+
+**Custo de IA.** A fonte é `ai_consumption_logs`. Só conta a chamada que criou a linha: a biblioteca avisa pelo evento de consumo, e
+`src/lib/ai/consumption-insert.ts` o liga à chamada. Funciona com chamadas simultâneas.
+
+- `charged` é o custo informado pelo provedor. No OpenCode Go, inclui o que foi descontado da cota da assinatura.
+- `estimated` está pronto para quando o registro trouxer preço de tabela. **Hoje o dndicas não grava esse valor ao gerar, e a série fica em zero.**
+- Transcrição por áudio e imagens não informam custo: contam em `unknown_cost`. **Desconhecido nunca é zero**, então o custo cobrado é um piso.
+- `journal` é o Agente Opex com uma campanha aberta, com origem própria (`opex-agent-campaign`) no painel de consumo desde esta entrega.
+  O consumo anterior continua em `opex-agent`.
+
+## Operações do navegador
+
+Séries do SDK: `app_operation_duration_seconds{feature="campaigns",operation,side="browser",outcome,error_type}`, em segundos. **Some todos os
+`error_type`**: o SDK publica uma série por tipo. A pessoa precisa estar com a sessão aberta.
+
+| Operação | Início → fim | Não conta |
+|---|---|---|
+| `campaigns.table.open` | Página da mesa aberta → cena aceita a primeira ação. Campanha que não carrega = `error`; sair antes = `cancelled` | Campanha sem cena ativa, arquivada ou aventura |
+| `campaigns.table.scene` | Aviso da cena nova → cena aceita a primeira ação | Quem saiu antes = `cancelled` |
+| `campaigns.table.reconnect` | Mesa parada → aceita ação de novo | Troca de cena; compartilhar ou ocultar o cursor |
+| `campaigns.table.command` | Envio → confirmação | No máximo uma a cada 10 s por aba. O total vem do servidor |
+| `campaigns.table.render` | Quadro completo mais lento do minuto | Fundo em vídeo desenhado sozinho; minuto sem desenho |
+| `campaigns.call.join` | "Entrar" → conectado | Revalidação de acesso, que reabre a conexão |
+| `campaigns.call.reconnect` | Queda → recuperação | Sair de propósito; remoção pelo mestre |
+
+- A abertura nasce em `CampaignScope`, acima da página: a página remonta quando a campanha chega. **Tentar novamente** é outra abertura.
+- O tempo com a página oculta não conta. Passados 60 s à vista, a espera da mesa vira `error` com `timeout`.
+- `error_type` `validation`, `conflict` e `unauthorized` são respostas esperadas. Defeito é o resto.
+- `campaigns.table.render` mede o pior quadro, não a média: use para comparar versões, não como taxa de quadros.
+- A amostragem de Integrações › Telemetria vale só aqui. O SDK publica a fração em `telemetry_sample_ratio`.
+- Não se perde a coleta do servidor quando o navegador bloqueia a do navegador.
+
+## Fora do SDK
+
+- [Umami](integrations.md#umami): as quatro ações de sempre. Não as repita aqui.
+- HTTP (`dndicas_http_*`): camada `request`. `table_rolls` e `table_combat` contam só leitura e recuperação. **Não some com as operações.**
+- Preparação do mestre: Campanhas termina ao chamar `factsChanged`. Da fila de divergências em diante, quem mede é a DND-123.
+
+## Consultas
+
+```promql
+# Uso em 7 dias, por operação
+sum by (operation) (increase(dndicas_campaign_operations_total{result="ok"}[7d]))
+
+# Falha técnica sobre todas as tentativas
+sum by (operation) (increase(dndicas_campaign_operations_total{result=~"error|partial"}[7d]))
+  / sum by (operation) (increase(dndicas_campaign_operations_total[7d]))
+
+# p95 no servidor
+histogram_quantile(0.95, sum by (operation, le) (rate(dndicas_campaign_operation_duration_seconds_bucket[7d])))
+
+# p95 da espera para abrir a mesa
+histogram_quantile(0.95, sum by (le) (rate(app_operation_duration_seconds_bucket{operation="campaigns.table.open",outcome="ok"}[7d])))
+
+# Comandos que a sala não respondeu, por desfecho
+sum by (outcome) (increase(dndicas_campaign_sync_recoveries_total[7d]))
+
+# Salas que caíram por defeito
+sum(increase(dndicas_campaign_rooms_closed_total{reason="failure"}[7d]))
+```
+
+As contagens reiniciam com o processo; `increase` e `rate` já tratam isso. Sem amostra no período não quer dizer zero falha.
+
+### Cadastro no Opex
+
+Fica fora deste repositório. Os valores exatos estão em [`opex.json`](../../docs/campaigns/dnd-108/opex.json), e
+`tests/backend/telemetry/opex-contract.test.ts` os confere com o que o dndicas publica. **Mudou uma operação? Atualize o arquivo, a tabela
+escrita à mão no teste e o Opex.**
+
+1. **Projeto** `dndicas`: ambiente `dndicas-prod` e repositório `nandobfer/dndicas`. É por eles que o Opex liga os números ao deploy.
+2. **Grupo** (`group`): camada `operation`, rótulo `operation`, total `dndicas_campaign_operations_total`, resultado `result` e histograma
+   `dndicas_campaign_operation_duration_seconds`.
+3. **Resultados** (`outcomes`): cadastre os sete. Um valor de fora vira erro não identificado no Opex.
+4. **Nomes** (`names` e `sdkNames`): todos na área **Campanhas**. As operações do navegador aparecem sozinhas; só falta o nome.
+5. **Vínculos** (`deliveries`): confirme cada operação nas entregas listadas. No Opex, o identificador é o `id` do grupo, um ponto e o valor.
+
+O caminho completo é operação → entrega (`deliveries`) → épico e issue (`tasks`) → deploy que levou os commits. O dndicas não mantém histórico
+de deploys, e páginas de uma versão anterior aparecem como `other`. As séries complementares não entram no cadastro: consulte no Prometheus.
+
+## Ligar, desligar e privacidade
+
+- **Integrações › Telemetria** liga por ambiente e define a amostragem do navegador. Padrão: ligada só em produção.
+- A mudança chega ao servidor em até 30 s. Páginas abertas param no próximo envio, pela resposta da rota.
+- A prévia e o desenvolvimento não têm o endpoint do Prometheus: ligar ali serve só para testar a coleta.
+- Do Not Track e Global Privacy Control (`features/telemetry/opt-out.ts`) desligam a coleta naquele navegador: as operações medidas, a prova da
+  sala, a fila de conferência e o aviso de desistência. A consulta e o reenvio do jogo continuam, sem a prova, e por isso sem desfecho.
+- A rota exige sessão, mesma origem, tamanho, frequência e catálogo. A pessoa serve só ao limite por minuto, em memória, e não é gravada.
+- `campaign_counted_outcomes` guarda por 7 dias o identificador do pedido e o da campanha, só para não contar duas vezes. Nada disso vai à coleta.
+- Desligada, a contagem não lê nem grava essas marcas, a sala não entrega a prova e o navegador não guarda comandos para conferir.
+  O que já estava na fila é descartado na próxima lista de participantes sem prova, e a rota responde à conferência sem ler o comando.
+- Sem conseguir ler a configuração, vale a última conhecida. No boot, desligada.
+- Permissões: `integrations.telemetria.{view,edit,test,logs,explore}`, sem concessão retroativa. Veja [Perfix](perfix.md).
+
+## Limitações
+
+- Uma queda do processo logo após o commit pode perder um sinal. O jogo não depende da coleta.
+- Uma geração de IA interrompida por prazo pode ter sido cobrada sem aparecer no consumo.
+- Sem dimensão por campanha: não dá para atribuir uma lentidão a uma sala.

@@ -4,12 +4,15 @@ import { DomainError } from "@/lib/api/route"
 import { recordAudit } from "@/lib/db"
 import { logger } from "@/lib/logger"
 import { deployment } from "@/lib/integrations/deployment"
-import { sessions, transcripts, tracks, chunks, lines, edits, people, events, type EditDoc, type LineDoc, type Recording } from "../../../models/recordings"
+import { sessions, transcripts, tracks, chunks, lines, edits, people, events, type EditDoc, type LineDoc } from "../../../models/recordings"
 import { NARRATION_LABEL, UNKNOWN_CHARACTER_LABEL, normalizeSearch, type CharacterRef } from "../../../recordings/transcript-types"
 import { analyses } from "../../../models/session-analysis"
+import { plays } from "../../../models/plays"
+import { analysisIdOf } from "../../analysis/source"
 import { requireCampaignOwner, missing } from "../../access"
 import { notify } from "../realtime"
 import { loadCast, type Cast } from "./attribution"
+import { measureCampaign } from "../../telemetry"
 import { agentAvailability, queueTranscript, wakeTranscripts } from "./worker"
 import { effectiveText } from "./queries"
 
@@ -45,6 +48,9 @@ export const attributionCommand = z
 
 const ACTIVE = ["queued", "running"]
 const conflict = () => new DomainError(409, "A transcrição mudou. Atualize a sessão e tente novamente.")
+const refuse = (): never => {
+    throw conflict()
+}
 const scopeOf = (campaignId: string) => ({ instance: deployment("livekit").instance, campaignId })
 const keyOf = (campaignId: string, operation: string) => `${deployment("livekit").instance}:${campaignId}:${operation}`
 const labelOf = (c: CharacterRef | null | undefined) => (c === undefined ? null : c === null ? UNKNOWN_CHARACTER_LABEL : c.label)
@@ -67,34 +73,51 @@ async function closedSession(campaignId: string, rid: string) {
     return r
 }
 
-/** Comando de sessão (iniciar ou tentar de novo), idempotente pelo registro em `events`. */
-async function sessionCommand(id: string, user: string, rid: string, input: z.infer<typeof transcriptCommand>, kind: "transcript-start" | "transcript-retry", run: (r: Recording) => Promise<void>) {
-    const campaignId = String((await requireCampaignOwner(id, user))._id)
-    const key = keyOf(campaignId, input.operation)
-    const previous = await events().findOne({ _id: key })
-    if (previous) {
-        if (previous.kind !== kind || previous.actor !== user || previous.session !== rid) throw conflict()
-        return { revision: previous.revision ?? 0 }
-    }
-    const r = await closedSession(campaignId, rid)
-    const t = await transcripts().findOne({ _id: rid })
-    if ((t?.revision ?? 0) !== input.revision) throw conflict()
-    if (r.audioStatus !== "available" || r.expiresAt <= Date.now()) throw new DomainError(409, "O áudio desta sessão não está mais disponível para transcrever.")
-    await run(r)
-    const revision = (await transcripts().findOne({ _id: rid }))?.revision ?? 0
-    await events().insertOne({ _id: key, actor: user, session: rid, campaignId, kind, revision, at: Date.now() })
-    await audit(user, campaignId, { recording: rid, kind, revision })
+/**
+ * "Transcrever sessão". A entrada na fila e o registro da operação vão na mesma transação (DND-108): repetido, o pedido devolve a
+ * primeira resposta mesmo que ela tenha se perdido. A revisão e o estado são conferidos nessa transação: uma mudança no meio do caminho
+ * recusa o pedido.
+ */
+export async function startTranscript(...args: Parameters<typeof start>) {
+    const { revision } = await measureCampaign("transcript.start", () => start(...args), { skip: (value) => value.replay })
     return { revision }
 }
-
-export function startTranscript(id: string, user: string, rid: string, input: z.infer<typeof transcriptCommand>) {
-    return sessionCommand(id, user, rid, input, "transcript-start", async (r) => {
-        const availability = await agentAvailability()
-        if (!availability.available) throw new DomainError(409, "A transcrição de sessões está indisponível. Confira Integrações › Agentes.")
-        const t = await transcripts().findOne({ _id: r._id })
-        if (t && !["disabled", "limit", "failed"].includes(t.status)) throw conflict()
-        if (!(await queueTranscript(r, { start: true }))) throw conflict()
+async function start(id: string, user: string, rid: string, input: z.infer<typeof transcriptCommand>) {
+    const campaignId = String((await requireCampaignOwner(id, user))._id)
+    const key = keyOf(campaignId, input.operation),
+        kind = "transcript-start"
+    const answered = async (session?: ClientSession) => {
+        const previous = await events().findOne({ _id: key }, { session })
+        if (!previous) return null
+        if (previous.kind !== kind || previous.actor !== user || previous.session !== rid) throw conflict()
+        return { revision: previous.revision ?? 0, replay: true }
+    }
+    const previous = await answered()
+    if (previous) return previous
+    const r = await closedSession(campaignId, rid)
+    if (r.audioStatus !== "available" || r.expiresAt <= Date.now()) throw new DomainError(409, "O áudio desta sessão não está mais disponível para transcrever.")
+    const availability = await agentAvailability()
+    if (!availability.available) throw new DomainError(409, "A transcrição de sessões está indisponível. Confira Integrações › Agentes.")
+    let revision: number | undefined
+    await queueTranscript(r, {
+        start: {
+            admit: async (current, session) => {
+                // A transação pode repetir: vale só o que a última tentativa gravou.
+                revision = undefined
+                if (await answered(session)) return false
+                if ((current?.revision ?? 0) !== input.revision || (current && !["disabled", "limit", "failed"].includes(current.status))) throw conflict()
+                return true
+            },
+            record: async (session) => {
+                revision = (await transcripts().findOne({ _id: rid }, { session }))?.revision ?? 0
+                await events().insertOne({ _id: key, actor: user, session: rid, campaignId, kind, revision, at: Date.now() }, { session })
+            },
+        },
     })
+    // O mesmo pedido entrou na frente, ou o áudio deixou de estar disponível.
+    if (revision === undefined) return (await answered()) ?? refuse()
+    await audit(user, campaignId, { recording: rid, kind, revision })
+    return { revision, replay: false }
 }
 
 /**
@@ -102,7 +125,11 @@ export function startTranscript(id: string, user: string, rid: string, input: z.
  * revisão, as transições de trechos, faixas e sessão e o registro da operação vão numa só transação: uma queda no
  * meio não deixa trechos pendentes numa sessão parada, e a mesma operação pode ser repetida. O aviso sai depois.
  */
-export async function retryTranscript(id: string, user: string, rid: string, input: z.infer<typeof transcriptCommand>) {
+export async function retryTranscript(...args: Parameters<typeof retry>) {
+    const { revision } = await measureCampaign("transcript.retry", () => retry(...args), { skip: (value) => value.replay })
+    return { revision }
+}
+async function retry(id: string, user: string, rid: string, input: z.infer<typeof transcriptCommand>) {
     const campaignId = String((await requireCampaignOwner(id, user))._id)
     const key = keyOf(campaignId, input.operation),
         kind = "transcript-retry"
@@ -111,7 +138,7 @@ export async function retryTranscript(id: string, user: string, rid: string, inp
     const previous = await events().findOne({ _id: key })
     if (previous) {
         if (previous.kind !== kind || previous.actor !== user || previous.session !== rid) throw conflict()
-        return { revision: previous.revision ?? 0 }
+        return { revision: previous.revision ?? 0, replay: true }
     }
     const r = await closedSession(campaignId, rid)
     if (r.audioStatus !== "available" || r.expiresAt <= Date.now()) throw new DomainError(409, "O áudio desta sessão não está mais disponível para transcrever.")
@@ -133,7 +160,7 @@ export async function retryTranscript(id: string, user: string, rid: string, inp
         await tracks().updateMany({ _id: { $in: failed }, state: { $in: ["partial", "planned"] } }, { $set: { state: "planned", attempts: 0, next: 0 } }, { session })
         if (!failed.length && !broken.modifiedCount) throw new DomainError(409, "Não há trechos com falha para tentar de novo.")
         const revision = t.revision + 1
-        await transcripts().updateOne({ _id: rid, revision: t.revision }, { $set: { status: "queued", next: 0, updatedAt: Date.now() }, $inc: { revision: 1 } }, { session })
+        await transcripts().updateOne({ _id: rid, revision: t.revision }, { $set: { status: "queued", next: 0, queuedAt: Date.now(), updatedAt: Date.now() }, $inc: { revision: 1 }, $unset: { startedAt: 1, finishedAt: 1 } }, { session })
         await events().insertOne({ _id: key, actor: user, session: rid, campaignId, kind, revision, at: Date.now() }, { session })
         return { revision, replay: false }
     })
@@ -142,13 +169,19 @@ export async function retryTranscript(id: string, user: string, rid: string, inp
         await notify(r, "transcript", false, false)
         wakeTranscripts()
     }
-    return { revision: result.revision }
+    return result
 }
 
 type Change = EditDoc["changes"][number]
 
 /** A análise já iniciada (DND-103) fica desatualizada; reprocessar é decisão do mestre. */
-const outdateAnalysis = (rid: string, session: ClientSession) => analyses().updateOne({ _id: rid, status: { $ne: "disabled" } }, { $set: { stale: true }, $inc: { revision: 1 } }, { session })
+async function outdateAnalysis(campaignId: string, rid: string, session: ClientSession) {
+    // A análise de uma partida tem um id só, em geral o da primeira gravação: as demais chegam a ela pela partida.
+    const linked = await plays().find({ campaignId, recordings: rid }, { session }).toArray()
+    const ids = new Set([rid])
+    for (const play of linked) ids.add(await analysisIdOf(play, session))
+    await analyses().updateMany({ _id: { $in: [...ids] }, campaignId, status: { $ne: "disabled" } }, { $set: { stale: true }, $inc: { revision: 1 } }, { session })
+}
 
 /** Correção de uma linha: texto, falante e personagem, com histórico. */
 export async function editLine(id: string, user: string, rid: string, lineId: string, input: z.infer<typeof lineCommand>) {
@@ -196,7 +229,7 @@ export async function editLine(id: string, user: string, rid: string, lineId: st
         if (!saved.modifiedCount) throw conflict()
         await edits().insertOne({ _id: `${key}:${lineId}`, operation: key, session: rid, line: lineId, actor: user, at: Date.now(), revision, kind: "edit", changes }, { session })
         await transcripts().updateOne({ _id: rid }, { $inc: { revision: 1 } }, { session })
-        await outdateAnalysis(rid, session)
+        await outdateAnalysis(campaignId, rid, session)
         return { revision, changes }
     })
     if (result.changes.length) {
@@ -257,7 +290,7 @@ export async function attributeLines(id: string, user: string, rid: string, inpu
         }
         if (out.length) {
             await transcripts().updateOne({ _id: rid }, { $inc: { revision: 1 } }, { session })
-            await outdateAnalysis(rid, session)
+            await outdateAnalysis(campaignId, rid, session)
         }
         return out
     })

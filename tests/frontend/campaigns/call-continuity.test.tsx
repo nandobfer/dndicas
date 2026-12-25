@@ -36,7 +36,7 @@ vi.mock("@/features/campaigns/hooks/useCampaignTable", () => ({
 }))
 vi.mock("@/features/campaigns/table/realtime/session", async () => ({
     TableContext: (await import("react")).createContext(null),
-    useTableSession: () => ({ room: published ? { ready, members: new Map() } : undefined }),
+    useTableSession: () => ({ room: published ? { ready, members: new Map(), bindSignals: vi.fn() } : undefined }),
 }))
 vi.mock("@/features/campaigns/components/tokens/TokenWorkspace", () => ({
     TokenWorkspace: () => <canvas aria-label="Mapa" onClick={mocks.click} />,
@@ -205,10 +205,13 @@ it("reabre o transporte da mesa, reconcilia a revisão e mantém a mesma faixa n
     admit()
     expect(room!.ready).toBe(true)
     expect(screen.getAllByText(/Gravando.*00:00:3/).length).toBeGreaterThan(0)
+    const dropped = vi.fn()
+    room!.signals = { dropped } as never
     act(() => {
         sockets[0].dispatchEvent(new CloseEvent("close", { code: 1006 }))
     })
     expect(room!.ready).toBe(false)
+    expect(dropped).toHaveBeenCalledOnce()
     revision++
     act(() => {
         bus.emit(CAMPAIGN_EVENTS.recording, { campaignId: "c", revision })

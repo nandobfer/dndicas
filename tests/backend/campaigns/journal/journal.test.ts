@@ -15,6 +15,7 @@ import { JOURNAL_LIMITS } from "@/features/campaigns/journal/constants"
 import { journalRoute } from "@/features/campaigns/server/journal/route"
 import { removeMember } from "@/features/campaigns/server/members"
 import { seedPlayers } from "../accounts"
+import { collect, outcomes } from "../../telemetry/signals"
 
 const U = vi.hoisted(() => ({ gm: "a00000000000000000000001", A: "a00000000000000000000002", B: "a00000000000000000000003", admin: "a00000000000000000000009" }))
 const m = vi.hoisted(() => ({
@@ -502,5 +503,40 @@ describe("notas pessoais", () => {
         await data(call("notes", "POST", note({ sharedWithMaster: true }), { as: U.A }), 201)
         expect(new Set(m.publish.mock.lastCall![0])).toEqual(new Set([U.gm, U.A].map(campaignsUserChannel)))
         expect(JSON.stringify(m.audit.mock.calls)).not.toMatch(/taverneiro/)
+    })
+})
+
+describe("medição (DND-108)", () => {
+    const secret = "Escondida\n\n> [!segredo] Traição\n> Ele é o vilão."
+    it("gravar só para o mestre não conta como publicação", async () => {
+        collect()
+        const before = { save: outcomes("journal.save"), publish: outcomes("journal.publish") }
+        const gained = () =>
+            Object.fromEntries(
+                (["save", "publish"] as const).map((name) => [name, Object.fromEntries(Object.entries(outcomes(`journal.${name}`)).map(([key, value]) => [key, value - (before[name][key] ?? 0)]).filter(([, value]) => value))]),
+            )
+        const operation = crypto.randomUUID()
+        const { id: entryId, revision } = await create({ visibility: master, body: secret }, { operation })
+        await create({ visibility: master, body: secret }, { operation })
+        expect(gained()).toEqual({ save: { ok: 1 }, publish: {} })
+        const edited = await save(entryId, revision, { visibility: master, body: "Outro texto." })
+        expect(gained()).toEqual({ save: { ok: 2 }, publish: {} })
+        // Passar a mostrar é publicar; editar o que está à vista também.
+        const shown = await save(entryId, edited.revision, { visibility: party, body: "Outro texto." })
+        const again = await save(entryId, shown.revision, { visibility: party, body: "Texto novo." })
+        expect(gained()).toEqual({ save: { ok: 2 }, publish: { ok: 2 } })
+        // Recolher não mostra nada a ninguém.
+        await save(entryId, again.revision, { visibility: master, body: "Texto novo." })
+        expect(gained()).toEqual({ save: { ok: 3 }, publish: { ok: 2 } })
+        await save(entryId, 1, { visibility: party }, 409)
+        expect(gained()).toEqual({ save: { ok: 3 }, publish: { ok: 2, conflict: 1 } })
+        const open = await create()
+        expect(gained()).toEqual({ save: { ok: 3 }, publish: { ok: 3, conflict: 1 } })
+        // Restaurar uma versão não passa por salvar, e também muda o que os jogadores leem. Excluir, não.
+        const renamed = await save(open.id, open.revision, { title: "Segunda" })
+        const restored = await data(call(`entries/${open.id}/versions/1/restore`, "POST", {}, { rev: renamed.revision }))
+        expect(gained()).toEqual({ save: { ok: 3 }, publish: { ok: 5, conflict: 1 } })
+        await data(call(`entries/${open.id}`, "DELETE", undefined, { rev: restored.revision }))
+        expect(gained()).toEqual({ save: { ok: 3 }, publish: { ok: 5, conflict: 1 } })
     })
 })

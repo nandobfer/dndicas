@@ -33,6 +33,11 @@ export async function register() {
         const { startCronScheduler } = await import("@/lib/integrations/scheduler")
         startCronScheduler()
 
+        // DND-108: liga a coleta conforme Integrações › Telemetria e acompanha as mudanças.
+        void import("@/features/telemetry/server/settings")
+            .then(({ startTelemetry }) => startTelemetry())
+            .catch((error: unknown) => logger.error({ reason: (error as Error)?.name }, "[boot] Falha ao iniciar a coleta da telemetria"))
+
         // DND-75: preparações de combate do Maddox que o reinício deixou sem job (a fila vive só na memória) voltam à fila.
         void import("@/features/maddox/server/combat-prep-recovery")
             .then(({ recoverCombatPreps }) => recoverCombatPreps())

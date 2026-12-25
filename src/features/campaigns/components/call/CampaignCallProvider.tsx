@@ -1,8 +1,9 @@
 "use client"
-import { createContext, useContext, type ReactNode } from "react"
+import { createContext, useContext, useState, type ReactNode } from "react"
 import { isAxiosError } from "axios"
 import { useCampaign } from "../../hooks/useCampaigns"
 import { useCampaignCall } from "../../hooks/useCampaignCall"
+import { TableOpening, TableOpeningContext } from "../../hooks/useTableTelemetry"
 import { usePreferences } from "../../call/preferences"
 import type { Campaign, CampaignMember } from "../../types"
 import type { Peer } from "@/features/livekit/client/session"
@@ -13,16 +14,19 @@ export const CampaignQuery = createContext<ReturnType<typeof useCampaign> | null
 export function CampaignScope({ id, children }: { id: string; children: ReactNode }) {
     const query = useCampaign(id),
         c = query.data
+    const [opening] = useState(() => new TableOpening())
     const denied = isAxiosError(query.error) && [401, 403, 404].includes(query.error.response?.status ?? 0)
     return (
         <CampaignQuery.Provider value={query}>
-            {c?.status === "active" && c.kind !== "adventure" && !denied ? (
-                <CampaignCallProvider campaign={c} key={`${c.id}:${c.me.userId}:${c.me.id}`}>
-                    <RecordingProvider campaign={c}>{children}</RecordingProvider>
-                </CampaignCallProvider>
-            ) : (
-                children
-            )}
+            <TableOpeningContext.Provider value={opening}>
+                {c?.status === "active" && c.kind !== "adventure" && !denied ? (
+                    <CampaignCallProvider campaign={c} key={`${c.id}:${c.me.userId}:${c.me.id}`}>
+                        <RecordingProvider campaign={c}>{children}</RecordingProvider>
+                    </CampaignCallProvider>
+                ) : (
+                    children
+                )}
+            </TableOpeningContext.Provider>
         </CampaignQuery.Provider>
     )
 }

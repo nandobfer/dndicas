@@ -24,6 +24,7 @@ import { presentDocument, readReveal, reveal, withdraw } from "./reveal"
 import { publishState, readState, saveStateDraft } from "./state"
 import { requireOwnView, viewAs } from "./view-as"
 import { loadViewer } from "./visibility"
+import { measureCampaign } from "../telemetry"
 
 /**
  * `/api/campaigns/[id]/journal/[[...path]]` (DND-102). Fronteira: `campaigns.play` + vínculo ativo; escritas do mestre
@@ -69,7 +70,7 @@ export const journalRoute = withRoute<{ id: string }>(async ({ req, params }) =>
         if (first === "search" && !second && method === "GET") {
             const q = journalQuerySchema.safeParse(query.get("q") ?? "")
             if (!q.success) throw new DomainError(400, q.error.issues[0]?.message ?? "Busca inválida.")
-            return reply(await searchJournal(viewer, q.data))
+            return reply(await measureCampaign("journal.consult", () => searchJournal(viewer, q.data)))
         }
         if (first === "state" && method === "GET" && !second) return reply(await readState(viewer))
         if (first === "state" && method === "PUT" && !second) return reply(await saveStateDraft(campaignId, account.id, revision(), journalStateInputSchema.parse(await body())))

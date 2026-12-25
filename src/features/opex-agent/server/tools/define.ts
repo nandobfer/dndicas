@@ -66,8 +66,8 @@ export function defineTool<I>(def: OpexToolDef<I>): OpexToolDef<I> {
 
 /** Erro devolvido ao modelo (mensagem acionável, sem stack). */
 export class OpexToolError extends Error {
-    constructor(message: string) {
-        super(message)
+    constructor(message: string, options?: ErrorOptions) {
+        super(message, options)
         this.name = "OpexToolError"
     }
 }

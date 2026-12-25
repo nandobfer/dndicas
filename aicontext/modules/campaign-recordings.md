@@ -31,7 +31,7 @@ Com uma [partida](campaign-shield.md) aberta no Escudo do Mestre (DND-131), a gr
 
 ## Transcrição por participante (DND-101)
 
-Ao terminar, a transcrição grava a pendência `analyze`, que inicia a [análise da sessão](campaign-session-analysis.md) (DND-103). Corrigir uma fala depois marca a análise como desatualizada.
+Ao terminar, a transcrição grava a pendência `analyze`, que inicia a [análise da sessão](campaign-session-analysis.md) (DND-103). Corrigir uma fala depois marca a análise como desatualizada. Vale para qualquer gravação da partida. "Transcrever sessão" grava a entrada na fila e a operação na mesma transação: repetir o pedido devolve a primeira resposta. Os horários da tentativa (`queuedAt`, `startedAt`, `finishedAt`) alimentam a [telemetria](telemetry.md).
 
 A sessão encerrada com áudio disponível entra na fila de transcrição: cada faixa de microfone é transcrita em pt-BR, por trechos de fala, no mesmo relógio absoluto do player. A transcrição continua legível depois que o áudio expira ou é excluído; só o ▶ fica desabilitado ("Mídia indisponível: áudio expirado/excluído. A transcrição continua disponível.").
 

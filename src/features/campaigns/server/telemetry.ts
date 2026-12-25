@@ -1,0 +1,252 @@
+import mongoose from "mongoose"
+import { z } from "zod"
+import { DomainError } from "@/lib/api/route"
+import { telemetry } from "@/features/telemetry/server/telemetry"
+import { MOVE_BLOCKED } from "../barriers/blocked"
+import { countedOutcomes } from "../models/counted-outcomes"
+import { admissionProof, admittedUser } from "./admission-proof"
+import {
+    CAMPAIGN_AI_AREAS,
+    CAMPAIGN_AI_ORIGINS,
+    CAMPAIGN_RECOVERIES,
+    CAMPAIGN_ROOM_CLOSES,
+    CAMPAIGN_SERVER_OPERATIONS,
+    CAMPAIGN_STAGE_BUCKETS,
+    CAMPAIGN_TRANSPORTS,
+    CAMPAIGN_UNTIMED,
+    SYNC_PROOF_HEADER,
+    SYNC_REASON_HEADER,
+    SYNC_RECHECK,
+    syncReason,
+    type CampaignOperation,
+    type CampaignRecovery,
+    type CampaignResult,
+    type CampaignRoomClose,
+    type CampaignStage,
+    type CampaignTransport,
+} from "../telemetry-catalog"
+
+/**
+ * Sinais do servidor de Campanhas (DND-108), no exportador único do app. Conte sempre depois do commit e fora do callback da
+ * transação, que o Mongo pode repetir. Nada daqui lança: sem coleta, o jogo segue igual.
+ */
+
+const operations = telemetry.counter("dndicas_campaign_operations_total", "Operações de Campanhas, por resultado")
+const durations = telemetry.histogram("dndicas_campaign_operation_duration_seconds", { help: "Tempo das operações de Campanhas no servidor" })
+const commands = telemetry.counter("dndicas_campaign_sync_commands_total", "Comandos da mesa confirmados, por transporte")
+const bytes = telemetry.counter("dndicas_campaign_sync_bytes_total", "Bytes trocados pela sala da mesa, por sentido")
+const recoveries = telemetry.counter("dndicas_campaign_sync_recoveries_total", "Comandos da mesa que ficaram sem resposta, por desfecho")
+/** À parte dos desfechos: o servidor pode ter contado o mesmo comando e só a resposta ter se perdido. */
+const unsettled = telemetry.counter("dndicas_campaign_sync_unsettled_total", "Comandos sem resposta que o navegador desistiu de conferir")
+const opened = telemetry.counter("dndicas_campaign_rooms_opened_total", "Salas da mesa abertas")
+const closed = telemetry.counter("dndicas_campaign_rooms_closed_total", "Salas da mesa encerradas, por motivo")
+const stages = telemetry.histogram("dndicas_campaign_stage_seconds", { help: "Espera e processamento das etapas longas da sessão", limits: CAMPAIGN_STAGE_BUCKETS })
+const aiCost = telemetry.counter("dndicas_campaign_ai_cost_usd_total", "Custo de IA das sessões, cobrado e estimado")
+const aiTokens = telemetry.counter("dndicas_campaign_ai_tokens_total", "Tokens das gerações de IA das sessões, de entrada e de saída")
+const aiUnknown = telemetry.counter("dndicas_campaign_ai_unknown_cost_total", "Gerações de IA das sessões sem custo cobrado conhecido")
+
+/** Desligada, a medição também não lê nem grava nada. */
+export const measuring = () => telemetry.settings().enabled
+
+function safely(emit: () => void) {
+    try {
+        emit()
+    } catch {
+        // A coleta nunca interrompe a operação medida.
+    }
+}
+
+/** Publica em zero o que é contado: sem isso, o primeiro uso depois de um deploy não aparece como aumento. */
+export function seedCampaignSeries() {
+    safely(() => {
+        for (const [operation, results] of Object.entries(CAMPAIGN_SERVER_OPERATIONS)) for (const result of results) operations({ operation, result }, 0)
+        for (const transport of CAMPAIGN_TRANSPORTS) for (const kind of ["new", "repeated"]) commands({ transport, kind }, 0)
+        for (const direction of ["in", "out"]) bytes({ direction }, 0)
+        for (const outcome of CAMPAIGN_RECOVERIES) recoveries({ outcome }, 0)
+        unsettled({}, 0)
+        opened({}, 0)
+        for (const reason of CAMPAIGN_ROOM_CLOSES) closed({ reason }, 0)
+        for (const area of CAMPAIGN_AI_AREAS) {
+            for (const kind of ["charged", "estimated"]) aiCost({ area, kind }, 0)
+            for (const kind of ["input", "output"]) aiTokens({ area, kind }, 0)
+            aiUnknown({ area }, 0)
+        }
+    })
+}
+
+/** Regra respondida com um status que diria outra coisa: a parede não é disputa entre janelas, e a mesa cheia não é defeito. */
+const RULES = new Set<string | undefined>([MOVE_BLOCKED, "TABLE_FULL"])
+
+/** Resposta esperada do domínio ou falha técnica. Só `error` conta como defeito. */
+export function campaignFailure(error: unknown): CampaignResult {
+    if (error instanceof z.ZodError) return "refused"
+    // Resposta ao modelo: a causa, quando existe, diz se foi recusa ou falha.
+    if (error instanceof Error && error.name === "OpexToolError") return error.cause ? campaignFailure(error.cause) : "refused"
+    if (error instanceof DOMException && error.name === "AbortError") return "cancelled"
+    if (error instanceof DomainError && RULES.has(error.code)) return "refused"
+    if (!(error instanceof DomainError) || error.status >= 500) return "error"
+    if (error.status === 409) return "conflict"
+    return [401, 403, 404].includes(error.status) ? "denied" : "refused"
+}
+
+/** Conta uma operação encerrada. `seconds` só quando o tempo é do servidor. */
+export function countCampaign(operation: CampaignOperation, result: CampaignResult, seconds?: number) {
+    safely(() => {
+        const known: readonly CampaignResult[] = CAMPAIGN_SERVER_OPERATIONS[operation]
+        const counted = [result, "refused" as const].find((value) => known.includes(value))
+        if (!counted) return
+        operations({ operation, result: counted })
+        if (seconds !== undefined && Number.isFinite(seconds) && !CAMPAIGN_UNTIMED.has(operation)) durations({ operation }, Math.max(0, seconds))
+    })
+}
+
+/**
+ * Mede `run` e devolve o resultado, ou relança o erro, sem alteração. `skip` tira da conta o que não é uso novo, como a repetição do
+ * mesmo pedido; `result` classifica um retorno que não é sucesso; `as` troca a operação pelo que o commit fez; `ignore` tira da conta
+ * a recusa de um pedido que já foi contado.
+ */
+export async function measureCampaign<T>(
+    operation: CampaignOperation,
+    run: () => Promise<T>,
+    { skip, result, as, ignore }: { skip?: (value: T) => boolean; result?: (value: T) => CampaignResult; as?: (value: T) => CampaignOperation; ignore?: (error: unknown) => Promise<boolean> } = {},
+): Promise<T> {
+    const start = performance.now()
+    const seconds = () => (performance.now() - start) / 1000
+    let value: T
+    try {
+        value = await run()
+    } catch (error) {
+        const took = seconds()
+        if (measuring() && !(await ignore?.(error))) countCampaign(operation, campaignFailure(error), took)
+        throw error
+    }
+    safely(() => {
+        if (!skip?.(value)) countCampaign(as?.(value) ?? operation, result?.(value) ?? "ok", seconds())
+    })
+    return value
+}
+
+/**
+ * Se este é o primeiro desfecho do pedido. A recusa e o cancelamento, ou o reenvio da mesma desistência, chegam em qualquer ordem e em
+ * qualquer processo: quem decide é o banco. Sem ele, conta: é melhor um desfecho a mais do que esconder a falha. Desligada, `false`.
+ */
+export async function firstOutcome(scope: "scene" | "expose" | "sync" | "sync-failed", campaignId: string, operation: string): Promise<boolean> {
+    if (!measuring()) return false
+    if (mongoose.connection.readyState !== 1) return true
+    const _id = `${scope}:${campaignId}:${operation}`.toLowerCase()
+    try {
+        return (await countedOutcomes().updateOne({ _id }, { $setOnInsert: { at: new Date() } }, { upsert: true, maxTimeMS: 2_000 })).upsertedCount === 1
+    } catch (error) {
+        return (error as { code?: unknown } | null)?.code !== 11_000
+    }
+}
+
+/** Desfechos que uma pessoa pode somar por minuto, em memória. O que passa não conta nem grava. */
+export const RECOVERIES_PER_MINUTE = 60
+const PEOPLE = 5_000
+const globalQuota = globalThis as typeof globalThis & { __campaignRecoveryQuota?: Map<string, { left: number; until: number }> }
+const quota = (globalQuota.__campaignRecoveryQuota ??= new Map())
+/** Quantos dos `amount` desfechos ainda cabem no minuto desta pessoa. */
+function allowed(userId: string, amount = 1): number {
+    const now = Date.now()
+    let mine = quota.get(userId)
+    if (!mine || mine.until <= now) {
+        if (quota.size >= PEOPLE) for (const [key, { until }] of quota) if (until <= now) quota.delete(key)
+        if (quota.size >= PEOPLE) return 0
+        quota.set(userId, (mine = { left: RECOVERIES_PER_MINUTE, until: now + 60_000 }))
+    }
+    const taken = Math.min(amount, mine.left)
+    mine.left -= taken
+    return taken
+}
+
+/** Entregue pela sala a quem ela admitiu. Desligada a coleta, não há prova, e o navegador nem confere os pendentes. */
+export const recoveryProof = (campaignId: string, userId: string) => (measuring() ? admissionProof(campaignId, userId) : undefined)
+
+/**
+ * A pessoa logada que a sala desta campanha já admitiu, mesmo que tenha perdido o acesso depois. Se a sessão não pôde ser lida, vale a
+ * assinatura: a falha técnica também precisa contar.
+ */
+async function admitted(headers: Pick<Headers, "get">, campaignId: string): Promise<string | undefined> {
+    const userId = admittedUser(campaignId, headers.get(SYNC_PROOF_HEADER))
+    if (!userId) return
+    const { auth } = await import("@/features/perfix/server/auth")
+    const session = await auth().catch(() => ({ userId }))
+    return session.userId === userId ? userId : undefined
+}
+
+interface Resend {
+    headers: Pick<Headers, "get">
+    campaignId: string
+    operation: string
+}
+/**
+ * Como terminou um comando que a sala não respondeu, uma vez por pedido e só para quem ela admitiu. `failed` não é o fim: a tentativa
+ * seguinte ainda conta o dela.
+ */
+export async function countRecovery({ headers, campaignId, operation }: Resend, outcome: CampaignRecovery) {
+    if (!measuring()) return
+    const userId = await admitted(headers, campaignId)
+    if (!userId || !allowed(userId)) return
+    if (await firstOutcome(outcome === "failed" ? "sync-failed" : "sync", campaignId, operation)) safely(() => recoveries({ outcome }))
+}
+/** Pendentes que o navegador desistiu de conferir, somados. Chega pela sala, de quem está nela. Não é desfecho. */
+export function countLost(userId: string, amount: number) {
+    safely(() => unsettled({}, allowed(userId, amount)))
+}
+/**
+ * Mede a consulta ou o reenvio por HTTP de um comando que a sala não respondeu, desde a conferência de acesso: quem saiu da campanha é
+ * recusado antes de chegar ao comando. `outcome` diz como terminou o que deu certo; sem valor, ainda não terminou.
+ */
+export async function measureRecovery<T>(resend: Resend, run: () => Promise<T>, outcome?: (value: T) => CampaignRecovery | undefined): Promise<T> {
+    const reason = resend.headers.get(SYNC_REASON_HEADER)
+    // Identificadores vêm do pedido: sem o formato certo, não são de nenhum comando.
+    const known = (syncReason(reason) === "fallback" || reason === SYNC_RECHECK) && mongoose.isObjectIdOrHexString(resend.campaignId) && z.uuid().safeParse(resend.operation).success
+    if (!known) return run()
+    try {
+        const value = await run()
+        const ended = outcome?.(value)
+        if (ended) await countRecovery(resend, ended)
+        return value
+    } catch (error) {
+        // Sem sessão, não dá para saber se o pedido é de alguém da mesa.
+        if (!(error instanceof DomainError && error.status === 401)) await countRecovery(resend, campaignFailure(error) === "error" ? "failed" : "discarded")
+        throw error
+    }
+}
+/** As rotas de comando da mesa. O reenvio que vale é contado em `commitTable`, que sabe se ele já tinha valido. */
+export const measureResend = <T>(req: Pick<Request, "headers">, campaignId: string, run: () => Promise<T>) =>
+    measureRecovery({ headers: req.headers, campaignId, operation: req.headers.get("X-Operation") ?? "" }, run)
+
+export const countCommand = (transport: CampaignTransport, repeated: boolean) => safely(() => commands({ transport, kind: repeated ? "repeated" : "new" }))
+export const countBytes = (direction: "in" | "out", amount: number) => safely(() => bytes({ direction }, amount))
+export const countRoomOpened = () => safely(() => opened({}))
+export const countRoomClosed = (reason: CampaignRoomClose) => safely(() => closed({ reason }))
+
+/** Tempo entre dois horários gravados no banco. Sem um deles (registro antigo), não há medida. */
+export function observeStage(stage: CampaignStage, phase: "wait" | "work", from: number | null | undefined, to: number | null | undefined) {
+    if (!from || !to || to < from) return
+    safely(() => stages({ stage, phase }, (to - from) / 1000))
+}
+
+/** Operação de um comando da mesa. Os cortes finos (tamanho, luz, porta) contam como edição. */
+export function tableSignal(kind: string, action: string): CampaignOperation {
+    if (action === "undo" || action === "redo") return "table.history"
+    if (kind === "exploration") return "table.explore"
+    if (kind === "drawings") return "table.draw"
+    return action === "move" ? "table.move" : "table.edit"
+}
+
+type Usage = Partial<Record<"charged" | "estimated" | "input" | "output", number | null>>
+/** Consumo recém-registrado de uma geração. O custo desconhecido é contado à parte e nunca vira zero; os tokens contam mesmo sem ele. */
+export function countAiUsage(origin: string, { charged, estimated, input, output }: Usage) {
+    const area = CAMPAIGN_AI_ORIGINS[origin]
+    if (!area) return
+    safely(() => {
+        if (typeof charged === "number") aiCost({ area, kind: "charged" }, charged)
+        else aiUnknown({ area })
+        if (typeof estimated === "number") aiCost({ area, kind: "estimated" }, estimated)
+        if (typeof input === "number") aiTokens({ area, kind: "input" }, input)
+        if (typeof output === "number") aiTokens({ area, kind: "output" }, output)
+    })
+}

@@ -10,6 +10,7 @@ import { GET as scenes } from "@/app/api/campaigns/[id]/scenes/[[...path]]/route
 import { GET as table } from "@/app/api/campaigns/[id]/table/route"
 import { GET as image } from "@/app/api/campaigns/[id]/table/image/[version]/route"
 import { DomainError } from "@/lib/api/route"
+import { collect, outcomes } from "../telemetry/signals"
 import { offTable } from "./legacy-draft"
 import { archiveCampaign } from "@/features/campaigns/server/campaigns"
 const m = vi.hoisted(() => ({ publish: vi.fn(), audit: vi.fn(), get: vi.fn() }))
@@ -158,7 +159,10 @@ it("serializa repetições, edições e ativações", async () => {
     expect(m.publish).toHaveBeenCalledTimes(1)
     const a = (await pair[0].json()).data.id,
         b = await create()
+    collect()
+    const before = outcomes("scene.activate")
     expect((await Promise.all([a, b].map((x) => call(x + "/activate", "POST")))).map((r) => r.status).sort()).toEqual([200, 409])
+    expect(outcomes("scene.activate")).toEqual({ ...before, ok: (before.ok ?? 0) + 1, conflict: (before.conflict ?? 0) + 1 })
     const active = (await (await state()).json()).data.activeScene.id,
         other = active === a ? b : a
     expect((await Promise.all(["X", "Y"].map((x) => call(other, "PATCH", x)))).map((r) => r.status).sort()).toEqual([200, 409])

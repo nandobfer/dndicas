@@ -26,7 +26,7 @@ O [Hocuspocus](hocuspocus.md) tem armazenamento por ambiente em `scopedPersisten
 [LiveKit](livekit.md) e Hocuspocus compartilham `deployment` e `scopedService` em `src/lib/integrations/` para separar configurações, saúde e logs. O LiveKit usa o editor padrão e o cofre para os dois campos privados, sem revelação ou atualização pelo Agente Opex. Apenas o teste interno pode ser agendado. O diagnóstico extra aceita ações explícitas do navegador.
 
 Central administrativa das integrações do DnDicas. Desde a **DND-79**, ela é a biblioteca
-**`@nandobfer/integracoes` v0.29.4** (`github:nandobfer/integracoes#v0.29.4`), a mesma do Opex e do Zaturno CRM: o
+**`@nandobfer/integracoes` v0.36.0** (`github:nandobfer/integracoes#v0.36.0`), a mesma do Opex e do Zaturno CRM: o
 núcleo (catálogo, resolvedor, cofre, store, debug, logs, teste de conexão em NDJSON, explorador OpenAPI, agendador,
 health-check e a UI da lista e do detalhe) vem da biblioteca; o app só compõe o registro, injeta os serviços e
 mantém as fachadas de sempre. Toda configuração que antes vivia no `.env` é lida e gravada no MongoDB.
@@ -103,6 +103,7 @@ dndicas (`legacyEnv()` em `src/lib/integrations/legacy-env.ts`, que deriva o for
 | `crons` | Crons | lib `/crons` | Agendador, rotinas e `cronSecret`; aba "Jobs do Agente Opex" |
 | `ai_providers` + `ai` | Provedores de IA + Agentes | lib `/ia` | Provedores fixos (`ai_opencode`, `ai_opencode_go`, `ai_gemini`, `ai_anthropic`, `ai_openai`, `ai_deepseek`, `ai_command_code`, `ai_jev`, `ai_vercel_gateway`), customizados, chaveiro, modelos, consumo; `fx_ptax` e `models_dev` (custos). Ver `ai.md` |
 | `analytics_umami` | Analytics (Umami) | app | Script do layout raiz |
+| `telemetria` | Telemetria | definição da lib, campos reduzidos | Coleta por ambiente e amostragem do navegador. Sem Prometheus nem Umami: quem os lê é o Opex. Ver `telemetry.md` |
 | `translation` | Tradução | app | Tradutor padrão dos scripts de seed, LibreTranslate e Google Cloud Translation |
 | `engramind` | Engramind | definição da lib, servidor e editor do app | Mesmas chaves (inclusive os 7 `agentToken*`); configuração automática, pendências, webhook, Migração e Visualização seguem em `src/features/engramind` e `/api/engramind/*` (ver `engramind.md`) |
 | `termos` | Termos e privacidade | lib `/termos` | Versões publicadas, aceite e o Redator de termos (IA). Ver `legal.md` |

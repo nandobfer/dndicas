@@ -6,7 +6,7 @@ import { recordAiConsumption } from "@/lib/ai/consumption"
 import { describeAiError, prepareModel, samplingOptions, type PreparedModel } from "@/lib/ai/stream"
 import { aiEndUser } from "@/lib/ai/end-user"
 import { loggerFor } from "@/lib/logger"
-import { OPEX_ANONYMOUS_CONSUMPTION_ORIGIN, OPEX_CONSUMPTION_ORIGIN, type OpexProviderId } from "../constants"
+import { OPEX_ANONYMOUS_CONSUMPTION_ORIGIN, OPEX_CAMPAIGN_CONSUMPTION_ORIGIN, OPEX_CONSUMPTION_ORIGIN, type OpexProviderId } from "../constants"
 import { appDocsInstructions } from "../app-docs"
 import { omitOtherCampaigns, redactToolCalls, selectHistory, stripPastReasoning, summaryFromOtherCampaign, withTurnContext } from "../history"
 import type { OpexFocusInput } from "../focus"
@@ -64,7 +64,7 @@ export function instructionsFor(settings: OpexAgentSettings, scope: OpexServerSc
     ].join("\n")
 }
 
-const consumptionOrigin = (scope: OpexServerScope) => (scope.kind === "anonymous" ? OPEX_ANONYMOUS_CONSUMPTION_ORIGIN : OPEX_CONSUMPTION_ORIGIN)
+const consumptionOrigin = (scope: OpexServerScope) => (scope.kind === "anonymous" ? OPEX_ANONYMOUS_CONSUMPTION_ORIGIN : scope.campaign ? OPEX_CAMPAIGN_CONSUMPTION_ORIGIN : OPEX_CONSUMPTION_ORIGIN)
 
 /** Ferramentas e política do turno, conforme o papel. */
 function toolsForTurn(scope: OpexServerScope, settings: OpexAgentSettings): { tools: OpexTool[]; overrides: Record<string, boolean> } {

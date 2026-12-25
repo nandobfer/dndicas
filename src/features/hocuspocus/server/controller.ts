@@ -2,13 +2,13 @@ import { HocuspocusProvider } from "@hocuspocus/provider"
 import { Doc } from "yjs"
 import { getIntegrationConfig } from "@/lib/integrations/config"
 import { settings } from "./environment"
-import { closers, generation } from "./lifecycle"
+import { closers, generation, type CloseReason } from "./lifecycle"
 import { DiagnosticError, type DiagnosticCode } from "../diagnostics"
 import { probePublic } from "./probe"
 
 type Grant = { id: string; token: string; until: number }
 type Event = { type: string; id: string; payload: string }
-export async function controller(scope: string, receive: (message: Event) => void, ended: () => void) {
+export async function controller(scope: string, receive: (message: Event) => void, ended: (reason: CloseReason) => void, traffic?: (direction: "in" | "out", bytes: number) => void) {
     const version = generation()
     const fields = await getIntegrationConfig("hocuspocus")
     const config = settings(fields)
@@ -39,20 +39,24 @@ export async function controller(scope: string, receive: (message: Event) => voi
             rejected = true
             close()
         },
-        onClose: close,
+        onClose: () => close(),
         onStateless: ({ payload }) => {
             const m = JSON.parse(payload)
             if (m.type === "ready") ready = m.protocol === 1
             else if (m.type === "granted" || m.type === "denied") requests.get(m.requestId)?.(m.type === "granted" ? m : undefined)
-            else if (!closed) receive(m)
+            else if (!closed) {
+                traffic?.("in", Buffer.byteLength(payload))
+                receive(m)
+            }
         },
     })
-    function close() {
+    /** Sem motivo, a conexão com o Hocuspocus caiu ou foi recusada. */
+    function close(reason: CloseReason = "failure") {
         if (closed) return
         closed = true
         closers.delete(close)
         for (const reject of requests.values()) reject()
-        ended()
+        ended(reason)
         queueMicrotask(() => {
             provider.destroy()
             doc.destroy()
@@ -71,7 +75,10 @@ export async function controller(scope: string, receive: (message: Event) => voi
     }
     await flush()
     const emit = (value: unknown) => {
-        if (!closed) provider.sendStateless(JSON.stringify(value))
+        if (closed) return
+        const text = JSON.stringify(value)
+        traffic?.("out", Buffer.byteLength(text))
+        provider.sendStateless(text)
     }
     return {
         doc,
@@ -120,7 +127,7 @@ export async function diagnostic(request: Request) {
             },
             () => {},
         )
-        setTimeout(link.close, 31000).unref()
+        setTimeout(() => link.close(), 31000).unref()
         return Response.json(await link.grant(clientId, false), { headers: { "Cache-Control": "private, no-store" } })
     } catch (error) {
         return fail(error instanceof DiagnosticError ? error.code : "CONFIG")

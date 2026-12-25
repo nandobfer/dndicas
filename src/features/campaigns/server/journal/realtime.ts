@@ -6,6 +6,7 @@ import { CAMPAIGN_EVENTS } from "../../constants"
 import type { JournalVisibilityMode } from "../../journal/constants"
 import { PARTY } from "../../journal/knowledge"
 import { authorizedUsers } from "../table-realtime"
+import { countCampaign } from "../telemetry"
 
 /**
  * Aviso de mudança no diário (DND-102). O evento leva só `{ campaignId }` (nunca título, conteúdo ou id) e vai apenas para
@@ -43,7 +44,12 @@ function noticeFor(audience: JournalAudience, memberId: string): Notice | null {
     return is ? { news: true } : { revoked: true }
 }
 
-export async function notifyJournal(campaignId: string, ownerId: string, audience: JournalAudience) {
+/** Se a gravação mudou o que algum jogador lê no Diário. Esconder uma parte e revelar só a informação de um registro não contam. */
+export const publishes = (audience: JournalAudience) => audience.kind === "visibility" && !!audience.after && audience.after.mode !== "master" && !audience.narrowed
+
+/** `measured`: quem gravou já contou a publicação. */
+export async function notifyJournal(campaignId: string, ownerId: string, audience: JournalAudience, measured = false) {
+    if (!measured && publishes(audience)) countCampaign("journal.publish", "ok")
     try {
         const groups = new Map<string, { notice: Notice; users: Set<string> }>([["{}", { notice: {}, users: new Set([ownerId]) }]])
         if (audience.kind !== "owner") {

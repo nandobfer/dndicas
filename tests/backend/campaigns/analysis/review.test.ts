@@ -26,6 +26,7 @@ import { OpexSession } from "@/lib/db/models/Opex"
 import { ensureCampaignIndexes } from "@/lib/db/migrations/ensure-campaign-indexes"
 import { CAMPAIGN_EVENTS } from "@/features/campaigns/constants"
 import { T0, answerFor, codeOf, op, resetWorld, seedSession, wikiGroupOfPrompt, type World } from "./fixture"
+import { collect, outcomes } from "../../telemetry/signals"
 
 const mock = vi.hoisted(() => ({ generate: vi.fn(), notify: vi.fn(), audit: vi.fn(async () => {}), authorized: vi.fn(async () => ["a", "b", "c"]) }))
 vi.mock("@/lib/db", () => ({ dbConnect: vi.fn(), recordAudit: mock.audit }))
@@ -229,8 +230,11 @@ describe("propostas para o diário", () => {
         await run()
         const item = await proposal("Portão de Ferro")
         const input = { kind: "apply", ...refOf(item), entry: null, operation: op() }
+        collect()
+        const before = outcomes("analysis.review")
         expect(await review(input)).toEqual(await review(input))
         await expect(review({ ...input, operation: op() })).rejects.toMatchObject({ status: 409 })
+        expect(outcomes("analysis.review")).toEqual({ ...before, ok: (before.ok ?? 0) + 1, conflict: (before.conflict ?? 0) + 1 })
         expect(await JournalEntries.countDocuments({ campaignId: world.campaignId })).toBe(1)
         const total = await items().countDocuments({ group: "wiki" })
         await reprocessAnalysis(world.campaignId, "a", "s1", await command())
@@ -260,8 +264,11 @@ describe("revisão e publicação", () => {
         await expect(publishAnalysis(world.campaignId, "a", "s1", await command())).rejects.toMatchObject({ status: 409 })
         const id = await approve({ mode: "members", memberIds: [world.members.b] })
         const input = await command()
+        collect()
+        const before = outcomes("analysis.publish")
         expect(await publishAnalysis(world.campaignId, "a", "s1", input)).toEqual({ version: 1 })
         expect(await publishAnalysis(world.campaignId, "a", "s1", input)).toEqual({ version: 1 })
+        expect(outcomes("analysis.publish")).toEqual({ ...before, ok: (before.ok ?? 0) + 1 })
         const seen = await read("b")
         expect(seen).toMatchObject({ status: "published", published: 1, items: [{ id, content: { title: "A ponte e o portão" } }] })
         expect(seen.items).toHaveLength(1)

@@ -266,7 +266,7 @@ function holdGestures() {
 }
 /** Sala real do térreo, com só a conexão de rede simulada. */
 async function openRoom() {
-    let receive!: Parameters<typeof controller>[1], close!: () => void
+    let receive!: Parameters<typeof controller>[1], close!: Parameters<typeof controller>[2]
     const doc = new Doc(),
         send = vi.fn(),
         // A conexão antiga continua entregando pacotes depois de revogada, como numa aba que ainda não leu o aviso.
@@ -289,7 +289,7 @@ async function openRoom() {
         revoke,
         message: (peer: string, data: object) => receive({ id: peer, type: "message", payload: JSON.stringify(data) }),
         close() {
-            close()
+            close("scene")
             doc.destroy()
         },
     }

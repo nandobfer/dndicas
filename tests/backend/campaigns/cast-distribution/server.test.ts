@@ -289,6 +289,28 @@ describe("sem IA", () => {
         await send("edit", { type: "left", key: again.key, sceneId, keep: true }, 404)
     })
 
+    it("trocar o mapa em Editar cena pede uma passada nova; mudar só o nome, não", async () => {
+        await linkScene("Portão", sceneId)
+        await write("Portão", person("Mira"))
+        await prepareCast()
+        await sweep()
+        const asked = async () => (await distributions().findOne({}))!.asked
+        const before = await asked()
+        const edit = async (input: { name: string; mapId: string; mapVersionId: string }) => {
+            const { revision } = (await Scenes.findById(sceneId).lean())!
+            await runSceneCommand({ campaignId: world.id, actor: U.gm, action: "edit", target: sceneId, revision, expected: "0", operation: randomUUID(), input })
+        }
+        const { mapId, mapVersionId } = (await Scenes.findById(sceneId).lean())!
+        await edit({ name: "Portão velho", mapId, mapVersionId })
+        expect(await asked()).toBe(before)
+        const other = await makeMap("Outro mapa")
+        await Maps.updateOne({ _id: other.mapId }, { currentVersionId: other.mapVersionId })
+        await edit({ name: "Portão velho", ...other })
+        expect(await asked()).toBe(before + 1)
+        await sweep()
+        expect(await names(sceneId)).toEqual(["Mira"])
+    })
+
     it("o mapa anterior aberto na mesa também mostra o conflito, e só ele espera para mudar", async () => {
         await linkScene("Portão", sceneId)
         await write("Portão", person("Mira"))

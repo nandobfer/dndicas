@@ -7,6 +7,7 @@ import { missing, requireActiveCampaign, requireCampaignMember } from "./access"
 import { changed } from "./realtime"
 import { Npcs } from "../models/preparation"
 import { clearTools } from "./tool-realtime"
+import { measureCampaign } from "./telemetry"
 
 export async function setMyColor(id: string, userId: string, primaryColor: string) {
     await dbConnect()
@@ -37,7 +38,7 @@ async function abortJournalAgentTurns(campaignId: string, userId: string) {
 export async function removeMember(requestId: string, userId: string, memberId?: string) {
     await dbConnect()
     const status = memberId === undefined ? "left" : "removed"
-    const revoked = await mongoose.connection.transaction(async (session) => {
+    const remove = () => mongoose.connection.transaction(async (session) => {
         const { campaign, member } = await requireCampaignMember(requestId, userId, session)
         const id = String(campaign._id)
         let target = member
@@ -105,6 +106,7 @@ export async function removeMember(requestId: string, userId: string, memberId?:
         await (await import("./exploration")).exploreFloors(campaign, session)
         return { id, userId: target.userId, controls }
     })
+    const revoked = await measureCampaign(memberId === undefined ? "member.leave" : "member.remove", remove)
     clearTools(revoked.id)
     scheduleReview(revoked.id)
     await abortJournalAgentTurns(revoked.id, revoked.userId)

@@ -90,6 +90,8 @@ export const OPEX_AUDIT_ENTITY = "AgenteOpex"
 export const OPEX_CONSUMPTION_ORIGIN = "opex-agent"
 export const OPEX_TITLE_CONSUMPTION_ORIGIN = "opex-title"
 export const OPEX_ANONYMOUS_CONSUMPTION_ORIGIN = "opex-anonymous-agent"
+/** Turno com uma campanha aberta na tela, em que o agente consulta o diário dela. */
+export const OPEX_CAMPAIGN_CONSUMPTION_ORIGIN = "opex-agent-campaign"
 
 /** Visitantes anônimos: limites padrão (configuráveis na aba do agente). */
 export const OPEX_ANONYMOUS_TURNS_PER_HOUR_DEFAULT = 20

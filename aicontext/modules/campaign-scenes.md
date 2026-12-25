@@ -38,6 +38,9 @@ só prepara. "Publicar" continua valendo para o diário.
 é cancelado na mesma escrita, e o pedido que chegar depois é recusado. Tentar de novo usa um identificador novo. **Comparar a cena atual da mesa
 não serve**: o pedido pode terminar logo depois da leitura.
 
+`POST /scenes/dismiss` avisa que o mestre desistiu de expor um mapa Só mestre. O `X-Operation` identifica a pergunta. Só serve à
+[telemetria](telemetry.md) e não muda a mesa.
+
 Sem conseguir perguntar, a tela diz que não sabe, oferece **Conferir a mesa** e não deixa ativar nem conduzir até ter o desfecho. O pedido
 pendente, a caminho ou sem desfecho, é da campanha na aba, e não da tela que o mandou (`useActivationHeld`): voltar à lista do Escudo, abrir
 outra cena ou abrir Cenas não o esquece. Recarregar a página esquece.

@@ -9,6 +9,8 @@ import { recordAudit, type AcaoAuditoriaTipo } from "@/lib/audit/record"
 import { logger } from "@/lib/logger"
 import { isPusherServerConfigured, pusher } from "@/lib/pusher/server"
 import { publishAppEvent } from "@/lib/pusher/channels"
+import { AI_CONSUMPTION_UPDATED_EVENT } from "@/lib/ai/consumption-events"
+import { noteInserted } from "@/lib/ai/consumption-insert"
 import { APP_SCHEDULER_TICK_HOOKS, APP_SERVER_ADAPTERS } from "@/features/integrations/registry/server"
 import { integrationsRegistry } from "./catalog"
 import { appIaServerHooks } from "./ia-hooks"
@@ -65,7 +67,10 @@ export const integrations = createIntegrationsServer<IntegrationConfigMap>({
         },
         isConfigured: isPusherServerConfigured,
         // Eventos de tela da biblioteca (chaves, consumo, favoritos, provedores customizados, agentes): canal geral do app.
-        publishAppEvent: (event, payload) => publishAppEvent(event, payload as Record<string, unknown>),
+        publishAppEvent: (event, payload) => {
+            if (event === AI_CONSUMPTION_UPDATED_EVENT) noteInserted()
+            return publishAppEvent(event, payload as Record<string, unknown>)
+        },
     },
     authorize: authorizeIntegrationRequest,
     permissions: integrationPermissions,

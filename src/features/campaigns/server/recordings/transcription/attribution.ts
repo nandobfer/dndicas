@@ -149,7 +149,8 @@ export async function suggestCharacters(t: TranscriptDoc, settings: SessionTrans
                 signal,
                 endUser: aiEndUserOf(t.createdBy),
                 consumption: { origin: "campaign-recording-attribution", subject: t._id },
-                consumptionKey: `attribution:${t._id}:${slice[0]!._id}:${slice.length}`,
+                // A posse entra na chave: repetir depois de uma resposta inválida é outra cobrança.
+                consumptionKey: `attribution:${t._id}:${slice[0]!._id}:${slice.length}:${t.claim ?? ""}`,
                 dispatch: async () => {},
             })
             const parsed = parseSuggestions(text, window, keys)

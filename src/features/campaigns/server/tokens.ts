@@ -38,11 +38,12 @@ import { history, reverse } from "./token-history"
 import { visibilityMeter } from "./token-metrics"
 import { invalidatePreviews, notifyTokens, pendingPreview, preview, reserveDrag, startDrag } from "./token-realtime"
 import { notifyScenes } from "./table-realtime"
+import { measureResend } from "./telemetry"
 
 function route(draft: boolean) {
-    return withRoute<{ id: string; sceneId?: string }>(async ({ req, params }) => {
-        return tokenService(draft, params, req, await requirePermissionActor("campaigns.play"))
-    })
+    return withRoute<{ id: string; sceneId?: string }>(({ req, params }) =>
+        measureResend(req, params.id, async () => tokenService(draft, params, req, await requirePermissionActor("campaigns.play"))),
+    )
 }
 export async function tokenService(
     draft: boolean,

@@ -20,6 +20,7 @@ import { StaticMemberAvatar } from "@/features/campaign-shared/components/visual
 import { CampaignInvitePanel } from "@/features/campaign-shared/components/CampaignInvitePanel"
 import { withBasePath } from "@/lib/base-path"
 import { useCampaignAction, useInviteLink, type Action } from "../hooks/useCampaigns"
+import { useTableOpening } from "../hooks/useTableTelemetry"
 import { useCampaignPresence, presenceLabel } from "../hooks/useCampaignRealtime"
 import { campaignRoutes } from "../routes"
 import { CampaignDialog } from "./CampaignDialog"
@@ -65,6 +66,8 @@ function CampaignContent({ id, table }: { id: string; table: boolean }) {
         action = useCampaignAction(id)
     const campaign = query.data,
         online = useCampaignPresence(query.isError ? undefined : campaign, table && campaign?.status === "active")
+    const unavailable = !!query.error && (!campaign || (isAxiosError(query.error) && [401, 403, 404].includes(query.error.response?.status ?? 0)))
+    const signals = useTableOpening(table, { error: unavailable ? query.error : undefined, absent: !!campaign && (campaign.status !== "active" || campaign.kind === "adventure") })
     const [creating, setCreating] = useState(false)
     const [editing, setEditing] = useState(false),
         [confirm, setConfirm] = useState<Exclude<Action, { kind: "color" }>>()
@@ -76,6 +79,10 @@ function CampaignContent({ id, table }: { id: string; table: boolean }) {
             </Link>
         </Button>
     )
+    const retry = () => {
+        signals?.reopen()
+        void query.refetch()
+    }
     if (query.isLoading)
         return (
             <div role="status" aria-busy="true" aria-label="Carregando campanha" className="min-w-0 space-y-6">
@@ -103,14 +110,14 @@ function CampaignContent({ id, table }: { id: string; table: boolean }) {
                 <PreparationSkeleton />
             </div>
         )
-    if (!campaign || (isAxiosError(query.error) && [401, 403, 404].includes(query.error.response?.status ?? 0)))
+    if (!campaign || unavailable)
         return (
             <>
                 {back}
                 {isAxiosError(query.error) && query.error.response?.status === 404 ? (
                     <EmptyState icon={Swords} title="Campanha não encontrada" description="Confira o endereço ou peça um convite ao mestre." />
                 ) : (
-                    <ErrorState title="Não foi possível abrir a campanha" onRetry={() => void query.refetch()} />
+                    <ErrorState title="Não foi possível abrir a campanha" onRetry={retry} />
                 )}
             </>
         )
@@ -121,7 +128,7 @@ function CampaignContent({ id, table }: { id: string; table: boolean }) {
     if (active && table && !adventure)
         return (
             <Suspense fallback={<Skeleton className="h-72" />}>
-                <Table key={`${id}:${campaign.me.id}`} campaign={campaign} presence={online} paused={query.isError} />
+                <Table key={`${id}:${campaign.me.id}`} campaign={campaign} presence={online} paused={query.isError} signals={signals} />
             </Suspense>
         )
     return (

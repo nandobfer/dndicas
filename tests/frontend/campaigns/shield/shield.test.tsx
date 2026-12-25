@@ -150,6 +150,8 @@ beforeEach(() => {
     applied.clear()
     http.post.mockImplementation(async (url: string, data: Record<string, unknown>, { headers }: { headers: Record<string, string> }) => {
         if (url === settle) return ok({ applied: applied.has(headers["X-Operation"]!) })
+        // Desistir da pergunta não mexe na mesa.
+        if (url.endsWith("/dismiss")) return ok({ dismissed: true })
         applied.add(headers["X-Operation"]!)
         show()
         return ok(url.endsWith("/activate") ? null : answer({ method: "POST", url, data, headers }))
@@ -411,7 +413,7 @@ describe("na mesa", () => {
         fireEvent.click(press(portao))
         fireEvent.click(within(await screen.findByRole("alertdialog")).getByRole("button", { name: "Voltar" }))
         await waitFor(() => expect(screen.queryByRole("alertdialog")).toBeNull())
-        expect(http.post).not.toHaveBeenCalled()
+        expect(http.post.mock.calls.map(([url]) => url)).toEqual([expect.stringMatching(/\/scenes\/dismiss$/)])
         fireEvent.click(press(portao))
         const dialog = within(await screen.findByRole("alertdialog"))
         fireEvent.click(dialog.getByRole("checkbox", { name: /mesmo assim/ }))

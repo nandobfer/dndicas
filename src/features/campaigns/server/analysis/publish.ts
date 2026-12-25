@@ -4,6 +4,7 @@ import { events } from "../../models/recordings"
 import { analyses, items, versions, type AnalysisVersionDoc, type ItemDoc, type ItemVisibility } from "../../models/session-analysis"
 import { missing } from "../access"
 import { ownerTransaction } from "../journal/entries"
+import { measureCampaign } from "../telemetry"
 import { analysisConflict, auditAnalysis, operationKey, type analysisCommand } from "./commands"
 import { effective } from "./dto"
 import { notifyAnalysis } from "./realtime"
@@ -20,7 +21,7 @@ export const publishAnalysis = (id: string, user: string, rid: string, input: In
 export const unpublishAnalysis = (id: string, user: string, rid: string, input: Input) => command(id, user, rid, input, "analysis-unpublish")
 
 async function command(id: string, user: string, rid: string, input: Input, kind: "analysis-publish" | "analysis-unpublish") {
-    const result = await ownerTransaction(id, user, async ({ campaignId }, session) => {
+    const commit = () => ownerTransaction(id, user, async ({ campaignId }, session) => {
         const key = operationKey(campaignId, input.operation)
         const previous = await events().findOne({ _id: key }, { session })
         if (previous) {
@@ -69,6 +70,7 @@ async function command(id: string, user: string, rid: string, input: Input, kind
         await events().insertOne({ _id: key, actor: user, session: rid, campaignId, kind, revision: version, at: now }, { session })
         return { campaignId, version, replay: false, affected }
     })
+    const result = await (kind === "analysis-publish" ? measureCampaign("analysis.publish", commit, { skip: (value) => value.replay }) : commit())
     if (!result.replay) {
         await auditAnalysis(user, result.campaignId, { recording: rid, kind, version: result.version })
         await notifyAnalysis({ _id: rid, campaignId: result.campaignId, createdBy: user }, result.affected)

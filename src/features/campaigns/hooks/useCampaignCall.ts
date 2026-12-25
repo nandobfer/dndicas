@@ -2,11 +2,14 @@ import { useCallback, useEffect, useRef, useState } from "react"
 import { usePushToTalk } from "./usePushToTalk"
 import { useCallDevices } from "./useCallDevices"
 import { useQueryClient } from "@tanstack/react-query"
+import { useTelemetry } from "@nandobfer/integracoes/telemetria/react"
+import type { TelemetryInteraction } from "@nandobfer/integracoes/telemetria/browser"
 import { isAxiosError } from "axios"
 import { api, unwrapApi } from "@/lib/api"
 import type { ApiResponse } from "@/lib/types/api"
 import type { CampaignCallAccess } from "@/features/livekit/types"
 import { session, mediaError, type Snapshot } from "@/features/livekit/client/session"
+import type { TelemetryOperation } from "@/features/telemetry/catalog"
 import type { Campaign } from "../types"
 
 export function useCampaignCall(campaign: Campaign) {
@@ -20,6 +23,18 @@ export function useCampaignCall(campaign: Campaign) {
         [busy, wait] = useState(false)
     const current = useRef<ReturnType<typeof session> | null>(null)
     const moderation = useRef<AbortController | null>(null)
+    // Medição (DND-108). Fica fora do efeito da chamada: revalidar o acesso reabre a conexão, mas não é outra entrada.
+    const telemetry = useTelemetry<TelemetryOperation>(),
+        entering = useRef<TelemetryInteraction>(undefined),
+        recovering = useRef<TelemetryInteraction>(undefined)
+    useEffect(() => {
+        if (!joined) return
+        return () => {
+            entering.current?.cancel()
+            recovering.current?.cancel()
+            entering.current = recovering.current = undefined
+        }
+    }, [joined])
     const [ptt, setPtt] = useState(false),
         [only, setOnly] = useState(false)
     const me = snapshot?.peers.find((p) => p.local)
@@ -52,8 +67,10 @@ export function useCampaignCall(campaign: Campaign) {
         warn("")
         wait(false)
         label("Preparando chamada…")
-        function fail(message: string) {
+        /** `cause`: erro capturado ou categoria. Sem causa, foi escolha de alguém ou regra da chamada. */
+        function fail(message: string, cause?: unknown) {
             if (signal.aborted) return
+            if (cause) entering.current?.error(cause)
             ac.abort()
             join(false)
             set(undefined)
@@ -62,10 +79,17 @@ export function useCampaignCall(campaign: Campaign) {
         const call = (current.current = session(
             signal,
             (s) => {
+                entering.current?.ok()
+                if (s.reconnecting) recovering.current ??= telemetry.start("campaigns.call.reconnect")
+                else {
+                    recovering.current?.ok()
+                    recovering.current = undefined
+                }
                 set(s)
                 label(s.reconnecting ? "Reconectando à chamada…" : "Conectado")
             },
             (reason) => {
+                if (reason === "lost") (recovering.current ?? telemetry.start("campaigns.call.reconnect")).error("network")
                 if (reason === "removed") {
                     set(undefined)
                     label("Revalidando acesso…")
@@ -78,8 +102,8 @@ export function useCampaignCall(campaign: Campaign) {
             },
         ))
         async function start(retry = true): Promise<void> {
-            if (!window.isSecureContext) return fail("Abra a campanha por HTTPS para usar a chamada.")
-            if (!window.RTCPeerConnection) return fail("Este navegador não oferece suporte a chamadas WebRTC.")
+            if (!window.isSecureContext) return fail("Abra a campanha por HTTPS para usar a chamada.", "validation")
+            if (!window.RTCPeerConnection) return fail("Este navegador não oferece suporte a chamadas WebRTC.", "validation")
             const response = await api.post<ApiResponse<CampaignCallAccess>>(`/campaigns/${id}/call/access`, { accessVersion }, { signal })
             const g = unwrapApi(response.data)
             if (signal.aborted) return
@@ -93,13 +117,14 @@ export function useCampaignCall(campaign: Campaign) {
             }
         }
         window.addEventListener("pagehide", () => fail("Chamada encerrada."), { signal })
-        void start().catch(() => fail("Chamada indisponível. Confira seu acesso e tente novamente."))
+        // A rota responde com status; o que não tem status falhou no transporte da chamada.
+        void start().catch((e) => fail("Chamada indisponível. Confira seu acesso e tente novamente.", isAxiosError(e) ? e : "network"))
         return () => {
             ac.abort()
             moderation.current?.abort()
             current.current = null
         }
-    }, [id, joined, accessVersion, client, user])
+    }, [id, joined, accessVersion, client, user, telemetry])
     useEffect(() => {
         if (!joined || !missing) return
         const ac = new AbortController()
@@ -192,7 +217,10 @@ export function useCampaignCall(campaign: Campaign) {
         busy,
         toggle,
         names,
-        enter: () => join(true),
+        enter: () => {
+            entering.current = telemetry.start("campaigns.call.join")
+            join(true)
+        },
         leave: () => {
             join(false)
             set(undefined)

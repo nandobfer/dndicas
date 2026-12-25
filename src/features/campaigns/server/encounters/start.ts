@@ -30,6 +30,7 @@ import { arrivalOf, isMine, loadEncounter, readEncounterScript, type Arrival, ty
 import { auditEncounter, notifyEncounters } from "./realtime"
 import { enterTokens, markEntered, markSeen } from "./seen"
 import { requirePlayable } from "../adventures/playable"
+import { measureCampaign } from "../telemetry"
 
 /**
  * O que leva o encontro para a mesa (DND-137): iniciar, chamar um reforço e revelar. Cada pedido é uma transação só, com o identificador
@@ -135,7 +136,7 @@ async function finish(master: Master, blockId: string, action: string, done: Don
 
 export async function startEncounter(master: Master, sessionId: string, blockId: string, revision: number, input: StartInput, playId: string | null = null) {
     const script = await readEncounterScript(master, sessionId, blockId, playId)
-    const done = await ownerTransaction(master.campaignId, master.userId, async (viewer, session): Promise<Done> => {
+    const commit = () => ownerTransaction(master.campaignId, master.userId, async (viewer, session): Promise<Done> => {
         requirePlayable(viewer)
         const { campaignId, userId } = viewer
         const state = await loadEncounter(master, sessionId, blockId, script, session)
@@ -172,12 +173,13 @@ export async function startEncounter(master: Master, sessionId: string, blockId:
         await markEntered(campaignId, tokens, state.floors.map((floor) => floor.sceneId), session)
         return { result, repeat: false, sceneId: state.scene.id, sequence: moved.sequence, published: moved.published > 0 }
     })
+    const done = await measureCampaign("combat.command", commit, { skip: (value) => value.repeat })
     return finish(master, blockId, "iniciar", done)
 }
 
 export async function applyWave(master: Master, sessionId: string, blockId: string, revision: number, input: WaveRunInput, playId: string | null = null) {
     const script = await readEncounterScript(master, sessionId, blockId, playId)
-    const done = await ownerTransaction(master.campaignId, master.userId, async (viewer, session): Promise<Done> => {
+    const commit = () => ownerTransaction(master.campaignId, master.userId, async (viewer, session): Promise<Done> => {
         requirePlayable(viewer)
         const { campaignId, userId } = viewer
         const state = await loadEncounter(master, sessionId, blockId, script, session)
@@ -212,6 +214,7 @@ export async function applyWave(master: Master, sessionId: string, blockId: stri
         await markEntered(campaignId, tokens, state.floors.map((floor) => floor.sceneId), session)
         return { result, repeat: false, sceneId: state.scene.id, sequence: moved.sequence, published: moved.published > 0 }
     })
+    const done = await measureCampaign("combat.command", commit, { skip: (value) => value.repeat })
     return finish(master, blockId, "reforco", done)
 }
 

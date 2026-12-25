@@ -168,7 +168,7 @@ async function finish(item: ItemDoc, image: ItemImage, job: string, assetId: str
     return {
         state: "done",
         ...(model ? { model } : {}),
-        ...(spent ? { usage: { input: spent.inputTokens ?? 0, output: spent.outputTokens ?? 0, cost: spent.costUsd ?? null } } : {}),
+        ...(spent ? { usage: { input: spent.inputTokens ?? 0, output: spent.outputTokens ?? 0, cost: spent.costUsd ?? spent.listCost?.usd ?? null } } : {}),
     }
 }
 

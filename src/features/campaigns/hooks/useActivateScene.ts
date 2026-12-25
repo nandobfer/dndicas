@@ -80,6 +80,8 @@ export function useActivationHeld(campaign: Campaign) {
     return !!sending || !!lost
 }
 interface Question {
+    /** Identifica a pergunta: a desistência reenviada continua sendo uma só. */
+    id: string
     target: ActivationTarget
     name: string
     /** Mapas “Só mestre” que iriam para a mesa, e o que a tela mostrou: a confirmação só vale para isso. */
@@ -214,7 +216,7 @@ export function useActivateScene(
                     // Algo mudou desde que a tela leu a lista: a pergunta passa a mostrar o que há agora.
                     const [fresh, rows] = await Promise.all([list.refetch(), places.refetch()])
                     const next = fresh.data && rows.data && going(target, fresh.data, rows.data)
-                    if (next && next.secret.length && alive.current) return ask({ target, name: next.scene.name, secret: next.secret, publication: next.stamp, error: seen && message })
+                    if (next && next.secret.length && alive.current) return ask({ id: randomId(), target, name: next.scene.name, secret: next.secret, publication: next.stamp, error: seen && message })
                 }
                 ask(undefined)
                 refused(target, message, code)
@@ -231,11 +233,15 @@ export function useActivateScene(
             const now = list.data && going(target, list.data, places.items)
             if (!now || waiting()) return
             fail(undefined)
-            if (now.secret.length) ask({ target, name: now.scene.name, secret: now.secret, publication: now.stamp })
+            if (now.secret.length) ask({ id: randomId(), target, name: now.scene.name, secret: now.secret, publication: now.stamp })
             else send(target)
         },
         confirm: () => question && send(question.target, { publication: question.publication }),
-        cancel: () => ask(undefined),
+        /** O mestre desistiu de pôr o mapa na mesa. O aviso serve só à medição: sem ele, nada muda. */
+        cancel() {
+            if (question && !sending) void api.post(`/campaigns/${campaign.id}/scenes/dismiss`, undefined, { headers: { "X-Operation": question.id } }).catch(() => {})
+            ask(undefined)
+        },
         dismiss: () => fail(undefined),
         check,
     }
