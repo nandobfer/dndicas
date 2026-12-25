@@ -57,7 +57,7 @@ export function placeSource(node: Pick<PlaceNode["node"], "title" | "summary">, 
     const details = contents.flatMap((content) => (line(placeText(content)) ? [`- ${line(placeText(content))}`] : []))
     return rows([`Título: ${line(node.title)}`, node.summary && `Resumo: ${line(node.summary)}`, details.length > 0 && `Detalhes:\n${fitRows(details, SIZE.details)}`])
 }
-export async function sceneText(campaignId: string, { node, sessionId }: PlaceNode, session?: ClientSession): Promise<string> {
+export async function sceneText(campaignId: string, { node, sessionId }: Pick<PlaceNode, "node" | "sessionId">, session?: ClientSession): Promise<string> {
     const blocks = await loadPrepBlocks(campaignId, sessionId, [node.id], session)
     return placeSource(node, blocks.flatMap((block) => (block.sceneId === node.id && !block.removed ? [block.content] : [])))
 }

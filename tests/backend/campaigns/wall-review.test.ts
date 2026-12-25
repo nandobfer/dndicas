@@ -9,13 +9,16 @@ import { WALL_REVIEW_FAILURES, WALL_REVIEW_STALE, type WallReviewDto } from "@/f
 import { emptyGraph, type Graph } from "@/features/campaigns/barriers/schema"
 import { CampaignModel } from "@/features/campaigns/models"
 import { Barriers } from "@/features/campaigns/models/barriers"
+import { CampaignPlans } from "@/features/campaigns/models/plan"
 import { Scenes } from "@/features/campaigns/models/scenes"
+import { sessionBlocks, type SessionBlockDoc } from "@/features/campaigns/models/session-prep"
 import { Changes, TableOps } from "@/features/campaigns/models/table-operations"
 import { wallReviews } from "@/features/campaigns/models/wall-review"
 import { route as barriers } from "@/features/campaigns/server/barriers"
 import { expireWallReviews } from "@/features/campaigns/server/wall-review/expire"
 import { wallReviewRoute } from "@/features/campaigns/server/wall-review/route"
 import { settleWallReviews } from "@/features/campaigns/server/wall-review/service"
+import { add, P, plan } from "./plan/build"
 import { seedMap, seedScene } from "./scene-fixture"
 import { op, read, setupWorld, world, type Handler } from "./world/fixture"
 import { audit, publish, state, storage, U } from "./world/mocks"
@@ -67,7 +70,7 @@ beforeEach(async () => {
     revoked.clear()
     ai.generate.mockReset()
     answers(barns)
-    await wallReviews().deleteMany({})
+    await Promise.all([wallReviews().deleteMany({}), CampaignPlans.deleteMany({}), sessionBlocks().deleteMany({})])
     art ??= await sharp({ create: { width: 640, height: 480, channels: 3, background: "#7a9a5a" } }).png().toBuffer()
     storage.getFileObject.mockImplementation(async () => ({ contentType: "image/png", body: new Response(new Uint8Array(art)).body }) as never)
     scene = await seedScene(world.id, "Vila")
@@ -127,6 +130,27 @@ describe("pedir a revisão", () => {
         // Só propõe: a cena continua igual.
         expect(kinds((await row()).live)).toEqual(Array(12).fill("solid"))
         expect((await row()).draft).toBeUndefined()
+    })
+    it("num mapa importado, sem planta, a descrição do roteiro ligado chega à IA", async () => {
+        await reviewed()
+        expect(ai.generate.mock.calls[0]![0].prompt).not.toContain("<CENA>")
+        const content = plan(
+            add("Capítulo", "chapter"),
+            add("Noite", "session", "Capítulo"),
+            add("A vila", "scene", "Noite", { summary: "Entra-se na cervejaria; os celeiros só aparecem pelo telhado.", sceneId: scene.id }),
+            add("Outro lugar", "scene", "Noite", { summary: "LUGAR-DE-OUTRO-MAPA" }),
+        )
+        await CampaignPlans.create({ campaignId: world.id, ...content, revision: 1, editedAt: new Date(), updatedBy: U.gm })
+        const block = (name: string, content: object) => ({ _id: P(name), campaignId: world.id, sessionId: null, sceneId: P("A vila"), order: 0, content, trace: [], alerts: [], edited: false, locked: false, removed: false, suggestion: null, revision: 1, updatedAt: 0 }) as unknown as SessionBlockDoc
+        await sessionBlocks().insertMany([block("lido", { kind: "aloud", title: "", text: "Palha cobre os celeiros." }), block("nota", { kind: "notes", title: "", text: "SEGREDO-DO-MESTRE" })])
+        await reviewed()
+        const { prompt, messages } = ai.generate.mock.calls[1]![0]
+        const [, script = ""] = /<CENA>([\s\S]*)<\/CENA>/.exec(prompt) ?? []
+        expect(script).toContain("os celeiros só aparecem pelo telhado")
+        expect(script).toContain("Palha cobre os celeiros.")
+        expect(prompt).not.toContain("<PLANTA")
+        expect(prompt).not.toMatch(/LUGAR-DE-OUTRO-MAPA|SEGREDO-DO-MESTRE|[0-9a-f]{24}|[0-9a-f]{8}-[0-9a-f]{4}/)
+        expect(messages[0].content[0].text).toBe(prompt)
     })
     it("repetir o pedido ou pedir de outra janela não paga outra chamada", async () => {
         const gate = hold(),

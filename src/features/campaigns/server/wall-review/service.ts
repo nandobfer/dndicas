@@ -24,7 +24,7 @@ import { notifyPlaces } from "../scene-prep/realtime"
 import { announceScene } from "../scene-notice"
 import { sceneOnTable, writeLiveBarrier } from "../scene-table"
 import { notifyScenes } from "../table-realtime"
-import { besideRoom, knownPlan, mapArt, reviewScene } from "./context"
+import { besideRoom, knownPlan, linkedScript, mapArt, reviewScene } from "./context"
 import { expireWallReviews } from "./expire"
 import { reviewPicture } from "./picture"
 import { INSTRUCTIONS, reviewPrompt } from "./prompt"
@@ -158,10 +158,10 @@ async function ask(doc: WallReviewDoc, settings: Inspector, stop: AbortSignal, s
     }
     const { graph, mapVersionId, ownerId } = await current()
     const contours = nameContours(graph)
-    const [art, plan] = await Promise.all([mapArt(campaignId, mapVersionId), knownPlan(campaignId, ownerId, mapVersionId)])
+    const [art, plan, script] = await Promise.all([mapArt(campaignId, mapVersionId), knownPlan(campaignId, ownerId, mapVersionId), linkedScript(campaignId, _id)])
     const bytes = Buffer.from(await new Response(await readAsset(art.key)).arrayBuffer())
     const { art: clean, numbered, tiles } = await reviewPicture(bytes, art, contours)
-    const prompt = reviewPrompt(contours, art, plan)
+    const prompt = reviewPrompt(contours, art, plan, script)
 
     let refused: unknown
     const check = async () => {

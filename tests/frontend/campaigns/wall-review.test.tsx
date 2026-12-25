@@ -1,5 +1,6 @@
 /** @vitest-environment happy-dom */
 import { afterEach, beforeEach, expect, it, vi } from "vitest"
+import { useQueryClient, type QueryClient } from "@tanstack/react-query"
 import { cleanup, fireEvent, screen, waitFor, within } from "@testing-library/react"
 import { renderWithQueryClient } from "../test-utils"
 import { WALL_REVIEW_STALE, type WallGroup, type WallReviewDto } from "@/features/campaigns/barriers/review"
@@ -29,11 +30,23 @@ async function open(ready: string | RegExp) {
     const mark = vi.fn(),
         saved = vi.fn()
     const campaign = { id: "c", accessVersion: 3, me: { userId: "u" } } as unknown as Campaign
-    const ui = renderWithQueryClient(<WallReview target={{ campaign, sceneId: "s", saved }} stamp="1" disabled={false} mark={mark} />)
+    let client: QueryClient | undefined
+    const Probe = () => {
+        client = useQueryClient()
+        return null
+    }
+    renderWithQueryClient(<><Probe /><WallReview target={{ campaign, sceneId: "s", saved }} stamp="1" disabled={false} mark={mark} /></>)
     await screen.findByText(ready)
-    return { mark, saved, ui }
+    /** Outra janela mudou a revisão: o aviso faz esta reler. */
+    return { mark, saved, reread: () => client!.invalidateQueries() }
 }
 const button = (name: string | RegExp) => screen.getByRole("button", { name }) as HTMLButtonElement
+/** Confere o que o diálogo diz e confirma. */
+function confirmApply(text: string) {
+    const dialog = screen.getByRole("alertdialog")
+    expect(dialog.textContent).toContain(text)
+    fireEvent.click(within(dialog).getByRole("button", { name: "Aplicar" }))
+}
 const marked = (mark: ReturnType<typeof vi.fn>) => [...((mark.mock.calls.at(-1)![0] as Set<string> | undefined) ?? [])]
 
 it("pede a revisão, acompanha e para a que está na tela", async () => {
@@ -66,6 +79,7 @@ it("marca só o que não pede conferência, destaca no mapa e aplica a escolha",
     expect(marked(mark)).toEqual(["a", "b", "m"])
     http.post.mockImplementation(async () => ok({ ...(dto = { ...dto, proposal: null }), sceneRevision: 8 }))
     fireEvent.click(button("Aplicar selecionadas (3)"))
+    confirmApply("vale na próxima ativação")
     await screen.findByText("Revisar paredes com IA")
     expect(http.post).toHaveBeenCalledWith(`${path}/apply`, { review: "r1", walls: ["a", "b", "m"], onTable: false }, { headers: expect.objectContaining({ "X-Access-Version": 3 }) })
     expect(saved).toHaveBeenCalledWith(7, 8)
@@ -85,6 +99,37 @@ it("na cena da mesa, só aplica depois de confirmar", async () => {
     expect(http.post.mock.calls[0]![1]).toMatchObject({ onTable: true, walls: ["a", "b", "p", "m"] })
     expect(saved).not.toHaveBeenCalled()
 })
+it("na preparação, cancelar a confirmação não grava nada", async () => {
+    dto.proposal = proposal()
+    await open("Celeiro leste · 2 trechos")
+    fireEvent.click(button("Aplicar selecionadas (2)"))
+    fireEvent.click(within(screen.getByRole("alertdialog")).getByRole("button", { name: "Voltar" }))
+    await waitFor(() => expect(screen.queryByRole("alertdialog")).toBeNull())
+    expect(http.post).not.toHaveBeenCalled()
+    expect(button("Aplicar selecionadas (2)").disabled).toBe(false)
+})
+it.each([
+    ["outra proposta com a mesma contagem", { id: "r2", groups: [{ ...groups[0]!, name: "Cervejaria", walls: [{ id: "x" }, { id: "y" }, { id: "m", check: "door" as const }] }] }, "Cervejaria · 2 trechos"],
+    ["a mesma proposta, com a cena agora na mesa", { onTable: true }, "Celeiro leste · 2 trechos"],
+])("%s fecha a confirmação aberta sem aplicar", async (_, change, ready) => {
+    dto.proposal = proposal()
+    const { reread } = await open("Celeiro leste · 2 trechos")
+    // Escolha do mestre na proposta antiga: não pode passar para um trecho da nova.
+    fireEvent.click(screen.getAllByRole("checkbox")[2]!)
+    fireEvent.click(button("Aplicar selecionadas (3)"))
+    expect(screen.getByRole("alertdialog")).toBeTruthy()
+    dto = { ...dto, proposal: proposal(change) }
+    await reread()
+    await screen.findByText(/mudou antes da confirmação/)
+    expect(screen.queryByRole("alertdialog")).toBeNull()
+    expect(screen.getByText(ready)).toBeTruthy()
+    expect(http.post).not.toHaveBeenCalled()
+    if (!("id" in change)) return
+    fireEvent.click(button("Aplicar selecionadas (2)"))
+    confirmApply("2 trechos")
+    await waitFor(() => expect(http.post).toHaveBeenCalledOnce())
+    expect(http.post.mock.calls[0]![1]).toEqual({ review: "r2", walls: ["x", "y"], onTable: false })
+})
 it("proposta desatualizada não se aplica e oferece revisar de novo", async () => {
     dto.proposal = proposal()
     const { mark } = await open("Celeiro leste · 2 trechos")
@@ -93,6 +138,7 @@ it("proposta desatualizada não se aplica e oferece revisar de novo", async () =
         throw refused("As paredes mudaram.", WALL_REVIEW_STALE)
     })
     fireEvent.click(button(/^Aplicar selecionadas/))
+    confirmApply("2 trechos")
     await screen.findByText(/não pode mais ser aplicada/)
     expect(screen.queryByText(/^Aplicar selecionadas/)).toBeNull()
     expect(button("Revisar de novo").disabled).toBe(false)

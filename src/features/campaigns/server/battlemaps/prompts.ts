@@ -70,7 +70,9 @@ function places(d: Draft, ratio: CampaignRatio) {
         list("Caminhos em ocre", named("path").map((row) => row.name)) +
         list("Elementos", named("feature", (row) => row.detail !== "chasm").map(at)) +
         list("Abismos e vazios escuros", named("feature", (row) => row.detail === "chasm").map(at)) +
-        list("Obstáculos sólidos", named("solid").map(at)) +
+        list("Construções vistas pelo telhado, inteiras e cobertas", named("solid", (row) => row.roof === true).map(at)) +
+        list("Construções sem telhado, que são ruínas abertas ou massas maciças: mostre as paredes ou a massa de pé, vistas de cima, e nunca as cubra", named("solid", (row) => row.roof === false).map(at)) +
+        list("Obstáculos sólidos", named("solid", (row) => row.roof === undefined).map(at)) +
         list("Barreiras em azul-claro, com o aspecto que a descrição dá", named("barrier").map(at)) +
         list("Escadas e alçapões", named("access", (row) => row.detail === "stairs" || row.detail === "hatch").map((row) => at({ ...row, name: row.name || (row.detail === "hatch" ? "alçapão" : "escada") }))) +
         list(open ? "Cômodos em bege, vistos sem telhado" : "Pisos em bege", named("room").map(at))
@@ -93,9 +95,11 @@ export function imagePrompt(d: Draft, ratio: CampaignRatio) {
         return `${base} Preserve exatamente a posição, o tamanho e o contorno de cada piso, vão, elemento e obstáculo da referência, sem endireitar curvas nem alargar passagens. Tudo fora do piso é maciço e escuro, sem salas nem túneis a mais. ${walls(d.current.plan)} ${chosen === "underground" ? "Ambiente subterrâneo, sem céu nem terreno aberto. " : ""}${places(d, ratio)} ${never} ${controlled ? "Priorize texturas de piso e decoração discreta. A estrutura será reforçada depois." : ""}`
     if (!isOpen(chosen))
         return `${base} Preserve exatamente as margens, pisos, paredes e vãos da referência. ${chosen === "underground" ? "Ambiente subterrâneo, sem céu nem terreno aberto. " : ""}${never} ${controlled ? "Priorize texturas de piso e decoração discreta. A estrutura será reforçada depois." : ""}`
+    // A planta separa o telhado da ruína aberta: a arte não pode cobrir as duas.
+    const covered = isFree(d.current.plan) && d.current.plan.solids.some((row) => row.kind === "building" && row.seeThrough === false) ? "com telhado, exceto as listadas como sem telhado" : "com telhado"
     const limit =
         chosen === "outdoor"
-            ? "Lugar ao ar livre: não desenhe salas, interiores, porões, corredores nem paredes de contorno. Construções aparecem só por fora, com telhado."
-            : "Lugar ao ar livre com construções: só os cômodos da referência aparecem por dentro. As demais construções aparecem por fora, com telhado. Não desenhe paredes de contorno no mapa."
+            ? `Lugar ao ar livre: não desenhe salas, interiores, porões, corredores nem paredes de contorno. Construções aparecem só por fora, ${covered}.`
+            : `Lugar ao ar livre com construções: só os cômodos da referência aparecem por dentro. As demais construções aparecem por fora, ${covered}. Não desenhe paredes de contorno no mapa.`
     return `${base} Preserve exatamente a posição e o tamanho dos caminhos, elementos e obstáculos da referência. O terreno em verde continua sem interrupção até a borda da imagem, sem moldura nem margem escura; troque a cor chapada pela textura do lugar descrito. ${limit}${places(d, ratio)} ${never}`
 }

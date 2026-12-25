@@ -12,8 +12,12 @@ import { MapAssets, MapVersions } from "../../models/maps"
 import { Scenes } from "../../models/scenes"
 import { objectId } from "../../scenes/schema"
 import { missing } from "../access"
+import { cut } from "../chapters/context"
+import { planDocOf } from "../chapters/round"
 import { floorAt } from "../floors/access"
 import { sha256 } from "../materials/job"
+import { contentOf } from "../plan/plan"
+import { sceneText } from "../scene-prep/describe"
 import { editedGeometry } from "../scene-table"
 
 export type ReviewScene = { ownerId: string; graph: Graph; stamp: string; mapVersionId: string; onTable: boolean; signature: string }
@@ -48,6 +52,15 @@ export async function knownPlan(campaignId: string, owner: string, mapVersionId:
         .lean()
     const plan = row?.data.lastSaved?.plan
     return plan ? { plan, settings: row.data.settings, grid: row.data.grid } : null
+}
+
+const SCRIPT = 8000
+/** O lugar como o roteiro o descreve agora, em cada cena que usa esta na mesa. Vale também para um mapa importado, sem planta. */
+export async function linkedScript(campaignId: string, sceneId: string): Promise<string> {
+    const content = contentOf(await planDocOf(campaignId))
+    const sessions = new Set(content.nodes.flatMap((node) => (node.kind === "session" ? [node.id] : [])))
+    const places = content.nodes.flatMap((node) => (node.kind === "scene" && node.sceneId === sceneId && node.parentId && sessions.has(node.parentId) ? [{ node, sessionId: node.parentId }] : []))
+    return cut((await Promise.all(places.map((place) => sceneText(campaignId, place)))).join("\n\n"), SCRIPT)
 }
 
 /** Diz se a planta tem um cômodo em que se entra encostado no trecho. */

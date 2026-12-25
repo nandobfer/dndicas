@@ -10,15 +10,17 @@ import { CheckboxField } from "../CheckboxField"
 import { WindowError, WindowSection, WindowState } from "../window"
 
 export type ReviewTarget = { campaign: Campaign; sceneId: string; saved?: BarrierSaved }
+/** O que o mestre confirma: vale exatamente o que estava na tela quando a janela abriu. */
+type Confirmation = { sceneId: string; review: string; onTable: boolean; walls: string[] }
 type Item = { key: string; group: WallGroup; check?: WallCheck; walls: string[] }
 
 const pieces = (n: number) => `${n} ${n === 1 ? "trecho" : "trechos"}`
-/** Uma linha por construção, e outra para os trechos dela que pedem conferência. */
-const itemsOf = (groups: readonly WallGroup[]): Item[] =>
+/** Uma linha por construção, e outra para os trechos dela que pedem conferência. A chave é da proposta: as escolhas não passam para outra. */
+const itemsOf = (review: string, groups: readonly WallGroup[]): Item[] =>
     groups.flatMap((group) =>
         [...new Set(group.walls.map((wall) => wall.check))].map((check) => {
             const walls = group.walls.filter((wall) => wall.check === check).map((wall) => wall.id)
-            return { key: walls[0]!, group, check, walls }
+            return { key: `${review}:${walls[0]}`, group, check, walls }
         }),
     )
 
@@ -28,10 +30,12 @@ export function WallReview({ target: { campaign, sceneId, saved }, stamp, disabl
     /** O que o mestre mudou. Sem escolha dele, só o que não pede conferência vem marcado. */
     const [choices, choose] = useState<Record<string, boolean>>({}),
         [focused, focus] = useState<string>(),
-        [confirming, confirm] = useState(false)
+        [confirming, confirm] = useState<Confirmation>(),
+        [replaced, setReplaced] = useState(false)
     const proposal = dto?.proposal,
+        review = proposal?.id,
         groups = proposal?.groups,
-        items = useMemo(() => itemsOf(groups ?? []), [groups])
+        items = useMemo(() => itemsOf(review ?? "", groups ?? []), [review, groups])
     const chosen = items.filter((item) => choices[item.key] ?? !item.check),
         walls = chosen.flatMap((item) => item.walls),
         usable = !!proposal && !proposal.stale && !settling
@@ -41,16 +45,23 @@ export function WallReview({ target: { campaign, sceneId, saved }, stamp, disabl
         return () => mark(undefined)
     }, [mark, shown])
 
+    // A proposta mudou com a confirmação aberta: a resposta do mestre não vale para a nova.
+    const same = !!confirming && confirming.sceneId === sceneId && !!proposal && !proposal.stale && confirming.review === proposal.id && confirming.onTable === proposal.onTable
+    if (confirming && !same && busy !== "apply") {
+        confirm(undefined)
+        setReplaced(!!proposal && !proposal.stale && confirming.sceneId === sceneId)
+    }
+
     const waiting = !!busy || disabled
     const request = () => {
         choose({})
+        setReplaced(false)
         focus(undefined)
         void start()
     }
-    const send = async () => {
-        if (!proposal) return
-        await apply({ review: proposal.id, walls, onTable: proposal.onTable })
-        confirm(false)
+    const send = async ({ review, walls, onTable }: Confirmation) => {
+        await apply({ review, walls, onTable })
+        confirm(undefined)
     }
     const ask = (label: string) => (
         <Button size="sm" className="w-full" variant={proposal && !proposal.stale ? "secondary" : "default"} disabled={waiting || !!dto?.blocked} onClick={request}>
@@ -92,6 +103,11 @@ export function WallReview({ target: { campaign, sceneId, saved }, stamp, disabl
                             )}
                             {proposal && !proposal.stale && !!items.length && (
                                 <>
+                                    {replaced && (
+                                        <p role="status" className="rounded-xl border border-amber-400/30 bg-amber-500/15 p-3 text-xs text-amber-200">
+                                            A proposta ou a situação da cena mudou antes da confirmação. Nada foi aplicado. Confira de novo.
+                                        </p>
+                                    )}
                                     <ul className="space-y-2" aria-label="Mudanças sugeridas">
                                         {items.map(({ key, group, check, walls }) => (
                                             <li key={key} className="flex items-start gap-2 rounded-lg border border-white/10 bg-white/5 p-2 text-xs">
@@ -132,7 +148,10 @@ export function WallReview({ target: { campaign, sceneId, saved }, stamp, disabl
                                         size="sm"
                                         className="w-full"
                                         disabled={waiting || !usable || !walls.length}
-                                        onClick={() => (proposal.onTable ? confirm(true) : void send())}
+                                        onClick={() => {
+                                            setReplaced(false)
+                                            confirm({ sceneId, review: proposal.id, onTable: proposal.onTable, walls })
+                                        }}
                                     >
                                         {busy === "apply" && <Loader2 className="animate-spin" aria-hidden />}
                                         Aplicar selecionadas{walls.length ? ` (${walls.length})` : ""}
@@ -155,15 +174,16 @@ export function WallReview({ target: { campaign, sceneId, saved }, stamp, disabl
                 )}
                 <WindowError>{problem}</WindowError>
             </WindowState>
-            {confirming && proposal && (
+            {confirming && (
                 <ConfirmDialog
                     open
-                    title="Aplicar na cena da mesa?"
-                    description={`${pieces(walls.length)} de parede ${walls.length === 1 ? "muda" : "mudam"} de tipo, e o grupo vê a diferença na hora. Você pode desfazer depois.`}
+                    title={confirming.onTable ? "Aplicar na cena da mesa?" : "Aplicar na preparação da cena?"}
+                    description={`${pieces(confirming.walls.length)} de parede ${confirming.walls.length === 1 ? "muda" : "mudam"} de tipo, e ${confirming.onTable ? "o grupo vê a diferença na hora" : "a mudança vale na próxima ativação da cena"}. Você pode desfazer depois.`}
                     confirmLabel="Aplicar"
                     pending={busy === "apply"}
-                    onOpenChange={() => confirm(false)}
-                    onConfirm={() => void send()}
+                    confirmDisabled={settling}
+                    onOpenChange={() => confirm(undefined)}
+                    onConfirm={() => void send(confirming)}
                 />
             )}
         </WindowSection>

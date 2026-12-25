@@ -15,6 +15,8 @@ export type Mark = {
     /** Tipo do elemento ou do acesso. */
     detail?: string
     name: string
+    /** Construção vista pelo telhado (`true`) ou sem cobertura (`false`). Sem o campo, a planta não diz (DND-162). */
+    roof?: boolean
     /** Um ponto dentro da forma: o meio do retângulo envolvente pode cair na rocha. */
     at: Point
     /** Só quando a forma é mesmo um retângulo. */
@@ -120,7 +122,7 @@ export function marksOf(plan: Plan): Mark[] {
     return [
         ...plan.floors.map(shaped("room")),
         ...plan.paths.map((row): Mark => ({ kind: "path", name: row.name, at: middleOf(row.points) })),
-        ...plan.solids.map(shaped("solid")),
+        ...plan.solids.map((row): Mark => ({ ...shaped("solid")(row), ...(row.kind === "building" && row.seeThrough !== undefined ? { roof: row.seeThrough } : {}) })),
         ...plan.features.map(shaped("feature")),
         ...plan.barriers.map((row): Mark => ({ ...shaped("barrier")(row), detail: row.blocks ? "blocks" : undefined })),
         ...plan.accesses.map((row): Mark => ({ kind: "access", detail: row.kind, name: row.name ?? "", at: { x: row.x, y: row.y } })),

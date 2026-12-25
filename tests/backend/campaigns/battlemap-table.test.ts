@@ -18,7 +18,7 @@ import { tableTokens } from "@/features/campaigns/server/tokens"
 import { execute } from "@/features/campaigns/server/battlemaps/jobs"
 import { portals } from "@/features/campaigns/battlemaps/reconciliation"
 import { MOVE_BLOCKED } from "@/features/campaigns/barriers/blocked"
-import { normal } from "@/features/campaigns/vision/schema"
+import { daylight, normal } from "@/features/campaigns/vision/schema"
 import type { RoomScene } from "@/features/campaigns/server/realtime/vision-scene"
 import { commitTable } from "@/features/campaigns/server/table-commands"
 import { edit } from "@/features/campaigns/table/editor/schema"
@@ -526,4 +526,48 @@ it("aldeia vista de cima: o telhado barra o token do jogador, mas não esconde o
     expect(seen.perspective.sees(cell(9.5, 3.5))).toBe(true)
     // O rochedo, atrás dele, continua tapando.
     expect(seen.perspective.sees(cell(13, 3.5))).toBe(false)
+}, 60000)
+
+it("aldeia no escuro: a tocha ilumina o telhado e o terreno além dele, e o rochedo faz sombra", async () => {
+    answer = {
+        paths: [{ name: "Estrada", width: 2, points: P([0, 9], [16, 9]) }],
+        features: [],
+        solids: [
+            { shape: "rect", name: "Celeiro", kind: "building", x: 5, y: 2, w: 3, h: 3 },
+            { shape: "rect", name: "Rochedo", kind: "rock", x: 11, y: 2, w: 1, h: 3 },
+        ],
+    }
+    const { scene } = await applied(await savedMap({ name: "Aldeia", environment: "outdoor", columns: 16, rows: 10 }))
+    // O jogador olha do sudeste, com linha livre até os três pontos: o que ele deixa de ver é só falta de luz.
+    await walker(scene!, cell(13.5, 8))
+    const torch = { enabled: true, bright: 16, dim: 4, intensity: 1, angle: 360, direction: 0, color: "#ffffff" }
+    const place = async (name: string, position: { x: number; y: number }, then?: object) => {
+        expect((await tokens(scene!, { action: "create", origin: { kind: "npc", name, npcId }, position, free: true })).status).toBe(200)
+        const made = ((await (await tokens(scene!)).json()).data as Board).items.find((t) => t.position.x === position.x && t.position.y === position.y)!
+        if (then) expect((await tokens(scene!, { ...then, targets: references([made]) })).status).toBe(200)
+        return made.id
+    }
+    await place("Tocha", cell(3, 3.5), { action: "edit", patch: { light: torch } })
+    const lit = await place("Vulto", cell(9.5, 4)),
+        hidden = await place("Emboscada", cell(9.5, 3), { action: "visibility", scope: "single", hidden: true })
+    const master = ((await (await tokens(scene!)).json()).data as Board).barriers!
+    const [roof, beyond, shadow] = [cell(6.5, 3.5), cell(9.5, 3.5), cell(13, 3.5)]
+    const day = await commit({ action: "replace", stamp: master.stamp, graph: master.graph! })
+    expect([roof, beyond, shadow].map(day.perspective.sees)).toEqual([true, true, true])
+    await editTable(
+        new NextRequest("http://localhost/", {
+            method: "POST",
+            headers: { "If-Match": String(await tableVersion()), "X-Access-Version": "1", "X-Operation": crypto.randomUUID() },
+            body: JSON.stringify({ kind: "vision", cmd: { action: "ambient", stamp: day.board.barriers!.stamp, ambient: { ...daylight, level: "dark" } } }),
+        }),
+        { params: Promise.resolve({ id }) },
+    ).then((res) => expect(res.status).toBe(200))
+    const dark = ((await (await tokens(scene!)).json()).data as Board).barriers!
+    const night = await commit({ action: "replace", stamp: dark.stamp, graph: dark.graph! })
+    expect([roof, beyond, shadow].map(night.perspective.sees)).toEqual([true, true, false])
+    // No quadro entregue ao jogador: quem está além do telhado aparece iluminado; quem está oculto, não.
+    m.actor = "p"
+    const delivered: Board = (await (await tokens(scene!)).json()).data
+    expect(delivered.items.map((t) => t.id)).toContain(lit)
+    expect(JSON.stringify(delivered)).not.toContain(hidden)
 }, 60000)
