@@ -149,11 +149,12 @@ coleta inteira acima de 5.000, inclusive as métricas HTTP. Exigiu a versão 0.3
   arquivos, 2.398 testes passaram. Tipos e lint sem erros.
 - **Mutação da rodada 3:** 12 trechos desfeitos um por vez. Um não derrubou nada na primeira passada (falha só ao encerrar o ciclo) e ganhou teste.
   Outro, a releitura dentro da transação, estava mal montado e foi refeito. Agora os 12 derrubam.
-- **Depois da rodada 4:** os testes que dependem do código alterado e todos os da coleta: 243 arquivos, 4.257 testes passaram e 1 foi pulado. Tipos
-  e lint sem erros. Os 8 trechos desfeitos um por vez derrubam algum teste.
+- **Depois da rodada 4:** os testes que dependem do código alterado: 243 arquivos, 4.257 testes passaram e 1 foi pulado. Quatro arquivos da coleta
+  ficaram fora dessa rodada e passaram na seguinte. Tipos e lint sem erros. Os 8 trechos desfeitos um por vez derrubam algum teste.
 - **Teste instável corrigido:** um caso de cenas falhou uma vez com a máquina carregada. Era só do teste: depois de recarregar os módulos, uma cópia
   do agendador ficava solta e rodava a fila no meio do caso. Reproduzido com 16 s simulados; com a correção, passa na mesma simulação.
-- **Depois da rodada 5:** os testes que dependem do ciclo e todos os da coleta: 3 arquivos, 104 testes passaram. Tipos e lint sem erros. Os 6
+- **Depois da rodada 5:** os testes que dependem do ciclo, todos os da coleta, os de divergências e os das telas da Preparação: 24 arquivos,
+  367 testes passaram. Tipos e lint sem erros. Os 6
   trechos desfeitos um por vez derrubam algum teste.
 
 ## Lacunas
