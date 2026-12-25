@@ -6,7 +6,7 @@ import AuditLog from "@/core/database/audit-log"
 import type { CastDto, CastMemberDto } from "@/features/campaigns/cast/dto"
 import { CAMPAIGN_EVENTS } from "@/features/campaigns/constants"
 import { initialGrid } from "@/features/campaigns/maps/schema"
-import { CampaignModel } from "@/features/campaigns/models"
+import { CampaignModel, MemberModel } from "@/features/campaigns/models"
 import { castMembers } from "@/features/campaigns/models/cast"
 import { JournalEntries } from "@/features/campaigns/models/journal"
 import { MapAssets, Maps, MapVersions } from "@/features/campaigns/models/maps"
@@ -18,6 +18,8 @@ import { sessionBlocks, sessionPreps } from "@/features/campaigns/models/session
 import { structureStages } from "@/features/campaigns/models/structure"
 import { TokenOps, Tokens } from "@/features/campaigns/models/tokens"
 import { castRoute } from "@/features/campaigns/server/cast/route"
+import { joinByInvite, rotateInvite } from "@/features/campaigns/server/invites"
+import { removeMember } from "@/features/campaigns/server/members"
 import { recoverCast } from "@/features/campaigns/server/cast/recovery"
 import { holdCastWorker } from "@/features/campaigns/server/cast/wake"
 import { sweepCast } from "@/features/campaigns/server/cast/worker"
@@ -417,6 +419,34 @@ describe("escolhas do mestre", () => {
         await on(goblin, "update", { control: { memberId: world.a, permissions: { read: true, edit: false, move: true } } })
         expect((await sheets()).map((row) => [row.controllerMemberId, row.permissions?.move])).toEqual([[world.a, true], [world.a, true]])
     })
+    describe("quem controla e sai da campanha", () => {
+        const control = (memberId: string) => ({ control: { memberId, permissions: { read: true, edit: true, move: true } } })
+        const chosen = async () => {
+            await catalog()
+            await write("Portão", fight(2))
+            await on(of(await load(), "Goblin"), "update", control(world.a))
+        }
+        const none = { memberId: null, permissions: { read: false, edit: false, move: false } }
+
+        it("não recebe a ficha criada depois, nem quando volta por convite", async () => {
+            await chosen()
+            await removeMember(world.id, U.A)
+            await joinByInvite((await rotateInvite(world.id, U.gm)).token, U.A)
+            expect(of(await load(), "Goblin").control).toEqual(none)
+            await run((await load()).members)
+            expect((await sheets()).map((row) => [row.controllerMemberId ?? null, row.permissions?.edit ?? false])).toEqual([[null, false], [null, false]])
+        })
+
+        it("não recebe a ficha mesmo que o preparo já estivesse lido quando ele saiu", async () => {
+            await chosen()
+            await prepare([of(await load(), "Goblin")])
+            // O vínculo acaba sem passar pela saída: só a conferência na hora de criar a ficha segura.
+            await MemberModel.updateOne({ _id: world.a }, { $set: { status: "left" } })
+            await work()
+            expect((await sheets()).map((row) => row.controllerMemberId ?? null)).toEqual([null, null])
+        })
+    })
+
     it("a ficha removida não volta sozinha, só quando o mestre pede", async () => {
         await catalog()
         await write("Portão", fight(2))

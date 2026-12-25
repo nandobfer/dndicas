@@ -84,6 +84,17 @@ export async function removeMember(requestId: string, userId: string, memberId?:
         const gone = String(target._id)
         await items().updateMany({ campaignId: id, "visibility.memberIds": gone }, { $pull: { "visibility.memberIds": gone }, $inc: { revision: 1 } }, { session })
         await versions().updateMany({ campaignId: id, "items.visibility.memberIds": gone }, { $pull: { "items.$[].visibility.memberIds": gone } } as object, { session })
+        // Atlas (DND-140): lugares, marcas, viagens e o que ficou retido de um lugar removido.
+        const { Atlases, AtlasJourneys, AtlasMarks, AtlasNodes } = await import("../models/atlas")
+        const reads = { campaignId: id, "visibility.memberIds": gone },
+            revoke = { $pull: { "visibility.memberIds": gone }, $inc: { revision: 1 }, $set: { updatedBy: userId } }
+        await AtlasNodes.updateMany(reads, revoke, { session })
+        await AtlasMarks.updateMany(reads, revoke, { session })
+        await AtlasJourneys.updateMany(reads, revoke, { session })
+        await Atlases.updateOne({ campaignId: id, "withheld.visibility.memberIds": gone }, { $pull: { "withheld.$[].visibility.memberIds": gone } }, { session })
+        // Elenco (DND-135): a ficha que ainda vai ser criada também não é dele.
+        const { castMembers } = await import("../models/cast")
+        await castMembers().updateMany({ campaignId: id, "control.memberId": gone }, { $set: { control: (await import("./cast/sync")).uncontrolled() }, $inc: { revision: 1 } }, { session })
         await (await import("./exploration")).forget({ campaignId: id, memberId: String(target._id) }, session)
         const { FloorSeats, Transitions } = await import("../models/floors")
         await FloorSeats.deleteOne({ campaignId: id, memberId: gone }, { session })

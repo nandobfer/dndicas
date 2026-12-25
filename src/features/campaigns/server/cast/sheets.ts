@@ -9,7 +9,7 @@ import { castSheetOutput } from "../../cast/schema"
 import { traceSheet } from "../../cast/trace"
 import type { CastSlot } from "../../cast/types"
 import { foldText, phrasePattern } from "../../materials/text"
-import { CampaignModel } from "../../models"
+import { CampaignModel, MemberModel } from "../../models"
 import { materials, parts, versions } from "../../models/materials"
 import { Npcs } from "../../models/preparation"
 import { sessionBlocks } from "../../models/session-prep"
@@ -156,6 +156,9 @@ async function fill(job: CastJob, written: Written, notes: string) {
         const done = await ownerTransaction(campaignId, ownerId, async (viewer, session) => {
             await touch(campaignId, session)
             const existing = await Npcs.findOne({ campaignId, createdBy: ownerId, operation }).session(session)
+            // O participante foi lido antes: quem controla pode ter saído da campanha desde então.
+            const { memberId, permissions } = doc.control
+            const controls = !!memberId && !!(await MemberModel.exists({ _id: memberId, campaignId, status: "joined" }).session(session))
             const life = existing ? null : lifeOf(written.block, doc.hp, warnings)
             const npc =
                 existing ??
@@ -170,8 +173,7 @@ async function fill(job: CastJob, written: Written, notes: string) {
                         hp: life!.value,
                         roll: life!.roll,
                         masterNotes: notes,
-                        controllerMemberId: doc.control.memberId,
-                        permissions: doc.control.permissions,
+                        ...(controls ? { controllerMemberId: memberId, permissions } : {}),
                     },
                     session,
                 )).doc

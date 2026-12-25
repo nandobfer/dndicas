@@ -82,11 +82,12 @@ function suggestedImage(doc: Pick<CastMemberDoc, "name" | "entryId" | "sheet">, 
     return { kind: doc.sheet.choice?.kind === "catalog" && catalogPortrait(doc, stock) ? "catalog" : "none", assetId: null }
 }
 
+export const uncontrolled = (): CastMemberDoc["control"] => ({ memberId: null, permissions: { read: false, edit: false, move: false } })
 /** Imagem, token e controle antes de qualquer decisão do mestre. */
 const undecided = (attempt = 1): Pick<CastMemberDoc, "image" | "token" | "control"> => ({
     image: { kind: "none", chosen: false, assetId: null, prompt: "", attempt, state: "idle", failure: null },
     token: { name: null, side: null, hidden: true },
-    control: { memberId: null, permissions: { read: false, edit: false, move: false } },
+    control: uncontrolled(),
 })
 const fresh = (campaignId: string, ownerId: string, sessionId: string, seed: CastSeed): CastMemberDoc => ({
     _id: randomUUID(),
