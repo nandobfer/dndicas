@@ -3,7 +3,7 @@ import { TOUCH_REACH, type Draft, type ToolEvent } from "../table/touch"
 import { add, type Point } from "../maps/geometry"
 import type { Grid } from "../maps/schema"
 import type { Graph, Portal, Projection } from "./schema"
-import { at, diff, length, projectPointToSegment, snapBarrierPoint, wallsOf } from "./geometry"
+import { at, diff, length, projectPointToSegment, snapBarrierPoint, wallsOf, type WallKind } from "./geometry"
 import { connect, drawWalls } from "./graph"
 import { DOOR_ICON_RADIUS, doorAt, touchDoor } from "./door-menu"
 export type Mode = "Selecionar" | "Parede" | "Porta" | "Dividir" | "Excluir"
@@ -13,6 +13,8 @@ export type Inputs = {
     grid: Grid
     disabled: boolean
     selected: string
+    /** Tipo da parede que está sendo traçada. */
+    kind?: WallKind
     select: (id: string) => void
     save: (g: Graph) => void
     remove: (id: string) => void
@@ -67,11 +69,11 @@ export function barrierInteraction(read: () => Inputs, zoom: () => number, paint
         }
     }
     function finishWall() {
-        const { save, view } = read()
+        const { save, view, kind } = read()
         if (points.length >= 2 && view.graph) {
             const g = structuredClone(view.graph)
             attempt(() => {
-                drawWalls(g, points, uid)
+                drawWalls(g, points, uid, kind)
                 save(g)
             })
         }

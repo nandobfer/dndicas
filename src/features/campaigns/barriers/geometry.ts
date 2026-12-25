@@ -33,7 +33,17 @@ export function snapBarrierPoint(g: Graph, p: Point, grid: Grid, zoom: number, f
         cross = gridToWorld(grid, { x: Math.round(q.x), y: Math.round(q.y) })
     return length(diff(p, cross)) <= r ? cross : p
 }
-/** Tudo o que impede a passagem, inclusive a beirada de um vazio. */
+/** `solid`: parede comum. `clear`: parede invisível. `edge`: beirada de um vazio. Só a comum tapa a visão e a luz. */
+export type WallKind = "solid" | "clear" | "edge"
+export const wallKind = (w: Pick<Wall, "void" | "seeThrough">): WallKind => (w.void ? "edge" : w.seeThrough ? "clear" : "solid")
+/** Troca o tipo sem deixar o campo anterior para trás, nem como `undefined`. */
+export function setWallKind(w: Wall, kind: WallKind) {
+    delete w.void
+    delete w.seeThrough
+    if (kind === "edge") w.void = true
+    if (kind === "clear") w.seeThrough = true
+}
+/** Tudo o que impede a passagem, inclusive a beirada de um vazio e a parede invisível. */
 export function resolveBlockingSegments(g: Graph) {
     const lines = wallsOf(g),
         result: Segment[] = []
@@ -50,6 +60,6 @@ export function resolveBlockingSegments(g: Graph) {
     return result
 }
 /** Só o que também tapa a visão e a luz. */
-export const resolveSightSegments = (g: Graph) => resolveBlockingSegments({ ...g, walls: g.walls.filter((w) => !w.void) })
+export const resolveSightSegments = (g: Graph) => resolveBlockingSegments({ ...g, walls: g.walls.filter((w) => wallKind(w) === "solid") })
 /** Só o que impede a passagem sem tapar a visão. */
-export const resolveVoidSegments = (g: Graph) => resolveBlockingSegments({ ...g, walls: g.walls.filter((w) => w.void) })
+export const resolveVoidSegments = (g: Graph) => resolveBlockingSegments({ ...g, walls: g.walls.filter((w) => wallKind(w) !== "solid") })

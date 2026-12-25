@@ -150,6 +150,8 @@ export function battlemapFlow(d: Draft, availability: Availability | undefined, 
     if (isFree(c.plan)) {
         if (c.graph.walls.some((w) => w.void))
             notices.push({ id: "chasm", tone: "info", text: "Esta planta tem abismo: as peças dos jogadores param na beirada (linha tracejada), mas se vê o outro lado. Para mudar isso, use Editar paredes antes de aplicar." })
+        if (c.graph.walls.some((w) => w.seeThrough))
+            notices.push({ id: "roof", tone: "info", text: "Os telhados desta planta impedem a passagem, mas não tapam a visão nem a luz (linha pontilhada). Para mudar isso, use Editar paredes antes de aplicar." })
         if (c.plan.barriers.some((row) => row.blocks))
             notices.push({ id: "barrier", tone: "info", text: "Esta planta tem barreira fechada, sem porta: ela bloqueia passagem e visão. Para mudar isso, use Editar paredes antes de aplicar." })
     }

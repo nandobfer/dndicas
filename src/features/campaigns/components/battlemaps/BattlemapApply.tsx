@@ -51,6 +51,11 @@ export function BattlemapApply({ w, d, ask }: { w: Workspace; d: Draft; ask: Ask
                     Paredes: {summary.added} adicionadas, {summary.preserved} mantidas, {summary.removed} removidas · {summary.conflicts} conflitos.
                 </p>
             )}
+            {scene && !!summary?.retyped && (
+                <p className="text-sm text-muted-foreground">
+                    {summary.retyped === 1 ? "1 parede mantém" : `${summary.retyped} paredes mantêm`} o tipo que está na cena (comum ou invisível), diferente do battlemap. Para usar o do battlemap, substitua a geometria.
+                </p>
+            )}
             {scene && scene.mapVersionId === d.versionId && !!old?.walls.length && (
                 <div className="flex items-center justify-between gap-3 rounded-xl border bg-muted/40 p-3">
                     <Label htmlFor="battlemap-replace" className="text-sm font-medium">

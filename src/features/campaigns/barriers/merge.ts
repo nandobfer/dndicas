@@ -23,10 +23,12 @@ function mergeItems<T extends { id: string; revision: number }>(base: T[], next:
             continue
         }
         const out = { ...c }
-        for (const key of Object.keys(b) as (keyof T)[]) {
+        // Um campo opcional pode existir só de um lado: o tipo da parede entra e sai assim.
+        for (const key of new Set([...Object.keys(b), ...Object.keys(n)]) as Set<keyof T>) {
             if (key === "revision" || same(b[key], n[key])) continue
             if (!same(c[key], b[key]) && !same(c[key], n[key])) throw new MergeConflict()
-            out[key] = n[key]
+            if (n[key] === undefined) delete out[key]
+            else out[key] = n[key]
         }
         result.set(b.id, out)
     }

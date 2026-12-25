@@ -1,5 +1,6 @@
 import { gridToWorld, type Point } from "../maps/geometry"
 import type { Grid, Dimensions } from "../maps/schema"
+import { setWallKind } from "../barriers/geometry"
 import { emptyGraph, type Graph, type Segment } from "../barriers/schema"
 import { randomId } from "@/lib/random-id"
 import { contours } from "./contours"
@@ -102,10 +103,10 @@ function compileFree(plan: FreePlan, grid: Grid, columns: number, rows: number) 
     const { walls, problems } = contours(plan, columns, rows)
     if (problems.length) throw new PlanError(problems)
     const g = emptyGraph()
-    for (const { a, b, door, void: edge } of walls) {
+    for (const { a, b, door, void: edge, roof } of walls) {
         append(g, { a: gridToWorld(grid, a), b: gridToWorld(grid, b) }, door ? [[0, 1]] : [])
         if (door) Object.assign(g.doors.at(-1)!, door)
-        if (edge) g.walls.at(-1)!.void = true
+        setWallKind(g.walls.at(-1)!, edge ? "edge" : roof ? "clear" : "solid")
     }
     return g
 }

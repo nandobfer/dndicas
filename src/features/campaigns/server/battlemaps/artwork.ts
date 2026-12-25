@@ -1,5 +1,5 @@
 import sharp from "sharp"
-import { resolveSightSegments, at, span, wallsOf } from "../../barriers/geometry"
+import { resolveBlockingSegments, resolveSightSegments, at, span, wallKind, wallsOf } from "../../barriers/geometry"
 import type { Segment } from "../../barriers/schema"
 import type { Draft } from "../../battlemaps/schema"
 import { isFree, type FreePlan, type Outline } from "../../battlemaps/plan-v2"
@@ -95,7 +95,8 @@ export async function reference(d: Draft, ratio?: CampaignRatio) {
         { width, height } = ratio ? dimensions(ratio) : d,
         box = frame(columns, rows, { width, height })
     const g = d.current.graph,
-        segments = resolveSightSegments({ ...g, doors: g.doors.map((o) => ({ ...o, open: !o.secret, locked: false })) }).filter(masonry(d)),
+        // O contorno do telhado entra na referência: é ele que diz à arte onde fica a construção.
+        segments = resolveBlockingSegments({ ...g, walls: g.walls.filter((w) => wallKind(w) !== "edge"), doors: g.doors.map((o) => ({ ...o, open: !o.secret, locked: false })) }).filter(masonry(d)),
         open = isOpen(d.current.plan?.environment)
     const floors =
         (isFree(d.current.plan) ? shapes(d.current.plan, columns, rows) : open ? terrain(d) : "") +
@@ -118,7 +119,7 @@ export async function normalize(d: Draft, ratio: CampaignRatio, bytes: Buffer) {
     return cropped.webp({ quality: 94 }).toBuffer()
 }
 
-/** Mascara a arquitetura sobre a textura. Portas secretas usam o mesmo traço da parede. */
+/** Mascara a arquitetura sobre a textura. Portas secretas usam o mesmo traço da parede. Telhado não tem alvenaria à vista: fica só a arte. */
 function structure(d: Draft) {
     const g = d.current.graph,
         lines = wallsOf(g),

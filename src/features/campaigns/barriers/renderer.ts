@@ -1,7 +1,14 @@
-import { at, span, wallsOf } from "./geometry"
+import { at, span, wallKind, wallsOf, type WallKind } from "./geometry"
 import type { Graph, Projection, Segment } from "./schema"
 import type { Point } from "../maps/geometry"
 
+/** Cor e traço por tipo: a beirada de um vazio e a parede invisível só impedem a passagem. */
+const LOOKS: Record<WallKind, { color: string; dash: number[] }> = {
+    solid: { color: "#67e8f9", dash: [] },
+    clear: { color: "#c4b5fd", dash: [1, 7] },
+    edge: { color: "#fb923c", dash: [8, 6] },
+}
+/** `marked`: paredes em destaque, como as da sugestão que o mestre está conferindo. */
 export function drawBarriers(
     ctx: CanvasRenderingContext2D,
     zoom: number,
@@ -9,6 +16,7 @@ export function drawBarriers(
     g: Graph | undefined,
     selected: string,
     points: Point[],
+    marked?: ReadonlySet<string>,
 ) {
     const line = ({ a, b }: Segment, color: string, width: number) => {
         ctx.beginPath()
@@ -25,12 +33,13 @@ export function drawBarriers(
     let doors = view.doors
     if (g) {
         const walls = wallsOf(g),
-            voids = new Set(g.walls.filter((w) => w.void).map((w) => w.id))
+            kinds = new Map(g.walls.map((w) => [w.id, wallKind(w)]))
         for (const [id, s] of walls) {
+            const { color, dash } = LOOKS[kinds.get(id)!]
+            if (marked?.has(id)) line(s, "#fbbf24", 13)
             line(s, "#0f172a", 7)
-            // A beirada de um vazio só impede a passagem.
-            if (voids.has(id)) ctx.setLineDash([8 / zoom, 6 / zoom])
-            line(s, id === selected ? "#fbbf24" : voids.has(id) ? "#fb923c" : "#67e8f9", 3)
+            ctx.setLineDash(dash.map((n) => n / zoom))
+            line(s, id === selected ? "#fbbf24" : color, kinds.get(id) === "clear" ? 4 : 3)
             ctx.setLineDash([])
         }
         for (const v of g.vertices) {
