@@ -1,0 +1,171 @@
+/** @vitest-environment happy-dom */
+import { act, cleanup, fireEvent, render, screen } from "@testing-library/react"
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query"
+import { afterEach, beforeEach, expect, it, vi } from "vitest"
+import { TableDiceOverlay } from "@/features/campaigns/components/dice/TableDiceOverlay"
+import { DiceContext, useCampaignDice } from "@/features/campaigns/hooks/useCampaignDice"
+import { TableSession } from "@/features/campaigns/table/realtime/session"
+import type { Campaign } from "@/features/campaigns/types"
+import { resetDiceBoxPoolForTests, type DiceBoxConstructor } from "@/features/dice-roller/dice-box-loader"
+import { rollDice } from "@/features/dice-roller/server/dice-engine"
+import { VISUAL_TIMEOUT_MS } from "@/features/dice-roller/visual/dice-surface"
+
+vi.mock("@/lib/api", () => ({ api: { get: vi.fn(async () => ({ data: { data: { items: [], more: false } } })) } }))
+
+// Só o motor é falso: a superfície, os prazos e a recuperação são os reais.
+const initialize = vi.fn<() => Promise<void>>()
+const animate = vi.fn<(notation: string) => Promise<void>>()
+class Engine {
+    diceList: object[] = []
+    initialize = initialize
+    detachFromGroups = vi.fn()
+    clearDice() {
+        this.diceList.length = 0
+    }
+    removeDie(die: object) {
+        this.diceList.splice(this.diceList.indexOf(die), 1)
+    }
+    roll(notation: string, options: { onSpawned: () => void }) {
+        this.diceList.push({ getFaceValue: () => ({ value: parseInt(notation.split("@")[1]) }) })
+        options.onSpawned()
+        return animate(notation)
+    }
+}
+
+const dwellMs = 5000
+const campaign = (role: string) => ({ id: "c", me: { id: "m", userId: "p", role, primaryColor: "#eeeeee" } }) as Campaign
+const entry = (sequence: number, value: number) => ({
+    sequence,
+    author: { name: `Pessoa ${sequence}`, memberId: "m", primaryColor: "#fedcba" },
+    result: rollDice({ terms: [{ dice: "d20", quantity: 1 }], mode: "normal", modifier: 3 }, { randomInt: () => value }),
+})
+type Row = ReturnType<typeof entry>
+
+let room: TableSession
+function Table() {
+    return (
+        <DiceContext.Provider value={useCampaignDice(room.campaign, room)}>
+            <div id="campaign-history-controls" />
+            <TableDiceOverlay />
+        </DiceContext.Provider>
+    )
+}
+async function setup(role = "owner") {
+    const client = new QueryClient()
+    room = new TableSession(campaign(role), "s", 1, client, vi.fn())
+    room.ready = true
+    render(
+        <QueryClientProvider client={client}>
+            <Table />
+        </QueryClientProvider>,
+    )
+    await advance(0)
+}
+const advance = (ms: number) => act(() => vi.advanceTimersByTimeAsync(ms))
+async function receive(...rows: Row[]) {
+    act(() => rows.forEach((row) => room.receive({ type: "dice-result", entry: row })))
+    await advance(0)
+}
+const cards = () => [...document.querySelectorAll<HTMLElement>("[data-launch]")]
+const card = (row: Row) => cards().find((element) => element.dataset.launch === row.result.rollId)
+const total = (row: Row) => card(row)?.querySelector("b")?.textContent
+function expectNoNotice() {
+    expect(document.body).not.toHaveTextContent(/indispon/i)
+}
+function expectOfficial(row: Row) {
+    expect(total(row)).toBe(String(row.result.total))
+    expect(card(row)).not.toHaveTextContent("Rolando…")
+    expectNoNotice()
+}
+
+beforeEach(() => {
+    vi.useFakeTimers()
+    resetDiceBoxPoolForTests()
+    initialize.mockReset().mockResolvedValue(undefined)
+    animate.mockReset()
+    globalThis.__DNDICAS_DICE_BOX_LOADER__ = () => Engine as unknown as DiceBoxConstructor
+})
+afterEach(() => {
+    cleanup()
+    resetDiceBoxPoolForTests()
+    globalThis.__DNDICAS_DICE_BOX_LOADER__ = undefined
+    vi.useRealTimers()
+})
+
+const failures = {
+    "inicialização rejeitada": { arrange: () => initialize.mockRejectedValue(new Error("WebGL")), wait: 0 },
+    "animação rejeitada": { arrange: () => animate.mockRejectedValueOnce(new Error("textura")), wait: 0 },
+    "animação sem conclusão": { arrange: () => animate.mockReturnValueOnce(new Promise(() => {})), wait: VISUAL_TIMEOUT_MS },
+}
+const cases = (Object.keys(failures) as (keyof typeof failures)[]).flatMap((failure) => [
+    { failure, role: "owner" },
+    { failure, role: "player" },
+])
+it.each(cases)("$failure ($role): mostra só o número oficial e a rolagem seguinte anima sem aviso", async ({ failure, role }) => {
+    const { arrange, wait } = failures[failure]
+    arrange()
+    await setup(role)
+    expectNoNotice()
+
+    const failed = entry(1, 7)
+    await receive(failed)
+    if (wait) {
+        await advance(wait - 1)
+        expect(card(failed)).toHaveTextContent("Rolando…")
+        await advance(1)
+    }
+    expect(cards()).toHaveLength(1)
+    expectOfficial(failed)
+    await advance(dwellMs - 1)
+    expectOfficial(failed)
+    await advance(1)
+    expect(cards()).toHaveLength(0)
+    expectNoNotice()
+
+    initialize.mockResolvedValue(undefined)
+    animate.mockClear()
+    let finish!: () => void
+    animate.mockReturnValueOnce(new Promise((resolve) => (finish = resolve)))
+    const next = entry(2, 12)
+    await receive(next)
+    expect(animate).toHaveBeenCalledOnce()
+    expect(cards()).toHaveLength(1)
+    expect(card(next)).toHaveTextContent("Rolando…")
+    expectNoNotice()
+    finish()
+    await advance(0)
+    expectOfficial(next)
+    await advance(dwellMs)
+    expect(cards()).toHaveLength(0)
+    expectNoNotice()
+
+    fireEvent.click(screen.getByRole("button", { name: "Histórico de rolagens" }))
+    const history = [...document.querySelectorAll<HTMLElement>("[data-roll]")]
+    expect(history.map((element) => element.dataset.roll).sort()).toEqual([failed, next].map((row) => row.result.rollId).sort())
+})
+
+it("com rolagens simultâneas, a que expira não interfere na que conclui", async () => {
+    let finish!: () => void
+    animate.mockReturnValueOnce(new Promise(() => {})).mockReturnValueOnce(new Promise((resolve) => (finish = resolve)))
+    await setup()
+    const stuck = entry(1, 7),
+        live = entry(2, 12)
+    await receive(stuck)
+    await advance(1000)
+    await receive(live)
+    await advance(VISUAL_TIMEOUT_MS - 1000)
+    expectOfficial(stuck)
+    expect(card(live)).toHaveTextContent("Rolando…")
+
+    await advance(500)
+    finish()
+    await advance(0)
+    expectOfficial(live)
+    expectOfficial(stuck)
+    await advance(dwellMs - 500)
+    expect(card(stuck)).toBeUndefined()
+    expectOfficial(live)
+    await advance(500)
+    expect(cards()).toHaveLength(0)
+    expectNoNotice()
+})

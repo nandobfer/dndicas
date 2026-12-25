@@ -204,7 +204,7 @@ it("revela e retira separadamente, ignora eco e continua sem WebGL", () => {
     act(() => events.settled(a.result, 1))
     expect(screen.getByText("Falha crítica")).toBeTruthy()
     expect(screen.getAllByTestId("critical-highlight")).toHaveLength(2)
-    expect(screen.getByText(/3D indisponível/)).toBeTruthy()
+    expect(screen.queryByText(/indisponível/)).toBeNull()
     act(() => vi.advanceTimersByTime(4000))
     expect(document.querySelectorAll("[data-launch]")).toHaveLength(1)
     click("Adicionar d6")
@@ -293,6 +293,7 @@ it("só reenvia a mesma composição quando a operação está comprovadamente a
     })
     await act(() => vi.advanceTimersByTimeAsync(9001))
     expect(send).toHaveBeenCalledOnce()
+    expect(screen.getByText("Não foi possível confirmar a rolagem.")).toBeTruthy()
     offline = false
     click("Tentar novamente")
     await act(() => vi.advanceTimersByTimeAsync(1))

@@ -32,8 +32,7 @@ export function TableDiceOverlay() {
 const dwellMs = 5000
 function Stage({ d }: { d: TableDice }) {
     const host = useRef<HTMLDivElement>(null),
-        [rows, set] = useState<Entry[]>([]),
-        [error, warn] = useState("")
+        [rows, set] = useState<Entry[]>([])
     const { play, mark } = d
     const [history, show] = useState(false)
     const [target, setTarget] = useState<HTMLElement | null>(null)
@@ -62,12 +61,9 @@ function Stage({ d }: { d: TableDice }) {
         }
         const surface = mountSharedSurface(host.current!, {
             table: true,
-            error: warn,
-            ready: () => warn(""),
-            settled: ({ rollId }, _, faces) => {
-                if (!faces) warn("Visual 3D indisponível. Confira o resultado numérico.")
-                reveal(rollId)
-            },
+            // Falha só do visual: `settled` libera o número oficial mesmo sem faces.
+            error: () => {},
+            settled: ({ rollId }) => reveal(rollId),
         })
         play.current = (entry) => {
             set((prev) => [entry, ...prev])
@@ -81,7 +77,7 @@ function Stage({ d }: { d: TableDice }) {
             mark([])
         }
     }, [play, mark])
-    const results = <TableDiceResults stage={host} rows={rows} error={error} rolling={d.rolling} reduced={!!reduced} secrecy={d.secrecy} />
+    const results = <TableDiceResults stage={host} rows={rows} rolling={d.rolling} reduced={!!reduced} secrecy={d.secrecy} />
     return (
         <>
             <div ref={host} data-official className="absolute inset-x-16 [html[data-table-compact]_&]:inset-x-2 top-[18%] bottom-[min(36%,14rem)]" />
