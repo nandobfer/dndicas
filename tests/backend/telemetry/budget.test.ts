@@ -13,7 +13,7 @@ import {
     syncHeaders,
     type CampaignOperation,
 } from "@/features/campaigns/telemetry-catalog"
-import { countAiUsage, countBytes, countCampaign, countCommand, countRecovery, countRoomClosed, countRoomOpened, observeStage, recoveryProof, seedCampaignSeries } from "@/features/campaigns/server/telemetry"
+import { countAiUsage, countBytes, countCampaign, countCommand, countLost, countRecovery, countRoomClosed, countRoomOpened, observeStage, recoveryProof, seedCampaignSeries } from "@/features/campaigns/server/telemetry"
 import { CAMPAIGN_SERIES_QUOTA, TELEMETRY_SCRAPE_SAMPLES_LIMIT, TELEMETRY_SERIES_LIMIT } from "@/features/telemetry/budget"
 import { TELEMETRY_CATALOG } from "@/features/telemetry/catalog"
 import { telemetry } from "@/features/telemetry/server/telemetry"
@@ -35,6 +35,7 @@ beforeAll(async () => {
     vi.stubEnv("AUTH_SECRET", "segredo-de-teste")
     const headers = new Headers(syncHeaders("fallback", recoveryProof("c", "p")))
     for (const outcome of CAMPAIGN_RECOVERIES) await countRecovery({ headers, campaignId: "c", operation: outcome }, outcome)
+    countLost("p", 1)
     countRoomOpened()
     for (const reason of CAMPAIGN_ROOM_CLOSES) countRoomClosed(reason)
     for (const stage of CAMPAIGN_STAGES) for (const phase of ["wait", "work"] as const) observeStage(stage, phase, 1_000, 61_000)

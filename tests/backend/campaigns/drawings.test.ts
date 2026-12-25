@@ -21,7 +21,8 @@ import { newShape } from "@/features/campaigns/drawings/geometry"
 import { collect, outcomes, published } from "../telemetry/signals"
 import { telemetry } from "@/features/telemetry/server/telemetry"
 import { admissionProof } from "@/features/campaigns/server/admission-proof"
-import { RECOVERIES_PER_MINUTE, recoveryProof } from "@/features/campaigns/server/telemetry"
+import { RECOVERIES_PER_MINUTE, countLost, recoveryProof } from "@/features/campaigns/server/telemetry"
+import { TableOps } from "@/features/campaigns/models/table-operations"
 import { countedOutcomes } from "@/features/campaigns/models/counted-outcomes"
 process.env.AUTH_SECRET ||= "segredo-de-teste"
 const m = vi.hoisted(() => ({
@@ -222,17 +223,18 @@ it("separa o HTTP por tamanho do que veio da sala sem resposta, com um desfecho 
 describe("o comando que a sala não respondeu, da queda até o coletor (DND-108)", () => {
     const ends = ["confirmed", "resent", "discarded", "failed"]
     const count = () => Object.fromEntries(ends.map((outcome) => [outcome, published("dndicas_campaign_sync_recoveries_total", { outcome })]))
-    /** A mesa do jogador e o transporte simulado até as rotas reais. `network`: a chamada nem chega ao servidor. */
+    /** A mesa do jogador e o transporte simulado até as rotas reais. `network`: a chamada nem chega ao servidor. `deaf`: chega, e a resposta se perde. */
     async function setup() {
         collect()
         const { TableSession } = await import("@/features/campaigns/table/realtime/session")
         const { QueryClient } = await import("@tanstack/react-query")
         const { api } = await import("@/lib/api")
-        const wire = { network: true, before: vi.fn<(method: string) => Promise<void>>(async () => {}) }
+        const wire = { network: true, before: vi.fn<(method: string) => Promise<void>>(async () => {}), deaf: false }
         const reach = async (method: string, run: () => Promise<Response>) => {
             await wire.before(method)
             if (!wire.network) throw Object.assign(Error("Sem rede"), { isAxiosError: true })
             const response = await run()
+            if (wire.deaf) throw Object.assign(Error("Resposta perdida"), { isAxiosError: true })
             if (!response.ok) throw Object.assign(Error("Recusa"), { isAxiosError: true, response: { status: response.status } })
             return { data: await response.json() }
         }
@@ -251,6 +253,7 @@ describe("o comando que a sala não respondeu, da queda até o coletor (DND-108)
         const before = count()
         return {
             wire, get, post, back, send,
+            leave: () => room.disconnect(),
             /** Envia pela sala, que cai antes de responder. */
             async drop(operation: string = crypto.randomUUID(), [kind, cmd]: [string, unknown] = ["drawings", create]) {
                 const sent = room.command(kind as "drawings", cmd as typeof create, operation)
@@ -319,6 +322,29 @@ describe("o comando que a sala não respondeu, da queda até o coletor (DND-108)
         await vi.waitFor(() => expect(table.gained()).toEqual({ confirmed: 1, failed: 1 }))
         expect(table.post).not.toHaveBeenCalled()
         expect(await Drawings.countDocuments({ campaignId: id })).toBe(1)
+    })
+
+    it("o servidor confirma e todas as respostas se perdem: um desfecho só, e a desistência fica à parte", async () => {
+        const table = await setup()
+        const applied = crypto.randomUUID()
+        await drawingService({ id, path: ["commands"] }, new NextRequest("http://localhost/", { method: "POST", headers: { "If-Match": "1", "X-Operation": applied, "X-Access-Version": "1" }, body: JSON.stringify(create) }), { id: "p", realUserId: "p" }, true)
+        const gaveUp = published("dndicas_campaign_sync_unsettled_total")
+        table.wire.deaf = true
+        expect(await table.drop(applied)).toBeInstanceOf(Error)
+        expect(table.gained()).toEqual({ confirmed: 1 })
+        const lost = () => table.send.mock.calls.map(([message]) => message as { type: string; count: number }).filter(({ type }) => type === "lost")
+        for (let i = 1; i <= 3; i++) {
+            table.back()
+            await vi.waitFor(() => expect(table.get).toHaveBeenCalledTimes(1 + i))
+            await vi.waitFor(async () => expect((await Promise.allSettled(table.get.mock.results.map(({ value }) => value))).every(({ status }) => status === "rejected")).toBe(true))
+            if (i < 3) table.leave()
+        }
+        await vi.waitFor(() => expect(lost()).toEqual([{ type: "lost", count: 1 }]))
+        // O que a sala faz com o aviso.
+        countLost("p", lost()[0]!.count)
+        expect(published("dndicas_campaign_sync_unsettled_total")).toBe(gaveUp + 1)
+        expect(table.gained()).toEqual({ confirmed: 1 })
+        expect(published("dndicas_campaign_sync_recoveries_total", { outcome: "lost" })).toBe(0)
     })
 
     it("a rede que cai durante o reenvio também é conferida na volta", async () => {
@@ -405,6 +431,43 @@ describe("o comando que a sala não respondeu, da queda até o coletor (DND-108)
         m.allowed = false
         await consult(proof)
         expect(table.gained()).toEqual({ discarded: 1 })
+    })
+
+    it("desligar com um comando já na fila cancela a conferência, e o servidor não lê nada por ela", async () => {
+        const table = await setup()
+        const proof = recoveryProof(id, "p")!
+        table.wire.network = false
+        expect(await table.drop()).toBeInstanceOf(Error)
+        table.wire.network = true
+        table.get.mockClear()
+        telemetry.configure({ enabled: false })
+        const read = vi.spyOn(TableOps, "findOne")
+        const recheck = (operationId: string) =>
+            operationResult(new NextRequest("http://localhost/", { headers: { "X-Sync-Reason": "recheck", "X-Sync-Proof": proof } }), { params: Promise.resolve({ id, operationId }) })
+        try {
+            table.back()
+            await new Promise((resolve) => setImmediate(resolve))
+            expect(table.get).not.toHaveBeenCalled()
+            // Uma página que ainda não soube.
+            const late = await recheck(crypto.randomUUID())
+            expect([late.status, (await late.json()).data]).toEqual([200, { result: null }])
+            expect(read).not.toHaveBeenCalled()
+            // Sem permissão, a recusa continua.
+            m.allowed = false
+            expect((await recheck(crypto.randomUUID())).status).toBe(403)
+            m.allowed = true
+            // A consulta do jogo continua lendo.
+            expect((await consult(proof)).status).toBe(200)
+            expect(read).toHaveBeenCalledOnce()
+        } finally {
+            collect()
+        }
+        // Ligar de novo não ressuscita a fila, nem na próxima volta da sala.
+        table.leave()
+        table.back()
+        await new Promise((resolve) => setImmediate(resolve))
+        expect(table.get).not.toHaveBeenCalled()
+        expect(table.gained()).toEqual({})
     })
 
     it("a sala que volta antes de a consulta falhar ainda confere o comando", async () => {

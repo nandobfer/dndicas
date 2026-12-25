@@ -36,6 +36,8 @@ const durations = telemetry.histogram("dndicas_campaign_operation_duration_secon
 const commands = telemetry.counter("dndicas_campaign_sync_commands_total", "Comandos da mesa confirmados, por transporte")
 const bytes = telemetry.counter("dndicas_campaign_sync_bytes_total", "Bytes trocados pela sala da mesa, por sentido")
 const recoveries = telemetry.counter("dndicas_campaign_sync_recoveries_total", "Comandos da mesa que ficaram sem resposta, por desfecho")
+/** À parte dos desfechos: o servidor pode ter contado o mesmo comando e só a resposta ter se perdido. */
+const unsettled = telemetry.counter("dndicas_campaign_sync_unsettled_total", "Comandos sem resposta que o navegador desistiu de conferir")
 const opened = telemetry.counter("dndicas_campaign_rooms_opened_total", "Salas da mesa abertas")
 const closed = telemetry.counter("dndicas_campaign_rooms_closed_total", "Salas da mesa encerradas, por motivo")
 const stages = telemetry.histogram("dndicas_campaign_stage_seconds", { help: "Espera e processamento das etapas longas da sessão", limits: CAMPAIGN_STAGE_BUCKETS })
@@ -44,7 +46,7 @@ const aiTokens = telemetry.counter("dndicas_campaign_ai_tokens_total", "Tokens d
 const aiUnknown = telemetry.counter("dndicas_campaign_ai_unknown_cost_total", "Gerações de IA das sessões sem custo cobrado conhecido")
 
 /** Desligada, a medição também não lê nem grava nada. */
-const measuring = () => telemetry.settings().enabled
+export const measuring = () => telemetry.settings().enabled
 
 function safely(emit: () => void) {
     try {
@@ -61,6 +63,7 @@ export function seedCampaignSeries() {
         for (const transport of CAMPAIGN_TRANSPORTS) for (const kind of ["new", "repeated"]) commands({ transport, kind }, 0)
         for (const direction of ["in", "out"]) bytes({ direction }, 0)
         for (const outcome of CAMPAIGN_RECOVERIES) recoveries({ outcome }, 0)
+        unsettled({}, 0)
         opened({}, 0)
         for (const reason of CAMPAIGN_ROOM_CLOSES) closed({ reason }, 0)
         for (const area of CAMPAIGN_AI_AREAS) {
@@ -187,9 +190,9 @@ export async function countRecovery({ headers, campaignId, operation }: Resend, 
     if (!userId || !allowed(userId)) return
     if (await firstOutcome(outcome === "failed" ? "sync-failed" : "sync", campaignId, operation)) safely(() => recoveries({ outcome }))
 }
-/** Pendentes que o navegador desistiu de conferir, somados. Chega pela sala, de quem está nela. */
+/** Pendentes que o navegador desistiu de conferir, somados. Chega pela sala, de quem está nela. Não é desfecho. */
 export function countLost(userId: string, amount: number) {
-    safely(() => recoveries({ outcome: "lost" }, allowed(userId, amount)))
+    safely(() => unsettled({}, allowed(userId, amount)))
 }
 /**
  * Mede a consulta ou o reenvio por HTTP de um comando que a sala não respondeu, desde a conferência de acesso: quem saiu da campanha é

@@ -1712,13 +1712,16 @@ it("entrega a prova de admissão só com a coleta ligada e soma os pendentes que
         receive({ id: "3", type: "join", payload: "" })
         await vi.waitFor(() => expect(proofs()).toHaveLength(3))
         expect(Object.fromEntries(proofs().map(([id, proof]) => [id, admittedUser(scope.id, proof)]))).toEqual({ 1: "gm", 2: "p", 3: "novo" })
-        const lost = () => published("dndicas_campaign_sync_recoveries_total", { outcome: "lost" })
+        const lost = () => published("dndicas_campaign_sync_unsettled_total")
         const before = lost()
+        const ended = published("dndicas_campaign_sync_recoveries_total")
         receive({ id: "2", type: "message", payload: JSON.stringify({ type: "lost", count: 3 }) })
         await vi.waitFor(() => expect(lost()).toBe(before + 3))
         // O mesmo limite por minuto dos demais desfechos.
         for (let i = 0; i < 3; i++) receive({ id: "2", type: "message", payload: JSON.stringify({ type: "lost", count: 100 }) })
         await vi.waitFor(() => expect(lost()).toBe(before + RECOVERIES_PER_MINUTE))
+        // Não é desfecho de nenhum comando.
+        expect(published("dndicas_campaign_sync_recoveries_total")).toBe(ended)
     } finally {
         vi.unstubAllEnvs()
     }

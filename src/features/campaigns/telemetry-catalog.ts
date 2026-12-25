@@ -97,9 +97,9 @@ export const SYNC_RECHECK = "recheck"
 
 /**
  * Comando sem resposta da sala. `confirmed`: já tinha valido. `resent`: valeu no reenvio. `discarded`: recusado, na consulta ou no reenvio.
- * `failed`: a consulta ou o reenvio falhou, e a tentativa seguinte ainda pode valer. `lost`: o navegador desistiu de conferir.
+ * `failed`: a consulta ou o reenvio falhou, e a tentativa seguinte ainda pode valer.
  */
-export const CAMPAIGN_RECOVERIES = ["confirmed", "resent", "discarded", "failed", "lost"] as const
+export const CAMPAIGN_RECOVERIES = ["confirmed", "resent", "discarded", "failed"] as const
 export type CampaignRecovery = (typeof CAMPAIGN_RECOVERIES)[number]
 
 /** Por que uma sala da mesa foi encerrada. `failure` é a única falha técnica; as demais são ação de alguém ou regra da sala. */

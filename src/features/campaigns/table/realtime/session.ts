@@ -20,6 +20,7 @@ import { Doc, applyUpdate } from "yjs"
 import { MOVE_BLOCKED, MoveBlocked, isMoveBlockedResponse } from "../../barriers/blocked"
 import type { TableSignals } from "../telemetry"
 import { SYNC_RECHECK, syncHeaders } from "../../telemetry-catalog"
+import { optedOut } from "@/features/telemetry/opt-out"
 import { Unsettled } from "./unsettled"
 import { CommandRefused, UnconfirmedOperation } from "./errors"
 
@@ -618,7 +619,8 @@ export class TableSession {
                 this.moves.delete(member)
                 this.visual?.(undefined, member)
             }
-            this.proof = m.proof
+            this.admitted = m.proof
+            if (!this.proof) this.unsettled.clear()
             const entered = !this.ready
             if (entered) {
                 this.admission++
@@ -700,16 +702,21 @@ export class TableSession {
         if (m.type === "ack" || m.type === "refused")
             this.pending.get(m.operation)?.(m.type === "ack" ? m.result : m.code === MOVE_BLOCKED ? false : null)
     }
-    /** Prova de que a sala admitiu esta pessoa: vai com a consulta e o reenvio, só para a medição. */
-    proof?: string
+    private admitted?: string
+    /**
+     * Prova de que a sala admitiu esta pessoa: vai com a consulta e o reenvio, só para a medição. Sem ela, a coleta está desligada, no
+     * servidor ou neste navegador.
+     */
+    get proof() {
+        return optedOut() ? undefined : this.admitted
+    }
     /** O servidor confere o que houve com cada comando e registra. A tela não muda. */
     private readonly unsettled = new Unsettled({
-        ready: () => this.ready,
+        ready: () => this.ready && !!this.proof,
         ask: (operation) =>
             api.get(`${this.base}/operations/${operation}`, { headers: syncHeaders(SYNC_RECHECK, this.proof), timeout: 10_000 }).then(() => true, answered),
         lose: (count) => this.send({ type: "lost", count: Math.min(count, 100) }),
     })
-    /** Sem prova, a coleta está desligada: não há o que conferir. */
     private unsettle(operation: string) {
         if (this.proof) this.unsettled.add(operation)
     }

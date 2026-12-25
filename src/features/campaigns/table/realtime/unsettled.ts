@@ -18,6 +18,7 @@ export class Unsettled {
     private timer?: ReturnType<typeof setTimeout>
     constructor(
         private readonly room: {
+            /** No ar e com a coleta ligada. */
             ready: () => boolean
             /** `false` quando a consulta não teve resposta. */
             ask: (operation: string) => Promise<boolean>
@@ -46,17 +47,27 @@ export class Unsettled {
         clearTimeout(this.timer)
         this.timer = undefined
     }
+    /** A coleta foi desligada: não há mais o que conferir nem o que avisar. */
+    clear() {
+        this.pause()
+        this.items = []
+        this.lost = 0
+    }
     async settle() {
         if (this.running || !this.room.ready()) return
         this.pause()
         this.running = true
-        for (let left = this.items.length; left > 0 && this.items.length && this.room.ready(); left--) {
-            const item = this.items.shift()!
+        const items = this.items
+        for (let left = items.length; left > 0 && items.length && this.room.ready(); left--) {
+            const item = items.shift()!
             if (Date.now() - item.at > UNSETTLED_KEEP) {
                 this.lost++
                 continue
             }
-            if (await this.room.ask(item.operation)) continue
+            const known = await this.room.ask(item.operation)
+            // `clear` durante a consulta: este também foi descartado.
+            if (this.items !== items) break
+            if (known) continue
             if (++item.tries >= UNSETTLED_TRIES) this.lost++
             else this.put(item)
             // Sem rede para este, sem rede para os outros.

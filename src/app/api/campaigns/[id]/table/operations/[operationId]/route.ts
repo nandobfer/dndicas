@@ -6,7 +6,7 @@ import { TokenOps } from "@/features/campaigns/models/tokens"
 import { DrawingOps } from "@/features/campaigns/models/drawings"
 import { missing, requireCampaignMember, requireActiveCampaign } from "@/features/campaigns/server/access"
 import { requireFloor, wantedScene } from "@/features/campaigns/server/floors/access"
-import { measureRecovery } from "@/features/campaigns/server/telemetry"
+import { measureRecovery, measuring } from "@/features/campaigns/server/telemetry"
 import { SYNC_REASON_HEADER, SYNC_RECHECK } from "@/features/campaigns/telemetry-catalog"
 import { z } from "zod"
 type Args = RouteArgs<{ id: string; operationId: string }>
@@ -18,6 +18,8 @@ export const GET = withRoute<{ id: string; operationId: string }>(async ({ param
 })
 async function find({ params, req }: Args) {
     const { id: actor, realUserId } = await requirePermissionActor("campaigns.play")
+    // A conferência só serve à medição: desligada, não lê nada.
+    if (req.headers.get(SYNC_REASON_HEADER) === SYNC_RECHECK && !measuring()) return null
     const { campaign, member } = await requireCampaignMember(params.id, actor)
     requireActiveCampaign(campaign.status)
     const version = campaign.table?.version
