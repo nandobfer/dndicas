@@ -43,6 +43,31 @@ Não houve teste de carga, navegador real, emulador, chamada de IA nem build. O 
 
 As quatro suspeitas do plano foram confirmadas e estão na tabela.
 
+## Revisão adversarial, rodada 1
+
+Os dez achados procediam e foram corrigidos.
+
+| Achado | Correção | Teste |
+|---|---|---|
+| F1. Falhar ao gravar o horário de início prendia a faixa por até 60 s | A falha é registrada e o trabalho segue. Vale também para a análise | `transcription/pipeline.test.ts`, `analysis/pipeline.test.ts` |
+| F2. Duas chamadas simultâneas com a mesma chave somavam o custo duas vezes | Só conta a chamada que criou a linha | `tests/backend/ai/campaign-consumption.test.ts` |
+| F3. Um pedido cancelado contava dois desfechos, e desistir da exposição não contava | Um desfecho por pedido, e `scene.expose` à parte | `scene-table.test.ts`, `scenes.test.tsx`, `shield.test.tsx` |
+| F4. HTTP por tamanho, por queda da sala e pendentes ficavam juntos | Transporte e desfecho do pendente separados | `drawings.test.ts`, `realtime-session.test.ts` |
+| F5. Fila, nova tentativa, reprocessamento, parcial e tokens de IA não eram medidos | Operações próprias, resultado `partial` e série de tokens | `transcription/pipeline.test.ts`, `analysis/pipeline.test.ts` |
+| F6. Entrada **Só mestre** contava como publicação, e a sessão publicada não contava | `journal.save`, `journal.publish` e `analysis.publish` | `journal/journal.test.ts`, `analysis/review.test.ts` |
+| F7. A abertura que falhava antes da mesa não era medida | A medição começa na página e sobrevive à remontagem dela | `tests/frontend/telemetry/opening.test.tsx` |
+| F8. **Transcrever sessão** podia valer sobre uma revisão antiga | Revisão e estado conferidos na mesma transação da fila | `transcription/pipeline.test.ts` |
+| F9. A gravação contava como pronta com áudio ainda por recuperar | Conta na passada que não deixa áudio pendente | `recordings/lifecycle.test.ts` |
+| F10. O contrato do Opex não era testado, nem os vínculos documentados | Cadastro em [`opex.json`](dnd-108/opex.json), conferido com a amostra publicada | `tests/backend/telemetry/opex-contract.test.ts` |
+
+Execução da rodada 1:
+
+- **Testes afetados:** 261 arquivos. 4.224 testes passaram, 1 foi pulado (já era antes) e 4 falharam: esperavam chamadas sem o cabeçalho novo
+  da F4. Eles foram atualizados. Depois dos últimos ajustes, os arquivos alterados e os testes ligados a eles rodaram de novo e passaram.
+- **Tipos:** `tsc --noEmit` sem erros.
+- **Prova por mutação:** 26 trechos desfeitos um por vez, numa cópia. Na primeira passada, 3 não derrubaram nenhum teste. Dois ganharam teste
+  (F6 e F9), e o terceiro era uma contagem sem uso, removida (F4). Depois disso, todos derrubam.
+
 ## Matriz da revisão
 
 Cada linha traz os testes que a sustentam. **Novo** marca o que esta entrega acrescentou. Caminhos em `tests/backend/campaigns`, salvo indicação.
@@ -80,6 +105,8 @@ Cada segredo tem o próprio caso, já existente antes desta entrega, menos o da 
 
 ## Execução
 
+Da entrega original. A rodada 1 está na seção dela.
+
 - **Testes afetados:** 295 arquivos, 4.529 testes passaram e 1 foi pulado (já era antes). Depois de ajustes finais no navegador, os testes de
   `tests/frontend/campaigns`, da telemetria e do agente do Diário rodaram de novo e passaram.
 - **Tipos:** `tsc --noEmit` sem erros. A suíte completa fica no CI.
@@ -92,7 +119,9 @@ Cada segredo tem o próprio caso, já existente antes desta entrega, menos o da 
 
 ## Limites
 
-- **Sinais em produção.** A leitura pelo Opex foi conferida pelo formato e pelos nomes que ele usa, não por uma coleta real.
+- **Sinais em produção.** O teste do cadastro usa o contrato do Opex transcrito, não uma coleta real. Se o contrato mudar lá, o teste daqui não avisa.
+- **Desfecho único.** O controle de recusa e cancelamento do mesmo pedido fica na memória do processo: um reinício entre os dois conta os dois.
+- **Comando nunca reenviado.** Quem fecha a página sem resposta da sala não gera desfecho.
 - **Custo estimado.** A série existe, mas fica em zero: o dndicas ainda não grava preço de tabela ao gerar.
 - **Preparação (DND-123).** Sem branch no remoto até esta entrega. Ela deve usar este adaptador e este exportador.
 - **Horários das etapas.** Gravações e análises anteriores ficam sem tempo de espera e de trabalho.
@@ -100,6 +129,6 @@ Cada segredo tem o próprio caso, já existente antes desta entrega, menos o da 
 
 ## Depois da publicação
 
-1. Cadastrar o grupo no Opex, conforme [Cadastro no Opex](../../aicontext/modules/telemetry.md#cadastro-no-opex).
+1. Cadastrar grupo, resultados, nomes e vínculos no Opex com os valores de [`opex.json`](dnd-108/opex.json), conforme [Cadastro no Opex](../../aicontext/modules/telemetry.md#cadastro-no-opex).
 2. Conferir que `telemetry_series_limited_total` está em zero.
 3. Investigar por que o alvo só respondeu em cerca de 55% das amostras, antes de comparar versões.

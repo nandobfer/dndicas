@@ -26,7 +26,7 @@ nem outra instância: a chave do SDK é uma só por processo.
 
 - **Um lado por sinal.** O servidor mede resultado, regra e processamento. O navegador mede só a espera percebida.
 - **Conte depois do commit e fora do callback da transação**, que o Mongo pode repetir.
-- **Repetição do mesmo pedido não é uso.** Passe `skip` a `measureCampaign`.
+- **Repetição do mesmo pedido não é uso.** Passe `skip` a `measureCampaign`. Se o pedido pode ser recusado e cancelado, passe também `ignore` com `firstOutcome`.
 - **A coleta nunca interrompe o jogo.** As funções do medidor não lançam e não mudam o retorno nem o erro.
 - **Nenhum dado de alguém vira dimensão**: ids, nomes, URLs, textos, coordenadas, mensagens de erro. Só valores fechados do catálogo.
 - **Nome publicado não muda.** Renomear quebra o histórico do Opex.
@@ -37,7 +37,7 @@ nem outra instância: a chave do SDK é uma só por processo.
 - **500 séries por processo**, no SDK. A série nova acima disso é descartada e aparece em `telemetry_series_limited_total`.
 - **5.000 amostras por coleta**, no Prometheus. Acima disso a coleta inteira falha, inclusive as métricas de HTTP.
 - Uma operação de navegador custa 32 séries. Cada par operação e resultado do servidor custa uma, e cada operação com tempo, mais uma.
-- Campanhas tem cota de 410 séries, com as do próprio SDK. O resto é das outras áreas.
+- Campanhas tem cota de 440 séries, com as do próprio SDK. O resto é das outras áreas.
 
 `tests/backend/telemetry/budget.test.ts` trava os limites. Se faltar espaço, reduza operações de navegador antes de pedir aumento no SDK.
 
@@ -46,13 +46,14 @@ nem outra instância: a chave do SDK é uma só por processo.
 | `result` | Quando | No Opex |
 |---|---|---|
 | `ok` | Concluída | `ok` |
+| `partial` | Terminou, mas uma falha técnica deixou parte de fora | `failure` |
 | `refused` | Regra do jogo, dado inválido, parede no caminho, mesa cheia, limite | `client` |
 | `denied` | Sem acesso (401, 403, 404) | `client` |
 | `conflict` | O estado mudou antes (409) | `client` |
 | `error` | Falha técnica | `server` |
 | `cancelled` | Desistência | `cancelled` |
 
-**Só `error` é defeito.** `campaignFailure` classifica. Um resultado fora da lista da operação conta como `refused`.
+**Só `error` e `partial` são defeito.** `campaignFailure` classifica os erros. Um resultado fora da lista da operação conta como `refused`.
 
 ## Operações do servidor
 
@@ -67,45 +68,68 @@ O tempo vai do início do comando ao commit, ou à recusa, em segundos. O denomi
 | `sheet.link` | Vincular ficha | Criar ou vincular ficha de jogador | `preparation.ts` | DND-85 |
 | `npc.save` | Salvar NPC ou pet | Criar, editar, excluir e delegar o controle | `preparation.ts` | DND-85 |
 | `table.join` | Entrar na mesa | Sala entregue à pessoa. Reconectar conta de novo | `realtime/room.ts` | DND-87, DND-107, DND-110 |
-| `table.move` | Mover tokens | Soltura confirmada. Quadros do arraste não contam | `table-commands.ts`, `tokens.ts` | DND-88, DND-95 |
+| `table.move` | Mover tokens | Soltura confirmada. Quadros do arraste não contam | `table-commands.ts` | DND-88, DND-95 |
 | `table.draw` | Desenhar na mesa | Mudança em desenhos | `table-commands.ts` | DND-89, DND-110 |
-| `table.edit` | Editar a mesa | Demais mudanças: token, parede, porta, luz | `table-commands.ts`, `tokens.ts` | DND-88, DND-95, DND-96 |
+| `table.edit` | Editar a mesa | Demais mudanças: token, parede, porta, luz | `table-commands.ts` | DND-88, DND-95, DND-96 |
 | `table.history` | Desfazer e refazer | Os dois comandos | `table-commands.ts` | DND-109 |
 | `table.explore` | Editar a névoa | Ferramentas de exploração do mestre | `table-commands.ts` | DND-97 |
-| `scene.activate` | Ativar cena | Por Cenas ou pelo Escudo, uma vez. `cancelled`: resposta perdida que não chegou a valer | `scenes.ts`, `plays/commands.ts` | DND-87, DND-131, DND-159 |
+| `scene.activate` | Ativar cena | Por Cenas ou pelo Escudo, um desfecho por pedido. `cancelled`: resposta perdida que não chegou a valer | `scenes.ts`, `plays/commands.ts` | DND-87, DND-131, DND-159 |
+| `scene.expose` | Confirmar mapa Só mestre na mesa | Resposta à pergunta de exposição. `ok`: confirmou e a cena foi ativada; `cancelled`: desistiu | `scenes.ts` | DND-87, DND-159 |
 | `dice.roll` | Rolar dados | Rolagem gravada, de qualquer origem | `dice-rolls.ts` | DND-90, DND-91, DND-104 |
 | `dice.check` | Pedir teste | Pedir e cancelar | `checks.ts` | DND-104 |
 | `combat.command` | Comandar o combate | Comando, encontro iniciado, reforço e desfecho que encerra a luta | `combat.ts`, `encounters/` | DND-92, DND-137 |
 | `call.admit` | Autorizar entrada na chamada | Cada emissão de acesso, inclusive renovação | `call/access/route.ts` | DND-93, DND-94 |
 | `recording.command` | Comandar a gravação | Iniciar, pausar, retomar e encerrar | `recordings/commands.ts` | DND-100 |
-| `recording.finish` | Finalizar a gravação | Áudio pronto. Com lacuna = `error`; áudio excluído antes do fim = `cancelled` | `recordings/recovery.ts` | DND-100 |
-| `transcript.finish` | Transcrever a sessão | Fim da tentativa. Limite de minutos = `refused` | `recordings/transcription/worker.ts` | DND-101 |
-| `analysis.finish` | Analisar a sessão | Fim da tentativa. Agente sem configuração = `refused` | `analysis/worker.ts` | DND-103 |
+| `recording.finish` | Finalizar a gravação | Não resta áudio a recuperar. Com lacuna = `partial`; sem áudio = `error`; áudio excluído antes = `cancelled` | `recordings/recovery.ts` | DND-100 |
+| `transcript.queue` | Transcrição automática na fila | Entrou na fila sozinha: fim da gravação ou faixa atrasada | `recordings/transcription/worker.ts` | DND-101 |
+| `transcript.start` | Transcrever a pedido | Pedido do mestre | `recordings/transcription/commands.ts` | DND-101 |
+| `transcript.retry` | Tentar a transcrição de novo | Pedido do mestre | `recordings/transcription/commands.ts` | DND-101 |
+| `transcript.finish` | Terminar a transcrição | Fim da tentativa. Trecho perdido = `partial`; limite de minutos ou áudio vencido = `refused` | `recordings/transcription/worker.ts` | DND-101 |
+| `analysis.queue` | Análise automática na fila | Entrou na fila sozinha, depois da transcrição ou da partida | `analysis/worker.ts` | DND-103 |
+| `analysis.start` | Analisar a pedido | Pedido do mestre | `analysis/commands.ts` | DND-103 |
+| `analysis.retry` | Tentar a análise de novo | Pedido do mestre, da análise ou de uma etapa | `analysis/commands.ts` | DND-103 |
+| `analysis.reprocess` | Refazer a análise | Pedido do mestre | `analysis/commands.ts` | DND-103 |
+| `analysis.finish` | Terminar a análise | Fim da tentativa. Etapa com falha = `partial`; nada aproveitável = `error`; agente sem configuração = `refused` | `analysis/worker.ts` | DND-103 |
 | `analysis.review` | Revisar a análise | Lote de decisões do mestre | `analysis/review.ts` | DND-103 |
-| `journal.publish` | Gravar no Diário | Criar e editar entrada. Sessão publicada pela análise não entra | `journal/entries.ts` | DND-102 |
+| `analysis.publish` | Publicar o resumo da sessão | Resumo, análise e destaques liberados aos jogadores. Despublicar não conta | `analysis/publish.ts` | DND-103 |
+| `journal.save` | Gravar no Diário (Só mestre) | Criar ou editar sem mudar o que os jogadores leem | `journal/entries.ts` | DND-102 |
+| `journal.publish` | Publicar no Diário | Mudou o que algum jogador lê, por qualquer caminho: tela, revelação no Escudo, análise | `journal/entries.ts`, `journal/realtime.ts` | DND-102 |
 | `journal.consult` | Consultar o Diário | Busca na tela e cada ferramenta do agente | `journal/route.ts`, `agent-tools.ts` | DND-102 |
 
-`recording.finish`, `transcript.finish` e `analysis.finish` só contam aqui. O tempo delas passa do que cabe no SDK e está nas etapas longas.
+`CAMPAIGN_UNTIMED` lista as operações sem tempo: pôr na fila não tem espera a medir, e o fim das etapas passa do que cabe no SDK e está nas
+etapas longas.
+
+**Automático e manual.** `queue` é o que o app fez sozinho; `start`, `retry` e `reprocess`, o que o mestre pediu. O fim não repete a origem.
+
+**Diário.** A tentativa recusada conta pela visibilidade pedida; a concluída, pelo que mudou para os jogadores. Fechar parte da entrada não é
+publicação. Só `createEntry` e `updateEntry` medem recusa e tempo; os outros caminhos contam em `notifyJournal`, depois do commit.
 
 ### Séries complementares
 
 | Série | O que mede |
 |---|---|
-| `dndicas_campaign_sync_commands_total{transport,kind}` | Comandos por `ws` ou `http`, `new` ou `repeated` |
+| `dndicas_campaign_sync_commands_total{transport,kind}` | Comandos confirmados, `new` ou `repeated`. `ws`: pela sala. `oversize`: HTTP porque não cabe nela. `fallback`: HTTP porque ela não respondeu. `http`: os demais |
+| `dndicas_campaign_sync_recoveries_total{outcome}` | Comandos sem resposta da sala. `confirmed`: já tinha valido. `resent`: valeu no reenvio. `discarded`: recusado no reenvio. `failed`: o reenvio falhou |
 | `dndicas_campaign_sync_bytes_total{direction}` | Volume das mensagens entre a sala e o Hocuspocus. Não inclui o `Y.Doc` nem a compressão da rede |
 | `dndicas_campaign_rooms_opened_total` | Salas abertas |
 | `dndicas_campaign_rooms_closed_total{reason}` | Salas encerradas. Só `failure` é defeito |
 | `dndicas_campaign_stage_seconds{stage,phase}` | Espera (`wait`) e processamento (`work`) de gravação, transcrição e análise, pelos horários do banco |
 | `dndicas_campaign_ai_cost_usd_total{area,kind}` | Custo de IA das sessões, em dólares |
+| `dndicas_campaign_ai_tokens_total{area,kind}` | Tokens de entrada (`input`) e de saída (`output`), com ou sem custo conhecido |
 | `dndicas_campaign_ai_unknown_cost_total{area}` | Gerações sem custo informado |
+
+**Sincronização.** O navegador declara o motivo do HTTP em `X-Sync-Reason`. Cada pedido tem um desfecho; só `failed` conta por tentativa, e a
+seguinte ainda pode valer. Um comando que a pessoa nunca reenviou não aparece.
 
 Motivos de encerramento: `empty` (35 s sem ninguém), `scene` (troca de cena ou andar), `administration` (participante, nome, cor, perfil),
 `config` (configuração trocada ou processo parando), `limit` (volume da sala) e `failure`.
 
 **Etapas longas.** Os horários (`queuedAt`, `startedAt`, `finishedAt`) valem para a tentativa atual. Registros anteriores à DND-108 não têm
-horário e ficam sem tempo. A gravação só tem `work`: do pedido de encerrar até o áudio pronto.
+horário e ficam sem tempo. A gravação só tem `work`: do pedido de encerrar até não restar áudio a recuperar (`finishedAt`). `finalizedAt` é da
+primeira passada e pode vir antes.
 
-**Custo de IA.** A fonte é `ai_consumption_logs`, e só a linha recém-criada conta (`src/lib/ai/consumption.ts`).
+**Custo de IA.** A fonte é `ai_consumption_logs`. Só conta a chamada que criou a linha: a biblioteca avisa pelo evento de consumo, e
+`src/lib/ai/consumption-insert.ts` o liga à chamada. Funciona com chamadas simultâneas.
 
 - `charged` é o custo informado pelo provedor. No OpenCode Go, inclui o que foi descontado da cota da assinatura.
 - `estimated` está pronto para quando o registro trouxer preço de tabela. **Hoje o dndicas não grava esse valor ao gerar, e a série fica em zero.**
@@ -120,7 +144,7 @@ Séries do SDK: `app_operation_duration_seconds{feature="campaigns",operation,si
 
 | Operação | Início → fim | Não conta |
 |---|---|---|
-| `campaigns.table.open` | Página da mesa aberta → cena aceita a primeira ação | Campanha sem cena ativa |
+| `campaigns.table.open` | Página da mesa aberta → cena aceita a primeira ação. Campanha que não carrega = `error`; sair antes = `cancelled` | Campanha sem cena ativa, arquivada ou aventura |
 | `campaigns.table.scene` | Aviso da cena nova → cena aceita a primeira ação | Quem saiu antes = `cancelled` |
 | `campaigns.table.reconnect` | Mesa parada → aceita ação de novo | Troca de cena; compartilhar ou ocultar o cursor |
 | `campaigns.table.command` | Envio → confirmação | No máximo uma a cada 10 s por aba. O total vem do servidor |
@@ -128,6 +152,7 @@ Séries do SDK: `app_operation_duration_seconds{feature="campaigns",operation,si
 | `campaigns.call.join` | "Entrar" → conectado | Revalidação de acesso, que reabre a conexão |
 | `campaigns.call.reconnect` | Queda → recuperação | Sair de propósito; remoção pelo mestre |
 
+- A abertura nasce em `CampaignScope`, acima da página: a página remonta quando a campanha chega. **Tentar novamente** é outra abertura.
 - O tempo com a página oculta não conta. Passados 60 s à vista, a espera da mesa vira `error` com `timeout`.
 - `error_type` `validation`, `conflict` e `unauthorized` são respostas esperadas. Defeito é o resto.
 - `campaigns.table.render` mede o pior quadro, não a média: use para comparar versões, não como taxa de quadros.
@@ -147,7 +172,7 @@ Séries do SDK: `app_operation_duration_seconds{feature="campaigns",operation,si
 sum by (operation) (increase(dndicas_campaign_operations_total{result="ok"}[7d]))
 
 # Falha técnica sobre todas as tentativas
-sum by (operation) (increase(dndicas_campaign_operations_total{result="error"}[7d]))
+sum by (operation) (increase(dndicas_campaign_operations_total{result=~"error|partial"}[7d]))
   / sum by (operation) (increase(dndicas_campaign_operations_total[7d]))
 
 # p95 no servidor
@@ -155,6 +180,9 @@ histogram_quantile(0.95, sum by (operation, le) (rate(dndicas_campaign_operation
 
 # p95 da espera para abrir a mesa
 histogram_quantile(0.95, sum by (le) (rate(app_operation_duration_seconds_bucket{operation="campaigns.table.open",outcome="ok"}[7d])))
+
+# Comandos que a sala não respondeu, por desfecho
+sum by (outcome) (increase(dndicas_campaign_sync_recoveries_total[7d]))
 
 # Salas que caíram por defeito
 sum(increase(dndicas_campaign_rooms_closed_total{reason="failure"}[7d]))
@@ -164,18 +192,18 @@ As contagens reiniciam com o processo; `increase` e `rate` já tratam isso. Sem 
 
 ### Cadastro no Opex
 
-Fica fora deste repositório. No projeto `dndicas`, crie um grupo:
+Fica fora deste repositório. Os valores exatos estão em [`opex.json`](../../docs/campaigns/dnd-108/opex.json), e
+`tests/backend/telemetry/opex-contract.test.ts` os confere com o que o dndicas publica. **Mudou uma operação? Atualize o arquivo e o Opex.**
 
-| Campo | Valor |
-|---|---|
-| Camada | `operation` |
-| Rótulo da operação | `operation` |
-| Total | `dndicas_campaign_operations_total` |
-| Rótulo do resultado | `result`, conforme a tabela de resultados |
-| Histograma | `dndicas_campaign_operation_duration_seconds` |
+1. **Projeto** `dndicas`: ambiente `dndicas-prod` e repositório `nandobfer/dndicas`. É por eles que o Opex liga os números ao deploy.
+2. **Grupo** (`group`): camada `operation`, rótulo `operation`, total `dndicas_campaign_operations_total`, resultado `result` e histograma
+   `dndicas_campaign_operation_duration_seconds`.
+3. **Resultados** (`outcomes`): cadastre os sete. Um valor de fora vira erro não identificado no Opex.
+4. **Nomes** (`names` e `sdkNames`): todos na área **Campanhas**. As operações do navegador aparecem sozinhas; só falta o nome.
+5. **Vínculos** (`deliveries`): confirme cada operação nas entregas listadas. No Opex, o identificador é o `id` do grupo, um ponto e o valor.
 
-Os nomes em português estão na tabela do servidor. As operações do navegador são reconhecidas sozinhas. O dndicas não mantém histórico de
-deploys: a associação com versões usa o ambiente cadastrado no Opex, e páginas de uma versão anterior aparecem como `other`.
+O caminho completo é operação → entrega (`deliveries`) → épico e issue (`tasks`) → deploy que levou os commits. O dndicas não mantém histórico
+de deploys, e páginas de uma versão anterior aparecem como `other`. As séries complementares não entram no cadastro: consulte no Prometheus.
 
 ## Ligar, desligar e privacidade
 
