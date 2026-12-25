@@ -394,7 +394,7 @@ export function GlassWindow({
                             isMobileMinimized && "max-w-[64px] text-[9px] tracking-wide"
                         )}>{title}</span>
                     </div>
-                    <div className={cn("flex items-center gap-1 shrink-0", isMobileMinimized ? "ml-0" : "ml-2")}>
+                    <div data-window-actions className={cn("flex items-center gap-1 shrink-0", isMobileMinimized ? "ml-0" : "ml-2")}>
                         <button 
                             type="button"
                             data-window-action

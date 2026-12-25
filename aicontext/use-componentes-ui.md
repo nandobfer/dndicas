@@ -703,6 +703,11 @@ breadcrumb no header.
   aberto (era `has-[#header-category-panel]:z-[49]`): ele cobriria a barra de uma janela no topo da tela. Em navegador sem
   popover, o painel abre na camada do header, atrás das janelas. O menu mobile e o menu do usuário usam portal
   (`z-[60]`/`z-[61]`).
+- **Botões da janela sob o painel de categorias:** o painel abre um recorte (`clip-path`) sobre cada `data-window-actions`,
+  então minimizar, maximizar e fechar continuam à vista e recebem o clique. No resto da sobreposição, vale o painel.
+  Mantenha esse atributo no grupo de botões da `GlassWindow`. Ao mexer nessas camadas, rode
+  `node tests/scripts/dnd-163-browser.cjs [chromium|firefox|webkit]`: ele clica por coordenadas, o que o happy-dom não
+  verifica. Fica fora do CI.
 - O container (`data-testid="glass-windows-layer"`) é `pointer-events-none` e não tem `overflow-hidden` (a sombra
   não é cortada nas bordas); a janela tem `pointer-events: auto`. A barra de minimizadas
   (`data-testid="glass-windows-taskbar"`) começa na borda esquerda também no desktop (o recuo da antiga sidebar

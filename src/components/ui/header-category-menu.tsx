@@ -37,6 +37,41 @@ export const PANEL_ID = "header-category-panel"
  */
 const showPanel = (node: HTMLDivElement | null) => node?.showPopover?.()
 
+/** Folga em volta dos botões da janela. */
+const ACTIONS_GAP = 4
+type Box = Pick<DOMRect, "left" | "top" | "right" | "bottom">
+const overlaps = (a: Box, b: Box) => a.left < b.right && b.left < a.right && a.top < b.bottom && b.top < a.bottom
+
+/**
+ * Recorte do container onde ele cobriria os botões de uma janela glass, que assim continuam à vista e recebem o clique.
+ * Vazio quando ele não cobre nenhum.
+ */
+function clipWindowActions(panel: HTMLElement): string {
+    const box = panel.getBoundingClientRect()
+    const holes: Box[] = []
+    for (const actions of document.querySelectorAll("[data-window-actions]")) {
+        const { left, top, right, bottom } = actions.getBoundingClientRect()
+        let hole: Box = { left: left - ACTIONS_GAP, top: top - ACTIONS_GAP, right: right + ACTIONS_GAP, bottom: bottom + ACTIONS_GAP }
+        if (!overlaps(hole, box)) continue
+        // Dois furos sobrepostos se anulariam no `evenodd`: viram um só.
+        for (let i = holes.findIndex((other) => overlaps(other, hole)); i >= 0; i = holes.findIndex((other) => overlaps(other, hole))) {
+            const [other] = holes.splice(i, 1)
+            hole = {
+                left: Math.min(hole.left, other.left),
+                top: Math.min(hole.top, other.top),
+                right: Math.max(hole.right, other.right),
+                bottom: Math.max(hole.bottom, other.bottom),
+            }
+        }
+        holes.push(hole)
+    }
+    if (!holes.length) return ""
+    const x = (value: number) => Math.round(value - box.left)
+    const y = (value: number) => Math.round(value - box.top)
+    // O contorno passa bem do container, para não cortar a sombra dele.
+    return `path(evenodd, "M-99 -99H9999V9999H-99Z${holes.map((hole) => `M${x(hole.left)} ${y(hole.top)}H${x(hole.right)}V${y(hole.bottom)}H${x(hole.left)}Z`).join("")}")`
+}
+
 export const headerNavLinkClass = (active: boolean, open = false) =>
     cn(
         "flex items-center gap-1.5 rounded-lg px-3 py-2 text-sm font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/30",
@@ -132,6 +167,25 @@ export function HeaderCategoryMenu({ categories, active, pathname }: HeaderCateg
         window.addEventListener("resize", measure)
         return () => window.removeEventListener("resize", measure)
     }, [openId, openPanelWidth])
+
+    // A cada quadro: o container desliza e a janela pode estar em transição (ex.: logo após restaurar).
+    const surfaceRef = React.useRef<HTMLDivElement>(null)
+    React.useLayoutEffect(() => {
+        if (!openId) return
+        let frameId = 0
+        let applied: string | null = null
+        const update = () => {
+            const surface = surfaceRef.current
+            const clip = surface ? clipWindowActions(surface) : null
+            if (surface && clip !== null && clip !== applied) {
+                surface.style.clipPath = clip
+                applied = clip
+            }
+            frameId = requestAnimationFrame(update)
+        }
+        update()
+        return () => cancelAnimationFrame(frameId)
+    }, [openId])
     itemRefs.current = []
 
     const onTriggerKeyDown = (event: React.KeyboardEvent, id: NavCategoryId) => {
@@ -222,12 +276,14 @@ export function HeaderCategoryMenu({ categories, active, pathname }: HeaderCateg
                         exit={{ opacity: 0, y: -6, scale: 0.98, transition: { duration: 0.12 } }}
                         transition={reduceMotion ? { duration: 0 } : { type: "spring", stiffness: 420, damping: 34 }}
                         style={{ left: `${panelPosition.left}px`, top: `${panelPosition.top}px` }}
-                        // `inset-auto`, `overflow-visible` e `bg-transparent` anulam os estilos padrão do popover.
-                        className={cn("fixed inset-auto overflow-visible bg-transparent", panelPosition.slide && !reduceMotion && "transition-[left] duration-150 ease-out")}
+                        // `inset-auto`, `overflow-visible` e `bg-transparent` anulam os estilos padrão do popover. O clique é só
+                        // da superfície de dentro, para passar pelo recorte dela.
+                        className={cn("pointer-events-none fixed inset-auto overflow-visible bg-transparent", panelPosition.slide && !reduceMotion && "transition-[left] duration-150 ease-out")}
                     >
                         <motion.div
+                            ref={surfaceRef}
                             layout={!reduceMotion}
-                            className="overflow-hidden rounded-2xl border border-white/10 bg-black/60 p-2 shadow-2xl shadow-black/50 backdrop-blur-xl"
+                            className="pointer-events-auto overflow-hidden rounded-2xl border border-white/10 bg-black/60 p-2 shadow-2xl shadow-black/50 backdrop-blur-xl"
                         >
                             <ul className={cn("grid gap-1", openPanelWidth === PANEL_WIDE_WIDTH ? "w-[440px] grid-cols-2" : "w-[260px] grid-cols-1")}>
                                 {openCategory.items.map((item, index) => {

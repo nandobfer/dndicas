@@ -341,6 +341,32 @@ describe("GlassHeader › container ancorado na categoria", () => {
         expect(panel().className).toContain("transition-[left]")
     })
 
+    it("abre um recorte onde cobriria os botões de uma janela glass, e o desfaz quando ela sai (DND-163)", async () => {
+        const previous = Element.prototype.getBoundingClientRect
+        Element.prototype.getBoundingClientRect = function (this: Element) {
+            if (this.hasAttribute("data-window-actions")) return { left: 500, top: 70, right: 574, bottom: 92 } as DOMRect
+            if (this === document.querySelector('[role="region"]')?.firstElementChild) return { left: 380, top: 52, right: 838, bottom: 286 } as DOMRect
+            return previous.call(this)
+        }
+        const actions = document.createElement("div")
+        actions.setAttribute("data-window-actions", "")
+        document.body.append(actions)
+        try {
+            render(<GlassHeader />)
+            fireEvent.pointerEnter(desktop().getByRole("button", { name: "Catálogo" }), mouse)
+            const surface = panel().firstElementChild as HTMLElement
+            // Folga de 4 px: (500 - 4 - 380, 70 - 4 - 52) até (574 + 4 - 380, 92 + 4 - 52).
+            expect(surface.style.clipPath).toContain("M116 14H198V44H116Z")
+            // Só a superfície recortada recebe o clique: a caixa de fora taparia o recorte.
+            expect(panel()).toHaveClass("pointer-events-none")
+            expect(surface).toHaveClass("pointer-events-auto")
+            actions.remove()
+            await waitFor(() => expect(surface.style.clipPath).toBe(""))
+        } finally {
+            actions.remove()
+        }
+    })
+
     it("não deixa o container passar da borda direita da janela", () => {
         Object.defineProperty(window, "innerWidth", { configurable: true, value: 800 })
         render(<GlassHeader />)
