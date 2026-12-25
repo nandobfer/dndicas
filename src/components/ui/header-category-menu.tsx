@@ -22,16 +22,20 @@ const PANEL_WIDE_WIDTH = 440
 const PANEL_NARROW_WIDTH = 260
 const panelWidthFor = (category: NavCategory) => (category.items.length > 5 ? PANEL_WIDE_WIDTH : PANEL_NARROW_WIDTH)
 
-/**
- * Posição do container (relativa ao grupo de links): a borda esquerda alinha com a da categoria
- * aberta, sem deixar o container sair da janela.
- */
-export function anchorPanelLeft(root: { left: number }, trigger: { left: number }, panelWidth: number, viewportWidth: number, margin = PANEL_VIEWPORT_MARGIN) {
-    const maxLeft = viewportWidth - margin - panelWidth - root.left
-    const minLeft = margin - root.left
-    return Math.round(Math.max(minLeft, Math.min(trigger.left - root.left, maxLeft)))
+/** Distância entre os links e o container. */
+const PANEL_GAP = 12
+
+/** Borda esquerda do container na tela: alinha com a da categoria aberta, sem deixar o container sair da janela. */
+export function anchorPanelLeft(trigger: { left: number }, panelWidth: number, viewportWidth: number, margin = PANEL_VIEWPORT_MARGIN) {
+    return Math.round(Math.max(margin, Math.min(trigger.left, viewportWidth - margin - panelWidth)))
 }
 export const PANEL_ID = "header-category-panel"
+
+/**
+ * Popover nativo: o navegador desenha o container acima das janelas glass sem tirá-lo do lugar no DOM, e o header continua
+ * abaixo delas. Sem suporte no navegador, ele abre na camada do header.
+ */
+const showPanel = (node: HTMLDivElement | null) => node?.showPopover?.()
 
 export const headerNavLinkClass = (active: boolean, open = false) =>
     cn(
@@ -105,16 +109,24 @@ export function HeaderCategoryMenu({ categories, active, pathname }: HeaderCateg
 
     const openCategory = categories.find((category) => category.id === openId) ?? null
     const openPanelWidth = openCategory ? panelWidthFor(openCategory) : 0
-    const [panelLeft, setPanelLeft] = React.useState(0)
+    const [panelPosition, setPanelPosition] = React.useState({ left: 0, top: 0, slide: false })
+    const lastOpenId = React.useRef<NavCategoryId | null>(null)
 
     // Um único container: ao trocar de categoria ele é reposicionado sob a nova, sem remontar.
+    // Ele só desliza nessa troca: ao abrir, já aparece no lugar.
     React.useLayoutEffect(() => {
+        const slide = lastOpenId.current !== null
+        lastOpenId.current = openId
         if (!openId) return
         const measure = () => {
             const root = rootRef.current
             const trigger = triggerRefs.current.get(openId)
             if (!root || !trigger) return
-            setPanelLeft(anchorPanelLeft(root.getBoundingClientRect(), trigger.getBoundingClientRect(), openPanelWidth, window.innerWidth))
+            setPanelPosition({
+                left: anchorPanelLeft(trigger.getBoundingClientRect(), openPanelWidth, window.innerWidth),
+                top: root.getBoundingClientRect().bottom + PANEL_GAP,
+                slide,
+            })
         }
         measure()
         window.addEventListener("resize", measure)
@@ -200,15 +212,18 @@ export function HeaderCategoryMenu({ categories, active, pathname }: HeaderCateg
                 {openCategory && (
                     <motion.div
                         key="header-category-panel"
+                        ref={showPanel}
                         id={PANEL_ID}
+                        popover="manual"
                         role="region"
                         aria-label={openCategory.label}
                         initial={{ opacity: 0, y: -8, scale: 0.98 }}
                         animate={{ opacity: 1, y: 0, scale: 1 }}
                         exit={{ opacity: 0, y: -6, scale: 0.98, transition: { duration: 0.12 } }}
                         transition={reduceMotion ? { duration: 0 } : { type: "spring", stiffness: 420, damping: 34 }}
-                        style={{ left: `${panelLeft}px` }}
-                        className={cn("absolute top-[calc(100%+12px)] z-50", !reduceMotion && "transition-[left] duration-150 ease-out")}
+                        style={{ left: `${panelPosition.left}px`, top: `${panelPosition.top}px` }}
+                        // `inset-auto`, `overflow-visible` e `bg-transparent` anulam os estilos padrão do popover.
+                        className={cn("fixed inset-auto overflow-visible bg-transparent", panelPosition.slide && !reduceMotion && "transition-[left] duration-150 ease-out")}
                     >
                         <motion.div
                             layout={!reduceMotion}

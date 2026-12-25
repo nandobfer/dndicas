@@ -1,8 +1,8 @@
 /**
- * Limites das janelas glass (`GlassWindow`) no desktop (DND-150).
+ * Limites das janelas glass (`GlassWindow`) no desktop (DND-150, DND-163).
  *
- * A área útil vai do fim do header fixo (`[data-app-header]`) até a parte de baixo da tela. Sem header, começa no
- * topo da tela (ou da área segura). A janela se move nos dois eixos e fica inteira dentro dessa área.
+ * A área útil é a tela inteira, descontada a área segura do aparelho. O header fixo não a reduz: a janela fica numa camada
+ * acima dele e pode cobri-lo. Ela se move nos dois eixos e fica inteira dentro dessa área.
  */
 
 /** Topo em que as janelas abrem. É só a posição inicial: não limita o movimento. */
@@ -10,9 +10,6 @@ export const WINDOW_OPEN_TOP = 64
 
 /** Camada das janelas e da barra de minimizadas: acima do header (z-40) e dos FABs (z-[45]), abaixo dos overlays (z-50+). */
 export const WINDOWS_LAYER_Z = 48
-
-/** Avisa que o header fixo entrou ou saiu da tela, o que muda a área útil sem mudar o tamanho da tela. */
-export const APP_HEADER_EVENT = "dndicas:app-header"
 
 export type WindowPosition = { x: number, y: number }
 export type WindowSize = { width: number, height: number }
@@ -25,21 +22,22 @@ export type WindowLayout = { position: WindowPosition, size?: WindowSize, maximi
 
 const clamp = (value: number, min: number, max: number) => Math.min(Math.max(value, min), Math.max(min, max))
 
-/** Fim do header fixo em px; 0 sem header, com header oculto ou fora do navegador. */
+/**
+ * Fim do header fixo em px; 0 sem header, com header oculto ou fora do navegador. Serve só para a janela abrir abaixo dele:
+ * não limita o movimento nem a janela maximizada.
+ */
 export function getHeaderBottom(doc: Document | undefined = typeof document === "undefined" ? undefined : document): number {
     const bottom = doc?.querySelector("[data-app-header]")?.getBoundingClientRect().bottom ?? 0
     return Number.isFinite(bottom) ? Math.max(0, bottom) : 0
 }
 
-export function getWindowArea({ viewportWidth, viewportHeight, headerBottom, safeTop = 0, safeBottom = 0 }: {
+export function getWindowArea({ viewportWidth, viewportHeight, safeTop = 0, safeBottom = 0 }: {
     viewportWidth: number
     viewportHeight: number
-    headerBottom: number
     safeTop?: number
     safeBottom?: number
 }): WindowArea {
-    const top = Math.max(headerBottom, safeTop)
-    return { left: 0, top, right: Math.max(0, viewportWidth), bottom: Math.max(top, viewportHeight - safeBottom) }
+    return { left: 0, top: safeTop, right: Math.max(0, viewportWidth), bottom: Math.max(safeTop, viewportHeight - safeBottom) }
 }
 
 /** Altura do teclado virtual quando ele sobe as janelas, pela mesma condição da regra do `globals.css`. */
@@ -57,7 +55,6 @@ export function measureWindowArea(layer?: Element | null, keyboard = 0): WindowA
     return getWindowArea({
         viewportWidth: layer?.clientWidth || window.innerWidth,
         viewportHeight: window.innerHeight,
-        headerBottom: getHeaderBottom(),
         safeTop: inset("--safe-top"),
         safeBottom: Math.max(inset("--safe-bottom"), keyboard),
     })

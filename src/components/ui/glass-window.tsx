@@ -9,9 +9,9 @@ import { cn } from "@/core/utils"
 import { renderEntity } from "@/features/rules/components/entity-renderers"
 import type { EntityRenderOptions } from "@/features/rules/components/entity-renderers"
 import {
-    APP_HEADER_EVENT,
     WINDOW_OPEN_TOP,
     clampWindowPosition,
+    getHeaderBottom,
     getMaxWindowHeight,
     getWindowKeyboard,
     measureWindowArea,
@@ -130,15 +130,18 @@ export function GlassWindow({
     const isDesktopWindow = !isMinimized && !isMobile
 
     const [area, setArea] = React.useState<WindowArea>(() => measureWindowArea())
-    const [layout, setLayout] = React.useState<WindowLayout>(() => savedLayout ?? {
-        position: initialPosition ?? { x: 0, y: WINDOW_OPEN_TOP },
-        maximized: false,
+    // A janela abre abaixo do header; depois a pessoa pode levá-la para cima dele.
+    const [headerBottom] = React.useState(() => getHeaderBottom())
+    const [layout, setLayout] = React.useState<WindowLayout>(() => {
+        if (savedLayout) return savedLayout
+        const { x, y } = initialPosition ?? { x: 0, y: WINDOW_OPEN_TOP }
+        return { position: { x, y: Math.max(y, headerBottom) }, maximized: false }
     })
     const isResizable = isDesktopWindow && !layout.maximized
-    // O teto de 90vw é só da abertura: depois de um redimensionamento manual vale a área útil inteira.
+    // Os tetos de 90vw e do fim do header são só da abertura: depois de um redimensionamento manual vale a área útil inteira.
     const openSize = {
         width: `min(${toCss(initialSize?.width ?? "min(450px, 35vw)")}, 90vw, var(--safe-width))`,
-        height: initialSize?.height ?? "min(400px, 40vh)",
+        height: `min(${toCss(initialSize?.height ?? "min(400px, 40vh)")}, ${getMaxWindowHeight(headerBottom)})`,
     }
     const size = layout.size ?? openSize
     const target = isMinimized
@@ -318,7 +321,6 @@ export function GlassWindow({
             refit()
         }
         window.addEventListener("resize", updateViewport)
-        window.addEventListener(APP_HEADER_EVENT, refit)
         // Também avisa quando a janela escondida (`hidden`) volta a aparecer.
         const observer = typeof ResizeObserver === "undefined" ? null : new ResizeObserver(() => {
             if (!width.isAnimating() && !height.isAnimating()) refit()
@@ -326,7 +328,6 @@ export function GlassWindow({
         if (windowRef.current) observer?.observe(windowRef.current)
         return () => {
             window.removeEventListener("resize", updateViewport)
-            window.removeEventListener(APP_HEADER_EVENT, refit)
             observer?.disconnect()
         }
     }, [refit, width, height])
@@ -339,7 +340,7 @@ export function GlassWindow({
         if (openX === opened.current.x && openY === opened.current.y) return
         opened.current = { x: openX, y: openY }
         if (openX === undefined || openY === undefined || isActive()) return
-        commit({ position: { x: openX, y: openY } })
+        commit({ position: { x: openX, y: Math.max(openY, getHeaderBottom()) } })
     }, [openX, openY, commit, isActive])
 
     return (

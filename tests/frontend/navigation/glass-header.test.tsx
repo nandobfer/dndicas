@@ -3,8 +3,8 @@ import { act, fireEvent, render, screen, waitFor, within } from "@testing-librar
 import * as React from "react"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import { GlassHeader } from "@/components/ui/glass-header"
-import { CATEGORY_CLOSE_DELAY_MS, PANEL_ID, PANEL_VIEWPORT_MARGIN, anchorPanelLeft } from "@/components/ui/header-category-menu"
-import { APP_HEADER_EVENT, WINDOWS_LAYER_Z } from "@/components/ui/glass-window-bounds"
+import { CATEGORY_CLOSE_DELAY_MS, PANEL_VIEWPORT_MARGIN, anchorPanelLeft } from "@/components/ui/header-category-menu"
+import { WINDOWS_LAYER_Z } from "@/components/ui/glass-window-bounds"
 
 let pathname = "/"
 let signedIn = true
@@ -61,32 +61,28 @@ describe("GlassHeader (desktop)", () => {
         expect(container.querySelector("aside")).toBeNull()
     })
 
-    it("com o painel de categorias aberto, o header sobe acima da camada das janelas glass (DND-68)", () => {
-        render(<GlassHeader />)
-        const header = screen.getByRole("banner")
-        // Fechado: o header fica abaixo das janelas (z-40 < z-[48]).
-        expect(header.className).toContain("z-40")
-        expect(header.querySelector(`#${PANEL_ID}`)).toBeNull()
+    it("o painel de categorias abre acima das janelas glass sem levar o header junto (DND-163)", async () => {
+        // O happy-dom não tem a API de popover.
+        const showPopover = vi.fn()
+        Object.defineProperty(HTMLElement.prototype, "showPopover", { configurable: true, value: showPopover })
+        try {
+            render(<GlassHeader />)
+            const header = screen.getByRole("banner")
+            fireEvent.click(desktop().getByRole("button", { name: "Fichas" }))
 
-        fireEvent.click(desktop().getByRole("button", { name: "Fichas" }))
+            const panel = desktop().getByRole("region")
+            expect(panel).toHaveAttribute("popover", "manual")
+            expect(header.contains(panel)).toBe(true)
+            expect(header).toHaveClass("z-40")
+            expect(40).toBeLessThan(WINDOWS_LAYER_Z)
+            expect(header.className).not.toMatch(/has-\[|z-\[/)
 
-        // O painel vive dentro do header (sem portal); a variante :has() leva o header a z-[49], acima de z-[48].
-        const panel = desktop().getByRole("region")
-        expect(panel.id).toBe(PANEL_ID)
-        expect(header.contains(panel)).toBe(true)
-        expect(header.className).toContain(`has-[#${PANEL_ID}]:z-[49]`)
-        expect(49).toBeGreaterThan(WINDOWS_LAYER_Z)
-        expect(49).toBeLessThan(50)
-    })
-
-    it("avisa as janelas glass quando entra e quando já saiu da tela (DND-150)", () => {
-        const seen: boolean[] = []
-        const listener = () => seen.push(document.querySelector("[data-app-header]") !== null)
-        window.addEventListener(APP_HEADER_EVENT, listener)
-        const { unmount } = render(<GlassHeader />)
-        unmount()
-        window.removeEventListener(APP_HEADER_EVENT, listener)
-        expect(seen).toEqual([true, false])
+            fireEvent.pointerEnter(desktop().getByRole("button", { name: "Catálogo" }), mouse)
+            expect(showPopover).toHaveBeenCalledOnce()
+            expect(showPopover.mock.contexts[0]).toBe(panel)
+        } finally {
+            Reflect.deleteProperty(HTMLElement.prototype, "showPopover")
+        }
     })
 
     it("esconde Campanhas e Administração de quem não tem permissão", () => {
@@ -324,10 +320,11 @@ describe("GlassHeader › container ancorado na categoria", () => {
 
     const panel = () => desktop().getByRole("region")
 
-    it("alinha a borda esquerda do container com a da categoria aberta", () => {
+    it("alinha a borda esquerda do container com a da categoria aberta, 12 px abaixo dos links", () => {
         render(<GlassHeader />)
         fireEvent.pointerEnter(desktop().getByRole("button", { name: "Catálogo" }), mouse)
-        expect(panel().style.left).toBe("280px")
+        expect(panel().style).toMatchObject({ left: "380px", top: "52px" })
+        expect(panel()).toHaveClass("fixed", "inset-auto")
         expect(panel().className).not.toMatch(/left-1\/2|-translate-x-1\/2/)
     })
 
@@ -335,25 +332,28 @@ describe("GlassHeader › container ancorado na categoria", () => {
         render(<GlassHeader />)
         fireEvent.pointerEnter(desktop().getByRole("button", { name: "Catálogo" }), mouse)
         const first = panel()
+        // Ao abrir, já aparece no lugar; só desliza na troca.
+        expect(first.className).not.toContain("transition-[left]")
         fireEvent.pointerEnter(desktop().getByRole("button", { name: "Fichas" }), mouse)
         expect(desktop().getAllByRole("region")).toHaveLength(1)
         expect(panel()).toBe(first)
-        expect(panel().style.left).toBe("80px")
+        expect(panel().style.left).toBe("180px")
+        expect(panel().className).toContain("transition-[left]")
     })
 
     it("não deixa o container passar da borda direita da janela", () => {
         Object.defineProperty(window, "innerWidth", { configurable: true, value: 800 })
         render(<GlassHeader />)
-        // Catálogo tem 9 itens (container de 440px): 800 - 10 - 440 - 100 = 250.
+        // Catálogo tem 9 itens (container de 440px): 800 - 10 - 440 = 350.
         fireEvent.pointerEnter(desktop().getByRole("button", { name: "Catálogo" }), mouse)
-        expect(panel().style.left).toBe("250px")
+        expect(panel().style.left).toBe("350px")
     })
 })
 
 describe("anchorPanelLeft", () => {
     it("alinha à categoria quando cabe e respeita as bordas da janela", () => {
-        expect(anchorPanelLeft({ left: 100 }, { left: 260 }, 260, 1280)).toBe(160)
-        expect(anchorPanelLeft({ left: 100 }, { left: 900 }, 440, 1280)).toBe(1280 - PANEL_VIEWPORT_MARGIN - 440 - 100)
-        expect(anchorPanelLeft({ left: 100 }, { left: 0 }, 260, 1280)).toBe(PANEL_VIEWPORT_MARGIN - 100)
+        expect(anchorPanelLeft({ left: 260 }, 260, 1280)).toBe(260)
+        expect(anchorPanelLeft({ left: 900 }, 440, 1280)).toBe(1280 - PANEL_VIEWPORT_MARGIN - 440)
+        expect(anchorPanelLeft({ left: 0 }, 260, 1280)).toBe(PANEL_VIEWPORT_MARGIN)
     })
 })
