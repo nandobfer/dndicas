@@ -3,6 +3,7 @@ import { testInternalApi } from "@nandobfer/integracoes/internal-api/server"
 import { getIntegrationConfig, getInternalBaseUrl } from "@/lib/integrations/config"
 import type { IntegrationId } from "@/lib/integrations/catalog"
 import { MCP_ENDPOINT_PATH } from "@/lib/public-api/paths"
+import { TELEMETRY_SERIES_LIMIT } from "@/features/telemetry/budget"
 import { testOpex } from "@/features/opex-feedback/server/tester"
 
 /**
@@ -62,6 +63,18 @@ const testUmami: IntegrationTester = async ({ emit, signal }) => {
     if (!res.ok) fail(`O script do Umami respondeu HTTP ${res.status}`)
     emit("success", `Script do Umami respondeu HTTP ${res.status} (website ${config.websiteId})`)
     return config.active ? "Analytics ativo" : warnResult("Script acessível, mas a integração está desativada")
+}
+
+/** O que este processo está coletando agora. A leitura do Prometheus e a consulta das métricas ficam no Opex. */
+const testTelemetry: IntegrationTester = async ({ emit }) => {
+    const { syncTelemetry, telemetryEnvironment } = await import("@/features/telemetry/server/settings")
+    const environment = { production: "produção", preview: "prévia", development: "desenvolvimento" }[telemetryEnvironment()]
+    const { enabled, sampleRate } = await syncTelemetry()
+    if (!enabled) return warnResult(`Coleta desligada neste ambiente (${environment})`)
+    const { lastSignalAt, series } = (await import("@/features/telemetry/server/telemetry")).telemetry.status()
+    emit("info", `${series} séries publicadas de ${TELEMETRY_SERIES_LIMIT}`)
+    emit("info", lastSignalAt ? `Última medição do navegador às ${new Date(lastSignalAt).toLocaleTimeString("pt-BR", { timeZone: "America/Sao_Paulo" })}` : "Nenhuma medição do navegador desde que o servidor iniciou")
+    return `Coleta ligada em ${environment}, com ${Math.round(sampleRate * 100)}% das interações do navegador`
 }
 
 const testTranslation: IntegrationTester = async ({ emit, signal }) => {
@@ -126,5 +139,6 @@ export const APP_TESTERS: Partial<Record<IntegrationId, IntegrationTester>> = {
     apps_externos: testExternalApps,
     internal_api: testDndicasApi,
     analytics_umami: testUmami,
+    telemetria: testTelemetry,
     translation: testTranslation,
 }

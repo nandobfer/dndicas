@@ -2,7 +2,7 @@
  * Catálogo das integrações do DnDicas sobre a biblioteca `@nandobfer/integracoes` (DND-79).
  *
  * Vêm da biblioteca (campos, teste, rotas e telas): Autenticação, Perfix, Pusher, SMTP, Storage S3, Crons, API do app,
- * Provedores de IA e Agentes (com os provedores-filhos e as fontes de custo PTAX e models.dev), Engramind e Termos.
+ * Provedores de IA e Agentes (com os provedores-filhos e as fontes de custo PTAX e models.dev), Engramind, Telemetria e Termos.
  * São do app: Tarefas Opex, Analytics (Umami) e Tradução. Os ids e as chaves dos campos são os de antes da DND-79
  * (mesmas coleções): só a "Autenticação Google" (`google_auth`) virou a "Autenticação" da biblioteca (`auth`), com a
  * ponte dos valores na migração `google-auth-to-auth`.
@@ -25,6 +25,7 @@ import { perfixIntegration } from "@nandobfer/integracoes/perfix"
 import { pusherIntegration } from "@nandobfer/integracoes/pusher"
 import { smtpIntegration } from "@nandobfer/integracoes/smtp"
 import { storageS3Integration } from "@nandobfer/integracoes/storage-s3"
+import { telemetriaIntegration } from "@nandobfer/integracoes/telemetria/integration"
 import { termosIntegration } from "@nandobfer/integracoes/termos"
 import { PUBLIC_API_SPEC_PATH } from "@/lib/public-api/paths"
 import { AI_CONSUMPTION_ORIGIN_LABELS } from "@/features/ai/origins"
@@ -70,6 +71,7 @@ export const INTEGRATION_IDS = [
     "smtp",
     "storage_s3",
     "analytics_umami",
+    "telemetria",
     "translation",
     "engramind",
     "termos",
@@ -391,6 +393,14 @@ const AI_DEFINITIONS: ReadonlyMap<string, IntegrationDefinition> = (() => {
     return new Map([hub, agentsHub, ...providers, ...cost].map((def) => [def.id, def]))
 })()
 
+const TELEMETRY_BASE = telemetriaIntegration({ description: "Medição de uso, falhas e tempo das operações do app, lida pelo Prognóstico do Opex", streamsDebugOverPusher: false })
+/** DND-108: o dndicas só coleta. Quem lê o Prometheus e o Umami é o Opex, então os endereços e as credenciais deles ficam de fora. */
+const TELEMETRY_DEFINITION: IntegrationDefinition = {
+    ...TELEMETRY_BASE,
+    publicFields: TELEMETRY_BASE.publicFields.filter((field) => ["productionEnabled", "previewEnabled", "developmentEnabled", "samplePercent"].includes(field.key)),
+    secretFields: [],
+}
+
 const APP_DEFINITIONS: readonly IntegrationDefinition[] = [
     {
         id:'livekit', name:'LiveKit', description:'Voz e vídeo no lobby de campanhas humanas', streamsDebugOverPusher:false,
@@ -532,6 +542,7 @@ const APP_DEFINITIONS: readonly IntegrationDefinition[] = [
         ],
         secretFields: [],
     },
+    TELEMETRY_DEFINITION,
     {
         id: "translation",
         name: "Tradução",

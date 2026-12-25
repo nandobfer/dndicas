@@ -18,6 +18,8 @@ import { AuthSessionProvider } from "@/features/auth/auth-session-provider"
 import { PusherConfigBridge } from "@/lib/pusher/PusherConfigBridge"
 import { getPusherPublicConfig } from "@/lib/pusher/public-config"
 import { getAnalyticsConfig } from "@/lib/integrations/analytics"
+import { AppTelemetry } from "@/features/telemetry/components/AppTelemetry"
+import { telemetry } from "@/features/telemetry/server/telemetry"
 
 /**
  * Sempre renderizado por requisição: Pusher e Analytics vêm das integrações (banco → .env legado).
@@ -53,12 +55,14 @@ export default async function RootLayout({
                 <ScrollToTop />
                 <AppProvider>
                     <AuthSessionProvider>
-                        <GlassTooltipProvider>
-                            <WindowProvider>
-                                {children}
-                                <Toaster mobileOffset={toastMobileOffset} />
-                            </WindowProvider>
-                        </GlassTooltipProvider>
+                        <AppTelemetry {...telemetry.settings()}>
+                            <GlassTooltipProvider>
+                                <WindowProvider>
+                                    {children}
+                                    <Toaster mobileOffset={toastMobileOffset} />
+                                </WindowProvider>
+                            </GlassTooltipProvider>
+                        </AppTelemetry>
                     </AuthSessionProvider>
                 </AppProvider>
             </body>

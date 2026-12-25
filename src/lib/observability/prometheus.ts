@@ -2,6 +2,7 @@ import { subscribe, unsubscribe } from "node:diagnostics_channel"
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http"
 import { isProductionDeployment } from "@/lib/integrations/deployment"
 import { logger } from "@/lib/logger"
+import { telemetry } from "@/features/telemetry/server/telemetry"
 import { HttpMetrics } from "./metrics"
 
 const port = 9464
@@ -18,7 +19,7 @@ export function metricsHandler(metrics: HttpMetrics) {
             return
         }
         res.writeHead(200, { "Content-Type": "text/plain; version=0.0.4; charset=utf-8", "Cache-Control": "no-store" })
-        res.end(metrics.render())
+        res.end(metrics.render() + telemetry.render())
     }
 }
 
