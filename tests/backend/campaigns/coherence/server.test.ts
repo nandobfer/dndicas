@@ -609,7 +609,7 @@ describe("a coleta para o Prognóstico (DND-147)", () => {
         expect(preparation("operation_duration_seconds_sum")[name]).toBeGreaterThanOrEqual(600)
     })
 
-    it("sem hipótese aberta não há o que analisar, e a leitura parada no meio conta como cancelada, não como falha", async () => {
+    it("a análise sem hipótese aberta e a leitura parada no meio contam como canceladas, não como falha", async () => {
         await suppose()
         await analyze("simulation/analyze")
         await simulations().deleteMany({})
@@ -619,7 +619,8 @@ describe("a coleta para o Prognóstico (DND-147)", () => {
         ai.before = async () => void (await post("stop"))
         expect((await sweep()).run.state).toBe("idle")
         await post("stop")
-        expect(preparation("operations_total")).toEqual({ "coherence.run/cancelled": 1 })
+        expect(preparation("operations_total")).toEqual({ "simulation.run/cancelled": 1, "coherence.run/cancelled": 1 })
+        expect(preparation("requests_total")).toEqual({ "simulation.run/one": 1, "coherence.run/one": 1 })
         expect(preparation("failures_total")).toEqual({})
     })
 

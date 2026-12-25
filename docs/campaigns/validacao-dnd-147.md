@@ -32,11 +32,19 @@ Não houve teste de carga, navegador real, emulador, chamada de IA nem build do 
 | R2. Pedidos e retomadas não cobriam todas as operações e misturavam lote com item | Toda rodada conta o pedido na unidade do desfecho, e a retomada diz a causa | `tests/backend/telemetry/preparation.test.ts` e o teste de cada área |
 | R3. Envio recusado na confirmação ficava sem desfecho | Quem encerra a reserva conta a recusa ou a falha, uma vez só | `materials/server.test.ts` |
 | R4. Leitura parcial perdia o motivo | Vale o motivo da parte que falhou; entre vários, o técnico | `materials/server.test.ts` |
-| R5. Outra aba podia fechar o ciclo da reconciliação sem tempo | A decisão grava a hora na própria transação, e qualquer leitura fecha com ela | `reconcile/server.test.ts` |
+| R5. Outra aba podia fechar o ciclo da reconciliação sem tempo | O ciclo é encerrado na transação da decisão (refeito em R10) | `reconcile/server.test.ts` |
 | R6. Sair durante a espera impedia medir a abertura seguinte | A área só conta como aberta quando responde ou falha | `tests/frontend/telemetry/preparation-visit.test.ts` |
 | R7. Trocar de área gerava mais de uma amostra por minuto | O minuto é de cada área e continua aberto na troca | `preparation-visit.test.ts` |
 | R8. O uso ia ao Umami mesmo com Global Privacy Control | O mesmo bloqueio da coleta vale para o uso | `preparation-visit.test.ts` |
 | R9. Séries complementares e eventos sem entrega nem leitura definida | O cadastro liga cada um à entrega e diz onde ler | `tests/backend/telemetry/preparation-opex.test.ts` |
+
+### Rodada 2 da revisão independente
+
+| Achado | Correção | Teste |
+|---|---|---|
+| R2. Cena sem imagem contava o pedido da conferência com a IA, que nunca existiu | A conferência só vira pedido quando a procura acha uma imagem. Parar ou falhar antes encerra só a procura. O mesmo valia para a simulação cuja hipótese deixou de valer: agora termina como cancelada | `scene-prep/server.test.ts`, `coherence/server.test.ts` |
+| R10. O ciclo podia usar a hora de uma decisão que não o zerou | Só a mudança que tira a última pendência o encerra com tempo, na mesma transação. Duas decisões simultâneas se enxergam | `reconcile/server.test.ts` |
+| R11. Ocultar a aba congelava a amostra antes do fim do minuto | O máximo fica guardado até o minuto acabar ou a página fechar | `preparation-visit.test.ts`, com a duração publicada |
 
 ## Revisão por critério
 
@@ -113,6 +121,10 @@ coleta inteira acima de 5.000, inclusive as métricas HTTP. Exigiu a versão 0.3
   agora todos derrubam.
 - **Mutação da rodada 1:** 13 trechos de R1 a R8 desfeitos um por vez. Um não derrubou nada na primeira passada (duas confirmações simultâneas do
   mesmo envio recusado). Ganhou teste, e agora todos derrubam.
+- **Depois da rodada 2:** cenas, reconciliação, coerência, "preparar tudo", divergências, cópias, coleta e todas as telas de Campanhas: 166 arquivos,
+  2.405 testes passaram. O caso acrescentado depois passou junto com os de reconciliação e os da coleta no navegador. Tipos e lint sem erros.
+- **Mutação da rodada 2:** 17 trechos desfeitos um por vez. Dois não derrubaram nada na primeira passada (decisão fora do pedido com o ciclo já
+  zerado, e a entrega ao fechar a página); com os testes corrigidos, os 17 derrubam.
 
 ## Lacunas
 

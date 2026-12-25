@@ -96,13 +96,13 @@ export async function startPlaces(master: Master, { sessionId, scenes, limitUsd 
     const batch = randomUUID()
     let queued = 0
     for (const doc of docs) {
-        const inspected = inspector ? { inspection: inspectionOf(null, limitUsd!, modelOf(inspector.settings), batch) } : {}
+        const inspected = inspector ? { inspection: { ...inspectionOf(null, limitUsd!, modelOf(inspector.settings), batch), several: scenes.length > 1 } } : {}
         // Outra janela pode ter começado esta cena neste instante: a dela vale.
         const saved = await scenePreps().updateOne({ _id: doc._id, tasks: [] }, { $set: { ...queue(inspector ? ["origin", "inspect"] : ["origin"]), "origin.state": "queued", ...inspected, updatedAt: Date.now() }, $inc: { revision: 1 }, $unset: { "origin.failure": 1, ...RELEASE } })
         queued += saved.modifiedCount
     }
-    // Cada parte tem o seu desfecho: procurar o mapa e conferir com a IA são duas.
-    countRequest("scene.prepare", queued * (inspector ? 2 : 1), scenes.length > 1 ? "batch" : "one")
+    // Só a procura do mapa. A conferência com a IA é outro trabalho, e só existe quando a procura acha uma imagem: o worker a conta.
+    countRequest("scene.prepare", queued, scenes.length > 1 ? "batch" : "one")
     wakePlaces()
     await announcePlace(master, sessionId, "iniciar", { scenes: scenes.length, inspection: limitUsd !== null, limitUsd })
 }
@@ -185,8 +185,8 @@ export async function cancelPlace(master: Master, sceneId: string, revision: num
         else set.inspection = null
     }
     await change(doc, revision, set, RELEASE)
-    // A gravação só vale para a fila que foi lida.
-    runsCancelled("scene.prepare", doc.tasks.length)
+    // A gravação só vale para a fila que foi lida. A conferência que ainda esperava a imagem não chegou a ser um trabalho.
+    runsCancelled("scene.prepare")
     await announcePlace(master, sceneId, "parar")
 }
 

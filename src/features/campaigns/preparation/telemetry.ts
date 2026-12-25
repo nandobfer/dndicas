@@ -8,7 +8,7 @@ import type { PreparationArea } from "../world/constants"
 
 /** Espera à vista, em ms, depois da qual a área é dada como indisponível. */
 export const OPEN_LIMIT = 60_000
-/** Janela de cada resumo de interação. */
+/** Janela de cada resumo de interação, contada da primeira. */
 export const INTERACT_EVERY = 60_000
 
 export interface PreparationPlace {
@@ -41,8 +41,8 @@ export class PreparationVisit {
     private returning?: { scene: string; since: number }
     private sizes = new Map<PreparationView, PreparationSize>()
     private measuring = false
-    /** O minuto aberto de cada área. `sent`: já foi entregue, e o resto do minuto não gera outra amostra. */
-    private minutes = new Map<PreparationView, { since: number; size: PreparationSize; ms: number; sent: boolean }>()
+    /** O minuto aberto de cada área, no relógio comum: sair da área, da aba ou da Preparação não o encerra. */
+    private minutes = new Map<PreparationView, { since: number; size: PreparationSize; ms: number; close: () => void }>()
     private done = new Set<PreparationAction>()
 
     constructor(private readonly client: Pick<TelemetryClient<TelemetryOperation>, "record">) {}
@@ -72,17 +72,13 @@ export class PreparationVisit {
         this.exit?.abort()
         this.exit = this.movedAt = this.hiddenAt = undefined
         this.closed()
-        this.summarize()
         this.opened.clear()
         this.sizes.clear()
         this.done.clear()
     }
     private visibility() {
-        if (document.hidden) {
-            // A pessoa pode não voltar.
-            this.summarize()
-            this.hiddenAt ??= performance.now()
-        } else if (this.hiddenAt !== undefined) {
+        if (document.hidden) this.hiddenAt ??= performance.now()
+        else if (this.hiddenAt !== undefined) {
             this.hidden += performance.now() - this.hiddenAt
             this.hiddenAt = undefined
         }
@@ -176,25 +172,26 @@ export class PreparationVisit {
             }),
         )
     }
-    /** Uma amostra por minuto e área: a interação mais lenta. Trocar de área não encerra o minuto. */
+    /** Uma amostra por minuto e área, com a interação mais lenta dele. Só sai no fim do minuto, ou quando a página é fechada. */
     private interaction(view: PreparationView, size: PreparationSize, ms: number) {
-        const now = this.now()
-        for (const [area, { since }] of this.minutes)
-            if (now - since >= INTERACT_EVERY) {
-                this.summarize(area)
-                this.minutes.delete(area)
-            }
-        const minute = this.minutes.get(view)
-        if (!minute) this.minutes.set(view, { since: now, size, ms, sent: false })
-        else if (ms > minute.ms) Object.assign(minute, { size, ms })
-    }
-    /** Entrega o que ainda não saiu. O minuto continua aberto. */
-    private summarize(only?: PreparationView) {
-        for (const [view, minute] of this.minutes) {
-            if (minute.sent || (only && only !== view)) continue
-            minute.sent = true
+        const now = performance.now()
+        const open = this.minutes.get(view)
+        // Com a aba oculta, o navegador pode atrasar o temporizador.
+        if (open && now - open.since >= INTERACT_EVERY) open.close()
+        else if (open) {
+            if (ms > open.ms) Object.assign(open, { size, ms })
+            return
+        }
+        const close = () => {
+            clearTimeout(timer)
+            window.removeEventListener("pagehide", close)
+            this.minutes.delete(view)
             this.client.record(`preparation.${view}.interact_${minute.size}`, { outcome: "ok", durationMs: minute.ms })
         }
+        const minute = { since: now, size, ms, close }
+        const timer = setTimeout(close, INTERACT_EVERY)
+        window.addEventListener("pagehide", close)
+        this.minutes.set(view, minute)
     }
 
     /** Uso de um recurso, no máximo uma vez por visita. Só o nome fixo é enviado, e nada sai de quem recusa a coleta no navegador. */

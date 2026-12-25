@@ -11,10 +11,10 @@ import { defaultPlaces } from "../../reconcile/scope"
 import type { PrepBlock } from "../../session-prep/types"
 import type { Master } from "../materials/access"
 import { citedIn } from "../session-prep/queries"
-import { measuring, observeCycle } from "../preparation-telemetry"
+import { measuring } from "../preparation-telemetry"
 import { costSum, paidRows } from "../structure/costs"
 import { isMine, nextOf, type View } from "./board"
-import { within } from "./queue"
+import { waiting } from "./queue"
 import { ignoredIn } from "./reuse"
 import { loadReconcileSource, type ReconcileSource } from "./source"
 import { shelfOf, undoDto } from "./undo"
@@ -83,17 +83,11 @@ function reusableOf(state: ReconcileSource, shelf: Awaited<ReturnType<typeof she
 }
 
 /**
- * Encerra o ciclo dos ajustes quando nada mais espera nos lugares pedidos (decisão D3 do dono, DND-147). O fixado e o já jogado não o
- * seguram. O tempo vai até a decisão ou aplicação que zerou; por outro caminho, não se sabe quando foi, e ele fecha sem tempo.
- * `cycle` foi lido antes de `views`: o que o mestre fez no meio muda o ciclo, e quem ler depois encerra. Só uma leitura consegue fechar.
+ * Zerou sem que uma decisão ou aplicação o encerrasse, por exemplo pela edição do item: não se sabe quando foi, e o ciclo fecha sem tempo.
+ * `cycle` foi lido antes de `views`: se mudou desde então, quem ler depois resolve.
  */
-async function closeCycle(campaignId: string, cycle: ReconcileRunDoc["cycle"], views: readonly View[]) {
-    if (!cycle) return
-    const places = new Set(cycle.places)
-    const open = views.some((view) => view.pending.length > 0 && !view.target.hold && within(places, view))
-    if (open && !cycle.acted) return
-    const saved = await reconcileRuns().updateOne({ _id: campaignId, cycle }, { $unset: open ? { "cycle.acted": 1 } : { cycle: 1 } }).catch(() => null)
-    if (!open && saved?.modifiedCount && cycle.acted) observeCycle(cycle.from, cycle.acted)
+async function dropCycle(campaignId: string, cycle: ReconcileRunDoc["cycle"], views: readonly View[]) {
+    if (cycle && !waiting(cycle, views)) await reconcileRuns().updateOne({ _id: campaignId, cycle }, { $unset: { cycle: 1 } }).catch(() => undefined)
 }
 
 export async function readReconcile(master: Master): Promise<ReconcileDto> {
@@ -109,7 +103,7 @@ export async function readReconcile(master: Master): Promise<ReconcileDto> {
     ])
     const links = linksBetween(state.source, state.targets)
     const views = [...state.views.values()]
-    await closeCycle(campaignId, cycle, views)
+    await dropCycle(campaignId, cycle, views)
     const shown = views.filter((view) => view.guard?.protected ? view.target.hold === "protected" : view.pending.length > 0 && view.target.hold !== "played")
     const marks = new Set(shown.flatMap((view) => view.pending.map((cause) => cause.mark)))
     const targets = shown.map((view) => targetDto(view, state, links))

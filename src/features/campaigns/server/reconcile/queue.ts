@@ -54,12 +54,32 @@ async function start(master: Master, revision: number, operation: string, reques
     })
 }
 
+type Cycle = NonNullable<ReconcileRunDoc["cycle"]>
+/** Ainda há o que ajustar nos lugares do ciclo. O fixado e o já jogado não o seguram. */
+export const waiting = ({ places }: Cycle, views: Iterable<View>) => {
+    const scope = new Set(places)
+    return [...views].some((view) => view.pending.length > 0 && !view.target.hold && within(scope, view))
+}
 /**
- * O mestre decidiu ou aplicou: a hora entra junto com a mudança, na mesma transação. A leitura seguinte, desta ou de outra janela, diz se foi
- * isto que encerrou o ciclo.
+ * Encerra o ciclo se foi esta mudança que tirou a última pendência dele (decisão D3 do dono, DND-147). Roda dentro da transação dela, depois de
+ * tudo gravado: lê de novo o que a história pede e a preparação, na mesma revisão. `touched`: os itens mudados, como estavam antes. Devolve de
+ * quando a quando, para contar depois do commit.
  */
-export async function markCycle(campaignId: string, session: ClientSession) {
-    if (measuring()) await reconcileRuns().updateOne({ _id: campaignId, cycle: { $exists: true } }, { $set: { "cycle.acted": Date.now() } }, { session })
+export async function endCycle(campaignId: string, touched: readonly View[], session: ClientSession): Promise<{ from: number; to: number } | null> {
+    if (!measuring()) return null
+    try {
+        const cycle = (await reconcileRuns().findOne({ _id: campaignId }, { session, projection: { cycle: 1 } }))?.cycle
+        if (!cycle || !waiting(cycle, touched)) return null
+        // Duas janelas podem decidir as duas últimas ao mesmo tempo. Gravar aqui faz uma delas recomeçar e ver a outra.
+        await reconcileRuns().updateOne({ _id: campaignId }, { $inc: { "cycle.acts": 1 } }, { session })
+        if (waiting(cycle, (await loadReconcileSource(campaignId, session)).views.values())) return null
+        await reconcileRuns().updateOne({ _id: campaignId }, { $unset: { cycle: 1 } }, { session })
+        return { from: cycle.from, to: Date.now() }
+    } catch (error) {
+        // O conflito refaz a transação inteira. Qualquer outra falha é só da coleta, e o que o mestre fez continua valendo.
+        if ((error as { hasErrorLabel?: (label: string) => boolean }).hasErrorLabel?.("TransientTransactionError")) throw error
+        return null
+    }
 }
 
 /** Com as mesmas entradas, as propostas que já existem são as mesmas: nada é pedido de novo nem cobrado. */

@@ -215,23 +215,38 @@ describe("interação", () => {
         go(network)
     })
 
-    it("entrega só a mais lenta de cada minuto, na faixa de elementos do momento", () => {
+    /** O que saiu, com a duração exata: o gesto mais lento e o quadro que o mostrou. */
+    const samples = () => recorded().map(([operation, , ms]) => [operation, Math.floor((ms as number) / 100) * 100])
+
+    it("entrega só a mais lenta de cada minuto, no fim dele e na faixa de elementos do momento", () => {
         visit.ready("network", 51)
         record.mockClear()
         for (const ms of [30, 400, 60]) gesture(ms)
         expect(recorded()).toEqual([])
         later(INTERACT_EVERY)
-        gesture(10, "keydown")
-        expect(recorded()).toHaveLength(1)
-        const [operation, , ms] = recorded()[0]!
-        expect(operation).toBe("preparation.network.interact_medium")
-        expect(ms).toBeGreaterThanOrEqual(400)
-        expect(ms).toBeLessThan(450)
-        hide(true)
-        expect(recorded()).toHaveLength(2)
+        expect(samples()).toEqual([["preparation.network.interact_medium", 400]])
+        // Sem gesto, o minuto seguinte não tem amostra.
+        later(INTERACT_EVERY)
+        gesture(700, "keydown")
+        later(INTERACT_EVERY)
+        expect(samples()).toEqual([["preparation.network.interact_medium", 400], ["preparation.network.interact_medium", 700]])
     })
 
-    it("trocar de área no mesmo minuto não gera outra amostra", () => {
+    it("ocultar a aba não encerra o minuto: o gesto mais lento depois da volta é o que sai, uma vez", () => {
+        visit.ready("network", 201)
+        record.mockClear()
+        gesture(400)
+        hide(true)
+        later(5_000)
+        hide(false)
+        gesture(900)
+        hide(true)
+        expect(recorded()).toEqual([])
+        later(INTERACT_EVERY)
+        expect(samples()).toEqual([["preparation.network.interact_large", 900]])
+    })
+
+    it("trocar de área no mesmo minuto não gera outra amostra, e a mais lenta de todas é a que vale", () => {
         visit.ready("network", 1)
         record.mockClear()
         for (let i = 0; i < 4; i++) {
@@ -240,25 +255,33 @@ describe("interação", () => {
             go(network)
         }
         expect(recorded()).toEqual([])
-        hide(true)
-        hide(false)
-        gesture(900)
-        hide(true)
-        expect(recorded().map(([operation]) => operation)).toEqual(["preparation.network.interact_small"])
-        expect(recorded()[0]![2]).toBeGreaterThanOrEqual(400)
-        hide(false)
         later(INTERACT_EVERY)
-        gesture(50)
-        hide(true)
-        expect(recorded()).toHaveLength(2)
+        expect(samples()).toEqual([["preparation.network.interact_small", 400]])
     })
 
-    it("ocultar a página entrega a que estava guardada", () => {
-        visit.ready("network", 201)
+    it("quem sai da Preparação não perde o minuto, e fechar a página o entrega na hora, uma vez", async () => {
+        visit.ready("network", 1)
         record.mockClear()
-        gesture(200)
-        hide(true)
-        expect(recorded().map(([operation]) => operation)).toEqual(["preparation.network.interact_large"])
+        gesture(300)
+        for (const leave of leaves.splice(0)) leave()
+        await Promise.resolve()
+        expect(recorded()).toEqual([])
+        window.dispatchEvent(new Event("pagehide"))
+        expect(samples()).toEqual([["preparation.network.interact_small", 300]])
+        window.dispatchEvent(new Event("pagehide"))
+        later(INTERACT_EVERY)
+        expect(samples()).toEqual([["preparation.network.interact_small", 300]])
+    })
+
+    it("com o temporizador atrasado pela aba oculta, o gesto da volta já é do minuto seguinte", () => {
+        visit.ready("network", 1)
+        record.mockClear()
+        gesture(400)
+        const real = performance.now()
+        const clock = vi.spyOn(performance, "now").mockImplementation(() => real + INTERACT_EVERY)
+        gesture(900)
+        clock.mockRestore()
+        expect(samples()).toEqual([["preparation.network.interact_small", 400]])
     })
 
     it("antes de a área responder, fora dela, com a página oculta ou depois de desmontar, não mede", () => {
@@ -272,6 +295,7 @@ describe("interação", () => {
         unwatch()
         gesture(100)
         go(home)
+        later(INTERACT_EVERY)
         expect(recorded()).toEqual([])
     })
 })

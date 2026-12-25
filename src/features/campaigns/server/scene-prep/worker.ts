@@ -15,7 +15,7 @@ import type { ImageEdit, PlaceSource } from "../../scene-prep/schema"
 import { mayRead } from "../materials/access"
 import { instance } from "../materials/uploads"
 import { actor } from "../media/access"
-import { claimed, countResume, runEnded, runStarted } from "../preparation-telemetry"
+import { claimed, countRequest, countResume, runEnded, runStarted } from "../preparation-telemetry"
 import { backoff, free, LEASE, leased, LostLease } from "../structure/job"
 import { placeNode } from "./access"
 import { findCandidates } from "./candidates"
@@ -114,6 +114,7 @@ async function origin(job: PlaceJob) {
     // Sem imagem, não há o que conferir nem o que pagar.
     if (!target) return commit(job, { ...step, ...rest(job), tasks: [], inspection: null }, { unset: ["origin.failure"] })
     await commit(job, { ...step, ...rest(job), "inspection.source": target, "inspection.key": sourceKey(target) }, { unset: ["origin.failure"] })
+    countRequest("scene.prepare", 1, doc.inspection?.several ? "batch" : "one")
 }
 
 /** Grade vista na imagem original, nos pixels da imagem pronta. Com giro, só o tamanho do quadrado serve. */
@@ -203,5 +204,4 @@ async function fail(job: PlaceJob, error: unknown) {
     const lost = task === "origin" && doc.tasks.includes("inspect") ? { "inspection.state": "failed", "inspection.failure": code } : {}
     await commit(job, { [`${step}.state`]: "failed", [`${step}.failure`]: code, ...lost, attempts: 0, next: Date.now(), tasks: task === "origin" ? [] : doc.tasks.slice(1) }, { bump: task === "image" })
     runEnded("scene.prepare", doc, "error", code)
-    if ("inspection.state" in lost) runEnded("scene.prepare", {}, "error", code)
 }

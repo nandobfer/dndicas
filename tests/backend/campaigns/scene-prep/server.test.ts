@@ -1111,6 +1111,42 @@ describe("a coleta para o Prognóstico (DND-147)", () => {
         expect((await scenePreps().findOne({ _id: CRYPT }))!.metered).toBeUndefined()
     })
 
+    it("a conferência com a IA só vira pedido quando há imagem: cada pedido tem um desfecho", async () => {
+        await start([CRYPT], 1)
+        await work()
+        expect((await place()).run!.inspection).toBeNull()
+        expect([preparation("requests_total"), results("scene.prepare")]).toEqual([{ "scene.prepare/one": 1 }, { ok: 1 }])
+        fresh()
+        // Num lote, só a cena que tem imagem.
+        await addMap("Cripta do duque")
+        await start([CRYPT, TOWER], 1)
+        await work()
+        expect(ai.generate).toHaveBeenCalledTimes(1)
+        expect([preparation("requests_total"), results("scene.prepare")]).toEqual([{ "scene.prepare/batch": 3 }, { ok: 3 }])
+    })
+
+    it("parar ou falhar antes de achar a imagem encerra só a procura; depois, só a conferência", async () => {
+        await addMap("Cripta do duque")
+        await start([CRYPT], 1)
+        await post("cancel")
+        expect([preparation("requests_total"), results("scene.prepare")]).toEqual([{ "scene.prepare/one": 1 }, { cancelled: 1 }])
+        fresh()
+        await start([CRYPT], 1)
+        ai.generate.mockImplementationOnce(async () => {
+            throw new Error("fora")
+        })
+        await scenePreps().updateMany({}, { $set: { tasks: ["origin", "inspect"], sessionId: NIGHT } })
+        await editPlan(world.id, U.gm, (await load()).planRevision, op(), [{ type: "remove", id: CRYPT }])
+        await work()
+        const { ok, ...failed } = results("scene.prepare")
+        expect([preparation("requests_total"), ok, Object.values(failed)]).toEqual([{ "scene.prepare/one": 1 }, undefined, [1]])
+        fresh()
+        await start([TOWER], 1)
+        await scenePreps().updateOne({ _id: TOWER }, { $set: { tasks: ["inspect"] } })
+        await post("cancel", {}, 202, TOWER)
+        expect(results("scene.prepare")).toEqual({ cancelled: 1 })
+    })
+
     it("a que falhou conta uma vez, e tentar de novo é outra medição, com o tempo dela", async () => {
         const restore = await lost()
         expect((await place()).run!.image.state).toBe("failed")

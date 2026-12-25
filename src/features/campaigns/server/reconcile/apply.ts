@@ -6,11 +6,11 @@ import { subjectLabel, usable, writeBrief, writeNode, writeScript, type Fields }
 import type { applySchema } from "../../reconcile/schema"
 import { ownerTransaction } from "../journal/entries"
 import type { Master } from "../materials/access"
-import { countItems, measurePreparation } from "../preparation-telemetry"
+import { countItems, measurePreparation, observeCycle } from "../preparation-telemetry"
 import { rewritten } from "../session-prep/edit"
 import type { z } from "zod"
 import { nextOf, rowId, type View } from "./board"
-import { markCycle, reconcileConflict } from "./queue"
+import { endCycle, reconcileConflict } from "./queue"
 import { auditReconcile } from "./realtime"
 import { holdRequests } from "./requests"
 import { settle } from "./review"
@@ -49,6 +49,7 @@ export async function applyItems(master: Master, operation: string, input: z.out
     const done = await measurePreparation("reconcile.apply_part", () => apply(master, operation, input), { skip: (value) => !value, as: (value) => (value!.whole ? "reconcile.apply_all" : "reconcile.apply_part") })
     if (!done) return
     countItems("reconcile", "preserved", done.fixed)
+    if (done.cycle) observeCycle(done.cycle.from, done.cycle.to)
     await wrote(done.viewer, done.written)
 }
 
@@ -122,10 +123,10 @@ async function apply(master: Master, operation: string, { items }: z.output<type
                 { _id: operation, campaignId, kind: "apply", changes, planVersion: written.planVersion, sessionVersions: written.sessions.flatMap(({ sessionId, version }) => (version === null ? [] : [{ sessionId, version }])), at, by: userId, undone: null },
                 { session },
             )
-            await markCycle(campaignId, session)
+            const cycle = await endCycle(campaignId, rows.map((row) => row.view), session)
             const count = (type: ReconcileChange["type"]) => changes.filter((row) => row.type === type).length
             await auditReconcile(userId, campaignId, { action: "aplicar", adaptados: count("text"), arquivados: count("archived") + count("removed"), mantidos: count("settled") }, session)
-            return { viewer, written, ...reachOf(loaded.views, rows) }
+            return { viewer, written, cycle, ...reachOf(loaded.views, rows) }
         }),
     )
 }

@@ -8,7 +8,7 @@ import { hypothesisProblem } from "../../coherence/hypothesis"
 import { simulate } from "../../coherence/simulate"
 import { coherenceReadings, coherenceRuns, simulations, type CoherenceRunDoc } from "../../models/coherence"
 import { instance } from "../materials/uploads"
-import { claimed, countResume, runEnded, runStarted } from "../preparation-telemetry"
+import { claimed, countResume, runEnded, runsCancelled, runStarted } from "../preparation-telemetry"
 import { backoff, failureOf, free, LEASE, leased, LostLease, StageError } from "../structure/job"
 import { commit, progress, type CoherenceJob, operationOf } from "./job"
 import { notifyCoherence } from "./realtime"
@@ -106,14 +106,18 @@ async function readAll(job: CoherenceJob) {
     await done(job, unread.length - batch.length)
 }
 
-/** Se o mestre saiu da simulação ou trocou a hipótese, não há o que analisar. */
+/** O mestre saiu da simulação ou trocou a hipótese, ou ela deixou de valer: não há o que analisar, e o pedido termina como cancelado. */
+async function gone(job: CoherenceJob) {
+    await finish(job)
+    runsCancelled(operationOf(job.doc))
+}
 async function analyzeSimulation(job: CoherenceJob, revision: number) {
     const campaignId = job.doc._id
     const doc = await simulations().findOne({ _id: campaignId, revision })
-    if (!doc) return finish(job)
+    if (!doc) return gone(job)
     await progress(job, "simulation", 0, 1)
     const { base } = await loadCoherence(campaignId)
-    if (hypothesisProblem(base, doc.hypothesis)) return finish(job)
+    if (hypothesisProblem(base, doc.hypothesis)) return gone(job)
     await started(job)
     const result = simulate(base, doc.hypothesis)
     const stamp = simulationStamp(result, doc.context)

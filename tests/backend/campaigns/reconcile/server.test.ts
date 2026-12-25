@@ -21,6 +21,7 @@ import type { ReconcileDto, ReconcileTargetDto } from "@/features/campaigns/reco
 import { holdAnalysisWorker } from "@/features/campaigns/server/analysis/worker"
 import { divergencesRoute } from "@/features/campaigns/server/divergence/route"
 import { holdDivergenceWorker } from "@/features/campaigns/server/divergence/wake"
+import { editPlan } from "@/features/campaigns/server/plan/plan"
 import { playsRoute } from "@/features/campaigns/server/plays/route"
 import { loadMaster } from "@/features/campaigns/server/materials/access"
 import { recoverReconcile } from "@/features/campaigns/server/reconcile/recovery"
@@ -773,28 +774,67 @@ describe("a coleta para o Prognóstico (DND-147)", () => {
         expect(preparation("reconcile_cycle_seconds_count")).toEqual({ "": 1 })
     })
 
-    it("D3: outra janela que lê entre a decisão e a resposta dela encerra o ciclo com o tempo da decisão", async () => {
+    /** Decide direto no servidor: já valeu, e nenhuma janela leu os ajustes depois. */
+    const keepUnread = async (rows: ReconcileTargetDto[]) => decideOnServer(await loadMaster(world.id, U.gm), op(), { action: "keep", items: rows.map(seen) } as never)
+    const waitingNow = async () => (await load()).targets.filter((row) => !row.hold)
+
+    it("D3: a decisão que zera encerra o ciclo na própria transação, e outra janela não muda isso", async () => {
         await propose([TWO])
         await sweep()
-        const open = (await load()).targets.filter((row) => !row.hold)
-        // A decisão já valeu, e a resposta do pedido ainda não foi montada.
-        await decideOnServer(await loadMaster(world.id, U.gm), op(), { action: "keep", items: open.map(seen) } as never)
-        const acted = Date.now() - 3_600_000
-        expect((await reconcileRuns().findOne({}))!.cycle!.acted).toBeGreaterThan(acted)
-        await reconcileRuns().updateMany({}, { $set: { "cycle.from": acted - 7_200_000, "cycle.acted": acted } })
+        const open = await waitingNow()
+        await reconcileRuns().updateMany({}, { $set: { "cycle.from": Date.now() - 7_200_000 } })
+        await keepUnread(open)
+        expect((await reconcileRuns().findOne({}))!.cycle).toBeUndefined()
         await Promise.all([load(), load()])
         expect(preparation("reconcile_cycle_seconds_count")).toEqual({ "": 1 })
-        expect(preparation("reconcile_cycle_seconds_sum")).toEqual({ "": 7_200 })
-        expect((await reconcileRuns().findOne({}))!.cycle).toBeUndefined()
+        expect(preparation("reconcile_cycle_seconds_sum")[""]).toBeGreaterThanOrEqual(7_200)
+        expect(preparation("reconcile_cycle_seconds_sum")[""]).toBeLessThan(7_260)
     })
 
-    it("D3: a decisão que não zerou não empresta a hora dela ao que zerar depois por outro caminho", async () => {
+    it("D3: duas janelas que decidem ao mesmo tempo o que faltava encerram o ciclo uma vez, com tempo", async () => {
         await propose([TWO])
         await sweep()
-        await decide("keep", ["Ponte"])
-        expect((await reconcileRuns().findOne({}))!.cycle!.acted).toBeUndefined()
+        const open = await waitingNow()
+        await Promise.all([keepUnread(open.slice(0, 1)), keepUnread(open.slice(1))])
+        expect((await reconcileRuns().findOne({}))!.cycle).toBeUndefined()
+        expect(preparation("reconcile_cycle_seconds_count")).toEqual({ "": 1 })
+    })
+
+    it("D3: a decisão parcial seguida da edição que zera, sem leitura no meio, não gera tempo", async () => {
+        await propose([TWO])
+        await sweep()
+        const open = await waitingNow()
+        // Tudo da cena Ponte fica esperando; o resto é decidido.
+        const bridge = (row: ReconcileTargetDto) => ["Ponte", "Emboscada"].includes(row.title)
+        const { revision } = (await CampaignPlans.findOne({ campaignId: world.id }).lean())!
+        await keepUnread(open.filter((row) => !bridge(row)))
+        expect((await reconcileRuns().findOne({}))!.cycle).toMatchObject({ from: expect.any(Number), places: [TWO] })
+        await editPlan(world.id, U.gm, revision, op(), [{ type: "remove", id: P("Ponte") }])
+        expect(await waitingNow()).toEqual([])
+        expect((await reconcileRuns().findOne({}))!.cycle).toBeUndefined()
+        expect(preparation("reconcile_cycle_seconds_count")).toEqual({})
+    })
+
+    it("D3: aplicar o que faltava também encerra com tempo, e decidir fora do que foi pedido não", async () => {
+        await propose()
+        await sweep()
+        const open = await waitingNow()
+        await reconcileRuns().updateMany({}, { $set: { "cycle.places": [P("A guerra")] } })
+        await keepUnread(open.filter((row) => row.title !== "Cerco"))
+        expect(preparation("reconcile_cycle_seconds_count")).toEqual({})
+        await decide("accept", ["Cerco"])
+        expect(preparation("reconcile_cycle_seconds_count")).toEqual({})
+        await apply(["Cerco"])
+        expect(preparation("reconcile_cycle_seconds_count")).toEqual({ "": 1 })
+    })
+
+    it("D3: a decisão fora do pedido não encerra com tempo um ciclo que já tinha zerado por outro caminho", async () => {
+        await propose()
+        await sweep()
+        const open = await waitingNow()
         await reconcileRuns().updateMany({}, { $set: { "cycle.places": [P("lugar que saiu")] } })
-        await load()
+        await keepUnread(open.slice(0, 1))
+        expect((await reconcileRuns().findOne({}))!.cycle).toBeDefined()
         expect(preparation("reconcile_cycle_seconds_count")).toEqual({})
     })
 

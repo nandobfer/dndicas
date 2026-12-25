@@ -26,6 +26,8 @@ export type PlaceInspection = Step & {
     /** Teto autorizado, para este lote inteiro. */
     limitUsd: number
     batch: string
+    /** O pedido trouxe várias cenas. Só para a coleta (DND-147). */
+    several?: boolean
     /** Modelo que o mestre viu ao autorizar. */
     model: string
     area?: Rect | null

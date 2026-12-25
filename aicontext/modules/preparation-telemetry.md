@@ -42,7 +42,7 @@ mesmos resultados e a mesma chave de ligar da [telemetria de Campanhas](telemetr
 | `session.run`, `session.redo` | Cada sessão; refazer um bloco | — | DND-130 |
 | `cast.run` | Cada ficha e retrato | `partial`: ficha pronta e retrato com falha | DND-135 |
 | `placement.run` | Um pedido de posicionar, com todas as cenas | `partial`: alguma cena com falha técnica. A duração soma as cenas | DND-157 |
-| `scene.prepare` | O lugar de uma cena, ou a descrição dela | Cada novo pedido é outra medição | DND-136 |
+| `scene.prepare` | O lugar de uma cena, a conferência dele com a IA, ou a descrição | Cada novo pedido é outra medição. Ao preparar com conferência, ela só vira pedido quando há imagem para conferir | DND-136 |
 | `battlemap.run` | Cada etapa de um battlemap | Não há como parar | DND-136, DND-158 |
 | `atlas.build` | A montagem com IA | — | DND-140, DND-155 |
 | `arcs.run` | A análise dos arcos | Não há como parar | DND-141 |
@@ -99,9 +99,9 @@ Prefixo `dndicas_preparation_`. Tempo em segundos, sem amostragem. O denominador
 é somada em Campanhas: **não estão em `cast`**. Origem de IA nova entra em `PREPARATION_AI_ORIGINS`.
 
 **Ciclo da reconciliação.** Abre no primeiro pedido de ajustes (`cycle`, em `campaign_reconcile_runs`). Um novo pedido soma os lugares e mantém o
-início. Fecha quando nada mais espera nesses lugares; item travado, protegido ou já jogado não segura. A decisão grava a própria hora no ciclo,
-na mesma transação, e qualquer leitura seguinte pode fechá-lo: o tempo vai até a decisão, e não até a leitura. Se zerou por outro caminho, por
-exemplo a edição do item, fecha sem tempo.
+início. Fecha quando nada mais espera nesses lugares; item travado, protegido ou já jogado não segura. Só a decisão ou
+aplicação que tira a última pendência o encerra com tempo, e na mesma transação dela (`endCycle`, que lê tudo de novo depois de gravar). Se zerou
+por outro caminho, por exemplo a edição do item depois de uma decisão parcial, a leitura seguinte o fecha sem tempo.
 
 **Divergência inédita.** Compara fato e item do plano com a análise anterior. Mudar só o texto do efeito não conta.
 
@@ -117,11 +117,13 @@ duas, e mora em `CampaignScope`: a remontagem da página não a reinicia. O temp
 | `preparation.atlas.open` | → atlas à vista, com a imagem do mapa desenhada | — | DND-140 |
 | `preparation.calendar.open` | → calendário à vista | A outra aba dessa área | DND-141 |
 | `preparation.scene.return` | Pedido de voltar, vindo de outra área → a mesma cena à vista | Ir a outra cena | DND-124, DND-131 |
-| `preparation.<área>.interact_<faixa>` | Clique, tecla ou roda → quadro seguinte. Só a mais lenta de cada minuto e área; trocar de área não reinicia o minuto | Arrastar; página oculta | a mesma da área |
+| `preparation.<área>.interact_<faixa>` | Clique, tecla ou roda → quadro seguinte. Só a mais lenta de cada minuto e área | Arrastar; gesto com a página oculta | a mesma da área |
 
 - Passados 60 s à vista, a abertura vira `error` com `timeout`. **Sair antes não é falha nem abandono**: não gera desfecho.
 - Faixas de elementos carregados: `small` até 50, `medium` até 200, `large` acima. O número exato fica no navegador.
 - A interação mede o pior caso: serve para comparar versões e faixas, não como média.
+- O **minuto** da interação começa no primeiro gesto da área e corre no relógio comum. Trocar de área, ocultar a aba ou sair da Preparação não o
+  encerra: a amostra sai no fim dele, ou antes se a página for fechada.
 - **Tela nova com tempo próprio:** acrescente a `PREPARATION_VIEWS` e chame `usePreparationView`. `ready` só com o conteúdo atual à vista.
 
 ## Uso, no Umami
@@ -209,6 +211,7 @@ Pedidos, retomadas, falhas, espera, itens, sugestões e custo ficam em `promethe
 
 - Queda logo depois do commit pode perder um sinal. Rodada em andamento quando a coleta foi ligada sai sem duração.
 - `scene.prepare` conta uma descrição que caiu como falha `internal`, mesmo que ela já não tivesse mais serventia.
+- Fechar uma aba que já estava oculta, ou o aparelho encerrá-la, pode perder a interação do minuto em aberto.
 - Envio de arquivo abandonado antes do fim conta o pedido e não tem desfecho.
 - Sem dimensão por campanha, sessão ou pessoa.
 
