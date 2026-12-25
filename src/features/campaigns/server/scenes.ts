@@ -28,7 +28,7 @@ import { notifyScenes } from "./table-realtime"
 import { clearTokenGestures } from "./token-realtime"
 import { sceneTokens } from "./token-scenes"
 import { activationMeter, liveSceneMeter } from "./attempt-meter"
-import { countCampaign, firstOutcome, measureCampaign } from "./telemetry"
+import { campaignFailure, countCampaign, firstOutcome, measureCampaign } from "./telemetry"
 import { readiness } from "./scene-readiness"
 import { applyPending, closeTable, discardPending, putOnTable, requireSettledMap, sceneOnTable } from "./scene-table"
 import { announceScene, announceShift } from "./scene-notice"
@@ -198,8 +198,11 @@ export const sceneRoute = withRoute<{ id: string }>(async ({ req, params }) => {
     const path = (params as { path?: string[] }).path ?? [],
         [target, suffix] = path
     if (req.method === "POST" && path.length === 1 && target === "dismiss") {
-        await requireReadingOwner(params.id, actor)
-        countCampaign("scene.expose", "cancelled")
+        const question = z.uuid().safeParse(req.headers.get("X-Operation")).data
+        if (!question) throw invalid()
+        const campaignId = String((await requireReadingOwner(params.id, actor))._id)
+        // O reenvio do mesmo aviso é a mesma desistência.
+        if (await firstOutcome("expose", campaignId, question)) countCampaign("scene.expose", "cancelled")
         return ok({ dismissed: true }, { headers: privateHeaders })
     }
     if (req.method === "POST" && path.length === 1 && target === "settle") {
@@ -463,7 +466,7 @@ export async function runSceneCommand({ campaignId, actor, realUserId, action, t
         }
     })
     const settled = () => measure(attempt, (value) => "repeated" in value)
-    const result = await (action === "activate" && !measured ? measureCampaign("scene.activate", settled, { skip: (value) => "repeated" in value, ignore: () => !firstOutcome(campaignId, operation) }) : settled())
+    const result = await (action === "activate" && !measured ? measureCampaign("scene.activate", settled, { skip: (value) => "repeated" in value, ignore: (error) => activationCounted(campaignId, operation, error) }) : settled())
     // O mestre confirmou que o mapa "Só mestre" vai para a mesa. Desistir da pergunta chega por `dismiss`.
     if (action === "activate" && confirmed && !("repeated" in result)) countCampaign("scene.expose", "ok")
     const created = result.changed && ["create", "duplicate"].includes(action)
@@ -497,6 +500,14 @@ export async function runSceneCommand({ campaignId, actor, realUserId, action, t
 /** Comando que não corresponde a nenhum pedido: um que chegue depois com o mesmo identificador é recusado. */
 const CANCELLED = "cancelled"
 /**
+ * O desfecho deste pedido de ativação já foi contado? O cancelamento gravado vale pela recusa que chega depois dele; nos outros casos,
+ * conta quem marcar o pedido primeiro.
+ */
+export async function activationCounted(campaignId: string, operation: string, error: unknown) {
+    const cancelled = campaignFailure(error) !== "error" && (await SceneOperations.exists({ campaignId: campaignId.toLowerCase(), operation, command: CANCELLED }).catch(() => null))
+    return !!cancelled || !(await firstOutcome("scene", campaignId, operation))
+}
+/**
  * O desfecho de um pedido que ficou sem resposta (DND-159). Se ele ainda não valeu, o identificador fica inutilizado na mesma escrita:
  * `applied: false` quer dizer que não valeu nem vai valer, mesmo que ainda esteja a caminho.
  */
@@ -512,7 +523,7 @@ async function settleOperation(id: string, actor: string, operation: string): Pr
         await new SceneOperations({ campaignId, operation, command: CANCELLED, sceneId: CANCELLED, revision: 0, version: campaign.table?.version ?? 0 }).save({ session })
         return { applied: false, cancelled: true }
     })
-    if (cancelled && firstOutcome(id.toLowerCase(), operation)) countCampaign("scene.activate", "cancelled")
+    if (cancelled && (await firstOutcome("scene", id, operation))) countCampaign("scene.activate", "cancelled")
     return { applied }
 }
 /** O que identifica a cena na mesa, sem o que é só do andar. */

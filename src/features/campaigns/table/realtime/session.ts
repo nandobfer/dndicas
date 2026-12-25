@@ -19,7 +19,7 @@ import { mergeScene, solidWalls, wallTest, type Glimpse, type SourceMove, type W
 import { Doc, applyUpdate } from "yjs"
 import { MOVE_BLOCKED, MoveBlocked, isMoveBlockedResponse } from "../../barriers/blocked"
 import type { TableSignals } from "../telemetry"
-import { SYNC_REASON_HEADER } from "../../telemetry-catalog"
+import { SYNC_REASON_HEADER, SYNC_RECHECK } from "../../telemetry-catalog"
 import { CommandRefused, UnconfirmedOperation } from "./errors"
 
 type Sample = Extract<Command, { action: "move" }> | import("../../tokens/schema").Transform | Visual
@@ -29,13 +29,16 @@ export const STALE_AFTER = 15000
 export const REVALIDATE_WITHIN = 5000
 export { UnconfirmedOperation }
 
+/** O servidor respondeu e a resposta é definitiva. Queda, prazo e 5xx podem não ter passado por ele. */
+const answered = (error: unknown) => isAxiosError(error) && !!error.response && error.response.status < 500 && error.response.status !== 408
+
 export async function postWithRecovery(kind: string, send: () => Promise<DrawingResult>, lookup: () => Promise<DrawingResult | undefined>) {
     for (let attempt = 0; attempt < 2; attempt++) {
         try {
             return await send()
         } catch (error) {
             if (isMoveBlockedResponse(error)) throw new MoveBlocked()
-            if (isAxiosError(error) && error.response && error.response.status < 500 && error.response.status !== 408) throw error
+            if (answered(error)) throw error
             try {
                 const confirmed = await lookup()
                 if (confirmed) return confirmed
@@ -617,6 +620,7 @@ export class TableSession {
                 this.admission++
                 this.recovering = false
                 this.diceSince = m.diceSince ?? 0
+                this.recheck()
             }
             this.ready = true
             this.changed()
@@ -692,6 +696,17 @@ export class TableSession {
         if (m.type === "ack" || m.type === "refused")
             this.pending.get(m.operation)?.(m.type === "ack" ? m.result : m.code === MOVE_BLOCKED ? false : null)
     }
+    /** Comandos que a sala não respondeu e cuja recuperação também não teve resposta: o servidor pode não saber dela. */
+    private readonly unsettled = new Set<string>()
+    /** A conexão voltou: o servidor confere o que houve com cada um e registra. Serve só à medição, e a tela não muda. */
+    private recheck() {
+        for (const operation of this.unsettled) {
+            this.unsettled.delete(operation)
+            void api.get(`${this.base}/operations/${operation}`, { headers: { [SYNC_REASON_HEADER]: SYNC_RECHECK } }).catch((error) => {
+                if (!answered(error)) this.unsettled.add(operation)
+            })
+        }
+    }
     async command(...args: Parameters<TableSession["execute"]>) {
         if (!this.ready || this.switching || this.observing) throw Error("Aguarde a reconexão ou volte à visão do mestre.")
         const done = this.signals?.command()
@@ -713,8 +728,9 @@ export class TableSession {
         const data = { type: "command", kind, cmd, operation, finish }
         // Declara ao servidor por que o comando não foi pela sala.
         let reason: "oversize" | "fallback" = "oversize"
-        const lookup = async (config?: { headers: Record<string, string> }) => {
-            const found = (await api.get(`${this.base}/operations/${operation}${kind === "drawings" ? "?editor=1" : ""}`, config)).data.data.result
+        const lookup = async () => {
+            const url = `${this.base}/operations/${operation}${kind === "drawings" ? "?editor=1" : ""}`
+            const found = (await api.get(url, reason === "fallback" ? { headers: { [SYNC_REASON_HEADER]: reason } } : undefined)).data.data.result
             return found?.kind === kind ? ({ ...found, synced: true } as DrawingResult) : undefined
         }
         if (this.ready && new TextEncoder().encode(JSON.stringify(data)).length < 65000) {
@@ -732,7 +748,8 @@ export class TableSession {
             if (result === false) throw new MoveBlocked()
             if (result === null) throw new CommandRefused("A seleção mudou ou você não tem permissão. Confira a mesa e tente novamente.")
             reason = "fallback"
-            const found = await lookup({ headers: { [SYNC_REASON_HEADER]: reason } }).catch(() => {
+            const found = await lookup().catch((error) => {
+                if (!answered(error)) this.unsettled.add(operation)
                 throw new UnconfirmedOperation()
             })
             if (found) {
@@ -760,8 +777,11 @@ export class TableSession {
                         },
                     )
                 ).data.data as DrawingResult,
-            () => lookup(),
-        )
+            lookup,
+        ).catch((error) => {
+            if (reason === "fallback" && error instanceof UnconfirmedOperation) this.unsettled.add(operation)
+            throw error
+        })
         await Promise.all([this.key, this.drawingKey].map((queryKey) => this.client.invalidateQueries({ queryKey })))
         return result
     }

@@ -88,7 +88,13 @@ export type CampaignTransport = (typeof CAMPAIGN_TRANSPORTS)[number]
 export const SYNC_REASON_HEADER = "X-Sync-Reason"
 export const syncReason = (value: string | null | undefined): CampaignTransport => (value === "oversize" || value === "fallback" ? value : "http")
 
-/** Comando sem resposta da sala. `confirmed`: já tinha valido. `resent`: valeu no reenvio. `discarded`: recusado no reenvio. `failed`: uma tentativa de reenvio falhou, e a seguinte ainda pode valer. */
+/** Só na consulta de um comando: a sala voltou depois de uma consulta ou um reenvio que nem teve resposta. */
+export const SYNC_RECHECK = "recheck"
+
+/**
+ * Comando sem resposta da sala. `confirmed`: já tinha valido. `resent`: valeu no reenvio. `discarded`: recusado, na consulta ou no reenvio.
+ * `failed`: a consulta ou o reenvio falhou, e a tentativa seguinte ainda pode valer.
+ */
 export const CAMPAIGN_RECOVERIES = ["confirmed", "resent", "discarded", "failed"] as const
 export type CampaignRecovery = (typeof CAMPAIGN_RECOVERIES)[number]
 

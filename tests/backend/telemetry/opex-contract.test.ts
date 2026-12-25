@@ -90,14 +90,72 @@ it("as faixas de tempo chegam completas e acumuladas, e as etapas longas não pu
     }
 })
 
-it("toda operação leva a uma entrega, e toda entrega, ao épico e à issue", () => {
+/**
+ * O que cada operação publicada deve virar no Opex, escrito à mão a partir dos épicos no GitHub (#353 e #436), e não do cadastro:
+ * nome, e épico › entrega › issue. Trocar duas operações no cadastro precisa falhar aqui.
+ */
+const EXPECTED: Record<string, [label: string, ...deliveries: string[]]> = {
+    "invite.accept": ["Aceitar convite", "DND-83 › DND-84 › 354"],
+    "member.leave": ["Sair da campanha", "DND-83 › DND-84 › 354"],
+    "member.remove": ["Remover participante", "DND-83 › DND-84 › 354"],
+    "sheet.link": ["Vincular ficha", "DND-83 › DND-85 › 355"],
+    "npc.save": ["Salvar NPC ou pet", "DND-83 › DND-85 › 355"],
+    "table.join": ["Entrar na mesa", "DND-83 › DND-87 › 357", "DND-83 › DND-107 › 377", "DND-83 › DND-110 › 387"],
+    "table.move": ["Mover tokens", "DND-83 › DND-88 › 358", "DND-83 › DND-95 › 365"],
+    "table.draw": ["Desenhar na mesa", "DND-83 › DND-89 › 359", "DND-83 › DND-110 › 387"],
+    "table.edit": ["Editar a mesa", "DND-83 › DND-88 › 358", "DND-83 › DND-95 › 365", "DND-83 › DND-96 › 366"],
+    "table.history": ["Desfazer e refazer", "DND-83 › DND-109 › 386"],
+    "table.explore": ["Editar a névoa", "DND-83 › DND-97 › 367"],
+    "scene.activate": ["Ativar cena", "DND-83 › DND-87 › 357", "DND-123 › DND-131 › 444", "DND-123 › DND-159 › 513"],
+    "scene.expose": ["Confirmar mapa Só mestre na mesa", "DND-83 › DND-87 › 357", "DND-123 › DND-159 › 513"],
+    "dice.roll": ["Rolar dados", "DND-83 › DND-90 › 360", "DND-83 › DND-91 › 361", "DND-83 › DND-104 › 374"],
+    "dice.check": ["Pedir teste", "DND-83 › DND-104 › 374"],
+    "combat.command": ["Comandar o combate", "DND-83 › DND-92 › 362", "DND-123 › DND-137 › 450"],
+    "call.admit": ["Autorizar entrada na chamada", "DND-83 › DND-93 › 363", "DND-83 › DND-94 › 364"],
+    "recording.command": ["Comandar a gravação", "DND-83 › DND-100 › 370"],
+    "recording.finish": ["Finalizar a gravação", "DND-83 › DND-100 › 370"],
+    "transcript.queue": ["Transcrição automática na fila", "DND-83 › DND-101 › 371"],
+    "transcript.start": ["Transcrever a pedido", "DND-83 › DND-101 › 371"],
+    "transcript.retry": ["Tentar a transcrição de novo", "DND-83 › DND-101 › 371"],
+    "transcript.finish": ["Terminar a transcrição", "DND-83 › DND-101 › 371"],
+    "analysis.queue": ["Análise automática na fila", "DND-83 › DND-103 › 373"],
+    "analysis.start": ["Analisar a pedido", "DND-83 › DND-103 › 373"],
+    "analysis.retry": ["Tentar a análise de novo", "DND-83 › DND-103 › 373"],
+    "analysis.reprocess": ["Refazer a análise", "DND-83 › DND-103 › 373"],
+    "analysis.finish": ["Terminar a análise", "DND-83 › DND-103 › 373"],
+    "analysis.review": ["Revisar a análise", "DND-83 › DND-103 › 373"],
+    "analysis.publish": ["Publicar o resumo da sessão", "DND-83 › DND-103 › 373"],
+    "journal.save": ["Gravar no Diário (Só mestre)", "DND-83 › DND-102 › 372"],
+    "journal.publish": ["Publicar no Diário", "DND-83 › DND-102 › 372"],
+    "journal.consult": ["Consultar o Diário", "DND-83 › DND-102 › 372"],
+    "campaigns.table.open": ["Abrir a mesa até poder jogar", "DND-83 › DND-87 › 357", "DND-83 › DND-107 › 377", "DND-83 › DND-110 › 387"],
+    "campaigns.table.scene": ["Trocar de cena até poder jogar", "DND-83 › DND-87 › 357", "DND-83 › DND-107 › 377"],
+    "campaigns.table.reconnect": ["Reconectar a mesa", "DND-83 › DND-87 › 357", "DND-83 › DND-110 › 387"],
+    "campaigns.table.command": ["Confirmar uma ação na mesa", "DND-83 › DND-88 › 358", "DND-83 › DND-89 › 359", "DND-83 › DND-110 › 387"],
+    "campaigns.table.render": ["Desenhar a mesa", "DND-83 › DND-86 › 356", "DND-83 › DND-107 › 377"],
+    "campaigns.call.join": ["Entrar na chamada", "DND-83 › DND-93 › 363", "DND-83 › DND-94 › 364"],
+    "campaigns.call.reconnect": ["Reconectar a chamada", "DND-83 › DND-94 › 364"],
+}
+
+it("cada operação da amostra chega ao nome, à entrega, à issue e ao épico certos", () => {
     const deliveries: Record<string, string[]> = record.deliveries
     const tasks: Record<string, { issue: number; epic: string }> = record.tasks
-    expect(Object.keys(deliveries)).toEqual([...operations, ...CAMPAIGN_BROWSER_OPERATIONS.map(({ name }) => name)])
-    expect(Object.entries(deliveries).filter(([, codes]) => !codes.length || codes.some((code) => !tasks[code]))).toEqual([])
-    expect([...new Set(Object.values(deliveries).flat())].sort()).toEqual(Object.keys(tasks).sort())
-    expect(new Set(Object.values(tasks).map(({ issue }) => issue)).size).toBe(Object.keys(tasks).length)
-    expect([...new Set(Object.values(tasks).map(({ epic }) => epic))].sort()).toEqual(["DND-123", "DND-83"])
+    const labels = [...mapping.names, ...record.sdkNames]
+    // Sai do texto publicado, como na coleta: o rótulo que o grupo aponta e o das operações do navegador.
+    const seen = new Set([
+        ...samplesOf(mapping.total.metric).map((sample) => sample.labels[mapping.operationLabel]!),
+        ...samplesOf("app_operation_duration_seconds_count").map((sample) => sample.labels.operation!),
+    ])
+    const reached = Object.fromEntries([...seen].map((operation) => [operation, [labels.find(({ value }) => value === operation)?.label, ...(deliveries[operation] ?? []).map((code) => `${tasks[code]?.epic} › ${code} › ${tasks[code]?.issue}`)]]))
+    expect(reached).toEqual(EXPECTED)
+    // Nada cadastrado que a amostra não use.
+    expect(Object.keys(deliveries).sort()).toEqual([...seen].sort())
+    expect(Object.keys(tasks).sort()).toEqual([...new Set(Object.values(deliveries).flat())].sort())
     // O Opex chega ao deploy por aqui: ambiente que publica o app e repositório dos commits.
     expect([record.project, record.environment, record.repository]).toEqual(["dndicas", "dndicas-prod", "nandobfer/dndicas"])
+})
+
+it("cada resultado é lido pelo que significa", () => {
+    const outcomeOf = Object.fromEntries(mapping.total.outcomes.map(({ value, outcome }) => [value, outcome]))
+    expect(outcomeOf).toEqual({ ok: "ok", partial: "failure", refused: "client", denied: "client", conflict: "client", error: "server", cancelled: "cancelled" })
 })

@@ -150,6 +150,8 @@ beforeEach(() => {
     applied.clear()
     http.post.mockImplementation(async (url: string, data: Record<string, unknown>, { headers }: { headers: Record<string, string> }) => {
         if (url === settle) return ok({ applied: applied.has(headers["X-Operation"]!) })
+        // Desistir da pergunta não mexe na mesa.
+        if (url.endsWith("/dismiss")) return ok({ dismissed: true })
         applied.add(headers["X-Operation"]!)
         show()
         return ok(url.endsWith("/activate") ? null : answer({ method: "POST", url, data, headers }))

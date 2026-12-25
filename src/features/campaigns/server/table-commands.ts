@@ -37,7 +37,7 @@ import { resolveActing } from "./acting"
 import { tokenAccess } from "./token-access"
 import { visibilityMeter } from "./token-metrics"
 import { SYNC_REASON_HEADER, syncReason } from "../telemetry-catalog"
-import { countCommand, measureCampaign, measureResend, tableSignal } from "./telemetry"
+import { countCommand, countRecovery, measureCampaign, measureResend, tableSignal } from "./telemetry"
 import { liveSceneMeter } from "./attempt-meter"
 import { reservedTokens } from "./encounters/reserved"
 import { invalidatePreviews, publishTokens } from "./token-realtime"
@@ -45,12 +45,14 @@ import { notify } from "./tool-realtime"
 import { roomScene, type RoomScene } from "./realtime/vision-scene"
 import { requirePlayable } from "./adventures/playable"
 
-export const commands = withRoute<{ id: string }>(async ({ params, req }) => {
-    const actor = await requirePermissionActor("campaigns.play")
-    const input = edit.safeParse(await req.json().catch(() => null)).data
-    if (!input || !req.headers.has("X-Access-Version") || Buffer.byteLength(JSON.stringify(input)) > 1_000_000) throw invalid()
-    return commitTable(params.id, req.headers, actor, input)
-})
+export const commands = withRoute<{ id: string }>(({ params, req }) =>
+    measureResend(req, params.id, async () => {
+        const actor = await requirePermissionActor("campaigns.play")
+        const input = edit.safeParse(await req.json().catch(() => null)).data
+        if (!input || !req.headers.has("X-Access-Version") || Buffer.byteLength(JSON.stringify(input)) > 1_000_000) throw invalid()
+        return commitTable(params.id, req.headers, actor, input)
+    }),
+)
 
 export async function commitTable(
     id: string,
@@ -448,8 +450,9 @@ export async function commitTable(
             throw e
         })
     const transport = live ? "ws" : syncReason(headers.get(SYNC_REASON_HEADER))
-    const result = await measureResend(transport, { campaignId, operation }, measureCampaign(tableSignal(kind, cmd.action), () => measure(attempt, (r) => r.repeat), { skip: (r) => r.repeat }), (r) => r.repeat)
+    const result = await measureCampaign(tableSignal(kind, cmd.action), () => measure(attempt, (r) => r.repeat), { skip: (r) => r.repeat })
     countCommand(transport, result.repeat)
+    if (transport === "fallback") await countRecovery({ campaignId, operation }, result.repeat ? "confirmed" : "resent")
     if (result.repeat)
         return ok(
             { operation, revision: result.revision, created: result.created, synced: true, repeated: true },

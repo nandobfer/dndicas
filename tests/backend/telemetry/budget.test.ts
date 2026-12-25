@@ -23,13 +23,13 @@ const operations = Object.keys(CAMPAIGN_SERVER_OPERATIONS) as CampaignOperation[
 const samples = (text: string) => text.split("\n").filter((line) => line && !line.startsWith("#"))
 
 /** Tudo o que Campanhas consegue publicar, de uma vez. */
-beforeAll(() => {
+beforeAll(async () => {
     telemetry.configure({ enabled: true, sampleRate: 1 })
     seedCampaignSeries()
     for (const operation of operations) for (const result of CAMPAIGN_RESULTS) countCampaign(operation, result, 0.2)
     for (const transport of CAMPAIGN_TRANSPORTS) for (const repeated of [true, false]) countCommand(transport, repeated)
     for (const direction of ["in", "out"] as const) countBytes(direction, 10)
-    for (const outcome of CAMPAIGN_RECOVERIES) countRecovery({ campaignId: "c", operation: outcome }, outcome)
+    for (const outcome of CAMPAIGN_RECOVERIES) await countRecovery({ campaignId: "c", operation: outcome }, outcome)
     countRoomOpened()
     for (const reason of CAMPAIGN_ROOM_CLOSES) countRoomClosed(reason)
     for (const stage of CAMPAIGN_STAGES) for (const phase of ["wait", "work"] as const) observeStage(stage, phase, 1_000, 61_000)

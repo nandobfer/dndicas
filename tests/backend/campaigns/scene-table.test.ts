@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto"
-import { beforeEach, expect, it, vi } from "vitest"
+import { beforeEach, describe, expect, it, vi } from "vitest"
 import { NextRequest } from "next/server"
 import { GET as scenesRoute } from "@/app/api/campaigns/[id]/scenes/[[...path]]/route"
 import { GET as tableRoute } from "@/app/api/campaigns/[id]/table/route"
@@ -17,6 +17,7 @@ import { route as barriersRoute } from "@/features/campaigns/server/barriers"
 import { tableListeners } from "@/features/campaigns/server/floors/hub"
 import { draftTokens, tableTokens } from "@/features/campaigns/server/tokens"
 import { newToken, type Board } from "@/features/campaigns/tokens/schema"
+import { countedOutcomes } from "@/features/campaigns/models/counted-outcomes"
 import { logger } from "@/lib/logger"
 import { corridor } from "./barrier-fixture"
 import { seedMap, seedScene, tableOf } from "./scene-fixture"
@@ -331,35 +332,72 @@ it("o desfecho de um pedido sem resposta é definitivo: valeu, ou não vale mais
     state.user = U.gm
 })
 
-it("um pedido cancelado conta um desfecho, chegue antes ou depois do cancelamento (DND-108)", async () => {
-    collect()
-    const a = await seedScene(world.id, "Praça")
-    const settle = async (operation: string) => read(scenes("settle", "POST", { operation }))
-    const before = outcomes("scene.activate")
-    const gained = () => Object.fromEntries(Object.entries(outcomes("scene.activate")).map(([key, value]) => [key, value - (before[key] ?? 0)]).filter(([, value]) => value))
-    const lost = op()
-    expect(await settle(lost)).toEqual({ applied: false })
-    for (let i = 0; i < 2; i++) expect((await send(a.id, "activate", { operation: lost })).status).toBe(409)
-    expect(gained()).toEqual({ cancelled: 1 })
-    // A recusa saiu primeiro, e a resposta dela se perdeu: o cancelamento que vem depois é do mesmo pedido.
-    const refused = op()
-    expect((await send(a.id, "activate", { operation: refused, version: 99 })).status).toBe(409)
-    expect(await settle(refused)).toEqual({ applied: false })
-    expect(gained()).toEqual({ cancelled: 1, conflict: 1 })
-    expect((await send(a.id, "activate")).status).toBe(200)
-    expect(gained()).toEqual({ cancelled: 1, conflict: 1, ok: 1 })
-})
+describe("um pedido, um desfecho, mesmo com o processo reiniciado (DND-108)", () => {
+    /** Outro processo: nada do que o medidor guardou em memória continua. As contagens, que já saíram, seguem as mesmas. */
+    async function restarted() {
+        vi.resetModules()
+        const route = (await import("@/app/api/campaigns/[id]/scenes/[[...path]]/route")).POST
+        return async (path: string, operation: string, { version, revision = 1 }: Extra = {}) => {
+            const table = await tableOf(world.id)
+            const headers = { "X-Operation": operation, "If-Match": String(revision), "X-Table-Version": String(version ?? table?.version ?? 0), "X-Table-Selection": String(table?.selection ?? 0) }
+            return route(new NextRequest("http://localhost/", { method: "POST", headers }), { params: Promise.resolve({ id: world.id, path: path.split("/") }) } as never)
+        }
+    }
+    const since = (operation: string) => {
+        const before = outcomes(operation)
+        return () => Object.fromEntries(Object.entries(outcomes(operation)).map(([key, value]) => [key, value - (before[key] ?? 0)]).filter(([, value]) => value))
+    }
 
-it("desistir da pergunta de exposição é medido à parte, só pelo mestre e sem tocar na mesa (DND-108)", async () => {
-    collect()
-    const [table, expose, activate] = [await tableOf(world.id), outcomes("scene.expose"), outcomes("scene.activate")]
-    expect(await read(scenes("dismiss", "POST"))).toEqual({ dismissed: true })
-    state.user = U.A
-    expect((await scenes("dismiss", "POST")).status).toBe(403)
-    state.user = U.gm
-    expect(outcomes("scene.expose")).toEqual({ ...expose, cancelled: (expose.cancelled ?? 0) + 1 })
-    expect(outcomes("scene.activate")).toEqual(activate)
-    expect(await tableOf(world.id)).toEqual(table)
+    it("o cancelamento vale pela recusa que chega depois, antes e depois do reinício", async () => {
+        collect()
+        const a = await seedScene(world.id, "Praça")
+        const gained = since("scene.activate")
+        const lost = op()
+        for (let i = 0; i < 2; i++) expect(await read(scenes("settle", "POST", { operation: lost }))).toEqual({ applied: false })
+        expect((await send(a.id, "activate", { operation: lost })).status).toBe(409)
+        expect((await (await restarted())(`${a.id}/activate`, lost)).status).toBe(409)
+        expect(gained()).toEqual({ cancelled: 1 })
+        // Só o cancelamento gravado, sem a marca da medição: continua valendo pelo pedido.
+        await countedOutcomes().deleteMany({})
+        expect((await send(a.id, "activate", { operation: lost })).status).toBe(409)
+        expect(gained()).toEqual({ cancelled: 1 })
+    })
+
+    it("a recusa vale pelo cancelamento que chega depois, também em outro processo", async () => {
+        collect()
+        const a = await seedScene(world.id, "Praça")
+        const gained = since("scene.activate")
+        const refused = op()
+        expect((await send(a.id, "activate", { operation: refused, version: 99 })).status).toBe(409)
+        const other = await restarted()
+        expect(await read(other("settle", refused))).toEqual({ applied: false })
+        expect(gained()).toEqual({ conflict: 1 })
+        // O outro processo conta de verdade: um pedido diferente aparece.
+        expect((await other(`${a.id}/activate`, op(), { version: 99 })).status).toBe(409)
+        expect(gained()).toEqual({ conflict: 2 })
+        expect((await send(a.id, "activate")).status).toBe(200)
+        expect(gained()).toEqual({ conflict: 2, ok: 1 })
+    })
+
+    it("desistir da pergunta de exposição conta uma vez por pergunta, só pelo mestre e sem tocar na mesa", async () => {
+        collect()
+        const table = await tableOf(world.id)
+        const [expose, activate] = [since("scene.expose"), since("scene.activate")]
+        const question = op()
+        // O aviso foi processado e a resposta se perdeu: ele chega de novo, junto e depois de um reinício.
+        for (const response of await Promise.all([1, 2, 3].map(() => scenes("dismiss", "POST", { operation: question })))) expect(response.status).toBe(200)
+        expect((await (await restarted())("dismiss", question)).status).toBe(200)
+        expect(expose()).toEqual({ cancelled: 1 })
+        expect((await scenes("dismiss", "POST", { operation: op() })).status).toBe(200)
+        expect(expose()).toEqual({ cancelled: 2 })
+        expect((await scenes("dismiss", "POST", { operation: "sem-identificador" })).status).toBe(400)
+        state.user = U.A
+        expect((await scenes("dismiss", "POST")).status).toBe(403)
+        state.user = U.gm
+        expect(expose()).toEqual({ cancelled: 2 })
+        expect(activate()).toEqual({})
+        expect(await tableOf(world.id)).toEqual(table)
+    })
 })
 
 it("registra cada atualização da cena na mesa, e nada quando ela está guardada", async () => {

@@ -1,7 +1,9 @@
+import mongoose from "mongoose"
 import { z } from "zod"
 import { DomainError } from "@/lib/api/route"
 import { telemetry } from "@/features/telemetry/server/telemetry"
 import { MOVE_BLOCKED } from "../barriers/blocked"
+import { countedOutcomes } from "../models/counted-outcomes"
 import {
     CAMPAIGN_AI_AREAS,
     CAMPAIGN_AI_ORIGINS,
@@ -11,6 +13,9 @@ import {
     CAMPAIGN_STAGE_BUCKETS,
     CAMPAIGN_TRANSPORTS,
     CAMPAIGN_UNTIMED,
+    SYNC_REASON_HEADER,
+    SYNC_RECHECK,
+    syncReason,
     type CampaignOperation,
     type CampaignRecovery,
     type CampaignResult,
@@ -95,7 +100,7 @@ export function countCampaign(operation: CampaignOperation, result: CampaignResu
 export async function measureCampaign<T>(
     operation: CampaignOperation,
     run: () => Promise<T>,
-    { skip, result, as, ignore }: { skip?: (value: T) => boolean; result?: (value: T) => CampaignResult; as?: (value: T) => CampaignOperation; ignore?: (error: unknown) => boolean } = {},
+    { skip, result, as, ignore }: { skip?: (value: T) => boolean; result?: (value: T) => CampaignResult; as?: (value: T) => CampaignOperation; ignore?: (error: unknown) => Promise<boolean> } = {},
 ): Promise<T> {
     const start = performance.now()
     const seconds = () => (performance.now() - start) / 1000
@@ -103,9 +108,8 @@ export async function measureCampaign<T>(
     try {
         value = await run()
     } catch (error) {
-        safely(() => {
-            if (!ignore?.(error)) countCampaign(operation, campaignFailure(error), seconds())
-        })
+        const took = seconds()
+        if (!(await ignore?.(error))) countCampaign(operation, campaignFailure(error), took)
         throw error
     }
     safely(() => {
@@ -114,41 +118,51 @@ export async function measureCampaign<T>(
     return value
 }
 
-const key = Symbol.for("dndicas/campaign-outcomes")
-const shared = globalThis as typeof globalThis & { [key]?: Set<string> }
-const outcomes = (shared[key] ??= new Set())
 /**
- * Se este é o primeiro desfecho sem efeito do pedido. A recusa e o cancelamento do mesmo pedido chegam em qualquer ordem, e contam uma
- * vez. Vive no processo, como as contagens: um pedido não atravessa um deploy.
+ * Se este é o primeiro desfecho do pedido. A recusa e o cancelamento, ou o reenvio da mesma desistência, chegam em qualquer ordem e em
+ * qualquer processo: quem decide é o banco. Sem ele, conta: é melhor um desfecho a mais do que esconder a falha.
  */
-export function firstOutcome(campaignId: string, operation: string) {
-    const id = `${campaignId.toLowerCase()}:${operation.toLowerCase()}`
-    if (outcomes.has(id)) return false
-    if (outcomes.size >= 1_000) outcomes.delete(outcomes.values().next().value!)
-    outcomes.add(id)
-    return true
+export async function firstOutcome(scope: "scene" | "expose" | "sync" | "sync-failed", campaignId: string, operation: string): Promise<boolean> {
+    if (mongoose.connection.readyState !== 1) return true
+    const _id = `${scope}:${campaignId}:${operation}`.toLowerCase()
+    try {
+        return (await countedOutcomes().updateOne({ _id }, { $setOnInsert: { at: new Date() } }, { upsert: true, maxTimeMS: 2_000 })).upsertedCount === 1
+    } catch (error) {
+        return (error as { code?: unknown } | null)?.code !== 11_000
+    }
 }
 
 interface Resend {
     campaignId: string
     operation: string
 }
-/** Como terminou um comando que a sala não respondeu, uma vez por pedido. Só a tentativa que falhou (`failed`) conta de novo. */
-export function countRecovery({ campaignId, operation }: Resend, outcome: CampaignRecovery) {
-    if (outcome === "failed" || firstOutcome(`sync:${campaignId}`, operation)) safely(() => recoveries({ outcome }))
+/** Como terminou um comando que a sala não respondeu, uma vez por pedido. `failed` não é o fim: a tentativa seguinte ainda conta o dela. */
+export async function countRecovery({ campaignId, operation }: Resend, outcome: CampaignRecovery) {
+    if (await firstOutcome(outcome === "failed" ? "sync-failed" : "sync", campaignId, operation)) safely(() => recoveries({ outcome }))
 }
-/** O reenvio por HTTP de um comando que a sala não respondeu. Repetido, ele já tinha valido. */
-export async function measureResend<T>(transport: CampaignTransport, resend: Resend, run: Promise<T>, repeated: (value: T) => boolean): Promise<T> {
-    if (transport !== "fallback") return run
+/**
+ * Mede a consulta ou o reenvio por HTTP de um comando que a sala não respondeu, desde a conferência de acesso: quem saiu da campanha é
+ * recusado antes de chegar ao comando. `outcome` diz como terminou o que deu certo; sem valor, ainda não terminou.
+ */
+export async function measureRecovery<T>(headers: Pick<Headers, "get">, resend: Resend, run: () => Promise<T>, outcome?: (value: T) => CampaignRecovery | undefined): Promise<T> {
+    const reason = headers.get(SYNC_REASON_HEADER)
+    // Identificadores vêm do pedido: sem o formato certo, não são de nenhum comando.
+    const known = (syncReason(reason) === "fallback" || reason === SYNC_RECHECK) && mongoose.isObjectIdOrHexString(resend.campaignId) && z.uuid().safeParse(resend.operation).success
+    if (!known) return run()
     try {
-        const value = await run
-        countRecovery(resend, repeated(value) ? "confirmed" : "resent")
+        const value = await run()
+        const ended = outcome?.(value)
+        if (ended) await countRecovery(resend, ended)
         return value
     } catch (error) {
-        countRecovery(resend, campaignFailure(error) === "error" ? "failed" : "discarded")
+        // Sem sessão, não dá para saber se o pedido é de alguém da mesa.
+        if (!(error instanceof DomainError && error.status === 401)) await countRecovery(resend, campaignFailure(error) === "error" ? "failed" : "discarded")
         throw error
     }
 }
+/** As rotas de comando da mesa. O reenvio que vale é contado em `commitTable`, que sabe se ele já tinha valido. */
+export const measureResend = <T>(req: Pick<Request, "headers">, campaignId: string, run: () => Promise<T>) =>
+    measureRecovery(req.headers, { campaignId, operation: req.headers.get("X-Operation") ?? "" }, run)
 
 export const countCommand = (transport: CampaignTransport, repeated: boolean) => safely(() => commands({ transport, kind: repeated ? "repeated" : "new" }))
 export const countBytes = (direction: "in" | "out", amount: number) => safely(() => bytes({ direction }, amount))

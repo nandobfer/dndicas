@@ -30,9 +30,9 @@ import { requirePlayable } from "../adventures/playable"
 import { Scenes } from "../../models/scenes"
 import { objectId } from "../../scenes/schema"
 import { activationMeter } from "../attempt-meter"
-import { firstOutcome, measureCampaign } from "../telemetry"
+import { measureCampaign } from "../telemetry"
 import { holdPlan } from "../cast/distribution/hold"
-import { runSceneCommand } from "../scenes"
+import { activationCounted, runSceneCommand } from "../scenes"
 
 /**
  * Comandos da partida (DND-131). Nenhum muda o plano, o diário ou a gravação, e só `playOnTable` muda a cena da mesa. Cada um lembra a sua
@@ -200,7 +200,7 @@ const linkChanged = () => new DomainError(409, "O mapa ligado a esta cena mudou 
  */
 export async function playOnTable(master: Master, id: string, operation: string, command: Extract<PlayCommand, { type: "current" }>, activation: PlayActivation) {
     const repeated = (value: unknown) => value === "repeated"
-    const done = await measureCampaign("scene.activate", () => activationMeter()(activateLinked(master, id, operation, command, activation), repeated), { skip: repeated, ignore: () => !firstOutcome(master.campaignId, operation) })
+    const done = await measureCampaign("scene.activate", () => activationMeter()(activateLinked(master, id, operation, command, activation), repeated), { skip: repeated, ignore: (error) => activationCounted(master.campaignId, operation, error) })
     if (done !== "repeated") await announceChange(master, id, auditOf(command), done)
 }
 async function activateLinked(master: Master, id: string, operation: string, command: Extract<PlayCommand, { type: "current" }>, { scene, tableVersion, tableSelection, confirmed, publication }: PlayActivation) {

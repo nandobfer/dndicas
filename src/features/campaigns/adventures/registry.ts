@@ -141,6 +141,7 @@ export const COPY_RULES = {
     campaign_token_operations: "never",
     campaign_floor_seats: "never",
     campaign_floor_transitions: "never",
+    campaign_counted_outcomes: "never",
 
     // A própria cópia
     campaign_copies: "never",
