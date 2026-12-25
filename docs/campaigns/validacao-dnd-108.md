@@ -88,6 +88,25 @@ Execução da rodada 2:
   passada, 2 não derrubaram nenhum teste: as rotas de tokens e de comandos. O caso da saída entre a consulta e o reenvio passou a cobrir as
   três rotas, e então todos derrubam.
 
+## Revisão adversarial, rodada 3
+
+Os quatro achados procediam e foram corrigidos.
+
+| Achado | Correção | Teste |
+|---|---|---|
+| F12. Quem nunca participou da campanha somava descartes e gravava marcas, sem limite | A sala entrega uma prova assinada a quem admite, e só com ela o desfecho conta. Até 60 por pessoa e por minuto | `drawings.test.ts`: estranho, prova alheia, forjada, vencida e de outra campanha não contam; quem foi removido conta |
+| F13. Com a coleta desligada, as marcas continuavam sendo lidas e gravadas | A contagem para antes do banco. A sala não entrega a prova, e o navegador não guarda comandos | `scene-table.test.ts`, `drawings.test.ts`, `realtime-room.test.ts` |
+| F14. Se a sala voltava antes de a consulta falhar, o comando ficava sem desfecho | Entrar na fila com a sala no ar agenda a conferência | `drawings.test.ts`, com a consulta retida até a sala voltar |
+| F15. A fila de conferência não tinha limite e consultava tudo ao mesmo tempo | 20 comandos, 10 minutos, 3 tentativas, um por vez, 5 s entre passadas. O excesso é somado em `lost` | `realtime-session.test.ts`, `realtime-room.test.ts` |
+
+Execução da rodada 3:
+
+- **Testes afetados:** 255 arquivos. 4.177 testes passaram e 1 foi pulado (já era antes). Depois disso, só `drawings.test.ts` mudou, e rodou de
+  novo.
+- **Tipos:** `tsc --noEmit` sem erros. **Lint:** um erro em `useTableCommands.ts`, em linha anterior a esta entrega.
+- **Prova por mutação:** 24 trechos desfeitos um por vez, numa cópia, e todos derrubam algum teste. Antes disso, 4 passaram: 2 ganharam teste e
+  2 eram conferências repetidas da coleta desligada, retiradas do código.
+
 ## Matriz da revisão
 
 Cada linha traz os testes que a sustentam. **Novo** marca o que esta entrega acrescentou. Caminhos em `tests/backend/campaigns`, salvo indicação.
@@ -142,6 +161,8 @@ Da entrega original. A rodada 1 está na seção dela.
 - **Sinais em produção.** O teste do cadastro usa o contrato do Opex transcrito, não uma coleta real. Se o contrato mudar lá, o teste daqui não avisa.
 - **Desfecho único.** Com o banco fora do ar, não há como conferir se o pedido já foi contado: ele conta de novo, para não esconder a falha.
 - **Comando sem resposta.** Se a rede não volta antes de a pessoa fechar a página, ou se a sessão dela expirou, o servidor não fica sabendo.
+- **Prova de admissão.** Vale 24 h e é renovada quando alguém entra ou sai. Numa mesa aberta por mais tempo sem isso, ou aberta antes de ligar a
+  coleta, os desfechos dos comandos sem resposta não contam. O limite por minuto fica na memória do processo.
 - **Custo estimado.** A série existe, mas fica em zero: o dndicas ainda não grava preço de tabela ao gerar.
 - **Preparação (DND-123).** Sem branch no remoto até esta entrega. Ela deve usar este adaptador e este exportador.
 - **Horários das etapas.** Gravações e análises anteriores ficam sem tempo de espera e de trabalho.

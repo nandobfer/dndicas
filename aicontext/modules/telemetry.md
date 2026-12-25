@@ -110,7 +110,7 @@ publicação. Só `createEntry` e `updateEntry` medem recusa e tempo; os outros 
 | Série | O que mede |
 |---|---|
 | `dndicas_campaign_sync_commands_total{transport,kind}` | Comandos confirmados, `new` ou `repeated`. `ws`: pela sala. `oversize`: HTTP porque não cabe nela. `fallback`: HTTP porque ela não respondeu. `http`: os demais |
-| `dndicas_campaign_sync_recoveries_total{outcome}` | Comandos sem resposta da sala. `confirmed`: já tinha valido. `resent`: valeu no reenvio. `discarded`: recusado, na consulta ou no reenvio. `failed`: a consulta ou o reenvio falhou |
+| `dndicas_campaign_sync_recoveries_total{outcome}` | Comandos sem resposta da sala. `confirmed`: já tinha valido. `resent`: valeu no reenvio. `discarded`: recusado, na consulta ou no reenvio. `failed`: a consulta ou o reenvio falhou. `lost`: o navegador desistiu de conferir |
 | `dndicas_campaign_sync_bytes_total{direction}` | Volume das mensagens entre a sala e o Hocuspocus. Não inclui o `Y.Doc` nem a compressão da rede |
 | `dndicas_campaign_rooms_opened_total` | Salas abertas |
 | `dndicas_campaign_rooms_closed_total{reason}` | Salas encerradas. Só `failure` é defeito |
@@ -123,8 +123,15 @@ publicação. Só `createEntry` e `updateEntry` medem recusa e tempo; os outros 
 uma vez; só `failed` pode vir antes de outro, porque a tentativa seguinte ainda pode valer. As rotas contam desde a conferência de acesso
 (`measureResend`): quem saiu da campanha é `discarded`, mesmo que o reenvio nunca aconteça.
 
-Se nem a consulta teve resposta, o servidor não sabe dela. Quando a sala volta, o navegador consulta de novo com o motivo `recheck`, e o
-desfecho sai como `confirmed`, `discarded` ou `failed`. Isso só mede: não reenvia nem muda a tela.
+Só conta quem a sala já admitiu. Ela entrega uma prova assinada com o `AUTH_SECRET` (`server/admission-proof.ts`), que vale 24 h para aquela
+pessoa e aquela campanha, e é renovada a cada entrada ou saída. O navegador a devolve em `X-Sync-Proof`. Como não depende do vínculo atual,
+quem foi removido ainda conta o descarte; quem nunca entrou na mesa não conta nem grava. A prova não dá acesso a nada. Cada pessoa soma no
+máximo 60 desfechos por minuto; o resto não conta, e a resposta não muda.
+
+Se nem a consulta teve resposta, o servidor não sabe dela. Com a sala no ar, o navegador consulta de novo com o motivo `recheck`, e o
+desfecho sai como `confirmed`, `discarded` ou `failed`. Isso só mede: não reenvia nem muda a tela. A fila (`table/realtime/unsettled.ts`)
+guarda até 20 comandos por 10 minutos, confere um por vez e tenta 3 vezes, com 5 s entre as passadas. O que passa disso vira só um número, que
+a sala soma em `lost`.
 
 Motivos de encerramento: `empty` (35 s sem ninguém), `scene` (troca de cena ou andar), `administration` (participante, nome, cor, perfil),
 `config` (configuração trocada ou processo parando), `limit` (volume da sala) e `failure`.
@@ -219,6 +226,7 @@ de deploys, e páginas de uma versão anterior aparecem como `other`. As séries
 - Do Not Track e Global Privacy Control desligam a coleta naquele navegador.
 - A rota exige sessão, mesma origem, tamanho, frequência e catálogo. A pessoa serve só ao limite por minuto, em memória, e não é gravada.
 - `campaign_counted_outcomes` guarda por 7 dias o identificador do pedido e o da campanha, só para não contar duas vezes. Nada disso vai à coleta.
+- Desligada, a contagem não lê nem grava essas marcas, a sala não entrega a prova e o navegador não guarda comandos para conferir.
 - Sem conseguir ler a configuração, vale a última conhecida. No boot, desligada.
 - Permissões: `integrations.telemetria.{view,edit,test,logs,explore}`, sem concessão retroativa. Veja [Perfix](perfix.md).
 
