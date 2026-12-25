@@ -1,4 +1,4 @@
-import { useState, useEffect, useLayoutEffect, useContext, useRef } from "react"
+import { useState, useEffect, useLayoutEffect, useContext, useRef, type ReactNode } from "react"
 import { PreparationCloseGuard } from "../table/PreparationWindow"
 import type { StateWriter } from "../../api/campaign-sheet-client"
 import { useQueryClient } from "@tanstack/react-query"
@@ -15,44 +15,49 @@ import { ImageSourcePicker } from "../media/ImageSourcePicker"
 function Editor({
     id,
     editable,
-    compact,
+    frame,
     campaign,
     applyPortrait,
 }: {
     id: string
     editable: boolean
-    compact: boolean
+    frame?: (sheet: ReactNode) => ReactNode
     campaign: Campaign
     applyPortrait: ReturnType<typeof campaignSheetClient>["applyPortrait"]
 }) {
     const query = useSheet(id)
-    if (!query.data) return <p>{query.isError ? "Não foi possível abrir a ficha." : "Carregando ficha…"}</p>
+    if (!query.data) return <p data-sheet-aside>{query.isError ? "Não foi possível abrir a ficha." : "Carregando ficha…"}</p>
     const sheet = query.data as typeof query.data & { canEdit: boolean }
+    const form = (
+        <SheetForm
+            sheet={sheet}
+            layoutMode={frame ? "desktop" : "responsive"}
+            editMode={editable && sheet.canEdit ? "editable" : "read-only"}
+            navigateOnSlugChange={false}
+        />
+    )
     return (
         <>
             {editable && sheet.canEdit && (
-                <ImageSourcePicker
-                    campaign={campaign}
-                    to={{
-                        kind: "characters",
-                        target: id,
-                        current: sheet.photo,
-                        description: [sheet.name, sheet.race, sheet.class, sheet.appearance, sheet.hair, sheet.eyes, sheet.skin]
-                            .filter(Boolean)
-                            .join(", "),
-                        apply: async (choice) => {
-                            await applyPortrait(choice)
-                            await query.refetch()
-                        },
-                    }}
-                />
+                <div data-sheet-aside>
+                    <ImageSourcePicker
+                        campaign={campaign}
+                        to={{
+                            kind: "characters",
+                            target: id,
+                            current: sheet.photo,
+                            description: [sheet.name, sheet.race, sheet.class, sheet.appearance, sheet.hair, sheet.eyes, sheet.skin]
+                                .filter(Boolean)
+                                .join(", "),
+                            apply: async (choice) => {
+                                await applyPortrait(choice)
+                                await query.refetch()
+                            },
+                        }}
+                    />
+                </div>
             )}
-            <SheetForm
-                sheet={sheet}
-                layoutMode={compact ? "compact" : "responsive"}
-                editMode={editable && sheet.canEdit ? "editable" : "read-only"}
-                navigateOnSlugChange={false}
-            />
+            {frame ? frame(form) : form}
         </>
     )
 }
@@ -65,12 +70,15 @@ export function CampaignSheetEditor({
     apply,
     toolbar,
     hpBusy,
+    frame,
 }: {
     campaign: Campaign
     card: Pick<Card, "name" | "_id" | "revision">
     apply?: StateWriter
-    toolbar?: React.ReactNode
+    toolbar?: ReactNode
     hpBusy?: boolean
+    /** Área que recebe a ficha no desenho desktop, em qualquer largura. Sem ela, a ficha acompanha a tela. */
+    frame?: (sheet: ReactNode) => ReactNode
     close: () => void
     paused?: boolean
     /** Só consulta, mesmo com a campanha ativa. */
@@ -128,16 +136,16 @@ export function CampaignSheetEditor({
     })
     const form = (
         <>
-            {toolbar}
-            {paused && <p role="alert">Falha ao atualizar a campanha. Salvamento pausado. Seu rascunho foi mantido.</p>}
+            {toolbar && <div data-sheet-aside>{toolbar}</div>}
+            {paused && <p role="alert" data-sheet-aside>Falha ao atualizar a campanha. Salvamento pausado. Seu rascunho foi mantido.</p>}
             {error && (
-                <p role="alert" className="sticky top-0 z-10 rounded bg-red-950 p-3 text-white">
+                <p role="alert" data-sheet-aside className="sticky top-0 z-10 rounded bg-red-950 p-3 text-white">
                     {error}
                 </p>
             )}
             <div inert={paused}>
                 <CharacterSheetClientProvider config={hpBusy ? { ...editor.config, hpBusy } : editor.config}>
-                    <Editor id={card._id} editable={editable} compact={!!apply} campaign={campaign} applyPortrait={editor.applyPortrait} />
+                    <Editor id={card._id} editable={editable} frame={frame} campaign={campaign} applyPortrait={editor.applyPortrait} />
                 </CharacterSheetClientProvider>
             </div>
             <ConfirmDialog

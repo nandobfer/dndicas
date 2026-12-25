@@ -25,7 +25,8 @@ import type { PatchSheetBody } from "../types/character-sheet.types"
 
 interface SheetFormProps {
     sheet: CharacterSheetFull
-    layoutMode?: "responsive" | "desktop" | "compact"
+    /** `desktop` não depende da largura da tela: quem usa cuida do espaço. */
+    layoutMode?: "responsive" | "desktop"
     editMode?: "auto" | "editable" | "read-only"
     onSlugChange?: (newSlug: string) => void
     onFieldPatch?: (field: keyof PatchSheetBody, value: unknown, updated?: CharacterSheet) => void
@@ -79,22 +80,24 @@ export function SheetForm({
     const config = useSheetConfig()
     useCharacterSheetRealtime({ sheetId: config.transport ? "" : sheet._id, currentSlug: sheet.slug, navigateOnSlugChange })
 
-    const shouldRenderDesktop = layoutMode === "desktop" || (layoutMode !== 'compact' && (!hasHydrated || isDesktop))
+    const shouldRenderDesktop = layoutMode === "desktop" || !hasHydrated || isDesktop
     const forceDesktopLayout = layoutMode === "desktop"
     const shouldUseOwlbearLayout = isOwlbear ?? runtimeContext === "owlbear"
+    // O Owlbear já força o desktop e tem o próprio cabeçalho: lá, cabeçalho e notas seguem como estavam.
+    const forceDesktopSections = forceDesktopLayout && !shouldUseOwlbearLayout
 
     return (
         <motion.div variants={motionConfig.variants.fadeInUp} initial="initial" animate="animate" className="space-y-4">
             {shouldRenderDesktop ? (
                 <div className="space-y-4">
-                    <SheetHeader sheet={sheet} form={form} items={items} isReadOnly={isReadOnly} isOwlbear={shouldUseOwlbearLayout} />
+                    <SheetHeader sheet={sheet} form={form} items={items} isReadOnly={isReadOnly} isOwlbear={shouldUseOwlbearLayout} forceDesktopLayout={forceDesktopSections} />
 
                     <div className={forceDesktopLayout ? "grid grid-cols-2 gap-4 items-start" : "grid grid-cols-1 gap-4 items-start lg:grid-cols-2"}>
                         <SheetAttributesAndItems sheet={sheet} form={form} isReadOnly={isReadOnly} forceDesktopLayout={forceDesktopLayout} />
                         <SheetAttacksTraitsSpells sheet={sheet} form={form} isReadOnly={isReadOnly} forceDesktopLayout={forceDesktopLayout} />
                     </div>
 
-                    <SheetNotes sheet={sheet} form={form} isReadOnly={isReadOnly} />
+                    <SheetNotes sheet={sheet} form={form} isReadOnly={isReadOnly} forceDesktopLayout={forceDesktopSections} />
                 </div>
             ) : (
                 <div className="space-y-4">

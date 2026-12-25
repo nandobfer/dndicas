@@ -125,3 +125,34 @@ export class TableSignals {
         this.summarize()
     }
 }
+
+/** Uma abertura da ficha na mesa (DND-165): no máximo um registro de cada sinal. */
+export class SheetSignals {
+    private since = performance.now()
+    private stage: "opening" | "fitted" | "zoomed" = "opening"
+
+    constructor(private readonly client: Pick<TelemetryClient<TelemetryOperation>, "record">) {}
+    /** Ninguém esperou enquanto a página estava oculta: ao voltar, a contagem recomeça. */
+    watch() {
+        const abort = new AbortController()
+        document.addEventListener("visibilitychange", () => !document.hidden && (this.since = performance.now()), { signal: abort.signal })
+        return () => abort.abort()
+    }
+    /** A ficha está na tela com a primeira escala válida. A contagem é o total de aberturas. */
+    fitted() {
+        if (this.stage !== "opening") return
+        this.stage = "fitted"
+        this.settle("campaigns.sheet.fit")
+    }
+    /** Primeiro uso do zoom manual. Só conta em abertura que também está no total. */
+    zoomed() {
+        if (this.stage !== "fitted") return
+        this.stage = "zoomed"
+        this.settle("campaigns.sheet.zoom")
+    }
+    private settle(operation: "campaigns.sheet.fit" | "campaigns.sheet.zoom") {
+        const now = performance.now()
+        this.client.record(operation, { outcome: "ok", durationMs: now - this.since })
+        this.since = now
+    }
+}

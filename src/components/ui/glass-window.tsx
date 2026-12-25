@@ -56,6 +56,8 @@ interface GlassWindowProps {
     minSize?: { width: number, height: number }
     /** Ocupa a camada onde está, em qualquer largura de tela. A mesa usa em telas pequenas, acima do dock. */
     docked?: boolean
+    /** Controles próprios da janela, antes de minimizar. Marque os botões com `data-window-action`, ou o clique arrasta a janela. */
+    actions?: React.ReactNode
 }
 
 const SPRING = { type: "spring", stiffness: 300, damping: 30 } as const
@@ -118,7 +120,8 @@ export function GlassWindow({
     isMinimized = false,
     initialSize,
     minSize,
-    docked = false
+    docked = false,
+    actions
 }: GlassWindowProps) {
     const windowRef = React.useRef<HTMLDivElement>(null)
     const [isNarrow, setIsNarrow] = React.useState(() => (
@@ -395,6 +398,7 @@ export function GlassWindow({
                         )}>{title}</span>
                     </div>
                     <div data-window-actions className={cn("flex items-center gap-1 shrink-0", isMobileMinimized ? "ml-0" : "ml-2")}>
+                        {!isMinimized && actions}
                         <button 
                             type="button"
                             data-window-action

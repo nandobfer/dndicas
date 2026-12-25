@@ -18,6 +18,7 @@ interface SheetNotesProps {
         patchField: (field: keyof PatchSheetBody, value: unknown) => void
     }
     isReadOnly?: boolean
+    forceDesktopLayout?: boolean
 }
 
 function createNotePage(): CharacterSheetNotePage {
@@ -49,7 +50,7 @@ const notePageVariants = {
     exit: (direction: number) => ({ opacity: 0, x: direction * -32, scale: 0.98 }),
 }
 
-export function SheetNotes({ sheet, form, isReadOnly = false }: SheetNotesProps) {
+export function SheetNotes({ sheet, form, isReadOnly = false, forceDesktopLayout = false }: SheetNotesProps) {
     const { watch, setFieldLocally, patchField } = form
     const { isPending: isLoading } = usePatchSheet(sheet._id)
     const [activeNoteIndex, setActiveNoteIndex] = useState(0)
@@ -145,7 +146,7 @@ export function SheetNotes({ sheet, form, isReadOnly = false }: SheetNotesProps)
     return (
         <GlassCard>
             <GlassCardContent className="space-y-4 p-4">
-                <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
+                <div className={forceDesktopLayout ? "grid grid-cols-2 gap-4" : "grid grid-cols-1 gap-4 lg:grid-cols-2"}>
                     {fields.map((item) => (
                         <CompactRichInput
                             key={item.field}

@@ -35,6 +35,20 @@ Em uma cena publicada, **Fichas** abre as instâncias autorizadas. **Combate** a
 - Durante o envio, só os comandos esperam (`CommandButton`). Não volte a envolver a janela num `<fieldset disabled>`: a busca perdia o foco a cada comando.
 - Fichas usa a mesma linha. Na ficha aberta pela mesa, `CombatantStateEditor` agrupa pontos de vida, condições, concentração e rolagens.
 
+## Ficha na mesa (DND-165)
+
+`CharacterSheetWindow` mostra o personagem no layout desktop da página da ficha, em qualquer largura e aparelho. A ficha é montada na largura de referência e só o desenho encolhe. Lobby, Preparação e Mundo seguem responsivos; NPC não muda.
+
+- **Quem decide o layout é `frame`**, no `CampaignSheetEditor`. `apply` diz só como salvar: não volte a usá-lo como sinal de "compacto".
+- **Escala automática:** largura útil ÷ largura útil da janela maximizada nesta tela, até 100%. A referência não desce de 976 px. As contas ficam em `table/sheet-scale.ts`.
+- **Só a largura conta.** Mudança de altura mexe apenas na rolagem. A barra vertical fica sempre reservada, para não mudar a escala ao surgir.
+- **Zoom manual:** botões do cabeçalho, pinça e Ctrl + roda, de 25% a 200%. Fica ao redimensionar, até **Ajustar à janela**. Cada abertura começa em automático e nada é salvo.
+- **`SheetScaleSurface` escreve direto nos elementos.** Não passe a escala por estado do React: a ficha seria renderizada a cada quadro do redimensionamento.
+- **Leitura e foco:** o mesmo trecho continua no topo quando a escala muda. Ao voltar de minimizada, a rolagem volta e o foco retorna ao campo, exceto no toque.
+- **Fora da escala:** barra de ações, avisos e **Alterar retrato** (`data-sheet-aside`). O que abre sobre a ficha usa portal, em tamanho normal.
+- **Toque:** a ficha não recebe as regras de 44 px e de 16 px da mesa (`data-sheet-scale` em `globals.css`). No celular ela abre inteira na largura; ampliada, um dedo a desloca nos dois eixos.
+- **Medição:** [`campaigns.sheet.fit` e `campaigns.sheet.zoom`](telemetry.md#operações-do-navegador).
+
 ## Entrega e recuperação
 
 Quando a sala desconecta, a mesa suspende as janelas e os indicadores até revalidar a projeção por HTTP. A verificação se repete a cada 15 segundos enquanto o socket estiver indisponível. Perder a chave de leitura fecha a ficha. A pendência de confirmação de uma rolagem bloqueia apenas novas rolagens.

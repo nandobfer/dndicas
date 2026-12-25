@@ -709,6 +709,8 @@ breadcrumb no header.
   Mantenha esse atributo no grupo de botões da `GlassWindow`. Ao mexer nessas camadas, rode
   `node tests/scripts/dnd-163-browser.cjs [chromium|firefox|webkit]`: ele clica por coordenadas, o que o happy-dom não
   verifica. Fica fora do CI.
+- **Controles próprios no cabeçalho (`actions`, DND-165):** aparecem antes de minimizar. Marque cada botão com `data-window-action`, ou o
+  clique arrasta a janela. Sem `actions`, o cabeçalho não muda. Exemplo: `SheetZoomControls`, na ficha da mesa.
 - O container (`data-testid="glass-windows-layer"`) é `pointer-events-none` e não tem `overflow-hidden` (a sombra
   não é cortada nas bordas); a janela tem `pointer-events: auto`. A barra de minimizadas
   (`data-testid="glass-windows-taskbar"`) começa na borda esquerda também no desktop (o recuo da antiga sidebar

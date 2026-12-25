@@ -23,12 +23,14 @@ export const TableBubbleMenu = ({ editor, containerRef }: { editor: Editor | nul
             const { from } = editor.state.selection
             const coords = editor.view.coordsAtPos(from)
             const containerRect = containerRef.current?.getBoundingClientRect()
-            const rawLeft = coords.left - (containerRect?.left ?? 0)
-            const containerWidth = containerRect?.width ?? 400
+            // Dentro de uma área com `transform: scale`, as medidas da tela saem escaladas e a posição do menu não.
+            const scale = (containerRect?.width ?? 0) / (containerRef.current?.offsetWidth || 1) || 1
+            const rawLeft = (coords.left - (containerRect?.left ?? 0)) / scale
+            const containerWidth = containerRect ? containerRect.width / scale : 400
             const MENU_HALF_WIDTH = 120 // half of estimated ~240px menu width
             const clampedLeft = Math.max(MENU_HALF_WIDTH, Math.min(rawLeft, containerWidth - MENU_HALF_WIDTH))
             setPos({
-                top: coords.top - (containerRect?.top ?? 0) - 46,
+                top: (coords.top - (containerRect?.top ?? 0)) / scale - 46,
                 left: clampedLeft,
             })
             setIsVisible(true)

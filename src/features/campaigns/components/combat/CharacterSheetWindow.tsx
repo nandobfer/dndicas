@@ -1,0 +1,48 @@
+import { useCallback, useEffect, useState, type ComponentProps } from "react"
+import { useTelemetry } from "@nandobfer/integracoes/telemetria/react"
+import type { TelemetryOperation } from "@/features/telemetry/catalog"
+import { useTableLayout } from "../../hooks/useTableLayout"
+import { useCompactWindows } from "../../hooks/useTableShell"
+import { SheetScale } from "../../table/sheet-scale"
+import { SheetSignals } from "../../table/telemetry"
+import { CampaignSheetEditor } from "../preparation/CampaignSheetEditor"
+import { PreparationWindow } from "../table/PreparationWindow"
+import { SheetScaleSurface } from "./SheetScaleSurface"
+import { SheetZoomControls } from "./SheetZoomControls"
+
+type Props = Omit<ComponentProps<typeof CampaignSheetEditor>, "frame"> & { hidden?: boolean }
+
+/** Ficha de personagem na mesa: o desenho desktop da página da ficha, em escala. Cada abertura começa ajustada à janela. */
+export function CharacterSheetWindow({ hidden, ...editor }: Props) {
+    const { compact, touch } = useTableLayout(),
+        docked = useCompactWindows()
+    const client = useTelemetry<TelemetryOperation>()
+    const [scale] = useState(() => new SheetScale()),
+        [signals] = useState(() => new SheetSignals(client))
+    useEffect(() => signals.watch(), [signals])
+    // No celular a ficha inteira abre pequena e a pinça é o uso normal: medir ali distorceria a proporção.
+    const onFit = useCallback(() => {
+        if (!compact) signals.fitted()
+    }, [signals, compact])
+    useEffect(
+        () =>
+            scale.subscribe(() => {
+                if (!compact && scale.current().manual) signals.zoomed()
+            }),
+        [scale, signals, compact],
+    )
+    return (
+        <PreparationWindow editor size="sheet" hidden={hidden} title={editor.card.name} close={editor.close} actions={<SheetZoomControls scale={scale} />}>
+            <div data-sheet-view className="w-max min-w-full">
+                <CampaignSheetEditor
+                    {...editor}
+                    frame={(sheet) => (
+                        <SheetScaleSurface scale={scale} docked={docked} touch={touch} onFit={onFit}>
+                            {sheet}
+                        </SheetScaleSurface>
+                    )}
+                />
+            </div>
+        </PreparationWindow>
+    )
+}

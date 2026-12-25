@@ -386,6 +386,16 @@ describe("SheetHeader", () => {
         ))
     })
 
+    it("DND-165: o layout desktop forçado não depende da largura da tela", () => {
+        const { sheet, form } = createHarness({ photo: "https://cdn.test/hero.webp" })
+        const page = render(<SheetHeader sheet={sheet} form={form} />)
+        expect(page.container.querySelector(".lg\\:flex-row")).not.toBeNull()
+        page.unmount()
+        const table = render(<SheetHeader sheet={sheet} form={form} forceDesktopLayout />)
+        expect(table.container.innerHTML).not.toMatch(/\b(sm|lg):(grid-cols|flex-row|w-)/)
+        expect(table.container.querySelector(".flex-row")).not.toBeNull()
+    })
+
     it("shows the image uploader in editable mode and persists photo changes", () => {
         const { sheet, form } = createHarness()
 

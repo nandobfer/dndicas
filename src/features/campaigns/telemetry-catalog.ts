@@ -5,7 +5,7 @@ import type { TelemetryOperationDef } from "@nandobfer/integracoes/telemetria"
  * id e nenhum caminho entram aqui. Início, fim e denominador de cada sinal: `aicontext/modules/telemetry.md`.
  */
 
-/** Espera percebida no navegador. Cada operação reserva 32 séries: só entre aqui o que o servidor não consegue medir. */
+/** Espera percebida no navegador. Cada operação reserva 32 séries, ou 8 com `outcomes: ["ok"]`: só entre aqui o que o servidor não consegue medir. */
 export const CAMPAIGN_BROWSER_OPERATIONS = [
     { name: "campaigns.table.open", feature: "campaigns", side: "browser", label: "Abrir a mesa até poder jogar" },
     { name: "campaigns.table.scene", feature: "campaigns", side: "browser", label: "Trocar de cena até poder jogar" },
@@ -14,6 +14,8 @@ export const CAMPAIGN_BROWSER_OPERATIONS = [
     { name: "campaigns.table.render", feature: "campaigns", side: "browser", label: "Desenhar a mesa" },
     { name: "campaigns.call.join", feature: "campaigns", side: "browser", label: "Entrar na chamada" },
     { name: "campaigns.call.reconnect", feature: "campaigns", side: "browser", label: "Reconectar a chamada" },
+    { name: "campaigns.sheet.fit", feature: "campaigns", side: "browser", label: "Abrir a ficha na mesa", outcomes: ["ok"] },
+    { name: "campaigns.sheet.zoom", feature: "campaigns", side: "browser", label: "Usar o zoom manual da ficha", outcomes: ["ok"] },
 ] as const satisfies readonly TelemetryOperationDef[]
 
 /** Todo resultado possível. `refused`, `denied` e `conflict` são respostas esperadas; `error` é falha técnica, e `partial`, entrega com parte perdida por ela. */
