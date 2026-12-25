@@ -3,14 +3,15 @@
 Mede uso, falha e tempo das operações do app para o Prognóstico do Opex. Usa a telemetria de `@nandobfer/integracoes`. O dndicas só
 coleta: quem consulta o Prometheus e mostra os números é o Opex.
 
-**Leia ao criar uma operação medida, um ponto de escrita novo na mesa ou outra área com sinais próprios (DND-123).**
+**Leia ao criar uma operação medida, um ponto de escrita novo na mesa ou outra área com sinais próprios.** A preparação do mestre tem o
+próprio catálogo: [Telemetria da Preparação](preparation-telemetry.md).
 
 ## Onde fica
 
 | Arquivo | Papel |
 |---|---|
 | `src/features/telemetry/catalog.ts` | Catálogo único do SDK. Outra área acrescenta a própria lista aqui |
-| `src/features/telemetry/budget.ts` | Limites de séries e de amostras, e a cota de Campanhas |
+| `src/features/telemetry/budget.ts` | Limites de séries e de amostras, e a cota de cada área |
 | `src/features/telemetry/server/telemetry.ts` | Instância única do processo |
 | `src/features/telemetry/server/settings.ts` | Aplica Integrações › Telemetria, no boot e a cada 30 s |
 | `src/features/telemetry/components/AppTelemetry.tsx` | Coleta no navegador |
@@ -35,10 +36,12 @@ nem outra instância: a chave do SDK é uma só por processo.
 
 ## Limites
 
-- **500 séries por processo**, no SDK. A série nova acima disso é descartada e aparece em `telemetry_series_limited_total`.
-- **5.000 amostras por coleta**, no Prometheus. Acima disso a coleta inteira falha, inclusive as métricas de HTTP.
-- Uma operação de navegador custa 32 séries. Cada par operação e resultado do servidor custa uma, e cada operação com tempo, mais uma.
-- Campanhas tem cota de 440 séries, com as do próprio SDK. O resto é das outras áreas.
+- **1.300 séries por processo** (`TELEMETRY_SERIES_LIMIT`, passado ao SDK em `maxSeries`). A série nova acima disso é descartada e aparece em
+  `telemetry_series_limited_total`. Até a DND-147 eram 500, o padrão do SDK.
+- **5.000 amostras por coleta**, no Prometheus. Acima disso a coleta inteira falha, inclusive as métricas de HTTP. **É o limite que decide:** uma
+  série de tempo vale uma amostra por faixa, mais três. O teste falha acima de 4.500.
+- Uma operação de navegador custa 32 séries, ou 8 se declarar `outcomes: ["ok"]` no catálogo. Cada par operação e resultado do servidor custa uma, e cada operação com tempo, mais uma.
+- Cotas: Campanhas, 440 séries, com as do próprio SDK, **e já as usa todas**; Preparação, 860.
 
 `tests/backend/telemetry/budget.test.ts` trava os limites. Se faltar espaço, reduza operações de navegador antes de pedir aumento no SDK.
 
@@ -174,9 +177,10 @@ Séries do SDK: `app_operation_duration_seconds{feature="campaigns",operation,si
 
 ## Fora do SDK
 
-- [Umami](integrations.md#umami): as quatro ações de sempre. Não as repita aqui.
+- [Umami](integrations.md#umami): as quatro ações de Campanhas e o uso das telas da Preparação. Não as repita aqui.
 - HTTP (`dndicas_http_*`): camada `request`. `table_rolls` e `table_combat` contam só leitura e recuperação. **Não some com as operações.**
-- Preparação do mestre: Campanhas termina ao chamar `factsChanged`. Da fila de divergências em diante, quem mede é a DND-123.
+- Preparação do mestre: Campanhas termina ao chamar `factsChanged`. Da fila de divergências em diante, vale a
+  [Telemetria da Preparação](preparation-telemetry.md).
 
 ## Consultas
 

@@ -54,6 +54,7 @@ Esta pasta contém documentação estruturada para desenvolvimento assistido por
 ## 📋 Índice de Arquivos
 
 - [Telemetria](modules/telemetry.md): operações medidas de Campanhas, resultados, limites de séries, consultas e privacidade. **Leia ao criar ponto de escrita na mesa ou medir outra área** (DND-108).
+- [Telemetria da Preparação](modules/preparation-telemetry.md): filas, comandos, custo de IA, telas e uso da preparação do mestre. **Leia ao criar fila, comando ou área na Preparação** (DND-147).
 - [CI/CD e recuperação do deploy](modules/deployment.md): publicação por digest, SSH e healthcheck.
 
 ### Diretrizes Gerais

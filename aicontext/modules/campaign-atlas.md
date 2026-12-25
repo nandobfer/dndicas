@@ -35,6 +35,7 @@ Tudo nasce "Só mestre". O que sai para cada leitor é montado em **um lugar só
   a entrada. Ponto de lugar oculto também não sai.
 - **Tirar um lugar do atlas não revela o que sobrou dele.** Se ele não era de todos e há pontos em outros mapas ou paradas, o "Quem vê" dele fica em
   `withheld` e continua valendo para esses itens. Colocá-lo de volta tira a retenção: o lugar volta "Só mestre", e o mestre o libera ali.
+- **Quem sai da campanha perde o que via.** `removeMember` o tira de lugares, marcas, viagens e retenções. Voltar por convite não devolve (DND-147).
 - **Cada leitura sai de um instante só do banco** (`atOnce`, transação com `snapshot`). Lugares, retenções, viagens, marcas e entradas lidos em momentos
   diferentes deixariam passar um ponto no meio de uma remoção. Uma consulta nova em `view.ts` recebe a mesma sessão.
 - Com o pai oculto, o filho sobe para o ancestral visível mais próximo, sem sinal de que falta algo.

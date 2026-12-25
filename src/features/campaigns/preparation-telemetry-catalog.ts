@@ -3,7 +3,7 @@ import type { CampaignResult } from "./telemetry-catalog"
 
 /**
  * Operações medidas na Preparação (DND-147). Nomes estáveis: o Opex os associa às entregas de origem. Nada digitado, nenhum id,
- * nenhum título e nenhum caminho entram aqui. Início, fim e denominador de cada sinal: `aicontext/modules/telemetry.md`.
+ * nenhum título e nenhum caminho entram aqui. Início, fim e denominador de cada sinal: `aicontext/modules/preparation-telemetry.md`.
  */
 
 /** Áreas da tela com tempo próprio até o conteúdo utilizável. */

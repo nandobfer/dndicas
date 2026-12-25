@@ -1,0 +1,194 @@
+# Telemetria da Preparação (DND-147)
+
+Mede uso, falha, retomada, custo e tempo da preparação do mestre para o Prognóstico do Opex. Usa a mesma instância, o mesmo exportador, os
+mesmos resultados e a mesma chave de ligar da [telemetria de Campanhas](telemetry.md). **Leia as regras de lá antes daqui.**
+
+**Leia ao criar uma fila, um comando ou uma área nova na Preparação.**
+
+| Arquivo | Papel |
+|---|---|
+| `src/features/campaigns/preparation-telemetry-catalog.ts` | Operações, resultados, faixas, categorias de falha e origens de custo |
+| `src/features/campaigns/server/preparation-telemetry.ts` | Medidor do servidor |
+| `src/features/campaigns/preparation/telemetry.ts` | `PreparationVisit`: esperas, interação e uso no navegador |
+| `src/features/campaigns/hooks/usePreparationTelemetry.ts` | Ligação das telas à visita |
+
+## Decisões do dono (25/12/2026)
+
+| Decisão | O que vale |
+|---|---|
+| D1 | O limite do SDK foi ampliado (`@nandobfer/integracoes` 0.37.0), em vez de cortar sinais |
+| D2 | Quem liga e desliga é Integrações › Telemetria. Não há chave nova nem permissão nova |
+| D3 | O tempo da reconciliação vai do pedido até zerar as pendências dos lugares pedidos, e não da campanha inteira |
+
+## Trabalho em segundo plano
+
+`runStarted` quando o worker assume, `runEnded` depois de gravar o estado final. Só conta quem ainda tinha a posse.
+
+- **Início e retomada.** O início fica no documento (`metered`), então outro processo continua a mesma conta. Uma posse vencida sem ser
+  devolvida conta em `resumes_total`.
+- **Tentativas.** Uma tentativa que ainda vai se repetir não é desfecho. A duração inclui os intervalos entre elas.
+- **Falha.** `error` só quando as tentativas acabam. O motivo interno vira uma de seis categorias (`CODES`). Arquivo com senha, espaço cheio
+  ou pedido que não cabe são `refused`. **Motivo novo sem linha em `CODES` conta como falha interna.**
+- **Parar** é `cancelled`, sem tempo.
+
+| Operação | O que é uma rodada | Particularidades | Entregas |
+|---|---|---|---|
+| `material.import` | Um arquivo ou versão, da leitura local ao fim | À espera do mestre não é fim. `partial`: parte ilegível por falha. O ZIP conta um, e cada arquivo de dentro conta outro. Sem espera na fila | DND-127 |
+| `structure.run`, `structure.redo` | A estruturação; refazer um item | — | DND-128 |
+| `chapter.run`, `chapter.redo` | Cada capítulo; refazer um item | — | DND-129 |
+| `session.run`, `session.redo` | Cada sessão; refazer um bloco | — | DND-130 |
+| `cast.run` | Cada ficha e retrato | `partial`: ficha pronta e retrato com falha | DND-135 |
+| `placement.run` | Um pedido de posicionar, com todas as cenas | `partial`: alguma cena com falha técnica. A duração soma as cenas | DND-157 |
+| `scene.prepare` | O lugar de uma cena, ou a descrição dela | Cada novo pedido é outra medição | DND-136 |
+| `battlemap.run` | Cada etapa de um battlemap | Não há como parar | DND-136, DND-158 |
+| `atlas.build` | A montagem com IA | — | DND-140, DND-155 |
+| `arcs.run` | A análise dos arcos | Não há como parar | DND-141 |
+| `coherence.run`, `simulation.run` | A verificação; a hipótese "E se…" | O texto da hipótese nunca chega à coleta | DND-143 |
+| `divergence.run` | A análise depois que a história muda | Os 120 s de espera programada ficam fora. Rodada sem nada a analisar não conta | DND-133 |
+| `reconcile.run` | A geração de ajustes | — | DND-134 |
+| `history.run` | A reconstrução do histórico | — | DND-145 |
+| `adventure.run` | A cópia de uma aventura ou campanha | — | DND-146 |
+| `ready.run` | **Preparar tudo para jogar** | Sem duração: passa por outras filas e pela espera do mestre. O resultado sai das etapas, porque a rodada termina mesmo com falha nelas | DND-138 |
+
+## Comandos do mestre
+
+`measurePreparation` mede do início do comando ao commit, ou à recusa. Repetir o mesmo pedido não conta.
+
+| Operação | O que conta | Entregas |
+|---|---|---|
+| `material.open` | Abrir o arquivo de um material. Os pedaços seguintes do mesmo arquivo não contam | DND-127 |
+| `structure.approve` | Aprovar itens, um pedido por vez | DND-128 |
+| `chapter.apply` | Aplicar o capítulo ao plano | DND-129 |
+| `cast.approve` | Aprovar fichas e retratos | DND-135 |
+| `divergence.review` | Decidir sobre uma divergência | DND-133 |
+| `reconcile.decide` | Aceitar, ajustar ou recusar propostas | DND-134 |
+| `reconcile.apply_all`, `reconcile.apply_part` | Aplicar tudo o que podia ser aplicado ali, ou só parte. A recusa sai sempre em `apply_part` | DND-134 |
+| `reconcile.undo` | Desfazer ajustes | DND-134 |
+| `plan.restore` | Restaurar uma versão do plano | DND-126 |
+| `history.apply`, `history.withdraw` | Aplicar e retirar o histórico reconstruído | DND-145 |
+| `adventure.save`, `adventure.start` | Guardar uma aventura; começar por uma. Trazer trechos para outra campanha conta só em `adventure.run` | DND-146 |
+| `improvise.incorporate` | Incorporar um improviso ao plano | DND-144 |
+
+## Séries do servidor
+
+Prefixo `dndicas_preparation_`. Tempo em segundos, sem amostragem. O denominador de uma operação é a soma dos resultados dela.
+
+| Série | O que mede |
+|---|---|
+| `operations_total{operation,result}` | Desfechos |
+| `operation_duration_seconds{operation}` | Execução, de 0,25 s a 4 h, sem a fila |
+| `wait_seconds{operation}` | Espera na fila, antes da primeira passada |
+| `requests_total{operation,scope}` | Pedidos: `one` ou `batch`. Cada arquivo enviado é um pedido |
+| `resumes_total{operation}` | Retomadas depois de uma queda |
+| `failures_total{operation,code}` | Motivo do que não terminou ou terminou em parte: `provider`, `timeout`, `limit`, `invalid`, `access`, `internal`. Inclui as recusas |
+| `items_total{area,kind}` | `created`, `reused`, `deduplicated` (repetição evitada), `preserved` (travado ou protegido), `new` (divergência inédita), `kept` (ficou ao desfazer ou retirar) |
+| `suggestions_total{area,decision}` | Sugestão da IA `accepted`, `adjusted` ou `discarded`. A que ficou parada não conta |
+| `materials_total{type,size}` | Materiais recebidos, por tipo e faixa (`1mb`, `10mb`, `50mb`, `200mb`) |
+| `material_stages_total{type,stage,result}` | Extração e classificação pela IA, por tipo. Classificação que falha não derruba a leitura |
+| `reconcile_cycle_seconds` | Da D3, de 1 minuto a 30 dias |
+| `ai_cost_usd_total{area,kind}` | Custo de IA, em dólares: `charged` e `estimated` |
+| `ai_tokens_total{area,kind}` | Tokens de entrada e de saída |
+| `ai_unknown_cost_total{area}` | Respostas sem custo informado. **Nunca viram zero**: o custo cobrado é um piso |
+| `ai_answers_total{area,kind}` | Respostas novas (`new`) e já pagas que serviram de novo (`reused`) |
+
+**Custo de IA.** Conta por resposta gravada em `ai_consumption_logs`, não por rodada. Os retratos do elenco usam a origem `campaign-image`, que já
+é somada em Campanhas: **não estão em `cast`**. Origem de IA nova entra em `PREPARATION_AI_ORIGINS`.
+
+**Ciclo da reconciliação.** Abre no primeiro pedido de ajustes (`cycle`, em `campaign_reconcile_runs`). Um novo pedido soma os lugares e mantém o
+início. Fecha quando nada mais espera nesses lugares; item travado, protegido ou já jogado não segura. Se zerou por outro caminho, por exemplo a
+edição do item, fecha sem tempo.
+
+**Divergência inédita.** Compara fato e item do plano com a análise anterior. Mudar só o texto do efeito não conta.
+
+## Operações do navegador
+
+Séries do SDK, com `feature="preparation"`. Só a página do mestre conta. A **visita** vai da entrada na Preparação, ou na mesa, até sair das
+duas, e mora em `CampaignScope`: a remontagem da página não a reinicia. O tempo com a página oculta não conta.
+
+| Operação | Início → fim | Não conta | Entregas |
+|---|---|---|---|
+| `preparation.timeline.open` | Pedido de abrir a área → plano à vista | Segunda abertura na mesma visita | DND-126 |
+| `preparation.network.open` | → rede à vista | Dados antigos mantidos durante uma troca | DND-139 |
+| `preparation.atlas.open` | → atlas à vista, com a imagem do mapa desenhada | — | DND-140 |
+| `preparation.calendar.open` | → calendário à vista | A outra aba dessa área | DND-141 |
+| `preparation.scene.return` | Pedido de voltar, vindo de outra área → a mesma cena à vista | Ir a outra cena | DND-124, DND-131 |
+| `preparation.<área>.interact_<faixa>` | Clique, tecla ou roda → quadro seguinte. Só a mais lenta de cada minuto | Arrastar; página oculta | a mesma da área |
+
+- Passados 60 s à vista, a abertura vira `error` com `timeout`. **Sair antes não é falha nem abandono**: não gera desfecho.
+- Faixas de elementos carregados: `small` até 50, `medium` até 200, `large` acima. O número exato fica no navegador.
+- A interação mede o pior caso: serve para comparar versões e faixas, não como média.
+- **Tela nova com tempo próprio:** acrescente a `PREPARATION_VIEWS` e chame `usePreparationView`. `ready` só com o conteúdo atual à vista.
+
+## Uso, no Umami
+
+Eventos fixos, no máximo um de cada por visita, sem texto, título nem id. Continuam valendo as regras do [Umami](integrations.md#umami).
+
+| Evento | Quando |
+|---|---|
+| `preparacao_mapa_usado`, `preparacao_linha_usada`, `preparacao_lista_usada` | Cada modo da linha do tempo à vista |
+| `preparacao_item_expandido` | Um item do plano aberto |
+| `preparacao_busca_feita`, `preparacao_busca_vazia` | Busca respondida no Mundo ou nos materiais; sem resultado |
+| `preparacao_entidade_aberta`, `preparacao_mencao_aberta` | Registro aberto no Mundo ou no atlas; menção aberta com a central à vista |
+| `preparacao_rede_aberta`, `preparacao_atlas_aberto`, `preparacao_calendario_aberto` | A área respondeu |
+| `preparacao_escudo_aberto`, `preparacao_improviso_iniciado` | Na mesa |
+| `preparacao_cena_retomada` | Junto com `preparation.scene.return` |
+
+A unidade é a visita: divida `preparacao_busca_vazia` por `preparacao_busca_feita`. São 18 ações no total, e o Opex mostra 20.
+
+## Limites
+
+O Prometheus recusa a coleta inteira acima de 5.000 amostras, e as métricas HTTP somem junto. `tests/backend/telemetry/budget.test.ts` publica tudo de uma vez
+e falha acima de 4.500. Uma operação com tempo custa 12 amostras; um par de rótulos, uma. **Rótulo novo multiplica: some antes de criar.**
+
+## Consultas
+
+```promql
+# Uso em 7 dias
+sum by (operation) (increase(dndicas_preparation_operations_total{result="ok"}[7d]))
+
+# Falha técnica sobre todas as tentativas
+sum by (operation) (increase(dndicas_preparation_operations_total{result=~"error|partial"}[7d]))
+  / sum by (operation) (increase(dndicas_preparation_operations_total[7d]))
+
+# Desistência explícita
+sum by (operation) (increase(dndicas_preparation_operations_total{result="cancelled"}[7d]))
+  / sum by (operation) (increase(dndicas_preparation_operations_total[7d]))
+
+# p50 e p95: troque o quantil. Na espera, use dndicas_preparation_wait_seconds_bucket
+histogram_quantile(0.95, sum by (operation, le) (rate(dndicas_preparation_operation_duration_seconds_bucket[7d])))
+
+# p95 até a linha do tempo utilizável
+histogram_quantile(0.95, sum by (le) (rate(app_operation_duration_seconds_bucket{operation="preparation.timeline.open",outcome="ok"}[7d])))
+
+# Sugestões aproveitadas, por área
+sum by (area) (increase(dndicas_preparation_suggestions_total{decision=~"accepted|adjusted"}[7d]))
+  / sum by (area) (increase(dndicas_preparation_suggestions_total[7d]))
+
+# Custo cobrado por área e quantas respostas ficaram sem custo
+sum by (area) (increase(dndicas_preparation_ai_cost_usd_total{kind="charged"}[30d]))
+sum by (area) (increase(dndicas_preparation_ai_unknown_cost_total[30d]))
+```
+
+### Como ler
+
+| Situação | Como reconhecer |
+|---|---|
+| Sem uso | A série existe em zero e o alvo respondeu no período (`up == 1`) |
+| Amostra insuficiente | Há contagem, mas poucas dezenas: não conclua sobre p95 nem taxa |
+| Coleta indisponível | Sem a série, `up == 0` ou `telemetry_series_limited_total` acima de zero |
+
+**Abandono.** Só `cancelled` é desistência medida. Uma rodada sem desfecho pode estar rodando, ter caído ou ter começado antes de a coleta
+ligar. Para estimar, compare `requests_total` com os desfechos da mesma operação, em janelas longas, e diga que é estimativa.
+
+### Cadastro no Opex
+
+Segue o [passo a passo de Campanhas](telemetry.md#cadastro-no-opex), com um segundo grupo. Os valores estão em
+[`opex.json`](../../docs/campaigns/dnd-147/opex.json), e `tests/backend/telemetry/preparation-opex.test.ts` os confere. As séries
+complementares e os eventos do Umami não entram no cadastro.
+
+## Limitações
+
+- Queda logo depois do commit pode perder um sinal. Rodada em andamento quando a coleta foi ligada sai sem duração.
+- `scene.prepare` conta uma descrição que caiu como falha `internal`, mesmo que ela já não tivesse mais serventia.
+- Envio de arquivo abandonado antes do fim conta o pedido e não tem desfecho.
+- Sem dimensão por campanha, sessão ou pessoa.

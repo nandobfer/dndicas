@@ -14,7 +14,8 @@ O conjunto inclui início, catálogo, fichas, NPCs, páginas legais e campanhas 
 detalhes e sessões perdem tokens, slugs e IDs. `?mesa=1` serve apenas para trocar `/campanhas/lobby` por
 `/campanhas/mesa`. Rotas fora do conjunto, inclusive autenticação e administração, não geram visualização.
 As ações `campanha_criada`, `convite_aceito`, `cena_publicada` e `mesa_rolagem_confirmada` dependem de
-sucesso. `cena_publicada` manteve o nome e conta a cena que entrou na mesa, por Cenas ou pelo Escudo. Só o autor da rolagem emite o evento diante da confirmação ou recuperação, sem resultado, dados
+sucesso. As 14 ações `preparacao_*` contam o uso das telas do mestre, uma vez por visita: veja
+[Telemetria da Preparação](preparation-telemetry.md#uso-no-umami). `cena_publicada` manteve o nome e conta a cena que entrou na mesa, por Cenas ou pelo Escudo. Só o autor da rolagem emite o evento diante da confirmação ou recuperação, sem resultado, dados
 dos participantes ou destino. A indisponibilidade do tracker não bloqueia o jogo.
 
 ## Central
@@ -26,7 +27,7 @@ O [Hocuspocus](hocuspocus.md) tem armazenamento por ambiente em `scopedPersisten
 [LiveKit](livekit.md) e Hocuspocus compartilham `deployment` e `scopedService` em `src/lib/integrations/` para separar configurações, saúde e logs. O LiveKit usa o editor padrão e o cofre para os dois campos privados, sem revelação ou atualização pelo Agente Opex. Apenas o teste interno pode ser agendado. O diagnóstico extra aceita ações explícitas do navegador.
 
 Central administrativa das integrações do DnDicas. Desde a **DND-79**, ela é a biblioteca
-**`@nandobfer/integracoes` v0.36.0** (`github:nandobfer/integracoes#v0.36.0`), a mesma do Opex e do Zaturno CRM: o
+**`@nandobfer/integracoes` v0.37.0** (`github:nandobfer/integracoes#v0.37.0`), a mesma do Opex e do Zaturno CRM: o
 núcleo (catálogo, resolvedor, cofre, store, debug, logs, teste de conexão em NDJSON, explorador OpenAPI, agendador,
 health-check e a UI da lista e do detalhe) vem da biblioteca; o app só compõe o registro, injeta os serviços e
 mantém as fachadas de sempre. Toda configuração que antes vivia no `.env` é lida e gravada no MongoDB.

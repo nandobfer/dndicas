@@ -21,7 +21,7 @@ const OPENED: Partial<Record<PreparationView, PreparationAction>> = { network: "
 
 /**
  * Espera percebida e uso da Preparação durante uma visita (DND-147): do primeiro desenho da página, ou da mesa, até a pessoa sair.
- * Só conta o tempo com a página à vista. Nenhum id, título ou busca sai daqui. Definições: `aicontext/modules/telemetry.md`.
+ * Só conta o tempo com a página à vista. Nenhum id, título ou busca sai daqui. Definições: `aicontext/modules/preparation-telemetry.md`.
  */
 export class PreparationVisit {
     private pages = 0
