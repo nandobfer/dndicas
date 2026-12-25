@@ -40,9 +40,9 @@ export type ReconcileRunDoc = {
     startedAt: number
     updatedAt: number
     finishedAt?: number
-    /** Só para a coleta (DND-147). `cycle`: desde o primeiro pedido até zerar as pendências dos lugares pedidos. `acting`: decisões ainda sem resposta. */
+    /** Só para a coleta (DND-147). `cycle`: desde o primeiro pedido até zerar as pendências dos lugares pedidos. `acting`: decisões ainda sem resposta. `solved`: o que as últimas resolveram. */
     metered?: Metered
-    cycle?: { from: number; places: string[]; acting?: { id: string; from: number }[] }
+    cycle?: { from: number; places: string[]; acting?: { id: string; from: number }[]; solved?: { at: number; ids: string[] }[] }
 }
 
 export type ReconcileItemDoc = {

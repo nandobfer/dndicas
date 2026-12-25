@@ -9,7 +9,7 @@ import { ownerTransaction } from "../journal/entries"
 import type { Master } from "../materials/access"
 import { countSuggestions, measurePreparation } from "../preparation-telemetry"
 import { inputOf, isMine, loadBoard, rowId, viewsOf, type View } from "./board"
-import { inCycle, type Acted } from "./cycle"
+import { inCycle, type Acted, type Solved } from "./cycle"
 import { reconcileConflict } from "./queue"
 import { auditReconcile, notifyReconcile } from "./realtime"
 import { loadReconcileSource } from "./source"
@@ -62,8 +62,8 @@ export async function decide(master: Master, operation: string, input: DecideInp
     return acted
 }
 
-/** `changed`: os itens decididos, como estavam; nulo se o pedido já valia. `suggested`: quantos dos itens decididos tinham uma proposta da IA. */
-async function record(master: Master, operation: string, input: DecideInput): Promise<{ changed: View[] | null; suggested: number }> {
+/** `changed`: os itens decididos e os outros, como estavam; nulo se o pedido já valia. `suggested`: quantos dos itens decididos tinham uma proposta da IA. */
+async function record(master: Master, operation: string, input: DecideInput): Promise<{ changed: Solved | null; suggested: number }> {
     const { campaignId, userId } = master
     // O que aconteceu é lido fora da transação; o que se decide, dentro dela.
     const { affects } = await loadReconcileSource(campaignId)
@@ -104,7 +104,9 @@ async function record(master: Master, operation: string, input: DecideInput): Pr
                 if (view.item && input.action === "protect") await put({ state: "open" })
             }
         }
-        return { changed: rows.map((row) => row.view!), suggested: rows.filter(({ view }) => proposed(view!)).length }
+        const chosen = new Set(rows.map((row) => row.id))
+        const changed = { solved: rows.map((row) => row.view!), rest: [...views.values()].filter(({ target }) => !chosen.has(target.id)) }
+        return { changed, suggested: rows.filter(({ view }) => proposed(view!)).length }
     }).catch((error: { code?: number }) => {
         throw error.code === 11000 ? reconcileConflict() : error
     })

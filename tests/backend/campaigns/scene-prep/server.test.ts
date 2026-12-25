@@ -65,6 +65,9 @@ const [NIGHT, CRYPT, TOWER] = ["Noite 1", "A cripta do duque", "A torre submersa
 beforeEach(async () => {
     files.clear()
     holdPlaceWorker(true)
+    // Depois de um `vi.resetModules()`, a rota carrega outra cópia do agendador: solta, ela rodaria a fila no meio de um caso.
+    const wake = await import("@/features/campaigns/server/scene-prep/wake")
+    wake.holdPlaceWorker(true)
     Object.assign(ai, { available: true, price: 0.01 })
     ai.generate.mockReset()
     ai.generate.mockImplementation(async ({ dispatch }: { dispatch: () => Promise<void> }) => {

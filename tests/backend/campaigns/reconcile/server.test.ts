@@ -25,6 +25,7 @@ import { editPlan } from "@/features/campaigns/server/plan/plan"
 import { playsRoute } from "@/features/campaigns/server/plays/route"
 import { loadMaster } from "@/features/campaigns/server/materials/access"
 import { recoverReconcile } from "@/features/campaigns/server/reconcile/recovery"
+import { applyItems } from "@/features/campaigns/server/reconcile/apply"
 import { readReconcile } from "@/features/campaigns/server/reconcile/queries"
 import { decide as decideOnServer } from "@/features/campaigns/server/reconcile/review"
 import { reconcileRoute } from "@/features/campaigns/server/reconcile/route"
@@ -809,6 +810,22 @@ describe("a coleta para o Prognóstico (DND-147)", () => {
         expect(preparation("reconcile_cycle_seconds_count")).toEqual({ "": 1 })
     })
 
+    it("D3: se outra decisão resolve o resto antes da resposta da primeira, o ciclo encerra uma vez, com a hora da última", async () => {
+        await propose([TWO])
+        await sweep()
+        const open = await waitingNow()
+        const first = await keepUnanswered(open.slice(0, 1))
+        const second = await keepUnanswered(open.slice(1))
+        const { cycle } = (await reconcileRuns().findOne({}))!
+        expect(cycle!.solved!.map((row) => row.ids.length)).toEqual([1, open.length - 1])
+        // Uma hora entre as duas decisões, para a diferença aparecer.
+        await reconcileRuns().updateMany({}, { $set: { "cycle.solved.1.at": cycle!.solved![0]!.at + 3_600_000 } })
+        await first()
+        await second()
+        expect(preparation("reconcile_cycle_seconds_count")).toEqual({ "": 1 })
+        expect(preparation("reconcile_cycle_seconds_sum")[""]).toBeGreaterThanOrEqual(3_600)
+    })
+
     it("D3: arquivar a cena leva a outra pendência que estava nela, e a aplicação encerra com tempo", async () => {
         await sessionBlocks().updateOne({ _id: P("Carta") }, { $set: { locked: false } })
         ai.answer = (item) => (item.canArchive && item.fields[0]!.text === "Ponte" ? { item: item.item, action: "archive", why: "Sem função.", causes: item.causes.map((row) => row.code) } : turnToGuide(item))
@@ -937,6 +954,30 @@ describe("a coleta para o Prognóstico (DND-147)", () => {
         expect((await reconcileRuns().findOne({}))!.cycle).toMatchObject({ from: expect.any(Number), places: [TWO] })
         await editPlan(world.id, U.gm, revision, op(), [{ type: "remove", id: P("Ponte") }])
         expect(await waitingNow()).toEqual([])
+        expect((await reconcileRuns().findOne({}))!.cycle).toBeUndefined()
+        expect(preparation("reconcile_cycle_seconds_count")).toEqual({})
+    })
+
+    it.each([["decisão"], ["aplicação"]])("D3: a %s parcial não leva o crédito da edição que zera antes da resposta dela", async (kind) => {
+        await propose([TWO])
+        await sweep()
+        const rest = (await waitingNow()).filter((row) => !["Ponte", "Emboscada"].includes(row.title))
+        const { revision } = (await CampaignPlans.findOne({ campaignId: world.id }).lean())!
+        let answer = () => load()
+        if (kind === "decisão") answer = await keepUnanswered(rest.length ? rest : [target(await load(), "Emboscada")])
+        else {
+            if (rest.length) await keep(rest)
+            await decide("accept", ["Emboscada"])
+            const master = await loadMaster(world.id, U.gm)
+            const acted = await applyItems(master, op(), { items: [seen(target(await load(), "Emboscada"))] })
+            answer = () => readReconcile(master, acted)
+        }
+        expect((await waitingNow()).map((row) => row.title)).toContain("Ponte")
+        // Outra aba tira a Ponte, a última que esperava, com a resposta ainda por montar.
+        await editPlan(world.id, U.gm, revision, op(), [{ type: "remove", id: P("Ponte") }])
+        expect((await answer()).targets.filter((row) => !row.hold)).toEqual([])
+        expect(preparation("reconcile_cycle_seconds_count")).toEqual({})
+        await load()
         expect((await reconcileRuns().findOne({}))!.cycle).toBeUndefined()
         expect(preparation("reconcile_cycle_seconds_count")).toEqual({})
     })

@@ -1,6 +1,7 @@
 import { DomainError } from "@/lib/api/route"
 import { reconcileApplications, reconcileItems, type ReconcileChange } from "../../models/reconcile"
 import type { PlanCommand } from "../../plan/schema"
+import { planTree } from "../../plan/tree"
 import { HOLD_LABELS } from "../../reconcile/constants"
 import { subjectLabel, usable, writeBrief, writeNode, writeScript, type Fields } from "../../reconcile/patch"
 import type { applySchema } from "../../reconcile/schema"
@@ -48,7 +49,7 @@ function reachOf(views: ReadonlyMap<string, View>, rows: readonly { view: View }
 
 export async function applyItems(master: Master, operation: string, input: z.output<typeof applySchema>): Promise<Acted | null> {
     const run = () => measurePreparation("reconcile.apply_part", () => apply(master, operation, input), { skip: (value) => !value, as: (value) => (value!.whole ? "reconcile.apply_all" : "reconcile.apply_part") })
-    const { value: done, acted } = await inCycle(master.campaignId, run, (value) => value && value.solved)
+    const { value: done, acted } = await inCycle(master.campaignId, run, (value) => value)
     if (!done) return null
     countItems("reconcile", "preserved", done.fixed)
     await wrote(done.viewer, done.written)
@@ -127,7 +128,12 @@ async function apply(master: Master, operation: string, { items }: z.output<type
             )
             const count = (type: ReconcileChange["type"]) => changes.filter((row) => row.type === type).length
             await auditReconcile(userId, campaignId, { action: "aplicar", adaptados: count("text"), arquivados: count("archived") + count("removed"), mantidos: count("settled") }, session)
-            return { viewer, written, solved: rows.map((row) => row.view), ...reachOf(loaded.views, rows) }
+            // Uma cena arquivada leva o que estava nela.
+            const tree = planTree(content)
+            const chosen = new Set(items.map((row) => row.id))
+            const gone = new Set(archived.flatMap((id) => tree.subtreeOf(id).map((node) => node.id)))
+            const rest = [...loaded.views.values()].filter(({ target }) => !chosen.has(target.id) && !gone.has(target.nodeId))
+            return { viewer, written, solved: rows.map((row) => row.view), rest, ...reachOf(loaded.views, rows) }
         }),
     )
 }

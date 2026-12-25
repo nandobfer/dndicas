@@ -92,6 +92,22 @@ it("o minuto que acaba com a aba oculta não espera a volta dela", async () => {
     expect(send).toHaveBeenCalledTimes(1)
 })
 
+it.each([
+    ["429", () => Promise.resolve(new Response(null, { status: 429 }))],
+    ["503", () => Promise.resolve(new Response(null, { status: 503 }))],
+    ["falha de rede", () => Promise.reject(new TypeError("Failed to fetch"))],
+])("o envio de saída é uma tentativa só: %s não o repete, mesmo com a aba viva", async (_name, answer) => {
+    await interacted()
+    send.mockImplementation(answer)
+    hide()
+    await vi.advanceTimersByTimeAsync(INTERACT_EVERY)
+    expect(send).toHaveBeenCalledTimes(1)
+    // Ainda está no ar: a tentativa única não é abortada.
+    expect(send.mock.calls[0]![1].signal!.aborted).toBe(false)
+    await vi.advanceTimersByTimeAsync(5 * INTERACT_EVERY)
+    expect(send).toHaveBeenCalledTimes(1)
+})
+
 it("com a coleta desligada, fechar a aba não envia nada", async () => {
     await interacted(false)
     hide()

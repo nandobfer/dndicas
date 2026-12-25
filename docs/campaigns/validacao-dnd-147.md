@@ -53,6 +53,13 @@ Não houve teste de carga, navegador real, emulador, chamada de IA nem build do 
 | R12. Ao fechar a aba, a amostra do minuto entrava na fila depois do envio de saída | Ela sai na hora, em envio próprio que sobrevive ao fechamento, mesmo com outro lote no ar | `tests/frontend/telemetry/preparation-exit.test.ts`: cliente de verdade, transporte falso, ocultar e depois fechar |
 | R13. A coleta relia tudo dentro da transação do mestre, e uma demora ali podia cancelar a decisão | Nada da coleta entra na transação. A leitura que já monta a resposta diz se o ciclo zerou, e uma falha só perde a medida | `reconcile/server.test.ts`: a transação é a mesma com a coleta ligada e desligada, e a decisão vale com a coleta falhando |
 
+### Rodada 4 da revisão independente
+
+| Achado | Correção | Teste |
+|---|---|---|
+| R14. Uma decisão parcial levava o crédito pelo fim do ciclo se outra aba zerasse as pendências antes da resposta dela | O tempo só sai se nada do que a decisão deixou esperava, ou se outra decisão simultânea o resolveu. Na dúvida, fecha sem tempo | `reconcile/server.test.ts`: a edição entre o commit e a resposta, na decisão e na aplicação, e duas decisões seguidas antes da primeira resposta |
+| R15. O envio de saída ainda agendava novas tentativas | O cliente temporário é desligado com o lote já no ar: uma tentativa só | `tests/frontend/telemetry/preparation-exit.test.ts`: 429, 503 e falha de rede com a aba viva e relógio controlado |
+
 ## Revisão por critério
 
 Caminhos a partir de `tests/backend/campaigns/`. Em **negrito**, os casos escritos nesta entrega.
@@ -136,6 +143,10 @@ coleta inteira acima de 5.000, inclusive as métricas HTTP. Exigiu a versão 0.3
   arquivos, 2.398 testes passaram. Tipos e lint sem erros.
 - **Mutação da rodada 3:** 12 trechos desfeitos um por vez. Um não derrubou nada na primeira passada (falha só ao encerrar o ciclo) e ganhou teste.
   Outro, a releitura dentro da transação, estava mal montado e foi refeito. Agora os 12 derrubam.
+- **Depois da rodada 4:** os testes que dependem do código alterado e todos os da coleta: 243 arquivos, 4.257 testes passaram e 1 foi pulado. Tipos
+  e lint sem erros. Os 8 trechos desfeitos um por vez derrubam algum teste.
+- **Teste instável corrigido:** um caso de cenas falhou uma vez com a máquina carregada. Era só do teste: depois de recarregar os módulos, uma cópia
+  do agendador ficava solta e rodava a fila no meio do caso. Reproduzido com 16 s simulados; com a correção, passa na mesma simulação.
 
 ## Lacunas
 

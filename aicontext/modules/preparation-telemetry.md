@@ -104,7 +104,9 @@ aplicação que tira a última pendência o encerra com tempo. Se zerou por outr
 a leitura seguinte o fecha sem tempo.
 
 **Nada do ciclo entra na transação do mestre** (`reconcile/cycle.ts`): lá, uma falha ou demora da coleta cancelaria a decisão. Quem diz se zerou é a
-leitura que já monta a resposta, depois do commit. Até ela, `cycle.acting` avisa as outras janelas para não fechar o ciclo; a marca de uma decisão
+leitura que já monta a resposta, depois do commit. O tempo só sai se a decisão comprovadamente tirou a última pendência: nada do que ela deixou
+esperava, ou foi resolvido por outra decisão ao mesmo tempo (`cycle.solved`). Na dúvida, fecha sem tempo: a edição que zera entre a decisão e a
+resposta, ou a aplicação que só libera outro item por tirar a ligação com ele. Até a resposta, `cycle.acting` avisa as outras janelas para não fechar o ciclo; a marca de uma decisão
 que caiu vale 5 minutos. Cada acesso tem 1 segundo de prazo, e o que falhar só perde a medida.
 
 **Divergência inédita.** Compara fato e item do plano com a análise anterior. Mudar só o texto do efeito não conta.
@@ -217,7 +219,8 @@ Pedidos, retomadas, falhas, espera, itens, sugestões e custo ficam em `promethe
 
 - Queda logo depois do commit pode perder um sinal. Rodada em andamento quando a coleta foi ligada sai sem duração.
 - `scene.prepare` conta uma descrição que caiu como falha `internal`, mesmo que ela já não tivesse mais serventia.
-- O aparelho encerrar a aba sem avisar a página (`pagehide`) perde a interação do minuto em aberto. O envio de saída não tem nova tentativa.
+- O aparelho encerrar a aba sem avisar a página (`pagehide`) perde a interação do minuto em aberto. O envio de saída é uma tentativa só:
+  se o servidor recusar ou a rede falhar, a amostra se perde.
 - Envio de arquivo abandonado antes do fim conta o pedido e não tem desfecho.
 - Sem dimensão por campanha, sessão ou pessoa.
 

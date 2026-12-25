@@ -8,10 +8,12 @@ export const TELEMETRY_CLIENT = { catalog: TELEMETRY_CATALOG, endpoint: withBase
 
 /**
  * Envia já, com `keepalive`, uma medição que só ficou pronta com a página fechando ou oculta. O cliente da aba não serve: ele envia ao ocultar,
- * antes disto, e com um lote no ar não começa outro. Soltar um cliente é como o SDK pede o envio de saída.
+ * antes disto, e com um lote no ar não começa outro. Soltar um cliente é como o SDK pede o envio de saída, e
+ * desligá-lo com o lote já no ar é o que impede novas tentativas: esta é uma só.
  */
 export function recordLast(client: Pick<TelemetryClient<TelemetryOperation>, "settings">, ...sample: Parameters<TelemetryClient<TelemetryOperation>["record"]>) {
     const last = createTelemetryClient({ ...TELEMETRY_CLIENT, ...client.settings() })
     last.record(...sample)
     last.attach()()
+    last.configure({ enabled: false })
 }
