@@ -13,6 +13,10 @@ describe("Redator de termos no consumo e nos usos de provedor customizado", () =
         expect(aiConsumptionOriginLabel("legal-terms-interviewer")).toBe("Redator de termos")
     })
 
+    it("a revisão de paredes por IA (DND-162) aparece com nome próprio no consumo", () => {
+        expect(aiConsumptionOriginLabel("campaign-battlemap-walls")).toBe("Battlemaps — Revisão de paredes")
+    })
+
     it("o uso de um provedor customizado aponta para a aba do Redator", async () => {
         docs.list = [{ feature: "legal-terms-interviewer", settings: { main: { provider: "custom-meu" } } }, { feature: "maddox", settings: { main: { provider: "gemini" } } }]
         await expect(customProviderUsages("custom-meu")).resolves.toEqual([{ label: "Redator de termos", href: "/integracoes/ia?aba=redator-de-termos" }])

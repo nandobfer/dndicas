@@ -33,7 +33,7 @@ O arquivo do mapa (imagem ou vídeo) vai inteiro ao jogador por HTTP autorizado 
 `vision/scene.ts` define o que a sala acrescenta a `board.vision`, também em **Ver como**:
 
 - **`walls`:** segmentos de `resolveSightSegments`, só com coordenadas (`[ax, ay, bx, by]`). Tapam a visão e a passagem. Nada indica qual segmento é porta secreta.
-- **`voids`:** beiradas de vazio (`resolveVoidSegments`), no mesmo formato. Só impedem a passagem; `solidWalls` junta as duas listas para a colisão no navegador.
+- **`voids`:** beiradas de vazio e paredes invisíveis (`resolveVoidSegments`), no mesmo formato e sem distinção: o jogador não sabe se é abismo ou telhado. Só impedem a passagem; `solidWalls` junta as duas listas para a colisão no navegador.
 - **`scene.ambient`:** nível, cor e intensidade.
 - **`scene.sources`:** todas as luzes acesas da cena e os observadores do jogador. `key` é opaco e estável enquanto a sala existir. `id` só acompanha tokens que ele já vê. `lead` liga uma fonte oculta ao membro visível do grupo que a conduz, com a distância entre os dois.
 

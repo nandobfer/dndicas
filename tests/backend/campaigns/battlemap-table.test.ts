@@ -500,3 +500,30 @@ it("salão cortado por um abismo: o token do jogador só atravessa pela ponte e 
     expect(await move(cell(14, 7.5))).toEqual(cell(14, 7.5))
     expect(await move(cell(7, 7.5))).toBeNull()
 }, 60000)
+
+it("aldeia vista de cima: o telhado barra o token do jogador, mas não esconde o que há atrás", async () => {
+    answer = {
+        paths: [{ name: "Estrada", width: 2, points: P([0, 8], [16, 8]) }],
+        features: [],
+        solids: [
+            { shape: "rect", name: "Celeiro", kind: "building", x: 5, y: 2, w: 3, h: 3 },
+            { shape: "rect", name: "Rochedo", kind: "rock", x: 11, y: 2, w: 1, h: 3 },
+        ],
+    }
+    const d = await savedMap({ name: "Aldeia", environment: "outdoor", columns: 16, rows: 10 })
+    expect(d.current.graph.walls.filter((w) => w.seeThrough)).toHaveLength(4)
+    const { scene } = await applied(d)
+    const move = await walker(scene!, cell(3, 3.5))
+    expect(await move(cell(9.5, 3.5))).toBeNull()
+    // O jogador recebe a mesma lista de uma beirada de abismo: nada diz que ali é um telhado.
+    const seenByPlayer = JSON.stringify(await (await tokens(scene!)).json())
+    expect(seenByPlayer).not.toContain("seeThrough")
+    m.actor = "gm"
+    const master = ((await (await tokens(scene!)).json()).data as Board).barriers!
+    expect(master.graph!.walls.filter((w) => w.seeThrough)).toHaveLength(4)
+    const seen = await commit({ action: "replace", stamp: master.stamp, graph: master.graph! })
+    expect(seen.perspective.sees(cell(6.5, 3.5))).toBe(true)
+    expect(seen.perspective.sees(cell(9.5, 3.5))).toBe(true)
+    // O rochedo, atrás dele, continua tapando.
+    expect(seen.perspective.sees(cell(13, 3.5))).toBe(false)
+}, 60000)

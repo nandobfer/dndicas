@@ -5,6 +5,7 @@ import { Assets } from "../../models/media"
 import { scenePreps } from "../../models/scene-prep"
 import { instance } from "../materials/uploads"
 import { free } from "../structure/job"
+import { expireWallReviews } from "../wall-review/expire"
 import { expireDescriptions } from "./describe"
 import { wakePlaces } from "./wake"
 
@@ -13,8 +14,8 @@ const waiting = (now: number) => ({ "tasks.0": { $exists: true }, ...free(now) }
 /** Retomada (DND-136), na subida do servidor, na leitura da tela e na rotina de 1 minuto: a fila e a posse estão no banco. */
 export async function recoverPlaces(): Promise<number> {
     if (mongoose.connection.readyState !== 1) return 0
-    // Uma descrição interrompida não é retomada: a chamada pode ter sido cobrada. Ela vira falha, e o mestre decide.
-    await expireDescriptions()
+    // Uma descrição ou revisão de paredes interrompida não é retomada: a chamada pode ter sido cobrada. Ela vira falha, e o mestre decide.
+    await Promise.all([expireDescriptions(), expireWallReviews()])
     const resumed = await scenePreps().countDocuments({ instance: instance(), ...waiting(Date.now()) })
     // Sem esperar: um lote pode levar muitos minutos.
     void import("./worker").then(({ sweepPlaces }) => sweepPlaces()).catch(() => undefined)

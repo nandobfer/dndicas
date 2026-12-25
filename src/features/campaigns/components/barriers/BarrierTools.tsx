@@ -1,7 +1,7 @@
-import { useLayoutEffect, useRef, useState } from "react"
+import { useLayoutEffect, useMemo, useRef, useState } from "react"
 import { AnimatePresence } from "framer-motion"
 import { toast } from "sonner"
-import { BrickWall, DoorOpen, Eraser, Loader2, Map as MapIcon, MousePointer2, PersonStanding, Redo2, Scissors, Shield, Trash2, Undo2, type LucideIcon } from "lucide-react"
+import { BrickWall, DoorOpen, Eraser, Eye, Loader2, Map as MapIcon, MousePointer2, PersonStanding, Redo2, Scissors, Shield, Trash2, Undo2, type LucideIcon } from "lucide-react"
 import { Button } from "@/components/ui/opex/button"
 import { ConfirmDialog } from "@/components/ui/opex/confirm-dialog"
 import { discardLines } from "../../barriers/discard"
@@ -9,7 +9,9 @@ import type { Control } from "../maps/MapViewport"
 import { barrierInteraction, type Mode, type Inputs } from "../../barriers/interaction"
 import { drawBarriers } from "../../barriers/renderer"
 import { graph, type Door, type DraftCommand, type Graph, type Portal, type Projection } from "../../barriers/schema"
-import { removeElement, validateBarrierGraph } from "../../barriers/graph"
+import { contoursOf, removeElement, validateBarrierGraph } from "../../barriers/graph"
+import { wallKind } from "../../barriers/geometry"
+import { KIND_LABELS, retype, type EditableKind } from "../../barriers/review"
 import { doorCandidates } from "../../barriers/doors"
 import { doorOperators } from "../../barriers/door-menu"
 import { hitTestToken } from "../../tokens/geometry"
@@ -18,6 +20,7 @@ import type { Draft } from "../../table/touch"
 import type { Grid } from "../../maps/schema"
 import type { View } from "../../tokens/schema"
 import { IconOptions, SwitchRow, ToolPanel, UnitField, WindowFooter, WindowSection } from "../window"
+import { WallReview, type ReviewTarget } from "./WallReview"
 
 const modes: { value: Mode; label: string; Icon: LucideIcon }[] = [
     { value: "Selecionar", label: "Selecionar", Icon: MousePointer2 },
@@ -26,6 +29,15 @@ const modes: { value: Mode; label: string; Icon: LucideIcon }[] = [
     { value: "Dividir", label: "Dividir", Icon: Scissors },
     { value: "Excluir", label: "Excluir", Icon: Eraser },
 ]
+const kinds: { value: EditableKind; label: string; Icon: LucideIcon }[] = [
+    { value: "solid", label: KIND_LABELS.solid, Icon: BrickWall },
+    { value: "clear", label: KIND_LABELS.clear, Icon: Eye },
+]
+const KIND_HINTS = {
+    solid: "Impede a passagem e tapa a visão e a luz.",
+    clear: "Impede a passagem, mas não tapa a visão nem a luz. Boa para telhados.",
+    edge: "Beirada de vazio: impede a passagem, mas não tapa a visão nem a luz.",
+}
 export function BarrierTools({
     control,
     view,
@@ -44,6 +56,7 @@ export function BarrierTools({
     draft = false,
     live = false,
     working = false,
+    review,
     onDraft,
 }: {
     control: Control
@@ -66,6 +79,8 @@ export function BarrierTools({
     live?: boolean
     /** Um comando das barreiras aguarda o servidor. */
     working?: boolean
+    /** A cena que pode ter as paredes revisadas por IA. Ausente na revisão do battlemap. */
+    review?: ReviewTarget
     /** Parede traçada no toque, para a faixa de modo. Passe uma função estável. */
     onDraft?: (draft: Draft | undefined) => void
 }) {
@@ -74,6 +89,8 @@ export function BarrierTools({
         [id, select] = useState(""),
         [pending, ask] = useState<{ graph: Graph; description: string; stamp: string }>(),
         [candidate, choose] = useState<Portal>(),
+        [drawing, draw] = useState<EditableKind>("solid"),
+        [marked, mark] = useState<ReadonlySet<string>>(),
         // Pedido explícito de descarte, preso ao carimbo do rascunho. O carimbo vazio (cena sem barreiras gravadas) é
         // válido e nunca pode abrir o diálogo sozinho (DND-117).
         [discarding, discard] = useState<{ stamp: string }>(),
@@ -83,6 +100,7 @@ export function BarrierTools({
     if (shown !== active) {
         turn(active)
         change("Selecionar")
+        draw("solid")
         select("")
         ask(undefined)
         choose(undefined)
@@ -90,7 +108,14 @@ export function BarrierTools({
     }
     const g = view.graph,
         d = g?.doors.find((o) => o.id === id),
+        wall = g?.walls.find((w) => w.id === id),
+        kind = wall && wallKind(wall),
         stamp = view.stamp
+    /** O contorno da parede selecionada, quando ainda há trecho nele com outro tipo. */
+    const contour = useMemo(() => {
+        const ids = g && wall ? contoursOf(g).find((row) => row.includes(wall.id)) : undefined
+        return ids && g!.walls.some((w) => ids.includes(w.id) && wallKind(w) !== wallKind(wall!)) ? ids : undefined
+    }, [g, wall])
     const confirm = available && pending?.stamp === stamp ? pending : undefined
     const choice = available && candidate && view.doors.find((o) => o.id === candidate.id && o.revision === candidate.revision)
     const save = (next: Graph) => {
@@ -99,6 +124,7 @@ export function BarrierTools({
             return void toast.error("Confira as conexões e os limites das portas.")
         send({ action: "replace", stamp, graph: next })
     }
+    const setKind = (ids: readonly string[], to: EditableKind) => g && save(retype(g, new Map(ids.map((wall) => [wall, to]))))
     const remove = (target: string) => {
         if (!g || disabled) return
         const copy = structuredClone(g)
@@ -143,6 +169,7 @@ export function BarrierTools({
         disabled,
         grid,
         selected: id,
+        kind: drawing,
         select,
         save,
         remove,
@@ -160,6 +187,11 @@ export function BarrierTools({
         latest.current = inputs
         control.invalidate()
     })
+    const highlight = useRef(marked)
+    useLayoutEffect(() => {
+        highlight.current = marked
+        control.invalidate()
+    }, [marked, control])
     useLayoutEffect(() => {
         if (!available) return
         const editor = barrierInteraction(
@@ -179,6 +211,7 @@ export function BarrierTools({
                     active ? (state.preview ?? current.view.graph) : undefined,
                     current.selected,
                     state.points,
+                    active ? highlight.current : undefined,
                 )
             })
         control.invalidate()
@@ -288,7 +321,32 @@ export function BarrierTools({
                                                 : "Arraste segmentos e vértices. Clique no ícone para operar a porta ou dê dois cliques para excluir."
                                             : `${touch ? "Toque" : "Clique"} na parede para ${mode.toLowerCase()}.`}
                                 </p>
+                                {mode === "Parede" && (
+                                    <>
+                                        <IconOptions<EditableKind> label="Tipo da parede nova" value={drawing} disabled={disabled} options={kinds} onChange={draw} />
+                                        <p className="text-xs text-muted-foreground">{KIND_HINTS[drawing]}</p>
+                                    </>
+                                )}
                             </WindowSection>
+                            {wall && kind && (
+                                <WindowSection title="Tipo da parede" Icon={BrickWall}>
+                                    {kind !== "edge" && (
+                                        <IconOptions<EditableKind>
+                                            label="Tipo da parede selecionada"
+                                            value={kind}
+                                            disabled={disabled}
+                                            options={kinds}
+                                            onChange={(to) => to !== kind && setKind([wall.id], to)}
+                                        />
+                                    )}
+                                    <p className="text-xs text-muted-foreground">{KIND_HINTS[kind]}</p>
+                                    {kind !== "edge" && contour && (
+                                        <Button size="sm" variant="secondary" className="w-full" disabled={disabled} onClick={() => setKind(contour, kind)}>
+                                            Aplicar ao contorno inteiro
+                                        </Button>
+                                    )}
+                                </WindowSection>
+                            )}
                             {d && (
                                 <WindowSection title="Propriedades da porta" Icon={DoorOpen}>
                                     <SwitchRow
@@ -325,6 +383,7 @@ export function BarrierTools({
                                     />
                                 </WindowSection>
                             )}
+                            {review && <WallReview target={review} stamp={stamp} disabled={disabled} mark={mark} />}
                             {draft && view.battlemap && (
                                 <WindowSection title="Battlemap" Icon={MapIcon}>
                                     <p className="text-xs text-muted-foreground">

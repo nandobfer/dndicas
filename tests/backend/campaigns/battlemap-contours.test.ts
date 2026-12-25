@@ -8,7 +8,7 @@ import { PlanError } from "@/features/campaigns/battlemaps/problems"
 import type { Draft } from "@/features/campaigns/battlemaps/schema"
 import { compare } from "@/features/campaigns/battlemaps/alignment"
 import { inspect } from "@/features/campaigns/battlemaps/validation"
-import { resolveSightSegments, resolveVoidSegments, wallsOf } from "@/features/campaigns/barriers/geometry"
+import { resolveSightSegments, resolveVoidSegments, wallKind, wallsOf } from "@/features/campaigns/barriers/geometry"
 import { validateBarrierGraph } from "@/features/campaigns/barriers/graph"
 
 const S = initialGrid.size
@@ -126,6 +126,46 @@ describe("contornos livres", () => {
         expect(graph.doors).toHaveLength(1)
         expect(crossed(graph, [12, 6], [15, 6])).toBe(true)
         expect(reject("mixed", { floors: [{ shape: "rect", name: "Taverna", x: 4, y: 4, w: 6, h: 5 }] })).toMatchObject([{ path: "floors[0]", reason: "isolated" }])
+    })
+})
+
+describe("telhados (DND-162)", () => {
+    const house = { shape: "rect", name: "Casa", kind: "building", x: 4, y: 4, w: 4, h: 4 }
+    const kinds = (environment: Environment, answer: object) => build(environment, answer).graph.walls.map(wallKind)
+    it("a construção vista por fora impede a passagem sem tapar a visão, com ou sem o campo na resposta", () => {
+        for (const extra of [{}, { seeThrough: true }, { seeThrough: "true" }, { seeThrough: "talvez" }, { seeThrough: null }]) {
+            const { graph, area, problems } = build("outdoor", { solids: [{ ...house, ...extra }] })
+            expect(problems).toEqual([])
+            expect(graph.walls.map(wallKind)).toEqual(Array(4).fill("clear"))
+            expect(resolveSightSegments(graph)).toEqual([])
+            expect(crossed(graph, [2, 6], [6, 6])).toBe(true)
+            expect(area.walkable(area.zone({ x: 6, y: 6 }))).toBe(false)
+        }
+    })
+    it("ruína sem teto, rocha, muro e pilar continuam tapando", () => {
+        expect(kinds("outdoor", { solids: [{ ...house, seeThrough: false }] })).toEqual(Array(4).fill("solid"))
+        for (const kind of ["rock", "wall", "pillar"]) expect(kinds("outdoor", { solids: [{ ...house, kind, seeThrough: true }] })).toEqual(Array(4).fill("solid"))
+    })
+    it("em lugar fechado o campo não existe", () => {
+        const { plan, graph } = build("indoor", { floors: [{ shape: "rect", name: "Salão", x: 1, y: 1, w: 12, h: 12 }], solids: [{ ...house, seeThrough: true }], accesses: [{ kind: "stairs", x: 2, y: 2 }] })
+        expect(plan.solids[0]).not.toHaveProperty("seeThrough")
+        expect(graph.walls.map(wallKind)).toEqual(Array(4).fill("solid"))
+    })
+    it("no misto, o cômodo em que se entra tem parede comum até contra o telhado vizinho", () => {
+        const { graph, problems } = build("mixed", { floors: [{ shape: "rect", name: "Taverna", x: 8, y: 4, w: 4, h: 4 }], accesses: [{ kind: "door", x: 10, y: 8, width: 1 }], solids: [house] })
+        expect(problems).toEqual([])
+        const lines = segments(graph),
+            shared = graph.walls.filter((_, i) => lines[i]!.a.x === 8 && lines[i]!.b.x === 8)
+        expect(shared.map(wallKind)).toEqual(["solid"])
+        expect(graph.walls.filter((w) => wallKind(w) === "clear")).toHaveLength(3)
+    })
+    it("uma rocha por cima do telhado prevalece, e um caminho ainda abre passagem", () => {
+        const rock = { shape: "rect", name: "Rochedo", kind: "rock", x: 7, y: 5, w: 4, h: 2 }
+        const { graph } = build("outdoor", { solids: [house, rock] })
+        expect(resolveSightSegments(graph).length).toBeGreaterThan(0)
+        expect(graph.walls.some((w) => wallKind(w) === "clear")).toBe(true)
+        const { graph: open } = build("outdoor", { solids: [house], paths: [{ name: "Rua", width: 2, points: P([0, 6], [20, 6]) }] })
+        expect(crossed(open, [2, 6.1], [10, 6.1])).toBe(false)
     })
 })
 

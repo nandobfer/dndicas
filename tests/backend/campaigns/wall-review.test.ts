@@ -1,0 +1,327 @@
+import { NextRequest } from "next/server"
+import sharp from "sharp"
+import { beforeEach, describe, expect, it, vi } from "vitest"
+import type { StreamCall } from "./scene-prep/types"
+import { GET as scenes } from "@/app/api/campaigns/[id]/scenes/[[...path]]/route"
+import { setWallKind, wallKind } from "@/features/campaigns/barriers/geometry"
+import { drawWalls } from "@/features/campaigns/barriers/graph"
+import { WALL_REVIEW_FAILURES, WALL_REVIEW_STALE, type WallReviewDto } from "@/features/campaigns/barriers/review"
+import { emptyGraph, type Graph } from "@/features/campaigns/barriers/schema"
+import { CampaignModel } from "@/features/campaigns/models"
+import { Barriers } from "@/features/campaigns/models/barriers"
+import { Scenes } from "@/features/campaigns/models/scenes"
+import { Changes, TableOps } from "@/features/campaigns/models/table-operations"
+import { wallReviews } from "@/features/campaigns/models/wall-review"
+import { route as barriers } from "@/features/campaigns/server/barriers"
+import { expireWallReviews } from "@/features/campaigns/server/wall-review/expire"
+import { wallReviewRoute } from "@/features/campaigns/server/wall-review/route"
+import { settleWallReviews } from "@/features/campaigns/server/wall-review/service"
+import { seedMap, seedScene } from "./scene-fixture"
+import { op, read, setupWorld, world, type Handler } from "./world/fixture"
+import { audit, publish, state, storage, U } from "./world/mocks"
+
+const ai = vi.hoisted(() => ({ available: true, generate: vi.fn() }))
+/** Quem perdeu o vínculo ou a permissão no meio da análise. */
+const revoked = vi.hoisted(() => new Set<string>())
+vi.mock("@/lib/db", async () => (await import("./world/mocks")).db)
+vi.mock("@/core/database/db", async () => (await import("./world/mocks")).coreDb)
+vi.mock("@/lib/pusher/channels", async () => (await import("./world/mocks")).pusher)
+vi.mock("@/lib/storage/s3", async () => (await import("./world/mocks")).storage)
+vi.mock("@/features/auth/server/actor", async () => (await import("./world/mocks")).actor)
+vi.mock("@/features/hocuspocus/server/controller", () => ({ controller: vi.fn() }))
+vi.mock("@/lib/ai/stream", () => ({ generateAiText: ai.generate }))
+vi.mock("@/features/ai/server/battlemaps", () => ({ loadBattlemap: async () => ({ settings: { vision: { enabled: true, provider: "openai", model: "visao", instructions: "Responda com coordenadas." } } }) }))
+vi.mock("@/features/ai/server/settings", async (original) => ({ ...(await original<object>()), availability: async () => ({ available: ai.available, reason: null }) }))
+vi.mock("@/features/campaigns/server/table-realtime", async (original) => ({ ...(await original<object>()), authorizedUsers: async () => Object.values((await import("./world/mocks")).U).filter((id) => !revoked.has(id)) }))
+
+setupWorld()
+const box = (x: number, y: number) => [[x, y], [x + 100, y], [x + 100, y + 100], [x, y + 100], [x, y]].map(([x, y]) => ({ x: x!, y: y! }))
+/** Dois celeiros e uma estalagem, todos com parede comum: 12 trechos. */
+function village(): Graph {
+    const g = { ...emptyGraph(), enabled: true }
+    for (const x of [20, 220, 420]) drawWalls(g, box(x, 60), op)
+    g.doors.push({ id: op(), wall: g.walls[8]!.id, start: 0.2, end: 0.6, open: false, locked: false, secret: false, revision: 0 })
+    return g
+}
+const barns = { changes: [{ walls: ["c1"], to: "invisible", building: "Celeiro oeste", reason: "Telhado de palha.", sure: true }, { walls: ["c2"], to: "invisible", building: "Celeiro leste", reason: "Telhado de telha.", sure: false }] }
+const answers = (value: unknown) =>
+    ai.generate.mockImplementation(async ({ dispatch }: StreamCall) => {
+        await dispatch()
+        return { text: typeof value === "string" ? value : JSON.stringify(value) }
+    })
+/** Segura a resposta da IA depois do envio, até o teste soltar. */
+function hold() {
+    const gate = { sent: Promise.withResolvers<void>(), free: Promise.withResolvers<void>() }
+    ai.generate.mockImplementation(async ({ dispatch, signal }: StreamCall) => {
+        await dispatch()
+        gate.sent.resolve()
+        await Promise.race([gate.free.promise, new Promise((_, reject) => signal.addEventListener("abort", () => reject(new Error("parou"))))])
+        return { text: JSON.stringify(barns) }
+    })
+    return gate
+}
+
+let scene: Awaited<ReturnType<typeof seedScene>>, graph: Graph, art: Buffer
+beforeEach(async () => {
+    ai.available = true
+    revoked.clear()
+    ai.generate.mockReset()
+    answers(barns)
+    await wallReviews().deleteMany({})
+    art ??= await sharp({ create: { width: 640, height: 480, channels: 3, background: "#7a9a5a" } }).png().toBuffer()
+    storage.getFileObject.mockImplementation(async () => ({ contentType: "image/png", body: new Response(new Uint8Array(art)).body }) as never)
+    scene = await seedScene(world.id, "Vila")
+    graph = village()
+    await Barriers.create({ campaignId: world.id, sceneId: scene.id, live: graph, stamp: op() })
+})
+
+type Options = { as?: string; operation?: string; status?: number; sceneId?: string; campaign?: string; access?: number }
+function call(action: string, body?: object, { as = U.gm, operation = op(), status, sceneId = scene.id, campaign = world.id, access = 1 }: Options = {}) {
+    state.user = as
+    const req = new NextRequest("http://localhost/", {
+        method: action ? "POST" : "GET",
+        body: body && JSON.stringify(body),
+        headers: { "Content-Type": "application/json", "X-Operation": operation, "X-Access-Version": String(access) },
+    })
+    return read((wallReviewRoute as unknown as Handler)(req, { params: Promise.resolve({ id: campaign, sceneId, path: action ? [action] : undefined }) as unknown as Promise<{ id: string }> }), status ?? (action === "start" ? 202 : 200))
+}
+const load = (options?: Options) => call("", undefined, options) as Promise<WallReviewDto>
+const reviewed = async () => {
+    await call("start", {})
+    await settleWallReviews()
+    return load()
+}
+const wallsOf = (dto: WallReviewDto, group?: number) => dto.proposal!.groups.filter((_, i) => group === undefined || i === group).flatMap((row) => row.walls.map((wall) => wall.id))
+const apply = (dto: WallReviewDto, walls = wallsOf(dto), options?: Options) => call("apply", { review: dto.proposal!.id, walls, onTable: dto.proposal!.onTable }, options)
+const row = () => Barriers.findOne({ campaignId: world.id, sceneId: scene.id }).lean().orFail()
+const kinds = (g: Graph) => g.walls.map(wallKind)
+const barnsClear = [...Array(8).fill("clear"), ...Array(4).fill("solid")]
+async function activate(sceneId = scene.id) {
+    state.user = U.gm
+    const { revision } = await Scenes.findById(sceneId).lean().orFail(),
+        version = (await CampaignModel.findById(world.id).lean().orFail()).table?.version ?? 0
+    const req = new NextRequest("http://localhost/", { method: "POST", headers: { "X-Operation": op(), "If-Match": String(revision), "X-Table-Version": String(version) } })
+    await read(scenes(req, { params: Promise.resolve({ id: world.id, path: [sceneId, "activate"] }) }))
+}
+const edit = (change: (g: Graph) => void) => {
+    const next = structuredClone(graph)
+    change(next)
+    return Barriers.updateOne({ campaignId: world.id, sceneId: scene.id }, { $set: { live: next, stamp: op() } })
+}
+
+describe("pedir a revisão", () => {
+    it("uma chamada, com a arte limpa e a numerada, e nenhum identificador interno", async () => {
+        const dto = await reviewed()
+        expect(ai.generate).toHaveBeenCalledOnce()
+        const { prompt, instructions, messages, consumption, consumptionKey, endUser } = ai.generate.mock.calls[0]![0]
+        expect(messages[0].content.filter((part: { type: string }) => part.type === "image")).toHaveLength(2)
+        expect(prompt).toContain("c3 common")
+        expect(prompt).toContain("porta")
+        expect(prompt).not.toMatch(/[0-9a-f]{24}|[0-9a-f]{8}-[0-9a-f]{4}/)
+        expect(instructions).not.toContain("coordenadas")
+        expect(consumption).toEqual({ origin: "campaign-battlemap-walls", subject: world.id })
+        expect(consumptionKey).toContain("wall-review:")
+        expect(JSON.stringify(endUser)).toContain(U.gm)
+        expect(dto).toMatchObject({ blocked: null, running: null, failure: null, proposal: { stale: false, onTable: false } })
+        expect(dto.proposal!.groups.map((group) => [group.name, group.walls.length, group.walls[0]!.check])).toEqual([["Celeiro oeste", 4, undefined], ["Celeiro leste", 4, "doubt"]])
+        // Só propõe: a cena continua igual.
+        expect(kinds((await row()).live)).toEqual(Array(12).fill("solid"))
+        expect((await row()).draft).toBeUndefined()
+    })
+    it("repetir o pedido ou pedir de outra janela não paga outra chamada", async () => {
+        const gate = hold(),
+            operation = op()
+        await call("start", {}, { operation })
+        await gate.sent.promise
+        await call("start", {}, { operation })
+        expect((await call("start", {}, { status: 409 })).code).toBe("WALL_REVIEW_RUNNING")
+        expect((await load()).running).toBe(operation)
+        gate.free.resolve()
+        await settleWallReviews()
+        await call("start", {}, { operation })
+        await settleWallReviews()
+        expect(ai.generate).toHaveBeenCalledOnce()
+        expect((await load()).proposal!.id).toBe(operation)
+    })
+    it("sem modelo ou sem paredes, explica o motivo e não chama a IA", async () => {
+        ai.available = false
+        expect((await load()).blocked).toBe(WALL_REVIEW_FAILURES.unavailable)
+        await call("start", {}, { status: 409 })
+        ai.available = true
+        await edit((g) => Object.assign(g, { walls: [], doors: [], vertices: [] }))
+        expect((await load()).blocked).toContain("não tem paredes")
+        await call("start", {}, { status: 409 })
+        expect(ai.generate).not.toHaveBeenCalled()
+    })
+    it("as paredes mudam antes do envio: nada é cobrado", async () => {
+        ai.generate.mockImplementation(async ({ dispatch }: StreamCall) => {
+            await edit((g) => void g.vertices[0]!.x++)
+            await dispatch()
+            throw new Error("não devia enviar")
+        })
+        expect(await reviewed()).toMatchObject({ failure: WALL_REVIEW_FAILURES.changed, proposal: null })
+    })
+    it("resposta inválida e erro do provedor viram falha legível, sem repetir", async () => {
+        answers("não sei")
+        expect((await reviewed()).failure).toBe(WALL_REVIEW_FAILURES.answer)
+        ai.generate.mockImplementation(async ({ dispatch }: StreamCall) => {
+            await dispatch()
+            throw new Error("sk-segredo do provedor")
+        })
+        const dto = await reviewed()
+        expect(dto.failure).toBe(WALL_REVIEW_FAILURES.failed)
+        expect(JSON.stringify(dto)).not.toContain("sk-segredo")
+        expect(ai.generate).toHaveBeenCalledTimes(2)
+    })
+    it("lista vazia é uma revisão sem mudanças", async () => {
+        answers({ changes: [] })
+        expect((await reviewed()).proposal).toMatchObject({ groups: [], stale: false })
+    })
+    it("parar vale só para a revisão que o mestre viu e avisa que pode ter sido cobrada", async () => {
+        const gate = hold(),
+            operation = op()
+        await call("start", {}, { operation })
+        await gate.sent.promise
+        await call("stop", {}, { operation: op() })
+        expect((await load()).running).toBe(operation)
+        expect(await call("stop", {}, { operation })).toMatchObject({ running: null, failure: WALL_REVIEW_FAILURES.stopped })
+        await settleWallReviews()
+        expect(await load()).toMatchObject({ failure: WALL_REVIEW_FAILURES.stopped, proposal: null })
+    })
+    it("o processo cai: a posse vence, vira falha e a chamada não se repete", async () => {
+        for (const [sent, failure] of [[true, "interrupted"], [undefined, "lost"]] as const) {
+            await wallReviews().deleteMany({})
+            await wallReviews().insertOne({ _id: scene.id, campaignId: world.id, createdBy: U.gm, job: { operation: op(), signature: "x", ...(sent ? { sent } : {}), until: Date.now() - 1 }, operations: [], proposal: null, failure: null, createdAt: 0, updatedAt: 0 })
+            expect(await expireWallReviews()).toBe(1)
+            expect((await load()).failure).toBe(WALL_REVIEW_FAILURES[failure])
+        }
+        expect(ai.generate).not.toHaveBeenCalled()
+    })
+})
+
+describe("aplicar", () => {
+    it("na preparação, muda só os trechos aceitos, com desfazer, sem tocar no que está publicado", async () => {
+        const dto = await reviewed()
+        const before = await Scenes.findById(scene.id).lean().orFail()
+        const reply = await apply(dto)
+        expect(reply).toMatchObject({ proposal: null, sceneRevision: before.revision! + 1 })
+        const now = await row()
+        expect(kinds(now.draft!)).toEqual(barnsClear)
+        expect(kinds(now.live)).toEqual(Array(12).fill("solid"))
+        expect(now.draft!.vertices.map(({ id, x, y }) => ({ id, x, y }))).toEqual(graph.vertices.map(({ id, x, y }) => ({ id, x, y })))
+        expect(now.draft!.doors).toMatchObject(graph.doors.map(({ id, start, end }) => ({ id, start, end })))
+        // O desfazer do editor devolve as paredes de antes.
+        const undo = await TableOps.findOne({ campaignId: world.id, state: "undo" }).lean().orFail()
+        const req = new NextRequest("http://localhost/", { method: "POST", body: JSON.stringify({ action: "undo", operation: undo.operation, stamp: now.draftStamp }), headers: { "X-Operation": op(), "X-Access-Version": "1", "If-Match": String(reply.sceneRevision) } })
+        await read(barriers(req, { params: Promise.resolve({ id: world.id, sceneId: scene.id, path: ["commands"] }) as never }))
+        expect(kinds((await row()).draft!)).toEqual(Array(12).fill("solid"))
+    })
+    it("o que não foi marcado continua na proposta, que segue válida", async () => {
+        const dto = await reviewed()
+        const next = (await apply(dto, wallsOf(dto, 0))) as WallReviewDto
+        expect(next.proposal).toMatchObject({ stale: false, groups: [{ name: "Celeiro leste" }] })
+        await apply(next)
+        expect(kinds((await row()).draft!)).toEqual(barnsClear)
+    })
+    it("repetir a mesma operação grava uma vez; com outro conteúdo, recusa", async () => {
+        const dto = await reviewed(),
+            operation = op()
+        const first = await apply(dto, wallsOf(dto, 0), { operation })
+        const again = await call("apply", { review: dto.proposal!.id, walls: wallsOf(dto, 0), onTable: false }, { operation })
+        expect(again.sceneRevision).toBe(first.sceneRevision)
+        expect(await Changes.countDocuments({ sceneId: scene.id })).toBe(1)
+        await apply(dto, wallsOf(dto, 1), { operation, status: 409 })
+    })
+    it("recusa trecho que a IA não propôs", async () => {
+        const dto = await reviewed()
+        await apply(dto, [graph.walls[9]!.id], { status: 400 })
+        expect((await row()).draft).toBeUndefined()
+    })
+    it("parede editada durante a análise: a proposta paga fica, mas não se aplica", async () => {
+        const gate = hold()
+        await call("start", {})
+        await gate.sent.promise
+        await edit((g) => setWallKind(g.walls[9]!, "clear"))
+        gate.free.resolve()
+        await settleWallReviews()
+        const dto = await load()
+        expect(dto.proposal!.stale).toBe(true)
+        expect((await apply(dto, wallsOf(dto), { status: 409 })).code).toBe(WALL_REVIEW_STALE)
+        expect((await row()).draft).toBeUndefined()
+    })
+    it("na mesa, vale na hora; a porta aberta por um jogador não invalida e continua aberta", async () => {
+        await activate()
+        const dto = await reviewed()
+        expect(dto.proposal!.onTable).toBe(true)
+        await Barriers.updateOne({ campaignId: world.id, sceneId: scene.id }, { $set: { "live.doors.0.open": true, stamp: op() } })
+        const version = (await CampaignModel.findById(world.id).lean().orFail()).table!.version
+        const reply = await apply(dto)
+        expect(reply).not.toHaveProperty("sceneRevision")
+        const now = await row()
+        expect(kinds(now.live)).toEqual(barnsClear)
+        expect(now.live.doors[0]!.open).toBe(true)
+        expect(now.draft).toBeUndefined()
+        expect((await CampaignModel.findById(world.id).lean().orFail()).table!.version).toBe(version)
+        expect(await Changes.countDocuments({ sceneId: scene.id, version })).toBe(1)
+    })
+    it("a cena que entrou na mesa depois da análise pede nova confirmação", async () => {
+        const dto = await reviewed()
+        await activate()
+        expect((await apply(dto, wallsOf(dto), { status: 409 })).code).toBe("SCENE_ON_TABLE")
+        expect(kinds((await row()).live)).toEqual(Array(12).fill("solid"))
+        const next = await load()
+        expect(next.proposal).toMatchObject({ onTable: true, stale: false })
+        await apply(next)
+        expect(kinds((await row()).live)).toEqual(barnsClear)
+    })
+    it("um mapa guardado para depois não vai para a mesa nem entra na análise", async () => {
+        await activate()
+        const other = await seedMap(world.id, "Outro mapa")
+        await Scenes.updateOne({ _id: scene.id }, { $set: { mapId: other.mapId, mapVersionId: other.mapVersionId, name: "Outro nome" } })
+        const dto = await reviewed()
+        expect(storage.getFileObject.mock.calls.map((args: unknown[]) => args[0])).toEqual(["secret/Mapa Vila"])
+        await apply(dto)
+        const table = (await CampaignModel.findById(world.id).lean().orFail()).table!
+        expect(table.activeScene).toMatchObject({ mapId: scene.mapId, mapVersionId: scene.mapVersionId, name: "Vila" })
+        expect(await Scenes.findById(scene.id).lean()).toMatchObject({ mapId: other.mapId, mapVersionId: other.mapVersionId, name: "Outro nome" })
+    })
+    it("descartar tira só a proposta que estava na tela", async () => {
+        const dto = await reviewed()
+        expect((await call("dismiss", { review: op() })).proposal).not.toBeNull()
+        expect((await call("dismiss", { review: dto.proposal!.id })).proposal).toBeNull()
+    })
+})
+
+describe("quem pode", () => {
+    it("jogador, outra campanha e simulação não leem nem pedem", async () => {
+        const dto = await reviewed()
+        for (const action of ["", "start"]) await call(action, action ? {} : undefined, { as: U.A, status: 403 })
+        await apply(dto, wallsOf(dto), { as: U.A, status: 403 })
+        await load({ campaign: world.other, status: 404 })
+        state.realUserId = U.admin
+        await load({ status: 404 })
+        expect(ai.generate).toHaveBeenCalledOnce()
+    })
+    it("campanha arquivada só lê, e um acesso que mudou recusa aplicar", async () => {
+        const dto = await reviewed()
+        await apply(dto, wallsOf(dto), { access: 9, status: 409 })
+        await CampaignModel.updateOne({ _id: world.id }, { $set: { status: "archived" } })
+        expect((await load()).blocked).toContain("arquivada")
+        await call("start", {}, { status: 409 })
+    })
+    it("quem perde o acesso durante a análise não recebe a proposta", async () => {
+        const gate = hold()
+        await call("start", {})
+        await gate.sent.promise
+        revoked.add(U.gm)
+        gate.free.resolve()
+        await settleWallReviews()
+        expect((await wallReviews().findOne({ _id: scene.id }))!.proposal).toBeNull()
+    })
+    it("auditoria e avisos levam só contagens e identificadores", async () => {
+        await apply(await reviewed())
+        const sent = JSON.stringify([audit.mock.calls, publish.mock.calls])
+        expect(sent).toContain("revisão-aplicar")
+        expect(sent).not.toMatch(/Celeiro|Telhado|seeThrough/)
+    })
+})
