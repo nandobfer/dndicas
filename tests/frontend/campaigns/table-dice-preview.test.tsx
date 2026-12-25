@@ -16,7 +16,7 @@ it("preserva as identidades ao remover o dado do meio e oferece a mesma ação s
     const [a, , c] = ids()
     fireEvent.click(screen.getAllByLabelText("Remover d6")[1])
     expect(ids()).toEqual([a, c])
-    expect(screen.getByText(/Usando miniaturas/)).toBeTruthy()
+    expect(screen.queryByText(/indisponível/)).toBeNull()
     expect(document.querySelector('[style*="d6-body.png"]')).toBeTruthy()
     click("Recolher dados")
     await waitFor(() => expect(screen.queryByLabelText("Adicionar d6")).toBeNull())

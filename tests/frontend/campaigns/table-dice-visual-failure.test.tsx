@@ -7,6 +7,7 @@ import { DiceContext, useCampaignDice } from "@/features/campaigns/hooks/useCamp
 import { TableSession } from "@/features/campaigns/table/realtime/session"
 import type { Campaign } from "@/features/campaigns/types"
 import { resetDiceBoxPoolForTests, type DiceBoxConstructor } from "@/features/dice-roller/dice-box-loader"
+import { useTableDice } from "@/features/dice-roller/components/table-dice-fab"
 import { rollDice } from "@/features/dice-roller/server/dice-engine"
 import { VISUAL_TIMEOUT_MS } from "@/features/dice-roller/visual/dice-surface"
 
@@ -42,11 +43,17 @@ const entry = (sequence: number, value: number) => ({
 type Row = ReturnType<typeof entry>
 
 let room: TableSession
+/** Faz o papel do botão global de dados, que expande a barra recolhida. */
+function Expand() {
+    const dice = useTableDice()
+    return dice ? <button onClick={(e) => dice.expand(e.currentTarget)}>Expandir dados</button> : null
+}
 function Table() {
     return (
         <DiceContext.Provider value={useCampaignDice(room.campaign, room)}>
             <div id="campaign-history-controls" />
             <TableDiceOverlay />
+            <Expand />
         </DiceContext.Provider>
     )
 }
@@ -142,6 +149,42 @@ it.each(cases)("$failure ($role): mostra só o número oficial e a rolagem segui
     fireEvent.click(screen.getByRole("button", { name: "Histórico de rolagens" }))
     const history = [...document.querySelectorAll<HTMLElement>("[data-roll]")]
     expect(history.map((element) => element.dataset.roll).sort()).toEqual([failed, next].map((row) => row.result.rollId).sort())
+})
+
+it.each(["owner", "player"])("%s com dados preparados na barra: a prévia troca para miniaturas sem aviso, antes, durante e depois dos resultados", async (role) => {
+    initialize.mockRejectedValue(new Error("WebGL"))
+    await setup(role)
+    fireEvent.click(screen.getByRole("button", { name: "Expandir dados" }))
+    fireEvent.click(screen.getByRole("button", { name: "Adicionar d6" }))
+    await advance(0)
+    const expectThumbnails = () => {
+        expect(document.querySelector('[data-preview="failed"]')).toBeTruthy()
+        expect(document.querySelector('[data-unit] [style*="d6-body.png"]')).toBeTruthy()
+        expectNoNotice()
+    }
+    // O palco oficial e a prévia falharam, cada um com o próprio motor.
+    expect(initialize.mock.calls.length).toBeGreaterThanOrEqual(2)
+    expectThumbnails()
+
+    const failed = entry(1, 7)
+    await receive(failed)
+    expect(cards()).toHaveLength(1)
+    expectOfficial(failed)
+    expectThumbnails()
+    await advance(dwellMs)
+    expect(cards()).toHaveLength(0)
+    expectThumbnails()
+
+    // O motor volta: a rolagem seguinte anima e o rascunho aberto não ressuscita o aviso.
+    initialize.mockResolvedValue(undefined)
+    animate.mockResolvedValue(undefined)
+    const next = entry(2, 12)
+    await receive(next)
+    expect(animate).toHaveBeenCalledOnce()
+    expectOfficial(next)
+    await advance(dwellMs)
+    expect(cards()).toHaveLength(0)
+    expectThumbnails()
 })
 
 it("com rolagens simultâneas, a que expira não interfere na que conclui", async () => {

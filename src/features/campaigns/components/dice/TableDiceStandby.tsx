@@ -44,11 +44,6 @@ export function TableDiceStandby({ d }: { d: TableDice }) {
                     </button>
                 </div>
             ))}
-            {status === "failed" && (
-                <span role="status" className="absolute bottom-0 rounded bg-black/80 p-1 text-xs text-white">
-                    Prévia 3D indisponível. Usando miniaturas.
-                </span>
-            )}
         </motion.div>
     )
 }
