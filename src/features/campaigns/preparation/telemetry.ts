@@ -1,6 +1,7 @@
 import { telemetryErrorType, type TelemetryErrorType } from "@nandobfer/integracoes/telemetria"
 import type { TelemetryClient } from "@nandobfer/integracoes/telemetria/browser"
 import type { TelemetryOperation } from "@/features/telemetry/catalog"
+import { recordLast } from "@/features/telemetry/exit"
 import { optedOut } from "@/features/telemetry/opt-out"
 import { trackCampaignAction, type PreparationAction } from "@/lib/observability/umami"
 import { preparationSize, type PreparationSize, type PreparationView } from "../preparation-telemetry-catalog"
@@ -45,7 +46,7 @@ export class PreparationVisit {
     private minutes = new Map<PreparationView, { since: number; size: PreparationSize; ms: number; close: () => void }>()
     private done = new Set<PreparationAction>()
 
-    constructor(private readonly client: Pick<TelemetryClient<TelemetryOperation>, "record">) {}
+    constructor(private readonly client: Pick<TelemetryClient<TelemetryOperation>, "record" | "settings">) {}
 
     /** Relógio que para enquanto a página está oculta. */
     private now() {
@@ -182,15 +183,19 @@ export class PreparationVisit {
             if (ms > open.ms) Object.assign(open, { size, ms })
             return
         }
-        const close = () => {
+        const close = (leaving = document.hidden) => {
             clearTimeout(timer)
-            window.removeEventListener("pagehide", close)
+            window.removeEventListener("pagehide", leave)
             this.minutes.delete(view)
-            this.client.record(`preparation.${view}.interact_${minute.size}`, { outcome: "ok", durationMs: minute.ms })
+            const operation = `preparation.${view}.interact_${minute.size}` as const
+            const result = { outcome: "ok", durationMs: minute.ms } as const
+            if (leaving) recordLast(this.client, operation, result)
+            else this.client.record(operation, result)
         }
-        const minute = { since: now, size, ms, close }
-        const timer = setTimeout(close, INTERACT_EVERY)
-        window.addEventListener("pagehide", close)
+        const leave = () => close(true)
+        const minute = { since: now, size, ms, close: () => close() }
+        const timer = setTimeout(minute.close, INTERACT_EVERY)
+        window.addEventListener("pagehide", leave)
         this.minutes.set(view, minute)
     }
 

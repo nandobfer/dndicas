@@ -1,5 +1,5 @@
 import { loadCampaignStructurer, structurerAvailability } from "@/features/ai/server/campaign-structurer"
-import { reconcileApplications, reconcileRuns, type ReconcileRunDoc } from "../../models/reconcile"
+import { reconcileApplications, reconcileRuns } from "../../models/reconcile"
 import { planTree } from "../../plan/tree"
 import { hasHappened } from "../../plan/view"
 import { archiveEffects } from "../../reconcile/archive"
@@ -11,10 +11,9 @@ import { defaultPlaces } from "../../reconcile/scope"
 import type { PrepBlock } from "../../session-prep/types"
 import type { Master } from "../materials/access"
 import { citedIn } from "../session-prep/queries"
-import { measuring } from "../preparation-telemetry"
 import { costSum, paidRows } from "../structure/costs"
 import { isMine, nextOf, type View } from "./board"
-import { waiting } from "./queue"
+import { endCycle, openCycle, type Acted } from "./cycle"
 import { ignoredIn } from "./reuse"
 import { loadReconcileSource, type ReconcileSource } from "./source"
 import { shelfOf, undoDto } from "./undo"
@@ -82,17 +81,10 @@ function reusableOf(state: ReconcileSource, shelf: Awaited<ReturnType<typeof she
     return [...fromShelf, ...fromPlan]
 }
 
-/**
- * Zerou sem que uma decisão ou aplicação o encerrasse, por exemplo pela edição do item: não se sabe quando foi, e o ciclo fecha sem tempo.
- * `cycle` foi lido antes de `views`: se mudou desde então, quem ler depois resolve.
- */
-async function dropCycle(campaignId: string, cycle: ReconcileRunDoc["cycle"], views: readonly View[]) {
-    if (cycle && !waiting(cycle, views)) await reconcileRuns().updateOne({ _id: campaignId, cycle }, { $unset: { cycle: 1 } }).catch(() => undefined)
-}
-
-export async function readReconcile(master: Master): Promise<ReconcileDto> {
+/** `acted`: a decisão ou aplicação a que esta leitura responde. */
+export async function readReconcile(master: Master, acted: Acted | null = null): Promise<ReconcileDto> {
     const { campaignId } = master
-    const cycle = measuring() ? (await reconcileRuns().findOne({ _id: campaignId }, { projection: { cycle: 1 } }))?.cycle : undefined
+    const cycle = await openCycle(campaignId)
     const state = await loadReconcileSource(campaignId)
     const [run, available, paid, applied, shelf] = await Promise.all([
         reconcileRuns().findOne({ _id: campaignId }),
@@ -103,7 +95,7 @@ export async function readReconcile(master: Master): Promise<ReconcileDto> {
     ])
     const links = linksBetween(state.source, state.targets)
     const views = [...state.views.values()]
-    await dropCycle(campaignId, cycle, views)
+    await endCycle(campaignId, cycle, views, acted)
     const shown = views.filter((view) => view.guard?.protected ? view.target.hold === "protected" : view.pending.length > 0 && view.target.hold !== "played")
     const marks = new Set(shown.flatMap((view) => view.pending.map((cause) => cause.mark)))
     const targets = shown.map((view) => targetDto(view, state, links))

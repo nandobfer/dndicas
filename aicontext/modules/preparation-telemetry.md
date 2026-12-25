@@ -100,8 +100,12 @@ Prefixo `dndicas_preparation_`. Tempo em segundos, sem amostragem. O denominador
 
 **Ciclo da reconciliação.** Abre no primeiro pedido de ajustes (`cycle`, em `campaign_reconcile_runs`). Um novo pedido soma os lugares e mantém o
 início. Fecha quando nada mais espera nesses lugares; item travado, protegido ou já jogado não segura. Só a decisão ou
-aplicação que tira a última pendência o encerra com tempo, e na mesma transação dela (`endCycle`, que lê tudo de novo depois de gravar). Se zerou
-por outro caminho, por exemplo a edição do item depois de uma decisão parcial, a leitura seguinte o fecha sem tempo.
+aplicação que tira a última pendência o encerra com tempo. Se zerou por outro caminho, por exemplo a edição do item depois de uma decisão parcial,
+a leitura seguinte o fecha sem tempo.
+
+**Nada do ciclo entra na transação do mestre** (`reconcile/cycle.ts`): lá, uma falha ou demora da coleta cancelaria a decisão. Quem diz se zerou é a
+leitura que já monta a resposta, depois do commit. Até ela, `cycle.acting` avisa as outras janelas para não fechar o ciclo; a marca de uma decisão
+que caiu vale 5 minutos. Cada acesso tem 1 segundo de prazo, e o que falhar só perde a medida.
 
 **Divergência inédita.** Compara fato e item do plano com a análise anterior. Mudar só o texto do efeito não conta.
 
@@ -124,6 +128,8 @@ duas, e mora em `CampaignScope`: a remontagem da página não a reinicia. O temp
 - A interação mede o pior caso: serve para comparar versões e faixas, não como média.
 - O **minuto** da interação começa no primeiro gesto da área e corre no relógio comum. Trocar de área, ocultar a aba ou sair da Preparação não o
   encerra: a amostra sai no fim dele, ou antes se a página for fechada.
+- **Medição que só fica pronta na saída** vai por `recordLast` (`src/features/telemetry/exit.ts`), que a envia na hora com `keepalive`. O cliente da
+  aba envia ao ocultar, antes do `pagehide`: o que entra na fila dele depois disso pode nunca sair.
 - **Tela nova com tempo próprio:** acrescente a `PREPARATION_VIEWS` e chame `usePreparationView`. `ready` só com o conteúdo atual à vista.
 
 ## Uso, no Umami
@@ -211,7 +217,7 @@ Pedidos, retomadas, falhas, espera, itens, sugestões e custo ficam em `promethe
 
 - Queda logo depois do commit pode perder um sinal. Rodada em andamento quando a coleta foi ligada sai sem duração.
 - `scene.prepare` conta uma descrição que caiu como falha `internal`, mesmo que ela já não tivesse mais serventia.
-- Fechar uma aba que já estava oculta, ou o aparelho encerrá-la, pode perder a interação do minuto em aberto.
+- O aparelho encerrar a aba sem avisar a página (`pagehide`) perde a interação do minuto em aberto. O envio de saída não tem nova tentativa.
 - Envio de arquivo abandonado antes do fim conta o pedido e não tem desfecho.
 - Sem dimensão por campanha, sessão ou pessoa.
 

@@ -8,6 +8,7 @@ import { anotherSchema, applySchema, decideSchema, proposeSchema, reuseSchema, u
 import { missing } from "../access"
 import { loadMaster, requireWritable } from "../materials/access"
 import { applyItems } from "./apply"
+import type { Acted } from "./cycle"
 import { readReconcile } from "./queries"
 import { propose, proposeAnother } from "./queue"
 import { reuse } from "./reuse"
@@ -39,15 +40,16 @@ export const reconcileRoute = withRoute<{ id: string }>(async ({ req, params }) 
             return reply(await readReconcile(master))
         }
         requireWritable(master)
+        let acted: Acted | null = null
         const asks = section === "propose" || section === "another"
         if (section === "propose") await propose(master, revision(), operation(), proposeSchema.parse(await body()).places)
         else if (section === "another") await proposeAnother(master, revision(), operation(), anotherSchema.parse(await body()))
-        else if (section === "decide") await decide(master, operation(), decideSchema.parse(await body()))
-        else if (section === "apply") await applyItems(master, operation(), applySchema.parse(await body()))
+        else if (section === "decide") acted = await decide(master, operation(), decideSchema.parse(await body()))
+        else if (section === "apply") acted = await applyItems(master, operation(), applySchema.parse(await body()))
         else if (section === "undo") await undoApplication(master, z.uuid().parse(id), operation(), undoSchema.parse(await body()))
         else if (section === "reuse") await reuse(master, operation(), reuseSchema.parse(await body()))
         else throw missing()
-        return reply(await readReconcile(master), asks ? 202 : 200)
+        return reply(await readReconcile(master, acted), asks ? 202 : 200)
     } catch (error) {
         if (error instanceof DomainError) throw error
         if (error instanceof z.ZodError) throw new DomainError(400, "Confira os dados e tente novamente.")

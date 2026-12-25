@@ -1,9 +1,12 @@
 /** @vitest-environment happy-dom */
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import { INTERACT_EVERY, OPEN_LIMIT, PreparationVisit, type PreparationPlace } from "@/features/campaigns/preparation/telemetry"
+import { recordLast } from "@/features/telemetry/exit"
 import { trackCampaignAction } from "@/lib/observability/umami"
 
 vi.mock("@/lib/observability/umami", () => ({ trackCampaignAction: vi.fn() }))
+// O envio de saída, com o cliente de verdade, está em `preparation-exit.test.ts`.
+vi.mock("@/features/telemetry/exit", () => ({ recordLast: vi.fn() }))
 
 const at = (area: PreparationPlace["area"], view: PreparationPlace["view"] = null, scene: string | null = null): PreparationPlace => ({ area, view, scene })
 const home = at("visao-geral")
@@ -31,7 +34,8 @@ const go = (place: PreparationPlace) => {
 beforeEach(() => {
     vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "performance", "requestAnimationFrame", "cancelAnimationFrame"] })
     vi.clearAllMocks()
-    visit = new PreparationVisit({ record })
+    vi.mocked(recordLast).mockImplementation((_client, operation, result) => record(operation, result))
+    visit = new PreparationVisit({ record, settings: () => ({ enabled: true, sampleRate: 1 }) })
     const enter = visit.enter.bind(visit)
     visit.enter = (opening) => {
         const leave = enter(opening)

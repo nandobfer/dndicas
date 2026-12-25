@@ -25,6 +25,7 @@ import { editPlan } from "@/features/campaigns/server/plan/plan"
 import { playsRoute } from "@/features/campaigns/server/plays/route"
 import { loadMaster } from "@/features/campaigns/server/materials/access"
 import { recoverReconcile } from "@/features/campaigns/server/reconcile/recovery"
+import { readReconcile } from "@/features/campaigns/server/reconcile/queries"
 import { decide as decideOnServer } from "@/features/campaigns/server/reconcile/review"
 import { reconcileRoute } from "@/features/campaigns/server/reconcile/route"
 import { holdReconcileWorker } from "@/features/campaigns/server/reconcile/wake"
@@ -774,16 +775,24 @@ describe("a coleta para o Prognóstico (DND-147)", () => {
         expect(preparation("reconcile_cycle_seconds_count")).toEqual({ "": 1 })
     })
 
-    /** Decide direto no servidor: já valeu, e nenhuma janela leu os ajustes depois. */
-    const keepUnread = async (rows: ReconcileTargetDto[]) => decideOnServer(await loadMaster(world.id, U.gm), op(), { action: "keep", items: rows.map(seen) } as never)
+    const keep = (rows: ReconcileTargetDto[]) => post("decide", { action: "keep", items: rows.map(seen) })
+    /** Já valeu, mas a resposta ainda não foi montada. */
+    const keepUnanswered = async (rows: ReconcileTargetDto[]) => {
+        const master = await loadMaster(world.id, U.gm)
+        const acted = await decideOnServer(master, op(), { action: "keep", items: rows.map(seen) } as never)
+        return () => readReconcile(master, acted)
+    }
     const waitingNow = async () => (await load()).targets.filter((row) => !row.hold)
 
-    it("D3: a decisão que zera encerra o ciclo na própria transação, e outra janela não muda isso", async () => {
+    it("D3: a resposta da decisão que zera encerra o ciclo, e outra janela que leia antes dela não muda isso", async () => {
         await propose([TWO])
         await sweep()
         const open = await waitingNow()
         await reconcileRuns().updateMany({}, { $set: { "cycle.from": Date.now() - 7_200_000 } })
-        await keepUnread(open)
+        const answer = await keepUnanswered(open)
+        expect(await waitingNow()).toEqual([])
+        expect((await reconcileRuns().findOne({}))!.cycle).toBeDefined()
+        await answer()
         expect((await reconcileRuns().findOne({}))!.cycle).toBeUndefined()
         await Promise.all([load(), load()])
         expect(preparation("reconcile_cycle_seconds_count")).toEqual({ "": 1 })
@@ -795,19 +804,136 @@ describe("a coleta para o Prognóstico (DND-147)", () => {
         await propose([TWO])
         await sweep()
         const open = await waitingNow()
-        await Promise.all([keepUnread(open.slice(0, 1)), keepUnread(open.slice(1))])
+        await Promise.all([keep(open.slice(0, 1)), keep(open.slice(1))])
         expect((await reconcileRuns().findOne({}))!.cycle).toBeUndefined()
         expect(preparation("reconcile_cycle_seconds_count")).toEqual({ "": 1 })
     })
 
-    it("D3: a decisão parcial seguida da edição que zera, sem leitura no meio, não gera tempo", async () => {
+    it("D3: arquivar a cena leva a outra pendência que estava nela, e a aplicação encerra com tempo", async () => {
+        await sessionBlocks().updateOne({ _id: P("Carta") }, { $set: { locked: false } })
+        ai.answer = (item) => (item.canArchive && item.fields[0]!.text === "Ponte" ? { item: item.item, action: "archive", why: "Sem função.", causes: item.causes.map((row) => row.code) } : turnToGuide(item))
+        await propose([TWO])
+        await sweep()
+        const open = await waitingNow()
+        expect(open.map((row) => row.title)).toEqual(expect.arrayContaining(["Ponte", "Emboscada"]))
+        const others = open.filter((row) => !["Ponte", "Emboscada", "Carta"].includes(row.title))
+        if (others.length) await keep(others)
+        await decide("accept", ["Ponte"])
+        expect(preparation("reconcile_cycle_seconds_count")).toEqual({})
+        await apply(["Ponte"])
+        expect(await waitingNow()).toEqual([])
+        expect(preparation("reconcile_cycle_seconds_count")).toEqual({ "": 1 })
+    })
+
+    it("D3: a decisão que caiu no meio não prende o ciclo para sempre", async () => {
+        await propose([TWO])
+        await sweep()
+        await reconcileRuns().updateMany({}, { $set: { "cycle.places": [P("lugar que saiu")], "cycle.acting": [{ id: "a", from: Date.now() }] } })
+        await load()
+        expect((await reconcileRuns().findOne({}))!.cycle).toBeDefined()
+        await reconcileRuns().updateMany({}, { $set: { "cycle.acting": [{ id: "a", from: Date.now() - 600_000 }] } })
+        await load()
+        expect((await reconcileRuns().findOne({}))!.cycle).toBeUndefined()
+        expect(preparation("reconcile_cycle_seconds_count")).toEqual({})
+    })
+
+    it("a decisão recusada não deixa marca no ciclo", async () => {
+        await propose([TWO])
+        await sweep()
+        await post("decide", { action: "keep", items: [{ id: target(await load(), "Ponte").id, stamp: "0".repeat(16) }] }, 409)
+        expect((await reconcileRuns().findOne({}))!.cycle).toEqual({ from: expect.any(Number), places: [TWO], acting: [] })
+    })
+
+    /** As operações do banco que `run` faz dentro da transação, por coleção. */
+    async function inTransaction(run: () => Promise<unknown>) {
+        const seen: string[] = []
+        const names = ["find", "findOne", "findOneAndUpdate", "updateOne", "updateMany", "replaceOne", "insertOne", "deleteOne", "bulkWrite"] as const
+        const proto = mongoose.mongo.Collection.prototype as unknown as Record<string, (...args: unknown[]) => unknown>
+        const spies = names.map((name) => {
+            const original = proto[name]!
+            return vi.spyOn(proto, name).mockImplementation(function (this: { collectionName: string }, ...args: unknown[]) {
+                if (args.some((arg) => (arg as { session?: unknown } | undefined)?.session)) seen.push(`${this.collectionName}.${name}`)
+                return original.apply(this, args)
+            })
+        })
+        try {
+            await run()
+        } finally {
+            for (const spy of spies) spy.mockRestore()
+        }
+        return seen
+    }
+
+    it("com a coleta ligada, decidir e aplicar fazem na transação exatamente o que fazem com ela desligada", async () => {
+        await propose([TWO])
+        await sweep()
+        await decide("accept", ["Ponte"])
+        const cycle = (await reconcileRuns().findOne({}))!.cycle
+        const both = async () => [await inTransaction(() => apply(["Ponte"])), await inTransaction(async () => keep([target(await load(), "Emboscada")]))]
+        const on = await both()
+        expect(on.flat().length).toBeGreaterThan(10)
+        expect(on.flat()).not.toContain("campaign_reconcile_runs.findOne")
+        // O mesmo trabalho outra vez, sem a coleta.
+        await undo()
+        await post("decide", { action: "reopen", items: [seen(await kept("Emboscada"))] })
+        await decide("accept", ["Ponte"])
+        await reconcileRuns().updateMany({}, { $set: { cycle } })
+        telemetry.configure({ enabled: false })
+        expect(await both()).toEqual(on)
+    })
+    const kept = async (title: string) => (await load()).kept.find((row) => row.title === title)! as never
+
+    it("a coleta que falha não impede a decisão nem a aplicação, e só a medida se perde", async () => {
+        await propose([TWO])
+        await sweep()
+        await decide("accept", ["Ponte"])
+        const proto = mongoose.mongo.Collection.prototype as unknown as Record<string, (...args: unknown[]) => unknown>
+        const failed: string[] = []
+        const spies = ["findOne", "updateOne"].map((name) => {
+            const original = proto[name]!
+            return vi.spyOn(proto, name).mockImplementation(function (this: { collectionName: string }, ...args: unknown[]) {
+                if (this.collectionName !== "campaign_reconcile_runs" || !JSON.stringify(args).includes("cycle")) return original.apply(this, args)
+                failed.push(name)
+                return Promise.reject(Object.assign(new Error("operation exceeded time limit"), { code: 50 }))
+            })
+        })
+        await apply(["Ponte"])
+        await keep(await waitingNow())
+        expect(await waitingNow()).toEqual([])
+        for (const spy of spies) spy.mockRestore()
+        expect(failed).toEqual(expect.arrayContaining(["findOne", "updateOne"]))
+        expect(results("reconcile.apply_part")).toEqual({ ok: 1 })
+        expect(results("reconcile.decide")).toEqual({ ok: 2 })
+        expect(preparation("reconcile_cycle_seconds_count")).toEqual({})
+        // A leitura seguinte fecha o ciclo, sem tempo.
+        await load()
+        expect((await reconcileRuns().findOne({}))!.cycle).toBeUndefined()
+        expect(preparation("reconcile_cycle_seconds_count")).toEqual({})
+    })
+
+    it("não conseguir encerrar o ciclo também não muda a resposta da decisão", async () => {
+        await propose([TWO])
+        await sweep()
+        const open = await waitingNow()
+        const proto = mongoose.mongo.Collection.prototype as unknown as Record<string, (...args: unknown[]) => unknown>
+        const original = proto.updateOne!
+        const spy = vi.spyOn(proto, "updateOne").mockImplementation(function (this: unknown, ...args: unknown[]) {
+            return JSON.stringify(args[1]) === '{"$unset":{"cycle":1}}' ? Promise.reject(new Error("sem banco")) : original.apply(this, args)
+        })
+        const answer = await keep(open)
+        spy.mockRestore()
+        expect(answer.targets.filter((row) => !row.hold)).toEqual([])
+        expect(preparation("reconcile_cycle_seconds_count")).toEqual({})
+    })
+
+    it("D3: a decisão parcial seguida da edição que zera não gera tempo", async () => {
         await propose([TWO])
         await sweep()
         const open = await waitingNow()
         // Tudo da cena Ponte fica esperando; o resto é decidido.
         const bridge = (row: ReconcileTargetDto) => ["Ponte", "Emboscada"].includes(row.title)
         const { revision } = (await CampaignPlans.findOne({ campaignId: world.id }).lean())!
-        await keepUnread(open.filter((row) => !bridge(row)))
+        await keep(open.filter((row) => !bridge(row)))
         expect((await reconcileRuns().findOne({}))!.cycle).toMatchObject({ from: expect.any(Number), places: [TWO] })
         await editPlan(world.id, U.gm, revision, op(), [{ type: "remove", id: P("Ponte") }])
         expect(await waitingNow()).toEqual([])
@@ -820,7 +946,7 @@ describe("a coleta para o Prognóstico (DND-147)", () => {
         await sweep()
         const open = await waitingNow()
         await reconcileRuns().updateMany({}, { $set: { "cycle.places": [P("A guerra")] } })
-        await keepUnread(open.filter((row) => row.title !== "Cerco"))
+        await keep(open.filter((row) => row.title !== "Cerco"))
         expect(preparation("reconcile_cycle_seconds_count")).toEqual({})
         await decide("accept", ["Cerco"])
         expect(preparation("reconcile_cycle_seconds_count")).toEqual({})
@@ -833,7 +959,7 @@ describe("a coleta para o Prognóstico (DND-147)", () => {
         await sweep()
         const open = await waitingNow()
         await reconcileRuns().updateMany({}, { $set: { "cycle.places": [P("lugar que saiu")] } })
-        await keepUnread(open.slice(0, 1))
+        await keep(open.slice(0, 1))
         expect((await reconcileRuns().findOne({}))!.cycle).toBeDefined()
         expect(preparation("reconcile_cycle_seconds_count")).toEqual({})
     })

@@ -7,9 +7,10 @@ import type { DecideInput } from "../../reconcile/schema"
 import type { Target } from "../../reconcile/types"
 import { ownerTransaction } from "../journal/entries"
 import type { Master } from "../materials/access"
-import { countSuggestions, measurePreparation, observeCycle } from "../preparation-telemetry"
+import { countSuggestions, measurePreparation } from "../preparation-telemetry"
 import { inputOf, isMine, loadBoard, rowId, viewsOf, type View } from "./board"
-import { endCycle, reconcileConflict } from "./queue"
+import { inCycle, type Acted } from "./cycle"
+import { reconcileConflict } from "./queue"
 import { auditReconcile, notifyReconcile } from "./realtime"
 import { loadReconcileSource } from "./source"
 
@@ -47,18 +48,22 @@ function accepted(view: View, input: Extract<DecideInput, { action: "accept" }>,
 /** Veio da IA, e não do próprio mestre. */
 const proposed = ({ item }: View) => Boolean(item && item.action !== "none" && (item.action !== "adapt" || Object.keys(item.fields).length))
 
-export async function decide(master: Master, operation: string, input: DecideInput) {
-    const { changed, suggested, cycle } = await measurePreparation("reconcile.decide", () => record(master, operation, input), { skip: ({ changed }) => !changed })
-    if (!changed) return
-    if (cycle) observeCycle(cycle.from, cycle.to)
+export async function decide(master: Master, operation: string, input: DecideInput): Promise<Acted | null> {
+    const run = () => measurePreparation("reconcile.decide", () => record(master, operation, input), { skip: ({ changed }) => !changed })
+    // Aceitar ou recusar uma proposta não tira a pendência: só manter e proteger tiram.
+    const clears = input.action === "keep" || input.action === "protect"
+    const { value, acted } = clears ? await inCycle(master.campaignId, run, ({ changed }) => changed) : { value: await run(), acted: null }
+    const { changed, suggested } = value
+    if (!changed) return null
     if (input.action === "accept") countSuggestions("reconcile", input.fields ? "adjusted" : "accepted", suggested)
     if (input.action === "reject") countSuggestions("reconcile", "discarded", suggested)
     await auditReconcile(master.userId, master.campaignId, { action: input.action, items: input.items.length })
     await notifyReconcile(master.campaignId, master.userId, ["keep", "reopen", "protect", "unprotect"].includes(input.action))
+    return acted
 }
 
-/** `suggested`: quantos dos itens decididos tinham uma proposta da IA. */
-async function record(master: Master, operation: string, input: DecideInput): Promise<{ changed: boolean; suggested: number; cycle: Awaited<ReturnType<typeof endCycle>> }> {
+/** `changed`: os itens decididos, como estavam; nulo se o pedido já valia. `suggested`: quantos dos itens decididos tinham uma proposta da IA. */
+async function record(master: Master, operation: string, input: DecideInput): Promise<{ changed: View[] | null; suggested: number }> {
     const { campaignId, userId } = master
     // O que aconteceu é lido fora da transação; o que se decide, dentro dela.
     const { affects } = await loadReconcileSource(campaignId)
@@ -66,7 +71,7 @@ async function record(master: Master, operation: string, input: DecideInput): Pr
         const loaded = await loadBoard(campaignId, session)
         const views = viewsOf(loaded, affects)
         const rows = input.items.map(({ id, stamp }) => ({ id, stamp, view: views.get(id), item: loaded.items.get(id), guard: loaded.guards.get(id) }))
-        if (rows.every((row) => row.item?.operation === operation || row.guard?.operation === operation)) return { changed: false, suggested: 0, cycle: null }
+        if (rows.every((row) => row.item?.operation === operation || row.guard?.operation === operation)) return { changed: null, suggested: 0 }
         if (rows.some((row) => row.view?.stamp !== row.stamp)) throw reconcileConflict()
         for (const row of rows) {
             const view = row.view!
@@ -99,9 +104,7 @@ async function record(master: Master, operation: string, input: DecideInput): Pr
                 if (view.item && input.action === "protect") await put({ state: "open" })
             }
         }
-        // Aceitar ou recusar uma proposta não tira a pendência: só manter e proteger tiram.
-        const cycle = input.action === "keep" || input.action === "protect" ? await endCycle(campaignId, rows.map((row) => row.view!), session) : null
-        return { changed: true, suggested: rows.filter(({ view }) => proposed(view!)).length, cycle }
+        return { changed: rows.map((row) => row.view!), suggested: rows.filter(({ view }) => proposed(view!)).length }
     }).catch((error: { code?: number }) => {
         throw error.code === 11000 ? reconcileConflict() : error
     })

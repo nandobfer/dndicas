@@ -6,11 +6,12 @@ import { subjectLabel, usable, writeBrief, writeNode, writeScript, type Fields }
 import type { applySchema } from "../../reconcile/schema"
 import { ownerTransaction } from "../journal/entries"
 import type { Master } from "../materials/access"
-import { countItems, measurePreparation, observeCycle } from "../preparation-telemetry"
+import { countItems, measurePreparation } from "../preparation-telemetry"
 import { rewritten } from "../session-prep/edit"
 import type { z } from "zod"
 import { nextOf, rowId, type View } from "./board"
-import { endCycle, reconcileConflict } from "./queue"
+import { inCycle, type Acted } from "./cycle"
+import { reconcileConflict } from "./queue"
 import { auditReconcile } from "./realtime"
 import { holdRequests } from "./requests"
 import { settle } from "./review"
@@ -45,12 +46,13 @@ function reachOf(views: ReadonlyMap<string, View>, rows: readonly { view: View }
     }
 }
 
-export async function applyItems(master: Master, operation: string, input: z.output<typeof applySchema>) {
-    const done = await measurePreparation("reconcile.apply_part", () => apply(master, operation, input), { skip: (value) => !value, as: (value) => (value!.whole ? "reconcile.apply_all" : "reconcile.apply_part") })
-    if (!done) return
+export async function applyItems(master: Master, operation: string, input: z.output<typeof applySchema>): Promise<Acted | null> {
+    const run = () => measurePreparation("reconcile.apply_part", () => apply(master, operation, input), { skip: (value) => !value, as: (value) => (value!.whole ? "reconcile.apply_all" : "reconcile.apply_part") })
+    const { value: done, acted } = await inCycle(master.campaignId, run, (value) => value && value.solved)
+    if (!done) return null
     countItems("reconcile", "preserved", done.fixed)
-    if (done.cycle) observeCycle(done.cycle.from, done.cycle.to)
     await wrote(done.viewer, done.written)
+    return acted
 }
 
 async function apply(master: Master, operation: string, { items }: z.output<typeof applySchema>) {
@@ -123,10 +125,9 @@ async function apply(master: Master, operation: string, { items }: z.output<type
                 { _id: operation, campaignId, kind: "apply", changes, planVersion: written.planVersion, sessionVersions: written.sessions.flatMap(({ sessionId, version }) => (version === null ? [] : [{ sessionId, version }])), at, by: userId, undone: null },
                 { session },
             )
-            const cycle = await endCycle(campaignId, rows.map((row) => row.view), session)
             const count = (type: ReconcileChange["type"]) => changes.filter((row) => row.type === type).length
             await auditReconcile(userId, campaignId, { action: "aplicar", adaptados: count("text"), arquivados: count("archived") + count("removed"), mantidos: count("settled") }, session)
-            return { viewer, written, cycle, ...reachOf(loaded.views, rows) }
+            return { viewer, written, solved: rows.map((row) => row.view), ...reachOf(loaded.views, rows) }
         }),
     )
 }
