@@ -43,7 +43,7 @@ Em uma cena publicada, **Fichas** abre as instâncias autorizadas. **Combate** a
 - **Escala automática:** largura útil ÷ largura útil da janela maximizada nesta tela, até 100%. A referência não desce de 976 px. As contas ficam em `table/sheet-scale.ts`.
 - **Só a largura conta.** Mudança de altura mexe apenas na rolagem. A barra vertical fica sempre reservada, para não mudar a escala ao surgir.
 - **Zoom manual:** botões do cabeçalho, pinça e Ctrl + roda, de 25% a 200%. Fica ao redimensionar, até **Ajustar à janela**. Cada abertura começa em automático e nada é salvo.
-- **`SheetScaleSurface` escreve direto nos elementos.** Não passe a escala por estado do React: a ficha seria renderizada a cada quadro do redimensionamento.
+- **`SheetScaleSurface` escreve direto nos elementos.** Não passe a escala por estado do React: a ficha seria renderizada a cada quadro do redimensionamento. O invólucro usa `contain: layout`: sem isso, o Firefox soma o tamanho sem escala à área rolável.
 - **Leitura e foco:** o mesmo trecho continua no topo quando a escala muda. Ao voltar de minimizada, a rolagem volta e o foco retorna ao campo, exceto no toque.
 - **Fora da escala:** barra de ações, avisos e **Alterar retrato** (`data-sheet-aside`). O que abre sobre a ficha usa portal, em tamanho normal. A escala e a rolagem da janela não rolam a página: elas chamam `announceAnchorMove` (`rules/utils/anchor-move.ts`), e a lista de @ e o menu de tabela seguem o cursor por `onAnchorMove`. Camada nova ancorada em conteúdo da ficha faz o mesmo.
 - **Toque:** a ficha não recebe as regras de 44 px e de 16 px da mesa (`data-sheet-scale` em `globals.css`). No celular ela abre inteira na largura; ampliada, um dedo a desloca nos dois eixos.

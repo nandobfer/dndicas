@@ -167,6 +167,12 @@ describe("escala automática", () => {
         await maximize(/^Maximizar janela/, "91%")
         expect(stage().style.width).toBe("976px")
     })
+    // O happy-dom não calcula a área rolável: isto só garante que a contenção do tamanho sem escala continua no invólucro.
+    it("o tamanho sem escala não vira espaço rolável", () => {
+        render(tree())
+        expect(stage().parentElement).toBe(holder())
+        expect(holder()).toHaveClass("contain-layout")
+    })
     it("outra tela recalcula a referência", () => {
         render(tree())
         resized({ screen: 1440 })

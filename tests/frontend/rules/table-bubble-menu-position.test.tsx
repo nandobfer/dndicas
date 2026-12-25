@@ -75,6 +75,25 @@ it("nas laterais, não passa das bordas", () => {
     emit("selectionUpdate")
     expect(place().left).toBe(view.right - MENU.width)
 })
+it("em área mais estreita que uma linha de botões, quebra em linhas e mantém todas as ações dentro dela", () => {
+    // Celular de 320 px: sete alvos de 44 px não cabem lado a lado.
+    vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockReturnValue(new DOMRect(8, 200, 304, 400))
+    const row = 330
+    const limit = (element: HTMLElement) => Number.parseFloat(element.style.maxWidth) || Infinity
+    vi.spyOn(HTMLElement.prototype, "offsetWidth", "get").mockImplementation(function (this: HTMLElement) {
+        return Math.min(row, limit(this))
+    })
+    vi.spyOn(HTMLElement.prototype, "offsetHeight", "get").mockImplementation(function (this: HTMLElement) {
+        return limit(this) < row ? 100 : 54
+    })
+    at(290, 400)
+    open()
+    expect(menu().firstElementChild).toHaveClass("flex-wrap")
+    expect(screen.getAllByRole("button")).toHaveLength(7)
+    // Encostado nas duas bordas e acima da célula, já com a altura das duas linhas.
+    expect(menu().style.maxWidth).toBe("304px")
+    expect(place()).toEqual({ left: 8, top: 292, visibility: "visible" })
+})
 it("acompanha a rolagem e a escala, e some com a célula fora da área", () => {
     at(400, 400)
     open()

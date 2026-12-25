@@ -60,6 +60,8 @@ export const TableBubbleMenu = ({ editor, containerRef }: { editor: Editor | nul
             const menu = menuRef.current
             if (!menu || !containerRef.current) return
             const area = visibleArea(containerRef.current)
+            // Sem largura para uma linha só, os botões quebram em mais linhas. A altura é medida depois disso.
+            menu.style.maxWidth = `${area.right - area.left}px`
             const cell = editor.view.coordsAtPos(editor.state.selection.from)
             const { offsetWidth: width, offsetHeight: height } = menu
             const above = cell.top - height - GAP
@@ -97,10 +99,10 @@ export const TableBubbleMenu = ({ editor, containerRef }: { editor: Editor | nul
                 role="group"
                 aria-label="Ações da tabela"
                 data-touch-targets
-                style={{ position: "fixed", top: 0, left: 0, zIndex: 9999, pointerEvents: "auto" }}
+                style={{ position: "fixed", top: 0, left: 0, width: "max-content", zIndex: 9999, pointerEvents: "auto" }}
                 onMouseDown={(e) => e.preventDefault()}
             >
-                <div className="flex items-center gap-0.5 rounded-lg border border-white/10 bg-black/80 backdrop-blur-md p-1 shadow-2xl">
+                <div className="flex flex-wrap items-center gap-0.5 rounded-lg border border-white/10 bg-black/80 backdrop-blur-md p-1 shadow-2xl">
                     <SimpleGlassTooltip content="Adicionar coluna à esquerda">
                         <button type="button" aria-label="Adicionar coluna à esquerda" className={btnClass} onClick={() => editor.chain().focus().addColumnBefore().run()}>
                             <ArrowLeftToLine className="h-3.5 w-3.5 text-white/70" />

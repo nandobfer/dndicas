@@ -3,7 +3,7 @@ import type { ReactNode } from "react"
 import { afterEach, beforeEach, expect, it, vi } from "vitest"
 import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react"
 import { CharacterSheetWindow } from "@/features/campaigns/components/combat/CharacterSheetWindow"
-import { COMPACT_QUERY } from "@/features/campaigns/hooks/useTableLayout"
+import { COARSE_QUERY, COMPACT_QUERY, useTableLayout } from "@/features/campaigns/hooks/useTableLayout"
 import type { Campaign } from "@/features/campaigns/types"
 import { installLayout, layout, resized } from "../campaigns/sheet-stage"
 import { Collected, collected, connectCollector, leavePage } from "./collector"
@@ -20,7 +20,7 @@ const count = () => ({ fit: collected(fit, "ok"), zoom: collected(zoom, "ok") })
 let before: ReturnType<typeof count>,
     send: ReturnType<typeof connectCollector>
 let phone = false
-/** Janela pequena de um computador: a mesma medida do celular, sem toque. */
+/** Janela pequena de um computador: a mesma medida do celular, com o mouse como ponteiro principal. */
 let short = false
 const gained = () => ({ fit: count().fit - before.fit, zoom: count().zoom - before.zoom })
 const button = (name: string) => screen.getByRole("button", { name })
@@ -33,7 +33,7 @@ const window_ = (key = "1") => (
 beforeEach(() => {
     phone = short = false
     installLayout()
-    vi.stubGlobal("matchMedia", (query: string) => ({ matches: (query === COMPACT_QUERY && (phone || short)) || (query === "(pointer: coarse)" && phone), addEventListener() {}, removeEventListener() {} }))
+    vi.stubGlobal("matchMedia", (query: string) => ({ matches: (query === COMPACT_QUERY && (phone || short)) || (query === COARSE_QUERY && phone), addEventListener() {}, removeEventListener() {} }))
     send = connectCollector()
     before = count()
 })
@@ -90,6 +90,21 @@ it("janela pequena de computador não é celular: conta", async () => {
     short = true
     Object.assign(layout, { screen: 1280, frame: 1264 })
     render(window_())
+    fireEvent.click(button("Aumentar zoom da ficha"))
+    act(leavePage)
+    await waitFor(() => expect(gained()).toEqual({ fit: 1, zoom: 1 }))
+})
+
+it("notebook com tela de toque conta, mesmo depois de um toque no mapa", async () => {
+    short = true
+    Object.assign(layout, { screen: 1280, frame: 1264 })
+    const Table = () => <p>{useTableLayout().large ? "alvos grandes" : "alvos normais"}</p>
+    const pointer = (pointerType: string) => fireEvent(screen.getByText(/^alvos/), Object.assign(new Event("pointerup", { bubbles: true }), { pointerType }))
+    const view = render(<Table />)
+    pointer("touch")
+    pointer("mouse")
+    expect(screen.getByText("alvos grandes")).toBeInTheDocument()
+    view.rerender(<><Table />{window_()}</>)
     fireEvent.click(button("Aumentar zoom da ficha"))
     act(leavePage)
     await waitFor(() => expect(gained()).toEqual({ fit: 1, zoom: 1 }))

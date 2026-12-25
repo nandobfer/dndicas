@@ -153,7 +153,8 @@ export function SheetScaleSurface({ children, ...props }: Props) {
         }
     }, [scale])
     return (
-        <div ref={holder} data-sheet-scale="auto" className="mx-auto">
+        // `contain-layout`: o Firefox soma à área rolável também o tamanho sem escala, e sobraria espaço vazio depois da ficha.
+        <div ref={holder} data-sheet-scale="auto" className="mx-auto contain-layout">
             <div ref={stage} data-sheet-stage className="origin-top-left">
                 {children}
             </div>

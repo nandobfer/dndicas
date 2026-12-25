@@ -3,7 +3,7 @@ import { useSyncExternalStore } from "react"
 /** Mesma medida dos estilos compactos em `globals.css`: celular em pé ou deitado. */
 export const COMPACT_QUERY = "(max-width: 767.98px), (max-height: 499.98px)"
 export const SIDE_QUERY = "(max-height: 499.98px) and (orientation: landscape)"
-const COARSE_QUERY = "(pointer: coarse)"
+export const COARSE_QUERY = "(pointer: coarse)"
 
 export type TableLayout = {
     /** Tela pequena: cabeçalho em uma linha, dock e um painel por vez. */
@@ -66,5 +66,7 @@ function snapshot() {
     }
     return state
 }
+/** Celular: tela pequena em que o dedo é o ponteiro principal. Um toque na tela de um notebook não o torna celular. */
+export const isPhone = () => matches(COMPACT_QUERY) && matches(COARSE_QUERY)
 /** Formato da tela e último tipo de ponteiro. Só muda classes: girar o aparelho não desmonta a mesa. */
 export const useTableLayout = () => useSyncExternalStore(subscribe, snapshot, () => none)

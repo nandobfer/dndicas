@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useState, type ComponentProps } from "react"
 import { useTelemetry } from "@nandobfer/integracoes/telemetria/react"
 import type { TelemetryOperation } from "@/features/telemetry/catalog"
-import { useTableLayout } from "../../hooks/useTableLayout"
+import { isPhone, useTableLayout } from "../../hooks/useTableLayout"
 import { useCompactWindows } from "../../hooks/useTableShell"
 import { SheetScale } from "../../table/sheet-scale"
 import { SheetSignals } from "../../table/telemetry"
@@ -14,14 +14,15 @@ type Props = Omit<ComponentProps<typeof CampaignSheetEditor>, "frame"> & { hidde
 
 /** Ficha de personagem na mesa: o desenho desktop da página da ficha, em escala. Cada abertura começa ajustada à janela. */
 export function CharacterSheetWindow({ hidden, ...editor }: Props) {
-    const { compact, touch, large } = useTableLayout(),
+    const { touch } = useTableLayout(),
         docked = useCompactWindows()
     const client = useTelemetry<TelemetryOperation>()
     const [scale] = useState(() => new SheetScale()),
         [signals] = useState(() => new SheetSignals(client))
     useEffect(() => signals.watch(), [signals])
-    // No celular a ficha inteira abre pequena e a pinça é o uso normal: medir ali distorceria a proporção. Janela pequena sem toque conta.
-    const phone = compact && large
+    // No celular a ficha inteira abre pequena e a pinça é o uso normal: medir ali distorceria a proporção.
+    // Decidido na abertura: o ajuste e o zoom contam juntos, ou nenhum dos dois.
+    const [phone] = useState(isPhone)
     const onFit = useCallback(() => {
         if (!phone) signals.fitted()
     }, [signals, phone])
