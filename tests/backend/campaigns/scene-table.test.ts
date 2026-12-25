@@ -24,6 +24,8 @@ import { seedMap, seedScene, tableOf } from "./scene-fixture"
 import { op, read, setupWorld, world } from "./world/fixture"
 import { state, U } from "./world/mocks"
 import { collect, outcomes } from "../telemetry/signals"
+import { telemetry } from "@/features/telemetry/server/telemetry"
+import { SceneOperations } from "@/features/campaigns/models/scenes"
 
 vi.mock("@/lib/db", async () => (await import("./world/mocks")).db)
 vi.mock("@/core/database/db", async () => (await import("./world/mocks")).coreDb)
@@ -361,6 +363,27 @@ describe("um pedido, um desfecho, mesmo com o processo reiniciado (DND-108)", ()
         await countedOutcomes().deleteMany({})
         expect((await send(a.id, "activate", { operation: lost })).status).toBe(409)
         expect(gained()).toEqual({ cancelled: 1 })
+    })
+
+    it("com a coleta desligada, resolver, recusar e desistir respondem igual e não gravam marca", async () => {
+        collect()
+        const a = await seedScene(world.id, "Praça")
+        const gained = [since("scene.activate"), since("scene.expose")]
+        const lost = op()
+        await countedOutcomes().deleteMany({})
+        telemetry.configure({ enabled: false })
+        try {
+            expect(await read(scenes("settle", "POST", { operation: lost }))).toEqual({ applied: false })
+            const exists = vi.spyOn(SceneOperations, "exists")
+            expect((await send(a.id, "activate", { operation: lost })).status).toBe(409)
+            expect((await send(a.id, "activate", { version: 99 })).status).toBe(409)
+            expect(exists).not.toHaveBeenCalled()
+            expect(await read(scenes("dismiss", "POST"))).toEqual({ dismissed: true })
+            expect(await countedOutcomes().countDocuments({})).toBe(0)
+        } finally {
+            collect()
+        }
+        expect(gained.map((read) => read())).toEqual([{}, {}])
     })
 
     it("a recusa vale pelo cancelamento que chega depois, também em outro processo", async () => {

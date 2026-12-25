@@ -4,6 +4,7 @@ import { DomainError } from "@/lib/api/route"
 import { telemetry } from "@/features/telemetry/server/telemetry"
 import { MOVE_BLOCKED } from "../barriers/blocked"
 import { countedOutcomes } from "../models/counted-outcomes"
+import { admissionProof, admittedUser } from "./admission-proof"
 import {
     CAMPAIGN_AI_AREAS,
     CAMPAIGN_AI_ORIGINS,
@@ -13,6 +14,7 @@ import {
     CAMPAIGN_STAGE_BUCKETS,
     CAMPAIGN_TRANSPORTS,
     CAMPAIGN_UNTIMED,
+    SYNC_PROOF_HEADER,
     SYNC_REASON_HEADER,
     SYNC_RECHECK,
     syncReason,
@@ -40,6 +42,9 @@ const stages = telemetry.histogram("dndicas_campaign_stage_seconds", { help: "Es
 const aiCost = telemetry.counter("dndicas_campaign_ai_cost_usd_total", "Custo de IA das sessões, cobrado e estimado")
 const aiTokens = telemetry.counter("dndicas_campaign_ai_tokens_total", "Tokens das gerações de IA das sessões, de entrada e de saída")
 const aiUnknown = telemetry.counter("dndicas_campaign_ai_unknown_cost_total", "Gerações de IA das sessões sem custo cobrado conhecido")
+
+/** Desligada, a medição também não lê nem grava nada. */
+const measuring = () => telemetry.settings().enabled
 
 function safely(emit: () => void) {
     try {
@@ -109,7 +114,7 @@ export async function measureCampaign<T>(
         value = await run()
     } catch (error) {
         const took = seconds()
-        if (!(await ignore?.(error))) countCampaign(operation, campaignFailure(error), took)
+        if (measuring() && !(await ignore?.(error))) countCampaign(operation, campaignFailure(error), took)
         throw error
     }
     safely(() => {
@@ -120,9 +125,10 @@ export async function measureCampaign<T>(
 
 /**
  * Se este é o primeiro desfecho do pedido. A recusa e o cancelamento, ou o reenvio da mesma desistência, chegam em qualquer ordem e em
- * qualquer processo: quem decide é o banco. Sem ele, conta: é melhor um desfecho a mais do que esconder a falha.
+ * qualquer processo: quem decide é o banco. Sem ele, conta: é melhor um desfecho a mais do que esconder a falha. Desligada, `false`.
  */
 export async function firstOutcome(scope: "scene" | "expose" | "sync" | "sync-failed", campaignId: string, operation: string): Promise<boolean> {
+    if (!measuring()) return false
     if (mongoose.connection.readyState !== 1) return true
     const _id = `${scope}:${campaignId}:${operation}`.toLowerCase()
     try {
@@ -132,20 +138,65 @@ export async function firstOutcome(scope: "scene" | "expose" | "sync" | "sync-fa
     }
 }
 
+/** Desfechos que uma pessoa pode somar por minuto, em memória. O que passa não conta nem grava. */
+export const RECOVERIES_PER_MINUTE = 60
+const PEOPLE = 5_000
+const globalQuota = globalThis as typeof globalThis & { __campaignRecoveryQuota?: Map<string, { left: number; until: number }> }
+const quota = (globalQuota.__campaignRecoveryQuota ??= new Map())
+/** Quantos dos `amount` desfechos ainda cabem no minuto desta pessoa. */
+function allowed(userId: string, amount = 1): number {
+    const now = Date.now()
+    let mine = quota.get(userId)
+    if (!mine || mine.until <= now) {
+        if (quota.size >= PEOPLE) for (const [key, { until }] of quota) if (until <= now) quota.delete(key)
+        if (quota.size >= PEOPLE) return 0
+        quota.set(userId, (mine = { left: RECOVERIES_PER_MINUTE, until: now + 60_000 }))
+    }
+    const taken = Math.min(amount, mine.left)
+    mine.left -= taken
+    return taken
+}
+
+/** Entregue pela sala a quem ela admitiu. Desligada a coleta, não há prova, e o navegador nem confere os pendentes. */
+export const recoveryProof = (campaignId: string, userId: string) => (measuring() ? admissionProof(campaignId, userId) : undefined)
+
+/**
+ * A pessoa logada que a sala desta campanha já admitiu, mesmo que tenha perdido o acesso depois. Se a sessão não pôde ser lida, vale a
+ * assinatura: a falha técnica também precisa contar.
+ */
+async function admitted(headers: Pick<Headers, "get">, campaignId: string): Promise<string | undefined> {
+    const userId = admittedUser(campaignId, headers.get(SYNC_PROOF_HEADER))
+    if (!userId) return
+    const { auth } = await import("@/features/perfix/server/auth")
+    const session = await auth().catch(() => ({ userId }))
+    return session.userId === userId ? userId : undefined
+}
+
 interface Resend {
+    headers: Pick<Headers, "get">
     campaignId: string
     operation: string
 }
-/** Como terminou um comando que a sala não respondeu, uma vez por pedido. `failed` não é o fim: a tentativa seguinte ainda conta o dela. */
-export async function countRecovery({ campaignId, operation }: Resend, outcome: CampaignRecovery) {
+/**
+ * Como terminou um comando que a sala não respondeu, uma vez por pedido e só para quem ela admitiu. `failed` não é o fim: a tentativa
+ * seguinte ainda conta o dela.
+ */
+export async function countRecovery({ headers, campaignId, operation }: Resend, outcome: CampaignRecovery) {
+    if (!measuring()) return
+    const userId = await admitted(headers, campaignId)
+    if (!userId || !allowed(userId)) return
     if (await firstOutcome(outcome === "failed" ? "sync-failed" : "sync", campaignId, operation)) safely(() => recoveries({ outcome }))
+}
+/** Pendentes que o navegador desistiu de conferir, somados. Chega pela sala, de quem está nela. */
+export function countLost(userId: string, amount: number) {
+    safely(() => recoveries({ outcome: "lost" }, allowed(userId, amount)))
 }
 /**
  * Mede a consulta ou o reenvio por HTTP de um comando que a sala não respondeu, desde a conferência de acesso: quem saiu da campanha é
  * recusado antes de chegar ao comando. `outcome` diz como terminou o que deu certo; sem valor, ainda não terminou.
  */
-export async function measureRecovery<T>(headers: Pick<Headers, "get">, resend: Resend, run: () => Promise<T>, outcome?: (value: T) => CampaignRecovery | undefined): Promise<T> {
-    const reason = headers.get(SYNC_REASON_HEADER)
+export async function measureRecovery<T>(resend: Resend, run: () => Promise<T>, outcome?: (value: T) => CampaignRecovery | undefined): Promise<T> {
+    const reason = resend.headers.get(SYNC_REASON_HEADER)
     // Identificadores vêm do pedido: sem o formato certo, não são de nenhum comando.
     const known = (syncReason(reason) === "fallback" || reason === SYNC_RECHECK) && mongoose.isObjectIdOrHexString(resend.campaignId) && z.uuid().safeParse(resend.operation).success
     if (!known) return run()
@@ -162,7 +213,7 @@ export async function measureRecovery<T>(headers: Pick<Headers, "get">, resend: 
 }
 /** As rotas de comando da mesa. O reenvio que vale é contado em `commitTable`, que sabe se ele já tinha valido. */
 export const measureResend = <T>(req: Pick<Request, "headers">, campaignId: string, run: () => Promise<T>) =>
-    measureRecovery(req.headers, { campaignId, operation: req.headers.get("X-Operation") ?? "" }, run)
+    measureRecovery({ headers: req.headers, campaignId, operation: req.headers.get("X-Operation") ?? "" }, run)
 
 export const countCommand = (transport: CampaignTransport, repeated: boolean) => safely(() => commands({ transport, kind: repeated ? "repeated" : "new" }))
 export const countBytes = (direction: "in" | "out", amount: number) => safely(() => bytes({ direction }, amount))

@@ -53,6 +53,9 @@ let enemy = false
 import { controller } from "@/features/hocuspocus/server/controller"
 import type { CloseReason } from "@/features/hocuspocus/server/lifecycle"
 import { collect, outcomes, published } from "../telemetry/signals"
+import { telemetry } from "@/features/telemetry/server/telemetry"
+import { admittedUser } from "@/features/campaigns/server/admission-proof"
+import { RECOVERIES_PER_MINUTE } from "@/features/campaigns/server/telemetry"
 import { currentSessionVersion } from "@/features/auth/auth-options"
 import { requirePermissions } from "@/features/perfix/server/access"
 const commit = vi.hoisted(() => vi.fn())
@@ -1695,4 +1698,28 @@ it("a recusa ao entrar em Ver como encerra só a conexão do mestre, e a sala se
     expect(presentations.size).toBe(1)
     message("2", { type: "combat-watch", requestId: crypto.randomUUID() })
     await vi.waitFor(() => expect(send).toHaveBeenCalledWith("2", expect.objectContaining({ type: "combat-state" })))
+})
+it("entrega a prova de admissão só com a coleta ligada e soma os pendentes que o navegador desistiu de conferir (DND-108)", async () => {
+    vi.stubEnv("AUTH_SECRET", "segredo-de-teste")
+    const proofs = () => send.mock.calls.filter(([, message]) => message.type === "roster").map(([id, message]) => [id, message.proof])
+    try {
+        telemetry.configure({ enabled: false })
+        await joined()
+        expect(proofs().every(([, proof]) => proof === undefined)).toBe(true)
+        collect()
+        send.mockClear()
+        await admit(scope, actor("novo"), 3, true)
+        receive({ id: "3", type: "join", payload: "" })
+        await vi.waitFor(() => expect(proofs()).toHaveLength(3))
+        expect(Object.fromEntries(proofs().map(([id, proof]) => [id, admittedUser(scope.id, proof)]))).toEqual({ 1: "gm", 2: "p", 3: "novo" })
+        const lost = () => published("dndicas_campaign_sync_recoveries_total", { outcome: "lost" })
+        const before = lost()
+        receive({ id: "2", type: "message", payload: JSON.stringify({ type: "lost", count: 3 }) })
+        await vi.waitFor(() => expect(lost()).toBe(before + 3))
+        // O mesmo limite por minuto dos demais desfechos.
+        for (let i = 0; i < 3; i++) receive({ id: "2", type: "message", payload: JSON.stringify({ type: "lost", count: 100 }) })
+        await vi.waitFor(() => expect(lost()).toBe(before + RECOVERIES_PER_MINUTE))
+    } finally {
+        vi.unstubAllEnvs()
+    }
 })

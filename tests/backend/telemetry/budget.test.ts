@@ -1,4 +1,4 @@
-import { beforeAll, expect, it } from "vitest"
+import { beforeAll, expect, it, vi } from "vitest"
 import { TELEMETRY_SERVER_LIMITS } from "@nandobfer/integracoes/telemetria"
 import {
     CAMPAIGN_AI_AREAS,
@@ -10,9 +10,10 @@ import {
     CAMPAIGN_SERVER_OPERATIONS,
     CAMPAIGN_STAGES,
     CAMPAIGN_TRANSPORTS,
+    syncHeaders,
     type CampaignOperation,
 } from "@/features/campaigns/telemetry-catalog"
-import { countAiUsage, countBytes, countCampaign, countCommand, countRecovery, countRoomClosed, countRoomOpened, observeStage, seedCampaignSeries } from "@/features/campaigns/server/telemetry"
+import { countAiUsage, countBytes, countCampaign, countCommand, countRecovery, countRoomClosed, countRoomOpened, observeStage, recoveryProof, seedCampaignSeries } from "@/features/campaigns/server/telemetry"
 import { CAMPAIGN_SERIES_QUOTA, TELEMETRY_SCRAPE_SAMPLES_LIMIT, TELEMETRY_SERIES_LIMIT } from "@/features/telemetry/budget"
 import { TELEMETRY_CATALOG } from "@/features/telemetry/catalog"
 import { telemetry } from "@/features/telemetry/server/telemetry"
@@ -22,6 +23,8 @@ import { HttpMetrics } from "@/lib/observability/metrics"
 const operations = Object.keys(CAMPAIGN_SERVER_OPERATIONS) as CampaignOperation[]
 const samples = (text: string) => text.split("\n").filter((line) => line && !line.startsWith("#"))
 
+vi.mock("@/features/perfix/server/auth", () => ({ auth: async () => ({ userId: "p" }) }))
+
 /** Tudo o que Campanhas consegue publicar, de uma vez. */
 beforeAll(async () => {
     telemetry.configure({ enabled: true, sampleRate: 1 })
@@ -29,7 +32,9 @@ beforeAll(async () => {
     for (const operation of operations) for (const result of CAMPAIGN_RESULTS) countCampaign(operation, result, 0.2)
     for (const transport of CAMPAIGN_TRANSPORTS) for (const repeated of [true, false]) countCommand(transport, repeated)
     for (const direction of ["in", "out"] as const) countBytes(direction, 10)
-    for (const outcome of CAMPAIGN_RECOVERIES) await countRecovery({ campaignId: "c", operation: outcome }, outcome)
+    vi.stubEnv("AUTH_SECRET", "segredo-de-teste")
+    const headers = new Headers(syncHeaders("fallback", recoveryProof("c", "p")))
+    for (const outcome of CAMPAIGN_RECOVERIES) await countRecovery({ headers, campaignId: "c", operation: outcome }, outcome)
     countRoomOpened()
     for (const reason of CAMPAIGN_ROOM_CLOSES) countRoomClosed(reason)
     for (const stage of CAMPAIGN_STAGES) for (const phase of ["wait", "work"] as const) observeStage(stage, phase, 1_000, 61_000)

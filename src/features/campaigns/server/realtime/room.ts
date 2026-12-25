@@ -42,7 +42,7 @@ import { commitCombat } from "../combat"
 import type { RoomScene } from "./vision-scene"
 import type { SoundEvent, SoundView } from "../../sound/schema"
 import { requirePlayable } from "../adventures/playable"
-import { campaignFailure, countBytes, countCampaign, countRoomClosed, countRoomOpened } from "../telemetry"
+import { campaignFailure, countBytes, countCampaign, countLost, countRoomClosed, countRoomOpened, recoveryProof } from "../telemetry"
 import type { CampaignRoomClose } from "../../telemetry-catalog"
 
 type Identity = { id: string; realUserId: string; viewAs: string; expires: number; sessionVersion: unknown }
@@ -577,7 +577,10 @@ async function open(s: Scope, first: Identity, remove: () => void) {
         const members = Array.from(peers)
             .filter(([, p]) => valid(p))
             .map(([id, p]) => ({ id, member: p.member }))
-        for (const { id } of members) link.send(id, { type: "roster", members, diceSince: peers.get(id)!.diceSince })
+        for (const { id } of members) {
+            const { diceSince, actor } = peers.get(id)!
+            link.send(id, { type: "roster", members, diceSince, proof: recoveryProof(s.id, actor.id) })
+        }
     }
     function drop(id: string) {
         watching.delete(id)
@@ -943,6 +946,7 @@ async function open(s: Scope, first: Identity, remove: () => void) {
             return
         }
         if (!m || m.type === "sound" || m.type === "playback" || !valid(p)) return discard?.()
+        if (m.type === "lost") return countLost(p.actor.id, m.count)
         if (m.type === "observe") {
             if (!p.owner) return drop(id)
             p.active = false

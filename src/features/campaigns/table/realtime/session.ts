@@ -19,7 +19,8 @@ import { mergeScene, solidWalls, wallTest, type Glimpse, type SourceMove, type W
 import { Doc, applyUpdate } from "yjs"
 import { MOVE_BLOCKED, MoveBlocked, isMoveBlockedResponse } from "../../barriers/blocked"
 import type { TableSignals } from "../telemetry"
-import { SYNC_REASON_HEADER, SYNC_RECHECK } from "../../telemetry-catalog"
+import { SYNC_RECHECK, syncHeaders } from "../../telemetry-catalog"
+import { Unsettled } from "./unsettled"
 import { CommandRefused, UnconfirmedOperation } from "./errors"
 
 type Sample = Extract<Command, { action: "move" }> | import("../../tokens/schema").Transform | Visual
@@ -67,6 +68,7 @@ type Message = {
     count: number
     delta: Point
     diceSince?: number
+    proof?: string
     cursor: import("../editor/schema").Cursor
     type: string
     members: { id: string; member: string }[]
@@ -436,7 +438,7 @@ export class TableSession {
     }
     media?: (event:import('../../media/schema').Presentation)=>void
     document?: (event:import('../../media/schema').DocumentPresentation)=>void
-    receive(m: Message | DiceEvent | SoundEvent | PlaybackEvent | import('../../media/schema').Presentation | import('../../media/schema').DocumentPresentation | { type: "roster"; members: Message["members"]; diceSince: number }) {
+    receive(m: Message | DiceEvent | SoundEvent | PlaybackEvent | import('../../media/schema').Presentation | import('../../media/schema').DocumentPresentation | { type: "roster"; members: Message["members"]; diceSince: number; proof?: string }) {
         if(m.type==='media-present'){if(this.ready&&!this.observing&&'presentationId' in m)this.media?.(m);return}
         if(m.type==='document-present'){if(this.ready&&!this.observing&&'entryId' in m)this.document?.(m);return}
         if (m.type.startsWith("sound-")) {
@@ -616,13 +618,15 @@ export class TableSession {
                 this.moves.delete(member)
                 this.visual?.(undefined, member)
             }
-            if (!this.ready) {
+            this.proof = m.proof
+            const entered = !this.ready
+            if (entered) {
                 this.admission++
                 this.recovering = false
                 this.diceSince = m.diceSince ?? 0
-                this.recheck()
             }
             this.ready = true
+            if (entered) void this.unsettled.settle()
             this.changed()
             for (const id of this.cursors.keys()) if (!this.members.has(id)) this.cursors.delete(id)
             this.paint?.()
@@ -696,16 +700,18 @@ export class TableSession {
         if (m.type === "ack" || m.type === "refused")
             this.pending.get(m.operation)?.(m.type === "ack" ? m.result : m.code === MOVE_BLOCKED ? false : null)
     }
-    /** Comandos que a sala não respondeu e cuja recuperação também não teve resposta: o servidor pode não saber dela. */
-    private readonly unsettled = new Set<string>()
-    /** A conexão voltou: o servidor confere o que houve com cada um e registra. Serve só à medição, e a tela não muda. */
-    private recheck() {
-        for (const operation of this.unsettled) {
-            this.unsettled.delete(operation)
-            void api.get(`${this.base}/operations/${operation}`, { headers: { [SYNC_REASON_HEADER]: SYNC_RECHECK } }).catch((error) => {
-                if (!answered(error)) this.unsettled.add(operation)
-            })
-        }
+    /** Prova de que a sala admitiu esta pessoa: vai com a consulta e o reenvio, só para a medição. */
+    proof?: string
+    /** O servidor confere o que houve com cada comando e registra. A tela não muda. */
+    private readonly unsettled = new Unsettled({
+        ready: () => this.ready,
+        ask: (operation) =>
+            api.get(`${this.base}/operations/${operation}`, { headers: syncHeaders(SYNC_RECHECK, this.proof), timeout: 10_000 }).then(() => true, answered),
+        lose: (count) => this.send({ type: "lost", count: Math.min(count, 100) }),
+    })
+    /** Sem prova, a coleta está desligada: não há o que conferir. */
+    private unsettle(operation: string) {
+        if (this.proof) this.unsettled.add(operation)
     }
     async command(...args: Parameters<TableSession["execute"]>) {
         if (!this.ready || this.switching || this.observing) throw Error("Aguarde a reconexão ou volte à visão do mestre.")
@@ -730,7 +736,7 @@ export class TableSession {
         let reason: "oversize" | "fallback" = "oversize"
         const lookup = async () => {
             const url = `${this.base}/operations/${operation}${kind === "drawings" ? "?editor=1" : ""}`
-            const found = (await api.get(url, reason === "fallback" ? { headers: { [SYNC_REASON_HEADER]: reason } } : undefined)).data.data.result
+            const found = (await api.get(url, reason === "fallback" ? { headers: syncHeaders(reason, this.proof) } : undefined)).data.data.result
             return found?.kind === kind ? ({ ...found, synced: true } as DrawingResult) : undefined
         }
         if (this.ready && new TextEncoder().encode(JSON.stringify(data)).length < 65000) {
@@ -749,7 +755,7 @@ export class TableSession {
             if (result === null) throw new CommandRefused("A seleção mudou ou você não tem permissão. Confira a mesa e tente novamente.")
             reason = "fallback"
             const found = await lookup().catch((error) => {
-                if (!answered(error)) this.unsettled.add(operation)
+                if (!answered(error)) this.unsettle(operation)
                 throw new UnconfirmedOperation()
             })
             if (found) {
@@ -772,14 +778,14 @@ export class TableSession {
                                 "If-Match": this.version,
                                 "X-Access-Version": this.campaign.accessVersion,
                                 "X-Scene": this.sceneId,
-                                [SYNC_REASON_HEADER]: reason,
+                                ...syncHeaders(reason, reason === "fallback" ? this.proof : undefined),
                             },
                         },
                     )
                 ).data.data as DrawingResult,
             lookup,
         ).catch((error) => {
-            if (reason === "fallback" && error instanceof UnconfirmedOperation) this.unsettled.add(operation)
+            if (reason === "fallback" && error instanceof UnconfirmedOperation) this.unsettle(operation)
             throw error
         })
         await Promise.all([this.key, this.drawingKey].map((queryKey) => this.client.invalidateQueries({ queryKey })))
@@ -805,6 +811,7 @@ export class TableSession {
         this.switching = false
         this.indicators.clear()
         this.ready = false
+        this.unsettled.pause()
         this.provider = undefined
         this.members.clear()
         this.boardParts = []

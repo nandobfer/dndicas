@@ -452,7 +452,7 @@ export async function commitTable(
     const transport = live ? "ws" : syncReason(headers.get(SYNC_REASON_HEADER))
     const result = await measureCampaign(tableSignal(kind, cmd.action), () => measure(attempt, (r) => r.repeat), { skip: (r) => r.repeat })
     countCommand(transport, result.repeat)
-    if (transport === "fallback") await countRecovery({ campaignId, operation }, result.repeat ? "confirmed" : "resent")
+    if (transport === "fallback") await countRecovery({ headers, campaignId, operation }, result.repeat ? "confirmed" : "resent")
     if (result.repeat)
         return ok(
             { operation, revision: result.revision, created: result.created, synced: true, repeated: true },

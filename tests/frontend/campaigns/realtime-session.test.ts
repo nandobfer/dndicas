@@ -1,5 +1,5 @@
 /** @vitest-environment happy-dom */
-import { expect, it, vi } from "vitest"
+import { afterEach, describe, expect, it, vi } from "vitest"
 import { QueryClient } from "@tanstack/react-query"
 import { TableContext, TableSession, interpolate, useTableSession } from "@/features/campaigns/table/realtime/session"
 import { useCampaignTokens } from "@/features/campaigns/hooks/useCampaignTokens"
@@ -284,6 +284,98 @@ it("declara por que o comando foi por HTTP: grande demais para a sala ou sem res
     room.disconnect()
     await lost
     expect(reasons()).toEqual(["oversize", "fallback"])
+})
+describe("a conferência dos comandos sem resposta tem limite (DND-108)", () => {
+    /** Uma mesa sem HTTP, com a sala indo e voltando. `asked`: comandos conferidos, na ordem. */
+    function table() {
+        vi.useFakeTimers()
+        vi.clearAllMocks()
+        const room = new TableSession({ id: "a", me: { userId: "b" }, accessVersion: 4 } as Campaign, "scene", 5, new QueryClient(), vi.fn())
+        const send = vi.spyOn(room, "send").mockImplementation(() => {})
+        const back = () => room.receive({ type: "roster", members: [], diceSince: 0, proof: "prova" } as unknown as Parameters<typeof room.receive>[0])
+        const down = () => vi.mocked(api.get).mockRejectedValue(Error("Sem rede"))
+        const asked = () => vi.mocked(api.get).mock.calls.filter(([, config]) => (config?.headers as Record<string, string>)?.["X-Sync-Reason"] === "recheck").map(([url]) => url.split("/").at(-1))
+        const lost = () => send.mock.calls.map(([message]) => message as { type: string; count: number }).filter(({ type }) => type === "lost").map(({ count }) => count)
+        down()
+        back()
+        return {
+            room, back, down, asked, lost,
+            async drop() {
+                const operation = crypto.randomUUID()
+                if (!room.ready) back()
+                const sent = room.command("tokens", move("i"), operation).catch(() => {})
+                room.disconnect()
+                await sent
+                return operation
+            },
+        }
+    }
+    afterEach(() => {
+        vi.useRealTimers()
+        vi.mocked(api.get).mockReset()
+    })
+
+    it("um de cada vez, com a prova da sala", async () => {
+        const { room, drop, back, asked } = table()
+        // Cada volta tenta um só: sem rede para ele, sem rede para os outros.
+        const operations = [await drop(), await drop(), await drop()]
+        const before = asked().length
+        back()
+        await vi.advanceTimersByTimeAsync(0)
+        expect(asked()).toHaveLength(before + 1)
+        room.disconnect()
+        vi.mocked(api.get).mockClear()
+        const answers: (() => void)[] = []
+        vi.mocked(api.get).mockImplementation(() => new Promise((resolve) => answers.push(() => resolve({ data: { data: { result: null } } }))))
+        back()
+        for (let i = 1; i <= 3; i++) {
+            expect(asked()).toHaveLength(i)
+            answers.at(-1)!()
+            await vi.advanceTimersByTimeAsync(0)
+        }
+        expect(asked().sort()).toEqual(operations.sort())
+        expect(api.get).toHaveBeenCalledWith(expect.any(String), { headers: { "X-Sync-Reason": "recheck", "X-Sync-Proof": "prova" }, timeout: 10_000 })
+        await vi.advanceTimersByTimeAsync(60_000)
+        expect(asked()).toHaveLength(3)
+    })
+
+    it("desiste depois de três tentativas, espaçadas, e avisa a sala uma vez", async () => {
+        const { drop, back, asked, lost } = table()
+        const operation = await drop()
+        back()
+        await vi.advanceTimersByTimeAsync(4_999)
+        expect(asked()).toEqual([operation])
+        await vi.advanceTimersByTimeAsync(1)
+        expect([asked().length, lost()]).toEqual([2, []])
+        await vi.advanceTimersByTimeAsync(5_000)
+        expect([asked().length, lost()]).toEqual([3, [1]])
+        await vi.advanceTimersByTimeAsync(120_000)
+        expect([asked().length, lost()]).toEqual([3, [1]])
+    })
+
+    it("fora do ar não consulta, e o que venceu sai da fila sem consulta", async () => {
+        const { drop, back, asked, lost } = table()
+        await drop()
+        await vi.advanceTimersByTimeAsync(10 * 60_000 + 1)
+        expect(asked()).toEqual([])
+        back()
+        await vi.advanceTimersByTimeAsync(0)
+        expect([asked(), lost()]).toEqual([[], [1]])
+    })
+
+    it("a fila tem teto: o mais antigo sai e entra na mesma soma", async () => {
+        const { UNSETTLED_ITEMS, Unsettled } = await import("@/features/campaigns/table/realtime/unsettled")
+        let ready = false
+        const ask = vi.fn(async () => true),
+            lose = vi.fn()
+        const queue = new Unsettled({ ready: () => ready, ask, lose })
+        for (let i = 0; i < UNSETTLED_ITEMS + 2; i++) queue.add(`c${i}`)
+        queue.add(`c${UNSETTLED_ITEMS}`)
+        ready = true
+        await queue.settle()
+        expect(ask.mock.calls.flat()).toEqual(Array.from({ length: UNSETTLED_ITEMS }, (_, i) => `c${i + 2}`))
+        expect(lose.mock.calls).toEqual([[2]])
+    })
 })
 it("arrastar por vários quadros usa só a sala, sem HTTP, e solta com um cancelamento (DND-108)", () => {
     vi.useFakeTimers()

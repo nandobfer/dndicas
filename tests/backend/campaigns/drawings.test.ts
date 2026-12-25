@@ -19,6 +19,11 @@ import { GET as getTool, POST as postTool } from "@/app/api/campaigns/[id]/table
 import { DELETE } from "@/app/api/campaigns/[id]/scenes/[[...path]]/route"
 import { newShape } from "@/features/campaigns/drawings/geometry"
 import { collect, outcomes, published } from "../telemetry/signals"
+import { telemetry } from "@/features/telemetry/server/telemetry"
+import { admissionProof } from "@/features/campaigns/server/admission-proof"
+import { RECOVERIES_PER_MINUTE, recoveryProof } from "@/features/campaigns/server/telemetry"
+import { countedOutcomes } from "@/features/campaigns/models/counted-outcomes"
+process.env.AUTH_SECRET ||= "segredo-de-teste"
 const m = vi.hoisted(() => ({
     user: "p",
     allowed: true,
@@ -43,6 +48,8 @@ vi.mock("@/features/auth/server/actor", () => ({
     },
 }))
 vi.mock("@/features/perfix/server/access", () => ({
+    // A sessão continua existindo quando a permissão acaba.
+    requestAccess: async () => ({ userId: m.user }),
     requireAccess: async () => {
         if (!m.allowed || m.revoked.has(m.user)) throw new DomainError(403, "Negado")
         return { userId: m.user, realUserId: m.user, viewAsHeader: "none" }
@@ -161,7 +168,7 @@ function call(body?: unknown, path = body ? ["commands"] : [], operation = crypt
                 "X-Operation": operation,
                 "If-Match": String(version),
                 "X-Access-Version": "1",
-                ...(reason ? { "X-Sync-Reason": reason } : {}),
+                ...(reason ? { "X-Sync-Reason": reason, "X-Sync-Proof": recoveryProof(id, m.user) ?? "" } : {}),
             },
         }),
         { params: Promise.resolve({ id, path }) },
@@ -191,7 +198,7 @@ it("separa o HTTP por tamanho do que veio da sala sem resposta, com um desfecho 
     const before = count()
     const gained = () => Object.fromEntries(Object.entries(count()).map(([key, value]) => [key, value - before[key]!]).filter(([, value]) => value))
     const lookup = async (operationId: string) =>
-        (await (await operationResult(new NextRequest("http://localhost/", { headers: { "X-Sync-Reason": "fallback" } }), { params: Promise.resolve({ id, operationId }) })).json()).data.result
+        (await (await operationResult(new NextRequest("http://localhost/", { headers: { "X-Sync-Reason": "fallback", "X-Sync-Proof": recoveryProof(id, m.user)! } }), { params: Promise.resolve({ id, operationId }) })).json()).data.result
     const post = (reason?: string, operation = crypto.randomUUID(), version = 1) => call(create, undefined, operation, version, reason)
     expect((await post("oversize")).status).toBe(200)
     // Um valor desconhecido não vira rótulo.
@@ -238,12 +245,12 @@ describe("o comando que a sala não respondeu, da queda até o coletor (DND-108)
             return route(request(url, "POST", config?.headers, body), { params: Promise.resolve({ id, path: ["commands"] }) })
         }))
         const room = new TableSession({ id, me: { userId: "p" }, accessVersion: 1 } as import("@/features/campaigns/types").Campaign, sceneId, 1, new QueryClient(), vi.fn())
-        vi.spyOn(room, "send").mockImplementation(() => {})
-        const back = () => room.receive({ type: "roster", members: [] } as unknown as Parameters<typeof room.receive>[0])
+        const send = vi.spyOn(room, "send").mockImplementation(() => {})
+        const back = () => room.receive({ type: "roster", members: [], proof: recoveryProof(id, "p") } as unknown as Parameters<typeof room.receive>[0])
         back()
         const before = count()
         return {
-            wire, get, post, back,
+            wire, get, post, back, send,
             /** Envia pela sala, que cai antes de responder. */
             async drop(operation: string = crypto.randomUUID(), [kind, cmd]: [string, unknown] = ["drawings", create]) {
                 const sent = room.command(kind as "drawings", cmd as typeof create, operation)
@@ -326,13 +333,101 @@ describe("o comando que a sala não respondeu, da queda até o coletor (DND-108)
 
     it("sem sessão, com identificador inválido ou sem declarar o motivo, nada é contado", async () => {
         const table = await setup()
-        const ask = (operationId: string, reason?: string) => operationResult(new NextRequest("http://localhost/", { headers: reason ? { "X-Sync-Reason": reason } : {} }), { params: Promise.resolve({ id, operationId }) })
+        const ask = (operationId: string, reason?: string) => operationResult(new NextRequest("http://localhost/", { headers: { "X-Sync-Proof": recoveryProof(id, "p")!, ...(reason ? { "X-Sync-Reason": reason } : {}) } }), { params: Promise.resolve({ id, operationId }) })
         expect((await ask("minha-campanha", "fallback")).status).toBe(404)
         m.beforeAuth.mockRejectedValueOnce(new DomainError(401, "Faça login"))
         expect((await ask(crypto.randomUUID(), "fallback")).status).toBe(401)
         m.allowed = false
         expect((await ask(crypto.randomUUID())).status).toBe(403)
         expect(table.gained()).toEqual({})
+    })
+
+    const marks = () => countedOutcomes().countDocuments({ _id: { $regex: `:${id}:` } })
+    const consult = (proof?: string, operationId: string = crypto.randomUUID()) =>
+        operationResult(new NextRequest("http://localhost/", { headers: { "X-Sync-Reason": "fallback", ...(proof ? { "X-Sync-Proof": proof } : {}) } }), { params: Promise.resolve({ id, operationId }) })
+
+    it("só quem a sala já admitiu produz descarte: quem nunca participou não conta nem grava", async () => {
+        const table = await setup()
+        const mine = recoveryProof(id, "p")!
+        m.user = "estranho"
+        const [, until, signature] = mine.split(".")
+        const forged = [undefined, "", "a.b.c", mine, recoveryProof(oid(), "estranho"), `estranho.${until}.${signature}`, admissionProof(id, "estranho", Date.now() - 25 * 3_600_000)]
+        for (const proof of forged) expect((await consult(proof)).status).toBe(404)
+        // Pelo reenvio também não.
+        expect((await drawings(new NextRequest("http://localhost/", { method: "POST", body: JSON.stringify(create), headers: { "X-Operation": crypto.randomUUID(), "If-Match": "1", "X-Access-Version": "1", "X-Sync-Reason": "fallback", "X-Sync-Proof": mine } }), { params: Promise.resolve({ id, path: ["commands"] }) })).status).toBe(404)
+        expect([table.gained(), await marks()]).toEqual([{}, 0])
+        // Quem participou e foi removido.
+        m.user = "p"
+        await MemberModel.updateOne({ campaignId: id, userId: "p" }, { status: "removed" })
+        expect((await consult(mine)).status).toBe(404)
+        expect([table.gained(), await marks()]).toEqual([{ discarded: 1 }, 1])
+    })
+
+    it("limita os desfechos por pessoa e por minuto, sem mudar a resposta", async () => {
+        const table = await setup()
+        m.user = "insistente"
+        const proof = recoveryProof(id, "insistente")
+        for (let i = 0; i < RECOVERIES_PER_MINUTE + 5; i++) expect((await consult(proof)).status).toBe(404)
+        expect([table.gained(), await marks()]).toEqual([{ discarded: RECOVERIES_PER_MINUTE }, RECOVERIES_PER_MINUTE])
+        const now = Date.now()
+        vi.spyOn(Date, "now").mockReturnValue(now + 61_000)
+        await consult(proof)
+        expect(table.gained()).toEqual({ discarded: RECOVERIES_PER_MINUTE + 1 })
+    })
+
+    it("com a coleta desligada, consulta e reenvio respondem igual e não gravam marca", async () => {
+        const table = await setup()
+        const proof = recoveryProof(id, "p")!
+        telemetry.configure({ enabled: false })
+        try {
+            expect(recoveryProof(id, "p")).toBeUndefined()
+            const lost = crypto.randomUUID()
+            expect((await (await consult(proof, lost)).json()).data).toEqual({ result: null })
+            const sent = await drawings(new NextRequest("http://localhost/", { method: "POST", body: JSON.stringify(create), headers: { "X-Operation": lost, "If-Match": "1", "X-Access-Version": "1", "X-Sync-Reason": "fallback", "X-Sync-Proof": proof } }), { params: Promise.resolve({ id, path: ["commands"] }) })
+            expect([sent.status, (await sent.json()).data]).toMatchObject([200, { operation: lost }])
+            expect((await (await consult(proof, lost)).json()).data).toEqual({ result: { kind: "drawings", revision: 1 } })
+            // Nem gasta o limite por minuto da pessoa.
+            m.allowed = false
+            for (let i = 0; i < RECOVERIES_PER_MINUTE; i++) expect((await consult(proof)).status).toBe(403)
+            m.allowed = true
+            expect(await marks()).toBe(0)
+            // A sala deixa de entregar a prova, e o navegador não guarda nada para conferir.
+            table.back()
+            table.wire.network = false
+            await table.drop()
+            table.get.mockClear()
+            table.back()
+            expect(table.get).not.toHaveBeenCalled()
+        } finally {
+            collect()
+        }
+        expect(table.gained()).toEqual({})
+        m.allowed = false
+        await consult(proof)
+        expect(table.gained()).toEqual({ discarded: 1 })
+    })
+
+    it("a sala que volta antes de a consulta falhar ainda confere o comando", async () => {
+        const table = await setup()
+        const held = Promise.withResolvers<void>()
+        table.wire.network = false
+        table.wire.before.mockImplementationOnce(() => held.promise)
+        vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] })
+        try {
+            const sent = table.drop()
+            await vi.waitFor(() => expect(table.get).toHaveBeenCalledOnce())
+            table.back()
+            held.resolve()
+            expect(await sent).toBeInstanceOf(Error)
+            expect(table.get).toHaveBeenCalledOnce()
+            table.wire.network = true
+            // Sem outra volta da sala.
+            await vi.advanceTimersByTimeAsync(5_000)
+            expect(table.get).toHaveBeenCalledTimes(2)
+        } finally {
+            vi.useRealTimers()
+        }
+        await vi.waitFor(() => expect(table.gained()).toEqual({ failed: 1 }))
     })
 })
 it("serializa repetições, preserva autoria e nega escrita alheia", async () => {

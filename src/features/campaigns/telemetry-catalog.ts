@@ -88,14 +88,18 @@ export type CampaignTransport = (typeof CAMPAIGN_TRANSPORTS)[number]
 export const SYNC_REASON_HEADER = "X-Sync-Reason"
 export const syncReason = (value: string | null | undefined): CampaignTransport => (value === "oversize" || value === "fallback" ? value : "http")
 
+/** A prova de admissão que a sala entregou. Sem ela, o desfecho de um comando não conta. */
+export const SYNC_PROOF_HEADER = "X-Sync-Proof"
+export const syncHeaders = (reason: string, proof?: string): Record<string, string> => ({ [SYNC_REASON_HEADER]: reason, ...(proof ? { [SYNC_PROOF_HEADER]: proof } : {}) })
+
 /** Só na consulta de um comando: a sala voltou depois de uma consulta ou um reenvio que nem teve resposta. */
 export const SYNC_RECHECK = "recheck"
 
 /**
  * Comando sem resposta da sala. `confirmed`: já tinha valido. `resent`: valeu no reenvio. `discarded`: recusado, na consulta ou no reenvio.
- * `failed`: a consulta ou o reenvio falhou, e a tentativa seguinte ainda pode valer.
+ * `failed`: a consulta ou o reenvio falhou, e a tentativa seguinte ainda pode valer. `lost`: o navegador desistiu de conferir.
  */
-export const CAMPAIGN_RECOVERIES = ["confirmed", "resent", "discarded", "failed"] as const
+export const CAMPAIGN_RECOVERIES = ["confirmed", "resent", "discarded", "failed", "lost"] as const
 export type CampaignRecovery = (typeof CAMPAIGN_RECOVERIES)[number]
 
 /** Por que uma sala da mesa foi encerrada. `failure` é a única falha técnica; as demais são ação de alguém ou regra da sala. */

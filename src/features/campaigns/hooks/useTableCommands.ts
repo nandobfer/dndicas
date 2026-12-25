@@ -7,7 +7,7 @@ import type { Campaign } from "../types"
 import type { Group, Ref } from "../table/editor/schema"
 import { postWithRecovery, UnconfirmedOperation, useRoom } from "../table/realtime/session"
 import type { DrawingResult } from "./useCampaignDrawings"
-import { SYNC_REASON_HEADER } from "../telemetry-catalog"
+import { syncHeaders } from "../telemetry-catalog"
 import { MoveBlocked } from "../barriers/blocked"
 export function useTableCommands(c: Campaign, version: number, select: (refs: Ref[]) => void) {
     const client = useQueryClient(),
@@ -48,7 +48,7 @@ export function useTableCommands(c: Campaign, version: number, select: (refs: Re
             try {
                 const recovered =
                     retry &&
-                    (await lookup({ headers: { [SYNC_REASON_HEADER]: "fallback" } }).catch(() => {
+                    (await lookup({ headers: syncHeaders("fallback", room?.proof) }).catch(() => {
                         throw new UnconfirmedOperation()
                     }))
                 if (retry && !recovered && room && !room.ready) throw new UnconfirmedOperation()

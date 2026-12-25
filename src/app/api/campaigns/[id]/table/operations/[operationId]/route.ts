@@ -13,7 +13,7 @@ type Args = RouteArgs<{ id: string; operationId: string }>
 /** Quem acha o comando não o reenvia, então o desfecho sai daqui. Na conferência da volta, quem não acha também não o reenvia mais. */
 export const GET = withRoute<{ id: string; operationId: string }>(async ({ params, req }) => {
     const rechecking = req.headers.get(SYNC_REASON_HEADER) === SYNC_RECHECK
-    const result = await measureRecovery(req.headers, { campaignId: params.id, operation: params.operationId }, () => find({ params, req }), (found) => (found ? "confirmed" : rechecking ? "failed" : undefined))
+    const result = await measureRecovery({ headers: req.headers, campaignId: params.id, operation: params.operationId }, () => find({ params, req }), (found) => (found ? "confirmed" : rechecking ? "failed" : undefined))
     return ok({ result }, { headers: { "Cache-Control": "private, no-store" } })
 })
 async function find({ params, req }: Args) {

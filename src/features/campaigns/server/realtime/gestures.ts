@@ -44,6 +44,8 @@ export const packet = z.discriminatedUnion("type", [
         value: z.union([move, transform, frame]),
     }),
     z.strictObject({ type: z.literal("cancel"), ...common }),
+    /** Só para a medição: comandos sem resposta que o navegador desistiu de conferir. */
+    z.strictObject({ type: z.literal("lost"), count: z.int().min(1).max(100) }),
     z.strictObject({
         type: z.literal("command"),
         operation: z.uuid(),
