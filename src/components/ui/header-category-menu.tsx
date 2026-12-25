@@ -37,34 +37,67 @@ export const PANEL_ID = "header-category-panel"
  */
 const showPanel = (node: HTMLDivElement | null) => node?.showPopover?.()
 
-/** Folga em volta dos botões da janela. */
-const ACTIONS_GAP = 4
 type Box = Pick<DOMRect, "left" | "top" | "right" | "bottom">
-const overlaps = (a: Box, b: Box) => a.left < b.right && b.left < a.right && a.top < b.bottom && b.top < a.bottom
+
+function closestFixed(node: Element | null): Element | null {
+    while (node && getComputedStyle(node).position !== "fixed") node = node.parentElement
+    return node
+}
 
 /**
- * Recorte do container onde ele cobriria os botões de uma janela glass, que assim continuam à vista e recebem o clique.
- * Vazio quando ele não cobre nenhum.
+ * O que está na frente da janela `owner` em algum canto de `part`, sem contar o painel. Uma janela glass é sempre maior que os
+ * botões, então, se cobre parte deles, cobre um canto.
+ */
+function coverAt(part: Box, owner: Element | null, panel: Element): Box | null {
+    for (const x of [part.left + 0.5, part.right - 0.5]) {
+        for (const y of [part.top + 0.5, part.bottom - 0.5]) {
+            const hit = document.elementsFromPoint(x, y).find((node) => !panel.contains(node))
+            if (!hit || owner?.contains(hit)) continue
+            // As alças passam da borda da janela: ali, o que cobre é só a alça.
+            for (const node of [hit.closest("[data-glass-window]") ?? closestFixed(hit), hit]) {
+                const box = node?.getBoundingClientRect()
+                if (box && box.left <= x && x <= box.right && box.top <= y && y <= box.bottom) return box
+            }
+        }
+    }
+    return null
+}
+
+/** Partes dos botões de uma janela que estão à vista, ou seja, que receberiam o clique sem o painel. */
+function visibleParts(actions: Element, panel: Element): Box[] {
+    const owner = actions.closest("[data-glass-window]")
+    const { left, top, right, bottom } = actions.getBoundingClientRect()
+    const pending: Box[] = [{ left, top, right, bottom }]
+    const visible: Box[] = []
+    for (let part = pending.pop(); part; part = pending.pop()) {
+        const cover = coverAt(part, owner, panel)
+        if (!cover) {
+            visible.push(part)
+            continue
+        }
+        const middle = { ...part, top: Math.max(part.top, cover.top), bottom: Math.min(part.bottom, cover.bottom) }
+        const rest = [
+            { ...part, bottom: middle.top },
+            { ...part, top: middle.bottom },
+            { ...middle, right: cover.left },
+            { ...middle, left: cover.right },
+        ]
+        pending.push(...rest.filter((box) => box.right - box.left >= 1 && box.bottom - box.top >= 1))
+    }
+    return visible
+}
+
+/**
+ * Recorte do container onde ele cobriria os botões à vista de uma janela glass, que assim continuam visíveis e recebem o
+ * clique. Vazio quando ele não cobre nenhum.
  */
 function clipWindowActions(panel: HTMLElement): string {
     const box = panel.getBoundingClientRect()
-    const holes: Box[] = []
-    for (const actions of document.querySelectorAll("[data-window-actions]")) {
+    const holes = [...document.querySelectorAll("[data-window-actions]")].flatMap((actions) => {
         const { left, top, right, bottom } = actions.getBoundingClientRect()
-        let hole: Box = { left: left - ACTIONS_GAP, top: top - ACTIONS_GAP, right: right + ACTIONS_GAP, bottom: bottom + ACTIONS_GAP }
-        if (!overlaps(hole, box)) continue
-        // Dois furos sobrepostos se anulariam no `evenodd`: viram um só.
-        for (let i = holes.findIndex((other) => overlaps(other, hole)); i >= 0; i = holes.findIndex((other) => overlaps(other, hole))) {
-            const [other] = holes.splice(i, 1)
-            hole = {
-                left: Math.min(hole.left, other.left),
-                top: Math.min(hole.top, other.top),
-                right: Math.max(hole.right, other.right),
-                bottom: Math.max(hole.bottom, other.bottom),
-            }
-        }
-        holes.push(hole)
-    }
+        const overlaps = left < box.right && box.left < right && top < box.bottom && box.top < bottom
+        return overlaps ? visibleParts(actions, panel) : []
+    })
     if (!holes.length) return ""
     const x = (value: number) => Math.round(value - box.left)
     const y = (value: number) => Math.round(value - box.top)

@@ -341,29 +341,53 @@ describe("GlassHeader › container ancorado na categoria", () => {
         expect(panel().className).toContain("transition-[left]")
     })
 
-    it("abre um recorte onde cobriria os botões de uma janela glass, e o desfaz quando ela sai (DND-163)", async () => {
+    it("abre um recorte só na parte à vista dos botões de uma janela glass (DND-163)", async () => {
         const previous = Element.prototype.getBoundingClientRect
+        const box = (left: number, top: number, right: number, bottom: number) => ({ left, top, right, bottom }) as DOMRect
+        const back = document.createElement("div")
+        const front = document.createElement("div")
+        for (const node of [back, front]) node.setAttribute("data-glass-window", "")
+        back.innerHTML = "<div data-window-actions></div>"
+        let frontBox = box(900, 64, 1200, 400)
         Element.prototype.getBoundingClientRect = function (this: Element) {
-            if (this.hasAttribute("data-window-actions")) return { left: 500, top: 70, right: 574, bottom: 92 } as DOMRect
-            if (this === document.querySelector('[role="region"]')?.firstElementChild) return { left: 380, top: 52, right: 838, bottom: 286 } as DOMRect
+            if (this.hasAttribute("data-window-actions")) return box(500, 70, 574, 92)
+            if (this === back) return box(282, 62, 582, 362)
+            if (this === front) return frontBox
+            if (this === document.querySelector('[role="region"]')?.firstElementChild) return box(380, 52, 838, 286)
             return previous.call(this)
         }
-        const actions = document.createElement("div")
-        actions.setAttribute("data-window-actions", "")
-        document.body.append(actions)
+        // O happy-dom não tem `elementsFromPoint`: painel, janela da frente e janela de trás, nessa ordem.
+        Object.defineProperty(document, "elementsFromPoint", {
+            configurable: true,
+            value: (x: number, y: number) =>
+                [panel().firstElementChild!, front, back].filter((node) => {
+                    const { left, top, right, bottom } = node.getBoundingClientRect()
+                    return left <= x && x <= right && top <= y && y <= bottom
+                }),
+        })
+        document.body.append(back, front)
         try {
             render(<GlassHeader />)
             fireEvent.pointerEnter(desktop().getByRole("button", { name: "Catálogo" }), mouse)
             const surface = panel().firstElementChild as HTMLElement
-            // Folga de 4 px: (500 - 4 - 380, 70 - 4 - 52) até (574 + 4 - 380, 92 + 4 - 52).
-            expect(surface.style.clipPath).toContain("M116 14H198V44H116Z")
+            // Relativo ao painel: (500 - 380, 70 - 52) até (574 - 380, 92 - 52).
+            expect(surface.style.clipPath).toContain("M120 18H194V40H120Z")
             // Só a superfície recortada recebe o clique: a caixa de fora taparia o recorte.
             expect(panel()).toHaveClass("pointer-events-none")
             expect(surface).toHaveClass("pointer-events-auto")
-            actions.remove()
+
+            // A janela da frente cobre os botões até x = 550: sobra só o fim deles.
+            frontBox = box(250, 64, 550, 400)
+            await waitFor(() => expect(surface.style.clipPath).toContain("M170 18H194V40H170Z"))
+            expect(surface.style.clipPath).not.toContain("M120")
+
+            // Cobertos por inteiro: nenhum recorte.
+            frontBox = box(300, 64, 600, 400)
             await waitFor(() => expect(surface.style.clipPath).toBe(""))
         } finally {
-            actions.remove()
+            back.remove()
+            front.remove()
+            Reflect.deleteProperty(document, "elementsFromPoint")
         }
     })
 

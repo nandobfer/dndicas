@@ -703,8 +703,9 @@ breadcrumb no header.
   aberto (era `has-[#header-category-panel]:z-[49]`): ele cobriria a barra de uma janela no topo da tela. Em navegador sem
   popover, o painel abre na camada do header, atrás das janelas. O menu mobile e o menu do usuário usam portal
   (`z-[60]`/`z-[61]`).
-- **Botões da janela sob o painel de categorias:** o painel abre um recorte (`clip-path`) sobre cada `data-window-actions`,
-  então minimizar, maximizar e fechar continuam à vista e recebem o clique. No resto da sobreposição, vale o painel.
+- **Botões da janela sob o painel de categorias:** o painel abre um recorte (`clip-path`) na parte à vista de cada
+  `data-window-actions`, então minimizar, maximizar e fechar continuam visíveis e recebem o clique. O que outra janela ou
+  o chat já cobre não é recortado (`elementsFromPoint`). No resto da sobreposição, vale o painel.
   Mantenha esse atributo no grupo de botões da `GlassWindow`. Ao mexer nessas camadas, rode
   `node tests/scripts/dnd-163-browser.cjs [chromium|firefox|webkit]`: ele clica por coordenadas, o que o happy-dom não
   verifica. Fica fora do CI.

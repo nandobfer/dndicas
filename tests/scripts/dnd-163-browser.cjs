@@ -14,7 +14,7 @@ import {GlassHeader} from '@/components/ui/glass-header'
 import {WindowProvider, useWindows} from '@/core/context/window-context'
 function Open(){
     const {addWindow}=useWindows()
-    window.openWindow=(id,x,width)=>addWindow({id,title:id,content:'conteúdo',initialPosition:{x,y:64},initialSize:{width,height:'300px'}})
+    window.openWindow=(id,x,width,y)=>addWindow({id,title:id,content:'conteúdo',initialPosition:{x,y},initialSize:{width,height:'300px'}})
     return null
 }
 document.documentElement.className='dark'
@@ -95,8 +95,8 @@ async function run() {
             await page.addScriptTag({ content: outputFiles.find((file) => file.path.endsWith(".js")).text })
             await category("Fichas").waitFor()
         }
-        const openWindow = async (x, id = "Teste", width = 500) => {
-            await page.evaluate(([id, x, width]) => window.openWindow(id, x, width), [id, x, width])
+        const openWindow = async (x, id = "Teste", width = 500, y = 64) => {
+            await page.evaluate(([id, x, width, y]) => window.openWindow(id, x, width, y), [id, x, width, y])
             await still(win(id))
         }
         /** Arrasta pela barra até o canto superior esquerdo ficar em (x, y). */
@@ -178,7 +178,42 @@ async function run() {
         assert.equal(await win("Uma").count(), 1)
         assert.deepEqual(await visited(), [])
 
+        // Botões da janela de trás sob o corpo da janela da frente: sem botão à vista, o link recebe o clique.
+        for (const covering of ["todos", "menos o fechar"]) {
+            await start()
+            await hover("Catálogo")
+            const link = panel.getByRole("link").nth(2)
+            const [linkX, linkY] = await center(link)
+            const href = await link.getAttribute("href")
+            await page.mouse.move(640, 700)
+            await panel.waitFor({ state: "detached" })
+            await openWindow(Math.round(linkX) - 270, "Trás", 320, Math.round(linkY) - 19)
+            const button = (action) => win("Trás").getByRole("button", { name: action })
+            const closeBox = await button(/^Fechar/).boundingBox()
+            await openWindow(covering === "todos" ? Math.round(linkX) - 230 : Math.floor(closeBox.x) - 321, "Frente", 320)
+            const point = await center(button(/^Maximizar/))
+            const handle = await win("Frente").locator("[data-window-handle]").boundingBox()
+            assert.ok(await covers(win("Frente"), point) && point[1] > handle.y + handle.height, "sem o corpo da janela da frente")
+            const closePoint = await center(button(/^Fechar/))
+            assert.equal(await covers(win("Frente"), closePoint), covering === "todos")
+            await hover("Catálogo")
+            assert.ok(await covers(link, point), "sem interseção com o link")
+            await page.mouse.click(...point)
+            assert.deepEqual(await visited(), [href])
+            await panel.waitFor({ state: "detached" })
+            assert.equal(await win("Trás").count(), 1)
+            if (covering === "todos") continue
+            await hover("Catálogo")
+            assert.ok(await covers(panel, closePoint), "sem interseção com o painel")
+            await page.mouse.click(...closePoint)
+            await win("Trás").waitFor({ state: "detached" })
+            assert.equal(await win("Frente").count(), 1)
+            assert.deepEqual(await visited(), [href])
+        }
+        console.log(name, "OK: botões encobertos por outra janela não abrem recorte")
+
         // Fora dos botões, o painel continua acima da janela, inclusive da barra dela.
+        await start()
         await openWindow(120, "Barra")
         await hover("Fichas")
         const first = await center(panel.getByRole("link").first())
