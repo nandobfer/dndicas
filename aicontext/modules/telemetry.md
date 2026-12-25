@@ -27,6 +27,7 @@ nem outra instância: a chave do SDK é uma só por processo.
 - **Um lado por sinal.** O servidor mede resultado, regra e processamento. O navegador mede só a espera percebida.
 - **Conte depois do commit e fora do callback da transação**, que o Mongo pode repetir.
 - **Repetição do mesmo pedido não é uso.** Passe `skip` a `measureCampaign`. Se o pedido pode ser recusado e cancelado, passe também `ignore` com `firstOutcome`.
+  Quem decide é o banco (`campaign_counted_outcomes`), nunca a memória do processo.
 - **A coleta nunca interrompe o jogo.** As funções do medidor não lançam e não mudam o retorno nem o erro.
 - **Nenhum dado de alguém vira dimensão**: ids, nomes, URLs, textos, coordenadas, mensagens de erro. Só valores fechados do catálogo.
 - **Nome publicado não muda.** Renomear quebra o histórico do Opex.
@@ -74,7 +75,7 @@ O tempo vai do início do comando ao commit, ou à recusa, em segundos. O denomi
 | `table.history` | Desfazer e refazer | Os dois comandos | `table-commands.ts` | DND-109 |
 | `table.explore` | Editar a névoa | Ferramentas de exploração do mestre | `table-commands.ts` | DND-97 |
 | `scene.activate` | Ativar cena | Por Cenas ou pelo Escudo, um desfecho por pedido. `cancelled`: resposta perdida que não chegou a valer | `scenes.ts`, `plays/commands.ts` | DND-87, DND-131, DND-159 |
-| `scene.expose` | Confirmar mapa Só mestre na mesa | Resposta à pergunta de exposição. `ok`: confirmou e a cena foi ativada; `cancelled`: desistiu | `scenes.ts` | DND-87, DND-159 |
+| `scene.expose` | Confirmar mapa Só mestre na mesa | Resposta à pergunta de exposição. `ok`: confirmou e a cena foi ativada; `cancelled`: desistiu, uma vez por pergunta | `scenes.ts` | DND-87, DND-159 |
 | `dice.roll` | Rolar dados | Rolagem gravada, de qualquer origem | `dice-rolls.ts` | DND-90, DND-91, DND-104 |
 | `dice.check` | Pedir teste | Pedir e cancelar | `checks.ts` | DND-104 |
 | `combat.command` | Comandar o combate | Comando, encontro iniciado, reforço e desfecho que encerra a luta | `combat.ts`, `encounters/` | DND-92, DND-137 |
@@ -109,7 +110,7 @@ publicação. Só `createEntry` e `updateEntry` medem recusa e tempo; os outros 
 | Série | O que mede |
 |---|---|
 | `dndicas_campaign_sync_commands_total{transport,kind}` | Comandos confirmados, `new` ou `repeated`. `ws`: pela sala. `oversize`: HTTP porque não cabe nela. `fallback`: HTTP porque ela não respondeu. `http`: os demais |
-| `dndicas_campaign_sync_recoveries_total{outcome}` | Comandos sem resposta da sala. `confirmed`: já tinha valido. `resent`: valeu no reenvio. `discarded`: recusado no reenvio. `failed`: o reenvio falhou |
+| `dndicas_campaign_sync_recoveries_total{outcome}` | Comandos sem resposta da sala. `confirmed`: já tinha valido. `resent`: valeu no reenvio. `discarded`: recusado, na consulta ou no reenvio. `failed`: a consulta ou o reenvio falhou |
 | `dndicas_campaign_sync_bytes_total{direction}` | Volume das mensagens entre a sala e o Hocuspocus. Não inclui o `Y.Doc` nem a compressão da rede |
 | `dndicas_campaign_rooms_opened_total` | Salas abertas |
 | `dndicas_campaign_rooms_closed_total{reason}` | Salas encerradas. Só `failure` é defeito |
@@ -118,8 +119,12 @@ publicação. Só `createEntry` e `updateEntry` medem recusa e tempo; os outros 
 | `dndicas_campaign_ai_tokens_total{area,kind}` | Tokens de entrada (`input`) e de saída (`output`), com ou sem custo conhecido |
 | `dndicas_campaign_ai_unknown_cost_total{area}` | Gerações sem custo informado |
 
-**Sincronização.** O navegador declara o motivo do HTTP em `X-Sync-Reason`. Cada pedido tem um desfecho; só `failed` conta por tentativa, e a
-seguinte ainda pode valer. Um comando que a pessoa nunca reenviou não aparece.
+**Sincronização.** O navegador declara o motivo do HTTP em `X-Sync-Reason`. Cada comando tem um desfecho, contado
+uma vez; só `failed` pode vir antes de outro, porque a tentativa seguinte ainda pode valer. As rotas contam desde a conferência de acesso
+(`measureResend`): quem saiu da campanha é `discarded`, mesmo que o reenvio nunca aconteça.
+
+Se nem a consulta teve resposta, o servidor não sabe dela. Quando a sala volta, o navegador consulta de novo com o motivo `recheck`, e o
+desfecho sai como `confirmed`, `discarded` ou `failed`. Isso só mede: não reenvia nem muda a tela.
 
 Motivos de encerramento: `empty` (35 s sem ninguém), `scene` (troca de cena ou andar), `administration` (participante, nome, cor, perfil),
 `config` (configuração trocada ou processo parando), `limit` (volume da sala) e `failure`.
@@ -193,7 +198,8 @@ As contagens reiniciam com o processo; `increase` e `rate` já tratam isso. Sem 
 ### Cadastro no Opex
 
 Fica fora deste repositório. Os valores exatos estão em [`opex.json`](../../docs/campaigns/dnd-108/opex.json), e
-`tests/backend/telemetry/opex-contract.test.ts` os confere com o que o dndicas publica. **Mudou uma operação? Atualize o arquivo e o Opex.**
+`tests/backend/telemetry/opex-contract.test.ts` os confere com o que o dndicas publica. **Mudou uma operação? Atualize o arquivo, a tabela
+escrita à mão no teste e o Opex.**
 
 1. **Projeto** `dndicas`: ambiente `dndicas-prod` e repositório `nandobfer/dndicas`. É por eles que o Opex liga os números ao deploy.
 2. **Grupo** (`group`): camada `operation`, rótulo `operation`, total `dndicas_campaign_operations_total`, resultado `result` e histograma
@@ -212,6 +218,7 @@ de deploys, e páginas de uma versão anterior aparecem como `other`. As séries
 - A prévia e o desenvolvimento não têm o endpoint do Prometheus: ligar ali serve só para testar a coleta.
 - Do Not Track e Global Privacy Control desligam a coleta naquele navegador.
 - A rota exige sessão, mesma origem, tamanho, frequência e catálogo. A pessoa serve só ao limite por minuto, em memória, e não é gravada.
+- `campaign_counted_outcomes` guarda por 7 dias o identificador do pedido e o da campanha, só para não contar duas vezes. Nada disso vai à coleta.
 - Sem conseguir ler a configuração, vale a última conhecida. No boot, desligada.
 - Permissões: `integrations.telemetria.{view,edit,test,logs,explore}`, sem concessão retroativa. Veja [Perfix](perfix.md).
 

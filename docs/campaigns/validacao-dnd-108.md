@@ -68,6 +68,26 @@ Execução da rodada 1:
 - **Prova por mutação:** 26 trechos desfeitos um por vez, numa cópia. Na primeira passada, 3 não derrubaram nenhum teste. Dois ganharam teste
   (F6 e F9), e o terceiro era uma contagem sem uso, removida (F4). Depois disso, todos derrubam.
 
+## Revisão adversarial, rodada 2
+
+Os quatro achados procediam e foram corrigidos.
+
+| Achado | Correção | Teste |
+|---|---|---|
+| F3. Um reinício fazia o mesmo pedido de ativação contar dois desfechos | O cancelamento gravado vale pela recusa que chega depois. Na ordem inversa, uma marca no banco decide | `scene-table.test.ts`, com o servidor recarregado entre os pedidos |
+| F4. Comando recusado ou com falha antes do reenvio não tinha desfecho | A consulta e as três rotas de comando contam desde a conferência de acesso. Sem rede, a contagem sai quando a sala volta | `drawings.test.ts`, da queda da sala até a série publicada |
+| F10. O teste do cadastro aceitava entregas trocadas | Cada operação publicada é comparada com nome, entrega, issue e épico escritos à mão | `tests/backend/telemetry/opex-contract.test.ts` |
+| F11. Reenviar a desistência da exposição contava de novo | Cada pergunta tem um identificador, contado uma vez | `scene-table.test.ts`, `scenes.test.tsx` |
+
+Execução da rodada 2:
+
+- **Testes afetados:** 258 arquivos. 4.230 testes passaram e 1 foi pulado (já era antes). Depois disso, só `drawings.test.ts` mudou, e rodou de
+  novo.
+- **Tipos:** `tsc --noEmit` sem erros.
+- **Prova por mutação:** 22 trechos desfeitos um por vez, numa cópia: 19 no código e 3 trocas no cadastro (entregas, issues e épico). Na primeira
+  passada, 2 não derrubaram nenhum teste: as rotas de tokens e de comandos. O caso da saída entre a consulta e o reenvio passou a cobrir as
+  três rotas, e então todos derrubam.
+
 ## Matriz da revisão
 
 Cada linha traz os testes que a sustentam. **Novo** marca o que esta entrega acrescentou. Caminhos em `tests/backend/campaigns`, salvo indicação.
@@ -120,8 +140,8 @@ Da entrega original. A rodada 1 está na seção dela.
 ## Limites
 
 - **Sinais em produção.** O teste do cadastro usa o contrato do Opex transcrito, não uma coleta real. Se o contrato mudar lá, o teste daqui não avisa.
-- **Desfecho único.** O controle de recusa e cancelamento do mesmo pedido fica na memória do processo: um reinício entre os dois conta os dois.
-- **Comando nunca reenviado.** Quem fecha a página sem resposta da sala não gera desfecho.
+- **Desfecho único.** Com o banco fora do ar, não há como conferir se o pedido já foi contado: ele conta de novo, para não esconder a falha.
+- **Comando sem resposta.** Se a rede não volta antes de a pessoa fechar a página, ou se a sessão dela expirou, o servidor não fica sabendo.
 - **Custo estimado.** A série existe, mas fica em zero: o dndicas ainda não grava preço de tabela ao gerar.
 - **Preparação (DND-123).** Sem branch no remoto até esta entrega. Ela deve usar este adaptador e este exportador.
 - **Horários das etapas.** Gravações e análises anteriores ficam sem tempo de espera e de trabalho.
