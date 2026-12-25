@@ -47,7 +47,7 @@ export const reconcileRoute = withRoute<{ id: string }>(async ({ req, params }) 
         else if (section === "undo") await undoApplication(master, z.uuid().parse(id), operation(), undoSchema.parse(await body()))
         else if (section === "reuse") await reuse(master, operation(), reuseSchema.parse(await body()))
         else throw missing()
-        return reply(await readReconcile(master), asks ? 202 : 200)
+        return reply(await readReconcile(master, section === "decide" || section === "apply"), asks ? 202 : 200)
     } catch (error) {
         if (error instanceof DomainError) throw error
         if (error instanceof z.ZodError) throw new DomainError(400, "Confira os dados e tente novamente.")

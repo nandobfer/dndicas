@@ -1,9 +1,13 @@
 /**
- * Limites da coleta. O SDK descarta a série nova acima de 500 por processo, e o Prometheus recusa a resposta inteira acima
- * de 5.000 amostras, levando junto as métricas HTTP que já existiam. `tests/backend/telemetry/budget.test.ts` trava os dois.
+ * Limites da coleta. O SDK descarta a série nova acima do limite do processo, e o Prometheus recusa a resposta inteira acima de 5.000
+ * amostras, levando junto as métricas HTTP que já existiam. Uma série de duração vale uma amostra por faixa, mais três: por isso o que
+ * decide são as amostras, conferidas com folga. `tests/backend/telemetry/budget.test.ts` trava tudo.
  */
-export const TELEMETRY_SERIES_LIMIT = 500
 export const TELEMETRY_SCRAPE_SAMPLES_LIMIT = 5_000
+export const TELEMETRY_SCRAPE_SAMPLES_BUDGET = 4_500
 
-/** Cota de Campanhas, com as séries do próprio SDK. O restante fica para as outras áreas (DND-123). */
+/** Cota de Campanhas, com as séries do próprio SDK (DND-108). */
 export const CAMPAIGN_SERIES_QUOTA = 440
+/** Cota da Preparação (DND-147). */
+export const PREPARATION_SERIES_QUOTA = 860
+export const TELEMETRY_SERIES_LIMIT = CAMPAIGN_SERIES_QUOTA + PREPARATION_SERIES_QUOTA

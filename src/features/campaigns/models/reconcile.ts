@@ -1,6 +1,7 @@
 import mongoose from "mongoose"
 import type { Place } from "../coherence/types"
 import type { EncounterPlan } from "../encounters/types"
+import type { Metered } from "../preparation-telemetry-catalog"
 import type { PlanPath, PlanRequirement } from "../plan/schema"
 import type { PlanNode } from "../plan/types"
 import type { ItemState, ReconcileAction, ReconcileRunState, TargetKind } from "../reconcile/constants"
@@ -39,6 +40,9 @@ export type ReconcileRunDoc = {
     startedAt: number
     updatedAt: number
     finishedAt?: number
+    /** Só para a coleta (DND-147). `cycle`: desde o primeiro pedido até zerar as pendências dos lugares pedidos. */
+    metered?: Metered
+    cycle?: { from: number; places: string[] }
 }
 
 export type ReconcileItemDoc = {

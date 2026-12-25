@@ -6,6 +6,7 @@ import { subjectLabel, usable, writeBrief, writeNode, writeScript, type Fields }
 import type { applySchema } from "../../reconcile/schema"
 import { ownerTransaction } from "../journal/entries"
 import type { Master } from "../materials/access"
+import { countItems, measurePreparation } from "../preparation-telemetry"
 import { rewritten } from "../session-prep/edit"
 import type { z } from "zod"
 import { nextOf, rowId, type View } from "./board"
@@ -32,9 +33,28 @@ function ready(view: View | undefined, stamp: string) {
     return { view, item }
 }
 
-export async function applyItems(master: Master, operation: string, { items }: z.output<typeof applySchema>) {
+/** Até onde a aplicação foi nos lugares que ela tocou: se levou tudo o que tinha proposta, e quantos itens fixados ficaram como estavam. */
+function reachOf(views: ReadonlyMap<string, View>, rows: readonly { view: View }[]) {
+    const places = new Set(rows.map(({ view }) => view.target.placeId))
+    const chosen = new Set(rows.map(({ view }) => view.target.id))
+    const near = [...views.values()].filter(({ target, pending }) => places.has(target.placeId) && pending.length > 0)
+    return {
+        // "Continua servindo" não muda nada: deixá-lo de fora não é aplicar só uma parte.
+        whole: near.every(({ target, item }) => target.hold !== null || !item || !["adapt", "archive"].includes(item.action) || chosen.has(target.id)),
+        fixed: near.filter(({ target: { hold } }) => hold === "locked" || hold === "protected").length,
+    }
+}
+
+export async function applyItems(master: Master, operation: string, input: z.output<typeof applySchema>) {
+    const done = await measurePreparation("reconcile.apply_part", () => apply(master, operation, input), { skip: (value) => !value, as: (value) => (value!.whole ? "reconcile.apply_all" : "reconcile.apply_part") })
+    if (!done) return
+    countItems("reconcile", "preserved", done.fixed)
+    await wrote(done.viewer, done.written)
+}
+
+async function apply(master: Master, operation: string, { items }: z.output<typeof applySchema>) {
     const { campaignId, userId } = master
-    const done = await once(
+    return once(
         campaignId,
         operation,
         ownerTransaction(campaignId, userId, async (viewer, session) => {
@@ -104,9 +124,7 @@ export async function applyItems(master: Master, operation: string, { items }: z
             )
             const count = (type: ReconcileChange["type"]) => changes.filter((row) => row.type === type).length
             await auditReconcile(userId, campaignId, { action: "aplicar", adaptados: count("text"), arquivados: count("archived") + count("removed"), mantidos: count("settled") }, session)
-            return { viewer, written }
+            return { viewer, written, ...reachOf(loaded.views, rows) }
         }),
     )
-    if (!done) return
-    await wrote(done.viewer, done.written)
 }

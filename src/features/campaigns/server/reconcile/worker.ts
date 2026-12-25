@@ -5,6 +5,7 @@ import { loadCampaignStructurer } from "@/features/ai/server/campaign-structurer
 import { logger } from "@/lib/logger"
 import { reconcileItems, reconcileRuns, type ReconcileItemDoc, type ReconcileRunDoc } from "../../models/reconcile"
 import { instance } from "../materials/uploads"
+import { claimed, runEnded, runStarted } from "../preparation-telemetry"
 import { backoff, failureOf, free, LEASE, leased, LostLease } from "../structure/job"
 import { lanes } from "../structure/reading"
 import { inputOf, rowId, type View } from "./board"
@@ -41,7 +42,8 @@ export async function sweepReconcile(options: { schedule?: boolean } = {}) {
 
 async function claim() {
     const now = Date.now()
-    return reconcileRuns().findOneAndUpdate({ instance: instance(), state: "running", ...free(now) }, { $set: { claim: randomUUID(), until: now + LEASE, updatedAt: now } }, { sort: { next: 1, startedAt: 1 }, returnDocument: "after" })
+    const own = { claim: randomUUID(), until: now + LEASE, updatedAt: now }
+    return claimed(await reconcileRuns().findOneAndUpdate({ instance: instance(), state: "running", ...free(now) }, { $set: own }, { sort: { next: 1, startedAt: 1 }, returnDocument: "before" }), own)
 }
 
 async function work(doc: ReconcileRunDoc) {
@@ -50,6 +52,7 @@ async function work(doc: ReconcileRunDoc) {
         () => reconcileRuns().updateOne(owner, { $set: { until: Date.now() + LEASE } }),
         async (signal) => {
             const job: ReconcileJob = { doc, claim: doc.claim!, signal, settings: defaults }
+            await runStarted("reconcile.run", doc, { round: doc.round, since: doc.startedAt }, (metered) => reconcileRuns().updateOne(owner, { $set: { metered } }))
             try {
                 job.settings = (await loadCampaignStructurer()).settings
                 await run(job)
@@ -102,6 +105,7 @@ async function run(job: ReconcileJob) {
         await save(job, rows, { done: ++done, total: asks.length }, Boolean(target))
     })
     if (!target || !asks.length) await commit(job, finished(left), { bump: true })
+    runEnded("reconcile.run", job.doc, "ok")
 }
 
 /** Repetir só ajuda quando o motivo é passageiro; o que já foi respondido continua guardado. */
@@ -111,4 +115,5 @@ async function fail(job: ReconcileJob, error: unknown) {
     logger.warn({ module: "campaign-reconcile", campaignId: job.doc._id, code, attempts, ...(code === "internal" ? { reason: (error as Error)?.name } : {}) }, "Ajustes da preparação falharam.")
     if (!final && attempts < job.settings.attempts) return commit(job, { attempts, next: Date.now() + backoff(attempts) })
     await commit(job, { attempts, state: "failed", failure: code, finishedAt: Date.now() }, { bump: true })
+    runEnded("reconcile.run", job.doc, "error", code)
 }

@@ -4,6 +4,7 @@ import { getIntegrationConfig } from "@/lib/integrations/config"
 import { isProductionDeployment } from "@/lib/integrations/deployment"
 import { logger } from "@/lib/logger"
 import { telemetry } from "./telemetry"
+import { seedPreparationSeries } from "@/features/campaigns/server/preparation-telemetry"
 import { seedCampaignSeries } from "@/features/campaigns/server/telemetry"
 
 const SYNC_MS = 30_000
@@ -20,7 +21,10 @@ export async function syncTelemetry(): Promise<TelemetrySettings> {
         const next = telemetrySettingsOf(await getIntegrationConfig("telemetria"), telemetryEnvironment())
         const wasEnabled = telemetry.settings().enabled
         telemetry.configure(next)
-        if (next.enabled && !wasEnabled) seedCampaignSeries()
+        if (next.enabled && !wasEnabled) {
+            seedCampaignSeries()
+            seedPreparationSeries()
+        }
         return next
     } catch (error) {
         logger.warn({ reason: (error as Error)?.name }, "[telemetria] Configuração indisponível")

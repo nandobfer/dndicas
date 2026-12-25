@@ -1,5 +1,5 @@
 import { loadCampaignStructurer, structurerAvailability } from "@/features/ai/server/campaign-structurer"
-import { reconcileApplications, reconcileRuns } from "../../models/reconcile"
+import { reconcileApplications, reconcileRuns, type ReconcileRunDoc } from "../../models/reconcile"
 import { planTree } from "../../plan/tree"
 import { hasHappened } from "../../plan/view"
 import { archiveEffects } from "../../reconcile/archive"
@@ -11,8 +11,10 @@ import { defaultPlaces } from "../../reconcile/scope"
 import type { PrepBlock } from "../../session-prep/types"
 import type { Master } from "../materials/access"
 import { citedIn } from "../session-prep/queries"
+import { measuring, observeCycle } from "../preparation-telemetry"
 import { costSum, paidRows } from "../structure/costs"
 import { isMine, nextOf, type View } from "./board"
+import { within } from "./queue"
 import { ignoredIn } from "./reuse"
 import { loadReconcileSource, type ReconcileSource } from "./source"
 import { shelfOf, undoDto } from "./undo"
@@ -80,7 +82,21 @@ function reusableOf(state: ReconcileSource, shelf: Awaited<ReturnType<typeof she
     return [...fromShelf, ...fromPlan]
 }
 
-export async function readReconcile(master: Master): Promise<ReconcileDto> {
+/**
+ * Encerra o ciclo dos ajustes quando nada mais espera nos lugares pedidos (decisão D3 do dono, DND-147). O fixado e o já jogado não o
+ * seguram. O tempo só vale se foi uma decisão ou aplicação do mestre que zerou: por outro caminho, não se sabe quando foi.
+ */
+async function closeCycle(run: ReconcileRunDoc | null, views: readonly View[], acted: boolean) {
+    if (!run?.cycle || !measuring()) return
+    const { cycle } = run
+    const places = new Set(cycle.places)
+    if (views.some((view) => view.pending.length > 0 && !view.target.hold && within(places, view))) return
+    const closed = await reconcileRuns().updateOne({ _id: run._id, cycle }, { $unset: { cycle: 1 } }).catch(() => null)
+    if (closed?.modifiedCount && acted) observeCycle(cycle.from)
+}
+
+/** `acted`: a leitura vem logo depois de o mestre decidir ou aplicar. */
+export async function readReconcile(master: Master, acted = false): Promise<ReconcileDto> {
     const { campaignId } = master
     const state = await loadReconcileSource(campaignId)
     const [run, available, paid, applied, shelf] = await Promise.all([
@@ -92,6 +108,7 @@ export async function readReconcile(master: Master): Promise<ReconcileDto> {
     ])
     const links = linksBetween(state.source, state.targets)
     const views = [...state.views.values()]
+    await closeCycle(run, views, acted)
     const shown = views.filter((view) => view.guard?.protected ? view.target.hold === "protected" : view.pending.length > 0 && view.target.hold !== "played")
     const marks = new Set(shown.flatMap((view) => view.pending.map((cause) => cause.mark)))
     const targets = shown.map((view) => targetDto(view, state, links))

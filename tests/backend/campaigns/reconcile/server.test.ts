@@ -30,6 +30,8 @@ import { emptyBlock, type PrepBlock } from "@/features/campaigns/session-prep/ty
 import { AiConsumption } from "@/lib/db/models/AiConsumption"
 import { add, all, connect, P, plan } from "../plan/build"
 import { resetChapters } from "../chapters/mocks"
+import { telemetry } from "@/features/telemetry/server/telemetry"
+import { fresh, preparation, results } from "../../telemetry/signals"
 import { addEntry, caller, op, read, setupWorld, world, type Handler } from "../world/fixture"
 import { audit, publish, state, U } from "../world/mocks"
 import { agent, ai, asked, fixedOf, prompts, turnToGuide } from "./mocks"
@@ -672,5 +674,115 @@ describe("arquivar e reaproveitar", () => {
         expect(after.nodes).toEqual(before.nodes)
         expect(blockIn(after, "Emboscada")).toEqual(blockIn(before, "Emboscada"))
         expect(after.blocks.filter((row) => row.content.title === "Emboscada")).toHaveLength(2)
+    })
+})
+
+describe("a coleta para o Prognóstico (DND-147)", () => {
+    beforeEach(async () => {
+        fresh()
+        await play()
+    })
+
+    it("a rodada conta uma vez, com a espera separada da execução", async () => {
+        await propose()
+        await sweep()
+        expect(results("reconcile.run")).toEqual({ ok: 1 })
+        expect(preparation("requests_total")).toEqual({ "reconcile.run/batch": 1 })
+        expect(preparation("wait_seconds_count")).toEqual({ "reconcile.run": 1 })
+        expect(preparation("operation_duration_seconds_count", "reconcile.run")).toEqual({ "": 1 })
+        expect(preparation("resumes_total")).toEqual({})
+    })
+
+    it("a que caiu no meio é retomada e ainda tem um só desfecho, contado desde o início", async () => {
+        await propose()
+        const from = Date.now() - 600_000
+        await reconcileRuns().updateMany({}, { $set: { claim: "morto", until: Date.now() - 1, next: 0, metered: { round: 1, at: from } } })
+        await sweep()
+        expect(results("reconcile.run")).toEqual({ ok: 1 })
+        expect(preparation("resumes_total")).toEqual({ "reconcile.run": 1 })
+        expect(preparation("operation_duration_seconds_sum")["reconcile.run"]).toBeGreaterThanOrEqual(600)
+    })
+
+    it("cada tentativa que falha não é uma falha: só a última encerra", async () => {
+        ai.before = () => {
+            throw new Error("503")
+        }
+        await propose()
+        for (let i = 0; i < 8; i++) await sweep()
+        expect((await load()).run.state).toBe("failed")
+        expect(results("reconcile.run")).toEqual({ error: 1 })
+        expect(preparation("failures_total")).toEqual({ "reconcile.run/provider": 1 })
+    })
+
+    it("aplicar parte e aplicar tudo são separados, e a repetição do pedido não conta", async () => {
+        await propose([TWO])
+        await sweep()
+        await decide("accept", ["Ponte"])
+        const dto = await load()
+        const operation = op()
+        for (let i = 0; i < 2; i++) await post("apply", { items: [seen(target(dto, "Ponte"))] }, 200, { operation })
+        expect([results("reconcile.apply_part"), results("reconcile.apply_all")]).toEqual([{ ok: 1 }, {}])
+        await decide("accept", ["Emboscada"])
+        await apply(["Emboscada"])
+        expect([results("reconcile.apply_part"), results("reconcile.apply_all")]).toEqual([{ ok: 1 }, { ok: 1 }])
+        expect(results("reconcile.decide")).toEqual({ ok: 2 })
+        expect(preparation("suggestions_total")).toEqual({ "reconcile/accepted": 2 })
+        await undo()
+        expect(results("reconcile.undo")).toEqual({ ok: 1 })
+    })
+
+    it("ajustar o texto da IA e recusar são decisões diferentes; a recusa do pedido não é defeito", async () => {
+        await propose([TWO])
+        await sweep()
+        await decide("accept", ["Ponte"], { fields: { summary: "Do meu jeito." } })
+        await decide("reject", ["Emboscada"])
+        expect(preparation("suggestions_total")).toEqual({ "reconcile/adjusted": 1, "reconcile/discarded": 1 })
+        await post("decide", { action: "accept", items: [{ id: target(await load(), "Ponte").id, stamp: "0".repeat(16) }] }, 409)
+        expect(results("reconcile.decide")).toEqual({ ok: 2, conflict: 1 })
+    })
+
+    it("D3: o ciclo vai do primeiro pedido até zerar os lugares pedidos, uma vez, e o fixado não o segura", async () => {
+        await propose([TWO])
+        await sweep()
+        const from = Date.now() - 7_200_000
+        await reconcileRuns().updateMany({}, { $set: { "cycle.from": from } })
+        await propose([P("A guerra")])
+        await sweep()
+        expect((await reconcileRuns().findOne({}))!.cycle).toEqual({ from, places: [TWO, P("A guerra")] })
+        const titles = (await load()).targets.filter((row) => !row.hold).map((row) => row.title)
+        await decide("keep", titles.slice(1))
+        expect(preparation("reconcile_cycle_seconds_count")).toEqual({})
+        await decide("keep", titles.slice(0, 1))
+        expect(preparation("reconcile_cycle_seconds_count")).toEqual({ "": 1 })
+        expect(preparation("reconcile_cycle_seconds_sum")[""]).toBeGreaterThanOrEqual(7_200)
+        expect((await reconcileRuns().findOne({}))!.cycle).toBeUndefined()
+        await load()
+        expect(preparation("reconcile_cycle_seconds_count")).toEqual({ "": 1 })
+    })
+
+    it("D3: se zerar por outro caminho, a leitura encerra o ciclo sem inventar um tempo", async () => {
+        await propose([TWO])
+        await sweep()
+        await reconcileRuns().updateMany({}, { $set: { "cycle.places": [P("lugar que saiu")] } })
+        await load()
+        expect((await reconcileRuns().findOne({}))!.cycle).toBeUndefined()
+        expect(preparation("reconcile_cycle_seconds_count")).toEqual({})
+    })
+
+    it("desligada, a rodada segue igual e nada é gravado para ela", async () => {
+        telemetry.configure({ enabled: false })
+        await propose([TWO])
+        await sweep()
+        const run = (await reconcileRuns().findOne({}))!
+        expect([run.state, run.cycle, run.metered]).toEqual(["ready", undefined, undefined])
+        expect(telemetry.render()).not.toContain("dndicas_preparation")
+    })
+
+    it("nenhum texto do plano, da IA ou do mestre sai na coleta", async () => {
+        await propose()
+        await sweep()
+        await decide("accept", ["Ponte"], { fields: { summary: "Segredo do mestre." } })
+        await apply(["Ponte"])
+        expect(telemetry.render()).not.toMatch(new RegExp(`Brakka|Ponte|Segredo|${world.id}|${U.gm}`))
     })
 })
