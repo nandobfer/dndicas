@@ -10,6 +10,7 @@ import { materials } from "../../models/materials"
 import { sessions as recordings } from "../../models/recordings"
 import type { PlanContent } from "../../plan/types"
 import type { StructureRecordDto } from "../../structure/dto"
+import { pacingOf } from "../defaults"
 import type { Master } from "../materials/access"
 import { contentOf } from "../plan/plan"
 import { settleBudget } from "../structure/capacity"
@@ -84,7 +85,7 @@ export async function readChapters(master: Master): Promise<ChaptersDto> {
         campaignId,
         canEdit: master.status === "active",
         ai: { available: ai.available, reason: ai.available ? null : CHAPTER_FAILURES.unavailable },
-        pacing: plan?.pacing ?? null,
+        ...(await pacingOf(campaignId, plan?.pacing)),
         recent,
         party,
         runs: docs.filter((doc) => alive.has(doc._id)).map((doc) => runDto(doc, paid, runningIn(docs, doc.batch))),

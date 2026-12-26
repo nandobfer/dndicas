@@ -5,6 +5,7 @@ import { CampaignModel, MemberModel } from "../models"
 import type { Campaign, CampaignMember } from "../types"
 import { missing, requireCampaignMember } from "./access"
 import { libraryInfo } from "./adventures/library"
+import { planningOf } from "./defaults"
 
 export async function userLabels(ids: string[]) {
     const users = await User.find({ _id: { $in: [...new Set(ids)] } })
@@ -42,6 +43,7 @@ async function present(ids: string[], userId: string): Promise<Campaign[]> {
             members = groups.get(id) ?? [],
             me = members.find((m) => m.userId === userId)
         if (!me) return []
+        const { format, defaults } = planningOf(c)
         const origin = me.role === "owner" ? origins.get(c.copiedFrom ?? "") : undefined
         return [
             {
@@ -56,7 +58,7 @@ async function present(ids: string[], userId: string): Promise<Campaign[]> {
                 updatedAt: c.updatedAt.toISOString(),
                 members,
                 me,
-                ...(c.kind === "adventure" ? { kind: "adventure" as const, adventure: info.get(id) } : {}),
+                ...(c.kind === "adventure" ? { kind: "adventure" as const, adventure: info.get(id) } : { format, ...(me.role === "owner" ? { defaults } : {}) }),
                 ...(origin ? { origin } : {}),
             },
         ]

@@ -10,6 +10,7 @@ import type { PrepBlock } from "../../session-prep/types"
 import { holdPlan } from "../cast/distribution/hold"
 import { requestDistribution } from "../cast/distribution/request"
 import { ownerTransaction } from "../journal/entries"
+import { pacingOf } from "../defaults"
 import type { Master } from "../materials/access"
 import { instance } from "../materials/uploads"
 import { setHouseRules } from "../plan/house-rules"
@@ -33,7 +34,7 @@ export async function ensurePrep(campaignId: string, ownerId: string, sessionId:
     const known = await sessionPreps().findOne({ _id: sessionId, campaignId }, { session })
     if (known) return known
     const now = Date.now()
-    const pacing = (await planDocOf(campaignId, session))?.pacing
+    const { pacing } = await pacingOf(campaignId, (await planDocOf(campaignId, session))?.pacing)
     const doc: SessionPrepDoc = {
         _id: sessionId, campaignId, instance: instance(), ownerId, config: { minutes: pacing?.minutes ?? null, pace: pacing?.pace ?? "normal", freedom: "balanced", scopes: [], guidance: "", manual: true },
         state: "ready", revision: 1, generation: 1, round: 0, batch: randomUUID(), waits: [], alone: [], context: null, wrote: [], progress: { stage: "scope", done: 0, total: 1 },

@@ -2,7 +2,7 @@ import { randomUUID } from "node:crypto"
 import mongoose, { type mongo } from "mongoose"
 import { COPY_LIMITS as L } from "../../adventures/constants"
 import { chooseItems, type CopyChoice } from "../../adventures/selection"
-import type { CopyRequest } from "../../adventures/schema"
+import { targetLevel } from "../../adventures/levels"
 import { CampaignModel, MemberModel } from "../../models"
 import { copyPieces, type CopyDoc, type CopyPieceDoc } from "../../models/adventures"
 import { instance } from "../materials/uploads"
@@ -48,7 +48,7 @@ export async function prepareCopy(copy: Plan, source: Source, graph: Graph, kept
     const filling = new Set([...choice.going].filter((id) => !choice.shells.has(id) && places.has(reused.get(id) ?? "")))
     const target = existing ? await readTarget(source, targetId, reused) : EMPTY_TARGET
     const remap = createRemap({ copyId: copy._id, sourceId: source.campaignId, targetId, own: source.own, reused, kept, round: copy.fileRound })
-    const level = request.target.kind === "campaign" ? (request.target.party?.level ?? null) : null
+    const level = targetLevel(request.target)
     const assembled = assemble({ source, graph, choice, remap, reused, identities: known, partial: await partialItems(source.campaignId), filling, level, target, instance: instance(), now: Date.now() })
     return { assembled, used, choice, reused, filling }
 }

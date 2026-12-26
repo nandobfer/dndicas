@@ -66,7 +66,7 @@ export function ChapterSetup({ campaignId, ids, chapters, actions, freedom: init
                             <AlertTriangle className="mt-0.5 size-4 shrink-0" aria-hidden /> {chapters.ai.reason}
                         </p>
                     )}
-                    <PacingFields value={pacing} recent={chapters.recent} onChange={setPacing} />
+                    <PacingFields value={pacing} recent={chapters.recent} planned={chapters.planned} onChange={setPacing} />
                     <div className="space-y-1.5">
                         <span id={`${scope}-freedom`} className="block text-sm font-medium text-white">
                             Liberdade da IA

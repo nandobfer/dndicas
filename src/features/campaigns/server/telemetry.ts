@@ -3,11 +3,13 @@ import { z } from "zod"
 import { DomainError } from "@/lib/api/route"
 import { telemetry } from "@/features/telemetry/server/telemetry"
 import { MOVE_BLOCKED } from "../barriers/blocked"
+import { CAMPAIGN_FORMATS, type CampaignFormat } from "../format/constants"
 import { countedOutcomes } from "../models/counted-outcomes"
 import { admissionProof, admittedUser } from "./admission-proof"
 import {
     CAMPAIGN_AI_AREAS,
     CAMPAIGN_AI_ORIGINS,
+    CAMPAIGN_FORMAT_CHANGES,
     CAMPAIGN_RECOVERIES,
     CAMPAIGN_ROOM_CLOSES,
     CAMPAIGN_SERVER_OPERATIONS,
@@ -18,6 +20,7 @@ import {
     SYNC_REASON_HEADER,
     SYNC_RECHECK,
     syncReason,
+    type CampaignFormatChange,
     type CampaignOperation,
     type CampaignRecovery,
     type CampaignResult,
@@ -33,6 +36,7 @@ import {
 
 const operations = telemetry.counter("dndicas_campaign_operations_total", "Operações de Campanhas, por resultado")
 const durations = telemetry.histogram("dndicas_campaign_operation_duration_seconds", { help: "Tempo das operações de Campanhas no servidor" })
+const formats = telemetry.counter("dndicas_campaign_format_saves_total", "Campanhas criadas ou editadas com formato, por formato e mudança")
 const commands = telemetry.counter("dndicas_campaign_sync_commands_total", "Comandos da mesa confirmados, por transporte")
 const bytes = telemetry.counter("dndicas_campaign_sync_bytes_total", "Bytes trocados pela sala da mesa, por sentido")
 const recoveries = telemetry.counter("dndicas_campaign_sync_recoveries_total", "Comandos da mesa que ficaram sem resposta, por desfecho")
@@ -60,6 +64,7 @@ export function safely(emit: () => void) {
 export function seedCampaignSeries() {
     safely(() => {
         for (const [operation, results] of Object.entries(CAMPAIGN_SERVER_OPERATIONS)) for (const result of results) operations({ operation, result }, 0)
+        for (const format of CAMPAIGN_FORMATS) for (const change of CAMPAIGN_FORMAT_CHANGES) formats({ format, change }, 0)
         for (const transport of CAMPAIGN_TRANSPORTS) for (const kind of ["new", "repeated"]) commands({ transport, kind }, 0)
         for (const direction of ["in", "out"]) bytes({ direction }, 0)
         for (const outcome of CAMPAIGN_RECOVERIES) recoveries({ outcome }, 0)
@@ -221,6 +226,7 @@ export async function measureRecovery<T>(resend: Resend, run: () => Promise<T>, 
 export const measureResend = <T>(req: Pick<Request, "headers">, campaignId: string, run: () => Promise<T>) =>
     measureRecovery({ headers: req.headers, campaignId, operation: req.headers.get("X-Operation") ?? "" }, run)
 
+export const countFormat = (format: CampaignFormat, change: CampaignFormatChange) => safely(() => formats({ format, change }))
 export const countCommand = (transport: CampaignTransport, repeated: boolean) => safely(() => commands({ transport, kind: repeated ? "repeated" : "new" }))
 export const countBytes = (direction: "in" | "out", amount: number) => safely(() => bytes({ direction }, amount))
 export const countRoomOpened = () => safely(() => opened({}))

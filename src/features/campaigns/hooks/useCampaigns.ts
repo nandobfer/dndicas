@@ -8,7 +8,7 @@ import { api, unwrapApi, apiErrorMessage } from "@/lib/api"
 import { trackCampaignAction } from "@/lib/observability/umami"
 import type { ApiResponse } from "@/lib/types/api"
 import type { Campaign, InvitePreview } from "../types"
-import type { CampaignInput } from "../schemas"
+import type { CampaignEdit, CampaignInput } from "../schemas"
 import { useCampaignRealtime } from "./useCampaignRealtime"
 
 const root = "/campaigns"
@@ -43,7 +43,7 @@ export function useCampaign(id: string) {
 export function useSaveCampaign(id?: string) {
     const client = useQueryClient()
     return useMutation({
-        mutationFn: async ({ input, file }: { input: CampaignInput; file: File | null | undefined }) => {
+        mutationFn: async ({ input, file }: { input: CampaignInput | CampaignEdit; file: File | null | undefined }) => {
             const result = id ? await api.patch<ApiResponse<Campaign>>(`${root}/${id}`, input) : await api.post<ApiResponse<Campaign>>(root, input)
             const saved = unwrapApi(result.data)
             // Uma falha do armazenamento não deve repetir a criação.

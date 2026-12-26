@@ -164,7 +164,7 @@ it("cria no estado vazio e segue diretamente ao lobby", async () => {
     fireEvent.change(dialog.getByLabelText(/Nome da campanha/), { target: { value: "Ilha" } })
     fireEvent.click(dialog.getByRole("button", { name: "Criar campanha" }))
     await waitFor(() => expect(router.push).toHaveBeenCalledWith("/campanhas/c1"))
-    expect(api.post).toHaveBeenCalledWith("/campaigns", { name: "Ilha", description: "" })
+    expect(api.post).toHaveBeenCalledWith("/campaigns", { name: "Ilha", description: "", format: "campaign" })
     expect(trackCampaignAction).toHaveBeenCalledExactlyOnceWith("campanha_criada")
 })
 it("mostra erro e não tenta recuperar dados pelo Maddox", async () => {

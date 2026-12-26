@@ -106,7 +106,7 @@ beforeEach(() => {
     rejects = []
     const content = plan(add("Vila", "chapter", null, { entryId: E(9) }), add("Cripta", "chapter"), add("Torre", "chapter"))
     server = { ...content, campaignId: "c1", revision: 4, canEdit: true, originalVersion: 1, facts: [{ entryId: E(9), kind: "event", title: "A chegada", excerpt: "", label: "", refs: [], masterOnly: false }], entries: [], scenes: [], images: [], issues: planIssues(content) }
-    list = { campaignId: "c1", canEdit: true, ai: { available: true, reason: null }, pacing: null, recent: { minutes: 220, sessions: 3 }, party: null, runs: [] }
+    list = { campaignId: "c1", canEdit: true, ai: { available: true, reason: null }, pacing: null, planned: null, recent: { minutes: 220, sessions: 3 }, party: null, runs: [] }
     const door = part("Porta selada", "block", "situation", { ways: [{ ...said("Decifrar as runas."), entry: null }] as unknown as PartContent["ways"] })
     detail = {
         campaignId: "c1",

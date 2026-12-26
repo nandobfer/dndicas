@@ -2,7 +2,7 @@ import { withBasePath } from "@/lib/base-path"
 import { entered, formation, inWave } from "../../encounters/lineup"
 import type { EncounterDto } from "../../encounters/dto"
 import { Scenes } from "../../models/scenes"
-import { expectedPartyOf } from "../adventures/party"
+import { groupOf } from "../defaults"
 import type { Master } from "../materials/access"
 import { arrivalOf, isMine, issuesOf, loadEncounter, readEncounterScript } from "./load"
 
@@ -16,6 +16,7 @@ export async function readEncounter(master: Master, sessionId: string, blockId: 
     const placed = doc.areas.length > 0 || [...doc.units, ...doc.party].some((row) => row.position)
     const start = arrivalOf(state, entered(units, doc.waves), heroes.filter((hero) => !hero.out))
     const waves = doc.waves.filter((wave) => !wave.appliedAt).map((wave) => [wave.id, arrivalOf(state, inWave(units, doc.waves, wave.id), [], wave)] as const)
+    const group = heroes.length ? null : await groupOf(master.campaignId)
     return {
         campaignId: master.campaignId,
         sessionId,
@@ -30,7 +31,7 @@ export async function readEncounter(master: Master, sessionId: string, blockId: 
         script: script.content,
         units,
         heroes,
-        expected: heroes.length ? null : await expectedPartyOf(master.campaignId),
+        expected: group && (group.expected ?? group.planned),
         waves: doc.waves.map((wave) => ({ ...wave, appliedAt: wave.appliedAt?.toISOString() ?? null })),
         scene: scene && {
             id: scene.id,

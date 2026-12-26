@@ -183,6 +183,8 @@ escolher registro, dispensar atualização, trocar contradição, incluir ou dis
 
 - Configurar → andamento → revisão nas abas História, Linha do tempo, Elenco e Decisões. O mapa e a lista são os da linha do tempo, sem as
   ações de edição (`structure/view.ts` converte a proposta).
+- Numa one-shot, a primeira configuração vem com 1 capítulo e o nível previsto na
+  [campanha](campaigns.md#formato-e-previsto-para-o-jogo-dnd-167). Nada é enviado sem o mestre pedir.
 - URL: `aba` e `proposta` (`world/links.ts`). Um material aberto pela origem leva `volta=proposta`, e o botão de voltar cai no mesmo item.
 - Texto não salvo segura o fechamento (`PreparationCloseGuard`). Se o item mudou em outra janela, o primeiro salvar é recusado com aviso.
 

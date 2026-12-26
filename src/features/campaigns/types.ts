@@ -1,5 +1,7 @@
 import type { AdventureInfo } from "./adventures/types"
 import type { CampaignKind } from "./adventures/constants"
+import type { CampaignFormat } from "./format/constants"
+import type { CampaignDefaults } from "./format/schema"
 
 export interface CampaignMember {
     id: string
@@ -24,6 +26,10 @@ export interface Campaign {
     updatedAt: string
     /** Ausente: campanha. Uma aventura só aparece para o dono e nunca vai à mesa (DND-146). */
     kind?: CampaignKind
+    /** Ausente nas aventuras (DND-167). */
+    format?: CampaignFormat
+    /** O previsto para o jogo, só para o dono da campanha. */
+    defaults?: CampaignDefaults
     /** Só nas aventuras, para o dono. */
     adventure?: AdventureInfo
     /** De onde a preparação veio, só para o dono. */

@@ -11,11 +11,11 @@ import { cn } from "@/lib/utils"
 import { COPY_LIMITS, type CopyTargetKind, type CopyVersion } from "../../adventures/constants"
 import { hasPicks, type CopyRequest, type CopySelection, type CopyTarget, type ExpectedParty } from "../../adventures/schema"
 import { copyTree, emptySelection, selectionOf, withExtras } from "../../adventures/tree"
+import { draftGroup, draftOf, readDraft, type FormatDraft, type FormatErrors } from "../../format/view"
 import { useCopyActions, useCopyContent, useCopyPreview, useCopySources } from "../../hooks/useAdventures"
 import { ContentStep } from "./ContentStep"
 import { DependenciesStep } from "./DependenciesStep"
 import { FinishStep } from "./FinishStep"
-import { DEFAULT_PARTY } from "./PartyFields"
 import { SourceStep } from "./SourceStep"
 
 const STEPS = ["Origem e versão", "Conteúdo", "Dependências", "Confirmação"] as const
@@ -33,12 +33,14 @@ export interface CopyWizardProps {
     /** Campanha que recebe, quando ela já existe. */
     target?: Ref
     close: () => void
+    /** Formato e previsto já escolhidos em "Começar do zero". */
+    start?: FormatDraft
     /** Voltar a "Começar do zero", em Nova campanha. */
-    blank?: () => void
+    blank?: (draft: FormatDraft) => void
 }
 
 /** Levar a preparação de um lugar para outro (DND-146): origem, conteúdo, o que ele precisa e a confirmação. */
-export function CopyWizard({ kind, source, target, close, blank }: CopyWizardProps) {
+export function CopyWizard({ kind, source, target, start, close, blank }: CopyWizardProps) {
     const [step, setStep] = useState(0)
     const [sourceId, setSourceId] = useState(source?.id ?? null)
     const [version, setVersion] = useState<CopyVersion>("prepared")
@@ -48,7 +50,12 @@ export function CopyWizard({ kind, source, target, close, blank }: CopyWizardPro
     const [extras, setExtras] = useState<ReadonlySet<string>>(new Set())
     const [current, setCurrent] = useState<ReadonlySet<string>>(new Set())
     const [name, setName] = useState(kind === "adventure" ? (source?.name ?? "") : "")
-    const [party, setParty] = useState<ExpectedParty | null>(null)
+    /** Nulo: cada encontro fica com a dele. */
+    const [difficulty, setDifficulty] = useState<ExpectedParty["difficulty"] | null>(null)
+    const [draft, setDraft] = useState(() => start ?? draftOf())
+    /** Até o mestre dizer a duração, vale a da origem escolhida. */
+    const [timed, setTimed] = useState(draft.minutes !== null)
+    const [formatErrors, setFormatErrors] = useState<FormatErrors | null>(null)
     const actions = useCopyActions()
 
     const sources = useCopySources(!source)
@@ -73,7 +80,12 @@ export function CopyWizard({ kind, source, target, close, blank }: CopyWizardPro
         setExtras(new Set())
         setCurrent(new Set())
     }
-    const chosenParty = party ?? { ...DEFAULT_PARTY, level: content.data?.level ?? DEFAULT_PARTY.level }
+    const format = timed ? draft : { ...draft, minutes: content.data?.minutes ?? null }
+    const changeFormat = (next: FormatDraft) => {
+        if (next.minutes !== format.minutes) setTimed(true)
+        setDraft(next)
+        setFormatErrors(null)
+    }
     const title = name.trim()
     const nameError = kind !== "existing" && title.length > COPY_LIMITS.name ? `Use até ${COPY_LIMITS.name} caracteres.` : undefined
     const ready = [Boolean(content.data && !content.isError && items.length), picked, Boolean(checked && !checked.issue), Boolean(checked && !checked.issue && (kind === "existing" || (title && !nameError)))][step]!
@@ -85,10 +97,17 @@ export function CopyWizard({ kind, source, target, close, blank }: CopyWizardPro
     }, [step])
     const go = (next: number) => {
         moved.current = true
+        // A duração pela metade fica no campo que saiu da tela.
+        setDraft({ ...draft, pending: false })
         setStep(next)
     }
     const submit = async () => {
-        const request = requestFor(kind === "existing" ? { kind, campaignId: target!.id } : kind === "campaign" ? { kind, name: title, party: chosenParty } : { kind, name: title })
+        const plan = readDraft(format)
+        if (kind === "campaign" && plan.errors) return setFormatErrors(plan.errors)
+        // O grupo previsto só é gravado completo; jogadores e nível sozinhos ficam no previsto da campanha.
+        const { players, level } = draftGroup(format)
+        const party = players !== null && level !== null && difficulty ? { size: players, level, difficulty } : null
+        const request = requestFor(kind === "existing" ? { kind, campaignId: target!.id } : kind === "campaign" ? { kind, name: title, party, ...plan.value } : { kind, name: title })
         if (!request || !(await actions.start(request))) return
         toast.success("A cópia começou. Acompanhe o andamento aqui.")
         close()
@@ -155,7 +174,9 @@ export function CopyWizard({ kind, source, target, close, blank }: CopyWizardPro
                                             restart()
                                         }}
                                         content={content}
-                                        blank={blank}
+                                        blank={blank && (() => blank(draft))}
+                                        format={blank && draft.format}
+                                        onFormat={(value) => setDraft({ ...draft, format: value })}
                                     />
                                 )}
                                 {step === 1 && (
@@ -186,7 +207,7 @@ export function CopyWizard({ kind, source, target, close, blank }: CopyWizardPro
                                         onCurrent={toggle(current, setCurrent)}
                                     />
                                 )}
-                                {step === 3 && <FinishStep kind={kind} preview={checked} source={content.data?.source.name ?? ""} target={target?.name} version={content.data?.version ?? version} name={name} onName={setName} nameError={nameError} party={chosenParty} onParty={setParty} />}
+                                {step === 3 && <FinishStep kind={kind} preview={checked} source={content.data?.source.name ?? ""} target={target?.name} version={content.data?.version ?? version} name={name} onName={setName} nameError={nameError} difficulty={difficulty} onDifficulty={setDifficulty} format={format} onFormat={changeFormat} formatErrors={formatErrors} inherited={!timed && format.minutes !== null} />}
                             </motion.section>
                         </AnimatePresence>
 

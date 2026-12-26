@@ -1,5 +1,6 @@
 import { z } from "zod"
 import { DIFFICULTIES } from "../encounters/constants"
+import { campaignDefaultsSchema, campaignFormatSchema } from "../format/schema"
 import { COPY_LIMITS as L, COPY_VERSIONS } from "./constants"
 
 const objectId = z.string().regex(/^[a-f0-9]{24}$/i, "Identificador inválido.").toLowerCase()
@@ -30,7 +31,7 @@ export type CopySelection = z.infer<typeof copySelectionSchema>
 
 export const copyTargetSchema = z.discriminatedUnion("kind", [
     z.strictObject({ kind: z.literal("adventure"), name }),
-    z.strictObject({ kind: z.literal("campaign"), name, party: expectedPartySchema.nullable().default(null) }),
+    z.strictObject({ kind: z.literal("campaign"), name, party: expectedPartySchema.nullable().default(null), format: campaignFormatSchema.optional(), defaults: campaignDefaultsSchema.optional() }),
     z.strictObject({ kind: z.literal("existing"), campaignId: objectId }),
 ])
 export type CopyTarget = z.infer<typeof copyTargetSchema>

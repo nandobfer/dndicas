@@ -52,10 +52,11 @@ it("as faixas de tempo chegam completas e acumuladas, e as etapas longas não pu
 })
 
 /**
- * O que cada operação publicada deve virar no Opex, escrito à mão a partir dos épicos no GitHub (#353 e #436), e não do cadastro:
+ * O que cada operação publicada deve virar no Opex, escrito à mão a partir dos épicos no GitHub (#353, #436 e #536), e não do cadastro:
  * nome, e épico › entrega › issue. Trocar duas operações no cadastro precisa falhar aqui.
  */
 const EXPECTED: Record<string, [label: string, ...deliveries: string[]]> = {
+    "format.save": ["Salvar formato da campanha", "DND-166 › DND-167 › 537"],
     "invite.accept": ["Aceitar convite", "DND-83 › DND-84 › 354"],
     "member.leave": ["Sair da campanha", "DND-83 › DND-84 › 354"],
     "member.remove": ["Remover participante", "DND-83 › DND-84 › 354"],

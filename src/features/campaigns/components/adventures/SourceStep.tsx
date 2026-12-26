@@ -9,6 +9,8 @@ import { Skeleton } from "@/components/ui/opex/skeleton"
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/core/ui/select"
 import { COPY_VERSION_LABELS, COPY_VERSIONS, type CopyVersion } from "../../adventures/constants"
 import type { useCopyContent, useCopySources } from "../../hooks/useAdventures"
+import type { CampaignFormat } from "../../format/constants"
+import { FormatSelector } from "../FormatFields"
 import { NewCampaignStart } from "./NewCampaignStart"
 
 const VERSION_TEXTS: Record<CopyVersion, string> = {
@@ -26,6 +28,8 @@ export function SourceStep({
     onVersion,
     content,
     blank,
+    format,
+    onFormat,
 }: {
     fixed?: { id: string; name: string }
     sources: ReturnType<typeof useCopySources>
@@ -36,6 +40,9 @@ export function SourceStep({
     onVersion: (version: CopyVersion) => void
     content: ReturnType<typeof useCopyContent>
     blank?: () => void
+    /** Só ao criar pela lista: o formato fica ao lado de como começar. */
+    format?: CampaignFormat
+    onFormat: (format: CampaignFormat) => void
 }) {
     const id = useId()
     const rows = (sources.data ?? []).filter((row) => row.id !== exclude)
@@ -45,6 +52,7 @@ export function SourceStep({
     return (
         <div className="space-y-4">
             {blank && <NewCampaignStart value="copy" onChange={(value) => value === "blank" && blank()} />}
+            {format && <FormatSelector value={format} onChange={onFormat} />}
             {fixed ? (
                 <p className="text-sm text-white/80">
                     A partir de <strong className="text-white">{fixed.name}</strong>.
