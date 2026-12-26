@@ -131,6 +131,7 @@ export async function seed(): Promise<Seeded> {
     } as unknown as CastMemberDoc)
     await encounters().insertOne({
         _id: fight, campaignId: world.id, sessionId: P("Noite 1"), target: "moderate", terrain: "neutral", initiative: "each", sceneId: scene, mapKey: `${map._id}:${version._id}`, units: [{ key: `${member}:1`, name: "Goblin", out: false, waveId: null, side: null, hidden: null, position: { x: 50, y: 60 } }], party: [{ characterId: hero, out: false, position: null }], areas: [], waves: [], revision: 7,
+        alternatives: [{ id: randomUUID(), kind: "retreat", title: "Fogem pela fenda", condition: "Metade caiu", how: "", consequences: "", minutes: 10, waveId: null, origin: "ai", edited: true }],
         started: { combat: randomUUID(), joined: false, at: new Date(), npcs: [goblin] }, outcome: { kind: "won", note: "MOMENTO-VIVIDO", at: new Date() }, runs: [], updatedAt: 1,
     } as never)
 

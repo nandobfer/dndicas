@@ -1,8 +1,10 @@
 import type { ClientSession } from "mongoose"
 import { DomainError } from "@/lib/api/route"
 import { step } from "../../combat/rules"
+import { usedBy } from "../../encounters/alternatives"
 import { editPlan, PlanError } from "../../encounters/lineup"
 import type { EncounterCommand, OutcomeInput } from "../../encounters/schema"
+import type { UsedAlternative } from "../../encounters/types"
 import { CampaignModel } from "../../models"
 import { encounters, type EncounterDoc } from "../../models/encounters"
 import { Characters, Npcs } from "../../models/preparation"
@@ -15,10 +17,20 @@ import { refreshCombat } from "../combat-refresh"
 import { ownerTransaction } from "../journal/entries"
 import type { Master } from "../materials/access"
 import { isMine, loadEncounter, readEncounterScript, type Script } from "./load"
+import { measureFightEnd } from "./measure"
 import { auditEncounter, notifyEncounters } from "./realtime"
 import { measureCampaign } from "../telemetry"
 
 export const encounterConflict = () => new DomainError(409, "O encontro mudou em outra janela. Confira como ele está agora e tente de novo.", "REVISION_CONFLICT")
+
+/** A saída usada, como está agora. Apagada em outra janela ou de outro tipo, nada acontece. */
+export function requireAlternative({ alternatives = [] }: Pick<EncounterDoc, "alternatives">, id: string, action: Parameters<typeof usedBy>[1]): UsedAlternative {
+    const row = alternatives.find((entry) => entry.id === id)
+    if (!row) throw new DomainError(409, "Esta saída foi apagada em outra janela. Nada mudou: confira as saídas e escolha de novo.", "ALTERNATIVE_MISSING")
+    const used = usedBy(row, action)
+    if (!used) throw new DomainError(400, "Esta saída não serve para esta ação. Confira o tipo dela na preparação.", "ALTERNATIVE_MISMATCH")
+    return used
+}
 
 /** Grava o plano inteiro, uma revisão à frente. */
 export async function saveEncounter(doc: EncounterDoc, session: ClientSession) {
@@ -51,19 +63,30 @@ export async function editEncounter(master: Master, sessionId: string, blockId: 
     await ownerTransaction(master.campaignId, master.userId, (_viewer, session) => editEncounterIn(master, script, sessionId, blockId, revision, command, session))
     await auditEncounter(master.userId, blockId, { action: "editar", campo: command.type })
     await notifyEncounters(master.campaignId, master.userId)
-    await requestDistribution(master.campaignId, master.userId, sessionId)
+    // As saídas não mudam quem está na cena nem onde.
+    if (!command.type.startsWith("alternative")) await requestDistribution(master.campaignId, master.userId, sessionId)
+}
+
+interface Settled {
+    /** O combate que este pedido encerrou. */
+    ended: string | null
+    /** O pedido já tinha valido. */
+    repeat: boolean
 }
 
 /**
  * Registra como terminou, com ou sem luta, ou desfaz o registro. O combate só encerra se o mestre pedir e se este encontro o abriu e está
  * sozinho nele: quem entrou na luta de outro sai dela sem acabar com ela.
  */
-export async function settleEncounter(master: Master, sessionId: string, blockId: string, revision: number, { outcome, endCombat }: OutcomeInput, playId: string | null = null) {
+export async function settleEncounter(master: Master, sessionId: string, blockId: string, revision: number, { outcome, endCombat, alternativeId, operation }: OutcomeInput, playId: string | null = null) {
     const script = await readEncounterScript(master, sessionId, blockId, playId)
-    const settle = () => ownerTransaction(master.campaignId, master.userId, async ({ campaignId }, session) => {
+    const settle = () => ownerTransaction(master.campaignId, master.userId, async ({ campaignId }, session): Promise<Settled> => {
         const { doc, fight, ends } = await loadEncounter(master, sessionId, blockId, script, session)
+        if (operation && doc.outcome?.operation === operation) return { ended: null, repeat: true }
         if (doc.revision !== revision) throw encounterConflict()
+        const alternative = outcome && alternativeId ? requireAlternative(doc, alternativeId, { type: "outcome" }) : null
         const end = endCombat && ends
+        const combat = end ? fight.encounter : null
         if (endCombat && !end) throw new DomainError(409, "O combate aberto não é só deste encontro. Encerre-o na janela de Combate.", "COMBAT_CHANGED")
         if (end) {
             const before = { status: fight.status, encounter: fight.encounter, round: fight.round, slots: [...fight.slots] }
@@ -76,12 +99,16 @@ export async function settleEncounter(master: Master, sessionId: string, blockId
             await recordFight(campaignId, crypto.randomUUID(), "end", before, fight, names, session)
             await CampaignModel.updateOne({ _id: campaignId }, { $inc: { revision: 1 } }, { session, timestamps: false })
         }
-        await saveEncounter({ ...doc, outcome: outcome && { ...outcome, at: new Date() } }, session)
-        return end
+        await saveEncounter({ ...doc, outcome: outcome && { ...outcome, at: new Date(), ...(alternative ? { alternative } : {}), ...(operation ? { operation } : {}) } }, session)
+        return { ended: combat, repeat: false }
     })
     // Registrar o desfecho sem mexer na luta não é um comando de combate.
-    const ended = await (endCombat ? measureCampaign("combat.command", settle) : settle())
-    await auditEncounter(master.userId, blockId, { action: outcome ? "resolver" : "reabrir", desfecho: outcome?.kind ?? null, combateEncerrado: ended })
+    const skip = (value: Settled) => value.repeat
+    const run = () => (endCombat ? measureCampaign("combat.command", settle, { skip }) : settle())
+    const { ended, repeat } = await (alternativeId ? measureCampaign("encounter.alternative", run, { skip }) : run())
+    if (repeat) return
+    if (ended) await measureFightEnd(master.campaignId, ended)
+    await auditEncounter(master.userId, blockId, { action: outcome ? "resolver" : "reabrir", desfecho: outcome?.kind ?? null, saida: !!alternativeId, combateEncerrado: !!ended })
     if (ended) refreshCombat(master.campaignId)
     await notifyEncounters(master.campaignId, master.userId)
 }

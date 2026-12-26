@@ -63,6 +63,8 @@ export const PREPARATION_RUNS = {
     "story.propose": run,
     "adventure.run": run,
     "ready.run": parts,
+    /** As saídas de um encontro (DND-177). */
+    "encounter.run": run,
 } as const satisfies Record<string, readonly CampaignResult[]>
 export type PreparationRun = keyof typeof PREPARATION_RUNS
 
@@ -124,6 +126,7 @@ export const PREPARATION_REQUESTS = {
     "adventure.run": ["one"],
     "ready.run": ["one"],
     "presentation.suggest": ["one"],
+    "encounter.run": ["one"],
 } as const satisfies Record<PreparationRun, readonly PreparationScope[]>
 /**
  * Por que um trabalho voltou a andar. `interrupted`: o servidor caiu, e outro assumiu. `automatic`: a tentativa falhou e outra foi marcada,
@@ -213,7 +216,7 @@ export const MATERIAL_SIZES = ["1mb", "10mb", "50mb", "200mb"] as const
 /** Faixa fixa que contém o arquivo. O tamanho exato não é publicado. */
 export const materialSize = (bytes: number): (typeof MATERIAL_SIZES)[number] => (bytes <= MB ? "1mb" : bytes <= 10 * MB ? "10mb" : bytes <= 50 * MB ? "50mb" : "200mb")
 
-export const PREPARATION_AI_AREAS = ["materials", "structure", "chapters", "sessions", "cast", "placement", "divergence", "arcs", "coherence", "reconcile", "atlas", "history", "conclusion", "scenes", "battlemaps", "presentation"] as const
+export const PREPARATION_AI_AREAS = ["materials", "structure", "chapters", "sessions", "cast", "placement", "divergence", "arcs", "coherence", "reconcile", "atlas", "history", "conclusion", "scenes", "battlemaps", "presentation", "encounters"] as const
 /** Origem gravada em `ai_consumption_logs` → área publicada. `campaign-image` já é contada em Campanhas e não entra aqui. */
 export const PREPARATION_AI_ORIGINS: Partial<Record<string, (typeof PREPARATION_AI_AREAS)[number]>> = {
     "campaign-material-reading": "materials",
@@ -235,6 +238,7 @@ export const PREPARATION_AI_ORIGINS: Partial<Record<string, (typeof PREPARATION_
     "campaign-scene-prep": "scenes",
     "campaign-scene-description": "scenes",
     "campaign-presentation": "presentation",
+    "campaign-encounters": "encounters",
     "campaign-battlemap-plan": "battlemaps",
     "campaign-battlemap-repair": "battlemaps",
     "campaign-battlemap-image": "battlemaps",

@@ -561,7 +561,7 @@ describe("decisões", () => {
 })
 
 describe("arquivar e reaproveitar", () => {
-    const ENCOUNTER = () => ({ _id: P("Emboscada"), campaignId: world.id, sessionId: TWO, target: "medium", terrain: "normal", initiative: "auto", units: [{ key: "u" }], party: [], waves: [], areas: [], notes: "", revision: 3, started: null, outcome: null, runs: [], updatedAt: T })
+    const ENCOUNTER = () => ({ _id: P("Emboscada"), campaignId: world.id, sessionId: TWO, target: "medium", terrain: "normal", initiative: "auto", units: [{ key: "u" }], party: [], waves: [], areas: [], alternatives: [{ id: P("Fuga"), kind: "retreat", title: "Fogem", condition: "", how: "", consequences: "", minutes: 10, waveId: null, origin: "master", edited: false }], notes: "", revision: 3, started: null, outcome: null, runs: [], updatedAt: T })
     beforeEach(async () => {
         await play()
         // A carta travada impediria arquivar a ponte.
@@ -584,7 +584,7 @@ describe("arquivar e reaproveitar", () => {
         await undo()
         expect(await everything()).toEqual(before)
         expect(await reconcileShelf().countDocuments({})).toBe(0)
-        expect(await encounters().findOne({ _id: P("Emboscada") })).toMatchObject({ units: [{ key: "u" }] })
+        expect(await encounters().findOne({ _id: P("Emboscada") })).toMatchObject({ units: [{ key: "u" }], alternatives: [{ title: "Fogem" }] })
     })
 
     it("um trecho ou um caminho incluído em outra janela não sai sem o mestre conferir", async () => {
@@ -682,7 +682,7 @@ describe("arquivar e reaproveitar", () => {
         expect(copies[0]!.id).not.toBe(P("Ponte"))
         const blocks = after.blocks.filter((row) => !before.blocks.some((other) => other._id === row._id))
         expect(blocks.map((row) => row.content.title).sort()).toEqual(["Carta", "Emboscada"])
-        expect(await encounters().findOne({ _id: blocks.find((row) => row.content.title === "Emboscada")!._id })).toMatchObject({ sessionId: TWO, started: null, outcome: null })
+        expect(await encounters().findOne({ _id: blocks.find((row) => row.content.title === "Emboscada")!._id })).toMatchObject({ sessionId: TWO, started: null, outcome: null, alternatives: [{ title: "Fogem", minutes: 10 }] })
         await undo()
         expect((await everything()).nodes).toEqual(before.nodes)
         expect(await reconcileShelf().countDocuments({})).toBe(1)

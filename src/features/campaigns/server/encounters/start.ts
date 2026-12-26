@@ -7,7 +7,8 @@ import { compose } from "../../combat/rolls"
 import { step } from "../../combat/rules"
 import type { Fight } from "../../combat/schema"
 import { ENCOUNTER_LIMITS as L, type InitiativeMode } from "../../encounters/constants"
-import { entered, fights, inWave } from "../../encounters/lineup"
+import { estimateDuration } from "../../encounters/duration"
+import { entered, fights, inWave, joinLines } from "../../encounters/lineup"
 import type { RevealInput, StartInput, WaveRunInput } from "../../encounters/schema"
 import type { Run, RunResult, Unit } from "../../encounters/types"
 import { CampaignModel } from "../../models"
@@ -19,13 +20,14 @@ import { missing } from "../access"
 import { saveFight } from "../combat"
 import { roster } from "../combat-dto"
 import { refreshCombat } from "../combat-refresh"
+import { planningOf } from "../defaults"
 import { exploreActive } from "../exploration"
 import { advance, sequenceOf } from "../floors/access"
 import { ownerTransaction } from "../journal/entries"
 import type { Master } from "../materials/access"
 import { notifyScenes } from "../table-realtime"
 import { invalidatePreviews, notifyTokens } from "../token-realtime"
-import { encounterConflict, saveEncounter } from "./commands"
+import { encounterConflict, requireAlternative, saveEncounter } from "./commands"
 import { arrivalOf, isMine, loadEncounter, readEncounterScript, type Arrival, type EncounterState } from "./load"
 import { auditEncounter, notifyEncounters } from "./realtime"
 import { enterTokens, markEntered, markSeen } from "./seen"
@@ -169,7 +171,12 @@ export async function startEncounter(master: Master, sessionId: string, blockId:
         const { started } = state.doc
         const joined = foreign || (isMine(state.doc, state.fight) && !!started?.joined)
         const tokens = await enter(state, units, session)
-        await saveEncounter({ ...state.doc, started: { combat: fight.encounter, joined, tokens, at: new Date() }, outcome: null, runs: remember(state.doc.runs, { operation: input.operation, kind: "start", result }) }, session)
+        // Reiniciar na mesma luta não troca a linha de quem já está na iniciativa.
+        const inside = units.filter((unit) => fight.slots.some((slot) => slot.key === `npc:${unit.npcId}`))
+        const lines = joinLines((isMine(state.doc, state.fight) && started?.lines) || [], inside, added)
+        // Só quem entrou na iniciativa. Pela metade, a comparação com o tempo real não diria nada.
+        const { range, atLeast } = estimateDuration({ units: state.units.filter((unit) => !benched.has(`npc:${unit.npcId}`)), heroes: state.heroes.filter((hero) => !benched.has(`character:${hero.characterId}`)), waves: state.doc.waves, terrain: state.doc.terrain, experience: planningOf(moved.campaign).defaults.experience })
+        await saveEncounter({ ...state.doc, started: { combat: fight.encounter, joined, tokens, at: new Date(), estimate: atLeast ? null : range, lines }, outcome: null, runs: remember(state.doc.runs, { operation: input.operation, kind: "start", result }) }, session)
         await markEntered(campaignId, tokens, state.floors.map((floor) => floor.sceneId), session)
         return { result, repeat: false, sceneId: state.scene.id, sequence: moved.sequence, published: moved.published > 0 }
     })
@@ -188,6 +195,7 @@ export async function applyWave(master: Master, sessionId: string, blockId: stri
         if (state.doc.revision !== revision) throw encounterConflict()
         const wave = state.doc.waves.find((row) => row.id === input.waveId)
         if (!wave) throw refuse("NOT_FOUND", "Este reforço não existe mais.", 404)
+        if (input.alternativeId) requireAlternative(state.doc, input.alternativeId, { type: "wave", waveId: wave.id })
         if (wave.appliedAt) throw refuse("WAVE_APPLIED", "Este reforço já entrou em cena.")
         if (state.doc.outcome || !isMine(state.doc, state.fight)) throw refuse("NOT_STARTED", "Inicie o encontro antes de chamar reforços.")
         requireLive(state)
@@ -210,11 +218,15 @@ export async function applyWave(master: Master, sessionId: string, blockId: stri
         const result = { created: moved.created, published: moved.published, reused: moved.reused, combatants: fight.slots.length }
         const waves = state.doc.waves.map((row) => (row.id === wave.id ? { ...row, appliedAt: new Date() } : row))
         const tokens = await enter(state, units, session)
-        await saveEncounter({ ...state.doc, started: { ...state.doc.started!, tokens }, waves, runs: remember(state.doc.runs, { operation: input.operation, kind: "wave", result }) }, session)
+        // Quem já lutava não entrou por este reforço, mesmo que a linha dele não esteja guardada.
+        const lines = joinLines(state.doc.started!.lines ?? [], added, added)
+        await saveEncounter({ ...state.doc, started: { ...state.doc.started!, tokens, lines }, waves, runs: remember(state.doc.runs, { operation: input.operation, kind: "wave", result }) }, session)
         await markEntered(campaignId, tokens, state.floors.map((floor) => floor.sceneId), session)
         return { result, repeat: false, sceneId: state.scene.id, sequence: moved.sequence, published: moved.published > 0 }
     })
-    const done = await measureCampaign("combat.command", commit, { skip: (value) => value.repeat })
+    const skip = (value: Done) => value.repeat
+    const call = () => measureCampaign("combat.command", commit, { skip })
+    const done = await (input.alternativeId ? measureCampaign("encounter.alternative", call, { skip }) : call())
     return finish(master, blockId, "reforco", done)
 }
 

@@ -36,16 +36,17 @@ nem outra instância: a chave do SDK é uma só por processo.
 
 ## Limites
 
-- **1.379 séries por processo** (`TELEMETRY_SERIES_LIMIT`, passado ao SDK em `maxSeries`). A série nova acima disso é descartada e aparece em
+- **1.417 séries por processo** (`TELEMETRY_SERIES_LIMIT`, passado ao SDK em `maxSeries`). A série nova acima disso é descartada e aparece em
   `telemetry_series_limited_total`. Até a DND-147 eram 500, o padrão do SDK.
 - **5.000 amostras por coleta**, no Prometheus. Acima disso a coleta inteira falha, inclusive as métricas de HTTP. **É o limite que decide:** uma
   série de tempo vale uma amostra por faixa, mais três. O teste falha acima de 4.500.
 - Uma operação de navegador custa 32 séries, ou 8 se declarar `outcomes: ["ok"]` no catálogo. Declare só os resultados que a medição pode dar. Cada par operação e resultado do servidor custa uma, e cada operação com tempo, mais uma.
-- Cotas: Campanhas, 503 séries, com as do próprio SDK; Preparação, 876. A DND-165 passou 16 da Preparação para Campanhas, a DND-167, 12, e a DND-172, 5.
+- Cotas: Campanhas, 518 séries, com as do próprio SDK; Preparação, 899. A DND-165 passou 16 da Preparação para Campanhas, a DND-167, 12, e a DND-172, 5.
   A DND-168 pediu 29 novas (escolha de personagem preparado, com conflito e falha separados): as amostras tinham folga, então o limite subiu.
   A DND-173 tirou de `campaigns.table.command` e `campaigns.table.render` os resultados que nunca saem, e o espaço foi para as séries do final da
   história, com 16 devolvidas à Preparação. Junto com a DND-172 faltaram 3, e o limite subiu de 1.329 para 1.332.
-  A DND-171 pediu 47 (19 em Campanhas, 28 na Preparação), e o limite subiu para 1.379, com as amostras ainda em folga.
+  A DND-171 pediu 47 (19 em Campanhas, 28 na Preparação), e o limite subiu para 1.379.
+  A DND-177 (duração e saídas do encontro) pediu 38 (15 em Campanhas, 23 na Preparação), e o limite subiu para 1.417, com as amostras ainda em folga.
 
 `tests/backend/telemetry/budget.test.ts` trava os limites. Se faltar espaço, reduza operações de navegador antes de pedir aumento no SDK.
 
@@ -89,6 +90,7 @@ O tempo vai do início do comando ao commit, ou à recusa, em segundos. O denomi
 | `dice.roll` | Rolar dados | Rolagem gravada, de qualquer origem | `dice-rolls.ts` | DND-90, DND-91, DND-104 |
 | `dice.check` | Pedir teste | Pedir e cancelar | `checks.ts` | DND-104 |
 | `combat.command` | Comandar o combate | Comando, encontro iniciado, reforço e desfecho que encerra a luta | `combat.ts`, `encounters/` | DND-92, DND-137 |
+| `encounter.alternative` | Usar uma saída do encontro | Reforço ou desfecho confirmado a partir de uma saída. Repetir o mesmo pedido não conta. A luta mexida também conta em `combat.command` | `encounters/commands.ts`, `encounters/start.ts` | DND-177 |
 | `call.admit` | Autorizar entrada na chamada | Cada emissão de acesso, inclusive renovação | `call/access/route.ts` | DND-93, DND-94 |
 | `recording.command` | Comandar a gravação | Iniciar, pausar, retomar e encerrar | `recordings/commands.ts` | DND-100 |
 | `recording.finish` | Finalizar a gravação | Não resta áudio a recuperar. Com lacuna = `partial`; sem áudio = `error`; áudio excluído antes = `cancelled` | `recordings/recovery.ts` | DND-100 |
@@ -130,6 +132,7 @@ publicação. Só `createEntry` e `updateEntry` medem recusa e tempo; os outros 
 | `dndicas_campaign_story_review_seconds` | Do fim das sugestões do final até a primeira publicação de uma delas, em segundos. Texto escrito à mão não entra. O Opex mostra em milissegundos |
 | `dndicas_campaign_pacing_difference_minutes{direction}` | Minutos entre o término combinado e o real, ao encerrar a partida. `early`: acabou antes. `late`: passou. Sem término combinado, não conta |
 | `dndicas_campaign_pacing_recoveries_total{outcome}` | Troca de cena, pausa ou ajuste que esperou 5 s ou mais pela conexão. `saved`: valeu. `refused`: recusado, e o mestre decide |
+| `dndicas_campaign_encounter_difference_minutes{direction}` | Minutos entre a duração real da luta, sem as pausas, e o meio da faixa estimada no início. `shorter`: acabou antes. `longer`: passou. Sai uma vez por luta, quando o combate termina de verdade: registrar o desfecho com a luta aberta não conta. Também não conta sem estimativa, em outra partida ou com dois encontros na mesma luta (`encounters/measure.ts`) |
 | `dndicas_campaign_sync_commands_total{transport,kind}` | Comandos confirmados, `new` ou `repeated`. `ws`: pela sala. `oversize`: HTTP porque não cabe nela. `fallback`: HTTP porque ela não respondeu. `http`: os demais |
 | `dndicas_campaign_sync_recoveries_total{outcome}` | Comandos sem resposta da sala. `confirmed`: já tinha valido. `resent`: valeu no reenvio. `discarded`: recusado, na consulta ou no reenvio. `failed`: a consulta ou o reenvio falhou |
 | `dndicas_campaign_sync_unsettled_total` | Comandos que o navegador desistiu de conferir. É diagnóstico: o servidor pode ter contado o desfecho e só a resposta ter se perdido. **Não some com os desfechos** |
@@ -189,6 +192,7 @@ Séries do SDK: `app_operation_duration_seconds{feature="campaigns",operation,si
 | `campaigns.lobby.update` | Aviso de prontidão recebido → estado novo no lobby. Vários avisos seguidos contam como um | Sair antes; mudança vista só pela consulta periódica |
 | `campaigns.sheet.fit` | Ficha aberta na mesa → primeira escala válida. A contagem é o total de aberturas | Celular (`isPhone`: tela pequena em que o dedo é o ponteiro principal); sair antes |
 | `campaigns.sheet.zoom` | Primeira escala → primeiro zoom manual | Celular; usos seguintes na mesma abertura |
+| `campaigns.encounter.consult` | Botão das saídas no Escudo → lista na tela | Reabrir a lista na mesma visita e na mesma luta |
 
 - A abertura nasce em `CampaignScope`, acima da página: a página remonta quando a campanha chega. **Tentar novamente** é outra abertura.
 - O tempo com a página oculta não conta. Passados 60 s à vista, a espera da mesa vira `error` com `timeout`.

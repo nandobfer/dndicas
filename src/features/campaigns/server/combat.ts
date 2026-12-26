@@ -16,6 +16,7 @@ import { recordFight } from "./combat-facts"
 import { privateHeaders } from "./table"
 import { z } from "zod"
 import { requirePlayable } from "./adventures/playable"
+import { measureFightEnd } from "./encounters/measure"
 import { measureCampaign } from "./telemetry"
 
 export async function saveFight(campaignId: string, fight: Fight, updatedBy: string, session: ClientSession) {
@@ -50,7 +51,7 @@ export async function commitCombat(
         }
         campaign.revision++
         await campaign.save({ session, timestamps: false })
-        let effect, revision: number
+        let effect, revision: number, ended: string | undefined
         if (cmd.action === "state") {
             effect = await updateState(campaignId, { ...who, owner }, cmd.key, msg.revision, cmd.change, session, operation)
             revision = effect.revision
@@ -66,12 +67,14 @@ export async function commitCombat(
             ])
             await recordFight(campaignId, operation, cmd.action, before, fight, names, session)
             revision = fight.revision
+            if (cmd.action === "end") ended = before.encounter
         }
         await new CombatOps({ ...who, campaignId, operation, signature, revision }).save({ session })
-        return { revision, repeat: false, effect, campaignId, ownerId: campaign.ownerId }
+        return { revision, repeat: false, effect, ended, campaignId, ownerId: campaign.ownerId }
     })
     const saved = await measureCampaign("combat.command", commit, { skip: (value) => value.repeat })
     if (!saved.repeat) {
+        if (saved.ended) await measureFightEnd(saved.campaignId!, saved.ended)
         const e = saved.effect
         if (e) await notifySheet(saved.campaignId!, saved.ownerId!, e.kind, [e.member])
         await recordAudit({

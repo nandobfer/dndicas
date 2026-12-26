@@ -1,5 +1,6 @@
 import mongoose from "mongoose"
 import { sessionPreps } from "../../models/session-prep"
+import { expireDrafts } from "../encounters/draft"
 import { instance } from "../materials/uploads"
 import { free } from "../structure/job"
 import { wakePreps } from "./wake"
@@ -7,6 +8,8 @@ import { wakePreps } from "./wake"
 /** Retomada (DND-130), na subida do servidor, na leitura da tela e na rotina de 1 minuto: a fila e a posse estão no banco. */
 export async function recoverPreps(): Promise<number> {
     if (mongoose.connection.readyState !== 1) return 0
+    // As saídas de um encontro não são retomadas: a chamada pode ter sido cobrada. Viram falha, e o mestre decide.
+    await expireDrafts()
     const resumed = await sessionPreps().countDocuments({ instance: instance(), state: "running", ...free(Date.now()) })
     // Sem esperar: uma preparação pode levar muitos minutos.
     void import("./worker").then(({ sweepPreps }) => sweepPreps()).catch(() => undefined)

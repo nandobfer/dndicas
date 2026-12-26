@@ -1,6 +1,6 @@
 import { ENCOUNTER_LIMITS as L } from "./constants"
-import type { EncounterCommand } from "./schema"
-import type { EncounterPlan, Hero, Unit, UnitPlan } from "./types"
+import type { AlternativeInput, EncounterCommand } from "./schema"
+import type { EncounterPlan, EnteredLine, Hero, Unit, UnitPlan } from "./types"
 
 /** O plano do encontro: o que o mestre muda, quem entra em cada momento e o que ainda precisa ir para a mesa. Módulo puro. */
 
@@ -36,6 +36,12 @@ export function editPlan(before: EncounterPlan, command: EncounterCommand, conte
         let row = plan.party.find((entry) => entry.characterId === characterId)
         if (!row) plan.party.push((row = { characterId, out: false, position: null }))
         return row
+    }
+    /** Só o reforço opcional aponta para um reforço, e ele precisa existir. */
+    const waveOf = ({ kind, waveId }: Pick<AlternativeInput, "kind" | "waveId">) => {
+        if (kind !== "reinforcement" || !waveId) return null
+        if (!plan.waves.some((wave) => wave.id === waveId)) throw new PlanError("Este reforço não existe mais.")
+        return waveId
     }
     // A primeira posição já é conferida no mapa que está na tela.
     const marks = () => {
@@ -102,6 +108,25 @@ export function editPlan(before: EncounterPlan, command: EncounterCommand, conte
             plan.waves = plan.waves.filter((row) => row.id !== command.id)
             // Fora do encontro, e não no começo dele: remover um reforço não pode deixar o início mais difícil.
             for (const row of plan.units) if (row.waveId === command.id) Object.assign(row, { waveId: null, out: true })
+            // A saída fica, com a lacuna à vista: o texto dela é do mestre.
+            for (const row of plan.alternatives ?? []) if (row.waveId === command.id) row.waveId = null
+            return plan
+        case "alternative": {
+            const rows = (plan.alternatives ??= [])
+            if (rows.some((row) => row.id === command.alternative.id)) throw new PlanError("Esta saída já está no encontro.")
+            if (rows.length >= L.alternatives) throw new PlanError(`Prepare até ${L.alternatives} saídas.`)
+            rows.push({ ...command.alternative, waveId: waveOf(command.alternative), origin: "master", edited: false })
+            return plan
+        }
+        case "alternative-edit": {
+            const row = plan.alternatives?.find((entry) => entry.id === command.id)
+            if (!row) throw new PlanError("Esta saída não existe mais.")
+            Object.assign(row, command.patch, { edited: row.origin === "ai" })
+            row.waveId = waveOf(row)
+            return plan
+        }
+        case "alternative-remove":
+            plan.alternatives = (plan.alternatives ?? []).filter((row) => row.id !== command.id)
             return plan
     }
 }
@@ -125,6 +150,15 @@ export function formation<T extends Pick<Unit, "npcId" | "listed" | "out" | "wav
 export const entered = (units: readonly Unit[], waves: readonly { id: string; appliedAt: unknown }[]) =>
     formation(units, waves).filter((unit) => unit.waveId === null || waves.some((wave) => wave.id === unit.waveId && wave.appliedAt))
 export const inWave = (units: readonly Unit[], waves: readonly { id: string }[], waveId: string) => formation(units, waves).filter((unit) => unit.waveId === waveId)
+/**
+ * As linhas por que as fichas entraram na iniciativa, com as destas, que já estão nela. Quem entrou antes fica com a sua, a não ser que só
+ * agora tenha ido para a ordem (`added`). Quem só foi para a cena não tem linha: se o mestre o puser na ordem à mão, vale o plano da hora.
+ */
+export function joinLines(before: readonly EnteredLine[], units: readonly Unit[], added: readonly Unit[]): EnteredLine[] {
+    const lines = new Map(before.map((line) => [line.npcId, line]))
+    for (const unit of units) if (unit.npcId && (added.includes(unit) || !lines.has(unit.npcId))) lines.set(unit.npcId, { npcId: unit.npcId, key: unit.key, side: unit.side })
+    return [...lines.values()]
+}
 /** Quem disputa a iniciativa. O neutro entra na cena, mas não no combate; quem está a 0 PV só entra se o mestre marcar. */
 export const fights = (unit: Pick<Unit, "side">) => unit.side !== "neutral"
 export const downed = (row: Pick<Unit | Hero, "hp">) => !!row.hp && row.hp.current <= 0
