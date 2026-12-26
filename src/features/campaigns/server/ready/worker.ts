@@ -6,16 +6,18 @@ import { setup } from "../../battlemaps/schema"
 import { CampaignModel } from "../../models"
 import { castMembers } from "../../models/cast"
 import { readyRuns, type ReadyRunDoc, type ReadyStep } from "../../models/ready"
-import { READY_LIMITS as L, SCRIPT_KEY } from "../../ready/constants"
+import { NOTHING_FOUND, READY_LIMITS as L, SCRIPT_KEY, type StepResult } from "../../ready/constants"
+import { resultOf, summaryOf } from "../../ready/rules"
 import { NO_EDIT } from "../../scene-prep/schema"
 import { command } from "../battlemaps/command"
 import { recover as recoverBattlemaps } from "../battlemaps/recovery"
 import { planOf, prepareCast } from "../cast/commands"
+import { fixesOf } from "../cast/fix"
 import { estimateCast } from "../cast/queries"
 import { loadMaster, mayRead, type Master } from "../materials/access"
 import { instance } from "../materials/uploads"
 import { actor } from "../media/access"
-import { claimed, countResume, runEnded, runStarted } from "../preparation-telemetry"
+import { claimed, countItems, countResume, measuring, runEnded, runStarted } from "../preparation-telemetry"
 import { choosePlace, retryPlace, startPlaces } from "../scene-prep/commands"
 import { groundOf } from "../scene-prep/ground"
 import { generateDescription, readDescription } from "../scene-prep/describe"
@@ -112,7 +114,10 @@ async function end(run: ReadyRunDoc, note: string, code?: string) {
 }
 
 const idOf = (step: ReadyStep) => step.key.slice(step.key.indexOf(":") + 1)
-const set = (step: ReadyStep, state: ReadyStep["state"], note = "") => Object.assign(step, { state, note })
+const set = (step: ReadyStep, state: ReadyStep["state"], note = "", result?: StepResult) => {
+    delete step.result
+    return Object.assign(step, { state, note }, result && { result })
+}
 const open = (step: ReadyStep) => step.state === "pending" || step.state === "sent" || step.state === "waiting"
 const message = (error: unknown) => {
     if (error instanceof DomainError) return error.message
@@ -151,13 +156,28 @@ async function pass(job: Job) {
     }
     const going = run.steps.some((step) => step.state === "pending" || step.state === "sent")
     const waiting = run.steps.some((step) => step.state === "waiting")
+    const over = !going && !waiting
     await commit(run, { state: going ? "running" : waiting ? "waiting" : "done", attempts: 0, next: Date.now() + (going ? LOOK : REST) })
+    if (over) await countLeft(job)
+}
+/** O que a rodada resolveu, o que não conseguiu e o que ainda falta na sessão, uma vez por rodada (DND-181). A coleta não a derruba. */
+async function countLeft({ run, master }: Job) {
+    if (!measuring()) return
+    try {
+        const { items } = await loadReady(master, run._id)
+        const results = run.steps.map((step) => resultOf(step, run.level))
+        countItems("ready", "resolved", results.filter((result) => result === "made" || result === "reused").length)
+        countItems("ready", "skipped", results.filter((result) => result === "none" || result === "skipped").length)
+        countItems("ready", "remaining", summaryOf(items.filter((item) => !item.out)).solve)
+    } catch (error) {
+        logger.warn({ module: "campaign-ready", reason: (error as Error)?.name }, "Não foi possível medir o que ficou pendente.")
+    }
 }
 
 async function runScript({ run, master }: Job, step: ReadyStep, { sources: { prep } }: ReadyState) {
     if (prep.run?.state === "running") return set(step, "sent")
-    if (step.state === "sent") return prep.run?.state === "ready" ? set(step, "done") : set(step, prep.blocks.length ? "done" : "failed", prep.run?.failure ?? "A preparação do roteiro parou.")
-    if (prep.blocks.length && prep.run?.state !== "failed") return set(step, "done")
+    if (step.state === "sent") return prep.run?.state === "ready" ? set(step, "done", "", "made") : set(step, prep.blocks.length ? "done" : "failed", prep.run?.failure ?? "A preparação do roteiro parou.")
+    if (prep.blocks.length && prep.run?.state !== "failed") return set(step, "done", "", "reused")
     try {
         const input = await prepInput(master, prep)
         if (!afford(run, step, (await estimatePreps(master, input)).usd)) return
@@ -178,8 +198,8 @@ async function runDocuments({ run, master }: Job, { items }: ReadyState) {
         if (!item) set(step, "skipped", "Saiu do roteiro.")
         else if (!item.target) {
             const [blockId, rowId] = idOf(step).split(":")
-            await createRecords(master, run._id, { items: [{ blockId: blockId!, rowId: rowId! }] }).then(() => set(step, "done", "Registro criado, só para você. Confira antes de revelar."), (error: unknown) => set(step, "failed", message(error)))
-        } else set(step, "done")
+            await createRecords(master, run._id, { items: [{ blockId: blockId!, rowId: rowId! }] }).then(() => set(step, "done", "Registro criado, só para você. Confira antes de revelar.", "made"), (error: unknown) => set(step, "failed", message(error)))
+        } else set(step, "done", "", "reused")
         await commit(run)
     }
 }
@@ -189,22 +209,24 @@ async function runCast({ run, master }: Job, { items }: ReadyState) {
     if (!steps.length) return
     const images = LEVEL_IMAGES[run.level]
     const docs = new Map((await castMembers().find({ campaignId: master.campaignId, _id: { $in: steps.map(idOf) } }).toArray()).map((doc) => [doc._id, doc]))
+    const fixes = await fixesOf([...docs.values()])
     const ask: { step: ReadyStep; item: { id: string; revision: number } }[] = []
     for (const step of steps) {
         const doc = docs.get(idOf(step))
-        const review = items.find((item) => item.key === step.key)?.state === "review" ? "Confira a ficha." : ""
+        const item = items.find((row) => row.key === step.key)
+        const note = item?.state === "decide" ? item.detail : ""
         if (!doc?.listed) set(step, "skipped", "Saiu do roteiro.")
         else if (doc.busy) set(step, "sent")
         else if (step.state === "sent") {
-            if (doc.sheet.state === "failed" || doc.image.state === "failed") set(step, "failed", items.find((item) => item.key === step.key)?.detail ?? "Falhou.")
-            else if (planOf(doc, images)) set(step, "skipped", "Parou antes de terminar.")
-            else set(step, "done", review)
-        } else if (!planOf(doc, images)) set(step, "done", review)
+            if (doc.sheet.state === "failed" || doc.image.state === "failed") set(step, "failed", item?.detail ?? "Falhou.")
+            else if (planOf(doc, images, fixes.get(doc._id))) set(step, "skipped", "Parou antes de terminar.")
+            else set(step, "done", note, "made")
+        } else if (!planOf(doc, images, fixes.get(doc._id))) set(step, "done", note, "reused")
         else if (uncertain(doc) && !run.only) set(step, "skipped", "A imagem pode ter sido cobrada. Tente de novo neste participante se quiser gerar outra.")
         else {
-            const item = { id: doc._id, revision: doc.revision }
-            const price = await estimateCast(master, run._id, { items: [item], images })
-            if (afford(run, step, price.images ? null : price.writes ? price.usd : 0)) ask.push({ step, item })
+            const seen = { id: doc._id, revision: doc.revision }
+            const price = await estimateCast(master, run._id, { items: [seen], images })
+            if (afford(run, step, price.images ? null : price.usd)) ask.push({ step, item: seen })
         }
     }
     await commit(run)
@@ -244,7 +266,7 @@ async function runPlace({ run, master }: Job, step: ReadyStep, { items, sources 
     const place = sources.places.places.find((row) => row.id === id)
     const item = items.find((row) => row.key === step.key)
     if (!place || !item) return set(step, "skipped", "Saiu do roteiro.")
-    if (item.state === "ready" || item.state === "adjust") return set(step, "done")
+    if (item.state === "ready" || item.state === "adjust") return set(step, "done", "", step.draft ? "made" : "reused")
     if (place.run?.running) return set(step, "sent", "Procurando o que já existe.")
 
     if (!step.draft) {
@@ -258,7 +280,7 @@ async function runPlace({ run, master }: Job, step: ReadyStep, { items, sources 
         }
         if (failed) return set(step, "failed", failed.failure ?? "A busca falhou.")
         if (place.run?.source || place.run?.origin.candidates.length) return set(step, "waiting", item.detail)
-        if (run.level !== "full") return set(step, "skipped", "Nada do que já existe serve para esta cena. Use o nível Completo ou escolha uma imagem.")
+        if (run.level !== "full") return set(step, "skipped", NOTHING_FOUND, "none")
         return describe(run, master, step, id)
     }
 

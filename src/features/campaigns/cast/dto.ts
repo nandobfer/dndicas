@@ -1,5 +1,5 @@
 import type { StructureDto } from "../structure/dto"
-import type { CastControl, CastImage, CastPlace, CastSheet, CastSlot, CastToken, CastTrace } from "./types"
+import type { CastControl, CastImage, CastPlace, CastSheet, CastSlot, CastToken, CastTrace, SheetIssue } from "./types"
 
 /** O que a tela do elenco recebe (DND-135), só o mestre. Montado campo a campo no servidor. */
 
@@ -43,7 +43,12 @@ export interface CastMemberDto {
     hp: "average" | "roll"
     sheets: CastSheetDto[]
     trace: CastTrace[]
+    /** Observações sobre a ficha. Nenhuma impede de jogar. */
     warnings: string[]
+    /** Conflitos que esperam o mestre. */
+    issues: SheetIssue[]
+    /** `available`: "Preparar" ainda pode tentar acertar sozinho; `tried`: já tentou, e outra tentativa é um novo pedido. */
+    fix: { available: boolean; tried: boolean }
     /** Versão nova do que o mestre tinha mudado na ficha, por campo. */
     suggestion: string[]
     review: boolean
@@ -68,6 +73,8 @@ export interface CastEstimateDto {
     /** Fichas que a IA escreve, e quanto deve custar; nulo sem preço conhecido. */
     writes: number
     usd: number | null
+    /** Fichas prontas com contas a acertar. */
+    fixes: number
     images: number
     /** O gerador de imagens está no ar. */
     generator: boolean

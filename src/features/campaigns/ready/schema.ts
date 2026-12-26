@@ -13,8 +13,8 @@ const shape = {
     level: z.enum(READY_LEVELS),
     /** Nulo: a sessão inteira. */
     scenes: z.array(z.uuid()).min(1, "Escolha uma cena.").max(PLAN_LIMITS.nodes).nullable(),
-    /** Só estes itens: "Tentar de novo" em um deles. */
-    only: z.array(key).min(1).max(50).optional(),
+    /** Só estes itens: "Tentar de novo" em um deles ou "Gerar só o que falta". */
+    only: z.array(key).min(1).max(L.only).optional(),
 }
 export const readyEstimateSchema = z.strictObject(shape)
 export type ReadyScope = z.infer<typeof readyEstimateSchema>

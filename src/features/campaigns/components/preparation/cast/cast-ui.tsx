@@ -14,7 +14,8 @@ export interface PartProps {
     editable: boolean
     busy: boolean
     save: (input: CastUpdateInput) => Promise<unknown>
-    onPrepare: (images: PrepareImages) => void
+    /** `fix`: pede outra tentativa de acertar as contas da ficha. */
+    onPrepare: (images: PrepareImages, fix?: true) => void
 }
 
 export function Part({ title, hint, children }: { title: string; hint?: string; children: ReactNode }) {

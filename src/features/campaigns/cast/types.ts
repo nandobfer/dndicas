@@ -52,6 +52,22 @@ export interface CastAsked {
     calls: number
 }
 
+/** Uma conta que não fecha na ficha. `written`: o que ela informa; `computed`: o que os outros números dela dão. */
+export interface SheetIssue {
+    kind: "life" | "formula" | "bonus" | "attack"
+    field: string
+    /** Nome do ataque. */
+    label: string | null
+    written: number | null
+    computed: number | null
+}
+/** A correção automática desta ficha. `allowed`: o mestre viu a estimativa que a inclui; `asked`: rodada em que o pedido saiu; `tried`: já houve uma tentativa, e outra só com novo pedido dele. */
+export interface CastFix {
+    allowed: boolean
+    asked?: number
+    tried?: boolean
+}
+
 /** De onde saiu cada parte da ficha escrita. */
 export interface CastTrace {
     /** Campo da ficha; nas listas (ações, habilidades), com o nome do item. */
@@ -69,8 +85,8 @@ export interface CastSheet extends CastWork<SheetFailure> {
     choice: SheetChoice | null
     /** Pedido do mestre à IA. */
     guidance: string
-    /** `rewrite`: refazer uma ficha que já existe. */
-    task: "create" | "rewrite" | null
+    /** `rewrite`: refazer uma ficha que já existe; `fix`: acertar só o que não fecha nela. */
+    task: "create" | "rewrite" | "fix" | null
 }
 export interface CastImage extends CastWork<ImageFailure> {
     kind: ImageKind

@@ -1,3 +1,5 @@
+import { issueText } from "../../cast/issues"
+import type { SheetIssue } from "../../cast/types"
 import type { Passage } from "../../structure/provenance"
 import { DATA_ONLY, fenced, join, JSON_ONLY, line } from "../structure/prompts"
 
@@ -55,4 +57,25 @@ export const sheetPrompt = ({ name, group, script, guidance, base, party, round 
         fenced("fontes", [...passages].map(([code, passage]) => `[${code}]${passage.master ? " (pedido do mestre)" : ""}\n${passage.text}`).join("\n\n")),
         guidance && !passages.size && fenced("pedido", guidance),
         round > 1 && `Versão ${round}: escreva de novo a partir das fontes, sem repetir a anterior por hábito.`,
+    )
+
+/** Só a vida, e só para escolher entre os números que já estão na ficha. */
+export const fixInstructions = (own: string) =>
+    join(
+        own,
+        DATA_ONLY,
+        `Uma ficha de D&D 5e tem um conflito nos pontos de vida. Devolva só a fórmula certa.
+${JSON_ONLY} Formato:
+{"hitPointsFormula":"5d8 + 5"}
+- O bônus é o modificador de Constituição vezes a quantidade de dados.
+- A média da fórmula precisa bater com um dos valores de PV informados. Não invente um terceiro.
+- Se as fontes ou o pedido do mestre dizem o PV, eles decidem.
+- Não mude mais nada da ficha.`,
+    )
+export const fixPrompt = ({ name, formula, constitution, challengeRating, issue }: { name: string; formula: string; constitution: number; challengeRating: string; issue: SheetIssue }, passages: ReadonlyMap<string, Passage>) =>
+    join(
+        `Participante: ${line(name)}`,
+        `Fórmula escrita: ${line(formula)}. Constituição: ${constitution}. Nível de desafio: ${line(challengeRating)}.`,
+        `Conflito: ${issueText(issue)}`,
+        fenced("fontes", [...passages].map(([code, passage]) => `[${code}]${passage.master ? " (pedido do mestre)" : ""}\n${passage.text}`).join("\n\n")),
     )

@@ -38,11 +38,12 @@ function Estimate({ data }: { data: ReadyEstimateDto }) {
     )
 }
 
-/** Escolhe até onde ir e mostra o custo antes de qualquer gasto. Com `item`, prepara só ele. */
-export function PrepareAllDialog({ dto, item, actions, onClose }: { dto: ReadyDto; item: ReadyItemDto | null; actions: ReadyActions; onClose: () => void }) {
+/** Escolhe até onde ir e mostra o custo antes de qualquer gasto. Com `items`, prepara só eles. */
+export function PrepareAllDialog({ dto, items, initial = "reuse", actions, onClose }: { dto: ReadyDto; items: readonly ReadyItemDto[] | null; initial?: ReadyLevel; actions: ReadyActions; onClose: () => void }) {
     const id = useId()
-    const levels = READY_LEVELS.filter((level) => item?.kind !== "place" || level !== "narrative")
-    const [level, setLevel] = useState<ReadyLevel>("reuse")
+    const places = !!items?.every((item) => item.kind === "place")
+    const levels = READY_LEVELS.filter((level) => !places || level !== "narrative")
+    const [level, setLevel] = useState<ReadyLevel>(initial)
     const open = dto.scenes.filter((scene) => !scene.played)
     const [part, setPart] = useState<"all" | "some">("all")
     const [scenes, setScenes] = useState<string[]>([])
@@ -51,7 +52,7 @@ export function PrepareAllDialog({ dto, item, actions, onClose }: { dto: ReadyDt
     const [typed, setTyped] = useState("5")
     const limitUsd = limited ? parseLimit(typed) : null
     const missing = part === "some" && !scenes.length
-    const scope: ReadyScope = { level, scenes: item || part === "all" ? null : scenes, ...(item ? { only: [item.key] } : {}) }
+    const scope: ReadyScope = { level, scenes: items || part === "all" ? null : scenes, ...(items ? { only: items.map((item) => item.key) } : {}) }
     const estimate = useReadyEstimate(dto.campaignId, dto.sessionId, scope, !missing)
     const { data } = estimate
     const nothing = data?.pending === 0
@@ -62,7 +63,7 @@ export function PrepareAllDialog({ dto, item, actions, onClose }: { dto: ReadyDt
         <GlassModal open onOpenChange={(value) => !value && !actions.busy && onClose()}>
             <GlassModalContent size="xl" data-testid="ready-prepare">
                 <GlassModalHeader>
-                    <GlassModalTitle>{item ? `Preparar ${item.name}` : "Preparar tudo para jogar"}</GlassModalTitle>
+                    <GlassModalTitle>{!items ? "Preparar tudo para jogar" : items.length === 1 ? `Preparar ${items[0]!.name}` : `Gerar só o que falta: ${items.length} lugares`}</GlassModalTitle>
                     <GlassModalDescription>Cuida só do que falta. O que está pronto ou aprovado não é refeito, e nada é revelado aos jogadores.</GlassModalDescription>
                 </GlassModalHeader>
                 <div className="mt-4 max-h-[60dvh] space-y-4 overflow-y-auto pr-1 text-sm">
@@ -70,7 +71,7 @@ export function PrepareAllDialog({ dto, item, actions, onClose }: { dto: ReadyDt
                         <OptionTabs<ReadyLevel> aria-label="Até onde preparar" value={level} options={levels.map((value) => ({ value, label: READY_LEVEL_LABELS[value] }))} onChange={setLevel} />
                         <p className="text-xs text-white/60">{READY_LEVEL_HINTS[level]}</p>
                     </div>
-                    {!item && open.length > 1 && (
+                    {!items && open.length > 1 && (
                         <div className="space-y-2">
                             <OptionTabs aria-label="Parte da sessão" value={part} options={[{ value: "all", label: "Sessão inteira" }, { value: "some", label: "Escolher cenas" }]} onChange={setPart} />
                             {part === "some" &&
@@ -98,7 +99,7 @@ export function PrepareAllDialog({ dto, item, actions, onClose }: { dto: ReadyDt
                             "Não foi possível estimar o custo agora."
                         )}
                     </div>
-                    {level === "full" && (!item || item.kind === "place") && (
+                    {level === "full" && (!items || places) && (
                         <div className="flex min-h-8 items-start gap-2 pointer-coarse:min-h-11">
                             <Checkbox id={`${id}-repair`} className="mt-0.5" checked={repair} onCheckedChange={(on) => authorize(!!on)} />
                             <label htmlFor={`${id}-repair`} className="cursor-pointer">

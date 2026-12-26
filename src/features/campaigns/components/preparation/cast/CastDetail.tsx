@@ -12,7 +12,7 @@ import { Textarea } from "@/components/ui/opex/textarea"
 import { Checkbox } from "@/core/ui/checkbox"
 import { MonsterPickerModal } from "@/features/monsters/components/instances"
 import { useInfiniteNpcs } from "@/features/monsters/api/npcs-queries"
-import { CAST_LIMITS, CAST_ORIGIN_LABELS, type PrepareImages } from "../../../cast/constants"
+import { CAST_LIMITS, CAST_ORIGIN_LABELS } from "../../../cast/constants"
 import type { CastDto, CastMemberDto, CastSheetDto } from "../../../cast/dto"
 import { TOKEN_SIDE } from "../../../cast/token-size"
 import { fieldLabel, hasOwnSheets, isLinked } from "../../../cast/view"
@@ -25,6 +25,7 @@ import { WorldSheetDialog } from "../world/WorldSheetDialog"
 import { CastTags, StatusMark } from "./CastCard"
 import { Choice, Part, type PartProps } from "./cast-ui"
 import { CastImageFields } from "./CastImageFields"
+import { CastIssues } from "./CastIssues"
 import { CastSpent } from "./CastSpent"
 
 const TABS = [
@@ -35,7 +36,7 @@ const TABS = [
 ] as const
 type Tab = (typeof TABS)[number]["value"]
 
-export function CastDetail({ campaign, dto, member, editable, actions, onPrepare, onClose }: { campaign: Campaign; dto: CastDto; member: CastMemberDto; editable: boolean; actions: CastActions; onPrepare: (images: PrepareImages) => void; onClose: () => void }) {
+export function CastDetail({ campaign, dto, member, editable, actions, onPrepare, onClose }: { campaign: Campaign; dto: CastDto; member: CastMemberDto; editable: boolean; actions: CastActions; onPrepare: PartProps["onPrepare"]; onClose: () => void }) {
     const [tab, setTab] = useState<Tab>("sheet")
     const part: PartProps = { campaign, member, editable: editable && !member.busy, busy: actions.busy, save: (input) => actions.update(member, input), onPrepare }
     return (
@@ -65,12 +66,13 @@ export function CastDetail({ campaign, dto, member, editable, actions, onPrepare
 /* ------------------------------------------------------------------ ficha */
 
 function SheetPart({ actions, ai, ...part }: PartProps & { actions: CastActions; ai: CastDto["ai"] }) {
-    const { campaign, member, editable, busy } = part
+    const { campaign, member, editable, busy, onPrepare } = part
     const [viewing, view] = useState<CastSheetDto | null>(null)
     const own = hasOwnSheets(member)
     const extra = member.sheets.filter((sheet) => sheet.state === "ready").length - member.count
     return (
         <div className="space-y-5">
+            <CastIssues member={member} editable={editable} busy={busy} ai={ai.available} actions={actions} onSheet={view} onFix={() => onPrepare("existing", true)} />
             {!own && <WhoPart {...part} ai={ai} />}
             {!isLinked(member) && <AmountPart key={member.revision} {...part} own={own} />}
             {member.sheets.length > 0 && (
@@ -106,9 +108,9 @@ function SheetPart({ actions, ai, ...part }: PartProps & { actions: CastActions;
                 </Part>
             )}
             {(member.warnings.length > 0 || member.review || member.suggestion.length > 0) && (
-                <Part title="Conferir">
+                <Part title="Revisão opcional" hint="A ficha já pode ser usada. Reveja se quiser.">
                     {member.warnings.length > 0 && (
-                        <ul className="list-disc space-y-1 pl-5 text-xs text-amber-200">
+                        <ul className="list-disc space-y-1 pl-5 text-xs text-white/70">
                             {member.warnings.map((warning) => (
                                 <li key={warning}>{warning}</li>
                             ))}

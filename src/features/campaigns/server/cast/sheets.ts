@@ -2,17 +2,18 @@ import { recordAudit } from "@/lib/db"
 import type { StatBlock } from "../npc-create"
 import { createNpc, initialLife, sourceBlock } from "../npc-create"
 import { CAST_LIMITS } from "../../cast/constants"
-import { sheetWarnings } from "../../cast/checks"
-import { liveSlots, slotName, slotOperation } from "../../cast/match"
+import { issuesOf, issueText, needsDecision, sheetIssues } from "../../cast/issues"
+import { isIntact, liveSlots, slotName, slotOperation } from "../../cast/match"
 import { mergeSheet } from "../../cast/merge"
 import { castSheetOutput } from "../../cast/schema"
 import { traceSheet } from "../../cast/trace"
-import type { CastSlot } from "../../cast/types"
+import type { CastSlot, SheetIssue } from "../../cast/types"
 import { foldText, phrasePattern } from "../../materials/text"
 import { CampaignModel, MemberModel } from "../../models"
 import { castMembers } from "../../models/cast"
 import { materials, parts, versions } from "../../models/materials"
 import { Npcs } from "../../models/preparation"
+import { Tokens } from "../../models/tokens"
 import { sessionBlocks } from "../../models/session-prep"
 import type { PrepBlock } from "../../session-prep/types"
 import { fieldsOf, fieldValue } from "../../session-prep/types"
@@ -24,6 +25,7 @@ import { notifySheet } from "../preparation"
 import { countItems } from "../preparation-telemetry"
 import { LostLease, StageError } from "../structure/job"
 import { linkRecord, recordsChanged } from "../world/links"
+import { correct, problemOf } from "./fix"
 import { advance, asks, commit, type CastJob } from "./job"
 import { sheetInstructions, sheetPrompt } from "./prompts"
 
@@ -101,16 +103,17 @@ const partyText = async (campaignId: string) => {
 interface Written {
     block: StatBlock
     trace: CastJob["doc"]["trace"]
-    warnings: string[]
+    issues: SheetIssue[]
     review: boolean
 }
+const texts = (issues: readonly SheetIssue[]) => issues.map(issueText).slice(0, CAST_LIMITS.warnings)
 async function write(job: CastJob): Promise<Written> {
     const { doc } = job
     const { choice, guidance } = doc.sheet
     if (!choice || choice.kind === "linked") throw new StageError("internal", true)
     const base = choice.kind === "ai" ? null : await sourceBlock("monster", choice.id, doc.ownerId, null)
     if (choice.kind !== "ai" && !base) throw new CastError("source")
-    if (choice.kind === "catalog") return { block: { ...base!, image: "" }, trace: [], warnings: [], review: false }
+    if (choice.kind === "catalog") return { block: { ...base!, image: "" }, trace: [], issues: [], review: false }
     const blocks = await scriptOf(job)
     const rows = new Set(doc.places.flatMap((place) => place.rowId ?? []))
     const passages = await passagesOf(job, [doc.name])
@@ -121,7 +124,13 @@ async function write(job: CastJob): Promise<Written> {
         prompt: sheetPrompt({ name: doc.name, group: doc.slots.length > 1, script: publicScript(blocks, doc.name, rows), guidance, base: base && stats, party: await partyText(doc.campaignId), round: doc.round }, passages),
     }
     const { sheet, origins, life } = await asks(job)("sheet", castSheetOutput, request)
-    return { block: { ...sheet, name: doc.name, image: "" } as unknown as StatBlock, trace: traceSheet(sheet, origins, passages, base && stats), warnings: sheetWarnings(sheet, life), review: true }
+    const trace = traceSheet(sheet, origins, passages, base && stats)
+    const block = { ...sheet, name: doc.name, image: "" } as unknown as StatBlock
+    const problem = sheetIssues(sheet, life).find(needsDecision)
+    const formula = problem ? await correct(job, block, problem, { trace, passages }) : null
+    if (formula) block.hitPointsFormula = formula
+    // Corrigida, a ficha já não traz dois números.
+    return { block, trace, issues: sheetIssues({ ...sheet, hitPointsFormula: block.hitPointsFormula }, formula ? null : life), review: true }
 }
 /** Falha que só o mestre resolve, fora das que a estruturação já conhece. */
 export class CastError extends Error {
@@ -130,17 +139,16 @@ export class CastError extends Error {
     }
 }
 
-function lifeOf(block: StatBlock, method: "average" | "roll", warnings: string[]) {
+function lifeOf(block: StatBlock, method: "average" | "roll", issues: SheetIssue[]) {
     for (const way of method === "roll" ? (["roll", "average"] as const) : (["average"] as const)) {
         try {
             const life = initialLife(block, { method: way })
             if (life.value > 0) return life
         } catch {
-            // Fórmula do catálogo que não dá para calcular: a ficha sai mesmo assim, com aviso.
+            // Fórmula que não dá para calcular: a ficha sai mesmo assim, e o PV espera o mestre.
         }
     }
-    const warning = "O PV não pôde ser calculado e começou em 1. Ajuste na ficha."
-    if (!warnings.includes(warning)) warnings.push(warning)
+    if (!issues.some((issue) => issue.kind === "formula")) issues.push({ kind: "formula", field: "hitPointsFormula", label: null, written: null, computed: null })
     return { value: 1, roll: undefined }
 }
 
@@ -154,7 +162,7 @@ async function fill(job: CastJob, written: Written, notes: string) {
     const single = total === 1
     for (const target of doc.slots.filter((slot) => slot.state === "pending")) {
         const operation = slotOperation(doc._id, target)
-        const warnings = [...written.warnings]
+        const issues = [...written.issues]
         const done = await ownerTransaction(campaignId, ownerId, async (viewer, session) => {
             await touch(campaignId, session)
             const existing = await Npcs.findOne({ campaignId, createdBy: ownerId, operation }).session(session)
@@ -163,7 +171,7 @@ async function fill(job: CastJob, written: Written, notes: string) {
             if (!current) throw new LostLease()
             const { memberId, permissions } = current.control
             const controls = !!memberId && !!(await MemberModel.exists({ _id: memberId, campaignId, status: "joined" }).session(session))
-            const life = existing ? null : lifeOf(written.block, doc.hp, warnings)
+            const life = existing ? null : lifeOf(written.block, doc.hp, issues)
             const npc =
                 existing ??
                 (await createNpc(
@@ -185,10 +193,10 @@ async function fill(job: CastJob, written: Written, notes: string) {
             const slot: CastSlot = npc.active ? { ...target, npcId: String(npc._id), state: "ready", base: npc.revision } : { ...target, npcId: null, state: "gone" }
             const slots = doc.slots.map((row) => (row.n === target.n ? slot : row))
             const issued = Math.max(doc.issued ?? 0, target.n)
-            await commit(job, { slots, issued, warnings }, { session })
+            await commit(job, { slots, issued, issues, warnings: texts(issues) }, { session })
             return { viewer, slots, issued, linked, controller: controls ? memberId : null, created: existing ? null : { id: String(npc._id), hp: npc.hpMax } }
         })
-        Object.assign(doc, { slots: done.slots, issued: done.issued, warnings })
+        Object.assign(doc, { slots: done.slots, issued: done.issued, issues, warnings: texts(issues) })
         if (done.created) countItems("cast", "created", 1)
         if (done.created) await recordAudit({ userId: ownerId, entidade: "NpcCampanha", entidadeId: done.created.id, acao: "CRIAR", depois: { campaignId, operation: "elenco", revision: 1, hpMax: done.created.hp } })
         if (done.linked) await recordsChanged({ campaignId, ownerId, userId: ownerId }, { changes: [done.linked], action: "vincular" })
@@ -235,16 +243,70 @@ async function redo(job: CastJob, next: Written) {
     await notifySheet(campaignId, ownerId, "npcs", result.members)
 }
 
+/** A fórmula certa entra nas fichas prontas. O PV só acompanha se ninguém mexeu nelas desde que foram escritas. */
+async function amend(job: CastJob) {
+    const { doc } = job
+    const { campaignId, ownerId } = doc
+    const problem = problemOf(doc)
+    const before = doc.written as StatBlock | null
+    const formula = problem && before && (await correct(job, before, problem, { trace: doc.trace, passages: await passagesOf(job, [doc.name]) }))
+    if (!formula) return
+    const next = { ...before, hitPointsFormula: formula }
+    const done = await ownerTransaction(campaignId, ownerId, async (_viewer, session) => {
+        await touch(campaignId, session)
+        const slots: CastSlot[] = []
+        const members: (string | null | undefined)[] = [], changed: { id: string; from: number; to: number }[] = []
+        for (const slot of doc.slots) {
+            const npc = slot.state === "ready" ? await Npcs.findOne({ _id: slot.npcId, campaignId, active: true }).session(session) : null
+            if (!npc) {
+                slots.push(slot)
+                continue
+            }
+            const placed = !!(await Tokens.exists({ campaignId, $or: [{ "live.npcId": slot.npcId }, { "draft.npcId": slot.npcId }, { "base.npcId": slot.npcId }] }).session(session))
+            // Alguém mexeu enquanto a IA respondia: a decisão volta para o mestre.
+            if (!isIntact(npc, slot.base, placed)) return null
+            const from = npc.hpMax
+            npc.statBlock = mergeSheet(before, npc.toObject({ flattenMaps: true }).statBlock as Record<string, unknown>, next).block
+            npc.markModified("statBlock")
+            if (formula !== before.hitPointsFormula) {
+                const life = lifeOf(next, doc.hp, [])
+                npc.hpMax = npc.hpCurrent = life.value
+                npc.set("roll", life.roll)
+            }
+            npc.updatedBy = ownerId
+            npc.revision++
+            await npc.save({ session })
+            members.push(npc.permissions?.read ? npc.controllerMemberId : null)
+            changed.push({ id: String(npc._id), from, to: npc.hpMax })
+            slots.push({ ...slot, base: npc.revision })
+        }
+        // Sem o número antigo ao lado: a escolha entre os dois foi feita.
+        const issues = sheetIssues(next as Parameters<typeof sheetIssues>[0])
+        const set = { slots, written: next, issues, warnings: texts(issues) }
+        await commit(job, set, { session })
+        return { set, members, changed }
+    })
+    if (!done) return
+    Object.assign(doc, done.set)
+    for (const { id, from, to } of done.changed) await recordAudit({ userId: ownerId, entidade: "NpcCampanha", entidadeId: id, acao: "ATUALIZAR", antes: { hpMax: from }, depois: { campaignId, operation: "elenco corrigir", hpMax: to } })
+    await notifySheet(campaignId, ownerId, "npcs", done.members)
+}
+
 export async function runSheet(job: CastJob) {
     const { doc } = job
     await advance(job, { sheet: { ...doc.sheet, state: "running", failure: null } })
+    if (doc.sheet.task === "fix") {
+        await amend(job)
+        await commit(job, { sheet: { ...doc.sheet, state: "ready", task: null, failure: null } })
+        return liveSlots(doc.slots).length
+    }
     const rewriting = doc.sheet.task === "rewrite"
-    const reused = doc.written && !rewriting ? ({ block: doc.written as StatBlock, trace: doc.trace, warnings: doc.warnings, review: doc.review } satisfies Written) : null
+    const reused = doc.written && !rewriting ? ({ block: doc.written as StatBlock, trace: doc.trace, issues: issuesOf(doc), review: doc.review } satisfies Written) : null
     const written = reused ?? (await write(job))
     const notes = masterNotesOf(await scriptOf(job), new Set(doc.places.flatMap((place) => place.rowId ?? [])))
     if (rewriting) await redo(job, written)
     // Só depois de refeitas: a ficha anterior é o que diz o que o mestre mudou.
-    if (!reused) await commit(job, { written: written.block, trace: written.trace, warnings: written.warnings, review: written.review, sheet: { ...doc.sheet, task: "create" } })
+    if (!reused) await commit(job, { written: written.block, trace: written.trace, issues: written.issues, warnings: texts(written.issues), resolved: [], review: written.review, sheet: { ...doc.sheet, task: "create" } })
     await fill(job, written, notes)
     await commit(job, { sheet: { ...doc.sheet, state: "ready", task: null, failure: null } })
     return liveSlots(doc.slots).length

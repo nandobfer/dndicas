@@ -13,11 +13,12 @@ import { useCastEstimate, type CastActions } from "../../../hooks/useCampaignCas
 import { useCastDistribution, useDistributionActions, usePlacementEstimate } from "../../../hooks/useCastDistribution"
 import { costText, plural } from "../materials/materials-ui"
 
-function summary({ sheets, records, writes, images }: CastEstimateDto): string {
+function summary({ sheets, records, writes, fixes, images }: CastEstimateDto): string {
     return [
         sheets > 0 && plural(sheets, ["ficha nova", "fichas novas"]),
         records > 0 && plural(records, ["registro no mundo", "registros no mundo"]),
         writes > 0 && `${plural(writes, ["ficha escrita", "fichas escritas"])} pela IA`,
+        fixes > 0 && plural(fixes, ["ficha a corrigir", "fichas a corrigir"]),
         images > 0 && plural(images, ["imagem gerada", "imagens geradas"]),
     ]
         .filter(Boolean)
@@ -32,10 +33,10 @@ function placementText({ scenes, usd }: PlacementEstimateDto): string {
 }
 
 /** O que vai ser feito e quanto custa, antes de qualquer gasto. */
-export function CastPrepareDialog({ campaignId, sessionId, members, initial = "existing", actions, onClose }: { campaignId: string; sessionId: string; members: readonly CastMemberDto[]; initial?: PrepareImages; actions: CastActions; onClose: () => void }) {
+export function CastPrepareDialog({ campaignId, sessionId, members, initial = "existing", fix, actions, onClose }: { campaignId: string; sessionId: string; members: readonly CastMemberDto[]; initial?: PrepareImages; fix?: true; actions: CastActions; onClose: () => void }) {
     const [images, setImages] = useState<PrepareImages>(initial)
     const batch = members.slice(0, CAST_LIMITS.batch)
-    const input = { items: batch.map(({ id, revision }) => ({ id, revision })), images }
+    const input = { items: batch.map(({ id, revision }) => ({ id, revision })), images, ...(fix ? { fix } : {}) }
     const estimate = useCastEstimate(campaignId, sessionId, input)
     const { data } = estimate
     const nothing = data?.participants === 0
@@ -78,7 +79,7 @@ export function CastPrepareDialog({ campaignId, sessionId, members, initial = "e
                             "Não falta nada para quem você escolheu."
                         ) : (
                             <>
-                                {summary(data) || "Só imagens que já existem"}. {data.writes === 0 ? "Sem custo de texto." : data.usd === null ? "Não há como estimar o custo com o modelo escolhido." : `Custo estimado das fichas: ${costText(data.usd)}.`}
+                                {summary(data) || "Só imagens que já existem"}. {data.usd === null ? "Não há como estimar o custo com o modelo escolhido." : data.usd === 0 ? "Sem custo de texto." : `Custo estimado das fichas: até ${costText(data.usd)}, com a correção do que não fechar.`}
                                 {data.images > 0 && (data.generator ? " Cada imagem gerada pode ser cobrada pelo provedor." : " A geração de imagens está fora do ar: as fichas ficam prontas sem elas.")}
                             </>
                         )}

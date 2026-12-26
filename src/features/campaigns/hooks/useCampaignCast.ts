@@ -6,7 +6,7 @@ import { useAuth } from "@/core/hooks/useAuth"
 import { api, apiErrorCode, apiErrorMessage, unwrapApi } from "@/lib/api"
 import type { ApiResponse } from "@/lib/types/api"
 import type { CastDto, CastEstimateDto, CastPlacedDto } from "../cast/dto"
-import type { CastPlaceInput, CastPrepareInput, CastUpdateInput } from "../cast/schema"
+import type { CastLifeInput, CastPlaceInput, CastPrepareInput, CastUpdateInput } from "../cast/schema"
 import type { SheetChoice } from "../cast/types"
 import { campaignSessionPrepKey } from "./useCampaignSessionPrep"
 
@@ -75,6 +75,7 @@ export function useCastActions(campaignId: string, sessionId: string) {
         renew: ({ id, revision }: Seen, slot: number) => send(`${id}/renew`, { slot }, revision),
         suggestion: ({ id, revision }: Seen, accept: boolean) => send(`${id}/suggestion`, { accept }, revision),
         review: ({ id, revision }: Seen) => send(`${id}/review`, undefined, revision),
+        life: ({ id, revision }: Seen, input: CastLifeInput) => send(`${id}/life`, input, revision),
         place: (input: CastPlaceInput) =>
             send("place", input, undefined, (data) => {
                 if (!("cast" in data)) return

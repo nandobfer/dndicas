@@ -6,6 +6,7 @@ import { asked, wanted } from "../../ready/rules"
 import type { SessionPrepDto } from "../../session-prep/dto"
 import type { PrepStartInput } from "../../session-prep/schema"
 import { planOf } from "../cast/commands"
+import { fixesOf } from "../cast/fix"
 import type { Master } from "../materials/access"
 import { houseRulesOf } from "../plan/house-rules"
 import { draftsOf, type ReadyState } from "./sources"
@@ -34,10 +35,11 @@ export async function selectSteps({ campaignId }: Master, sessionId: string, { i
     const byId = new Map(sources.cast.members.map((member) => [`cast:${member.id}`, member]))
     // A ficha pronta ainda pode querer o retrato que o nível pede: quem diz é o próprio elenco.
     const docs = await castMembers().find({ campaignId, sessionId, listed: true, busy: false }).toArray()
+    const fixes = await fixesOf(docs)
     const cast = docs.flatMap((doc) => {
         const item = items.find((row) => row.key === `cast:${doc._id}`)
         if (!item || !asked(item, scope) || !byId.has(item.key)) return []
-        return planOf(doc, images) ? [{ ...step(item), ...(uncertain(doc) && !scope.only ? { state: "skipped" as const, note: "A imagem pode ter sido cobrada. Tente de novo neste participante se quiser gerar outra." } : {}) }] : []
+        return planOf(doc, images, fixes.get(doc._id)) ? [{ ...step(item), ...(uncertain(doc) && !scope.only ? { state: "skipped" as const, note: "A imagem pode ter sido cobrada. Tente de novo neste participante se quiser gerar outra." } : {}) }] : []
     })
     const of = (kind: string) => found.filter((item) => item.kind === kind).map(step)
     // O rascunho de uma rodada anterior só volta a andar se esta inclui a cena e pode gerar. Ligar um mapa já salvo não gera nada.

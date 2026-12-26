@@ -1,4 +1,4 @@
-import { nameScore, resolveTarget, type WikiRecord } from "../analysis/matching"
+import { nameScore, nameWords, resolveTarget, type WikiRecord } from "../analysis/matching"
 import { nameKey } from "../journal/aliases"
 import type { PrepBlock } from "../session-prep/types"
 import { CAST_LIMITS } from "./constants"
@@ -74,14 +74,30 @@ export interface Match {
     doubt: CastDoubt | null
 }
 
+/** Singulares possíveis de uma palavra já sem acento: "goblins" e "goblin", "leoes" e "leao", "wolves" e "wolf". */
+const ENDINGS: readonly [RegExp, string][] = [[/oes$/, "ao"], [/aes$/, "ao"], [/ais$/, "al"], [/eis$/, "el"], [/ois$/, "ol"], [/ns$/, "m"], [/([rz])es$/, "$1"], [/ies$/, "y"], [/ves$/, "f"], [/(s|x|ch|sh)es$/, "$1"], [/s$/, ""]]
+const singulars = (word: string) => (word.length < 4 ? [word] : [word, ...ENDINGS.flatMap(([ending, one]) => (ending.test(word) ? [word.replace(ending, one)] : []))])
+const sameWord = (a: string, b: string) => singulars(a).some((word) => singulars(b).includes(word))
+/** O mesmo nome, no singular ou no plural. */
+const sameKind = (name: string, creature: CastCreature) => {
+    const wanted = nameWords(name)
+    return wanted.length > 0 && creature.names.some((known) => { const have = nameWords(known); return have.length === wanted.length && have.every((word, i) => sameWord(word, wanted[i]!)) })
+}
+/** O nome citado traz o da criatura inteiro e mais alguma coisa: "Goblin batedor" é um Goblin. */
+const extendsName = (name: string, creature: CastCreature) => {
+    const wanted = nameWords(name)
+    return creature.names.some((known) => { const have = nameWords(known); return have.length > 0 && have.length < wanted.length && have.every((word) => wanted.some((other) => sameWord(word, other))) })
+}
+
 function creatureOf(name: string, creatures: readonly CastCreature[]): Pick<Match, "choice"> & { options: string[] } {
-    const scored = creatures.map((row) => ({ id: row.id, score: nameScore(name, row) })).filter((row) => row.score > 0).sort((a, b) => b.score - a.score)
-    const exact = scored.filter((row) => row.score === 1)
+    const scored = creatures.map((row) => ({ row, id: row.id, score: Math.max(nameScore(name, row), sameKind(name, row) ? 0.9 : extendsName(name, row) ? 0.8 : 0) })).filter(({ score }) => score > 0).sort((a, b) => b.score - a.score)
+    // O nome igual vence; sem ele, vale o mesmo nome no plural.
+    const exact = scored.filter(({ score }) => score === 1).length ? scored.filter(({ score }) => score === 1) : scored.filter(({ score }) => score === 0.9)
     const options = scored.map((row) => row.id).slice(0, CAST_LIMITS.options)
     if (exact.length === 1) return { choice: { kind: "catalog", id: exact[0]!.id }, options: [] }
     if (exact.length > 1) return { choice: null, options }
-    // Só parecido ("Goblin batedor"): serve de base quando não há dúvida de qual é.
-    if (scored.length === 1) return { choice: { kind: "variant", id: scored[0]!.id }, options: [] }
+    // Só parecido não basta para escolher por ele: "Duque" não é o "Duque infernal".
+    if (scored.length === 1 && extendsName(name, scored[0]!.row)) return { choice: { kind: "variant", id: scored[0]!.id }, options: [] }
     return scored.length ? { choice: null, options } : { choice: { kind: "ai" }, options: [] }
 }
 

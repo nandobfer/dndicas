@@ -10,9 +10,10 @@ import { cn } from "@/lib/utils"
 import { useMaterialActions, useMaterials } from "../../../hooks/useCampaignMaterials"
 import { useCampaignOneShot, useOneShotActions, type OneShotActions } from "../../../hooks/useCampaignOneShot"
 import { ONE_SHOT_STAGE_LABELS, ONE_SHOT_STEP_LABELS, type OneShotStage } from "../../../oneshot/constants"
-import type { OneShotAction, OneShotDto, OneShotRunDto, OneShotSessionDto } from "../../../oneshot/dto"
-import { showsChapter, stageIn } from "../../../oneshot/rules"
-import { READY_KIND_LABELS, READY_LEVEL_LABELS, READY_STATE_LABELS } from "../../../ready/constants"
+import type { OneShotAction, OneShotDto, OneShotRunDto } from "../../../oneshot/dto"
+import { pendingSummary, showsChapter, stageIn } from "../../../oneshot/rules"
+import { READY_LEVEL_LABELS } from "../../../ready/constants"
+import { summaryOf, summaryText } from "../../../ready/rules"
 import type { Campaign } from "../../../types"
 import { ReadDialog } from "../materials/MaterialDialogs"
 import { costText, plural } from "../materials/materials-ui"
@@ -132,7 +133,8 @@ function Next({ dto, editable, actions, campaignId, onOpen, onMaps, onCheck }: {
     // Quem só consulta ainda pode abrir a Conferência.
     const shown = next === "check" || editable ? next : null
     const running = stages.find((row) => row.stage === "running")
-    const step = shown ? NEXT[shown] : dto.tableReady ? { title: "Pronta para jogar", text: "Todas as sessões estão conferidas.", action: "" } : { title: running ? `Preparando: ${ONE_SHOT_STEP_LABELS[running.step]}` : run?.state === "running" ? "Preparando a one-shot" : "Preparação da one-shot", text: running?.detail ?? "Você pode sair desta tela e voltar depois.", action: "" }
+    const step = shown ? NEXT[shown] : dto.tableReady ? { title: "Pronta para jogar", text: "Nada falta nas sessões.", action: "" } : { title: running ? `Preparando: ${ONE_SHOT_STEP_LABELS[running.step]}` : run?.state === "running" ? "Preparando a one-shot" : "Preparação da one-shot", text: running?.detail ?? "Você pode sair desta tela e voltar depois.", action: "" }
+    const left = summaryText(pendingSummary(dto.sessions))
     const needsAi = shown === "start" && !dto.ai.available
     const act: Record<OneShotAction, () => void> = {
         start: () => onOpen("start"),
@@ -153,7 +155,7 @@ function Next({ dto, editable, actions, campaignId, onOpen, onMaps, onCheck }: {
                         {!shown && run?.state === "running" && <Loader2 className="size-4 shrink-0 animate-spin motion-reduce:animate-none" aria-hidden />}
                         {step.title}
                     </h3>
-                    <p className="text-sm text-white/70">{shown === "continue" && run?.failure ? run.failure : step.text}</p>
+                    <p className="text-sm text-white/70">{shown === "continue" && run?.failure ? run.failure : shown === "check" && left ? `Ainda falta: ${left}.` : step.text}</p>
                 </div>
                 {shown && (
                     <div className="flex flex-wrap gap-2">
@@ -271,7 +273,7 @@ function Sessions({ dto, visit, onCharacters }: { dto: OneShotDto; visit: (tab: 
                             <div className="min-w-0 flex-1 basis-56 space-y-1">
                                 <p className="break-words font-medium text-white">{row.title}</p>
                                 {chapters && <p className="text-xs text-white/50">{row.chapter}</p>}
-                                <p className="break-words text-xs text-white/65">{row.lived ? "Já jogada ou em andamento." : row.pending.length ? pendingText(row) : "Tudo pronto para jogar."}</p>
+                                <p className="break-words text-xs text-white/65">{row.lived ? "Já jogada ou em andamento." : row.pending.length ? `${summaryText(summaryOf(row.pending))}.` : "Tudo pronto para jogar."}</p>
                             </div>
                             <Button size="sm" variant="outline" aria-label={`Abrir o roteiro de ${row.title}`} onClick={() => visit("script", row.id)}>
                                 <ClipboardList aria-hidden /> Roteiro
@@ -288,7 +290,6 @@ function Sessions({ dto, visit, onCharacters }: { dto: OneShotDto; visit: (tab: 
         </Box>
     )
 }
-const pendingText = ({ pending }: OneShotSessionDto) => pending.map(({ kind, state, count }) => `${READY_KIND_LABELS[kind]}: ${READY_STATE_LABELS[state].toLowerCase()}${count > 1 ? ` (${count})` : ""}`).join(" · ")
 
 function Box({ title, action, children }: { title: string; action?: ReactNode; children: ReactNode }) {
     return (

@@ -1,19 +1,21 @@
 import type { CastMemberDto, CastSpentDto } from "./dto"
 
 /** Como a tela lê um participante. Módulo puro. */
-export type CastStatus = "choice" | "working" | "failed" | "todo" | "review" | "ready" | "gone"
-export const CAST_STATUS_LABELS: Record<CastStatus, string> = { choice: "Precisa de escolha", working: "Preparando", failed: "Falhou", todo: "A preparar", review: "Conferir", ready: "Pronto", gone: "Fora do roteiro" }
+export type CastStatus = "choice" | "working" | "failed" | "todo" | "decide" | "ready" | "gone"
+export const CAST_STATUS_LABELS: Record<CastStatus, string> = { choice: "Precisa de escolha", working: "Preparando", failed: "Falhou", todo: "A preparar", decide: "Precisa de decisão", ready: "Pronto", gone: "Fora do roteiro" }
 
-export function castStatus(member: Pick<CastMemberDto, "listed" | "busy" | "sheet" | "image" | "sheets" | "review">): CastStatus {
+export function castStatus(member: Pick<CastMemberDto, "listed" | "busy" | "sheet" | "image" | "sheets" | "issues">): CastStatus {
     if (member.busy) return "working"
     if (!member.listed) return "gone"
     if (!member.sheet.choice) return "choice"
     if (member.sheet.state === "failed" || member.image.state === "failed") return "failed"
     if (member.sheets.some((sheet) => sheet.state === "pending")) return "todo"
-    return member.review ? "review" : "ready"
+    return member.issues.length ? "decide" : "ready"
 }
 /** Do que mais pede atenção ao que já está pronto. */
-export const CAST_ATTENTION: readonly CastStatus[] = ["choice", "failed", "working", "todo", "review", "ready"]
+export const CAST_ATTENTION: readonly CastStatus[] = ["choice", "decide", "failed", "working", "todo", "ready"]
+/** Está pronta e pode ser usada; conferir é escolha do mestre. */
+export const optionalReview = (member: Pick<CastMemberDto, "review" | "warnings" | "suggestion">) => member.review || member.warnings.length > 0 || member.suggestion.length > 0
 /** Quem uma ação em lote pode preparar. */
 export const canPrepare = (member: CastMemberDto) => member.listed && !member.busy && member.sheet.choice !== null
 export const canPlace = (member: CastMemberDto) => !member.busy && member.sheets.some((sheet) => sheet.state === "ready")

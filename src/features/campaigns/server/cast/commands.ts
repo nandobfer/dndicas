@@ -3,16 +3,19 @@ import mongoose, { type ClientSession } from "mongoose"
 import { loadCampaignStructurer, structurerAvailability } from "@/features/ai/server/campaign-structurer"
 import { DomainError } from "@/lib/api/route"
 import { recordAudit } from "@/lib/db"
+import { issueId, openIssues, type TableSheet } from "../../cast/issues"
 import { fitSlots, isIntact, matchSeed, sameSeed, seedsOf } from "../../cast/match"
-import type { CastPlaceInput, CastPrepareInput, CastUpdateInput } from "../../cast/schema"
+import type { CastLifeInput, CastPlaceInput, CastPrepareInput, CastUpdateInput } from "../../cast/schema"
 import { CAST_LIMITS, type PrepareImages } from "../../cast/constants"
 import type { CastSlot } from "../../cast/types"
 import { CampaignModel, MemberModel } from "../../models"
 import { castMembers, type CastMemberDoc } from "../../models/cast"
+import { Combats } from "../../models/combats"
 import { Assets } from "../../models/media"
 import { Npcs } from "../../models/preparation"
 import { Tokens } from "../../models/tokens"
 import { newToken } from "../../tokens/schema"
+import { lifeOf, recordHp } from "../combat-facts"
 import { cleanup } from "../covers"
 import { reservedTokens } from "../encounters/reserved"
 import { floorAt } from "../floors/access"
@@ -30,8 +33,9 @@ import { notifyPreps } from "../session-prep/realtime"
 import { bindRecord } from "../session-prep/records"
 import { linkRecord, recordsChanged } from "../world/links"
 import { requestDistribution } from "./distribution/request"
+import { fixesOf, type FixPlan } from "./fix"
 import { auditCast, notifyCast } from "./realtime"
-import { castRecords, castStock, catalogPortrait, countOf, foreignSheet, isBound, needsRecord, ownSheets, recognize, reusesSheet, seedOf, settleMember, syncCast } from "./sync"
+import { castRecords, castStock, catalogPortrait, countOf, foreignSheet, isBound, needsRecord, ownSheets, recognize, reusesSheet, seedOf, settleMember, syncCast, unwritten } from "./sync"
 import { wakeCast } from "./wake"
 
 /** Decisões do mestre sobre o elenco (DND-135). Cada uma leva a revisão que ele viu. */
@@ -68,28 +72,35 @@ export const imageWanted = (doc: CastMemberDoc, images: PrepareImages): boolean 
 }
 /** Fichas que ainda não receberam o retrato desta tentativa. */
 const unpictured = (doc: CastMemberDoc) => doc.slots.some((slot) => slot.state === "pending" || (slot.state === "ready" && slot.pictured?.attempt !== doc.image.attempt))
-/** O que falta fazer por este participante, sem mudar nada. */
-export function planOf(doc: CastMemberDoc, images: PrepareImages) {
+/** O que falta fazer por este participante, sem mudar nada. `fixable`: o que `fixesOf` diz dele. */
+export function planOf(doc: CastMemberDoc, images: PrepareImages, fixable?: FixPlan) {
     if (doc.busy || !doc.listed || !doc.sheet.choice) return null
     const linked = doc.sheet.choice.kind === "linked"
     const sheets = linked ? 0 : doc.slots.filter((slot) => slot.state === "pending").length
     const rewriting = doc.sheet.state === "failed" && doc.sheet.task === "rewrite"
     const image = imageWanted(doc, images) && (unpictured(doc) || doc.image.state === "failed")
     const record = (needsRecord(doc) && !isBound(doc)) || (Boolean(doc.owes) && countOf(doc) === 1)
-    if (!sheets && !rewriting && !image && !record) return null
-    return { sheets, rewriting, image, record, writes: (sheets > 0 || rewriting) && doc.sheet.choice.kind !== "catalog" && (!doc.written || rewriting) }
+    const fix = !sheets && !rewriting && doc.written ? fixable : undefined
+    if (!sheets && !rewriting && !image && !record && !fix) return null
+    return { sheets, rewriting, image, record, fix, writes: (sheets > 0 || rewriting) && doc.sheet.choice.kind !== "catalog" && (!doc.written || rewriting) }
 }
 
 function queued(before: CastMemberDoc, plan: NonNullable<ReturnType<typeof planOf>>): CastMemberDoc {
     const doc = structuredClone(before)
     if (plan.sheets || plan.rewriting) doc.sheet = { ...doc.sheet, state: "queued", failure: null, task: plan.rewriting ? "rewrite" : "create" }
+    // Quem pôs na fila viu a estimativa, que já conta uma correção por ficha.
+    if (plan.writes || plan.fix) doc.fix = { allowed: true }
+    if (plan.fix) {
+        doc.sheet = { ...doc.sheet, state: "queued", failure: null, task: "fix" }
+        doc.round++
+    }
     if (plan.image) {
         if (doc.image.kind === "none") doc.image.kind = "generate"
         // Pode ter sido cobrada: outra geração só porque o mestre pediu de novo.
         if (doc.image.failure && ["unknown", "provider", "oversize", "storage", "rejected", "limit"].includes(doc.image.failure)) doc.image.attempt++
         doc.image = { ...doc.image, state: "queued", failure: null }
     }
-    const busy = plan.sheets > 0 || plan.rewriting || plan.image
+    const busy = plan.sheets > 0 || plan.rewriting || plan.image || !!plan.fix
     return { ...doc, busy, attempts: 0, next: Date.now() }
 }
 
@@ -107,16 +118,17 @@ async function madeElsewhere(doc: CastMemberDoc, session: ClientSession): Promis
 }
 
 /** Põe na fila quem está decidido. Quem ainda precisa de escolha fica de fora sem travar os outros. */
-export async function prepareCast(master: Master, sessionId: string, { items, images }: CastPrepareInput) {
+export async function prepareCast(master: Master, sessionId: string, { items, images, fix }: CastPrepareInput) {
     const seen = new Map(items.map((item) => [item.id, item.revision]))
     const docs = await castMembers().find({ campaignId: master.campaignId, sessionId, _id: { $in: [...seen.keys()] } }).toArray()
     if (docs.some((doc) => !doc.busy && doc.revision !== seen.get(doc._id))) throw conflict()
+    const fixes = await fixesOf(docs, { again: fix })
     const wanted = docs.flatMap((doc) => {
-        const plan = planOf(doc, images)
+        const plan = planOf(doc, images, fixes.get(doc._id))
         return plan ? [{ doc, plan }] : []
     })
     if (!wanted.length) throw new DomainError(400, "Não há nada a preparar aqui. Confira quem ainda precisa de escolha.", "NOTHING_TO_DO")
-    if (wanted.some(({ plan }) => plan.writes)) await requireAgent()
+    if (wanted.some(({ plan }) => plan.writes || plan.fix?.paid)) await requireAgent()
     const stock = await castStock(master.campaignId)
     const created: string[] = []
     const linked: EntryChange[] = []
@@ -143,7 +155,7 @@ export async function prepareCast(master: Master, sessionId: string, { items, im
             const person = recognize(seen, world)
             if (!person) continue
             const doc = settleMember(person, world)
-            const plan = planOf(doc, images)
+            const plan = planOf(doc, images, fixes.get(doc._id))
             if ((plan?.sheets || doc.owes) && (await madeElsewhere(doc, editing.session))) continue
             stored++
             if (reusesSheet(seen, doc)) reused++
@@ -273,7 +285,7 @@ export async function updateCast(master: Master, sessionId: string, id: string, 
         const choose = (choice: CastMemberDoc["sheet"]["choice"]) => {
             if (JSON.stringify(choice) === JSON.stringify(doc.sheet.choice)) return
             if (doc.sheet.choice?.kind === "linked") doc.slots = []
-            Object.assign(doc, { written: null, trace: [], warnings: [], suggestion: null, review: false, owes: false, round: doc.round + 1 })
+            Object.assign(doc, unwritten(), { owes: false, round: doc.round + 1 })
             doc.sheet = { ...doc.sheet, choice, state: "idle", failure: null, task: null }
         }
         if (input.entry !== undefined) {
@@ -350,7 +362,7 @@ export async function rewriteCast(master: Master, sessionId: string, id: string,
     const choice = input.sheet ?? doc.sheet.choice
     if (choice?.kind !== "catalog") await requireAgent()
     doc.sheet = { ...doc.sheet, choice, guidance: input.guidance, state: "queued", failure: null, task: "rewrite" }
-    await ownerTransaction(master.campaignId, master.userId, (_viewer, session) => store({ ...doc, chosen: true, round: doc.round + 1, busy: true, attempts: 0, next: Date.now() }, session))
+    await ownerTransaction(master.campaignId, master.userId, (_viewer, session) => store({ ...doc, chosen: true, fix: { allowed: true }, round: doc.round + 1, busy: true, attempts: 0, next: Date.now() }, session))
     countRequest("cast.run", 1)
     await announce(master, sessionId, "refazer")
     wakeCast()
@@ -398,6 +410,52 @@ export async function settleSuggestion(master: Master, sessionId: string, id: st
         await notifySheet(campaignId, userId, "npcs", members)
     }
     await announce(master, sessionId, accept ? "aceitar-sugestão" : "dispensar-sugestão")
+}
+
+const inFight = () => new DomainError(409, "Esta ficha está num combate em andamento. Mude o PV na própria ficha.", "SHEET_IN_COMBAT")
+/**
+ * A ficha traz dois PV, e o mestre disse qual vale (DND-181). `written` passa o PV das fichas em conflito para o número escrito, com o dano
+ * que já tinham; `current` só encerra a dúvida. A fórmula fica como está nos dois casos.
+ */
+export async function decideLife(master: Master, sessionId: string, id: string, revision: number, { use }: CastLifeInput) {
+    const { campaignId, userId } = master
+    const done = await ownerTransaction(campaignId, userId, async (_viewer, session) => {
+        const doc = structuredClone(await memberOf(master, sessionId, id, revision, session))
+        const npcs = doc.sheet.choice?.kind === "linked" ? [] : await Npcs.find({ campaignId, active: true, _id: { $in: doc.slots.flatMap((slot) => slot.npcId ?? []) } }).session(session)
+        const sheetOf = (npc: (typeof npcs)[number]): TableSheet => ({ hpMax: npc.hpMax, formula: String((npc.statBlock as { hitPointsFormula?: unknown }).hitPointsFormula ?? "") })
+        const open = openIssues(doc, npcs.map(sheetOf))
+        const life = open.find((issue) => issue.kind === "life")
+        if (!open.length || (use === "written" && !life?.written)) throw conflict()
+        const members: (string | null | undefined)[] = [], changed: { id: string; from: number; to: number }[] = []
+        if (use === "written") {
+            await CampaignModel.updateOne({ _id: campaignId }, { $inc: { revision: 1 } }, { session, timestamps: false })
+            const fight = (await Combats.findOne({ campaignId }).session(session).lean())?.fight
+            const fighting = new Set(fight?.status === "running" ? fight.slots.map((slot) => slot.key) : [])
+            for (const npc of npcs) {
+                if (!openIssues(doc, [sheetOf(npc)]).some((issue) => issue.kind === "life")) continue
+                const npcId = String(npc._id), slot = doc.slots.find((row) => row.npcId === npcId)!
+                if (fighting.has(`npc:${npcId}`)) throw inFight()
+                const from = npc.hpMax, before = lifeOf(npc), untouched = npc.revision <= slot.base
+                npc.hpMax = life!.written!
+                npc.hpCurrent = Math.max(0, npc.hpMax - (from - npc.hpCurrent))
+                npc.updatedBy = userId
+                npc.revision++
+                await npc.save({ session })
+                await recordHp(campaignId, { key: `npc:${npcId}`, name: String((npc.statBlock as { name?: unknown }).name ?? "") }, "set", before, lifeOf(npc), session)
+                if (untouched) slot.base = npc.revision
+                members.push(npc.permissions?.read ? npc.controllerMemberId : null)
+                changed.push({ id: npcId, from, to: npc.hpMax })
+            }
+        }
+        await store({ ...doc, resolved: [...new Set([...(doc.resolved ?? []), ...open.map(issueId)])] }, session)
+        return { members, changed }
+    })
+    for (const { id: npcId, from, to } of done.changed) await recordAudit({ userId, entidade: "NpcCampanha", entidadeId: npcId, acao: "ATUALIZAR", antes: { hpMax: from }, depois: { campaignId, operation: "elenco decidir PV", hpMax: to } })
+    if (done.changed.length) {
+        ;(await import("../combat-refresh")).refreshCombat(campaignId)
+        await notifySheet(campaignId, userId, "npcs", done.members)
+    }
+    await announce(master, sessionId, "decidir-pv", { use })
 }
 
 /** O mestre mudou alguma das fichas depois de escritas pela IA? Só para a coleta (DND-147). */

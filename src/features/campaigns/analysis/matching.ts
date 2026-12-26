@@ -34,7 +34,7 @@ export type WikiRecord = {
 }
 
 const LINKING = new Set(["a", "o", "as", "os", "e", "de", "da", "do", "das", "dos", "um", "uma", "the", "of"])
-const words = (name: string) =>
+export const nameWords = (name: string) =>
     nameKey(name)
         .split(/[^\p{L}\p{N}]+/u)
         .filter((word) => word && !LINKING.has(word))
@@ -55,12 +55,12 @@ function likeness(a: string, b: string) {
 
 /** 1 = mesmo nome; 0,8 = um contém o outro ("Duque" e "Duque Varn"); 0,7 = grafia muito parecida; 0 = nada a ver. */
 export function nameScore(name: string, record: Pick<WikiRecord, "names">): number {
-    const wanted = words(name)
+    const wanted = nameWords(name)
     if (!wanted.length) return 0
     return Math.max(
         0,
         ...record.names.map((known) => {
-            const have = words(known)
+            const have = nameWords(known)
             if (!have.length) return 0
             if (wanted.join(" ") === have.join(" ")) return 1
             const [short, long] = wanted.length <= have.length ? [wanted, have] : [have, wanted]

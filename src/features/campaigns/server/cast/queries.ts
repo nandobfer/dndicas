@@ -2,6 +2,7 @@ import { loadCampaignStructurer, structurerAvailability } from "@/features/ai/se
 import { withBasePath } from "@/lib/base-path"
 import { IMAGE_FAILURES, SHEET_FAILURES } from "../../cast/constants"
 import type { CastDto, CastEstimateDto, CastMemberDto, CastOptionDto, CastSpentDto } from "../../cast/dto"
+import { openIssues, optionalNotes } from "../../cast/issues"
 import { slotName } from "../../cast/match"
 import type { CastPrepareInput } from "../../cast/schema"
 import { tokenSide } from "../../cast/token-size"
@@ -16,6 +17,7 @@ import { priceOf } from "../structure/costs"
 import { sourcesDto } from "../structure/queries"
 import { planOf } from "./commands"
 import { castSpent } from "./costs"
+import { fixesOf, type FixPlan } from "./fix"
 import { catalogPortrait, countOf, syncCast, type CastStock } from "./sync"
 
 /** Leitura do elenco (DND-135), montada campo a campo: posse, fila e chaves de arquivo não saem do servidor. */
@@ -25,13 +27,14 @@ interface SheetRow {
     hp: { current: number; max: number; temp: number }
     image: string | null
     size: unknown
+    formula: string
 }
 async function sheetsOf(campaignId: string, ids: readonly string[]) {
-    const rows = await Npcs.find({ campaignId, active: true, _id: { $in: [...ids] } }).select({ hpCurrent: 1, hpMax: 1, hpTemp: 1, "statBlock.name": 1, "statBlock.image": 1, "statBlock.size": 1 }).lean()
+    const rows = await Npcs.find({ campaignId, active: true, _id: { $in: [...ids] } }).select({ hpCurrent: 1, hpMax: 1, hpTemp: 1, "statBlock.name": 1, "statBlock.image": 1, "statBlock.size": 1, "statBlock.hitPointsFormula": 1 }).lean()
     return new Map<string, SheetRow>(
         rows.map((row) => {
-            const block = row.statBlock as { name?: string; image?: string; size?: string }
-            return [String(row._id), { name: block.name ?? "", hp: { current: row.hpCurrent, max: row.hpMax, temp: row.hpTemp ?? 0 }, image: block.image || null, size: block.size }]
+            const block = row.statBlock as { name?: string; image?: string; size?: string; hitPointsFormula?: string }
+            return [String(row._id), { name: block.name ?? "", hp: { current: row.hpCurrent, max: row.hpMax, temp: row.hpTemp ?? 0 }, image: block.image || null, size: block.size, formula: block.hitPointsFormula ?? "" }]
         }),
     )
 }
@@ -46,9 +49,10 @@ async function placedIn(campaignId: string, ids: readonly string[]) {
     return out
 }
 
-function memberDto(doc: CastMemberDoc, stock: CastStock, names: ReadonlyMap<string, string>, sheets: ReadonlyMap<string, SheetRow>, placed: ReadonlyMap<string, ReadonlySet<string>>, campaignId: string, spent: CastSpentDto[] | null): CastMemberDto {
+function memberDto(doc: CastMemberDoc, stock: CastStock, names: ReadonlyMap<string, string>, sheets: ReadonlyMap<string, SheetRow>, placed: ReadonlyMap<string, ReadonlySet<string>>, campaignId: string, spent: CastSpentDto[] | null, fixable: FixPlan | undefined): CastMemberDto {
     const option = (id: string): CastOptionDto[] => (names.has(id) ? [{ id, name: names.get(id)! }] : [])
     const { choice } = doc.sheet
+    const held = choice?.kind === "linked" ? [] : doc.slots.flatMap((slot) => { const sheet = slot.npcId && sheets.get(slot.npcId); return sheet ? [{ hpMax: sheet.hp.max, formula: sheet.formula }] : [] })
     const written = doc.slots.map((slot) => slot.npcId && sheets.get(slot.npcId)).find(Boolean)
     return {
         id: doc._id,
@@ -72,7 +76,9 @@ function memberDto(doc: CastMemberDoc, stock: CastStock, names: ReadonlyMap<stri
             return { n: slot.n, state: slot.state, npcId: slot.npcId, name: sheet?.name || slotName(doc.name, slot, doc.slots.length), hp: sheet?.hp ?? null, image: sheet?.image ?? null, scenes: [...(placed.get(slot.npcId ?? "") ?? [])] }
         }),
         trace: doc.trace,
-        warnings: doc.warnings,
+        warnings: optionalNotes(doc),
+        issues: openIssues(doc, held),
+        fix: { available: !!fixable && !doc.fix?.tried, tried: !!fixable && !!doc.fix?.tried },
         suggestion: Object.keys(doc.suggestion ?? {}),
         review: doc.review,
         spent,
@@ -84,7 +90,7 @@ export async function readCast(master: Master, sessionId: string): Promise<CastD
     const { campaignId } = master
     const [{ members, stock, scenes: script }, { settings }] = await Promise.all([syncCast(master, sessionId), loadCampaignStructurer()])
     const ids = members.flatMap((doc) => doc.slots.flatMap((slot) => slot.npcId ?? []))
-    const [ai, sheets, placed, scenes, players, campaign, sources, spent] = await Promise.all([
+    const [ai, sheets, placed, scenes, players, campaign, sources, spent, fixes] = await Promise.all([
         structurerAvailability(settings),
         sheetsOf(campaignId, ids),
         placedIn(campaignId, ids),
@@ -93,6 +99,7 @@ export async function readCast(master: Master, sessionId: string): Promise<CastD
         CampaignModel.findById(campaignId).select({ "table.activeScene.sceneId": 1, "table.floors.sceneId": 1 }).lean(),
         sourcesDto(campaignId, members.flatMap((doc) => doc.trace.flatMap((row) => row.sources))),
         castSpent(campaignId, members),
+        fixesOf(members, { again: true }),
     ])
     const people = await userLabels(players.map((row) => row.userId))
     const names = new Map([...stock.records.flatMap((row) => (row.entryId ? [[row.entryId, row.names[0] ?? ""] as const] : [])), ...stock.creatures.map((row) => [row.id, row.names[0] ?? ""] as const)])
@@ -103,7 +110,7 @@ export async function readCast(master: Master, sessionId: string): Promise<CastD
         sessionId,
         canEdit: master.status === "active",
         ai: { available: ai.available, reason: ai.available ? null : SHEET_FAILURES.unavailable },
-        members: members.map((doc) => memberDto(doc, stock, names, sheets, placed, campaignId, spent && (spent.get(doc._id) ?? []))),
+        members: members.map((doc) => memberDto(doc, stock, names, sheets, placed, campaignId, spent && (spent.get(doc._id) ?? []), fixes.get(doc._id))),
         scenes: scenes.map((row) => ({ id: String(row._id), name: row.name, linked: linked.has(String(row._id)), open: open.has(String(row._id)) })).sort((a, b) => Number(b.linked) - Number(a.linked)),
         players: players.map((row) => ({ id: String(row._id), name: people.get(row.userId)?.name ?? "Jogador" })),
         sources,
@@ -112,23 +119,29 @@ export async function readCast(master: Master, sessionId: string): Promise<CastD
 
 /** Uma ficha: roteiro, trechos do livro e a criatura de base; a resposta é o bloco inteiro. */
 const SHEET = { input: 9000, output: 3500 }
-export async function estimateCast(master: Master, sessionId: string, { items, images }: CastPrepareInput): Promise<CastEstimateDto> {
+/** Acertar a vida: os trechos do livro e só a fórmula de volta. */
+const FIX = { input: 4500, output: 100 }
+export async function estimateCast(master: Master, sessionId: string, { items, images, fix }: CastPrepareInput): Promise<CastEstimateDto> {
     const { campaignId, userId } = master
     const docs = await castMembers().find({ campaignId, sessionId, _id: { $in: items.map((item) => item.id) } }).toArray()
+    const fixes = await fixesOf(docs, { again: fix })
     const plans = docs.flatMap((doc) => {
-        const plan = planOf(doc, images)
+        const plan = planOf(doc, images, fixes.get(doc._id))
         return plan ? [{ ...plan, generates: plan.image && (doc.image.kind === "generate" || doc.image.kind === "none") }] : []
     })
     const writes = plans.filter((plan) => plan.writes).length
+    // Toda ficha escrita pode precisar de um acerto: o previsto é o máximo.
+    const paid = plans.filter((plan) => plan.fix?.paid).length + writes
     const generates = plans.filter((plan) => plan.generates).length
     const [{ settings }, [{ actor }, { availability }]] = await Promise.all([loadCampaignStructurer(), Promise.all([import("../media/access"), import("../media/generations")])])
-    const [prices, media] = await Promise.all([writes ? priceOf(settings, [Array.from({ length: writes }, () => SHEET)]) : [0], generates ? actor(campaignId, userId).then(availability) : null])
+    const [prices, media] = await Promise.all([paid ? priceOf(settings, [[...Array.from({ length: writes }, () => SHEET), ...Array.from({ length: paid }, () => FIX)]]) : [0], generates ? actor(campaignId, userId).then(availability) : null])
     return {
         participants: plans.length,
         sheets: plans.reduce((sum, plan) => sum + plan.sheets, 0),
         records: plans.filter((plan) => plan.record).length,
         writes,
         usd: prices[0] ?? null,
+        fixes: plans.filter((plan) => plan.fix).length,
         images: generates,
         generator: media?.available ?? true,
     }

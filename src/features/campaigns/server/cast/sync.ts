@@ -90,6 +90,8 @@ const undecided = (attempt = 1): Pick<CastMemberDoc, "image" | "token" | "contro
     token: { name: null, side: null, hidden: true },
     control: uncontrolled(),
 })
+/** Sem ficha escrita, nada do que se sabia dela vale. */
+export const unwritten = (): Pick<CastMemberDoc, "written" | "trace" | "warnings" | "issues" | "resolved" | "fix" | "suggestion" | "review"> => ({ written: null, trace: [], warnings: [], issues: [], resolved: [], fix: { allowed: false }, suggestion: null, review: false })
 const fresh = (campaignId: string, ownerId: string, sessionId: string, seed: CastSeed): CastMemberDoc => ({
     _id: randomUUID(),
     campaignId,
@@ -116,11 +118,7 @@ const fresh = (campaignId: string, ownerId: string, sessionId: string, seed: Cas
     hp: "average",
     sheet: { choice: null, guidance: "", task: null, state: "idle", failure: null },
     ...undecided(),
-    written: null,
-    trace: [],
-    warnings: [],
-    suggestion: null,
-    review: false,
+    ...unwritten(),
     revision: 1,
     round: 1,
     asked: [],
@@ -169,7 +167,7 @@ export function recognize(before: CastMemberDoc, stock: Pick<CastStock, "records
         // A ficha escolhida antes continua em NPCs; aqui vale a do registro, ou a que falta criar para ele. O que o mestre ajustou era
         // para a outra pessoa: o nome, a visibilidade e o acesso dela não passam para esta.
         const match = matchSeed({ ...seedOf(before), ref: { type: "entry", id: before.entryId! } }, stock.records, stock.creatures)
-        return match && { ...before, ...undecided(before.image.attempt + 1), ...match, chosen: false, owes: false, slots: [], written: null, trace: [], warnings: [], suggestion: null, review: false, sheet: { ...before.sheet, guidance: "", choice: match.choice, state: "idle", failure: null, task: null } }
+        return match && { ...before, ...undecided(before.image.attempt + 1), ...match, chosen: false, owes: false, slots: [], ...unwritten(), sheet: { ...before.sheet, guidance: "", choice: match.choice, state: "idle", failure: null, task: null } }
     }
     if (choice?.kind === "linked") {
         const record = before.entryId ? undefined : stock.records.find((row) => row.npcId === choice.npcId && row.entryId)
@@ -180,7 +178,7 @@ export function recognize(before: CastMemberDoc, stock: Pick<CastStock, "records
     const known = stock.records.some((row) => row.entryId !== null && row.entryId === before.entryId)
     const match = matchSeed({ ...seedOf(before), ref: known ? { type: "entry", id: before.entryId! } : null }, stock.records, stock.creatures)
     if (!match) return null
-    if (match.choice?.kind === "linked") return { ...before, entryId: match.entryId, doubt: null, written: null, trace: [], warnings: [], suggestion: null, review: false, sheet: { ...before.sheet, choice: match.choice, state: "idle", failure: null, task: null } }
+    if (match.choice?.kind === "linked") return { ...before, entryId: match.entryId, doubt: null, ...unwritten(), sheet: { ...before.sheet, choice: match.choice, state: "idle", failure: null, task: null } }
     const rivals = match.doubt?.entries ?? []
     // Sobre uma escolha do mestre, só um homônimo de verdade volta a ser pergunta.
     const namesake = (id: string) => before.among.includes(id) || stock.records.some((row) => row.entryId === id && nameScore(before.name, row) === 1)

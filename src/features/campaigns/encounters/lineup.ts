@@ -5,6 +5,11 @@ import type { EncounterPlan, EnteredLine, Hero, Unit, UnitPlan } from "./types"
 /** O plano do encontro: o que o mestre muda, quem entra em cada momento e o que ainda precisa ir para a mesa. Módulo puro. */
 
 export const emptyPlan = (sceneId: string | null): EncounterPlan => ({ target: "moderate", terrain: "neutral", initiative: "group", sceneId, mapKey: null, units: [], party: [], areas: [], waves: [] })
+/** A cena da mesa em que o encontro acontece. Depois de começar, vale a que ele usou, mesmo que o roteiro mude. */
+export function encounterScene(plan: (Pick<EncounterPlan, "sceneId" | "sceneChosen"> & { started?: unknown; outcome?: unknown }) | null, linked: string | null): string | null {
+    if (!plan) return linked
+    return plan.sceneId ?? (plan.sceneChosen || plan.started || plan.outcome ? null : linked)
+}
 export const emptyUnit = (key: string, name: string): UnitPlan => ({ key, name, out: false, waveId: null, side: null, hidden: null, position: null })
 
 /** O pedido não vale para o encontro como ele está; a mensagem é para o mestre. */
@@ -55,6 +60,7 @@ export function editPlan(before: EncounterPlan, command: EncounterCommand, conte
         }
         case "scene":
             plan.sceneId = command.sceneId
+            plan.sceneChosen = true
             return plan
         case "party":
             hero(command.characterId).out = command.out

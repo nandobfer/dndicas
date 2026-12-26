@@ -7,7 +7,7 @@ import { seedsOf } from "../../cast/match"
 import { tokenSide } from "../../cast/token-size"
 import type { Fight } from "../../combat/schema"
 import { emptyFight } from "../../combat/rules"
-import { emptyPlan, fights, formation } from "../../encounters/lineup"
+import { emptyPlan, encounterScene, fights, formation } from "../../encounters/lineup"
 import { apart, centerOf, checkPlacement, extentOf, footprint, isProblem, landings, type Issue, type Piece, type Walls } from "../../encounters/placement"
 import type { Hero, Unit, Wave } from "../../encounters/types"
 import type { Point } from "../../maps/geometry"
@@ -184,7 +184,7 @@ export interface EncounterState {
 export async function loadEncounter(master: Master, sessionId: string, blockId: string, script: Script, session: Session = null): Promise<EncounterState> {
     const { campaignId } = master
     const stored = await encounters().findOne({ _id: blockId, campaignId }, session ? { session } : {})
-    const doc: EncounterDoc = stored ?? { _id: blockId, campaignId, sessionId, revision: 0, ...emptyPlan(script.sceneId), started: null, outcome: null, runs: [], updatedAt: 0 }
+    const doc: EncounterDoc = stored ? { ...stored, sceneId: encounterScene(stored, script.sceneId) } : { _id: blockId, campaignId, sessionId, revision: 0, ...emptyPlan(script.sceneId), started: null, outcome: null, runs: [], updatedAt: 0 }
     const campaign = await CampaignModel.findById(campaignId).select("table").session(session).lean()
     const floors = campaign ? floorsOf(campaign) : []
     const scene = doc.sceneId ? await loadScene(campaignId, doc.sceneId, floors, session) : null

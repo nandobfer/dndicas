@@ -1,8 +1,6 @@
 import { DomainError } from "@/lib/api/route"
-import { castMembers } from "../../models/cast"
 import { markIdOf, markOf, readyMarks, type ReadyRunDoc, readyRuns } from "../../models/ready"
 import type { ReadyCheckInput, ReadyStartInput } from "../../ready/schema"
-import { reviewCast } from "../cast/commands"
 import type { Master } from "../materials/access"
 import { instance } from "../materials/uploads"
 import { countRequest, runsCancelled } from "../preparation-telemetry"
@@ -15,16 +13,11 @@ import { wakeReady } from "./wake"
 const changed = () => new DomainError(409, "Isto mudou depois que você abriu a conferência. Veja como está agora.", "REVISION_CONFLICT")
 const running = () => new DomainError(409, "Esta sessão já está sendo preparada. Espere terminar ou pare antes.", "READY_RUNNING")
 
-/** "Conferido" e "Continua valendo": o aceite fica preso ao que o mestre viu. */
+/** "Continua valendo": o roteiro mudou, e o recurso serve assim mesmo. Fica preso ao que o mestre viu. */
 export async function checkItem(master: Master, sessionId: string, { key, stamp }: ReadyCheckInput) {
     const { items, linked } = await loadReady(master, sessionId)
     const item = items.find((row) => row.key === key)
     if (!item || item.stamp !== stamp || !item.canCheck) throw changed()
-    if (item.kind === "cast" && item.state === "review") {
-        const doc = await castMembers().findOne({ _id: item.target!, campaignId: master.campaignId }, { projection: { revision: 1 } })
-        if (!doc) throw changed()
-        await reviewCast(master, sessionId, doc._id, doc.revision)
-    }
     await readyMarks().updateOne({ _id: markIdOf(sessionId, key, linked.get(key)) }, { $set: { ...markOf(master.campaignId, sessionId, key, linked.get(key)), stamp, auto: false } }, { upsert: true })
     await auditReady(master.userId, sessionId, { campaignId: master.campaignId, action: "conferir", kind: item.kind })
     await notifyReady(master.campaignId, master.userId)
