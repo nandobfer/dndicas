@@ -8,10 +8,10 @@ import { Button } from "@/components/ui/opex/button"
 import { apiErrorMessage } from "@/lib/api"
 
 /** Uma decisão do mestre sem sair da Visão geral (DND-174): os números, só o que exige resposta e o caminho para a tela completa. A janela é a mesma enquanto o conteúdo carrega. */
-export function DecisionDialog({ title, description, onClose, children }: { title: string; description: string; onClose: () => void; children: ReactNode }) {
+export function DecisionDialog({ title, description, onClose, onClosed, children }: { title: string; description: string; onClose: () => void; /** A janela saiu da tela: hora de dizer para onde vai o foco. */ onClosed: () => void; children: ReactNode }) {
     return (
         <GlassModal open onOpenChange={(open) => !open && onClose()}>
-            <GlassModalContent size="xl" data-testid="one-shot-decision">
+            <GlassModalContent size="xl" data-testid="one-shot-decision" onCloseAutoFocus={onClosed}>
                 <GlassModalHeader>
                     <GlassModalTitle>{title}</GlassModalTitle>
                     <GlassModalDescription>{description}</GlassModalDescription>

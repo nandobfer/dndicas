@@ -18,7 +18,11 @@ continuam com a navegação de sempre.
 - Antes de cada pedido, a revisão de cada recurso é gravada em `asked`. Na retomada, revisão igual quer dizer que o pedido não saiu. Assim, uma
   queda não paga duas vezes.
 - **Continuar** usa o `retry*` da etapa e reaproveita as respostas pagas. Imagem que pode ter sido cobrada só se repete com um clique do mestre.
-- **Parar** cancela, pelo comando de cada recurso, só o que esta rodada pediu.
+- Nos recursos, uma falha que **Continuar** sabe repetir encerra a rodada como `failed`, com o motivo. Retrato ou arte de mapa que pode ter sido
+  cobrado não entra: a rodada termina e ele fica na Conferência, para o mestre pedir (`coordinated` em `campaign_ready_runs`).
+- Parar com um mapa à espera do mestre não o perde: **Continuar** volta a acompanhar o mesmo rascunho.
+- **Parar** cancela, pelo comando de cada recurso, só o que esta rodada pediu. Cada execução guarda quem a pediu em `by` (nulo: o mestre), e todo
+  início a regrava: a que o mestre recomeçou em outra aba continua.
 - Retomada na subida do servidor, na leitura da tela e na rotina `campaign-oneshot-recovery` (1 min).
 
 ## Custo
@@ -59,8 +63,9 @@ continuam com a navegação de sempre.
 
 `/api/campaigns/[id]/oneshot/[[...action]]`: `GET`, `POST estimate`, `start`, `continue`, `budget` e `cancel`. `X-Operation` identifica a
 rodada. Sem chave nova no [Perfix](perfix.md): `campaigns.play`, vínculo ativo e propriedade da campanha. O evento vai só ao mestre.
-Auditoria e logs levam etapa, nível e contagens, nunca textos. Telemetria: `oneshot.prepare`, em [Telemetria da Preparação](preparation-telemetry.md).
+Auditoria e logs levam etapa, nível e contagens, nunca textos. Telemetria: `oneshot.prepare`, em [Telemetria da Preparação](preparation-telemetry.md). O tempo até a mesa conta uma vez
+(`readyAt`), quando uma leitura da Conferência ou da Visão geral mostra todas as sessões sem pendência, e não quando a rodada termina.
 
 ## Testes
 
-`tests/backend/campaigns/oneshot/` (da ideia até a mesa, falha, queda, teto e parada) e `tests/frontend/campaigns/oneshot/`.
+`tests/backend/campaigns/oneshot/` (da ideia até a mesa, falha, queda, teto, parada, mapas e prontidão) e `tests/frontend/campaigns/oneshot/`.

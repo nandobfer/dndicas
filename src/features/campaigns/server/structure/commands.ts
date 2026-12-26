@@ -34,7 +34,8 @@ async function requireAgent() {
     if (!(await structurerAvailability(settings)).available) throw new DomainError(409, STRUCTURE_FAILURES.unavailable, "AI_UNAVAILABLE")
 }
 const knownOf = (items: readonly StoredItem[]): StructureDoc["known"] => items.map((item) => ({ id: item.id, kind: item.kind, section: item.section, title: effective(item).title, target: item.target, aliases: effective(item).aliases, ...(item.status !== "pending" || item.locked || item.edit ? { kept: true as const } : {}), ...(item.included ? { included: true as const } : {}) }))
-const begin = () => ({ state: "running" as const, attempts: 0, next: Date.now(), startedAt: Date.now(), updatedAt: Date.now(), progress: { stage: "read" as const, done: 0, total: 1 } })
+/** Todo início diz quem o pediu: o de agora apaga o de antes. */
+const begin = (by: string | null = null) => ({ state: "running" as const, by, attempts: 0, next: Date.now(), startedAt: Date.now(), updatedAt: Date.now(), progress: { stage: "read" as const, done: 0, total: 1 } })
 
 async function announce(master: Master, action: string, details: Record<string, unknown> = {}) {
     await auditStructure(master.userId, master.campaignId, "ATUALIZAR", { action, ...details })
@@ -45,20 +46,20 @@ async function announce(master: Master, action: string, details: Record<string, 
 export const announceTime = ({ campaignId, userId }: Master, time: PlayTime) => changed(campaignId, userId, "ATUALIZAR", { defaults: time }, "changed", undefined, false)
 
 /** Primeira rodada, ou outra por cima da mesma proposta. */
-export async function startStructure(master: Master, revision: number, input: StructureStartInput) {
+export async function startStructure(master: Master, revision: number, input: StructureStartInput, by?: string) {
     await requireAgent()
     const { campaignId, userId } = master
     const config = await configOf(campaignId, input)
     if (!config.materials.length && !config.idea) throw new DomainError(400, "Os materiais escolhidos não estão mais na biblioteca. Escolha outros ou escreva uma ideia.")
     const known = knownOf(await loadItems(campaignId))
     if (revision === 0) {
-        const doc: StructureDoc = { _id: campaignId, instance: instance(), ownerId: userId, config, revision: 1, generation: 1, round: 1, known, gaps: [], trimmed: 0, contradictions: [], swapped: [], ...begin() }
+        const doc: StructureDoc = { _id: campaignId, instance: instance(), ownerId: userId, config, revision: 1, generation: 1, round: 1, known, gaps: [], trimmed: 0, contradictions: [], swapped: [], ...begin(by) }
         // Duas janelas começando ao mesmo tempo: só a primeira vale.
         await structures().insertOne(doc).catch((error: unknown) => {
             throw (error as { code?: number }).code === 11000 ? structureConflict() : error
         })
     } else {
-        const saved = await structures().updateOne({ _id: campaignId, revision, state: { $ne: "running" } }, { $set: { ...begin(), instance: instance(), ownerId: userId, config, known }, $inc: { revision: 1, generation: 1, round: 1 }, $unset: { failure: 1, redo: 1, claim: 1, until: 1, reviewedAt: 1, time: 1 } })
+        const saved = await structures().updateOne({ _id: campaignId, revision, state: { $ne: "running" } }, { $set: { ...begin(by), instance: instance(), ownerId: userId, config, known }, $inc: { revision: 1, generation: 1, round: 1 }, $unset: { failure: 1, redo: 1, claim: 1, until: 1, reviewedAt: 1, time: 1 } })
         if (!saved.matchedCount) throw structureConflict()
     }
     countRequest("structure.run")
@@ -70,17 +71,18 @@ export async function startStructure(master: Master, revision: number, input: St
 }
 
 /** Continua de onde parou: a proposta conhecida é a mesma, então o que já foi respondido não é pedido de novo. */
-export async function retryStructure(master: Master, revision: number) {
+export async function retryStructure(master: Master, revision: number, by?: string) {
     await requireAgent()
-    const saved = await structures().findOneAndUpdate({ _id: master.campaignId, revision, state: { $in: ["failed", "canceled"] } }, { $set: { ...begin(), instance: instance(), ownerId: master.userId }, $inc: { revision: 1, generation: 1 }, $unset: { failure: 1, claim: 1, until: 1 } }, { projection: { redo: 1 } })
+    const saved = await structures().findOneAndUpdate({ _id: master.campaignId, revision, state: { $in: ["failed", "canceled"] } }, { $set: { ...begin(by), instance: instance(), ownerId: master.userId }, $inc: { revision: 1, generation: 1 }, $unset: { failure: 1, claim: 1, until: 1 } }, { projection: { redo: 1 } })
     if (!saved) throw structureConflict()
     countResume(operationOf(saved), "master")
     wakeStructure()
     await announce(master, "continuar")
 }
 
-export async function cancelStructure(master: Master) {
-    const saved = await structures().findOneAndUpdate({ _id: master.campaignId, state: "running" }, { $set: { state: "canceled", updatedAt: Date.now() }, $inc: { revision: 1, generation: 1 }, $unset: { claim: 1, until: 1 } }, { projection: { redo: 1 } })
+/** `by`: só a execução que esta rodada da one-shot pediu. */
+export async function cancelStructure(master: Master, by?: string) {
+    const saved = await structures().findOneAndUpdate({ _id: master.campaignId, state: "running", ...(by ? { by } : {}) }, { $set: { state: "canceled", updatedAt: Date.now() }, $inc: { revision: 1, generation: 1 }, $unset: { claim: 1, until: 1 } }, { projection: { redo: 1 } })
     if (!saved) return
     runsCancelled(operationOf(saved))
     await announce(master, "parar")

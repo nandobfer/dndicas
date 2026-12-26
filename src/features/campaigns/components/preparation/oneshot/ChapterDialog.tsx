@@ -15,6 +15,7 @@ interface Props {
     chapterId: string
     onDetails: () => void
     onClose: () => void
+    onClosed: () => void
     onDone: () => void
 }
 
@@ -22,7 +23,7 @@ interface Props {
 export function ChapterDialog(props: Props) {
     const query = useCampaignChapter(props.campaignId, props.chapterId)
     return (
-        <DecisionDialog title={query.data ? `Revisar as sessões de “${query.data.title}”` : "Revisar as sessões"} description="Tudo entra visível só para você. O plano de agora fica guardado nas versões." onClose={props.onClose}>
+        <DecisionDialog title={query.data ? `Revisar as sessões de “${query.data.title}”` : "Revisar as sessões"} description="Tudo entra visível só para você. O plano de agora fica guardado nas versões." onClose={props.onClose} onClosed={props.onClosed}>
             {query.data ? <Chapter {...props} dto={query.data} /> : <DecisionWaiting label="Abrindo as sessões…" title="Não foi possível abrir as sessões." query={query} />}
         </DecisionDialog>
     )

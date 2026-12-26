@@ -26,10 +26,14 @@ async function documentStates(campaignId: string, prep: SessionPrepDto): Promise
 }
 
 export function draftState(draft: Draft): DraftState {
-    const { id, current, accepted, job, error, running, repairing, verifying } = draft
+    const { id, current, accepted, job, error, failure, running, repairing, verifying } = draft
     if (job) return { id, phase: "working", note: verifying ? "Conferindo a arte guardada do mapa." : running === "image" ? "Gerando a arte do mapa." : repairing ? "Corrigindo a planta do mapa." : "Gerando a planta do mapa." }
     if (draft.saved && draft.mapId && draft.versionId) return { id, phase: "saved", note: "" }
-    if (error) return { id, phase: "failed", note: error }
+    if (error) {
+        // Rascunhos antigos não dizem a etapa: com a planta feita, foi a arte.
+        const charged = failure ? failure.stage === "image" && failure.code !== "provider-limit" && failure.code !== "unavailable" : Boolean(current.plan)
+        return { id, phase: "failed", note: error, ...(charged ? { charged } : {}) }
+    }
     if (current.asset) return { id, phase: "art", note: "" }
     if (!current.plan) return { id, phase: "failed", note: "A planta do mapa não chegou a ser gerada." }
     return { id, phase: accepted?.plan && same(accepted, current) ? "approved" : "plan", note: "" }

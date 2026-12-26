@@ -17,14 +17,21 @@ import type { Master } from "../materials/access"
 import { LISTED } from "../materials/queries"
 import { livedEntries } from "../plan/facts"
 import { contentOf } from "../plan/plan"
+import { selectSteps } from "../ready/plan"
 import { loadReady } from "../ready/sources"
 import { scriptedSessions } from "../session-prep/blocks"
 import { loadItems } from "../structure/items"
 
+/** O que outra rodada pediria nesta sessão, mais os mapas à espera do mestre. Vazio: o que falta é da Conferência. */
+async function resumeOf(master: Master, sessionId: string, state: Awaited<ReturnType<typeof loadReady>>, level: OneShotRunDoc["level"]) {
+    const { cast, documents, places, waiting } = await selectSteps(master, sessionId, state, { level, scenes: null, coordinated: true })
+    return [...cast, ...documents, ...places, ...waiting].filter((step) => step.state !== "skipped").map((step) => step.key)
+}
+
 /** Lê, sem gravar nada, tudo o que diz em que ponto a one-shot está (DND-174). */
 
-const work = <F extends string>(doc: { state: WorkState["state"]; revision: number; failure?: F } | null | undefined, reasons: Record<F, string>): WorkState | null =>
-    doc ? { state: doc.state, revision: doc.revision, failure: doc.state === "failed" && doc.failure ? reasons[doc.failure] : null } : null
+const work = <F extends string>(doc: { state: WorkState["state"]; revision: number; failure?: F; by?: string | null } | null | undefined, reasons: Record<F, string>): WorkState | null =>
+    doc ? { state: doc.state, revision: doc.revision, failure: doc.state === "failed" && doc.failure ? reasons[doc.failure] : null, by: doc.by ?? null } : null
 
 async function chapterChanges(doc: ChapterPrepDoc | undefined, content: PlanContent) {
     return doc?.state === "ready" && doc.appliedAt ? (await chapterState(doc, content)).preview.changes.length : 0
@@ -76,7 +83,7 @@ export async function loadOneShot(master: Master) {
                 const has = written.has(node.id)
                 const ready = has && !past ? await loadReady(master, node.id) : null
                 if (ready?.run) readyOf.set(node.id, ready.run)
-                return { id: node.id, title: node.title, chapterId: chapter.id, chapter: chapter.title, lived: past, blocks: has ? 1 : 0, run: work(scriptOf.get(node.id), PREP_FAILURES), items: ready?.items ?? [], ready: ready?.run ? { state: ready.run.state } : null }
+                return { id: node.id, title: node.title, chapterId: chapter.id, chapter: chapter.title, lived: past, blocks: has ? 1 : 0, run: work(scriptOf.get(node.id), PREP_FAILURES), items: ready?.items ?? [], ready: ready?.run ? { state: ready.run.state } : null, resume: ready && run && run.state !== "done" ? await resumeOf(master, node.id, ready, run.level) : [] }
             }),
         ),
     }

@@ -71,6 +71,9 @@ beforeEach(() => {
     http.get.mockImplementation(async (url: string) => {
         if (url === path) return ok(dto)
         if (url === "/campaigns/c1/structure") return ok(structure)
+        if (url === "/campaigns/c1/world/overview") return ok({ status: "active", next: null, session: null, chapter: null, scene: null, nextSession: null, counts: null, recent: [], failed: [] })
+        // Os blocos em volta não importam aqui: cada um avisa sozinho quando não carrega.
+        if (url.startsWith("/campaigns/c1/journal")) throw new Error("fora do ar")
         if (url === "/campaigns/c1/materials") return ok({ campaignId: "c1", canEdit: true, items: [], conflicts: 0, usage: { bytes: 0, limit: 1 }, ai: { available: true, reason: null, speech: { available: true, reason: null }, automaticPages: 1, automaticMinutes: 1 } })
         if (url === `/campaigns/c1/chapters/${CHAPTER}`) return ok(chapter)
         if (url.startsWith("/campaigns/c1/ready/")) return ok(ready)
@@ -239,9 +242,21 @@ describe("aprovar sem sair da Visão geral", () => {
         expect(await dialog.findByText(/2 itens entram no plano/)).toBeTruthy()
         expect(screen.getByTestId("one-shot-decision")).toBeTruthy()
     })
-    it("leva à tela completa", async () => {
-        click(await review(), "Revisar detalhes")
-        await waitFor(() => expect(location.area).toBe("estruturar"))
+    it("fecha a janela ao levar à tela completa, e o foco vai para ela", async () => {
+        renderWithQueryClient(<Central as={campaign} start="" />)
+        click(within(await screen.findByTestId("one-shot-next")), "Revisar a história")
+        const dialog = within(await screen.findByTestId("one-shot-decision"))
+        await dialog.findByText("Marcos")
+        click(dialog, "Revisar detalhes")
+        await waitFor(() => expect(screen.queryByTestId("one-shot-decision")).toBeNull())
+        expect(location.area).toBe("estruturar")
+        const panel = document.querySelector("[data-preparation-panel='structure']")!
+        expect(panel).not.toHaveAttribute("hidden")
+        await waitFor(() => expect(document.activeElement).toBe(panel))
+        // De volta à Visão geral, ela não reaparece sozinha.
+        fireEvent.click(screen.getByRole("tab", { name: "Visão geral" }))
+        await waitFor(() => expect(location.area).toBe("visao-geral"))
+        expect(screen.queryByTestId("one-shot-decision")).toBeNull()
     })
     it("aplica as sessões do capítulo com a revisão do plano que ele viu", async () => {
         const part: ChapterPartDto = { id: U(30), kind: "block", section: "situation", status: "pending", locked: false, news: false, target: "new", options: [], alerts: [], place: "new", content: emptyPart("O portão"), original: null, update: null, takes: false, entryId: null } as ChapterPartDto

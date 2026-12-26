@@ -45,7 +45,8 @@ async function requireAgent() {
     const { settings } = await loadCampaignStructurer()
     if (!(await structurerAvailability(settings)).available) throw new DomainError(409, CHAPTER_FAILURES.unavailable, "AI_UNAVAILABLE")
 }
-const begin = () => ({ state: "running" as const, attempts: 0, next: Date.now(), startedAt: Date.now(), updatedAt: Date.now(), progress: { stage: "scope" as const, done: 0, total: 1 } })
+/** Todo início diz quem o pediu: o de agora apaga o de antes. */
+const begin = (by: string | null = null) => ({ state: "running" as const, by, attempts: 0, next: Date.now(), startedAt: Date.now(), updatedAt: Date.now(), progress: { stage: "scope" as const, done: 0, total: 1 } })
 const RELEASE = { failure: 1, claim: 1, until: 1 } as const
 
 async function announce(master: Master, chapterId: string, action: string, details: Record<string, unknown> = {}) {
@@ -64,7 +65,7 @@ const planNow = async (campaignId: string, session?: ClientSession) => contentOf
 const preferred = (campaignId: string, { minutes, pace }: PlanPacing, session: ClientSession) => CampaignPlans.updateOne({ campaignId }, { $set: { pacing: { minutes, pace } } }, { session })
 
 /** Um capítulo ou um lote: cada um com a sua preparação, e todos começam ou nenhum começa. */
-export async function startChapters(master: Master, input: ChapterStartInput) {
+export async function startChapters(master: Master, input: ChapterStartInput, by?: string) {
     await requireAgent()
     const { campaignId, userId } = master
     const content = await planNow(campaignId)
@@ -79,7 +80,7 @@ export async function startChapters(master: Master, input: ChapterStartInput) {
     const starting = mongoose.connection.transaction(async (session) => {
         for (const { id, revision } of input.chapters) {
             const fresh = {
-                ...begin(),
+                ...begin(by),
                 instance: instance(),
                 ownerId: userId,
                 config: { minutes: input.minutes, pace: input.pace, freedom: input.freedom, guidance: input.guidance, scopes: scopes.get(id)!, ...(shots ? { oneShot: shotOf(content, id, { ...defaults, ...time }) } : {}) },
@@ -110,19 +111,20 @@ export async function startChapters(master: Master, input: ChapterStartInput) {
 }
 
 /** Continua de onde parou: o contexto é o mesmo, então o que já foi respondido não é pedido de novo. */
-export async function retryChapter(master: Master, chapterId: string, revision: number) {
+export async function retryChapter(master: Master, chapterId: string, revision: number, by?: string) {
     await requireAgent()
     await requireOpenChapters(master.campaignId, await planNow(master.campaignId), [chapterId])
-    const saved = await chapterPreps().findOneAndUpdate({ _id: chapterId, campaignId: master.campaignId, revision, state: { $in: ["failed", "canceled"] } }, { $set: { ...begin(), instance: instance(), ownerId: master.userId }, $inc: { revision: 1, generation: 1 }, $unset: RELEASE }, { projection: { redo: 1 } })
+    const saved = await chapterPreps().findOneAndUpdate({ _id: chapterId, campaignId: master.campaignId, revision, state: { $in: ["failed", "canceled"] } }, { $set: { ...begin(by), instance: instance(), ownerId: master.userId }, $inc: { revision: 1, generation: 1 }, $unset: RELEASE }, { projection: { redo: 1 } })
     if (!saved) throw chapterConflict()
     countResume(operationOf(saved), "master")
     wakeChapters()
     await announce(master, chapterId, "continuar")
 }
 
-export async function cancelChapter(master: Master, chapterId: string) {
+/** `by`: só a execução que esta rodada da one-shot pediu. */
+export async function cancelChapter(master: Master, chapterId: string, by?: string) {
     const { campaignId } = master
-    const saved = await chapterPreps().findOneAndUpdate({ _id: chapterId, campaignId, state: "running" }, { $set: { state: "canceled", updatedAt: Date.now() }, $inc: { revision: 1, generation: 1 }, $unset: { claim: 1, until: 1 } }, { projection: { redo: 1 } })
+    const saved = await chapterPreps().findOneAndUpdate({ _id: chapterId, campaignId, state: "running", ...(by ? { by } : {}) }, { $set: { state: "canceled", updatedAt: Date.now() }, $inc: { revision: 1, generation: 1 }, $unset: { claim: 1, until: 1 } }, { projection: { redo: 1 } })
     if (!saved) return
     runsCancelled(operationOf(saved))
     // Quem esperava por este segue já, sem ele.

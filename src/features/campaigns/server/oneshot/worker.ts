@@ -4,15 +4,16 @@ import { DomainError } from "@/lib/api/route"
 import { logger } from "@/lib/logger"
 import { oneShotRuns, type OneShotRunDoc } from "../../models/oneshot"
 import { ONE_SHOT_LIMITS as L, type OneShotPause, type OneShotStep } from "../../oneshot/constants"
-import { currentStage } from "../../oneshot/rules"
+import { currentStage, sessionRows, undelivered, usable } from "../../oneshot/rules"
 import { loadPlanning } from "../defaults"
 import { loadMaster, mayRead, type Master } from "../materials/access"
 import { instance } from "../materials/uploads"
-import { claimed, countOneShotCost, countOneShotPause, countResume, observeOneShot, runEnded, runStarted } from "../preparation-telemetry"
+import { claimed, countOneShotCost, countOneShotPause, countResume, runEnded, runStarted } from "../preparation-telemetry"
 import { startReady } from "../ready/commands"
 import { estimateReady } from "../ready/queries"
 import { resumeReady } from "../ready/recovery"
 import { backoff, free, LEASE, leased, LostLease } from "../structure/job"
+import { markUsable } from "./milestone"
 import { notifyOneShot } from "./realtime"
 import { requestOf, stopAsked } from "./requests"
 import { loadOneShot, stagesOf, type OneShotLoaded } from "./sources"
@@ -109,11 +110,11 @@ async function work(run: OneShotRunDoc) {
 /** Outra janela mexeu no mesmo recurso, ou ele já corre: a próxima passada relê e decide de novo. */
 const PASSING = new Set(["REVISION_CONFLICT", "STRUCTURE_RUNNING", "CHAPTER_RUNNING", "SESSION_RUNNING", "READY_RUNNING"])
 
-async function fail(run: OneShotRunDoc, failure: string, code?: string) {
+async function fail(run: OneShotRunDoc, failure: string, code?: string, result: "error" | "partial" = "error") {
     const { billed, count } = await unbilled(run)
     await commit(run, { state: "failed", failure, pause: null, billed })
     count()
-    runEnded("oneshot.prepare", {}, "error", code)
+    runEnded("oneshot.prepare", {}, result, code)
 }
 async function pause(run: OneShotRunDoc, step: OneShotStep, kind: OneShotPause, usd: number | null = null) {
     const first = run.state !== "waiting" || run.step !== step || run.pause?.kind !== kind
@@ -186,8 +187,9 @@ async function ask({ run, master }: Job, send: () => Promise<unknown>) {
 }
 
 /** Uma sessão por vez, com o que sobrou do teto. As que esperam o mestre não seguram as seguintes. */
-async function runResources(job: Job, { sources, ready }: OneShotLoaded) {
+async function runResources(job: Job, loaded: OneShotLoaded) {
     const { run, master } = job
+    const { sources, ready } = loaded
     let waiting = false
     for (const session of sources.sessions) {
         if (session.lived) continue
@@ -206,7 +208,7 @@ async function runResources(job: Job, { sources, ready }: OneShotLoaded) {
         if (mine?.seen) continue
         if (known?.state === "running") return follow(run, "resources")
         if (!mine) {
-            const scope = { level: run.level, scenes: null }
+            const scope = { level: run.level, scenes: null, coordinated: true }
             const { usd, partial } = await estimateReady(master, session.id, scope)
             run.resources = { ...run.resources, [session.id]: { operation: randomUUID(), seen: false } }
             run.estimates = [...run.estimates, { step: "resources", usd, partial }]
@@ -216,7 +218,7 @@ async function runResources(job: Job, { sources, ready }: OneShotLoaded) {
         const { operation } = run.resources[session.id]!
         await ask(job, async () => {
             try {
-                await startReady(master, session.id, operation, { level: run.level, scenes: null, limitUsd })
+                await startReady(master, session.id, operation, { level: run.level, scenes: null, limitUsd }, { coordinated: true })
             } catch (error) {
                 // O que falta nesta sessão só o mestre resolve, na Conferência.
                 if (!(error instanceof DomainError) || error.code !== "NOTHING_TO_DO") throw error
@@ -226,15 +228,23 @@ async function runResources(job: Job, { sources, ready }: OneShotLoaded) {
         return follow(run, "resources")
     }
     if (waiting) return pause(run, "resources", "review")
-    return finish(run, { ready })
+    return finish(run, loaded)
 }
 
-async function finish(run: OneShotRunDoc, { ready }: Pick<OneShotLoaded, "ready">) {
-    const steps = Object.entries(run.resources).flatMap(([id, { operation }]) => (ready.get(id)?.operation === operation ? ready.get(id)!.steps : []))
+async function finish(run: OneShotRunDoc, { sources, ready }: Pick<OneShotLoaded, "sources" | "ready">) {
+    const resumable = new Map(sources.sessions.map((row) => [row.id, row.resume]))
+    const steps = Object.entries(run.resources).flatMap(([id, { operation }]) => {
+        const doc = ready.get(id)
+        return doc?.operation === operation ? doc.steps.map((step) => ({ ...step, again: step.state === "failed" && (resumable.get(id)?.includes(step.key) ?? false) })) : []
+    })
+    // Uma falha que Continuar sabe repetir não encerra a rodada como pronta. A que pode ter sido cobrada fica para o mestre, na Conferência.
+    const broken = steps.filter((step) => step.again)
+    if (broken.length) return fail(run, broken.map((step) => `${step.name}: ${step.note}`).join(" ").slice(0, 600), undefined, "partial")
+    const rows = sessionRows(sources)
     const { billed, count } = await unbilled(run)
     await commit(run, { state: "done", step: null, pause: null, failure: null, attempts: 0, billed })
     count()
-    // O que falhou ou ficou de fora está na Conferência, mas a rodada não entregou tudo.
-    runEnded("oneshot.prepare", {}, steps.some((step) => step.state === "failed" || step.state === "skipped") ? "partial" : "ok")
-    observeOneShot(run.startedAt)
+    // Quem diz se tudo foi entregue é a Conferência: o que o nível não cobre nem chega a virar passo.
+    runEnded("oneshot.prepare", {}, undelivered(rows) || steps.some((step) => step.state === "failed" || step.state === "skipped") ? "partial" : "ok")
+    if (usable(rows)) await markUsable(run).catch(() => undefined)
 }

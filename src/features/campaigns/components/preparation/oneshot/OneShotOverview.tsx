@@ -1,6 +1,6 @@
 "use client"
 
-import { useState, type ReactNode } from "react"
+import { useRef, useState, type ReactNode } from "react"
 import { AlertTriangle, ArrowRight, Check, CircleDashed, ClipboardCheck, ClipboardList, Eye, Loader2, RefreshCw, Sparkles, Square, type LucideIcon } from "lucide-react"
 import { ErrorState } from "@/components/ui/error-state"
 import { Button } from "@/components/ui/opex/button"
@@ -65,11 +65,27 @@ function Overview({ campaign, navigation, dto, stale, refresh }: { campaign: Cam
     const editable = dto.canEdit && campaign.status === "active"
     const close = () => setDialog(null)
     const go = navigation.go
+    const root = useRef<HTMLDivElement>(null)
+    const leaving = useRef(false)
+    /** Fecha a janela antes de ir: ela fica por cima de tudo e prenderia o foco na tela nova. */
+    const details = (next: Parameters<typeof go>[0]) => {
+        leaving.current = true
+        close()
+        go(next)
+    }
+    const closed = () => {
+        if (!leaving.current) return
+        leaving.current = false
+        const panel = root.current?.closest("[data-preparation-panel]")?.parentElement?.querySelector<HTMLElement>(":scope > [data-preparation-panel]:not([hidden])")
+        if (!panel) return
+        panel.tabIndex = -1
+        panel.focus()
+    }
     /** A sessão em que ir: a primeira que ainda tem algo do tipo pedido. */
     const session = (kind?: "place") => (dto.sessions.find((row) => !row.lived && (kind ? row.pending.some((item) => item.kind === kind) : !row.tableReady)) ?? dto.sessions.find((row) => !row.lived) ?? dto.sessions[0])?.id
     const visit = (tab: "check" | "places" | "script", id: string | undefined) => go({ ...(id ? { script: id } : {}), ...ONE_SHOT_PLACES[tab] })
     return (
-        <div className="space-y-4" data-testid="one-shot-overview">
+        <div ref={root} className="space-y-4" data-testid="one-shot-overview">
             {stale && <p className="text-xs text-amber-200">Sem atualização do servidor. O que está na tela pode ser antigo.</p>}
             <Next
                 dto={dto}
@@ -84,9 +100,9 @@ function Overview({ campaign, navigation, dto, stale, refresh }: { campaign: Cam
             <Stages dto={dto} />
             <Sessions dto={dto} visit={visit} onCharacters={() => go({ area: "personagens" })} />
             {dialog === "start" && <StartDialog campaign={campaign} needsStory={dto.needsStory} actions={actions} onClose={close} />}
-            {dialog === "story" && <StoryDialog campaignId={campaign.id} onDetails={() => go({ area: "estruturar" })} onClose={close} onDone={refresh} />}
+            {dialog === "story" && <StoryDialog campaignId={campaign.id} onDetails={() => details({ area: "estruturar" })} onClose={close} onClosed={closed} onDone={refresh} />}
             {dialog === "budget" && dto.run && <BudgetDialog run={dto.run} actions={actions} onClose={close} />}
-            {dialog && typeof dialog === "object" && "chapter" in dialog && <ChapterDialog key={dialog.chapter} campaignId={campaign.id} chapterId={dialog.chapter} onDetails={() => go({ area: "linha-do-tempo", prep: dialog.chapter, tab: null, proposal: null })} onClose={close} onDone={refresh} />}
+            {dialog && typeof dialog === "object" && "chapter" in dialog && <ChapterDialog key={dialog.chapter} campaignId={campaign.id} chapterId={dialog.chapter} onDetails={() => details({ area: "linha-do-tempo", prep: dialog.chapter, tab: null, proposal: null })} onClose={close} onClosed={closed} onDone={refresh} />}
             {dialog && typeof dialog === "object" && "read" in dialog && <Reading campaignId={campaign.id} versions={dialog.read} onClose={close} />}
         </div>
     )

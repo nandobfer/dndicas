@@ -38,6 +38,8 @@ export interface OneShotRunDoc {
     until?: number
     startedAt: number
     updatedAt: number
+    /** Quando a Conferência ficou sem pendência depois da rodada: a coleta conta uma vez. */
+    readyAt?: number
     /** Só para a coleta. */
     metered?: Metered
 }

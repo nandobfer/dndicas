@@ -4,9 +4,11 @@ import { ok } from "@/lib/api/responses"
 import { DomainError, withRoute } from "@/lib/api/route"
 import { logger } from "@/lib/logger"
 import { CAMPAIGNS_PLAY_PERMISSION } from "../../constants"
+import { pendingOf } from "../../ready/rules"
 import { readyCheckSchema, readyEstimateSchema, readyStartSchema } from "../../ready/schema"
 import { missing } from "../access"
 import { loadMaster, requireWritable } from "../materials/access"
+import { sessionUsable } from "../oneshot/milestone"
 import { cancelReady, checkItem, startReady } from "./commands"
 import { estimateReady, readReady } from "./queries"
 import { resumeReady } from "./recovery"
@@ -34,6 +36,7 @@ export const readyRoute = withRoute<{ id: string }>(async ({ req, params }) => {
             if (action) throw missing()
             const ready = await readReady(master, sessionId)
             await resumeReady(sessionId)
+            if (!pendingOf(ready.items).length) await sessionUsable(master)
             return reply(ready)
         }
         if (req.method !== "POST" || !action) throw missing()
@@ -43,7 +46,9 @@ export const readyRoute = withRoute<{ id: string }>(async ({ req, params }) => {
         else if (action === "start") await startReady(master, sessionId, operation(), readyStartSchema.parse(await body()))
         else if (action === "cancel") await cancelReady(master, sessionId, operation())
         else throw missing()
-        return reply(await readReady(master, sessionId), action === "start" ? 202 : 200)
+        const ready = await readReady(master, sessionId)
+        if (!pendingOf(ready.items).length) await sessionUsable(master)
+        return reply(ready, action === "start" ? 202 : 200)
     } catch (error) {
         if (error instanceof DomainError) throw error
         if (error instanceof z.ZodError) throw new DomainError(400, /[.!]$/.test(error.issues[0]?.message ?? "") ? error.issues[0]!.message : "Confira os dados e tente novamente.")

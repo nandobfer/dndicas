@@ -286,6 +286,27 @@ describe("critério 2: interrupção e falha", () => {
         await onRun("continue")
         expect((await settle()).run!.state).toBe("done")
     })
+
+    /** O pedido da one-shot sai; em outra aba, o mestre o para e o começa de novo por conta própria. */
+    it.each([
+        ["a história", async () => ({ step: "story", seed: async (): Promise<unknown> => undefined, doc: () => structures().findOne({}), send: (action: string, rev: number) => structure(action, "POST", {}, { rev }) })],
+        ["o capítulo", async () => ({ step: "chapters", seed: async (): Promise<unknown> => seedPlan(add("A torre", "chapter", null, { summary: "Um capítulo sem sessão." })), doc: () => chapterPreps().findOne({}), send: (action: string, rev: number) => chapters(`${P("A torre")}/${action}`, "POST", {}, { rev }) })],
+        ["o roteiro", async () => ({ step: "scripts", seed: async (): Promise<unknown> => seedPlan(), doc: () => sessionPreps().findOne({}), send: (action: string, rev: number) => scripts(`${P("Noite 1")}/${action}`, "POST", {}, { rev }) })],
+    ] as const)("parar não alcança %s que o mestre recomeçou em outra aba", async (_name, make) => {
+        const { step, seed, doc, send } = await make()
+        await seed()
+        await start(step === "story" ? {} : { story: null })
+        await oneShotRuns().updateMany({}, { $set: { next: 0 } })
+        await sweepOneShots({ schedule: false })
+        const mine = (await doc())!
+        expect(mine).toMatchObject({ state: "running", by: (await load()).run!.id })
+        expect((await send("cancel", mine.revision)).status).toBe(200)
+        expect((await send("retry", (await doc())!.revision)).status).toBeLessThan(300)
+        const manual = (await doc())!
+        expect(manual).toMatchObject({ state: "running", by: null })
+        expect((await onRun("cancel")).run!.state).toBe("canceled")
+        expect(await doc()).toMatchObject({ state: "running", revision: manual.revision, generation: manual.generation })
+    })
 })
 
 describe("o teto de gasto", () => {

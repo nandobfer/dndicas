@@ -22,6 +22,7 @@ interface Props {
     campaignId: string
     onDetails: () => void
     onClose: () => void
+    onClosed: () => void
     onDone: () => void
 }
 
@@ -29,7 +30,7 @@ interface Props {
 export function StoryDialog(props: Props) {
     const query = useCampaignStructure(props.campaignId)
     return (
-        <DecisionDialog title="Revisar a história" description="As fichas entram no Mundo e o roteiro na Linha do tempo, visíveis só para você." onClose={props.onClose}>
+        <DecisionDialog title="Revisar a história" description="As fichas entram no Mundo e o roteiro na Linha do tempo, visíveis só para você." onClose={props.onClose} onClosed={props.onClosed}>
             {query.data?.run ? <Story {...props} dto={query.data} /> : <DecisionWaiting label="Abrindo a história…" title="Não foi possível abrir a história." query={query} />}
         </DecisionDialog>
     )

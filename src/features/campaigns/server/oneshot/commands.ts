@@ -1,6 +1,7 @@
 import { loadCampaignStructurer, structurerAvailability } from "@/features/ai/server/campaign-structurer"
 import { DomainError } from "@/lib/api/route"
 import { oneShotRuns, type OneShotRunDoc } from "../../models/oneshot"
+import type { ReadyRunDoc } from "../../models/ready"
 import type { OneShotBudgetInput, OneShotStartInput } from "../../oneshot/schema"
 import { currentStage, oneShotStages } from "../../oneshot/rules"
 import { STRUCTURE_FAILURES } from "../../structure/constants"
@@ -68,6 +69,8 @@ export async function startOneShot(master: Master, operation: string, { level, s
     await announce(master, "preparar", { level, limitUsd, step: current.step, materials: kept?.materials.length ?? 0, idea: Boolean(kept?.idea) })
 }
 
+/** A preparação da sessão que esta rodada pediu ainda anda, espera o mestre ou terminou sem falha. As outras são pedidas de novo. */
+const settled = (doc: ReadyRunDoc | undefined, operation: string) => doc?.operation === operation && doc.state !== "canceled" && !(doc.state === "done" && doc.steps.some((step) => step.state === "failed"))
 const RELEASE = { claim: 1, until: 1 } as const
 /** Volta a andar de onde parou: o que já está pronto fica, e cada etapa que falhou reaproveita as respostas pagas. */
 export async function continueOneShot(master: Master, operation: string) {
@@ -89,7 +92,7 @@ export async function continueOneShot(master: Master, operation: string) {
         if (story && needsStory(loaded) && !story.idea && !story.materials.length) throw new DomainError(409, "Nenhum dos materiais escolhidos foi lido. Tente a leitura de novo ou comece com uma ideia.", "INVALID_STATE")
         const current = currentStage(oneShotStages(sources, { level: run.level, ...readingOf({ ...run, story }, loaded.structure) }))
         if (current && current.step !== "resources") await requireAgent()
-        Object.assign(set, { story, asked: {}, resources: Object.fromEntries(Object.entries(run.resources).filter(([id, row]) => !(ready.get(id)?.operation === row.operation && ready.get(id)?.state === "canceled"))) })
+        Object.assign(set, { story, asked: {}, resources: Object.fromEntries(Object.entries(run.resources).filter(([id, row]) => settled(ready.get(id), row.operation))) })
     }
     const saved = await oneShotRuns().updateOne({ _id: campaignId, operation, state: run.state, step: run.step }, { $set: set, $unset: RELEASE })
     if (!saved.matchedCount) throw changed()

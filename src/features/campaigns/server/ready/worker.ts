@@ -23,7 +23,7 @@ import { startPreps } from "../session-prep/commands"
 import { estimatePreps } from "../session-prep/queries"
 import { createRecords } from "../session-prep/records"
 import { backoff, free, LEASE, leased, LostLease } from "../structure/job"
-import { LEVEL_IMAGES, prepInput, selectSteps, uncertain } from "./plan"
+import { CHARGED_ART, LEVEL_IMAGES, prepInput, selectSteps, uncertain } from "./plan"
 import { notifyReady } from "./realtime"
 import { draftState, loadReady, readDraft, type ReadyState } from "./sources"
 import { wakeReady } from "./wake"
@@ -138,7 +138,7 @@ async function pass(job: Job) {
     if (!run.expanded && !(script && open(script))) {
         if (state.sources.prep.blocks.length) {
             state = await loadReady(master, run._id)
-            const found = await selectSteps(master, run._id, state, { level: run.level, scenes: run.scenes })
+            const found = await selectSteps(master, run._id, state, { level: run.level, scenes: run.scenes, coordinated: run.coordinated })
             const known = new Set(run.steps.map((step) => step.key))
             run.steps.push(...[...found.cast, ...found.documents, ...found.places, ...found.waiting].filter((step) => !known.has(step.key)))
         }
@@ -269,7 +269,7 @@ async function runPlace({ run, master }: Job, step: ReadyStep, { items, sources 
         step.ground = undefined
         return set(step, "failed", "O rascunho do mapa não existe mais.")
     }
-    const { phase, note } = draftState(draft)
+    const { phase, note, charged } = draftState(draft)
     if (phase === "working") return set(step, "sent", note)
     if (phase === "plan") return set(step, "waiting", "Aprove a planta para gerar a arte.")
     if (phase === "art") return set(step, "waiting", "Confira a arte e salve o mapa.")
@@ -281,6 +281,7 @@ async function runPlace({ run, master }: Job, step: ReadyStep, { items, sources 
     }
     // Falhou nesta rodada: pode ter sido cobrada, e só outro pedido do mestre a repete.
     if (phase === "failed" && step.state !== "pending") return set(step, "failed", note)
+    if (charged && run.coordinated) return set(step, "skipped", CHARGED_ART)
     if (run.level !== "full") return set(step, "skipped", "Esta rodada foi confirmada sem gerar mapas. Use o nível Completo.")
     const next = draft.current.plan ? "image" : "plan"
     if (!afford(run, step, null)) return

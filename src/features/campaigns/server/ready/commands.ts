@@ -30,22 +30,27 @@ export async function checkItem(master: Master, sessionId: string, { key, stamp 
     await notifyReady(master.campaignId, master.userId)
 }
 
-/** Começa uma rodada. Repetir a mesma operação não começa outra. */
-export async function startReady(master: Master, sessionId: string, operation: string, { level, scenes, only, limitUsd, repair }: ReadyStartInput) {
+/**
+ * Começa uma rodada. Repetir a mesma operação não começa outra. `coordinated`: quem pede é "Preparar one-shot" (DND-174), que também volta a
+ * acompanhar os mapas à espera do mestre depois de uma parada.
+ */
+export async function startReady(master: Master, sessionId: string, operation: string, { level, scenes, only, limitUsd, repair }: ReadyStartInput, { coordinated = false } = {}) {
     const { campaignId, userId } = master
     const state = await loadReady(master, sessionId)
     if (state.run?.operation === operation) return
     if (state.sources.prep.session.lived) throw livedSession()
     if (state.run?.state === "running") throw running()
-    const found = await selectSteps(master, sessionId, state, { level, scenes, only })
+    const found = await selectSteps(master, sessionId, state, { level, scenes, only, coordinated })
+    // A que ainda espera o mestre continua sozinha: não precisa de outra.
+    const follows = coordinated && state.run?.state !== "waiting" && found.waiting.length > 0
     // Sem roteiro, ainda não se sabe de quem nem de que lugares a sessão precisa.
     const steps = found.script ? [found.script] : [...found.cast, ...found.documents, ...found.places]
-    if (!steps.some((step) => step.state === "pending")) throw new DomainError(409, steps[0]?.note ?? "Nada aqui precisa ser preparado. O que falta depende de você.", "NOTHING_TO_DO")
+    if (!follows && !steps.some((step) => step.state === "pending")) throw new DomainError(409, steps[0]?.note ?? "Nada aqui precisa ser preparado. O que falta depende de você.", "NOTHING_TO_DO")
     // Todo rascunho de mapa continua conhecido, para a cena não ganhar um segundo. Só os passos desta rodada pedem algo.
     const drafts = Object.fromEntries([...draftsOf(state.run)].filter(([sceneId]) => state.sources.drafts.has(sceneId)))
     const now = Date.now()
     const run: ReadyRunDoc = {
-        _id: sessionId, campaignId, ownerId: userId, instance: instance(), operation, level, scenes, only: only ?? null, limitUsd, ...(level === "full" && repair ? { repair } : {}), state: "running",
+        _id: sessionId, campaignId, ownerId: userId, instance: instance(), operation, level, scenes, only: only ?? null, limitUsd, ...(level === "full" && repair ? { repair } : {}), ...(coordinated ? { coordinated } : {}), state: "running",
         expanded: !found.script, steps: found.script ? steps : [...steps, ...found.waiting], drafts, attempts: 0, next: now, startedAt: now, updatedAt: now,
     }
     /** Como estava a rodada que esta substitui. */

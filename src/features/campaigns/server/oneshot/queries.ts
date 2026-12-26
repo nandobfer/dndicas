@@ -1,6 +1,6 @@
 import { loadCampaignStructurer, structurerAvailability } from "@/features/ai/server/campaign-structurer"
 import type { OneShotDto, OneShotEstimateDto, OneShotRunDto } from "../../oneshot/dto"
-import { currentStage, laterSteps, nextOneShotAction, oneShotStages, readiness, sessionRows } from "../../oneshot/rules"
+import { currentStage, laterSteps, nextOneShotAction, oneShotStages, readiness, sessionRows, usable } from "../../oneshot/rules"
 import type { OneShotScope } from "../../oneshot/schema"
 import { STRUCTURE_FAILURES } from "../../structure/constants"
 import type { Master } from "../materials/access"
@@ -8,6 +8,7 @@ import { estimateReading } from "../materials/queries"
 import { materials, versions } from "../../models/materials"
 import { estimateReady } from "../ready/queries"
 import { requireOneShot } from "./commands"
+import { markUsable } from "./milestone"
 import { requestOf } from "./requests"
 import { loadOneShot, needsStory, readingOf, stagesOf, type OneShotLoaded } from "./sources"
 import { spentOrUnknown } from "./spending"
@@ -36,6 +37,7 @@ export async function readOneShot(master: Master): Promise<OneShotDto> {
     const { run, sources } = loaded
     const stages = stagesOf(loaded)
     const sessions = sessionRows(sources)
+    if (run && usable(sessions)) await markUsable(run).catch(() => undefined)
     return {
         campaignId: master.campaignId,
         canEdit: master.status === "active",
@@ -45,7 +47,7 @@ export async function readOneShot(master: Master): Promise<OneShotDto> {
         sessions,
         chapters: sources.chaptersInPlan,
         ...readiness(sessions),
-        next: nextOneShotAction(stages, sessions, run),
+        next: nextOneShotAction(stages, sessions, run, sources.sessions.some((row) => row.resume.length > 0)),
         run: run && (await runDto(run)),
     }
 }

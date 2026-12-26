@@ -33,7 +33,7 @@ export function PreparationPanel({
             initial="hidden"
             animate={active ? "shown" : "hidden"}
             variants={variants}
-            className="min-w-0"
+            className="min-w-0 outline-none"
         >
             {children}
         </motion.div>
