@@ -131,8 +131,8 @@ export function CombatProvider({ campaign, children }: { campaign: Campaign; chi
     useEffect(() => {
         if (sheets && checks && pendingTargets(checks.items)) checks.refresh()
     }, [sheets]) // eslint-disable-line react-hooks/exhaustive-deps
-    // O Escudo lembra o reforço pela rodada e sabe se o encontro ainda está em luta.
-    const moment = owner && view ? [view.encounter, view.status, view.round].join() : ""
+    // O Escudo lembra o reforço pela rodada, sabe se o encontro ainda está em luta e estima o tempo por quem está na iniciativa.
+    const moment = owner && view ? [view.encounter, view.status, view.round, ...view.actors.flatMap((a) => (a.initiative === undefined ? [] : (a.key ?? []))).sort()].join() : ""
     useEffect(() => {
         if (moment) void client.invalidateQueries({ queryKey: campaignEncountersKey(campaign.me.userId, campaign.id) })
     }, [moment, client, campaign.me.userId, campaign.id])

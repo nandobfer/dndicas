@@ -107,7 +107,7 @@ describe("aventura já jogada, usada por dois grupos", () => {
         expect(tokens).toHaveLength(1)
         expect(tokens[0]).toMatchObject({ live: null, draft: { name: "Goblin", npcId: String(goblin._id), position: { x: 100, y: 10 } } })
         const fight = (await encounters().findOne({ campaignId: id }))!
-        expect(fight).toMatchObject({ started: null, outcome: null, party: [], units: [{ position: { x: 50, y: 60 } }] })
+        expect(fight).toMatchObject({ started: null, outcome: null, party: [], units: [{ position: { x: 50, y: 60 } }], alternatives: [{ title: "Fogem pela fenda", minutes: 10, edited: true }] })
         const member = (await castMembers().findOne({ campaignId: id }))!
         expect(fight.units[0]!.key).toBe(`${member._id}:1`)
         expect(member).toMatchObject({ control: { memberId: null }, slots: [{ npcId: String(goblin._id) }] })

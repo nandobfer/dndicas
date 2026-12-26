@@ -74,12 +74,12 @@ export async function reuse(master: Master, operation: string, { source, session
             script.blocks = [...script.blocks, ...copies]
             const written = await writer.save(commands)
             await markPlaces(campaignId, content, commands, session)
-            for (const { blockId, units, waves, ...plan } of plans) {
+            for (const { blockId, units, waves, alternatives, ...plan } of plans) {
                 const original = live.find((block) => block.id === blockId)
                 if (!original) continue
                 // As criaturas são do elenco de cada sessão: em outra, elas entram de novo e só o lugar, as áreas e as regras vêm prontos.
                 const same = original.sessionId === sessionId
-                await encounters().insertOne({ _id: ids.get(blockId)!, campaignId, sessionId, ...plan, units: same ? units : [], waves: same ? waves.map((wave) => ({ ...wave, appliedAt: null })) : [], revision: 1, started: null, outcome: null, runs: [], updatedAt: Date.now() }, { session })
+                await encounters().insertOne({ _id: ids.get(blockId)!, campaignId, sessionId, ...plan, units: same ? units : [], waves: same ? waves.map((wave) => ({ ...wave, appliedAt: null })) : [], ...(alternatives ? { alternatives: same ? alternatives : alternatives.map((row) => ({ ...row, waveId: null })) } : {}), revision: 1, started: null, outcome: null, runs: [], updatedAt: Date.now() }, { session })
             }
             const id = ids.get(from.nodes[0]?.id ?? live[0]!.id)!
             const after = await loadBoard(campaignId, session)

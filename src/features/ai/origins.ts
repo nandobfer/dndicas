@@ -28,6 +28,7 @@ export const AI_CONSUMPTION_ORIGIN_LABELS: Record<string, string> = {
     "campaign-divergences": "Estruturador de campanhas — Divergências do plano",
     "campaign-arcs": "Estruturador de campanhas — Tempo, relógios e arcos",
     "campaign-coherence": "Estruturador de campanhas — Coerência e simulação",
+    "campaign-encounters": "Estruturador de campanhas — Saídas dos encontros",
     "campaign-presentation": "Estruturador de campanhas — Apresentação da aventura",
     "campaign-reconcile": "Estruturador de campanhas — Ajustes da preparação",
     "campaign-atlas": "Estruturador de campanhas — Montagem do atlas",

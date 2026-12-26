@@ -1,9 +1,12 @@
 import { withBasePath } from "@/lib/base-path"
 import { entered, formation, inWave } from "../../encounters/lineup"
 import type { EncounterDto } from "../../encounters/dto"
+import { CampaignModel } from "../../models"
 import { Scenes } from "../../models/scenes"
-import { groupOf } from "../defaults"
+import { groupOf, planningOf } from "../defaults"
 import type { Master } from "../materials/access"
+import { fightClock } from "./clock"
+import { readDraft } from "./draft"
 import { arrivalOf, isMine, issuesOf, loadEncounter, readEncounterScript } from "./load"
 
 /** O encontro para a tela do mestre (DND-137), com a conferência já feita. */
@@ -16,6 +19,10 @@ export async function readEncounter(master: Master, sessionId: string, blockId: 
     const placed = doc.areas.length > 0 || [...doc.units, ...doc.party].some((row) => row.position)
     const start = arrivalOf(state, entered(units, doc.waves), heroes.filter((hero) => !hero.out))
     const waves = doc.waves.filter((wave) => !wave.appliedAt).map((wave) => [wave.id, arrivalOf(state, inWave(units, doc.waves, wave.id), [], wave)] as const)
+    const mine = isMine(doc, fight)
+    // O combate pode ter gente de fora deste encontro.
+    const own = new Set([...units.flatMap((unit) => (unit.npcId ? [`npc:${unit.npcId}`] : [])), ...heroes.map((hero) => `character:${hero.characterId}`)])
+    const [campaign, clock, draft] = await Promise.all([CampaignModel.findById(master.campaignId).select("defaults").lean(), mine && fight.status === "running" ? fightClock(master.campaignId, fight) : null, readDraft(master.campaignId, blockId)])
     const group = heroes.length ? null : await groupOf(master.campaignId)
     return {
         campaignId: master.campaignId,
@@ -48,8 +55,13 @@ export async function readEncounter(master: Master, sessionId: string, blockId: 
         issues: issuesOf(formation(units, doc.waves), heroes, state),
         problems: { start: start.problems, waves: Object.fromEntries(waves.map(([id, { problems }]) => [id, problems])) },
         stamps: { start: start.stamp, waves: Object.fromEntries(waves.map(([id, { stamp }]) => [id, stamp])) },
-        combat: { status: fight.status, mine: isMine(doc, fight), ends: state.ends, round: fight.round },
+        combat: { status: fight.status, mine, ends: state.ends, round: fight.round, fighters: mine ? fight.slots.map((slot) => slot.key).filter((key) => own.has(key)) : [], lines: (mine && doc.started?.lines) || [] },
         started: doc.started?.at.toISOString() ?? null,
-        outcome: doc.outcome && { ...doc.outcome, at: doc.outcome.at.toISOString() },
+        estimate: doc.started?.estimate ?? null,
+        outcome: doc.outcome && { kind: doc.outcome.kind, note: doc.outcome.note, at: doc.outcome.at.toISOString(), alternative: doc.outcome.alternative ?? null },
+        alternatives: doc.alternatives ?? [],
+        experience: planningOf(campaign).defaults.experience,
+        clock,
+        draft,
     }
 }
