@@ -1,0 +1,90 @@
+import { randomUUID } from "node:crypto"
+import { timingRevisions, type TimingRevisionDoc } from "../../models/timing"
+import type { PrepBlock } from "../../session-prep/types"
+import { emptyBlock } from "../../session-prep/types"
+import { suggestionsIn } from "../../timing/compare"
+import type { TimingApplyInput } from "../../timing/schema"
+import type { TimingAppliedDto } from "../../timing/types"
+import { ownerTransaction } from "../journal/entries"
+import { requireWritable, type Master } from "../materials/access"
+import { countSuggestions } from "../preparation-telemetry"
+import { isPlayed, playedScene, prepConflict, sessionMissing } from "../session-prep/access"
+import { storePrepBlocks } from "../session-prep/blocks"
+import { announce } from "../session-prep/commands"
+import { openScript, placedBlock, rewritten } from "../session-prep/edit"
+import { kinOf } from "./family"
+import { readTiming } from "./queries"
+
+/**
+ * Grava só a duração das cenas que o mestre escolheu (DND-180), todas ou nenhuma. O roteiro de antes vai para as versões da sessão, e as
+ * partidas, com as versões que usaram, não mudam. `X-Operation` repetido devolve o que já foi feito.
+ */
+export async function applyTiming(master: Master, operation: string, input: TimingApplyInput): Promise<TimingAppliedDto> {
+    const { campaignId, userId } = master
+    requireWritable(master)
+    const _id = `${campaignId}:${operation}`
+    const done = await timingRevisions().findOne({ _id }, { projection: { scenes: 1 } })
+    if (done) return { applied: done.scenes.length }
+
+    const timing = await readTiming(master)
+    const places = new Map(timing.sessions.flatMap((session) => session.scenes.map((scene) => [scene.id, { session: session.id, scene }] as const)))
+    for (const { id } of input.scenes) {
+        const place = places.get(id)
+        if (!place) throw sessionMissing()
+        if (place.scene.played) throw playedScene()
+    }
+    const bySession = Map.groupBy(input.scenes, ({ id }) => places.get(id)!.session)
+    const identities = new Map((await kinOf(campaignId, input.scenes.map((scene) => scene.id))).map((kin) => [kin.id, kin.identity]))
+
+    const saved = await ownerTransaction(campaignId, userId, async (viewer, session) => {
+        const known = await timingRevisions().findOne({ _id }, { session, projection: { scenes: 1 } })
+        if (known) return { scenes: known.scenes, fresh: false }
+        const scenes: TimingRevisionDoc["scenes"] = []
+        for (const [sessionId, wanted] of bySession) {
+            const editing = await openScript(viewer, session, sessionId, { keep: true })
+            const before = editing.blocks
+            for (const { id, minutes, revision } of wanted) {
+                if (!editing.scenes.some((scene) => scene.id === id)) throw prepConflict()
+                if (isPlayed(editing.content, id, editing.lived)) throw playedScene()
+                const block = editing.blocks.find((row) => row.sceneId === id && !row.removed && row.content.kind === "pace")
+                if ((block?.revision ?? null) !== revision) throw prepConflict()
+                const from = block?.content.kind === "pace" ? block.content.minutes : null
+                scenes.push({ id, identity: identities.get(id)!, from, to: minutes })
+                if (from === minutes) continue
+                editing.blocks = await withMinutes(editing, sessionId, id, block, minutes)
+            }
+            await storePrepBlocks(campaignId, before, editing.blocks, session)
+        }
+        await timingRevisions().insertOne({ _id, campaignId, ownerId: viewer.ownerId, scenes, at: Date.now() }, { session })
+        return { scenes, fresh: true }
+    }).catch(async (error: { code?: number }) => {
+        if (error.code !== 11000) throw error
+        // O mesmo pedido, ao mesmo tempo, já gravou; se não foi ele, alguém mexeu no roteiro.
+        const known = await timingRevisions().findOne({ _id }, { projection: { scenes: 1 } })
+        if (!known) throw prepConflict()
+        return { scenes: known.scenes, fresh: false }
+    })
+    if (saved.fresh) {
+        for (const [sessionId, scenes] of bySession) await announce(master, sessionId, "aplicar-duracoes", { scenes: scenes.length })
+        countDecisions(input, suggestionsIn(timing.sessions, new Set(input.without)))
+    }
+    return { applied: saved.scenes.length }
+}
+
+type Editing = Awaited<ReturnType<typeof openScript>>
+async function withMinutes(editing: Editing, sessionId: string, sceneId: string, block: PrepBlock | undefined, minutes: number): Promise<PrepBlock[]> {
+    if (block?.content.kind !== "pace") return placedBlock(editing, sessionId, { id: randomUUID(), sceneId, index: 0, content: { ...emptyBlock("pace"), minutes } })
+    const next = await rewritten(editing, block, { ...block.content, minutes })
+    return editing.blocks.map((row) => (row === block ? next : row))
+}
+
+/** Só o que foi sugerido conta: a duração que o mestre escreveu por conta própria não responde a uma sugestão. */
+function countDecisions({ scenes, dismissed }: TimingApplyInput, suggestions: ReturnType<typeof suggestionsIn>) {
+    const suggested = new Map(suggestions.map(({ scene, minutes }) => [scene.id, minutes]))
+    const chosen = scenes.filter((scene) => suggested.has(scene.id))
+    const accepted = chosen.filter((scene) => suggested.get(scene.id) === scene.minutes).length
+    const taken = new Set(chosen.map((scene) => scene.id))
+    countSuggestions("timing", "accepted", accepted)
+    countSuggestions("timing", "adjusted", chosen.length - accepted)
+    countSuggestions("timing", "discarded", new Set(dismissed.filter((id) => suggested.has(id) && !taken.has(id))).size)
+}

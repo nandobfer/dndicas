@@ -41,6 +41,7 @@ import { scenePrepIndexes } from "@/features/campaigns/models/scene-prep"
 import { assemblyIndexes } from "@/features/campaigns/models/atlas-assembly"
 import { atlasIndexes } from "@/features/campaigns/models/atlas"
 import { adventureIndexes } from "@/features/campaigns/models/adventures"
+import { timingIndexes } from "@/features/campaigns/models/timing"
 import { playIndexes } from "@/features/campaigns/models/plays"
 import { improvisationIndexes } from "@/features/campaigns/models/improvisations"
 import { CampaignPlans, CampaignPlanVersions } from "@/features/campaigns/models/plan"
@@ -80,7 +81,7 @@ export async function ensureCampaignIndexes(): Promise<void> {
         MapPlaybacks.createIndexes(),
         Places.createIndexes(), Passages.createIndexes(), FloorSeats.createIndexes(), Transitions.createIndexes(),
         CombatFacts.createIndexes(), analysisIndexes(), countedOutcomeIndexes(),
-        materialIndexes(), structureIndexes(), historyIndexes(), chapterIndexes(), sessionPrepIndexes(), castIndexes(), pregenDraftIndexes(), distributionIndexes(), encounterIndexes(), encounterRunIndexes(), sessionRouteIndexes(), scenePrepIndexes(), sceneDescriptionIndexes(), presentationIndexes(), wallReviewIndexes(), playIndexes(), improvisationIndexes(), rewardIndexes(), readyIndexes(), oneShotIndexes(), atlasIndexes(), divergenceIndexes(), arcIndexes(), reconcileIndexes(), coherenceIndexes(), conclusionIndexes(), assemblyIndexes(), adventureIndexes(),
+        materialIndexes(), structureIndexes(), historyIndexes(), chapterIndexes(), sessionPrepIndexes(), castIndexes(), pregenDraftIndexes(), distributionIndexes(), encounterIndexes(), encounterRunIndexes(), sessionRouteIndexes(), scenePrepIndexes(), sceneDescriptionIndexes(), presentationIndexes(), wallReviewIndexes(), playIndexes(), improvisationIndexes(), rewardIndexes(), readyIndexes(), oneShotIndexes(), atlasIndexes(), divergenceIndexes(), arcIndexes(), reconcileIndexes(), coherenceIndexes(), conclusionIndexes(), assemblyIndexes(), adventureIndexes(), timingIndexes(),
     ])
 }
 import { Barriers } from "@/features/campaigns/models/barriers"

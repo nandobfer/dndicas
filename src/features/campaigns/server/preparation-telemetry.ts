@@ -19,6 +19,7 @@ import {
     PREPARATION_RUNS,
     PREPARATION_SERVER_OPERATIONS,
     PREPARATION_SUGGESTIONS,
+    PREPARATION_TIMING_OUTCOMES,
     ONE_SHOT_BUCKETS,
     preparationFailure,
     RECONCILE_CYCLE_BUCKETS,
@@ -32,6 +33,7 @@ import {
     type PreparationRun,
     type PreparationScope,
     type SuggestionArea,
+    type TimingOutcome,
 } from "../preparation-telemetry-catalog"
 import type { RouteIssueKind, RouteKey } from "../session-routes/constants"
 import { type AiUsage, measured, type MeasureOptions, measuring, safely } from "./telemetry"
@@ -55,6 +57,7 @@ const suggestions = telemetry.counter("dndicas_preparation_suggestions_total", "
 const fits = telemetry.counter("dndicas_preparation_duration_fit_total", "One-shots preparadas, por como couberam no tempo de jogo previsto")
 const routeChoices = telemetry.counter("dndicas_preparation_route_choices_total", "Caminhos de duração escolhidos para uma sessão")
 const routeIssues = telemetry.counter("dndicas_preparation_route_issues_total", "O que as propostas de caminho deixaram em aberto, por tipo")
+const timingOutcomes = telemetry.counter("dndicas_preparation_timing_outcomes_total", "Cenas com duração revista e jogadas depois, por distância entre a estimativa e o tempo real")
 const materials = telemetry.counter("dndicas_preparation_materials_total", "Materiais recebidos, por tipo e faixa de tamanho")
 // Uma série para cada etapa: o Opex separa as operações por um rótulo só, e somar as duas não diria nada.
 const stages = {
@@ -88,6 +91,7 @@ export function seedPreparationSeries() {
         for (const area of PREPARATION_FIT_AREAS) for (const fit of FITS) fits({ area, fit }, 0)
         for (const path of PREPARATION_ROUTES) routeChoices({ path }, 0)
         for (const kind of PREPARATION_ROUTE_ISSUES) routeIssues({ kind }, 0)
+        for (const result of PREPARATION_TIMING_OUTCOMES) timingOutcomes({ result }, 0)
         for (const type of MATERIAL_KINDS) for (const size of MATERIAL_SIZES) materials({ type, size }, 0)
         for (const type of MATERIAL_KINDS) for (const [stage, results] of each(MATERIAL_STAGES)) for (const result of results) stages[stage]({ type, result }, 0)
         for (const step of ONE_SHOT_STEPS) oneShotPauses({ step }, 0)
@@ -208,6 +212,8 @@ export const countFit = (area: FitArea, fit: Fit) => safely(() => fits({ area, f
 export const countRouteChoice = (path: RouteKey) => safely(() => routeChoices({ path }))
 /** Uma vez por proposta gravada, e uma vez por tipo: dez cenas sem mapa são uma inconsistência só. */
 export const countRouteIssues = (issues: readonly { kind: RouteIssueKind }[]) => safely(() => new Set(issues.map(({ kind }) => kind)).forEach((kind) => routeIssues({ kind })))
+/** Uma vez por cena revista, quando ela é jogada até o fim (DND-180). */
+export const countTimingOutcome = (result: TimingOutcome) => safely(() => timingOutcomes({ result }))
 /** O desfecho de "Jogar novamente" (DND-179). O tempo e o reaproveitamento só existem na que terminou; as tentativas ficam em `adventure.run`. */
 export function replayEnded(result: "ok" | "partial" | "error" | "cancelled", { seconds, taken = 0, left = 0, code }: { seconds?: number; taken?: number; left?: number; code?: string } = {}) {
     countPreparation("adventure.replay", result === "error" && preparationFailure(code).refused ? "refused" : result, seconds)

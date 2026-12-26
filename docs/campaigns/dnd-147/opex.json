@@ -63,6 +63,7 @@
       {"value": "adventure.save", "label": "Guardar uma aventura", "feature": "Preparação"},
       {"value": "adventure.start", "label": "Começar por uma aventura", "feature": "Preparação"},
       {"value": "adventure.replay", "label": "Jogar novamente com outro grupo", "feature": "Preparação"},
+      {"value": "adventure.timing", "label": "Comparar as durações da aventura", "feature": "Preparação"},
       {"value": "improvise.incorporate", "label": "Incorporar um improviso", "feature": "Preparação"},
       {"value": "presentation.publish", "label": "Publicar a apresentação da aventura", "feature": "Preparação"},
       {"value": "route.choose", "label": "Escolher o caminho de uma sessão", "feature": "Preparação"}
@@ -187,6 +188,7 @@
     "adventure.save": ["DND-146"],
     "adventure.start": ["DND-146"],
     "adventure.replay": ["DND-179"],
+    "adventure.timing": ["DND-180"],
     "improvise.incorporate": ["DND-144"],
     "presentation.publish": ["DND-171"],
     "route.choose": ["DND-175"],
@@ -230,6 +232,7 @@
     "routes": ["DND-175"],
     "adventure": ["DND-146"],
     "replay": ["DND-179"],
+    "timing": ["DND-180"],
     "presentation": ["DND-171"]
   },
   "series": {
@@ -246,6 +249,7 @@
     "dndicas_preparation_duration_fit_total": {"read": "prometheus", "by": "area"},
     "dndicas_preparation_route_choices_total": {"read": "prometheus", "deliveries": ["DND-175"]},
     "dndicas_preparation_route_issues_total": {"read": "prometheus", "deliveries": ["DND-175"]},
+    "dndicas_preparation_timing_outcomes_total": {"read": "prometheus", "deliveries": ["DND-180"]},
     "dndicas_preparation_ai_cost_usd_total": {"read": "prometheus", "by": "area"},
     "dndicas_preparation_ai_tokens_total": {"read": "prometheus", "by": "area"},
     "dndicas_preparation_ai_unknown_cost_total": {"read": "prometheus", "by": "area"},
@@ -301,6 +305,7 @@
     "DND-174": {"issue": 544, "epic": "DND-166"},
     "DND-175": {"issue": 545, "epic": "DND-166"},
     "DND-177": {"issue": 547, "epic": "DND-166"},
-    "DND-179": {"issue": 549, "epic": "DND-166"}
+    "DND-179": {"issue": 549, "epic": "DND-166"},
+    "DND-180": {"issue": 550, "epic": "DND-166"}
   }
 }

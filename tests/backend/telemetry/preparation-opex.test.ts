@@ -84,6 +84,7 @@ const EXPECTED: Record<string, [label: string, ...deliveries: string[]]> = {
     "adventure.save": ["Guardar uma aventura", "DND-123 › DND-146 › 459"],
     "adventure.start": ["Começar por uma aventura", "DND-123 › DND-146 › 459"],
     "adventure.replay": ["Jogar novamente com outro grupo", "DND-166 › DND-179 › 549"],
+    "adventure.timing": ["Comparar as durações da aventura", "DND-166 › DND-180 › 550"],
     "improvise.incorporate": ["Incorporar um improviso", "DND-123 › DND-144 › 457"],
     "presentation.publish": ["Publicar a apresentação da aventura", "DND-166 › DND-171 › 541"],
     "route.choose": ["Escolher o caminho de uma sessão", "DND-166 › DND-175 › 545"],

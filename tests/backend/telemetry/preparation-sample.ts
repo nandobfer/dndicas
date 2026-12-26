@@ -12,11 +12,12 @@ import {
     PREPARATION_RUNS,
     PREPARATION_SERVER_OPERATIONS,
     PREPARATION_SUGGESTIONS,
+    PREPARATION_TIMING_OUTCOMES,
     type PreparationArea,
     type PreparationOperation,
     type PreparationRun,
 } from "@/features/campaigns/preparation-telemetry-catalog"
-import { claimed, countClassified, countFit, countItems, countMaterial, countOneShotCost, countOneShotPause, countPreparation, countPreparationAi, countRequest, countResume, countReusedAnswer, countRouteChoice, countRouteIssues, countSuggestions, materialEnded, observeCycle, observeOneShot, runEnded, runStarted, seedPreparationSeries } from "@/features/campaigns/server/preparation-telemetry"
+import { claimed, countClassified, countFit, countItems, countMaterial, countOneShotCost, countOneShotPause, countPreparation, countPreparationAi, countRequest, countResume, countReusedAnswer, countRouteChoice, countRouteIssues, countSuggestions, countTimingOutcome, materialEnded, observeCycle, observeOneShot, runEnded, runStarted, seedPreparationSeries } from "@/features/campaigns/server/preparation-telemetry"
 import { ONE_SHOT_STEPS } from "@/features/campaigns/oneshot/constants"
 import { FITS } from "@/features/campaigns/format/budget"
 import { MATERIAL_KINDS } from "@/features/campaigns/materials/constants"
@@ -46,6 +47,7 @@ export function publishPreparation() {
     for (const area of PREPARATION_FIT_AREAS) for (const fit of FITS) countFit(area, fit)
     for (const path of PREPARATION_ROUTES) countRouteChoice(path)
     countRouteIssues(PREPARATION_ROUTE_ISSUES.map((kind) => ({ kind })))
+    for (const outcome of PREPARATION_TIMING_OUTCOMES) countTimingOutcome(outcome)
     for (const kind of MATERIAL_KINDS) for (const bytes of [1, 5e6, 3e7, 1e8]) countMaterial(kind, bytes)
     for (const kind of MATERIAL_KINDS) {
         for (const result of ["ok", "partial"] as const) materialEnded(kind, {}, result)
