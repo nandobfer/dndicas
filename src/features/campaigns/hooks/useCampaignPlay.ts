@@ -52,7 +52,7 @@ function requestOf(command: PlayCommand): { method: string; path: string; data?:
         case "pace-set":
             return { method: "POST", path: "/pace/settings", data: command.settings, revision: command.revision }
         case "pace-dismiss":
-            return { method: "POST", path: "/pace/dismiss", data: { key: command.key } }
+            return { method: "POST", path: "/pace/dismiss", data: { key: command.key, ...(command.offered && { offered: command.offered }) } }
     }
 }
 

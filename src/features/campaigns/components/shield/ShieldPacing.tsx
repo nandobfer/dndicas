@@ -4,7 +4,7 @@ import { useId, useRef, useState } from "react"
 import { AlarmClock, ChevronDown, Hourglass, Pause, Play, Route, Sparkles } from "lucide-react"
 import { Button } from "@/components/ui/opex/button"
 import { cn } from "@/lib/utils"
-import { adviceOf, driftOf } from "../../play/adapt"
+import { adviceOf, driftOf, type AdaptType } from "../../play/adapt"
 import { alertText, ignoredKey, leftText, playedText, projectionText, unpredictable } from "../../play/pacing"
 import type { PaceSettings } from "../../play/types"
 import { PacingPanel } from "./PacingPanel"
@@ -28,8 +28,8 @@ export function ShieldPacing() {
     const advised = running && settings?.on ? adviceOf(pacing) : null
     const advice = advised && !pace.dismissed.includes(ignoredKey(state, advised)) ? advised : null
     const ignore = advice
-        ? () => {
-              send({ type: "pace-dismiss", key: ignoredKey(state, advice) })
+        ? (offered: AdaptType[]) => {
+              send({ type: "pace-dismiss", key: ignoredKey(state, advice), offered })
               adapt(false)
               // O aviso e o painel somem: o foco não pode cair no começo da página.
               opener.current?.focus()
@@ -148,7 +148,7 @@ export function ShieldPacing() {
                         Ver ajustes
                     </Button>
                     {ignore && (
-                        <Button size="sm" variant="ghost" className="pointer-coarse:min-h-11" onClick={ignore}>
+                        <Button size="sm" variant="ghost" className="pointer-coarse:min-h-11" onClick={() => ignore([])}>
                             Ignorar
                         </Button>
                     )}

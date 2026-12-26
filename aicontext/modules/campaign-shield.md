@@ -84,7 +84,7 @@ Uma faixa no alto do Escudo diz o que já foi jogado, o que resta e a hora prov�
 - **Conta**: `withOptional`, o término com **todas** as cenas que faltam. `projected` só soma as obrigatórias e esconderia o ganho de tirar uma opcional.
 - **Aviso** na faixa: a partir de 5 min de atraso ou 15 de folga (`ADAPT_FROM`), e nunca junto com o do clímax ou o de fim do tempo. Faltando estimativa,
   o término é um mínimo: o atraso é avisado, a folga não. Sem término combinado não há aviso, mas o painel abre.
-- **Ignorar** esconde o aviso enquanto a mesma cena estiver em jogo (`ignoredKey`, em `pace.dismissed`). Trocar de cena ou mudar a duração o traz de volta.
+- **Ignorar** esconde o aviso enquanto a mesma cena estiver em jogo (`ignoredKey`, em `pace.dismissed`). A dispensa leva os tipos de ajuste que estavam à vista (`offered`), só para a medição: ela pode chegar bem depois. Trocar de cena ou mudar a duração o traz de volta.
   **Ajustar cenas** continua à mão.
 - **Para ganhar tempo**, nesta ordem: condensar como no Essencial, pular opcional, pular o que o Essencial pula. **Para usar a folga**: devolver o que
   saiu, ampliar e acrescentar as cenas do Estendido, só o que cabe. Trocar o restante pelo Essencial ou pelo Estendido marca tudo de uma vez.
@@ -96,10 +96,13 @@ Uma faixa no alto do Escudo diz o que já foi jogado, o que resta e a hora prov�
   até lá não dá para aplicar. A que ficou numa cena já pulada na mesa também pode ganhar lugar, sem ser obrigatório.
 - **Um alcance só**: a pista que muda de lugar é gravada numa cena que ainda pode acontecer (`reachableRoute`), e a tela diz qual (`clueMoves`). Sem isso, ela
   iria para a primeira forma de descobrir do roteiro, mesmo que a cena já tenha acabado.
+- **Pista bloqueada** (na cópia da partida **ou na preparação de agora**, `lockedClues`) não muda de cena de jeito nenhum, nem quando sobra outra forma de
+  descobri-la: o corte ou o desfazer que pediria a mudança é recusado. Já encontrada pelo grupo, ela não impede nada.
 - **Quem já sabe**: **Contar no diário** guarda de qual pista veio a informação (`clue`, só do mestre). Contada só a parte do grupo, a pista encontrada ainda
-  precisa de lugar, com os nomes de quem falta (`server/plays/clue-known.ts`). Sem esse registro, vale a marca da partida.
+  precisa de lugar, com os nomes de quem falta (`server/plays/clue-known.ts`). Destinatário que não vê a entrada ainda não recebeu, mesmo
+  com a informação contada ao grupo: conta como quem falta até a entrada ser liberada. Sem esse registro, vale a marca da partida.
 - **Recursos e recompensas** da cena que sai (mapa, imagem, NPC, criatura, item, documento, moedas e prêmio narrativo): a opção e a confirmação dizem o que continua em outra cena por jogar e o que fica de
-  fora (`resourceFates`). Só informa: nada é apagado nem movido.
+  fora (`resourceFates`). Mapa e imagem são comparados pelo vínculo da cena, não pelo nome. Só informa: nada é apagado nem movido.
 - **Só esta partida muda** (`server/plays/adapt.ts`): grava outra versão com as cenas e os trechos que ela **já usava** e o caminho novo (`route.adapted`).
   Edição da preparação ainda não levada continua de fora, e marcas, pistas encontradas, registros e linha do tempo não são tocados. As cenas do Estendido
   usadas entram no plano com o mesmo id, na mesma transação.

@@ -36,7 +36,7 @@ nem outra instância: a chave do SDK é uma só por processo.
 
 ## Limites
 
-- **1.604 séries por processo** (`TELEMETRY_SERIES_LIMIT`, passado ao SDK em `maxSeries`). A série nova acima disso é descartada e aparece em
+- **1.605 séries por processo** (`TELEMETRY_SERIES_LIMIT`, passado ao SDK em `maxSeries`). A série nova acima disso é descartada e aparece em
   `telemetry_series_limited_total`. Até a DND-147 eram 500, o padrão do SDK.
 - **5.000 amostras por coleta**, no Prometheus. Acima disso a coleta inteira falha, inclusive as métricas de HTTP. **É o limite que decide:** uma
   série de tempo vale uma amostra por faixa, mais três. O teste falha acima de 4.500.
@@ -52,7 +52,7 @@ nem outra instância: a chave do SDK é uma só por processo.
   A DND-176 (improvisar no tempo) pediu 13 em Campanhas, e o limite subiu para 1.490.
   A DND-175 (caminhos de duração) pediu 66 na Preparação, e o limite subiu para 1.556, com 4.330 das 4.500 amostras no teste.
   A DND-174 (preparar a one-shot) pediu 26 na Preparação, e o limite subiu para 1.582.
-  A DND-178 (adaptar o restante) pediu 22 em Campanhas, e o limite subiu para 1.604, com 4.427 das 4.500 amostras no teste.
+  A DND-178 (adaptar o restante) pediu 23 em Campanhas, e o limite subiu para 1.605, com 4.428 das 4.500 amostras no teste.
 
 `tests/backend/telemetry/budget.test.ts` trava os limites. Se faltar espaço, reduza operações de navegador antes de pedir aumento no SDK.
 
@@ -141,7 +141,7 @@ publicação. Só `createEntry` e `updateEntry` medem recusa e tempo; os outros 
 | `dndicas_campaign_pacing_difference_minutes{direction}` | Minutos entre o término combinado e o real, ao encerrar a partida. `early`: acabou antes. `late`: passou. Sem término combinado, não conta |
 | `dndicas_campaign_pacing_recoveries_total{outcome}` | Troca de cena, pausa ou ajuste que esperou 5 s ou mais pela conexão. `saved`: valeu. `refused`: recusado, e o mestre decide |
 | `dndicas_campaign_pacing_proposals_total{outcome}` | Destino das opções de tempo. `incorporated`: usada. `discarded`: descartada pelo mestre; as que saem junto com a escolhida não contam. `stale`: tentou usar um rascunho vencido, uma vez por revisão, se o banco confirmar |
-| `dndicas_campaign_pacing_adaptations_total{decision,change}` | Decisões sobre adaptar o restante, uma vez por tipo de mudança em cada decisão. `applied`: aplicada. `ignored`: o mestre ignorou a sugestão, com os tipos que ela mostrava. `undone`: desfeita, só o que voltou. `change`: `condense`, `skip`, `restore`, `expand`, `extra` ou `clue` (pista levada a outra cena). Repetir o pedido não conta. Fechar o painel sem decidir não é ignorar. Recusa e falha ficam em `pacing.adapt` |
+| `dndicas_campaign_pacing_adaptations_total{decision,change}` | Decisões sobre adaptar o restante, uma vez por tipo de mudança em cada decisão. `applied`: aplicada. `ignored`: o mestre ignorou a sugestão, com os tipos à vista quando ele decidiu, enviados com a dispensa (ela pode esperar a conexão). `undone`: desfeita, só o que voltou. `change`: `condense`, `skip`, `restore`, `expand`, `extra` `clue` (pista levada a outra cena) ou, só em `ignored`, `none` (ignorou sem ajustes à vista, como pela faixa). Dispensa sem essa informação não conta. Repetir o pedido não conta. Fechar o painel sem decidir não é ignorar. Recusa e falha ficam em `pacing.adapt` |
 | `dndicas_campaign_encounter_difference_minutes{direction}` | Minutos entre a duração real da luta, sem as pausas, e o meio da faixa estimada no início. `shorter`: acabou antes. `longer`: passou. Sai uma vez por luta, quando o combate termina de verdade: registrar o desfecho com a luta aberta não conta. Também não conta sem estimativa, em outra partida ou com dois encontros na mesma luta (`encounters/measure.ts`) |
 | `dndicas_campaign_sync_commands_total{transport,kind}` | Comandos confirmados, `new` ou `repeated`. `ws`: pela sala. `oversize`: HTTP porque não cabe nela. `fallback`: HTTP porque ela não respondeu. `http`: os demais |
 | `dndicas_campaign_sync_recoveries_total{outcome}` | Comandos sem resposta da sala. `confirmed`: já tinha valido. `resent`: valeu no reenvio. `discarded`: recusado, na consulta ou no reenvio. `failed`: a consulta ou o reenvio falhou |

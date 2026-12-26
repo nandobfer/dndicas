@@ -153,14 +153,15 @@ const same = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b)
 /**
  * A pista que mudou de lugar aparece numa cena que ainda pode acontecer: é o mesmo alcance que `clueNeeds` confere. Sem isto, ela iria para a
  * primeira forma de descobrir do roteiro, mesmo que a cena já tenha acabado. Fica gravado no caminho: uma marca feita depois não a move.
+ * `stays`: a que já foi descoberta ou que o mestre travou, agora ou antes da partida.
  */
-export function reachableRoute(before: { script: RouteScript; route: Route }, script: RouteScript, route: Route, open: ReadonlySet<string>, settled: (id: string) => boolean): Route {
+export function reachableRoute(before: { script: RouteScript; route: Route }, script: RouteScript, route: Route, open: ReadonlySet<string>, stays: (id: string) => boolean): Route {
     const [places, homes] = [cluePlaces(script, route), clueHomes(script, route)]
     const [then, old] = [cluePlaces(before.script, before.route), clueHomes(before.script, before.route)]
     const known = new Set(script.scenes.map((scene) => scene.id))
     const pins = cluesOf(script.blocks).flatMap(({ id, sceneId, locked, content: clue }): RouteClue[] => {
         const at = places.get(id)!.sceneId
-        if (locked || settled(id) || (at && open.has(at))) return []
+        if (locked || stays(id) || (at && open.has(at))) return []
         if (at === (then.get(id)?.sceneId ?? null) && same(homes.get(id), old.get(id))) return []
         const home = homes.get(id)!.find((row) => open.has(row))
         const way = clue.ways.find((row) => (row.sceneId && known.has(row.sceneId) ? row.sceneId : sceneId) === home)
@@ -171,6 +172,11 @@ export function reachableRoute(before: { script: RouteScript; route: Route }, sc
     return { ...route, plan: { ...plan, clues: [...plan.clues.filter((row) => !pins.some((pin) => pin.id === row.id)), ...pins] } }
 }
 
+/** A trava da pista: a da cópia da partida ou a da preparação de agora. */
+function lockedClues({ script, locked }: Pick<AdaptInput, "script" | "locked">): (id: string) => boolean {
+    const fixed = new Set(cluesOf(script.blocks).flatMap((clue) => (clue.locked || locked.has(clue.id) ? [clue.id] : [])))
+    return (id) => fixed.has(id)
+}
 /** Última cena que o grupo já alcançou. */
 const reached = ({ script, state }: Pick<AdaptInput, "script" | "state">, seen: ReadonlySet<string>) => script.scenes.findLastIndex(({ id }) => seen.has(id) || state.scenes[id]?.mark === "done")
 /**
@@ -238,12 +244,13 @@ export function adaptBoard(input: AdaptInput): Board {
     const homes = clueHomes(script, route)
     const places = cluePlaces(script, route)
     const settled = clueSettled(state.clues, partial)
+    const isLocked = lockedClues(input)
     const dead = (source: PrepRef | null) => source?.type === "entry" && gone.has(source.id)
     const present = (scene: RouteScript["scenes"][number], ref: PrepRef, clueId: string) =>
         (ref.type === "entry" && scene.involved.includes(ref.id)) || script.blocks.some((block) => !block.removed && block.sceneId === scene.id && block.id !== clueId && refsOf(block.content).some((other) => sameRef(other, ref)))
-    const clues = cluesOf(script.blocks).flatMap(({ id, sceneId, locked: fixed, content: clue }): AdaptClue[] => {
+    const clues = cluesOf(script.blocks).flatMap(({ id, sceneId, content: clue }): AdaptClue[] => {
         if (settled(id)) return []
-        const locked = fixed || held.has(id)
+        const locked = isLocked(id)
         const prepared = (["essential", "extended"] as const).flatMap((key) => drafts[key].clues.filter((row) => row.id === id && !dead(row.source)))
         const sources = clue.ways.flatMap(({ text, source }) => (source && !dead(source) ? script.scenes.flatMap((scene) => (present(scene, source, id) ? [{ id, sceneId: scene.id, text, source }] : [])) : []))
         const mine = homes.get(id)!
@@ -282,13 +289,18 @@ export function placesAfter(board: Pick<AdaptBoard, "options" | "scenes">, choic
     const back = chosen(board, choices).filter(({ type }) => type === "restore" || type === "extra")
     return [...board.scenes.filter(({ id, open }) => (open && !cut.has(id)) || back.some((option) => option.sceneId === id)), ...back.filter(({ sceneId }) => !board.scenes.some(({ id }) => id === sceneId)).map(({ sceneId, title }) => ({ id: sceneId, title }))].map(({ id, title }) => ({ id, title }))
 }
+/** O corte tira a pista de uma cena, e ela não aparece em nenhuma que ainda possa acontecer. */
+const leaves = ({ homes, at }: AdaptClue, cut: ReadonlySet<string>, here: { has: (id: string) => boolean }) => homes.some((home) => cut.has(home)) && !(at && here.has(at))
 export function clueNeeds(board: Board, choices: readonly string[]): ClueNeed[] {
+    const cut = cutBy(board, choices)
     const places = placesAfter(board, choices)
     const here = new Set(places.map((place) => place.id))
     const now = new Set(board.scenes.flatMap(({ id, open }) => (open ? [id] : [])))
     return board.clues.flatMap((clue): ClueNeed[] => {
-        if (clue.homes.some((home) => here.has(home))) return []
-        const must = clue.homes.some((home) => now.has(home))
+        // A bloqueada não muda de cena nem quando sobra outra forma de descobri-la: o corte que pediria essa mudança não vale.
+        const stuck = clue.locked && leaves(clue, cut, here)
+        if (!stuck && clue.homes.some((home) => here.has(home))) return []
+        const must = stuck || clue.homes.some((home) => now.has(home))
         if (!must && !clue.stray) return []
         return [{ clue, must, places: clue.locked ? [] : places, suggested: clue.known.find((row) => here.has(row.sceneId))?.sceneId ?? null }]
     })
@@ -298,7 +310,7 @@ export function clueMoves(board: Board, choices: readonly string[]): { clue: Ada
     const cut = cutBy(board, choices)
     const places = new Map(placesAfter(board, choices).map((place) => [place.id, place]))
     return board.clues.flatMap((clue) => {
-        if (clue.locked || !clue.homes.some((home) => cut.has(home)) || (clue.at && places.has(clue.at))) return []
+        if (clue.locked || !leaves(clue, cut, places)) return []
         const home = clue.homes.find((id) => places.has(id))
         return home ? [{ clue, place: places.get(home)! }] : []
     })
@@ -310,7 +322,7 @@ export interface ResourceFate {
     /** Outra cena por jogar que também o tem. Nulo: fica de fora com a cena. */
     at: string | null
 }
-type Resourced = { id: string; title: string; resources: readonly PrepResource[] }
+type Resourced = { id: string; title: string; sceneId: string | null; imageId: string | null; resources: readonly PrepResource[] }
 /**
  * O que acontece com os recursos e as recompensas de uma cena, se ela sair. `after`: as cenas por jogar sem ela. Moedas e prêmios narrativos não
  * são recursos a preparar, mas saem com a cena do mesmo jeito.
@@ -318,16 +330,18 @@ type Resourced = { id: string; title: string; resources: readonly PrepResource[]
 export function resourceFates(scenes: readonly Resourced[], blocks: readonly { sceneId: string | null; content: PrepContent }[], sceneId: string, after: readonly { id: string }[]): ResourceFate[] {
     const here = new Set(after.map((place) => place.id))
     const visual = ({ kind }: PrepResource) => kind === "scene" || kind === "image"
-    const keyOf = (row: PrepResource) => (visual(row) ? `${row.kind}:${row.label}` : row.key)
+    // Dois mapas podem ter o mesmo nome: o que os distingue é o vínculo da cena.
+    const keyOf = (scene: Resourced, row: PrepResource) => (visual(row) ? `${row.kind}:${row.kind === "scene" ? scene.sceneId : scene.imageId}` : row.key)
     // Mapa e imagem só contam quando existem de fato.
     const real = (rows: readonly PrepResource[]) => rows.filter((row) => (visual(row) ? row.state === "linked" : row.state !== "none"))
     const prizes = blocks.flatMap(({ sceneId: at, content }) =>
         at === sceneId && content.kind === "reward" ? [...content.items.flatMap(({ name, type }) => (type === "narrative" ? [name] : [])), ...(hasCoins(content.coins) ? [coinsText(content.coins)] : [])] : [],
     )
-    const resources = real(scenes.find((scene) => scene.id === sceneId)?.resources ?? []).map((row) => ({
+    const cut = scenes.find((scene) => scene.id === sceneId)
+    const resources = (cut ? real(cut.resources) : []).map((row) => ({
         label: row.label,
         kind: RESOURCE_KIND_LABELS[row.kind],
-        at: scenes.find((scene) => scene.id !== sceneId && here.has(scene.id) && real(scene.resources).some((other) => keyOf(other) === keyOf(row)))?.title ?? null,
+        at: scenes.find((scene) => scene.id !== sceneId && here.has(scene.id) && real(scene.resources).some((other) => keyOf(scene, other) === keyOf(cut!, row)))?.title ?? null,
     }))
     return [...resources, ...prizes.map((label) => ({ label, kind: "Recompensa", at: null }))]
 }
@@ -376,7 +390,8 @@ export function adaptRoute(input: AdaptInput, board: Board, { choices, clues }: 
     const known = new Set(script.scenes.map((scene) => scene.id))
     const back = new Set(picked.flatMap(({ type, sceneId }) => (type === "restore" ? [sceneId] : [])))
     const original = new Map(cluesOf(script.blocks).map((clue) => [clue.id, clueScenes(clue, known)]))
-    const kept = (route.plan?.clues ?? []).filter(({ id }) => places.get(id)?.ways[0]?.id === id && !targets.has(id) && !original.get(id)?.some((home) => back.has(home)))
+    const [settled, isLocked] = [clueSettled(state.clues, partial), lockedClues(input)]
+    const kept = (route.plan?.clues ?? []).filter(({ id }) => places.get(id)?.ways[0]?.id === id && !targets.has(id) && (isLocked(id) || !original.get(id)?.some((home) => back.has(home))))
     const moved = needs.flatMap(({ clue }): RouteClue[] => {
         const sceneId = targets.get(clue.id)
         return sceneId ? [clue.known.find((row) => row.sceneId === sceneId) ?? { id: clue.id, sceneId, text: clue.text, source: null }] : []
@@ -388,7 +403,7 @@ export function adaptRoute(input: AdaptInput, board: Board, { choices, clues }: 
     if (lost) return { problem: `“${lost.node.title || "Sem nome"}” depende de “${lost.need?.title ?? "algo que saiu"}”, que não aconteceria mais.` }
     const open = openScenes(script, base, state)
     if (!open.size && !extras.length) return { problem: "Nenhuma cena continuaria por jogar. Mantenha ao menos uma." }
-    const next = reachableRoute({ script, route }, script, base, open, clueSettled(state.clues, partial))
+    const next = reachableRoute({ script, route }, script, base, open, (id) => settled(id) || isLocked(id))
     return { route: next, extras, record: recordOf(script, route, next, picked) }
 }
 const byId = <T extends { id: string }>(rows: readonly T[] | undefined) => new Map(rows?.map((row) => [row.id, row]))
@@ -444,6 +459,7 @@ export function undoRoute(input: AdaptInput): { route: Route | null; undo: Adapt
 
     const settled = clueSettled(state.clues, partial)
     const blocks = byId(cluesOf(script.blocks))
+    const isLocked = lockedClues(input)
     const scenes = new Set(script.scenes.map((scene) => scene.id))
     const now = byId(plan.clues)
     let clues = last.clues.filter(({ id, title, before, after }) => {
@@ -451,7 +467,7 @@ export function undoRoute(input: AdaptInput): { route: Route | null; undo: Adapt
             settled(id) ? "a pista já foi encontrada"
             : !blocks.has(id) || (before && !scenes.has(before.sceneId)) ? "o roteiro mudou"
             : !same(now.get(id) ?? null, after) ? "ela mudou depois"
-            : blocks.get(id)!.locked || locked.has(id) ? "a pista está bloqueada"
+            : isLocked(id) ? "a pista está bloqueada"
             : null
         if (why) kept.push({ type: "clue", title, why })
         return !why
@@ -478,9 +494,17 @@ export function undoRoute(input: AdaptInput): { route: Route | null; undo: Adapt
     if (!back.length) return refuse("Nada deste ajuste pode mais ser desfeito.")
     const [stuck] = lost
     if (stuck) return refuse(`Sem este ajuste, a pista “${blocks.get(stuck)!.content.title}” ficaria sem uma cena por jogar.`)
+    // O mesmo que `clueNeeds` diz de um corte: a bloqueada não troca a cena que sai por outra.
+    const [was, will] = [sight(route), sight(next)]
+    const [then, places] = [cluePlaces(script, route), cluePlaces(script, next)]
+    const held = [...blocks.keys()].find((id) => {
+        const [from, to] = [then.get(id)!.sceneId, places.get(id)!.sceneId]
+        return isLocked(id) && !settled(id) && was.homes.get(id)!.some((home) => was.open.has(home) && !will.open.has(home)) && !(from !== null && from === to && will.open.has(from))
+    })
+    if (held) return refuse(`A pista “${blocks.get(held)!.content.title}” está bloqueada no roteiro, e sem este ajuste mudaria de cena.`)
     const needs = lostBy(input, skippedIn(script, route), skippedIn(script, next))
     if (needs) return refuse(`“${needs.node.title || "Sem nome"}” depende do que este ajuste trouxe.`)
-    const { open } = sight(next)
+    const { open } = will
     if (!open.size) return refuse("Nenhuma cena continuaria por jogar.")
 
     const undo = { id: last.id, made, back, kept, problem: null }
@@ -489,7 +513,7 @@ export function undoRoute(input: AdaptInput): { route: Route | null; undo: Adapt
         const { adapted: _, ...original } = next
         return { route: { ...original, plan: route.key === "planned" ? null : next.plan }, undo }
     }
-    return { route: reachableRoute({ script, route }, script, next, open, settled), undo }
+    return { route: reachableRoute({ script, route }, script, next, open, (id) => settled(id) || isLocked(id)), undo }
 }
 const undoOf = (input: AdaptInput) => undoRoute(input)?.undo ?? null
 
@@ -535,11 +559,8 @@ export function offeredOptions({ options }: Pick<AdaptBoard, "options">, reading
         }),
     }
 }
-/** Os tipos de mudança que a sugestão deixa à vista. */
-export const offeredTypes = (board: Pick<AdaptBoard, "options">, reading: PaceReading, advice: PaceAdvice): AdaptType[] => {
-    const rows = offeredOptions(board, reading)[advice === "late" ? "gain" : "add"]
-    return ADAPT_TYPES.filter((type) => rows.some((option) => option.type === type && !option.blocked))
-}
+/** Os tipos de mudança das opções à vista que dá para usar. */
+export const offeredTypes = (rows: readonly Pick<AdaptOption, "type" | "blocked">[]): AdaptType[] => ADAPT_TYPES.filter((type) => rows.some((option) => option.type === type && !option.blocked))
 /** Os tipos de mudança de um ajuste já aplicado, ou do que voltou ao desfazê-lo. */
 export const itemTypes = (items: readonly Pick<AdaptItem, "type">[]) => ([...ADAPT_TYPES, "clue"] as const).filter((type) => items.some((item) => item.type === type))
 /** O término com o que está marcado, e quantas mudanças ficaram sem conta. */

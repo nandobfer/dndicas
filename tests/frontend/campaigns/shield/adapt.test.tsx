@@ -239,7 +239,7 @@ describe("aplicar", () => {
 })
 
 describe("ignorar", () => {
-    it.each([["na faixa", "Ignorar", false], ["no painel", "Ignorar sugestão", true]])("%s: o aviso some até a cena mudar, e os ajustes continuam à mão", async (_, name, inside) => {
+    it.each([["na faixa", "Ignorar", false, []], ["no painel", "Ignorar sugestão", true, ["condense", "skip"]]] as const)("%s: o aviso some até a cena mudar, os ajustes continuam à mão, e vai junto o que estava à vista", async (_, name, inside, offered) => {
         http.request.mockImplementation(async ({ data }: { data: { key: string } }) => {
             play = { ...play, revision: play.revision + 1, state: { ...play.state, pace: { ...play.state.pace!, dismissed: [data.key] } } }
             return ok({ state: play.state, revision: play.revision, now: Date.now() })
@@ -247,7 +247,7 @@ describe("ignorar", () => {
         await open()
         if (inside) await panel()
         fireEvent.click(await screen.findByRole("button", { name }))
-        await waitFor(() => expect(requests("pace/dismiss")).toMatchObject([{ data: { key: "adapt-late:1" } }]))
+        await waitFor(() => expect(requests("pace/dismiss")).toMatchObject([{ data: { key: "adapt-late:1", offered } }]))
         expect(screen.queryByRole("button", { name: "Ver ajustes" })).toBeNull()
         expect(screen.queryByRole("region", { name: "Ajustar o restante da partida" })).toBeNull()
         expect(screen.getByRole("button", { name: "Ajustar cenas" })).toHaveFocus()

@@ -10,7 +10,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import { Skeleton } from "@/core/ui/skeleton"
 import { apiErrorMessage } from "@/lib/api"
 import { isStale, isUndo, isUnknown, usePlayAdapt } from "../../hooks/usePlayAdapt"
-import { ADAPT_LABELS, clueMoves, clueNeeds, clueTargets, driftOf, impactOf, offeredOptions, placesAfter, previewOf, resourceFates, switchTo, toggleChoice, type AdaptBoard, type AdaptClue, type AdaptItem, type AdaptOption, type AdaptUndo, type ClueNeed, type ResourceFate } from "../../play/adapt"
+import { ADAPT_LABELS, clueMoves, clueNeeds, clueTargets, driftOf, impactOf, offeredOptions, offeredTypes, placesAfter, previewOf, resourceFates, switchTo, toggleChoice, type AdaptBoard, type AdaptClue, type AdaptItem, type AdaptOption, type AdaptType, type AdaptUndo, type ClueNeed, type ResourceFate } from "../../play/adapt"
 import type { PlayAdaptInput, PlayUndoInput } from "../../play/adapt-schema"
 import type { PlayDto } from "../../play/dto"
 import { clockText, playedText, projectionText, type PaceReading } from "../../play/pacing"
@@ -35,7 +35,7 @@ function driftText(pacing: PaceReading): string {
 }
 
 /** Adaptar o restante da partida (DND-178), só com o que já foi preparado. Nada muda antes de confirmar. */
-export function ShieldAdapt({ id, play, pacing, ignore, close }: { id: string; play: PlayDto; pacing: PaceReading; /** Há uma sugestão para ignorar. */ ignore: (() => void) | null; close: () => void }) {
+export function ShieldAdapt({ id, play, pacing, ignore, close }: { id: string; play: PlayDto; pacing: PaceReading; /** Há uma sugestão para ignorar. */ ignore: ((offered: AdaptType[]) => void) | null; close: () => void }) {
     const { campaign } = useShield()
     const { query, apply } = usePlayAdapt(campaign.id, play.play.id, play.revision)
     return (
@@ -57,7 +57,7 @@ export function ShieldAdapt({ id, play, pacing, ignore, close }: { id: string; p
     )
 }
 
-function Board({ board, script, checking, apply, pacing, ignore, close }: { board: AdaptBoard; script: PlayDto["script"]; /** A conta nova ainda não chegou. */ checking: boolean; apply: ReturnType<typeof usePlayAdapt>["apply"]; pacing: PaceReading; ignore: (() => void) | null; close: () => void }) {
+function Board({ board, script, checking, apply, pacing, ignore, close }: { board: AdaptBoard; script: PlayDto["script"]; /** A conta nova ainda não chegou. */ checking: boolean; apply: ReturnType<typeof usePlayAdapt>["apply"]; pacing: PaceReading; ignore: ((offered: AdaptType[]) => void) | null; close: () => void }) {
     const { state, set: show, paused, unsent } = useShield()
     // O nome vai junto: se a mudança deixar de existir, dá para dizer qual era.
     const [marked, mark] = useState<{ id: string; name: string }[]>([])
@@ -180,7 +180,7 @@ function Board({ board, script, checking, apply, pacing, ignore, close }: { boar
                     </Button>
                 )}
                 {ignore && (
-                    <Button size="sm" variant="ghost" className="pointer-coarse:min-h-11" disabled={apply.isPending || unknown} onClick={ignore}>
+                    <Button size="sm" variant="ghost" className="pointer-coarse:min-h-11" disabled={apply.isPending || unknown} onClick={() => ignore(offeredTypes(groups.flatMap((group) => group.rows)))}>
                         Ignorar sugestão
                     </Button>
                 )}
@@ -272,7 +272,7 @@ function Clue({ need: { clue, must, places }, value, onChange }: { need: ClueNee
     return (
         <li className="space-y-1.5 rounded-lg border border-amber-300/25 bg-amber-500/10 p-2 text-xs">
             <p className="break-words text-amber-100">
-                {must ? "Ficaria sem lugar" : "Foi pulada com a cena dela"}: {clue.important && "pista importante "}
+                {must ? (clue.locked ? "Perderia uma cena" : "Ficaria sem lugar") : "Foi pulada com a cena dela"}: {clue.important && "pista importante "}
                 <strong className="font-semibold">{quoted(clue.title)}</strong>. <Known clue={clue} />
             </p>
             {clue.locked ? (

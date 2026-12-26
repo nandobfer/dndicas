@@ -1,14 +1,13 @@
 import { createHash } from "node:crypto"
 import type { ClientSession } from "mongoose"
 import { DomainError } from "@/lib/api/route"
-import { logger } from "@/lib/logger"
 import { JournalEntries } from "../../models/journal"
 import type { PlayDoc, PlayVersion } from "../../models/plays"
 import { sessionRoutes } from "../../models/session-routes"
-import { adaptBoard, adaptRoute, itemTypes, offeredTypes, undoRoute, type AdaptBoard, type AdaptInput, type AdaptItem } from "../../play/adapt"
+import { adaptBoard, adaptRoute, itemTypes, undoRoute, type AdaptBoard, type AdaptInput, type AdaptItem } from "../../play/adapt"
 import type { PlayAdaptInput, PlayUndoInput } from "../../play/adapt-schema"
 import { PLAY_LIMITS as L } from "../../play/constants"
-import { adviceIn, paceScenes, readPacing } from "../../play/pacing"
+import { adviceIn } from "../../play/pacing"
 import type { PlayCommand } from "../../play/types"
 import { cluesOf, scenePrint } from "../../session-routes/effective"
 import { draftRoute, PLANNED, type Route, type RouteExtra } from "../../session-routes/types"
@@ -25,8 +24,8 @@ import { readScript, snapshotPrep } from "../session-prep/versions"
 import { storeRoutes } from "../session-routes/access"
 import { addExtras } from "../session-routes/choose"
 import { loadRouteContext, type RouteContext } from "../session-routes/context"
-import { campaignFailure, countAdaptation, firstOutcome, measureCampaign, measuring } from "../telemetry"
-import { loadPlay, playClosed, routeIn, stateOf, usedScript, type UsedScript } from "./access"
+import { campaignFailure, countAdaptation, firstOutcome, measureCampaign } from "../telemetry"
+import { loadPlay, playClosed, stateOf, usedScript, type UsedScript } from "./access"
 import { partialClues } from "./clue-known"
 import { applyToPlay, change } from "./commands"
 
@@ -166,19 +165,12 @@ export async function undoAdapt(master: Master, id: string, operation: string, {
     if (done) countAdaptation("undone", itemTypes(done.items))
 }
 
-/** Dispensa um aviso do ritmo. Ignorar a sugestão de ajuste também conta o que ela oferecia. */
+/**
+ * Dispensa um aviso do ritmo. Ignorar a sugestão de ajuste também conta o que o mestre via ao decidir. A dispensa pode esperar a conexão, e a
+ * conta de agora já ser outra: sem saber o que estava à vista, não conta nada.
+ */
 export async function dismissAlert(master: Master, id: string, operation: string, command: Extract<PlayCommand, { type: "pace-dismiss" }>, age: number) {
     const changed = await applyToPlay(master, id, operation, command, age)
-    const advice = adviceIn(command.key)
-    if (!changed || !advice || !measuring()) return
-    try {
-        const play = await loadPlay(master.campaignId, id)
-        const { input, script, board } = await loadAdapting(play)
-        const { pace, scenes } = input.state
-        const now = Date.now()
-        if (pace) countAdaptation("ignored", offeredTypes(board, readPacing({ pace, marks: scenes, scenes: paceScenes(script.scenes, script.blocks, routeIn(script)), endedAt: null }, now), advice))
-    } catch {
-        // A dispensa já valeu: perder a contagem não é motivo para recusá-la.
-        logger.warn({ play: id }, "Sugestão ignorada sem contagem.")
-    }
+    if (!changed || !command.offered || !adviceIn(command.key)) return
+    countAdaptation("ignored", command.offered.length ? [...new Set(command.offered)] : ["none"])
 }

@@ -239,6 +239,28 @@ describe("trava posta depois", () => {
         expect(names(setup({ essential: SHORT, locked: ["Cripta", "Salão"] }).board.options)).toEqual(["condense Ritual"])
         expect(clueNeeds(setup({ locked: ["carta"] }).board, [id("skip", "Cripta")])).toMatchObject([{ clue: { locked: true }, places: [], suggested: null }])
     })
+    // A carta é do Portão, que já acabou, e também se descobre na Cripta e no Ritual.
+    const fromGate = { blocks: [block("carta", "Portão", 1, clue("A carta", { ways: [way("guarda"), way("lareira", "Cripta"), way("altar", "Ritual")] }))], marks: { Portão: "done" as const }, track: [["Portão", 0], ["Salão", 60]] as [string, number][] }
+    it("a pista travada não é levada sozinha para a cena que sobra: o corte que pediria isso é recusado", () => {
+        const choices = [id("skip", "Cripta")]
+        const free = setup(fromGate)
+        expect(applied(adaptRoute(free.input, free.board, { choices, clues: [] })).route.plan!.clues).toMatchObject([{ sceneId: P("Ritual") }])
+        const { input, board } = setup({ ...fromGate, locked: ["carta"] })
+        expect(clueMoves(board, choices)).toEqual([])
+        expect(clueNeeds(board, choices)).toMatchObject([{ clue: { locked: true }, must: true, places: [], suggested: null }])
+        for (const clues of [[], [{ id: P("carta"), sceneId: P("Ritual") }]]) expect(adaptRoute(input, board, { choices, clues })).toMatchObject({ problem: expect.stringContaining("bloqueada") })
+        // Já encontrada, ela não impede o corte nem muda de lugar.
+        const known = setup({ ...fromGate, locked: ["carta"], found: ["carta"] })
+        expect(applied(adaptRoute(known.input, known.board, { choices, clues: [] })).route.plan!.clues).toEqual([])
+    })
+    it("a pista travada fica onde o ajuste anterior a pôs, mesmo que a cena dela volte", () => {
+        const at: Route = { ...route("planned"), plan: { ...emptyRoute(), scenes: [row("Cripta", "skip")], clues: [{ id: P("carta"), sceneId: P("Salão"), text: "Mira confessa.", source: REF }] }, adapted: true }
+        const placeOf = (locked: string[]) => {
+            const { input, board, script } = setup({ at, locked })
+            return placedBlocks(script, applied(adaptRoute(input, board, { choices: [id("restore", "Cripta")], clues: [] })).route).find((item) => item.id === P("carta"))!.sceneId
+        }
+        expect([placeOf([]), placeOf(["carta"])]).toEqual([P("Cripta"), P("Salão")])
+    })
 })
 
 describe("pista que só parte do grupo conhece", () => {
@@ -252,9 +274,18 @@ describe("pista que só parte do grupo conhece", () => {
 
 describe("recursos da cena que sai", () => {
     const resource = (key: string, label: string, over: Partial<PrepResource> = {}): PrepResource => ({ key, kind: "document", label, state: "linked", note: "", options: [], ...over })
+    const none = { sceneId: null, imageId: null }
+    it("mapas e imagens de mesmo nome só são o mesmo quando o vínculo é o mesmo", () => {
+        const visuals = [resource("scene", "Ruínas", { kind: "scene" }), resource("image", "Ruínas", { kind: "image" })]
+        const rows = (sceneId: string, imageId: string) => [{ id: "a", title: "Cripta", sceneId: "m1", imageId: "i1", resources: visuals }, { id: "b", title: "Ritual", sceneId, imageId, resources: visuals }]
+        const places = (sceneId: string, imageId: string) => resourceFates(rows(sceneId, imageId), [], "a", [{ id: "b" }]).map(({ kind, at }) => [kind, at])
+        expect(places("m2", "i2")).toEqual([["Cena da mesa", null], ["Imagem", null]])
+        expect(places("m1", "i2")).toEqual([["Cena da mesa", "Ritual"], ["Imagem", null]])
+        expect(places("m2", "i1")).toEqual([["Cena da mesa", null], ["Imagem", "Ritual"]])
+    })
     it("diz o que continua em outra cena por jogar e o que fica de fora", () => {
         const letter = resource("document:1", "Selo")
-        const rows = [{ id: "a", title: "Cripta", resources: [letter, resource("npc:2", "Mira", { kind: "npc" }), resource("scene", "Cena da mesa", { kind: "scene", state: "pending" })] }, { id: "b", title: "Ritual", resources: [letter] }, { id: "c", title: "Portão", resources: [resource("npc:2", "Mira", { kind: "npc" })] }]
+        const rows = [{ id: "a", title: "Cripta", ...none, resources: [letter, resource("npc:2", "Mira", { kind: "npc" }), resource("scene", "Cena da mesa", { kind: "scene", state: "pending" })] }, { id: "b", title: "Ritual", ...none, resources: [letter] }, { id: "c", title: "Portão", ...none, resources: [resource("npc:2", "Mira", { kind: "npc" })] }]
         expect(resourceFates(rows, [], "a", [{ id: "b" }])).toEqual([{ label: "Selo", kind: "Item ou documento", at: "Ritual" }, { label: "Mira", kind: "NPC", at: null }])
     })
     it("moedas e prêmios narrativos também saem com a cena", () => {
@@ -297,6 +328,12 @@ describe("desfazer", () => {
         expect(undo.kept).toMatchObject([{ title: "Ritual", why: "ela mudou depois" }])
         expect(next!.plan!.scenes).toMatchObject([{ id: P("Ritual"), minutes: 10 }])
     })
+    it("não desfaz se a pista travada depois teria de mudar de cena", () => {
+        const at: Route = { ...route("planned"), plan: { ...emptyRoute(), scenes: [row("Cripta", "skip")] }, adapted: true }
+        const first = { at, blocks: [block("carta", "Portão", 1, clue("A carta", { ways: [way("lareira", "Cripta"), way("altar", "Ritual")] }))], marks: { Portão: "done" as const }, track: [["Portão", 0], ["Salão", 60]] as [string, number][] }
+        expect(undoRoute(after(first, [id("restore", "Cripta")]).input)!.undo.problem).toBeNull()
+        expect(undoRoute(after(first, [id("restore", "Cripta")], [], { locked: ["carta"] }).input)).toMatchObject({ route: null, undo: { problem: expect.stringContaining("bloqueada") } })
+    })
     it("não desfaz se a pista ficaria sem uma cena por jogar", () => {
         const at: Route = { ...route("planned"), plan: { ...emptyRoute(), scenes: [row("Cripta", "skip")] }, adapted: true }
         const { input } = after({ at, blocks: [carta({ ways: [] })] }, [id("restore", "Cripta")])
@@ -307,7 +344,9 @@ describe("desfazer", () => {
 describe("o que a sugestão deixa à vista", () => {
     it("conta por tipo só o que está à vista e dá para usar", () => {
         const { board, reading } = setup({ essential: SHORT, end: 200 })
-        expect(offeredTypes(board, reading, "late")).toEqual(["condense", "skip"])
-        expect(offeredTypes(board, reading, "spare")).toEqual([])
+        const { gain, add: more } = offeredOptions(board, reading)
+        expect(offeredTypes(gain)).toEqual(["condense", "skip"])
+        expect(offeredTypes(gain.map((option) => ({ ...option, blocked: option.type === "skip" ? "Outra cena depende dela." : null })))).toEqual(["condense"])
+        expect(offeredTypes(more)).toEqual([])
     })
 })
